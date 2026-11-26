@@ -445,3 +445,110 @@ describe("review fixes: what's read for goals", () => {
     expect(isCardMessage({ body: "Goal is to bench 100 kg at nationals", attachments: [] })).toBe(false);
   });
 });
+
+/* The second review (Nov 26 2026): the coach's words, holds, and a send that half went. */
+describe("second review: the waiting update", () => {
+  async function twoApproved() {
+    const g = await import("@/lib/goal-intel/goals.server");
+    await g.extractFromMeeting(db, SESSION);
+    await g.assessClient(db, CLIENT, { force: true });
+    await g.decideGoal(db, lift("squat").id, { action: "approve" }, { userId: COACH_USER, kind: "coach" });
+    await g.decideGoal(db, lift("bench").id, { action: "approve", value: 115, unit: "lb" }, { userId: COACH_USER, kind: "coach" });
+    tables.app_sessions.push({ user_id: "client-user-1", last_seen_at: iso(40 * 60_000) });
+    tables.clients[0].last_active_at = iso(41 * 60_000);
+    return g;
+  }
+  const coach = { userId: COACH_USER, kind: "coach" as const };
+
+  it("an edited update whose line dropped is held once; after the coach checks the words it goes", async () => {
+    const { outboxAction, decideGoal, deliverOutbox } = await twoApproved();
+    const o = tables.client_update_outbox[0];
+    await outboxAction(db, o.id, { action: "edit", body: "Ana: squat 225, bench 115." }, coach);
+    await decideGoal(db, lift("bench").id, { action: "dismiss" }, coach);
+    o.send_after = iso(60_000);
+    expect(await deliverOutbox(db, o.id)).toBe("held");
+    expect(o.hold_reason).toBe("changed_after_edit");
+    await expect(outboxAction(db, o.id, { action: "resume" }, coach)).rejects.toThrow(/Check the words first/);
+    await outboxAction(db, o.id, { action: "edit", body: "Ana: squat third is 225 lb." }, coach);
+    expect(await deliverOutbox(db, o.id)).toBe("sent");
+    expect(tables.messages[0].body).toBe("Ana: squat third is 225 lb.");
+  });
+
+  it("an edit written over an older version of the update is refused, never sent without the newer change", async () => {
+    const { outboxAction, decideGoal } = await twoApproved();
+    const { changesSignature } = await import("@/lib/goal-intel/outbox");
+    const o = tables.client_update_outbox[0];
+    const seen = changesSignature(o.changes);
+    await decideGoal(db, lift("deadlift").id, { action: "approve" }, coach);
+    await expect(outboxAction(db, o.id, { action: "edit", body: "Ana: squat 225, bench 115.", basedOn: seen }, coach)).rejects.toThrow(/newer change came in/);
+    expect(o.body).toContain("Deadlift");
+  });
+
+  it("the coach's Hold stays the coach's Hold, edited or not, and their next edit never lets it go by itself", async () => {
+    const { outboxAction, decideGoal, deliverOutbox } = await twoApproved();
+    const o = tables.client_update_outbox[0];
+    await outboxAction(db, o.id, { action: "edit", body: "Ana: squat 225, bench 115." }, coach);
+    await outboxAction(db, o.id, { action: "hold" }, coach);
+    await decideGoal(db, lift("deadlift").id, { action: "approve" }, coach);
+    expect(o).toMatchObject({ status: "held", hold_reason: "coach" });
+    await outboxAction(db, o.id, { action: "edit", body: "Ana: squat 225, bench 115, deadlift 280." }, coach);
+    expect(o.status).toBe("held");
+    o.send_after = iso(60_000);
+    expect(await deliverOutbox(db, o.id)).toBe("held");
+    expect(tables.messages).toHaveLength(0);
+  });
+
+  it("a stuck send joining an edited update holds it for the coach", async () => {
+    const { outboxAction, decideGoal, recoverStaleSending } = await twoApproved();
+    const stuck = tables.client_update_outbox[0];
+    Object.assign(stuck, { status: "sending", claimed_at: iso(20 * 60_000) });
+    await decideGoal(db, lift("deadlift").id, { action: "approve" }, coach);
+    const open = tables.client_update_outbox.find((x) => x.status === "pending");
+    await outboxAction(db, open.id, { action: "edit", body: "Ana: deadlift third is 280." }, coach);
+    await recoverStaleSending(db);
+    expect(open).toMatchObject({ status: "held", hold_reason: "changed_after_edit" });
+    expect(open.body).toBe("Ana: deadlift third is 280.");
+  });
+
+  it("a message that went but whose record failed never takes a newer change with it", async () => {
+    const { deliverOutbox, decideGoal, recoverStaleSending } = await twoApproved();
+    const o = tables.client_update_outbox[0];
+    o.send_after = iso(60_000);
+    const failing = {
+      ...db,
+      from: (t: string) => {
+        const q: any = db.from(t);
+        if (t === "client_update_outbox") {
+          const update = q.update.bind(q);
+          q.update = (patch: any) => (patch.status === "sent" ? { eq: () => ({ eq: async () => ({ data: null, error: { message: "connection reset" } }) }) } : update(patch));
+        }
+        return q;
+      },
+    };
+    expect(await deliverOutbox(failing, o.id)).toBe("failed");
+    expect(o.status).toBe("sending");
+    await decideGoal(db, lift("deadlift").id, { action: "approve" }, coach);
+    const newer = tables.client_update_outbox.find((x) => x.status === "pending");
+    expect(newer.changes.map((c: any) => c.lift)).toEqual(["deadlift"]);
+    o.claimed_at = iso(20 * 60_000);
+    await recoverStaleSending(db);
+    expect(o.status).toBe("sent");
+    expect(tables.messages).toHaveLength(1);
+  });
+
+  it("a recovery that can't tell whether a send went leaves it for the next pass", async () => {
+    const { recoverStaleSending } = await twoApproved();
+    const o = tables.client_update_outbox[0];
+    Object.assign(o, { status: "sending", claimed_at: iso(20 * 60_000) });
+    const broken = {
+      ...db,
+      from: (t: string) => {
+        const q: any = db.from(t);
+        if (t === "messages") q.limit = async () => ({ data: null, error: { message: "statement timeout" } });
+        return q;
+      },
+    };
+    await recoverStaleSending(broken);
+    expect(o.status).toBe("sending");
+  });
+});

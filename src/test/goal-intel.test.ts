@@ -497,3 +497,92 @@ describe("review fixes: client updates", () => {
     expect(changesMoved([c], [c])).toBe(false);
   });
 });
+
+/* The second review (Nov 26 2026): regressions the first round of fixes introduced, and what they missed. */
+describe("second review: reading goals", () => {
+  const read = (t: string) => measurableGoals(t).map((g) => [g.kind === "lift" ? g.lift : g.kind, g.values]);
+  const said = (t: string) => statedGoals(t).map((g) => [g.kind === "lift" ? g.lift : g.kind, g.values]);
+
+  it("never hangs on a long run of spaces or tabs", () => {
+    const t0 = Date.now();
+    measurableGoals("Goal 200" + " ".repeat(3000) + "x squat");
+    statedGoals("My goal is 200" + " ".repeat(3900) + "x squat");
+    measurableGoals("squat 200" + "\t".repeat(3000) + "to 220");
+    measurableGoals("200 " + " - ".repeat(1000) + "squat");
+    expect(Date.now() - t0).toBeLessThan(500);
+  });
+
+  it("a working set after the lift is never a target, nor a 'total' of grams or sets", () => {
+    expect(read("Goal this week: 140 bench for 5 reps")).toEqual([]);
+    expect(read("Next week goal: 315 deadlift for a triple")).toEqual([]);
+    expect(read("Goal: 405 squat for 2 sets of 3")).toEqual([]);
+    expect(read("Goal: hit 180 total grams of protein a day")).toEqual([]);
+    expect(read("I want to get to 20 total sets of chest a week")).toEqual([]);
+    // a single is a max: that is a target
+    expect(read("My goal is to bench 315 for a single")).toEqual([["bench", [315]]]);
+  });
+
+  it("'goal was', 'third was' and a past number before a new one never lose the target", () => {
+    expect(read("She said her squat goal was 220 to 225 at Provincials.")).toEqual([["squat", [220, 225]]]);
+    expect(read("The coach and athlete agreed the deadlift third was 280.")).toEqual([["deadlift", [280]]]);
+    expect(read("Goal was set: squat 220, bench 115, deadlift 280.")).toEqual([
+      ["squat", [220]],
+      ["bench", [115]],
+      ["deadlift", [280]],
+    ]);
+    expect(read("I hit 180 last week and want to squat 190 next block")).toEqual([["squat", [190]]]);
+    expect(read("I weigh 185 and want to get down to 170")).toEqual([["bodyweight", [170]]]);
+    expect(read("I want to weigh 75 by summer")).toEqual([["bodyweight", [75]]]);
+  });
+
+  it("what they're going to hit is a goal (Shaina's own words), a past result is not", () => {
+    expect(said("basically for squats, I think I'm gonna hit 222 25")).toEqual([["squat", [222]]]);
+    expect(said("Squat third I'm gonna hit 140")).toEqual([["squat", [140]]]);
+    expect(said("Squat felt heavy this week but I'm aiming for 200 at the meet.")).toEqual([["squat", [200]]]);
+    expect(said("Hit 180 on squat today, aiming for 200 at nationals")).toEqual([["squat", [200]]]);
+    expect(said("Hit 140 kg on squat today, felt great")).toEqual([]);
+  });
+
+  it("a coach's goal headings in any form keep the lines under them", () => {
+    for (const notes of ["Thirds: squat 220-225\nbench 110-115\ndeadlift 264-280", "Goals\nsquat 220-225\nbench 110-115\ndeadlift 264-280", "**Thirds:**\n- squat 220-225\n- bench 110-115\n- deadlift 264-280", "Meet attempts\nsquat 220-225\nbench 110-115\ndeadlift 264-280"]) {
+      expect(measurableGoals(goalNotes(notes)).map((g) => g.lift)).toEqual(["squat", "bench", "deadlift"]);
+    }
+  });
+});
+
+describe("second review: feasibility", () => {
+  it("'play it safe' is never a pain warning, and Protect never suggests more than was approved", () => {
+    const safe = ctx({ preferences: { comp1: ["Wants to go 9 for 9 at the Winter Open"] } });
+    const f = assessGoal(spec({ status: "active", approved_kg: 102.5, competition_id: "comp1", deadline: "2026-12-05" }), safe);
+    expect(f.recommended).toBe("conservative");
+    expect(f.action.kind).not.toBe("protect");
+    const pain = ctx({ concerns: [{ lift: "squat", severity: "serious", text: "Knee getting worse" }] });
+    const low = assessGoal(spec({ status: "active", approved_kg: 95, competition_id: "comp1", deadline: "2026-12-05" }), pain);
+    expect(low.action.kind).toBe("protect");
+    expect(low.action.suggestedKg).toBeNull();
+    expect(wantsTopEnd("Not looking to PR, just go 9/9")).toBe(false);
+    expect(wantsTopEnd("Wants to push the top end at the meet rather than make 9/9 the main goal.")).toBe(true);
+  });
+
+  it("a safe-pace bodyweight goal scores well even far out (the score is the pace, never a collapsed anchor)", () => {
+    const bw = (currentKg: number) => ({ currentKg, trendKgPerWeek: -0.5, trendClear: true, seKgPerWeek: 0.05, noiseKg: 0.4, weighInsLast14: 10, stale: false });
+    const f = assessGoal(spec({ kind: "bodyweight", lift: null, status: "active", approved_kg: 75, deadline: "2027-11-25", direction: "down" }), ctx({ weightContext: null, bodyweight: bw(100) }));
+    expect(f.score!).toBeGreaterThanOrEqual(70);
+    const keys = f.approaches.map((a) => a.targetKg);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("a maintain range is judged from the side they're off, against its nearest edge, and their own range counts", () => {
+    const at = (currentKg: number) => ctx({ bodyweight: { currentKg, trendKgPerWeek: 0, trendClear: false, seKgPerWeek: 0.05, noiseKg: 0.4, weighInsLast14: 10, stale: false } });
+    const above = assessGoal(spec({ kind: "bodyweight", lift: null, status: "active", approved_kg: 80, approved_value: 80, approved_value_max: 82, deadline: "2027-01-21", profile_type: "maintain", direction: "up" }), at(84));
+    expect(above.approaches[0].targetKg).toBeLessThan(84);
+    expect(above.pace.requiredPctPerWeek!).toBeLessThan(0);
+    const own = assessGoal(spec({ kind: "bodyweight", lift: null, status: "proposed", client_kg: 80, client_kg_max: 82, deadline: "2027-01-21", profile_type: "maintain" }), at(81));
+    expect(own.headline).toMatch(/In the range/);
+  });
+
+  it("on the deadline day a bodyweight goal says so, never 'no date'", () => {
+    const f = assessGoal(spec({ kind: "bodyweight", lift: null, status: "active", approved_kg: 57, deadline: TODAY }), ctx());
+    expect(f.headline).not.toMatch(/No date/);
+  });
+});

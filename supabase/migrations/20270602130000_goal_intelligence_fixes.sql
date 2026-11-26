@@ -162,10 +162,16 @@ BEGIN
                OR NEW.dedupe_key = 'event:long_term')
           AND (public.program_intel_profiles.long_term_goal IS NULL
                OR public.program_intel_profiles.long_term_goal ->> 'text' IS DISTINCT FROM v_text
-               OR public.program_intel_profiles.long_term_goal ->> 'date' IS DISTINCT FROM NEW.deadline::text);
+               OR public.program_intel_profiles.long_term_goal ->> 'date' IS DISTINCT FROM NEW.deadline::text
+               OR public.program_intel_profiles.long_term_goal ->> 'goalId' IS DISTINCT FROM NEW.id::text);
     ELSIF was_active AND closed THEN
+      -- the profile's goal this one wrote (tied by id; an untied long-term goal by its own words and date)
       UPDATE public.program_intel_profiles SET long_term_goal = NULL, updated_at = now()
-        WHERE client_id = NEW.client_id AND long_term_goal ->> 'goalId' = NEW.id::text;
+        WHERE client_id = NEW.client_id
+          AND (long_term_goal ->> 'goalId' = NEW.id::text
+               OR (NEW.dedupe_key = 'event:long_term' AND long_term_goal ->> 'goalId' IS NULL
+                   AND btrim(long_term_goal ->> 'text') = btrim(coalesce(OLD.approved_text, OLD.title))
+                   AND long_term_goal ->> 'date' IS NOT DISTINCT FROM OLD.deadline::text));
     END IF;
   END IF;
 
@@ -188,30 +194,6 @@ DECLARE
 BEGIN
   IF coalesce(current_setting('jf.goal_sync', true), '') = 'on' THEN RETURN NULL; END IF;
   BEGIN
-    -- these go through the mirror on purpose: a closed goal clears what it wrote, a reopened one writes it again
-    IF v_cancelled THEN
-      WITH closed AS (
-        UPDATE public.client_goals SET status = 'archived'
-          WHERE competition_id = NEW.id AND status IN ('proposed', 'active') RETURNING id, client_id)
-      INSERT INTO public.client_goal_events (goal_id, client_id, actor, actor_id, action, detail)
-        SELECT id, client_id, 'system', auth.uid(), 'archived', jsonb_build_object('why', 'The competition was cancelled', 'reason', 'competition_cancelled') FROM closed;
-    ELSIF v_back_on THEN
-      WITH back AS (
-        UPDATE public.client_goals cg SET
-            status = CASE WHEN cg.approved_kg IS NOT NULL OR cg.approved_text IS NOT NULL THEN 'active' ELSE 'proposed' END,
-            deadline = NEW.meet_date, event_title = left(NEW.name, 160), assessed_at = NULL, data_hash = NULL
-          WHERE cg.competition_id = NEW.id AND cg.status = 'archived'
-            AND (SELECT e.detail ->> 'reason' FROM public.client_goal_events e WHERE e.goal_id = cg.id ORDER BY e.at DESC, e.id DESC LIMIT 1) = 'competition_cancelled'
-            AND NOT EXISTS (SELECT 1 FROM public.client_goals x WHERE x.client_id = cg.client_id AND x.dedupe_key = cg.dedupe_key AND x.status IN ('proposed', 'active'))
-          RETURNING cg.id, cg.client_id)
-      INSERT INTO public.client_goal_events (goal_id, client_id, actor, actor_id, action, detail)
-        SELECT id, client_id, 'system', auth.uid(), 'reopened', jsonb_build_object('why', 'The competition is back on') FROM back;
-    END IF;
-    IF v_moved AND NOT v_cancelled THEN
-      UPDATE public.client_goals SET deadline = NEW.meet_date, event_title = left(NEW.name, 160), assessed_at = NULL, data_hash = NULL
-        WHERE competition_id = NEW.id AND status IN ('proposed', 'active');
-    END IF;
-
     PERFORM set_config('jf.goal_sync', 'on', true);
     -- the approved target: set, changed, or cleared
     IF v_target_changed THEN
@@ -292,6 +274,39 @@ BEGIN
           VALUES (g.id, g.client_id, 'coach', auth.uid(), 'client_target_cleared', jsonb_build_object('why', 'Their total cleared on the competition'));
       END IF;
     END IF;
+    PERFORM set_config('jf.goal_sync', '', true);
+
+    -- then the meet's status and date, through the mirror on purpose (the targets above are already the new ones,
+    -- so the mirror writes what the coach just saved, never the old value): a closed goal clears what it wrote,
+    -- a reopened one writes it again, a moved meet's linked goals follow its date
+    IF v_cancelled THEN
+      WITH closed AS (
+        UPDATE public.client_goals SET status = 'archived'
+          WHERE competition_id = NEW.id AND status IN ('proposed', 'active') RETURNING id, client_id)
+      INSERT INTO public.client_goal_events (goal_id, client_id, actor, actor_id, action, detail)
+        SELECT id, client_id, 'system', auth.uid(), 'archived', jsonb_build_object('why', 'The competition was cancelled', 'reason', 'competition_cancelled') FROM closed;
+    ELSIF v_back_on THEN
+      WITH back AS (
+        UPDATE public.client_goals cg SET
+            status = CASE WHEN cg.approved_kg IS NOT NULL OR cg.approved_text IS NOT NULL THEN 'active' ELSE 'proposed' END,
+            deadline = NEW.meet_date, event_title = left(NEW.name, 160), assessed_at = NULL, data_hash = NULL
+          WHERE cg.id IN (
+              -- the latest goal of each identity the cancellation closed, and only where nothing like it is open
+              SELECT DISTINCT ON (a.client_id, a.dedupe_key) a.id
+              FROM public.client_goals a
+              WHERE a.competition_id = NEW.id AND a.status = 'archived'
+                AND (SELECT e.detail ->> 'reason' FROM public.client_goal_events e WHERE e.goal_id = a.id ORDER BY e.at DESC, e.id DESC LIMIT 1) = 'competition_cancelled'
+                AND NOT EXISTS (SELECT 1 FROM public.client_goals x WHERE x.client_id = a.client_id AND x.dedupe_key = a.dedupe_key AND x.status IN ('proposed', 'active'))
+              ORDER BY a.client_id, a.dedupe_key, a.updated_at DESC)
+          RETURNING cg.id, cg.client_id)
+      INSERT INTO public.client_goal_events (goal_id, client_id, actor, actor_id, action, detail)
+        SELECT id, client_id, 'system', auth.uid(), 'reopened', jsonb_build_object('why', 'The competition is back on') FROM back;
+    END IF;
+    IF v_moved AND NOT v_cancelled THEN
+      UPDATE public.client_goals SET deadline = NEW.meet_date, event_title = left(NEW.name, 160), assessed_at = NULL, data_hash = NULL
+        WHERE competition_id = NEW.id AND status IN ('proposed', 'active');
+    END IF;
+
   EXCEPTION WHEN others THEN
     RAISE WARNING 'goal sync from competitions skipped: %', SQLERRM;
   END;
@@ -345,7 +360,7 @@ BEGIN
         INSERT INTO public.client_goals (
           client_id, kind, title, direction, deadline, status, profile_type,
           approved_value, approved_value_max, approved_unit, approved_kg, approved_at, approved_by,
-          client_value, client_value_max, client_unit, client_unit_source, client_kg,
+          client_value, client_value_max, client_unit, client_unit_source, client_kg, client_kg_max,
           source_kind, source_context, source_speaker, source_at, dedupe_key, created_by)
         VALUES (
           NEW.id, 'bodyweight', 'Bodyweight' || coalesce(' by ' || to_char(NEW.bodyweight_goal_date, 'Mon FMDD, YYYY'), ''), v_dir, NEW.bodyweight_goal_date,
@@ -356,6 +371,8 @@ BEGIN
           CASE WHEN NOT v_staff AND NEW.bodyweight_goal_value_max >= NEW.bodyweight_goal_value THEN NEW.bodyweight_goal_value_max END,
           CASE WHEN NOT v_staff THEN v_unit END,
           CASE WHEN NOT v_staff THEN 'stated' END, CASE WHEN NOT v_staff THEN v_kg END,
+          CASE WHEN NOT v_staff AND NEW.bodyweight_goal_value_max >= NEW.bodyweight_goal_value
+               THEN CASE WHEN v_unit = 'lb' THEN NEW.bodyweight_goal_value_max / 2.2046226218 ELSE NEW.bodyweight_goal_value_max END END,
           'profile',
           CASE v_actor WHEN 'coach' THEN 'Set on their profile by their coach' WHEN 'athlete' THEN 'Set by the client on their bodyweight card' ELSE 'Set on their profile' END,
           CASE v_actor WHEN 'coach' THEN 'coach' WHEN 'athlete' THEN 'athlete' ELSE 'unclear' END, now(), v_key, auth.uid())
@@ -373,9 +390,15 @@ BEGIN
         UPDATE public.client_goals SET
           client_value = NEW.bodyweight_goal_value,
           client_value_max = CASE WHEN NEW.bodyweight_goal_value_max >= NEW.bodyweight_goal_value THEN NEW.bodyweight_goal_value_max END,
-          client_unit = v_unit, client_unit_source = 'stated', client_kg = v_kg, client_kg_max = NULL,
-          profile_type = coalesce(profile_type, NEW.bodyweight_goal_type),
-          direction = coalesce(direction, v_dir), deadline = coalesce(deadline, NEW.bodyweight_goal_date), assessed_at = NULL, data_hash = NULL
+          client_unit = v_unit, client_unit_source = 'stated', client_kg = v_kg,
+          client_kg_max = CASE WHEN NEW.bodyweight_goal_value_max >= NEW.bodyweight_goal_value
+                               THEN CASE WHEN v_unit = 'lb' THEN NEW.bodyweight_goal_value_max / 2.2046226218 ELSE NEW.bodyweight_goal_value_max END END,
+          -- still only their own words: their latest type, direction and date are the goal's; once a coach approved it,
+          -- the coach's stay and only their number moves
+          profile_type = CASE WHEN status = 'proposed' THEN NEW.bodyweight_goal_type ELSE coalesce(profile_type, NEW.bodyweight_goal_type) END,
+          direction = CASE WHEN status = 'proposed' THEN v_dir ELSE coalesce(direction, v_dir) END,
+          deadline = CASE WHEN status = 'proposed' THEN NEW.bodyweight_goal_date ELSE coalesce(deadline, NEW.bodyweight_goal_date) END,
+          assessed_at = NULL, data_hash = NULL
         WHERE id = g.id
         RETURNING * INTO g;
       END IF;
@@ -393,6 +416,55 @@ BEGIN
 END;
 $$;
 
+-- ── 5b. Back: the long-term goal, tied to its ledger row as it lands ────────
+CREATE OR REPLACE FUNCTION public.tg_intel_profile_goal_sync()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public' AS $$
+DECLARE
+  g public.client_goals;
+  v_text text := nullif(btrim(NEW.long_term_goal ->> 'text'), '');
+  v_date date;
+BEGIN
+  IF coalesce(current_setting('jf.goal_sync', true), '') = 'on' THEN RETURN NULL; END IF;
+  IF TG_OP = 'UPDATE' AND NEW.long_term_goal IS NOT DISTINCT FROM OLD.long_term_goal THEN RETURN NULL; END IF;
+  PERFORM set_config('jf.goal_sync', 'on', true);
+  BEGIN
+    v_date := CASE WHEN (NEW.long_term_goal ->> 'date') ~ '^\d{4}-\d{2}-\d{2}$' THEN (NEW.long_term_goal ->> 'date')::date END;
+    SELECT * INTO g FROM public.client_goals
+      WHERE client_id = NEW.client_id AND dedupe_key = 'event:long_term' AND status IN ('proposed', 'active') LIMIT 1;
+    IF v_text IS NULL THEN
+      IF g.id IS NOT NULL THEN
+        UPDATE public.client_goals SET status = 'archived' WHERE id = g.id;
+        INSERT INTO public.client_goal_events (goal_id, client_id, actor, actor_id, action, detail)
+          VALUES (g.id, g.client_id, 'coach', auth.uid(), 'archived', jsonb_build_object('why', 'Long-term goal cleared'));
+      END IF;
+    ELSE
+      IF g.id IS NULL THEN
+        INSERT INTO public.client_goals (client_id, kind, title, deadline, status, approved_text, approved_at, approved_by, source_kind, source_context, source_speaker, source_at, dedupe_key, created_by)
+          VALUES (NEW.client_id, 'event', left(v_text, 160), v_date, 'active', left(v_text, 600), now(), auth.uid(), 'profile', 'The long-term goal on their training profile', 'coach', now(), 'event:long_term', auth.uid())
+          RETURNING * INTO g;
+        INSERT INTO public.client_goal_events (goal_id, client_id, actor, actor_id, action, detail)
+          VALUES (g.id, g.client_id, 'coach', auth.uid(), 'created', jsonb_build_object('from', 'long_term_goal'));
+      ELSE
+        UPDATE public.client_goals SET title = left(v_text, 160), approved_text = left(v_text, 600), deadline = v_date, approved_at = now(), approved_by = auth.uid(), assessed_at = NULL, data_hash = NULL
+          WHERE id = g.id;
+        INSERT INTO public.client_goal_events (goal_id, client_id, actor, actor_id, action, detail)
+          VALUES (g.id, g.client_id, 'coach', auth.uid(), 'synced', jsonb_build_object('from', 'long_term_goal', 'text', v_text, 'date', v_date));
+      END IF;
+      -- tie the profile's goal to its ledger row, so closing the goal clears it
+      IF NEW.long_term_goal ->> 'goalId' IS DISTINCT FROM g.id::text THEN
+        UPDATE public.program_intel_profiles SET long_term_goal = long_term_goal || jsonb_build_object('goalId', g.id)
+          WHERE client_id = NEW.client_id;
+      END IF;
+    END IF;
+  EXCEPTION WHEN others THEN
+    RAISE WARNING 'goal sync from the long-term goal skipped: %', SQLERRM;
+  END;
+  PERFORM set_config('jf.goal_sync', '', true);
+  RETURN NULL;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.tg_intel_profile_goal_sync() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.tg_client_goals_mirror() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.tg_competitions_goal_sync() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.tg_clients_bodyweight_goal_sync() FROM PUBLIC, anon, authenticated;
@@ -453,4 +525,9 @@ FROM public.clients c
 WHERE g.client_id = c.id AND g.kind = 'bodyweight' AND g.status = 'active' AND g.source_kind = 'profile'
   AND g.profile_type IS NULL AND c.bodyweight_goal_type IS NOT NULL
   AND c.bodyweight_goal_value IS NOT DISTINCT FROM g.approved_value;
+UPDATE public.program_intel_profiles p SET long_term_goal = p.long_term_goal || jsonb_build_object('goalId', g.id)
+FROM public.client_goals g
+WHERE g.client_id = p.client_id AND g.dedupe_key = 'event:long_term' AND g.status = 'active'
+  AND p.long_term_goal ->> 'goalId' IS NULL
+  AND btrim(p.long_term_goal ->> 'text') = btrim(coalesce(g.approved_text, g.title));
 SELECT set_config('jf.goal_sync', '', true);

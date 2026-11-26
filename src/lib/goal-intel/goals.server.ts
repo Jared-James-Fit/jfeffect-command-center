@@ -18,6 +18,7 @@ import {
   STALE_SENDING_MS,
   buildUpdateMessage,
   changesMoved,
+  changesSignature,
   currentChanges,
   inQuiet,
   mergeChanges,
@@ -164,11 +165,15 @@ async function settleOutcome(sb: Db, g: GoalRow, loaded: LoadedGoalContext): Pro
     if (!d) return null; // can't tell a cut from a gain: the coach records it
     direction = d;
   }
+  // a maintain goal is made when they're inside its range (the approved range's top, from its own numbers)
+  const top =
+    g.approved_value != null && g.approved_value_max != null && Number(g.approved_value) > 0 ? Math.max(target, (target * Number(g.approved_value_max)) / Number(g.approved_value)) : target;
+  const tol = Math.max(0.5, target * 0.01);
   const result =
     direction === "hold"
       ? actual == null
         ? null
-        : Math.abs(actual - target) <= Math.max(1, target * 0.02)
+        : actual >= target - tol && actual <= top + tol
           ? "achieved"
           : "missed"
       : resolveOutcome({ kind: g.kind, targetKg: target, actualKg: actual, direction });
@@ -556,10 +561,12 @@ const sameKg = (a: number | string | null | undefined, b: number | string | null
  * the new target contradicts is dropped so the mirror reads it from the goal.
  */
 function bodyweightApproval(g: GoalRow, kg: number): Record<string, unknown> {
+  // a maintain goal has no direction: which side it's judged from depends on where they are against the range
+  if (g.profile_type === "maintain") return { direction: null };
   const start = g.feasibility?.baselineKg ?? g.feasibility?.nowKg ?? null;
   const direction = g.direction ?? (start != null && Math.abs(kg - start) >= 0.3 ? (kg < start ? "down" : "up") : null);
   const type = g.profile_type;
-  const fits = type == null || type === "maintain" || type === "custom" || (direction === "down" && (type === "lose" || type === "performance_cut")) || (direction === "up" && type === "gain");
+  const fits = type == null || type === "custom" || (direction === "down" && (type === "lose" || type === "performance_cut")) || (direction === "up" && type === "gain");
   return { ...(direction ? { direction } : {}), ...(fits ? {} : { profile_type: null }) };
 }
 
@@ -844,15 +851,20 @@ export async function enqueueUpdate(sb: Db, g: GoalRow, beforeKg: number | null,
         send_after: sendAfter,
         next_attempt_at: null,
       };
-      if (edited) {
+      const keptHold = open.status === "held" && open.hold_reason !== "changed_after_edit" && open.hold_reason !== "nothing_current";
+      if (keptHold) {
+        // held stays held, for the same reason (the coach's Hold, a send that failed, presence nobody can read)
+        Object.assign(patch, {
+          ...(edited ? {} : { body: buildUpdateMessage({ firstName: firstName(client), changes }) }),
+          status_line: edited
+            ? "Held. A newer change came in after your edit: check the words, then send it yourself."
+            : open.hold_reason === "coach"
+              ? "Held, with a newer change added: it won't go until you send it."
+              : open.status_line,
+        });
+      } else if (edited) {
         // the coach's own words stay theirs: a newer change holds it for them to check
         Object.assign(patch, { status: "held", hold_reason: "changed_after_edit", wait_reason: null, status_line: "A newer change came in after your edit: check it and send." });
-      } else if (open.status === "held" && open.hold_reason !== "changed_after_edit" && open.hold_reason !== "nothing_current") {
-        // held stays held (the coach's Hold, a send that failed, presence nobody can read): the words follow the new change
-        Object.assign(patch, {
-          body: buildUpdateMessage({ firstName: firstName(client), changes }),
-          status_line: open.hold_reason === "coach" ? "Held, with a newer change added: it won't go until you send it." : open.status_line,
-        });
       } else {
         Object.assign(patch, { status: "pending", hold_reason: null, wait_reason: "window", status_line: null, body: buildUpdateMessage({ firstName: firstName(client), changes }) });
       }
@@ -880,7 +892,12 @@ export async function enqueueUpdate(sb: Db, g: GoalRow, beforeKg: number | null,
   throw new Error("The client's update kept changing: try again.");
 }
 
-export type OutboxAction = { action: "edit"; body: string } | { action: "hold" } | { action: "resume" } | { action: "cancel" } | { action: "send_now" };
+export type OutboxAction =
+  | { action: "edit"; body: string; /** changesSignature of the update the coach was editing */ basedOn?: string | null }
+  | { action: "hold" }
+  | { action: "resume" }
+  | { action: "cancel" }
+  | { action: "send_now" };
 
 /** The coach on the waiting update: edit it, hold it, put it back on its window, cancel it, or send it now. */
 export async function outboxAction(sb: Db, outboxId: string, a: OutboxAction, actor: Actor): Promise<{ status: string }> {
@@ -898,6 +915,10 @@ export async function outboxAction(sb: Db, outboxId: string, a: OutboxAction, ac
   if (a.action === "edit") {
     const body = a.body.trim();
     if (body.length < 2) throw new Error("The message is empty.");
+    // written over an older version of the update: a newer change came in while they typed
+    if (a.basedOn != null && a.basedOn !== changesSignature((o.changes ?? []) as OutboxChange[])) {
+      throw new Error("A newer change came in while you were editing. Check the update and save again.");
+    }
     await write({ body: body.slice(0, 2000), edited_at: new Date().toISOString(), edited_by: actor.userId, ...(o.hold_reason === "changed_after_edit" ? { status: "pending", hold_reason: null, status_line: null } : {}) });
     await evt("client_update_edited");
     return { status: o.hold_reason === "changed_after_edit" ? "pending" : o.status };
@@ -908,6 +929,8 @@ export async function outboxAction(sb: Db, outboxId: string, a: OutboxAction, ac
     return { status: "held" };
   }
   if (a.action === "resume") {
+    // words the coach wrote before a newer change: they check them first (edit and save, or send it now)
+    if (o.hold_reason === "changed_after_edit") throw new Error("Check the words first: edit and save them, or send it now.");
     const settings = await readUpdateSettings(sb);
     await write({ status: "pending", hold_reason: null, status_line: null, wait_reason: "window", send_after: new Date(Date.now() + settings.reviewMinutes * 60_000).toISOString(), next_attempt_at: null, send_failures: 0 });
     await evt("client_update_resumed");
@@ -978,7 +1001,12 @@ export async function deliverOutbox(sb: Db, outboxId: string, opts: { manualBy?:
   let body: string = o.body;
   if (current.length && changesMoved(changes, current)) {
     if (edited) {
-      await update({ status: "held", hold_reason: "changed_after_edit", status_line: "Something in it changed after your edit: check it and send." });
+      // what's current is stored with the hold, so once the coach checks the words it doesn't hold again
+      await update(
+        o.status === "held" && o.hold_reason === "coach"
+          ? { changes: current, status_line: "Held. Something in it changed after your edit: check the words, then send it yourself." }
+          : { status: "held", hold_reason: "changed_after_edit", changes: current, status_line: "Something in it changed after your edit: check it and send." },
+      );
       return "held";
     }
     body = buildUpdateMessage({ firstName: firstName(client), changes: current });
@@ -1067,8 +1095,21 @@ export async function deliverOutbox(sb: Db, outboxId: string, opts: { manualBy?:
     return "sent";
   } catch (e: any) {
     const why = String(e?.message ?? e).slice(0, 120);
-    // the message went but its record didn't: the next pass finds it by its outbox id and marks it sent
-    const failures = (o.send_failures ?? 0) + (messageId ? 0 : 1);
+    if (messageId) {
+      // the message went but its record didn't: mark it sent now, or leave it claimed for the recovery to
+      // mark it sent from the message (it never goes back to waiting, where a newer change could join it)
+      const { error: again } = await sb
+        .from("client_update_outbox")
+        .update({ status: "sent", message_id: messageId, sent_at: new Date().toISOString(), sent_by: opts.manualBy ?? null, status_line: opts.manualBy ? "Sent" : "Sent automatically", wait_reason: null, hold_reason: null })
+        .eq("id", o.id)
+        .eq("status", "sending");
+      if (!again) {
+        for (const c of current) await goalEvent(sb, { id: c.goalId, client_id: o.client_id }, { userId: opts.manualBy ?? null, kind: opts.manualBy ? "coach" : "system" }, "client_told", { outbox_id: o.id, message_id: messageId, version: c.version });
+        return "sent";
+      }
+      return "failed";
+    }
+    const failures = (o.send_failures ?? 0) + 1;
     const handBack = failures >= MAX_SEND_FAILURES;
     await sb
       .from("client_update_outbox")
@@ -1095,7 +1136,12 @@ export async function recoverStaleSending(sb: Db): Promise<number> {
   let n = 0;
   for (const o of (rows ?? []) as any[]) {
     if ((Date.parse(o.claimed_at ?? o.updated_at ?? "") || 0) >= cutoff) continue;
-    const messageId = await sentMessageFor(sb, o).catch(() => null);
+    let messageId: string | null;
+    try {
+      messageId = await sentMessageFor(sb, o);
+    } catch {
+      continue; // can't tell whether it went: never re-send on a guess, look again next pass
+    }
     if (messageId) {
       await sb.from("client_update_outbox").update({ status: "sent", message_id: messageId, sent_at: new Date().toISOString(), status_line: "Sent", claimed_at: null }).eq("id", o.id).eq("status", "sending");
       n++;
@@ -1109,6 +1155,9 @@ export async function recoverStaleSending(sb: Db): Promise<number> {
       const { data: client } = await sb.from("clients").select("first_name, preferred_name, full_name").eq("id", o.client_id).maybeSingle();
       const patch: Record<string, unknown> = { changes };
       if (!open.edited_at) patch.body = buildUpdateMessage({ firstName: client ? firstName(client) : null, changes });
+      else if (open.status === "held" && open.hold_reason !== "changed_after_edit")
+        patch.status_line = "Held. A change that didn't go earlier was added after your edit: check the words, then send it yourself.";
+      else Object.assign(patch, { status: "held", hold_reason: "changed_after_edit", status_line: "A change that didn't go earlier was added after your edit: check it and send." });
       const { data: joined } = await sb.from("client_update_outbox").update(patch).eq("id", open.id).eq("updated_at", open.updated_at).select("id").maybeSingle();
       if (joined) await sb.from("client_update_outbox").update({ status: "cancelled", status_line: "Joined the newer update", claimed_at: null }).eq("id", o.id).eq("status", "sending");
     } else {

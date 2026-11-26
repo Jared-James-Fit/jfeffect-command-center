@@ -33,6 +33,7 @@ import {
   goalUpdateActionFn,
   setGoalUpdateSettingsFn,
 } from "@/lib/goal-intel/goal-intel.functions";
+import { changesSignature, type OutboxChange } from "@/lib/goal-intel/outbox";
 import {
   APPROACH_LABEL,
   KIND_WORD,
@@ -677,6 +678,8 @@ function OutboxRow({ view }: { view: View }) {
   const [body, setBody] = useState<string>(o?.body ?? "");
   // the words follow the saved update until the coach starts changing them (a refresh never wipes an edit)
   const [dirty, setDirty] = useState(false);
+  // which version of the update the edit was written from (a newer change landing meanwhile is caught on save)
+  const [basedOn, setBasedOn] = useState<string | null>(null);
   useEffect(() => {
     if (!dirty) setBody(o?.body ?? "");
   }, [o?.body, dirty]);
@@ -723,6 +726,7 @@ function OutboxRow({ view }: { view: View }) {
           <Textarea
             value={body}
             onChange={(e) => {
+              if (!dirty) setBasedOn(changesSignature((o.changes ?? []) as OutboxChange[]));
               setBody(e.target.value);
               setDirty(true);
             }}
@@ -735,13 +739,16 @@ function OutboxRow({ view }: { view: View }) {
             <p className="text-[11px] text-muted-foreground">It's going out now. If it doesn't, it comes back here to send again.</p>
           ) : (
           <div className="flex flex-wrap gap-1.5">
-            <Button size="sm" className="h-9" disabled={m.isPending} onClick={() => m.mutate(body !== o.body ? { action: "edit", body } : { action: "send_now" })}>
+            <Button size="sm" className="h-9" disabled={m.isPending} onClick={() => m.mutate(body !== o.body ? { action: "edit", body, basedOn } : { action: "send_now" })}>
               {body !== o.body ? "Save" : "Send now"}
             </Button>
             {o.status === "held" ? (
-              <Button size="sm" variant="outline" className="h-9" disabled={m.isPending} onClick={() => m.mutate({ action: "resume" })}>
-                Resume
-              </Button>
+              // words written before a newer change: they're checked (edit and save, or send now), never just resumed
+              o.hold_reason === "changed_after_edit" ? null : (
+                <Button size="sm" variant="outline" className="h-9" disabled={m.isPending} onClick={() => m.mutate({ action: "resume" })}>
+                  Resume
+                </Button>
+              )
             ) : (
               <Button size="sm" variant="outline" className="h-9" disabled={m.isPending} onClick={() => m.mutate({ action: "hold" })}>
                 Hold

@@ -120,6 +120,57 @@ begin
   assert (select id from public.goal_intel_meetings_to_scan(50)) = '00000000-0000-0000-0000-00000000e002', 'the right one';
   raise notice 'ok: the worker''s queries';
 
+  -- 11. a new date and a new target in one save keep the new target (the second review)
+  perform t_as(ana);
+  update competitions set meet_date = '2027-05-01', target_total_kg = 320 where id = meet2;
+  assert (select target_total_kg from competitions where id = meet2) = 320, 'the new target stays on the competition';
+  select * into g from client_goals where dedupe_key = 'total:comp:' || meet2 and status = 'active';
+  assert g.approved_kg = 320 and g.deadline = '2027-05-01', 'the ledger has the new target and the new date';
+  raise notice 'ok: date and target in one save';
+
+  -- 12. cancelled twice and back on twice: one goal open, never two
+  update competitions set status = 'cancelled' where id = meet2;
+  update competitions set status = 'upcoming' where id = meet2;
+  update competitions set status = 'cancelled' where id = meet2;
+  -- a target set while it's cancelled is its own goal; back on, only one of them reopens
+  update competitions set target_total_kg = 330 where id = meet2;
+  update competitions set status = 'cancelled' where id = meet2; -- already cancelled: nothing
+  update client_goals set status = 'archived' where dedupe_key = 'total:comp:' || meet2 and status = 'active';
+  insert into client_goal_events (goal_id, client_id, actor, action, detail)
+    select id, client_id, 'system', 'archived', jsonb_build_object('reason', 'competition_cancelled')
+    from client_goals where dedupe_key = 'total:comp:' || meet2 and status = 'archived';
+  update competitions set status = 'upcoming' where id = meet2;
+  select count(*) into n from client_goals where dedupe_key = 'total:comp:' || meet2 and status in ('proposed', 'active');
+  assert n = 1, 'back on reopens one goal per identity, got ' || n;
+  raise notice 'ok: cancel and back on, twice';
+
+  -- 13. the long-term goal is tied to its ledger row as it lands, and closing the goal clears it
+  perform t_as(ana);
+  insert into program_intel_profiles (client_id, long_term_goal) values (kai, '{"text": "Qualify for worlds", "date": "2028-06-01"}'::jsonb);
+  select * into g from client_goals where client_id = kai and dedupe_key = 'event:long_term' and status = 'active';
+  assert g.id is not null and (select long_term_goal ->> 'goalId' from program_intel_profiles where client_id = kai) = g.id::text,
+    'a new profile''s goal lands in the ledger tied';
+  update program_intel_profiles set long_term_goal = '{"text": "Total 400 kg at nationals", "date": "2027-06-01"}'::jsonb where client_id = kai;
+  select * into g from client_goals where id = g.id;
+  assert g.approved_text = 'Total 400 kg at nationals' and g.deadline = '2027-06-01', 'the ledger follows the profile';
+  assert (select long_term_goal ->> 'goalId' from program_intel_profiles where client_id = kai) = g.id::text,
+    'still tied after a rewrite that dropped the id';
+  update client_goals set status = 'dismissed' where id = g.id;
+  assert (select long_term_goal from program_intel_profiles where client_id = kai) is null,
+    'dismissing the goal clears it from their training profile';
+  raise notice 'ok: the long-term goal tied by id';
+
+  -- 14. a client's own maintain range keeps its top, and their latest words are the goal's while it's only theirs
+  update client_goals set status = 'archived' where client_id = kai and kind = 'bodyweight';
+  perform t_as(kai_login);
+  update clients set bodyweight_goal_type = 'gain', bodyweight_goal_value = 80, bodyweight_goal_value_max = null, bodyweight_goal_unit = 'kg' where id = kai;
+  update clients set bodyweight_goal_type = 'maintain', bodyweight_goal_value = 165, bodyweight_goal_value_max = 170, bodyweight_goal_unit = 'lb' where id = kai;
+  select * into g from client_goals where client_id = kai and kind = 'bodyweight' and status = 'proposed';
+  assert g.client_value = 165 and g.client_value_max = 170 and abs(g.client_kg_max - 77.11) < 0.01, 'their range, its top in kg';
+  assert g.profile_type = 'maintain' and g.direction is null, 'their newest type, not the gain they said before';
+  assert g.approved_value is null, 'never an approval';
+  raise notice 'ok: the client''s own range';
+
   -- 10. an account purge deletes the goal history (while the client row is still there)
   begin
     delete from client_goal_events where client_id = kai;

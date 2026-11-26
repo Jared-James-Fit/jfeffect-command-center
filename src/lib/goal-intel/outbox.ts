@@ -222,6 +222,18 @@ export function changesMoved(before: OutboxChange[], now: OutboxChange[]): boole
   });
 }
 
+/**
+ * What a waiting update says, as one string (which goals, their approved
+ * targets and dates): the coach's edit carries the one it was written from, so
+ * an edit made over a newer change is caught, never sent without it.
+ */
+export function changesSignature(changes: OutboxChange[]): string {
+  return latestPerGoal(changes)
+    .map((c) => `${c.goalId}:${c.targetKg != null ? Math.round(c.targetKg * 10) / 10 : norm(c.targetText)}:${c.deadline ?? ""}`)
+    .sort()
+    .join("|");
+}
+
 /** Send failures before a waiting update is handed to the coach (waits never count). */
 export const MAX_SEND_FAILURES = 3;
 /** A claim this old with no send recorded was cut off part way: pick it up again. */

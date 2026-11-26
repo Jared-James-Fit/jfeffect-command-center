@@ -48,23 +48,37 @@ const UNIT_LB = /^(lb|lbs|pound|pounds)$/i;
 const SAID_KG = /\b(kgs?|kilos?|kilograms?)\b|\dkgs?\b/i;
 const SAID_LB = /\b(lbs?|pounds?)\b|\dlbs?\b/i;
 const HEDGES = /\b(maybe|might|probably|i think|thinking|hopefully|hoping|we ?ll see|not sure|could|try|around|about|ish)\b/i;
-/** Saying a goal: a past result ("hit", "PR") alone never is. */
+/** Saying a goal: a past result ("hit", "PR") alone never is; what they're going to do is. */
 const GOAL_VERBS =
-  /\b(goal|aim(?:ing)?|want(?:s|ed)? to|wanna|hoping to|trying to|target|get (?:to|up to|down to)|by (?:the )?(?:meet|summer|end of|next)|third|3rd|opener|attempt|thirds|plan(?:ning)? (?:to|for|on))\b/i;
+  /\b(goal|aim(?:ing)?|want(?:s|ed)? to|wanna|hoping to|trying to|target|get (?:to|up to|down to)|by (?:the )?(?:meet|summer|end of|next)|third|3rd|opener|attempt|thirds|plan(?:ning)? (?:to|for|on)|(?:gonna|going to|will|i'll|we'll) (?:hit|get|squat|bench|pull|deadlift|total|make|go for)|going for)\b/i;
+/** Words that make a sentence about what's ahead (a past-result word in it doesn't make it a result). */
+const AHEAD_WORDS = /\b(want(?:s|ed)?|wanna|goal|aim(?:ing)?|hop(?:e|es|ing)|next|target(?:ing)?|plan(?:ning)?|gonna|going to|going for|will|i'll|third|thirds|3rd|opener|attempts?|meet)\b/i;
+/** A result they already lifted: a past-result word with nothing ahead in the sentence. */
+const PAST_RESULT = /\b(last (?:week|time|session)|yesterday|today i|just hit|hit it|got|did|made|smoked|pr'?d|new pr|prs?|personal best|felt)\b/i;
 /** A coach's notes count only under goal or attempt words. */
 const NOTE_GOAL_WORDS = /\b(goals?|targets?|third|thirds|3rd|openers?|attempts?|aim(?:ing)?|wants?|plan(?:ning)? (?:to|for))\b/i;
 
 /** Numbers that sit next to reps, sets, RPE, a percentage, food, a time or a date are never targets. */
 const NOT_A_LOAD_AFTER =
-  /^\s*(?:kg|kgs|lbs?)?\s*(%|percent|reps?\b|sets?\b|x\s*\d|x\b|×|@\s*(?:\d|rpe)|rpe|rir|weeks?|wks?|days?|months?|minutes?|mins?|sec|seconds?|hours?|kg\s*\/\s*week|lbs?\s*\/\s*week|am\b|pm\b|th\b|st\b|nd\b|rd\b|g\b|grams?|cals?\b|kcals?|calories|carbs?|protein|fats?\b|steps|for\s+(?:a\s+)?(?:\d|single|double|triple|reps?|sets?|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen))/i;
+  /^\s*(?:kg|kgs|lbs?)?\s*(%|percent|reps?\b|sets?\b|x\s*\d|x\b|×|@\s*(?:\d|rpe)|rpe|rir|weeks?|wks?|days?|months?|minutes?|mins?|sec|seconds?|hours?|kg\s*\/\s*week|lbs?\s*\/\s*week|am\b|pm\b|th\b|st\b|nd\b|rd\b|g\b|grams?|cals?\b|kcals?|calories|carbs?|protein|fats?\b|steps|for\s+(?:a\s+)?(?:\d|double|triple|reps?\b|sets?\b|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen))/i;
+/** After a lift word a number was read from before ("140 bench for 5 reps", "180 squat x 3"): a working set, never a target. */
+const SET_AFTER_LIFT = /^\s*(?:press|lift)?\s*(?:x\s*\d|×|@\s*\d|@\s*rpe|for\s+(?:a\s+)?(?:\d|double|triple|reps?\b|sets?\b|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen)|\d+\s*[x×]\s*\d|reps?\b|sets?\b)/i;
+/** "total" that isn't a lift total ("180 total grams of protein", "20 total sets"). */
+const NOT_A_LIFT_TOTAL = /^\s*(?:grams?|g\b|carbs?|protein|fats?\b|calories|cals?\b|kcals?|steps|sets?\b|reps?\b|volume|hard sets|minutes?|mins?|hours?|weekly)/i;
 const NOT_A_LOAD_BEFORE = /(@|\brpe|\brir|(?:^|[\s\d])x|×|#|\$|\bweeks?|\bdays?|\/|\+)\s*$/i;
 /** A change, not a target ("up 20 lbs", "add 10", "lose 5 kg"). */
 const CHANGE_BEFORE = /\b(up|add(?:ing|ed)?|another|extra|gain(?:ed)?|lose|lost|drop(?:ped)?|increase(?:d)?(?: by)?|by)\s*$/i;
 /** A working set ("3x5 at 405", "5 reps at 140"). */
 const SET_BEFORE = /\d\s*(?:[x×]\s*\d+\s*)?(?:reps?\s*|sets?\s*)?(?:at|@)\s*$/i;
 const MONTH_BEFORE = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s*$/i;
-/** Where they are now, or were: never a target ("currently 170", "I weigh 185 right now", "520 last meet"). */
-const CURRENT_BEFORE = /\b(currently|right now|at the moment|now at|i(?:'m| am) at|was|used to|last (?:meet|time|week|block|year))\b[^.;,\n]{0,20}$/i;
+/**
+ * Where they are now, or were: never a target ("currently squat 170", "I'm at 82", "I weigh 185",
+ * "last meet I totaled 520"). The marker governs the number only with at most two words between them
+ * and no goal word ("goal was 220", "third was 280" are targets).
+ */
+const CURRENT_BEFORE =
+  /\b(currently|right now|at the moment|now at|i(?:'m| am) at|was at|used to(?: be at)?|last (?:meet|time|week|block|year)|(?:i|she|he|they)\s+(?:currently\s+)?weighs?(?:\s+(?:about|around|in at))?)((?:\s+[a-z']+){0,2})\s*$/i;
+const GOAL_WORD = /\b(want|wants|wanna|goal|aim|aiming|target|third|thirds|opener|attempt|plan|hoping|gonna|going)\b/i;
 const CURRENT_AFTER = /^\s*(?:kgs?|lbs?|pounds?)?\s*(?:right now|currently|now\b|at the moment|today|yesterday|ago\b|as of|last (?:meet|time|week|block|year|month))/i;
 
 type NumHit = { value: number; index: number; end: number; unit: Unit | null };
@@ -95,10 +109,14 @@ export function loadNumbers(text: string): NumHit[] {
 
 /** Is this number where they are (or were), not where they want to be? */
 function isCurrent(text: string, n: NumHit): boolean {
-  return CURRENT_BEFORE.test(text.slice(Math.max(0, n.index - 48), n.index)) || CURRENT_AFTER.test(text.slice(n.end, n.end + 30));
+  const m = text.slice(Math.max(0, n.index - 48), n.index).match(CURRENT_BEFORE);
+  if (m && !GOAL_WORD.test(m[2] ?? "")) return true;
+  return CURRENT_AFTER.test(text.slice(n.end, n.end + 30));
 }
 
 const RANGE_BETWEEN = /^\s*(kg|kgs|lbs?|pounds?|kilos?)?\s*(to|-|–|—|or|,\s*(maybe|or)?|\/|and)\s*$/i;
+/** A separator between two numbers of a range is short; a long run of anything is never one (and never scanned). */
+const isRangeBetween = (between: string) => between.length <= 24 && RANGE_BETWEEN.test(between);
 
 /** "220 to 225", "220-225", "110, maybe 115", "anywhere from 264 to 280": one range. Else the first number. */
 function valuesFrom(seg: string, nums: NumHit[]): { values: number[]; unit: Unit | null } | null {
@@ -107,7 +125,7 @@ function valuesFrom(seg: string, nums: NumHit[]): { values: number[]; unit: Unit
   const b = nums[1];
   if (b) {
     const between = seg.slice(a.end, b.index);
-    if (RANGE_BETWEEN.test(between) && b.value >= a.value && b.value <= a.value * 1.25) {
+    if (isRangeBetween(between) && b.value >= a.value && b.value <= a.value * 1.25) {
       return { values: [a.value, b.value], unit: b.unit ?? a.unit };
     }
   }
@@ -124,11 +142,21 @@ function findHits(t: string): Hit[] {
   for (const { lift, re } of LIFT_WORDS) {
     const g = new RegExp(re.source, "gi");
     let m: RegExpExecArray | null;
-    while ((m = g.exec(t))) all.push({ what: lift, index: m.index, end: m.index + m[0].length });
+    while ((m = g.exec(t))) {
+      // "180 total grams of protein", "20 total sets": not a lift total
+      if (lift === "total" && NOT_A_LIFT_TOTAL.test(t.slice(m.index + m[0].length, m.index + m[0].length + 20))) continue;
+      all.push({ what: lift, index: m.index, end: m.index + m[0].length });
+    }
   }
   const b = new RegExp(BODYWEIGHT.source, "gi");
   let m: RegExpExecArray | null;
-  while ((m = b.exec(t))) all.push({ what: "bodyweight", index: m.index, end: m.index + m[0].length });
+  const bw: Hit[] = [];
+  while ((m = b.exec(t))) {
+    // "I weigh 185" is where they are; only "to weigh 75" says a target
+    if (/^weigh /i.test(m[0]) && !/\bto\s+$/i.test(t.slice(Math.max(0, m.index - 6), m.index))) continue;
+    bw.push({ what: "bodyweight", index: m.index, end: m.index + m[0].length });
+  }
+  all.push(...bw);
   all.sort((x, y) => x.index - y.index || y.end - x.end);
   // overlapping words are one hit (the first)
   return all.filter((h, i) => !all.slice(0, i).some((p) => h.index < p.end));
@@ -139,9 +167,14 @@ function numberBefore(t: string, h: Hit, nums: NumHit[]): { values: number[]; un
   const k = nums.findIndex((n, i) => n.end <= h.index && (nums[i + 1]?.end ?? Infinity) > h.index);
   if (k < 0) return null;
   const n = nums[k];
-  if (!/^[ \t]*-?[ \t]*(?:kg|kgs|kilos?|lbs?|pounds?)?[ \t]*-?[ \t]*$/i.test(t.slice(n.end, h.index))) return null;
+  // only a few characters between ("405 squat", "250kg deadlift", "405-lb squat"); never scan a long run
+  const gap = t.slice(n.end, h.index);
+  if (gap.length > 12 || !/^ ?-? ?(?:kg|kgs|kilos?|lbs?|pounds?)? ?-? ?$/i.test(gap.replace(/[ \t]+/g, " "))) return null;
+  // "140 bench for 5 reps", "180 squat x 3 @ 8": a working set after the lift
+  if (SET_AFTER_LIFT.test(t.slice(h.end, h.end + 24))) return null;
   const p = nums[k - 1];
-  if (p && RANGE_BETWEEN.test(t.slice(p.end, n.index)) && !/\n/.test(t.slice(p.end, n.index)) && n.value >= p.value && n.value <= p.value * 1.25) {
+  const pGap = p ? t.slice(p.end, n.index) : "";
+  if (p && isRangeBetween(pGap) && !/\n/.test(pGap) && n.value >= p.value && n.value <= p.value * 1.25) {
     return { values: [p.value, n.value], unit: n.unit ?? p.unit, used: [p, n] };
   }
   return { values: [n.value], unit: n.unit, used: [n] };
@@ -208,19 +241,44 @@ export function measurableGoals(text: string, quote = text): GoalCandidate[] {
   return out;
 }
 
-/** The parts of a coach's call notes that are about goals or attempts (a header like "Thirds:" covers the lines under it). */
+const LIFT_START = /^\s*(?:[-*•]\s*)?(?:\d+[.)]\s*)?(?:comp(?:etition)?\s+)?(?:squats?|bench(?:ing)?|dead\s?lifts?|deads|pulls?|total|body ?weight|weigh-?in|bw)\b/i;
+
+/** A line that reads like a heading: "Thirds:", "Goals", "Meet attempts -", "**Thirds**", "## Goals". */
+function headerLike(line: string): boolean {
+  const l = line.trim();
+  return /[:\-–]\s*\**\s*$/.test(l) || /^#{1,6}\s/.test(l) || /^\*\*[^*]+\*\*:?\s*$/.test(l) || (l.split(/\s+/).length <= 4 && !/\d/.test(l));
+}
+
+/**
+ * The parts of a coach's call notes that are about goals or attempts: a line
+ * with a goal word, and the lines under a goal heading ("Thirds:", "Goals",
+ * "Meet attempts", "**Thirds**", "Thirds: squat 220-225" and the lines after
+ * it), until a heading about something else or, after a blank line, a line
+ * that isn't a lift.
+ */
 export function goalNotes(notes: string): string {
   const keep: string[] = [];
   let section = false;
+  let blank = false;
   for (const raw of String(notes ?? "").split("\n")) {
     const line = raw.trim();
-    if (!line) continue;
-    if (/:\s*$/.test(line)) {
-      section = NOTE_GOAL_WORDS.test(line);
-      if (section) keep.push(line);
+    if (!line) {
+      blank = true;
       continue;
     }
-    if (section || NOTE_GOAL_WORDS.test(line)) keep.push(line);
+    const goaly = NOTE_GOAL_WORDS.test(line);
+    if (goaly) {
+      keep.push(line);
+      // a goal heading, or a goal line that starts a list ("Thirds: squat 220-225")
+      if (headerLike(line) || /:/.test(line)) section = true;
+    } else if (headerLike(line) && !LIFT_START.test(line)) {
+      section = false;
+    } else if (section && (!blank || LIFT_START.test(line))) {
+      keep.push(line);
+    } else {
+      section = false;
+    }
+    blank = false;
   }
   return keep.join("\n");
 }
@@ -255,8 +313,8 @@ export function statedGoals(text: string): GoalCandidate[] {
   // one sentence at a time, so a quote is the sentence it was said in
   for (const sentence of t.split(/(?<=[.!?\n])\s+/)) {
     if (!GOAL_VERBS.test(sentence)) continue;
-    // past results aren't goals ("hit 100 last week", "got 225 today", "new PR")
-    if (/\b(last (?:week|time|session)|yesterday|today i|just hit|hit|got|did|made|hit it|smoked|pr|prs|pr'd|personal best|felt)\b/i.test(sentence) && !/\b(want|goal|aim|hoping|next|target|plan)\b/i.test(sentence)) continue;
+    // past results aren't goals ("hit 100 last week", "got 225 today", "new PR"), unless the sentence says what's ahead
+    if (PAST_RESULT.test(sentence) && !AHEAD_WORDS.test(sentence)) continue;
     for (const c of measurableGoals(sentence, sentence)) out.push(c);
   }
   return out;

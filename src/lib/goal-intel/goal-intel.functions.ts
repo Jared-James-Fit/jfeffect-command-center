@@ -128,7 +128,7 @@ export const goalUpdateActionFn = createServerFn({ method: "POST" })
         outboxId: uuid,
         clientId: uuid,
         action: z.discriminatedUnion("action", [
-          z.object({ action: z.literal("edit"), body: z.string().max(2000) }),
+          z.object({ action: z.literal("edit"), body: z.string().max(2000), basedOn: z.string().max(4000).nullable().optional() }),
           z.object({ action: z.literal("hold") }),
           z.object({ action: z.literal("resume") }),
           z.object({ action: z.literal("cancel") }),

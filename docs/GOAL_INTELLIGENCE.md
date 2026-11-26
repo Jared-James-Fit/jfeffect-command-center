@@ -64,7 +64,17 @@ Rules the sync keeps (20270602130000_goal_intelligence_fixes.sql):
   goals and clears what they wrote, and putting it back on reopens them;
 - the athlete's own total on a competition is written only from what the
   athlete (or the competition) said, never a coach's note;
-- an account purge deletes the goal history (`jf.allow_history_delete`).
+- an account purge deletes the goal history (`jf.allow_history_delete`);
+- a competition saved with a new date and a new target in one go keeps the
+  new target (the targets are synced before the date goes through the mirror);
+  cancelling and putting a meet back on any number of times reopens one goal
+  per identity, never two;
+- the long-term goal is tied to its ledger row (`goalId`) the moment it lands
+  on their training profile, so dismissing or archiving the goal always
+  clears it there;
+- a client's own maintain range keeps its top in kg (`client_kg_max`), and
+  while a bodyweight goal is only theirs their latest type, direction and date
+  are the goal's; once a coach approved it, only their number moves.
 
 ## Feasibility (`src/lib/goal-intel/feasibility.ts`, pure)
 
@@ -161,7 +171,12 @@ message is prepared from the approved targets only (never a score,
 projection, quote or note) and waits out the review window (`app_settings.goal_updates`: 30 minutes by
 default, 5 minutes to 24 hours). The coach can preview, edit, hold, cancel or
 send now. A related change joins the waiting message and restarts the window;
-one arriving after the coach edited it holds it for the coach. Right before
+one arriving after the coach edited it holds it for the coach, and the coach
+checks the words (Edit) before it can go; Resume never sends edited words that
+no longer match. An edit made over an older version of the update is refused
+("A newer change came in while you were editing") so it never goes without
+the newer change. The coach's own Hold stays theirs through an edit or a
+newer change. Right before
 sending, every rule is checked again (`sendDecision`): each change still
 approved and current, automatic sending on, outside their quiet hours, and
 the client offline (no app heartbeat in 4 minutes). Presence nobody can read
@@ -172,8 +187,10 @@ number moving, a read or a new version never cancels it), and a moved meet's
 date is said as it is now. Delivery is claimed from the row exactly as it was
 read (a Hold, an edit or a newer change in between always wins) and deduped by
 `outbox_id` on the message, so it never goes twice; a send cut off part way is
-picked up after 10 minutes (marked sent if its message went, else back to
-waiting); waits never count as failures, and three failed sends hand it to the
+picked up after 10 minutes (marked sent if its message went, else joined
+into the update waiting for that client, or back to waiting; a recovery that
+can't tell whether it went leaves it for the next pass, and a message that
+went is never sent again); waits never count as failures, and three failed sends hand it to the
 coach (held, `send_failed`). It goes in their coach chat as `message_type`
 Goals, `is_automated` (a prepared update never closes their check-ins or
 forms; the attachment says whether the coach tapped Send), with the usual push
