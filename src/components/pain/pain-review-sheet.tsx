@@ -24,11 +24,12 @@ import { supabase } from "@/integrations/supabase/client";
 import { draftPainReplyFn, getClientPainFn } from "@/lib/pain/pain.functions";
 import { areaSummary, buildPainHistory, reasonWords, shortDay, sidesLine, type PainArea } from "@/lib/pain/history";
 import { recoverySuggestions } from "@/lib/pain/recovery";
-import { associations, associationLine, sessionContext } from "@/lib/pain/sessions";
+import { associations, associationLine, blockShift, blockShiftLine, sessionContext } from "@/lib/pain/sessions";
 import { redFlags, URGENT_SIGNS } from "@/lib/pain/safety";
 import { FEELS, TIMINGS, placeLabel, severityLabel } from "@/lib/pain/report";
 import { siteAnatomy } from "@/lib/pain/sites";
 import { areaLabel } from "@/lib/pain/regions";
+import { classLabel } from "@/lib/pain/symptoms";
 import { insertIntoComposer, queueComposerInsert } from "@/lib/composer-insert";
 import { approveRecoveryItemFn, dismissRecoveryItemFn, getClientRecoveryFn, setClientRecoveryModeFn } from "@/lib/recovery-automation/queue.functions";
 import { CATEGORIES, MODES, modeAllowed, type AutomationCategory, type AutomationMode } from "@/lib/recovery-automation/rules";
@@ -51,7 +52,9 @@ export const PAIN_SHEET_KEY = "client-pain";
 const feelWord = (f: string) => FEELS.find((x) => x.v === f)?.label.toLowerCase() ?? f;
 
 function AreaCard({ a, sessions }: { a: PainArea; sessions: Parameters<typeof associations>[1] }) {
-  const assoc = associations(a, sessions);
+  // a general symptom is never tied to the lifts it happened beside
+  const assoc = a.cls === "general" ? [] : associations(a, sessions);
+  const shift = a.cls === "general" ? null : blockShift(a, sessions);
   const ctx = sessionContext(a, sessions);
   const recent = [...a.entries].reverse().slice(0, 5);
   const tone = a.reasons.includes("red_flag") || a.reasons.includes("severe") || a.reasons.includes("worse") ? "text-warning" : "text-muted-foreground";
@@ -61,6 +64,11 @@ function AreaCard({ a, sessions }: { a: PainArea; sessions: Parameters<typeof as
         <span className="text-[15px] font-semibold">{a.label}</span>
         {a.status === "quiet" ? <span className="text-[12px] text-muted-foreground">quiet since {shortDay(a.last)}</span> : null}
       </div>
+      {/* what kind of symptom it reads as (symptoms.ts): never a diagnosis */}
+      <p className="text-[12px] font-medium text-muted-foreground" data-pain-area-kind={a.cls}>
+        {classLabel(a.cls)}
+        {a.cls === "general" ? " · not tied to training" : ""}
+      </p>
       <p className={cn("text-[13px] leading-snug", tone)}>{areaSummary(a)}</p>
       {a.reasons.length > 0 && <p className="text-[12px] text-muted-foreground">Why it's here: {a.reasons.map(reasonWords).join(", ")}</p>}
       {sidesLine(a) && <p className="text-[12px] text-muted-foreground">{sidesLine(a)}</p>}
@@ -69,6 +77,11 @@ function AreaCard({ a, sessions }: { a: PainArea; sessions: Parameters<typeof as
           {associationLine(x).replace(/^came/, "Came")}.
         </p>
       ))}
+      {shift && (
+        <p className={cn("text-[12px]", shift.direction === "more" ? "text-warning" : "text-muted-foreground")} data-pain-block-shift>
+          {blockShiftLine(shift).replace(/^came/, "Came")}.
+        </p>
+      )}
       {ctx.sessions >= 2 && (ctx.shortSleep >= 2 || ctx.veryHard >= 2) && (
         <p className="text-[12px] text-muted-foreground">
           Of the {ctx.sessions} sessions it came up in: {[ctx.shortSleep ? `${ctx.shortSleep} after under 6h sleep` : null, ctx.veryHard ? `${ctx.veryHard} rated very hard` : null].filter(Boolean).join(", ")}.
@@ -82,7 +95,7 @@ function AreaCard({ a, sessions }: { a: PainArea; sessions: Parameters<typeof as
               {" · "}
               {[
                 e.site ? `${placeLabel(e)}${siteAnatomy(e.site) ? ` (${siteAnatomy(e.site)!.toLowerCase()})` : ""}` : e.side && a.region !== "other" ? areaLabel(e.region, e.side) : null,
-                e.score != null ? `${e.score}/10` : severityLabel(e.severity)?.toLowerCase(),
+                e.score != null ? `${e.score}/10` : severityLabel(e.severity)?.toLowerCase() ?? (e.unsure ? "not sure how bad" : null),
                 e.timing.length ? e.timing.map((t) => TIMINGS.find((x) => x.v === t)?.label.toLowerCase() ?? t).join(", ") : null,
                 e.sameIssue && e.change ? `${e.change} (their word)` : e.sameIssue === false ? "said it's new" : null,
                 e.exerciseName,
@@ -276,7 +289,7 @@ export function PainReviewSheet({ clientId, onClose, inChat = false }: { clientI
                 .map((a) => (
                   <p key={`${a.region}-${a.latest.id}`} className="text-[13px] text-muted-foreground">
                     <span className="font-medium text-foreground">{a.label}</span> · {a.status === "quiet" ? `quiet since ${shortDay(a.last)}` : `once, ${shortDay(a.last)}`}
-                    {a.latestSeverity ? ` · ${severityLabel(a.latestSeverity)!.toLowerCase()}` : ""}
+                    {a.latestSeverity ? ` · ${severityLabel(a.latestSeverity)!.toLowerCase()}` : a.latestUnsure ? " · not sure how bad" : ""}
                   </p>
                 ))}
             </div>
