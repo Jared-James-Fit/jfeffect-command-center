@@ -34,3 +34,7 @@ describe("lift request draft",()=>{
     expect(q?.label).toContain("Opener practice");
   });
 });
+
+import {liftNumberIssue} from "@/lib/lift-request-template";
+import type {NfQuestion} from "@/lib/native-forms";
+describe("lift metric validation",()=>{const qs=liftRequestQuestions(makeLiftDraft("final",ids())) as NfQuestion[];const weight=qs.find(q=>q.validation.lift_request&&(q.validation.lift_request as {field:string}).field==="weight")!;const rpe=qs.find(q=>q.validation.lift_request&&(q.validation.lift_request as {field:string}).field==="rpe")!;it("accepts unit objects and missing values without blocking partial submission",()=>{expect(liftNumberIssue(weight,{value:"250",unit:"kg"})).toBeNull();expect(liftNumberIssue(weight,{value:"551",unit:"lb"})).toBeNull();expect(liftNumberIssue(weight,{value:"",unit:"kg"})).toBeNull();expect(liftNumberIssue(weight,{value:"-1",unit:"kg"})).not.toBeNull();});it("accepts half point RPE and rejects out of range",()=>{expect(liftNumberIssue(rpe,"8.5")).toBeNull();expect(liftNumberIssue(rpe,"")).toBeNull();expect(liftNumberIssue(rpe,"11")).not.toBeNull();});});

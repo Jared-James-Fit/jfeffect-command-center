@@ -1,3 +1,4 @@
+import {numberIssue} from "@/lib/form-quick";
 import type { NfQuestion, NfQuestionType } from "@/lib/native-forms";
 
 export const LIFT_REQUEST_CATEGORY = "Powerlifting & Competitions";
@@ -9,7 +10,7 @@ export const LIFT_REQUEST_TEMPLATES = {
   custom: { title: "Lift Request", instructions: "", items: [] },
 } as const;
 export type LiftRequestTemplate = keyof typeof LIFT_REQUEST_TEMPLATES;
-export const LIFT_REQUEST_GUIDANCE = "Open each requested lift and upload footage from your phone or wherever you saved it. If you already have a lift in JF Effect, you can select it instead. Fill in the details you know. Missing a video or unsure of a detail? Leave it blank. Submit what you have and return to update it later. Do not perform new lifts just to complete this request.";
+export const LIFT_REQUEST_GUIDANCE = "Open each requested lift and upload footage from your phone or wherever you saved it. If you already have a lift in JF Effect, you can select it instead. Include the actual weight and your RPE whenever possible. Fill in the other details you know. Missing a video or unsure of a detail? Leave it blank. Submit what you have and return to update it later. Do not perform new lifts just to complete this request.";
 const LIFT_HINTS: Record<string,string> = {
   "Heaviest lift":"Your highest successfully completed weight during this prep.",
   "2nd heaviest lift":"Your next heaviest completed lift, separate from the first.",
@@ -106,4 +107,11 @@ export function groupLiftQuestions(questions:NfQuestion[]) {
     i.questions.push(q);
   }
   return [...groups.values()];
+}
+
+export function liftNumberIssue(q:NfQuestion,value:unknown):string|null{
+ const raw=value&&typeof value==="object"&&"value" in value?value.value:value;
+ if(raw===""||raw==null)return null;
+ if(liftQuestionMeta(q)?.field==="rpe"&&(!Number.isFinite(Number(raw))||Number(raw)<0||Number(raw)>10))return "Choose an RPE from 0 to 10.";
+ return numberIssue(q,raw);
 }

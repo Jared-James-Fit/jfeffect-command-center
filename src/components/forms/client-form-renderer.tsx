@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { groupLiftQuestions, liftQuestionMeta, liftRequestHint, LIFT_REQUEST_GUIDANCE } from "@/lib/lift-request-template";
 import { ExistingLiftPicker } from "./existing-lift-picker";
+import { LiftWeightInput, LiftRpeInput } from "./lift-metrics-input";
+import { liftNumberIssue } from "@/lib/lift-request-template";
+import { displayedLoadOther } from "@/lib/dual-weight";
 import { readOriginalRecordingDate } from "@/lib/video-edit/recorded-date";
 import { useVideoTrimmer } from "@/components/video-trimmer";
 import { looksLikeVideo, pickVideo } from "@/lib/video-edit/pick";
@@ -488,7 +491,7 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
     if (!submission || readOnly) return;
     const visible = questions.filter((q) => shouldShowQuestion(q, liveAnswers));
     const missing = visible.filter((q) => q.required && !answeredNow(q));
-    const off = visible.filter((q) => q.question_type === "number" && numberIssue(q, local[q.id]));
+    const off = visible.filter((q) => q.question_type === "number" && (liftQuestionMeta(q) ? liftNumberIssue(q,local[q.id]) : numberIssue(q, local[q.id])));
     if (missing.length > 0 || off.length > 0) {
       // outline them and take them to the first one
       const ids = new Set([...missing, ...off].map((q) => q.id));
@@ -713,7 +716,9 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
             const provided=fields.some(answeredNow);
             const weight=fields.find(q=>liftQuestionMeta(q)?.field==="weight");
             const rpe=fields.find(q=>liftQuestionMeta(q)?.field==="rpe");
-            const summary=[weight&&answeredNow(weight)?answerShown(weight,local[weight.id]):null,rpe&&answeredNow(rpe)?`@${answerShown(rpe,local[rpe.id])}`:null].filter(Boolean).join(" · ");
+            const weightValue=weight?local[weight.id]:null;
+            const equivalent=isUnitValue(weightValue)?displayedLoadOther(weightValue.value,weightValue.unit):null;
+            const summary=[weight&&answeredNow(weight)?answerShown(weight,weightValue)+(equivalent?` (${equivalent})`:""):null,rpe&&answeredNow(rpe)?`RPE ${answerShown(rpe,local[rpe.id])}`:null].filter(Boolean).join(" · ");
             return <div key={item.id} className="overflow-hidden rounded-xl border bg-card">
               <button type="button" aria-expanded={open} onClick={()=>setOpenLift(v=>v===item.id?null:item.id)} className="flex min-h-[58px] w-full items-center gap-3 px-3 py-2 text-left">
                 <div className="min-w-0 flex-1"><div className="font-semibold">{item.title}</div>{!open&&liftRequestHint(item.title)&&<p className="mt-0.5 text-xs text-muted-foreground">{liftRequestHint(item.title)}</p>}<div className="mt-1 text-sm text-muted-foreground">{summary || (provided?"Details added":"Tap to add video or details")}</div></div>
@@ -728,10 +733,10 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
                   const label=({video:"Video (upload or select a saved lift)",weight:"Weight lifted",reps:"Reps completed",rpe:"RPE (if known)",date:"Date of lift",notes:"Notes (optional)"} as Record<string,string>)[meta?.field??""]??q.label;
                   const units=questionUnits(q);
                   const cur:UnitValue=isUnitValue(local[q.id])?local[q.id]:{value:local[q.id]==null?"":String(local[q.id]),unit:units?.[0]??"kg"};
-                  const issue=q.question_type==="number"?numberIssue(q,local[q.id]):null;
-                  return <div key={q.id} id={`q-${q.id}`} className="space-y-1.5">
-                    <p className="text-sm font-medium">{label}</p>
-                    {units&&q.question_type==="number"?<UnitNumberInput value={cur} units={units} readOnly={!!readOnly} onChange={(next,typed)=>saveAnswer(q,next,{defer:typed})} onDone={()=>void flushSaves(q.id)}/>:<QuestionInput q={q} value={local[q.id]} files={files.filter(f=>f.question_id===q.id)} readOnly={!!readOnly} busy={busyQ[q.id]} onChange={(v,typed)=>saveAnswer(q,v,{defer:typed})} onDone={()=>void flushSaves(q.id)} onUpload={file=>handleFileUpload(q,file)} onRemove={id=>handleFileRemove(q,id)} onReplace={(id,file)=>handleFileReplace(q,id,file)}/>}
+                  const issue=q.question_type==="number"?liftNumberIssue(q,local[q.id]):null;
+                  return <div key={q.id} id={`q-${q.id}`} className={cn("space-y-1.5",meta?.field==="weight"||meta?.field==="rpe"?"rounded-xl border border-border bg-muted/20 p-3":"")}>
+                    <p className={cn("text-sm",meta?.field==="weight"||meta?.field==="rpe"?"font-semibold":"font-medium")}>{label}</p>
+                    {meta?.field==="weight"?<LiftWeightInput value={cur} disabled={!!readOnly} onChange={next=>saveAnswer(q,next,{defer:true})} onDone={()=>void flushSaves(q.id)}/>:meta?.field==="rpe"?<LiftRpeInput value={local[q.id]} disabled={!!readOnly} onChange={next=>saveAnswer(q,next)}/>:units&&q.question_type==="number"?<UnitNumberInput value={cur} units={units} readOnly={!!readOnly} onChange={(next,typed)=>saveAnswer(q,next,{defer:typed})} onDone={()=>void flushSaves(q.id)}/>:<QuestionInput q={q} value={local[q.id]} files={files.filter(f=>f.question_id===q.id)} readOnly={!!readOnly} busy={busyQ[q.id]} onChange={(v,typed)=>saveAnswer(q,v,{defer:typed})} onDone={()=>void flushSaves(q.id)} onUpload={file=>handleFileUpload(q,file)} onRemove={id=>handleFileRemove(q,id)} onReplace={(id,file)=>handleFileReplace(q,id,file)}/>}
                     {meta?.field==="video"&&client?.id&&<ExistingLiftPicker clientId={client.id} value={typeof local[q.id]==="string"?local[q.id]:""} disabled={!!readOnly||!!busyQ[q.id]} onPick={clip=>{void saveAnswer(q,clip?.ref??"");if(!clip)return;for(const field of fields){const m=liftQuestionMeta(field);if(!m||answeredNow(field))continue;if(m.field==="weight"&&clip.weight){void saveAnswer(field,clip.weight);}if(m.field==="reps"&&clip.reps!=null)void saveAnswer(field,clip.reps);if(m.field==="rpe"&&clip.rpe!=null)void saveAnswer(field,clip.rpe);if(m.field==="date"&&clip.date)void saveAnswer(field,clip.date);if(m.field==="notes"&&clip.notes)void saveAnswer(field,clip.notes);}}}/>}
                     {issue&&<p className="text-sm text-destructive">{issue}</p>}
                   </div>;
