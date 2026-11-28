@@ -132,6 +132,13 @@ describe("Crew's create flow, wired", () => {
     expect(end).toContain('document.querySelector("[data-share-studio]")');
     expect(studio).toContain("data-share-studio={kind}");
   });
+  it("hands off only after the real preview is measured, with a bounded escape for slow or failed cameras", () => {
+    expect(hook).toContain('studio?.getAttribute("data-camera-handoff")');
+    expect(hook).toContain('state === "ready" || (state === "layout" && elapsed >= 900) || elapsed >= 1600');
+    expect(studio).toContain('data-camera-handoff={phase !== "shoot" || (measured && box.w > 0 && box.h > 0)');
+    expect(studio).toContain("const w = fullScreen ? screenSize.w : Math.min(areaSize.w, areaSize.h * boxAspect);");
+    expect(studio).toContain("w: screenEl.clientWidth, h: screenEl.clientHeight");
+  });
   it("the camera slides in from the left and back out that way (the + and the swipe), fades when switched to from Post", () => {
     expect(studio).toContain('animation: `jf-camera-in ${ENTER_MS}ms ${SLIDE_EASE} both`');
     // closing: the camera a third slower than the feed sliding back over it, clipped at its edge
