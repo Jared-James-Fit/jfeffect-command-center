@@ -1,9 +1,14 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNoAutoZoom } from "@/hooks/use-no-auto-zoom";
-import { AtSign, Camera, Check, ImageOff, SlidersHorizontal, Zap, ZapOff, Expand, Shrink, ChevronLeft, Download, EyeOff, Film, Images, Lock, PenLine, RectangleHorizontal, RectangleVertical, RefreshCcw, Scissors, Send, Smartphone, Smile, Square, Star, Timer, Type, User, Users, Volume2, VolumeX, X } from "lucide-react";
+import { AtSign, Camera, Check, Grid3x3, Mic, MicOff, Ruler, Settings, ImageOff, SlidersHorizontal, Zap, ZapOff, Expand, Shrink, ChevronLeft, Download, EyeOff, Film, Images, Lock, PenLine, RectangleHorizontal, RectangleVertical, RefreshCcw, Scissors, Send, Smartphone, Smile, Square, Star, Timer, Type, User, Users, Volume2, VolumeX, X } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/switch";
+import { WorkoutCameraLevel } from "@/components/camera/workout-camera-level";
+import { readCameraTools, saveCameraTools, type CameraToolPreferences } from "@/lib/camera/workout-camera-preferences";
+import { motionPermissionRequest, requestWorkoutLevelPermission } from "@/lib/camera/workout-level-permission";
+import { micRefused } from "@/lib/video-mic";
 import { cn } from "@/lib/utils";
 import { pickerAudience, type CommunityAuthor, type CommunityVisibility } from "@/lib/community";
 import { useFollowState } from "@/lib/community-social";
@@ -26,7 +31,7 @@ import { getPlatform, iosAppTooOldForCamera, isNative, openAppSettings, openTest
 import { reportCameraTrouble } from "@/lib/camera-report";
 import { LookCarousel, RecordingClock, lookItems, type LookGroup, type LookItem } from "@/components/community/look-carousel";
 import { MAX_RECORD_MS, canRecordClips, useClipRecorder } from "@/components/community/clip-recorder";
-import { askOrder, pictureFits, pictureMiss, readFilmAsk, readFilmSettings, saveFilmAsk, type AskShape } from "@/lib/camera/film-settings";
+import { askOrder, pictureFits, pictureMiss, readFilmAsk, saveFilmAsk, type AskShape } from "@/lib/camera/film-settings";
 import { phoneUpright, refreshPtzAsk, studioCameraAsk, studioCameraRetryAsk, takePrimedCamera } from "@/lib/camera/camera-prime";
 import { crewQualities, needsDownscale, qualityLabel, readCrewQuality, saveCrewQuality, type CrewQuality } from "@/lib/camera/crew-quality";
 import { PICTURE_WAIT_MS, pictureSize } from "@/lib/camera/picture-size";
@@ -291,6 +296,40 @@ export function ShareStudio({
 }) {
   // No iOS focus-zoom anywhere in the studio: it left the editor zoomed and off-centre.
   useNoAutoZoom(open);
+  const { user } = useAuth();
+  const [cameraTools, setCameraTools] = useState(() => readCameraTools(user?.id));
+  const cameraToolsRef = useRef(cameraTools);
+  const [cameraSettingsOpen, setCameraSettingsOpen] = useState(false);
+  const [motionSeen, setMotionSeen] = useState(false);
+  const onMotionReading = useCallback(() => setMotionSeen(true), []);
+  const requestMotion = () => {
+    if (motionSeen) return;
+    void requestWorkoutLevelPermission(true)?.then((result) => {
+      if (result !== "granted") toast.message("Motion access is unavailable. You can still record.");
+    });
+  };
+  const updateCameraTools = (patch: Partial<CameraToolPreferences>) => {
+    const next = { ...cameraToolsRef.current, ...patch };
+    cameraToolsRef.current = next;
+    setCameraTools(next);
+    saveCameraTools(user?.id, patch);
+  };
+  useEffect(() => {
+    if (!open) return;
+    const next = readCameraTools(user?.id);
+    cameraToolsRef.current = next;
+    setCameraTools(next);
+    setCameraSettingsOpen(false);
+    setMotionSeen(false);
+  }, [open, user?.id]);
+  useEffect(() => {
+    if (!cameraSettingsOpen) return;
+    const outside = (event: PointerEvent) => {
+      if (!(event.target instanceof Element) || !event.target.closest("[data-studio-camera-settings], [data-studio-camera-menu]")) setCameraSettingsOpen(false);
+    };
+    document.addEventListener("pointerdown", outside, true);
+    return () => document.removeEventListener("pointerdown", outside, true);
+  }, [cameraSettingsOpen]);
   const [phase, setPhase] = useState<"shoot" | "edit">("shoot");
   // POST or STORY (the row under the camera)
   const [kind, setKind] = useState<ShareKind>(startAs);
@@ -1249,7 +1288,7 @@ export function ShareStudio({
   const recorder = useClipRecorder({
     getStream: () => streamRef.current,
     // sound only when it's switched on in the camera's settings (off on a phone), so their music keeps playing
-    withSound: () => readFilmSettings().sound,
+    withSound: () => cameraToolsRef.current.sound,
     // a digital zoom is filmed through the canvas, so the clip zooms as the viewfinder does
     // and so is a 4K camera, drawn down to a sharper 1080p (crew-quality.ts: a clip is never bigger than a post plays)
     digital: () => {
@@ -1273,6 +1312,9 @@ export function ShareStudio({
       void tray.add([file], place);
     },
   });
+  useEffect(() => {
+    if (!shooting || recorder.recording || count != null || status !== "live") setCameraSettingsOpen(false);
+  }, [shooting, recorder.recording, count, status]);
   // how to film, the first time (until the first clip); its line is kept on a short screen, where the controls sit
   // under the camera, so a filter coming on (no filming on a card) never moves the picture
   const holdUnseen = !!hints.data && !hints.data.includes("hold_to_film");
@@ -1547,7 +1589,7 @@ export function ShareStudio({
     // a second finger is a pinch, never the start of a swipe
     if (!e.isPrimary) return void (swipe.current = null);
     pinched.current = false;
-    if ((e.target as Element).closest("button, input, textarea")) return void (swipe.current = null);
+    if ((e.target as Element).closest("button, input, textarea, [data-studio-camera-menu]")) return void (swipe.current = null);
     swipe.current = { x: e.clientX, y: e.clientY };
     if (editRing) startPeek(e.clientX, e.clientY);
   };
@@ -1669,7 +1711,7 @@ export function ShareStudio({
   // a workout's post to the crew needs a photo or clip of their own: the card alone is a story's
   const needsMedia = !story && !!post?.needsMedia && visibility !== "private" && !shot && tray.items.length === 0 && !post.hasCover;
   const qc = useQueryClient();
-  const { user } = useAuth();
+
   /** Tag or untag someone on the story: their @ sticker goes on a photo (a clip just carries the tag). */
   const toggleTag = (a: CommunityAuthor) => {
     setPosted(false);
@@ -2192,6 +2234,20 @@ export function ShareStudio({
                 />
               )}
 
+              {shooting && status === "live" && (!cardVisible || !story) && (
+                <div aria-hidden data-studio-camera-guides className="pointer-events-none absolute"
+                  style={story || adding ? { inset: 0 } : { left: band.x, top: band.y, width: band.w, height: band.h }}>
+                  {cameraTools.grid && (
+                    <div className="pointer-events-none absolute inset-0" data-studio-camera-grid>
+                      <div className="absolute inset-y-0 left-1/3 w-px bg-white/25" />
+                      <div className="absolute inset-y-0 left-2/3 w-px bg-white/25" />
+                      <div className="absolute inset-x-0 top-1/3 h-px bg-white/25" />
+                      <div className="absolute inset-x-0 top-2/3 h-px bg-white/25" />
+                    </div>
+                  )}
+                  {cameraTools.level && !recorder.recording && count == null && <WorkoutCameraLevel onReading={onMotionReading} />}
+                </div>
+              )}
               {count != null && (
                 <div className="pointer-events-none absolute inset-0 grid place-items-center">
                   <span key={count} className="font-display animate-in zoom-in-50 fade-in text-[140px] leading-none text-white drop-shadow-[0_4px_24px_rgba(0,0,0,0.5)]">{count}</span>
@@ -2258,14 +2314,28 @@ export function ShareStudio({
                         <X className="h-6 w-6" />
                       </button>
                     )}
+                    {status === "live" && canRecordClipsHere && !card && !recorder.recording && (
+                      <button type="button" data-studio-camera-mic={cameraTools.sound ? "on" : "off"} aria-pressed={cameraTools.sound}
+                        aria-label={cameraTools.sound ? "Sound on — tap to turn off" : "Sound off — tap to turn on"}
+                        className={cn(pill, "shrink-0")}
+                        onClick={() => {
+                          feedback("toggle");
+                          const sound = !cameraToolsRef.current.sound;
+                          updateCameraTools({ sound });
+                          toast.message(sound ? (micRefused() ? "Microphone blocked · Clips may be silent" : "Audio recording ON · Music may pause") : "Audio recording OFF · Music continues");
+                        }}>
+                        {cameraTools.sound ? <Mic className="h-5 w-5" /> : <MicOff className="h-5 w-5 text-white/75" />}
+                      </button>
+                    )}
                     {/* how sharp it films (the iPhone camera's HD · 4K), top right: what the camera is giving now, a tap to switch where it can */}
                     {status === "live" && (
+                      <div className="absolute right-2.5 top-2.5 flex items-center gap-1">
                       <button
                         type="button"
                         onClick={switchQuality}
                         disabled={qualityChoices.length < 2}
                         className={cn(
-                          "absolute right-2.5 top-2.5 flex h-11 min-w-11 items-center justify-center rounded-full bg-black/40 px-3 text-[13px] font-semibold tracking-wide text-white backdrop-blur transition-opacity duration-200 active:scale-95 disabled:active:scale-100",
+                          "flex h-11 min-w-11 items-center justify-center rounded-full bg-black/40 px-3 text-[13px] font-semibold tracking-wide text-white backdrop-blur transition-opacity duration-200 active:scale-95 disabled:active:scale-100",
                           recorder.recording && "pointer-events-none opacity-0",
                         )}
                         aria-label={`Quality: ${qualityLabel(picture?.w, picture?.h) ?? (quality === "4k" ? "4K" : "HD")}${qualityChoices.length > 1 ? `. Tap for ${quality === "4k" ? "HD" : "4K"}` : ""}`}
@@ -2273,6 +2343,14 @@ export function ShareStudio({
                       >
                         {qualityLabel(picture?.w, picture?.h) ?? (quality === "4k" ? "4K" : "HD")}
                       </button>
+                      {!recorder.recording && (
+                        <button type="button" data-studio-camera-settings aria-label="Camera settings" aria-expanded={cameraSettingsOpen}
+                          onClick={() => setCameraSettingsOpen((value) => !value)}
+                          className={cn(pill, "shrink-0", cameraSettingsOpen && "bg-white/20")}>
+                          <Settings className="h-5 w-5" />
+                        </button>
+                      )}
+                      </div>
                     )}
                     {/* the flash, in the middle (Instagram's): the back camera's light where it has one, the screen for a selfie */}
                     {status === "live" && (facing === "user" || torchOk) && !recorder.recording && (
@@ -2289,6 +2367,22 @@ export function ShareStudio({
                       >
                         {flashOn ? <Zap className="h-5 w-5" /> : <ZapOff className="h-5 w-5" />}
                       </button>
+                    )}
+                    {cameraSettingsOpen && status === "live" && !recorder.recording && (
+                      <div data-studio-camera-menu className="absolute right-2.5 top-full z-20 w-48 max-w-[calc(100%-1.25rem)] space-y-3 rounded-xl bg-black/85 p-3 shadow-lg backdrop-blur-sm">
+                        <p className="text-xs font-medium text-white/70">Camera settings</p>
+                        <label className="flex items-center justify-between gap-2 text-sm font-medium">
+                          <span className="inline-flex items-center gap-2"><Grid3x3 className="h-4 w-4" aria-hidden /> Grid</span>
+                          <Switch checked={cameraTools.grid} onCheckedChange={(grid) => updateCameraTools({ grid })} aria-label="Grid" />
+                        </label>
+                        <label className="flex items-center justify-between gap-2 text-sm font-medium">
+                          <span className="inline-flex items-center gap-2"><Ruler className="h-4 w-4" aria-hidden /> Level</span>
+                          <Switch checked={cameraTools.level} onCheckedChange={(level) => { updateCameraTools({ level }); if (level) requestMotion(); }} aria-label="Level" />
+                        </label>
+                        {cameraTools.level && !motionSeen && motionPermissionRequest() && (
+                          <button type="button" onClick={requestMotion} className="w-full rounded-lg bg-white/10 px-2 py-2 text-xs text-white/90">Enable motion access</button>
+                        )}
+                      </div>
                     )}
                   </>
                 ) : (
