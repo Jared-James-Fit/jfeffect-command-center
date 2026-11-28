@@ -486,7 +486,9 @@ function dayToNum(day: string): number {
   return map[day] ?? 1;
 }
 
-export async function getOrCreateCurrentSubmission(form: NfForm, clientId: string, requestedCompetitionId?: string | null) {
+export function getOrCreateCurrentSubmission(form: NfForm, clientId: string): Promise<NfSubmission>;
+export function getOrCreateCurrentSubmission(form: NfForm, clientId: string, previewOnly: boolean, requestedCompetitionId?: string | null): Promise<NfSubmission | null>;
+export async function getOrCreateCurrentSubmission(form: NfForm, clientId: string, previewOnly = false, requestedCompetitionId?: string | null): Promise<NfSubmission | null> {
   const period = form.recurrence === "none" ? null : currentPeriodStart(form.recurrence, form.recurrence_day);
   const prepForm = form.settings?.lift_request === true || form.settings?.competition_cue_profile === true;
   let competitionId: string | null = null;
@@ -508,10 +510,12 @@ export async function getOrCreateCurrentSubmission(form: NfForm, clientId: strin
   // A blank copy right after Submit read as "it didn't go through", so people
   // filled it in twice.
   if (!period && !competitionId) {
-    const [{ data: lastRows }, { data: asked }] = await Promise.all([
+    const [{ data: lastRows, error:lastErr }, { data: asked,error:askedErr }] = await Promise.all([
       (prepForm ? db.from("nf_submissions").select("*").eq("form_id", form.id).eq("client_id", clientId).is("competition_id",null) : db.from("nf_submissions").select("*").eq("form_id", form.id).eq("client_id", clientId)).order("created_at", { ascending: false }).limit(1),
       db.from("nf_assignments").select("created_at, updated_at, settings").eq("form_id", form.id).eq("client_id", clientId).maybeSingle(),
     ]);
+    if(lastErr)throw lastErr;
+    if(askedErr)throw askedErr;
     const last = lastRows?.[0];
     if (last && last.status !== "in_progress") {
       // A form they keep updating (a meet checklist) stays the same copy when it's sent again
@@ -527,9 +531,12 @@ export async function getOrCreateCurrentSubmission(form: NfForm, clientId: strin
   if (period) q = q.eq("period_start", period);
   else q = q.in("status", ["in_progress"]);
   if (prepForm) q = competitionId ? q.eq("competition_id", competitionId) : q.is("competition_id", null);
-  const { data: existing } = await q.order("created_at", { ascending: false }).limit(1);
+  const { data: existing,error:existingErr } = await q.order("created_at", { ascending: false }).limit(1);
+  if(existingErr)throw existingErr;
   const found = existing?.[0];
   if (found && (found.status === "in_progress" || form.recurrence !== "none")) return found as NfSubmission;
+
+  if (previewOnly) return null;
 
   // Stamp current published form version (if any) onto the submission.
   let formVersionId: string | null = null;

@@ -8,12 +8,14 @@ import { ClientFormRenderer } from "@/components/forms/client-form-renderer";
  */
 export function ClientFormSheet({
   formId,
+  clientId,
   competitionId,
   title,
   open,
   onOpenChange,
 }: {
   formId: string | null;
+  clientId?:string;
   competitionId?: string | null;
   title?: string;
   open: boolean;
@@ -33,7 +35,7 @@ export function ClientFormSheet({
           </SheetTitle>
         </SheetHeader>
         {formId && open && (
-          <ClientFormRenderer key={formId+":"+(competitionId??"default")} formId={formId} competitionId={competitionId} embedded onClose={() => onOpenChange(false)} />
+          <ClientFormRenderer key={formId+":"+(competitionId??"default")} formId={formId} clientId={clientId} competitionId={competitionId} embedded onClose={() => onOpenChange(false)} />
         )}
       </SheetContent>
     </Sheet>
