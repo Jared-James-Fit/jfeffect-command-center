@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { groupLiftQuestions, liftQuestionMeta } from "@/lib/lift-request-template";
+import { groupLiftQuestions, liftQuestionMeta, liftRequestHint, LIFT_REQUEST_GUIDANCE } from "@/lib/lift-request-template";
 import { ExistingLiftPicker } from "./existing-lift-picker";
 import { readOriginalRecordingDate } from "@/lib/video-edit/recorded-date";
 import { useVideoTrimmer } from "@/components/video-trimmer";
@@ -703,6 +703,7 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
           </p>
         )}
 
+        {!!liftCount && <div className="space-y-2 rounded-xl border bg-card p-3.5"><p className="font-semibold">What to send</p>{form.description&&<p className="text-sm whitespace-pre-wrap">{form.description}</p>}<p className="text-sm text-muted-foreground">{LIFT_REQUEST_GUIDANCE}</p></div>}
         {liftGroups.map(group=><section key={group.exercise} className="space-y-2">
           <h3 className="px-1 text-base font-semibold">{group.exercise}</h3>
           {group.items.map(item=>{
@@ -715,15 +716,16 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
             const summary=[weight&&answeredNow(weight)?answerShown(weight,local[weight.id]):null,rpe&&answeredNow(rpe)?`@${answerShown(rpe,local[rpe.id])}`:null].filter(Boolean).join(" · ");
             return <div key={item.id} className="overflow-hidden rounded-xl border bg-card">
               <button type="button" aria-expanded={open} onClick={()=>setOpenLift(v=>v===item.id?null:item.id)} className="flex min-h-[58px] w-full items-center gap-3 px-3 py-2 text-left">
-                <div className="min-w-0 flex-1"><div className="font-semibold">{item.title}</div><div className="text-sm text-muted-foreground">{summary || (provided?"Provided":"Add lift")}</div></div>
+                <div className="min-w-0 flex-1"><div className="font-semibold">{item.title}</div>{!open&&liftRequestHint(item.title)&&<p className="mt-0.5 text-xs text-muted-foreground">{liftRequestHint(item.title)}</p>}<div className="mt-1 text-sm text-muted-foreground">{summary || (provided?"Details added":"Tap to add video or details")}</div></div>
                 {provided&&<Check className="h-4 w-4 text-success" />}
                 <span aria-hidden className="text-muted-foreground">{open?"−":"+"}</span>
               </button>
               {open&&<div className="space-y-3 border-t p-3">
-                {heading?.help_text&&<p className="text-sm text-muted-foreground">{heading.help_text}</p>}
+                {liftRequestHint(item.title)&&<p className="text-sm text-muted-foreground">{liftRequestHint(item.title)}</p>}
+                {heading?.help_text&&<p className="text-sm whitespace-pre-wrap">{heading.help_text}</p>}
                 {fields.map(q=>{
                   const meta=liftQuestionMeta(q);
-                  const label=({video:"Video",weight:"Weight",reps:"Reps",rpe:"RPE",date:"Date performed",notes:"Notes (optional)"} as Record<string,string>)[meta?.field??""]??q.label;
+                  const label=({video:"Video (upload or select a saved lift)",weight:"Weight lifted",reps:"Reps completed",rpe:"RPE (if known)",date:"Date of lift",notes:"Notes (optional)"} as Record<string,string>)[meta?.field??""]??q.label;
                   const units=questionUnits(q);
                   const cur:UnitValue=isUnitValue(local[q.id])?local[q.id]:{value:local[q.id]==null?"":String(local[q.id]),unit:units?.[0]??"kg"};
                   const issue=q.question_type==="number"?numberIssue(q,local[q.id]):null;
@@ -880,7 +882,7 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
                 closeOrBack();
               }}
             >
-              <Check className="mr-2 h-5 w-5" /> Done
+              <Check className="mr-2 h-5 w-5" /> {liftCount?"Done · changes saved":"Done"}
             </Button>
             <p className="mt-2 px-1 text-center text-[13px] leading-snug text-muted-foreground">Changes save as you go, and your coach sees them in your chat.</p>
           </section>

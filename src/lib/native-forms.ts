@@ -203,7 +203,7 @@ export async function createLiftRequestDraft(draft: import("@/lib/lift-request-t
   const questions = liftRequestQuestions(draft);
   const id = await upsertForm({
     title: draft.title.trim(),
-    description: [draft.instructions.trim(), "Submit what you have. You can add or update lifts later."].filter(Boolean).join("\n\n"),
+    description: draft.instructions.trim() || null,
     form_type: "check_in", recurrence: "none", active: false, kind: "native", open_style: "embed",
     visibility: "selected", category: LIFT_REQUEST_CATEGORY, allow_updates: true,
     button_label: "Submit available lifts", requires_client_identity: true, settings: { lift_request: true },

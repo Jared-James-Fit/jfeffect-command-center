@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { makeLiftDraft, liftRequestCount, liftRequestQuestions, validateLiftDraft } from "@/lib/lift-request-template";
+import { makeLiftDraft, liftRequestCount, liftRequestQuestions, validateLiftDraft, liftRequestHint, LIFT_REQUEST_GUIDANCE, liftRequestShareText } from "@/lib/lift-request-template";
 const ids = () => { let i=0; return ()=>String(++i); };
 describe("lift request draft",()=>{
   it("creates twelve optional lift groups with private native video fields",()=>{
@@ -11,6 +11,17 @@ describe("lift request draft",()=>{
     expect(questions.map(q=>q.order_index)).toEqual(questions.map((_,i)=>i));
     expect(new Set(questions.map(q=>(q.validation.lift_request as {item_id:string}).item_id)).size).toBe(12);
   });
+  it("gives athletes specific lift choices and instructions",()=>{
+    const d=makeLiftDraft("final",ids());
+    expect(d.instructions).toContain("ranked by weight (not RPE)");
+    expect(d.groups[0].items.map(i=>i.title)).toEqual(["Heaviest lift","2nd heaviest lift","3rd heaviest lift","Final warm-up before heaviest lift"]);
+    expect(d.groups.every(g=>g.items.every(i=>!!liftRequestHint(i.title)))).toBe(true);
+    expect(liftRequestHint("Final warm-up before heaviest lift")).toContain("immediately before");
+    expect(LIFT_REQUEST_GUIDANCE).toContain("Do not perform new lifts");
+    expect(liftRequestHint("1st heaviest of prep")).toBeTruthy();
+    expect(liftRequestHint("custom title")).toBe("");
+  });
+  it("shares readable requests with athletes outside the app",()=>{const d=makeLiftDraft("final",ids());const text=liftRequestShareText(d);expect(text).toContain("Squat:");expect(text).toContain("Bench Press:");expect(text).toContain("Deadlift:");expect(text).toContain("another coach");expect(text).toContain("No need to record or perform new lifts");expect(text).not.toContain("/portal/");});
   it("does not accept an empty or unnamed request",()=>{
     const d=makeLiftDraft("custom",ids()); expect(validateLiftDraft(d)).not.toBeNull();
     d.groups[0].items.push({id:"a",title:"",instructions:""}); expect(validateLiftDraft(d)).not.toBeNull();

@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Bell, Check, Copy, Dumbbell, Eye, Loader2, MoreHorizontal, Plus, Search, Send, Star } from "lucide-react";
@@ -81,6 +81,9 @@ export function FormPickerSheet({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
+  const sendLock=useRef(false);
+  const [sendError,setSendError]=useState<string|null>(null);
+  const [createdLift,setCreatedLift]=useState<NfForm|null>(null);
   const [preview, setPreview] = useState<{ form: NfForm; questions: NfQuestion[] } | null>(null);
   const [editing, setEditing] = useState<NfForm | null>(null);
   const [creating, setCreating] = useState(false);
@@ -97,7 +100,7 @@ export function FormPickerSheet({
     [forms, shownTab, query, favorites, recent, suggestions],
   );
   const categories = useMemo(() => libraryCategories(forms), [forms]);
-  const selected = forms.find((f) => f.id === selectedId) ?? null;
+  const selected = forms.find((f) => f.id === selectedId) ?? (createdLift?.id===selectedId?createdLift:null);
   const isMeet = selected?.form_type === MEET_CHECKLIST_FORM_TYPE;
   const prepForm = selected?.settings?.lift_request === true || selected?.settings?.competition_cue_profile === true;
   const {data:competitions=[],isLoading:loadingCompetitions}=usePrepCompetitions(single,open&&prepForm);
@@ -110,6 +113,8 @@ export function FormPickerSheet({
       setQuery("");
       setTab(null);
       setSelectedId(null);
+      setCreatedLift(null);
+      setSendError(null);
       setNote("");
       setMeetPick(null);
       setReminders(true);
@@ -147,7 +152,9 @@ export function FormPickerSheet({
   }
 
   async function handleSend() {
-    if (!selected || sending) return;
+    if (!selected || sendLock.current) return;
+    sendLock.current=true;
+    setSendError(null);
     setSending(true);
     try {
       const r = await send({
@@ -184,16 +191,19 @@ export function FormPickerSheet({
       onOpenChange(false);
       toast.success(r.freshCopies ? `${selected.title} sent · a fresh copy for this meet` : `${selected.title} sent`);
     } catch (e: any) {
-      toast.error(e?.message ?? "Couldn't send that form");
+      const error=e?.message ?? "Couldn't send that form. Try again.";
+      setSendError(error);
+      toast.error(error);
     } finally {
+      sendLock.current=false;
       setSending(false);
     }
   }
 
   return (
     <>
-      <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetContent side="bottom" hideCloseButton className="flex max-h-[92svh] flex-col gap-0 rounded-t-2xl p-0 sm:mx-auto sm:max-w-xl" data-form-picker>
+      <Sheet open={open && !creatingLift} onOpenChange={v=>{if(!creatingLift&&!sendLock.current)onOpenChange(v);}}>
+        <SheetContent onCloseAutoFocus={e=>{if(creatingLift)e.preventDefault();}} side="bottom" hideCloseButton className="flex max-h-[92svh] flex-col gap-0 rounded-t-2xl p-0 sm:mx-auto sm:max-w-xl" data-form-picker>
           <SheetHeader className="flex-row items-center justify-between space-y-0 px-4 pb-2 pt-3 text-left">
             <SheetTitle className="text-[17px]">Send a form</SheetTitle>
             <Button type="button" variant="ghost" className="h-10 px-3 text-[15px]" onClick={() => onOpenChange(false)}>
@@ -333,6 +343,8 @@ export function FormPickerSheet({
                   </label>
                 </div>
               )}
+              {prepForm && <p className="text-sm font-medium" data-prep-send-confirmation>Ready to send: {selected.title}{clientName?` to ${clientName}`:""}</p>}
+              {sendError && <p role="alert" className="text-sm text-destructive">{sendError}</p>}
               <Textarea rows={1} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add a note (optional)" className="min-h-[44px] text-[16px]" />
               <Button className="h-12 w-full text-[16px] font-semibold" onClick={handleSend} disabled={sending} data-form-picker-send-button>
                 {sending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
@@ -345,8 +357,11 @@ export function FormPickerSheet({
 
       {preview && <NativeFormPreviewDialog open onClose={() => setPreview(null)} form={preview.form} questions={preview.questions} />}
       {creatingLift && <Suspense fallback={null}><LiftRequestBuilder onClose={()=>setCreatingLift(false)} onCreated={async form=>{
-        await qc.invalidateQueries({queryKey:FORM_LIBRARY_KEY});
-        setQuery(""); setTab("all"); setSelectedId(form.id); setCreatingLift(false);
+        // The saved draft is immediately selectable, even if the library refetch is slow or fails.
+        setCreatedLift(form);
+        qc.setQueryData<LibraryForm[]>(FORM_LIBRARY_KEY,old=>[...(old??[]).filter(f=>f.id!==form.id),form]);
+        setQuery(""); setTab("all"); setSelectedId(form.id); setSendError(null); setCreatingLift(false);
+        void qc.invalidateQueries({queryKey:FORM_LIBRARY_KEY});
       }} /></Suspense>}
       {(editing || creating) && (
         <Suspense fallback={null}>
