@@ -9,7 +9,7 @@ import { ClientFormRenderer } from "@/components/forms/client-form-renderer";
 // which only redirects to Messages, where check-ins are sent and answered).
 
 export const Route = createFileRoute("/_authenticated/portal/check-ins_/$formId")({
-  validateSearch: (search:Record<string,unknown>)=>({competition:typeof search.competition==="string"?search.competition:undefined}),
+  validateSearch: (search:Record<string,unknown>): {competition?:string} => typeof search.competition==="string"?{competition:search.competition}:{},
   component: FormRoutePage,
   errorComponent: FormRouteError,
   notFoundComponent: FormRouteNotFound,

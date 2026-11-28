@@ -181,9 +181,23 @@ describe("wiring", () => {
     expect(fns).toMatch(/myHandlingPayUrlFn[\s\S]{0,400}nativeAppRequest\(\)\) return \{ url: null \}/);
     expect(readFileSync("src/components/competition/prep/meet-onboarding.tsx", "utf8")).toContain("goToPayment(");
   });
-  it("nothing in preparation calls a model", () => {
-    for (const f of ["prep.server.ts", "handling.functions.ts", "gameplan.ts", "event-timeline.ts", "prep-checklist.ts", "opportunities.ts"])
+  it("preparation and Game Day do not call a model except for an explicitly requested cue draft", () => {
+    for (const f of ["prep.server.ts", "gameplan.ts", "event-timeline.ts", "prep-checklist.ts", "opportunities.ts"])
       expect(readFileSync(`src/lib/competition/${f}`, "utf8")).not.toMatch(/callModel|askRoute|stagedCall/);
+    const handling=readFileSync("src/lib/competition/handling.functions.ts","utf8");
+    const start=handling.indexOf("export const draftCompetitionCuesFn");
+    const end=handling.indexOf("export const reviewCompetitionPrepLiftFn",start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    expect(handling.slice(0,start)+handling.slice(end)).not.toMatch(/callModel|askRoute|stagedCall/);
+    const draft=handling.slice(start,end);
+    expect(draft).toMatch(/method:\s*"POST"/);
+    expect(draft).toContain("staffRole");
+    expect(draft).toContain("reachCompetition");
+    expect(draft).toContain("requireClientAiConsent");
+    expect(draft).not.toMatch(/insertVersion|\.upsert\(|\.update\(/);
+    const editor=readFileSync("src/components/competition/prep/gameplan-editor.tsx","utf8");
+    expect(editor).toContain("onClick={()=>void organizeCues()}");
   });
 });
 
