@@ -296,7 +296,7 @@ export function FilmCamera({
       } else if ("sound" in next) saveFilmSettings({ ...readFilmSettings(), sound: s.sound });
       return s;
     });
-    if (purpose && ("quality" in next || "fps" in next || "grid" in next || "facing" in next))
+    if (purpose && ("quality" in next || "fps" in next || (!socialCamera && "grid" in next) || "facing" in next))
       saveCs((c) => ({
         ...c,
         ...(next.quality ? { quality: next.quality } : {}),
@@ -1169,12 +1169,12 @@ export function FilmCamera({
             <button
               type="button"
               onClick={() => { if (!panel) hideAudioHint(); setGuidePanel(false); setPanel((o) => !o); }}
-              className="inline-flex h-9 items-center rounded-full bg-black/40 px-3 text-[13px] font-semibold tabular-nums active:scale-95"
+              className={cn("inline-flex h-9 items-center rounded-full bg-black/40 px-3 text-[13px] font-semibold tabular-nums active:scale-95", socialCamera && "min-w-0 px-2")}
               aria-label={`Camera settings: ${purpose ? `${CAPTURE_RATIO_LABEL[ratio]}, ` : ""}${label || FILM_QUALITIES[shown.quality].label}`}
               aria-expanded={panel}
               data-film-quality
             >
-              {purpose && <span className="mr-1.5">{CAPTURE_RATIO_LABEL[ratio]} ·</span>}
+              {purpose && <span className={cn("mr-1.5", socialCamera && "hidden min-[420px]:inline truncate")}>{CAPTURE_RATIO_LABEL[ratio]} ·</span>}
               {cs.timer > 0 && purpose && <Timer className="mr-1 h-3.5 w-3.5" aria-hidden />}
               {label || `${FILM_QUALITIES[shown.quality].label} · ${shown.fps}`}
               <ChevronDown className={cn("ml-1 h-3.5 w-3.5 transition-transform", panel && "rotate-180")} aria-hidden />
