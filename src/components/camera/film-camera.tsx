@@ -198,6 +198,24 @@ export function FilmCamera({
   const audioHintOpened = useRef(false);
 
   const videoRef = useRef<HTMLVideoElement>(null);
+  const [box, setBox] = useState<Size>({ w: 0, h: 0 });
+  const [previewSize, setPreviewSize] = useState<Size | null>(null);
+  // WebKit can retain a stale object-fit surface after backgrounding. Measure the
+  // real video and its container separately, then lay out the workout picture explicitly.
+  const syncPreview = useCallback(() => {
+    const v = videoRef.current;
+    const el = v?.parentElement;
+    if (el && el.clientWidth > 0 && el.clientHeight > 0) {
+      const w = el.clientWidth, h = el.clientHeight;
+      setBox((prev) => prev.w === w && prev.h === h ? prev : { w, h });
+    }
+    if (v && v.videoWidth > 0 && v.videoHeight > 0) {
+      const w = v.videoWidth, h = v.videoHeight;
+      setPreviewSize((prev) => prev?.w === w && prev.h === h ? prev : { w, h });
+    }
+  }, []);
+  const statusRef = useRef(status);
+  statusRef.current = status;
   const streamRef = useRef<MediaStream | null>(null);
   const recRef = useRef<Rec | null>(null);
   const startingRef = useRef(false);
@@ -307,6 +325,7 @@ export function FilmCamera({
     }
     // one camera at a time: a phone won't open a second while the first is held
     stopStream();
+    setPreviewSize(null);
     setStatus("starting");
     setTorch(false);
     setZoom(null);
@@ -453,17 +472,57 @@ export function FilmCamera({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings.quality, settings.fps, facing, lensId, attempt]);
 
-  // Back from another app: a camera the system stopped starts again.
+  // Back from another app: recover the preview without replacing a live recorder's stream.
   useEffect(() => {
+    let frame = 0;
+    let settle = 0;
+    const cancelRefresh = () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(settle);
+      frame = 0;
+      settle = 0;
+    };
+    const refresh = () => {
+      if (document.visibilityState !== "visible") return;
+      syncPreview();
+      const v = videoRef.current;
+      const stream = streamRef.current;
+      if (v && stream?.getVideoTracks().some((t) => t.readyState === "live")) {
+        if (v.srcObject !== stream) v.srcObject = stream;
+        if (v.paused) void v.play().catch(() => undefined);
+      }
+    };
     const wake = () => {
+      cancelRefresh();
       if (document.visibilityState !== "visible") return;
       const t = track();
-      if (!t || t.readyState === "ended") setAttempt((n) => n + 1);
-      else if (videoRef.current?.paused) void videoRef.current.play().catch(() => undefined);
+      if (!t || t.readyState === "ended") {
+        // Startup and the existing ended handler own stream acquisition. Do not
+        // interrupt an active recorder or launch a duplicate camera request.
+        if (!recRef.current && !startingRef.current && statusRef.current !== "starting") {
+          setAttempt((n) => n + 1);
+        }
+      } else if (videoRef.current?.paused) {
+        void videoRef.current.play().catch(() => undefined);
+      }
+      if (!purpose) {
+        refresh();
+        // iOS may restore the viewport and video metadata on separate frames.
+        frame = requestAnimationFrame(() => {
+          refresh();
+          frame = requestAnimationFrame(refresh);
+        });
+        settle = window.setTimeout(refresh, 250);
+      }
     };
     document.addEventListener("visibilitychange", wake);
-    return () => document.removeEventListener("visibilitychange", wake);
-  }, []);
+    if (!purpose) window.addEventListener("pageshow", wake);
+    return () => {
+      cancelRefresh();
+      document.removeEventListener("visibilitychange", wake);
+      if (!purpose) window.removeEventListener("pageshow", wake);
+    };
+  }, [purpose, syncPreview]);
 
   // Closing: everything off (a recording still going is thrown away).
   useEffect(
@@ -717,21 +776,26 @@ export function FilmCamera({
   };
 
   /* ---- the capture camera: photos, hold to film, focus, the guide, the level, the timer ---- */
-  const [box, setBox] = useState<Size>({ w: 0, h: 0 });
   useEffect(() => {
     const el = videoRef.current?.parentElement;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(([e]) => setBox({ w: e.contentRect.width, h: e.contentRect.height }));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+    if (!el) return;
+    syncPreview();
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(syncPreview);
+    ro?.observe(el);
+    window.addEventListener("resize", syncPreview);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", syncPreview);
+    };
+  }, [syncPreview]);
   const picture: Size | null = actual?.width && actual?.height ? { w: actual.width, h: actual.height } : null;
   const guideAspect = purpose && ratio !== "screen" && ratio !== "original" ? ratioValue(ratio, { screen: box, picture }) : null;
   const guide = guideRect(box, guideAspect);
-  // Use the existing object-contain image bounds, without changing the video element or its container.
-  const vw = videoRef.current?.videoWidth || picture?.w || 0;
-  const vh = videoRef.current?.videoHeight || picture?.h || 0;
+  // Keep the whole uncropped frame and use the same bounds for the preview and guides.
+  const vw = previewSize?.w || picture?.w || 0;
+  const vh = previewSize?.h || picture?.h || 0;
   const workoutGuide = guideRect(box, vw && vh ? vw / vh : null);
+  const explicitWorkoutPreview = !purpose && previewSize != null && workoutGuide.w > 0 && workoutGuide.h > 0;
   const [flash, setFlash] = useState(false);
   const [whiteout, setWhiteout] = useState(false);
   const [count, setCount] = useState<number | null>(null);
@@ -981,12 +1045,14 @@ export function FilmCamera({
     >
       <video
         ref={videoRef}
-        className={cn("absolute inset-0 h-full w-full", purpose ? "object-cover" : "object-contain", purpose && facing === "user" && "-scale-x-100")}
+        className={cn("absolute", explicitWorkoutPreview ? "object-fill" : "inset-0 h-full w-full", !explicitWorkoutPreview && (purpose ? "object-cover" : "object-contain"), purpose && facing === "user" && "-scale-x-100")}
+        style={explicitWorkoutPreview ? { left: workoutGuide.x, top: workoutGuide.y, width: workoutGuide.w, height: workoutGuide.h, transform: "translateZ(0)" } : undefined}
         data-film-preview={purpose ? "cover" : "whole"}
         muted
         playsInline
         autoPlay
-        onResize={() => setActual(track()?.getSettings?.() ?? null)}
+        onLoadedMetadata={syncPreview}
+        onResize={() => { syncPreview(); setActual(track()?.getSettings?.() ?? null); }}
       />
       {/* the capture ratio's guide: what's outside it is dimmed (Full screen and Original: nothing) */}
       {purpose && status === "live" && guideAspect != null && (guide.y > 1 || guide.x > 1) && (
