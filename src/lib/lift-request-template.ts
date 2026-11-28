@@ -9,7 +9,7 @@ export const LIFT_REQUEST_TEMPLATES = {
   custom: { title: "Lift Request", instructions: "", items: [] },
 } as const;
 export type LiftRequestTemplate = keyof typeof LIFT_REQUEST_TEMPLATES;
-export const LIFT_REQUEST_GUIDANCE = "Open each requested lift, upload a video or select an existing logged lift, then fill in the details you know. Missing a video or unsure of a detail? Leave it blank. Submit what you have and return to update it later. Do not perform new lifts just to complete this request.";
+export const LIFT_REQUEST_GUIDANCE = "Open each requested lift and upload footage from your phone or wherever you saved it. If you already have a lift in JF Effect, you can select it instead. Fill in the details you know. Missing a video or unsure of a detail? Leave it blank. Submit what you have and return to update it later. Do not perform new lifts just to complete this request.";
 const LIFT_HINTS: Record<string,string> = {
   "Heaviest lift":"Your highest successfully completed weight during this prep.",
   "2nd heaviest lift":"Your next heaviest completed lift, separate from the first.",
@@ -47,6 +47,11 @@ export function makeLiftDraft(template: LiftRequestTemplate, id: () => string = 
       id: id(), exercise, items: preset.items.map(title => ({ id: id(), title, instructions: "" })),
     })),
   };
+}
+/** A request can also be shared with an athlete who trains elsewhere. No account or private link is included in this text. */
+export function liftRequestShareText(draft:LiftRequestDraft):string {
+  const error=validateLiftDraft(draft);if(error)throw new Error(error);
+  return [draft.title.trim(),draft.instructions.trim(),...draft.groups.filter(g=>g.items.length).map(g=>g.exercise.trim()+":\n"+g.items.map(i=>"- "+i.title.trim()+[liftRequestHint(i.title),i.instructions.trim()].filter(Boolean).map(h=>"\n  "+h).join("")).join("\n")),"For each lift, send me the video if available, weight (kg or lb), reps, RPE if known, date and any useful notes. Footage from any training app, your camera roll or another coach is fine. Send whatever you have now and add the rest later. No need to record or perform new lifts."].filter(Boolean).join("\n\n");
 }
 export function liftRequestCount(draft: LiftRequestDraft): number {
   return draft.groups.reduce((sum, group) => sum + group.items.length, 0);
