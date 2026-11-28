@@ -42,14 +42,28 @@ describe("workout camera preferences", () => {
     expect(levelAngle(9.8, 0)).toBe(0);
     expect(Math.abs(levelAngle(1, -9.8)!)).toBeGreaterThan(1.5);
   });
-  it("uses contained video bounds with no change to the preview itself", () => {
+  it("uses explicit uncropped preview bounds shared by the framing guides", () => {
     expect(guideRect({ w: 400, h: 800 }, 16 / 9)).toEqual({ x: 0, y: 287.5, w: 400, h: 225 });
     const cam = readFileSync("src/components/camera/film-camera.tsx", "utf8");
+    expect(guideRect({ w: 400, h: 800 }, 9 / 16)).toEqual({ x: 0, y: (800 - 400 * 16 / 9) / 2, w: 400, h: 400 * 16 / 9 });
+    expect(guideRect({ w: 720, h: 1280 }, 9 / 16)).toEqual({ x: 0, y: 0, w: 720, h: 1280 });
     expect(cam).toContain('purpose ? "object-cover" : "object-contain"');
+    expect(cam).toContain('explicitWorkoutPreview ? "object-fill"');
+    expect(cam).toContain('width: workoutGuide.w, height: workoutGuide.h');
+    expect(cam).toContain('onLoadedMetadata={syncPreview}');
     expect(cam).toContain('data-workout-camera-guides');
     expect(cam).toContain('pointer-events-none absolute');
     expect(cam).toContain('workoutLevel && !recording && <WorkoutCameraLevel');
     expect(cam).toContain('data-workout-camera-settings');
     expect(cam).toContain('data-workout-camera-menu');
+  });
+  it("refreshes the same live stream on foreground restoration without reopening a recording", () => {
+    const cam = readFileSync("src/components/camera/film-camera.tsx", "utf8");
+    expect(cam).toContain('document.addEventListener("visibilitychange", wake)');
+    expect(cam).toContain('window.addEventListener("pageshow", wake)');
+    expect(cam).toContain('if (v.srcObject !== stream) v.srcObject = stream');
+    expect(cam).toContain('!recRef.current && !startingRef.current && statusRef.current !== "starting"');
+    expect(cam).toContain('window.removeEventListener("pageshow", wake)');
+    expect(cam).toContain('cancelAnimationFrame(frame)');
   });
 });
