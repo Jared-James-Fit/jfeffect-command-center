@@ -5,7 +5,7 @@ import { ChevronDown, Grid3x3, Images, Mic, MicOff, RefreshCcw, Ruler, Settings,
 import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/lib/auth";
 import { WorkoutCameraLevel } from "./workout-camera-level";
-import { motionPermissionRequest, requestWorkoutLevelPermission } from "@/lib/camera/workout-level-permission";
+import { motionPermissionRequest, requestWorkoutLevelPermission, watchWorkoutLevelGesture } from "@/lib/camera/workout-level-permission";
 import { readWorkoutCameraPreferences, saveWorkoutCameraPreferences, saveCameraTools, type WorkoutCameraPreferences } from "@/lib/camera/workout-camera-preferences";
 import { cn } from "@/lib/utils";
 import { baseMediaType } from "@/lib/community";
@@ -230,6 +230,11 @@ export function FilmCamera({
   settingsRef.current = settings;
 
   const recording = recordingAt != null;
+  useEffect(() => {
+    if (!framingTools || !workoutLevel || motionSeen || status !== "live" || recording) return;
+    const root = videoRef.current?.closest<HTMLElement>("[data-film-camera]");
+    if (root) return watchWorkoutLevelGesture(root);
+  }, [framingTools, workoutLevel, motionSeen, status, recording]);
   const hideAudioHint = useCallback(() => {
     if (audioHintTimer.current) clearTimeout(audioHintTimer.current);
     audioHintTimer.current = null;

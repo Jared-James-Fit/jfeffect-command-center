@@ -215,8 +215,8 @@ export function ShareWorkoutButton({
   const beginStory = (how: "tap" | "post" | "swipe" = "tap") => {
     if (previewOnly) return void toast.message(PREVIEW_ONLY_MESSAGE);
     // the studio's camera asked for in this tap, so a camera already allowed opens without asking again
-    primeCamera(studioCameraAsk("environment"));
     primeWorkoutLevel(user?.id);
+    primeCamera(studioCameraAsk("environment"));
     preloadStudio();
     setCamVia(how === "post" ? { entry: "fade", from: "post" } : { entry: how === "swipe" ? "none" : "slide", from: null });
     reset();

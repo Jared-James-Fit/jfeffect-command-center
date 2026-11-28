@@ -53,8 +53,8 @@ export function useFilmCamera({ maxSeconds, title, onClip, onLibrary, purpose, o
     if (!canFilmInApp()) return false;
     // the camera asked for in this tap, so a camera already allowed opens without asking again (camera-prime.ts)
     // (a selfie camera, a profile photo's, isn't primed: the back camera would open first)
-    if (!purpose || PURPOSES[purpose].facing === "environment") primeCamera();
     if (!purpose || purpose === "post" || purpose === "story") primeWorkoutLevel(user?.id);
+    if (!purpose || PURPOSES[purpose].facing === "environment") primeCamera();
     if (Cam) {
       setOpen(true);
       return true;
