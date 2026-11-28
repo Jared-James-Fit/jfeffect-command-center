@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { makeLiftDraft, liftRequestCount, liftRequestQuestions, validateLiftDraft, liftRequestHint, LIFT_REQUEST_GUIDANCE, liftRequestShareText } from "@/lib/lift-request-template";
+import { makeLiftDraft, liftRequestCount, liftRequestQuestions, validateLiftDraft, liftRequestHint, LIFT_REQUEST_GUIDANCE, FINAL_PREP_INSTRUCTIONS, liftRequestInstructions, liftRequestShareText } from "@/lib/lift-request-template";
 const ids = () => { let i=0; return ()=>String(++i); };
 describe("lift request draft",()=>{
   it("creates twelve optional lift groups with private native video fields",()=>{
@@ -13,13 +13,19 @@ describe("lift request draft",()=>{
   });
   it("gives athletes specific lift choices and instructions",()=>{
     const d=makeLiftDraft("final",ids());
-    expect(d.instructions).toContain("ranked by weight (not RPE)");
+    expect(d.instructions).toBe(FINAL_PREP_INSTRUCTIONS);
     expect(d.groups[0].items.map(i=>i.title)).toEqual(["Heaviest lift","2nd heaviest lift","3rd heaviest lift","Final warm-up before heaviest lift"]);
     expect(d.groups.every(g=>g.items.every(i=>!!liftRequestHint(i.title)))).toBe(true);
     expect(liftRequestHint("Final warm-up before heaviest lift")).toContain("immediately before");
-    expect(LIFT_REQUEST_GUIDANCE).toContain("Do not perform new lifts");
+    expect(LIFT_REQUEST_GUIDANCE).toContain("You can submit an incomplete form");
     expect(liftRequestHint("1st heaviest of prep")).toBeTruthy();
     expect(liftRequestHint("custom title")).toBe("");
+  });
+  it("shows the approved instructions once and preserves custom wording",()=>{
+    expect(liftRequestInstructions(FINAL_PREP_INSTRUCTIONS)).toBe(FINAL_PREP_INSTRUCTIONS);
+    expect(liftRequestInstructions("Share your three heaviest successfully completed lifts from this competition prep, ranked by weight (not RPE), for each exercise. Choose three separate lifts and include the final warm-up before your heaviest lift. This helps your coach review technique, strength and potential competition attempts.")).toBe(FINAL_PREP_INSTRUCTIONS);
+    expect(liftRequestInstructions("Send your last heavy single.")).toBe("Send your last heavy single.\n\n"+LIFT_REQUEST_GUIDANCE);
+    expect(liftRequestInstructions(null)).toBe(LIFT_REQUEST_GUIDANCE);
   });
   it("shares readable requests with athletes outside the app",()=>{const d=makeLiftDraft("final",ids());const text=liftRequestShareText(d);expect(text).toContain("Squat:");expect(text).toContain("Bench Press:");expect(text).toContain("Deadlift:");expect(text).toContain("another coach");expect(text).toContain("No need to record or perform new lifts");expect(text).not.toContain("/portal/");});
   it("does not accept an empty or unnamed request",()=>{
