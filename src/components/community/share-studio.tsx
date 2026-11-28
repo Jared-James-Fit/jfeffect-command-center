@@ -592,33 +592,51 @@ export function ShareStudio({
   // camera (the shutter and looks sit over its foot, the bar under it); a
   // screen too short for that (a laptop) fits it. Editing, the frame is the
   // post's own shape (below), so what you see is what you share.
-  useEffect(() => {
-    if (!area || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(([e]) => setAreaSize({ w: e.contentRect.width, h: e.contentRect.height }));
+  useLayoutEffect(() => {
+    if (!area) return;
+    // Measure before paint; a newly opened camera must not show the previous
+    // (controls-under) area's smaller dimensions for its first frame.
+    const measure = () => {
+      const css = getComputedStyle(area);
+      setAreaSize({
+        w: Math.max(0, area.clientWidth - (parseFloat(css.paddingLeft) || 0) - (parseFloat(css.paddingRight) || 0)),
+        h: Math.max(0, area.clientHeight - (parseFloat(css.paddingTop) || 0) - (parseFloat(css.paddingBottom) || 0)),
+      });
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
     ro.observe(area);
     return () => ro.disconnect();
-  }, [area]);
+  }, [area, open]);
   // the whole screen and the bar under the camera: full screen when the camera fits above the bar
   // (every recent phone); a shorter one (an SE, a laptop) keeps the camera above the controls
   const [screenEl, setScreenEl] = useState<HTMLDivElement | null>(null);
   const [screenSize, setScreenSize] = useState({ w: 0, h: 0, top: 0 });
   const [barEl, setBarEl] = useState<HTMLDivElement | null>(null);
   const [barH, setBarH] = useState(0);
-  useEffect(() => {
-    if (!screenEl || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(([e]) => {
-      const top = area ? parseFloat(getComputedStyle(area).paddingTop) || 0 : 0;
-      setScreenSize({ w: e.contentRect.width, h: e.contentRect.height, top });
-    });
+  useLayoutEffect(() => {
+    if (!screenEl || !area) return;
+    const measure = () => {
+      const top = parseFloat(getComputedStyle(area).paddingTop) || 0;
+      // client dimensions are layout dimensions, not affected by the swipe's transform.
+      setScreenSize({ w: screenEl.clientWidth, h: screenEl.clientHeight, top });
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
     ro.observe(screenEl);
     return () => ro.disconnect();
-  }, [screenEl, area]);
-  useEffect(() => {
-    if (!barEl || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(([e]) => setBarH(e.borderBoxSize?.[0]?.blockSize ?? e.contentRect.height));
+  }, [screenEl, area, open]);
+  useLayoutEffect(() => {
+    if (!barEl) return;
+    const measure = () => setBarH(barEl.offsetHeight);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
     ro.observe(barEl);
     return () => ro.disconnect();
-  }, [barEl]);
+  }, [barEl, open]);
   const measured = areaSize.w > 0 && screenSize.w > 0 && barH > 0;
   const fullScreen = phase === "shoot" && screenSize.w > 0 && barH > 0 && screenSize.h - screenSize.top - (screenSize.w * CARD_H) / CARD_W >= barH - 2;
   // The chip's room (a lock in's, a workout's): once any filter in this open has one, it stays, empty or not, so
@@ -666,9 +684,11 @@ export function ShareStudio({
   const trimClip = story ? (clip0?.video && clip0.status !== "error" ? clip0 : null) : coverClip;
   const boxAspect = phase === "shoot" ? CARD_W / CARD_H : frameAspect;
   const box = useMemo(() => {
-    const w = fullScreen ? areaSize.w : Math.min(areaSize.w, areaSize.h * boxAspect);
+    // In full-screen mode the dialog is the source of truth, not the flex
+    // area that is still reflowing as the controls move over the preview.
+    const w = fullScreen ? screenSize.w : Math.min(areaSize.w, areaSize.h * boxAspect);
     return { w: Math.floor(w), h: Math.floor(w / boxAspect) };
-  }, [areaSize, fullScreen, boxAspect]);
+  }, [areaSize, screenSize.w, fullScreen, boxAspect]);
   // a post on the camera: the part of it the post's shape keeps (the rest is dimmed), what the photo starts framed as;
   // at 9:16 (where a post starts) that's the whole camera
   const guideAspect = story ? STORY_ASPECT : cardPost ? (cardShape === "portrait" ? FEED_CARD_ASPECT : STORY_ASPECT) : POST_ASPECTS[aspect];
@@ -1898,6 +1918,7 @@ export function ShareStudio({
         // on a phone the camera is the whole screen; its dim would only darken the feed it pushes aside
         overlayStyle={phone ? { opacity: 0 } : leaving ? { opacity: 0, transition: `opacity ${LEAVE_MS}ms ease-out` } : undefined}
         data-share-studio={kind}
+        data-camera-handoff={phase !== "shoot" || (measured && box.w > 0 && box.h > 0) ? (phase !== "shoot" || status !== "starting" ? "ready" : "layout") : undefined}
         className="fixed inset-0 left-0 top-0 flex h-[100dvh] max-h-none w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-black p-0 text-white dark:bg-black sm:left-1/2 sm:top-1/2 sm:h-[min(96dvh,920px)] sm:max-w-[480px] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-[28px] outline-none [&>button]:hidden"
         onOpenAutoFocus={(e) => e.preventDefault()}
       >
