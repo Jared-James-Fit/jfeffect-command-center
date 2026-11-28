@@ -326,6 +326,7 @@ export function FilmCamera({
     // one camera at a time: a phone won't open a second while the first is held
     stopStream();
     setPreviewSize(null);
+    statusRef.current = "starting";
     setStatus("starting");
     setTorch(false);
     setZoom(null);
@@ -456,7 +457,11 @@ export function FilmCamera({
       t?.addEventListener("ended", () => {
         if (streamRef.current !== stream) return;
         if (recRef.current) stopRecording(true);
-        if (document.visibilityState === "visible") setAttempt((n) => n + 1);
+        if (document.visibilityState === "visible") {
+          if (!purpose && statusRef.current === "starting") return;
+          if (!purpose) statusRef.current = "starting";
+          setAttempt((n) => n + 1);
+        }
       });
       // the lenses have names once the camera's allowed
       try {
@@ -496,16 +501,21 @@ export function FilmCamera({
       cancelRefresh();
       if (document.visibilityState !== "visible") return;
       const t = track();
+      if (purpose) {
+        // Leave the photo/Crew camera's existing recovery behavior unchanged.
+        if (!t || t.readyState === "ended") setAttempt((n) => n + 1);
+        else if (videoRef.current?.paused) void videoRef.current.play().catch(() => undefined);
+        return;
+      }
       if (!t || t.readyState === "ended") {
         // Startup and the existing ended handler own stream acquisition. Do not
         // interrupt an active recorder or launch a duplicate camera request.
         if (!recRef.current && !startingRef.current && statusRef.current !== "starting") {
+          statusRef.current = "starting";
           setAttempt((n) => n + 1);
         }
-      } else if (videoRef.current?.paused) {
-        void videoRef.current.play().catch(() => undefined);
       }
-      if (!purpose) {
+      {
         refresh();
         // iOS may restore the viewport and video metadata on separate frames.
         frame = requestAnimationFrame(() => {
