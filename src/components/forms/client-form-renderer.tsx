@@ -5,7 +5,9 @@ import { useNavigate, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { askedQuestions } from "@/lib/coaching-sessions/questionnaire";
 import { supabase } from "@/integrations/supabase/client";
-import { usePortalUserId } from "@/lib/client-impersonation";
+import { useClientImpersonation, usePortalUserId } from "@/lib/client-impersonation";
+import { useAuth } from "@/lib/auth";
+import { povEditing } from "@/lib/pov/pov-store";
 import { PageHeader } from "@/components/app-shell";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -57,6 +59,8 @@ import type { UnitValue } from "@/lib/form-prefill";
 export type ClientFormRendererProps = {
   /** Form to render. */
   formId: string;
+  /** Exact recipient of a message form. */
+  clientId?: string;
   /** True when hosted inside a sheet/modal — hides the page chrome. */
   embedded?: boolean;
   /** Called instead of navigating back when embedded. */
@@ -64,6 +68,7 @@ export type ClientFormRendererProps = {
 };
 
 const NO_ANSWERS: NfAnswer[] = [];
+const NO_QUESTIONS: NfQuestion[] = [];
 
 /** A number asked in a unit (bodyweight in lb or kg): `validation.units`. */
 function questionUnits(q: NfQuestion): Array<"kg" | "lb"> | null {
@@ -77,8 +82,12 @@ function isUnitValue(v: unknown): v is UnitValue {
 }
 const todayLocal = () => new Date().toLocaleDateString("en-CA");
 
-export function ClientFormRenderer({ formId, embedded = false, onClose }: ClientFormRendererProps) {
+export function ClientFormRenderer({ formId, clientId, embedded = false, onClose }: ClientFormRendererProps) {
   const portalUserId = usePortalUserId();
+  const { loading: authLoading } = useAuth();
+  const { client: povClient, isImpersonating } = useClientImpersonation();
+  const previewOnly = isImpersonating && !povEditing(povClient?.pov ?? null);
+  const targetClientId = clientId ?? povClient?.id;
   const navigate = useNavigate();
   const qc = useQueryClient();
   const closeOrBack = () => {
@@ -86,48 +95,57 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
     else navigate({ to: "/portal/messages" });
   };
 
-  const { data: client } = useQuery({
-    queryKey: ["my-client", portalUserId],
+  const clientQuery = useQuery({
+    queryKey: ["form-client", portalUserId, targetClientId],
     enabled: !!portalUserId,
     queryFn: async () => {
-      const { data } = await supabase
-        .from("clients")
+      let query = supabase.from("clients")
         .select("id, user_id, full_name, first_name, last_name, email")
-        .eq("user_id", portalUserId!)
-        .maybeSingle();
+        .eq("user_id", portalUserId!).eq("archived", false);
+      if (targetClientId) query = query.eq("id", targetClientId);
+      const { data, error } = await query.maybeSingle();
+      if (error) throw error;
       return data;
     },
+    retry: 1,
   });
+  const client = clientQuery.data;
 
-  const { data: accessibleForms = [], isFetched: formsFetched } = useQuery({
+  const formsQuery = useQuery({
     queryKey: ["nf-forms-for-client", client?.id],
     enabled: !!client?.id,
     queryFn: () => listFormsForClient(client!.id),
+    refetchOnMount: "always", retry: 1,
   });
+  const { data: accessibleForms = [], isSuccess: formsFetched } = formsQuery;
   const form = useMemo<NfForm | undefined>(() => accessibleForms.find((item) => item.id === formId), [accessibleForms, formId]);
 
-  const { data: allQuestions = [] } = useQuery({
+  const questionsQuery = useQuery({
     queryKey: ["nf-questions", formId],
     queryFn: () => listQuestions(formId),
-    enabled: !!form && form.kind !== "external",
+    enabled: !!form && form.kind !== "external", retry: 1,
   });
+  const allQuestions = questionsQuery.data ?? NO_QUESTIONS;
   // A send can ask only some of a form's questions (a coaching session's pre-call
   // questions: the assignment's settings.ask_keys, coaching-sessions/questionnaire.ts).
   const keyed = useMemo(() => allQuestions.some((q) => typeof (q.validation as any)?.session_key === "string"), [allQuestions]);
-  const { data: askKeys, isFetched: askKeysFetched } = useQuery({
+  const askQuery = useQuery({
     queryKey: ["nf-assignment-ask-keys-v2", formId, client?.id],
     enabled: !!client?.id && keyed,
     queryFn: async () => {
-      const { data } = await (supabase as any)
+      const { data, error } = await (supabase as any)
         .from("nf_assignments")
         .select("settings")
         .eq("form_id", formId)
         .eq("client_id", client!.id)
         .maybeSingle();
+      if (error) throw error;
       const st = (data?.settings ?? {}) as any;
       return st.ask_keys ? { keys: st.ask_keys as string[], labels: (st.ask_labels ?? null) as Record<string, string> | null } : null;
     },
+    refetchOnMount: "always", retry: 1,
   });
+  const { data: askKeys, isSuccess: askKeysFetched } = askQuery;
   const questions = useMemo(() => askedQuestions(allQuestions, askKeys?.keys ?? null, askKeys?.labels ?? null), [allQuestions, askKeys]);
   const waitingOnAsk = keyed && !askKeysFetched;
 
@@ -140,25 +158,29 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
     queryFn: () => loadPrefillProfile(client!.id, (client as any)?.user_id ?? portalUserId, formId, new Set(prefillQs.map((q) => questionPrefill(q)!))),
   });
 
-  const { data: submission } = useQuery({
-    queryKey: ["nf-current-submission", formId, client?.id],
+  const submissionQuery = useQuery({
+    queryKey: previewOnly ? ["nf-current-submission", formId, client?.id, "preview"] : ["nf-current-submission", formId, client?.id],
     enabled: !!form && !!client?.id,
-    queryFn: () => getOrCreateCurrentSubmission(form!, client!.id),
+    queryFn: () => getOrCreateCurrentSubmission(form!, client!.id, previewOnly),
+    retry: false, refetchOnMount: "always",
   });
+  const submission = submissionQuery.data;
 
   // NB: no `= []` default here — a fresh array every render re-fires the
   // effect below (setLocal) forever ("Maximum update depth exceeded").
-  const { data: answersData } = useQuery({
+  const answersQuery = useQuery({
     queryKey: ["nf-answers", submission?.id],
     enabled: !!submission?.id,
-    queryFn: () => listAnswers(submission!.id),
+    queryFn: () => listAnswers(submission!.id), retry: 1,
   });
+  const answersData = answersQuery.data;
 
-  const { data: files = [] } = useQuery({
+  const filesQuery = useQuery({
     queryKey: ["nf-files", submission?.id],
     enabled: !!submission?.id,
-    queryFn: () => listFiles(submission!.id),
+    queryFn: () => listFiles(submission!.id), retry: 1,
   });
+  const files = filesQuery.data ?? [];
 
   const { data: review } = useQuery({
     queryKey: ["nf-review", submission?.id],
@@ -196,8 +218,8 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
   }, [answersRaw]);
 
   // A form the coach lets them keep updating (a meet checklist) stays open after it's sent.
-  const updating = !!submission && submission.status !== "in_progress" && !!form?.allow_updates;
-  const readOnly = !!submission && submission.status !== "in_progress" && !form?.allow_updates;
+  const updating = !previewOnly && !!submission && submission.status !== "in_progress" && !!form?.allow_updates;
+  const readOnly = previewOnly || (!!submission && submission.status !== "in_progress" && !form?.allow_updates);
 
   // Typed answers save a beat after the last key (and when the box is left),
   // and each question's writes go one at a time, so an older keystroke can
@@ -238,7 +260,7 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
     return next;
   }
   function saveAnswer(q: NfQuestion, raw: any, opts: { defer?: boolean } = {}) {
-    if (!submission) return;
+    if (!submission || previewOnly) return;
     setLocal((s) => ({ ...s, [q.id]: raw }));
     setFlagged((f) => (f.has(q.id) ? new Set([...f].filter((id) => id !== q.id)) : f));
     if (readOnly) return;
@@ -324,7 +346,7 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
   const seeded = useRef(new Set<string>());
   const [carried, setCarried] = useState(false);
   useEffect(() => {
-    if (!submission || submission.status !== "in_progress" || !answersData) return;
+    if (previewOnly || !submission || submission.status !== "in_progress" || !answersData) return;
     if (prefillQs.length && !prefillFetched) return;
     if (rememberQs.length && !lastFetched) return;
     let any = false;
@@ -342,7 +364,7 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
     if (any) setCarried(true);
     // saveAnswer is recreated each render; the inputs below decide when to seed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [submission, answersData, prefillProfile, prefillFetched, lastAnswers, lastFetched, questions, prefillQs, rememberQs, answersMap]);
+  }, [previewOnly, submission, answersData, prefillProfile, prefillFetched, lastAnswers, lastFetched, questions, prefillQs, rememberQs, answersMap]);
 
   const [busyQ, setBusyQ] = useState<Record<string, "uploading" | "removing" | "replacing" | undefined>>({});
 
@@ -428,7 +450,7 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
   }
 
   async function handleSubmit() {
-    if (!submission) return;
+    if (!submission || readOnly) return;
     const visible = questions.filter((q) => shouldShowQuestion(q, liveAnswers));
     const missing = visible.filter((q) => q.required && !answeredNow(q));
     const off = visible.filter((q) => q.question_type === "number" && numberIssue(q, local[q.id]));
@@ -478,7 +500,42 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
     qc.invalidateQueries({ queryKey: ["nf-submissions-for-client", client?.id] });
   }
 
-  if (client?.id && formsFetched && !form) {
+  const loadFailed = clientQuery.isError || formsQuery.isError || submissionQuery.isError ||
+    questionsQuery.isError || askQuery.isError || answersQuery.isError || filesQuery.isError;
+  const noClient = !authLoading && (!portalUserId || (clientQuery.isSuccess && !client));
+  const loadingForm = !form || (!submission && !(previewOnly && submissionQuery.isSuccess)) ||
+    (form.kind !== "external" && !questionsQuery.isSuccess) || waitingOnAsk ||
+    (!!submission?.id && (!answersQuery.isSuccess || !filesQuery.isSuccess));
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    if (!loadingForm || loadFailed || noClient) return;
+    const timer = setTimeout(() => setSlow(true), 12000);
+    return () => clearTimeout(timer);
+  }, [formId, targetClientId, loadingForm, loadFailed, noClient]);
+
+  if (loadFailed || noClient) {
+    return (
+      <>
+        {!embedded && <PageHeader title="Form unavailable" backTo="/portal/messages" backLabel="Back to Messages" />}
+        <div className="mx-auto max-w-2xl p-4" role="alert">
+          <Card className="border-border bg-card p-5 text-sm">
+            <p className="font-semibold">Couldn't open this form</p>
+            <p className="mt-1 text-muted-foreground">{noClient ? "This form is not linked to your current account." : "Something went wrong while loading the form. Please try again."}</p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {!noClient && <Button onClick={() => {
+                for (const query of [clientQuery, formsQuery, questionsQuery, askQuery, submissionQuery, answersQuery, filesQuery]) {
+                  if (query.isError) void query.refetch();
+                }
+              }}>Try again</Button>}
+              <Button variant="outline" onClick={closeOrBack}>Back to Messages</Button>
+            </div>
+          </Card>
+        </div>
+      </>
+    );
+  }
+  if (client?.id && formsFetched && !formsQuery.isFetching && !form) {
     return (
       <>
         {!embedded && (
@@ -498,15 +555,23 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
     );
   }
 
-  if (!form || !submission || waitingOnAsk) {
+  if (loadingForm || !form) {
     return (
-      <div className="grid min-h-[60vh] place-items-center">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+      <div className="grid min-h-[60vh] place-items-center" role="status">
+        {slow ? (
+          <div className="space-y-3 text-center text-sm text-muted-foreground">
+            <p>This form is taking longer than expected.</p>
+            <Button variant="outline" onClick={closeOrBack}>Back to Messages</Button>
+          </div>
+        ) : <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />}
       </div>
     );
   }
 
-  if (form.kind === "external") {
+  if (form.kind === "external" && previewOnly) {
+    return <Card className="p-4 text-sm text-muted-foreground">This external form is read-only in account preview.</Card>;
+  }
+  if (form.kind === "external" && submission) {
     return (
       <ExternalFormView
         form={form}
@@ -540,7 +605,7 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
     })
     .sort((a, b) => Number(b.critical) - Number(a.critical));
   const meet = form.form_type === MEET_CHECKLIST_FORM_TYPE ? meetFacts(questions, liveAnswers) : null;
-  const sent = submission.status !== "in_progress";
+  const sent = !!submission && submission.status !== "in_progress";
   // what Submit would stop on, in order: the end of the form offers the first one
   const stillMissing = shownQuestions.filter((q) => q.required && q.question_type !== "info" && !answeredNow(q));
   const numbered = shownQuestions.filter((x) => x.question_type !== "info" && x.question_type !== "checklist");
@@ -561,7 +626,7 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
           backTo="/portal/messages"
           backLabel="Back to Messages"
           title={form.title}
-          subtitle={submission.period_start ? `Week of ${submission.period_start}` : undefined}
+          subtitle={submission?.period_start ? `Week of ${submission.period_start}` : undefined}
           // while they're filling it in the progress line says where it stands; a status badge only once it's news
           actions={sent ? <Badge className={statusTone(submission.status) + " border"}>{statusLabel(submission.status)}</Badge> : undefined}
         />
@@ -572,6 +637,7 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
         // nothing fixed over the form: its end is the end of the page, clear of the tab bar or the sheet's edge
         style={{ paddingBottom: embedded ? "max(env(safe-area-inset-bottom), 1rem)" : "1.5rem" }}
       >
+        {previewOnly && <p className="rounded-xl bg-muted px-3.5 py-2.5 text-sm text-muted-foreground">Account preview · No answers will be saved.</p>}
         {review && (
           <Card className="border-emerald-500/30 bg-emerald-500/5 p-4">
             <div className="mb-2 text-xs font-bold uppercase tracking-wider text-emerald-600">
