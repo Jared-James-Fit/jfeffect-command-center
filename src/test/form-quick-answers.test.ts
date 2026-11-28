@@ -41,6 +41,24 @@ describe("numbers: a tap or the keypad, and a check before it's sent", () => {
     expect(numberIssue(q({}), "99999")).toBeNull();
   });
 
+  it("validates lift weights with either unit without blocking partial submissions", () => {
+    const load=q({units:["kg","lb"],min:0});
+    expect(numberIssue(load,{value:"250",unit:"kg"})).toBeNull();
+    expect(numberIssue(load,{value:"551.2",unit:"lb"})).toBeNull();
+    expect(numberIssue(load,{value:"",unit:"kg"})).toBeNull();
+    expect(numberIssue(load,{value:"-1",unit:"kg"})).toContain("at least 0 kg");
+    expect(numberIssue(load,{value:"abc",unit:"lb"})).toBe("Numbers only");
+    expect(numberIssue(load,{value:"100",unit:"stone"})).toBe("Choose a valid unit");
+    const rpe=q({min:0,max:10});
+    expect(numberIssue(rpe,"9.5")).toBeNull();
+    expect(numberIssue(rpe,"")).toBeNull();
+    expect(numberIssue(rpe,"10.5")).toContain("10 or less");
+    const form=read("src/components/forms/client-form-renderer.tsx");
+    expect(form).toContain("data-lift-primary-field");
+    expect(form).toContain("options={RPE_FULL_OPTIONS}");
+    expect(form).toContain("saveAnswer(q,v)");
+  });
+
   it("labels big quick numbers the way they're read", () => {
     expect(quickNumberLabel("10000")).toBe((10000).toLocaleString());
     expect(quickNumberLabel("5")).toBe("5");

@@ -9,7 +9,7 @@ export const LIFT_REQUEST_TEMPLATES = {
   custom: { title: "Lift Request", instructions: "", items: [] },
 } as const;
 export type LiftRequestTemplate = keyof typeof LIFT_REQUEST_TEMPLATES;
-export const LIFT_REQUEST_GUIDANCE = "Open each requested lift and upload footage from your phone or wherever you saved it. If you already have a lift in JF Effect, you can select it instead. Fill in the details you know. Missing a video or unsure of a detail? Leave it blank. Submit what you have and return to update it later. Do not perform new lifts just to complete this request.";
+export const LIFT_REQUEST_GUIDANCE = "Open each requested lift and upload footage from your phone or wherever you saved it. If you already have a lift in JF Effect, you can select it instead. Enter the weight lifted (kg or lb) and RPE (if known) for each lift. Add the reps and date if available. Missing a video or unsure of a detail? Leave it blank. Submit what you have and return to update it later. Do not perform new lifts just to complete this request.";
 const LIFT_HINTS: Record<string,string> = {
   "Heaviest lift":"Your highest successfully completed weight during this prep.",
   "2nd heaviest lift":"Your next heaviest completed lift, separate from the first.",
