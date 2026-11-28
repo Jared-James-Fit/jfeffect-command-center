@@ -24,7 +24,9 @@ export function readWorkoutCameraPreferences(uid: string | undefined, store: Pic
       // The old camera saved device-wide preferences. Adopt them once, not into every account.
       const owner = store?.getItem(MIGRATED);
       if (uid && (!owner || owner === uid) && store?.getItem(FILM_SETTINGS_KEY)) {
-        return { ...fallback, settings: readFilmSettings(store, touch) };
+        const legacy = JSON.parse(store.getItem(FILM_SETTINGS_KEY)!);
+        const film = readFilmSettings(store, touch);
+        return { ...fallback, settings: { ...film, grid: typeof legacy?.grid === "boolean" ? film.grid : true } };
       }
       return fallback;
     }
