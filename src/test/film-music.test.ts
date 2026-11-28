@@ -87,7 +87,8 @@ describe("the cameras keep the music playing by themselves", () => {
   });
 
   it("the Crew studio's held clips follow the same setting, read when the clip starts", () => {
-    expect(studio).toContain("withSound: () => readFilmSettings().sound,");
+    expect(studio).toContain("withSound: () => cameraToolsRef.current.sound,");
+    expect(studio).toContain("data-studio-camera-mic");
     expect(recorder).toContain("if (withSoundRef.current() && !micRefused()) {");
   });
 });
