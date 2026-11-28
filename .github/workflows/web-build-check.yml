@@ -51,5 +51,8 @@ jobs:
       - name: Run prep request regression tests
         run: npm test -- src/test/lift-request-template.test.ts src/test/lift-recorded-date.test.ts src/test/lift-request-send.test.ts src/test/form-quick-answers.test.ts
 
+      - name: Run camera framing, motion and audio regression tests
+        run: npm test -- src/test/crew-camera-tools.test.ts src/test/workout-camera-guides.test.ts src/test/workout-level-permission.test.ts src/test/film-music.test.ts src/test/crew-camera-framing.test.ts src/test/crew-create-flow.test.ts
+
       - name: Build production app
         run: npm run build
