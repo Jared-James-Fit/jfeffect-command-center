@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { groupLiftQuestions, liftQuestionMeta, liftRequestHint, liftRequestInstructions } from "@/lib/lift-request-template";
+import { groupLiftQuestions, liftQuestionMeta, liftRequestInstructions } from "@/lib/lift-request-template";
 import { ExistingLiftPicker } from "./existing-lift-picker";
 import { QuickValueSelect } from "@/components/workout-day/quick-value-select";
 import { RPE_FULL_OPTIONS } from "@/lib/workout-quick-select";
+import { displayedLoadOther } from "@/lib/dual-weight";
 
 const LIFT_RPE_MORE = Array.from({length:10},(_,i)=>i/2);
 import { readOriginalRecordingDate } from "@/lib/video-edit/recorded-date";
@@ -707,45 +708,52 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
           </p>
         )}
 
-        {!!liftCount && <div className="space-y-2 rounded-xl border bg-card p-3.5"><p className="font-semibold">What to send</p><p className="text-sm whitespace-pre-wrap">{liftRequestInstructions(form.description)}</p></div>}
-        {liftGroups.map(group=><section key={group.exercise} className="space-y-2">
+        {!!liftCount && <p className="px-1 text-sm leading-snug whitespace-pre-wrap text-muted-foreground" data-lift-request-intro>{liftRequestInstructions(form.description)}</p>}
+        {liftGroups.map(group=><section key={group.exercise} className="space-y-2 min-w-0">
           <h3 className="px-1 text-base font-semibold">{group.exercise}</h3>
           {group.items.map(item=>{
             const fields=item.questions.filter(q=>q.question_type!=="info");
             const heading=item.questions.find(q=>q.question_type==="info");
-            const open=openLift===item.id || fields.some(q=>flagged.has(q.id));
+            const fieldName=(q:NfQuestion)=>liftQuestionMeta(q)?.field;
+            const core=fields.filter(q=>["weight","reps","rpe"].includes(fieldName(q)??""));
+            const video=fields.find(q=>fieldName(q)==="video");
+            const extra=fields.filter(q=>!["video","weight","reps","rpe"].includes(fieldName(q)??""));
             const provided=fields.some(answeredNow);
-            const weight=fields.find(q=>liftQuestionMeta(q)?.field==="weight");
-            const rpe=fields.find(q=>liftQuestionMeta(q)?.field==="rpe");
-            const weightAdded=!!weight&&answeredNow(weight)&&!numberIssue(weight,local[weight.id]);
-            const rpeAdded=!!rpe&&answeredNow(rpe)&&!numberIssue(rpe,local[rpe.id]);
-            const summary=[weightAdded&&weight?answerShown(weight,local[weight.id]):null,rpeAdded&&rpe?`RPE ${answerShown(rpe,local[rpe.id])}`:null].filter(Boolean).join(" · ");
-            const missingMetrics=[weight&&!weightAdded?"weight":null,rpe&&!rpeAdded?"RPE":null].filter(Boolean).join(" and ");
-            return <div key={item.id} className="overflow-hidden rounded-xl border bg-card">
-              <button type="button" aria-expanded={open} onClick={()=>setOpenLift(v=>v===item.id?null:item.id)} className="flex min-h-[58px] w-full items-center gap-3 px-3 py-2 text-left">
-                <div className="min-w-0 flex-1"><div className="font-semibold">{item.title}</div>{!open&&liftRequestHint(item.title)&&<p className="mt-0.5 text-xs text-muted-foreground">{liftRequestHint(item.title)}</p>}<div className="mt-1 text-sm text-muted-foreground">{summary || (provided?"Details added":"Tap to add video or details")}</div>{provided&&missingMetrics&&<p className="text-xs text-muted-foreground">Add {missingMetrics} if known</p>}</div>
-                {provided&&!missingMetrics&&<Check className="h-4 w-4 text-success" />}
-                <span aria-hidden className="text-muted-foreground">{open?"−":"+"}</span>
-              </button>
-              {open&&<div className="space-y-3 border-t p-3">
-                {liftRequestHint(item.title)&&<p className="text-sm text-muted-foreground">{liftRequestHint(item.title)}</p>}
-                {heading?.help_text&&<p className="text-sm whitespace-pre-wrap">{heading.help_text}</p>}
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {fields.map(q=>{
-                  const meta=liftQuestionMeta(q);
-                  const label=({video:"Video (upload or select a saved lift)",weight:"Weight lifted",reps:"Reps completed",rpe:"RPE (if known)",date:"Date of lift",notes:"Notes (optional)"} as Record<string,string>)[meta?.field??""]??q.label;
-                  const units=questionUnits(q);
-                  const cur:UnitValue=isUnitValue(local[q.id])?local[q.id]:{value:local[q.id]==null?"":String(local[q.id]),unit:units?.[0]??"kg"};
-                  const issue=q.question_type==="number"?numberIssue(q,local[q.id]):null;
-                  const primary=meta?.field==="weight"||meta?.field==="rpe";
-                  return <div key={q.id} id={`q-${q.id}`} data-lift-primary-field={primary?meta?.field:undefined} className={primary?"min-w-0 space-y-1.5 rounded-lg border bg-muted/30 p-3":meta?.field==="video"||meta?.field==="notes"?"space-y-1.5 sm:col-span-2":"min-w-0 space-y-1.5"}>
-                    <p className={primary?"text-base font-semibold":"text-sm font-medium"}>{label}</p>
-                    {meta?.field==="rpe"?<><QuickValueSelect value={local[q.id]==null?"":String(local[q.id])} onPick={v=>{if(numberIssue(q,v)){toast.error("Enter an RPE between 0 and 10.");return;}void saveAnswer(q,v);}} options={RPE_FULL_OPTIONS} moreOptions={LIFT_RPE_MORE} ariaLabel={`${item.title} — RPE`} title="How hard was this lift?" empty="Select RPE" inputMode="decimal" focusMode highlightWhenEmpty={false} disabled={!!readOnly} customPlaceholder="0–10" sanitize={v=>v.replace(",",".").replace(/[^0-9.]/g,"").replace(/(\..*)\./g,"$1")}/><p className="text-xs text-muted-foreground">10 = no reps left · 9 = 1 rep left · 8 = 2 reps left</p></>:units&&q.question_type==="number"?<UnitNumberInput value={cur} units={units} readOnly={!!readOnly} onChange={(next,typed)=>saveAnswer(q,next,{defer:typed})} onDone={()=>void flushSaves(q.id)}/>:<QuestionInput q={q} value={local[q.id]} files={files.filter(f=>f.question_id===q.id)} readOnly={!!readOnly} busy={busyQ[q.id]} onChange={(v,typed)=>saveAnswer(q,v,{defer:typed})} onDone={()=>void flushSaves(q.id)} onUpload={file=>handleFileUpload(q,file)} onRemove={id=>handleFileRemove(q,id)} onReplace={(id,file)=>handleFileReplace(q,id,file)}/>}
-                    {meta?.field==="video"&&client?.id&&<ExistingLiftPicker clientId={client.id} value={typeof local[q.id]==="string"?local[q.id]:""} disabled={!!readOnly||!!busyQ[q.id]} onPick={clip=>{void saveAnswer(q,clip?.ref??"");if(!clip)return;for(const field of fields){const m=liftQuestionMeta(field);if(!m||answeredNow(field))continue;if(m.field==="weight"&&clip.weight){void saveAnswer(field,clip.weight);}if(m.field==="reps"&&clip.reps!=null)void saveAnswer(field,clip.reps);if(m.field==="rpe"&&clip.rpe!=null)void saveAnswer(field,clip.rpe);if(m.field==="date"&&clip.date)void saveAnswer(field,clip.date);if(m.field==="notes"&&clip.notes)void saveAnswer(field,clip.notes);}}}/>}
-                    {issue&&<p className="text-sm text-destructive">{issue}</p>}
-                  </div>;
-                })}
-                </div>
+            const hasVideo=!!video&&answeredNow(video);
+            const hasMetrics=core.filter(q=>["weight","rpe"].includes(fieldName(q)??"")).every(q=>answeredNow(q)&&!numberIssue(q,local[q.id]));
+            const detailsOpen=openLift===item.id||extra.some(q=>flagged.has(q.id));
+            const renderField=(q:NfQuestion)=>{
+              const kind=fieldName(q);
+              const label=({weight:"Weight",reps:"Reps",rpe:"RPE",date:"Date",notes:"Notes"} as Record<string,string>)[kind??""]??q.label;
+              const units=questionUnits(q);
+              const cur:UnitValue=isUnitValue(local[q.id])?local[q.id]:{value:local[q.id]==null?"":String(local[q.id]),unit:units?.[0]??"kg"};
+              const issue=q.question_type==="number"?numberIssue(q,local[q.id]):null;
+              const primary=kind==="weight"||kind==="rpe";
+              return <div key={q.id} id={`q-${q.id}`} data-lift-primary-field={primary?kind:undefined} className="min-w-0 space-y-1">
+                <label className="block text-xs font-medium text-muted-foreground" htmlFor={`lift-input-${q.id}`}>{label}</label>
+                {kind==="rpe"?<div className="[&_button]:min-h-11"><QuickValueSelect value={local[q.id]==null?"":String(local[q.id])} onPick={v=>{if(numberIssue(q,v)){toast.error("Enter an RPE between 0 and 10.");return;}void saveAnswer(q,v);}} options={RPE_FULL_OPTIONS} moreOptions={LIFT_RPE_MORE} ariaLabel={`${group.exercise} ${item.title} — RPE`} title="RPE (10 = no reps left)" empty="—" inputMode="decimal" focusMode highlightWhenEmpty={false} disabled={!!readOnly} customPlaceholder="0–10" sanitize={v=>v.replace(",",".").replace(/[^0-9.]/g,"").replace(/(\..*)\./g,"$1")}/></div>:kind==="weight"&&units?<><div className="flex h-11 min-w-0 items-center rounded-lg border border-input bg-background focus-within:ring-1 focus-within:ring-ring">
+                  <input id={`lift-input-${q.id}`} aria-label={`${group.exercise} ${item.title} weight`} type="text" inputMode="decimal" enterKeyHint="done" placeholder="—" value={cur.value} disabled={!!readOnly} className="w-0 min-w-0 flex-1 bg-transparent px-2 text-[16px] tabular-nums outline-none" onChange={e=>saveAnswer(q,{value:e.target.value.replace(",",".").replace(/[^0-9.]/g,"").replace(/(\..*)\./g,"$1"),unit:cur.unit},{defer:true})} onBlur={()=>void flushSaves(q.id)}/>
+                  <button type="button" aria-label={`Weight unit: ${cur.unit}. Switch unit`} disabled={!!readOnly||units.length<2} className="h-full shrink-0 rounded-r-lg border-l px-2 text-xs font-semibold" onClick={()=>saveAnswer(q,{value:cur.value,unit:cur.unit==="kg"?"lb":"kg"})}>{cur.unit}</button>
+                </div>{displayedLoadOther(cur.value,cur.unit)&&<p className="text-[11px] tabular-nums text-muted-foreground">{displayedLoadOther(cur.value,cur.unit)}</p>}</>:kind==="reps"?<Input id={`lift-input-${q.id}`} aria-label={`${group.exercise} ${item.title} reps`} type="text" inputMode="numeric" enterKeyHint="done" placeholder="—" className="h-11 min-w-0 px-2 text-[16px] tabular-nums" value={local[q.id]??""} disabled={!!readOnly} onChange={e=>saveAnswer(q,e.target.value.replace(/[^0-9]/g,""),{defer:true})} onBlur={()=>void flushSaves(q.id)}/>:<QuestionInput q={q} value={local[q.id]} files={files.filter(f=>f.question_id===q.id)} readOnly={!!readOnly} busy={busyQ[q.id]} onChange={(v,typed)=>saveAnswer(q,v,{defer:typed})} onDone={()=>void flushSaves(q.id)} onUpload={file=>handleFileUpload(q,file)} onRemove={id=>handleFileRemove(q,id)} onReplace={(id,file)=>handleFileReplace(q,id,file)}/>}
+                {issue&&<p className="text-xs text-destructive">{issue}</p>}
+              </div>;
+            };
+            return <div key={item.id} data-lift-compact-card className="min-w-0 rounded-xl border bg-card p-3 space-y-2">
+              <div className="flex items-start justify-between gap-2">
+                <h4 className="min-w-0 font-semibold leading-snug">{item.title}</h4>
+                {hasVideo&&hasMetrics?<Check aria-label="Video, weight and RPE added" className="mt-0.5 h-4 w-4 shrink-0 text-success"/>:provided?<span className="shrink-0 text-xs text-muted-foreground">Started</span>:null}
+              </div>
+              {heading?.help_text&&<p className="text-xs whitespace-pre-wrap text-muted-foreground">{heading.help_text}</p>}
+              {video&&<div id={`q-${video.id}`} className="min-w-0 flex flex-wrap items-start gap-1.5" data-lift-media-row>
+                <QuestionInput compact q={video} value={local[video.id]} files={files.filter(f=>f.question_id===video.id)} readOnly={!!readOnly} busy={busyQ[video.id]} onChange={(v,typed)=>saveAnswer(video,v,{defer:typed})} onDone={()=>void flushSaves(video.id)} onUpload={file=>handleFileUpload(video,file)} onRemove={id=>handleFileRemove(video,id)} onReplace={(id,file)=>handleFileReplace(video,id,file)}/>
+                {client?.id&&<ExistingLiftPicker compact clientId={client.id} value={typeof local[video.id]==="string"?local[video.id]:""} disabled={!!readOnly||!!busyQ[video.id]} onPick={clip=>{void saveAnswer(video,clip?.ref??"");if(!clip)return;for(const field of fields){const m=liftQuestionMeta(field);if(!m||answeredNow(field))continue;if(m.field==="weight"&&clip.weight){void saveAnswer(field,clip.weight);}if(m.field==="reps"&&clip.reps!=null)void saveAnswer(field,clip.reps);if(m.field==="rpe"&&clip.rpe!=null)void saveAnswer(field,clip.rpe);if(m.field==="date"&&clip.date)void saveAnswer(field,clip.date);if(m.field==="notes"&&clip.notes)void saveAnswer(field,clip.notes);}}}/>}
+              </div>}
+              <div data-lift-core className="grid min-w-0 grid-cols-[minmax(0,1.6fr)_minmax(0,0.75fr)_minmax(0,0.85fr)] gap-2">{core.map(renderField)}</div>
+              {extra.length>0&&<div>
+                <button type="button" aria-expanded={detailsOpen} onClick={()=>setOpenLift(v=>v===item.id?null:item.id)} className="flex min-h-9 w-full items-center justify-between gap-2 text-left text-xs text-muted-foreground">
+                  <span>{extra.some(answeredNow)?"Date / notes added":"Date / notes (optional)"}</span><span aria-hidden>{detailsOpen?"−":"+"}</span>
+                </button>
+                {detailsOpen&&<div className="space-y-2 pb-1">{extra.map(renderField)}</div>}
               </div>}
             </div>;
           })}
@@ -1223,6 +1231,7 @@ function isAnswered(q: NfQuestion, v: any, files: { question_id: string }[]): bo
 }
 
 function QuestionInput({
+  compact = false,
   q,
   value,
   sourceItems,
@@ -1236,6 +1245,7 @@ function QuestionInput({
   onRemove,
   onReplace,
 }: {
+  compact?: boolean;
   q: NfQuestion;
   value: any;
   /** A ranking's or choice's items from another question (the meets picked earlier). */
@@ -1359,7 +1369,7 @@ function QuestionInput({
     );
   }
   if (q.question_type === "date") {
-    return <Input type="date" className={field} value={value ?? ""} disabled={readOnly} onChange={(e) => onChange(e.target.value)} />;
+    return <Input type="date" className={cn(field,"w-full min-w-0 max-w-full")} value={value ?? ""} disabled={readOnly} onChange={(e) => onChange(e.target.value)} />;
   }
   if (q.question_type === "rating") {
     const n = Number(value) || 0;
@@ -1404,7 +1414,7 @@ function QuestionInput({
   if (q.question_type === "file" || q.question_type === "video") {
     const accept = q.question_type === "video" ? "video/*" : "*/*";
     return (
-      <div className="space-y-3">
+      <div className={compact?cn("min-w-0 space-y-1.5",files.length>0&&"w-full"):"space-y-3"}>
         {files.length > 0 && (
           <ul className="space-y-2 text-sm">
             {files.map((f) => (
@@ -1448,14 +1458,14 @@ function QuestionInput({
           </ul>
         )}
         {!readOnly && (
-          <div className="flex flex-wrap items-center gap-2">
-          <CheckinCamera video={q.question_type === "video"} disabled={!!busy} onFile={onUpload} />
-          <label className={`inline-flex cursor-pointer items-center gap-2 rounded-md border border-dashed border-border bg-muted/20 px-3 py-2 text-sm hover:bg-muted/40 ${busy ? "pointer-events-none opacity-60" : ""}`}>
+          <div className={cn("flex flex-wrap items-center",compact?"gap-1.5":"gap-2")}>
+          <CheckinCamera compact={compact} video={q.question_type === "video"} disabled={!!busy} onFile={onUpload} />
+          <label className={`inline-flex cursor-pointer items-center rounded-md border border-dashed border-border bg-muted/20 hover:bg-muted/40 ${compact?"min-h-11 gap-1.5 px-2 text-xs font-medium":"gap-2 px-3 py-2 text-sm"} ${busy ? "pointer-events-none opacity-60" : ""}`}>
             {busy === "uploading" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
             <span>
               {busy === "uploading"
                 ? "Uploading…"
-                : `Upload ${q.question_type === "video" ? "video" : "file"}`}
+                : compact ? "Upload" : `Upload ${q.question_type === "video" ? "video" : "file"}`}
             </span>
             <input
               type="file"
@@ -1482,7 +1492,7 @@ function QuestionInput({
  * "checkin": 3:4 with the grid; a video question films only), beside Upload. Hidden where a page
  * can't use the camera (Upload's picker has the phone's camera there).
  */
-function CheckinCamera({ video, disabled, onFile }: { video: boolean; disabled: boolean; onFile: (f: File) => void }) {
+function CheckinCamera({ video, disabled, onFile, compact = false }: { video: boolean; disabled: boolean; onFile: (f: File) => void; compact?: boolean }) {
   const cam = useFilmCamera({ purpose: video ? undefined : "checkin", maxSeconds: video ? 120 : undefined, title: video ? "Check-in video" : "Check-in", onClip: onFile });
   const [ok, setOk] = useState(false);
   useEffect(() => setOk(canFilmInApp()), []);
@@ -1493,7 +1503,7 @@ function CheckinCamera({ video, disabled, onFile }: { video: boolean; disabled: 
         type="button"
         disabled={disabled}
         onClick={() => void cam.start()}
-        className="inline-flex items-center gap-2 rounded-md border border-border bg-background px-3 py-2 text-sm font-medium hover:bg-muted/40 disabled:opacity-60"
+        className={cn("inline-flex items-center rounded-md border border-border bg-background font-medium hover:bg-muted/40 disabled:opacity-60",compact?"min-h-11 gap-1.5 px-2 text-xs":"gap-2 px-3 py-2 text-sm")}
         data-checkin-camera
       >
         <Camera className="h-4 w-4" /> {video ? "Film" : "Take photo"}

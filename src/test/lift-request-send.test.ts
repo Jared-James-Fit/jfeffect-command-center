@@ -5,3 +5,20 @@ describe("lift request send handoff",()=>{
  it("uses one modal and keeps a newly saved draft immediately available",()=>{expect(picker).toContain("open={open && !creatingLift}");expect(picker).toContain("setCreatedLift(form)");expect(picker).toContain("qc.setQueryData<LibraryForm[]>(FORM_LIBRARY_KEY");expect(picker).toContain("setSelectedId(form.id)");expect(picker).toContain("data-prep-send-confirmation");});
  it("does not report a failed chat delivery as sent",()=>{expect(thread).toContain('if (!sent && att.kind === "form_request") throw');expect(picker).toContain('setSendError(error)');expect(picker).toContain('sendLock.current=true');});
 });
+
+describe("compact athlete lift requests",()=>{
+ const renderer=readFileSync("src/components/forms/client-form-renderer.tsx","utf8");
+ it("renders each lift's core fields and media without requiring expansion",()=>{
+  const section=renderer.slice(renderer.indexOf("data-lift-request-intro"),renderer.indexOf("{shownQuestions.filter(q=>!liftQuestionMeta(q))"));
+  expect(section).toContain("data-lift-compact-card");
+  expect(section).toContain("data-lift-media-row");
+  expect(section).toContain("data-lift-core");
+  expect(section).toContain("{core.map(renderField)}");
+  expect(section).toContain("{detailsOpen&&");
+  expect(section).not.toContain("{open&&");
+  expect(section).not.toContain("Tap to add video or details");
+  expect(section).not.toContain("liftRequestHint(item.title)");
+  expect(section).toContain("saveAnswer(field,clip.weight)");
+  expect(section).toContain("saveAnswer(field,clip.rpe)");
+ });
+});
