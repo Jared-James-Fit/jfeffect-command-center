@@ -49,3 +49,19 @@ export function saveWorkoutCameraPreferences(uid: string | undefined, value: Wor
     if (!store.getItem(MIGRATED)) store.setItem(MIGRATED, uid);
   } catch { /* blocked storage: preferences last for the open camera */ }
 }
+
+/** Share only framing/audio choices between cameras; never overwrite camera-specific capture settings. */
+export type CameraToolPreferences = { grid: boolean; level: boolean; sound: boolean };
+export function readCameraTools(uid: string | undefined): CameraToolPreferences {
+  const p = readWorkoutCameraPreferences(uid);
+  return { grid: p.settings.grid, level: p.level, sound: p.settings.sound };
+}
+export function saveCameraTools(uid: string | undefined, patch: Partial<CameraToolPreferences>, store: Pick<Storage, "getItem" | "setItem"> | null = storage()): void {
+  const p = readWorkoutCameraPreferences(uid, store);
+  const { level, grid, sound } = patch;
+  saveWorkoutCameraPreferences(uid, {
+    ...p,
+    level: level ?? p.level,
+    settings: { ...p.settings, grid: grid ?? p.settings.grid, sound: sound ?? p.settings.sound },
+  }, store);
+}
