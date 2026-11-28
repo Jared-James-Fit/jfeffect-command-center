@@ -4,7 +4,8 @@ import { toast } from "sonner";
 import { ChevronDown, Grid3x3, Images, Mic, MicOff, RefreshCcw, Ruler, Settings, Timer, TriangleAlert, X, Zap, ZapOff } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/lib/auth";
-import { WorkoutCameraLevel, motionPermissionRequest } from "./workout-camera-level";
+import { WorkoutCameraLevel } from "./workout-camera-level";
+import { motionPermissionRequest, requestWorkoutLevelPermission } from "@/lib/camera/workout-level-permission";
 import { readWorkoutCameraPreferences, saveWorkoutCameraPreferences, type WorkoutCameraPreferences } from "@/lib/camera/workout-camera-preferences";
 import { cn } from "@/lib/utils";
 import { baseMediaType } from "@/lib/community";
@@ -143,13 +144,10 @@ export function FilmCamera({
   const [motionSeen, setMotionSeen] = useState(false);
   const onMotionReading = useCallback(() => setMotionSeen(true), []);
   const requestWorkoutMotion = () => {
-    const request = motionPermissionRequest();
-    if (request && !motionSeen) {
-      void request().then((result) => {
-        if (result === "granted") setMotionSeen(true);
-        else toast.message("Motion access is off. You can still record.");
-      }, () => toast.message("Motion access is unavailable. You can still record."));
-    }
+    if (motionSeen) return;
+    void requestWorkoutLevelPermission(true)?.then((result) => {
+      if (result !== "granted") toast.message("Motion access is unavailable. You can still record.");
+    });
   };
   const toggleWorkoutLevel = (value: boolean) => {
     setWorkoutLevel(value);
