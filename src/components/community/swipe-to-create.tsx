@@ -251,10 +251,17 @@ export function useSwipeToCreate({ enabled, onOpen }: { enabled: boolean; onOpen
           hide();
         }, fade + 20);
       };
-      const ready = Date.now() + 900;
+      // A mounted dialog is not necessarily a ready camera. Let the live
+      // preview (or its error UI) take over only after its layout is measured.
+      // A slow permission/startup must still expose the real camera controls,
+      // and a failed mount must never leave the stand-in covering the feed.
+      const started = performance.now();
       const wait = () => {
-        if (document.querySelector("[data-share-studio]") || Date.now() > ready) reveal();
-        else later(wait, 50);
+        const studio = document.querySelector("[data-share-studio]");
+        const state = studio?.getAttribute("data-camera-handoff");
+        const elapsed = performance.now() - started;
+        if (state === "ready" || (state === "layout" && elapsed >= 900) || elapsed >= 1600) reveal();
+        else later(wait, 32);
       };
       later(wait, ms + 40);
     };
