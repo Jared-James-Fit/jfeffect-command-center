@@ -40,7 +40,7 @@ export function LiftRequestBuilder({ onClose, onCreated }: { onClose: () => void
   }
   return (
     <Dialog open onOpenChange={v => { if (!v && !busy) onClose(); }}>
-      <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
+      <DialogContent onCloseAutoFocus={e=>e.preventDefault()} className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
         <DialogHeader><DialogTitle>Lift request</DialogTitle><DialogDescription>Customize the lifts before sending. Athletes can submit whatever they have.</DialogDescription></DialogHeader>
         <fieldset disabled={busy || !!created.current} className="space-y-3">
           <label className="block space-y-1 text-sm font-medium">Template
