@@ -23,7 +23,7 @@ describe("Crew camera precision tools", () => {
     const entry = read("src/components/community/share-workout-picker.tsx");
     expect(cam).toContain('const socialCamera = purpose === "post" || purpose === "story";');
     expect(hook).toContain('if (!purpose || purpose === "post" || purpose === "story") primeWorkoutLevel(user?.id);');
-    expect(entry).toContain('primeCamera(studioCameraAsk("environment"));\n    primeWorkoutLevel(user?.id);');
+    expect(entry).toContain('primeWorkoutLevel(user?.id);\n    primeCamera(studioCameraAsk("environment"));');
     expect(cam).toContain("workoutLevel && !recording && <WorkoutCameraLevel");
   });
   it("keeps story guides as noninteractive UI and sound in the real recording path", () => {
