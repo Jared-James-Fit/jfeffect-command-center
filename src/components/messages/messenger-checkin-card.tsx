@@ -1526,6 +1526,7 @@ export function FormRequestChatCard({
       {role === "client" && open && (
         <ClientFormSheet
           formId={formId}
+          clientId={clientId}
           title={heading}
           open={open}
           onOpenChange={(v) => {
