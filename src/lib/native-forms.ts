@@ -466,17 +466,21 @@ function dayToNum(day: string): number {
   return map[day] ?? 1;
 }
 
-export async function getOrCreateCurrentSubmission(form: NfForm, clientId: string) {
+export function getOrCreateCurrentSubmission(form: NfForm, clientId: string): Promise<NfSubmission>;
+export function getOrCreateCurrentSubmission(form: NfForm, clientId: string, previewOnly: boolean): Promise<NfSubmission | null>;
+export async function getOrCreateCurrentSubmission(form: NfForm, clientId: string, previewOnly = false): Promise<NfSubmission | null> {
   const period = form.recurrence === "none" ? null : currentPeriodStart(form.recurrence, form.recurrence_day);
   // A one-off form they were asked for (the Nutrition Update Request): once
   // it's sent it stays sent, shown as submitted, until it's asked for again.
   // A blank copy right after Submit read as "it didn't go through", so people
   // filled it in twice.
   if (!period) {
-    const [{ data: lastRows }, { data: asked }] = await Promise.all([
+    const [{ data: lastRows, error: lastErr }, { data: asked, error: askedErr }] = await Promise.all([
       db.from("nf_submissions").select("*").eq("form_id", form.id).eq("client_id", clientId).order("created_at", { ascending: false }).limit(1),
       db.from("nf_assignments").select("created_at, updated_at, settings").eq("form_id", form.id).eq("client_id", clientId).maybeSingle(),
     ]);
+    if (lastErr) throw lastErr;
+    if (askedErr) throw askedErr;
     const last = lastRows?.[0];
     if (last && last.status !== "in_progress") {
       // A form they keep updating (a meet checklist) stays the same copy when it's sent again
@@ -490,9 +494,13 @@ export async function getOrCreateCurrentSubmission(form: NfForm, clientId: strin
   let q = db.from("nf_submissions").select("*").eq("form_id", form.id).eq("client_id", clientId);
   if (period) q = q.eq("period_start", period);
   else q = q.in("status", ["in_progress"]);
-  const { data: existing } = await q.order("created_at", { ascending: false }).limit(1);
+  const { data: existing, error: existingErr } = await q.order("created_at", { ascending: false }).limit(1);
+  if (existingErr) throw existingErr;
   const found = existing?.[0];
   if (found && (found.status === "in_progress" || form.recurrence !== "none")) return found as NfSubmission;
+
+  // Viewing an account must never start a real submission.
+  if (previewOnly) return null;
 
   // Stamp current published form version (if any) onto the submission.
   let formVersionId: string | null = null;
