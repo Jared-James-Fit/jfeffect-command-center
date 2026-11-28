@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { groupLiftQuestions, liftQuestionMeta, liftRequestHint, LIFT_REQUEST_GUIDANCE } from "@/lib/lift-request-template";
+import { groupLiftQuestions, liftQuestionMeta, liftRequestHint, liftRequestInstructions } from "@/lib/lift-request-template";
 import { ExistingLiftPicker } from "./existing-lift-picker";
 import { QuickValueSelect } from "@/components/workout-day/quick-value-select";
 import { RPE_FULL_OPTIONS } from "@/lib/workout-quick-select";
@@ -707,7 +707,7 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
           </p>
         )}
 
-        {!!liftCount && <div className="space-y-2 rounded-xl border bg-card p-3.5"><p className="font-semibold">What to send</p>{form.description&&<p className="text-sm whitespace-pre-wrap">{form.description}</p>}<p className="text-sm text-muted-foreground">{LIFT_REQUEST_GUIDANCE}</p></div>}
+        {!!liftCount && <div className="space-y-2 rounded-xl border bg-card p-3.5"><p className="font-semibold">What to send</p><p className="text-sm whitespace-pre-wrap">{liftRequestInstructions(form.description)}</p></div>}
         {liftGroups.map(group=><section key={group.exercise} className="space-y-2">
           <h3 className="px-1 text-base font-semibold">{group.exercise}</h3>
           {group.items.map(item=>{
@@ -939,7 +939,7 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
                   : `Submit ${form.title}`)}
             </ActionButton>
             <p className="mt-2 px-1 text-center text-[13px] leading-snug text-muted-foreground" data-form-after-submit>
-              {liftCount ? "Submit what you have. You can add missing lifts later. Keep this screen open until pending uploads finish." : form.allow_updates ? "Your coach sees it in your chat, and you can keep updating it after." : "Your answers go to your coach in your chat."}
+              {liftCount ? "Keep this screen open until pending uploads finish." : form.allow_updates ? "Your coach sees it in your chat, and you can keep updating it after." : "Your answers go to your coach in your chat."}
             </p>
           </section>
         )}

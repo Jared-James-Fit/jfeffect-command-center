@@ -1,15 +1,24 @@
 import type { NfQuestion, NfQuestionType } from "@/lib/native-forms";
 
 export const LIFT_REQUEST_CATEGORY = "Powerlifting & Competitions";
+export const LIFT_REQUEST_GUIDANCE = "Include the video, weight and RPE for each.\n\nTry to fill out as much as you can. You can submit an incomplete form and come back to finish it anytime.";
+export const FINAL_PREP_INSTRUCTIONS = "Please share your 3 heaviest completed lifts from this prep and your last warm-up before your heaviest lift.\n\n" + LIFT_REQUEST_GUIDANCE;
+const LEGACY_FINAL_PREP_INSTRUCTIONS = "Share your three heaviest successfully completed lifts from this competition prep, ranked by weight (not RPE), for each exercise. Choose three separate lifts and include the final warm-up before your heaviest lift. This helps your coach review technique, strength and potential competition attempts.";
 export const LIFT_REQUEST_TEMPLATES = {
-  final: { title: "Final Prep Lift Review", instructions: "Share your three heaviest successfully completed lifts from this competition prep, ranked by weight (not RPE), for each exercise. Choose three separate lifts and include the final warm-up before your heaviest lift. This helps your coach review technique, strength and potential competition attempts.", items: ["Heaviest lift", "2nd heaviest lift", "3rd heaviest lift", "Final warm-up before heaviest lift"] },
+  final: { title: "Final Prep Lift Review", instructions: FINAL_PREP_INSTRUCTIONS, items: ["Heaviest lift", "2nd heaviest lift", "3rd heaviest lift", "Final warm-up before heaviest lift"] },
   attempts: { title: "Attempt Selection", instructions: "Share recent heavy singles and warm-up footage to help your coach plan your competition attempts. Use lifts you have already performed; do not attempt new weights just for this request.", items: ["Final warm-up before heavy single", "Most recent heavy single", "Heaviest successful single", "Opener practice"] },
   technique: { title: "Technique Review", instructions: "Share footage of the requested sets so your coach can review your technique. Use the sets you have already performed.", items: ["Heavy lift", "Working set", "Back-off set"] },
   post: { title: "Post-Meet Lift Review", instructions: "Share your actual competition attempts and final warm-up for each lift. Include missed attempts and note whether each attempt was successful.", items: ["Final warm-up before first attempt", "First attempt", "Second attempt", "Third attempt"] },
   custom: { title: "Lift Request", instructions: "", items: [] },
 } as const;
 export type LiftRequestTemplate = keyof typeof LIFT_REQUEST_TEMPLATES;
-export const LIFT_REQUEST_GUIDANCE = "Open each requested lift and upload footage from your phone or wherever you saved it. If you already have a lift in JF Effect, you can select it instead. Enter the weight lifted (kg or lb) and RPE (if known) for each lift. Add the reps and date if available. Missing a video or unsure of a detail? Leave it blank. Submit what you have and return to update it later. Do not perform new lifts just to complete this request.";
+/** Preserve custom coach instructions; replace only the exact legacy default. */
+export function liftRequestInstructions(description?:string|null):string {
+  const text=description?.trim()??"";
+  if(text===LEGACY_FINAL_PREP_INSTRUCTIONS)return FINAL_PREP_INSTRUCTIONS;
+  if(text.includes(LIFT_REQUEST_GUIDANCE))return text;
+  return [text,LIFT_REQUEST_GUIDANCE].filter(Boolean).join("\n\n");
+}
 const LIFT_HINTS: Record<string,string> = {
   "Heaviest lift":"Your highest successfully completed weight during this prep.",
   "2nd heaviest lift":"Your next heaviest completed lift, separate from the first.",
