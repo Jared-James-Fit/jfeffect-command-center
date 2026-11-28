@@ -6,7 +6,7 @@ import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/lib/auth";
 import { WorkoutCameraLevel } from "./workout-camera-level";
 import { motionPermissionRequest, requestWorkoutLevelPermission } from "@/lib/camera/workout-level-permission";
-import { readWorkoutCameraPreferences, saveWorkoutCameraPreferences, type WorkoutCameraPreferences } from "@/lib/camera/workout-camera-preferences";
+import { readWorkoutCameraPreferences, saveWorkoutCameraPreferences, saveCameraTools, type WorkoutCameraPreferences } from "@/lib/camera/workout-camera-preferences";
 import { cn } from "@/lib/utils";
 import { baseMediaType } from "@/lib/community";
 import { askForMicAgain, micRefused, noteClipMic, openVideoMic } from "@/lib/video-mic";
@@ -129,6 +129,8 @@ export function FilmCamera({
 }) {
   const purpose = capture?.purpose ?? null;
   const pd = purpose ? PURPOSES[purpose] : null;
+  const socialCamera = purpose === "post" || purpose === "story";
+  const framingTools = !purpose || socialCamera;
   const { user } = useAuth();
   const [workoutAccount] = useState(() => user?.id);
   const [initialWorkout] = useState(() => readWorkoutCameraPreferences(workoutAccount));
@@ -151,7 +153,8 @@ export function FilmCamera({
   };
   const toggleWorkoutLevel = (value: boolean) => {
     setWorkoutLevel(value);
-    saveWorkoutPatch({ level: value });
+    if (socialCamera) saveCameraTools(workoutAccount, { level: value });
+    else saveWorkoutPatch({ level: value });
     if (value) requestWorkoutMotion();
   };
   useEffect(() => {
@@ -174,7 +177,7 @@ export function FilmCamera({
     if (!purpose) return initialWorkout.settings;
     const c = readCaptureSettings();
     const st = purposeStart(purpose, c);
-    return { ...film, quality: c.quality ?? (c.mode === "max" ? "4k" : "1080p"), fps: c.fps, grid: st.grid, facing: st.facing };
+    return { ...film, quality: c.quality ?? (c.mode === "max" ? "4k" : "1080p"), fps: c.fps, grid: socialCamera ? initialWorkout.settings.grid : st.grid, sound: socialCamera ? initialWorkout.settings.sound : film.sound, facing: st.facing };
   });
   const [ratio, setRatio] = useState<CaptureRatio>(() => (purpose ? purposeStart(purpose, readCaptureSettings()).ratio : "screen"));
   const [lensId, setLensId] = useState<string | null>(() => purpose ? null : initialWorkout.lensId);
@@ -288,7 +291,9 @@ export function FilmCamera({
     setSettings((prev) => {
       const s = { ...prev, ...next };
       if (!purpose) { saveFilmSettings(s); saveWorkoutPatch({ settings: s }); }
-      else if ("sound" in next) saveFilmSettings({ ...readFilmSettings(), sound: s.sound });
+      else if (socialCamera) {
+        if ("sound" in next || "grid" in next) saveCameraTools(workoutAccount, { sound: next.sound, grid: next.grid });
+      } else if ("sound" in next) saveFilmSettings({ ...readFilmSettings(), sound: s.sound });
       return s;
     });
     if (purpose && ("quality" in next || "fps" in next || "grid" in next || "facing" in next))
@@ -296,7 +301,7 @@ export function FilmCamera({
         ...c,
         ...(next.quality ? { quality: next.quality } : {}),
         ...(next.fps ? { fps: next.fps } : {}),
-        ...(typeof next.grid === "boolean" ? { grid: next.grid } : {}),
+        ...(!socialCamera && typeof next.grid === "boolean" ? { grid: next.grid } : {}),
         ...(next.facing ? { facing: { ...c.facing, [purpose]: next.facing } } : {}),
       }));
   };
@@ -816,7 +821,7 @@ export function FilmCamera({
 
   // the level: gravity across the screen while it's on (iOS asks for motion inside the tap that turns it on)
   useEffect(() => {
-    if (!purpose || !cs.level) {
+    if (framingTools || !cs.level) {
       setTilt(null);
       return;
     }
@@ -837,7 +842,7 @@ export function FilmCamera({
       window.removeEventListener("devicemotion", on);
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [purpose, cs.level]);
+  }, [framingTools, cs.level]);
   const toggleLevel = (v: boolean) => {
     const DM = (typeof DeviceMotionEvent !== "undefined" ? DeviceMotionEvent : null) as unknown as { requestPermission?: () => Promise<string> } | null;
     if (v && DM?.requestPermission) {
@@ -1080,7 +1085,7 @@ export function FilmCamera({
           data-capture-focus
         />
       )}
-      {purpose && cs.level && tilt != null && status === "live" && (
+      {purpose && !socialCamera && cs.level && tilt != null && status === "live" && (
         <div className="pointer-events-none absolute left-1/2 top-1/2 h-0.5 w-40 -translate-x-1/2 -translate-y-1/2" aria-hidden data-capture-level>
           <div className={cn("h-full w-full rounded-full", Math.abs(tilt) <= LEVEL_TOLERANCE ? "bg-yellow-300" : "bg-white/80")} style={{ transform: `rotate(${-tilt}deg)` }} />
         </div>
@@ -1091,7 +1096,7 @@ export function FilmCamera({
         </div>
       )}
       {whiteout && <div className="pointer-events-none absolute inset-0 z-[5] bg-white" aria-hidden />}
-      {purpose && settings.grid && status === "live" && (
+      {purpose && !socialCamera && settings.grid && status === "live" && (
         <div className="pointer-events-none absolute inset-0" aria-hidden data-film-grid>
           <div className="absolute inset-y-0 left-1/3 w-px bg-white/35" />
           <div className="absolute inset-y-0 left-2/3 w-px bg-white/35" />
@@ -1100,9 +1105,9 @@ export function FilmCamera({
         </div>
       )}
 
-      {!purpose && status === "live" && workoutGuide.w > 0 && workoutGuide.h > 0 && (
+      {framingTools && status === "live" && (socialCamera ? guide.w > 0 && guide.h > 0 : workoutGuide.w > 0 && workoutGuide.h > 0) && (
         <div className="pointer-events-none absolute" aria-hidden data-workout-camera-guides
-          style={{ left: workoutGuide.x, top: workoutGuide.y, width: workoutGuide.w, height: workoutGuide.h }}>
+          style={socialCamera ? { left: guide.x, top: guide.y, width: guide.w, height: guide.h } : { left: workoutGuide.x, top: workoutGuide.y, width: workoutGuide.w, height: workoutGuide.h }}>
           {settings.grid && (
             <div className="pointer-events-none absolute inset-0" data-film-grid>
               <div className="absolute inset-y-0 left-1/3 w-px bg-white/25" />
@@ -1238,7 +1243,7 @@ export function FilmCamera({
                 </button>
               )
             )}
-            {!purpose && !recording && (
+            {framingTools && !recording && (
               <button type="button" data-workout-camera-settings aria-label="Framing settings" aria-expanded={guidePanel}
                 onClick={() => { hideAudioHint(); setPanel(false); setGuidePanel((value) => !value); }}
                 className={cn("grid h-10 w-10 shrink-0 place-items-center rounded-full bg-black/40 active:scale-95", guidePanel && "bg-white/20")}>
@@ -1268,7 +1273,7 @@ export function FilmCamera({
         )}
       </div>
 
-      {!purpose && guidePanel && !recording && (
+      {framingTools && guidePanel && !recording && (
         <div data-workout-camera-menu className="absolute right-3 top-[calc(max(calc(env(safe-area-inset-top)_+_var(--ios-edge-room,0px)),12px)+3.25rem)] z-20 w-48 max-w-[calc(100vw-1.5rem)] space-y-3 rounded-xl bg-black/85 p-3 shadow-lg backdrop-blur-sm">
           <p className="text-xs font-medium text-white/70">Camera settings</p>
           <label className="flex items-center justify-between gap-2 text-sm font-medium">
@@ -1326,12 +1331,12 @@ export function FilmCamera({
                   </div>
                 </>
               )}
-              <label className="mt-3 flex items-center justify-between gap-3 text-sm font-medium">
+              {!socialCamera && <label className="mt-3 flex items-center justify-between gap-3 text-sm font-medium">
                 <span className="inline-flex items-center gap-2">
                   <Ruler className="h-4 w-4" aria-hidden /> Level
                 </span>
                 <Switch checked={cs.level} onCheckedChange={toggleLevel} aria-label="Level" />
-              </label>
+              </label>}
               {canVideo && <p className="mt-4 text-[13px] font-semibold text-white/70">Video</p>}
             </>
           )}
@@ -1391,7 +1396,7 @@ export function FilmCamera({
             </div>
           )}
           </>}
-          {purpose && <label className="mt-3 flex items-center justify-between gap-3 text-sm font-medium">
+          {purpose && !socialCamera && <label className="mt-3 flex items-center justify-between gap-3 text-sm font-medium">
             <span className="inline-flex items-center gap-2">
               <Grid3x3 className="h-4 w-4" aria-hidden /> Grid
             </span>
