@@ -22,3 +22,5 @@ describe("compact athlete lift requests",()=>{
   expect(section).toContain("saveAnswer(field,clip.rpe)");
  });
 });
+
+describe("single lift video action",()=>{const media=readFileSync("src/components/forms/lift-request-media.tsx","utf8");it("keeps source choices behind the single action and protects existing media",()=>{expect(media).toContain('data-lift-single-media');expect(media).toContain('{open&&!busy&&');expect(media).toContain('Upload from phone');expect(media).toContain('Select from workout history');expect(media).toContain('Record video');expect(media).toContain('getFileSignedUrl(file.storage_path)');expect(media).toContain('controlledOpen={history}');expect(media).toContain('if(id)onReplace(id,f);else onUpload(f);');expect(media).toContain('Video attached');expect(media).toContain('.eq("client_id",clientId)');});});

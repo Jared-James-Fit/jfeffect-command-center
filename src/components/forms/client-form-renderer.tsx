@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { groupLiftQuestions, liftQuestionMeta, liftRequestInstructions } from "@/lib/lift-request-template";
-import { ExistingLiftPicker } from "./existing-lift-picker";
+import { LiftRequestMedia } from "./lift-request-media";
 import { QuickValueSelect } from "@/components/workout-day/quick-value-select";
 import { RPE_FULL_OPTIONS } from "@/lib/workout-quick-select";
 import { displayedLoadOther } from "@/lib/dual-weight";
@@ -745,8 +745,7 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
               </div>
               {heading?.help_text&&<p className="text-xs whitespace-pre-wrap text-muted-foreground">{heading.help_text}</p>}
               {video&&<div id={`q-${video.id}`} className="min-w-0 flex flex-wrap items-start gap-1.5" data-lift-media-row>
-                <QuestionInput compact q={video} value={local[video.id]} files={files.filter(f=>f.question_id===video.id)} readOnly={!!readOnly} busy={busyQ[video.id]} onChange={(v,typed)=>saveAnswer(video,v,{defer:typed})} onDone={()=>void flushSaves(video.id)} onUpload={file=>handleFileUpload(video,file)} onRemove={id=>handleFileRemove(video,id)} onReplace={(id,file)=>handleFileReplace(video,id,file)}/>
-                {client?.id&&<ExistingLiftPicker compact clientId={client.id} value={typeof local[video.id]==="string"?local[video.id]:""} disabled={!!readOnly||!!busyQ[video.id]} onPick={clip=>{void saveAnswer(video,clip?.ref??"");if(!clip)return;for(const field of fields){const m=liftQuestionMeta(field);if(!m||answeredNow(field))continue;if(m.field==="weight"&&clip.weight){void saveAnswer(field,clip.weight);}if(m.field==="reps"&&clip.reps!=null)void saveAnswer(field,clip.reps);if(m.field==="rpe"&&clip.rpe!=null)void saveAnswer(field,clip.rpe);if(m.field==="date"&&clip.date)void saveAnswer(field,clip.date);if(m.field==="notes"&&clip.notes)void saveAnswer(field,clip.notes);}}}/>}
+                <LiftRequestMedia clientId={client?.id} files={files.filter(f=>f.question_id===video.id)} value={typeof local[video.id]==="string"?local[video.id]:""} readOnly={!!readOnly} busy={busyQ[video.id]} onUpload={file=>handleFileUpload(video,file)} onRemove={id=>handleFileRemove(video,id)} onReplace={(id,file)=>handleFileReplace(video,id,file)} onPick={clip=>{void saveAnswer(video,clip?.ref??"");if(!clip)return;for(const field of fields){const m=liftQuestionMeta(field);if(!m||answeredNow(field))continue;if(m.field==="weight"&&clip.weight){void saveAnswer(field,clip.weight);}if(m.field==="reps"&&clip.reps!=null)void saveAnswer(field,clip.reps);if(m.field==="rpe"&&clip.rpe!=null)void saveAnswer(field,clip.rpe);if(m.field==="date"&&clip.date)void saveAnswer(field,clip.date);if(m.field==="notes"&&clip.notes)void saveAnswer(field,clip.notes);}}}/>
               </div>}
               <div data-lift-core className="grid min-w-0 grid-cols-[minmax(0,1.6fr)_minmax(0,0.75fr)_minmax(0,0.85fr)] gap-2">{core.map(renderField)}</div>
               {extra.length>0&&<div>
