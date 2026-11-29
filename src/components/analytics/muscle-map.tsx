@@ -12,6 +12,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, RotateCcw, SlidersHorizontal, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { RECOVERY_COLORS, RECOVERY_STATES, RECOVERY_WORDS, WORKLOAD_LEVELS } from "@/lib/analytics/body-palette";
+import { InjuryDetail } from "@/components/analytics/injury-detail";
 import type { TodayRecovery, PainFlag } from "@/lib/analytics/today-recovery";
 import { classLabel } from "@/lib/pain/symptoms";
 import type { FineMuscle, LoadSet } from "@/lib/analytics/training-load";
@@ -50,11 +52,11 @@ export const MUSCLE_MODES: Array<{ key: MuscleMode; label: string }> = [
 ];
 
 // The body is a 3D asset: its colours are concrete (light and dark), never
-// resolved from CSS at draw time. Levels 1–4 are one blue, lighter to darker
+// resolved from CSS at draw time. Levels 1–4 are red, lighter to darker
 // in light mode and darker to lighter in dark, so "more" always stands out.
 const PALETTE = {
   light: {
-    levels: ["#b7cdee", "#7da6e2", "#3f7cd0", "#1c4c9f"],
+    levels: WORKLOAD_LEVELS.light,
     supported: "#1baf7a",
     look: "#e3a034",
     gap: "#c25f22",
@@ -62,7 +64,7 @@ const PALETTE = {
     steady: "#8b93a1",
   },
   dark: {
-    levels: ["#3d5679", "#406fae", "#5b92e3", "#a5c8fb"],
+    levels: WORKLOAD_LEVELS.dark,
     supported: "#199e70",
     look: "#d9962e",
     gap: "#c96a2c",
@@ -236,6 +238,7 @@ export function MuscleMap({
   const openRegion = (r: TrainingRegion) => { setSheetOpen(false); setPicked(null); setSelectedReports([]); setRegion(r); };
   const recovering=!!recoveryMap?.active;
   const [selectedReports,setSelectedReports]=useState<PainFlag[]>([]);
+  const [selectedReportIndex,setSelectedReportIndex]=useState(0);
   const reports=recoveryMap&&!recoveryMap.loading?[...recoveryMap.data.pain,...recoveryMap.data.reported,...recoveryMap.data.general]:[];
   const sortedReports = [...reports].sort((a,b) => Number(b.severe)-Number(a.severe) || b.day.localeCompare(a.day) || (b.score??-1)-(a.score??-1));
   const severeReport = sortedReports.find(r=>r.severe);
@@ -253,7 +256,7 @@ export function MuscleMap({
     if (m && (phone || recovering || compact)) setSheetOpen(true);
   };
 
-  const openReport=(items:PainFlag[])=>{setPicked(null);setSelectedReports(items);setSheetOpen(true);};
+  const openReport=(items:PainFlag[])=>{setPicked(null);setSelectedReportIndex(0);setSelectedReports(items);setSheetOpen(true);};
   const switchMode=(active:boolean)=>{setPicked(null);setSelectedReports([]);setSheetOpen(false);setDisplay("body");recoveryMap?.onToggle(active);};
   const detailOpen=sheetOpen&&(recovering?(!!recoveryMuscle||selectedReports.length>0):!!pickedRow);
   return (
@@ -283,7 +286,7 @@ export function MuscleMap({
       </>}
       {recovering?<div className="space-y-2">
         {recoveryMap!.loading?<p role="status" className="text-xs text-muted-foreground">Loading recovery…</p>:<><details className="text-xs text-muted-foreground"><summary className="mx-auto w-fit min-h-11 cursor-pointer py-3 font-medium">Colour key</summary><div className="flex flex-wrap justify-center items-center gap-x-3 gap-y-1 text-xs text-muted-foreground" aria-label="Estimated fatigue legend">
-          {(["recovered","moderate","elevated","none"] as const).map((state,i)=><span key={state} className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm" style={{background:(dark?["#239a66","#cfa12f","#d36f27","#4a4f58"]:["#2fae74","#e2b23a","#e07a2e","#c4c8cf"])[i]}}/>{["Lower fatigue","Moderate","Elevated","No data"][i]}</span>)}
+          {RECOVERY_STATES.map((state,i)=><span key={state} className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm" style={{background:RECOVERY_COLORS[dark?"dark":"light"][state]}}/>{RECOVERY_WORDS[i]}</span>)}
         </div>
         {recoveryMap!.marks.length>0&&<div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">{(["limit","general","reported"] as const).filter(t=>recoveryMap!.marks.some(m=>m.tone===t)).map(t=><span key={t} className="inline-flex items-center gap-1"><span className="h-2.5 w-3 rounded-sm border" style={{borderColor:MARK_COLORS[dark?"dark":"light"][t],background:t==="reported"?"transparent":`repeating-linear-gradient(45deg, ${MARK_COLORS[dark?"dark":"light"][t]} 0 2px, transparent 2px 4px)`}}/>{t==="limit"?"Pain / joint symptoms":t==="general"?"Other symptoms":"Reported soreness / tightness"}</span>)}</div>}
         <p className="mt-2 text-center text-xs text-muted-foreground">Fatigue is estimated from logs, not a measure of healing.</p></details>
@@ -328,9 +331,12 @@ export function MuscleMap({
           <span aria-hidden className="mx-auto mt-2.5 block h-1 w-10 rounded-full bg-muted-foreground/30"/>
           <SheetTitle className="sr-only">{picked??"Reported symptoms"}</SheetTitle><SheetDescription className="sr-only">{recovering?"Recent recovery and reported symptoms":"Training details for the selected muscle"}</SheetDescription>
           {recovering?<div className="space-y-3 p-5" data-analytics-recovery-muscle>
-            <div className="flex items-center justify-between"><h3 className="text-lg font-semibold">{picked??"Reported symptoms"}</h3><button type="button" className="h-11 w-11" aria-label="Close recovery detail" onClick={()=>setSheetOpen(false)}><X className="mx-auto h-4 w-4"/></button></div>
+            <div className="flex items-center justify-between"><h3 className="text-lg font-semibold">{selectedReports.length?"Injury details":picked??"Reported symptoms"}</h3><button type="button" className="h-11 w-11" aria-label="Close recovery detail" onClick={()=>setSheetOpen(false)}><X className="mx-auto h-4 w-4"/></button></div>
             {recoveryMap?.loading?<p>Loading recovery…</p>:recoveryMuscle&&<><p className="text-sm font-medium">{RECOVERY_LABEL[recoveryMuscle.state]}</p><div className="grid grid-cols-2 gap-3"><Stat label="Last trained" value={recoveryMuscle.lastTrained??"No recent log"}/><Stat label="Sets in last 3 days" value={fmtSets(recoveryMuscle.sets72h)}/></div>{recoveryMuscle.mainExercise&&<p className="text-sm text-muted-foreground">Main contributing exercise: {recoveryMuscle.mainExercise}</p>}</>}
-            {(selectedReports.length?selectedReports:reports.filter(r=>picked&&r.muscles.includes(picked))).map((r,i)=><div key={r.label+r.day+i} className="border-t border-border/60 py-2"><div className="font-medium">{r.label}</div><p className="text-sm text-muted-foreground">{classLabel(r.cls)} · {r.day}{r.score!=null?" · "+r.score+"/10":""}</p></div>)}
+            {selectedReports.length>0?<>
+              {selectedReports.length>1&&<label className="block text-xs text-muted-foreground">Reported area<select className="mt-1 block min-h-11 w-full rounded-lg border bg-background px-2 text-sm text-foreground" value={selectedReportIndex} onChange={e=>setSelectedReportIndex(Number(e.target.value))}>{selectedReports.map((r,i)=><option key={r.reportId??i} value={i}>{r.label}</option>)}</select></label>}
+              <InjuryDetail key={selectedReports[selectedReportIndex]?.reportId??selectedReportIndex} report={selectedReports[selectedReportIndex]??selectedReports[0]} clientId={regionalClientId}/>
+            </>:reports.filter(r=>picked&&r.muscles.includes(picked)).map((r,i)=><button type="button" key={r.label+r.day+i} onClick={()=>openReport([r])} className="flex min-h-12 w-full items-center justify-between border-t py-2 text-left"><span><span className="block font-medium">{r.label}</span><span className="text-sm text-muted-foreground">{classLabel(r.cls)} · {r.day}</span></span><span>›</span></button>)}
             <p className="text-xs text-muted-foreground">Today's fatigue is estimated from recent training. Past symptoms are reports, not confirmation of current pain or a diagnosis.</p>
           </div>:compact&&pickedRow?<div className="space-y-3 p-5"><div className="flex items-center justify-between"><h3 className="text-lg font-semibold">{pickedRow.muscle}</h3><button type="button" className="h-11 w-11" aria-label="Close muscle detail" onClick={()=>setSheetOpen(false)}><X className="mx-auto h-4 w-4"/></button></div><p className="text-xs text-muted-foreground">Last 7 days · logged working sets</p><div className="grid grid-cols-2 gap-3"><Stat label="Credited sets" value={fmtSets(pickedRow.period.total)}/><Stat label="Days trained" value={String(pickedRow.period.days)}/></div>{pickedRow.exercises.length>0&&<details><summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">Exercises</summary>{pickedRow.exercises.map(e=><p className="py-1 text-sm" key={e.name}>{e.name}</p>)}</details>}</div>:pickedRow&&<MuscleDetail row={pickedRow} mode={mode} coached={coached} credit={credit} enough={read.enoughData} onExercise={onExercise?(name)=>{setSheetOpen(false);onExercise(name)}:undefined} onClear={()=>setSheetOpen(false)} bare/>}
         </SheetContent>
