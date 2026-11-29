@@ -35,7 +35,7 @@ for (const [tag, key] of Object.entries({ hands:"hand", feet:"foot_intrinsics", 
 
 type Result = { date?: string; exercise_name?: string; primary_muscles?: unknown; secondary_muscles?: unknown; muscle_group?: string | null; reps?: number | string | null; duration_seconds?: number | string | null; counts_toward_volume?: boolean; category?: string | null; day_id?: string | null; measurement_type?: string | null };
 type Side = "L" | "R" | "unspecified";
-export type RegionalExposure = { log: number; day: string; exercise: string; region: TrainingRegion; site: string; direct: boolean; side: Side; kind: "strength" | "mobility" | "timed"; seconds: number | null };
+export type RegionalExposure = { log: number; day: string; exercise: string; region: TrainingRegion; site: string; direct: boolean; side: Side; kind: "strength" | "mobility" | "timed" | "other"; seconds: number | null };
 const RULES: ReadonlyArray<[RegExp, string[]]> = [
   [/\b(?:hand grippers?|grippers?|grip trainers?|hand grip|grip strength)\b/, ["grip","finger_flexors"]],
   [/\b(?:plate pinch|pinch grip|pinch hold)s?\b/, ["grip","thumb"]],
@@ -91,8 +91,8 @@ export function regionalExposures(rows: readonly Result[], start: string, end: s
       for (const [re, site] of DIGITS) if (re.test(name)) add(site,true);
     }
     const side: Side = /\bleft\b/.test(name) && !/\bright\b/.test(name) ? "L" : /\bright\b/.test(name) && !/\bleft\b/.test(name) ? "R" : "unspecified";
-    const mobility = row.counts_toward_volume === false || /stretch|mobility|yoga|circles|rotation/.test(name + " " + (row.category ?? "").toLowerCase());
-    const kind = mobility ? "mobility" : timed || row.measurement_type === "time" || /\b(?:hold|holds|hang|hangs|carry|carries|isometric)\b/.test(name) ? "timed" : "strength";
+    const mobility = /stretch|mobility|yoga|circles|rotation/.test(name + " " + (row.category ?? "").toLowerCase());
+    const kind = mobility ? "mobility" : timed || row.measurement_type === "time" || /\b(?:hold|holds|hang|hangs|carry|carries|isometric)\b/.test(name) ? "timed" : row.counts_toward_volume === false ? "other" : "strength";
     for (const [site, direct] of hits) {
       const region = regionForSite(TRAINING_SITES.find(s => s.key === site)?.region);
       if (region) out.push({log,day,exercise,region,site,direct,side,kind,seconds:timed?seconds:null});
