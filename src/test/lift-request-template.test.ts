@@ -18,8 +18,8 @@ describe("lift request draft",()=>{
     expect(d.groups[0].items.map(i=>i.title)).toEqual(["Lift 1"]);
     expect(d.groups.every(g=>g.items.length===1&&g.items.every(i=>!liftRequestHint(i.title)))).toBe(true);
     expect(d.instructions).toContain("rep sets");
-    expect(d.instructions).toContain("at least one recent heavy set for each lift if possible");
-    expect(d.instructions).toContain("better idea of how you lift");
+    expect(d.instructions).toContain("at least one recent heavy set for each lift from your current prep, if possible");
+    expect(d.instructions).toContain("better idea of how you’re lifting");
     expect(d.instructions).not.toContain("warm-up");
     expect(liftRequestHint("Final warm-up before heaviest lift")).toContain("immediately before");
     expect(LIFT_REQUEST_GUIDANCE).toContain("You can submit an incomplete form");
@@ -28,11 +28,12 @@ describe("lift request draft",()=>{
   });
   it("shows the approved instructions once and preserves custom wording",()=>{
     expect(liftRequestInstructions(FINAL_PREP_INSTRUCTIONS)).toBe(FINAL_PREP_INSTRUCTIONS);
+    expect(liftRequestInstructions("Share at least one recent heavy set for each lift if possible. Singles and rep sets are welcome. Add more if you think they’ll give me a better idea of how you lift. Include weight, reps, RPE and video where possible.")).toBe(FINAL_PREP_INSTRUCTIONS);
     expect(liftRequestInstructions("Share your three heaviest successfully completed lifts from this competition prep, ranked by weight (not RPE), for each exercise. Choose three separate lifts and include the final warm-up before your heaviest lift. This helps your coach review technique, strength and potential competition attempts.")).toContain("last warm-up");
     expect(liftRequestInstructions("Send your last heavy single.")).toBe("Send your last heavy single.\n\n"+LIFT_REQUEST_GUIDANCE);
     expect(liftRequestInstructions(null)).toBe(LIFT_REQUEST_GUIDANCE);
   });
-  it("shares readable requests with athletes outside the app",()=>{const d=makeLiftDraft("final",ids());const text=liftRequestShareText(d);expect(text).toContain("Squat");expect(text).toContain("Bench Press");expect(text).toContain("Deadlift");expect(text).toContain("another coach");expect(text).toContain("No need to record or perform new lifts");expect(text).not.toContain("/portal/");});
+  it("shares readable requests with athletes outside the app",()=>{const d=makeLiftDraft("final",ids());const text=liftRequestShareText(d);expect(text).toContain("from your current prep");expect(text).toContain("Squat");expect(text).toContain("Bench Press");expect(text).toContain("Deadlift");expect(text).toContain("another coach");expect(text).toContain("No need to record or perform new lifts");expect(text).not.toContain("/portal/");});
   it("does not accept an empty or unnamed request",()=>{
     const d=makeLiftDraft("custom",ids()); expect(validateLiftDraft(d)).not.toBeNull();
     d.groups[0].items.push({id:"a",title:"",instructions:""}); expect(validateLiftDraft(d)).not.toBeNull();
@@ -88,6 +89,8 @@ describe("expandable final prep",()=>{
     const form={title:draft.title,description:draft.instructions,settings:{lift_request:true,dynamic_final_prep:true}};
     const view=finalPrepView(form,questions);
     expect(view?.titles.size).toBe(36);
+    expect(view?.instructions).toBe(FINAL_PREP_INSTRUCTIONS);
+    expect(finalPrepView({...form,description:"Share at least one recent heavy set for each lift if possible. Singles and rep sets are welcome. Add more if you think they’ll give me a better idea of how you lift. Include weight, reps, RPE and video where possible."},questions)?.instructions).toBe(FINAL_PREP_INSTRUCTIONS);
     expect(view?.hidden.size).toBe(0);
     draft.groups[0].items[0].title="My heavy set";
     expect(materializeExpandableFinalPrep(draft)).toBe(draft);
