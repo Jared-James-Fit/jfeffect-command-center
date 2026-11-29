@@ -491,6 +491,7 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
 
   async function handleSubmit() {
     if (!submission || readOnly) return;
+    if (Object.values(busyQ).some(Boolean)) throw new Error("Wait for your uploads to finish before submitting.");
     const visible = questions.filter((q) => shouldShowQuestion(q, liveAnswers));
     const missing = visible.filter((q) => q.required && !answeredNow(q));
     const off = visible.filter((q) => q.question_type === "number" && numberIssue(q, local[q.id]));
@@ -952,7 +953,7 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
                   : `Submit ${form.title}`)}
             </ActionButton>
             <p className="mt-2 px-1 text-center text-[13px] leading-snug text-muted-foreground" data-form-after-submit>
-              {liftCount ? "Submit what you have. You can add more later." : form.allow_updates ? "Your coach sees it in your chat, and you can keep updating it after." : "Your answers go to your coach in your chat."}
+              {liftCount ? (Object.values(busyQ).some(Boolean) ? "Keep this screen open until uploads finish." : "Submit what you have. You can add more later.") : form.allow_updates ? "Your coach sees it in your chat, and you can keep updating it after." : "Your answers go to your coach in your chat."}
             </p>
           </section>
         )}
