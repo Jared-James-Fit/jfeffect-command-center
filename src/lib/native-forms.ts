@@ -199,14 +199,15 @@ export async function upsertForm(input: Partial<NfForm> & { id?: string }) {
 
 /** Materialize a customized lift request only after the coach finishes the builder. */
 export async function createLiftRequestDraft(draft: import("@/lib/lift-request-template").LiftRequestDraft) {
-  const { liftRequestQuestions, LIFT_REQUEST_CATEGORY } = await import("@/lib/lift-request-template");
-  const questions = liftRequestQuestions(draft);
+  const { liftRequestQuestions, LIFT_REQUEST_CATEGORY, isExpandableFinalPrepDraft, materializeExpandableFinalPrep } = await import("@/lib/lift-request-template");
+  const expandable = isExpandableFinalPrepDraft(draft);
+  const questions = liftRequestQuestions(materializeExpandableFinalPrep(draft));
   const id = await upsertForm({
     title: draft.title.trim(),
     description: draft.instructions.trim() || null,
     form_type: "check_in", recurrence: "none", active: false, kind: "native", open_style: "embed",
     visibility: "selected", category: LIFT_REQUEST_CATEGORY, allow_updates: true,
-    button_label: "Submit available lifts", requires_client_identity: true, settings: { lift_request: true },
+    button_label: "Submit available lifts", requires_client_identity: true, settings: { lift_request: true, ...(expandable ? { dynamic_final_prep: true } : {}) },
   });
   const { error } = await db.from("nf_questions").insert(questions.map(q=>({...q,form_id:id})));
   if (error) {

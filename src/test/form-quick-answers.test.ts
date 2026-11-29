@@ -103,7 +103,12 @@ describe("choices are buttons a thumb can't miss", () => {
     expect(form).toContain("onChange={(v, typed) => saveAnswer(q, v, { defer: typed })}");
     expect(form).toContain("await flushSaves();\n    await submitSubmission(submission.id);");
     // follow-up questions follow what's on screen
-    expect(form).toContain("const shownQuestions = questions.filter((q) => shouldShowQuestion(q, liveAnswers));");
+    expect(form).toContain("const shownQuestions = questions.filter((q) => !legacyView?.hidden.has(q.id) && shouldShowQuestion(q, liveAnswers));");
+    expect(form).toContain("const visible = questions.filter((q) => !legacyView?.hidden.has(q.id) && shouldShowQuestion(q, liveAnswers));");
+    expect(form).toContain("legacyView?.titles.get(item.id) ?? item.title");
+    expect(form).toContain("visibleFinalPrepItems(group.items,revealedLiftIds,rowHasData)");
+    expect(form).toContain("data-add-prep-lift");
+    expect(form).toContain('data-lift-primary-field="reps"');
   });
 
   it("the coach sets quick answers and a number's range in the form builder", () => {
