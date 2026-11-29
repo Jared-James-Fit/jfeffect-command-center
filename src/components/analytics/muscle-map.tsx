@@ -36,7 +36,7 @@ import { atlasView, partAt, type ViewKey } from "@/lib/pain/anatomy/atlas";
 import { REGIONS, regionForSite, type TrainingRegion, type regionalExposures } from "@/lib/analytics/regional-anatomy";
 import { RegionalAnatomy, RegionalAnatomyLinks } from "@/components/analytics/regional-anatomy";
 import { muscleOfSite } from "@/lib/body3d/muscle-sites";
-import { BODY_THEME, MARK_COLORS, muscleAt, marksAt, paintView, partShowsMark, type BodyMark } from "@/lib/body3d/paint";
+import { BODY_THEME, MARK_COLORS, muscleAt, marksAt, paintView, partShowsMark, pulseMarkFor, paintPulseMask, type BodyMark } from "@/lib/body3d/paint";
 import { Segmented } from "@/components/analytics/viz";
 import { InfoTip } from "@/components/analytics/info-tip";
 import { claimGesture, heldByOther, isBackEdge, onGestureReset, releaseGesture } from "@/lib/gesture-arena";
@@ -270,7 +270,7 @@ export function MuscleMap({
       {compact && <div className="flex items-center justify-between gap-2"><p className="text-xs text-muted-foreground">{recovering?"Estimated fatigue":"Working sets · last 7 days"}</p><button type="button" aria-pressed={display==="list"} className="min-h-11 px-2 text-xs text-muted-foreground" onClick={()=>{setDisplay(d=>d==="body"?"list":"body");setPicked(null);setSheetOpen(false);}}>{display==="body"?"List":"Body"}</button></div>}
       {display==="body"?<div className="mx-auto w-full max-w-md" data-muscle-workspace>
         <BodyView colorOf={recovering?(recoveryMap!.loading?()=>null:recoveryMap!.colorOf):colorOf} picked={picked} onPick={pickFromBody} dark={dark}
-          heightClass={compact?"h-[clamp(240px,36dvh,320px)] md:h-[340px]":"h-[clamp(300px,48dvh,400px)] md:h-[400px]"} compactControls focusAreas={recovering} onRegionPick={!recovering && regionalResults ? openRegion : undefined} marks={recovering&&!recoveryMap!.loading?recoveryMap!.marks:undefined}
+          heightClass={compact?"h-[clamp(240px,36dvh,320px)] md:h-[340px]":"h-[clamp(300px,48dvh,400px)] md:h-[400px]"} compactControls focusAreas={recovering} pulsePaused={detailOpen} onRegionPick={!recovering && regionalResults ? openRegion : undefined} marks={recovering&&!recoveryMap!.loading?recoveryMap!.marks:undefined}
           onMarkPick={recovering?(marks)=>{const matches=reports.filter(r=>marks.some(m=>m.region===r.region&&m.site===r.site&&m.side===r.side));if(matches.length){openReport(matches);return true;}return false;}:undefined}/>
         <p className="text-center text-xs text-muted-foreground">Drag to rotate · Tap for details</p>
       </div>:recovering?<div className="divide-y divide-border/60">{read.rows.map(r=><button key={r.muscle} type="button" className="flex min-h-11 w-full items-center gap-2 text-left text-sm" onClick={()=>pickFromBody(r.muscle)}><span className="h-2.5 w-2.5 rounded-full" style={{background:recoveryMap!.colorOf(r.muscle)??undefined}}/><span className="flex-1">{r.muscle}</span><span className="text-xs text-muted-foreground">{recoveryMap!.loading?"Loading":RECOVERY_LABEL[recoveryMap!.data.muscles[r.muscle]?.state??"none"]} ›</span></button>)}</div>:<MuscleList read={read} mode={mode} dark={dark} picked={phone?null:picked} onPick={pickFromBody} coached={coached} credit={credit} onExercise={onExercise}/>}
@@ -539,7 +539,9 @@ export function BodyView({
   compactControls = false,
   onMarkPick,
   onRegionPick,
+  pulsePaused = false,
 }: {
+  pulsePaused?: boolean;
   onRegionPick?: (region: TrainingRegion)=>void;
   colorOf: (m: FineMuscle) => string | null;
   picked: FineMuscle | null;
@@ -566,12 +568,16 @@ export function BodyView({
     typeof window !== "undefined" &&
     window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   const [snap, setSnap] = useState<ViewSnap>("front");
+  const [pulseView,setPulseView]=useState<ViewKey>("front");
+  const markSignature=JSON.stringify(marks??[]);
+  const pulseMark=useMemo(()=>pulseMarkFor(JSON.parse(markSignature) as BodyMark[],pulseView),[markSignature,pulseView]);
   // zoomed in, a drag up or down moves the body (it owns both directions); at full size up and
   // down scroll the page and only sideways turns it (gesture arena)
   const [zoomed, setZoomed] = useState(false);
   const syncZoomed = useCallback(() => {
     const r = rendRef.current;
     setZoomed(!!r && r.cam.zoom > PAN_ZOOM);
+    if(r){const c=Math.cos(r.cam.yaw);setPulseView(c>.5?"front":c<-.5?"back":"side");}
   }, []);
   const arenaId = `body3d:${useId()}`;
 
@@ -640,6 +646,35 @@ export function BodyView({
     r.setTextures(views as [HTMLCanvasElement, HTMLCanvasElement, HTMLCanvasElement]);
     draw();
   }, [mode3d, colorOf, picked, dark, draw, marks]);
+
+  // One visible injury cue, with quiet gaps and no idle GPU loop. The
+  // texture is anchored to the body so turning/pinching keeps it on the spot.
+  useEffect(()=>{
+    const r=rendRef.current, box=boxRef.current;
+    if(mode3d!=="3d"||!r||!box||!pulseMark||preview||reduced||pulsePaused)return;
+    const media=window.matchMedia("(prefers-reduced-motion: reduce)");
+    r.setPulseMasks((["front","back","side"] as ViewKey[]).map(k=>paintPulseMask(k,pulseMark)) as [HTMLCanvasElement,HTMLCanvasElement,HTMLCanvasElement],pulseMark.side);
+    let frame=0,timer=0,visible=false,disposed=false;
+    const stop=()=>{cancelAnimationFrame(frame);window.clearTimeout(timer);r.setPulse(0);draw();};
+    const run=()=>{
+      if(disposed||!visible||document.hidden||media.matches)return;
+      const start=performance.now();let last=0;
+      const step=(now:number)=>{
+        if(disposed||!visible||document.hidden||media.matches){stop();return;}
+        const elapsed=now-start;
+        if(elapsed>=2600){r.setPulse(0);draw();timer=window.setTimeout(run,7600);return;}
+        // Two gentle 1.3-second waves, at no more than 30 renders/sec.
+        if(now-last>=32){last=now;r.setPulse(Math.pow(Math.sin(Math.PI*elapsed/1300),2)*0.95);draw();}
+        frame=requestAnimationFrame(step);
+      };
+      frame=requestAnimationFrame(step);
+    };
+    const refresh=()=>{stop();if(visible&&!document.hidden&&!media.matches)timer=window.setTimeout(run,500);};
+    const observer=typeof IntersectionObserver!=="undefined"?new IntersectionObserver(([entry])=>{visible=entry.isIntersecting&&entry.intersectionRatio>=.25;refresh();},{threshold:[0,.25]}):null;
+    if(observer)observer.observe(box);else{visible=true;refresh();}
+    document.addEventListener("visibilitychange",refresh);media.addEventListener?.("change",refresh);
+    return()=>{disposed=true;observer?.disconnect();document.removeEventListener("visibilitychange",refresh);media.removeEventListener?.("change",refresh);stop();};
+  },[mode3d,pulseMark,preview,reduced,pulsePaused,draw]);
 
   // a first, gentle turn into the three-quarter view (none with reduced motion)
   const animateTo = useCallback(
@@ -822,7 +857,7 @@ export function BodyView({
   };
 
   if (mode3d === "2d")
-    return <Body2D colorOf={colorOf} picked={picked} onPick={onPick} dark={dark} still={preview} marks={marks} onMarkPick={onMarkPick} onRegionPick={onRegionPick} />;
+    return <Body2D colorOf={colorOf} picked={picked} onPick={onPick} dark={dark} still={preview} marks={marks} onMarkPick={onMarkPick} onRegionPick={onRegionPick} pulseMark={!preview&&!pulsePaused&&!reduced?pulseMark:null} />;
   return (
     <div className="relative" data-body3d={mode3d} data-body-preview={preview ? "" : undefined}>
       <div
@@ -918,7 +953,9 @@ function Body2D({
   marks,
   onMarkPick,
   onRegionPick,
+  pulseMark,
 }: {
+  pulseMark?: BodyMark | null;
   onRegionPick?: (region: TrainingRegion)=>void;
   colorOf: (m: FineMuscle) => string | null;
   picked: FineMuscle | null;
@@ -934,6 +971,7 @@ function Body2D({
   const hatchId = useId().replace(/:/g, "");
   return (
     <div className={cn("grid grid-cols-2 gap-2", still && "pointer-events-none")} data-body2d>
+      <style>{`@media(prefers-reduced-motion:no-preference){[data-body2d] [data-pulse-mark]{animation:body-symptom-cue 10.2s ease-in-out infinite}@keyframes body-symptom-cue{0%,12.7%,25.5%,100%{opacity:0}6.4%,19.1%{opacity:.9}}}`}</style>
       {(["front", "back"] as const).map((k) => {
         const v = atlasView(k, "R");
         return (
@@ -965,6 +1003,7 @@ function Body2D({
                   );
                 })}
               {onRegionPick && v.parts.filter(p=>!p.deep && regionForSite(p.region)).map(p=><path key={"region-"+p.id} d={p.d} fill="transparent" className="cursor-pointer" onClick={()=>onRegionPick(regionForSite(p.region)!)}><title>{REGIONS.find(r=>r.key===regionForSite(p.region))?.label}</title></path>)}
+              {pulseMark && k === (atlasView("front","R").parts.some(p=>partShowsMark(p,pulseMark,true)&&(!p.deep||p.site===pulseMark.site))?"front":"back") && v.parts.filter(p=>(!p.deep||p.site===pulseMark.site)&&partShowsMark(p,pulseMark,true)).map(p=><path key={"pulse-"+p.id} d={p.d} fill="none" stroke={markColors.limit} strokeWidth={5} opacity={0} pointerEvents="none" data-pulse-mark/>)}
               {marks?.length ? (
                 <>
                   <defs>
