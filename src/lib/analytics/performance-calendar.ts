@@ -364,7 +364,7 @@ export function calendarTotals(days: DaySummary[]) {
       (d.state === "done" || d.state === "partial" || d.state === "missed"),
   ).length;
   const plannedDone = days.filter(
-    (d) => d.plannedWorkouts > 0 && (d.state === "done" || d.state === "partial"),
+    (d) => d.plannedWorkouts > 0 && d.state === "done",
   ).length;
   const missed = days.filter((d) => d.state === "missed").length;
   const prs = days.reduce((a, d) => a + d.prs.length, 0);
