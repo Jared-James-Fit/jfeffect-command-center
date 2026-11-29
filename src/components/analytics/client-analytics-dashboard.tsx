@@ -865,6 +865,7 @@ export function ClientAnalyticsDashboard({
             <AnalyticsTabs view={view} onChange={changeView} />
 
             {view==="overview"&&<div className="space-y-4" data-analytics-view="overview" data-analytics-profile={profile}>
+                <MoreDetail label="Body map details">
                 <Card className="p-3 sm:p-4 scroll-mt-20" id="analytics-muscles" data-training-muscles>
                   <SectionTitle
                     title="Body map"
@@ -884,6 +885,7 @@ export function ClientAnalyticsDashboard({
                     />
                   </SectionErrorBoundary>
                 </Card>
+                </MoreDetail>
 
                   <Card className="p-3 sm:p-4">
                     <SectionTitle
