@@ -166,7 +166,7 @@ export function finalPrepView(
     for (const item of group.items) {
       const index = schema?.indexOf(item.title) ?? -1;
       if (index === 3) { item.questions.forEach(q => hidden.add(q.id)); continue; }
-      const number = index >= 0 ? index+1 : Number(/^Lift (\\d+)$/.exec(item.title)?.[1]);
+      const number = index >= 0 ? index+1 : Number(/^Lift (\d+)$/.exec(item.title)?.[1]);
       if (!Number.isInteger(number) || number < 1 || number > FINAL_PREP_MAX_PER_EXERCISE || numbers.includes(number)) return null;
       numbers.push(number);
       titles.set(item.id, "Lift " + number);
