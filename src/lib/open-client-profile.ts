@@ -1,5 +1,6 @@
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useCallback, type MouseEvent } from "react";
+import { captureClientDirectoryPlace } from "@/lib/client-directory-place";
 
 export type ClientProfileTab =
   | "summary"
@@ -26,6 +27,7 @@ export function useOpenClientProfile() {
       // Honor modifier keys / middle click for "open in new tab" on real anchors.
       if (ev && (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button === 1)) return;
       ev?.preventDefault();
+      captureClientDirectoryPlace();
       navigate({
         to: ".",
         search: (prev: Record<string, unknown>) => ({
