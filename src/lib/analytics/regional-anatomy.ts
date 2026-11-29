@@ -42,8 +42,8 @@ const RULES: ReadonlyArray<[RegExp, string[]]> = [
   [/\b(?:dead hangs?|farmer(?: s|s)? (?:carry|carries|hold)|suitcase carry)\b/, ["grip"]],
   [/\b(?:finger curls?|finger flexion|finger flexors?)\b/, ["finger_flexors"]],
   [/\b(?:finger extensions?|finger extensor|finger abduction|finger spread)s?\b/, ["finger_extensors"]],
-  [/\b(?:wrist curls?|wrist flexion)\b/, ["wrist_flexors"]],
   [/\b(?:reverse wrist curls?|wrist extensions?)\b/, ["wrist_extensors"]],
+  [/\b(?:wrist curls?|wrist flexion)\b/, ["wrist_flexors"]],
   [/\b(?:wrist rotations?|wrist circles?|wrist mobility)\b/, ["wrist_front"]],
   [/\b(?:neck curls?|neck flexion|chin tucks?)\b/, ["neck_flexors"]],
   [/\b(?:neck extensions?|neck extension isometric)\b/, ["neck_back"]],
@@ -85,7 +85,7 @@ export function regionalExposures(rows: readonly Result[], start: string, end: s
     }
     // Explicit, narrow exercise-name rules supplement older generic library tags.
     // Never infer specific digits from a generic grip or toe movement.
-    const rule = RULES.find(([re]) => re.test(name) && !(name.includes("reverse wrist") && re.source.includes("wrist curls")));
+    const rule = RULES.find(([re]) => re.test(name));
     if (rule) for (const site of rule[1]) add(site,true);
     if (/\b(?:curl|curls|flexion|extension|extensions|exercise|exercises|hold|holds|mobility|stretch|stretching|abduction|adduction|opposition|raises?|yoga|press|presses)\b/.test(name)) {
       for (const [re, site] of DIGITS) if (re.test(name)) add(site,true);
