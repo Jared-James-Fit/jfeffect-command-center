@@ -43,7 +43,7 @@ export function LiftRequestBuilder({ onClose, onCreated }: { onClose: () => void
   return (
     <Dialog open onOpenChange={v => { if (!v && !busy) onClose(); }}>
       <DialogContent onCloseAutoFocus={e=>e.preventDefault()} className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
-        <DialogHeader><DialogTitle>Request lifts</DialogTitle><DialogDescription>{expandable?"Request recent heavy sets, with more footage when helpful.":"Choose which lifts you want your athlete to share. They can submit some now and add the rest later."}</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>Request lifts</DialogTitle><DialogDescription>{expandable?"Request recent heavy sets from this prep, with more footage when helpful.":"Choose which lifts you want your athlete to share. They can submit some now and add the rest later."}</DialogDescription></DialogHeader>
         <fieldset disabled={busy || !!created.current} className="space-y-3">
           <label className="block space-y-1 text-sm font-medium">Template
             <select className="block h-11 w-full rounded-md border bg-background px-3 text-base" value={template} onChange={e => { const t = e.target.value as LiftRequestTemplate; setTemplate(t); setDraft(makeLiftDraft(t)); setExpanded({}); setCustomize(false); }}>
