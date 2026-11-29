@@ -536,7 +536,7 @@ export const WOMAN_BUILDS: Record<WomanBuild, string> = {
   curvy: "curvy, a fuller figure with natural hips and thighs and softly toned arms",
   athletic: "athletic and fit, light natural tone in her arms and shoulders and strong legs",
   soft: "an ordinary, soft everyday body that hasn't been training long, no visible muscle definition",
-  strong: "strong and solid through her hips, glutes and legs with a sturdy waist, her shoulders and arms natural with only light tone",
+  strong: "a naturally athletic, feminine frame, with strength suggested by her posture and balanced hips and legs; softly contoured shoulders and arms, no prominent muscle separations",
   toned: "lean and visibly toned with a feminine shape, defined but natural muscle in balanced proportions, never bulky",
 };
 export const WOMAN_BUILD_KEYS = Object.keys(WOMAN_BUILDS) as WomanBuild[];
@@ -563,7 +563,7 @@ export function womanBuildFor(cast: DailyCast | string | null | undefined, day: 
 
 /** How women and men are drawn in every picture with people in it (the picture prompt and the concept's casting). */
 export const WOMEN_LOOK =
-  "Women look like women who train, the way a good modern sports anime draws its female athletes: feminine faces with soft, natural features (a gentle jaw and brow, natural eyes, never a hard or masculine face), a natural female frame with narrower shoulders than the men, and slim, natural arms and shoulders with at most light tone. Their strength shows in their legs and hips and in how they move, never in upper-body size: no broad or bulky shoulders, no big traps, no defined delts, biceps or back muscles, no visible abs or veins. Only a woman the post is about as a physique athlete is visibly muscular, and even then lean, toned and in balanced feminine proportions, never bulky.";
+  "Default art direction for adult women: a naturally feminine, fit or everyday athletic silhouette, softly contoured shoulders and upper arms, a natural waist, proportionate thighs and calves, and minimal visible muscle separation. Show athletic ability through posture, technique and expression rather than muscular size. Keep a variety of slim, curvy, soft and athletic builds; never make every woman slender or identical. Avoid pronounced deltoid caps, traps, biceps, forearm veins, sharply separated quadriceps, oversized thighs or bodybuilder-style shading. Even when lifting heavy, keep the same natural proportions and soft contours. Only when the subject is explicitly a physique athlete may more visible muscle definition be appropriate; keep it balanced and realistic. Natural expressive facial features, adult proportions, practical training clothes, no sexualized posing. This casting instruction takes priority over generic descriptions of strength or muscular shading in the scene or style reference.";
 export const MEN_LOOK =
   "Men are athletic and as muscular as who they are calls for (an everyday lifter fit, a powerlifter thick and strong, a physique athlete lean and defined), in natural proportions, never oversized arms or shoulders.";
 
@@ -2115,7 +2115,7 @@ Answer with JSON only:
  "description": "two sentences: what the picture shows and how it's drawn",
  "colour": "bright (well exposed and clear: a neutral white balance where whites read white, open shadows with detail, true colour), dark (underexposed or moody: large areas of deep shadow or black, a dim room, a spotlight in darkness), tinted (an orange, amber, golden, sepia, yellow or other single colour cast over the whole frame) or flat (washed-out, muddy, grey, lifeless)",
  "physique": "realistic (every body fits who the person is: ordinary, athletic or strong, natural proportions), exaggerated (oversized arms or shoulders, bodybuilder size on an everyday lifter, veins mapped across the skin, impossible muscle) or none (no people, or only hands)",
- "women": "natural (every woman in it looks like a woman who trains: a feminine face with soft features, a natural female frame, slim to lightly toned arms and shoulders, her strength in her legs and hips; a lean, toned physique athlete is natural too), overbuilt (any woman drawn with a man's frame or a bodybuilder's upper body: broad or bulky shoulders, big traps, defined delts, biceps or back, visible abs or veins, or a hard, masculine face) or none (no women in it). Look at every woman, the ones in the background included",
+ "women": "natural (every adult woman matches the requested natural, fit or everyday athletic art direction, with softly contoured shoulders and arms, proportionate legs, minimal muscle separation; allow varied body sizes and the explicitly requested physique-athlete exception), overbuilt (any woman has conspicuous deltoid caps, thick muscular arms, pronounced traps, exaggerated thighs, etched quadriceps, or bodybuilder-like muscle shading beyond what her role requests), or none (no women visible). Check each foreground and background woman independently, including lower-body proportions; reject even moderate excess muscular emphasis, not only extreme bodybuilding. Do not reject natural body size, strong lifts, or ordinary variation. If uncertain, choose overbuilt and describe the specific visual correction",
  "clarity": "clean (sharp focus or confident linework, faces and hands right, details crisp) or messy (smeared or broken lines, mushy faces or hands, AI artefacts, melted details)",
  "text_seen": "every word you can clearly read in the image, exactly as written, or empty",
  "defects": ["only clear mistakes anyone would notice at a glance, each one named"],
@@ -2309,7 +2309,7 @@ export function reviewVerdict(r: Review, typography: string, scene = "", o: { re
   // real bodies, never exaggerated muscle
   if (r.physique === "exaggerated") image.push("the physiques are exaggerated, not realistic for who they are");
   // a woman who trains, never a man's frame or a bodybuilder's upper body
-  if (r.women === "overbuilt") image.push("a woman is drawn with a man's frame or a bodybuilder's upper body, not a natural feminine build");
+  if (r.women === "overbuilt") image.push("a woman's muscular definition or proportions exceed the requested natural athletic art direction; soften shoulders, arms and leg contours while preserving strength and body diversity");
   if (r.clarity !== "clean") image.push(`its linework reads as ${r.clarity || "unclear"}, not clean`);
   for (const d of r.defects) image.push(d);
   for (const k of Object.keys(REVIEW_BARS) as (keyof Review["scores"])[]) {
