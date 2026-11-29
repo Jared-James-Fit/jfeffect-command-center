@@ -24,7 +24,7 @@ export function PlaceThumb({ place, className }: { place: { region: string; side
     const size = Math.max(part.box.w, part.box.h) * (place.site ? 2.2 : 1.4) + 24;
     const cx = part.box.x + part.box.w / 2;
     const cy = part.box.y + part.box.h / 2;
-    const picked = new Set(place.site ? [placeKey(place.site, siteOf(place.site)?.midline ? null : side)] : []);
+    const picked = new Set(place.site && !siteOf(place.site)?.listOnly ? [placeKey(place.site, siteOf(place.site)?.midline ? null : side)] : []);
     const areas = new Set(place.site ? [] : [`${place.region}:${side ?? "-"}`]);
     return { view, deep: !!siteOf(place.site)?.deep, box: { x: cx - size / 2, y: cy - size / 2, w: size, h: size }, picked, areas };
   }, [place.site, place.region, place.side]);

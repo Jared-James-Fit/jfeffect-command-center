@@ -280,3 +280,14 @@ describe("review picker discoverability", () => {
     expect(map).toContain("data-pain-custom-place");
   });
 });
+
+
+describe("additional named anatomy", () => {
+  it("preserves exact named locations without inventing a silhouette polygon", () => {
+    for (const [q, key] of [["under heel", "heel_sole"], ["little toe", "little_toe"], ["scalp", "scalp"], ["pelvic floor", "pelvic_floor"], ["throat", "throat"]]) {
+      expect(searchSites(q).some((s) => s.key === key && s.listOnly)).toBe(true);
+    }
+    const reports = cleanReports([{ region: "ankle_foot", side: "L", site: "heel_sole", severity: "moderate", score: 5 }]);
+    expect(reports[0]).toMatchObject({ site: "heel_sole", side: "L", score: 5 });
+  });
+});

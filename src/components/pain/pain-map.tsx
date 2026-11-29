@@ -712,7 +712,7 @@ export function PainMap({
                     <li className="px-2 pb-1 pt-1" data-pain-sole-shortcuts>
                       <p className="mb-1 text-[12px] font-semibold text-muted-foreground">Underside of foot</p>
                       <div className="grid grid-cols-2 gap-1.5">
-                        {["foot_sole", "arch", "ball_of_foot", "heel"].map((key) => (
+                        {["foot_sole", "arch", "ball_of_foot", "heel_sole"].map((key) => (
                           <button key={key} type="button" onClick={() => openPlace({ region: "ankle_foot", side: focus.side, site: key })} className="min-h-11 rounded-lg bg-white/[0.08] px-2 text-[13px] font-medium text-left" data-pain-sole-site={key}>{siteOf(key)?.label}</button>
                         ))}
                       </div>
