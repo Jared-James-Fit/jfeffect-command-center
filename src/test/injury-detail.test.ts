@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { RECOVERY_COLORS, RECOVERY_STATES, WORKLOAD_LEVELS } from "@/lib/analytics/body-palette";
-import { MARK_COLORS } from "@/lib/body3d/paint";
+import { MARK_COLORS, pulseMarkFor } from "@/lib/body3d/paint";
 const read=(p:string)=>readFileSync(p,"utf8");
 describe("injury detail and heatmap precision",()=>{
   it("keeps reported symptoms visually distinct from the red heatmap",()=>{
@@ -23,9 +23,32 @@ describe("injury detail and heatmap precision",()=>{
   it("only animates a selected atlas twice and respects reduced motion",()=>{
     const detail=read("src/components/analytics/injury-detail.tsx");
     expect(detail).toContain("prefers-reduced-motion:no-preference");
-    expect(detail).toContain("ease-in-out 2");
+    expect(detail).toContain("ease-out 2");
     expect(detail).not.toContain("infinite");
-    expect(detail).toContain("[data-injury-atlas] [data-picked]");
+    expect(detail).toContain("[data-injury-atlas] [data-injury-ripple]");
+  });
+  it("selects one drawable reported pain area, never soreness or an unlocated symptom",()=>{
+    const front={region:"quad",site:null,side:"R",tone:"limit"} as const;
+    const back={region:"hamstring",site:null,side:"L",tone:"limit"} as const;
+    const soreness={region:"quad",site:null,side:"L",tone:"reported"} as const;
+    const unknown={region:"general",site:null,side:null,tone:"limit"} as const;
+    expect(pulseMarkFor([soreness,unknown,front,back],"front")).toEqual(front);
+    expect(pulseMarkFor([soreness,unknown])).toBeNull();
+    expect(pulseMarkFor([back],"back")).toEqual(back);
+  });
+  it("animates the actual 3D body and 2D fallback; pauses while a sheet is open or offscreen",()=>{
+    const map=read("src/components/analytics/muscle-map.tsx");
+    const renderer=read("src/lib/body3d/renderer.ts");
+    expect(map).toContain("pulsePaused={detailOpen}");
+    expect(map).toContain("r.setPulseMasks");
+    expect(map).toContain("r.setPulse(Math.pow");
+    expect(map).toContain("IntersectionObserver");
+    expect(map).toContain("document.hidden");
+    expect(map).toContain("window.setTimeout(run,7600)");
+    expect(map).toContain("data-pulse-mark");
+    expect(renderer).toContain("uPulseFront");
+    expect(renderer).toContain("uPulseSideSign");
+    expect(renderer).toContain("mask * uPulse");
   });
   it("retains original notes and uses append-only scoped writes",()=>{
     const detail=read("src/components/analytics/injury-detail.tsx");
