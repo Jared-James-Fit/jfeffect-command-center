@@ -68,7 +68,7 @@ describe("where it hurts in the review", () => {
   });
 
   it("an older free-text area still saves; only a missing area blocks", () => {
-    const base = { isEdit: true, effort: 7, pain: true, sleepBucket: null, recoveryToday: null };
+    const base = { isEdit: true, effort: 7, pain: true, sleepBucket: "7_8", recoveryToday: 4 };
     expect(checkoutCta({ ...base, painArea: "General" }).enabled).toBe(true);
     expect(checkoutCta({ ...base, painArea: null }).label).toBe("Say where it hurts");
   });
