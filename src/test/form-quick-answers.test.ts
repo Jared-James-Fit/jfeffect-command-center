@@ -56,7 +56,11 @@ describe("numbers: a tap or the keypad, and a check before it's sent", () => {
     const form=read("src/components/forms/client-form-renderer.tsx");
     expect(form).toContain("data-lift-primary-field");
     expect(form).toContain("options={RPE_FULL_OPTIONS}");
-    expect(form).toContain("saveAnswer(q,v)");
+    expect(form).toContain("saveAnswer(rpe,v)");
+    expect(form).toContain("data-lift-request-row");
+    expect(form).toContain('data-lift-primary-field="weight"');
+    expect(form).toContain('data-lift-primary-field="rpe"');
+    expect(form).not.toContain("Tap to add video or details");
   });
 
   it("labels big quick numbers the way they're read", () => {
