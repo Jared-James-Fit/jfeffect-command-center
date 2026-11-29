@@ -8,11 +8,19 @@ let place: DirectoryPlace | null = null;
 let cancelRestore: (() => void) | undefined;
 
 const OVERLAY_PARAMS = ["clientId", "clientTab", "teamUserId", "memberId", "memberTab", "peek"];
+// The directory's validated defaults may be written to the URL on navigation.
+const DIRECTORY_DEFAULTS = {
+  search: "", status: "all", flags: "", coachingType: "all", sort: "name",
+  page: "1", size: "15", lifecycle: "active", kind: "clients",
+};
 
 export function clientDirectoryPlaceKey(pathname: string, search: string): string | null {
   if (pathname.replace(/\/$/, "") !== "/admin/clients") return null;
   const params = new URLSearchParams(search);
   for (const name of OVERLAY_PARAMS) params.delete(name);
+  for (const [name, value] of Object.entries(DIRECTORY_DEFAULTS)) {
+    if (params.get(name) === value) params.delete(name);
+  }
   params.sort();
   return params.toString();
 }
