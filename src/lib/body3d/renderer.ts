@@ -248,7 +248,7 @@ export class BodyRenderer {
     gl.uniform1f(this.uni.uAmb, this.dark ? 0.46 : 0.5);
     gl.uniform1f(this.uni.uPulse,this.pulse);
     gl.uniform1f(this.uni.uPulseSideSign,this.pulseSideSign);
-    gl.uniform3f(this.uni.uPulseColor,this.dark?0.78:0.05,this.dark?0.97:0.55,this.dark?1:0.65);
+    gl.uniform3f(this.uni.uPulseColor,this.dark?0.98:0.03,this.dark?1:0.46,this.dark?1:0.57);
     ["uFront", "uBack", "uSide", "uPulseFront", "uPulseBack", "uPulseSide"].forEach((n, i) => {
       gl.activeTexture(gl.TEXTURE0 + i);
       gl.bindTexture(gl.TEXTURE_2D, this.tex[i]);
