@@ -14,7 +14,7 @@ describe("regional exercise analytics", () => {
   });
   it("uses explicitly named digits and side without claiming the other side", () => {
     expect(read([{date,exercise_name:"Left index finger extension",reps:12}])).toEqual(expect.arrayContaining([expect.objectContaining({site:"index_finger",side:"L",direct:true})]));
-    expect(read([{date,exercise_name:"Right big toe extension",reps:10}]).map(r=>r.site)).toEqual(["big_toe"]);
+    expect(read([{date,exercise_name:"Right big toe extension",reps:10}]).map(r=>r.site).sort()).toEqual(["big_toe","toe_extensors"]);
   });
   it("distinguishes mobility, holds and normal strength; never guesses seconds", () => {
     const rows=read([{date,exercise_name:"Toe yoga",reps:8,counts_toward_volume:false},{date,exercise_name:"Plate pinch hold",duration_seconds:30},{date,exercise_name:"Dead hang",reps:1},{date,exercise_name:"Neck curl",reps:10}]);
