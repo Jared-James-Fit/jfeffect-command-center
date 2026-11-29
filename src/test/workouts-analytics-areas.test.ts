@@ -430,8 +430,10 @@ describe("the screens", () => {
     const d = read("src/components/analytics/sbd-donut.tsx");
     expect(d).not.toContain("typical");
     expect(d).toContain("A smaller share doesn't mean a lift is weak.");
-    expect(d).toContain("Tested max (1 rep)");
-    expect(d).toContain("Training max");
+    expect(d).toContain('key: "actual", label: "Tested max"');
+    expect(d).toContain('key: "estimated", label: "Estimated max"');
+    expect(d).toContain("Past meet results and stale estimates are not substituted.");
+    expect(d).toContain("Their sum is not an official or demonstrated single-session total.");
   });
   it("the cardio card never says 'Done at any one'", () => {
     const c = read("src/components/cardio/CardioCompletionCard.tsx");
