@@ -50,7 +50,6 @@ import { videoErrorMessage } from "@/lib/video-edit/pipeline";
 import { measuredUplink, uploadLiftFileToStorage } from "@/lib/lift-video-storage-upload";
 import { verifyVideoUploadFn } from "@/lib/video-verify.functions";
 import { captureVideoPoster, workoutPosterTime } from "@/lib/video-poster";
-import { liftNoteFor } from "@/lib/video-edit/lift-note";
 import { chatUrlCache } from "@/hooks/use-chat-signed-urls";
 import { keepChatVideo } from "@/lib/chat-video-store";
 import { setTitle, setVideoFileKey, setVideoStem, setWord } from "@/lib/set-videos/label";
@@ -81,7 +80,7 @@ import {
 } from "@/lib/set-videos/jobs";
 import { linkFilmed } from "@/lib/set-videos/phone-copy";
 import { clipMicNote } from "@/lib/video-mic";
-import { liftTransferNote } from "@/lib/video-edit/lift-note";
+import { liftNoteFor, liftTransferNote } from "@/lib/video-edit/lift-note";
 import {
   outboxDelete,
   outboxForUser,
