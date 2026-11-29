@@ -222,7 +222,7 @@ export function MuscleMap({
   const [sheetOpen, setSheetOpen] = useState(false);
   const recovering=!!recoveryMap?.active;
   const [selectedReports,setSelectedReports]=useState<PainFlag[]>([]);
-  const reports=recoveryMap?[...recoveryMap.data.pain,...recoveryMap.data.reported,...recoveryMap.data.general]:[];
+  const reports=recoveryMap&&!recoveryMap.loading?[...recoveryMap.data.pain,...recoveryMap.data.reported,...recoveryMap.data.general]:[];
   const recoveryMuscle=picked?recoveryMap?.data.muscles[picked]:undefined;
   const hasComparison = read.rows.some(r=>r.period.before!=null);
   const colorOf = useCallback(
@@ -248,8 +248,8 @@ export function MuscleMap({
         <button type="button" aria-pressed={display==="list"} onClick={()=>{setDisplay(d=>d==="body"?"list":"body");setPicked(null);setSheetOpen(false);}} className="min-h-11 px-2 text-xs font-medium">{display==="body"?"Muscle list":"Body view"}</button>
       </div>
       {display==="body"?<div data-muscle-workspace>
-        <BodyView colorOf={recovering?recoveryMap!.colorOf:colorOf} picked={picked} onPick={pickFromBody} dark={dark}
-          heightClass="h-[clamp(300px,48dvh,400px)] md:h-[400px]" compactControls marks={recovering?recoveryMap!.marks:undefined}
+        <BodyView colorOf={recovering?(recoveryMap!.loading?()=>null:recoveryMap!.colorOf):colorOf} picked={picked} onPick={pickFromBody} dark={dark}
+          heightClass="h-[clamp(300px,48dvh,400px)] md:h-[400px]" compactControls marks={recovering&&!recoveryMap!.loading?recoveryMap!.marks:undefined}
           onMarkPick={recovering?(marks)=>{const matches=reports.filter(r=>marks.some(m=>m.region===r.region&&m.site===r.site&&m.side===r.side));if(matches.length){openReport(matches);return true;}return false;}:undefined}/>
         <p className="text-center text-xs text-muted-foreground">Drag to rotate · Pinch to zoom · Tap for details</p>
       </div>:recovering?<div className="divide-y divide-border/60">{read.rows.map(r=><button key={r.muscle} type="button" className="flex min-h-11 w-full items-center gap-2 text-left text-sm" onClick={()=>pickFromBody(r.muscle)}><span className="h-2.5 w-2.5 rounded-full" style={{background:recoveryMap!.colorOf(r.muscle)??undefined}}/><span className="flex-1">{r.muscle}</span><span className="text-xs text-muted-foreground">{recoveryMap!.loading?"Loading":RECOVERY_LABEL[recoveryMap!.data.muscles[r.muscle]?.state??"none"]} ›</span></button>)}</div>:<MuscleList read={read} mode={mode} dark={dark} picked={phone?null:picked} onPick={pickFromBody} coached={coached} credit={credit} onExercise={onExercise}/>}
