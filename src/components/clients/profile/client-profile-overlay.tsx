@@ -2,6 +2,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { ChevronLeft } from "lucide-react";
 import { Suspense, useEffect, useRef } from "react";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
+import { restoreClientDirectoryPlace } from "@/lib/client-directory-place";
 import { useOverlayClientId, useCloseClientProfile, useSetOverlayClientTab } from "@/lib/open-client-profile";
 
 // Lazy-load the heavy workspace so it only ships when a client is opened.
@@ -82,6 +83,7 @@ export function ClientProfileOverlayMount() {
             e.preventDefault();
             const el = triggerRef.current;
             if (el instanceof HTMLElement && el.isConnected) el.focus({ preventScroll: true });
+            restoreClientDirectoryPlace();
           }}
         >
           <DialogPrimitive.Title className="sr-only">{teamUserId ? "Team account workspace" : "Client workspace"}</DialogPrimitive.Title>
