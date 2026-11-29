@@ -270,6 +270,17 @@ export function filmFile(v: FilmFileSource): {
 }
 
 /** A path is one of the athlete's film copies (never a photo they added themselves). */
+/** Same set across the original and its later feed copy. */
+export function filmCoverBase(path: string): string {
+  return path.replace(/(?:-feed)?\.[a-z0-9]{2,4}$/i, "");
+}
+
+export function keepFilmCover(previousPath: string | null, previousThumb: string | null, nextPath: string): string | null {
+  if (!previousPath || !previousThumb || !isFilmPath(previousPath) || !isFilmPath(nextPath)) return null;
+  const base = filmCoverBase(nextPath);
+  return filmCoverBase(previousPath) === base && previousThumb.startsWith(`${base}-cover-`) ? previousThumb : null;
+}
+
 export function isFilmPath(path: string | null | undefined): boolean {
   return !!path && /^[^/]+\/film\//.test(path);
 }
