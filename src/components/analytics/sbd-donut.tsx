@@ -107,12 +107,12 @@ export function SbdDonut({
     ...meets.filter(m=>!m.event||m.event.toUpperCase()==="SBD").map(m=>({key:"meet:"+ (m.id??m.date+":"+m.name),label:(m.name??"Competition")+" · "+m.date,kind:"official" as const,lifts:competitionRing([m],"all","latest").lifts,totalLb:m.total,start:m.date,end:m.date,bodyweightKg:m.bodyweightLb?m.bodyweightLb/LB_PER_KG:null,category:officialClass(m)})),
     ...["all", ...classes(gymRecords.map(r=>r.classLabel))].flatMap(category=>(["actual","estimated"] as const).map(kind=>{
       const ls=gymRingBests(gymRecords,kind,category);
-      return {key:"gym:"+category+":"+kind,label:(category==="all"?"All-time":category)+" · "+(kind==="actual"?"gym singles":"gym e1RM"),kind,lifts:ls,totalLb:ringTotal(ls),category};
+      return {key:"gym:"+category+":"+kind,label:(category==="all"?"All-time":category)+" · "+(kind==="actual"?"gym singles":"gym estimated max"),kind,lifts:ls,totalLb:ringTotal(ls),category};
     })),
     ...historicalProjections,
     ...comparePeriods.flatMap(p=>(["actual","estimated"] as const).map(kind=>{
       const ls=gymRingBests(gymRecords.filter(r=>r.day>=p.start&&r.day<=p.end),kind,"all");
-      return {key:p.id+":"+kind,label:p.name+" · "+p.start+" – "+p.end+" · "+(kind==="actual"?"singles":"e1RM"),kind,lifts:ls,totalLb:ringTotal(ls),start:p.start,end:p.end};
+      return {key:p.id+":"+kind,label:p.name+" · "+p.start+" – "+p.end+" · "+(kind==="actual"?"singles":"Estimated max"),kind,lifts:ls,totalLb:ringTotal(ls),start:p.start,end:p.end};
     })),
   ] as PerformanceVersion[]).filter(v=>COMP_LIFTS.some(l=>v.lifts[l]&&!v.lifts[l]?.stale)||v.key==="selected"||v.key==="current") : [];
   const versionA=compareChoices.find(c=>c.key===compareA)??compareChoices[0];
@@ -151,7 +151,7 @@ export function SbdDonut({
               <option value="individual">Lift bests</option>
               {competition.options.map((m) => <option value={m.id} key={m.id}>{m.label}</option>)}
             </select>
-          ) : <Segmented<Metric> className="flex-1" value={metric} onChange={(v) => { setMetric(v); setLift(null); }} options={[{ key: "actual", label: "1RM" }, { key: "estimated", label: "e1RM" }]} label="Actual or estimated max" size="sm" />}
+          ) : <Segmented<Metric> className="flex-1" value={metric} onChange={(v) => { setMetric(v); setLift(null); }} options={[{ key: "actual", label: "Tested max" }, { key: "estimated", label: "Estimated max" }]} label="Actual or estimated max" size="sm" />}
         </div>
       )}
 
@@ -203,7 +203,7 @@ export function SbdDonut({
       </div>
       <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
         <span>{view === "current" ? (fallback ? "Recent training only · projection unavailable" : total == null ? "Recent evidence needed" : `${projection.confidence} confidence · ${fmtDay(today)}`) : competition.meet && view === "competition" ? `${competition.meet.name ?? "Competition"} · ${fmtDay(competition.meet.date)}` : "Individual bests · different dates possible"}</span>
-        <InfoTip label="About this total">{description}</InfoTip>
+        <InfoTip label="About this total">{description}<p>A smaller share doesn’t mean a lift is weak.</p></InfoTip>
         {view === "competition" && onCompetitions && <button type="button" className="min-h-10 shrink-0 font-medium text-foreground" onClick={onCompetitions}>Competitions ›</button>}
         {view === "gym" && onRecords && <button type="button" className="min-h-10 shrink-0 font-medium text-foreground" onClick={onRecords}>Records ›</button>}
       </div>

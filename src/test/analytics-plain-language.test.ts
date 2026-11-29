@@ -102,10 +102,10 @@ describe("how a supporting muscle counts", () => {
     expect(map).toContain("We count supporting muscles as half a set by default.");
     expect(map).toContain("data-muscle-settings");
     const dash = read("src/components/analytics/client-analytics-dashboard.tsx");
-    expect(dash).toContain('title="Muscle training map"');
-    expect(map).toContain("data-muscle-overview");
+    expect(dash).toContain('title="Body map"');
+    expect(map).toContain("data-muscle-workspace");
     expect(map).toContain("data-muscle-metric-select");
-    expect(dash).toContain("data-analytics-section-select");
+    expect(dash).toContain("data-analytics-tabs-wrap");
     expect(dash).toContain("supportCredit,");
   });
 });

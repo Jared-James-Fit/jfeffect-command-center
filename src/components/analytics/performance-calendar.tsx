@@ -20,7 +20,9 @@ import {
   type CalendarMetric,
   type DaySummary,
 } from "@/lib/analytics/performance-calendar";
-import { ChipRow, useWidth, LB_PER_KG } from "@/components/analytics/viz";
+import { Sheet, SheetContent, SheetTitle, SheetDescription } from "@/components/ui/sheet";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { useWidth, LB_PER_KG } from "@/components/analytics/viz";
 
 /** Each metric's one hue (sequential: light to dark of one hue, never a rainbow). */
 const HUE: Record<CalendarMetric, string> = {
@@ -45,10 +47,10 @@ const LEGEND: Record<CalendarMetric, [string, string]> = {
 };
 /** What the shading means, in a sentence, for each metric. */
 const MEANS: Record<CalendarMetric, string> = {
-  activity: "Darker days had more sets.",
-  strength: "Darker days came closer to your best estimated max on a main lift.",
-  volume: "Darker days had more total weight lifted (weight × reps, added up).",
-  intensity: "Darker days felt harder on average (RPE: how hard a set felt, out of 10).",
+  activity: "Colour shows working sets, from fewer to more.",
+  strength: "Stronger colours came closer to your best estimated max on a main lift.",
+  volume: "Stronger colours had more total weight lifted (weight × reps, added up).",
+  intensity: "Stronger colours felt harder on average (RPE: how hard a set felt, out of 10).",
   prs: "Days you set a new record, and how many.",
 };
 
@@ -105,9 +107,7 @@ function Cell({
     <button
       type="button"
       onClick={() => onPick(d)}
-      onPointerEnter={(e) => {
-        if (e.pointerType === "mouse") onPick(d);
-      }}
+
       aria-label={label}
       aria-pressed={picked}
       className={cn(
@@ -167,6 +167,8 @@ export function PerformanceCalendar({
 }) {
   const [wrapRef, width] = useWidth<HTMLDivElement>();
   const [picked, setPicked] = useState<string | null>(null);
+  const phone=useIsMobile();
+  const [monthKey,setMonthKey]=useState<string|null>(null);
   // days before the first logged workout aren't drawn (the period says where it starts)
   const days = useMemo(() => {
     const i = allDays.findIndex((d) => d.state !== "none");
@@ -174,15 +176,18 @@ export function PerformanceCalendar({
   }, [allDays]);
   const start = days[0]?.day ?? today;
   const end = days[days.length - 1]?.day ?? today;
-  const layout = calendarLayout(start, end, width);
+  const layout = phone ? "month" : calendarLayout(start, end, width);
+  const months=useMemo(()=>monthBlocks(days),[days]);
+  const selectedMonth=months.find(m=>m.key===monthKey)??months.find(m=>m.key===today.slice(0,7))??months[months.length-1];
+  const monthIndex=months.findIndex(m=>m.key===selectedMonth?.key);
   const totals = useMemo(() => calendarTotals(days), [days]);
   const pickedDay = days.find((d) => d.day === picked) ?? null;
 
   const gap = layout === "month" ? 6 : 3;
   let grid: React.ReactNode;
   if (layout === "month") {
-    const cols = weekColumns(days);
-    const size = Math.min(46, Math.floor((width - gap * 6) / 7));
+    const cols = weekColumns(phone&&selectedMonth?days.filter(d=>d.day.startsWith(selectedMonth.key)):days);
+    const size = Math.max(1,Math.min(46, Math.floor((width - gap * 6) / 7)));
     grid = (
       <div>
         <div
@@ -310,11 +315,11 @@ export function PerformanceCalendar({
   }
 
   const summary = [
-    `${totals.trained} workout${totals.trained === 1 ? "" : "s"}`,
+    `${totals.trained} training day${totals.trained === 1 ? "" : "s"}`,
     totals.planned
-      ? `${Math.round((totals.plannedDone / totals.planned) * 100)}% of planned done`
+      ? `${totals.plannedDone}/${totals.planned} planned days trained`
       : null,
-    totals.bestStreak >= 2 ? `longest streak ${totals.bestStreak} weeks` : null,
+    totals.bestStreak >= 2 ? `${totals.bestStreak}-week best streak` : null,
     totals.prs ? `${totals.prs} record${totals.prs === 1 ? "" : "s"}` : null,
   ].filter(Boolean);
 
@@ -325,31 +330,20 @@ export function PerformanceCalendar({
           {summary.join(" · ")}
         </p>
       </div>
-      <ChipRow
-        value={metric}
-        options={CALENDAR_METRICS}
-        onChange={(m) => onMetric(m)}
-        label="What the shading shows"
-        className="mb-2"
-      />
-      <p className="mb-3 text-[12px] leading-snug text-muted-foreground" data-cal-means>
-        {MEANS[metric]}
-      </p>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        {phone&&selectedMonth?<div className="flex min-w-0 items-center"><button type="button" aria-label="Previous month" className="h-11 w-9 disabled:opacity-30" disabled={monthIndex<=0} onClick={()=>{setPicked(null);setMonthKey(months[monthIndex-1].key)}}>‹</button><span className="text-sm font-semibold">{fmt(selectedMonth.key+"-01","MMM yyyy")}</span><button type="button" aria-label="Next month" className="h-11 w-9 disabled:opacity-30" disabled={monthIndex>=months.length-1} onClick={()=>{setPicked(null);setMonthKey(months[monthIndex+1].key)}}>›</button></div>:<span className="text-xs text-muted-foreground">Calendar view</span>}
+        <select aria-label="Calendar metric" value={metric} onChange={e=>onMetric(e.target.value as CalendarMetric)} className="min-h-11 max-w-[48%] rounded-lg border border-border bg-background px-2 text-xs">
+          {CALENDAR_METRICS.map(m=><option key={m.key} value={m.key}>{m.key==="activity"?"Working sets":m.label}</option>)}
+        </select>
+      </div>
+      <p className="mb-2 text-xs text-muted-foreground" data-cal-means>{MEANS[metric]}</p>
       <div ref={wrapRef} className="w-full">
         {grid}
       </div>
       <CalendarKey metric={metric} />
-      {pickedDay ? (
-        <DayDetail
-          d={pickedDay}
-          unit={unit}
-          meta={pickedDay.dayIds.map((id) => dayMeta?.get(id)).find(Boolean) ?? null}
-          onOpen={onOpenWorkout}
-          onClose={() => setPicked(null)}
-        />
-      ) : (
-        <p className="mt-3 text-[12px] text-muted-foreground">Tap a day to see the workout.</p>
-      )}
+      {phone?<Sheet open={!!pickedDay} onOpenChange={open=>{if(!open)setPicked(null)}}><SheetContent side="bottom" swipeToClose hideCloseButton className="max-h-[85dvh] overflow-y-auto rounded-t-2xl p-4 pb-[max(env(safe-area-inset-bottom),1rem)]"><SheetTitle className="sr-only">Training day</SheetTitle><SheetDescription className="sr-only">Logged sets and workout details</SheetDescription>{pickedDay&&<DayDetail d={pickedDay} unit={unit} meta={pickedDay.dayIds.map(id=>dayMeta?.get(id)).find(Boolean)??null} onOpen={onOpenWorkout} onClose={()=>setPicked(null)}/>}</SheetContent></Sheet>:pickedDay?<DayDetail d={pickedDay} unit={unit} meta={pickedDay.dayIds.map(id=>dayMeta?.get(id)).find(Boolean)??null} onOpen={onOpenWorkout} onClose={()=>setPicked(null)}/>:null}
+      {!pickedDay&&<p className="mt-2 text-xs text-muted-foreground">Tap a day for details.</p>}
+
     </div>
   );
 }
@@ -372,6 +366,7 @@ function CalendarKey({ metric }: { metric: CalendarMetric }) {
         ))}
         {hi}
       </span>
+      <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-[3px] bg-success/60" style={{background:"linear-gradient(135deg,var(--success) 50%,var(--muted) 50%)"}}/> Partial</span>
       <span className="inline-flex items-center gap-1.5">
         <span className="h-2.5 w-2.5 rounded-[3px] bg-muted/60" /> Rest
       </span>

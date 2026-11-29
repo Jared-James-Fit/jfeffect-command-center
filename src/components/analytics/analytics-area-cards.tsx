@@ -79,14 +79,14 @@ export function MoreDetail({
         type="button"
         onClick={toggle}
         aria-expanded={open}
-        className="flex min-h-11 w-full items-center justify-between rounded-xl border border-border px-4 text-[14px] font-medium text-foreground transition hover:bg-muted/40"
+        className="flex min-h-11 w-full items-center justify-between rounded-lg bg-muted/35 px-3 text-[14px] font-medium text-foreground transition hover:bg-muted/40"
       >
         {label}
         <ChevronDown
           className={cn("h-4 w-4 text-muted-foreground transition-transform", open && "rotate-180")}
         />
       </button>
-      {open && <div className="mt-4 space-y-6">{children}</div>}
+      {open && <div className="mt-3 space-y-4">{children}</div>}
     </div>
   );
 }

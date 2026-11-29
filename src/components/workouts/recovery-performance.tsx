@@ -81,18 +81,18 @@ let lastPicked: FineMuscle | null = null;
 const localDay = (iso: string) => format(new Date(iso), "yyyy-MM-dd");
 
 /** Everything today's recovery reads, from the queries the app already makes (the logged sets are analytics' own cache). */
-export function useTodayRecovery(clientId: string, dayIds: string[]) {
+export function useTodayRecovery(clientId: string, dayIds: string[], enabled = true) {
   const today = format(new Date(), "yyyy-MM-dd");
   const results = useQuery({
     queryKey: ["pl-results", clientId, null],
-    enabled: !!clientId,
+    enabled: enabled && !!clientId,
     staleTime: 30_000,
     queryFn: () => getClientResults(clientId),
   });
   const ids = useMemo(() => [...new Set(dayIds)].sort(), [dayIds]);
   const planned = useQuery({
     queryKey: ["today-planned-muscles", ids.join(",")],
-    enabled: ids.length > 0,
+    enabled: enabled && ids.length > 0,
     staleTime: 60_000,
     queryFn: async () => {
       const { data } = await sb
@@ -110,7 +110,7 @@ export function useTodayRecovery(clientId: string, dayIds: string[]) {
   });
   const signals = useQuery({
     queryKey: ["recovery-signals", clientId, today],
-    enabled: !!clientId,
+    enabled: enabled && !!clientId,
     staleTime: 60_000,
     queryFn: async () => {
       const since = (days: number) => new Date(Date.now() - days * DAY);
