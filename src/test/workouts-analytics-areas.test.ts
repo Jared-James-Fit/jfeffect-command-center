@@ -419,9 +419,9 @@ describe("the screens", () => {
     expect(chart).toContain("niceTicks(Math.min(...vals), Math.max(...vals), 4, minSpan)");
     expect(chart).toContain("Meet");
   });
-  it("analytics is Overview · Strength · Training · Records; what was logged at check-out is its own section", () => {
-    expect(dash).toContain('["training", "Training"]');
-    expect(dash).toContain('["records", "Records"]');
+  it("analytics is Overview · Progress · Recovery; what was logged at check-out is its own section", () => {
+    expect(dash).toContain('["strength", "Progress"]');
+    expect(dash).toContain('["recovery", "Recovery"]');
     expect(dash).toContain('title="Sleep, recovery and pain"');
     // the readiness estimate isn't an analytics section (Workouts shows it when it's news)
     expect(dash).not.toContain("<RecoveryPreviewCard");
