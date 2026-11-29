@@ -8,6 +8,8 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { NoteEditor } from "@/components/community/note-editor";
 import { attachOfPost } from "@/components/community/post-attach";
 import { EditPostSheet } from "@/components/community/edit-post-sheet";
+import { WorkoutCoverEditor } from "@/components/community/workout-cover-editor";
+import { isFilmPath } from "@/lib/workout-film";
 import { PREVIEW_ONLY_MESSAGE, type CommunityPost } from "@/lib/community";
 import { useClientImpersonation } from "@/lib/client-impersonation";
 import { POST_LIST_KEYS, useArchivePost, useDeletePost, useLeavePost, useMyCommunityId, useRemoveNoteScene, useSetPostMedia, useUpdateNote } from "@/lib/community.queries";
@@ -41,6 +43,7 @@ import { useOpenedOnce } from "@/hooks/use-opened-once";
 export function PostActions({ post, viewerIsStaff, onGone, className, unit: shownUnit }: { post: CommunityPost; viewerIsStaff: boolean; onGone?: () => void; className?: string; unit?: "kg" | "lb" }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [editingCover, setEditingCover] = useState(false);
   const [sticker, setSticker] = useState(false);
   // every post in the feed carries this menu: its dialogs mount the first time they open (then stay, for their exit)
   const deleteMounted = useOpenedOnce(confirmDelete);
@@ -188,6 +191,11 @@ export function PostActions({ post, viewerIsStaff, onGone, className, unit: show
               <Pencil className="mr-2 h-4 w-4" /> Edit
             </DropdownMenuItem>
           )}
+          {mine && post.media_type === "video" && !!post.completion_id && isFilmPath(post.media_path) && (
+            <DropdownMenuItem onSelect={act(() => setEditingCover(true))}>
+              <ImagePlus className="mr-2 h-4 w-4" /> Edit cover
+            </DropdownMenuItem>
+          )}
           {mine && post.visibility === "community" && !archived && (
             <DropdownMenuItem onSelect={act(() => setSticker(true))}>
               <Sticker className="mr-2 h-4 w-4" /> {post.sticker ? "Story sticker" : "Add a story sticker"}
@@ -223,6 +231,7 @@ export function PostActions({ post, viewerIsStaff, onGone, className, unit: show
         </DropdownMenuContent>
       </DropdownMenu>
 
+      {editingCover && <WorkoutCoverEditor post={post} onClose={() => setEditingCover(false)} />}
       {deleteMounted && <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <AlertDialogContent>
           <AlertDialogHeader>
