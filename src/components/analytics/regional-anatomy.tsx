@@ -1,15 +1,20 @@
 import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { getClientResults } from "@/lib/pl-programs";
 import { REGIONS, TRAINING_SITES, regionalExposures, regionForSite, type TrainingRegion } from "@/lib/analytics/regional-anatomy";
 
-export function RegionalAnatomy({ region, results, start, end }: {
+export function RegionalAnatomy({ region, results, start, end, clientId, blockId }: {
   region: TrainingRegion;
   results: Parameters<typeof regionalExposures>[0];
   start: string;
   end: string;
+  clientId?: string;
+  blockId?: string | null;
 }) {
   const [site, setSite] = useState("all");
   const [side, setSide] = useState("all");
-  const exposures = useMemo(() => regionalExposures(results, start, end).filter(e => e.region === region), [results,start,end,region]);
+  const durationOnly = useQuery({ queryKey: ["pl-results",clientId,"regional-duration",blockId??null], enabled: !!clientId, staleTime: 60_000, queryFn: ()=>getClientResults(clientId!,{durationOnly:true,blockId:blockId??undefined}) });
+  const exposures = useMemo(() => regionalExposures([...results,...(durationOnly.data??[])], start, end).filter(e => e.region === region), [results,durationOnly.data,start,end,region]);
   const sites = TRAINING_SITES.filter(s => regionForSite(s.region) === region);
   const selected = exposures.filter(e => (site === "all" || e.site === site) && (side === "all" || e.side === side));
   const unique = new Map<number, typeof selected[number]>();
@@ -18,7 +23,9 @@ export function RegionalAnatomy({ region, results, start, end }: {
   const strength = logs.filter(e => e.kind === "strength");
   const timed = logs.filter(e => e.kind === "timed");
   const mobility = logs.filter(e => e.kind === "mobility");
-  const last = logs.map(e => e.day).sort().at(-1);
+  const other = logs.filter(e => e.kind === "other");
+  const days = logs.map(e => e.day).sort();
+  const last = days[days.length-1];
   const seconds = logs.reduce((sum,e) => sum + (e.seconds ?? 0),0);
   const exercises = new Map<string, number>();
   for (const e of logs) exercises.set(e.exercise, (exercises.get(e.exercise) ?? 0) + 1);
@@ -36,6 +43,8 @@ export function RegionalAnatomy({ region, results, start, end }: {
         </select>
       </label>
     </div>
+    {clientId&&durationOnly.isLoading&&<p className="text-xs text-muted-foreground" role="status">Checking timed logs…</p>}
+    {durationOnly.isError&&<p className="text-xs text-muted-foreground">Timed-only logs could not be loaded. Other entries are shown.</p>}
     {logs.length===0?<p className="rounded-lg bg-muted/40 p-3 text-sm text-muted-foreground">No matching exercise logs in this period. This does not mean the area is weak or untrained outside the app.</p>:<>
       <dl className="grid grid-cols-2 gap-3 text-sm">
         <div><dt className="text-xs text-muted-foreground">Last logged</dt><dd className="font-medium">{last}</dd></div>
@@ -43,6 +52,7 @@ export function RegionalAnatomy({ region, results, start, end }: {
         <div><dt className="text-xs text-muted-foreground">Strength sets</dt><dd className="font-medium">{strength.filter(e=>e.direct).length} direct · {strength.filter(e=>!e.direct).length} supporting</dd></div>
         {timed.length>0&&<div><dt className="text-xs text-muted-foreground">Timed entries</dt><dd className="font-medium">{timed.length}</dd></div>}
         {mobility.length>0&&<div><dt className="text-xs text-muted-foreground">Mobility entries</dt><dd className="font-medium">{mobility.length}</dd></div>}
+        {other.length>0&&<div><dt className="text-xs text-muted-foreground">Other entries</dt><dd className="font-medium">{other.length}</dd></div>}
         {seconds>0&&<div><dt className="text-xs text-muted-foreground">Recorded duration</dt><dd className="font-medium">{Math.round(seconds/60*10)/10} min</dd></div>}
       </dl>
       <div className="divide-y divide-border/60 border-t border-border/60">
