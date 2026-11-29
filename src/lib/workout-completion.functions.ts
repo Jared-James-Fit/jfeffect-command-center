@@ -1011,7 +1011,7 @@ const ReviewInput = z.intersection(
   z.object({
     overallRating: z.number().int().min(1).max(5),
     sessionRpe: z.number().int().min(1).max(10),
-    pain: z.boolean().default(false),
+    pain: z.boolean(),
     painLevel: z.number().int().min(1).max(10).nullable().optional(),
     painArea: z.string().max(400).nullable().optional(),
     painNote: z.string().nullable().optional(),
@@ -1019,11 +1019,10 @@ const ReviewInput = z.intersection(
     strengthFeel: z.string().nullable().optional(),
     fatigueFeel: z.string().nullable().optional(),
     hitTarget: z.string().nullable().optional(),
-    recoveryToday: z.number().int().min(1).max(5).nullable().optional(),
+    recoveryToday: z.number().int().min(1).max(5),
     sleepBucket: z
       .enum(["lt5", "5_6", "6_7", "7_8", "8_9", "gte9", "gte7", "gte8"])
-      .nullable()
-      .optional(),
+      .refine((bucket) => bucket !== "gte7", "Pick how long you slept"),
     sleepNotes: z.string().nullable().optional(),
     // Each place that hurt (src/lib/pain/report.ts). When sent, pain_area and
     // pain_level are filled from them; an older app sends only pain_area.
@@ -1043,6 +1042,9 @@ export const submitOrEditReview = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => ReviewInput.parse(d))
   .handler(async ({ data, context }) => {
+    if (data.pain && !cleanReports(data.painReports ?? []).length && !data.painArea?.trim()) {
+      throw new Error("Say where it hurts");
+    }
     const { supabase, userId } = context;
     const nowIso = new Date().toISOString();
 
