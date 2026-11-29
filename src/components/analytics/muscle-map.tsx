@@ -209,8 +209,7 @@ export function MuscleMap({
   const dark = useDark();
   const phone = useIsMobile();
   const [requestedMode, setMode] = useState<MuscleMode>("distribution");
-  const hasProgress=baseRead.rows.some(r=>r.dev.status!=="unknown");
-  const mode: MuscleMode=requestedMode==="development"&&!hasProgress?"distribution":requestedMode;
+  const mode: MuscleMode=requestedMode;
   const [display, setDisplay] = useState<"body" | "list">("body");
   const [comparePeriod,setComparePeriod]=useState("previous");
   const [customStart,setCustomStart]=useState("");
@@ -250,7 +249,7 @@ export function MuscleMap({
       </div>
       {display==="body"?<div data-muscle-workspace>
         <BodyView colorOf={recovering?recoveryMap!.colorOf:colorOf} picked={picked} onPick={pickFromBody} dark={dark}
-          heightClass="h-[clamp(280px,45dvh,400px)] md:h-[400px]" compactControls marks={recovering?recoveryMap!.marks:undefined}
+          heightClass="h-[clamp(300px,48dvh,400px)] md:h-[400px]" compactControls marks={recovering?recoveryMap!.marks:undefined}
           onMarkPick={recovering?(marks)=>{const matches=reports.filter(r=>marks.some(m=>m.region===r.region&&m.site===r.site&&m.side===r.side));if(matches.length){openReport(matches);return true;}return false;}:undefined}/>
         <p className="text-center text-xs text-muted-foreground">Drag to rotate · Pinch to zoom · Tap for details</p>
       </div>:recovering?<div className="divide-y divide-border/60">{read.rows.map(r=><button key={r.muscle} type="button" className="flex min-h-11 w-full items-center gap-2 text-left text-sm" onClick={()=>pickFromBody(r.muscle)}><span className="h-2.5 w-2.5 rounded-full" style={{background:recoveryMap!.colorOf(r.muscle)??undefined}}/><span className="flex-1">{r.muscle}</span><span className="text-xs text-muted-foreground">{recoveryMap!.loading?"Loading":RECOVERY_LABEL[recoveryMap!.data.muscles[r.muscle]?.state??"none"]} ›</span></button>)}</div>:<MuscleList read={read} mode={mode} dark={dark} picked={phone?null:picked} onPick={pickFromBody} coached={coached} credit={credit} onExercise={onExercise}/>}
@@ -258,6 +257,7 @@ export function MuscleMap({
         {recoveryMap!.loading?<p role="status" className="text-xs text-muted-foreground">Loading recovery…</p>:<><div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground" aria-label="Estimated fatigue legend">
           {(["recovered","moderate","elevated","none"] as const).map((state,i)=><span key={state} className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm" style={{background:(dark?["#239a66","#cfa12f","#d36f27","#4a4f58"]:["#2fae74","#e2b23a","#e07a2e","#c4c8cf"])[i]}}/>{["Lower fatigue","Moderate","Elevated","No data"][i]}</span>)}
         </div>
+        {recoveryMap!.marks.length>0&&<div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">{(["limit","general","reported"] as const).filter(t=>recoveryMap!.marks.some(m=>m.tone===t)).map(t=><span key={t} className="inline-flex items-center gap-1"><span className="h-2.5 w-3 rounded-sm border" style={{borderColor:MARK_COLORS[dark?"dark":"light"][t],background:t==="reported"?"transparent":`repeating-linear-gradient(45deg, ${MARK_COLORS[dark?"dark":"light"][t]} 0 2px, transparent 2px 4px)`}}/>{t==="limit"?"Pain / joint symptoms":t==="general"?"Other symptoms":"Reported soreness / tightness"}</span>)}</div>}
         {reports.length>0&&<div className="divide-y divide-border/60" data-analytics-recovery-reports><p className="py-1 text-xs font-medium text-muted-foreground">Reported symptoms (separate from fatigue)</p>{reports.map((r,i)=><button key={r.label+r.day+i} type="button" className="flex min-h-11 w-full items-center justify-between gap-2 text-left text-sm" onClick={()=>openReport([r])}><span>{r.label}</span><span className="text-xs text-muted-foreground">{classLabel(r.cls)} ›</span></button>)}</div>}
         <p className="text-xs text-muted-foreground">Recovery colours are estimates, not a measurement of healing. No report does not mean no pain.</p></>}
       </div>:<>
@@ -270,7 +270,6 @@ export function MuscleMap({
           </div>
       {mode==="change"&&<div className="my-2 space-y-2"><select aria-label="Compare muscle training period" className="min-h-10 w-full rounded-lg border bg-background px-2 text-xs" value={comparePeriod} onChange={e=>setComparePeriod(e.target.value)}><option value="previous">Previous equal period</option>{periods.filter(p=>start&&p.end<start).map(p=><option key={p.id} value={p.id}>{p.name} · {p.start} – {p.end}</option>)}<option value="custom">Custom dates</option></select>{comparePeriod==="custom"&&<div className="grid grid-cols-2 gap-2"><label className="text-xs">From<input className="block min-h-10 w-full rounded-lg border bg-background text-xs" type="date" value={customStart} onChange={e=>setCustomStart(e.target.value)}/></label><label className="text-xs">To<input className="block min-h-10 w-full rounded-lg border bg-background text-xs" type="date" max={start} value={customEnd} onChange={e=>setCustomEnd(e.target.value)}/></label></div>}{comparison&&start&&(!comparison.start||!comparison.end||comparison.end<comparison.start||comparison.end>=start)?<p className="text-xs text-muted-foreground">Choose a valid earlier period; showing previous equal period until then.</p>:<p className="text-xs text-muted-foreground">Comparing equal elapsed days.</p>}</div>}
 
-      {requestedMode==="development"&&!hasProgress&&<p className="mt-2 text-xs text-muted-foreground">No reliable exercise trend for this period. Showing volume; select a muscle for recorded exercise evidence.</p>}
       {mode==="change"&&!hasComparison&&<p className="mt-2 text-xs text-muted-foreground">No comparable training logs in the selected periods.</p>}
       {credit !== DEFAULT_SUPPORT_CREDIT && onCredit && (
         <p className="mt-1 text-[12px] text-muted-foreground" data-muscle-credit-note>
@@ -296,7 +295,7 @@ export function MuscleMap({
           <SheetTitle className="sr-only">{picked??"Reported symptoms"}</SheetTitle><SheetDescription className="sr-only">{recovering?"Recent recovery and reported symptoms":"Training details for the selected muscle"}</SheetDescription>
           {recovering?<div className="space-y-3 p-5" data-analytics-recovery-muscle>
             <div className="flex items-center justify-between"><h3 className="text-lg font-semibold">{picked??"Reported symptoms"}</h3><button type="button" className="h-11 w-11" aria-label="Close recovery detail" onClick={()=>setSheetOpen(false)}><X className="mx-auto h-4 w-4"/></button></div>
-            {recoveryMap?.loading?<p>Loading recovery…</p>:recoveryMuscle&&<><p className="text-sm font-medium">{RECOVERY_LABEL[recoveryMuscle.state]}</p><div className="grid grid-cols-2 gap-3"><Stat label="Last trained" value={recoveryMuscle.lastTrained??"No recent log"}/><Stat label="Sets in last 3 days" value={fmtSets(recoveryMuscle.sets72h)}/></div>{recoveryMuscle.mainExercise&&<p className="text-sm text-muted-foreground">Most recent fatigue from {recoveryMuscle.mainExercise}</p>}</>}
+            {recoveryMap?.loading?<p>Loading recovery…</p>:recoveryMuscle&&<><p className="text-sm font-medium">{RECOVERY_LABEL[recoveryMuscle.state]}</p><div className="grid grid-cols-2 gap-3"><Stat label="Last trained" value={recoveryMuscle.lastTrained??"No recent log"}/><Stat label="Sets in last 3 days" value={fmtSets(recoveryMuscle.sets72h)}/></div>{recoveryMuscle.mainExercise&&<p className="text-sm text-muted-foreground">Main contributing exercise: {recoveryMuscle.mainExercise}</p>}</>}
             {(selectedReports.length?selectedReports:reports.filter(r=>picked&&r.muscles.includes(picked))).map((r,i)=><div key={r.label+r.day+i} className="rounded-xl border border-border p-3"><div className="font-medium">{r.label}</div><p className="text-sm text-muted-foreground">{classLabel(r.cls)} · {r.day}{r.score!=null?" · "+r.score+"/10":""}</p></div>)}
             <p className="text-xs text-muted-foreground">Today's fatigue is estimated from recent training. Symptoms are what you reported, not a diagnosis.</p>
           </div>:pickedRow&&<MuscleDetail row={pickedRow} mode={mode} coached={coached} credit={credit} enough={read.enoughData} onExercise={onExercise?(name)=>{setSheetOpen(false);onExercise(name)}:undefined} onClear={()=>setSheetOpen(false)} bare/>}
@@ -996,7 +995,7 @@ function MuscleDetail({
       ? (row.targetSets != null ? row.fit.words : `${FIT_WORD[row.fit.status]} · relative training balance`)
       : mode === "development"
         ? DEV_WORD[row.dev.status]
-        : MUSCLE_LEVELS[row.level].label;
+        : p.total>0?"Logged training in this period":"No working sets logged in this period";
   const change = periodChangeWords(p, p.before ? shortRange(p.before.start, p.before.end) : undefined);
   const supportingSub =
     p.supporting === 0
@@ -1030,7 +1029,7 @@ function MuscleDetail({
         <Stat label="Direct sets" value={p.direct} sub="Primary muscle work" />
         <Stat label="Supporting sets" value={p.supporting} sub={supportingSub} />
         <Stat label="Days trained" value={p.days} />
-        {mode!=="change"?<Stat label="Average effort" value={row.averageRpe ?? "—"} sub={row.averageRpe==null?"No rated sets":"rated sets · RPE"}/>:<Stat
+        {mode!=="change"?<Stat label="Average RPE" value={row.averageRpe ?? "—"} sub={row.averageRpe==null?"No rated sets":"rated sets · RPE"}/>:<Stat
           label="Change"
           value={
             p.changePct != null ? (
@@ -1047,11 +1046,11 @@ function MuscleDetail({
           sub={p.before ? "vs comparison period" : "nothing earlier to compare"}
         /> }
       </div>
-      {mode === "change" && change && <p className="mt-3 text-[13px] text-foreground/85" data-muscle-change>{change}</p>}
+      {change && <p className="mt-3 text-[13px] text-foreground/85" data-muscle-change>{change}</p>}
       {mode==="fit"&&row.targetSets==null&&<p className="mt-2 text-xs text-muted-foreground">No elapsed plan available. This is relative training balance, not adherence.</p>}
       {row.targetSets!=null && mode!=="change" && <div className="mt-3 border-t border-border pt-2 text-xs"><div className="flex items-baseline justify-between gap-2"><span className="font-medium">Elapsed plan adherence</span><strong className="text-base tabular-nums">{row.targetSets>0?Math.round(p.total/row.targetSets*100)+"%":p.total>0?"Unplanned":"No target"}</strong></div><div className="mt-1 flex justify-between text-muted-foreground"><span>{fmtSets(p.total)} completed / {fmtSets(row.targetSets)} planned credited sets</span></div>{row.targetSets>0&&<div className="mt-1.5 h-1.5 rounded-full bg-muted"><div className="h-full rounded-full bg-primary" style={{width:Math.min(100,p.total/row.targetSets*100)+"%"}}/></div>}</div>}
-      {mode!=="change"&&<details className="mt-2 border-t border-border text-xs"><summary className="min-h-9 cursor-pointer pt-2 font-medium">Exercise progress <span className="font-normal text-muted-foreground">· {DEV_SHORT[row.dev.status]}</span></summary>
-        <div className="space-y-1 pb-2 text-muted-foreground">{row.dev.why&&<p>{row.dev.why}</p>}{row.dev.evidence.slice(0,3).map(e=><p key={e}>{e}</p>)}{row.dev.consider&&<p>{row.dev.consider}</p>}{row.dev.status==="unknown"&&<p>No reliable trend in this period. Open a contributing exercise for its actual logged performance.</p>}</div>
+      {mode!=="change"&&row.dev.evidence.length>0&&<details className="mt-2 border-t border-border text-xs"><summary className="min-h-11 cursor-pointer pt-2 font-medium">Exercise performance evidence</summary>
+        <div className="space-y-1 pb-2 text-muted-foreground">{row.dev.evidence.slice(0,3).map(e=><p key={e}>{e}</p>)}</div>
       </details>}
       {row.exercises.length > 0 && (
         <div className="mt-3">
