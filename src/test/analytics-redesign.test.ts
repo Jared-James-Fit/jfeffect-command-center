@@ -1,3 +1,5 @@
+import { marksAt, type BodyMark } from "@/lib/body3d/paint";
+import { atlasView } from "@/lib/pain/anatomy/atlas";
 /**
  * Training analytics redesign, Nov 23 2026: every set counted with its
  * confidence, a line that never draws a light week as strength lost, the
@@ -914,5 +916,21 @@ describe("historical muscle maps", () => {
     expect(chest.period.before?.total).toBe(1);
     expect(chest.period.changePct).toBe(100);
     expect(compareMuscleWindows(read,history,a,{start:"2026-09-01",end:"2026-09-07"},0.5).rows.find(r=>r.muscle==="Chest")?.period.before).toBeNull();
+  });
+});
+
+describe("interactive recovery map",()=>{
+  it("only selects actual reported places, including non-muscle regions",()=>{
+    const head=atlasView("front","R").parts.find(p=>p.region==="head"&&!!p.site&&!p.deep);
+    expect(head).toBeDefined();
+    if(!head)throw new Error("Missing head atlas part");
+    const mark:BodyMark={region:head.region,site:head.site,side:head.side==="L"||head.side==="R"?head.side:null,tone:"general"};
+    const matches:BodyMark[][]=[];
+    for(let x=head.box.x;x<=head.box.x+head.box.w;x+=Math.max(1,head.box.w/10)){
+      for(let y=head.box.y;y<=head.box.y+head.box.h;y+=Math.max(1,head.box.h/10))matches.push(marksAt("front",x,y,[mark]));
+    }
+    expect(matches.some(ms=>ms.includes(mark))).toBe(true);
+    expect(marksAt("front",-100,-100,[mark])).toEqual([]);
+    expect(marksAt("front",200,200,[])).toEqual([]);
   });
 });
