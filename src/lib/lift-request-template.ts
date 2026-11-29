@@ -4,7 +4,7 @@ export const LIFT_REQUEST_CATEGORY = "Powerlifting & Competitions";
 export const LIFT_REQUEST_GUIDANCE = "Include the video, weight and RPE for each.\n\nTry to fill out as much as you can. You can submit an incomplete form and come back to finish it anytime.";
 const PREVIOUS_FINAL_PREP_INSTRUCTIONS = "Please share your 3 heaviest completed lifts from this prep and your last warm-up before your heaviest lift.\n\n" + LIFT_REQUEST_GUIDANCE;
 const NINE_LIFT_INSTRUCTIONS = "Share your 3 heaviest completed lifts for each exercise from this prep, in any order. Add weight, RPE and video where possible. Fill in as much as you can.";
-export const FINAL_PREP_INSTRUCTIONS = "Add your recent heavy sets from this prep for each exercise. Singles and rep sets are welcome. Include weight, reps, RPE and video where possible. Add as many as you can.";
+export const FINAL_PREP_INSTRUCTIONS = "Share at least one recent heavy set for each lift if possible. Singles and rep sets are welcome. Add more if you think they’ll give your coach a better idea of how you lift. Include weight, reps, RPE and video where possible.";
 export const FINAL_PREP_MAX_PER_EXERCISE = 12;
 const LEGACY_FINAL_PREP_INSTRUCTIONS = "Share your three heaviest successfully completed lifts from this competition prep, ranked by weight (not RPE), for each exercise. Choose three separate lifts and include the final warm-up before your heaviest lift. This helps your coach review technique, strength and potential competition attempts.";
 export const LIFT_REQUEST_TEMPLATES = {
@@ -19,6 +19,7 @@ export type LiftRequestTemplate = keyof typeof LIFT_REQUEST_TEMPLATES;
 export function liftRequestInstructions(description?:string|null):string {
   const text=description?.trim()??"";
   if(text===LEGACY_FINAL_PREP_INSTRUCTIONS)return PREVIOUS_FINAL_PREP_INSTRUCTIONS;
+  if(text==="Add your recent heavy sets from this prep for each exercise. Singles and rep sets are welcome. Include weight, reps, RPE and video where possible. Add as many as you can.")return FINAL_PREP_INSTRUCTIONS;
   if(text===FINAL_PREP_INSTRUCTIONS||text===NINE_LIFT_INSTRUCTIONS)return text;
   if(text.includes(LIFT_REQUEST_GUIDANCE))return text;
   return [text,LIFT_REQUEST_GUIDANCE].filter(Boolean).join("\n\n");
@@ -64,7 +65,7 @@ export function makeLiftDraft(template: LiftRequestTemplate, id: () => string = 
 /** A request can also be shared with an athlete who trains elsewhere. No account or private link is included in this text. */
 export function liftRequestShareText(draft:LiftRequestDraft):string {
   const error=validateLiftDraft(draft);if(error)throw new Error(error);
-  if(isExpandableFinalPrepDraft(draft)) return [draft.title.trim(),draft.instructions.trim(),"Squat · Bench Press · Deadlift","Send any number of recent heavy sets (up to 12 per exercise), with weight (kg or lb), reps, RPE and video if available. Footage from another coach or training app is fine. Send what you have now and add more later. No need to record or perform new lifts."].join("\n\n");
+  if(isExpandableFinalPrepDraft(draft)) return [draft.title.trim(),draft.instructions.trim(),"Squat · Bench Press · Deadlift","You can add up to 12 sets per exercise. Footage from another coach or training app is fine. Send what you have now and add more later. No need to record or perform new lifts."].join("\n\n");
   return [draft.title.trim(),draft.instructions.trim(),...draft.groups.filter(g=>g.items.length).map(g=>g.exercise.trim()+":\n"+g.items.map(i=>"- "+i.title.trim()+[liftRequestHint(i.title),i.instructions.trim()].filter(Boolean).map(h=>"\n  "+h).join("")).join("\n")),"For each lift, send me the video if available, weight (kg or lb), reps, RPE if known, date and any useful notes. Footage from any training app, your camera roll or another coach is fine. Send whatever you have now and add the rest later. No need to record or perform new lifts."].filter(Boolean).join("\n\n");
 }
 export function liftRequestCount(draft: LiftRequestDraft): number {
