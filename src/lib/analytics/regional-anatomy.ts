@@ -35,7 +35,7 @@ for (const [tag, key] of Object.entries({ hands:"hand", feet:"foot_intrinsics", 
 
 type Result = { date?: string; exercise_name?: string; primary_muscles?: unknown; secondary_muscles?: unknown; muscle_group?: string | null; reps?: number | string | null; duration_seconds?: number | string | null; counts_toward_volume?: boolean; category?: string | null; day_id?: string | null; measurement_type?: string | null };
 type Side = "L" | "R" | "unspecified";
-export type RegionalExposure = { day: string; exercise: string; region: TrainingRegion; site: string; direct: boolean; side: Side; kind: "strength" | "mobility" | "timed"; seconds: number | null };
+export type RegionalExposure = { log: number; day: string; exercise: string; region: TrainingRegion; site: string; direct: boolean; side: Side; kind: "strength" | "mobility" | "timed"; seconds: number | null };
 const RULES: ReadonlyArray<[RegExp, string[]]> = [
   [/\b(?:hand grippers?|grippers?|grip trainers?|hand grip|grip strength)\b/, ["grip","finger_flexors"]],
   [/\b(?:plate pinch|pinch grip|pinch hold)s?\b/, ["grip","thumb"]],
@@ -63,7 +63,7 @@ const DIGITS: ReadonlyArray<[RegExp, string]> = [
 
 export function regionalExposures(rows: readonly Result[], start: string, end: string): RegionalExposure[] {
   const out: RegionalExposure[] = [];
-  for (const row of rows) {
+  for (const [log, row] of rows.entries()) {
     const time = row.date ? new Date(row.date) : null;
     if (!time || !Number.isFinite(time.getTime())) continue;
     const day = format(time, "yyyy-MM-dd");
@@ -85,7 +85,7 @@ export function regionalExposures(rows: readonly Result[], start: string, end: s
     }
     // Explicit, narrow exercise-name rules supplement older generic library tags.
     // Never infer specific digits from a generic grip or toe movement.
-    const rule = RULES.find(([re]) => re.test(name));
+    const rule = RULES.find(([re]) => re.test(name) && !(name.includes("reverse wrist") && re.source.includes("wrist curls")));
     if (rule) for (const site of rule[1]) add(site,true);
     if (/\b(?:curl|curls|flexion|extension|extensions|exercise|exercises|hold|holds|mobility|stretch|stretching|abduction|adduction|opposition|raises?|yoga|press|presses)\b/.test(name)) {
       for (const [re, site] of DIGITS) if (re.test(name)) add(site,true);
@@ -95,7 +95,7 @@ export function regionalExposures(rows: readonly Result[], start: string, end: s
     const kind = mobility ? "mobility" : timed || row.measurement_type === "time" || /\b(?:hold|holds|hang|hangs|carry|carries|isometric)\b/.test(name) ? "timed" : "strength";
     for (const [site, direct] of hits) {
       const region = regionForSite(TRAINING_SITES.find(s => s.key === site)?.region);
-      if (region) out.push({day,exercise,region,site,direct,side,kind,seconds:timed?seconds:null});
+      if (region) out.push({log,day,exercise,region,site,direct,side,kind,seconds:timed?seconds:null});
     }
   }
   return out;
