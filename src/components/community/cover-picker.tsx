@@ -115,17 +115,20 @@ export function CoverPicker({
 
   // the small grid tile: a still of the frame you're on, refreshed when the slider stops
   const tileUrl = useRef<string | null>(null);
+  const tileRequest = useRef(0);
   const refreshTile = () => {
     const v = vid.current;
     if (!v) return;
+    const request = ++tileRequest.current;
     void grabFramed(v, framing, aspect, 240).then((b) => {
-      if (!b) return;
+      if (!b || request !== tileRequest.current) return;
       if (tileUrl.current) URL.revokeObjectURL(tileUrl.current);
       tileUrl.current = URL.createObjectURL(b);
       setTile(tileUrl.current);
     });
   };
   useEffect(() => () => {
+    ++tileRequest.current;
     if (tileUrl.current) URL.revokeObjectURL(tileUrl.current);
   }, []);
 
@@ -151,8 +154,8 @@ export function CoverPicker({
     setT(initial);
     void v.play().then(() => {
       v.pause();
-      seek(initial);
-    }).catch(() => seek(initial));
+      seek(want.current);
+    }).catch(() => seek(want.current));
   };
 
   // follow the slider; the latest position wins (one seek at a time)
@@ -162,11 +165,11 @@ export function CoverPicker({
     want.current = to;
     setT(to);
     setFrameReady(false);
+    ++tileRequest.current;
     const v = vid.current;
     if (!v || seeking.current) return;
-    if (Math.abs(v.currentTime - to) < 0.01 && !v.seeking && v.readyState >= 2) {
-      setFrameReady(true);
-      refreshTile();
+    if (Math.abs(v.currentTime - to) < 0.01 && !v.seeking) {
+      if (v.readyState >= 2) { setFrameReady(true); refreshTile(); }
       return;
     }
     seeking.current = true;
@@ -190,7 +193,7 @@ export function CoverPicker({
     setBusy(true);
     const b = await grabFrame(v, 1080);
     setBusy(false);
-    if (!b) toast.message("Couldn't grab that frame on this phone", { description: "The clip keeps its first frame as its cover." });
+    if (!b) toast.message("Couldn't grab that frame on this phone", { description: "The existing cover stays unchanged." });
     onDone(b);
   };
 
