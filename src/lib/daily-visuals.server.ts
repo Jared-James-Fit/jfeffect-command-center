@@ -751,7 +751,7 @@ async function drawAndReview(admin: Admin, r: DailyRow, maker: Maker, c: Candida
     }
   }
   // one side of a one-side remake is the day's own, so only the other side is judged
-  const imageIssues = c.keepPicture ? (rev.scores.match < REVIEW_BARS.match ? [`match ${rev.scores.match}/5`] : []) : verdict.image;
+  const imageIssues = c.keepPicture ? (rev.scores.match < REVIEW_BARS.match ? [`match ${rev.scores.match}/5`] : []) : [...verdict.image, ...(!["natural", "none", "overbuilt"].includes(rev.women) ? ["female physique art-direction review was not completed; review every visible woman"] : [])];
   const captionIssues = c.keepCaption ? [] : verdict.caption;
   return { entry, provider, rev, verdict, caption, imageIssues, captionIssues, madeHere };
 }
@@ -781,7 +781,7 @@ async function pictureStep(admin: Admin, r: DailyRow, maker: Maker, c: Candidate
   }
 
   // keep a new day's best try (nothing wrong with the picture itself: its words and no defects)
-  const hard = verdict.image.some((i) => /words|defect|finger|warp|garbled|misspel|watermark|artefact|artifact|reads as/i.test(i)) || rev.defects.length > 0;
+  const hard = verdict.image.some((i) => /words|defect|finger|warp|garbled|misspel|watermark|artefact|artifact|reads as/i.test(i)) || rev.defects.length > 0 || (madeHere && (rev.physique === "exaggerated" || !["natural", "none"].includes(rev.women)));
   let best = c.best ?? null;
   if (madeHere && !hasLive(r) && !hard && (!best || reviewScore(rev) > best.score)) {
     if (best) await removeFile(admin, best.entry.path);
