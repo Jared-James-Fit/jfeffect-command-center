@@ -263,3 +263,20 @@ describe("the body and competition prep", () => {
     expect([...NON_TRAINING_REGIONS].sort()).toEqual(["face", "general", "head", "jaw"]);
   });
 });
+
+
+describe("review picker discoverability", () => {
+  it("finds the whole sole using everyday names", () => {
+    for (const q of ["under foot", "underside of foot", "bottom of feet", "sole"]) expect(searchSites(q).some((s) => s.key === "foot_sole"), q).toBe(true);
+  });
+  it("offers symptoms directly and keeps the entire focused region selectable", () => {
+    const reporter = readFileSync("src/components/pain/pain-reporter.tsx", "utf8");
+    const map = readFileSync("src/components/pain/pain-map.tsx", "utf8");
+    expect(reporter).toContain("data-pain-select-symptoms");
+    expect(map).toContain('symptomsOnly={mode === "symptoms"}');
+    expect(map).toContain("data-pain-headache-shortcut");
+    expect(map).toContain("data-pain-sole-shortcuts");
+    expect(map).toContain("data-pain-additional-site");
+    expect(map).toContain("data-pain-custom-place");
+  });
+});

@@ -113,7 +113,7 @@ const SITE_WORDS: PlaceWord[] = [
   { re: /\b(?:fingers?|finger ?tips?)\b/, region: "wrist_hand", site: "fingers", plural: /fingers|tips\b/ },
   { re: /\bhands?\b/, region: "wrist_hand", site: "hand", plural: /hands\b/ },
   // the foot
-  { re: /\b(?:bottom|underneath|sole)s? of (?:my |the |both )?(?:left |right )?(?:foot|feet)\b|\bunder(?:neath)? (?:my |the )?(?:foot|feet)\b|\bsoles?(?: of (?:my |the )?(?:foot|feet))?\b/, region: "ankle_foot", site: "foot_sole", plural: /feet|soles\b/ },
+  { re: /\b(?:bottom|underside|underneath|sole)s? of (?:my |the |both )?(?:left |right )?(?:foot|feet)\b|\bunder(?:neath)? (?:my |the |both )?(?:left |right )?(?:foot|feet)\b|\bsoles?(?: of (?:my |the )?(?:foot|feet))?\b/, region: "ankle_foot", site: "foot_sole", plural: /feet|soles\b/ },
   { re: /\bballs? of (?:my |the )?(?:left |right )?(?:foot|feet)\b|\bforefoot\b/, region: "ankle_foot", site: "ball_of_foot", plural: /balls|feet\b/ },
   { re: /\bbig toes?\b|\bbunions?\b/, region: "ankle_foot", site: "big_toe", plural: /toes|bunions\b/ },
   { re: /\btoes?\b/, region: "ankle_foot", site: "toes", plural: /toes\b/ },

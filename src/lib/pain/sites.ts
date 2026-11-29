@@ -169,7 +169,7 @@ export const PAIN_SITES: readonly PainSite[] = [
   { key: "heel", region: "ankle_foot", label: "Heel", anat: "Calcaneus", kind: "joint" },
   { key: "arch", region: "ankle_foot", label: "Arch of foot", anat: "Plantar fascia", kind: "tendon", also: ["plantar", "instep"] },
   { key: "foot_top", region: "ankle_foot", label: "Top of foot", anat: "Dorsum of foot", kind: "area", also: ["foot"] },
-  { key: "foot_sole", region: "ankle_foot", label: "Bottom of foot", anat: "Sole (plantar foot)", kind: "area", also: ["sole", "underneath the foot"], covers: ["arch", "ball_of_foot"] },
+  { key: "foot_sole", region: "ankle_foot", label: "Bottom of foot", anat: "Sole (plantar foot)", kind: "area", also: ["sole", "soles", "underneath the foot", "under foot", "under the foot", "under my foot", "underside of foot", "bottom of feet", "under feet", "plantar surface"], covers: ["arch", "ball_of_foot"] },
   { key: "ball_of_foot", region: "ankle_foot", label: "Ball of foot", anat: "Metatarsal heads", kind: "joint", also: ["forefoot", "metatarsals"] },
   { key: "foot_outer", region: "ankle_foot", label: "Outside of foot", anat: "Fifth metatarsal", kind: "area", also: ["outer foot", "side of foot"] },
   { key: "toes", region: "ankle_foot", label: "Toes", anat: "Toes", kind: "area", also: ["toe"], covers: ["big_toe"] },
