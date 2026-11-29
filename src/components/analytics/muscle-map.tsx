@@ -194,7 +194,11 @@ export function MuscleMap({
   onCredit,
   onExercise,
   recoveryMap,
+  compact = false,
+  recoverySummary,
 }: {
+  compact?: boolean;
+  recoverySummary?: ReactNode;
   recoveryMap?: RecoveryMapData;
   read: MuscleRead;
   history?: LoadSet[];
@@ -223,6 +227,8 @@ export function MuscleMap({
   const recovering=!!recoveryMap?.active;
   const [selectedReports,setSelectedReports]=useState<PainFlag[]>([]);
   const reports=recoveryMap&&!recoveryMap.loading?[...recoveryMap.data.pain,...recoveryMap.data.reported,...recoveryMap.data.general]:[];
+  const sortedReports = [...reports].sort((a,b) => Number(b.severe)-Number(a.severe) || b.day.localeCompare(a.day) || (b.score??-1)-(a.score??-1));
+  const severeReport = sortedReports.find(r=>r.severe);
   const recoveryMuscle=picked?recoveryMap?.data.muscles[picked]:undefined;
   const hasComparison = read.rows.some(r=>r.period.before!=null);
   const colorOf = useCallback(
@@ -234,7 +240,7 @@ export function MuscleMap({
   const pickFromBody = (m: FineMuscle | null) => {
     setSelectedReports([]);
     setPicked(m);
-    if (m && (phone || recovering)) setSheetOpen(true);
+    if (m && (phone || recovering || compact)) setSheetOpen(true);
   };
 
   const openReport=(items:PainFlag[])=>{setPicked(null);setSelectedReports(items);setSheetOpen(true);};
@@ -242,27 +248,34 @@ export function MuscleMap({
   const detailOpen=sheetOpen&&(recovering?(!!recoveryMuscle||selectedReports.length>0):!!pickedRow);
   return (
     <div data-muscle-map data-muscle-mode={recovering?"recovery":mode} className="space-y-2">
-      {recoveryMap&&<Segmented value={recovering?"recovery":"training"} onChange={v=>switchMode(v==="recovery")} options={[{key:"training",label:"Training"},{key:"recovery",label:"Recovery"}]} label="Body map view" />}
-      <div className="flex items-center justify-between gap-2">
+      {recoveryMap&&<Segmented value={recovering?"recovery":"training"} onChange={v=>switchMode(v==="recovery")} options={[{key:"recovery",label:"Recovery"},{key:"training",label:"Workload"}]} label="Body map view" />}
+      {recovering && recoverySummary}
+      {!compact && <div className="flex items-center justify-between gap-2">
         <p className="text-xs text-muted-foreground">{recovering?"Today's recovery · estimated from logs":"Tap a muscle · selected training period"}</p>
         <button type="button" aria-pressed={display==="list"} onClick={()=>{setDisplay(d=>d==="body"?"list":"body");setPicked(null);setSheetOpen(false);}} className="min-h-11 px-2 text-xs font-medium">{display==="body"?"Muscle list":"Body view"}</button>
-      </div>
-      {display==="body"?<div data-muscle-workspace>
+      </div>}
+      {compact && <div className="flex items-center justify-between gap-2"><p className="text-xs text-muted-foreground">{recovering?"Estimated fatigue":"Working sets · last 7 days"}</p><button type="button" aria-pressed={display==="list"} className="min-h-11 px-2 text-xs text-muted-foreground" onClick={()=>{setDisplay(d=>d==="body"?"list":"body");setPicked(null);setSheetOpen(false);}}>{display==="body"?"List":"Body"}</button></div>}
+      {display==="body"?<div className="mx-auto w-full max-w-md" data-muscle-workspace>
         <BodyView colorOf={recovering?(recoveryMap!.loading?()=>null:recoveryMap!.colorOf):colorOf} picked={picked} onPick={pickFromBody} dark={dark}
-          heightClass="h-[clamp(300px,48dvh,400px)] md:h-[400px]" compactControls marks={recovering&&!recoveryMap!.loading?recoveryMap!.marks:undefined}
+          heightClass={compact?"h-[clamp(240px,36dvh,320px)] md:h-[340px]":"h-[clamp(300px,48dvh,400px)] md:h-[400px]"} compactControls focusAreas={recovering} marks={recovering&&!recoveryMap!.loading?recoveryMap!.marks:undefined}
           onMarkPick={recovering?(marks)=>{const matches=reports.filter(r=>marks.some(m=>m.region===r.region&&m.site===r.site&&m.side===r.side));if(matches.length){openReport(matches);return true;}return false;}:undefined}/>
-        <p className="text-center text-xs text-muted-foreground">Drag to rotate · Pinch to zoom · Tap for details</p>
+        <p className="text-center text-xs text-muted-foreground">Drag to rotate · Tap for details</p>
       </div>:recovering?<div className="divide-y divide-border/60">{read.rows.map(r=><button key={r.muscle} type="button" className="flex min-h-11 w-full items-center gap-2 text-left text-sm" onClick={()=>pickFromBody(r.muscle)}><span className="h-2.5 w-2.5 rounded-full" style={{background:recoveryMap!.colorOf(r.muscle)??undefined}}/><span className="flex-1">{r.muscle}</span><span className="text-xs text-muted-foreground">{recoveryMap!.loading?"Loading":RECOVERY_LABEL[recoveryMap!.data.muscles[r.muscle]?.state??"none"]} ›</span></button>)}</div>:<MuscleList read={read} mode={mode} dark={dark} picked={phone?null:picked} onPick={pickFromBody} coached={coached} credit={credit} onExercise={onExercise}/>}
       {recovering?<div className="space-y-2">
-        {recoveryMap!.loading?<p role="status" className="text-xs text-muted-foreground">Loading recovery…</p>:<><div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground" aria-label="Estimated fatigue legend">
+        {recoveryMap!.loading?<p role="status" className="text-xs text-muted-foreground">Loading recovery…</p>:<><details className="text-xs text-muted-foreground"><summary className="mx-auto w-fit min-h-11 cursor-pointer py-3 font-medium">Colour key</summary><div className="flex flex-wrap justify-center items-center gap-x-3 gap-y-1 text-xs text-muted-foreground" aria-label="Estimated fatigue legend">
           {(["recovered","moderate","elevated","none"] as const).map((state,i)=><span key={state} className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm" style={{background:(dark?["#239a66","#cfa12f","#d36f27","#4a4f58"]:["#2fae74","#e2b23a","#e07a2e","#c4c8cf"])[i]}}/>{["Lower fatigue","Moderate","Elevated","No data"][i]}</span>)}
         </div>
         {recoveryMap!.marks.length>0&&<div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">{(["limit","general","reported"] as const).filter(t=>recoveryMap!.marks.some(m=>m.tone===t)).map(t=><span key={t} className="inline-flex items-center gap-1"><span className="h-2.5 w-3 rounded-sm border" style={{borderColor:MARK_COLORS[dark?"dark":"light"][t],background:t==="reported"?"transparent":`repeating-linear-gradient(45deg, ${MARK_COLORS[dark?"dark":"light"][t]} 0 2px, transparent 2px 4px)`}}/>{t==="limit"?"Pain / joint symptoms":t==="general"?"Other symptoms":"Reported soreness / tightness"}</span>)}</div>}
-        {reports.length>0&&<div className="divide-y divide-border/60" data-analytics-recovery-reports><p className="py-1 text-xs font-medium text-muted-foreground">Reported symptoms (separate from fatigue)</p>{reports.map((r,i)=><button key={r.label+r.day+i} type="button" className="flex min-h-11 w-full items-center justify-between gap-2 text-left text-sm" onClick={()=>openReport([r])}><span>{r.label}</span><span className="text-xs text-muted-foreground">{classLabel(r.cls)} ›</span></button>)}</div>}
-        <p className="text-xs text-muted-foreground">Recovery colours are estimates, not a measurement of healing. No report does not mean no pain.</p></>}
+        <p className="mt-2 text-center text-xs text-muted-foreground">Fatigue is estimated from logs, not a measure of healing.</p></details>
+        {reports.length>0&&<details className="border-t border-border/60" data-analytics-recovery-reports>
+          <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">Pain &amp; discomfort <span className="text-xs font-normal text-muted-foreground">· {reports.length} recent reports</span></summary>
+          <div className="divide-y divide-border/60">{sortedReports.map((r,i)=><button key={r.label+r.day+i} type="button" className="flex min-h-12 w-full items-center justify-between gap-3 py-2 text-left text-sm" onClick={()=>openReport([r])}><span className="min-w-0"><span className="block font-medium">{r.label}</span><span className="block text-xs text-muted-foreground">{classLabel(r.cls)} · {r.day}</span></span><span className="shrink-0 text-xs tabular-nums text-muted-foreground">{r.score!=null?r.score+"/10":"Not rated"} ›</span></button>)}</div>
+          <p className="py-2 text-xs text-muted-foreground">Past reports are not confirmation of current symptoms.</p>
+        </details>}
+        </>}
       </div>:<>
-        {display==="body"&&<ModeLegend mode={mode} dark={dark}/>}
-        <details className="border-t border-border/60 text-xs"><summary className="flex min-h-11 cursor-pointer items-center font-medium">Map options</summary>
+        {display==="body"&&<details className="text-xs text-muted-foreground"><summary className="mx-auto w-fit min-h-11 cursor-pointer py-3 font-medium">Colour key</summary><ModeLegend mode={mode} dark={dark}/></details>}
+        {!compact && <details className="border-t border-border/60 text-xs"><summary className="flex min-h-11 cursor-pointer items-center font-medium">Map options</summary>
           <div className="space-y-2 pb-2"><div className="flex items-center gap-2">
             <select aria-label="Muscle heatmap metric" value={mode} onChange={e=>setMode(e.target.value as MuscleMode)} className="min-h-11 min-w-0 flex-1 rounded-lg border border-border bg-background px-2 text-sm" data-muscle-metric-select>
               {MUSCLE_MODES.filter(m=>m.key!=="development").map(m=><option key={m.key} value={m.key}>{m.key==="fit"?"Plan vs actual":"Training volume"}</option>)}<option value="change">Compare periods</option>
@@ -286,9 +299,10 @@ export function MuscleMap({
       )}
 
           </div>
-        </details>
-        {!phone&&display==="body"&&pickedRow&&<MuscleDetail row={pickedRow} mode={mode} coached={coached} credit={credit} enough={read.enoughData} onExercise={onExercise} onClear={()=>setPicked(null)}/>}
+        </details>}
+        {!compact&&!phone&&display==="body"&&pickedRow&&<MuscleDetail row={pickedRow} mode={mode} coached={coached} credit={credit} enough={read.enoughData} onExercise={onExercise} onClear={()=>setPicked(null)}/>}
       </>}
+      {severeReport&&<p className="text-xs text-rose-600 dark:text-rose-300" data-recent-severe-report>Severe symptom reported: {severeReport.label} · {severeReport.day}</p>}
       <Sheet open={detailOpen} onOpenChange={setSheetOpen}>
         <SheetContent side="bottom" swipeToClose hideCloseButton className="max-h-[82dvh] gap-0 overflow-y-auto rounded-t-[22px] p-0 pb-[max(env(safe-area-inset-bottom),1rem)]" data-muscle-sheet>
           <span aria-hidden className="mx-auto mt-2.5 block h-1 w-10 rounded-full bg-muted-foreground/30"/>
@@ -296,9 +310,9 @@ export function MuscleMap({
           {recovering?<div className="space-y-3 p-5" data-analytics-recovery-muscle>
             <div className="flex items-center justify-between"><h3 className="text-lg font-semibold">{picked??"Reported symptoms"}</h3><button type="button" className="h-11 w-11" aria-label="Close recovery detail" onClick={()=>setSheetOpen(false)}><X className="mx-auto h-4 w-4"/></button></div>
             {recoveryMap?.loading?<p>Loading recovery…</p>:recoveryMuscle&&<><p className="text-sm font-medium">{RECOVERY_LABEL[recoveryMuscle.state]}</p><div className="grid grid-cols-2 gap-3"><Stat label="Last trained" value={recoveryMuscle.lastTrained??"No recent log"}/><Stat label="Sets in last 3 days" value={fmtSets(recoveryMuscle.sets72h)}/></div>{recoveryMuscle.mainExercise&&<p className="text-sm text-muted-foreground">Main contributing exercise: {recoveryMuscle.mainExercise}</p>}</>}
-            {(selectedReports.length?selectedReports:reports.filter(r=>picked&&r.muscles.includes(picked))).map((r,i)=><div key={r.label+r.day+i} className="rounded-xl border border-border p-3"><div className="font-medium">{r.label}</div><p className="text-sm text-muted-foreground">{classLabel(r.cls)} · {r.day}{r.score!=null?" · "+r.score+"/10":""}</p></div>)}
-            <p className="text-xs text-muted-foreground">Today's fatigue is estimated from recent training. Symptoms are what you reported, not a diagnosis.</p>
-          </div>:pickedRow&&<MuscleDetail row={pickedRow} mode={mode} coached={coached} credit={credit} enough={read.enoughData} onExercise={onExercise?(name)=>{setSheetOpen(false);onExercise(name)}:undefined} onClear={()=>setSheetOpen(false)} bare/>}
+            {(selectedReports.length?selectedReports:reports.filter(r=>picked&&r.muscles.includes(picked))).map((r,i)=><div key={r.label+r.day+i} className="border-t border-border/60 py-2"><div className="font-medium">{r.label}</div><p className="text-sm text-muted-foreground">{classLabel(r.cls)} · {r.day}{r.score!=null?" · "+r.score+"/10":""}</p></div>)}
+            <p className="text-xs text-muted-foreground">Today's fatigue is estimated from recent training. Past symptoms are reports, not confirmation of current pain or a diagnosis.</p>
+          </div>:compact&&pickedRow?<div className="space-y-3 p-5"><div className="flex items-center justify-between"><h3 className="text-lg font-semibold">{pickedRow.muscle}</h3><button type="button" className="h-11 w-11" aria-label="Close muscle detail" onClick={()=>setSheetOpen(false)}><X className="mx-auto h-4 w-4"/></button></div><p className="text-xs text-muted-foreground">Last 7 days · logged working sets</p><div className="grid grid-cols-2 gap-3"><Stat label="Credited sets" value={fmtSets(pickedRow.period.total)}/><Stat label="Days trained" value={String(pickedRow.period.days)}/></div>{pickedRow.exercises.length>0&&<details><summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">Exercises</summary>{pickedRow.exercises.map(e=><p className="py-1 text-sm" key={e.name}>{e.name}</p>)}</details>}</div>:pickedRow&&<MuscleDetail row={pickedRow} mode={mode} coached={coached} credit={credit} enough={read.enoughData} onExercise={onExercise?(name)=>{setSheetOpen(false);onExercise(name)}:undefined} onClear={()=>setSheetOpen(false)} bare/>}
         </SheetContent>
       </Sheet>
     </div>
@@ -805,7 +819,7 @@ export function BodyView({
         )}
       </div>
       {!preview && focusAreas && (
-        <div className="mt-2 grid grid-cols-4 gap-1 rounded-lg bg-muted/50 p-0.5" role="group" aria-label="Zoom to" data-body-focus>
+        <details className="mt-1 text-xs text-muted-foreground"><summary className="mx-auto w-fit cursor-pointer py-2">Anatomy detail</summary><div className="grid grid-cols-4 gap-1 rounded-lg bg-muted/50 p-0.5" role="group" aria-label="Zoom to" data-body-focus>
           {(Object.keys(FOCUS_CAM) as BodyFocus[]).map((f) => (
             <button
               key={f}
@@ -818,11 +832,11 @@ export function BodyView({
               {FOCUS_LABEL[f]}
             </button>
           ))}
-        </div>
+        </div></details>
       )}
-      {!preview && (
-      <div className="mt-2 flex items-center gap-2">
-        {compactControls ? <div className="flex flex-1 gap-1 rounded-lg bg-muted/50 p-0.5">{(["front","side","back"] as const).map(v=><button key={v} type="button" aria-pressed={snap===v} onClick={()=>{setSnap(v);animateTo({yaw:SNAP_YAW[v]});}} className={cn("min-h-11 flex-1 rounded-md text-xs capitalize",snap===v?"bg-background font-semibold":"text-muted-foreground")}>{v}</button>)}</div> : (
+      {!preview && (!compactControls || zoomed || onList) && (
+      <div className="mt-2 flex items-center justify-center gap-2">
+        {!compactControls && (
         <Segmented
           value={snap}
           onChange={(v) => {

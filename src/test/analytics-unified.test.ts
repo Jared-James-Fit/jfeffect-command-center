@@ -91,3 +91,28 @@ describe("one analytics experience for the coach and the athlete", () => {
     expect(read("src/routes/_authenticated/admin/blocks.$blockId.tsx")).toContain('search={{ filter: "exact_block", blockId, view: "training" } as any}');
   });
 });
+
+
+describe("compact body analytics on Workouts", () => {
+  it("uses the shared interactive model with a single full analytics entry", () => {
+    const workout = read("src/components/workouts/recovery-performance.tsx");
+    const section = workout.slice(workout.indexOf("export function RecoveryPerformanceSection"), workout.indexOf("export function RecoveryDetail"));
+    expect(section).toContain("<MuscleMap");
+    expect(section).toContain("compact read={read}");
+    expect(section).toContain("Estimated readiness");
+    expect(section).toContain("Full analytics");
+    expect(section).not.toContain("preview heightClass");
+    expect(section).not.toContain("lifted this week");
+    expect(section).toContain("resultsToLoadSets");
+  });
+  it("keeps secondary details optional and warnings visible without inferring current pain", () => {
+    const map = read("src/components/analytics/muscle-map.tsx");
+    expect(map).toContain("mx-auto w-full max-w-md");
+    expect(map).toContain("h-[clamp(240px,36dvh,320px)]");
+    expect(map).toContain("!compactControls && (");
+    expect(map).toContain("<details className=\"border-t border-border/60\" data-analytics-recovery-reports>");
+    expect(map).toContain("Past reports are not confirmation of current symptoms.");
+    expect(map).toContain("data-recent-severe-report");
+    expect(map).toContain("data-muscle-sheet");
+  });
+});
