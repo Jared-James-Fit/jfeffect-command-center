@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { groupLiftQuestions, liftQuestionMeta, liftRequestHint, liftRequestInstructions, legacyFinalPrepView } from "@/lib/lift-request-template";
+import { groupLiftQuestions, liftQuestionMeta, liftRequestHint, liftRequestInstructions, finalPrepView, visibleFinalPrepItems } from "@/lib/lift-request-template";
 import { ExistingLiftPicker } from "./existing-lift-picker";
 import { QuickValueSelect } from "@/components/workout-day/quick-value-select";
 import { RPE_FULL_OPTIONS } from "@/lib/workout-quick-select";
@@ -22,7 +22,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { Loader2, Send, MessageCircle, Upload, ArrowLeft, ExternalLink, Check, X, RotateCcw, Camera, Video, Ellipsis } from "lucide-react";
+import { Loader2, Send, MessageCircle, Upload, ArrowLeft, ExternalLink, Check, X, RotateCcw, Camera, Video, Ellipsis, Plus } from "lucide-react";
 import { useFilmCamera } from "@/components/camera/use-film-camera";
 import { canFilmInApp } from "@/lib/camera/film-settings";
 import { ActionButton } from "@/components/action-button";
@@ -206,6 +206,8 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
   const [local, setLocal] = useState<Record<string, any>>({});
   const [openLift, setOpenLift] = useState<string | null>(null);
   const [openLiftDetails, setOpenLiftDetails] = useState<string | null>(null);
+  const [revealedLiftIds,setRevealedLiftIds] = useState<Set<string>>(()=>new Set());
+  useEffect(()=>{setRevealedLiftIds(new Set());setOpenLift(null);setOpenLiftDetails(null);},[formId,submission?.id]);
   const liftDateEdited = useRef(new Set<string>());
   const liftMetadata = useRef(new Map<string, { recorded_at: string; source: string; corrected?: boolean }>());
   // Start from the saved answers when they change, and only then: React can re-run this effect
@@ -492,7 +494,7 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
   async function handleSubmit() {
     if (!submission || readOnly) return;
     if (questions.some(q=>liftQuestionMeta(q)) && Object.values(busyQ).some(Boolean)) throw new Error("Wait for your uploads to finish before submitting.");
-    const legacyView = form ? legacyFinalPrepView(form, questions) : null;
+    const legacyView = form ? finalPrepView(form, questions) : null;
     const visible = questions.filter((q) => !legacyView?.hidden.has(q.id) && shouldShowQuestion(q, liveAnswers));
     const missing = visible.filter((q) => q.required && !answeredNow(q));
     const off = visible.filter((q) => q.question_type === "number" && numberIssue(q, local[q.id]));
@@ -632,9 +634,13 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
     );
   }
 
-  const legacyView = legacyFinalPrepView(form, questions);
+  const legacyView = finalPrepView(form, questions);
   const shownQuestions = questions.filter((q) => !legacyView?.hidden.has(q.id) && shouldShowQuestion(q, liveAnswers));
   const liftGroups = groupLiftQuestions(shownQuestions).map(group => ({ ...group, items: group.items.map(item => ({ ...item, title: legacyView?.titles.get(item.id) ?? item.title })) }));
+  const dynamicFinalPrep = !!legacyView;
+  const rowHasData = (item: (typeof liftGroups)[number]["items"][number]) => item.questions.some(q=>q.question_type!=="info"&&(answeredNow(q)||!!busyQ[q.id]||flagged.has(q.id)));
+  const displayedLiftGroups = liftGroups.map(group=>({...group, items: dynamicFinalPrep ? visibleFinalPrepItems(group.items,revealedLiftIds,rowHasData) : group.items}));
+  const liftGrid = dynamicFinalPrep ? "grid grid-cols-[24px_minmax(64px,1fr)_44px_44px_44px_44px] items-center gap-1 sm:grid-cols-[minmax(54px,0.7fr)_minmax(88px,1.3fr)_56px_56px_44px_44px]" : "grid grid-cols-[minmax(0,1fr)_minmax(88px,1.15fr)_48px_44px_44px] items-center gap-1";
   const liftCount = liftGroups.reduce((n,g)=>n+g.items.length,0);
   const liftsProvided = liftGroups.reduce((n,g)=>n+g.items.filter(i=>i.questions.some(q=>q.question_type!=="info"&&answeredNow(q))).length,0);
   const checklists = shownQuestions.filter((q) => q.question_type === "checklist");
@@ -703,7 +709,7 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
         {meet && <MeetLine name={meet.meetName} date={meet.meetDate} />}
         {stillToSort.length > 0 && <StillToSort rows={stillToSort} onGo={goTo} />}
 
-        {!readOnly && <ProgressLine done={progress.done} total={progress.total} noun={liftCount ? "lifts" : checklists.length ? "checked" : "required"} save={saveState} />}
+        {!readOnly && <ProgressLine done={progress.done} total={progress.total} noun={dynamicFinalPrep ? "open-lifts" : liftCount ? "lifts" : checklists.length ? "checked" : "required"} save={saveState} />}
 
         {carried && !readOnly && (
           <p className="rounded-xl bg-muted px-3.5 py-2.5 text-[14px]" data-form-carried>
@@ -712,21 +718,24 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
         )}
 
         {!!liftCount && <p className="px-1 text-sm leading-snug text-muted-foreground whitespace-pre-wrap">{legacyView?.instructions ?? liftRequestInstructions(form.description)}</p>}
-        {liftGroups.map(group=><section key={group.exercise} className="space-y-1 border-b border-border/60 pb-3" data-lift-request-group>
+        {displayedLiftGroups.map(group=><section key={group.exercise} className="space-y-1 border-b border-border/60 pb-3" data-lift-request-group>
           <div className="flex items-center justify-between gap-2 px-1">
             <h3 className="text-base font-semibold">{group.exercise}</h3>
-            <span className="text-xs tabular-nums text-muted-foreground">{group.items.filter(i=>i.questions.some(q=>q.question_type!=="info"&&answeredNow(q))).length}/{group.items.length}</span>
+            <span className="text-xs tabular-nums text-muted-foreground">{dynamicFinalPrep ? `${group.items.filter(i=>i.questions.some(q=>q.question_type!=="info"&&answeredNow(q))).length} added` : `${group.items.filter(i=>i.questions.some(q=>q.question_type!=="info"&&answeredNow(q))).length}/${group.items.length}`}</span>
           </div>
-          <div className="grid grid-cols-[minmax(0,1fr)_minmax(88px,1.15fr)_48px_44px_44px] items-center gap-1 px-1 text-center text-[11px] text-muted-foreground">
-            <span className="text-left">Lift</span><span>Weight</span><span>RPE</span><span>Video</span><span>More</span>
+          <div className={cn(liftGrid,"text-center text-[11px] text-muted-foreground")}>
+            <span className="text-left">{dynamicFinalPrep?"#":"Lift"}</span><span>Weight</span>{dynamicFinalPrep&&<span>Reps</span>}<span>RPE</span><span>Video</span><span>More</span>
           </div>
           {group.items.map(item=>{
             const fields=item.questions.filter(q=>q.question_type!=="info");
             const heading=item.questions.find(q=>q.question_type==="info");
             const mediaOpen=openLift===item.id;
-            const detailsOpen=openLiftDetails===item.id || fields.some(q=>flagged.has(q.id)&&!["weight","rpe","video"].includes(liftQuestionMeta(q)?.field??""));
+            const primaryFields=dynamicFinalPrep?["weight","reps","rpe","video"]:["weight","rpe","video"];
+            const detailsOpen=openLiftDetails===item.id || fields.some(q=>flagged.has(q.id)&&!primaryFields.includes(liftQuestionMeta(q)?.field??""));
             const weight=fields.find(q=>liftQuestionMeta(q)?.field==="weight");
             const rpe=fields.find(q=>liftQuestionMeta(q)?.field==="rpe");
+            const reps=fields.find(q=>liftQuestionMeta(q)?.field==="reps");
+            const repsIssue=dynamicFinalPrep&&reps?numberIssue(reps,local[reps.id]):null;
             const video=fields.find(q=>liftQuestionMeta(q)?.field==="video");
             const units=weight?questionUnits(weight):null;
             const preferredUnit=prefillProfile?.bodyweight?.unit??units?.[0]??"kg";
@@ -734,21 +743,22 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
             const weightIssue=weight?numberIssue(weight,local[weight.id]):null;
             const rpeIssue=rpe?numberIssue(rpe,local[rpe.id]):null;
             const videoAdded=!!video&&(answeredNow(video)||!!local[video.id]);
-            const otherFields=fields.filter(q=>!["weight","rpe","video"].includes(liftQuestionMeta(q)?.field??""));
+            const otherFields=fields.filter(q=>!primaryFields.includes(liftQuestionMeta(q)?.field??""));
             const detailAdded=otherFields.some(answeredNow);
             const questionInput=(q:NfQuestion)=><QuestionInput q={q} value={local[q.id]} files={files.filter(f=>f.question_id===q.id)} readOnly={!!readOnly} busy={busyQ[q.id]} onChange={(v,typed)=>saveAnswer(q,v,{defer:typed})} onDone={()=>void flushSaves(q.id)} onUpload={file=>handleFileUpload(q,file)} onRemove={id=>handleFileRemove(q,id)} onReplace={(id,file)=>handleFileReplace(q,id,file)}/>;
             return <div key={item.id} className="space-y-1 py-0.5" data-lift-request-row>
-              <div className="grid grid-cols-[minmax(0,1fr)_minmax(88px,1.15fr)_48px_44px_44px] items-center gap-1">
-                <span className="min-w-0 break-words text-[13px] font-medium leading-tight" title={item.title}>{item.title}</span>
+              <div className={liftGrid}>
+                <span className="min-w-0 break-words text-[13px] font-medium leading-tight" title={item.title}>{dynamicFinalPrep?<><span className="sm:hidden" aria-hidden>{item.title.replace("Lift ","")}</span><span className="sr-only sm:not-sr-only">{item.title}</span></>:item.title}</span>
                 {weight?<div id={`q-${weight.id}`} data-lift-primary-field="weight" className={cn("flex h-11 min-w-0 items-center rounded-lg border bg-background",weightIssue&&"border-destructive")}>
                   <input aria-label={`${group.exercise} ${item.title} weight`} className="min-w-0 flex-1 bg-transparent px-1 text-center text-base tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" inputMode="decimal" type="text" placeholder="—" value={cur.value} disabled={!!readOnly} onChange={e=>void saveAnswer(weight,{value:e.target.value.replace(",",".").replace(/[^0-9.]/g,"").replace(/(\..*)\./g,"$1"),unit:cur.unit},{defer:true})} onBlur={()=>void flushSaves(weight.id)}/>
                   <button type="button" aria-label={`${group.exercise} ${item.title} weight unit: ${cur.unit}; switch unit`} disabled={!!readOnly} className="h-11 shrink-0 px-1.5 text-xs text-muted-foreground" onClick={()=>void saveAnswer(weight,{value:cur.value,unit:cur.unit==="kg"?"lb":"kg"})}>{cur.unit}</button>
                 </div>:<span/>}
+                {dynamicFinalPrep&&(reps?<input id={`q-${reps.id}`} aria-label={`${group.exercise} ${item.title} reps`} data-lift-primary-field="reps" className={cn("h-11 w-full min-w-0 rounded-lg border bg-background px-0.5 text-center text-base tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",repsIssue&&"border-destructive")} type="text" inputMode="numeric" placeholder="—" value={local[reps.id]==null?"":String(local[reps.id])} disabled={!!readOnly} onChange={e=>void saveAnswer(reps,e.target.value.replace(/[^0-9]/g,""),{defer:true})} onBlur={()=>void flushSaves(reps.id)}/>:<span/>)}
                 {rpe?<div id={`q-${rpe.id}`} data-lift-primary-field="rpe" className={cn("min-w-0 [&_button]:h-11",rpeIssue&&"rounded-lg ring-1 ring-destructive")}><QuickValueSelect value={local[rpe.id]==null?"":String(local[rpe.id])} onPick={v=>{if(numberIssue(rpe,v)){toast.error("Enter an RPE between 0 and 10.");return;}void saveAnswer(rpe,v);}} options={RPE_FULL_OPTIONS} moreOptions={LIFT_RPE_MORE} ariaLabel={`${group.exercise} ${item.title} RPE`} title="RPE · 10 = no reps left" empty="—" inputMode="decimal" focusMode highlightWhenEmpty={false} disabled={!!readOnly} customPlaceholder="0–10" sanitize={v=>v.replace(",",".").replace(/[^0-9.]/g,"").replace(/(\..*)\./g,"$1")}/></div>:<span/>}
                 {video?<button type="button" id={`q-${video.id}`} aria-expanded={mediaOpen} aria-label={`${group.exercise} ${item.title} video`} title={videoAdded?"Video added":"Add video"} onClick={()=>setOpenLift(v=>v===item.id?null:item.id)} className={cn("grid h-11 w-11 place-items-center rounded-lg border bg-background",videoAdded?"text-success":"text-muted-foreground")}>{busyQ[video.id]?<Loader2 className="h-4 w-4 animate-spin"/>:videoAdded?<Check className="h-5 w-5"/>:<Video className="h-5 w-5"/>}</button>:<span/>}
-                <button type="button" aria-expanded={detailsOpen} aria-label={`${group.exercise} ${item.title} additional details`} title="Reps, date and notes" onClick={()=>setOpenLiftDetails(v=>v===item.id?null:item.id)} className={cn("grid h-11 w-11 place-items-center rounded-lg text-muted-foreground",detailAdded&&"text-foreground")}>{detailsOpen?<X className="h-4 w-4"/>:<Ellipsis className="h-5 w-5"/>}</button>
+                <button type="button" aria-expanded={detailsOpen} aria-label={`${group.exercise} ${item.title} additional details`} title={dynamicFinalPrep?"Date and notes":"Reps, date and notes"} onClick={()=>setOpenLiftDetails(v=>v===item.id?null:item.id)} className={cn("grid h-11 w-11 place-items-center rounded-lg text-muted-foreground",detailAdded&&"text-foreground")}>{detailsOpen?<X className="h-4 w-4"/>:<Ellipsis className="h-5 w-5"/>}</button>
               </div>
-              {(weightIssue||rpeIssue)&&<p className="text-xs text-destructive">{weightIssue||rpeIssue}</p>}
+              {(weightIssue||rpeIssue||repsIssue)&&<p className="text-xs text-destructive">{weightIssue||rpeIssue||repsIssue}</p>}
               {heading?.help_text&&<p className="px-1 text-xs text-muted-foreground whitespace-pre-wrap">{heading.help_text}</p>}
               {mediaOpen&&video&&<div className="space-y-2 rounded-lg bg-muted/30 p-2">
                 {questionInput(video)}
@@ -765,6 +775,7 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
               </div>}
             </div>;
           })}
+          {dynamicFinalPrep&&!readOnly&&(()=>{const next=liftGroups.find(g=>g.exercise===group.exercise)?.items.find(i=>!group.items.some(shown=>shown.id===i.id));return next?<Button type="button" variant="ghost" className="h-11 w-full justify-start px-1 text-sm font-medium" aria-label={`Add lift for ${group.exercise}`} data-add-prep-lift onClick={()=>setRevealedLiftIds(prev=>new Set([...prev,next.id]))}><Plus className="mr-1 h-4 w-4"/> Add lift</Button>:<p className="px-1 text-xs text-muted-foreground">All available lift slots shown.</p>;})()}
         </section>)}
         {shownQuestions.filter(q=>!liftQuestionMeta(q)).map((q) => {
           if (q.question_type === "info") {
@@ -1011,9 +1022,9 @@ function QuestionHead({ q, n, mark }: { q: NfQuestion; n: number; mark: Required
 }
 
 /** How far along they are (required questions, or a checklist's items) and whether it's saved. Never fixed over the form. */
-function ProgressLine({ done, total, noun, save }: { done: number; total: number; noun: "required" | "checked" | "lifts"; save: "idle" | "saving" | "saved" | "error" }) {
+function ProgressLine({ done, total, noun, save }: { done: number; total: number; noun: "required" | "checked" | "lifts" | "open-lifts"; save: "idle" | "saving" | "saved" | "error" }) {
   const all = total > 0 && done >= total;
-  const count = total === 0 ? null : noun === "lifts" ? `${done}/${total} lifts added` : noun === "checked" ? `${done} of ${total} checked` : all ? `All ${total} required answered` : `${done} of ${total} required`;
+  const count = noun === "open-lifts" ? `${done} ${done===1?"lift":"lifts"} added` : total === 0 ? null : noun === "lifts" ? `${done}/${total} lifts added` : noun === "checked" ? `${done} of ${total} checked` : all ? `All ${total} required answered` : `${done} of ${total} required`;
   return (
     <div className="px-1" data-form-progress>
       <div className="flex items-center justify-between gap-3 text-[13px] leading-none text-muted-foreground">
@@ -1032,7 +1043,7 @@ function ProgressLine({ done, total, noun, save }: { done: number; total: number
           )}
         </span>
       </div>
-      {total > 0 && (
+      {total > 0 && noun !== "open-lifts" && (
         <div className="mt-2 h-1 overflow-hidden rounded-full bg-muted" aria-hidden>
           <div className={cn("h-full rounded-full transition-[width] duration-300", all ? "bg-success" : "bg-foreground/60")} style={{ width: `${Math.min(100, (done / total) * 100)}%` }} />
         </div>
