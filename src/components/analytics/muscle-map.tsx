@@ -199,7 +199,11 @@ export function MuscleMap({
   compact = false,
   recoverySummary,
   regionalResults,
+  regionalClientId,
+  regionalBlockId,
 }: {
+  regionalClientId?: string;
+  regionalBlockId?: string | null;
   regionalResults?: Parameters<typeof regionalExposures>[0];
   compact?: boolean;
   recoverySummary?: ReactNode;
@@ -273,7 +277,7 @@ export function MuscleMap({
           <SheetContent side="bottom" swipeToClose className="max-h-[85dvh] overflow-y-auto rounded-t-2xl p-5">
             <SheetTitle>{REGIONS.find(r=>r.key===region)?.label ?? "Anatomy details"}</SheetTitle>
             <SheetDescription>Logged exercise exposure · selected period</SheetDescription>
-            {region && <RegionalAnatomy key={region} region={region} results={regionalResults} start={start} end={end}/>}
+            {region && <RegionalAnatomy key={region} region={region} results={regionalResults} start={start} end={end} clientId={regionalClientId} blockId={regionalBlockId}/>}
           </SheetContent>
         </Sheet>
       </>}
