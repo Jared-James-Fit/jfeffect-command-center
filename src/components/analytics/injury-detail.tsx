@@ -62,7 +62,10 @@ function InjuryAtlas({report}:{report:PainFlag}) {
   return <div className="space-y-2" data-injury-atlas>
     {box?<div className="relative mx-auto h-[clamp(180px,28dvh,260px)] w-full overflow-hidden rounded-2xl bg-[#0b0b0d]">
       <AnatomyFigure view={view} box={box} deep={deep&&canDeep} picked={picked} pickedAreas={areas} detail className="h-full w-full"/>
-      {picked.size+areas.size>0&&<style>{`@media(prefers-reduced-motion:no-preference){[data-injury-atlas] [data-picked]{animation:injury-selected-emphasis .85s ease-in-out 2}@keyframes injury-selected-emphasis{0%,100%{filter:none}50%{filter:brightness(1.28)}}}`}</style>}
+      {b && part && (report.side || siteOf(report.site)?.midline) && <svg key={viewKey+":"+deep+":"+part.id} className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`${box.x} ${box.y} ${box.w} ${box.h}`} aria-hidden>
+        <ellipse data-injury-ripple cx={b.x+b.w/2} cy={b.y+b.h/2} rx={Math.max(7,b.w*.54)} ry={Math.max(7,b.h*.54)} fill="none" stroke="#c3f2f9" strokeWidth={1.8} vectorEffect="non-scaling-stroke" opacity=".65"/>
+      </svg>}
+      <style>{`@media(prefers-reduced-motion:no-preference){[data-injury-atlas] [data-injury-ripple]{transform-box:fill-box;transform-origin:center;animation:injury-selected-ripple 1.35s ease-out 2;animation-delay:.3s;animation-fill-mode:both}@keyframes injury-selected-ripple{0%{transform:scale(.94);opacity:.8}100%{transform:scale(1.32);opacity:0}}}`}</style>
     </div>:<p className="text-xs text-muted-foreground">No specific anatomy is available for this reported location.</p>}
     <div className="flex flex-wrap items-center justify-center gap-2">
       {(["front","back","side"] as const).filter(v=>partForPlace(atlasView(v,v==="side"&&report.side==="L"?"L":"R"),report.site,report.region,report.side)).map(v=><button type="button" key={v} aria-pressed={viewKey===v} onClick={()=>setViewKey(v)} className={`min-h-10 rounded-lg px-3 text-xs capitalize ${viewKey===v?"bg-muted font-semibold":"text-muted-foreground"}`}>{v}</button>)}
