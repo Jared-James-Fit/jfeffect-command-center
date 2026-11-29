@@ -63,10 +63,13 @@ describe("one analytics experience for the coach and the athlete", () => {
     expect(calendar).not.toContain("<ChipRow");
   });
 
-  it("volume is the training-load read: one observation for both, coach-only flags only for the coach", () => {
+  it("volume uses the shared training-load read without a Cleo observation card", () => {
     expect(dash).toContain("useTrainingLoad({");
-    // the training-load insights reach the athlete through Cleo's one observation, never a list
-    expect(dash.replace(/\s+/g, " ")).toMatch(/insight: trainingLoad\.load\.insights\.find\( ?\(i\) => i\.audience === "both" && i\.actionNeeded,? ?\) \?\? null/);
+    expect(dash).not.toContain("CleoObservationCard");
+    expect(dash).not.toContain("pickObservation");
+    expect(dash).not.toContain("useCleoAccess");
+    expect(dash.indexOf("<PerformanceCalendar")).toBeGreaterThan(-1);
+    expect(dash.indexOf('label="Recent workouts"')).toBeGreaterThan(dash.indexOf("<PerformanceCalendar"));
     expect(dash).toContain("<TrainingLoadSection");
     expect(dash).not.toContain("weeklyMuscleVolume");
     // squat · bench · deadlift sections only for someone who trains them; programming detail only for the coach

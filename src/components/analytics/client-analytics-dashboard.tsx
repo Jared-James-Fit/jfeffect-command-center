@@ -41,7 +41,6 @@ import { getClientAnalyticsSettings } from "@/lib/analytics/settings";
 import { isPrimaryProgramBlock } from "@/lib/at-home-backup";
 import { TrainingLoadSection } from "@/components/analytics/training-load-section";
 import { MoreDetail } from "@/components/analytics/analytics-area-cards";
-import { consistencyOf } from "@/lib/analytics/analytics-areas";
 import { useCheckouts } from "@/lib/analytics/recovery-trends.queries";
 import { useAnalyticsUnit } from "@/lib/analytics/use-analytics-unit";
 import {
@@ -53,7 +52,7 @@ import {
 import { useTrainingLoad, resultsToLoadSets } from "@/lib/analytics/training-load.queries";
 import { useCompetitionData } from "@/lib/analytics/competition-strength.queries";
 import { analyticsProfile, compSessionsSince } from "@/lib/analytics/analytics-profile";
-import { liftStrengths, liftNow, mainLift } from "@/lib/analytics/lift-strength";
+import { liftStrengths } from "@/lib/analytics/lift-strength";
 import { envelopeTrend, type EnvelopeTrend } from "@/lib/analytics/strength-estimate";
 import {
   buildCalendar,
@@ -64,16 +63,11 @@ import {
   lifetimeTotals,
   personalRecords,
   recordsByExercise,
-  isHeadlineRecord,
 } from "@/lib/analytics/records";
-import { buildWorkload, splitShift } from "@/lib/analytics/sbd-workload";
 import { clientBodyweightQueryKey, loadClientBodyweight } from "@/lib/client-bodyweight";
-import { buildMuscleRead, muscleWindowChanges, musclesNamed } from "@/lib/analytics/muscle-read";
+import { buildMuscleRead, musclesNamed } from "@/lib/analytics/muscle-read";
 import { recoveryPatterns } from "@/lib/analytics/recovery-intel";
-import { pickObservation } from "@/lib/analytics/performance-observation";
 import { blockRows } from "@/lib/analytics/block-comparison";
-import { inferBlockType } from "@/lib/block-types";
-import { useCleoAccess } from "@/hooks/use-cleo-access";
 import { cn } from "@/lib/utils";
 import { PerformanceCalendar, type DayMeta } from "@/components/analytics/performance-calendar";
 import { SbdDonut } from "@/components/analytics/sbd-donut";
@@ -85,7 +79,6 @@ import { RecordsView } from "@/components/analytics/records-view";
 import { useTodayRecovery, useRecoveryColor } from "@/components/workouts/recovery-performance";
 import { MuscleMap, useSupportCredit } from "@/components/analytics/muscle-map";
 import {
-  CleoObservationCard,
   RecoveryPatternList,
 } from "@/components/analytics/overview-pieces";
 import { Change, SectionTitle, LB_PER_KG } from "@/components/analytics/viz";
@@ -149,7 +142,7 @@ const isoDay = (d: Date) => format(d, "yyyy-MM-dd");
  * Training analytics: identical numbers for the athlete and the coach (the
  * coach adds programming detail). Every module reads one shared set of reads
  * (lib/analytics: lift-strength, performance-calendar, records, sbd-workload,
- * sbd-composition, muscle-read, recovery-intel, performance-observation), so
+ * sbd-composition, muscle-read, recovery-intel), so
  * nothing on the page can disagree with anything else.
  */
 export function ClientAnalyticsDashboard({
@@ -167,7 +160,6 @@ export function ClientAnalyticsDashboard({
   onViewChange,
 }: ClientAnalyticsDashboardProps) {
   const navigate = useNavigate();
-  const cleoOn = useCleoAccess();
   const {
     data: clientBlocks = [],
     isLoading: blocksLoading,
@@ -379,7 +371,6 @@ export function ClientAnalyticsDashboard({
     end: filter.end,
     blockId: activeBlockId,
   });
-  const consistency = useMemo(() => consistencyOf(trainingLoad.load), [trainingLoad.load]);
 
   // ── the shared reads ────────────────────────────────────────────────
   const compSessions12w = useMemo(
@@ -592,92 +583,6 @@ export function ClientAnalyticsDashboard({
       }),
     [checkouts.data, patternDays, strength, ratedCompSets, today],
   );
-
-  // Cleo's one observation: the last six weeks, whatever period is on screen
-  const observation = useMemo(() => {
-    const sixAgo = isoDay(new Date(Date.now() - 42 * DAY));
-    const lastSunday = (() => {
-      const d = new Date();
-      d.setDate(d.getDate() - ((d.getDay() + 7) % 7 || 7));
-      return isoDay(d);
-    })();
-    const shiftStart = isoDay(new Date(Date.parse(`${lastSunday}T12:00:00`) - 41 * DAY));
-    const wk = (metric: "sets" | "avgRpe") =>
-      buildWorkload({
-        sets: allLoadSets,
-        metric,
-        scope: "both",
-        grain: "week",
-        start: shiftStart,
-        end: lastSunday,
-        today,
-      });
-    const liftTrends: Partial<Record<CompLift, EnvelopeTrend>> = {};
-    for (const l of COMP_LIFTS) liftTrends[l] = liftNow(strength[l], sixAgo, today).trend;
-    const cur = blocks.find((b) => b.current);
-    const currentWeekPhase =
-      trainingLoad.plan.find(
-        (p) => p.day && p.day <= today && p.day >= isoDay(new Date(Date.now() - 6 * DAY)),
-      )?.weekPhase ?? null;
-    const phase =
-      (
-        cur?.typeKey ??
-        inferBlockType({ phase: currentWeekPhase }) ??
-        currentWeekPhase ??
-        null
-      )?.toLowerCase() ?? null;
-    const recent = records
-      .filter((r) => r.day >= isoDay(new Date(Date.now() - 14 * DAY)))
-      .sort(
-        (a, b) =>
-          Number(isHeadlineRecord(b)) - Number(isHeadlineRecord(a)) || b.day.localeCompare(a.day),
-      )
-      .map((r) => ({ exercise: r.exercise, load: r.load, reps: r.reps, day: r.day }));
-    return pickObservation({
-      coached,
-      phase,
-      unit: displayUnit,
-      conv,
-      liftTrends,
-      setShifts: splitShift(wk("sets")),
-      rpeShifts: splitShift(wk("avgRpe")),
-      patterns,
-      recentRecords: recent,
-      consistency: {
-        recentPct: consistency.recent?.pct ?? null,
-        beforePct: consistency.before?.pct ?? null,
-        planned: consistency.planned ?? 0,
-      },
-      mainLift: mainLift(strength, sixAgo, today),
-      insight:
-        trainingLoad.load.insights.find((i) => i.audience === "both" && i.actionNeeded) ?? null,
-      profile,
-      muscles: muscleWindowChanges({
-        sets: allLoadSets,
-        start: sixAgo,
-        end: today,
-        profile,
-        named,
-        supportCredit,
-      }),
-    });
-  }, [
-    profile,
-    named,
-    supportCredit,
-    allLoadSets,
-    strength,
-    today,
-    blocks,
-    trainingLoad.plan,
-    trainingLoad.load.insights,
-    records,
-    coached,
-    displayUnit,
-    conv,
-    patterns,
-    consistency,
-  ]);
 
   // the workouts' names for the calendar's day detail
   const periodDayIds = useMemo(
@@ -905,15 +810,6 @@ export function ClientAnalyticsDashboard({
                     </SectionErrorBoundary>
                   </Card>
 
-                {observation && (
-                  <Card className="p-3 sm:p-4"><SectionErrorBoundary label="Observation">
-                    <CleoObservationCard
-                      o={observation}
-                      askCleo={coach && cleoOn}
-                      athleteName={athlete?.first_name ?? athlete?.full_name ?? null}
-                    />
-                  </SectionErrorBoundary></Card>
-                )}
               <MoreDetail label="Recent workouts">                  <section aria-label="Recent workouts">
                     
                     <PlannedVsActualCard
