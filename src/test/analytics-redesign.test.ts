@@ -316,6 +316,7 @@ describe("the performance calendar", () => {
   it("totals the span: trained, planned done, longest weekly streak", () => {
     const t = calendarTotals(days);
     expect(t.trained).toBe(3);
+    expect(t.plannedDone).toBe(days.filter(d=>d.plannedWorkouts>0&&(d.state==="done"||d.state==="partial")).length);
     expect(t.missed).toBe(1);
     expect(t.bestStreak).toBeGreaterThanOrEqual(1);
   });
