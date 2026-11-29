@@ -158,6 +158,33 @@ export function paintMarks(g: CanvasRenderingContext2D, v: AtlasView, marks: Bod
   }
 }
 
+/** A single, anatomically anchored cue. Prefer a drawable pain mark in the current
+ * front/back view; never animate several areas or invent a location. */
+export function pulseMarkFor(marks: readonly BodyMark[], key: ViewKey = "front"): BodyMark | null {
+  const candidates = marks.filter(m => m.tone === "limit");
+  const drawn = (m: BodyMark, k: ViewKey) => atlasView(k,"R").parts.some(p => (!p.deep || p.site === m.site) && partShowsMark(p,m,k!=="side"));
+  return candidates.find(m=>drawn(m,key)) ?? candidates.find(m=>["front","back","side"].some(k=>drawn(m,k as ViewKey))) ?? null;
+}
+
+/** Three monochrome masks, uploaded only when the chosen location changes.
+ * The shader animates their opacity, so no per-frame canvas repaint/upload. */
+export function paintPulseMask(key: ViewKey, mark: BodyMark | null): HTMLCanvasElement {
+  const c=document.createElement("canvas");
+  c.width=400; c.height=920;
+  const g=c.getContext("2d")!;
+  g.fillStyle="#000"; g.fillRect(0,0,400,920);
+  if(!mark)return c;
+  const v=atlasView(key,"R");
+  for(const p of v.parts){
+    if(p.deep&&p.site!==mark.site)continue;
+    if(!partShowsMark(p,mark,key!=="side"))continue;
+    const path=new Path2D(p.d);
+    g.fillStyle="#606060";g.fill(path);
+    g.strokeStyle="#fff";g.lineWidth=4;g.lineJoin="round";g.stroke(path);
+  }
+  return c;
+}
+
 /** Hit only a reported mark actually covering the tapped anatomical part. */
 export function marksAt(key: ViewKey,x:number,y:number,marks:BodyMark[]):BodyMark[] {
   const parts=atlasView(key,"R").parts.filter(p=>inside([x,y],p.poly));
