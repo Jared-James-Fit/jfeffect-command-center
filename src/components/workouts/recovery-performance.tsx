@@ -272,7 +272,7 @@ export function RecoveryPerformanceSection({
   onOpenRecovery: () => void;
   analyticsTo?: string;
 }) {
-  const { recovery, everLogged, loading, results } = useTodayRecovery(clientId, dayIds);
+  const { recovery, loading, results } = useTodayRecovery(clientId, dayIds);
   const { colorOf, marks } = useRecoveryColor(recovery);
   const [recovering, setRecovering] = useState(true);
   const [credit] = useSupportCredit();
@@ -285,7 +285,7 @@ export function RecoveryPerformanceSection({
   }, [results, start, today, credit]);
 
   if (loading) return <div className="h-[320px] rounded-2xl bg-muted/30 jf-skeleton" aria-hidden data-recovery-performance="loading" />;
-  if (!everLogged && !recovery.pain.length && !recovery.general.length && !recovery.reported.length) return null;
+  // Keep the body map reachable for clients with duration-only regional training.
   const { big, status } = scoreWords(recovery);
 
   return (
@@ -298,6 +298,7 @@ export function RecoveryPerformanceSection({
       </div>
       <MuscleMap
         compact read={read} coached={false} credit={credit}
+        regionalResults={results ?? []} regionalClientId={clientId} start={start} end={today}
         recoveryMap={{ active: recovering, onToggle: setRecovering, data: recovery, loading, colorOf, marks }}
         recoverySummary={
           <button type="button" onClick={onOpenRecovery} className="mx-auto flex min-h-11 flex-col items-center gap-0.5 py-1" data-recovery-open aria-label="Estimated recovery details">
