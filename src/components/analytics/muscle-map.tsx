@@ -13,7 +13,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNod
 import { Check, RotateCcw, SlidersHorizontal, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { RECOVERY_COLORS, RECOVERY_STATES, RECOVERY_WORDS, WORKLOAD_LEVELS } from "@/lib/analytics/body-palette";
-import { InjuryDetail } from "@/components/analytics/injury-detail";
+import { InjuryDetail, InjuryArchive } from "@/components/analytics/injury-detail";
 import type { TodayRecovery, PainFlag } from "@/lib/analytics/today-recovery";
 import { classLabel } from "@/lib/pain/symptoms";
 import type { FineMuscle, LoadSet } from "@/lib/analytics/training-load";
@@ -296,6 +296,7 @@ export function MuscleMap({
           <p className="py-2 text-xs text-muted-foreground">Past reports are not confirmation of current symptoms.</p>
         </details>}
         </>}
+        {regionalClientId&&<InjuryArchive clientId={regionalClientId} onPick={r=>openReport([r])}/>}
       </div>:<>
         {display==="body"&&<details className="text-xs text-muted-foreground"><summary className="mx-auto w-fit min-h-11 cursor-pointer py-3 font-medium">Colour key</summary><ModeLegend mode={mode} dark={dark}/></details>}
         {!compact && <details className="border-t border-border/60 text-xs"><summary className="flex min-h-11 cursor-pointer items-center font-medium">Map options</summary>
