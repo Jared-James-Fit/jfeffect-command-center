@@ -27,6 +27,8 @@ export type PainSite = {
   midline?: boolean;
   /** Under other muscles: drawn on the map's "Deeper" layer. */
   deep?: boolean;
+  /** A named location without its own silhouette polygon. */
+  listOnly?: boolean;
   /** Other words people use, for the search. */
   also?: string[];
   /**
@@ -38,6 +40,20 @@ export type PainSite = {
 };
 
 export const PAIN_SITES: readonly PainSite[] = [
+  // Additional locations selectable by name, not misleading silhouette polygons.
+  { key: "scalp", region: "head", label: "Scalp", kind: "area", listOnly: true, also: ["scalp"] },
+  { key: "teeth", region: "jaw", label: "Teeth / gums", kind: "area", listOnly: true, also: ["teeth", "tooth", "gums", "toothache"] },
+  { key: "throat", region: "neck", label: "Throat", kind: "area", midline: true, listOnly: true, also: ["throat"] },
+  { key: "armpit", region: "shoulder", label: "Armpit", kind: "area", listOnly: true, also: ["armpit", "underarm"] },
+  { key: "lower_abdomen", region: "abs", label: "Lower abdomen", kind: "area", midline: true, listOnly: true, also: ["lower abdomen", "lower belly"] },
+  { key: "pelvic_floor", region: "hip_groin", label: "Pelvic floor / perineum", kind: "area", midline: true, listOnly: true, also: ["pelvic floor", "perineum"] },
+  { key: "fingertips", region: "wrist_hand", label: "Fingertips", kind: "area", listOnly: true, also: ["fingertips", "finger tips"] },
+  { key: "heel_sole", region: "ankle_foot", label: "Under the heel", kind: "area", listOnly: true, also: ["under heel", "under the heel", "bottom of heel", "underside of heel", "plantar heel"] },
+  { key: "foot_inner", region: "ankle_foot", label: "Inside edge of foot", kind: "area", listOnly: true, also: ["inner foot", "inner edge of foot", "inside of foot"] },
+  { key: "second_toe", region: "ankle_foot", label: "Second toe", kind: "area", listOnly: true, also: ["second toe"] },
+  { key: "third_toe", region: "ankle_foot", label: "Third toe", kind: "area", listOnly: true, also: ["third toe", "middle toe"] },
+  { key: "fourth_toe", region: "ankle_foot", label: "Fourth toe", kind: "area", listOnly: true, also: ["fourth toe"] },
+  { key: "little_toe", region: "ankle_foot", label: "Little toe", kind: "area", listOnly: true, also: ["little toe", "pinky toe", "small toe"] },
   // head (Nov 26 2026: the whole body)
   { key: "forehead", region: "head", label: "Forehead", anat: "Frontal area", kind: "area", midline: true, also: ["brow", "front of head"] },
   { key: "temple", region: "head", label: "Temple", anat: "Temporal area", kind: "area", also: ["temples", "side of head"] },
@@ -98,7 +114,7 @@ export const PAIN_SITES: readonly PainSite[] = [
   { key: "palm", region: "wrist_hand", label: "Palm", anat: "Palm (palmar hand)", kind: "area", also: ["palms"] },
   { key: "back_of_hand", region: "wrist_hand", label: "Back of hand", anat: "Dorsum of the hand", kind: "area" },
   { key: "knuckles", region: "wrist_hand", label: "Knuckles", anat: "MCP joints", kind: "joint", also: ["knuckle"] },
-  { key: "fingers", region: "wrist_hand", label: "Fingers", anat: "Digits", kind: "area", also: ["finger", "fingertips"], covers: ["index_finger", "middle_finger", "ring_finger", "little_finger"] },
+  { key: "fingers", region: "wrist_hand", label: "Fingers", anat: "Digits", kind: "area", also: ["finger"], covers: ["index_finger", "middle_finger", "ring_finger", "little_finger"] },
   { key: "index_finger", region: "wrist_hand", label: "Index finger", anat: "Second digit", kind: "area", also: ["pointer finger", "first finger"] },
   { key: "middle_finger", region: "wrist_hand", label: "Middle finger", anat: "Third digit", kind: "area" },
   { key: "ring_finger", region: "wrist_hand", label: "Ring finger", anat: "Fourth digit", kind: "area" },
@@ -169,7 +185,7 @@ export const PAIN_SITES: readonly PainSite[] = [
   { key: "heel", region: "ankle_foot", label: "Heel", anat: "Calcaneus", kind: "joint" },
   { key: "arch", region: "ankle_foot", label: "Arch of foot", anat: "Plantar fascia", kind: "tendon", also: ["plantar", "instep"] },
   { key: "foot_top", region: "ankle_foot", label: "Top of foot", anat: "Dorsum of foot", kind: "area", also: ["foot"] },
-  { key: "foot_sole", region: "ankle_foot", label: "Bottom of foot", anat: "Sole (plantar foot)", kind: "area", also: ["sole", "underneath the foot"], covers: ["arch", "ball_of_foot"] },
+  { key: "foot_sole", region: "ankle_foot", label: "Bottom of foot", anat: "Sole (plantar foot)", kind: "area", also: ["sole", "soles", "underneath the foot", "under foot", "under the foot", "under my foot", "underside of foot", "bottom of feet", "under feet", "plantar surface"], covers: ["arch", "ball_of_foot"] },
   { key: "ball_of_foot", region: "ankle_foot", label: "Ball of foot", anat: "Metatarsal heads", kind: "joint", also: ["forefoot", "metatarsals"] },
   { key: "foot_outer", region: "ankle_foot", label: "Outside of foot", anat: "Fifth metatarsal", kind: "area", also: ["outer foot", "side of foot"] },
   { key: "toes", region: "ankle_foot", label: "Toes", anat: "Toes", kind: "area", also: ["toe"], covers: ["big_toe"] },
