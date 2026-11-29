@@ -254,7 +254,7 @@ export function MuscleMap({
         <p className="text-xs text-muted-foreground">{recovering?"Today's recovery · estimated from logs":"Tap a muscle · selected training period"}</p>
         <button type="button" aria-pressed={display==="list"} onClick={()=>{setDisplay(d=>d==="body"?"list":"body");setPicked(null);setSheetOpen(false);}} className="min-h-11 px-2 text-xs font-medium">{display==="body"?"Muscle list":"Body view"}</button>
       </div>}
-      {compact && !recovering && <p className="text-center text-xs text-muted-foreground">Working sets · last 7 days</p>}
+      {compact && <div className="flex items-center justify-between gap-2"><p className="text-xs text-muted-foreground">{recovering?"Estimated fatigue":"Working sets · last 7 days"}</p><button type="button" aria-pressed={display==="list"} className="min-h-11 px-2 text-xs text-muted-foreground" onClick={()=>{setDisplay(d=>d==="body"?"list":"body");setPicked(null);setSheetOpen(false);}}>{display==="body"?"List":"Body"}</button></div>}
       {display==="body"?<div className="mx-auto w-full max-w-md" data-muscle-workspace>
         <BodyView colorOf={recovering?(recoveryMap!.loading?()=>null:recoveryMap!.colorOf):colorOf} picked={picked} onPick={pickFromBody} dark={dark}
           heightClass={compact?"h-[clamp(240px,36dvh,320px)] md:h-[340px]":"h-[clamp(300px,48dvh,400px)] md:h-[400px]"} compactControls focusAreas={recovering} marks={recovering&&!recoveryMap!.loading?recoveryMap!.marks:undefined}
@@ -272,7 +272,7 @@ export function MuscleMap({
           <div className="divide-y divide-border/60">{sortedReports.map((r,i)=><button key={r.label+r.day+i} type="button" className="flex min-h-12 w-full items-center justify-between gap-3 py-2 text-left text-sm" onClick={()=>openReport([r])}><span className="min-w-0"><span className="block font-medium">{r.label}</span><span className="block text-xs text-muted-foreground">{classLabel(r.cls)} · {r.day}</span></span><span className="shrink-0 text-xs tabular-nums text-muted-foreground">{r.score!=null?r.score+"/10":"Not rated"} ›</span></button>)}</div>
           <p className="py-2 text-xs text-muted-foreground">Past reports are not confirmation of current symptoms.</p>
         </details>}
-        {severeReport&&<p className="text-xs text-rose-600 dark:text-rose-300" data-recent-severe-report>Severe symptom reported · {severeReport.day}</p>}</>}
+        </>}
       </div>:<>
         {display==="body"&&<details className="text-xs text-muted-foreground"><summary className="mx-auto w-fit min-h-11 cursor-pointer py-3 font-medium">Colour key</summary><ModeLegend mode={mode} dark={dark}/></details>}
         {!compact && <details className="border-t border-border/60 text-xs"><summary className="flex min-h-11 cursor-pointer items-center font-medium">Map options</summary>
@@ -302,6 +302,7 @@ export function MuscleMap({
         </details>}
         {!compact&&!phone&&display==="body"&&pickedRow&&<MuscleDetail row={pickedRow} mode={mode} coached={coached} credit={credit} enough={read.enoughData} onExercise={onExercise} onClear={()=>setPicked(null)}/>}
       </>}
+      {severeReport&&<p className="text-xs text-rose-600 dark:text-rose-300" data-recent-severe-report>Severe symptom reported: {severeReport.label} · {severeReport.day}</p>}
       <Sheet open={detailOpen} onOpenChange={setSheetOpen}>
         <SheetContent side="bottom" swipeToClose hideCloseButton className="max-h-[82dvh] gap-0 overflow-y-auto rounded-t-[22px] p-0 pb-[max(env(safe-area-inset-bottom),1rem)]" data-muscle-sheet>
           <span aria-hidden className="mx-auto mt-2.5 block h-1 w-10 rounded-full bg-muted-foreground/30"/>
@@ -311,7 +312,7 @@ export function MuscleMap({
             {recoveryMap?.loading?<p>Loading recovery…</p>:recoveryMuscle&&<><p className="text-sm font-medium">{RECOVERY_LABEL[recoveryMuscle.state]}</p><div className="grid grid-cols-2 gap-3"><Stat label="Last trained" value={recoveryMuscle.lastTrained??"No recent log"}/><Stat label="Sets in last 3 days" value={fmtSets(recoveryMuscle.sets72h)}/></div>{recoveryMuscle.mainExercise&&<p className="text-sm text-muted-foreground">Main contributing exercise: {recoveryMuscle.mainExercise}</p>}</>}
             {(selectedReports.length?selectedReports:reports.filter(r=>picked&&r.muscles.includes(picked))).map((r,i)=><div key={r.label+r.day+i} className="border-t border-border/60 py-2"><div className="font-medium">{r.label}</div><p className="text-sm text-muted-foreground">{classLabel(r.cls)} · {r.day}{r.score!=null?" · "+r.score+"/10":""}</p></div>)}
             <p className="text-xs text-muted-foreground">Today's fatigue is estimated from recent training. Past symptoms are reports, not confirmation of current pain or a diagnosis.</p>
-          </div>:pickedRow&&<MuscleDetail row={pickedRow} mode={mode} coached={coached} credit={credit} enough={read.enoughData} onExercise={onExercise?(name)=>{setSheetOpen(false);onExercise(name)}:undefined} onClear={()=>setSheetOpen(false)} bare/>}
+          </div>:compact&&pickedRow?<div className="space-y-3 p-5"><div className="flex items-center justify-between"><h3 className="text-lg font-semibold">{pickedRow.muscle}</h3><button type="button" className="h-11 w-11" aria-label="Close muscle detail" onClick={()=>setSheetOpen(false)}><X className="mx-auto h-4 w-4"/></button></div><p className="text-xs text-muted-foreground">Last 7 days · logged working sets</p><div className="grid grid-cols-2 gap-3"><Stat label="Credited sets" value={fmtSets(pickedRow.period.total)}/><Stat label="Days trained" value={String(pickedRow.period.days)}/></div>{pickedRow.exercises.length>0&&<details><summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">Exercises</summary>{pickedRow.exercises.map(e=><p className="py-1 text-sm" key={e.name}>{e.name}</p>)}</details>}</div>:pickedRow&&<MuscleDetail row={pickedRow} mode={mode} coached={coached} credit={credit} enough={read.enoughData} onExercise={onExercise?(name)=>{setSheetOpen(false);onExercise(name)}:undefined} onClear={()=>setSheetOpen(false)} bare/>}
         </SheetContent>
       </Sheet>
     </div>
