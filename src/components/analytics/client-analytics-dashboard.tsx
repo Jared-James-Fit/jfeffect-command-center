@@ -118,8 +118,7 @@ export interface ClientAnalyticsDashboardProps {
 }
 
 /**
- * Overview · Strength · Training · Records. Old addresses (volume,
- * consistency, recovery) open Training, where those now live.
+ * Overview, Progress and Recovery; retain historical URL aliases.
  */
 export type AnalyticsView = "overview" | "strength" | "training" | "records" | "recovery";
 export const ANALYTICS_VIEWS: Array<[AnalyticsView, string]> = [
@@ -229,7 +228,7 @@ export function ClientAnalyticsDashboard({
     if (typeof window !== "undefined" && window.location.hash === "#recovery") return "recovery";
     return viewFromSearch(initialView) ?? "overview";
   });
-  const [recordsOpen,setRecordsOpen]=useState(initialView==="records");
+  const [recordsOpen,setRecordsOpen]=useState(initialView==="records"||initialView==="strength");
   const [recoveryMapActive,setRecoveryMapActive]=useState(false);
   const todayRecovery=useTodayRecovery(clientId,[],view==="overview"&&recoveryMapActive);
   const recoveryColors=useRecoveryColor(todayRecovery.recovery);
@@ -859,7 +858,7 @@ export function ClientAnalyticsDashboard({
           <OfflineState what="training data" />
         ) : resultsState === "error" ? (
           <ErrorState error={resultsQ.error} what="training data" onRetry={() => resultsQ.refetch()} retrying={resultsQ.isFetching} />
-        ) : (allResults as any[]).length === 0 && !meets.length && view !== "records" && view !== "recovery" ? (
+        ) : (allResults as any[]).length === 0 && !meets.length && view === "strength" ? (
           <AnalyticsEmptyPreview />
         ) : (
           <>
@@ -954,7 +953,6 @@ export function ClientAnalyticsDashboard({
                   <Card className="p-3 sm:p-4">
                     <SectionTitle
                       title="Competition lift trends"
-                      sub="Estimates from comparable logged sets"
                       info={
                         <>
                           <p>
@@ -1054,7 +1052,7 @@ export function ClientAnalyticsDashboard({
                   </MoreDetail>
                 )}
 
-                {blocks.length >= 2 && (
+                {coach && blocks.length >= 2 && (
                   <MoreDetail label="Compare training blocks">
                     <SectionTitle
                       title="Compare your training blocks"
@@ -1180,7 +1178,7 @@ export function ClientAnalyticsDashboard({
                 </SectionErrorBoundary>
 
 
-              {coach&&<MoreDetail label="Training time">                  <SectionErrorBoundary label="Training time">
+              <MoreDetail label="Training time">                  <SectionErrorBoundary label="Training time">
                     <TrainingTimeCard
                       clientId={clientId}
                       rangeStart={filter.start}
@@ -1190,7 +1188,7 @@ export function ClientAnalyticsDashboard({
                       canOpenLog={canOpenLog}
                     />
                   </SectionErrorBoundary>
-</MoreDetail>}
+</MoreDetail>
             </div>}
 
           </>
