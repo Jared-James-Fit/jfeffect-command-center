@@ -317,9 +317,9 @@ export function PerformanceCalendar({
   const summary = [
     `${totals.trained} training day${totals.trained === 1 ? "" : "s"}`,
     totals.planned
-      ? `${totals.plannedDone}/${totals.planned} planned days completed`
+      ? `${totals.plannedDone}/${totals.planned} planned days trained`
       : null,
-    totals.bestStreak >= 2 ? `longest streak ${totals.bestStreak} weeks` : null,
+    totals.bestStreak >= 2 ? `${totals.bestStreak}-week best streak` : null,
     totals.prs ? `${totals.prs} record${totals.prs === 1 ? "" : "s"}` : null,
   ].filter(Boolean);
 
