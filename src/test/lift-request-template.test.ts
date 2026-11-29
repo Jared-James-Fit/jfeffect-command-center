@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { makeLiftDraft, liftRequestCount, liftRequestQuestions, validateLiftDraft, liftRequestHint, LIFT_REQUEST_GUIDANCE, FINAL_PREP_INSTRUCTIONS, liftRequestInstructions, liftRequestShareText } from "@/lib/lift-request-template";
+import { makeLiftDraft, liftRequestCount, liftRequestQuestions, validateLiftDraft, liftRequestHint, LIFT_REQUEST_GUIDANCE, FINAL_PREP_INSTRUCTIONS, liftRequestInstructions, liftRequestShareText, legacyFinalPrepView } from "@/lib/lift-request-template";
 const ids = () => { let i=0; return ()=>String(++i); };
 describe("lift request draft",()=>{
   it("creates nine optional lift groups with private native video fields",()=>{
@@ -40,5 +40,34 @@ describe("lift request draft",()=>{
     d.groups[0].items[0].title="Opener practice"; d.groups[0].items.reverse();
     const q=liftRequestQuestions(d).find(q=>(q.validation.lift_request as {item_id:string}).item_id===id);
     expect(q?.label).toContain("Opener practice");
+  });
+});
+
+describe("previously issued final prep requests",()=>{
+  const legacy=()=> {
+    const draft=makeLiftDraft("final",ids());
+    draft.instructions="Please share your 3 heaviest completed lifts from this prep and your last warm-up before your heaviest lift.\n\n"+LIFT_REQUEST_GUIDANCE;
+    const titles=["Heaviest lift","2nd heaviest lift","3rd heaviest lift","Final warm-up before heaviest lift"];
+    for(const g of draft.groups)g.items=titles.map((title,index)=>({id:g.id+"-"+index,title,instructions:""}));
+    const questions=liftRequestQuestions(draft).map((q,i)=>({...q,id:"q-"+i,form_id:"old-form"}));
+    return {form:{title:draft.title,description:draft.instructions,settings:{lift_request:true}},questions};
+  };
+  it("displays nine slots, short labels and new instructions without mutating historical question IDs",()=>{
+    const {form,questions}=legacy();
+    const original=JSON.stringify(questions);
+    const view=legacyFinalPrepView(form,questions)!;
+    expect(view).not.toBeNull();
+    expect(view.instructions).toBe(FINAL_PREP_INSTRUCTIONS);
+    expect([...view.titles.values()]).toEqual(["Lift 1","Lift 2","Lift 3","Lift 1","Lift 2","Lift 3","Lift 1","Lift 2","Lift 3"]);
+    expect(questions.filter(q=>q.question_type==="video"&&!view.hidden.has(q.id))).toHaveLength(9);
+    expect(questions.filter(q=>q.question_type==="video"&&view.hidden.has(q.id))).toHaveLength(3);
+    expect(JSON.stringify(questions)).toBe(original);
+  });
+  it("does not change custom requests, required warm-ups or new templates",()=>{
+    const {form,questions}=legacy();
+    expect(legacyFinalPrepView({...form,description:"Coach-specific instructions"},questions)).toBeNull();
+    expect(legacyFinalPrepView({...form,title:"Attempt Selection"},questions)).toBeNull();
+    expect(legacyFinalPrepView(form,questions.map((q,i)=>i===0?{...q,required:true}:q))).toBeNull();
+    expect(legacyFinalPrepView({...form,description:FINAL_PREP_INSTRUCTIONS},questions)).toBeNull();
   });
 });
