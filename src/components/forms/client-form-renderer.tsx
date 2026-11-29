@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { groupLiftQuestions, liftQuestionMeta, liftRequestHint, liftRequestInstructions } from "@/lib/lift-request-template";
+import { groupLiftQuestions, liftQuestionMeta, liftRequestHint, liftRequestInstructions, legacyFinalPrepView } from "@/lib/lift-request-template";
 import { ExistingLiftPicker } from "./existing-lift-picker";
 import { QuickValueSelect } from "@/components/workout-day/quick-value-select";
 import { RPE_FULL_OPTIONS } from "@/lib/workout-quick-select";
@@ -492,7 +492,8 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
   async function handleSubmit() {
     if (!submission || readOnly) return;
     if (questions.some(q=>liftQuestionMeta(q)) && Object.values(busyQ).some(Boolean)) throw new Error("Wait for your uploads to finish before submitting.");
-    const visible = questions.filter((q) => shouldShowQuestion(q, liveAnswers));
+    const legacyView = form ? legacyFinalPrepView(form, questions) : null;
+    const visible = questions.filter((q) => !legacyView?.hidden.has(q.id) && shouldShowQuestion(q, liveAnswers));
     const missing = visible.filter((q) => q.required && !answeredNow(q));
     const off = visible.filter((q) => q.question_type === "number" && numberIssue(q, local[q.id]));
     if (missing.length > 0 || off.length > 0) {
@@ -631,8 +632,9 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
     );
   }
 
-  const shownQuestions = questions.filter((q) => shouldShowQuestion(q, liveAnswers));
-  const liftGroups = groupLiftQuestions(shownQuestions);
+  const legacyView = legacyFinalPrepView(form, questions);
+  const shownQuestions = questions.filter((q) => !legacyView?.hidden.has(q.id) && shouldShowQuestion(q, liveAnswers));
+  const liftGroups = groupLiftQuestions(shownQuestions).map(group => ({ ...group, items: group.items.map(item => ({ ...item, title: legacyView?.titles.get(item.id) ?? item.title })) }));
   const liftCount = liftGroups.reduce((n,g)=>n+g.items.length,0);
   const liftsProvided = liftGroups.reduce((n,g)=>n+g.items.filter(i=>i.questions.some(q=>q.question_type!=="info"&&answeredNow(q))).length,0);
   const checklists = shownQuestions.filter((q) => q.question_type === "checklist");
@@ -709,7 +711,7 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
           </p>
         )}
 
-        {!!liftCount && <p className="px-1 text-sm leading-snug text-muted-foreground whitespace-pre-wrap">{liftRequestInstructions(form.description)}</p>}
+        {!!liftCount && <p className="px-1 text-sm leading-snug text-muted-foreground whitespace-pre-wrap">{legacyView?.instructions ?? liftRequestInstructions(form.description)}</p>}
         {liftGroups.map(group=><section key={group.exercise} className="space-y-1 border-b border-border/60 pb-3" data-lift-request-group>
           <div className="flex items-center justify-between gap-2 px-1">
             <h3 className="text-base font-semibold">{group.exercise}</h3>
@@ -1011,7 +1013,7 @@ function QuestionHead({ q, n, mark }: { q: NfQuestion; n: number; mark: Required
 /** How far along they are (required questions, or a checklist's items) and whether it's saved. Never fixed over the form. */
 function ProgressLine({ done, total, noun, save }: { done: number; total: number; noun: "required" | "checked" | "lifts"; save: "idle" | "saving" | "saved" | "error" }) {
   const all = total > 0 && done >= total;
-  const count = total === 0 ? null : noun === "lifts" ? `${done} of ${total} lifts provided` : noun === "checked" ? `${done} of ${total} checked` : all ? `All ${total} required answered` : `${done} of ${total} required`;
+  const count = total === 0 ? null : noun === "lifts" ? `${done}/${total} lifts added` : noun === "checked" ? `${done} of ${total} checked` : all ? `All ${total} required answered` : `${done} of ${total} required`;
   return (
     <div className="px-1" data-form-progress>
       <div className="flex items-center justify-between gap-3 text-[13px] leading-none text-muted-foreground">
