@@ -27,8 +27,8 @@ export type BodyMark = {
 };
 
 export const MARK_COLORS: Record<"light" | "dark", Record<BodyMark["tone"], string>> = {
-  light: { limit: "#e11d48", general: "#2563eb", reported: "#111317" },
-  dark: { limit: "#fb7185", general: "#60a5fa", reported: "#ffffff" },
+  light: { limit: "#00758a", general: "#2563eb", reported: "#111317" },
+  dark: { limit: "#a5e8f4", general: "#86aaff", reported: "#ffffff" },
 };
 
 /** Does a part show this mark? The spot (or a spot its group covers), else the whole region; a side only where the view has sides. */
@@ -55,7 +55,7 @@ function hatch(g: CanvasRenderingContext2D, color: string, dotted: boolean): Can
     c.arc(4, 4, 1.1, 0, Math.PI * 2);
     c.fill();
   } else {
-    c.globalAlpha = 0.85;
+    c.globalAlpha = 0.65;
     c.lineWidth = 2.2;
     c.beginPath();
     c.moveTo(-2, 10);

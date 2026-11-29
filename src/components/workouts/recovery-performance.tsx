@@ -59,10 +59,8 @@ type Unit = "lb" | "kg";
  * Estimated fatigue: green recovered, yellow moderate, orange elevated, grey no data. Concrete
  * colours for the 3D body. Red is never fatigue: a reported symptom is drawn over it (paint.ts).
  */
-export const RECOVERY_COLORS: Record<"light" | "dark", Record<RecoveryState | "pain", string>> = {
-  light: { recovered: "#2fae74", moderate: "#e2b23a", elevated: "#e07a2e", pain: "#e11d48", none: "#c4c8cf" },
-  dark: { recovered: "#239a66", moderate: "#cfa12f", elevated: "#d36f27", pain: "#fb7185", none: "#4a4f58" },
-};
+import { RECOVERY_COLORS } from "@/lib/analytics/body-palette";
+export { RECOVERY_COLORS } from "@/lib/analytics/body-palette";
 export const STATE_WORD: Record<RecoveryState, string> = {
   recovered: "Lower estimated fatigue",
   moderate: "Moderate fatigue",
@@ -156,6 +154,7 @@ export function useTodayRecovery(clientId: string, dayIds: string[], enabled = t
         })),
         pain: pain.map((p) => ({
           day: String(p.reported_on).slice(0, 10),
+          reportId: p.id ?? null, reportedAt: p.reported_at ?? null,
           region: p.region,
           side: p.side ?? null,
           site: p.site ?? null,
