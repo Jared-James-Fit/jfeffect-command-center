@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { CoverPicker } from "@/components/community/cover-picker";
 import { ActivitySpinner } from "@/components/activity-spinner";
 import { CENTRED } from "@/lib/photo-frame";
@@ -38,8 +38,9 @@ export function WorkoutCoverEditor({ post, onClose }: { post: CommunityPost; onC
   };
   return (
     <Dialog open onOpenChange={open => { if (!open && !saving) onClose(); }}>
-      <DialogContent className="!fixed !inset-0 !h-[100dvh] !w-full !max-w-none !translate-x-0 !translate-y-0 overflow-hidden border-0 bg-black p-0 text-white [&>button]:hidden">
+      <DialogContent showBackButton={false} className="!fixed !inset-0 !h-[100dvh] !max-h-none !w-full !max-w-none !translate-x-0 !translate-y-0 overflow-hidden !rounded-none border-0 !bg-black !p-0 text-white">
         <DialogTitle className="sr-only">Edit workout cover</DialogTitle>
+        <DialogDescription className="sr-only">Choose a frame from the first workout video.</DialogDescription>
         {src ? <CoverPicker src={src} remote initialFraction={0.4} size={size} aspect={size.w / size.h} framing={CENTRED} onCancel={() => { if (!saving) onClose(); }} onDone={b => void save(b)} /> :
           <div className="grid h-full place-content-center gap-4 text-center">
             {isError ? "Couldn't load the video." : <ActivitySpinner size={28} />}
