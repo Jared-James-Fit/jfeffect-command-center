@@ -429,7 +429,7 @@ describe("the screens", () => {
   it("the total is an estimate or a meet, never mixed, with no 'typical range' read", () => {
     const d = read("src/components/analytics/sbd-donut.tsx");
     expect(d).not.toContain("typical");
-    expect(d).toContain("A smaller share doesn't mean a lift is weak.");
+    expect(d).toContain("A smaller share doesn’t mean a lift is weak.");
     expect(d).toContain('key: "actual", label: "Tested max"');
     expect(d).toContain('key: "estimated", label: "Estimated max"');
     expect(d).toContain("Past meet results and stale estimates are not substituted.");
