@@ -528,7 +528,7 @@ export function PainMap({
           <DialogPrimitive.Title className="sr-only">Where does it hurt?</DialogPrimitive.Title>
           {/* top bar */}
           <div className="flex h-14 shrink-0 items-center gap-1 px-2">
-            <button type="button" onClick={back} className="inline-flex h-11 w-11 items-center justify-center rounded-full hover:bg-white/10" aria-label={mode !== "map" ? "Back to the body" : focus || xf.s > 1.01 ? "Whole body" : "Back to your report"} data-pain-back>
+            <button type="button" onClick={back} className="inline-flex h-11 w-11 items-center justify-center rounded-full hover:bg-white/10" aria-label={mode === "symptoms" && initialMode === "symptoms" ? "Back to your report" : mode !== "map" ? "Back to the body" : focus || xf.s > 1.01 ? "Whole body" : "Back to your report"} data-pain-back>
               <ChevronLeft className="h-6 w-6" />
             </button>
             <div className="min-w-0 flex-1 text-center">
@@ -621,20 +621,7 @@ export function PainMap({
                 {/* what's in view, numbered (the list under the drawing names them) */}
                 {inView.length > 0 && !animate && !gesturing && (
                   <div className="pointer-events-none absolute inset-0" aria-hidden data-pain-markers>
-                    {focus && (focus.region === "head" || focus.region === "face" || focus.region === "jaw") && (
-                    <li><button type="button" onClick={() => onPick({ region: "head", side: null, site: null, symptom: "headache" })} className="flex min-h-12 w-full items-center gap-3 rounded-lg px-2 text-left font-medium hover:bg-white/[0.06]" data-pain-headache-shortcut>Headache</button></li>
-                  )}
-                  {focus?.region === "ankle_foot" && (
-                    <li className="px-2 pb-1 pt-1" data-pain-sole-shortcuts>
-                      <p className="mb-1 text-[12px] font-semibold text-muted-foreground">Underside of foot</p>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {["foot_sole", "arch", "ball_of_foot", "heel"].map((key) => (
-                          <button key={key} type="button" onClick={() => openPlace({ region: "ankle_foot", side: focus.side, site: key })} className="min-h-11 rounded-lg bg-white/[0.08] px-2 text-[13px] font-medium text-left" data-pain-sole-site={key}>{siteOf(key)?.label}</button>
-                        ))}
-                      </div>
-                    </li>
-                  )}
-                  {inView.map((c) => {
+                    {inView.map((c) => {
                       const on = picked.has(placeKey(c.part.site!, c.part.side));
                       return (
                         <span
@@ -716,6 +703,19 @@ export function PainMap({
                         </span>
                         {pickedAreas.has(`${focus.region}:${focus.side ?? "-"}`) && <Check className="h-4 w-4 shrink-0 text-primary" aria-label="Picked" />}
                       </button>
+                    </li>
+                  )}
+                  {focus && (focus.region === "head" || focus.region === "face" || focus.region === "jaw") && (
+                    <li><button type="button" onClick={() => onPick({ region: "head", side: null, site: null, symptom: "headache" })} className="flex min-h-12 w-full items-center gap-3 rounded-lg px-2 text-left font-medium hover:bg-white/[0.06]" data-pain-headache-shortcut>Headache</button></li>
+                  )}
+                  {focus?.region === "ankle_foot" && (
+                    <li className="px-2 pb-1 pt-1" data-pain-sole-shortcuts>
+                      <p className="mb-1 text-[12px] font-semibold text-muted-foreground">Underside of foot</p>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {["foot_sole", "arch", "ball_of_foot", "heel"].map((key) => (
+                          <button key={key} type="button" onClick={() => openPlace({ region: "ankle_foot", side: focus.side, site: key })} className="min-h-11 rounded-lg bg-white/[0.08] px-2 text-[13px] font-medium text-left" data-pain-sole-site={key}>{siteOf(key)?.label}</button>
+                        ))}
+                      </div>
                     </li>
                   )}
                   {inView.map((c) => {
