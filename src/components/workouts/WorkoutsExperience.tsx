@@ -1567,30 +1567,43 @@ function SelectedDayCard({
           )}
         </div>
 
-        {/* Done: a clean completion state, one quiet way to the recap (no buttons to do it again).
-            Otherwise one main button, then Preview (the workout's exercises right here,
-            without opening it). Everything else is in the ⋯ above. */}
+        {/* Finished workouts keep the recap separate from the inline preview.
+            Planned and in-progress workouts retain their existing primary action. */}
         {isCompleted && !needsReviewToFinish && tone === "done" ? (
-          <Link
-            to="/portal/workouts/$dayId"
-            params={{ dayId: item.day.id }}
-            search={{ recap: 1, ...(item.scheduledWorkoutId ? { instance: item.scheduledWorkoutId } : {}) } as any}
-            className="mt-3 flex min-h-11 items-center gap-2.5 border-t border-border pt-3 text-sm"
-            data-day-complete
-          >
-            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-success/15 text-success" aria-hidden>
-              <Check className="h-4 w-4" strokeWidth={3} />
-            </span>
-            <span className="min-w-0 flex-1 truncate text-muted-foreground">
-              {[
-                progress?.completedSets ? `${progress.completedSets} set${progress.completedSets === 1 ? "" : "s"}` : null,
-                (item.completion as any)?.actual_duration_min ? `${(item.completion as any).actual_duration_min} min` : null,
-              ].filter(Boolean).join(" · ") || "Completed"}
-            </span>
-            <span className="inline-flex shrink-0 items-center gap-0.5 font-medium text-foreground">
+          <div className="mt-3 flex items-center gap-2 border-t border-border pt-3 text-sm" data-day-complete>
+            <button
+              type="button"
+              className="flex min-h-11 min-w-0 flex-1 items-center gap-2 text-left"
+              onClick={() => toggleInlineOpen()}
+              aria-expanded={inlineOpen}
+              aria-label={inlineOpen ? "Collapse workout preview" : "Expand workout preview"}
+              data-testid="day-card-completed-preview-toggle"
+            >
+              <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-success/15 text-success" aria-hidden>
+                <Check className="h-4 w-4" strokeWidth={3} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-muted-foreground">
+                  {[
+                    progress?.completedSets ? `${progress.completedSets} set${progress.completedSets === 1 ? "" : "s"}` : null,
+                    (item.completion as any)?.actual_duration_min ? `${(item.completion as any).actual_duration_min} min` : null,
+                  ].filter(Boolean).join(" · ") || "Completed"}
+                </span>
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
+                  {inlineOpen ? "Hide preview" : "Preview"}
+                  <ChevronDown className={cn("h-3.5 w-3.5 transition-transform motion-reduce:transition-none", inlineOpen && "rotate-180")} aria-hidden />
+                </span>
+              </span>
+            </button>
+            <Link
+              to="/portal/workouts/$dayId"
+              params={{ dayId: item.day.id }}
+              search={{ recap: 1, ...(item.scheduledWorkoutId ? { instance: item.scheduledWorkoutId } : {}) } as any}
+              className="inline-flex min-h-11 shrink-0 items-center gap-0.5 px-1 font-medium text-foreground"
+            >
               Recap <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden />
-            </span>
-          </Link>
+            </Link>
+          </div>
         ) : (
         <div className="mt-4 flex items-center gap-2">
           <Button asChild size="lg" variant={cta.variant ?? "default"} className="min-w-0 flex-1 px-5 sm:flex-none">
@@ -1650,8 +1663,10 @@ function SelectedDayCard({
         {inlineOpen && item.day?.id && (
           <div className="mt-3">
             <InlineWorkoutPreview
+              key={JSON.stringify([clientId, item.day.id, item.scheduledWorkoutId ?? null])}
               dayId={item.day.id}
               clientId={clientId}
+              scheduledWorkoutId={item.scheduledWorkoutId ?? null}
               estimatedMinutes={((item as any).estimated_minutes ?? resolveEstimatedWorkoutMinutes({ day: item.day as any, block: item.block as any }))}
             />
           </div>
