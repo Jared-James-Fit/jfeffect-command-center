@@ -118,3 +118,35 @@ export function groupLiftQuestions(questions:NfQuestion[]) {
   }
   return [...groups.values()];
 }
+
+/** Presentation-only upgrade for the exact previously issued default. Never delete questions,
+ * answers, private media or review identities, and never reinterpret custom requests. */
+export function legacyFinalPrepView(
+  form: { title: string; description?: string | null; settings?: Record<string, unknown> | null },
+  questions: NfQuestion[],
+) {
+  if (form.settings?.lift_request !== true || form.title !== LIFT_REQUEST_TEMPLATES.final.title) return null;
+  const description = form.description?.trim();
+  if (description !== PREVIOUS_FINAL_PREP_INSTRUCTIONS && description !== LEGACY_FINAL_PREP_INSTRUCTIONS) return null;
+  const groups = groupLiftQuestions(questions);
+  const exercises = ["Squat", "Bench Press", "Deadlift"];
+  const current = ["Heaviest lift", "2nd heaviest lift", "3rd heaviest lift", "Final warm-up before heaviest lift"];
+  const older = ["1st heaviest of prep", "2nd heaviest of prep", "3rd heaviest of prep", "Last warm-up"];
+  if (groups.length !== exercises.length || questions.some(q => !liftQuestionMeta(q) || q.required ||
+      (q.question_type === "info" && q.help_text?.trim()) ||
+      q.conditional_logic?.show_if?.length || q.conditional_logic?.hide_if?.length)) return null;
+  const hidden = new Set<string>();
+  const titles = new Map<string, string>();
+  for (const exercise of exercises) {
+    const group = groups.find(g => g.exercise === exercise);
+    if (!group || group.items.length !== 4) return null;
+    const schema = [current, older].find(set => set.every(title => group.items.some(i => i.title === title)));
+    if (!schema) return null;
+    for (const [index, title] of schema.entries()) {
+      const item = group.items.find(i => i.title === title)!;
+      if (index === 3) item.questions.forEach(q => hidden.add(q.id));
+      else titles.set(item.id, "Lift " + (index + 1));
+    }
+  }
+  return { hidden, titles, instructions: FINAL_PREP_INSTRUCTIONS };
+}
