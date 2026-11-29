@@ -784,6 +784,7 @@ export function ClientAnalyticsDashboard({
                       onCredit={setSupportCredit}
                       onExercise={setMuscleExercise}
                       history={allLoadSets}
+                      regionalResults={filteredResults}
                       start={startDay}
                       end={endDay < today ? endDay : today}
                       periods={blocks.map(b=>({id:b.id,name:b.name,start:b.start,end:b.end < today ? b.end : today}))}
