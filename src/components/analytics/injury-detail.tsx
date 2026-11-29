@@ -83,9 +83,8 @@ export function InjuryDetail({report,clientId}:{report:PainFlag;clientId?:string
     let q=sb.from("pain_reports").select("*").eq("client_id",clientId).eq("region",report.region);
     q=report.site?q.eq("site",report.site):q.is("site",null);
     q=report.side?q.eq("side",report.side):q.is("side",null);
-    q=report.symptom?q.eq("symptom",report.symptom):q.is("symptom",null);
     const originals=await fetchAllPages((from,to)=>q.order("reported_at",{ascending:false}).order("id").range(from,to)) as Original[];
-    return originals;
+    return originals.filter(o=>(o.symptom??null)===(report.symptom??null));
   }});
   const originals=history.data??[];
   const followups=useQuery({queryKey:["injury-updates",clientId,report.region,report.site,report.side,report.symptom,originals.map(o=>o.id)],enabled:!!clientId&&originals.length>0,queryFn:async()=>{
@@ -150,7 +149,7 @@ export function InjuryArchive({clientId,onPick}:{clientId:string;onPick:(report:
     {history.isLoading?<p className="text-xs text-muted-foreground">Loading history…</p>:history.isError?<p className="text-xs text-muted-foreground">History unavailable. <button type="button" onClick={()=>void history.refetch()} className="underline">Retry</button></p>:rows.length===0?<p className="text-xs text-muted-foreground">No structured reports saved.</p>:<>
       <div className="divide-y divide-border/60">{rows.slice(0,limit).map(o=>{
         const cls=symptomClass({region:o.region,site:o.site,symptom:o.symptom,score:o.score,severity:o.severity,feel:o.feel??[],timing:o.timing??[]});
-        const flag:PainFlag={reportId:o.id,reportedAt:o.reported_at,day:o.reported_on,label:placeLabel(o),score:o.score,severe:(o.score??0)>=7||o.severity==="severe",muscles:[],relevant:false,cls,region:o.region,side:o.side,site:o.site,symptom:o.symptom};
+        const flag:PainFlag={reportId:o.id,reportedAt:o.reported_at,day:o.reported_on,label:placeLabel(o),score:o.score,severe:(o.score??0)>=7||o.severity==="severe",muscles:[],relevant:false,cls,region:o.region,side:o.side,site:o.site??null,symptom:o.symptom??null};
         return <button type="button" key={o.id} className="flex min-h-12 w-full items-center justify-between gap-2 py-2 text-left" onClick={()=>onPick(flag)}><span><span className="block text-sm font-medium">{flag.label}</span><span className="text-xs text-muted-foreground">{stamp(o.reported_at)}</span></span><span className="shrink-0 text-xs text-muted-foreground">{o.score!=null?o.score+"/10":"Not rated"} ›</span></button>;
       })}</div>
       {rows.length>limit&&<button type="button" onClick={()=>setLimit(n=>n+20)} className="min-h-11 w-full text-sm font-medium">Show more reports</button>}
