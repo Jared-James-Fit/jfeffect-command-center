@@ -18,6 +18,8 @@ describe("lift request draft",()=>{
     expect(d.groups[0].items.map(i=>i.title)).toEqual(["Lift 1"]);
     expect(d.groups.every(g=>g.items.length===1&&g.items.every(i=>!liftRequestHint(i.title)))).toBe(true);
     expect(d.instructions).toContain("rep sets");
+    expect(d.instructions).toContain("at least one recent heavy set for each lift if possible");
+    expect(d.instructions).toContain("better idea of how you lift");
     expect(d.instructions).not.toContain("warm-up");
     expect(liftRequestHint("Final warm-up before heaviest lift")).toContain("immediately before");
     expect(LIFT_REQUEST_GUIDANCE).toContain("You can submit an incomplete form");
