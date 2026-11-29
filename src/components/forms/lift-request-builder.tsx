@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { createLiftRequestDraft, getForm, type NfForm } from "@/lib/native-forms";
-import { LIFT_REQUEST_TEMPLATES, makeLiftDraft, liftRequestCount, validateLiftDraft, liftRequestHint, liftRequestShareText, type LiftDraftGroup, type LiftDraftItem, type LiftRequestTemplate } from "@/lib/lift-request-template";
+import { LIFT_REQUEST_TEMPLATES, makeLiftDraft, liftRequestCount, validateLiftDraft, liftRequestHint, liftRequestShareText, isExpandableFinalPrepDraft, type LiftDraftGroup, type LiftDraftItem, type LiftRequestTemplate } from "@/lib/lift-request-template";
 
 const freshItem = (title = ""): LiftDraftItem => ({ id: crypto.randomUUID(), title, instructions: "" });
 const move = <T,>(a: T[], i: number, d: number) => { const j = i + d; if (j < 0 || j >= a.length) return a; const b = [...a]; [b[i], b[j]] = [b[j], b[i]]; return b; };
@@ -81,7 +81,7 @@ export function LiftRequestBuilder({ onClose, onCreated }: { onClose: () => void
           <Button type="button" variant="outline" className="w-full" disabled={draft.groups.length>=12} onClick={()=>setDraft(d=>({...d,groups:[...d.groups,{id:crypto.randomUUID(),exercise:"",items:[freshItem()]}]}))}><Plus className="mr-1 h-4 w-4" /> Add exercise</Button>
           <label className="block space-y-1 text-sm font-medium">Instructions the athlete will see<Textarea value={draft.instructions} onChange={e=>setDraft(d=>({...d,instructions:e.target.value}))} placeholder="Explain which lifts you want and why (optional)" maxLength={1500} rows={4}/></label>
         </fieldset>
-        <p className="text-sm text-muted-foreground">{count} requested lifts · Athlete can submit some now and add more later</p>
+        <p className="text-sm text-muted-foreground">{isExpandableFinalPrepDraft(draft) ? "One starting row per exercise · Athletes add their recent heavy sets" : `${count} requested lifts · Athlete can submit some now and add more later`}</p>
         <Button className="h-12 w-full" disabled={busy || !!error} onClick={()=>void save()}>{busy?"Saving…":"Review & send in JF Effect"}</Button>
         <Button variant="outline" className="w-full" disabled={busy||!!error} onClick={async()=>{try{await navigator.clipboard.writeText(liftRequestShareText(draft));toast.success("Request copied. Share it with your athlete outside JF Effect.");}catch{toast.error("Couldn’t copy the request.");}}}><Copy className="mr-2 h-4 w-4"/>Copy request for text or DM</Button>
       </DialogContent>
