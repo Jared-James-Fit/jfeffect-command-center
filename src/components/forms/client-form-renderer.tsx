@@ -491,7 +491,7 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
 
   async function handleSubmit() {
     if (!submission || readOnly) return;
-    if (Object.values(busyQ).some(Boolean)) throw new Error("Wait for your uploads to finish before submitting.");
+    if (questions.some(q=>liftQuestionMeta(q)) && Object.values(busyQ).some(Boolean)) throw new Error("Wait for your uploads to finish before submitting.");
     const visible = questions.filter((q) => shouldShowQuestion(q, liveAnswers));
     const missing = visible.filter((q) => q.required && !answeredNow(q));
     const off = visible.filter((q) => q.question_type === "number" && numberIssue(q, local[q.id]));
@@ -914,7 +914,7 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
 
         {!readOnly && !updating && (
           // Submit is the end of the questionnaire, never a bar over it
-          <section className={liftCount?"sticky bottom-0 z-10 bg-background pb-2 pt-2":"pt-2"} data-form-finish data-form-submit-bar>
+          <section className="pt-2" data-form-finish data-form-submit-bar>
             {stillMissing.length > 0 ? (
               <button
                 type="button"
