@@ -2,20 +2,22 @@ import { describe, expect, it } from "vitest";
 import { makeLiftDraft, liftRequestCount, liftRequestQuestions, validateLiftDraft, liftRequestHint, LIFT_REQUEST_GUIDANCE, FINAL_PREP_INSTRUCTIONS, liftRequestInstructions, liftRequestShareText } from "@/lib/lift-request-template";
 const ids = () => { let i=0; return ()=>String(++i); };
 describe("lift request draft",()=>{
-  it("creates twelve optional lift groups with private native video fields",()=>{
+  it("creates nine optional lift groups with private native video fields",()=>{
     const draft=makeLiftDraft("final",ids());
-    expect(liftRequestCount(draft)).toBe(12);
+    expect(liftRequestCount(draft)).toBe(9);
     const questions=liftRequestQuestions(draft);
-    expect(questions.filter(q=>q.question_type==="video")).toHaveLength(12);
+    expect(questions.filter(q=>q.question_type==="video")).toHaveLength(9);
     expect(questions.every(q=>!q.required)).toBe(true);
     expect(questions.map(q=>q.order_index)).toEqual(questions.map((_,i)=>i));
-    expect(new Set(questions.map(q=>(q.validation.lift_request as {item_id:string}).item_id)).size).toBe(12);
+    expect(new Set(questions.map(q=>(q.validation.lift_request as {item_id:string}).item_id)).size).toBe(9);
   });
   it("gives athletes specific lift choices and instructions",()=>{
     const d=makeLiftDraft("final",ids());
     expect(d.instructions).toBe(FINAL_PREP_INSTRUCTIONS);
-    expect(d.groups[0].items.map(i=>i.title)).toEqual(["Heaviest lift","2nd heaviest lift","3rd heaviest lift","Final warm-up before heaviest lift"]);
-    expect(d.groups.every(g=>g.items.every(i=>!!liftRequestHint(i.title)))).toBe(true);
+    expect(d.groups[0].items.map(i=>i.title)).toEqual(["Lift 1","Lift 2","Lift 3"]);
+    expect(d.groups.every(g=>g.items.length===3&&g.items.every(i=>!liftRequestHint(i.title)))).toBe(true);
+    expect(d.instructions).toContain("in any order");
+    expect(d.instructions).not.toContain("warm-up");
     expect(liftRequestHint("Final warm-up before heaviest lift")).toContain("immediately before");
     expect(LIFT_REQUEST_GUIDANCE).toContain("You can submit an incomplete form");
     expect(liftRequestHint("1st heaviest of prep")).toBeTruthy();
@@ -23,7 +25,7 @@ describe("lift request draft",()=>{
   });
   it("shows the approved instructions once and preserves custom wording",()=>{
     expect(liftRequestInstructions(FINAL_PREP_INSTRUCTIONS)).toBe(FINAL_PREP_INSTRUCTIONS);
-    expect(liftRequestInstructions("Share your three heaviest successfully completed lifts from this competition prep, ranked by weight (not RPE), for each exercise. Choose three separate lifts and include the final warm-up before your heaviest lift. This helps your coach review technique, strength and potential competition attempts.")).toBe(FINAL_PREP_INSTRUCTIONS);
+    expect(liftRequestInstructions("Share your three heaviest successfully completed lifts from this competition prep, ranked by weight (not RPE), for each exercise. Choose three separate lifts and include the final warm-up before your heaviest lift. This helps your coach review technique, strength and potential competition attempts.")).toContain("last warm-up");
     expect(liftRequestInstructions("Send your last heavy single.")).toBe("Send your last heavy single.\n\n"+LIFT_REQUEST_GUIDANCE);
     expect(liftRequestInstructions(null)).toBe(LIFT_REQUEST_GUIDANCE);
   });

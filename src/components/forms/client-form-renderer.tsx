@@ -22,7 +22,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { Loader2, Send, MessageCircle, Upload, ArrowLeft, ExternalLink, Check, X, RotateCcw, Camera } from "lucide-react";
+import { Loader2, Send, MessageCircle, Upload, ArrowLeft, ExternalLink, Check, X, RotateCcw, Camera, Video, Ellipsis } from "lucide-react";
 import { useFilmCamera } from "@/components/camera/use-film-camera";
 import { canFilmInApp } from "@/lib/camera/film-settings";
 import { ActionButton } from "@/components/action-button";
@@ -205,6 +205,7 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
 
   const [local, setLocal] = useState<Record<string, any>>({});
   const [openLift, setOpenLift] = useState<string | null>(null);
+  const [openLiftDetails, setOpenLiftDetails] = useState<string | null>(null);
   const liftDateEdited = useRef(new Set<string>());
   const liftMetadata = useRef(new Map<string, { recorded_at: string; source: string; corrected?: boolean }>());
   // Start from the saved answers when they change, and only then: React can re-run this effect
@@ -490,6 +491,7 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
 
   async function handleSubmit() {
     if (!submission || readOnly) return;
+    if (questions.some(q=>liftQuestionMeta(q)) && Object.values(busyQ).some(Boolean)) throw new Error("Wait for your uploads to finish before submitting.");
     const visible = questions.filter((q) => shouldShowQuestion(q, liveAnswers));
     const missing = visible.filter((q) => q.required && !answeredNow(q));
     const off = visible.filter((q) => q.question_type === "number" && numberIssue(q, local[q.id]));
@@ -707,45 +709,57 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
           </p>
         )}
 
-        {!!liftCount && <div className="space-y-2 rounded-xl border bg-card p-3.5"><p className="font-semibold">What to send</p><p className="text-sm whitespace-pre-wrap">{liftRequestInstructions(form.description)}</p></div>}
-        {liftGroups.map(group=><section key={group.exercise} className="space-y-2">
-          <h3 className="px-1 text-base font-semibold">{group.exercise}</h3>
+        {!!liftCount && <p className="px-1 text-sm leading-snug text-muted-foreground whitespace-pre-wrap">{liftRequestInstructions(form.description)}</p>}
+        {liftGroups.map(group=><section key={group.exercise} className="space-y-1 border-b border-border/60 pb-3" data-lift-request-group>
+          <div className="flex items-center justify-between gap-2 px-1">
+            <h3 className="text-base font-semibold">{group.exercise}</h3>
+            <span className="text-xs tabular-nums text-muted-foreground">{group.items.filter(i=>i.questions.some(q=>q.question_type!=="info"&&answeredNow(q))).length}/{group.items.length}</span>
+          </div>
+          <div className="grid grid-cols-[minmax(0,1fr)_minmax(88px,1.15fr)_48px_44px_44px] items-center gap-1 px-1 text-center text-[11px] text-muted-foreground">
+            <span className="text-left">Lift</span><span>Weight</span><span>RPE</span><span>Video</span><span>More</span>
+          </div>
           {group.items.map(item=>{
             const fields=item.questions.filter(q=>q.question_type!=="info");
             const heading=item.questions.find(q=>q.question_type==="info");
-            const open=openLift===item.id || fields.some(q=>flagged.has(q.id));
-            const provided=fields.some(answeredNow);
+            const mediaOpen=openLift===item.id;
+            const detailsOpen=openLiftDetails===item.id || fields.some(q=>flagged.has(q.id)&&!["weight","rpe","video"].includes(liftQuestionMeta(q)?.field??""));
             const weight=fields.find(q=>liftQuestionMeta(q)?.field==="weight");
             const rpe=fields.find(q=>liftQuestionMeta(q)?.field==="rpe");
-            const weightAdded=!!weight&&answeredNow(weight)&&!numberIssue(weight,local[weight.id]);
-            const rpeAdded=!!rpe&&answeredNow(rpe)&&!numberIssue(rpe,local[rpe.id]);
-            const summary=[weightAdded&&weight?answerShown(weight,local[weight.id]):null,rpeAdded&&rpe?`RPE ${answerShown(rpe,local[rpe.id])}`:null].filter(Boolean).join(" · ");
-            const missingMetrics=[weight&&!weightAdded?"weight":null,rpe&&!rpeAdded?"RPE":null].filter(Boolean).join(" and ");
-            return <div key={item.id} className="overflow-hidden rounded-xl border bg-card">
-              <button type="button" aria-expanded={open} onClick={()=>setOpenLift(v=>v===item.id?null:item.id)} className="flex min-h-[58px] w-full items-center gap-3 px-3 py-2 text-left">
-                <div className="min-w-0 flex-1"><div className="font-semibold">{item.title}</div>{!open&&liftRequestHint(item.title)&&<p className="mt-0.5 text-xs text-muted-foreground">{liftRequestHint(item.title)}</p>}<div className="mt-1 text-sm text-muted-foreground">{summary || (provided?"Details added":"Tap to add video or details")}</div>{provided&&missingMetrics&&<p className="text-xs text-muted-foreground">Add {missingMetrics} if known</p>}</div>
-                {provided&&!missingMetrics&&<Check className="h-4 w-4 text-success" />}
-                <span aria-hidden className="text-muted-foreground">{open?"−":"+"}</span>
-              </button>
-              {open&&<div className="space-y-3 border-t p-3">
-                {liftRequestHint(item.title)&&<p className="text-sm text-muted-foreground">{liftRequestHint(item.title)}</p>}
-                {heading?.help_text&&<p className="text-sm whitespace-pre-wrap">{heading.help_text}</p>}
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {fields.map(q=>{
-                  const meta=liftQuestionMeta(q);
-                  const label=({video:"Video (upload or select a saved lift)",weight:"Weight lifted",reps:"Reps completed",rpe:"RPE (if known)",date:"Date of lift",notes:"Notes (optional)"} as Record<string,string>)[meta?.field??""]??q.label;
-                  const units=questionUnits(q);
-                  const cur:UnitValue=isUnitValue(local[q.id])?local[q.id]:{value:local[q.id]==null?"":String(local[q.id]),unit:units?.[0]??"kg"};
-                  const issue=q.question_type==="number"?numberIssue(q,local[q.id]):null;
-                  const primary=meta?.field==="weight"||meta?.field==="rpe";
-                  return <div key={q.id} id={`q-${q.id}`} data-lift-primary-field={primary?meta?.field:undefined} className={primary?"min-w-0 space-y-1.5 rounded-lg border bg-muted/30 p-3":meta?.field==="video"||meta?.field==="notes"?"space-y-1.5 sm:col-span-2":"min-w-0 space-y-1.5"}>
-                    <p className={primary?"text-base font-semibold":"text-sm font-medium"}>{label}</p>
-                    {meta?.field==="rpe"?<><QuickValueSelect value={local[q.id]==null?"":String(local[q.id])} onPick={v=>{if(numberIssue(q,v)){toast.error("Enter an RPE between 0 and 10.");return;}void saveAnswer(q,v);}} options={RPE_FULL_OPTIONS} moreOptions={LIFT_RPE_MORE} ariaLabel={`${item.title} — RPE`} title="How hard was this lift?" empty="Select RPE" inputMode="decimal" focusMode highlightWhenEmpty={false} disabled={!!readOnly} customPlaceholder="0–10" sanitize={v=>v.replace(",",".").replace(/[^0-9.]/g,"").replace(/(\..*)\./g,"$1")}/><p className="text-xs text-muted-foreground">10 = no reps left · 9 = 1 rep left · 8 = 2 reps left</p></>:units&&q.question_type==="number"?<UnitNumberInput value={cur} units={units} readOnly={!!readOnly} onChange={(next,typed)=>saveAnswer(q,next,{defer:typed})} onDone={()=>void flushSaves(q.id)}/>:<QuestionInput q={q} value={local[q.id]} files={files.filter(f=>f.question_id===q.id)} readOnly={!!readOnly} busy={busyQ[q.id]} onChange={(v,typed)=>saveAnswer(q,v,{defer:typed})} onDone={()=>void flushSaves(q.id)} onUpload={file=>handleFileUpload(q,file)} onRemove={id=>handleFileRemove(q,id)} onReplace={(id,file)=>handleFileReplace(q,id,file)}/>}
-                    {meta?.field==="video"&&client?.id&&<ExistingLiftPicker clientId={client.id} value={typeof local[q.id]==="string"?local[q.id]:""} disabled={!!readOnly||!!busyQ[q.id]} onPick={clip=>{void saveAnswer(q,clip?.ref??"");if(!clip)return;for(const field of fields){const m=liftQuestionMeta(field);if(!m||answeredNow(field))continue;if(m.field==="weight"&&clip.weight){void saveAnswer(field,clip.weight);}if(m.field==="reps"&&clip.reps!=null)void saveAnswer(field,clip.reps);if(m.field==="rpe"&&clip.rpe!=null)void saveAnswer(field,clip.rpe);if(m.field==="date"&&clip.date)void saveAnswer(field,clip.date);if(m.field==="notes"&&clip.notes)void saveAnswer(field,clip.notes);}}}/>}
-                    {issue&&<p className="text-sm text-destructive">{issue}</p>}
-                  </div>;
-                })}
-                </div>
+            const video=fields.find(q=>liftQuestionMeta(q)?.field==="video");
+            const units=weight?questionUnits(weight):null;
+            const preferredUnit=prefillProfile?.bodyweight?.unit??units?.[0]??"kg";
+            const cur:UnitValue=weight&&isUnitValue(local[weight.id])?local[weight.id]:{value:weight&&local[weight.id]!=null?String(local[weight.id]):"",unit:preferredUnit};
+            const weightIssue=weight?numberIssue(weight,local[weight.id]):null;
+            const rpeIssue=rpe?numberIssue(rpe,local[rpe.id]):null;
+            const videoAdded=!!video&&(answeredNow(video)||!!local[video.id]);
+            const otherFields=fields.filter(q=>!["weight","rpe","video"].includes(liftQuestionMeta(q)?.field??""));
+            const detailAdded=otherFields.some(answeredNow);
+            const questionInput=(q:NfQuestion)=><QuestionInput q={q} value={local[q.id]} files={files.filter(f=>f.question_id===q.id)} readOnly={!!readOnly} busy={busyQ[q.id]} onChange={(v,typed)=>saveAnswer(q,v,{defer:typed})} onDone={()=>void flushSaves(q.id)} onUpload={file=>handleFileUpload(q,file)} onRemove={id=>handleFileRemove(q,id)} onReplace={(id,file)=>handleFileReplace(q,id,file)}/>;
+            return <div key={item.id} className="space-y-1 py-0.5" data-lift-request-row>
+              <div className="grid grid-cols-[minmax(0,1fr)_minmax(88px,1.15fr)_48px_44px_44px] items-center gap-1">
+                <span className="min-w-0 break-words text-[13px] font-medium leading-tight" title={item.title}>{item.title}</span>
+                {weight?<div id={`q-${weight.id}`} data-lift-primary-field="weight" className={cn("flex h-11 min-w-0 items-center rounded-lg border bg-background",weightIssue&&"border-destructive")}>
+                  <input aria-label={`${group.exercise} ${item.title} weight`} className="min-w-0 flex-1 bg-transparent px-1 text-center text-base tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" inputMode="decimal" type="text" placeholder="—" value={cur.value} disabled={!!readOnly} onChange={e=>void saveAnswer(weight,{value:e.target.value.replace(",",".").replace(/[^0-9.]/g,"").replace(/(\..*)\./g,"$1"),unit:cur.unit},{defer:true})} onBlur={()=>void flushSaves(weight.id)}/>
+                  <button type="button" aria-label={`${group.exercise} ${item.title} weight unit: ${cur.unit}; switch unit`} disabled={!!readOnly} className="h-11 shrink-0 px-1.5 text-xs text-muted-foreground" onClick={()=>void saveAnswer(weight,{value:cur.value,unit:cur.unit==="kg"?"lb":"kg"})}>{cur.unit}</button>
+                </div>:<span/>}
+                {rpe?<div id={`q-${rpe.id}`} data-lift-primary-field="rpe" className={cn("min-w-0 [&_button]:h-11",rpeIssue&&"rounded-lg ring-1 ring-destructive")}><QuickValueSelect value={local[rpe.id]==null?"":String(local[rpe.id])} onPick={v=>{if(numberIssue(rpe,v)){toast.error("Enter an RPE between 0 and 10.");return;}void saveAnswer(rpe,v);}} options={RPE_FULL_OPTIONS} moreOptions={LIFT_RPE_MORE} ariaLabel={`${group.exercise} ${item.title} RPE`} title="RPE · 10 = no reps left" empty="—" inputMode="decimal" focusMode highlightWhenEmpty={false} disabled={!!readOnly} customPlaceholder="0–10" sanitize={v=>v.replace(",",".").replace(/[^0-9.]/g,"").replace(/(\..*)\./g,"$1")}/></div>:<span/>}
+                {video?<button type="button" id={`q-${video.id}`} aria-expanded={mediaOpen} aria-label={`${group.exercise} ${item.title} video`} title={videoAdded?"Video added":"Add video"} onClick={()=>setOpenLift(v=>v===item.id?null:item.id)} className={cn("grid h-11 w-11 place-items-center rounded-lg border bg-background",videoAdded?"text-success":"text-muted-foreground")}>{busyQ[video.id]?<Loader2 className="h-4 w-4 animate-spin"/>:videoAdded?<Check className="h-5 w-5"/>:<Video className="h-5 w-5"/>}</button>:<span/>}
+                <button type="button" aria-expanded={detailsOpen} aria-label={`${group.exercise} ${item.title} additional details`} title="Reps, date and notes" onClick={()=>setOpenLiftDetails(v=>v===item.id?null:item.id)} className={cn("grid h-11 w-11 place-items-center rounded-lg text-muted-foreground",detailAdded&&"text-foreground")}>{detailsOpen?<X className="h-4 w-4"/>:<Ellipsis className="h-5 w-5"/>}</button>
+              </div>
+              {(weightIssue||rpeIssue)&&<p className="text-xs text-destructive">{weightIssue||rpeIssue}</p>}
+              {heading?.help_text&&<p className="px-1 text-xs text-muted-foreground whitespace-pre-wrap">{heading.help_text}</p>}
+              {mediaOpen&&video&&<div className="space-y-2 rounded-lg bg-muted/30 p-2">
+                {questionInput(video)}
+                {client?.id&&<ExistingLiftPicker clientId={client.id} value={typeof local[video.id]==="string"?local[video.id]:""} disabled={!!readOnly||!!busyQ[video.id]} onPick={clip=>{
+                  if(clip&&liftGroups.some(g=>g.items.some(i=>i.id!==item.id&&i.questions.some(q=>liftQuestionMeta(q)?.field==="video"&&local[q.id]===clip.ref)))){toast.error("This lift is already added. Choose another lift.");return;}
+                  void saveAnswer(video,clip?.ref??"");if(!clip)return;
+                  for(const field of fields){const m=liftQuestionMeta(field);if(!m||answeredNow(field))continue;if(m.field==="weight"&&clip.weight)void saveAnswer(field,clip.weight);if(m.field==="reps"&&clip.reps!=null)void saveAnswer(field,clip.reps);if(m.field==="rpe"&&clip.rpe!=null)void saveAnswer(field,clip.rpe);if(m.field==="date"&&clip.date)void saveAnswer(field,clip.date);if(m.field==="notes"&&clip.notes)void saveAnswer(field,clip.notes);}
+                  setOpenLift(null);
+                }}/>}
+              </div>}
+              {detailsOpen&&<div className="space-y-2 rounded-lg bg-muted/30 p-2">
+                {liftRequestHint(item.title)&&<p className="text-xs text-muted-foreground">{liftRequestHint(item.title)}</p>}
+                {otherFields.map(q=><div key={q.id} id={`q-${q.id}`} className="space-y-1"><p className="text-sm font-medium">{({reps:"Reps",date:"Date",notes:"Notes"} as Record<string,string>)[liftQuestionMeta(q)?.field??""]??q.label}</p>{questionInput(q)}{q.question_type==="number"&&numberIssue(q,local[q.id])&&<p className="text-xs text-destructive">{numberIssue(q,local[q.id])}</p>}</div>)}
               </div>}
             </div>;
           })}
@@ -933,13 +947,13 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
               className="h-12 w-full rounded-xl bg-primary text-[16px] font-semibold"
               icon={<Send className="h-5 w-5" />}
             >
-              {form.button_label ||
+              {liftCount ? "Submit lifts" : form.button_label ||
                 (form.title?.toLowerCase().includes("check")
                   ? "Submit Weekly Check-In"
                   : `Submit ${form.title}`)}
             </ActionButton>
             <p className="mt-2 px-1 text-center text-[13px] leading-snug text-muted-foreground" data-form-after-submit>
-              {liftCount ? "Keep this screen open until pending uploads finish." : form.allow_updates ? "Your coach sees it in your chat, and you can keep updating it after." : "Your answers go to your coach in your chat."}
+              {liftCount ? (Object.values(busyQ).some(Boolean) ? "Keep this screen open until uploads finish." : "Submit what you have. You can add more later.") : form.allow_updates ? "Your coach sees it in your chat, and you can keep updating it after." : "Your answers go to your coach in your chat."}
             </p>
           </section>
         )}
