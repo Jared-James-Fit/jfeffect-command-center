@@ -46,6 +46,7 @@ export function captureVideoPoster(file: File, opts: { maxDimension?: number; ti
     const v = document.createElement("video");
     let settled = false;
     let grabbing = false;
+    let target: number | null = null;
     const finish = (res: VideoPoster | null) => {
       if (settled) return;
       settled = true;
@@ -61,7 +62,7 @@ export function captureVideoPoster(file: File, opts: { maxDimension?: number; ti
     const timer = setTimeout(() => finish(null), timeoutMs);
 
     const draw = () => {
-      if (settled || grabbing || v.seeking) return;
+      if (settled || grabbing || v.seeking || (opts.exact && (target === null || Math.abs(v.currentTime - target) > 0.35))) return;
       // No frame decoded yet: wait for one.
       if (v.readyState < 2 || !v.videoWidth || !v.videoHeight) {
         v.addEventListener("loadeddata", draw, { once: true });
@@ -116,12 +117,13 @@ export function captureVideoPoster(file: File, opts: { maxDimension?: number; ti
       // (or a hair into the part that was trimmed to).
       const d = Number.isFinite(v.duration) ? v.duration : 0;
       const t = opts.exact && opts.at != null && Number.isFinite(opts.at) ? Math.max(0, Math.min(opts.at, Math.max(0, d - 0.05))) : opts.at != null && opts.at > 0 ? Math.min(opts.at + 0.1, Math.max(0, d - 0.05)) : Math.min(0.15, d / 2);
+      target = t;
       try { v.currentTime = t; } catch { whenFramePresented(); }
     };
     v.onseeked = () => whenFramePresented();
     // If no seek has landed after a couple of seconds, play (muted) to force a frame.
     const kick = setTimeout(() => {
-      if (settled || grabbing || (opts.exact && v.seeking)) return;
+      if (settled || grabbing || (opts.exact && (v.seeking || target === null || Math.abs(v.currentTime - target) > 0.35))) return;
       const started = v.play();
       if (started && typeof started.then === "function") {
         started.then(() => whenFramePresented(), () => { /* the timeout resolves null */ });
