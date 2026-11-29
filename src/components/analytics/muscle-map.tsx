@@ -12,6 +12,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, RotateCcw, SlidersHorizontal, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import type { TodayRecovery, PainFlag } from "@/lib/analytics/today-recovery";
+import { classLabel } from "@/lib/pain/symptoms";
 import type { FineMuscle, LoadSet } from "@/lib/analytics/training-load";
 import {
   compareMuscleWindows,
@@ -30,7 +32,7 @@ import {
 } from "@/lib/analytics/muscle-read";
 import { atlasView, type ViewKey } from "@/lib/pain/anatomy/atlas";
 import { muscleOfSite } from "@/lib/body3d/muscle-sites";
-import { BODY_THEME, MARK_COLORS, muscleAt, paintView, partShowsMark, type BodyMark } from "@/lib/body3d/paint";
+import { BODY_THEME, MARK_COLORS, muscleAt, marksAt, paintView, partShowsMark, type BodyMark } from "@/lib/body3d/paint";
 import { Segmented } from "@/components/analytics/viz";
 import { InfoTip } from "@/components/analytics/info-tip";
 import { claimGesture, heldByOther, isBackEdge, onGestureReset, releaseGesture } from "@/lib/gesture-arena";
@@ -179,6 +181,8 @@ export function muscleColor(
         : null;
 }
 
+export type RecoveryMapData = { active: boolean; onToggle: (active:boolean)=>void; data: TodayRecovery; loading: boolean; colorOf: (m:FineMuscle)=>string|null; marks: BodyMark[] };
+const RECOVERY_LABEL = { recovered:"Lower estimated fatigue", moderate:"Moderate estimated fatigue", elevated:"Elevated estimated fatigue", none:"No recent data" } as const;
 export function MuscleMap({
   read: baseRead,
   coached,
@@ -189,7 +193,9 @@ export function MuscleMap({
   credit = DEFAULT_SUPPORT_CREDIT,
   onCredit,
   onExercise,
+  recoveryMap,
 }: {
+  recoveryMap?: RecoveryMapData;
   read: MuscleRead;
   history?: LoadSet[];
   start?: string;
@@ -215,7 +221,10 @@ export function MuscleMap({
   const rows = useMemo(() => new Map(read.rows.map((r) => [r.muscle, r])), [read]);
   const [picked, setPicked] = useState<FineMuscle | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const ranked = useMemo(() => [...read.rows].filter(r=>r.period.total>0).sort((a,b)=>b.period.total-a.period.total), [read]);
+  const recovering=!!recoveryMap?.active;
+  const [selectedReports,setSelectedReports]=useState<PainFlag[]>([]);
+  const reports=recoveryMap?[...recoveryMap.data.pain,...recoveryMap.data.reported,...recoveryMap.data.general]:[];
+  const recoveryMuscle=picked?recoveryMap?.data.muscles[picked]:undefined;
   const hasComparison = read.rows.some(r=>r.period.before!=null);
   const colorOf = useCallback(
     (m: FineMuscle) => muscleColor(rows.get(m), mode, dark),
@@ -224,31 +233,43 @@ export function MuscleMap({
   const pickedRow = picked ? rows.get(picked) : undefined;
   // a phone opens a tapped muscle in a sheet; a computer shows it beside the body
   const pickFromBody = (m: FineMuscle | null) => {
+    setSelectedReports([]);
     setPicked(m);
-    if (phone && m) setSheetOpen(true);
+    if (m && (phone || recovering)) setSheetOpen(true);
   };
 
+  const openReport=(items:PainFlag[])=>{setPicked(null);setSelectedReports(items);setSheetOpen(true);};
+  const switchMode=(active:boolean)=>{setPicked(null);setSelectedReports([]);setSheetOpen(false);setDisplay("body");recoveryMap?.onToggle(active);};
+  const detailOpen=sheetOpen&&(recovering?(!!recoveryMuscle||selectedReports.length>0):!!pickedRow);
   return (
-    <div data-muscle-map data-muscle-mode={mode}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="sr-only">Heatmap</span>
-          <select aria-label="Muscle heatmap metric" value={mode}
-            onChange={e=>setMode(e.target.value as MuscleMode)}
-            className="min-h-10 min-w-0 rounded-lg border border-border bg-background px-2.5 text-sm font-medium text-foreground"
-            data-muscle-metric-select>
-            {MUSCLE_MODES.map(m=><option key={m.key} value={m.key} disabled={m.key==="development"&&!hasProgress}>{m.key==="fit"?"Plan vs actual":m.key==="development"?(hasProgress?"Exercise progress":"Exercise progress · more data needed"):m.label}</option>)}
-            <option value="change">Compare periods</option>
-          </select>
-          <InfoTip label="About muscle colours">{modeMeans(mode, read.reference)}</InfoTip>
-        </div>
-        <div className="flex items-center gap-1">
-          <button type="button" aria-pressed={display==="list"} onClick={()=>setDisplay(d=>d==="body"?"list":"body")} className="min-h-10 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:text-foreground">{display==="body"?"List view":"Body view"}</button>
-          {onCredit && <MapSettings credit={credit} onCredit={onCredit} phone={phone}/>}
-        </div>
+    <div data-muscle-map data-muscle-mode={recovering?"recovery":mode} className="space-y-2">
+      {recoveryMap&&<Segmented value={recovering?"recovery":"training"} onChange={v=>switchMode(v==="recovery")} options={[{key:"training",label:"Training"},{key:"recovery",label:"Recovery"}]} label="Body map view" />}
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs text-muted-foreground">{recovering?"Today's recovery · estimated from logs":"Tap a muscle · selected training period"}</p>
+        <button type="button" aria-pressed={display==="list"} onClick={()=>{setDisplay(d=>d==="body"?"list":"body");setPicked(null);setSheetOpen(false);}} className="min-h-11 px-2 text-xs font-medium">{display==="body"?"Muscle list":"Body view"}</button>
       </div>
+      {display==="body"?<div data-muscle-workspace>
+        <BodyView colorOf={recovering?recoveryMap!.colorOf:colorOf} picked={picked} onPick={pickFromBody} dark={dark}
+          heightClass="h-[clamp(280px,45dvh,400px)] md:h-[400px]" compactControls marks={recovering?recoveryMap!.marks:undefined}
+          onMarkPick={recovering?(marks)=>{const matches=reports.filter(r=>marks.some(m=>m.region===r.region&&m.site===r.site&&m.side===r.side));if(matches.length){openReport(matches);return true;}return false;}:undefined}/>
+        <p className="text-center text-xs text-muted-foreground">Drag to rotate · Pinch to zoom · Tap for details</p>
+      </div>:recovering?<div className="divide-y divide-border/60">{read.rows.map(r=><button key={r.muscle} type="button" className="flex min-h-11 w-full items-center gap-2 text-left text-sm" onClick={()=>pickFromBody(r.muscle)}><span className="h-2.5 w-2.5 rounded-full" style={{background:recoveryMap!.colorOf(r.muscle)??undefined}}/><span className="flex-1">{r.muscle}</span><span className="text-xs text-muted-foreground">{recoveryMap!.loading?"Loading":RECOVERY_LABEL[recoveryMap!.data.muscles[r.muscle]?.state??"none"]} ›</span></button>)}</div>:<MuscleList read={read} mode={mode} dark={dark} picked={phone?null:picked} onPick={pickFromBody} coached={coached} credit={credit} onExercise={onExercise}/>}
+      {recovering?<div className="space-y-2">
+        {recoveryMap!.loading?<p role="status" className="text-xs text-muted-foreground">Loading recovery…</p>:<><div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground" aria-label="Estimated fatigue legend">
+          {(["recovered","moderate","elevated","none"] as const).map((state,i)=><span key={state} className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm" style={{background:(dark?["#239a66","#cfa12f","#d36f27","#4a4f58"]:["#2fae74","#e2b23a","#e07a2e","#c4c8cf"])[i]}}/>{["Lower fatigue","Moderate","Elevated","No data"][i]}</span>)}
+        </div>
+        {reports.length>0&&<div className="divide-y divide-border/60" data-analytics-recovery-reports><p className="py-1 text-xs font-medium text-muted-foreground">Reported symptoms (separate from fatigue)</p>{reports.map((r,i)=><button key={r.label+r.day+i} type="button" className="flex min-h-11 w-full items-center justify-between gap-2 text-left text-sm" onClick={()=>openReport([r])}><span>{r.label}</span><span className="text-xs text-muted-foreground">{classLabel(r.cls)} ›</span></button>)}</div>}
+        <p className="text-xs text-muted-foreground">Recovery colours are estimates, not a measurement of healing. No report does not mean no pain.</p></>}
+      </div>:<>
+        {display==="body"&&<ModeLegend mode={mode} dark={dark}/>}
+        <details className="border-t border-border/60 text-xs"><summary className="flex min-h-11 cursor-pointer items-center font-medium">Map options</summary>
+          <div className="space-y-2 pb-2"><div className="flex items-center gap-2">
+            <select aria-label="Muscle heatmap metric" value={mode} onChange={e=>setMode(e.target.value as MuscleMode)} className="min-h-11 min-w-0 flex-1 rounded-lg border border-border bg-background px-2 text-sm" data-muscle-metric-select>
+              {MUSCLE_MODES.filter(m=>m.key!=="development").map(m=><option key={m.key} value={m.key}>{m.key==="fit"?"Plan vs actual":"Training volume"}</option>)}<option value="change">Compare periods</option>
+            </select><InfoTip label="About muscle colours">{modeMeans(mode, read.reference)}</InfoTip>{onCredit&&<MapSettings credit={credit} onCredit={onCredit} phone={phone}/>}
+          </div>
       {mode==="change"&&<div className="my-2 space-y-2"><select aria-label="Compare muscle training period" className="min-h-10 w-full rounded-lg border bg-background px-2 text-xs" value={comparePeriod} onChange={e=>setComparePeriod(e.target.value)}><option value="previous">Previous equal period</option>{periods.filter(p=>start&&p.end<start).map(p=><option key={p.id} value={p.id}>{p.name} · {p.start} – {p.end}</option>)}<option value="custom">Custom dates</option></select>{comparePeriod==="custom"&&<div className="grid grid-cols-2 gap-2"><label className="text-xs">From<input className="block min-h-10 w-full rounded-lg border bg-background text-xs" type="date" value={customStart} onChange={e=>setCustomStart(e.target.value)}/></label><label className="text-xs">To<input className="block min-h-10 w-full rounded-lg border bg-background text-xs" type="date" max={start} value={customEnd} onChange={e=>setCustomEnd(e.target.value)}/></label></div>}{comparison&&start&&(!comparison.start||!comparison.end||comparison.end<comparison.start||comparison.end>=start)?<p className="text-xs text-muted-foreground">Choose a valid earlier period; showing previous equal period until then.</p>:<p className="text-xs text-muted-foreground">Comparing equal elapsed days.</p>}</div>}
-      <ModeLegend mode={mode} dark={dark} />
+
       {requestedMode==="development"&&!hasProgress&&<p className="mt-2 text-xs text-muted-foreground">No reliable exercise trend for this period. Showing volume; select a muscle for recorded exercise evidence.</p>}
       {mode==="change"&&!hasComparison&&<p className="mt-2 text-xs text-muted-foreground">No comparable training logs in the selected periods.</p>}
       {credit !== DEFAULT_SUPPORT_CREDIT && onCredit && (
@@ -264,91 +285,25 @@ export function MuscleMap({
           </button>
         </p>
       )}
-      {display === "body" ? (
-        <div className="mt-3 grid gap-4 md:grid-cols-[minmax(180px,0.85fr)_minmax(0,1.15fr)] md:items-center" data-muscle-workspace>
-          <BodyView colorOf={colorOf} picked={picked} onPick={pickFromBody} dark={dark}
-            heightClass="h-[320px] sm:h-[360px] md:h-[380px]" compactControls />
-          <div className="min-w-0 space-y-2 md:self-start">
-            <select aria-label="Find a muscle" value={picked??""} onChange={e=>pickFromBody(e.target.value?e.target.value as FineMuscle:null)} className="min-h-10 w-full rounded-lg border border-border bg-background px-2 text-xs"><option value="">All muscles</option>{read.rows.map(r=><option key={r.muscle} value={r.muscle}>{r.muscle}</option>)}</select>
-            {!phone && pickedRow ? (
-              <MuscleDetail row={pickedRow} mode={mode} coached={coached} credit={credit} enough={read.enoughData}
-                onExercise={onExercise} onClear={()=>setPicked(null)} />
-            ) : (
-              <MuscleOverview ranked={ranked} rows={read.rows} mode={mode} onPick={pickFromBody} />
-            )}
+
           </div>
-        </div>
-      ) : (
-        <MuscleList read={read} mode={mode} dark={dark} picked={picked} onPick={setPicked}
-          coached={coached} credit={credit} onExercise={onExercise} />
-      )}
-      {phone && display === "body" && (
-        <Sheet open={sheetOpen && !!pickedRow} onOpenChange={setSheetOpen}>
-          <SheetContent
-            side="bottom"
-            swipeToClose
-            hideCloseButton
-            className="max-h-[82dvh] gap-0 overflow-y-auto rounded-t-[22px] p-0 pb-[max(env(safe-area-inset-bottom),1rem)]"
-            data-muscle-sheet
-          >
-            <span
-              aria-hidden
-              className="mx-auto mt-2.5 block h-1 w-10 rounded-full bg-muted-foreground/30"
-            />
-            {pickedRow && (
-              <>
-                <SheetTitle className="sr-only">{pickedRow.muscle}</SheetTitle>
-                <SheetDescription className="sr-only">
-                  The sets behind {pickedRow.muscle.toLowerCase()} this period.
-                </SheetDescription>
-                <MuscleDetail
-                  row={pickedRow}
-                  mode={mode}
-                  coached={coached}
-                  credit={credit}
-                  enough={read.enoughData}
-                  onExercise={onExercise ? (name)=>{setSheetOpen(false);onExercise(name)} : undefined}
-                  onClear={() => setSheetOpen(false)}
-                  bare
-                />
-              </>
-            )}
-          </SheetContent>
-        </Sheet>
-      )}
+        </details>
+        {!phone&&display==="body"&&pickedRow&&<MuscleDetail row={pickedRow} mode={mode} coached={coached} credit={credit} enough={read.enoughData} onExercise={onExercise} onClear={()=>setPicked(null)}/>}
+      </>}
+      <Sheet open={detailOpen} onOpenChange={setSheetOpen}>
+        <SheetContent side="bottom" swipeToClose hideCloseButton className="max-h-[82dvh] gap-0 overflow-y-auto rounded-t-[22px] p-0 pb-[max(env(safe-area-inset-bottom),1rem)]" data-muscle-sheet>
+          <span aria-hidden className="mx-auto mt-2.5 block h-1 w-10 rounded-full bg-muted-foreground/30"/>
+          <SheetTitle className="sr-only">{picked??"Reported symptoms"}</SheetTitle><SheetDescription className="sr-only">{recovering?"Recent recovery and reported symptoms":"Training details for the selected muscle"}</SheetDescription>
+          {recovering?<div className="space-y-3 p-5" data-analytics-recovery-muscle>
+            <div className="flex items-center justify-between"><h3 className="text-lg font-semibold">{picked??"Reported symptoms"}</h3><button type="button" className="h-11 w-11" aria-label="Close recovery detail" onClick={()=>setSheetOpen(false)}><X className="mx-auto h-4 w-4"/></button></div>
+            {recoveryMap?.loading?<p>Loading recovery…</p>:recoveryMuscle&&<><p className="text-sm font-medium">{RECOVERY_LABEL[recoveryMuscle.state]}</p><div className="grid grid-cols-2 gap-3"><Stat label="Last trained" value={recoveryMuscle.lastTrained??"No recent log"}/><Stat label="Sets in last 3 days" value={fmtSets(recoveryMuscle.sets72h)}/></div>{recoveryMuscle.mainExercise&&<p className="text-sm text-muted-foreground">Most recent fatigue from {recoveryMuscle.mainExercise}</p>}</>}
+            {(selectedReports.length?selectedReports:reports.filter(r=>picked&&r.muscles.includes(picked))).map((r,i)=><div key={r.label+r.day+i} className="rounded-xl border border-border p-3"><div className="font-medium">{r.label}</div><p className="text-sm text-muted-foreground">{classLabel(r.cls)} · {r.day}{r.score!=null?" · "+r.score+"/10":""}</p></div>)}
+            <p className="text-xs text-muted-foreground">Today's fatigue is estimated from recent training. Symptoms are what you reported, not a diagnosis.</p>
+          </div>:pickedRow&&<MuscleDetail row={pickedRow} mode={mode} coached={coached} credit={credit} enough={read.enoughData} onExercise={onExercise?(name)=>{setSheetOpen(false);onExercise(name)}:undefined} onClear={()=>setSheetOpen(false)} bare/>}
+        </SheetContent>
+      </Sheet>
     </div>
   );
-}
-
-/** Useful at first paint, without requiring an athlete to discover a muscle by trial and error. */
-function MuscleOverview({ranked,rows,mode,onPick}:{ranked:MuscleReadRow[];rows:MuscleReadRow[];mode:MuscleMode;onPick:(m:FineMuscle)=>void}) {
-  const low=rows.filter(r=>r.role==="prime"&&r.period.total>0).sort((a,b)=>a.period.total-b.period.total)[0];
-  const zero=rows.filter(r=>r.role==="prime"&&r.period.total===0);
-  const max=ranked[0]?.period.total??1;
-  const delta=(r:MuscleReadRow)=>r.period.before?r.period.total-r.period.before.total:0;
-  const changes=rows.filter(r=>r.period.before&&Math.abs(delta(r))>=.5).sort((a,b)=>Math.abs(delta(b))-Math.abs(delta(a)));
-  const planned=rows.filter(r=>r.targetSets!=null&&r.targetSets>0).sort((a,b)=>a.period.total/a.targetSets!-b.period.total/b.targetSets!);
-  const progress=rows.filter(r=>r.dev.status==="strength"||r.dev.status==="opportunity").sort((a,b)=>Number(b.dev.status==="opportunity")-Number(a.dev.status==="opportunity"));
-  const quick=mode==="change"?changes:mode==="fit"?(planned.length?planned:rows.filter(r=>r.fit.status==="gap"||r.fit.status==="look")):mode==="development"?progress:ranked;
-  const heading=mode==="change"?"Largest training changes":mode==="fit"?(planned.length?"Plan vs actual":"Training balance"):mode==="development"?"Exercise progress":"Training distribution";
-  const empty=mode==="change"?"No measurable differences with comparable logs.":mode==="fit"?"No specific plan gaps identified.":mode==="development"?"No clear progress or regression signal.":"No working sets logged in this period.";
-  return <div className="space-y-3" data-muscle-overview>
-    <div className="flex items-center justify-between gap-2">
-      <div className="text-sm font-semibold">{heading}</div>
-      {mode==="distribution"&&<div className="text-right"><div className="text-lg font-semibold tabular-nums">{ranked.length}<span className="text-xs text-muted-foreground">/{rows.length}</span></div><div className="text-[11px] text-muted-foreground">Muscles trained</div></div>}
-    </div>
-    {quick.length ? <div className="divide-y divide-border/60">
-      {quick.slice(0,3).map(r=>{
-        const value=mode==="change"?(delta(r)>0?"+":"")+fmtSets(delta(r))+" sets":mode==="fit"?(r.targetSets!=null&&r.targetSets>0?fmtSets(r.period.total)+" / "+fmtSets(r.targetSets)+" sets":FIT_SHORT[r.fit.status]):mode==="development"?DEV_SHORT[r.dev.status]:fmtSets(r.period.total)+" sets";
-        return <button type="button" onClick={()=>onPick(r.muscle)} key={r.muscle} className="block min-h-11 w-full rounded-lg px-2 py-2 text-left hover:bg-muted/40 focus-visible:outline focus-visible:outline-2">
-          <span className="flex items-center justify-between gap-2 text-xs"><span className="font-medium">{r.muscle}</span><span className="tabular-nums text-muted-foreground">{value} ›</span></span>
-          {mode==="distribution"&&<span className="mt-1.5 block h-1.5 rounded-full bg-muted"><span className="block h-full rounded-full bg-blue-400/80" style={{width:100*r.period.total/max+"%"}} /></span>}
-        </button>
-      })}
-      {mode==="distribution"&&low&&ranked.slice(0,3).every(r=>r.muscle!==low.muscle)&&<button type="button" onClick={()=>onPick(low.muscle)} className="flex min-h-10 w-full items-center justify-between gap-2 text-xs"><span className="text-muted-foreground">Least trained priority · {low.muscle}</span><span className="font-medium tabular-nums">{fmtSets(low.period.total)} sets ›</span></button>}
-      {mode==="distribution"&&zero.length>0&&<button type="button" onClick={()=>onPick(zero[0].muscle)} className="flex min-h-10 w-full items-center justify-between gap-2 text-xs"><span className="text-muted-foreground">No logged work · {zero[0].muscle}{zero.length>1?" +"+(zero.length-1)+" more":""}</span><span>›</span></button>}
-    </div>:<p className="text-xs text-muted-foreground">{empty}</p>}
-  </div>;
 }
 
 /** The supporting-muscle setting: a small popover on a computer, a bottom sheet on a phone. */
@@ -489,7 +444,7 @@ function ModeLegend({ mode, dark }: { mode: MuscleMode; dark: boolean }) {
       {mode === "change"
         ? [sw("#bf665d", "Fewer sets"), sw(p.steady, "Similar"), sw("#36a6cf", "More sets"), sw(skin, "No data", true)]
         : mode === "distribution"
-        ? MUSCLE_LEVELS.map((l) => sw(levelColor(l.level, dark) ?? skin, l.label, l.level === 0))
+        ? [sw(skin,"No logged work",true), ...[1,2,3,4].map(l=><span key={l} className="h-3 w-3 rounded-[3px]" style={{background:levelColor(l as MuscleLevel,dark)??skin}}/>), <span key="more">More work</span>]
         : mode === "fit"
           ? [
               sw(p.supported, "On track"),
@@ -542,6 +497,7 @@ export function BodyView({
   marks,
   focusAreas = false,
   compactControls = false,
+  onMarkPick,
 }: {
   colorOf: (m: FineMuscle) => string | null;
   picked: FineMuscle | null;
@@ -552,6 +508,7 @@ export function BodyView({
   /** Body · Head · Hands · Feet: the camera goes there in one tap (the full-screen views). */
   focusAreas?: boolean;
   compactControls?: boolean;
+  onMarkPick?: (marks:BodyMark[])=>boolean;
   /** the List button (the muscle map's table view); none when not given */
   onList?: () => void;
   preview?: boolean;
@@ -779,6 +736,8 @@ export function BodyView({
             ? "back"
             : "side";
       const [x, y, z] = hit.p;
+      const px=view==="front"?x:view==="back"?400-x:z+205;
+      if(onMarkPick&&marks?.length&&onMarkPick(marksAt(view,px,y,marks)))return;
       const m =
         view === "front"
           ? muscleAt("front", x, y)
@@ -819,7 +778,7 @@ export function BodyView({
   };
 
   if (mode3d === "2d")
-    return <Body2D colorOf={colorOf} picked={picked} onPick={onPick} dark={dark} still={preview} marks={marks} />;
+    return <Body2D colorOf={colorOf} picked={picked} onPick={onPick} dark={dark} still={preview} marks={marks} onMarkPick={onMarkPick} />;
   return (
     <div className="relative" data-body3d={mode3d} data-body-preview={preview ? "" : undefined}>
       <div
@@ -864,7 +823,7 @@ export function BodyView({
       )}
       {!preview && (
       <div className="mt-2 flex items-center gap-2">
-        {compactControls ? <select aria-label="Body orientation" value={snap} onChange={e=>{const v=e.target.value as ViewSnap;setSnap(v);animateTo({yaw:SNAP_YAW[v]});}} className="min-h-10 flex-1 rounded-lg border border-border bg-background px-2.5 text-xs font-medium"><option value="front">Front</option><option value="side">Side</option><option value="back">Back</option></select> : (
+        {compactControls ? <div className="flex flex-1 gap-1 rounded-lg bg-muted/50 p-0.5">{(["front","side","back"] as const).map(v=><button key={v} type="button" aria-pressed={snap===v} onClick={()=>{setSnap(v);animateTo({yaw:SNAP_YAW[v]});}} className={cn("min-h-11 flex-1 rounded-md text-xs capitalize",snap===v?"bg-background font-semibold":"text-muted-foreground")}>{v}</button>)}</div> : (
         <Segmented
           value={snap}
           onChange={(v) => {
@@ -913,6 +872,7 @@ function Body2D({
   dark,
   still = false,
   marks,
+  onMarkPick,
 }: {
   colorOf: (m: FineMuscle) => string | null;
   picked: FineMuscle | null;
@@ -921,6 +881,7 @@ function Body2D({
   /** a small preview: no taps of its own, as tall as its box */
   still?: boolean;
   marks?: BodyMark[];
+  onMarkPick?: (marks:BodyMark[])=>boolean;
 }) {
   const th = BODY_THEME[dark ? "dark" : "light"];
   const markColors = MARK_COLORS[dark ? "dark" : "light"];
@@ -970,7 +931,7 @@ function Body2D({
                     v.parts
                       .filter((p) => (!p.deep || marks.some((m) => m.site === p.site)) && marks.some((m) => m.tone === t && partShowsMark(p, m, true)))
                       .map((p) => (
-                        <path key={`${t}-${p.id}`} d={p.d} fill={`url(#${hatchId}-${t})`} stroke={markColors[t]} strokeWidth={1.8} strokeDasharray={t === "reported" ? "3 2.5" : undefined} pointerEvents="none" data-body-mark={t} />
+                        <path key={`${t}-${p.id}`} d={p.d} fill={`url(#${hatchId}-${t})`} stroke={markColors[t]} strokeWidth={1.8} strokeDasharray={t === "reported" ? "3 2.5" : undefined} pointerEvents={onMarkPick?"visiblePainted":"none"} onClick={onMarkPick?()=>onMarkPick(marks.filter(m=>partShowsMark(p,m,true))):undefined} data-body-mark={t} />
                       )),
                   )}
                 </>
