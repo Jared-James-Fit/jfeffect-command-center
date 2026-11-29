@@ -69,7 +69,7 @@ begin
       end loop;
     end loop;
     update public.nf_forms set settings=settings||'{"dynamic_final_prep":true}'::jsonb,
-      description='Add your recent heavy sets from this prep for each exercise. Singles and rep sets are welcome. Include weight, reps, RPE and video where possible. Add as many as you can.'
+      description='Share at least one recent heavy set for each lift if possible. Singles and rep sets are welcome. Add more if you think they’ll give your coach a better idea of how you lift. Include weight, reps, RPE and video where possible.'
       where id=target.id;
   end loop;
 end $$;
