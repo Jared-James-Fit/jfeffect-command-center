@@ -38,7 +38,7 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'Report not accessible' USING ERRCODE = '42501'; END IF;
   NEW.created_by := auth.uid();
   NEW.created_at := now();
-  NEW.original_report := jsonb_build_object('id',p.id,'region',p.region,'side',p.side,'site',p.site,'symptom',p.symptom,'reported_on',p.reported_on,'reported_at',p.reported_at,'score',p.score,'note',p.note);
+  NEW.original_report := jsonb_build_object('id',p.id,'region',p.region,'side',p.side,'site',p.site,'symptom',to_jsonb(p)->>'symptom','reported_on',p.reported_on,'reported_at',p.reported_at,'score',p.score,'note',p.note);
   IF NEW.status = 'resolved' AND NEW.score IS DISTINCT FROM 0 THEN
     RAISE EXCEPTION 'Resolved requires a self-reported zero pain rating';
   END IF;
