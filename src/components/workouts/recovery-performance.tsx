@@ -298,6 +298,7 @@ export function RecoveryPerformanceSection({
       </div>
       <MuscleMap
         compact read={read} coached={false} credit={credit}
+        regionalResults={results ?? []} start={start} end={today}
         recoveryMap={{ active: recovering, onToggle: setRecovering, data: recovery, loading, colorOf, marks }}
         recoverySummary={
           <button type="button" onClick={onOpenRecovery} className="mx-auto flex min-h-11 flex-col items-center gap-0.5 py-1" data-recovery-open aria-label="Estimated recovery details">
