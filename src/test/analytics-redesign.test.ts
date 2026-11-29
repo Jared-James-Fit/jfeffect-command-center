@@ -923,7 +923,7 @@ describe("interactive recovery map",()=>{
   it("only selects actual reported places, including non-muscle regions",()=>{
     const head=atlasView("front","R").parts.find(p=>p.region==="head"&&!!p.site&&!p.deep);
     expect(head).toBeDefined();
-    if(!head)throw new Error("Missing head atlas part");
+    if(!head || !head.region)throw new Error("Missing head atlas part or region");
     const mark:BodyMark={region:head.region,site:head.site,side:head.side==="L"||head.side==="R"?head.side:null,tone:"general"};
     const matches:BodyMark[][]=[];
     for(let x=head.box.x;x<=head.box.x+head.box.w;x+=Math.max(1,head.box.w/10)){
