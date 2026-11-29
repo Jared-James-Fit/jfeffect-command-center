@@ -57,7 +57,7 @@ describe("quick check-out (review v2)", () => {
     expect(server).toContain('"gte9", "gte7", "gte8"]');
   });
 
-  it("never pre-selects sleep, energy or pain, and says what a quick finish skips", () => {
+  it("requires four explicit answers on both finish and edit, and directs the athlete to missing fields", () => {
     const base = {
       isEdit: false,
       effort: 8,
@@ -66,18 +66,24 @@ describe("quick check-out (review v2)", () => {
       sleepBucket: null,
       recoveryToday: null,
     };
-    expect(checkoutCta(base)).toEqual({ label: "Skip 3 & finish", enabled: true });
-    expect(checkoutCta({ ...base, pain: false, sleepBucket: "7_8" })).toEqual({
-      label: "Skip 1 & finish",
-      enabled: true,
-    });
+    expect(checkoutCta(base)).toEqual({ label: "Answer if anything hurt", enabled: false, missing: "pain" });
+    expect(checkoutCta({ ...base, pain: false })).toMatchObject({ enabled: false, missing: "sleep" });
+    expect(checkoutCta({ ...base, pain: false, sleepBucket: "gte7", recoveryToday: 4 })).toMatchObject({ enabled: false, missing: "sleep" });
+    expect(checkoutCta({ ...base, pain: false, sleepBucket: "7_8" })).toEqual({ label: "Pick your energy", enabled: false, missing: "energy" });
     expect(checkoutCta({ ...base, pain: false, sleepBucket: "7_8", recoveryToday: 4 })).toEqual({
       label: "Done",
       enabled: true,
     });
     expect(checkoutCta({ ...base, effort: null }).enabled).toBe(false);
     expect(checkoutCta({ ...base, pain: true }).enabled).toBe(false);
-    expect(checkoutCta({ ...base, isEdit: true }).label).toBe("Save changes");
+    expect(checkoutCta({ ...base, isEdit: true }).enabled).toBe(false);
+    const full = { ...base, pain: false, sleepBucket: "7_8", recoveryToday: 4 };
+    expect(checkoutCta({ ...full, isEdit: true })).toEqual({ label: "Save changes", enabled: true });
+    for (const isEdit of [false, true]) {
+      for (const key of ["effort", "pain", "sleepBucket", "recoveryToday"] as const) {
+        expect(checkoutCta({ ...full, isEdit, [key]: null }).enabled).toBe(false);
+      }
+    }
     // every place needs a side (where it has one) and a how bad (or Unsure); "somewhere else" needs words.
     // The button says what's left and where it is (never a surprise step after it)
     expect(checkoutCta({ ...base, pain: true, painArea: "Knee (R)", painUnrated: true })).toEqual({ label: "Rate how bad it is", enabled: false, missing: "pain-score" });
@@ -85,13 +91,21 @@ describe("quick check-out (review v2)", () => {
     expect(checkoutCta({ ...base, pain: true, painArea: "Other", painUnnamed: true })).toEqual({ label: "Say where it hurts", enabled: false, missing: "pain-where" });
     expect(checkoutCta({ ...base, effort: null, pain: true, painArea: null })).toMatchObject({ missing: "effort" });
     // a complete pain report is confirmed with the finish
-    expect(checkoutCta({ ...base, pain: true, painArea: "Knee (R)" })).toEqual({ label: "Confirm & finish", enabled: true });
+    expect(checkoutCta({ ...base, pain: true, painArea: "Knee (R)" })).toMatchObject({ enabled: false, missing: "sleep" });
+    expect(checkoutCta({ ...full, pain: true, painArea: "Knee (R)" })).toEqual({ label: "Confirm & finish", enabled: true });
     const editor = readFileSync("src/components/workout/shared/workout-review-editor.tsx", "utf8");
     expect(editor).toContain(
-      "useState<boolean | null>(initial?.submittedAt ? !!initial.pain : null)",
+      "useState<boolean | null>(savedPain)",
     );
     expect(editor).toContain("useState<SleepBucket | null>(initial?.sleepBucket ?? null)");
     expect(editor).toContain("useState<number | null>(initial?.recoveryToday ?? null)");
+    expect(editor).toContain("if (!cta.enabled) throw new Error(cta.label)");
+    for (const field of ["effort", "pain", "sleep", "energy"]) expect(editor).toContain(`data-review-${field}`);
+    const server = readFileSync("src/lib/workout-completion.functions.ts", "utf8");
+    const schema = server.slice(server.indexOf("const ReviewInput ="), server.indexOf("export const submitOrEditReview"));
+    expect(schema).toContain("pain: z.boolean(),");
+    expect(schema).toContain("recoveryToday: z.number().int().min(1).max(5),");
+    expect(schema).toContain('bucket !== "gte7"');
   });
 
   it("opens the recap only after the review sheet has closed, and never on an edit", () => {
