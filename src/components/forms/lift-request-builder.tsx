@@ -43,7 +43,7 @@ export function LiftRequestBuilder({ onClose, onCreated }: { onClose: () => void
   return (
     <Dialog open onOpenChange={v => { if (!v && !busy) onClose(); }}>
       <DialogContent onCloseAutoFocus={e=>e.preventDefault()} className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
-        <DialogHeader><DialogTitle>Request lifts</DialogTitle><DialogDescription>{expandable?"Request recent heavy sets. Athletes can add more whenever needed.":"Choose which lifts you want your athlete to share. They can submit some now and add the rest later."}</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>Request lifts</DialogTitle><DialogDescription>{expandable?"Request recent heavy sets, with more footage when helpful.":"Choose which lifts you want your athlete to share. They can submit some now and add the rest later."}</DialogDescription></DialogHeader>
         <fieldset disabled={busy || !!created.current} className="space-y-3">
           <label className="block space-y-1 text-sm font-medium">Template
             <select className="block h-11 w-full rounded-md border bg-background px-3 text-base" value={template} onChange={e => { const t = e.target.value as LiftRequestTemplate; setTemplate(t); setDraft(makeLiftDraft(t)); setExpanded({}); setCustomize(false); }}>
@@ -85,7 +85,7 @@ export function LiftRequestBuilder({ onClose, onCreated }: { onClose: () => void
           </>}
           <label className="block space-y-1 text-sm font-medium">Instructions the athlete will see<Textarea value={draft.instructions} onChange={e=>setDraft(d=>({...d,instructions:e.target.value}))} placeholder="Explain which lifts you want and why (optional)" maxLength={1500} rows={3}/></label>
         </fieldset>
-        <p className="text-sm text-muted-foreground">{isExpandableFinalPrepDraft(draft) ? "No fixed lift count · Singles and rep sets welcome" : `${count} requested lifts · Athlete can submit some now and add more later`}</p>
+        <p className="text-sm text-muted-foreground">{isExpandableFinalPrepDraft(draft) ? "Aim for one set per lift · More if helpful" : `${count} requested lifts · Athlete can submit some now and add more later`}</p>
         <Button className="h-12 w-full" disabled={busy || !!error} onClick={()=>void save()}>{busy?"Saving…":"Review & send in JF Effect"}</Button>
         <Button variant="outline" className="w-full" disabled={busy||!!error} onClick={async()=>{try{await navigator.clipboard.writeText(liftRequestShareText(draft));toast.success("Request copied. Share it with your athlete outside JF Effect.");}catch{toast.error("Couldn’t copy the request.");}}}><Copy className="mr-2 h-4 w-4"/>Copy request for text or DM</Button>
       </DialogContent>
