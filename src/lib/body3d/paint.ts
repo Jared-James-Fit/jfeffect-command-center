@@ -161,7 +161,7 @@ export function paintMarks(g: CanvasRenderingContext2D, v: AtlasView, marks: Bod
 /** Hit only a reported mark actually covering the tapped anatomical part. */
 export function marksAt(key: ViewKey,x:number,y:number,marks:BodyMark[]):BodyMark[] {
   const parts=atlasView(key,"R").parts.filter(p=>inside([x,y],p.poly));
-  return marks.filter(m=>parts.some(p=>partShowsMark(p,m,key!=="side")));
+  return marks.filter(m=>parts.some(p=>(!p.deep||m.site===p.site)&&partShowsMark(p,m,key!=="side")));
 }
 
 /** The muscle under a point of one view (drawing coordinates), else the nearest within a few units. */
