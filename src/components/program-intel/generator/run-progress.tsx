@@ -20,12 +20,16 @@ export function useRunEta(job: RunJob | null | undefined): RunEta | null {
 
 /** "38% · about 6 min left", or "38% · taking longer than usual". */
 export function etaLine(eta: RunEta): string {
+  if (eta.workerDelayed) return `${eta.pct}% · waiting for the next background check`;
+  if (eta.preparingModel) return `${eta.pct}% · preparing the next step`;
   const unsure = eta.queuedMs != null && !eta.backup ? "waiting on OpenAI" : "taking longer than usual";
   return `${eta.pct}% · ${eta.remainingMs == null ? unsure : `${durationWords(eta.remainingMs)} left`}`;
 }
 
 /** What the model on the step now is doing, in a line (only when there's a model on it). */
 export function stepLine(eta: RunEta): string | null {
+  if (eta.workerDelayed) return "No recent worker update. The job can resume from its saved stage; no need to start again.";
+  if (eta.preparingModel) return "Preparing the model request · no response submitted yet";
   if (!eta.model) return null;
   const name = modelName(eta.model);
   if (eta.queuedMs != null && !eta.backup) return `Waiting for OpenAI to start ${name} · ${elapsedWords(eta.queuedMs)} in their queue`;
