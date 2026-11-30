@@ -51,7 +51,7 @@ describe("Home-gym athlete (4-day strength + hypertrophy, the real test case)", 
     expect(s.weeks).toBe(12);
     expect(s.durationMode).toBe("default");
     expect(s.startDate).toBe("2026-11-09");
-    expect(s.blocks).toEqual([]);
+    expect(s.blocks.map(b => b.weeks)).toEqual([4, 4, 4]);
   });
   it("session length from their logged sessions, within the stated limit", () => {
     expect(intel.ctx.session.observedMedian).toBeGreaterThanOrEqual(50);
@@ -144,7 +144,8 @@ describe("Powerlifter (3 blocks, top sets + back-offs, meet on file, partial RPE
     expect(intel.recommendation.why.weeks?.source).toBe("Goal timeline");
     expect(intel.recommendation.why.weeks?.reason).toMatch(/Nationals \(2027-01-11\) falls in week 10: the program runs to it/);
     // the strategy picks the phases and their lengths around the meet
-    expect(s.blocks).toEqual([]);
+    expect(s.blocks.reduce((n, b) => n + b.weeks, 0)).toBe(10);
+    expect(s.blocks[s.blocks.length - 1]?.name).toContain("taper");
     expect(s.meetDate).toBe(intel.ctx.competition.next!.date);
   });
   it("previous program = the whole meet prep (3 blocks); each lift read on its own", () => {
@@ -179,7 +180,7 @@ describe("Powerlifter (3 blocks, top sets + back-offs, meet on file, partial RPE
     // the 12-week default runs past it
     const long = setupWith(intel, { weeks: 12, durationMode: "default" });
     expect(findConflicts(long, intel.ctx, intel.recommendation.baseline, lookup(intel)).find((x) => x.id === "runs-past-deadline")).toBeTruthy();
-    expect(blockStructure("powerlifting", 6, null)).toHaveLength(1);
+    expect(blockStructure("powerlifting", 6, null).map(b => b.weeks)).toEqual([4, 2]);
   });
 });
 
@@ -267,7 +268,7 @@ const exr = (id: string, name: string, extra: any = {}) => ({ exercise_id: id, e
 describe("Program quality audit and scorecard", () => {
   const intel = buildGeneratorIntel(homeGym());
   // a 4-week program of the coach's own length (the fixture's blocks are 4 weeks)
-  const setup: GenerationSetup = { ...intel.recommendation.setup, weeks: 4, durationMode: "custom" };
+  const setup: GenerationSetup = { ...intel.recommendation.setup, weeks: 4, durationMode: "custom", blocks: blockStructure(intel.recommendation.setup.brain, 4, null) };
   const input = (program: BuiltProgram, extra: any = {}) => ({
     program,
     setup,

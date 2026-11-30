@@ -15,7 +15,7 @@ import type { BuiltBlock, Strategy } from "./generator-schemas";
 import type { CatalogExercise } from "./next-program";
 import type { GenerationSetup } from "./recommend";
 
-export const PIPELINE_PROMPT_VERSION = 13;
+export const PIPELINE_PROMPT_VERSION = 14;
 
 const EVIDENCE_RULES = `Evidence rules:
 - Facts about the past come only from the brief. Copy numbers exactly as they appear there (week labels like "B1·W2", exercises, loads, reps, RPE, percentages). Never compute, estimate or invent a past result.
@@ -42,7 +42,7 @@ const PROGRAMMING_RULES = `Programming rules:
 - The brief's "Athlete development" section is the measured read of how this athlete develops: their training age and rate of progress, strength against bodyweight and bodyweight phase, weight class, plateaus, adherence, fatigue, and progress / hold / back off for each exercise. The cycle's progression model, starting prescriptions and volume follow it.
 
 - Length and timeline (the brief's "Program length and timeline"): write exactly the setup's weeks, every week fully prescribed. These weeks are the current horizon, not the whole goal: the long-term timeline (a meet or test months away, a long-term goal) decides what these weeks must build and leave the athlete ready for, but never squeeze a long-term goal into them. Peak and taper only when this program ends at the deadline, timed so the deadline falls in its last week; otherwise build what the next phase needs.
-- Block structure is yours to decide for this athlete unless the coach set blocks in the setup: how many blocks (up to 12 weeks each), how long, and what each emphasizes (accumulation, intensification, hypertrophy, strength, rising specificity, peaking). Base it on their training age, recovery, adherence, volume tolerance, how they responded to past block lengths, and the timeline; never equal 4-week blocks by habit. Plan a lighter week only where fatigue, their history or the timeline calls for one, or write a deload rule that triggers on fatigue (e.g. top-set RPE up 1+ at the same load two sessions running); never a deload every 4th week by default.
+- Use the setup’s block lengths (normally four weeks each, with competition-specific exceptions); if the coach selected automatic blocks instead, decide their number and length from the athlete’s response and timeline. Name and individualize each block’s objective, emphasis, progression and recovery according to training age, adherence, volume tolerance, previous outcomes and the goal. Plan a lighter week only where fatigue, their history or the timeline calls for one, or write a deload rule that triggers on fatigue (e.g. top-set RPE up 1+ at the same load two sessions running); never a deload every 4th week by default.
 - Continuity: this program follows the one before it. Keep the exercises and structures that progressed, start loads from where the last program finished (the load references), carry the previous roadmap forward (or say why it changed), and don't reset progressions; change only what the records say isn't working.
 
 ${ACCESSORY_FLOW_RULES}

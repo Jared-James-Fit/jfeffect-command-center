@@ -57,7 +57,7 @@ export function AthleteSnapshot({ intel }: { intel: GeneratorIntel }) {
   if (intel.firstProgram)
     return (
       <Card className="space-y-2 p-4" data-workflow-section="overview" data-testid="gen-athlete-overview">
-        <h2 className="text-base font-semibold">Athlete overview</h2>
+        <h2 className="text-base font-semibold">Athlete setup</h2>
         <p className="text-[13px] text-muted-foreground">Starting from their setup: nothing logged yet. The next program is built from what they log.</p>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Stat label="Program type" value={BRAIN_LABEL[intel.brain]} sub={intel.brainSource === "auto" ? "from their goal" : "set by you"} />
@@ -71,13 +71,13 @@ export function AthleteSnapshot({ intel }: { intel: GeneratorIntel }) {
   return (
     <Card className="space-y-4 p-4" data-workflow-section="overview" data-testid="gen-athlete-overview">
       <div>
-        <h2 className="text-base font-semibold">Athlete overview</h2>
-        <p className="truncate text-xs text-muted-foreground">{BRAIN_LABEL[intel.brain]} · {intel.prev ? `last program: ${intel.prevLabel}` : "full history"}</p>
+        <h2 className="text-base font-semibold">Athlete setup</h2>
+        <p className="text-xs text-muted-foreground">{BRAIN_LABEL[intel.brain]} · {intel.prev ? `last program: ${intel.prevLabel}` : "full history"}</p>
       </div>
       <div className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
         <Stat label="Workouts trained" value={adherence != null ? `${adherence}%` : "—"} sub={c.dueDays ? `${trained} of ${c.dueDays}` : null} warn={adherence != null && adherence < 80} />
         <Stat label="Sets done" value={setsPct != null ? `${setsPct}%` : "—"} sub={c.prescribedSetsDue ? `${c.completedSets} of ${c.prescribedSetsDue}` : null} />
-        <Stat label="Session length" value={ctx.session.observedMedian != null ? `${ctx.session.observedMedian} min` : "—"} sub={lim.minutes ? `limit ${lim.short}` : "no limit on file"} warn={sessionOver} />
+        <Stat label="Median session" value={ctx.session.observedMedian != null ? `${ctx.session.observedMedian} min` : "—"} sub={lim.minutes ? `limit ${lim.short}` : "no limit on file"} warn={sessionOver} />
         <Stat
           label="Bodyweight"
           value={ctx.profile.bodyweightKg != null ? fmtLoad(ctx.profile.bodyweightKg, u) : "—"}
@@ -85,10 +85,11 @@ export function AthleteSnapshot({ intel }: { intel: GeneratorIntel }) {
         />
       </div>
 
+      <details className="space-y-3 border-t border-border pt-3"><summary className="cursor-pointer text-sm font-medium">Training trends & workload</summary>
       {/* the last 12 weeks, a column a week */}
       <div className="space-y-1.5" data-adherence-heatmap>
         <div className="flex items-baseline justify-between text-xs">
-          <span className="font-medium">Last 12 weeks</span>
+          <span className="font-medium">Last 12 calendar weeks (all history)</span>
           <span className="text-muted-foreground">{done} trained · {missed} missed</span>
         </div>
         <div className="flex gap-1">
@@ -162,6 +163,7 @@ export function AthleteSnapshot({ intel }: { intel: GeneratorIntel }) {
           </div>
         </div>
       )}
+      </details>
     </Card>
   );
 }

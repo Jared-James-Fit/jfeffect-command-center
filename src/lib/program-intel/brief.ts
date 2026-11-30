@@ -89,11 +89,11 @@ const FIELD_LABEL: Partial<Record<SetupField, string>> = {
   newCircumstances: "New circumstances",
 };
 
-export function setupText(s: GenerationSetup): string {
+export function setupText(s: GenerationSetup, edited: SetupField[] = []): string {
   const v = (k: SetupField): string => {
     const x = s[k] as unknown;
     if (k === "brain") return BRAIN_LABEL[s.brain];
-    if (k === "blocks") return s.blocks.length ? s.blocks.map((b) => `${b.name} (${b.weeks} wk): ${b.objective}`).join(" | ") + " (set by the coach: keep them)" : "yours to decide (phases, block lengths, lighter weeks)";
+    if (k === "blocks") return s.blocks.length ? s.blocks.map((b) => `${b.name} (${b.weeks} wk): ${b.objective}`).join(" | ") + (edited.includes("blocks") ? " (set by the coach: keep them)" : " (recommended block lengths; choose individual phase names, objectives and progression)") : "yours to decide (phases, block lengths, lighter weeks)";
     if (k === "durationMode") return s.durationMode === "goal" ? "the goal timeline" : s.durationMode === "custom" ? "the coach (their own number of weeks)" : "the 12-week default";
     if (k === "equipment") return `${s.equipment.location ?? "—"}: ${s.equipment.items.map((i) => EQUIPMENT_LABEL[i]).join(", ") || "unknown"}${s.equipment.cableStations ? ` · ${s.equipment.cableStations} cable column(s)` : ""}${s.equipment.notes ? ` · ${s.equipment.notes}` : ""} (${s.equipment.confidence})`;
     if (k === "frequency") return s.frequency.map((f) => `${f.target} ${f.perWeek}×/wk`).join(", ");
@@ -209,7 +209,7 @@ export function buildBrief(intel: GeneratorIntel, x: { setup: GenerationSetup; e
   add(
     "setup",
     intel.firstProgram ? "First program setup (approved by the coach)" : "Next program setup (approved by the coach)",
-    [setupText(x.setup), editedLines.length ? `\nChanged by the coach (these are requirements; honor them and adapt everything else around them):\n${editedLines.join("\n")}` : "\nThe coach accepted the recommended setup.", x.redistribution ? `\nWorkload redistribution (days changed):\n${list(x.redistribution.lines)}` : ""].join("\n"),
+    [setupText(x.setup, x.edited), editedLines.length ? `\nChanged by the coach (these are requirements; honor them and adapt everything else around them):\n${editedLines.join("\n")}` : "\nThe coach accepted the recommended setup.", x.redistribution ? `\nWorkload redistribution (days changed):\n${list(x.redistribution.lines)}` : ""].join("\n"),
   );
   // the horizon written now vs the longer timeline, and the road the last program was on (continuity)
   const goal = ctx.goals.longTerm;

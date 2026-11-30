@@ -4,7 +4,7 @@ import { buildBrief } from "@/lib/program-intel/brief";
 import { experienceLevel, goalBrain, setupNotes, startingDose } from "@/lib/program-intel/first-program";
 import { constructSystemPrompt, FIRST_PROGRAM_RULES, PIPELINE_PROMPT_VERSION, strategySystemPrompt, strategyUserPrompt } from "@/lib/program-intel/generator-prompts";
 import { buildGeneratorIntel } from "@/lib/program-intel/intelligence";
-import { findConflicts, redistribution } from "@/lib/program-intel/recommend";
+import { blockStructure, findConflicts, redistribution } from "@/lib/program-intel/recommend";
 import type { IntelRecords, RawGoals } from "@/lib/program-intel/types";
 import { buildRecords, HOME_EXERCISES, homeGym } from "./program-intel-scenarios";
 
@@ -167,7 +167,7 @@ describe("what the AI is told for a first program", () => {
   });
 
   it("the prompts: first-program rules only for a first program; the coach's notes are followed either way", () => {
-    expect(PIPELINE_PROMPT_VERSION).toBe(13);
+    expect(PIPELINE_PROMPT_VERSION).toBe(14);
     const first = strategySystemPrompt("bodybuilding", { first: true });
     expect(first).toContain(FIRST_PROGRAM_RULES);
     expect(first).toContain('"previous_program" is { "intent": "None: first program", "outcome": "None" }');
@@ -200,7 +200,8 @@ describe("the screens", () => {
     // Nov 23 2026: the instructions are the page's first section (typed or spoken to Cleo), never folded away
     const ws = readFileSync("src/components/program-intel/generator/workstation.tsx", "utf8");
     expect(ws).toContain('onChange={(v) => change("coachNotes", v)}');
-    expect(ws.indexOf("<CoachDirectionCard")).toBeLessThan(ws.indexOf("<SetupSummary"));
+    expect(ws.indexOf("<SetupSummary")).toBeLessThan(ws.indexOf("<CoachDirectionCard"));
+    expect(ws.indexOf("<CoachDirectionCard")).toBeLessThan(ws.indexOf("<InsightList"));
     expect(ws).toContain('{intel.firstProgram ? "Generate their first program" : "Generate the next program"}');
     expect(readFileSync("src/components/program-intel/workflow/coach-direction.tsx", "utf8")).toContain('data-testid="gen-notes"');
   });
@@ -218,5 +219,23 @@ describe("the screens", () => {
     const d = startingDose({ brain: "powerlifting", level: "advanced", days: 4, liftingMinutes: 90, priorities: [], maxesOnFile: false });
     expect(d.frequency.find((f) => f.target === "Bench")?.perWeek).toBe(3);
     expect(d.volume.some((v) => v.target === "Chest")).toBe(false);
+  });
+});
+
+describe("default block structure", () => {
+  it("uses three four-week blocks for a normal 12-week program", () => {
+    for (const brain of ["bodybuilding", "powerlifting", "powerbuilding", "general_strength", "general_fitness", "hybrid", "other"] as const) {
+      expect(blockStructure(brain, 12, null).map(b => b.weeks)).toEqual([4, 4, 4]);
+    }
+    const intel = buildGeneratorIntel(newClient({}));
+    expect(intel.recommendation.setup.weeks).toBe(12);
+    expect(intel.recommendation.setup.blocks.map(b => b.weeks)).toEqual([4, 4, 4]);
+  });
+  it("fits custom durations and preserves the meet-specific taper", () => {
+    expect(blockStructure("bodybuilding", 10, null).map(b => b.weeks)).toEqual([4, 4, 2]);
+    expect(blockStructure("bodybuilding", 24, null).map(b => b.weeks)).toEqual([4, 4, 4, 4, 4, 4]);
+    const prep = blockStructure("powerlifting", 12, 12);
+    expect(prep.reduce((n, b) => n + b.weeks, 0)).toBe(12);
+    expect(prep.at(-1)?.name).toContain("taper");
   });
 });
