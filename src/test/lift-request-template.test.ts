@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { makeLiftDraft, liftRequestCount, liftRequestQuestions, validateLiftDraft, liftRequestHint, LIFT_REQUEST_GUIDANCE, FINAL_PREP_INSTRUCTIONS, liftRequestInstructions, liftRequestShareText, finalPrepView, materializeExpandableFinalPrep, isExpandableFinalPrepDraft, visibleFinalPrepItems } from "@/lib/lift-request-template";
 const ids = () => { let i=0; return ()=>String(++i); };
@@ -94,5 +95,16 @@ describe("expandable final prep",()=>{
     expect(view?.hidden.size).toBe(0);
     draft.groups[0].items[0].title="My heavy set";
     expect(materializeExpandableFinalPrep(draft)).toBe(draft);
+  });
+});
+
+describe("final prep messenger count",()=>{
+  it("uses the same final prep view as the form and never shows capacity as the target",()=>{
+    const card=readFileSync("src/components/messages/messenger-checkin-card.tsx","utf8");
+    expect(card).toContain("const prepView=finalPrepView(form,");
+    expect(card).toContain("!prepView?.hidden.has(q.id)");
+    expect(card).toContain("expandable:!!prepView");
+    expect(card).toContain('status.liftProgress.done===1?"lift":"lifts"');
+    expect(card).toContain('} added` : `${status.liftProgress.done} of ${status.liftProgress.total} lifts provided');
   });
 });
