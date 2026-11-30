@@ -19,8 +19,8 @@ import { StoryCommentsPeek, useStoryCommentsLive } from "@/components/community/
 import { LessonStoryFrame } from "@/components/community/lesson-card";
 import { StorySticker } from "@/components/community/story-sticker";
 import { InlineFollow } from "@/components/community/follow-button";
-import { STORY_DEVICE_INSETS, extraLesson, hookLine, stickerSpot, storyFrameLayout } from "@/lib/lessons";
-import { storyFrameDurationMs } from "@/lib/story-playback";
+import { STORY_DEVICE_INSETS, stickerSpot, storyFrameLayout } from "@/lib/lessons";
+import { STORY_STATIC_DURATION_MS } from "@/lib/story-playback";
 import { PostStickerEditor } from "@/components/community/sticker-editor";
 import { openStoryReply, openStoryShare, useStoryShareReady } from "@/lib/story-reply";
 import { useClientImpersonation, usePortalUserId } from "@/lib/client-impersonation";
@@ -369,12 +369,6 @@ function StoryViewer({
   // the live copy (reactions land on it while it's showing)
   const post = item ? posts.find((p) => p.id === item.id) ?? item : null;
   const frameKey = post?.id;
-  const frameKind = post ? storyFrameKind(post) : "media";
-  const lesson = post && frameKind === "lesson" ? extraLesson(post) : null;
-  const readingText = lesson
-    ? [lesson.title, post?.sticker && lesson.visual ? "" : hookLine(post?.caption)].join(" ")
-    : post && frameKind === "words" ? storyWords(post).text : "";
-  const frameMs = storyFrameDurationMs(frameKind, readingText);
   const [paused, setPaused] = useState(false);
   const [progress, setProgress] = useState(0);
   // A clip's own length runs its bar (and it moves on when the clip ends); one that won't play falls back to the clock.
@@ -530,12 +524,12 @@ function StoryViewer({
     const tick = (t: number) => {
       const dt = t - last;
       last = t;
-      if (!document.hidden) setProgress((p) => Math.min(1, p + dt / frameMs));
+      if (!document.hidden) setProgress((p) => Math.min(1, p + dt / STORY_STATIC_DURATION_MS));
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [frameKey, paused, end, waiting, clipDrives, frameMs]);
+  }, [frameKey, paused, end, waiting, clipDrives]);
   useEffect(() => {
     if (progress >= 1 && !end) next();
     // eslint-disable-next-line react-hooks/exhaustive-deps
