@@ -54,6 +54,17 @@ async function assertCoach(ctx: { supabase: unknown; userId: string }, clientId:
   return "coach";
 }
 
+/** Coach-scoped preflight: never reads or returns private client records. */
+export const programIntelAiAccessFn = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) => z.object({ clientId: z.string().uuid() }).parse(d))
+  .handler(async ({ data, context }) => {
+    await assertCoach(context, data.clientId);
+    const { clientAllowsAi } = await import("@/lib/ai-consent/consent.server");
+    const access = await clientAllowsAi(data.clientId);
+    return { allowed: access.ok };
+  });
+
 export const queueIntelJobFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => queueSchema.parse(d))

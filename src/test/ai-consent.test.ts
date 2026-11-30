@@ -91,6 +91,20 @@ describe("AI consent is enforced on the server before data reaches a model", () 
     for (const [p, needle] of gated) expect(src(p), `${p} → ${needle}`).toContain(needle);
   });
 
+  it("checks client-record AI availability before the program builder offers a run", () => {
+    const server = src("src/lib/program-intel/intel.functions.ts");
+    const preflight = server.slice(server.indexOf("export const programIntelAiAccessFn"), server.indexOf("export const queueIntelJobFn"));
+    expect(preflight).toContain("await assertCoach(context, data.clientId)");
+    expect(preflight).toContain("clientAllowsAi(data.clientId)");
+    expect(preflight).toContain("return { allowed: access.ok }");
+    const ui = src("src/components/program-intel/generator/workstation.tsx");
+    expect(ui).toContain("checkAiAccess({ data: { clientId } })");
+    expect(ui).toContain("access.data?.allowed === false");
+    expect(ui).toContain('stage === "setup" && !recordAccessLimited');
+    expect(ui).toContain("qc.setQueryData(accessKey, { allowed: false })");
+    expect(ui).toContain('search: { tab: "programs", new: 1 }');
+  });
+
   it("fails closed and is written only by the person", () => {
     const server = src("src/lib/ai-consent/consent.server.ts");
     expect(server).toMatch(/if \(error\) \{[\s\S]*?return false;/);

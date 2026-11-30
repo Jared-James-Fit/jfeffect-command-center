@@ -23,7 +23,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ErrorState } from "@/components/loading";
 import { useServerFn } from "@tanstack/react-start";
 import { useNavigate } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, FilePlus2, ListChecks, Loader2, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/app-shell";
@@ -32,7 +32,7 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/lib/auth";
-import { assignIntelDraftFn, discardIntelDraftFn, queueIntelJobFn, renameIntelProgramFn, retryIntelJobFn } from "@/lib/program-intel/intel.functions";
+import { assignIntelDraftFn, discardIntelDraftFn, queueIntelJobFn, programIntelAiAccessFn, renameIntelProgramFn, retryIntelJobFn } from "@/lib/program-intel/intel.functions";
 import { generatedProgramOutcomes } from "@/lib/program-intel/outcomes";
 import { findConflicts, horizonFor, redistribution, type GenerationSetup, type SetupField } from "@/lib/program-intel/recommend";
 import { DEFAULT_PROGRAM_WEEKS, MAX_PROGRAM_WEEKS } from "@/lib/program-intel/horizon";
@@ -90,8 +90,16 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
   editedRef.current = edited;
   const [privacySafe, setPrivacySafe] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [recordAccessLimited, setRecordAccessLimited] = useState(false);
-  useEffect(() => { setRecordAccessLimited(false); }, [clientId]);
+  const checkAiAccess = useServerFn(programIntelAiAccessFn);
+  const accessKey = ["program-intel-ai-access", clientId] as const;
+  const access = useQuery({
+    queryKey: accessKey,
+    queryFn: () => checkAiAccess({ data: { clientId } }),
+    enabled: !viewOnly && !!clientId,
+    staleTime: 0,
+  });
+  const recordAccessLimited = access.data?.allowed === false;
+  const openGeneralProgram = () => navigate({ to: "/admin/programming", search: { tab: "programs", new: 1 } as any });
   const [equipmentOpen, setEquipmentOpen] = useState(false);
   const [inspecting, setInspecting] = useState<IntelJob | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
@@ -261,8 +269,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
     } catch (e: any) {
       const message = e?.message ?? "That didn't work";
       if (isCoachConsentMessage(message)) {
-        setRecordAccessLimited(true);
-        toast.info("Client-record AI is unavailable. Your instructions are still saved.");
+        qc.setQueryData(accessKey, { allowed: false });
       } else {
         toast.error(message);
       }
@@ -325,7 +332,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
               ? "strategy_error"
               : "setup";
   const directionJob = activeGenerate ?? activeStrategy;
-  const sendInfo = setup ? directionSend({ stage: directionStage, notes: setup.coachNotes, used: runInstructions(directionJob), blocked: blockers.length > 0, cleo }) : null;
+  const sendInfo = recordAccessLimited ? { action: null, label: "", hint: "Your notes stay here. Use the general program builder without client records." } : setup ? directionSend({ stage: directionStage, notes: setup.coachNotes, used: runInstructions(directionJob), blocked: blockers.length > 0, cleo }) : null;
   const strategyStale = !!activeStrategy && activeStrategy.status === "ready" && !!setup?.coachNotes.trim() && !sameInstructions(setup.coachNotes, runInstructions(activeStrategy));
   const toRun = () => window.setTimeout(() => generateRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 150);
   const rewriteStrategy = (ok = "Writing a new strategy") =>
@@ -396,7 +403,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
               clientId={clientId}
               value={setup.coachNotes}
               onChange={(v) => change("coachNotes", v)}
-              onAdjustCurrent={intel.ctx.previous || intel.ctx.schedule.currentEnd ? (text) => setAdjust(text) : undefined}
+              onAdjustCurrent={!recordAccessLimited && (intel.ctx.previous || intel.ctx.schedule.currentEnd) ? (text) => setAdjust(text) : undefined}
               send={sendInfo}
               sending={busy}
               onSend={() => void sendDirection()}
@@ -407,11 +414,11 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
                 <p className="text-sm font-semibold">Keep building without client records</p>
                 <p className="text-xs text-muted-foreground">Your instructions are saved here. You can build a general program without sending this client’s records to AI. Review and assign it yourself when ready.</p>
                 {canInspect && (
-                  <Button variant="outline" className="h-11 w-full" onClick={() => navigate({ to: "/admin/programming", search: { tab: "programs", new: 1 } as any })}>
+                  <Button variant="outline" className="h-11 w-full" onClick={openGeneralProgram}>
                     <FilePlus2 className="mr-2 h-4 w-4" /> Create a general program
                   </Button>
                 )}
-                <Button variant="ghost" className="h-10 w-full" onClick={() => setRecordAccessLimited(false)}>Back to setup</Button>
+                <Button variant="ghost" className="h-9 w-full text-xs text-muted-foreground" disabled={access.isFetching} onClick={() => void access.refetch()}>Refresh client-record access</Button>
               </Card>
             )}
 
@@ -439,7 +446,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
                     </li>
                   ))}
                 </ol>
-                {stage === "setup" && (
+                {stage === "setup" && !recordAccessLimited && (
                   <>
                     {/* Until the runs on file are known, Generate waits: a failed read would hide a draft that's already there */}
                     {jobs.isError && !jobs.data && (
@@ -459,12 +466,13 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
                     </p>
                   </>
                 )}
+                {stage === "setup" && recordAccessLimited && canInspect && <Button className="h-11 w-full" onClick={openGeneralProgram}><FilePlus2 className="mr-2 h-4 w-4" /> Create a general program</Button>}
                 {stage === "review" && <p className="text-xs text-muted-foreground">Open it in the builder to run Program Check (quick polish or a deep review) before you assign it.</p>}
-                <label className="flex items-start gap-2 text-xs text-muted-foreground">
+                {!recordAccessLimited && <label className="flex items-start gap-2 text-xs text-muted-foreground">
                   <Switch checked={privacySafe} onCheckedChange={setPrivacySafe} aria-label="Privacy-safe" />
                   <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   <span>Remove identifying details: the program writer still uses training data, so client AI permission is still required.</span>
-                </label>
+                </label>}
               </Card>
 
               {activeGenerate && (running(activeGenerate) || activeGenerate.status === "error") && (
