@@ -43,8 +43,8 @@ const HANDOVER_MS = 6_000;
 export const HEDGE_AFTER_MS: Partial<Record<EtaStep, number>> = {
   strategy: 15 * 60_000,
   construct: 6 * 60_000,
-  repair: 6 * 60_000,
-  review: 5 * 60_000,
+  repair: 90_000,
+  review: 90_000,
 };
 
 /**
