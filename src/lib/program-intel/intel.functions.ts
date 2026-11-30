@@ -32,6 +32,7 @@ const queueSchema = z
       .object({
         /** the setup the coach approved (Generate Next Program) */
         setup: setupSchema.optional(),
+        engine: z.literal("history").optional(),
         /** which setup fields the coach changed from the recommendation */
         edited: z.array(z.string().max(40)).max(40).optional(),
         /** a strategy the coach approved (skips the strategy stage) */
@@ -43,7 +44,8 @@ const queueSchema = z
       .default({}),
     privacySafe: z.boolean().default(false),
   })
-  .refine((d) => d.kind === "interpret" || !!d.options.setup, { message: "A setup is required to generate" });
+  .refine((d) => d.kind === "interpret" || !!d.options.setup, { message: "A setup is required to generate" })
+  .refine((d) => !d.options.engine || (d.kind === "generate" && d.scope.kind === "history" && !d.options.strategy && !d.options.strategyJobId), { message: "History continuation requires a fresh generation run" });
 
 async function assertCoach(ctx: { supabase: unknown; userId: string }, clientId: string): Promise<"admin" | "coach"> {
   const db = ctx.supabase as any;
@@ -71,7 +73,7 @@ export const queueIntelJobFn = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     await assertCoach(context, data.clientId);
     // their records go to OpenAI: only with the client's permission (5.1.2(i), src/lib/ai-consent)
-    await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(data.clientId);
+    if (data.options.engine !== "history") await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(data.clientId);
     // one run at a time per client: a second tap, a second device or a strategy beside a build
     // gets the run already going (the worker keeps any run of the last 2 days alive or stops it
     // with Try again, jobs.server.ts), never a second generation writing alongside it
@@ -111,11 +113,11 @@ export const retryIntelJobFn = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => z.object({ jobId: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
     const sb = context.supabase as any;
-    const { data: job } = await sb.from("program_intel_jobs").select("id, client_id, status").eq("id", data.jobId).maybeSingle();
+    const { data: job } = await sb.from("program_intel_jobs").select("id, client_id, status, kind, options").eq("id", data.jobId).maybeSingle();
     if (!job) throw new Error("That run wasn't found.");
     await assertCoach(context, job.client_id);
     if (job.status !== "error") throw new Error("Only a failed run can be retried.");
-    await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(job.client_id);
+    if (!(job.kind === "generate" && job.options?.engine === "history")) await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(job.client_id);
     // it picks up at the stage that failed
     const { error } = await sb.from("program_intel_jobs").update({ status: "pending", attempts: 0 }).eq("id", job.id);
     if (error) throw new Error(error.message);
