@@ -630,6 +630,8 @@ export async function runPipelineStage(admin: Db, job: any): Promise<"next" | "d
       const bi = queue[0];
       if (bi != null) {
         const issues: string[] = result.audit?.repairs?.[bi] ?? [];
+        stages = setStage(stages, "audit", "running", `Repair round ${result.repairRound ?? 1}: block ${bi + 1} of ${result.blocks.length} · ${queue.length} remaining`);
+        await save(admin, job.id, { progress: { ...meta, stages, current: "repair" } });
         let answer: {value: BuiltBlock; issues: string[]};
         try { answer = await askChecked<BuiltBlock>(admin, job, result, "repair", `repair:block ${bi + 1}:${result.repairRound ?? 1}`, constructSystemPrompt(brain, { first: !!ctxRow.first_program }), repairUserPrompt({ block: result.blocks[bi], blockIndex: bi, issues, setup, athleteCatalog: athlete, libraryCatalog: library, catalogText, equipmentRules: ai.equipment_rules ?? [] }), builtBlockSchema, (v) => blockIssues(v, { weeks: result.blocks[bi].weeks, days: setup.daysPerWeek }));
           if (answer.issues.length) throw new Error("Repair did not preserve the required block structure.");
@@ -653,7 +655,7 @@ export async function runPipelineStage(admin: Db, job: any): Promise<"next" | "d
       }
       result.repairQueue = queue.slice(1);
       const next = result.repairQueue.length ? "repair" : "audit";
-      await save(admin, job.id, { result, stage: next, progress: { ...meta, stages: setStage(stages, "audit", "running", `Repairing block ${(bi ?? 0) + 1}`), current: next } });
+      await save(admin, job.id, { result, stage: next, progress: { ...meta, stages: setStage(stages, "audit", "running", result.repairQueue.length ? `Repair round ${result.repairRound ?? 1}: ${result.repairQueue.length} block(s) remaining` : "Rechecking repaired blocks"), current: next } });
       return "next";
     }
     const program: BuiltProgram = {
