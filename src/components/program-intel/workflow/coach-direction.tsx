@@ -34,7 +34,7 @@ export function clearDirectionDraft(clientId: string) {
   }
 }
 
-export function CoachDirectionCard({ intel, clientId, value, onChange, onAdjustCurrent, send, sending, onSend }: {
+export function CoachDirectionCard({ intel, clientId, value, onChange, onAdjustCurrent, send, sending, onSend, primary, options }: {
   intel: GeneratorIntel;
   clientId: string;
   value: string;
@@ -45,6 +45,9 @@ export function CoachDirectionCard({ intel, clientId, value, onChange, onAdjustC
   send?: DirectionSend | null;
   sending?: boolean;
   onSend?: () => void;
+  /** Initial build action, shared with the mobile dock. Visible even with empty notes. */
+  primary?: { label: string; disabled: boolean; onClick: () => void };
+  options?: React.ReactNode;
 }) {
   const cleo = useCleoAccess();
   const valueRef = useRef(value);
@@ -64,6 +67,8 @@ export function CoachDirectionCard({ intel, clientId, value, onChange, onAdjustC
   }, [value, clientId]);
   const canSend = !!send?.action && !!onSend && !sending && !voice.recording;
   const submit = () => {
+    if (voice.recording || sending) return;
+    if (primary) { if (!primary.disabled) primary.onClick(); return; }
     if (canSend) onSend!();
   };
   const setupSaid = intel.ctx.goals.notes;
@@ -78,7 +83,7 @@ export function CoachDirectionCard({ intel, clientId, value, onChange, onAdjustC
           </p>
         </div>
       </div>
-      {setupSaid && <p className="rounded-lg bg-muted px-3 py-2 text-[13px]"><span className="font-medium">They said at setup:</span> "{setupSaid}"</p>}
+      {setupSaid && <details className="text-xs text-muted-foreground"><summary className="min-h-11 cursor-pointer py-3">Client setup notes</summary><p className="break-words pb-2">{setupSaid}</p></details>}
       <div className="relative">
         <AutoGrowTextarea
           value={value}
@@ -106,7 +111,9 @@ export function CoachDirectionCard({ intel, clientId, value, onChange, onAdjustC
         <p className="text-xs text-muted-foreground" data-direction-hint>
           {send?.hint ?? (value.trim() ? "Used when you generate the next program below." : "Optional: the recommended setup works without it.")} {value.length > 1600 && <span className="tabular-nums">{value.length}/2000</span>}
         </p>
-        {(send?.action || (onAdjustCurrent && value.trim())) && (
+        {primary && <Button className="min-h-12 w-full whitespace-normal" disabled={primary.disabled || !!sending || voice.recording} onClick={submit} data-testid="gen-fast" data-direction-send="generate">{sending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ArrowUp className="mr-2 h-4 w-4" />}{primary.label}</Button>}
+        {options}
+        {!primary && (send?.action || (onAdjustCurrent && value.trim())) && (
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
             {onAdjustCurrent && value.trim() && (
               <Button size="sm" variant="ghost" className="min-h-11 whitespace-normal text-muted-foreground sm:mr-auto" onClick={() => onAdjustCurrent(value.trim())} data-direction-adjust-current>
