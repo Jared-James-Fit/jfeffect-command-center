@@ -83,7 +83,7 @@ export function QuickSellSheet({ open, onOpenChange, clientId, clientName }: Pro
   });
 
   const products = ((data?.items ?? []) as any[])
-    .filter((p) => p.status === "Active" && p.active && (p.payment_link_url || p.stripe_price_id))
+    .filter((p) => p.status === "Active" && p.active && !p.archived && !p.is_one_off && (p.payment_link_url || p.stripe_price_id))
     .filter((p) => {
       if (!search.trim()) return true;
       const q = search.toLowerCase();
@@ -141,6 +141,8 @@ export function QuickSellSheet({ open, onOpenChange, clientId, clientName }: Pro
       );
       let purchase: { id: string } | null = reusable ? { id: reusable.id } : null;
       if (!purchase) {
+        const count = Number(String(product.payment_structure ?? "").match(/(\d+)\s+payments?\b/i)?.[1] ?? 0);
+        const unit = Number(product.price_cents) / 100;
         const { data: inserted, error: pErr } = await supabase
           .from("purchase_records")
           .insert({
@@ -148,7 +150,16 @@ export function QuickSellSheet({ open, onOpenChange, clientId, clientName }: Pro
             offer_id: product.id,
             offer_name: product.name,
             payment_structure: product.payment_structure ?? null,
-            full_payable_amount: product.price_cents / 100,
+            full_payable_amount: unit * Math.max(count, 1),
+            number_of_payments: count > 1 ? count : null,
+            installment_amount: count > 1 ? unit : null,
+            payment_frequency: product.payment_structure ?? null,
+            is_recurring: product.mode === "subscription",
+            is_fixed_term_commitment: count > 1,
+            sessions_purchased: product.sessions_included ?? 0,
+            package_tracking_enabled: Number(product.sessions_included ?? 0) > 0,
+            session_fulfillment: product.session_fulfillment ?? "first_payment",
+            session_length_minutes: product.session_length_minutes ?? null,
             currency: product.currency?.toUpperCase() ?? "CAD",
             stripe_price_id: product.stripe_price_id ?? null,
             stripe_product_id: product.stripe_product_id ?? null,
@@ -177,6 +188,7 @@ export function QuickSellSheet({ open, onOpenChange, clientId, clientName }: Pro
       const chat = await autoMessageClientAboutPurchase(autoMessageFn as any, purchase!.id);
 
       qc.invalidateQueries({ queryKey: ["coaching-products"] });
+      qc.invalidateQueries({ queryKey: ["coaching-product-assignments"] });
       qc.invalidateQueries({ queryKey: ["client-purchases", clientId] });
 
       try { await navigator.clipboard.writeText(res.url); } catch {}
