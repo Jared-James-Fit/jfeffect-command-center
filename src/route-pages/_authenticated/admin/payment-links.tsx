@@ -348,7 +348,7 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
   const [viewClients, setViewClients] = useState<Product | null>(null);
   const [clientSearch, setClientSearch] = useState("");
   const [bulkBusy, setBulkBusy] = useState(false);
-  const assignmentsQ = useQuery({ queryKey: ["coaching-product-assignments"], queryFn: () => assignmentsFn() });
+  const assignmentsQ = useQuery({ queryKey: ["coaching-product-assignments"], queryFn: () => assignmentsFn(), staleTime: 0, refetchOnMount: "always" });
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
 
@@ -419,7 +419,7 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
       name: rows[0].clients?.full_name ?? "Unknown client",
       email: rows[0].clients?.email ?? "",
       rows: [...rows].sort((a,b) => String(b.assigned_at ?? "").localeCompare(String(a.assigned_at ?? ""))),
-      active: rows.some(r => !r.archived_at && ["active", "ending soon"].includes(String(r.service_status || r.status || "").toLowerCase())),
+      active: rows.some(r => !r.archived_at && !["voided", "refunded", "cancelled", "canceled"].includes(String(r.payment_status || "").toLowerCase()) && ["active", "ending soon"].includes(String(r.service_status || r.status || "").toLowerCase())),
     })).sort((a,b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name));
   };
   const canDelete = (p: Product) => assignmentsQ.isSuccess && !(assignmentsByProduct.get(p.id)?.length) && !p.stripe_product_id && !p.stripe_price_id && !p.payment_link_url && !(p as any).stripe_payment_link_id && !p.offer_id;
@@ -480,7 +480,7 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
     }).sort((a,b) => sortBy === "assigned" ? peopleFor(b).length - peopleFor(a).length || a.name.localeCompare(b.name) : a.name.localeCompare(b.name) || a.price_cents - b.price_cents);
   }, [items, searchQuery, statusFilter, typeFilter, deliveryFilter, structureFilter, assignmentFilter, sortBy, assignmentsByProduct, assignmentsQ.isSuccess]);
   const visible = filteredItems;
-  const hasFilters = searchQuery || statusFilter !== "all" || typeFilter !== "all" || deliveryFilter !== "all" || structureFilter !== "all" || assignmentFilter !== "all";
+  const hasFilters = searchQuery || statusFilter !== "Active" || typeFilter !== "all" || deliveryFilter !== "all" || structureFilter !== "all" || assignmentFilter !== "all";
 
   const toggleSelected = (id: string) =>
     setSelected((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
@@ -658,9 +658,14 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
                 const status = p.status ?? (p.active ? "Active" : "Draft");
                 const people = peopleFor(p);
                 const clientButton = (
-                  <Button size="sm" variant="ghost" className="h-auto px-2 py-1 text-xs justify-start" onClick={() => { setClientSearch(""); setViewClients(p); }}>
-                    {assignmentsQ.isSuccess ? <span>{people.length} assigned<br/><span className="text-muted-foreground">{people.filter(person => person.active).length} active</span></span> : "Clients —"}
-                  </Button>
+                  <button type="button" className="min-w-0 max-w-full rounded-md px-1.5 py-1 text-left text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" onClick={() => { setClientSearch(""); setViewClients(p); }} aria-label={`View assigned clients for ${p.name}`}>
+                    {assignmentsQ.isSuccess ? <>
+                      <div className="font-semibold">{people.length} assigned · {people.filter(person => person.active).length} active</div>
+                      {people.slice(0, 2).map(person => <div key={person.id} className="truncate text-muted-foreground" title={person.name}>{person.name}</div>)}
+                      {people.length > 2 && <div className="font-medium text-primary">+{people.length - 2} more</div>}
+                      {!people.length && <div className="text-muted-foreground">No clients</div>}
+                    </> : <span className="text-muted-foreground">{assignmentsQ.isError ? "Unable to load clients" : "Loading clients…"}</span>}
+                  </button>
                 );
                 const menu = (
                   <DropdownMenu>
