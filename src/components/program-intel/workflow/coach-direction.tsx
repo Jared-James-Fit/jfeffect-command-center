@@ -14,7 +14,6 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { CleoAvatar } from "@/components/summer/cleo-avatar";
 import { useCleoAccess } from "@/hooks/use-cleo-access";
-import { buildInsights } from "@/lib/program-intel/insights";
 import { useCoachVoice, VoiceButton, VoiceStatus } from "@/components/program-ai/coach-voice";
 import type { GeneratorIntel } from "@/lib/program-intel/intelligence";
 import type { DirectionSend } from "@/lib/program-intel/direction-send";
@@ -63,25 +62,19 @@ export function CoachDirectionCard({ intel, clientId, value, onChange, onAdjustC
       // a private window: the box still works
     }
   }, [value, clientId]);
-  const add = (idea: string) => {
-    const t = value.trim();
-    if (t.toLowerCase().includes(idea.toLowerCase())) return;
-    onChange(t ? `${t}\n${idea}` : idea);
-  };
   const canSend = !!send?.action && !!onSend && !sending && !voice.recording;
   const submit = () => {
     if (canSend) onSend!();
   };
   const setupSaid = intel.ctx.goals.notes;
-  const ideas = [...new Set(buildInsights(intel).flatMap((i) => i.suggestion ? [i.suggestion] : []))].filter((idea) => !value.toLowerCase().includes(idea.toLowerCase())).slice(0, 2);
   return (
-    <Card className="space-y-3 p-4" data-testid="gen-notes" data-workflow-section="direction">
+    <Card className="min-w-0 space-y-2 p-3 sm:p-4" data-testid="gen-notes" data-workflow-section="direction">
       <div className="flex items-start gap-3">
         {cleo ? <CleoAvatar size="sm" /> : null}
         <div className="min-w-0 flex-1">
           <h2 className="text-base font-semibold">{cleo ? "Tell Cleo" : "Your instructions"}</h2>
           <p className="text-[13px] text-muted-foreground">
-            Goals, observations, what to keep or change. {intel.firstProgram ? "Nothing's logged yet, so these and their setup are what the first program is built from." : "The next program follows each line and says how it used it."}
+            Optional coaching instructions.
           </p>
         </div>
       </div>
@@ -90,11 +83,11 @@ export function CoachDirectionCard({ intel, clientId, value, onChange, onAdjustC
         <AutoGrowTextarea
           value={value}
           onChange={(e) => onChange(e.target.value.slice(0, 2000))}
-          rows={3}
+          rows={2}
           maxHeight={260}
           placeholder="Anything to prioritize, change or keep?"
           aria-label="Instructions for the next program"
-          className="min-h-[96px] w-full resize-none rounded-xl pr-14 text-base leading-relaxed md:text-[15px]"
+          className="min-h-[80px] w-full resize-none rounded-xl pr-14 text-base leading-relaxed md:text-[15px]"
           onKeyDown={(e) => {
             // ⌘ / Ctrl + Enter sends; Enter alone is a new line (instructions run to several)
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
@@ -105,30 +98,23 @@ export function CoachDirectionCard({ intel, clientId, value, onChange, onAdjustC
           data-direction-input
         />
         <div className="absolute bottom-2 right-2">
-          <VoiceButton voice={voice} className="h-10 w-10 rounded-full" />
+          <VoiceButton voice={voice} className="h-11 w-11 rounded-full" />
         </div>
       </div>
       <VoiceStatus voice={voice} />
-      {ideas.length > 0 && (
-        <div className="-mx-4 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:flex-wrap md:px-0 [&::-webkit-scrollbar]:hidden" data-direction-ideas>
-          {ideas.map((idea) => (
-            <button key={idea} type="button" onClick={() => add(idea)} className="min-h-8 max-w-[250px] shrink-0 truncate rounded-full bg-secondary px-3 text-xs font-medium text-foreground hover:bg-muted" title={idea}>+ {idea}</button>
-          ))}
-        </div>
-      )}
       <div className="space-y-2">
         <p className="text-xs text-muted-foreground" data-direction-hint>
-          {send?.hint ?? (value.trim() ? "Used when you generate the next program below." : "Optional: the recommended setup works without it.")} <span className="tabular-nums">{value.length}/2000</span>
+          {send?.hint ?? (value.trim() ? "Used when you generate the next program below." : "Optional: the recommended setup works without it.")} {value.length > 1600 && <span className="tabular-nums">{value.length}/2000</span>}
         </p>
         {(send?.action || (onAdjustCurrent && value.trim())) && (
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
             {onAdjustCurrent && value.trim() && (
-              <Button size="sm" variant="ghost" className="h-10 text-muted-foreground sm:mr-auto" onClick={() => onAdjustCurrent(value.trim())} data-direction-adjust-current>
+              <Button size="sm" variant="ghost" className="min-h-11 whitespace-normal text-muted-foreground sm:mr-auto" onClick={() => onAdjustCurrent(value.trim())} data-direction-adjust-current>
                 <SlidersHorizontal className="mr-1.5 h-4 w-4" /> Change the current program instead
               </Button>
             )}
             {send?.action && onSend && (
-              <Button className="h-11 w-full sm:w-auto" disabled={!canSend} onClick={submit} data-direction-send={send.action}>
+              <Button className="min-h-11 w-full whitespace-normal sm:w-auto" disabled={!canSend} onClick={submit} data-direction-send={send.action}>
                 {sending ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <ArrowUp className="mr-1.5 h-4 w-4" />} {send.label}
               </Button>
             )}
