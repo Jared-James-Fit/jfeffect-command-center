@@ -63,13 +63,30 @@ export const listCoachingProductAssignments = createServerFn({ method: "GET" })
     const rows: any[] = [];
     for (let offset = 0; ; offset += 500) {
       const { data, error } = await db.from("purchase_records")
-        .select("id, client_id, offer_id, stripe_price_id, status, service_status, payment_status, archived_at, assigned_at, clients(id,full_name,email)")
+        .select("id, client_id, offer_id, stripe_price_id, status, service_status, payment_status, archived_at, assigned_at")
         .order("id").range(offset, offset + 499);
       if (error) throw new Error(error.message);
       rows.push(...(data ?? []));
       if ((data ?? []).length < 500) break;
     }
-    return { rows };
+    // purchase_records.client_id has no foreign-key relationship to clients.
+    // PostgREST cannot embed clients here; resolve the exact IDs separately.
+    const ids = [...new Set<string>(rows.map(r => r.client_id).filter(Boolean))];
+    const clients = new Map<string, any>();
+    for (let offset = 0; offset < ids.length; offset += 200) {
+      const { data, error } = await db.from("clients")
+        .select("id,full_name,first_name,last_name,email")
+        .in("id", ids.slice(offset, offset + 200));
+      if (error) throw new Error(error.message);
+      for (const client of data ?? []) {
+        clients.set(client.id, {
+          id: client.id,
+          full_name: client.full_name?.trim() || [client.first_name, client.last_name].filter(Boolean).join(" ") || client.email || "Unnamed client",
+          email: client.email,
+        });
+      }
+    }
+    return { rows: rows.map(row => ({ ...row, clients: clients.get(row.client_id) ?? null })) };
   });
 
 export const listCoachingProducts = createServerFn({ method: "GET" })
