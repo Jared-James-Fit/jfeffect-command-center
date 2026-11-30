@@ -56,6 +56,7 @@ import { useCleoAccess } from "@/hooks/use-cleo-access";
 import { EditWithAiSheet } from "@/components/program-ai/edit-with-ai";
 import { cn } from "@/lib/utils";
 import { isCoachConsentMessage } from "@/lib/ai-consent/consent";
+import { GeneralProgramDraft } from "./general-program-draft";
 
 const HISTORY = { kind: "history" } as const;
 
@@ -99,7 +100,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
     staleTime: 0,
   });
   const recordAccessLimited = access.data?.allowed === false;
-  const openGeneralProgram = () => navigate({ to: "/admin/programming", search: { tab: "programs", new: 1 } as any });
+
   const [equipmentOpen, setEquipmentOpen] = useState(false);
   const [inspecting, setInspecting] = useState<IntelJob | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
@@ -332,7 +333,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
               ? "strategy_error"
               : "setup";
   const directionJob = activeGenerate ?? activeStrategy;
-  const sendInfo = recordAccessLimited ? { action: null, label: "", hint: "Your notes stay here. Use the general program builder without client records." } : setup ? directionSend({ stage: directionStage, notes: setup.coachNotes, used: runInstructions(directionJob), blocked: blockers.length > 0, cleo }) : null;
+  const sendInfo = recordAccessLimited ? { action: null, label: "", hint: "Your notes stay here. Build a general draft below without using the client’s records." } : setup ? directionSend({ stage: directionStage, notes: setup.coachNotes, used: runInstructions(directionJob), blocked: blockers.length > 0, cleo }) : null;
   const strategyStale = !!activeStrategy && activeStrategy.status === "ready" && !!setup?.coachNotes.trim() && !sameInstructions(setup.coachNotes, runInstructions(activeStrategy));
   const toRun = () => window.setTimeout(() => generateRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 150);
   const rewriteStrategy = (ok = "Writing a new strategy") =>
@@ -411,13 +412,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
 
             {recordAccessLimited && (
               <Card className="space-y-2 p-4" data-testid="gen-consent-fallback">
-                <p className="text-sm font-semibold">Keep building without client records</p>
-                <p className="text-xs text-muted-foreground">Your instructions are saved here. You can build a general program without sending this client’s records to AI. Review and assign it yourself when ready.</p>
-                {canInspect && (
-                  <Button variant="outline" className="h-11 w-full" onClick={openGeneralProgram}>
-                    <FilePlus2 className="mr-2 h-4 w-4" /> Create a general program
-                  </Button>
-                )}
+                {canInspect ? <GeneralProgramDraft key={clientId} /> : <p className="text-sm text-muted-foreground">Client-specific AI is unavailable. You can still build manually, or ask an admin to create a general draft.</p>}
                 <Button variant="ghost" className="h-9 w-full text-xs text-muted-foreground" disabled={access.isFetching} onClick={() => void access.refetch()}>Refresh client-record access</Button>
               </Card>
             )}
@@ -466,7 +461,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
                     </p>
                   </>
                 )}
-                {stage === "setup" && recordAccessLimited && canInspect && <Button className="h-11 w-full" onClick={openGeneralProgram}><FilePlus2 className="mr-2 h-4 w-4" /> Create a general program</Button>}
+                {stage === "setup" && recordAccessLimited && <p className="text-xs text-muted-foreground">Use the general draft above or refresh client-record access to generate from their training history.</p>}
                 {stage === "review" && <p className="text-xs text-muted-foreground">Open it in the builder to run Program Check (quick polish or a deep review) before you assign it.</p>}
                 {!recordAccessLimited && <label className="flex items-start gap-2 text-xs text-muted-foreground">
                   <Switch checked={privacySafe} onCheckedChange={setPrivacySafe} aria-label="Privacy-safe" />
