@@ -121,6 +121,16 @@ describe("Home-gym athlete (4-day strength + hypertrophy, the real test case)", 
     expect(b.text).toContain("Station 2 — High cable");
     expect(b.chars).toBeLessThan(70_000);
   });
+  it("a strategy-only history target summarizes older logs without changing recent logs or notes", () => {
+    const args = { setup: s, edited: [], conflicts: [], redistribution: null };
+    const full = buildBrief(intel, args);
+    const focused = buildBrief(intel, { ...args, earlierLogBudgetChars: 1 });
+    expect(focused.sections.find((x) => x.key === "earlier")?.detail).toBe("summary");
+    for (const key of ["log", "notes", "patterns", "previous", "requirements"]) {
+      expect(focused.sections.find((x) => x.key === key)).toEqual(full.sections.find((x) => x.key === key));
+    }
+    expect(focused.chars).toBeLessThan(full.chars);
+  });
   it("if earlier programs don't fit the budget they're summarized per exercise, and it says so (never silently)", () => {
     const b = buildBrief(intel, { setup: s, edited: [], conflicts: [], redistribution: null, budgetChars: 60_000 });
     const earlier = b.sections.find((x) => x.key === "earlier")!;
