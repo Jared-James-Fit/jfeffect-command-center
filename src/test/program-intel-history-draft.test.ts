@@ -92,6 +92,29 @@ describe("internal history continuation",()=>{
     for(const row of intel.prevRec!.rows.filter(r=>r.exercise_id==="walk")) row.duration_seconds=null;
     expect(()=>historyDraft(intel,{...setup,cardio:null})).toThrow(/valid duration/);
   });
+  it("preserves explicit backoffs and avoids duplicated cardio even with restrictions",()=>{
+    const {intel,setup}=fixture();
+    addTreadmill(intel);
+    const rec=intel.prevRec!;
+    for(const row of [...rec.rows].filter(r=>r.exercise_id==="press")){
+      row.notes="Top set";
+      row.sets=1;
+      rec.rows.push({...row,id:row.id+"-backoff",sort_order:2,notes:"Backoff — 12% below",sets:2,rpe:null,rir:null,percentage:null});
+    }
+    const plan={source:"plan" as const,origin:"coach" as const,trainingDay:{type:"Treadmill Walk",minutes:20,perWeek:2,weekdays:[],incline:5,zone:null},restDay:null,updatedAt:null,done:null,why:"Existing target"};
+    const draft=historyDraft(intel,{...setup,restrictions:["Review knee"],cardio:plan});
+    const rows=draft.program.blocks[0].days[0].exercises;
+    expect(rows.some(r=>r.exercise_id==="walk")).toBe(false);
+    expect(rows[1]).toMatchObject({percentage:88,percentage_of:"top_set",sets:2});
+    expect(exerciseRow(rows[1],1,1)).toMatchObject({percentage:88,percentage_basis:"top_set"});
+  });
+  it("flags missing or unanchored backoff targets for review without inventing load",()=>{
+    const {intel,setup}=fixture();
+    for(const row of intel.prevRec!.rows.filter(r=>r.exercise_id==="press")){row.rpe=null;row.rir=null;row.percentage=null;row.notes="Backoff — 12% below";}
+    const draft=historyDraft(intel,setup);
+    expect(draft.reviewItems.join(" ")).toMatch(/missing effort or load target/);
+    expect(draft.program.blocks[0].days[0].exercises[0]).toMatchObject({rpe:null,percentage:null});
+  });
   it("does not silently transfer unsupported fixed-load prescriptions",()=>{
     const {intel,setup}=fixture();
     for(const row of intel.prevRec!.rows) row.manual_override=true;
