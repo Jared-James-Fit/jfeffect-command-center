@@ -121,7 +121,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
     return () => { document.removeEventListener("focusin", update); document.removeEventListener("focusout", blur); };
   }, []);
   useEffect(() => {
-    const el = document.querySelector<HTMLElement>('[data-testid="gen-fast"]') ?? generateRef.current;
+    const el = document.querySelector<HTMLElement>('[data-direction-send="generate"]') ?? generateRef.current;
     if (!el || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(([entry]) => setActionVisible(entry.isIntersecting), { rootMargin: "-60px 0px -160px 0px", threshold: 0 });
     observer.observe(el);
