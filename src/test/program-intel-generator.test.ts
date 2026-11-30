@@ -50,7 +50,7 @@ describe("Home-gym athlete (4-day strength + hypertrophy, the real test case)", 
     // 12 weeks written at a time (no deadline on file), whatever the last program's length
     expect(s.weeks).toBe(12);
     expect(s.durationMode).toBe("default");
-    expect(s.startDate).toBe("2026-11-09");
+    expect(s.startDate).toBe("2026-11-02");
     expect(s.blocks.map(b => b.weeks)).toEqual([4, 4, 4]);
   });
   it("session length from their logged sessions, within the stated limit", () => {
@@ -121,6 +121,16 @@ describe("Home-gym athlete (4-day strength + hypertrophy, the real test case)", 
     expect(b.text).toContain("Station 2 — High cable");
     expect(b.chars).toBeLessThan(70_000);
   });
+  it("a strategy-only history target summarizes older logs without changing recent logs or notes", () => {
+    const args = { setup: s, edited: [], conflicts: [], redistribution: null };
+    const full = buildBrief(intel, args);
+    const focused = buildBrief(intel, { ...args, earlierLogBudgetChars: 1 });
+    expect(focused.sections.find((x) => x.key === "earlier")?.detail).toBe("summary");
+    for (const key of ["log", "notes", "patterns", "previous", "requirements"]) {
+      expect(focused.sections.find((x) => x.key === key)).toEqual(full.sections.find((x) => x.key === key));
+    }
+    expect(focused.chars).toBeLessThan(full.chars);
+  });
   it("if earlier programs don't fit the budget they're summarized per exercise, and it says so (never silently)", () => {
     const b = buildBrief(intel, { setup: s, edited: [], conflicts: [], redistribution: null, budgetChars: 60_000 });
     const earlier = b.sections.find((x) => x.key === "earlier")!;
@@ -138,13 +148,13 @@ describe("Powerlifter (3 blocks, top sets + back-offs, meet on file, partial RPE
   const s = intel.recommendation.setup;
   it("is powerlifting, built back from the meet", () => {
     expect(intel.classification.auto).toBe("powerlifting");
-    // the meet falls in week 10 from the start: the goal timeline runs the program to it
-    expect(s.weeks).toBe(10);
+    // the meet falls in week 11 from the start: the goal timeline runs the program to it
+    expect(s.weeks).toBe(11);
     expect(s.durationMode).toBe("goal");
     expect(intel.recommendation.why.weeks?.source).toBe("Goal timeline");
-    expect(intel.recommendation.why.weeks?.reason).toMatch(/Nationals \(2027-01-11\) falls in week 10: the program runs to it/);
+    expect(intel.recommendation.why.weeks?.reason).toMatch(/Nationals \(2027-01-11\) falls in week 11: the program runs to it/);
     // the strategy picks the phases and their lengths around the meet
-    expect(s.blocks.reduce((n, b) => n + b.weeks, 0)).toBe(10);
+    expect(s.blocks.reduce((n, b) => n + b.weeks, 0)).toBe(11);
     expect(s.blocks[s.blocks.length - 1]?.name).toContain("taper");
     expect(s.meetDate).toBe(intel.ctx.competition.next!.date);
   });
@@ -173,10 +183,10 @@ describe("Powerlifter (3 blocks, top sets + back-offs, meet on file, partial RPE
   it("blocks don't add up → a blocker; a meet after the program → warned", () => {
     const bad = setupWith(intel, { blocks: [{ name: "A", weeks: 3, objective: "" }] });
     expect(findConflicts(bad, intel.ctx, intel.recommendation.baseline, lookup(intel)).find((c) => c.id === "blocks-weeks")?.severity).toBe("blocker");
-    // 8 weeks of the coach's own would leave 2 before the meet: said, with the alternatives
+    // 8 weeks of the coach's own would leave 3 before the meet: said, with the alternatives
     const short = setupWith(intel, { weeks: 8, durationMode: "custom" });
     const c = findConflicts(short, intel.ctx, intel.recommendation.baseline, lookup(intel)).find((x) => x.id === "short-final-prep")!;
-    expect(c.options).toEqual(["Make it 10 weeks (through Nationals)", "Make it 6 weeks (a 4-week final prep next)", "Keep 8"]);
+    expect(c.options).toEqual(["Make it 11 weeks (through Nationals)", "Make it 7 weeks (a 4-week final prep next)", "Keep 8"]);
     // the 12-week default runs past it
     const long = setupWith(intel, { weeks: 12, durationMode: "default" });
     expect(findConflicts(long, intel.ctx, intel.recommendation.baseline, lookup(intel)).find((x) => x.id === "runs-past-deadline")).toBeTruthy();
