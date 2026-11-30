@@ -7,7 +7,7 @@ import { builtBlockSchema, strategySchema, type BuiltProgram, type Strategy } fr
 import type { GeneratorIntel } from "./intelligence";
 import { blockStructure, type GenerationSetup, type SetupField } from "./recommend";
 import type { RawRow } from "./types";
-import { isTimedCardio } from "./next-program";
+import { isTimedCardio } from "@/lib/timed-cardio";
 
 const clean = (s: string | null | undefined) => (s ?? "").trim().toLowerCase();
 const fail = (s: string): never => { throw new Error(s + " Review the setup or use the manual program editor."); };
@@ -18,7 +18,7 @@ export function historyDraft(intel: GeneratorIntel, setup: GenerationSetup, edit
   if (!rec || !intel.prev || !intel.prev.coverage.loggedSets) return fail("No trained previous program is available for continuation.");
   if (setup.meetDate || setup.durationMode === "goal" || setup.brain !== intel.classification.auto || edited.some(k => (unsupportedEdits as readonly string[]).includes(k))) return fail("This continuation needs a new programming strategy rather than a repeatable training split.");
   if (setup.trainingDays.length && setup.trainingDays.length !== setup.daysPerWeek) return fail("The selected weekdays do not match training frequency.");
-  if (setup.restrictions.length) return fail("There are injury or training restrictions that need individual coach review before continuing the program.");
+  if (setup.restrictions.length || intel.recommendation.setup.restrictions.length) return fail("There are injury or training restrictions that need individual coach review before continuing the program.");
   const weeks = [...rec.weeks].sort((a,b) => (b.start_date ?? "").localeCompare(a.start_date ?? "") || b.week_index-a.week_index);
   const comparisons = new Map(intel.prev.days.map(d => [d.dayId,d]));
   const source = weeks.find(w => {
@@ -31,7 +31,7 @@ export function historyDraft(intel: GeneratorIntel, setup: GenerationSetup, edit
   const signals = new Map(intel.development.progression.filter(p=>p.exerciseId).map(p=>[p.exerciseId!,p]));
   const changed: BuiltProgram["changes"] = [];
   const seen = new Set<string>();
-  const notesFor = (row: RawRow, progression: string) => [row.notes, progression].filter(Boolean).join("\n").slice(0,500);
+  const notesFor = (row: RawRow) => row.notes?.slice(0,500) ?? null;
   const days = sourceDays.map((d,i)=>{
     const rows = rec.rows.filter(r=>r.day_id===d.id).sort((a,b)=>(a.sort_order??0)-(b.sort_order??0));
     const exercises = rows.flatMap(row=>{
@@ -57,7 +57,7 @@ export function historyDraft(intel: GeneratorIntel, setup: GenerationSetup, edit
       }
       const basis = row.percentage_basis === "est_1rm" ? "e1rm" : row.percentage_basis;
       if (row.percentage!=null && !["training_max","e1rm","1rm","top_set"].includes(basis??"")) return fail(name+" uses an unsupported percentage basis.");
-      return [{exercise_id:id, exercise_name:name,role:row.purpose_label,sets,reps:row.reps_text,rpe:row.rpe,rir:row.rir,percentage:row.percentage,percentage_of:basis,rest_seconds:row.rest_seconds,tempo:row.tempo,progression,notes:notesFor(row,progression),weeks:[],substitutions:[]}];
+      return [{exercise_id:id, exercise_name:name,role:row.purpose_label,sets,reps:row.reps_text,rpe:row.rpe,rir:row.rir,percentage:row.percentage,percentage_of:basis,rest_seconds:row.rest_seconds,tempo:row.tempo,progression,notes:notesFor(row),weeks:[],substitutions:[]}];
     });
     if (!exercises.length) return fail("A training day would have no exercises.");
     return {day:i+1,title:d.title??"Training day "+(i+1),focus:d.focus,exercises};
@@ -65,7 +65,8 @@ export function historyDraft(intel: GeneratorIntel, setup: GenerationSetup, edit
   for (const req of setup.required) if (!days.some(d=>d.exercises.some(e=>(req.id && e.exercise_id===req.id)||clean(e.exercise_name)===clean(req.name)))) return fail("Required exercise "+req.name+" is not in the previous split.");
   const plans = setup.blocks.length ? setup.blocks : blockStructure(setup.brain,setup.weeks,null);
   if (plans.reduce((n,b)=>n+b.weeks,0)!==setup.weeks) return fail("Block lengths do not match the requested program duration.");
-  const blocks = plans.map(b=>builtBlockSchema.parse({name:b.name,objective:b.objective,weeks:b.weeks,days,week_phases:[],progression_rules:["Progress reps or load only when the prescribed effort and reps are consistently met."],deload_rule:"Review fatigue and performance before increasing workload; reduce workload when recovery requires it."}));
+  const lighter = changed.some(d=>d.change.startsWith("Back off ")) || (intel.ctx.previous?.sessionAdherencePct ?? 100)<75;
+  const blocks = plans.map(b=>builtBlockSchema.parse({name:b.name,objective:b.objective,weeks:b.weeks,days:days.map(d=>({...d,exercises:d.exercises.map(e=>({...e,weeks:lighter && b.weeks>=4 ? [{week:b.weeks,sets:Math.max(1,Math.floor(e.sets*0.75)),notes:"Lighter week; keep effort comfortably below failure."}]:[]}))})),week_phases:lighter && b.weeks>=4 ? [{week:b.weeks,phase:"Lighter week"}]:[],progression_rules:["Progress reps or load only when the prescribed effort and reps are consistently met."],deload_rule:"Review fatigue and performance before increasing workload; reduce workload when recovery requires it."}));
   const program: BuiltProgram = {program_name:"Next training cycle",summary:"Continuation of the previous trained split. Review exercise-specific changes and goal alignment before assignment.",blocks,progression:"Use the existing rep and effort prescriptions with evidence-based progression and conservative back-offs.",recovery:"Review recovery and workload before advancing each block.",changes:changed,watch:["Check current goal alignment, workload, and any coach instructions before assignment.","Review exercises marked for reconsideration rather than replacing them without evidence."]};
   const strategy = strategySchema.parse({program_name:program.program_name,athlete_read:program.summary,previous_program:{intent:"Continue the trained program",outcome:intel.prevLabel},keep:[],change:[],prioritize:[],reduce:[],progression:{model:program.progression,expected:"Progress at the prescribed effort.",fatigue:program.recovery,success_criteria:[]},structure:{weeks:setup.weeks,days_per_week:setup.daysPerWeek,session_minutes:setup.sessionMinutes,blocks:plans.map(b=>({...b,phases:[]}))},weekly_layout:days.map(d=>({day:d.day,title:d.title,focus:d.focus??"",primary:d.exercises.slice(0,2).map(e=>e.exercise_name),notes:""})),frequency_targets:[],volume_targets:[],intensity:"Retain previous prescription.",exercise_plan:{retain:days.flatMap(d=>d.exercises.map(e=>({exercise_id:e.exercise_id,name:e.exercise_name,why:"Previous trained split"}))),replace:[],add:[]},decisions:changed.slice(0,16).map(d=>({area:"progression",observation:d.why,change:d.change,evidence:d.evidence,benefit:"",monitor:"Review next cycle",basis:d.basis,confidence:"medium"})),coach_requirements:[],conflicts:[],data_limits:["Internal rules do not interpret free-text coaching instructions. Review the draft against them."],monitor:program.watch});
   return {program,strategy};
