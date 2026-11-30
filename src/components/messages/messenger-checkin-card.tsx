@@ -1509,7 +1509,7 @@ export function FormRequestChatCard({
             onClick={() => setViewing(true)}
             data-view-full-response
           >
-            View full response <ChevronRight className="ml-1 h-4 w-4" />
+            {status?.liftRequest ? "Review lifts & videos" : "View full response"} <ChevronRight className="ml-1 h-4 w-4" />
           </Button>
         )}
         {done && role === "client" && !keepsUpdating && (
