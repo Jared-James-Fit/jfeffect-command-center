@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildGeneratorIntel } from "@/lib/program-intel/intelligence";
-import type { GenerationSetup } from "@/lib/program-intel/recommend";
+import { blockStructure, type GenerationSetup } from "@/lib/program-intel/recommend";
 import type { IntelRecords } from "@/lib/program-intel/types";
 import { homeGym, sparse } from "./program-intel-scenarios";
 
@@ -146,7 +146,7 @@ function seed(rec: IntelRecords, job: any) {
 const rec = homeGym();
 const intel = buildGeneratorIntel(rec);
 // a 4-week program of the coach's own length (the default is 12; this fixture's blocks are 4 weeks)
-const recommended: GenerationSetup = { ...intel.recommendation.setup, weeks: 4, durationMode: "custom" };
+const recommended: GenerationSetup = { ...intel.recommendation.setup, weeks: 4, durationMode: "custom", blocks: blockStructure(intel.recommendation.setup.brain, 4, null) };
 const job = (over: any = {}) => ({ id: "job-1", client_id: "client-1", kind: "generate", status: "pending", stage: null, scope: { kind: "history" }, brain: recommended.brain, instructions: null, options: { setup: recommended, edited: [], dataHash: intel.dataHash }, privacy_safe: false, attempts: 0, created_by: "coach-1", created_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...over });
 
 const strategyJson = (setup: GenerationSetup, over: any = {}) =>
