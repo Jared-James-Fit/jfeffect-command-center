@@ -307,7 +307,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
     }
   };
   const renameProgram = (jobId: string) => (name: string) => run(() => rename({ data: { jobId, name } }), "Renamed");
-  type RunExtra = { strategy?: Strategy; strategyJobId?: string; setup?: GenerationSetup; edited?: string[] };
+  type RunExtra = { engine?: "history"; strategy?: Strategy; strategyJobId?: string; setup?: GenerationSetup; edited?: string[] };
   const queueRun = (kind: "strategy" | "generate", extra: RunExtra = {}) => {
     const runSetup = extra.setup ?? setup!;
     return queue({
@@ -316,13 +316,13 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
         kind,
         scope: { kind: "history" },
         brain: runSetup.brain,
-        options: { setup: runSetup, edited: extra.edited ?? [...edited], ...(extra.strategy ? { strategy: extra.strategy, strategyJobId: extra.strategyJobId } : {}), dataHash: intel?.dataHash },
-        privacySafe,
+        options: { setup: runSetup, ...(extra.engine ? { engine: extra.engine } : {}), edited: extra.edited ?? [...edited], ...(extra.strategy ? { strategy: extra.strategy, strategyJobId: extra.strategyJobId } : {}), dataHash: intel?.dataHash },
+        privacySafe: extra.engine === "history" ? false : privacySafe,
       },
     }).then((r) => {
       // the instructions are on the run now: the draft on this phone is done with. A run started
       // from older words (an approved strategy keeps what it was written with) leaves the new ones kept.
-      if (sameInstructions(runSetup.coachNotes, setup?.coachNotes)) clearDirectionDraft(clientId);
+      if (!extra.engine && sameInstructions(runSetup.coachNotes, setup?.coachNotes)) clearDirectionDraft(clientId);
       return r;
     });
   };
@@ -360,8 +360,10 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
               : "setup";
   const directionJob = activeGenerate ?? activeStrategy;
   const sendInfo = !recordAccessReady ? { action: null, label: "", hint: recordAccessLimited ? "Notes saved on this device." : "Checking client access…" } : setup ? directionSend({ stage: directionStage, notes: setup.coachNotes, used: runInstructions(directionJob), blocked: blockers.length > 0, cleo }) : null;
-  const buildDisabled = !recordAccessReady || busy || blockers.length > 0 || busyRun || !jobs.data;
-  const buildNext = () => { if (!buildDisabled) void start("generate").then(ok => { if (ok) toRun(); }); };
+  const historyAvailable = !!intel?.prev?.coverage.loggedSets;
+  const useHistory = !recordAccessReady && historyAvailable;
+  const buildDisabled = (!recordAccessReady && !historyAvailable) || busy || blockers.length > 0 || busyRun || !jobs.data;
+  const buildNext = () => { if (!buildDisabled) void start("generate", useHistory ? { engine: "history" } : {}).then(ok => { if (ok) toRun(); }); };
   const strategyStale = !!activeStrategy && activeStrategy.status === "ready" && !!setup?.coachNotes.trim() && !sameInstructions(setup.coachNotes, runInstructions(activeStrategy));
   const toRun = () => window.setTimeout(() => generateRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 150);
   const rewriteStrategy = (ok = "Writing a new strategy") =>
@@ -437,24 +439,24 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
               value={setup.coachNotes}
               onChange={(v) => change("coachNotes", v)}
               onAdjustCurrent={!recordAccessLimited && (intel.ctx.previous || intel.ctx.schedule.currentEnd) ? (text) => setAdjust(text) : undefined}
-              send={stage === "setup" ? { action: null, label: "", hint: recordAccessLimited ? "Client has not authorized external AI drafting. Instructions stay on this device." : "Review the finished draft before assigning." } : sendInfo}
+              send={stage === "setup" ? { action: null, label: "", hint: useHistory ? "Uses the previous program and logged results internally. Notes are for your review, not AI instructions." : recordAccessLimited ? "External AI drafting is unavailable; no trained program to continue." : "Review the finished draft before assigning." } : sendInfo}
               primary={stage === "setup" ? { label: intel.firstProgram ? "Generate first program" : "Generate next program", disabled: buildDisabled, onClick: buildNext } : undefined}
               options={stage === "setup" ? (
                 <>
                   {jobs.isError && !jobs.data && <ErrorState error={jobs.error} what="earlier runs" size="inline" onRetry={() => jobs.refetch()} retrying={jobs.isFetching} />}
                   {blockers.length > 0 && <p className="text-xs text-destructive">Resolve setup conflicts first.</p>}
                   {recordAccessLimited ? (
-                    <div className="space-y-1" data-testid="gen-consent-fallback">
+                    <details className="space-y-1" data-testid="gen-consent-fallback"><summary className="min-h-11 cursor-pointer py-3 text-xs text-muted-foreground">More options</summary>
                       {canInspect && <Button variant="outline" className="min-h-11 w-full whitespace-normal" onClick={openGeneralProgram}>Create a general program instead</Button>}
                       <Button variant="ghost" className="min-h-11 w-full" disabled={access.isFetching} onClick={() => void access.refetch()}>Refresh client-record access</Button>
-                    </div>
+                    </details>
                   ) : (
                     <>
                       {!recordAccessReady && <p className="text-xs text-muted-foreground">{access.isError ? "Could not check client access." : "Checking client access…"}</p>}
                       {access.isError && <Button variant="outline" className="min-h-11 w-full" onClick={() => void access.refetch()}>Refresh access</Button>}
                       <details className="group text-xs text-muted-foreground">
                         <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between [&::-webkit-details-marker]:hidden">More options <ChevronDown className="h-4 w-4 group-open:rotate-180" /></summary>
-                        <Button variant="outline" className="min-h-11 w-full" disabled={buildDisabled} onClick={() => start("strategy").then(ok => { if (ok) toRun(); })} data-testid="gen-review-first">Review strategy first</Button>
+                        <Button variant="outline" className="min-h-11 w-full" disabled={!recordAccessReady || buildDisabled} onClick={() => start("strategy").then(ok => { if (ok) toRun(); })} data-testid="gen-review-first">Review strategy first</Button>
                         <label className="mt-3 flex items-start gap-2"><Switch checked={privacySafe} onCheckedChange={setPrivacySafe} aria-label="Privacy-safe" /><span>Remove identifying details. Client AI permission is still required.</span></label>
                         {!!setup.coachNotes.trim() && (intel.ctx.previous || intel.ctx.schedule.currentEnd) && <Button variant="ghost" className="min-h-11 w-full whitespace-normal" onClick={() => setAdjust(setup.coachNotes.trim())}>Change current program instead</Button>}
                       </details>
@@ -555,8 +557,8 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
 
             {!actionVisible && !typing && !setupOpen && !equipmentOpen && adjust == null && !inspecting && (
               <div data-viewport-pinned data-program-mobile-action className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--mobile-bar-top)+8px)] z-40 px-3 md:hidden">
-                <Button className="pointer-events-auto mx-auto flex min-h-12 w-full max-w-md shadow-lg" variant={recordAccessLimited ? "secondary" : "default"} disabled={stage === "setup" && !recordAccessLimited && buildDisabled} onClick={() => { if (stage === "setup" && recordAccessReady) buildNext(); else if (stage === "setup") document.querySelector('[data-testid="gen-notes"]')?.scrollIntoView({ behavior: "smooth", block: "start" }); else generateRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }}>
-                  {stage !== "setup" ? "View program progress" : recordAccessLimited ? "Program options" : "Generate next program"}{(stage !== "setup" || recordAccessLimited) && <ChevronDown className="ml-2 h-4 w-4 shrink-0" />}
+                <Button className="pointer-events-auto mx-auto flex min-h-12 w-full max-w-md shadow-lg" variant="default" disabled={stage === "setup" && buildDisabled} onClick={() => { if (stage === "setup") buildNext(); else generateRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }}>
+                  {stage !== "setup" ? "View program progress" : "Generate next program"}{stage !== "setup" && <ChevronDown className="ml-2 h-4 w-4 shrink-0" />}
                 </Button>
               </div>
             )}
