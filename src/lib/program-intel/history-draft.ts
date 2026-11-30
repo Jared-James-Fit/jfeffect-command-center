@@ -3,7 +3,7 @@
  * Retains a known training split and progresses supported prescriptions from the
  * shared athlete-development signals. Never silently translates specialized rows.
  */
-import { builtBlockSchema, strategySchema, type BuiltProgram, type Strategy } from "./generator-schemas";
+import { builtBlockSchema, strategySchema, type BuiltProgram, type BuiltExercise, type Strategy } from "./generator-schemas";
 import type { GeneratorIntel } from "./intelligence";
 import { blockStructure, type GenerationSetup, type SetupField } from "./recommend";
 import type { RawRow } from "./types";
@@ -42,7 +42,7 @@ export function historyDraft(intel: GeneratorIntel, setup: GenerationSetup, edit
   const separateCardio = setup.cardio?.source === "plan" && setup.cardio.origin !== "program_rows" && !!setup.cardio.trainingDay;
   const days = sourceDays.map((d,i)=>{
     const rows = rec.rows.filter(r=>r.day_id===d.id).sort((a,b)=>(a.sort_order??0)-(b.sort_order??0));
-    const exercises = rows.flatMap(row=>{
+    const exercises = rows.flatMap<BuiltExercise>(row=>{
       const id = row.exercise_id;
       const meta = id ? intel.exercises.get(id) : null;
       const name = meta?.name ?? row.exercise_name_override ?? "";
@@ -94,8 +94,9 @@ export function historyDraft(intel: GeneratorIntel, setup: GenerationSetup, edit
         seen.add(id);
         changed.push({change: (action==="regress" ? "Back off " : action==="progress" ? "Progress " : "Retain ")+name,why: p?.why ?? "No reliable recent progression signal; retain the previous prescription.",evidence:p?.evidence??[],basis:"hypothesis"});
       }
-      const basis = row.percentage_basis === "est_1rm" ? "e1rm" : row.percentage_basis;
-      if (row.percentage!=null && !["training_max","e1rm","1rm","top_set"].includes(basis??"")) return fail(name+" uses an unsupported percentage basis.");
+      const rawBasis = row.percentage_basis === "est_1rm" ? "e1rm" : row.percentage_basis;
+      const basis = rawBasis === "training_max" || rawBasis === "e1rm" || rawBasis === "1rm" || rawBasis === "top_set" ? rawBasis : null;
+      if (row.percentage!=null && basis==null) return fail(name+" uses an unsupported percentage basis.");
       return [{exercise_id:id, exercise_name:name,role:row.purpose_label,sets,reps:row.reps_text,rpe:row.rpe,rir:row.rir,percentage:row.percentage,percentage_of:basis,rest_seconds:row.rest_seconds,tempo:row.tempo,progression,notes:notesFor(row),weeks:[],substitutions:[]}];
     });
     if (!exercises.length) return fail("A training day would have no exercises after exclusions or pain-related removals.");
