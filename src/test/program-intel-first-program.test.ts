@@ -202,7 +202,8 @@ describe("the screens", () => {
     expect(ws).toContain('onChange={(v) => change("coachNotes", v)}');
     expect(ws.indexOf("<SetupSummary")).toBeLessThan(ws.indexOf("<CoachDirectionCard"));
     expect(ws.indexOf("<CoachDirectionCard")).toBeLessThan(ws.indexOf("<InsightList"));
-    expect(ws).toContain('{intel.firstProgram ? "Generate their first program" : "Generate the next program"}');
+    expect(ws.indexOf("<CoachDirectionCard")).toBeLessThan(ws.indexOf("data-workflow-section=\"generate\""));
+    expect(ws).toContain('label: intel.firstProgram ? "Generate first program" : "Generate next program"');
     expect(readFileSync("src/components/program-intel/workflow/coach-direction.tsx", "utf8")).toContain('data-testid="gen-notes"');
   });
 
@@ -237,5 +238,29 @@ describe("default block structure", () => {
     const prep = blockStructure("powerlifting", 12, 12);
     expect(prep.reduce((n, b) => n + b.weeks, 0)).toBe(12);
     expect(prep.at(-1)?.name).toContain("taper");
+  });
+});
+
+describe("mobile-first program intelligence", () => {
+  it("keeps mobile generation accessible without bypassing access or setup checks", () => {
+    const ws = readFileSync("src/components/program-intel/generator/workstation.tsx", "utf8");
+    expect(ws).toContain('data-program-mobile-action');
+    expect(ws).toContain('var(--mobile-bar-top)');
+    expect(ws).toContain('!actionVisible && !typing && !setupOpen && !equipmentOpen');
+    expect(ws).toContain('!recordAccessReady || busy || blockers.length > 0 || busyRun || !jobs.data');
+    expect(ws).toMatch(/stage !== "setup" && <Card[^>]*data-testid="gen-actions"[^>]*>[\s\S]*?<ol[^>]*data-generate-steps/);
+    expect(ws).toContain('primary={stage === "setup" ?');
+    expect(ws).not.toContain('data-testid="gen-fast"');
+  });
+  it("keeps block lengths and actual training days visible, with details available", () => {
+    const ui = readFileSync("src/components/program-intel/workflow/setup-summary.tsx", "utf8");
+    expect(ui).toContain('data-setup-block-timeline');
+    expect(ui).toContain('data-setup-weekdays');
+    expect(ui).toContain('setup.trainingDays.map');
+    expect(ui).toContain('total !== setup.weeks');
+    expect(ui).toContain('data-setup-details');
+    const notes = readFileSync("src/components/program-intel/workflow/coach-direction.tsx", "utf8");
+    expect(notes).not.toContain('data-direction-ideas');
+    expect(notes).toContain('Optional coaching instructions.');
   });
 });

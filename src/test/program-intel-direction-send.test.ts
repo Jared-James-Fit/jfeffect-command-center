@@ -93,7 +93,10 @@ describe("Tell Cleo: wiring", () => {
   });
 
   it("the workstation hands the card what Send does", () => {
-    expect(ws).toMatch(/send=\{sendInfo\}/);
+    expect(ws).toMatch(/send=\{stage === "setup" \?/);
+    expect(ws).toContain("onClick: buildNext");
+    expect(card).toContain('data-testid="gen-fast"');
+    expect(card).toContain("if (primary) { if (!primary.disabled) primary.onClick(); return; }");
     expect(ws).toMatch(/onSend=\{\(\) => void sendDirection\(\)\}/);
   });
 

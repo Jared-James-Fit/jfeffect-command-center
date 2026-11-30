@@ -24,7 +24,7 @@ import { ErrorState } from "@/components/loading";
 import { useServerFn } from "@tanstack/react-start";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, FilePlus2, ListChecks, Loader2, ShieldCheck } from "lucide-react";
+import { Check, ChevronDown, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
@@ -99,6 +99,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
     staleTime: 0,
   });
   const recordAccessLimited = access.data?.allowed === false;
+  const recordAccessReady = access.data?.allowed === true;
   const openGeneralProgram = () => navigate({ to: "/admin/programming", search: { tab: "programs", new: 1 } as any });
   const [equipmentOpen, setEquipmentOpen] = useState(false);
   const [inspecting, setInspecting] = useState<IntelJob | null>(null);
@@ -106,7 +107,26 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
   // Adjust program on the program they're on now (the instructions box's "change the current program")
   const [adjust, setAdjust] = useState<string | null>(null);
   const [reportOpen, setReportOpen] = useState(() => !!reportSearch && reportSearch.tab !== "summary");
-  const generateRef = useRef<HTMLDivElement | null>(null);
+  const generateRef = useRef<HTMLElement | null>(null);
+  const [actionVisible, setActionVisible] = useState(false);
+  const [typing, setTyping] = useState(false);
+  useEffect(() => {
+    const update = () => {
+      const el = document.activeElement;
+      setTyping(el instanceof HTMLElement && (el.matches("input, textarea, [contenteditable=true]") || !!el.closest("[contenteditable=true]")));
+    };
+    const blur = () => window.requestAnimationFrame(update);
+    document.addEventListener("focusin", update);
+    document.addEventListener("focusout", blur);
+    return () => { document.removeEventListener("focusin", update); document.removeEventListener("focusout", blur); };
+  }, []);
+  useEffect(() => {
+    const el = document.querySelector<HTMLElement>('[data-direction-send="generate"]') ?? generateRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => setActionVisible(entry.isIntersecting), { rootMargin: "-60px 0px -160px 0px", threshold: 0 });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [!!intel, !!setup, jobs.data]);
   // /next-program opens on the generate step
   useEffect(() => {
     if (!prefill && reportSearch) return;
@@ -339,7 +359,9 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
               ? "strategy_error"
               : "setup";
   const directionJob = activeGenerate ?? activeStrategy;
-  const sendInfo = recordAccessLimited ? { action: null, label: "", hint: "Your notes stay here until personalized drafting is available." } : setup ? directionSend({ stage: directionStage, notes: setup.coachNotes, used: runInstructions(directionJob), blocked: blockers.length > 0, cleo }) : null;
+  const sendInfo = !recordAccessReady ? { action: null, label: "", hint: recordAccessLimited ? "Notes saved on this device." : "Checking client access…" } : setup ? directionSend({ stage: directionStage, notes: setup.coachNotes, used: runInstructions(directionJob), blocked: blockers.length > 0, cleo }) : null;
+  const buildDisabled = !recordAccessReady || busy || blockers.length > 0 || busyRun || !jobs.data;
+  const buildNext = () => { if (!buildDisabled) void start("generate").then(ok => { if (ok) toRun(); }); };
   const strategyStale = !!activeStrategy && activeStrategy.status === "ready" && !!setup?.coachNotes.trim() && !sameInstructions(setup.coachNotes, runInstructions(activeStrategy));
   const toRun = () => window.setTimeout(() => generateRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 150);
   const rewriteStrategy = (ok = "Writing a new strategy") =>
@@ -371,7 +393,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
   return (
     <>
       <PageHeader title="Program Intelligence" subtitle={name || undefined} backTo={`/admin/clients/${clientId}?tab=training`} backLabel="Training" />
-      <div className="mx-auto w-full max-w-4xl space-y-3 p-3 pb-28 sm:p-6" data-testid="next-program-workstation">
+      <div className="mx-auto w-full min-w-0 max-w-4xl space-y-2 p-3 pb-24 sm:space-y-3 sm:p-6" data-testid="next-program-workstation">
         {records.isLoading || !intel || !setup ? (
           records.isError ? (
             <Card className="space-y-2 p-4 text-sm">
@@ -405,18 +427,41 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
             )}
 
             {/* Setup first; detailed analysis is available without blocking the generation action. */}
-            <SetupSummary tiles={tiles} editedCount={edited.size} onEdit={() => setSetupOpen(true)} onReset={resetSetup} />
+            <SetupSummary tiles={tiles} setup={setup} editedCount={edited.size} onEdit={() => setSetupOpen(true)} onReset={resetSetup} />
             {conflicts.length > 0 && <ConflictsCard conflicts={conflicts} />}
 
 
-            <AthleteSnapshot intel={intel} />
             <CoachDirectionCard
               intel={intel}
               clientId={clientId}
               value={setup.coachNotes}
               onChange={(v) => change("coachNotes", v)}
               onAdjustCurrent={!recordAccessLimited && (intel.ctx.previous || intel.ctx.schedule.currentEnd) ? (text) => setAdjust(text) : undefined}
-              send={sendInfo}
+              send={stage === "setup" ? { action: null, label: "", hint: recordAccessLimited ? "Client has not authorized external AI drafting. Instructions stay on this device." : "Review the finished draft before assigning." } : sendInfo}
+              primary={stage === "setup" ? { label: intel.firstProgram ? "Generate first program" : "Generate next program", disabled: buildDisabled, onClick: buildNext } : undefined}
+              options={stage === "setup" ? (
+                <>
+                  {jobs.isError && !jobs.data && <ErrorState error={jobs.error} what="earlier runs" size="inline" onRetry={() => jobs.refetch()} retrying={jobs.isFetching} />}
+                  {blockers.length > 0 && <p className="text-xs text-destructive">Resolve setup conflicts first.</p>}
+                  {recordAccessLimited ? (
+                    <div className="space-y-1" data-testid="gen-consent-fallback">
+                      {canInspect && <Button variant="outline" className="min-h-11 w-full whitespace-normal" onClick={openGeneralProgram}>Create a general program instead</Button>}
+                      <Button variant="ghost" className="min-h-11 w-full" disabled={access.isFetching} onClick={() => void access.refetch()}>Refresh client-record access</Button>
+                    </div>
+                  ) : (
+                    <>
+                      {!recordAccessReady && <p className="text-xs text-muted-foreground">{access.isError ? "Could not check client access." : "Checking client access…"}</p>}
+                      {access.isError && <Button variant="outline" className="min-h-11 w-full" onClick={() => void access.refetch()}>Refresh access</Button>}
+                      <details className="group text-xs text-muted-foreground">
+                        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between [&::-webkit-details-marker]:hidden">More options <ChevronDown className="h-4 w-4 group-open:rotate-180" /></summary>
+                        <Button variant="outline" className="min-h-11 w-full" disabled={buildDisabled} onClick={() => start("strategy").then(ok => { if (ok) toRun(); })} data-testid="gen-review-first">Review strategy first</Button>
+                        <label className="mt-3 flex items-start gap-2"><Switch checked={privacySafe} onCheckedChange={setPrivacySafe} aria-label="Privacy-safe" /><span>Remove identifying details. Client AI permission is still required.</span></label>
+                        {!!setup.coachNotes.trim() && (intel.ctx.previous || intel.ctx.schedule.currentEnd) && <Button variant="ghost" className="min-h-11 w-full whitespace-normal" onClick={() => setAdjust(setup.coachNotes.trim())}>Change current program instead</Button>}
+                      </details>
+                    </>
+                  )}
+                </>
+              ) : undefined}
               sending={busy}
               onSend={() => void sendDirection()}
             />
@@ -424,10 +469,8 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
 
             {/* 5. Generate, review, assign */}
             <section ref={generateRef} className="scroll-mt-20 space-y-3" data-workflow-section="generate">
-              <Card className="space-y-3 p-4" data-testid="gen-actions">
-                <div className="flex items-center gap-2">
-                  <h2 className="min-w-0 flex-1 text-base font-semibold">{intel.firstProgram ? "Generate their first program" : "Generate the next program"}</h2>
-                </div>
+              {stage !== "setup" && <Card className="min-w-0 space-y-2 p-3 sm:p-4" data-testid="gen-actions">
+                <h2 className="text-base font-semibold">{stage === "review" ? "Review your program" : "Program progress"}</h2>
                 <ol className="grid grid-cols-4 gap-1" aria-label="Steps" data-generate-steps>
                   {STEPS.map(([k, label], i) => (
                     <li key={k} className="min-w-0">
@@ -436,40 +479,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
                     </li>
                   ))}
                 </ol>
-                {stage === "setup" && !recordAccessLimited && (
-                  <>
-                    {/* Until the runs on file are known, Generate waits: a failed read would hide a draft that's already there */}
-                    {jobs.isError && !jobs.data && (
-                      <ErrorState error={jobs.error} what="their earlier runs" size="inline" onRetry={() => jobs.refetch()} retrying={jobs.isFetching} />
-                    )}
-                    <Button className="h-12 w-full text-[15px]" disabled={busy || blockers.length > 0 || busyRun || !jobs.data} onClick={() => start("generate")} data-testid="gen-fast">
-                      {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FilePlus2 className="mr-2 h-4 w-4" />} Generate the program
-                    </Button>
-                    <Button variant="outline" className="h-11 w-full" disabled={busy || blockers.length > 0 || busyRun || !jobs.data} onClick={() => start("strategy")} data-testid="gen-review-first">
-                      <ListChecks className="mr-2 h-4 w-4" /> Review the strategy first
-                    </Button>
-                    {blockers.length > 0 && <p className="text-xs text-destructive">Fix the conflicts above first: {blockers.map((b) => b.title).join("; ")}.</p>}
-                    <p className="text-xs text-muted-foreground">
-                      {intel.firstProgram
-                        ? <>Built from their Goals & Setup, your instructions and the setup above, from your library ({intel.ctx.equipment.confidence === "unknown" ? "any equipment" : "only exercises their equipment allows"}, demo videos first). Week 1 finds their working weights; no starting weight is ever made up. Checked before you see it; never assigned for you.</>
-                        : <>Reads every record ({intel.history.coverage.loggedSets} sets, the previous program set by set), your instructions and the setup, writes the strategy and builds each block from your library ({intel.ctx.equipment.confidence === "unknown" ? "any equipment" : "only exercises their equipment allows"}). Checked before you see it; never assigned for you.</>}
-                    </p>
-                  </>
-                )}
-                {recordAccessLimited && (
-                  <div className="space-y-2 text-xs text-muted-foreground" data-testid="gen-consent-fallback">
-                    <p>Personalized AI drafting is unavailable for this client. Your notes are saved; existing analysis and manual editing remain available.</p>
-                    <Button variant="outline" className="h-10 w-full" disabled={access.isFetching} onClick={() => void access.refetch()}>Refresh client-record access</Button>
-                    {canInspect && stage === "setup" && <Button variant="ghost" className="h-10 w-full" onClick={openGeneralProgram}>Create a general program instead</Button>}
-                  </div>
-                )}
-                {stage === "review" && <p className="text-xs text-muted-foreground">Open it in the builder to run Program Check (quick polish or a deep review) before you assign it.</p>}
-                {!recordAccessLimited && <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">Privacy options</summary><label className="mt-2 flex items-start gap-2 text-xs text-muted-foreground">
-                  <Switch checked={privacySafe} onCheckedChange={setPrivacySafe} aria-label="Privacy-safe" />
-                  <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  <span>Remove identifying details: the program writer still uses training data, so client AI permission is still required.</span>
-                </label></details>}
-              </Card>
+              </Card>}
 
               {activeGenerate && (running(activeGenerate) || activeGenerate.status === "error") && (
                 <PipelineProgress job={activeGenerate} busy={busy} onRetry={() => run(() => retry({ data: { jobId: activeGenerate.id } }), "Picking up where it stopped")} onDiscard={() => run(() => discard({ data: { jobId: activeGenerate.id } }), "Discarded")} />
@@ -514,6 +524,9 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
               )}
             </section>
 
+
+
+            <AthleteSnapshot intel={intel} />
             <InsightList insights={insights} onAdd={addToNotes} notes={setup.coachNotes} extra={<OutcomesCard clientId={clientId} outcomes={outcomes} recordedKeys={recordedKeys} />} />
 
             {/* Evidence: the detailed reads and the full report, mounted only when opened */}
@@ -521,7 +534,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
               <button type="button" onClick={() => setReportOpen((v) => !v)} aria-expanded={reportOpen} className="flex min-h-[52px] w-full items-center gap-2 px-4 py-2 text-left" data-evidence-toggle>
                 <span className="min-w-0 flex-1">
                   <span className="block text-base font-semibold">Evidence and full report</span>
-                  <span className="block text-xs text-muted-foreground">Development, the previous program set by set, data quality, patterns, lifts, muscles, weeks, blocks, downloads</span>
+                  <span className="block text-xs text-muted-foreground">Full analytics, program history and supporting evidence</span>
                 </span>
                 <ChevronDown className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform", reportOpen && "rotate-180")} />
               </button>
@@ -540,6 +553,13 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
               )}
             </section>
 
+            {!actionVisible && !typing && !setupOpen && !equipmentOpen && adjust == null && !inspecting && (
+              <div data-viewport-pinned data-program-mobile-action className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--mobile-bar-top)+8px)] z-40 px-3 md:hidden">
+                <Button className="pointer-events-auto mx-auto flex min-h-12 w-full max-w-md shadow-lg" variant={recordAccessLimited ? "secondary" : "default"} disabled={stage === "setup" && !recordAccessLimited && buildDisabled} onClick={() => { if (stage === "setup" && recordAccessReady) buildNext(); else if (stage === "setup") document.querySelector('[data-testid="gen-notes"]')?.scrollIntoView({ behavior: "smooth", block: "start" }); else generateRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }}>
+                  {stage !== "setup" ? "View program progress" : recordAccessLimited ? "Program options" : "Generate next program"}{(stage !== "setup" || recordAccessLimited) && <ChevronDown className="ml-2 h-4 w-4 shrink-0" />}
+                </Button>
+              </div>
+            )}
             <SetupSheet open={setupOpen} onOpenChange={setSetupOpen}>
               <SetupCard intel={intel} setup={setup} edited={edited} onChange={change} onBrain={setBrain} onReset={resetSetup} redistribution={red} onEditEquipment={() => setEquipmentOpen(true)} onSaveGoal={async (g) => { await saveGoal.mutateAsync(g); }} />
               <AdvancedControls intel={intel} setup={setup} edited={edited} onChange={change} />

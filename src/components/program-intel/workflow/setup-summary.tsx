@@ -3,7 +3,7 @@
  * it came from), the ones the coach changed marked, a tap to edit them all in
  * one sheet (the full setup and the advanced controls, exactly as before).
  */
-import { Pencil, RotateCcw } from "lucide-react";
+import { CalendarDays, ChevronDown, Clock, Pencil, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -45,47 +45,59 @@ export function setupTiles(intel: GeneratorIntel, setup: GenerationSetup, edited
   ];
 }
 
-export function SetupSummary({ tiles, editedCount, onEdit, onReset }: { tiles: Tile[]; editedCount: number; onEdit: () => void; onReset: () => void }) {
+export function SetupSummary({ tiles, setup, editedCount, onEdit, onReset }: { tiles: Tile[]; setup: GenerationSetup; editedCount: number; onEdit: () => void; onReset: () => void }) {
+  const byKey = (key: string) => tiles.find(t => t.key === key);
+  const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+  const selected = new Set(setup.trainingDays.map(d => d.slice(0, 3).toLowerCase()));
+  const total = setup.blocks.reduce((n, b) => n + b.weeks, 0);
   return (
-    <Card className="space-y-3 p-4" data-testid="gen-setup-summary" data-workflow-section="setup">
-      <div className="flex items-center gap-2">
+    <Card className="min-w-0 space-y-3 p-3 sm:p-4" data-testid="gen-setup-summary" data-workflow-section="setup">
+      <div className="flex flex-wrap items-center gap-2">
         <h2 className="min-w-0 flex-1 text-base font-semibold">Program setup</h2>
-        {editedCount > 0 && (
-          <Button size="sm" variant="ghost" className="h-8 px-2 text-xs" onClick={onReset}>
-            <RotateCcw className="mr-1 h-3.5 w-3.5" /> Back to recommended
-          </Button>
-        )}
-        <Button size="sm" variant="outline" className="h-9" onClick={onEdit} data-setup-edit>
-          <Pencil className="mr-1.5 h-3.5 w-3.5" /> Edit
+        <Button size="sm" variant="outline" className="min-h-11" onClick={onEdit} data-setup-edit>
+          <Pencil className="mr-1.5 h-4 w-4" /> Edit
         </Button>
       </div>
       <div className="space-y-1">
-        {tiles.filter((t) => t.key === "brain" || t.key === "goal").map((t) => (
-          <div key={t.key} data-setup-tile={t.key} className="flex flex-wrap items-baseline gap-x-2">
-            <span className={cn("text-sm font-semibold", t.warn && "text-warning")}>{t.value}</span>
-            <span className="text-xs text-muted-foreground">{t.label}{t.edited ? " · edited" : ""}</span>
-          </div>
-        ))}
+        <p className="break-words text-sm font-semibold" data-setup-tile="brain">{byKey("brain")?.value}</p>
+        <p className="break-words text-xs text-muted-foreground" data-setup-tile="goal">{byKey("goal")?.value} · {byKey("equipment")?.value}</p>
       </div>
-      <div className="grid grid-cols-3 gap-2 rounded-xl bg-muted/40 p-3">
-        {tiles.filter((t) => ["weeks", "blocks", "days"].includes(t.key)).sort((a,b) => ["weeks","blocks","days"].indexOf(a.key)-["weeks","blocks","days"].indexOf(b.key)).map((t) => (
-          <button key={t.key} type="button" onClick={onEdit} data-setup-tile={t.key} className="min-w-0 text-left">
-            <div className="text-[11px] text-muted-foreground">{t.label}{t.edited ? " · edited" : ""}</div>
-            <div className={cn("text-sm font-semibold tabular-nums", t.warn && "text-warning")}>{t.value}</div>
-            {t.sub && <div className="text-[11px] text-muted-foreground break-words">{t.sub}</div>}
+      <div className="grid grid-cols-3 gap-1 rounded-xl bg-muted/40 p-2" data-setup-metrics>
+        {[
+          { key: "weeks", value: setup.weeks, label: "Weeks" },
+          { key: "blocks", value: setup.blocks.length || "Auto", label: "Blocks" },
+          { key: "days", value: setup.daysPerWeek, label: "Days/week" },
+        ].map(t => (
+          <button key={t.key} type="button" onClick={onEdit} data-setup-tile={t.key} className="min-h-11 min-w-0 rounded-lg p-1 text-left focus-visible:ring-2 focus-visible:ring-primary">
+            <span className={cn("block break-words text-xl font-semibold tabular-nums", byKey(t.key)?.warn && "text-warning")}>{t.value}</span>
+            <span className="block text-xs text-muted-foreground">{t.label}{byKey(t.key)?.edited ? " · edited" : ""}</span>
           </button>
         ))}
       </div>
-      <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:grid-cols-3">
-        {tiles.filter((t) => ["session", "equipment", "start"].includes(t.key)).map((t) => (
-          <div key={t.key} data-setup-tile={t.key} className="min-w-0">
-            <div className="text-muted-foreground">{t.label}{t.edited ? " · edited" : ""}</div>
-            <div className={cn("font-medium", t.warn && "text-warning")}>{t.value}</div>
-            {t.sub && <div className="text-muted-foreground break-words">{t.sub}</div>}
+      {setup.blocks.length > 0 && (
+        <div className="space-y-1" data-setup-block-timeline>
+          <div className="flex gap-1" aria-label={setup.blocks.map(b => b.name + ": " + b.weeks + " weeks").join(", ")}>
+            {setup.blocks.map((b, i) => <span key={i} className="min-w-0 rounded-full bg-primary" style={{ flex: b.weeks, height: 4 }} />)}
           </div>
-        ))}
+          <p className={cn("break-words text-xs text-muted-foreground", total !== setup.weeks && "text-destructive")}>{setup.blocks.map(b => b.weeks + "w").join(" + ")}{total !== setup.weeks ? " · Does not match program length" : ""}</p>
+        </div>
+      )}
+      <button type="button" onClick={onEdit} aria-label="Edit training days" className="grid min-h-11 w-full grid-cols-7 gap-1" data-setup-weekdays>
+        {weekdays.map(d => <span key={d} aria-label={d + (selected.has(d.slice(0,3).toLowerCase()) ? " training" : " not selected")} className={cn("flex min-w-0 items-center justify-center rounded-lg py-2 text-xs font-medium", selected.has(d.slice(0,3).toLowerCase()) ? "bg-foreground text-background" : "bg-muted text-muted-foreground")}>{d.slice(0, 2)}</span>)}
+      </button>
+      {!selected.size && <p className="text-xs text-muted-foreground">Training days not confirmed.</p>}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border pt-2 text-xs text-muted-foreground">
+        <span className="inline-flex items-center gap-1" data-setup-tile="session"><Clock className="h-3.5 w-3.5 shrink-0" />{byKey("session")?.value} / session</span>
+        <span className="inline-flex items-center gap-1" data-setup-tile="start"><CalendarDays className="h-3.5 w-3.5 shrink-0" />{byKey("start")?.value}</span>
       </div>
-      {editedCount > 0 && <p className="text-xs text-muted-foreground">Edited values are requirements.</p>}
+      <details className="group text-xs" data-setup-details>
+        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between font-medium text-muted-foreground [&::-webkit-details-marker]:hidden">Setup details <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-open:rotate-180" /></summary>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {tiles.map(t => <div key={t.key} className="min-w-0 break-words"><span className="font-medium">{t.label}: {t.value}</span>{t.sub && <p className="text-muted-foreground">{t.sub}</p>}</div>)}
+        </div>
+        {editedCount > 0 && <Button size="sm" variant="ghost" className="mt-2 min-h-11" onClick={onReset}><RotateCcw className="mr-1 h-4 w-4" /> Reset to recommended</Button>}
+      </details>
+
     </Card>
   );
 }
