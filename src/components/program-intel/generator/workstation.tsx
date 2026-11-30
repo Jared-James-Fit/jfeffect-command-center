@@ -278,6 +278,9 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
     await Promise.all([
       qc.invalidateQueries({ queryKey: ["program-intel-jobs", clientId] }),
       qc.invalidateQueries({ queryKey: ["program-intel-observations", clientId] }),
+      qc.invalidateQueries({ queryKey: ["client-training-schedule", clientId] }),
+      qc.invalidateQueries({ queryKey: ["client-schedule", clientId] }),
+      qc.invalidateQueries({ queryKey: ["intel-ready-drafts", clientId] }),
     ]);
   };
   // One action at a time, guarded before the first await, and busy until the jobs
@@ -429,6 +432,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
             )}
 
             {/* Setup first; detailed analysis is available without blocking the generation action. */}
+            <details open={stage !== "review"} className={stage === "review" ? "rounded-xl border border-border p-3" : ""}><summary className={stage === "review" ? "cursor-pointer text-sm font-medium" : "hidden"}>Program setup & coaching instructions</summary><div className="space-y-3">
             <SetupSummary tiles={tiles} setup={setup} editedCount={edited.size} onEdit={() => setSetupOpen(true)} onReset={resetSetup} />
             {conflicts.length > 0 && <ConflictsCard conflicts={conflicts} />}
 
@@ -467,6 +471,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
               sending={busy}
               onSend={() => void sendDirection()}
             />
+            </div></details>
 
 
             {/* 5. Generate, review, assign */}
