@@ -108,7 +108,7 @@ describe("Tell Cleo: wiring", () => {
 
   it("keeps the typed instructions on the phone when a run was started from older ones", () => {
     expect(ws).toMatch(
-      /if \(sameInstructions\(runSetup\.coachNotes, setup\?\.coachNotes\)\) clearDirectionDraft\(clientId\)/,
+      /if \(!extra\.engine && sameInstructions\(runSetup\.coachNotes, setup\?\.coachNotes\)\) clearDirectionDraft\(clientId\)/,
     );
   });
 });

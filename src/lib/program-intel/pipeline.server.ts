@@ -367,7 +367,40 @@ async function intelFor(admin: Db, job: any): Promise<{ intel: GeneratorIntel; r
  * Run the job's current stage. Returns "next" when another stage follows (the
  * caller queues it), "done" when the run is finished.
  */
+/** Isolated internal path: no model routing, calls, repair or external review. */
+async function runHistoryContinuation(admin: Db, job: any): Promise<"next" | "done"> {
+  if (job.kind !== "generate" || job.options?.strategy || job.options?.strategyJobId || job.options?.bench) throw new Error("Invalid internal continuation job.");
+  const { data: allowed, error } = await admin.rpc("program_intel_can_coach", { _user: job.created_by, _client: job.client_id });
+  if (error || !allowed) throw new Error("The coach who asked for this no longer coaches this client.");
+  const stage = job.stage ?? "context";
+  if (stage === "context") {
+    const { intel, setup, edited } = await intelFor(admin, job);
+    const lookup = (r: { id: string | null; name: string }) => (r.id ? intel.exercises.get(r.id) : undefined) ?? (r.name ? { name: r.name, equipment: null } : null);
+    const blockers = findConflicts(setup, intel.ctx, intel.recommendation.baseline, lookup, intel.recommendation.setup).filter(c=>c.severity==="blocker");
+    if (blockers.length) throw new Error("Resolve before generating: "+blockers.map(b=>b.title).join("; "));
+    const { historyDraft } = await import("./history-draft");
+    const { program, strategy } = historyDraft(intel, setup, edited);
+    const brief = buildBrief(intel, {setup,edited,conflicts:[],redistribution:redistribution(setup,intel.recommendation.baseline)});
+    const audit = auditProgram({program,setup,strategy,baseline:intel.recommendation.baseline,equipment:{items:setup.equipment.items,confidence:setup.equipment.confidence,home:intel.equipment.home,cableStations:setup.equipment.cableStations},ctx:intel.ctx,quality:intel.quality,meta:intel.exercises,unmatched:[],athleteExerciseIds:new Set((intel.prev?.exercises??[]).flatMap(e=>e.exerciseId?[e.exerciseId]:[])),brief:brief.text});
+    const stages: StageState[] = [{key:"context",label:"Read training history and build continuation",status:"done"},{key:"audit",label:"Program quality audit",status:"done"},{key:"save",label:"Save hidden draft",status:"pending"}];
+    await save(admin,job.id,{data_hash:intel.dataHash,context:{setup,engine:"history",data_hash:intel.dataHash},result:{engine:"history",setup,program,strategy,audit,strategySource:"history",unmatched:[]},stage:"save",progress:{stages,current:"save"}});
+    return "next";
+  }
+  if (stage !== "save" || job.result?.engine !== "history" || !job.result?.program || !job.result?.audit) throw new Error("Invalid continuation stage.");
+  // Never publish automatically. Existing editor and assignment checks apply.
+  const blockIds = await insertDraftProgram(admin,{clientId:job.client_id,createdBy:job.created_by,program:job.result.program,jobId:job.id});
+  try {
+    const {data: updated,error: finishError} = await admin.from("program_intel_jobs").update({result:{...job.result,blockIds},block_id:blockIds[0],stage:"done",status:"ready",finished_at:new Date().toISOString(),progress:{stages:setStage(job.progress?.stages??[],"save","done"),current:"done"}}).eq("id",job.id).eq("status","running").select("id").maybeSingle();
+    if(finishError || !updated) throw new Error("The draft could not be finalized.");
+  } catch(e) {
+    for(const id of blockIds) await admin.from("pl_blocks").delete().eq("id",id).eq("client_id",job.client_id).eq("client_visible",false);
+    throw e;
+  }
+  return "done";
+}
+
 export async function runPipelineStage(admin: Db, job: any): Promise<"next" | "done"> {
+  if (job.options?.engine === "history") return runHistoryContinuation(admin, job);
   const kind = job.kind as "strategy" | "generate";
   const approved = !!job.options?.strategy;
   const result = { ...(job.result ?? {}) } as any;
