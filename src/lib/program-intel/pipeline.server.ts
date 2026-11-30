@@ -399,14 +399,14 @@ async function runHistoryContinuation(admin: Db, job: any): Promise<"next" | "do
     const blockers = findConflicts(requestedSetup, intel.ctx, intel.recommendation.baseline, lookup, intel.recommendation.setup).filter(c=>c.severity==="blocker");
     if (blockers.length) throw new Error("Resolve before generating: "+blockers.map(b=>b.title).join("; "));
     const { historyDraft } = await import("./history-draft");
-    const { program, strategy, restrictions, setup } = historyDraft(intel, requestedSetup, edited);
+    const { program, strategy, restrictions, setup, reviewItems } = historyDraft(intel, requestedSetup, edited);
     const brief = buildBrief(intel, {setup,edited,conflicts:[],redistribution:redistribution(setup,intel.recommendation.baseline)});
     const audit = auditProgram({program,setup,strategy,baseline:intel.recommendation.baseline,equipment:{items:setup.equipment.items,confidence:setup.equipment.confidence,home:intel.equipment.home,cableStations:setup.equipment.cableStations},ctx:intel.ctx,quality:intel.quality,meta:intel.exercises,unmatched:[],athleteExerciseIds:new Set((intel.prev?.exercises??[]).flatMap(e=>e.exerciseId?[e.exerciseId]:[])),brief:brief.text});
     // A free-text restriction cannot be validated by the internal rules. Keep the draft hidden
     // and require explicit coach review before assignment through the existing failed-audit gate.
-    if (restrictions.length) {
-      const reason = "Review every retained exercise and prescription against the current restrictions before assignment. No automatic progression was applied.";
-      const reasons = [reason, ...restrictions];
+    if (restrictions.length || reviewItems.length) {
+      const reason = restrictions.length ? "Review every retained exercise and prescription against the current restrictions before assignment. No automatic progression was applied." : "Resolve missing prescription targets before assignment.";
+      const reasons = [reason, ...restrictions, ...reviewItems];
       audit.overall = "failed";
       const row = audit.scorecard.find(r => r.criterion === "instructions");
       if (row) { row.status = "failed"; row.reasons = [...row.reasons, ...reasons]; }
