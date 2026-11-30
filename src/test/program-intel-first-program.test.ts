@@ -201,9 +201,9 @@ describe("the screens", () => {
     const ws = readFileSync("src/components/program-intel/generator/workstation.tsx", "utf8");
     expect(ws).toContain('onChange={(v) => change("coachNotes", v)}');
     expect(ws.indexOf("<SetupSummary")).toBeLessThan(ws.indexOf("<CoachDirectionCard"));
-    expect(ws.indexOf("<InsightList")).toBeLessThan(ws.indexOf("<CoachDirectionCard"));
+    expect(ws.indexOf("<CoachDirectionCard")).toBeLessThan(ws.indexOf("<InsightList"));
     expect(ws.indexOf("<CoachDirectionCard")).toBeLessThan(ws.indexOf("data-workflow-section=\"generate\""));
-    expect(ws).toContain('{intel.firstProgram ? "Generate their first program" : "Generate the next program"}');
+    expect(ws).toContain('label: intel.firstProgram ? "Generate first program" : "Generate next program"');
     expect(readFileSync("src/components/program-intel/workflow/coach-direction.tsx", "utf8")).toContain('data-testid="gen-notes"');
   });
 
@@ -249,6 +249,8 @@ describe("mobile-first program intelligence", () => {
     expect(ws).toContain('!actionVisible && !typing && !setupOpen && !equipmentOpen');
     expect(ws).toContain('!recordAccessReady || busy || blockers.length > 0 || busyRun || !jobs.data');
     expect(ws).toContain('stage !== "setup" && <ol');
+    expect(ws).toContain('primary={stage === "setup" ?');
+    expect(ws).not.toContain('data-testid="gen-fast"');
   });
   it("keeps block lengths and actual training days visible, with details available", () => {
     const ui = readFileSync("src/components/program-intel/workflow/setup-summary.tsx", "utf8");
