@@ -100,7 +100,10 @@ describe("AI consent is enforced on the server before data reaches a model", () 
     const ui = src("src/components/program-intel/generator/workstation.tsx");
     expect(ui).toContain("checkAiAccess({ data: { clientId } })");
     expect(ui).toContain("access.data?.allowed === false");
-    expect(ui).toContain('stage === "setup" && !recordAccessLimited');
+    expect(ui).toContain('const useHistory = !recordAccessReady && historyAvailable');
+    expect(ui).toContain('useHistory ? { engine: "history" } : {}');
+    expect(ui).toContain('disabled={!recordAccessReady || buildDisabled}');
+    expect(server).toContain('if (data.options.engine !== "history") await');
     expect(ui).toContain("qc.setQueryData(accessKey, { allowed: false })");
     expect(ui).toContain('search: { tab: "programs", new: 1 }');
   });
