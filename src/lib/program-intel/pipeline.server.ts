@@ -394,12 +394,12 @@ async function runHistoryContinuation(admin: Db, job: any): Promise<"next" | "do
   if (error || !allowed) throw new Error("The coach who asked for this no longer coaches this client.");
   const stage = job.stage ?? "context";
   if (stage === "context") {
-    const { intel, setup, edited } = await intelFor(admin, job);
+    const { intel, setup: requestedSetup, edited } = await intelFor(admin, job);
     const lookup = (r: { id: string | null; name: string }) => (r.id ? intel.exercises.get(r.id) : undefined) ?? (r.name ? { name: r.name, equipment: null } : null);
-    const blockers = findConflicts(setup, intel.ctx, intel.recommendation.baseline, lookup, intel.recommendation.setup).filter(c=>c.severity==="blocker");
+    const blockers = findConflicts(requestedSetup, intel.ctx, intel.recommendation.baseline, lookup, intel.recommendation.setup).filter(c=>c.severity==="blocker");
     if (blockers.length) throw new Error("Resolve before generating: "+blockers.map(b=>b.title).join("; "));
     const { historyDraft } = await import("./history-draft");
-    const { program, strategy, restrictions } = historyDraft(intel, setup, edited);
+    const { program, strategy, restrictions, setup } = historyDraft(intel, requestedSetup, edited);
     const brief = buildBrief(intel, {setup,edited,conflicts:[],redistribution:redistribution(setup,intel.recommendation.baseline)});
     const audit = auditProgram({program,setup,strategy,baseline:intel.recommendation.baseline,equipment:{items:setup.equipment.items,confidence:setup.equipment.confidence,home:intel.equipment.home,cableStations:setup.equipment.cableStations},ctx:intel.ctx,quality:intel.quality,meta:intel.exercises,unmatched:[],athleteExerciseIds:new Set((intel.prev?.exercises??[]).flatMap(e=>e.exerciseId?[e.exerciseId]:[])),brief:brief.text});
     // A free-text restriction cannot be validated by the internal rules. Keep the draft hidden
