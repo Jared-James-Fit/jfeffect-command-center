@@ -23,6 +23,8 @@ import { BRAIN_LABEL, LIFTS, type IntelReport } from "./types";
 export const BRIEF_VERSION = 2;
 /** Characters the strategy stage may send (≈ 4 characters a token). Gemini-class models take far more; this keeps answers focused. */
 export const BRIEF_BUDGET_CHARS = 600_000;
+/** Soft target for AI strategy: older raw logs only, never the latest program or notes. */
+export const STRATEGY_EARLIER_LOG_TARGET_CHARS = 120_000;
 
 export type BriefSection = { key: string; title: string; chars: number; detail: "full" | "summary"; note?: string };
 export type Brief = { text: string; sections: BriefSection[]; warnings: string[]; chars: number; estTokens: number };
@@ -189,7 +191,7 @@ export function firstProgramText(intel: GeneratorIntel): string {
   ].join("\n");
 }
 
-export function buildBrief(intel: GeneratorIntel, x: { setup: GenerationSetup; edited: SetupField[]; conflicts: Conflict[]; redistribution: Redistribution | null; budgetChars?: number; outcomes?: string[]; exclude?: string[]; previousRoadmap?: string | null; /** the strength read in words (strength-intel/describe.ts) */ strength?: string | null }): Brief {
+export function buildBrief(intel: GeneratorIntel, x: { setup: GenerationSetup; edited: SetupField[]; conflicts: Conflict[]; redistribution: Redistribution | null; budgetChars?: number; earlierLogBudgetChars?: number; outcomes?: string[]; exclude?: string[]; previousRoadmap?: string | null; /** the strength read in words (strength-intel/describe.ts) */ strength?: string | null }): Brief {
   const budget = x.budgetChars ?? BRIEF_BUDGET_CHARS;
   const { ctx, prev, history } = intel;
   const sections: Array<BriefSection & { text: string }> = [];
@@ -302,20 +304,21 @@ export function buildBrief(intel: GeneratorIntel, x: { setup: GenerationSetup; e
     note = `${checkinText.length - shown.length} older check-ins left out (input size); the newest ${shown.length} are included.`;
   }
   add("notes", "Coach notes, athlete notes and check-ins", [`Coach notes:\n${list(ctx.notes.coach)}`, `Athlete's notes in the logger:\n${list(ctx.notes.client)}`, `Check-ins and forms (newest first):\n${shown.join("\n") || "- none"}${note ? `\n- NOTE: ${note}` : ""}`].join("\n"), note ? "summary" : "full", note);
-  if (prev) add("log", "Previous program: full log, set by set", trainingLogMarkdown(prev));
+  if (prev && !x.exclude?.includes("log")) add("log", "Previous program: full log, set by set", trainingLogMarkdown(prev));
 
   // Earlier programs: set by set if it fits, else per exercise (said so).
   const fixed = sections.reduce((n, s) => n + s.chars, 0);
   const prevIds = new Set(intel.prevRec?.blocks.map((b) => b.id) ?? []);
   const earlierDays = history.days.filter((d) => !prevIds.has(d.weekKey.split(":")[0]));
-  if (earlierDays.length) {
+  if (earlierDays.length && !x.exclude?.includes("earlier")) {
     const earlier: IntelReport = { ...history, days: earlierDays, weeks: history.weeks.filter((w) => !prevIds.has(w.blockId)) };
     // (a report whose days are the earlier programs only)
     const full = trainingLogMarkdown(earlier).replace("## Full training log: prescribed vs actual", "## Earlier programs: full log");
-    if (fixed + full.length <= budget) add("earlier", "Earlier programs: full log, set by set", full);
+    const earlierBudget = Math.min(budget, x.earlierLogBudgetChars ?? budget);
+    if (fixed + full.length <= earlierBudget) add("earlier", "Earlier programs: full log, set by set", full);
     else {
       const sets = earlierDays.reduce((n, d) => n + d.rows.reduce((m, r) => m + r.actual.filter((s) => s.logged).length, 0), 0);
-      const msg = `Earlier programs summarized per exercise: their ${sets} logged sets didn't fit the input budget (${Math.round(budget / 1000)}k characters). The previous program is complete set by set.`;
+      const msg = `Earlier programs summarized per exercise: their ${sets} logged sets didn't fit the input budget (${Math.round(earlierBudget / 1000)}k characters). The previous program is complete set by set.`;
       add("earlier", "Earlier programs: per exercise", `NOTE: ${msg}\n${exerciseSummaryFromDays(earlierDays, history.client.unit)}`, "summary", msg);
     }
   }

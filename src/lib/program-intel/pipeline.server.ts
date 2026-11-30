@@ -26,7 +26,7 @@ import type { Effort } from "@/lib/ai/model-client.server";
 import { auditProgram, type AuditResult } from "./audit";
 import { withAccessoryFlow } from "./accessory-flow";
 import { reviewRepairs, reviewReplySchema, reviewSystemPrompt, reviewUserPrompt, withReview, type CoachingReview, type ReviewReply } from "./coaching-review";
-import { buildBrief, CONSTRUCT_EXCLUDE, loadReferences } from "./brief";
+import { buildBrief, CONSTRUCT_EXCLUDE, loadReferences, STRATEGY_EARLIER_LOG_TARGET_CHARS } from "./brief";
 import { builtBlockSchema, setupSchema, strategySchema, type BuiltBlock, type BuiltProgram, type Strategy } from "./generator-schemas";
 import { constructSystemPrompt, constructUserPrompt, PIPELINE_PROMPT_VERSION, repairUserPrompt, strategySystemPrompt, strategyUserPrompt } from "./generator-prompts";
 import { buildGeneratorIntel, type GeneratorIntel } from "./intelligence";
@@ -439,7 +439,7 @@ export async function runPipelineStage(admin: Db, job: any): Promise<"next" | "d
     const strengthRead = await fetchStrengthIntel(admin, job.client_id).catch(() => null);
     const strength = strengthRead ? strengthText(strengthRead, intel.ctx.unit, rec.maxes as any[]) || null : null;
     const e1rmFromLogs = strengthRead ? planningRefs(strengthRead).e1rm : null;
-    const brief = buildBrief(intel, { setup, edited, conflicts, redistribution: red, outcomes: outcomeLines(outcomes), previousRoadmap, strength });
+    const brief = buildBrief(intel, { setup, edited, conflicts, redistribution: red, outcomes: outcomeLines(outcomes), previousRoadmap, strength, earlierLogBudgetChars: job.options?.bench ? undefined : STRATEGY_EARLIER_LOG_TARGET_CHARS });
     const compact = buildBrief(intel, { setup, edited, conflicts, redistribution: red, outcomes: outcomeLines(outcomes), exclude: CONSTRUCT_EXCLUDE, previousRoadmap, strength });
     const override = await routeOverride(admin, job);
     const routes = Object.fromEntries((["strategy", "construct", "repair", "review"] as AiTask[]).map((t) => [t, resolveRoute(t, override, { anyModel: !!job.options?.bench, openaiOnly: !job.options?.bench })])) as Record<"strategy" | "construct" | "repair" | "review", ReturnType<typeof resolveRoute>>;
