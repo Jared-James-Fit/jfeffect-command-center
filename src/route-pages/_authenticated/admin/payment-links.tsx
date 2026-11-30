@@ -657,6 +657,8 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
                 const hasLink = !!p.payment_link_url;
                 const status = p.status ?? (p.active ? "Active" : "Draft");
                 const people = peopleFor(p);
+                const installmentCount = Number(p.payment_structure?.match(/(\d+)\s+payments?\b/i)?.[1] ?? 0);
+                const priceDisplay = <div><span>{formatPrice(p.price_cents, p.currency)}<PlusTax className="text-xs" /></span>{installmentCount > 1 && <div className="text-[11px] font-normal text-muted-foreground">{installmentCount} payments · {formatPrice(p.price_cents * installmentCount, p.currency)} total</div>}</div>;
                 const clientButton = (
                   <button type="button" className="min-w-0 max-w-full rounded-md px-1.5 py-1 text-left text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" onClick={() => { setClientSearch(""); setViewClients(p); }} aria-label={`View assigned clients for ${p.name}`}>
                     {assignmentsQ.isSuccess ? <>
@@ -776,7 +778,7 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
                         </div>
                       </div>
                       <div className="truncate text-xs text-muted-foreground">{normalizeProductType(p.product_type)}</div>
-                      <div className="text-sm font-bold">{formatPrice(p.price_cents, p.currency)}<PlusTax className="text-xs" /></div>
+                      <div className="text-sm font-bold">{priceDisplay}</div>
                       <div className="truncate text-xs text-muted-foreground">
                         {p.payment_structure ? normalizePaymentStructure(p.payment_structure) : "One-time payment"}
                       </div>
@@ -805,7 +807,7 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
                           {menu}
                         </div>
                         <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-bold">{formatPrice(p.price_cents, p.currency)}<PlusTax className="text-xs" /></span>
+                          <div className="text-sm font-bold">{priceDisplay}</div>
                           {statusBadge}
                         </div>
                         <div className="mt-2 flex flex-wrap items-center gap-2">{primary}{clientButton}</div>
