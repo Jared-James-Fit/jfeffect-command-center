@@ -248,7 +248,7 @@ describe("mobile-first program intelligence", () => {
     expect(ws).toContain('var(--mobile-bar-top)');
     expect(ws).toContain('!actionVisible && !typing && !setupOpen && !equipmentOpen');
     expect(ws).toContain('!recordAccessReady || busy || blockers.length > 0 || busyRun || !jobs.data');
-    expect(ws).toContain('stage !== "setup" && <ol');
+    expect(ws).toMatch(/stage !== "setup" && <Card[^>]*data-testid="gen-actions"[^>]*>[\s\S]*?<ol[^>]*data-generate-steps/);
     expect(ws).toContain('primary={stage === "setup" ?');
     expect(ws).not.toContain('data-testid="gen-fast"');
   });
