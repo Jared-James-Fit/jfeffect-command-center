@@ -41,7 +41,7 @@ function InsightCard({ i, onAdd, added }: { i: Insight; onAdd?: (line: string) =
           {i.detail ? <p className={cn("mt-0.5 text-[13px] leading-relaxed text-muted-foreground", !open && "line-clamp-2")}>{i.detail}</p> : null}
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <KindTag kind={i.kind} />
-            <span className="truncate text-[11px] text-muted-foreground">{i.sources.join(" · ")}</span>
+            <span className="break-words text-xs text-muted-foreground">{i.sources.join(" · ")}</span>
           </div>
           {open && i.evidence.length > 0 && (
             <ul className="mt-2 space-y-0.5 border-t border-border pt-2 text-xs text-muted-foreground" data-insight-evidence>
@@ -56,7 +56,7 @@ function InsightCard({ i, onAdd, added }: { i: Insight; onAdd?: (line: string) =
               </Button>
             )}
             {i.suggestion && onAdd && (
-              <Button size="sm" variant="ghost" className="h-8 px-2 text-xs" disabled={added} onClick={() => onAdd(i.suggestion!)} data-insight-add>
+              <Button size="sm" variant="ghost" className="min-h-11 whitespace-normal px-2 text-xs" disabled={added} onClick={() => onAdd(i.suggestion!)} data-insight-add>
                 {added ? <><Check className="mr-1 h-3.5 w-3.5" /> In your instructions</> : <><Plus className="mr-1 h-3.5 w-3.5" /> Add to instructions</>}
               </Button>
             )}
@@ -75,13 +75,13 @@ export function InsightList({ insights, onAdd, notes, extra }: { insights: Insig
     { label: "Data gaps & context", tone: "gap", items: insights.filter((i) => i.tone === "gap") },
   ];
   return (
-    <Card className="space-y-3 p-4" data-workflow-section="insights" data-testid="gen-insights">
+    <Card className="min-w-0 space-y-1 p-3 sm:p-4" data-workflow-section="insights" data-testid="gen-insights">
       <h2 className="text-base font-semibold">Programming recommendations</h2>
       {insights.length === 0 && <p className="text-sm text-muted-foreground">No findings to review.</p>}
       {groups.filter((g) => g.items.length).map((g) => (
-        <details key={g.tone} open={g.tone === "risk" ? true : undefined} className="rounded-xl border border-border px-3 py-2">
-          <summary className="cursor-pointer text-sm font-medium">{g.label} ({g.items.length})</summary>
-          <ul className="mt-2 space-y-2">
+        <details key={g.tone} open={g.tone === "risk" ? true : undefined} className="group border-b border-border/70 last:border-b-0">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-sm font-medium [&::-webkit-details-marker]:hidden">{TONE_ICON[g.tone]}<span className="min-w-0 flex-1">{g.label}</span><span className="tabular-nums text-muted-foreground">{g.items.length}</span><ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" /></summary>
+          <ul className="mb-2 space-y-2">
             {g.items.map((i) => <InsightCard key={i.id} i={i} onAdd={onAdd} added={!!i.suggestion && notes.includes(i.suggestion)} />)}
           </ul>
         </details>
