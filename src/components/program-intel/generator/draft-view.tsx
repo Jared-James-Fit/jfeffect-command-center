@@ -82,13 +82,13 @@ const OVERALL: Record<string, [string, string]> = {
 };
 const ROW_LABEL: Record<string, string> = { passed: "Passed", review: "Needs review", failed: "Failed", skipped: "Not checked" };
 
-export function Scorecard({ audit }: { audit: any }) {
+export function Scorecard({ audit, restrictionReview = false }: { audit: any; restrictionReview?: boolean }) {
   if (!audit?.scorecard) return null;
   const rows = audit.scorecard as Array<{ criterion: string; label: string; status: string; reasons: string[] }>;
   const counts = (s: string) => rows.filter((r) => r.status === s).length;
   // nothing to review, only checks that couldn't run (a first program's history, unknown equipment): said as such, not as a warning
   const partly = audit.overall === "review" && !counts("review") && !counts("failed");
-  const [label, cls] = partly ? ["Partly checked", "bg-secondary text-foreground"] : OVERALL[audit.overall] ?? OVERALL.review;
+  const [label, cls] = restrictionReview ? ["Restriction review required", "bg-amber-500/15 text-amber-800 dark:text-amber-200"] : partly ? ["Partly checked", "bg-secondary text-foreground"] : OVERALL[audit.overall] ?? OVERALL.review;
   return (
     <div className="space-y-1.5" data-testid="gen-scorecard">
       <div className="flex flex-wrap items-center gap-2">
@@ -110,7 +110,7 @@ export function Scorecard({ audit }: { audit: any }) {
           </li>
         ))}
       </ul></details>
-      {audit.overall !== "passed" && <p className="text-[11px] text-muted-foreground">Not called fully validated: {audit.overall === "failed" ? "a check needs correction before scheduling" : partly ? "some checks couldn't run automatically" : "some checks need your eye or couldn't run automatically"}. Each reason says where.</p>}
+      {audit.overall !== "passed" && <p className="text-[11px] text-muted-foreground">Not called fully validated: {restrictionReview ? "the internal engine cannot interpret free-text restrictions; review every prescription before assignment" : audit.overall === "failed" ? "a check needs correction before scheduling" : partly ? "some checks couldn't run automatically" : "some checks need your eye or couldn't run automatically"}. Each reason says where.</p>}
     </div>
   );
 }
@@ -272,7 +272,7 @@ export function DraftView({
       </div>
       <div className="grid grid-cols-3 gap-2 rounded-xl bg-secondary/40 p-3 text-center" data-draft-summary><div><b className="block text-lg">{weeks}</b><span className="text-xs text-muted-foreground">Weeks</span></div><div><b className="block text-lg">{program.blocks.length}</b><span className="text-xs text-muted-foreground">Blocks</span></div><div><b className="block text-lg">{program.blocks[0]?.days.length ?? 0}</b><span className="text-xs text-muted-foreground">Days/week</span></div></div>
       {job.status === "ready" && <div className="space-y-2 rounded-xl border border-border p-3" data-draft-timeline><div className="flex items-center justify-between gap-2"><b className="text-sm">Automatic schedule</b><span className="text-xs text-muted-foreground">{timeline.length ? `${formatDate(timeline[0].start)} – ${formatDate(timeline[timeline.length-1].end)}` : "Choose start"}</span></div>{timeline.map((d,i)=><div key={i} className="flex items-center justify-between gap-2 text-xs"><span>Block {i+1} · {program.blocks[i].weeks}w</span><span className="text-muted-foreground">{formatDate(d.start)} – {formatDate(d.end)}</span></div>)}<p className="text-xs text-muted-foreground">All blocks follow one another. Review once, schedule the entire program.</p></div>}
-      {audit && <Scorecard audit={audit} />}
+      {audit && <Scorecard audit={audit} restrictionReview={job.result?.restrictionReview === true} />}
       {unmatched.length > 0 && (
         <div className="flex gap-1.5 rounded-xl bg-amber-500/10 p-2.5 text-xs text-amber-800 dark:text-amber-200">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -322,7 +322,7 @@ export function DraftView({
               {failed && (
                 <label className="flex items-start gap-2 text-[12px] text-destructive">
                   <input type="checkbox" className="mt-0.5" checked={ack} onChange={(e) => setAck(e.target.checked)} />
-                  <span>This draft failed validation. I've reviewed the scorecard (and fixed it in the editor if needed) and want to assign it.</span>
+                  <span>{job.result?.restrictionReview ? "I reviewed all current restrictions and every retained prescription, made any necessary changes in the editor, and confirmed this draft is appropriate to assign." : "This draft failed validation. I’ve reviewed the scorecard (and fixed it in the editor if needed) and want to assign it."}</span>
                 </label>
               )}
               <p className="text-[11px] text-muted-foreground">Assigning makes it visible to the client and places the workouts on their training days. Earlier programs and logged workouts aren't touched.</p>
