@@ -200,7 +200,8 @@ describe("the screens", () => {
     // Nov 23 2026: the instructions are the page's first section (typed or spoken to Cleo), never folded away
     const ws = readFileSync("src/components/program-intel/generator/workstation.tsx", "utf8");
     expect(ws).toContain('onChange={(v) => change("coachNotes", v)}');
-    expect(ws.indexOf("<CoachDirectionCard")).toBeLessThan(ws.indexOf("<SetupSummary"));
+    expect(ws.indexOf("<SetupSummary")).toBeLessThan(ws.indexOf("<CoachDirectionCard"));
+    expect(ws.indexOf("<CoachDirectionCard")).toBeLessThan(ws.indexOf("<InsightList"));
     expect(ws).toContain('{intel.firstProgram ? "Generate their first program" : "Generate the next program"}');
     expect(readFileSync("src/components/program-intel/workflow/coach-direction.tsx", "utf8")).toContain('data-testid="gen-notes"');
   });
