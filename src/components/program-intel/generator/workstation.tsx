@@ -359,7 +359,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
               ? "strategy_error"
               : "setup";
   const directionJob = activeGenerate ?? activeStrategy;
-  const sendInfo = recordAccessLimited ? { action: null, label: "", hint: "Your notes stay here until personalized drafting is available." } : setup ? directionSend({ stage: directionStage, notes: setup.coachNotes, used: runInstructions(directionJob), blocked: blockers.length > 0, cleo }) : null;
+  const sendInfo = !recordAccessReady ? { action: null, label: "", hint: recordAccessLimited ? "Notes saved on this device." : "Checking client access…" } : setup ? directionSend({ stage: directionStage, notes: setup.coachNotes, used: runInstructions(directionJob), blocked: blockers.length > 0, cleo }) : null;
   const strategyStale = !!activeStrategy && activeStrategy.status === "ready" && !!setup?.coachNotes.trim() && !sameInstructions(setup.coachNotes, runInstructions(activeStrategy));
   const toRun = () => window.setTimeout(() => generateRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 150);
   const rewriteStrategy = (ok = "Writing a new strategy") =>
@@ -563,8 +563,8 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
 
             {!actionVisible && !typing && !setupOpen && !equipmentOpen && adjust == null && !inspecting && (
               <div data-viewport-pinned data-program-mobile-action className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--mobile-bar-top)+8px)] z-40 px-3 md:hidden">
-                <Button className="pointer-events-auto mx-auto flex min-h-12 w-full max-w-md shadow-lg" variant={recordAccessLimited ? "secondary" : "default"} onClick={() => generateRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}>
-                  {stage !== "setup" ? "View program progress" : recordAccessLimited ? "Program options" : "Generate next program"}<ChevronDown className="ml-2 h-4 w-4 shrink-0" />
+                <Button className="pointer-events-auto mx-auto flex min-h-12 w-full max-w-md shadow-lg" variant={recordAccessLimited ? "secondary" : "default"} disabled={stage === "setup" && !recordAccessLimited && (!recordAccessReady || busy || blockers.length > 0 || busyRun || !jobs.data)} onClick={() => { if (stage === "setup" && recordAccessReady) void start("generate").then(ok => { if (ok) toRun(); }); else generateRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }}>
+                  {stage !== "setup" ? "View program progress" : recordAccessLimited ? "Program options" : "Generate next program"}{(stage !== "setup" || recordAccessLimited) && <ChevronDown className="ml-2 h-4 w-4 shrink-0" />}
                 </Button>
               </div>
             )}
