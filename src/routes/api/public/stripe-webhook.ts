@@ -698,44 +698,91 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
                 await onPlanCheckoutCompleted(supabase, obj);
               }
 
-              // ── Fixed-term subscription schedule ─────────────────────────
-              // When a checkout completes for a fixed-term plan (plan_type=fixed_term
-              // in price metadata), wrap the new subscription in a Subscription Schedule
-              // so it ends automatically after exactly N payments.
+              // Fixed-term checkout: migrate first, then set the finite phase.
+              // Stripe rejects phase fields in a create request using from_subscription.
               if (obj.mode === "subscription" && obj.subscription && obj.payment_status === "paid") {
                 try {
-                  // Fetch the price metadata to check if this is a fixed-term plan
+                  if (!eventApiKey) throw new Error("Stripe key unavailable for checkout mode");
+                  const apiKey = eventApiKey;
                   const lineItems = await stripeFetch(
-                    `/checkout/sessions/${obj.id}/line_items?limit=1`,
+                    `/checkout/sessions/${obj.id}/line_items?limit=2`, { apiKey },
                   );
                   const priceId = lineItems?.data?.[0]?.price?.id;
-                  if (priceId) {
-                    const price = await stripeFetch(`/prices/${priceId}`);
-                    const paymentCount = price?.metadata?.payment_count ? parseInt(price.metadata.payment_count, 10) : null;
-                    const planType = price?.metadata?.plan_type;
-                    if (planType === "fixed_term" && paymentCount && paymentCount > 0) {
-                      // Create a Subscription Schedule to enforce the exact payment count
-                      // The schedule wraps the existing subscription and cancels after N iterations
-                      await stripeFetch("/subscription_schedules", {
-                        method: "POST",
-                        idempotencyKey: `sched_${obj.subscription}_${paymentCount}`,
-                        body: new URLSearchParams({
-                          from_subscription: obj.subscription,
-                          "end_behavior": "cancel",
+                  if (priceId && lineItems?.data?.length === 1) {
+                    const price = await stripeFetch(`/prices/${priceId}`, { apiKey });
+                    const paymentCount = Number(price?.metadata?.payment_count);
+                    if (price?.metadata?.plan_type === "fixed_term" && Number.isInteger(paymentCount) && paymentCount > 0) {
+                      const subId = typeof obj.subscription === "string" ? obj.subscription : obj.subscription.id;
+                      const subscription = await stripeFetch(`/subscriptions/${subId}`, { apiKey });
+                      // Do not override a schedule established by another billing workflow.
+                      const existingId = typeof subscription.schedule === "string" ? subscription.schedule : subscription.schedule?.id;
+                      const schedule = existingId
+                        ? await stripeFetch(`/subscription_schedules/${existingId}`, { apiKey })
+                        : await stripeFetch("/subscription_schedules", {
+                            apiKey, method: "POST",
+                            idempotencyKey: `fixedterm_migrate_${subId}_${paymentCount}`,
+                            body: new URLSearchParams({ from_subscription: subId }).toString(),
+                          });
+                      if (existingId && schedule.end_behavior === "cancel") {
+                        console.info("[stripe-webhook] existing finite schedule retained", schedule.id);
+                      } else {
+                        const phase = schedule.phases?.[0];
+                        const item = phase?.items?.[0];
+                        const itemPrice = typeof item?.price === "string" ? item.price : item?.price?.id;
+                        if (schedule.phases?.length !== 1 || phase?.items?.length !== 1 || itemPrice !== priceId || !phase.start_date) {
+                          throw new Error("Unexpected fixed-term schedule configuration; manual review required");
+                        }
+                        const interval = price.recurring?.interval;
+                        const periods = Number(price.recurring?.interval_count ?? 1) * paymentCount;
+                        const end = new Date(phase.start_date * 1000);
+                        if (interval === "week" || interval === "day") {
+                          end.setUTCDate(end.getUTCDate() + periods * (interval === "week" ? 7 : 1));
+                        } else if (interval === "month" || interval === "year") {
+                          const day = end.getUTCDate();
+                          end.setUTCDate(1);
+                          end.setUTCMonth(end.getUTCMonth() + periods * (interval === "year" ? 12 : 1));
+                          const lastDay = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() + 1, 0)).getUTCDate();
+                          end.setUTCDate(Math.min(day, lastDay));
+                        } else {
+                          throw new Error("Unsupported fixed-term billing interval");
+                        }
+                        const endDate = Math.floor(end.getTime() / 1000);
+                        if (!Number.isFinite(endDate) || endDate <= Math.floor(Date.now() / 1000)) {
+                          throw new Error("Fixed-term end date is in the past; manual review required");
+                        }
+                        const params = new URLSearchParams({
+                          end_behavior: "cancel",
+                          proration_behavior: "none",
+                          "phases[0][start_date]": String(phase.start_date),
+                          "phases[0][end_date]": String(endDate),
                           "phases[0][items][0][price]": priceId,
-                          "phases[0][items][0][quantity]": "1",
-                          "phases[0][iterations]": String(paymentCount),
-                          "phases[0][metadata[plan_type]]": "fixed_term",
-                          "phases[0][metadata[payment_count]]": String(paymentCount),
-                          "phases[0][automatic_tax][enabled]": "true",
-                        }).toString(),
-                      });
-                      console.log(`[stripe-webhook] Created subscription schedule for ${obj.subscription} — ${paymentCount} payments`);
+                          "phases[0][items][0][quantity]": String(item.quantity ?? 1),
+                          "phases[0][proration_behavior]": "none",
+                          "metadata[plan_type]": "fixed_term",
+                          "metadata[payment_count]": String(paymentCount),
+                        });
+                        // Preserve inherited discounts and tax settings rather than re-price the sale.
+                        for (const [prefix, discounts] of [["phases[0]", phase.discounts], ["phases[0][items][0]", item.discounts]] as const) {
+                          for (const [i, discount] of (discounts ?? []).entries()) {
+                            const id = typeof discount === "string" ? discount : (typeof discount.discount === "string" ? discount.discount : discount.discount?.id ?? discount.id);
+                            if (id) params.set(`${prefix}[discounts][${i}][discount]`, id);
+                          }
+                        }
+                        if (typeof phase.automatic_tax?.enabled === "boolean") {
+                          params.set("phases[0][automatic_tax][enabled]", String(phase.automatic_tax.enabled));
+                        }
+                        await stripeFetch(`/subscription_schedules/${schedule.id}`, {
+                          apiKey, method: "POST",
+                          idempotencyKey: `fixedterm_configure_${subId}_${paymentCount}`,
+                          body: params.toString(),
+                        });
+                        console.info(`[stripe-webhook] Fixed-term schedule set for ${subId} — ${paymentCount} payments`);
+                      }
                     }
                   }
                 } catch (scheduleErr) {
-                  // Non-fatal — log but don't fail the webhook
-                  console.error("[stripe-webhook] subscription schedule creation failed", scheduleErr);
+                  // Existing paid-invoice safety net remains in place for assigned sales.
+                  console.error("[stripe-webhook] subscription schedule configuration failed", scheduleErr);
                 }
               }
               break;
