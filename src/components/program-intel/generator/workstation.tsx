@@ -471,14 +471,14 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
             <section ref={generateRef} className="scroll-mt-20 space-y-3" data-workflow-section="generate">
               {stage !== "setup" && <Card className="min-w-0 space-y-2 p-3 sm:p-4" data-testid="gen-actions">
                 <h2 className="text-base font-semibold">{stage === "review" ? "Review your program" : "Program progress"}</h2>
-                {stage !== "setup" && <ol className="grid grid-cols-4 gap-1" aria-label="Steps" data-generate-steps>
+                <ol className="grid grid-cols-4 gap-1" aria-label="Steps" data-generate-steps>
                   {STEPS.map(([k, label], i) => (
                     <li key={k} className="min-w-0">
                       <div className={cn("h-1 rounded-full", i < stepAt ? "bg-success" : i === stepAt ? "bg-foreground" : "bg-muted")} />
                       <div className={cn("mt-1 truncate text-[11px]", i === stepAt ? "font-semibold text-foreground" : "text-muted-foreground")}>{label}</div>
                     </li>
                   ))}
-                </ol>}
+                </ol>
               </Card>}
 
               {activeGenerate && (running(activeGenerate) || activeGenerate.status === "error") && (
