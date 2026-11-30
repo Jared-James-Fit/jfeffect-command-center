@@ -597,7 +597,7 @@ function AddStaffDialog({ open, onOpenChange, onDone }: { open: boolean; onOpenC
                         <Button size="sm" variant="outline" className="mt-2" onClick={(e) => {
                           e.stopPropagation();
                           onOpenChange(false);
-                          navigate({ to: "/admin/team", search: { tab: "people" } as any });
+                          navigate({ to: "/admin/team", search: { tab: "people", addCoach: true } });
                         }}>
                           Add a coach in People <ChevronRight className="ml-0.5 h-4 w-4" />
                         </Button>
