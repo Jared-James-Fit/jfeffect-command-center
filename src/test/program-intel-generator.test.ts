@@ -268,7 +268,7 @@ const exr = (id: string, name: string, extra: any = {}) => ({ exercise_id: id, e
 describe("Program quality audit and scorecard", () => {
   const intel = buildGeneratorIntel(homeGym());
   // a 4-week program of the coach's own length (the fixture's blocks are 4 weeks)
-  const setup: GenerationSetup = { ...intel.recommendation.setup, weeks: 4, durationMode: "custom" };
+  const setup: GenerationSetup = { ...intel.recommendation.setup, weeks: 4, durationMode: "custom", blocks: blockStructure(intel.recommendation.setup.brain, 4, null) };
   const input = (program: BuiltProgram, extra: any = {}) => ({
     program,
     setup,
