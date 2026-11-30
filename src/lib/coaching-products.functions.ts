@@ -54,6 +54,24 @@ async function assertAdmin(supabase: any, userId: string) {
   if (!roles.includes("admin")) throw new Error("Forbidden: admin only");
 }
 
+// Product-level assignment data must use the exact price or offer identity,
+// not the Stripe product alone (one Stripe product can contain many prices).
+export const listCoachingProductAssignments = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const { db } = await assertAdminView(context as any);
+    const rows: any[] = [];
+    for (let offset = 0; ; offset += 500) {
+      const { data, error } = await db.from("purchase_records")
+        .select("id, client_id, offer_id, stripe_price_id, status, service_status, payment_status, archived_at, assigned_at, clients(id,full_name,email)")
+        .order("id").range(offset, offset + 499);
+      if (error) throw new Error(error.message);
+      rows.push(...(data ?? []));
+      if ((data ?? []).length < 500) break;
+    }
+    return { rows };
+  });
+
 export const listCoachingProducts = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
@@ -407,31 +425,23 @@ export const deleteCoachingProduct = createServerFn({ method: "POST" })
     if (selErr) throw new Error(selErr.message);
     if (!existing) return { ok: true };
 
-    // Best-effort deactivate in Stripe (Stripe doesn't allow hard delete of used products).
-    const warnings: string[] = [];
-    if (existing.stripe_payment_link_id) {
-      try {
-        await stripeFetch(`/payment_links/${existing.stripe_payment_link_id}`, {
-          method: "POST",
-          body: formEncode({ active: false }),
-        });
-      } catch (e: any) { warnings.push(`payment_link: ${e.message}`); }
+    // Never deactivate a shared Stripe product or remove historical purchase
+    // identity. Stripe-linked catalogue entries should be archived instead.
+    if (existing.stripe_product_id || existing.stripe_price_id || existing.stripe_payment_link_id || existing.payment_link_url || existing.offer_id) {
+      throw new Error("This product has external or offer links. Archive it to preserve billing and history.");
     }
-    if (existing.stripe_product_id) {
-      try {
-        await stripeFetch(`/products/${existing.stripe_product_id}`, {
-          method: "POST",
-          body: formEncode({ active: false }),
-        });
-      } catch (e: any) { warnings.push(`product: ${e.message}`); }
-    }
-    if (existing.image_url) {
-      try { await supabase.storage.from("product-images").remove([existing.image_url]); } catch {}
-    }
-
+    const { count, error: historyError } = await supabase.from("purchase_records")
+      .select("id", { count: "exact", head: true }).eq("offer_id", data.id);
+    if (historyError) throw new Error(historyError.message);
+    if (count === null || count > 0) throw new Error("This product has purchase history. Archive it instead.");
+    const { count: packageCount, error: packageError } = await supabase.from("coaching_packages")
+      .select("id", { count: "exact", head: true }).eq("product_id", data.id);
+    if (packageError) throw new Error(packageError.message);
+    if (packageCount === null || packageCount > 0) throw new Error("This product is linked to a coaching package. Unlink it before deleting.");
+    // Delete the catalogue row first; don't remove shared image assets.
     const { error: delErr } = await supabase.from("coaching_products").delete().eq("id", data.id);
     if (delErr) throw new Error(delErr.message);
-    return { ok: true, warnings };
+    return { ok: true };
   });
 
 export const toggleCoachingProductActive = createServerFn({ method: "POST" })
