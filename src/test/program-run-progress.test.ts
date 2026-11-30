@@ -165,6 +165,9 @@ describe("routes never reach the Lovable gateway outside a benchmark", () => {
     expect(pipeline).toContain("hedgeAfterMs: job.options?.bench ? undefined :");
     expect(pipeline).toContain("HEDGE_AFTER_MS[stepOf(key)]");
     if (pipeline.includes("QUALITY_HEDGE_MS")) expect(pipeline).toContain('task === "repair" || task === "review" ? QUALITY_HEDGE_MS : HEDGE_AFTER_MS[stepOf(key)]');
+    expect(pipeline).toContain("const QUALITY_HEDGE_MS = 90_000;");
+    expect(HEDGE_AFTER_MS.repair).toBe(90_000);
+    expect(HEDGE_AFTER_MS.review).toBe(90_000);
     const jobs = readFileSync("src/lib/program-intel/jobs.server.ts", "utf8");
     expect(jobs).toContain('resolveRoute("interpret", override, { openaiOnly: true })');
   });

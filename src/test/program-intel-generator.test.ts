@@ -394,6 +394,18 @@ describe("Program quality audit and scorecard", () => {
     hard.blocks[0].days[0].exercises[0] = exr("e-csq", "Competition Squat", { role: "Primary Squat", reps: "6", percentage: 90, percentage_of: "1rm", weeks: [] });
     expect(auditProgram(input(hard)).findings.map((f) => f.text).join(" ")).toMatch(/6 reps at 90% isn't possible/);
   });
+  it("counts the named muscle rather than a lift mentioned as secondary contribution", () => {
+    const p = good();
+    const target = "Hamstrings, including secondary deadlift contribution";
+    const strategy = strategyFor(setup, { frequency_targets: [{ target, per_week: 2 }] });
+    const a = auditProgram(input(p, { strategy }));
+    expect(a.weekly[0].muscles.Hamstrings.days).toBe(2);
+    expect(a.findings.filter((f) => f.criterion === "frequency" && f.status === "failed")).toEqual([]);
+    const missing = good();
+    missing.blocks[0].days[0].exercises = missing.blocks[0].days[0].exercises.filter((e) => e.exercise_id !== "e-hcurl" && e.exercise_id !== "e-bss");
+    const b = auditProgram(input(missing, { strategy: strategyFor(setup, { frequency_targets: [{ target, per_week: 4 }] }) }));
+    expect(b.findings.some((f) => f.criterion === "frequency" && f.status === "failed")).toBe(true);
+  });
   it("a frequency target is a minimum: training something more often than planned never fails", () => {
     const strategy = strategyFor(setup, { frequency_targets: [{ target: "Bench", per_week: 1 }] });
     const a = auditProgram(input(good(), { strategy }));
