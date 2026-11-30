@@ -364,8 +364,8 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
   const directionJob = activeGenerate ?? activeStrategy;
   const sendInfo = !recordAccessReady ? { action: null, label: "", hint: recordAccessLimited ? "Notes saved on this device." : "Checking client access…" } : setup ? directionSend({ stage: directionStage, notes: setup.coachNotes, used: runInstructions(directionJob), blocked: blockers.length > 0, cleo }) : null;
   const historyAvailable = !!intel?.prev?.coverage.loggedSets;
-  const useHistory = !recordAccessReady && historyAvailable;
-  const buildDisabled = (!recordAccessReady && !historyAvailable) || busy || blockers.length > 0 || busyRun || !jobs.data;
+  const useHistory = recordAccessLimited && historyAvailable;
+  const buildDisabled = (!recordAccessReady && !useHistory) || busy || blockers.length > 0 || busyRun || !jobs.data;
   const buildNext = () => { if (!buildDisabled) void start("generate", useHistory ? { engine: "history" } : {}).then(ok => { if (ok) toRun(); }); };
   const strategyStale = !!activeStrategy && activeStrategy.status === "ready" && !!setup?.coachNotes.trim() && !sameInstructions(setup.coachNotes, runInstructions(activeStrategy));
   const toRun = () => window.setTimeout(() => generateRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 150);
@@ -443,7 +443,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
               value={setup.coachNotes}
               onChange={(v) => change("coachNotes", v)}
               onAdjustCurrent={!recordAccessLimited && (intel.ctx.previous || intel.ctx.schedule.currentEnd) ? (text) => setAdjust(text) : undefined}
-              send={stage === "setup" ? { action: null, label: "", hint: useHistory ? "Uses the previous program and logged results internally. Notes are for your review, not AI instructions." : recordAccessLimited ? "External AI drafting is unavailable; no trained program to continue." : "Review the finished draft before assigning." } : sendInfo}
+              send={stage === "setup" ? { action: null, label: "", hint: useHistory ? "Uses the previous program and logged results internally. Notes and restrictions are for your review, not AI instructions. Any restrictions require review before assignment." : recordAccessLimited ? "External AI drafting is unavailable; no trained program to continue." : "Review the finished draft before assigning." } : sendInfo}
               primary={stage === "setup" ? { label: intel.firstProgram ? "Generate first program" : "Generate next program", disabled: buildDisabled, onClick: buildNext } : undefined}
               options={stage === "setup" ? (
                 <>
