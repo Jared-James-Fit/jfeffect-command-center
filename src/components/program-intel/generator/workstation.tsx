@@ -55,6 +55,7 @@ import { directionSend, runInstructions, sameInstructions, type DirectionStage }
 import { useCleoAccess } from "@/hooks/use-cleo-access";
 import { EditWithAiSheet } from "@/components/program-ai/edit-with-ai";
 import { cn } from "@/lib/utils";
+import { isCoachConsentMessage } from "@/lib/ai-consent/consent";
 
 const HISTORY = { kind: "history" } as const;
 
@@ -89,6 +90,8 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
   editedRef.current = edited;
   const [privacySafe, setPrivacySafe] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [recordAccessLimited, setRecordAccessLimited] = useState(false);
+  useEffect(() => { setRecordAccessLimited(false); }, [clientId]);
   const [equipmentOpen, setEquipmentOpen] = useState(false);
   const [inspecting, setInspecting] = useState<IntelJob | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
@@ -256,7 +259,13 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
       await refresh().catch(() => undefined);
       return true;
     } catch (e: any) {
-      toast.error(e?.message ?? "That didn't work");
+      const message = e?.message ?? "That didn't work";
+      if (isCoachConsentMessage(message)) {
+        setRecordAccessLimited(true);
+        toast.info("Client-record AI is unavailable. Your instructions are still saved.");
+      } else {
+        toast.error(message);
+      }
       return false;
     } finally {
       runningRef.current = false;
@@ -393,6 +402,19 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
               onSend={() => void sendDirection()}
             />
 
+            {recordAccessLimited && (
+              <Card className="space-y-2 p-4" data-testid="gen-consent-fallback">
+                <p className="text-sm font-semibold">Keep building without client records</p>
+                <p className="text-xs text-muted-foreground">Your instructions are saved here. You can build a general program without sending this client’s records to AI. Review and assign it yourself when ready.</p>
+                {canInspect && (
+                  <Button variant="outline" className="h-11 w-full" onClick={() => navigate({ to: "/admin/programming", search: { tab: "programs", new: 1 } as any })}>
+                    <FilePlus2 className="mr-2 h-4 w-4" /> Create a general program
+                  </Button>
+                )}
+                <Button variant="ghost" className="h-10 w-full" onClick={() => setRecordAccessLimited(false)}>Back to setup</Button>
+              </Card>
+            )}
+
             {/* 2. The program's setup */}
             <SetupSummary tiles={tiles} editedCount={edited.size} onEdit={() => setSetupOpen(true)} onReset={resetSetup} />
             {conflicts.length > 0 && <ConflictsCard conflicts={conflicts} />}
@@ -441,7 +463,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
                 <label className="flex items-start gap-2 text-xs text-muted-foreground">
                   <Switch checked={privacySafe} onCheckedChange={setPrivacySafe} aria-label="Privacy-safe" />
                   <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  <span>Privacy-safe: the program writer gets the training data without their name, their own notes or check-ins.</span>
+                  <span>Remove identifying details: the program writer still uses training data, so client AI permission is still required.</span>
                 </label>
               </Card>
 
