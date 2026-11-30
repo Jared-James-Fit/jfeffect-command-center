@@ -277,7 +277,7 @@ export function DraftView({
           <div className="mt-2 space-y-3">
             <StrategySummary strategy={strategy} compact />
             <div className="space-y-2">{strategy.decisions.map((d, i) => <DecisionCard key={i} d={d} />)}</div>
-            <p className="text-[11px] text-muted-foreground">Each decision also waits in the athlete's memory as a proposed hypothesis: approve the ones you agree with so the next review can check what came of them.</p>
+            <p className="text-[11px] text-muted-foreground">{job.result?.engine === "history" ? "Review these rule-based decisions and your coaching instructions before assigning. The draft uses internal records only." : "Each decision also waits in the athlete's memory as a proposed hypothesis: approve the ones you agree with so the next review can check what came of them."}</p>
           </div>
         </details>
       )}
