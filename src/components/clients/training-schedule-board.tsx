@@ -885,12 +885,13 @@ export function AddNextBlockDialog({
     queryKey: ["intel-ready-drafts", clientId],
     enabled: open,
     queryFn: async () => {
-      const { data } = await (supabase as any)
+      const { data, error } = await (supabase as any)
         .from("program_intel_jobs")
         .select("id, result, options")
         .eq("client_id", clientId)
         .eq("kind", "generate")
         .eq("status", "ready");
+      if (error) throw new Error(error.message);
       return ((data ?? []) as Array<{ id: string; result: any; options: any }>).map((j) => ({
         id: j.id,
         blockIds: ((j.result?.blockIds ?? []) as string[]).filter(Boolean),
@@ -920,6 +921,7 @@ export function AddNextBlockDialog({
   const overlaps = !!coveredEnd && start <= coveredEnd;
 
   const run = async () => {
+    if (!drafts.data || drafts.isError || (overlaps && !overlapAck)) return;
     setBusy(true);
     try {
       if (draft) {
@@ -1001,6 +1003,7 @@ export function AddNextBlockDialog({
               {draft && draftBlocks.length > 1 && <div className="mt-2 space-y-1 border-t border-border pt-2">{draftBlocks.map((b,i)=>{const offset=draftBlocks.slice(0,i).reduce((n,x)=>n+(Number(x.weeks)||0)*7,0);return <div key={b.id} className="flex justify-between gap-2"><span>Block {i+1}</span><span>{pretty(addDaysISO(start,offset))} – {pretty(addDaysISO(start,offset+(Number(b.weeks)||1)*7-1))}</span></div>;})}</div>}
               <div className="mt-1 text-muted-foreground">They\'ll see it, with its workouts on their training days.</div>
             </div>
+            {drafts.isError && <p className="text-xs text-destructive">Could not load the full program. <button type="button" className="underline" onClick={()=>void drafts.refetch()}>Retry</button></p>}
             {overlaps && <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={overlapAck} onChange={e=>setOverlapAck(e.target.checked)} /><span>I have reviewed the overlapping dates.</span></label>}
             {draft?.failed && (
               <label className="flex items-start gap-2 text-[12px]">
@@ -1017,8 +1020,8 @@ export function AddNextBlockDialog({
         <DialogFooter className="gap-2">
           <Button variant="outline" className="min-h-[44px]" onClick={() => onOpenChange(false)}>Cancel</Button>
           {candidates.length > 0 && (
-            <Button className="min-h-[44px]" disabled={busy || !blockId || !start || (!!draft?.failed && !ack) || (overlaps && !overlapAck)} onClick={run}>
-              {busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" />} {draft && draftBlocks.length > 1 ? "Start program" : "Start block"}
+            <Button className="min-h-[44px]" disabled={busy || !drafts.data || drafts.isError || !blockId || !start || (!!draft?.failed && !ack) || (overlaps && !overlapAck)} onClick={run}>
+              {busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" />} {draft && draftBlocks.length > 1 ? "Schedule all blocks" : "Start block"}
             </Button>
           )}
         </DialogFooter>
