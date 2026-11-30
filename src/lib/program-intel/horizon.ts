@@ -68,13 +68,16 @@ export function mondayOnOrAfter(date: string): string {
  * When the next program starts: the Monday after today, or the Monday after the
  * running program ends if that's later (so the two never overlap).
  */
-export function plannedStart(today: string, currentEnd: string | null): { date: string; why: string } {
-  const next = mondayOnOrAfter(addDays(today, 1));
-  if (currentEnd && currentEnd >= today) {
-    const after = mondayOnOrAfter(addDays(currentEnd, 1));
-    if (after > next) return { date: after, why: `the Monday after the current program ends (${currentEnd})` };
+export function plannedStart(today: string, currentEnd: string | null, previousEnd: string | null = null): { date: string; why: string } {
+  const end = [currentEnd, previousEnd].filter((d): d is string => !!d).sort().at(-1);
+  if (end) {
+    const after = addDays(end, 1);
+    // A just-completed Sunday must roll straight into today's Monday.
+    // Never backdate a new cycle if the athlete has already had a gap.
+    const date = after >= today ? after : mondayOnOrAfter(today);
+    return { date, why: date === after ? `the day after the previous program ends (${end})` : "the next available training week" };
   }
-  return { date: next, why: "next Monday" };
+  return { date: mondayOnOrAfter(addDays(today, 1)), why: "next Monday" };
 }
 
 /** The program week (1-based, counted from the start) a date falls in; 0 or less when it's before the start. */
