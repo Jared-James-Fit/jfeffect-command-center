@@ -42,6 +42,8 @@ import {
 } from "@/lib/messenger-checkins.functions";
 import { generateNutritionPlanFn } from "@/lib/nutrition-ai-plans.functions";
 import { planMissing, requestCardSubmission, updatingCardSubmission } from "@/lib/form-request-state";
+import { finalPrepView } from "@/lib/lift-request-template";
+import type { NfQuestion } from "@/lib/native-forms";
 import { meetSummary, useFormReadiness } from "@/components/forms/readiness-view";
 import { readinessLine } from "@/lib/form-checklist";
 import { MEET_CHECKLIST_FORM_TYPE, type MeetFacts } from "@/lib/meet-checklist";
@@ -1392,7 +1394,7 @@ export function FormRequestChatCard({
       if(competitionId!==undefined)subsQuery=competitionId?subsQuery.eq("competition_id",competitionId):subsQuery.is("competition_id",null);
       const [{ data }, { data: form }, { data: asg }] = await Promise.all([
         subsQuery.order("created_at",{ascending:false}).limit(12),
-        db.from("nf_forms").select("form_type, allow_updates, settings").eq("id", formId).maybeSingle(),
+        db.from("nf_forms").select("form_type, allow_updates, settings, title, description").eq("id", formId).maybeSingle(),
         db.from("nf_assignments").select("settings").eq("form_id", formId).eq("client_id", clientId).maybeSingle(),
       ]);
       const subs = (data ?? []) as Array<{ id: string; status: string; submitted_at: string | null; reviewed_at: string | null; created_at: string; answers_updated_at: string | null }>;
@@ -1400,10 +1402,11 @@ export function FormRequestChatCard({
       const sub=keepsUpdating ? updatingCardSubmission(subs) : requestCardSubmission(subs, sentAt);
       const liftRequest=form?.settings?.lift_request===true;
       const prepForm=liftRequest||form?.settings?.competition_cue_profile===true;
-      let liftProgress:{done:number;total:number}|null=null;
+      let liftProgress:{done:number;total:number;expandable:boolean}|null=null;
       if(liftRequest){
-        const {data:questions}=await db.from("nf_questions").select("id,validation,question_type").eq("form_id",formId).is("archived_at",null);
-        const map=new Map<string,string>((questions??[]).filter((q:any)=>q.validation?.lift_request?.item_id&&q.question_type!=="info").map((q:any)=>[q.id,q.validation.lift_request.item_id]));
+        const {data:questions}=await db.from("nf_questions").select("id,validation,question_type,required,help_text,conditional_logic").eq("form_id",formId).is("archived_at",null);
+        const prepView=finalPrepView(form,(questions??[]) as NfQuestion[]);
+        const map=new Map<string,string>((questions??[]).filter((q:any)=>q.validation?.lift_request?.item_id&&q.question_type!=="info"&&!prepView?.hidden.has(q.id)).map((q:any)=>[q.id,q.validation.lift_request.item_id]));
         const total=new Set(map.values()).size;
         const provided=new Set<string>();
         if(sub&&(role==="client"||sub.status!=="in_progress")){
@@ -1411,7 +1414,7 @@ export function FormRequestChatCard({
           for(const answer of a.data??[]){if(answer.value_number!==null||String(answer.value_text??"").trim()){const item=map.get(answer.question_id);if(item)provided.add(item);}}
           for(const file of v.data??[]){const item=map.get(file.question_id);if(item)provided.add(item);}
         }
-        if(total)liftProgress={done:provided.size,total};
+        if(total)liftProgress={done:provided.size,total,expandable:!!prepView};
       }
       return {
         prepForm,liftRequest,liftProgress,
@@ -1469,7 +1472,7 @@ export function FormRequestChatCard({
               )}
             </div>
             <div className={cn("mt-0.5 text-[13px]", FORM_MUTED)}>
-              {status?.liftProgress && (role==="client"||done) ? `${status.liftProgress.done} of ${status.liftProgress.total} lifts provided` : role === "admin"
+              {status?.liftProgress && (role==="client"||done) ? (status.liftProgress.expandable ? `${status.liftProgress.done} ${status.liftProgress.done===1?"lift":"lifts"} added` : `${status.liftProgress.done} of ${status.liftProgress.total} lifts provided`) : role === "admin"
                 ? ready && (done || started)
                   ? readinessLine(ready.readiness)
                   : coachLine
