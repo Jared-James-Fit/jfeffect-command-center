@@ -34,7 +34,7 @@ import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/lib/auth";
 import { assignIntelDraftFn, discardIntelDraftFn, queueIntelJobFn, programIntelAiAccessFn, renameIntelProgramFn, retryIntelJobFn } from "@/lib/program-intel/intel.functions";
 import { generatedProgramOutcomes } from "@/lib/program-intel/outcomes";
-import { findConflicts, horizonFor, redistribution, type GenerationSetup, type SetupField } from "@/lib/program-intel/recommend";
+import { blockStructure, findConflicts, horizonFor, redistribution, setupHorizon, type GenerationSetup, type SetupField } from "@/lib/program-intel/recommend";
 import { DEFAULT_PROGRAM_WEEKS, MAX_PROGRAM_WEEKS } from "@/lib/program-intel/horizon";
 import type { Strategy } from "@/lib/program-intel/generator-schemas";
 import type { Brain } from "@/lib/program-intel/types";
@@ -123,6 +123,10 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
       if (!prev) return rec;
       const next = { ...rec } as any;
       for (const k of editedRef.current) next[k] = (prev as any)[k];
+      if (!editedRef.current.has("blocks") && editedRef.current.has("weeks")) {
+        const hz = setupHorizon(next, intel.ctx);
+        next.blocks = blockStructure(next.brain, next.weeks, hz.deadline?.kind === "meet" ? hz.deadline.week : null);
+      }
       return next;
     });
   }, [intel]);
@@ -132,8 +136,11 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
       if (!s || !intel) return s;
       const next = { ...s, [field]: value } as GenerationSetup;
       const ed = editedRef.current;
-      // blocks the coach set must still add up; otherwise the AI picks them for the new length
-      if (field === "weeks" && !ed.has("blocks")) next.blocks = [];
+      // Keep coach-owned block lengths intact; resize only the recommended structure.
+      if ((field === "weeks" || field === "startDate" || field === "meetDate" || field === "brain") && !ed.has("blocks")) {
+        const hz = setupHorizon(next, intel.ctx);
+        next.blocks = blockStructure(next.brain, next.weeks, hz.deadline?.kind === "meet" ? hz.deadline.week : null);
+      }
       if (field === "daysPerWeek" && !ed.has("trainingDays") && next.trainingDays.length !== next.daysPerWeek) {
         const pool = intel.ctx.schedule.committedDays.length === next.daysPerWeek ? intel.ctx.schedule.committedDays : intel.ctx.schedule.observedWeekdays.length === next.daysPerWeek ? intel.ctx.schedule.observedWeekdays : [];
         next.trainingDays = pool;
@@ -314,7 +321,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
   const running = (j: IntelJob | null) => !!j && (j.status === "pending" || j.status === "running");
   const busyRun = running(activeGenerate) || running(activeStrategy);
   // where the generate step stands: setup → (strategy) → build → review → assigned
-  const stage: "setup" | "strategy" | "building" | "review" = activeGenerate?.status === "ready" ? "review" : running(activeGenerate) ? "building" : activeStrategy ? "strategy" : "setup";
+  const stage: "setup" | "strategy" | "building" | "review" = activeGenerate?.status === "ready" ? "review" : activeGenerate ? "building" : activeStrategy ? "strategy" : "setup";
   const STEPS: Array<[typeof stage, string]> = [["setup", "Set up"], ["strategy", "Strategy"], ["building", "Build"], ["review", "Review"]];
   const stepAt = STEPS.findIndex(([k]) => k === stage);
   // what Send does with the instructions right now (direction-send.ts)
@@ -332,7 +339,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
               ? "strategy_error"
               : "setup";
   const directionJob = activeGenerate ?? activeStrategy;
-  const sendInfo = recordAccessLimited ? { action: null, label: "", hint: "Your notes stay here. Use the general program builder without client records." } : setup ? directionSend({ stage: directionStage, notes: setup.coachNotes, used: runInstructions(directionJob), blocked: blockers.length > 0, cleo }) : null;
+  const sendInfo = recordAccessLimited ? { action: null, label: "", hint: "Your notes stay here until personalized drafting is available." } : setup ? directionSend({ stage: directionStage, notes: setup.coachNotes, used: runInstructions(directionJob), blocked: blockers.length > 0, cleo }) : null;
   const strategyStale = !!activeStrategy && activeStrategy.status === "ready" && !!setup?.coachNotes.trim() && !sameInstructions(setup.coachNotes, runInstructions(activeStrategy));
   const toRun = () => window.setTimeout(() => generateRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 150);
   const rewriteStrategy = (ok = "Writing a new strategy") =>
@@ -364,7 +371,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
   return (
     <>
       <PageHeader title="Program Intelligence" subtitle={name || undefined} backTo={`/admin/clients/${clientId}?tab=training`} backLabel="Training" />
-      <div className="mx-auto w-full max-w-3xl space-y-4 p-3 pb-28 sm:p-6" data-testid="next-program-workstation">
+      <div className="mx-auto w-full max-w-4xl space-y-3 p-3 pb-28 sm:p-6" data-testid="next-program-workstation">
         {records.isLoading || !intel || !setup ? (
           records.isError ? (
             <Card className="space-y-2 p-4 text-sm">
@@ -397,7 +404,12 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
               </button>
             )}
 
-            {/* 1. What the coach wants */}
+            {/* Setup first; detailed analysis is available without blocking the generation action. */}
+            <SetupSummary tiles={tiles} editedCount={edited.size} onEdit={() => setSetupOpen(true)} onReset={resetSetup} />
+            {conflicts.length > 0 && <ConflictsCard conflicts={conflicts} />}
+
+
+            <AthleteSnapshot intel={intel} />
             <CoachDirectionCard
               intel={intel}
               clientId={clientId}
@@ -409,28 +421,6 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
               onSend={() => void sendDirection()}
             />
 
-            {recordAccessLimited && (
-              <Card className="space-y-2 p-4" data-testid="gen-consent-fallback">
-                <p className="text-sm font-semibold">Keep building without client records</p>
-                <p className="text-xs text-muted-foreground">Your instructions are saved here. You can build a general program without sending this client’s records to AI. Review and assign it yourself when ready.</p>
-                {canInspect && (
-                  <Button variant="outline" className="h-11 w-full" onClick={openGeneralProgram}>
-                    <FilePlus2 className="mr-2 h-4 w-4" /> Create a general program
-                  </Button>
-                )}
-                <Button variant="ghost" className="h-9 w-full text-xs text-muted-foreground" disabled={access.isFetching} onClick={() => void access.refetch()}>Refresh client-record access</Button>
-              </Card>
-            )}
-
-            {/* 2. The program's setup */}
-            <SetupSummary tiles={tiles} editedCount={edited.size} onEdit={() => setSetupOpen(true)} onReset={resetSetup} />
-            {conflicts.length > 0 && <ConflictsCard conflicts={conflicts} />}
-
-            {/* 3. The athlete at a glance */}
-            <AthleteSnapshot intel={intel} />
-
-            {/* 4. What stands out */}
-            <InsightList insights={insights} onAdd={addToNotes} notes={setup.coachNotes} extra={<OutcomesCard clientId={clientId} outcomes={outcomes} recordedKeys={recordedKeys} />} />
 
             {/* 5. Generate, review, assign */}
             <section ref={generateRef} className="scroll-mt-20 space-y-3" data-workflow-section="generate">
@@ -466,13 +456,19 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
                     </p>
                   </>
                 )}
-                {stage === "setup" && recordAccessLimited && canInspect && <Button className="h-11 w-full" onClick={openGeneralProgram}><FilePlus2 className="mr-2 h-4 w-4" /> Create a general program</Button>}
+                {recordAccessLimited && (
+                  <div className="space-y-2 text-xs text-muted-foreground" data-testid="gen-consent-fallback">
+                    <p>Personalized AI drafting is unavailable for this client. Your notes are saved; existing analysis and manual editing remain available.</p>
+                    <Button variant="outline" className="h-10 w-full" disabled={access.isFetching} onClick={() => void access.refetch()}>Refresh client-record access</Button>
+                    {canInspect && stage === "setup" && <Button variant="ghost" className="h-10 w-full" onClick={openGeneralProgram}>Create a general program instead</Button>}
+                  </div>
+                )}
                 {stage === "review" && <p className="text-xs text-muted-foreground">Open it in the builder to run Program Check (quick polish or a deep review) before you assign it.</p>}
-                {!recordAccessLimited && <label className="flex items-start gap-2 text-xs text-muted-foreground">
+                {!recordAccessLimited && <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">Privacy options</summary><label className="mt-2 flex items-start gap-2 text-xs text-muted-foreground">
                   <Switch checked={privacySafe} onCheckedChange={setPrivacySafe} aria-label="Privacy-safe" />
                   <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   <span>Remove identifying details: the program writer still uses training data, so client AI permission is still required.</span>
-                </label>}
+                </label></details>}
               </Card>
 
               {activeGenerate && (running(activeGenerate) || activeGenerate.status === "error") && (
@@ -517,6 +513,8 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
                 </details>
               )}
             </section>
+
+            <InsightList insights={insights} onAdd={addToNotes} notes={setup.coachNotes} extra={<OutcomesCard clientId={clientId} outcomes={outcomes} recordedKeys={recordedKeys} />} />
 
             {/* Evidence: the detailed reads and the full report, mounted only when opened */}
             <section className="rounded-2xl border border-border bg-card" data-workflow-section="evidence">
