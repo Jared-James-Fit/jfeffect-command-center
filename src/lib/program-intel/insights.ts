@@ -269,18 +269,24 @@ export function overviewSparks(report: IntelReport, strength: boolean, max = 4):
   const unit = report.client.unit;
   const conv = (kg: number) => (unit === "lb" ? Math.round(kg * 2.2046226218) : Math.round(kg * 2) / 2);
   const out: Spark[] = [];
+  // The displayed change must describe the same endpoints as the sparkline, not a smoothed trend window.
+  const endpointChange = (points: Array<{ value: number }>) => {
+    const first = points[0]?.value;
+    const last = points[points.length - 1]?.value;
+    return first > 0 && Number.isFinite(last) ? Math.round(((last - first) / first) * 1000) / 10 : null;
+  };
   if (strength)
     for (const l of report.lifts) {
       const pts = l.compTrend.points;
       if (pts.length < 2) continue;
-      out.push({ key: l.lift, label: l.competitionExercise ?? l.lift, values: pts.map((p) => conv(p.value)), first: conv(pts[0].value), last: conv(pts[pts.length - 1].value), changePct: l.compTrend.changePct, unit });
+      out.push({ key: l.lift, label: l.competitionExercise ?? l.lift, values: pts.map((p) => conv(p.value)), first: conv(pts[0].value), last: conv(pts[pts.length - 1].value), changePct: endpointChange(pts), unit });
     }
   if (out.length < max)
     for (const e of [...report.exercises].filter((x) => x.trend.points.length >= 3).sort((a, b) => b.exposures - a.exposures)) {
       if (out.length >= max) break;
       if (out.some((s) => s.label === e.name) || (strength && e.competition)) continue;
       const pts = e.trend.points;
-      out.push({ key: e.key, label: e.name, values: pts.map((p) => conv(p.value)), first: conv(pts[0].value), last: conv(pts[pts.length - 1].value), changePct: e.trend.changePct, unit });
+      out.push({ key: e.key, label: e.name, values: pts.map((p) => conv(p.value)), first: conv(pts[0].value), last: conv(pts[pts.length - 1].value), changePct: endpointChange(pts), unit });
     }
   return out.slice(0, max);
 }
