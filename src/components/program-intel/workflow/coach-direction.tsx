@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { CleoAvatar } from "@/components/summer/cleo-avatar";
 import { useCleoAccess } from "@/hooks/use-cleo-access";
-import { NOTE_IDEAS } from "@/components/program-intel/generator/setup";
+import { buildInsights } from "@/lib/program-intel/insights";
 import { useCoachVoice, VoiceButton, VoiceStatus } from "@/components/program-ai/coach-voice";
 import type { GeneratorIntel } from "@/lib/program-intel/intelligence";
 import type { DirectionSend } from "@/lib/program-intel/direction-send";
@@ -73,13 +73,13 @@ export function CoachDirectionCard({ intel, clientId, value, onChange, onAdjustC
     if (canSend) onSend!();
   };
   const setupSaid = intel.ctx.goals.notes;
-  const ideas = NOTE_IDEAS.filter((idea) => !value.toLowerCase().includes(idea.toLowerCase())).slice(0, 6);
+  const ideas = [...new Set(buildInsights(intel).flatMap((i) => i.suggestion ? [i.suggestion] : []))].filter((idea) => !value.toLowerCase().includes(idea.toLowerCase())).slice(0, 2);
   return (
     <Card className="space-y-3 p-4" data-testid="gen-notes" data-workflow-section="direction">
       <div className="flex items-start gap-3">
         {cleo ? <CleoAvatar size="sm" /> : null}
         <div className="min-w-0 flex-1">
-          <h2 className="text-base font-semibold">{cleo ? "Tell Cleo what you want" : "Your instructions"}</h2>
+          <h2 className="text-base font-semibold">{cleo ? "Tell Cleo" : "Your instructions"}</h2>
           <p className="text-[13px] text-muted-foreground">
             Goals, observations, what to keep or change. {intel.firstProgram ? "Nothing's logged yet, so these and their setup are what the first program is built from." : "The next program follows each line and says how it used it."}
           </p>
@@ -92,7 +92,7 @@ export function CoachDirectionCard({ intel, clientId, value, onChange, onAdjustC
           onChange={(e) => onChange(e.target.value.slice(0, 2000))}
           rows={3}
           maxHeight={260}
-          placeholder={intel.firstProgram ? "e.g. Upper / lower with a glute day. Nervous about barbells: start on machines and teach the squat with a goblet squat." : "e.g. Bench is the priority. Deadlift once a week, heavy on Thursday. Keep sessions under 60 minutes. Left shoulder is cranky on overhead work."}
+          placeholder="Anything to prioritize, change or keep?"
           aria-label="Instructions for the next program"
           className="min-h-[96px] w-full resize-none rounded-xl pr-14 text-base leading-relaxed md:text-[15px]"
           onKeyDown={(e) => {
@@ -112,7 +112,7 @@ export function CoachDirectionCard({ intel, clientId, value, onChange, onAdjustC
       {ideas.length > 0 && (
         <div className="-mx-4 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:flex-wrap md:px-0 [&::-webkit-scrollbar]:hidden" data-direction-ideas>
           {ideas.map((idea) => (
-            <button key={idea} type="button" onClick={() => add(idea)} className="min-h-8 shrink-0 whitespace-nowrap rounded-full bg-secondary px-3 text-xs font-medium text-foreground hover:bg-muted">+ {idea}</button>
+            <button key={idea} type="button" onClick={() => add(idea)} className="min-h-8 max-w-[250px] shrink-0 truncate rounded-full bg-secondary px-3 text-xs font-medium text-foreground hover:bg-muted" title={idea}>+ {idea}</button>
           ))}
         </div>
       )}
