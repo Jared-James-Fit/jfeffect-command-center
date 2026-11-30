@@ -114,6 +114,8 @@ function termLabel(p: Product) {
 
 function productToOfferLike(p: Product) {
   // Shape for AssignOfferDialog + snapshotOfferForPurchase
+  const count = Number(p.payment_structure?.match(/(?:[—–-]\s*)?(\d+)\s+payments?\b/i)?.[1] ?? 0);
+  const recurring = (p as any).mode === "subscription";
   return {
     id: p.id,
     name: p.name,
@@ -122,7 +124,16 @@ function productToOfferLike(p: Product) {
     description: p.details,
     currency: p.currency.toUpperCase(),
     price: p.price_cents / 100,
-    full_payable_amount: p.price_cents / 100,
+    full_payable_amount: p.price_cents / 100 * Math.max(count, 1),
+    number_of_payments: count > 1 ? count : null,
+    installment_amount: count > 1 ? p.price_cents / 100 : null,
+    is_fixed_term_commitment: count > 1,
+    is_recurring: recurring,
+    sessions_included: (p as any).sessions_included ?? 0,
+    session_fulfillment: (p as any).session_fulfillment ?? "first_payment",
+    session_length_minutes: (p as any).session_length_minutes ?? null,
+    service_start_mode: (p as any).service_start_mode ?? "immediate",
+    service_start_date: (p as any).service_start_date ?? null,
     payment_structure: p.payment_structure,
     payment_frequency: p.payment_structure,
     term_duration: p.term_length,
@@ -331,7 +342,7 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
   const [previewing, setPreviewing] = useState<Product | null>(null);
   const [pendingDelete, setPendingDelete] = useState<Product | null>(null);
   const [grantFor, setGrantFor] = useState<Product | null>(null);
-  const [manageMode, setManageMode] = useState(true);
+  const manageMode = true;
   const [viewClients, setViewClients] = useState<Product | null>(null);
   const [clientSearch, setClientSearch] = useState("");
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -405,7 +416,7 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
   const normalizeProductType = (t: string | null): string => {
     if (!t) return "Custom";
     const lower = t.toLowerCase();
-    if (lower.includes("personal training") || lower.includes("session package")) return "Personal Training";
+    if (lower.includes("personal training") || lower.includes("in-person training") || lower.includes("session package")) return "Personal Training";
     if (lower.includes("coaching") || lower.includes("powerlifting")) return "Coaching";
     if (lower.includes("program") || lower.includes("custom training")) return "Training Programs";
     if (lower.includes("nutrition")) return "Nutrition";
@@ -464,7 +475,7 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
   const allSelected = visible.length > 0 && visible.every((p) => selected.has(p.id));
   const toggleSelectAll = () => setSelected(prev => { const n = new Set(prev); for (const p of visible) allSelected ? n.delete(p.id) : n.add(p.id); return n; });
   const visibleSelected = visible.filter(p => selected.has(p.id));
-  const exitManage = () => { setManageMode(true); setSelected(new Set()); };
+  const exitManage = () => { setSelected(new Set()); };
   useEffect(() => { setSelected(new Set()); }, [searchQuery, statusFilter, typeFilter, deliveryFilter, structureFilter, assignmentFilter]);
 
   const bulkAction = async (action: "Archived" | "Draft" | "delete") => {
