@@ -81,13 +81,13 @@ const OVERALL: Record<string, [string, string]> = {
 };
 const ROW_LABEL: Record<string, string> = { passed: "Passed", review: "Needs review", failed: "Failed", skipped: "Not checked" };
 
-export function Scorecard({ audit }: { audit: any }) {
+export function Scorecard({ audit, restrictionReview = false }: { audit: any; restrictionReview?: boolean }) {
   if (!audit?.scorecard) return null;
   const rows = audit.scorecard as Array<{ criterion: string; label: string; status: string; reasons: string[] }>;
   const counts = (s: string) => rows.filter((r) => r.status === s).length;
   // nothing to review, only checks that couldn't run (a first program's history, unknown equipment): said as such, not as a warning
   const partly = audit.overall === "review" && !counts("review") && !counts("failed");
-  const [label, cls] = partly ? ["Partly checked", "bg-secondary text-foreground"] : OVERALL[audit.overall] ?? OVERALL.review;
+  const [label, cls] = restrictionReview ? ["Restriction review required", "bg-amber-500/15 text-amber-800 dark:text-amber-200"] : partly ? ["Partly checked", "bg-secondary text-foreground"] : OVERALL[audit.overall] ?? OVERALL.review;
   return (
     <div className="space-y-1.5" data-testid="gen-scorecard">
       <div className="flex flex-wrap items-center gap-2">
@@ -108,7 +108,7 @@ export function Scorecard({ audit }: { audit: any }) {
           </li>
         ))}
       </ul>
-      {audit.overall !== "passed" && <p className="text-[11px] text-muted-foreground">Not called fully validated: {audit.overall === "failed" ? "a check failed even after automatic repair" : partly ? "some checks couldn't run automatically" : "some checks need your eye or couldn't run automatically"}. Each reason says where.</p>}
+      {audit.overall !== "passed" && <p className="text-[11px] text-muted-foreground">Not called fully validated: {restrictionReview ? "the internal engine cannot interpret free-text restrictions; review every prescription before assignment" : audit.overall === "failed" ? "a check failed even after automatic repair" : partly ? "some checks couldn't run automatically" : "some checks need your eye or couldn't run automatically"}. Each reason says where.</p>}
     </div>
   );
 }
@@ -264,7 +264,7 @@ export function DraftView({
         </div>
         {onInspect && <Button size="sm" variant="ghost" className="h-8 shrink-0 px-2 text-[11px]" onClick={onInspect} data-testid="gen-inspect"><FileSearch className="mr-1 h-3.5 w-3.5" /> Context</Button>}
       </div>
-      {audit && <Scorecard audit={audit} />}
+      {audit && <Scorecard audit={audit} restrictionReview={job.result?.restrictionReview === true} />}
       {unmatched.length > 0 && (
         <div className="flex gap-1.5 rounded-xl bg-amber-500/10 p-2.5 text-xs text-amber-800 dark:text-amber-200">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -317,7 +317,7 @@ export function DraftView({
               {failed && (
                 <label className="flex items-start gap-2 text-[12px] text-destructive">
                   <input type="checkbox" className="mt-0.5" checked={ack} onChange={(e) => setAck(e.target.checked)} />
-                  <span>This draft failed validation. I've reviewed the scorecard (and fixed it in the editor if needed) and want to assign it.</span>
+                  <span>{job.result?.restrictionReview ? "I reviewed all current restrictions and every retained prescription, made any necessary changes in the editor, and confirmed this draft is appropriate to assign." : "This draft failed validation. I’ve reviewed the scorecard (and fixed it in the editor if needed) and want to assign it."}</span>
                 </label>
               )}
               <p className="text-[11px] text-muted-foreground">Assigning makes it visible to the client and places the workouts on their training days. Earlier programs and logged workouts aren't touched.</p>

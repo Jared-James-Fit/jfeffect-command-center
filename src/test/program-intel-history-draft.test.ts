@@ -36,11 +36,26 @@ describe("internal history continuation",()=>{
     intel.development.progression[1].confidence="low";
     expect(historyDraft(intel,setup).program.blocks[0].days[1].exercises[0].sets).toBe(3);
   });
-  it("does not silently reinterpret an injury, changed frequency, or custom meet plan",()=>{
+  it("holds progression with restrictions and still rejects unsupported frequency or meet plans",()=>{
     const {intel,setup}=fixture();
-    expect(()=>historyDraft(intel,{...setup,restrictions:["Pain"]})).toThrow(/restrictions/);
+    const restricted = historyDraft(intel,{...setup,restrictions:["Pain"]});
+    expect(restricted.restrictions).toContain("Pain");
+    expect(restricted.program.blocks[0].days[0].exercises[0].progression).toMatch(/no progression/);
+    expect(restricted.program.watch.join(" ")).toMatch(/manual review/);
     expect(()=>historyDraft(intel,{...setup,daysPerWeek:3})).toThrow();
     expect(()=>historyDraft(intel,{...setup,meetDate:"2026-12-05"})).toThrow(/strategy/);
+  });
+  it("retains fresh record restrictions even if the setup clears them",()=>{
+    const {intel,setup}=fixture();
+    intel.recommendation.setup.restrictions=["Knee restriction"];
+    const draft=historyDraft(intel,setup);
+    expect(draft.restrictions).toEqual(["Knee restriction"]);
+    expect(draft.program.blocks[0].days[0].exercises[0].progression).toMatch(/no progression/);
+  });
+  it("does not copy a pain-related exercise into an otherwise empty day",()=>{
+    const {intel,setup}=fixture();
+    intel.development.progression[0].pain=true;
+    expect(()=>historyDraft(intel,{...setup,restrictions:["Pain"]})).toThrow(/no exercises/);
   });
   it("does not silently transfer unsupported fixed-load prescriptions",()=>{
     const {intel,setup}=fixture();

@@ -13,12 +13,18 @@ const clean = (s: string | null | undefined) => (s ?? "").trim().toLowerCase();
 const fail = (s: string): never => { throw new Error(s + " Review the setup or use the manual program editor."); };
 const unsupportedEdits = ["brain", "frequency", "volume", "intensity", "effort", "progression", "specificity", "replace", "priorities", "newCircumstances"] as const;
 
-export function historyDraft(intel: GeneratorIntel, setup: GenerationSetup, edited: SetupField[] = []): { program: BuiltProgram; strategy: Strategy } {
+/** Fresh records win over removed or outdated restrictions in the submitted setup. */
+export function continuationRestrictions(intel: GeneratorIntel, setup: GenerationSetup): string[] {
+  return [...new Set([...intel.recommendation.setup.restrictions, ...setup.restrictions].map(s => s.trim()).filter(Boolean))];
+}
+
+export function historyDraft(intel: GeneratorIntel, setup: GenerationSetup, edited: SetupField[] = []): { program: BuiltProgram; strategy: Strategy; restrictions: string[] } {
   const rec = intel.prevRec;
   if (!rec || !intel.prev || !intel.prev.coverage.loggedSets) return fail("No trained previous program is available for continuation.");
   if (setup.meetDate || setup.durationMode === "goal" || setup.brain !== intel.classification.auto || edited.some(k => (unsupportedEdits as readonly string[]).includes(k))) return fail("This continuation needs a new programming strategy rather than a repeatable training split.");
   if (setup.trainingDays.length && setup.trainingDays.length !== setup.daysPerWeek) return fail("The selected weekdays do not match training frequency.");
-  if (setup.restrictions.length || intel.recommendation.setup.restrictions.length) return fail("There are injury or training restrictions that need individual coach review before continuing the program.");
+  const restrictions = continuationRestrictions(intel, setup);
+  const restricted = restrictions.length > 0;
   const weeks = [...rec.weeks].sort((a,b) => (b.start_date ?? "").localeCompare(a.start_date ?? "") || b.week_index-a.week_index);
   const comparisons = new Map(intel.prev.days.map(d => [d.dayId,d]));
   const source = weeks.find(w => {
@@ -42,12 +48,19 @@ export function historyDraft(intel: GeneratorIntel, setup: GenerationSetup, edit
       if (!id || !meta || !row.reps_text || !row.sets || row.sets<1 || row.sets>15 || (row.measurement_type && row.measurement_type!=="reps") || isTimedCardio(name) || row.manual_override || (row.percentage==null && (row.load_kg!=null || row.load_lb!=null)) || (row.intensity_techniques??[]).length || rec.setBlocks.some(b=>b.row_id===row.id)) return fail("The previous prescription for "+name+" has specialized loading or tracking that cannot safely be carried forward automatically.");
       if (!row.rpe && !row.rir && row.percentage==null) return fail(name+" has no effort or percentage target.");
       const p = signals.get(id);
-      if (p?.pain) return fail(name+" has a related pain report.");
-      const action = p?.confidence==="moderate" ? p.decision : "not_enough_data";
+      if (p?.pain) {
+        if (!restricted) return fail(name+" has a related pain report.");
+        if (!seen.has(id)) {
+          seen.add(id);
+          changed.push({change:"Omit "+name,why:"A related pain report requires coach review before this exercise is reintroduced.",evidence:p.evidence??[],basis:"hypothesis"});
+        }
+        return [];
+      }
+      const action = p?.confidence==="moderate" && (!restricted || p.decision==="regress") ? p.decision : "not_enough_data";
       // Keep the old load basis, rep range and effort. For repeated underperformance,
       // reduce one set where possible. Do not manufacture a new absolute load.
       const sets = action==="regress" ? Math.max(1,row.sets-1) : row.sets;
-      const progression = action==="progress"
+      const progression = restricted ? "Hold load and effort; no progression until the coach reviews the restrictions and this prescription." : action==="progress"
         ? (p?.method ?? "Progress within the prescribed effort.")
         : action==="regress" ? "Start conservatively; rebuild only when the prescribed reps and effort are repeatable."
         : "Hold the prescription; progress only when the target reps and effort are consistently met.";
@@ -59,15 +72,15 @@ export function historyDraft(intel: GeneratorIntel, setup: GenerationSetup, edit
       if (row.percentage!=null && !["training_max","e1rm","1rm","top_set"].includes(basis??"")) return fail(name+" uses an unsupported percentage basis.");
       return [{exercise_id:id, exercise_name:name,role:row.purpose_label,sets,reps:row.reps_text,rpe:row.rpe,rir:row.rir,percentage:row.percentage,percentage_of:basis,rest_seconds:row.rest_seconds,tempo:row.tempo,progression,notes:notesFor(row),weeks:[],substitutions:[]}];
     });
-    if (!exercises.length) return fail("A training day would have no exercises.");
+    if (!exercises.length) return fail("A training day would have no exercises after exclusions or pain-related removals.");
     return {day:i+1,title:d.title??"Training day "+(i+1),focus:d.focus,exercises};
   });
   for (const req of setup.required) if (!days.some(d=>d.exercises.some(e=>(req.id && e.exercise_id===req.id)||clean(e.exercise_name)===clean(req.name)))) return fail("Required exercise "+req.name+" is not in the previous split.");
   const plans = setup.blocks.length ? setup.blocks : blockStructure(setup.brain,setup.weeks,null);
   if (plans.reduce((n,b)=>n+b.weeks,0)!==setup.weeks) return fail("Block lengths do not match the requested program duration.");
   const lighter = changed.some(d=>d.change.startsWith("Back off ")) || (intel.ctx.previous?.sessionAdherencePct ?? 100)<75;
-  const blocks = plans.map(b=>builtBlockSchema.parse({name:b.name,objective:b.objective,weeks:b.weeks,days:days.map(d=>({...d,exercises:d.exercises.map(e=>({...e,weeks:lighter && b.weeks>=4 ? [{week:b.weeks,sets:Math.max(1,Math.floor(e.sets*0.75)),notes:"Lighter week; keep effort comfortably below failure."}]:[]}))})),week_phases:lighter && b.weeks>=4 ? [{week:b.weeks,phase:"Lighter week"}]:[],progression_rules:["Progress reps or load only when the prescribed effort and reps are consistently met."],deload_rule:"Review fatigue and performance before increasing workload; reduce workload when recovery requires it."}));
-  const program: BuiltProgram = {program_name:"Next training cycle",summary:"Continuation of the previous trained split. Review exercise-specific changes and goal alignment before assignment.",blocks,progression:"Use the existing rep and effort prescriptions with evidence-based progression and conservative back-offs.",recovery:"Review recovery and workload before advancing each block.",changes:changed,watch:["Check current goal alignment, workload, and any coach instructions before assignment.","Review exercises marked for reconsideration rather than replacing them without evidence."]};
+  const blocks = plans.map(b=>builtBlockSchema.parse({name:b.name,objective:b.objective,weeks:b.weeks,days:days.map(d=>({...d,exercises:d.exercises.map(e=>({...e,weeks:lighter && b.weeks>=4 ? [{week:b.weeks,sets:Math.max(1,Math.floor(e.sets*0.75)),notes:"Lighter week; keep effort comfortably below failure."}]:[]}))})),week_phases:lighter && b.weeks>=4 ? [{week:b.weeks,phase:"Lighter week"}]:[],progression_rules:[restricted ? "Hold progression until coach review of all restrictions and prescriptions." : "Progress reps or load only when the prescribed effort and reps are consistently met."],deload_rule:"Review fatigue and performance before increasing workload; reduce workload when recovery requires it."}));
+  const program: BuiltProgram = {program_name:"Next training cycle",summary:"Continuation of the previous trained split. Review exercise-specific changes and goal alignment before assignment.",blocks,progression:restricted ? "No automatic progression: the coach must check all restrictions and adjust the draft before assignment." : "Use the existing rep and effort prescriptions with evidence-based progression and conservative back-offs.",recovery:"Review recovery and workload before advancing each block.",changes:changed,watch:[...(restricted ? ["Restrictions require manual review of every retained prescription before assignment; omitted pain-related exercises need a suitable replacement if appropriate."] : []),"Check current goal alignment, workload, and any coach instructions before assignment.","Review exercises marked for reconsideration rather than replacing them without evidence."]};
   const strategy = strategySchema.parse({program_name:program.program_name,athlete_read:program.summary,previous_program:{intent:"Continue the trained program",outcome:intel.prevLabel},keep:[],change:[],prioritize:[],reduce:[],progression:{model:program.progression,expected:"Progress at the prescribed effort.",fatigue:program.recovery,success_criteria:[]},structure:{weeks:setup.weeks,days_per_week:setup.daysPerWeek,session_minutes:setup.sessionMinutes,blocks:plans.map(b=>({...b,phases:[]}))},weekly_layout:days.map(d=>({day:d.day,title:d.title,focus:d.focus??"",primary:d.exercises.slice(0,2).map(e=>e.exercise_name),notes:""})),frequency_targets:[],volume_targets:[],intensity:"Retain previous prescription.",exercise_plan:{retain:days.flatMap(d=>d.exercises.map(e=>({exercise_id:e.exercise_id,name:e.exercise_name,why:"Previous trained split"}))),replace:[],add:[]},decisions:changed.slice(0,16).map(d=>({area:"progression",observation:d.why,change:d.change,evidence:d.evidence,benefit:"",monitor:"Review next cycle",basis:d.basis,confidence:"medium"})),coach_requirements:[],conflicts:[],data_limits:["Internal rules do not interpret free-text coaching instructions. Review the draft against them."],monitor:program.watch});
-  return {program,strategy};
+  return {program,strategy,restrictions};
 }
