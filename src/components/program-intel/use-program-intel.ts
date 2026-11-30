@@ -142,6 +142,7 @@ export type IntelJob = {
   model: string | null;
   data_hash: string | null;
   created_at: string;
+  updated_at?: string | null;
   finished_at: string | null;
 };
 
@@ -151,7 +152,7 @@ export function useIntelJobs(clientId: string) {
     queryFn: async () => {
       const { data, error } = await sb
         .from("program_intel_jobs")
-        .select("id, kind, status, stage, progress, strategy_job_id, brain, scope, instructions, options, result, block_id, error, model, data_hash, created_at, finished_at")
+        .select("id, kind, status, stage, progress, strategy_job_id, brain, scope, instructions, options, result, block_id, error, model, data_hash, created_at, updated_at, finished_at")
         .eq("client_id", clientId)
         .order("created_at", { ascending: false })
         .limit(20);
