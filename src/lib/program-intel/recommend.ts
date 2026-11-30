@@ -131,23 +131,21 @@ export function blockStructure(brain: Brain, weeks: number, meetWeeksOut: number
       { name: "Realization and taper", weeks: taper, objective: "Heavy singles and attempt rehearsal, then a taper into the meet." },
     ];
   }
-  if ((brain === "powerlifting" || brain === "general_strength" || brain === "powerbuilding") && w >= 8) {
-    const a = Math.ceil(w / 2);
-    return [
-      { name: brain === "powerbuilding" ? "Strength + volume" : "Accumulation", weeks: a, objective: brain === "powerbuilding" ? "Main lifts at moderate intensity with back-off volume; accessories progressing in their rep ranges." : "Volume and technique on the main lifts at moderate intensity." },
-      { name: brain === "powerbuilding" ? "Strength + intensity" : "Intensification", weeks: w - a, objective: brain === "powerbuilding" ? "Main lifts heavier with less volume; accessories held; last week lighter." : "Heavier top sets, less volume; last week lighter or a test." },
-    ];
-  }
   const objective: Record<Brain, string> = {
-    powerlifting: "Progress each competition lift from its own response; heavier top sets as the weeks go on, lighter final week.",
-    bodybuilding: "Stable exercises progressed by double progression to near failure; deload or reassess in the last week if fatigue builds.",
-    powerbuilding: "Main lifts first for strength, accessories for hypertrophy; progress both, lighter final week.",
-    general_strength: "Progress the main patterns week to week; lighter final week.",
-    general_fitness: "Consistent sessions with steady progression on the main exercises.",
-    hybrid: "Strength and conditioning progressed together, hard days separated.",
+    powerlifting: "Progress the competition lifts from their own response; manage fatigue without an unnecessary peak.",
+    bodybuilding: "Progress stable exercises in their rep ranges; adjust volume and effort from individual response.",
+    powerbuilding: "Main lifts for strength, accessories for hypertrophy; progress both.",
+    general_strength: "Progress the main movement patterns while managing fatigue.",
+    general_fitness: "Build consistent sessions and steady progression.",
+    hybrid: "Progress strength and conditioning together; separate hard days.",
     other: "Progress toward the stated goal.",
   };
-  return [{ name: brain === "bodybuilding" ? "Hypertrophy" : BRAIN_LABEL[brain], weeks: w, objective: objective[brain] }];
+  const count = Math.ceil(w / 4);
+  return Array.from({ length: count }, (_, i) => ({
+    name: `Block ${i + 1}`,
+    weeks: Math.min(4, w - i * 4),
+    objective: objective[brain],
+  }));
 }
 
 function prescriptionStyle(prev: IntelReport | null): { intensity: string; effort: string; progression: string } {
@@ -325,9 +323,9 @@ export function recommendSetup(x: {
     confidence: cardio.source === "plan" ? "high" : "medium",
   };
 
-  // the strategy decides the phases and block lengths for this athlete and timeline (no fixed 4-week blocks)
-  const blocks: BlockPlan[] = [];
-  why.blocks = { source: "Strategy", reason: `Phases, block lengths and any lighter weeks are picked for this athlete${hz.deadline ? ` and ${hz.deadline.name}` : ""}; set your own in Advanced if you want them fixed.`, confidence: "medium" };
+  const meetWeek = hz.deadline?.kind === "meet" ? hz.deadline.week : null;
+  const blocks = blockStructure(brain, weeks, meetWeek);
+  why.blocks = { source: "Recommended structure", reason: "Four-week blocks by default; competition timelines can require different phases. The coach can edit the structure.", confidence: "medium" };
 
   // Priorities: what the evidence says is lagging (never invented).
   const priorities: string[] = [];
