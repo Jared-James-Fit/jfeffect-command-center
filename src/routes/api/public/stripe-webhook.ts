@@ -701,6 +701,7 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
               // Fixed-term checkout: migrate first, then set the finite phase.
               // Stripe rejects phase fields in a create request using from_subscription.
               if (obj.mode === "subscription" && obj.subscription && obj.payment_status === "paid") {
+                let fixedTerm = false;
                 try {
                   if (!eventApiKey) throw new Error("Stripe key unavailable for checkout mode");
                   const apiKey = eventApiKey;
@@ -712,12 +713,15 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
                     const price = await stripeFetch(`/prices/${priceId}`, { apiKey });
                     const paymentCount = Number(price?.metadata?.payment_count);
                     if (price?.metadata?.plan_type === "fixed_term" && Number.isInteger(paymentCount) && paymentCount > 0) {
+                      fixedTerm = true;
                       const subId = typeof obj.subscription === "string" ? obj.subscription : obj.subscription.id;
                       const subscription = await stripeFetch(`/subscriptions/${subId}`, { apiKey });
                       // Do not override a schedule established by another billing workflow.
                       const existingId = typeof subscription.schedule === "string" ? subscription.schedule : subscription.schedule?.id;
-                      const schedule = existingId
-                        ? await stripeFetch(`/subscription_schedules/${existingId}`, { apiKey })
+                      const existing = existingId ? await stripeFetch(`/subscription_schedules/${existingId}`, { apiKey }) : null;
+                      // A retry reuses the original migration idempotency key. An unrelated
+                      // existing schedule cannot be silently replaced by this handler.
+                      const schedule = existing?.end_behavior === "cancel" ? existing
                         : await stripeFetch("/subscription_schedules", {
                             apiKey, method: "POST",
                             idempotencyKey: `fixedterm_migrate_${subId}_${paymentCount}`,
@@ -781,8 +785,10 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
                     }
                   }
                 } catch (scheduleErr) {
-                  // Existing paid-invoice safety net remains in place for assigned sales.
+                  // Known fixed-term plans must retry rather than silently renew forever.
+                  // The outer handler releases the event claim and Stripe retries delivery.
                   console.error("[stripe-webhook] subscription schedule configuration failed", scheduleErr);
+                  if (fixedTerm) throw scheduleErr;
                 }
               }
               break;
