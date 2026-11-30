@@ -37,9 +37,9 @@ export function setupTiles(intel: GeneratorIntel, setup: GenerationSetup, edited
     { key: "brain", label: "Program type", value: BRAIN_LABEL[setup.brain], sub: edited.has("brain") ? "set by you" : "recommended", edited: edited.has("brain") },
     { key: "goal", label: "Goal", value: setup.mainGoal || "Not on file", sub: setup.meetDate ? `meet ${setup.meetDate}` : short(why.mainGoal), edited: edited.has("mainGoal"), warn: !setup.mainGoal },
     { key: "weeks", label: "Length", value: `${setup.weeks} weeks`, sub: short(why.weeks), edited: edited.has("weeks") || edited.has("durationMode") },
-    { key: "days", label: "Training days", value: `${setup.daysPerWeek} a week`, sub: setup.trainingDays.length ? setup.trainingDays.map((d) => d.slice(0, 3)).join(" ") : short(why.daysPerWeek), edited: edited.has("daysPerWeek") || edited.has("trainingDays"), warn: blocked("days") },
+    { key: "days", label: "Training days", value: `${setup.daysPerWeek} days/week`, sub: setup.trainingDays.length ? setup.trainingDays.map((d) => d.slice(0, 3)).join(" ") : short(why.daysPerWeek), edited: edited.has("daysPerWeek") || edited.has("trainingDays"), warn: blocked("days") },
     { key: "session", label: "Session", value: setup.sessionMinutes ? `${setup.sessionMinutes} min` : "—", sub: setup.maxSessionMinutes ? `max ${setup.maxSessionMinutes} · ${short(why.maxSessionMinutes) ?? ""}` : short(why.sessionMinutes), edited: edited.has("sessionMinutes") || edited.has("maxSessionMinutes") },
-    { key: "blocks", label: "Blocks", value: setup.blocks.length ? setup.blocks.map((b) => `${b.name} ${b.weeks}w`).join(" → ") : "Cleo decides", sub: setup.blocks.length ? null : "from the goal and their response", edited: edited.has("blocks") },
+    { key: "blocks", label: "Blocks", value: setup.blocks.length ? `${setup.blocks.length} block${setup.blocks.length === 1 ? "" : "s"}` : "Cleo decides", sub: setup.blocks.length ? setup.blocks.map((b) => `${b.weeks}w`).join(" + ") : "from the goal and their response", edited: edited.has("blocks") },
     { key: "equipment", label: "Equipment", value: setup.equipment.location ?? (setup.equipment.items.length ? `${setup.equipment.items.length} items` : "Not on file"), sub: setup.equipment.items.slice(0, 3).map((i) => EQUIPMENT_LABEL[i]).join(", ") || null, edited: edited.has("equipment"), warn: !setup.equipment.items.length },
     { key: "start", label: "Starts", value: dayWords(safeHorizon(setup, intel)?.start ?? setup.startDate), sub: edited.has("startDate") ? "set by you" : safeHorizon({ ...setup, startDate: null }, intel)?.startWhy ?? null, edited: edited.has("startDate") },
   ];
@@ -59,25 +59,33 @@ export function SetupSummary({ tiles, editedCount, onEdit, onReset }: { tiles: T
           <Pencil className="mr-1.5 h-3.5 w-3.5" /> Edit
         </Button>
       </div>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {tiles.map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            onClick={onEdit}
-            className={cn("min-w-0 rounded-xl border p-2.5 text-left transition-colors hover:bg-muted/60", t.warn ? "border-warning/50" : "border-border")}
-            data-setup-tile={t.key}
-          >
-            <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
-              <span className="truncate">{t.label}</span>
-              {t.edited ? <span aria-label="changed by you" title="Changed by you" className="h-1.5 w-1.5 shrink-0 rounded-full bg-foreground" /> : null}
-            </div>
-            <div className="mt-0.5 line-clamp-2 text-sm font-semibold leading-snug">{t.value}</div>
-            {t.sub ? <div className="mt-0.5 truncate text-[11px] text-muted-foreground">{t.sub}</div> : null}
+      <div className="space-y-1">
+        {tiles.filter((t) => t.key === "brain" || t.key === "goal").map((t) => (
+          <div key={t.key} data-setup-tile={t.key} className="flex flex-wrap items-baseline gap-x-2">
+            <span className={cn("text-sm font-semibold", t.warn && "text-warning")}>{t.value}</span>
+            <span className="text-xs text-muted-foreground">{t.label}{t.edited ? " · edited" : ""}</span>
+          </div>
+        ))}
+      </div>
+      <div className="grid grid-cols-3 gap-2 rounded-xl bg-muted/40 p-3">
+        {tiles.filter((t) => ["weeks", "blocks", "days"].includes(t.key)).sort((a,b) => ["weeks","blocks","days"].indexOf(a.key)-["weeks","blocks","days"].indexOf(b.key)).map((t) => (
+          <button key={t.key} type="button" onClick={onEdit} data-setup-tile={t.key} className="min-w-0 text-left">
+            <div className="text-[11px] text-muted-foreground">{t.label}{t.edited ? " · edited" : ""}</div>
+            <div className={cn("text-sm font-semibold tabular-nums", t.warn && "text-warning")}>{t.value}</div>
+            {t.sub && <div className="text-[11px] text-muted-foreground break-words">{t.sub}</div>}
           </button>
         ))}
       </div>
-      {editedCount > 0 && <p className="text-xs text-muted-foreground">A dot means you changed it: Cleo treats it as a requirement.</p>}
+      <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:grid-cols-3">
+        {tiles.filter((t) => ["session", "equipment", "start"].includes(t.key)).map((t) => (
+          <div key={t.key} data-setup-tile={t.key} className="min-w-0">
+            <div className="text-muted-foreground">{t.label}{t.edited ? " · edited" : ""}</div>
+            <div className={cn("font-medium", t.warn && "text-warning")}>{t.value}</div>
+            {t.sub && <div className="text-muted-foreground break-words">{t.sub}</div>}
+          </div>
+        ))}
+      </div>
+      {editedCount > 0 && <p className="text-xs text-muted-foreground">Edited values are requirements.</p>}
     </Card>
   );
 }
