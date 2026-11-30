@@ -68,29 +68,24 @@ function InsightCard({ i, onAdd, added }: { i: Insight; onAdd?: (line: string) =
 }
 
 export function InsightList({ insights, onAdd, notes, extra }: { insights: Insight[]; onAdd?: (line: string) => void; notes: string; extra?: React.ReactNode }) {
-  const [all, setAll] = useState(false);
-  const shown = all ? insights : insights.slice(0, 5);
-  const counts = { risk: insights.filter((i) => i.tone === "risk").length, watch: insights.filter((i) => i.tone === "watch").length, win: insights.filter((i) => i.tone === "win").length };
+  const groups: { label: string; tone: InsightTone; items: Insight[] }[] = [
+    { label: "Needs attention", tone: "risk", items: insights.filter((i) => i.tone === "risk") },
+    { label: "Adjust or monitor", tone: "watch", items: insights.filter((i) => i.tone === "watch") },
+    { label: "Keep what works", tone: "win", items: insights.filter((i) => i.tone === "win") },
+    { label: "Data gaps & context", tone: "gap", items: insights.filter((i) => i.tone === "gap") },
+  ];
   return (
     <Card className="space-y-3 p-4" data-workflow-section="insights" data-testid="gen-insights">
-      <div>
-        <h2 className="text-base font-semibold">What stands out</h2>
-        <span className="block text-xs text-muted-foreground">
-          {[counts.risk ? `${counts.risk} to look at` : null, counts.watch ? `${counts.watch} to watch` : null, counts.win ? `${counts.win} working` : null].filter(Boolean).join(" · ") || "Nothing stands out"}
-        </span>
-      </div>
-      {insights.length === 0 ? (
-        <p className="text-[13px] text-muted-foreground">Nothing in the records needs your attention.</p>
-      ) : (
-        <ul className="space-y-2">
-          {shown.map((i) => <InsightCard key={i.id} i={i} onAdd={onAdd} added={!!i.suggestion && notes.includes(i.suggestion)} />)}
-        </ul>
-      )}
-      {insights.length > 5 && (
-        <Button variant="ghost" className="h-9 w-full text-sm" onClick={() => setAll((v) => !v)}>
-          {all ? "Show fewer" : `Show all ${insights.length}`}
-        </Button>
-      )}
+      <h2 className="text-base font-semibold">Programming recommendations</h2>
+      {insights.length === 0 && <p className="text-sm text-muted-foreground">No findings to review.</p>}
+      {groups.filter((g) => g.items.length).map((g) => (
+        <details key={g.tone} open={g.tone === "risk" ? true : undefined} className="rounded-xl border border-border px-3 py-2">
+          <summary className="cursor-pointer text-sm font-medium">{g.label} ({g.items.length})</summary>
+          <ul className="mt-2 space-y-2">
+            {g.items.map((i) => <InsightCard key={i.id} i={i} onAdd={onAdd} added={!!i.suggestion && notes.includes(i.suggestion)} />)}
+          </ul>
+        </details>
+      ))}
       {extra}
     </Card>
   );
