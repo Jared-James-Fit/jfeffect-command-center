@@ -37,6 +37,7 @@ import {
   duplicateCoachingProduct,
   deleteCoachingProduct,
   generatePaymentLinkForProduct,
+  activateStandardPtProducts,
 } from "@/lib/coaching-products.functions";
 import { createPreviewCheckoutSession } from "@/lib/stripe-checkout.functions";
 import { ProductAccessGrantDialog } from "@/components/product-access-grant-dialog";
@@ -219,6 +220,7 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
   const deleteFn = useServerFn(deleteCoachingProduct);
   const previewCheckoutFn = useServerFn(createPreviewCheckoutSession);
   const generateLinkFn = useServerFn(generatePaymentLinkForProduct);
+  const activatePtFn = useServerFn(activateStandardPtProducts);
   const [previewingCheckout, setPreviewingCheckout] = useState<string | null>(null);
   const [generatingLink, setGeneratingLink] = useState<string | null>(null);
   const [sharing, setSharing] = useState<Product | null>(null);
@@ -380,6 +382,16 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
   // reusable product catalogue.
   const items = ((data?.items ?? []) as Product[]).filter((p: any) => !p.is_one_off);
 
+  const ptSetupPending = items.some(p => p.status === "Draft" && ["1b4d0792-70f7-4a7f-86c3-f7009dfddbf9", "c0c88ad9-74b6-4b58-810d-245429f789df", "eecd0231-f3c8-4cf5-9dd8-2494f1e2c6e5", "f2ea0707-2ab3-4500-bcc3-ded01b403d8f"].includes(p.id));
+  const setupPt = useMutation({
+    mutationFn: () => activatePtFn(),
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ["coaching-products"] });
+      if (res.activated) toast.success(`${res.activated} personal training products activated`);
+      if (res.errors.length) toast.error(res.errors.join(" · "));
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Stripe setup failed"),
+  });
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "Active" | "Draft" | "Archived">("Active");
     const [typeFilter, setTypeFilter] = useState<string>("all");
@@ -537,6 +549,7 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
         </div>
       )}
       <div className="p-4 md:p-8 space-y-6">
+        {ptSetupPending && <Card className="p-3 flex flex-wrap items-center gap-3"><div className="flex-1 min-w-0"><div className="text-sm font-semibold">$40 personal training products</div><div className="text-xs text-muted-foreground">Connect Stripe and activate the single session and 16-session options. No client charges.</div></div><Button size="sm" disabled={setupPt.isPending} onClick={() => setupPt.mutate()}>{setupPt.isPending ? "Setting up…" : "Connect Stripe & activate"}</Button></Card>}
         {manageMode && (
           <Card className="border-primary/30 bg-primary/5 p-3 flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2">
@@ -660,7 +673,7 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
                       <DropdownMenuItem onClick={() => setEditing({ open: true, product: p })}>
                         <Pencil className="mr-2 h-3.5 w-3.5" /> Edit product
                       </DropdownMenuItem>
-                      {!archived && (
+                      {!archived && hasPriceId && status === "Active" && (
                         <DropdownMenuItem onClick={() => setAssigning(productToOfferLike(p))}>
                           <ListChecks className="mr-2 h-3.5 w-3.5" /> Assign to client
                         </DropdownMenuItem>
@@ -733,7 +746,7 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
                     <AlertTriangle className="mr-1 h-3.5 w-3.5" /> Finish setup
                   </Button>
                 ) : (
-                  <Button size="sm" className="bg-primary font-semibold" onClick={() => setAssigning(productToOfferLike(p))}>
+                  <Button size="sm" className="bg-primary font-semibold" disabled={status !== "Active"} onClick={() => setAssigning(productToOfferLike(p))}>
                     Assign
                   </Button>
                 );
