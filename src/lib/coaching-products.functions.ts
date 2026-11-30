@@ -546,3 +546,62 @@ export const generatePaymentLinkForProduct = createServerFn({ method: "POST" })
 
     return { url: link.url as string, id: link.id as string };
   });
+
+// Provision the four standard PT catalogue drafts through the authenticated
+// admin billing flow. No client subscriptions or charges are created here.
+export const activateStandardPtProducts = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const { supabase, userId } = context as any;
+    await assertAdmin(supabase, userId);
+    const specs = [
+      { id: "1b4d0792-70f7-4a7f-86c3-f7009dfddbf9", cents: 4000, sessions: 1, count: 1, weeks: 0 },
+      { id: "c0c88ad9-74b6-4b58-810d-245429f789df", cents: 64000, sessions: 16, count: 1, weeks: 0 },
+      { id: "eecd0231-f3c8-4cf5-9dd8-2494f1e2c6e5", cents: 32000, sessions: 16, count: 2, weeks: 2 },
+      { id: "f2ea0707-2ab3-4500-bcc3-ded01b403d8f", cents: 16000, sessions: 16, count: 4, weeks: 1 },
+    ];
+    let activated = 0;
+    const errors: string[] = [];
+    for (const spec of specs) {
+      try {
+        const { data: p, error } = await supabase.from("coaching_products").select("*").eq("id", spec.id).single();
+        if (error || !p) throw new Error(error?.message ?? "Draft missing");
+        if (p.status === "Active" && p.stripe_price_id && p.payment_link_url) continue;
+        if (p.status !== "Draft" || p.archived || p.price_cents !== spec.cents || p.sessions_included !== spec.sessions || p.currency !== "cad" || p.mode !== (spec.weeks ? "subscription" : "payment")) throw new Error("Draft configuration changed; review manually.");
+        const base = `standard_pt_v1_${spec.id}`;
+        const save = async (patch: Record<string, any>) => {
+          const { error } = await supabase.from("coaching_products").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", spec.id).eq("status", "Draft");
+          if (error) throw new Error(error.message);
+        };
+        let productId = p.stripe_product_id;
+        if (!productId) {
+          const prod = await stripeFetch("/products", { method: "POST", idempotencyKey: base + "_product", body: formEncode({ name: p.name, description: p.description, "metadata[jfeffect_product_id]": spec.id }) });
+          productId = prod.id;
+          await save({ stripe_product_id: productId });
+        }
+        let priceId = p.stripe_price_id;
+        if (!priceId) {
+          const price = await stripeFetch("/prices", { method: "POST", idempotencyKey: base + "_price", body: formEncode({
+            product: productId, unit_amount: spec.cents, currency: "cad", tax_behavior: "exclusive",
+            ...(spec.weeks ? { "recurring[interval]": "week", "recurring[interval_count]": spec.weeks, "metadata[plan_type]": "fixed_term", "metadata[payment_count]": spec.count } : {}),
+          }) });
+          priceId = price.id;
+          await save({ stripe_price_id: priceId });
+        }
+        const price = await stripeFetch(`/prices/${priceId}`);
+        if (price.unit_amount !== spec.cents || price.currency !== "cad" || price.tax_behavior !== "exclusive" || !price.active || (spec.weeks ? price.recurring?.interval !== "week" || price.recurring?.interval_count !== spec.weeks || Number(price.metadata?.payment_count) !== spec.count || price.metadata?.plan_type !== "fixed_term" : !!price.recurring)) throw new Error("Stripe price verification failed");
+        const link = p.stripe_payment_link_id
+          ? await stripeFetch(`/payment_links/${p.stripe_payment_link_id}`)
+          : await stripeFetch("/payment_links", { method: "POST", idempotencyKey: base + "_link", body: formEncode({
+              "line_items[0][price]": priceId, "line_items[0][quantity]": 1, "automatic_tax[enabled]": true,
+              billing_address_collection: "required", "metadata[product_id]": spec.id,
+            }) });
+        if (!link.active || !link.url) throw new Error("Stripe checkout link unavailable");
+        await save({ stripe_payment_link_id: link.id, payment_link_url: link.url, status: "Active", active: true });
+        activated++;
+      } catch (e: any) {
+        errors.push(`${spec.sessions} session(s), ${spec.count} payment(s): ${e?.message ?? "Setup failed"}`);
+      }
+    }
+    return { activated, errors };
+  });
