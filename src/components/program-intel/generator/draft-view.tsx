@@ -260,7 +260,7 @@ export function DraftView({
           {generic && naming == null && onRename && job.status !== "discarded" ? (
             <div className="text-[11px] text-muted-foreground">No name yet. Name it so {job.status === "assigned" ? "the athlete sees" : "the athlete will see"} what it's for.</div>
           ) : null}
-          <div className="text-[11px] text-muted-foreground">{BRAIN_LABEL[job.brain]} · {job.created_at.slice(0, 10)}{onInspect && job.model ? ` · ${job.model}` : ""}{job.result?.engine === "history" ? " · internal history-based continuation" : job.result?.strategySource === "coach" ? " · from your approved strategy" : " · recommended strategy auto-accepted"}</div>
+          <div className="text-[11px] text-muted-foreground">{BRAIN_LABEL[job.brain]} · {job.created_at.slice(0, 10)}{onInspect && job.model ? ` · ${job.model}` : ""}{job.result?.engine === "history" ? (job.result?.firstProgram ? " · internal first-program draft" : " · internal history-based continuation") : job.result?.strategySource === "coach" ? " · from your approved strategy" : " · recommended strategy auto-accepted"}</div>
         </div>
         {onInspect && <Button size="sm" variant="ghost" className="h-8 shrink-0 px-2 text-[11px]" onClick={onInspect} data-testid="gen-inspect"><FileSearch className="mr-1 h-3.5 w-3.5" /> Context</Button>}
       </div>
