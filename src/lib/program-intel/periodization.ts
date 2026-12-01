@@ -12,12 +12,20 @@ export function starterPrescription(e: BuiltExercise, x: { brain: Brain; level: 
   if (timed(e) || x.restricted) return {...e,weeks:[]};
   const main = strength(x.brain) && /primary/i.test(e.role??"");
   const phase = x.blockCount>1 ? x.blockIndex/(x.blockCount-1) : 0;
-  const reps = main ? (x.level==="beginner"?"4-6":phase>=0.75?"3-5":phase>=0.4?"4-6":"5-8") : "8-12";
+  const reps = main ? (x.level==="beginner"?"4-6":x.peak?"2-4":phase>=0.75?"3-5":phase>=0.4?"4-6":"5-8") : e.reps;
   const start = x.level==="beginner"?6:7;
   const cap = x.level==="beginner"?7.5:main?8:8.5;
   const target = (w:number)=>String(Math.min(cap,start+(w<=1?0:0.5+(w>=5?0.5:0)+(w>=9?0.5:0))));
-  const rpe=target(x.offset+1);
-  return {...e,reps,rpe,progression:main?"Add the smallest load only when all sets reach the prescribed reps at or below target effort with consistent technique; otherwise hold or reduce.":"Add reps within the range; increase load by the smallest step when all sets reach the top at target effort. Hold or reduce when recovery or technique deteriorates.",weeks:Array.from({length:x.weeks},(_,i)=>({week:i+1,rpe:target(x.offset+i+1)})).filter(w=>w.rpe!==rpe)};
+  // A planned reduction is a prescription, not only a note. Never invent a
+  // max, force a heavy single on an unknown athlete, or add sets in a taper.
+  const taper=x.peak===true;
+  const lighter=(i:number)=>i===x.weeks-1&&(taper||x.weeks>=4&&main);
+  const baseSets=taper?Math.max(1,Math.ceil(e.sets*0.7)):e.sets;
+  const baseRpe=target(x.offset+1);
+  const rpe=lighter(0)?"6":baseRpe;
+  const sets=lighter(0)?Math.max(1,Math.ceil(baseSets*0.6)):baseSets;
+  const weeks=Array.from({length:x.weeks},(_,i)=>({week:i+1,sets:lighter(i)?Math.max(1,Math.ceil(baseSets*0.6)):baseSets,rpe:lighter(i)?"6":target(x.offset+i+1)})).filter(w=>w.rpe!==rpe||w.sets!==sets);
+  return {...e,sets,reps,rpe,progression:main?"Add the smallest load only when all sets reach the prescribed reps at or below target effort with consistent technique; otherwise hold or reduce.": "Add reps within the range; increase load by the smallest step when all sets reach the top at target effort. Hold or reduce when recovery or technique deteriorates.",weeks};
 }
 
 /** Compare effective prescriptions, ignoring cosmetic labels or notes. */
