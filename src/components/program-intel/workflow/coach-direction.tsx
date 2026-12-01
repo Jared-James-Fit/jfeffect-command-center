@@ -112,14 +112,10 @@ export function CoachDirectionCard({ intel, clientId, value, onChange, onAdjustC
           {send?.hint ?? (value.trim() ? "Used when you generate the next program below." : "Optional: the recommended setup works without it.")} {value.length > 1600 && <span className="tabular-nums">{value.length}/2000</span>}
         </p>
         {primary && <Button className="min-h-12 w-full whitespace-normal" disabled={primary.disabled || !!sending || voice.recording} onClick={submit} data-testid="gen-fast" data-direction-send="generate">{sending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ArrowUp className="mr-2 h-4 w-4" />}{primary.label}</Button>}
+        {onAdjustCurrent && <Button type="button" variant="outline" className="min-h-11 w-full whitespace-normal" disabled={!!sending || voice.recording} onClick={() => onAdjustCurrent(value.trim())} data-direction-adjust-current><SlidersHorizontal className="mr-1.5 h-4 w-4" /> Edit current program</Button>}
         {options}
-        {!primary && (send?.action || (onAdjustCurrent && value.trim())) && (
+        {!primary && send?.action && (
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
-            {onAdjustCurrent && value.trim() && (
-              <Button size="sm" variant="ghost" className="min-h-11 whitespace-normal text-muted-foreground sm:mr-auto" onClick={() => onAdjustCurrent(value.trim())} data-direction-adjust-current>
-                <SlidersHorizontal className="mr-1.5 h-4 w-4" /> Change the current program instead
-              </Button>
-            )}
             {send?.action && onSend && (
               <Button className="min-h-11 w-full whitespace-normal sm:w-auto" disabled={!canSend} onClick={submit} data-direction-send={send.action}>
                 {sending ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <ArrowUp className="mr-1.5 h-4 w-4" />} {send.label}

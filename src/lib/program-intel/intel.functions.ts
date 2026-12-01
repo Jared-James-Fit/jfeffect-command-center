@@ -134,7 +134,7 @@ export const assignIntelDraftFn = createServerFn({ method: "POST" })
     if (!job || job.kind !== "generate") throw new Error("That draft wasn't found.");
     const role = await assertCoach(context, job.client_id);
     if (job.status !== "ready") throw new Error(job.status === "assigned" ? "This draft is already assigned." : "This draft isn't ready to assign.");
-    if (job.result?.audit?.overall === "failed" && !data.acknowledgeAudit) throw new Error("This draft failed validation. Review the scorecard (or fix it in the editor) and confirm to assign it anyway.");
+    if ((job.result?.audit?.overall === "failed" || job.result?.draftEdited === true) && !data.acknowledgeAudit) throw new Error("This draft failed validation or was edited after its audit. Review the saved blocks and confirm before assigning.");
     const blockIds: string[] = (job.result?.blockIds ?? []).filter(Boolean);
     const { data: blocks } = await sb.from("pl_blocks").select("id, weeks, client_id, client_visible, prep_id, coach_notes").in("id", blockIds);
     const ordered = blockIds.map((id) => (blocks ?? []).find((b: any) => b.id === id)).filter(Boolean) as any[];

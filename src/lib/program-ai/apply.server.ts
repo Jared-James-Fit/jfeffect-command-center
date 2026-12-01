@@ -13,7 +13,7 @@
  * was approved.
  */
 import { buildPlan, refIndex, resolveChanges, templatePayloadFrom, type EngineCtx } from "./engine";
-import { catalogFrom, loadClientSnapshot, loadTemplateSnapshot, toFullDays, toShortDays } from "./load.server";
+import { catalogFrom, loadClientSnapshot, loadTemplateSnapshot, programScopeSignature, toFullDays, toShortDays } from "./load.server";
 import type { EditChange } from "./ops";
 import type { CatalogExercise, ProgramSnapshot } from "./types";
 
@@ -83,7 +83,9 @@ export async function applyEdit(actor: Actor, editId: string, changeIds: string[
 
 async function applyClient(actor: Actor, edit: any, accepted: EditChange[]): Promise<ApplyOutcome> {
   const sb = actor.supabase;
-  const { snap, meta, client } = await loadClientSnapshot(sb, edit.client_id, { focusBlockId: edit.focus_block_id });
+  const { snap, meta, client, draftJob } = await loadClientSnapshot(sb, edit.client_id, { focusBlockId: edit.focus_block_id });
+  const hiddenDraft = snap.blocks.length > 0 && snap.blocks.every(b=>!b.visible);
+  if ((edit.result?.scopeSignature && edit.result.scopeSignature !== programScopeSignature(snap)) || (hiddenDraft && !edit.result?.scopeSignature)) throw new Error(STALE);
   if (!refsStillMatch(snap, accepted, edit.result?.refs ?? {})) throw new Error(STALE);
   const ctx = applyCtx(edit.result, catalogFrom([...meta.values()], new Set(meta.keys())));
   const now = resolveChanges(snap, accepted, ctx);
@@ -97,6 +99,12 @@ async function applyClient(actor: Actor, edit: any, accepted: EditChange[]): Pro
     const was = saw[b.id];
     if (!was || was.day !== b.day || was.rows !== b.rows || was.rows_max !== b.rows_max) throw new Error(STALE);
   }
+  if (hiddenDraft && built.schedule) throw new Error("Change committed training days only from the assigned program or client schedule. This draft is not assigned.");
+  if (draftJob) {
+    // The original generator scorecard no longer certifies the edited prescriptions.
+    const {data:marked,error:markError}=await sb.from("program_intel_jobs").update({result:{...draftJob.result,draftEdited:true}}).eq("id",draftJob.id).eq("status","ready").select("id").maybeSingle();
+    if(markError || !marked) throw new Error("This draft is no longer available for editing. Reopen it before applying.");
+  }
   const { data, error } = await sb.rpc("program_ai_apply", { p_edit_id: edit.id, p_change_ids: accepted.map((c) => c.id), p_plan: built.plan });
   if (error) throw friendly(error);
   const out = data as any;
@@ -105,7 +113,7 @@ async function applyClient(actor: Actor, edit: any, accepted: EditChange[]): Pro
   // dates: new training days and/or re-dating, and any workout added or removed
   let schedule: ApplyOutcome["schedule"] = null;
   const structural = built.plan.day_inserts.length > 0 || built.plan.day_deletes.length > 0;
-  if (built.schedule || structural) {
+  if (!hiddenDraft && (built.schedule || structural)) {
     const trainingDays = built.schedule?.trainingDays?.length ? built.schedule.trainingDays : null;
     schedule = { trainingDays, moved: 0, keptPinned: 0, unplaced: 0 };
     try {

@@ -249,11 +249,13 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
   const [newName, setNewName] = useState("");
   const [savedRules, setSavedRules] = useState<Set<string>>(new Set());
   const endRef = useRef<HTMLDivElement | null>(null);
-  const key = target.kind === "client" ? target.clientId : target.templateId;
+  const key = target.kind === "client" ? `${target.clientId}:${target.focusBlockId ?? "assigned"}` : target.templateId;
 
   // pick up a recent unfinished conversation about this program
   useEffect(() => {
     let live = true;
+    setThreadId(null);
+    setResumed(false);
     latest({ data: { target } })
       .then((r) => live && r.threadId && setThreadId(r.threadId))
       .catch(() => undefined)

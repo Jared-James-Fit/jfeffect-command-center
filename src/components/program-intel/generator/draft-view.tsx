@@ -195,6 +195,7 @@ export function DraftView({
   onDiscard,
   onInspect,
   onRename,
+  onImproveDraft,
   plan,
 }: {
   job: IntelJob;
@@ -204,6 +205,7 @@ export function DraftView({
   onDiscard: () => void;
   /** Rename the program (its draft and, once assigned, what the athlete reads); resolves true when saved. */
   onRename?: (name: string) => Promise<boolean>;
+  onImproveDraft?: (blockId:string,title:string)=>void;
   /** The run's inspector: the admin's only (undefined hides it and the model name). */
   onInspect?: () => void;
   /** Where the next program goes: its planned start, when the current one ends, and the deadline on file. */
@@ -230,7 +232,8 @@ export function DraftView({
     if (!next || next === program.program_name) return setNaming(null);
     if (await onRename(next)) setNaming(null);
   };
-  const failed = audit?.overall === "failed";
+  const editedDraft=job.result?.draftEdited===true;
+  const failed = audit?.overall === "failed" || editedDraft;
   const weeks = program.blocks.reduce((n, b) => n + b.weeks, 0);
   const deadline = plan?.deadline ?? null;
   const endsAtDeadline = !!deadline && job.result?.setup?.durationMode === "goal" && weekOf(written ?? start, deadline.date) === (job.result?.setup?.weeks ?? weeks);
@@ -264,8 +267,9 @@ export function DraftView({
         </div>
         {onInspect && <Button size="sm" variant="ghost" className="h-8 shrink-0 px-2 text-[11px]" onClick={onInspect} data-testid="gen-inspect"><FileSearch className="mr-1 h-3.5 w-3.5" /> Context</Button>}
       </div>
-      {audit && <Scorecard audit={audit} restrictionReview={job.result?.restrictionReview === true} />}
-      {unmatched.length > 0 && (
+      {audit && !editedDraft && <Scorecard audit={audit} restrictionReview={job.result?.restrictionReview === true} />}
+      {editedDraft && <p className="rounded-lg border border-amber-500/40 p-3 text-xs text-muted-foreground">This program was edited after generation. The original scorecard and week-by-week snapshot are no longer current. Open the saved blocks to review the revised prescriptions before assigning.</p>}
+      {!editedDraft && unmatched.length > 0 && (
         <div className="flex gap-1.5 rounded-xl bg-amber-500/10 p-2.5 text-xs text-amber-800 dark:text-amber-200">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <span><b>{unmatched.length} not in your library:</b> {unmatched.join(", ")}. In the draft by name only; pick the library exercise in the editor. No exercise was created.</span>
@@ -281,12 +285,13 @@ export function DraftView({
           </div>
         </details>
       )}
-      <div>
+      {!editedDraft && <div>
         <SectionTitle hint="every week, every workout">The program</SectionTitle>
         <div className="mt-2"><ProgramWeeks program={program} sessions={audit?.sessions} unmatched={unmatched} /></div>
-      </div>
+      </div>}
       {job.status === "ready" && (
         <div className="space-y-2 border-t border-border/60 pt-3">
+          {onImproveDraft && blockIds[0] && <Button type="button" variant="outline" className="min-h-11 w-full" disabled={busy} onClick={()=>onImproveDraft(blockIds[0],program.program_name)} data-testid="gen-improve-draft"><Pencil className="mr-1.5 h-4 w-4"/> Improve this draft</Button>}
           <div className="flex flex-wrap gap-1.5">
             {blockIds.map((id, i) => (
               <Button key={id} asChild size="sm" variant="outline" className="h-9">
@@ -317,7 +322,7 @@ export function DraftView({
               {failed && (
                 <label className="flex items-start gap-2 text-[12px] text-destructive">
                   <input type="checkbox" className="mt-0.5" checked={ack} onChange={(e) => setAck(e.target.checked)} />
-                  <span>{job.result?.restrictionReview ? "I reviewed all current restrictions and every retained prescription, made any necessary changes in the editor, and confirmed this draft is appropriate to assign." : "This draft failed validation. I’ve reviewed the scorecard (and fixed it in the editor if needed) and want to assign it."}</span>
+                  <span>{editedDraft ? "I reviewed the edited blocks, their prescriptions, and all current restrictions. I confirm the revised draft is appropriate to assign." : job.result?.restrictionReview ? "I reviewed all current restrictions and every retained prescription, made any necessary changes in the editor, and confirmed this draft is appropriate to assign." : "This draft failed validation. I’ve reviewed the scorecard (and fixed it in the editor if needed) and want to assign it."}</span>
                 </label>
               )}
               <p className="text-[11px] text-muted-foreground">Assigning makes it visible to the client and places the workouts on their training days. Earlier programs and logged workouts aren't touched.</p>
