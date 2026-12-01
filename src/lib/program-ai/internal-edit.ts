@@ -18,7 +18,7 @@ const ACCESSORIES = [
 
 export function internalProgramReply(input: { instruction:string; snap:ProgramSnapshot; catalog:CatalogExercise[]; equipment:GenerationSetup["equipment"] | null; hasRestrictions:boolean }): EditReply {
   const {snap,catalog,equipment,hasRestrictions}=input;
-  const raw=input.instruction.trim();
+  const raw=input.instruction.trim().replace(/^\[Looking at:\s*(?:the |their )?whole program\]\s*/i,"");
   // The UI can attach a scoped context. Never silently expand that scope.
   if (/^\[Looking at:/i.test(raw)) return response("Internal editing can't safely interpret a scoped view. Select the whole program or edit that workout directly.");
   const text=normalized(raw);
@@ -34,7 +34,7 @@ export function internalProgramReply(input: { instruction:string; snap:ProgramSn
   if (!quick) return response("Internal editing is available for supported commands, such as “Add quick bodybuilding accessories” or “Review the program”. This request requires interpretation that the internal editor cannot safely perform. No changes were proposed; use the program builder for other edits.");
   if (!equipment || equipment.confidence==="unknown") return response("Confirm the client's available equipment first in program setup. The internal editor will not guess what they have.");
   if (hasRestrictions) return response("There are saved restrictions or coaching rules that need your judgment. Use the program builder to choose suitable accessories; the internal editor will not guess around those restrictions.");
-  const eligible=catalog.filter(e=>!e.standard&&e.timeProfile==="accessory_isolation"&&!missingEquipment(e,equipment).length);
+  const eligible=catalog.filter(e=>!e.standard&&e.timeProfile==="accessory_isolation"&&!missingEquipment(e,equipment).length).filter(e=>{ const n=normalized(e.name); if (/dumbbell|hammer curl/.test(n)&&!equipment.items.some(i=>i==="dumbbells"||i==="adjustable_dumbbells")) return false; if (/pushdown|cable/.test(n)&&!equipment.items.some(i=>i==="cable_high"||i==="cable_low")) return false; if (/machine/.test(n)&&!equipment.items.some(i=>i==="machines"||i==="leg_extension"||i==="leg_curl")) return false; return true; });
   const byCode=new Map<string,string[]>();
   for (const {d} of editable) {
     // One accessory, appended, no modification of existing work. Do not add to empty workouts.
