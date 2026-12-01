@@ -894,7 +894,7 @@ export function AddNextBlockDialog({
       return ((data ?? []) as Array<{ id: string; result: any }>).map((j) => ({
         id: j.id,
         blockIds: ((j.result?.blockIds ?? []) as string[]).filter(Boolean),
-        failed: j.result?.audit?.overall === "failed",
+        failed: j.result?.audit?.overall === "failed" || j.result?.draftEdited === true,
       }));
     },
   });
