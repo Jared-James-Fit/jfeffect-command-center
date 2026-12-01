@@ -1,12 +1,13 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, useMemo, useRef, useState, type ReactNode } from "react";
 import { useVoiceCapture } from "@/hooks/use-voice-capture";
 import type { VoiceMeter } from "@/lib/voice/voice-capture";
 import { VoiceWaveform } from "@/components/voice/voice-waveform";
-import { useNavigate } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
+import { useViewingAsClient } from "@/lib/client-impersonation";
+import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { Button } from "@/components/ui/button";
 import { ChatSoundCard } from "@/components/chat-sound-card";
 import { SentMediaView } from "@/components/media/media-view";
@@ -68,6 +69,7 @@ export type SharedAttachment = {
   status?: string;
   // chat request kinds:
   form_id?: string;
+  competition_id?: string | null;
   template_id?: string;
   recipe_id?: string;
   agreement_ids?: string[];
@@ -840,22 +842,27 @@ function PerClientRows({
 
 /* -------- Form request -------- */
 
+const ChatClientFormSheet = lazyWithRetry(() =>
+  import("@/components/forms/client-form-sheet").then((m) => ({ default: m.ClientFormSheet })),
+);
+
 function FormRequestCard({ att, mine }: { att: SharedAttachment; mine: boolean }) {
   const formId = att.form_id;
   const clientIds = att.assignment_client_ids ?? [];
-  // Admin/coach jump straight to the form management page; clients open the
-  // form IN-APP so the portal renderer can attach their identity to the URL
-  // (client_id / first_name / last_name / email) via buildFilloutUrl().
-  // Opening it in a new tab loses those params and leaves the form blank.
+  // A directly assigned form must open from chat even when the member's
+  // general check-ins page is restricted. The renderer still enforces account,
+  // assignment and preview-only permissions; never grant access via the card.
   const { role } = useAuth();
-  const isStaff = role === "admin" || role === "coach" || role === "media_manager";
-  const navigate = useNavigate();
+  const viewingAsClient = useViewingAsClient();
+  const isStaff = !viewingAsClient && (role === "admin" || role === "coach" || role === "media_manager");
+  const [open, setOpen] = useState(false);
+  const qc = useQueryClient();
   const { data: form } = useQuery({
     queryKey: ["chat-req-form", formId],
     enabled: !!formId,
     queryFn: async () => {
-      const { data } = await supabase.from("nf_forms").select("id, title").eq("id", formId!).maybeSingle();
-      return data as { id: string; title: string } | null;
+      const { data } = await supabase.from("nf_forms").select("id, title, settings").eq("id", formId!).maybeSingle();
+      return data as { id: string; title: string; settings: { lift_request?: boolean } | null } | null;
     },
     staleTime: 60_000,
   });
@@ -896,27 +903,57 @@ function FormRequestCard({ att, mine }: { att: SharedAttachment; mine: boolean }
         ? "All submitted"
         : `${done}/${total} submitted`;
 
+  const title = att.request_title ?? form?.title ?? "Form request";
+  const openRequest = () => {
+    if (isStaff) {
+      if (formId) window.open("/admin/native-forms", "_blank");
+      return;
+    }
+    if (formId) {
+      setOpen(true);
+      return;
+    }
+    if (att.url) window.open(att.url, "_blank");
+  };
+
   return (
-    <RequestShell
-      icon={ClipboardList}
-      title={att.request_title ?? form?.title ?? "Form request"}
-      subtitle={att.request_note || `Form to fill${form?.title ? `: ${form.title}` : ""}`}
-      chip={{ label: rollup }}
-      mine={mine}
-      onOpen={() => {
-        if (isStaff) {
-          if (formId) window.open(`/admin/native-forms`, "_blank");
-          return;
-        }
-        if (formId) {
-          navigate({ to: "/portal/check-ins/$formId", params: { formId } });
-          return;
-        }
-        if (att.url) window.open(att.url, "_blank");
-      }}
-    >
-      <PerClientRows clientIds={clientIds} rowFor={(cid) => statusFor(cid)} />
-    </RequestShell>
+    <>
+      <RequestShell
+        icon={ClipboardList}
+        title={title}
+        subtitle={att.request_note || (form?.settings?.lift_request ? "Add your lifts and videos" : "Form to fill")}
+        chip={{ label: rollup }}
+        mine={mine}
+        onOpen={openRequest}
+      >
+        {!isStaff && formId && (
+          <div className="px-3 pb-3">
+            <Button type="button" className="h-10 w-full font-semibold" onClick={openRequest} data-open-chat-form>
+              {form?.settings?.lift_request ? "Open lift review" : "Open form"} <ChevronRight className="ml-1 h-4 w-4" />
+            </Button>
+          </div>
+        )}
+        {isStaff && <PerClientRows clientIds={clientIds} rowFor={(cid) => statusFor(cid)} />}
+      </RequestShell>
+      {!isStaff && formId && open && (
+        <Suspense fallback={<p className="px-2 py-1 text-xs" role="status">Opening form…</p>}>
+          <ChatClientFormSheet
+            formId={formId}
+            competitionId={att.competition_id}
+            title={title}
+            open={open}
+            onOpenChange={(next) => {
+              setOpen(next);
+              if (!next) {
+                void qc.invalidateQueries({ queryKey: ["chat-req-form-status", formId] });
+                void qc.invalidateQueries({ queryKey: ["chat-form-request-status", formId] });
+                void qc.invalidateQueries({ queryKey: ["form-readiness"] });
+              }
+            }}
+          />
+        </Suspense>
+      )}
+    </>
   );
 }
 
