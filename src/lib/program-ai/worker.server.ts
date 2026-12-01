@@ -19,7 +19,7 @@ import { loadIntelRecords } from "@/lib/program-intel/load";
 import { findConflicts } from "@/lib/program-intel/recommend";
 import { conversationText, mergeProposal, snapshotFingerprint, type Turn } from "./conversation";
 import { buildPlan, exerciseNamesIn, normName, refIndex, resolveChanges, type EngineCtx } from "./engine";
-import { loadCatalog, loadClientSnapshot, loadRules, loadTemplateSnapshot, resolveLibraryNames } from "./load.server";
+import { loadCatalog, loadClientSnapshot, loadRules, loadTemplateSnapshot, programScopeSignature, resolveLibraryNames } from "./load.server";
 import { parseReply, type EditChange, type EditReply } from "./ops";
 import { catalogText, EDIT_PROMPT_VERSION, EDIT_SYSTEM_PROMPT, editUserPrompt, programText, rulesText } from "./prompts";
 import type { CatalogExercise, ProgramSnapshot } from "./types";
@@ -196,6 +196,7 @@ export async function runProgramAiEdit(admin: Db, editId: string | null): Promis
       }
     }
 
+    if(snap.kind==="client" && snap.blocks.every(b=>!b.visible)) templateNote = "This is an unassigned draft, hidden from the client. Edit only the displayed draft blocks; do not change the athlete’s committed training weekdays, active program, or logged workouts.";
     // the library program's own coaching guide, when the program came from one
     try {
       const guide = await loadProgramGuide(admin, snap, edit.target_kind === "client" ? null : edit.template_id);
@@ -377,6 +378,7 @@ export async function runProgramAiEdit(admin: Db, editId: string | null): Promis
       exercises: used,
       names: usedNames,
       fingerprint,
+      scopeSignature: programScopeSignature(snap),
       revision: snap.revision ?? null,
       program: { title: snap.title, kind: snap.kind, blocks: snap.blocks.map((b) => ({ ref: b.ref, id: b.id, name: b.name, weeks: b.weeks.length })), trainingDays: snap.trainingDays, maxSessionMinutes: snap.maxSessionMinutes ?? null },
       context: { prompt_chars: user.length, brief_chars: briefInfo?.chars ?? 0, brief_warnings: briefInfo?.warnings ?? [], catalog: catalog.length, rules: rules.length, program_changed: programChanged, missing },
