@@ -185,7 +185,7 @@ export function firstProgramText(intel: GeneratorIntel): string {
   ].filter(Boolean) as string[];
   const maxes = intel.history.lifts.filter((l) => l.maxOnFileKg != null).map((l) => `${l.lift} ${fmtLoad(l.maxOnFileKg as number, ctx.unit)}`);
   return [
-    "FIRST PROGRAM: no training logged yet, so there's no previous program, no load history and no measured response.",
+    "FIRST PROGRAM: no training logged yet that counts as a working set. A planned program or external training history may exist, but no measured working-set response is available.",
     `Built from their setup answers: ${known.join(", ") || "nothing (no Goals & Setup on file: defaults)"}${ctx.goals.onFile ? "" : ". No Goals & Setup on file"}.`,
     `Maxes on file: ${maxes.join(", ") || "none (no percentages; never write a starting weight)"}.`,
     "Not known yet: their working weights, how they recover, which exercises suit them, how consistent they'll be. The setup's frequency, weekly sets, rep ranges, effort and progression are evidence-based starting points for their level, fitted to their time; the next program corrects them from what they log.",
