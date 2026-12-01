@@ -15,7 +15,7 @@ import type { Pattern } from "./patterns";
 import { exerciseResponse, type ProgramReview } from "./review";
 import { calibrationFactor, estimateDay, type TimedExercise } from "./session-time";
 import { cardioGoal, liftingMinutesWith, proposeCardio, type CardioPlan } from "./cardio";
-import { LEVEL_LABEL, PRIORITY_GROUPS, startingDose } from "./first-program";
+import { dataMaturity, LEVEL_LABEL, PRIORITY_GROUPS, startingDose } from "./first-program";
 import { BRAIN_LABEL, LIFTS, STRENGTH_BRAINS, type Brain, type EquipmentItem, type IntelReport, type Lift, type RawExercise } from "./types";
 import { defaultMode, goalDeadline, planHorizon, plannedStart, type Deadline, type DurationMode, type Horizon } from "./horizon";
 
@@ -208,7 +208,9 @@ export function recommendSetup(x: {
   const p = ctx.previous;
   const baseline = programBaseline(prev, x.exercises, { adjustableDumbbells: ctx.equipment.items.includes("adjustable_dumbbells") });
   // A first program: nothing logged yet, so it's built from what they told you at setup.
-  const fresh = x.history.coverage.loggedSets === 0;
+  const maturity = dataMaturity(x.history, prev);
+  const fresh = maturity.stage === "cold_start";
+  const calibrating = maturity.stage === "calibrating";
   const level = ctx.profile.level ?? null;
 
   // Goals.
@@ -332,7 +334,7 @@ export function recommendSetup(x: {
   // Priorities: what the evidence says is lagging (never invented).
   const priorities: string[] = [];
   const prioWhy: string[] = [];
-  if (prev && STRENGTH_BRAINS.includes(brain)) {
+  if (prev && !fresh && !calibrating && STRENGTH_BRAINS.includes(brain)) {
     for (const L of prev.lifts) {
       const exp = L.exposures.filter((e) => e.e1rm != null).length;
       if (exp >= 3 && (L.stalled || (L.compTrend.changePct ?? 0) < 1)) {
@@ -341,7 +343,7 @@ export function recommendSetup(x: {
       }
     }
   }
-  if (prev) for (const m of prev.muscles.filter((m) => m.target && m.status === "below")) { priorities.push(m.muscle); prioWhy.push(`${m.muscle} below its volume target`); }
+  if (prev && !fresh && !calibrating) for (const m of prev.muscles.filter((m) => m.target && m.status === "below")) { priorities.push(m.muscle); prioWhy.push(`${m.muscle} below its volume target`); }
   const goalText = [ctx.goals.target, ctx.goals.other, ctx.goals.clientGoals].filter(Boolean).join(" ").toLowerCase();
   // a body part they named, as the muscle groups the program counts ("arms" = biceps and triceps)
   for (const word of ["glutes", "arms", "chest", "back", "shoulders", "legs", "bench", "squat", "deadlift", "total"]) {
@@ -405,7 +407,7 @@ export function recommendSetup(x: {
   why.intensity = { source: "Last program", reason: "Its rep ranges and RPE targets.", confidence: prev ? "medium" : "low" };
   why.progression = { source: "Last program", reason: "How its prescriptions were written.", confidence: prev ? "medium" : "low" };
   // A first program starts from evidence-based doses for their framework and level, fitted to their time.
-  if (fresh) {
+  if (fresh || calibrating) {
     const dose = startingDose({ brain, level, days, liftingMinutes: sessionMinutes, priorities, maxesOnFile: x.history.lifts.some((l) => l.maxOnFileKg != null) });
     frequency.splice(0, frequency.length, ...dose.frequency);
     volume.splice(0, volume.length, ...dose.volume);
@@ -419,6 +421,13 @@ export function recommendSetup(x: {
     why.intensity = { source: "First program", reason: `Rep ranges for ${lvl} in a ${BRAIN_LABEL[brain].toLowerCase()} program.`, confidence: "medium" };
     why.effort = { source: "First program", reason: "Week 1 a little easier to find their working weights; effort rises from there.", confidence: "medium" };
     why.progression = { source: "First program", reason: `How ${level ? LEVEL_LABEL[level] : "beginner"}s progress best on this kind of program.`, confidence: "medium" };
+    if (calibrating) {
+      for (const field of ["frequency", "volume", "intensity", "effort", "progression"] as const) {
+        const prior = why[field];
+        if (prior) why[field] = { ...prior, source: "Early calibration", reason: `Only ${maturity.workingSets} working sets across ${maturity.trainedWeeks} trained weeks in the relevant program. Use onboarding-based starting targets; review repeatable performance before changing dose.`, confidence: "low" };
+      }
+      style.progression += " Review the first 2–3 comparable sessions and two trained weeks; do not add weekly sets on sparse evidence.";
+    }
   }
 
   const setup: GenerationSetup = {
