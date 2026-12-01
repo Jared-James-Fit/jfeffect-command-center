@@ -55,7 +55,7 @@ jobs:
         run: npm test -- src/test/crew-camera-tools.test.ts src/test/workout-camera-guides.test.ts src/test/workout-level-permission.test.ts src/test/film-music.test.ts src/test/crew-camera-framing.test.ts src/test/crew-create-flow.test.ts
 
       - name: Run Program Intelligence and authorization regression tests
-        run: npm test -- src/test/program-intel-first-program.test.ts src/test/program-intel-history-draft.test.ts src/test/program-intel-direction-send.test.ts src/test/program-intel-generator.test.ts src/test/program-intel-insights.test.ts src/test/program-intel-consistency.test.ts src/test/program-intel-generation.test.ts src/test/program-intel-worker.test.ts src/test/program-run-progress.test.ts src/test/ai-consent.test.ts
+        run: npm test -- src/test/program-intel-first-program.test.ts src/test/program-intel-history-draft.test.ts src/test/program-intel-direction-send.test.ts src/test/program-intel-generator.test.ts src/test/program-intel-insights.test.ts src/test/program-intel-consistency.test.ts src/test/program-intel-generation.test.ts src/test/program-intel-worker.test.ts src/test/program-run-progress.test.ts src/test/ai-consent.test.ts src/lib/program-ai/internal-edit.test.ts src/lib/program-ai/local-operations.test.ts
 
       - name: Run coach creation and invite regression tests
         run: npm test -- src/test/coach-creation-workspace.test.ts src/test/coach-invite-accept.test.ts
