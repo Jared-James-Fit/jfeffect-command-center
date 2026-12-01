@@ -441,7 +441,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
               onChange={(v) => change("coachNotes", v)}
               onAdjustCurrent={!recordAccessLimited && (intel.ctx.previous || intel.ctx.schedule.currentEnd) ? (text) => setAdjust(text) : undefined}
               send={stage === "setup" ? { action: null, label: "", hint: useInternalFirst ? "Builds a starter draft from saved goals, schedule and equipment without external AI. Review the draft and your notes before assigning. For AI drafting, the client must allow it in Account → Privacy & data." : useHistory ? "Uses the previous program and logged results internally. Notes and restrictions are for your review, not AI instructions. Any restrictions require review before assignment." : recordAccessLimited ? "Client AI permission is unavailable. Ask the client to check Account → Privacy & data, then refresh access." : "Review the finished draft before assigning." } : sendInfo}
-              primary={stage === "setup" ? { label: intel.firstProgram ? "Generate first program" : "Generate next program", disabled: buildDisabled, onClick: buildNext } : undefined}
+              primary={stage === "setup" ? { label: useHistory ? "Generate internal draft" : intel.firstProgram ? "Generate first program" : "Generate next program", disabled: buildDisabled, onClick: buildNext } : undefined}
               options={stage === "setup" ? (
                 <>
                   {jobs.isError && !jobs.data && <ErrorState error={jobs.error} what="earlier runs" size="inline" onRetry={() => jobs.refetch()} retrying={jobs.isFetching} />}
@@ -559,7 +559,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
             {!actionVisible && !typing && !setupOpen && !equipmentOpen && adjust == null && !inspecting && (
               <div data-viewport-pinned data-program-mobile-action className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--mobile-bar-top)+8px)] z-40 px-3 md:hidden">
                 <Button className="pointer-events-auto mx-auto flex min-h-12 w-full max-w-md shadow-lg" variant="default" disabled={stage === "setup" && buildDisabled} onClick={() => { if (stage === "setup") buildNext(); else generateRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }}>
-                  {stage !== "setup" ? "View program progress" : intel.firstProgram ? "Generate first program" : "Generate next program"}{stage !== "setup" && <ChevronDown className="ml-2 h-4 w-4 shrink-0" />}
+                  {stage !== "setup" ? "View program progress" : useHistory ? "Generate internal draft" : intel.firstProgram ? "Generate first program" : "Generate next program"}{stage !== "setup" && <ChevronDown className="ml-2 h-4 w-4 shrink-0" />}
                 </Button>
               </div>
             )}
