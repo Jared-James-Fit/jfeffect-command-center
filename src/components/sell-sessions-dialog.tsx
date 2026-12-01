@@ -186,14 +186,14 @@ export function SellSessionsDialog({ open, onOpenChange, clientId }: Props) {
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <Label>Total package value ({currency})</Label>
+              <Label>Total package value ({currency}) <span className="ml-1 text-xs font-normal text-muted-foreground">Before tax</span></Label>
               <Input
                 type="number" min={0} step="0.01" value={price} placeholder="360"
                 onChange={(e) => setPrice(e.target.value)}
               />
             </div>
             <div>
-              <Label>Amount paid ({currency})</Label>
+              <Label>Amount paid ({currency}) <span className="ml-1 text-xs font-normal text-muted-foreground">Before tax</span></Label>
               <Input
                 type="number" min={0} step="0.01" value={paymentMode === "paid" ? price : amountPaid}
                 placeholder="300"

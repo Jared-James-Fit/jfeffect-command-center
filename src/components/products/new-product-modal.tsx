@@ -697,7 +697,7 @@ export default function NewProductModal({
             className="overflow-y-auto p-4 sm:p-5 space-y-5"
           >
             {defaultWorkspace === "coaching" && <div className="rounded-lg border p-3 space-y-2">
-              <div className="text-sm font-semibold">Personal training · $40/session + tax</div>
+              <div className="text-sm font-semibold">Personal training · $40/session before tax</div>
               <div className="flex flex-wrap gap-2">
                 {([["Single session",1,1,"weekly"],["16 · paid in full",16,1,"weekly"],["16 · 2 × $320 biweekly",16,2,"biweekly"],["16 · 4 × $160 weekly",16,4,"weekly"]] as const).map(([label,sessions,count,interval]) => (
                   <Button key={label} type="button" size="sm" variant="outline" disabled={submitting} onClick={() => {
@@ -816,7 +816,7 @@ export default function NewProductModal({
                 {form.paymentType !== "free" && (
                   <div className="grid grid-cols-[minmax(0,1fr)_110px] gap-3">
                     <div>
-                      <Label>Price <Req /></Label>
+                      <Label>Price <Req /> <span className="ml-1 text-xs font-normal text-muted-foreground">Before tax</span></Label>
                       <Input
                         ref={registerField("price") as any}
                         type="number"
