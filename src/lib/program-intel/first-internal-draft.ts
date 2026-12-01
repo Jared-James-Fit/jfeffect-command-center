@@ -7,7 +7,7 @@ import type { CatalogExercise } from "./next-program";
 import { continuationRestrictions } from "./history-draft";
 
 const clean = (s: string) => s.toLowerCase().trim().replace(/[^a-z0-9]+/g, " ").trim();
-const patterns = [
+const patterns: RegExp[][] = [
   [/^(competition squat|barbell back squat|back squat|goblet squat|dumbbell squat|leg press|bodyweight squat|air squat|bodyweight split squat|split squat|bodyweight reverse lunge)$/],
   [/^(competition bench|competition bench press|barbell bench press|bench press|dumbbell bench press|flat dumbbell bench press|machine chest press|chest press machine|push up|push ups|incline push up|incline push ups)$/],
   [/^(competition deadlift|conventional deadlift|barbell romanian deadlift|romanian deadlift|dumbbell romanian deadlift|dumbbell rdl|seated leg curl|lying leg curl|leg curl|bodyweight glute bridge|glute bridge|single leg glute bridge)$/],
