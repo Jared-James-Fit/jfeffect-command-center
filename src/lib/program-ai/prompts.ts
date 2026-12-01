@@ -52,6 +52,7 @@ export function programText(snap: ProgramSnapshot, ctx: EngineCtx): string {
     const where = snap.kind === "client" ? ` · ${b.current ? "current" : "upcoming"} · ${b.visible ? "the client sees it" : "hidden from the client"} · ${b.status}` : "";
     out.push(`${b.ref} "${b.name}"${where}${when} · ${b.weeks.length} week${b.weeks.length === 1 ? "" : "s"}`);
     if (b.typeLine) out.push(`  ${b.typeLine}`);
+    if (b.trainingFocus) out.push(`  Block objective: ${b.trainingFocus}`);
     for (const w of b.weeks) {
       out.push(`  ${w.ref} · Week ${w.weekIndex}${w.start ? ` (${w.start} → ${w.end ?? "?"})` : ""}${w.phase ? ` · ${w.phase}` : ""}`);
       for (const d of w.days) {
@@ -128,6 +129,8 @@ OPERATIONS (refs: B1 block, B1W3 week 3, B1W3D2 a workout, B1W3D2E4 an exercise;
 {"op":"remove","rows":[...]}
 {"op":"move","rows":["B1W3D2E5"],"position":2}  reorder within its workout
 {"op":"rename_day","days":[...],"name":"Lower A","focus":"Squat volume"}
+{"op":"update_block","blocks":["B2"],"name":"Block 2 — Strength Development","focus":"Develop strength through progressively heavier main lifts","block_type":"strength"}  client programs only, for the current or future block; never change its dates or completed workouts. Types: general_prep, hypertrophy, accumulation, strength, intensification, peaking, taper, deload, rehab, custom. Only set supplied fields. Preserve explicit custom block types unless the coach requests a change.
+When asked to redesign phases across a client program, update the block names, objectives and types to agree with the revised actual prescriptions, not just daily labels. Do not relabel a block unless the proposed programming supports it. For targeted exercise edits, leave block metadata alone. Keep within the athlete’s written session limit, and flag an unresolved overrun explicitly; do not claim an exact fit without checking.
 {"op":"add_day","weeks":["B1W3","B1W4"],"name":"Upper B","focus":"...","exercises":[{"exercise":"X3","set":{"sets":4,"reps":"6-8","rpe":"8"}}]}
 {"op":"remove_day","days":[...]}
 {"op":"schedule","training_days":["mon","wed","fri","sat"],"redate":true}  client only: new training days, and/or (redate) put every upcoming workout back on their training days in order. Omit training_days to only re-date.
