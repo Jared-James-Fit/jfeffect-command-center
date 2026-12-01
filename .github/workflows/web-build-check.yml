@@ -60,6 +60,9 @@ jobs:
       - name: Run coach creation and invite regression tests
         run: npm test -- src/test/coach-creation-workspace.test.ts src/test/coach-invite-accept.test.ts
 
+      - name: Run staff client messaging regression tests
+        run: npm test -- src/test/staff-direct-client-actions.test.ts src/test/direct-message-requests.test.ts src/test/member-support-in-messages.test.ts
+
       - name: TypeScript validation
         run: node --max-old-space-size=12288 ./node_modules/typescript/bin/tsc --noEmit
 

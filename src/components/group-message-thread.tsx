@@ -55,6 +55,7 @@ import { GroupSeenByRow, GroupSeenBySheet } from "@/components/messages/group-se
 import { readStampFor, seenStateFor } from "@/lib/group-read-receipts";
 import { MeetQuickAction } from "@/components/meet-quick-action";
 import { ComposerPlusMenu } from "@/components/composer-plus-menu";
+import { MessengerCheckinRequestCard } from "@/components/messages/messenger-checkin-card";
 import {
   Paperclip, Send, X, Image as ImageIcon, Camera, File as FileIcon,
   Mic, Trash2, Play, Pause, Square, Loader2, MoreHorizontal, Pencil, Check,
@@ -85,12 +86,14 @@ async function uploadGroupFile(
 }
 
 export function GroupMessageThread({
-  groupId, canPost, canManage, groupName,
+  groupId, canPost, canManage, groupName, staffDirectClientId,
   canReact = true, textOnly = false, hidePresence = false, footer, placeholder, oneToOne = false, videoContext = "coach",
 }: {
   groupId: string;
   canPost: boolean;
   canManage: boolean;
+  /** Authorized staff recipient in a personal DM; never grants group moderation. */
+  staffDirectClientId?: string;
   groupName: string;
   /** Direct chats before they're accepted: a heart would say "seen". */
   canReact?: boolean;
@@ -229,6 +232,7 @@ export function GroupMessageThread({
     authRole === "admin" ? "admin" : authRole === "coach" ? "coach" : "client";
   // Coach viewing as a client: don't appear as an active group member, and don't mark anything seen.
   const viewingAsClient = useViewingAsClient();
+  const directClientId = oneToOne && canPost && !textOnly && !viewingAsClient && (authRole === "admin" || authRole === "coach") ? staffDirectClientId : undefined;
   // Coach "View as client": confirm before anything goes out under the member's name.
   const povGuard = usePovSendGuard();
   const { others: livePeers } = useGroupPresence(viewingAsClient || hidePresence ? null : groupId, myPresenceRole);
@@ -324,6 +328,26 @@ export function GroupMessageThread({
     },
     staleTime: 60_000,
   });
+
+  // Check-in requests are created in the existing coaching workflow first.
+  // Their interactive card must also land in this exact DM, not a hidden
+  // coach chat. The source message ID makes delivery retries idempotent.
+  const deliverDirectRequest = async (att: GroupAttachment, noteBody: string) => {
+    if (!user || !directClientId) throw new Error("Client messaging access unavailable.");
+    if (att.source_message_id) {
+      const { data: existing, error } = await (supabase.from("group_messages") as any)
+        .select("id").eq("group_id", groupId).eq("sender_id", user.id)
+        .contains("attachments", [{ source_message_id: att.source_message_id }]).limit(1);
+      if (error) throw error;
+      if (existing?.length) {
+        await qc.invalidateQueries({ queryKey: ["group-messages", groupId] });
+        return;
+      }
+    }
+    await sendGroupMessage({ groupId, senderId: user.id, senderRole: "admin", body: noteBody, attachments: [att] });
+    void qc.invalidateQueries({ queryKey: ["group-messages", groupId] });
+    void qc.invalidateQueries({ queryKey: ["direct-threads"] });
+  };
 
   const profileById = useMemo(() => {
     const m = new Map<string, { full_name: string | null; avatar_url: string | null; role: string }>();
@@ -892,7 +916,10 @@ export function GroupMessageThread({
                   {!isDeleted && !isEditing && m.attachments?.some((a) => a !== replyCard) && (
                     <div className="mt-2 space-y-2">
                       {m.attachments.map((a, i) => (
-                        a === replyCard ? null : <AttachmentView key={i} att={a as SharedAttachment} mine={mine} messageId={m.id} />
+                        a === replyCard ? null : a.kind === "checkin_request" && a.checkin_submission_id && a.checkin_task_type && a.client_id ? (
+                          <MessengerCheckinRequestCard key={i} submissionId={a.checkin_submission_id} taskType={a.checkin_task_type}
+                            clientId={a.client_id} role={authRole === "admin" || authRole === "coach" ? "admin" : "client"} />
+                        ) : <AttachmentView key={i} att={a as SharedAttachment} mine={mine} messageId={m.id} />
                       ))}
                     </div>
                   )}
@@ -1113,9 +1140,13 @@ export function GroupMessageThread({
           ) : (
             <div className="flex items-end gap-1.5">
               {!textOnly && <ComposerPlusMenu
-                role={canManage ? "admin" : "member"}
-                surface="group"
-                clientIds={memberClients}
+                role={canManage || directClientId ? "admin" : "member"}
+                surface={directClientId ? "dm" : "group"}
+                clientIds={directClientId ? [directClientId] : memberClients}
+                defaultClientId={directClientId}
+                clientName={directClientId ? groupName.trim().split(/\s+/)[0] : null}
+                onCheckinCreated={directClientId ? deliverDirectRequest : undefined}
+                onInsertText={directClientId ? (text) => setBody((b) => (b ? `${b.replace(/\s+$/, "")} ${text}` : text)) : undefined}
                 disabled={sending}
                 canSendGifs={canSendGifs}
                 canSendSounds={canSendSounds}
@@ -1129,7 +1160,7 @@ export function GroupMessageThread({
                 }}
                 onPickPhotos={() => photoInputRef.current?.click()}
                 onPickFiles={() => fileInputRef.current?.click()}
-                onAttach={canManage ? async (att, noteBody) => {
+                onAttach={directClientId ? (att, noteBody) => deliverDirectRequest(att as unknown as GroupAttachment, noteBody) : canManage ? async (att, noteBody) => {
                   if (!user) return;
                   try {
                     await sendGroupMessage({

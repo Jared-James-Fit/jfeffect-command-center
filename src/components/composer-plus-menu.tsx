@@ -48,6 +48,7 @@ export function ComposerPlusMenu({
   onPickGif,
   onPickSound,
   onAttach,
+  onCheckinCreated,
   onInsertText,
   clientName,
 }: {
@@ -67,6 +68,8 @@ export function ComposerPlusMenu({
   onPickSound?: (s: ChatSound) => void | Promise<void>;
   /** Admin/coach-only — undefined hides the request tiles. */
   onAttach?: (att: ChatSendAttachment, body: string) => void | Promise<void>;
+  /** Personal staff DM: deliver the existing check-in request card in this thread. */
+  onCheckinCreated?: (att: import("@/lib/group-chats").GroupAttachment, body: string) => Promise<void>;
   /** Admin/coach-only — receives generated Google Meet URLs to append. */
   onInsertText?: (text: string) => void;
   /** The client's first name (one client), for "Copy for Marc" in the form picker. */
@@ -287,6 +290,7 @@ export function ComposerPlusMenu({
           open={checkinOpen}
           onOpenChange={setCheckinOpen}
           clientId={defaultClientId}
+          onRequestCreated={onCheckinCreated}
         />
       )}
 

@@ -1,11 +1,12 @@
 import { useState } from "react";
+import type { GroupAttachment } from "@/lib/group-chats";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { ClipboardCheck, ClipboardList, Loader2 } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { sendNutritionRequestFn } from "@/lib/nutrition-ai-plans.functions";
 import { NUTRITION_PHASES, PHASE_GOAL } from "@/lib/nutrition-cardio";
-import type { WorkoutMealsMode } from "@/lib/nutrition-request";
+import { NUTRITION_REQUEST_FORM_ID, type WorkoutMealsMode } from "@/lib/nutrition-request";
 import { WorkoutMealsSelect } from "@/components/nutrition/WorkoutMealsSelect";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -31,10 +32,12 @@ export function MessengerCheckinRequestDialog({
   open,
   onOpenChange,
   clientId,
+  onRequestCreated,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   clientId: string;
+  onRequestCreated?: (att: GroupAttachment, body: string) => Promise<void>;
 }) {
   const send = useServerFn(sendMessengerCheckinRequest);
   const sendNutrition = useServerFn(sendNutritionRequestFn);
@@ -44,6 +47,7 @@ export function MessengerCheckinRequestDialog({
   const [workoutMeals, setWorkoutMeals] = useState<WorkoutMealsMode>("auto");
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
+  const [pendingDelivery, setPendingDelivery] = useState<{ attachment: GroupAttachment; body: string } | null>(null);
   // what's already out for them: the dialog warns, the coach decides
   const readStatus = useServerFn(getRequestStatus);
   const statusQ = useQuery({
@@ -57,17 +61,37 @@ export function MessengerCheckinRequestDialog({
   async function handleSend() {
     setSending(true);
     try {
-      if (taskType === "nutrition_update") {
-        await sendNutrition({ data: { clientId, note: note.trim() || null, phase: phase === "__auto" ? null : phase, workoutMeals } });
-        qc.invalidateQueries({ queryKey: ["nutrition-requests", clientId] });
-      } else {
-        await send({
-          data: {
-            clientId,
-            taskType,
-            note: note.trim() || null,
-          },
-        });
+      let delivery = pendingDelivery;
+      if (!delivery) {
+        if (taskType === "nutrition_update") {
+          const created = await sendNutrition({ data: { clientId, note: note.trim() || null, phase: phase === "__auto" ? null : phase, workoutMeals } });
+          qc.invalidateQueries({ queryKey: ["nutrition-requests", clientId] });
+          if (onRequestCreated) delivery = {
+            attachment: { type: "link", kind: "form_request", url: `/portal/check-ins/${NUTRITION_REQUEST_FORM_ID}`,
+              form_id: NUTRITION_REQUEST_FORM_ID, assignment_client_ids: [clientId], request_title: "Nutrition Update Request",
+              request_note: note.trim() || undefined, source_message_id: created.messageId },
+            body: note.trim() || "Please complete your nutrition update.",
+          };
+        } else {
+          const created = await send({
+            data: { clientId, taskType, note: note.trim() || null },
+          });
+          if (onRequestCreated) delivery = {
+            attachment: { type: "file", url: "", kind: "checkin_request", client_id: clientId,
+              checkin_submission_id: created.id, checkin_task_type: taskType, source_message_id: created.request_message_id },
+            body: note.trim() || "Please complete your check-in.",
+          };
+        }
+      }
+      if (onRequestCreated && delivery) {
+        setPendingDelivery(delivery);
+        try {
+          await onRequestCreated(delivery.attachment, delivery.body);
+        } catch {
+          toast.error("Request created, but not delivered in this chat. Tap Retry delivery to send the same request.");
+          return;
+        }
+        setPendingDelivery(null);
       }
       await qc.invalidateQueries({ queryKey: ["messages", clientId, "admin"] });
       void qc.invalidateQueries({ queryKey: ["checkin-request-status", clientId] });
@@ -176,7 +200,7 @@ export function MessengerCheckinRequestDialog({
             onClick={handleSend}
             disabled={sending}
           >
-            {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Send in Messages"}
+            {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : pendingDelivery ? "Retry delivery" : "Send in Messages"}
           </Button>
         </DialogFooter>
       </DialogContent>

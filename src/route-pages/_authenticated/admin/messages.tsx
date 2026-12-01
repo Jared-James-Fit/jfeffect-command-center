@@ -895,6 +895,12 @@ export function MessagesInbox({
   const openSupport: SupportChat | null = supportId ? supportChats.find((c) => c.threadId === supportId) ?? null : null;
   const supportOpen = !!supportId;
   const openDirect = directId ? personalThreads.find((t) => t.group_id === directId) : selectedIsMember ? personalThreads.find((t) => t.other?.user_id === selected?.user_id) : undefined;
+  // A staff DM can target the actual client account without converting the DM
+  // into a managed group or changing the member's service tier.
+  const directClient = openDirect && !clientPov.isImpersonating && (role === "admin" || role === "coach")
+    ? clients.find((c) => c.user_id === openDirect.other.user_id && c.user_id !== user?.id && !c.archived &&
+        !["archived", "inactive", "deactivated"].includes((c.status ?? "").toLowerCase()))
+    : undefined;
   const openGroup = groupId ? staffGroups.find((g) => g.id === groupId) ?? null : null;
   const paneOpen = !!selected || !!supportId || !!openGroup || !!directId;
   const { peerLive: selectedClientLive } = useChatPresence(selectedId, "admin", !openGroup && !!selected && !selectedIsMember);
@@ -1363,7 +1369,7 @@ export function MessagesInbox({
             embedded={embedded}
           />
         ) : openDirect ? (
-          <DirectChatView key={openDirect.group_id} thread={openDirect} onBack={clearSelection} />
+          <DirectChatView key={openDirect.group_id} thread={openDirect} onBack={clearSelection} staffClientId={directClient?.id} />
         ) : directId || selectedIsMember ? (
           personalQ.isError ? <div className="flex flex-1 flex-col items-center justify-center gap-3 p-5"><p>Could not load your direct chats.</p><Button onClick={() => personalQ.refetch()}>Retry</Button><Button variant="ghost" onClick={clearSelection}>Back</Button></div>
           : !personalQ.isSuccess ? <ListSkeleton rows={5} className="p-4" label="Loading conversation" />
