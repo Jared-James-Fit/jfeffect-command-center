@@ -56,7 +56,9 @@ export function firstInternalDraft(intel: GeneratorIntel, setup: GenerationSetup
   });
   const plans = setup.blocks.length ? setup.blocks : blockStructure(setup.brain, setup.weeks, null);
   if (plans.reduce((n,b) => n+b.weeks, 0) !== setup.weeks) throw new Error("Block lengths do not match the requested program duration.");
-  const minutes = Math.min(setup.sessionMinutes ?? 45, setup.maxSessionMinutes ?? 240) - (setup.cardio?.trainingDay?.minutes ?? 0);
+  // sessionMinutes already represents lifting time. Only subtract appended cardio from the total-session cap.
+  const minutes = Math.min(setup.sessionMinutes ?? 45, (setup.maxSessionMinutes ?? 240) - (setup.cardio?.trainingDay?.minutes ?? 0));
+  if (minutes < 8) throw new Error("Not enough lifting time remains after cardio. Review the session length or cardio target.");
   const budget = Math.max(5,minutes-3);
   const priorities = new Set(setup.priorities.flatMap(p=>PRIORITY_GROUPS[p.toLowerCase()]??[p]).map(clean));
   const slots: Slot[] = [
@@ -153,7 +155,7 @@ export function firstInternalDraft(intel: GeneratorIntel, setup: GenerationSetup
   });
   const name = "First training program";
   const summary = "Conservative internal starter draft from the approved setup and available library exercises. No training history or external AI was used.";
-  const progression = restrictions.length ? "Hold progression until coach review of restrictions." : "Assess working weights once, then progress reps or load at target effort. Reassess recovery and performance before each block. No absolute loads or maxes are assumed.";
+  const progression = restrictions.length ? "Hold progression until coach review of restrictions." : "Calibrate working weights over the first 2–3 comparable sessions. Increase reps or load only when target effort and technique are repeatable. Review completion, pain and recovery after two trained weeks before changing volume. Reassess before each block. No absolute loads or maxes are assumed.";
   const recovery = "Adjust frequency and volume after reviewing recovery and the first logged sessions.";
   const watch = [...(missed.length?["Starting targets not fully met: "+missed.join("; ")+". Review priorities or session time."]:[]),"Review every exercise, equipment match, session duration and coaching instruction before assigning.", "Confirm that the draft fits the client's goal and experience. Free-text instructions and injuries have not been interpreted automatically."];
   let offset=0;
