@@ -311,9 +311,26 @@ export const updateCoachingProduct = createServerFn({ method: "POST" })
     if (data.agreementTemplateId !== undefined) patch.agreement_template_id = data.agreementTemplateId ?? null;
     if (data.agreementBeforeService !== undefined) patch.agreement_before_service = !!data.agreementBeforeService;
     if (data.status !== undefined) {
+      // Explicitly returning a retired paid product to sale must not expose a
+      // stale or incorrectly priced Stripe checkout.
+      if (data.status === "Active" && existing.status !== "Active") {
+        if (existing.is_one_off) throw new Error("Client-specific sales cannot be reactivated as reusable products.");
+        if (existing.stripe_price_id && existing.price_cents > 0 && data.priceCents === undefined && data.stripePriceId === undefined) {
+          const price = await stripeFetch(`/prices/${existing.stripe_price_id}`);
+          if (!price.active || price.unit_amount !== existing.price_cents || price.currency !== existing.currency?.toLowerCase()) {
+            throw new Error("The old Stripe price is inactive or no longer matches. Review the product before selling.");
+          }
+          const count = Number(String(existing.payment_structure ?? "").match(/(\d+)\s+payments?\b/i)?.[1] ?? 0);
+          if (count > 1 && (!price.recurring || price.metadata?.plan_type !== "fixed_term" || Number(price.metadata?.payment_count) !== count)) {
+            throw new Error("This legacy installment price needs a verified fixed-term Stripe setup before resale.");
+          }
+        }
+      }
       patch.status = data.status;
       patch.active = data.status === "Active";
       patch.archived = data.status === "Archived";
+      patch.archived_at = data.status === "Archived" ? existing.archived_at ?? new Date().toISOString() : null;
+      if (data.status !== "Archived") patch.archived_by = null;
     }
     if (data.notes !== undefined) patch.notes = data.notes ?? null;
     if (data.pastedPaymentLinkUrl !== undefined) patch.payment_link_url = data.pastedPaymentLinkUrl ?? null;
