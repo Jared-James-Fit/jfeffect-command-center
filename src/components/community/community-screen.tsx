@@ -34,6 +34,7 @@ import { DualAccountSwitcher } from "@/components/dual-account-switcher";
 import { openAppMore } from "@/lib/shell-events";
 import { bubbleFold, ease, FIRST_POST_RADIUS, FIRST_UNDER_MIN, setFeedPaging, storiesProgress, watchFeedViewport } from "@/lib/feed-paging";
 import { rankingsFromHash } from "@/lib/rankings-hash";
+import { useLeagueRecapReminder } from "@/lib/use-league-recap-reminder";
 import { manageTabFromHash, type ManageTab } from "@/lib/crew-manage";
 import { cachedListPost, markCommunitySeen, useMyCommunityId, useCommunityFeed, useRankedFeed, useCommunityProfile, useHintsSeen, useMarkHintSeen, usePostDetail, usePostMediaUrls, useReact, useViewerUnit } from "@/lib/community.queries";
 import { postOpenFromHash, slideForExercise, toPostOpen, withoutPostHash, type PostOpen } from "@/lib/post-open";
@@ -179,6 +180,7 @@ export function CommunityScreen({
   const qc = useQueryClient();
   // viewing as a client: the client's screen, without the coach's extras (remove anyone's post, …)
   const viewerIsStaff = (role === "admin" || role === "coach") && !previewOnly;
+  const pendingRecap = useLeagueRecapReminder(!previewOnly && !viewerIsStaff ? portalUserId : undefined);
   // "Your story" leads the story row for anyone who can post to the crew, the coach on his own Crew page too:
   // without it his row was there only on a day someone else had a story up, and gone the rest (Nov 22 2026)
   const canStory = canShare || !!coach;
@@ -779,6 +781,7 @@ export function CommunityScreen({
       center={
         <CrewFeedTabs
           compact={!!coach}
+          pendingRecap={pendingRecap}
           tab={scope.kind === "rankings" ? "rankings" : feedTab}
           onPick={(t) => {
             const on: CrewTab = scope.kind === "rankings" ? "rankings" : feedTab;

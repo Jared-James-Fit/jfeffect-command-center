@@ -153,11 +153,12 @@ function warmRankingsMusic() {
   void import("@/components/community/rankings-music").then((m) => m.warmRankingsMusicIfOn(), () => {});
 }
 
-export function CrewFeedTabs({ tab, onPick, compact = false }: {
+export function CrewFeedTabs({ tab, onPick, compact = false, pendingRecap = false }: {
   tab: CrewTab;
   onPick: (t: CrewTab) => void;
   /** Two buttons on the left (the coach's + and Manage): a size smaller, so all three still fit. */
   compact?: boolean;
+  pendingRecap?: boolean;
 }) {
   return (
     <div
@@ -168,12 +169,14 @@ export function CrewFeedTabs({ tab, onPick, compact = false }: {
     >
       {CREW_TABS.map(([k, label]) => {
         const on = tab === k;
+        const recapReady = k === "rankings" && pendingRecap && !on;
         return (
           <button
             key={k}
             type="button"
             role="tab"
             aria-selected={on}
+            aria-label={recapReady ? "Rankings, monthly recap ready" : undefined}
             onClick={() => onPick(k)}
             // Rankings' music is decoded as the finger lands, so it's ready as the tab opens
             onPointerDown={k === "rankings" ? warmRankingsMusic : undefined}
@@ -187,6 +190,7 @@ export function CrewFeedTabs({ tab, onPick, compact = false }: {
             data-on={on ? "" : undefined}
           >
             {label}
+            {recapReady && <span aria-hidden data-recap-pending className="absolute right-0 top-1 h-1.5 w-1.5 rounded-full bg-red-500" />}
             <span
               aria-hidden
               className={cn(
