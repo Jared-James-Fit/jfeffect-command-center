@@ -13,7 +13,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { CleoDock, CleoLauncher, useCleoDock } from "@/components/program-ai/cleo-dock";
-import { AlertTriangle, ArrowLeft, Check, Dumbbell, X, MoreHorizontal, Smartphone, Search, Plus, Trash2, Save, Clock, Copy, LayoutGrid, CalendarRange, ArrowRight, ZoomIn, ZoomOut, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, Rows3, ChevronDown, ChevronUp, Settings2, Undo2, Redo2, ClipboardCopy, ClipboardPaste, Expand, RotateCcw, ArrowLeftRight, Video, VideoOff } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, Dumbbell, X, MoreHorizontal, Smartphone, Search, Plus, Trash2, Save, Clock, Copy, ListChecks, CalendarDays, Route as RouteIcon, HelpCircle, ArrowRight, ZoomIn, ZoomOut, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, Rows3, ChevronDown, ChevronUp, Settings2, Undo2, Redo2, ClipboardCopy, ClipboardPaste, Expand, RotateCcw, ArrowLeftRight, Video, VideoOff } from "lucide-react";
 import { useEditorBack } from "@/lib/editor-back";
 import { ProgramSheet } from "@/components/program-editor/program-sheet";
 import { History, Keyboard, Link2, StickyNote, Table2, TrendingUp, Unlink } from "lucide-react";
@@ -55,6 +55,7 @@ import { feedback } from "@/lib/feedback";
 import { ProgressAcrossWeeksSheet } from "@/components/program-editor/progress-across-weeks";
 import { rowAtSlot } from "@/lib/program-sheet";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { CornerDownRight } from "lucide-react";
 import { RowGrip, SortableUnit, SortableUnits, useRowKeys, type GripHandle } from "@/components/program-editor/sortable-rows";
 import {
@@ -1205,6 +1206,7 @@ export function StructureCanvas({ type, payload, setP, exercises, appendRowToFir
   const compact = phone ? false : compactPref;
   const [weekSlot, setWeekSlot] = useState<HTMLDivElement | null>(null);
   const [maxesOpen, setMaxesOpen] = useState(false);
+  const [viewGuideOpen, setViewGuideOpen] = useState(false);
   // a template's version history (the library builder; a client's block has its own record)
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [versionsHere, setVersionsHere] = useState<{ blockId: string | null; blockName: string | null; week: number | null } | null>(null);
@@ -1383,6 +1385,9 @@ export function StructureCanvas({ type, payload, setP, exercises, appendRowToFir
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-60">
+          <DropdownMenuItem onSelect={() => setViewGuideOpen(true)}>
+            <HelpCircle className="mr-2 h-4 w-4" /> View guide
+          </DropdownMenuItem>
           {canSetMaxes && (
             <DropdownMenuItem onSelect={() => setMaxesOpen(true)}>
               <Dumbbell className="mr-2 h-4 w-4" /> 1RM and training maxes
@@ -1460,6 +1465,24 @@ export function StructureCanvas({ type, payload, setP, exercises, appendRowToFir
     <BuilderAthleteContext.Provider value={athlete}>
     <ProgramOverviewContext.Provider value={programOverview ?? null}>
     {portalToolbar && createPortal(toolbar, toolbarTarget!)}
+    <Sheet open={viewGuideOpen} onOpenChange={setViewGuideOpen}>
+      <SheetContent side={phone ? "bottom" : "right"} className="max-h-[85dvh] overflow-y-auto p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+        <SheetTitle>Builder views</SheetTitle>
+        <SheetDescription>Choose how much of the training plan you want to see.</SheetDescription>
+        <div className="mt-4 space-y-3">
+          {EDITOR_VIEWS.map(({ v, label, icon, title }, k) => (
+            <div key={v} className="flex items-center gap-3">
+              <EditorViewPreview view={v} />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 text-sm font-medium">{icon}{label}</div>
+                <p className="text-xs text-muted-foreground">{title}</p>
+                {phone && v === "sheet" ? <p className="text-xs text-muted-foreground">Available on wider screens.</p> : !phone ? <p className="text-xs text-muted-foreground">Shortcut {k + 1}</p> : null}
+              </div>
+            </div>
+          ))}
+        </div>
+      </SheetContent>
+    </Sheet>
     {phone && status ? <div className="flex items-center pb-1 pt-1" data-builder-status>{status}</div> : null}
     {versionsOpen && templateId && (
       <TemplateVersionsSheet
@@ -1900,12 +1923,27 @@ function MultiBlockStructureEditor({ type, payload, setPayload, exercises, compa
 
 type EditorView = BuilderView;
 const EDITOR_VIEWS: Array<{ v: EditorView; label: string; icon: React.ReactNode; title: string }> = [
-  { v: "day", label: "Day", icon: <Rows3 className="h-3.5 w-3.5" />, title: "One workout at a time" },
-  { v: "week", label: "Week", icon: <CalendarRange className="h-3.5 w-3.5" />, title: "Every workout of one week" },
-  { v: "block", label: "Block", icon: <LayoutGrid className="h-3.5 w-3.5" />, title: "Every week of this block side by side" },
-  { v: "program", label: "Program", icon: <Layers className="h-3.5 w-3.5" />, title: "Every block on one timeline" },
-  { v: "sheet", label: "Sheet", icon: <Table2 className="h-3.5 w-3.5" />, title: "Edit like a spreadsheet: every exercise as a row of cells" },
+  { v: "day", label: "Workout", icon: <ListChecks className="h-3.5 w-3.5" />, title: "Edit exercises, sets, reps and loads in one workout." },
+  { v: "week", label: "Week", icon: <CalendarDays className="h-3.5 w-3.5" />, title: "See every workout in the selected training week." },
+  { v: "block", label: "Block", icon: <Layers className="h-3.5 w-3.5" />, title: "Compare every week of the current block side by side." },
+  { v: "program", label: "Program", icon: <RouteIcon className="h-3.5 w-3.5" />, title: "See all training blocks on the complete program timeline." },
+  { v: "sheet", label: "Sheet", icon: <Table2 className="h-3.5 w-3.5" />, title: "Edit exercise prescriptions in a spreadsheet." },
 ];
+
+/** A static, decorative view schematic; no athlete data or image requests. */
+function EditorViewPreview({ view }: { view: EditorView }) {
+  const columns = view === "day" || view === "program" ? 1 : view === "week" ? 3 : 4;
+  const rows = view === "program" ? 3 : 4;
+  return (
+    <div aria-hidden="true" className="w-20 shrink-0 rounded-md border border-border bg-muted/50 p-2">
+      <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+        {Array.from({ length: columns * rows }, (_, i) => (
+          <span key={i} className={cn("rounded-sm", view === "program" ? "h-2.5" : "h-1.5", i < columns ? "bg-primary/65" : "bg-muted-foreground/25")} />
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact, dayScheduleStatus, onFixCalendarIssue, blockIndex = 0, blockName = null }: { weeksData: any[]; setWeeksData: (wd: any[]) => void; exercises: any[]; compact?: boolean; dayScheduleStatus?: Map<string, ProgramDayScheduleStatus>; onFixCalendarIssue?: (dayId: string) => void; blockIndex?: number; blockName?: string | null }) {
   // Persist the coach's editing position (active week, day + view) across
@@ -2268,15 +2306,18 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
         // a narrow toolbar (a tablet, the library open): the views fold into one menu
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button type="button" className="mr-1 hidden h-8 shrink-0 items-center gap-1 rounded-lg bg-muted px-2.5 text-xs font-medium @max-[56rem]/tb:inline-flex" aria-label={`View: ${EDITOR_VIEWS.find((x) => x.v === view)?.label ?? ""}`} data-editor-view-menu>
+            <button type="button" className="mr-1 hidden h-8 shrink-0 items-center gap-1.5 rounded-lg bg-primary/15 px-2.5 text-xs font-medium ring-1 ring-inset ring-primary/35 pointer-coarse:h-11 @max-[64rem]/tb:inline-flex" aria-label={`View: ${EDITOR_VIEWS.find((x) => x.v === view)?.label ?? ""}`} data-editor-view-menu>
+              <span aria-hidden="true" className="text-primary">{EDITOR_VIEWS.find((x) => x.v === view)?.icon}</span>
               {EDITOR_VIEWS.find((x) => x.v === view)?.label} <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-56">
+          <DropdownMenuContent align="start" className="w-72">
+            <DropdownMenuLabel>Builder view</DropdownMenuLabel>
             <DropdownMenuRadioGroup value={view} onValueChange={(v) => setView(v as EditorView)}>
-              {EDITOR_VIEWS.map(({ v, label, title }, k) => (
-                <DropdownMenuRadioItem key={v} value={v}>
-                  <span className="flex-1">{label}<span className="block text-xs text-muted-foreground">{title}</span></span>
+              {EDITOR_VIEWS.map(({ v, label, title, icon }, k) => (
+                <DropdownMenuRadioItem key={v} value={v} className="gap-2 py-2 pointer-coarse:min-h-11">
+                  <span aria-hidden="true" className="shrink-0 text-muted-foreground">{icon}</span>
+                  <span className="min-w-0 flex-1">{label}<span className="block text-xs text-muted-foreground">{title}</span></span>
                   <DropdownMenuShortcut>{k + 1}</DropdownMenuShortcut>
                 </DropdownMenuRadioItem>
               ))}
@@ -2285,25 +2326,37 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
         </DropdownMenu>
       )}
       {!phone && (
-        <div role="tablist" aria-label="View" className="mr-1 inline-flex shrink-0 rounded-lg bg-muted p-0.5 @max-[56rem]/tb:hidden">
-          {EDITOR_VIEWS.map(({ v, label, title }, k) => (
+        <TooltipProvider delayDuration={500} skipDelayDuration={300}>
+        <div role="tablist" aria-label="View" className="mr-1 inline-flex shrink-0 items-center rounded-lg bg-muted p-0.5 @max-[64rem]/tb:hidden">
+          {EDITOR_VIEWS.map(({ v, label, title, icon }, k) => (
+            <Fragment key={v}>
+            {v === "sheet" && <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-border" />}
+            <Tooltip>
+            <TooltipTrigger asChild>
             <button
-              key={v}
               type="button"
               role="tab"
               aria-selected={view === v}
               onClick={() => setView(v)}
               className={cn(
-                "inline-flex h-7 items-center rounded-md px-2 text-xs font-medium transition-colors",
+                "inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors pointer-coarse:h-11 focus-visible:outline-2 focus-visible:outline-primary",
                 view === v ? "bg-primary/15 text-foreground shadow-sm ring-1 ring-inset ring-primary/35" : "text-muted-foreground hover:text-foreground",
               )}
-              title={`${title} (${k + 1})`}
+              aria-label={`${label}: ${title}`}
               data-editor-view={v}
             >
-              {label}
+              <span aria-hidden="true" className={cn(view === v && "text-primary")}>{icon}</span>{label}
             </button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" sideOffset={8} className="flex w-64 items-center gap-3 border border-border bg-popover p-3 text-popover-foreground shadow-lg" >
+              <EditorViewPreview view={v} />
+              <div className="min-w-0"><div className="font-semibold">{label} <span className="ml-1 font-normal text-muted-foreground">· {k + 1}</span></div><p className="mt-0.5 text-xs text-muted-foreground">{title}</p></div>
+            </TooltipContent>
+            </Tooltip>
+            </Fragment>
           ))}
         </div>
+        </TooltipProvider>
       )}
       <div
         role="tablist"
@@ -2590,17 +2643,18 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
           <div aria-hidden className="h-[calc(64px+env(safe-area-inset-bottom))]" />
           <nav className="phone-column fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background px-2 pb-[env(safe-area-inset-bottom)]" aria-label="View" data-builder-viewbar>
             <div role="tablist" className="grid h-[56px] grid-cols-4">
-              {EDITOR_VIEWS.filter((x) => x.v !== "sheet").map(({ v, label, icon }) => (
+              {EDITOR_VIEWS.filter((x) => x.v !== "sheet").map(({ v, label, icon, title }) => (
                 <button
                   key={v}
                   type="button"
                   role="tab"
                   aria-selected={view === v}
                   onClick={() => { feedback("tap"); setView(v); }}
-                  className={cn("flex flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] font-medium transition-colors active:bg-muted", view === v ? "text-foreground" : "text-muted-foreground")}
+                  className={cn("flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] font-medium transition-colors active:bg-muted focus-visible:outline-2 focus-visible:outline-primary", view === v ? "text-foreground" : "text-muted-foreground")}
+                  aria-label={`${label}: ${title}`}
                   data-editor-view={v}
                 >
-                  <span className={cn("flex h-7 w-11 items-center justify-center rounded-full transition-colors [&_svg]:h-[18px] [&_svg]:w-[18px]", view === v && "bg-primary/15")}>{icon}</span>
+                  <span className={cn("flex h-7 w-11 items-center justify-center rounded-full transition-colors [&_svg]:h-[18px] [&_svg]:w-[18px]", view === v && "bg-primary/15 text-primary")}>{icon}</span>
                   {label}
                 </button>
               ))}
