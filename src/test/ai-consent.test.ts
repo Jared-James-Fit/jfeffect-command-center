@@ -100,7 +100,13 @@ describe("AI consent is enforced on the server before data reaches a model", () 
     const ui = src("src/components/program-intel/generator/workstation.tsx");
     expect(ui).toContain("checkAiAccess({ data: { clientId } })");
     expect(ui).toContain("access.data?.allowed === false");
-    expect(ui).toContain('const useHistory = recordAccessLimited && historyAvailable');
+    expect(ui).toContain("const useInternalFirst = recordAccessLimited && !!intel?.firstProgram");
+    expect(ui).toContain("const useHistory = recordAccessLimited && (historyAvailable || useInternalFirst)");
+    expect(ui).toContain("const buildDisabled = (!recordAccessReady && !useHistory)");
+    const pipeline = src("src/lib/program-intel/pipeline.server.ts");
+    expect(pipeline).toContain('firstInternalDraft(intel, requestedSetup, await libraryCatalog(admin))');
+    expect(pipeline).toContain('if (first || restrictions.length)');
+    expect(src("src/lib/program-intel/first-internal-draft.ts")).not.toMatch(/\b(?:fetch|callAi|generateText)\s*\(/);
     expect(ui).toContain('useHistory ? { engine: "history" } : {}');
     expect(ui).toContain('disabled={!recordAccessReady || buildDisabled}');
     expect(server).toContain('if (data.options.engine !== "history") await');
