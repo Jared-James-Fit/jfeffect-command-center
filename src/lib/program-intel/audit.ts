@@ -12,6 +12,7 @@ import { lowValueReason } from "./exercise-standard";
 import { isTimedCardio } from "@/lib/timed-cardio";
 import type { BuiltBlock, BuiltExercise, BuiltProgram, Strategy } from "./generator-schemas";
 import { rxForWeek } from "./program-view";
+import { repeatedBlockIssues } from "./periodization";
 import type { Baseline, GenerationSetup } from "./recommend";
 import { estimateDay, type TimedExercise } from "./session-time";
 import { musclesOf } from "./core";
@@ -478,6 +479,7 @@ export function auditProgram(x: AuditInput): AuditResult {
   if (setup.restrictions.length) add("selection", "skipped", `Restrictions can't be checked automatically against exercise choice: check ${setup.restrictions.slice(0, 3).join("; ")}.`);
 
   // 10. Progression structure.
+  for(const issue of repeatedBlockIssues(program.blocks,brain)) add("progression",issue.severe?"failed":"review",issue.text,issue.block,issue.severe);
   program.blocks.forEach((b, bi) => {
     if (b.weeks < 2) return;
     b.days.forEach((d) => d.exercises.forEach((e, ei) => {

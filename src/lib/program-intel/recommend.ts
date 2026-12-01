@@ -141,11 +141,13 @@ export function blockStructure(brain: Brain, weeks: number, meetWeeksOut: number
     other: "Progress toward the stated goal.",
   };
   const count = Math.ceil(w / 4);
-  return Array.from({ length: count }, (_, i) => ({
-    name: `Block ${i + 1}`,
-    weeks: Math.min(4, w - i * 4),
-    objective: objective[brain],
-  }));
+  return Array.from({length:count},(_,i)=>{
+    const last=i===count-1;
+    const strengthCycle=count>1&&(brain==="powerlifting"||brain==="general_strength"||brain==="powerbuilding");
+    const phase=strengthCycle?(i===0?"Accumulation":last?"Intensification":"Strength development"):(i===0?"Establish effective dose":last?"Consolidate and reassess":"Progress effective dose");
+    const focus=phase==="Intensification"?"Increase specificity or intensity as justified while controlling fatigue; no forced peak.":phase==="Accumulation"?"Build repeatable working volume and technique.":i===0?"Establish working loads or continue the last effective dose.":last?"Consolidate progress and reassess limitations before the next cycle.":"Progress only the dose or load justified by the previous block response.";
+    return {name:`Block ${i+1} — ${phase}`,weeks:Math.min(4,w-i*4),objective:`${objective[brain]} ${focus}`};
+  });
 }
 
 function prescriptionStyle(prev: IntelReport | null): { intensity: string; effort: string; progression: string } {

@@ -5,6 +5,7 @@ import { blockStructure, type GenerationSetup } from "./recommend";
 import type { GeneratorIntel } from "./intelligence";
 import type { CatalogExercise } from "./next-program";
 import { continuationRestrictions } from "./history-draft";
+import { starterPrescription } from "./periodization";
 
 const clean = (s: string) => s.toLowerCase().trim().replace(/[^a-z0-9]+/g, " ").trim();
 const patterns: RegExp[][] = [
@@ -31,6 +32,7 @@ export function firstInternalDraft(intel: GeneratorIntel, setup: GenerationSetup
   };
   const candidates = catalog.filter(fit);
   const strength = ["powerlifting", "powerbuilding", "general_strength"].includes(setup.brain);
+  const level = intel.ctx.profile.level ?? "beginner";
   const groups = patterns.map(([re]) => candidates.filter(e => re.test(clean(e.name))).sort((a,b) =>
     Number(strength && /competition/.test(b.name.toLowerCase())) - Number(strength && /competition/.test(a.name.toLowerCase())) ||
     Number(!!b.history) - Number(!!a.history) || a.name.localeCompare(b.name)));
@@ -41,10 +43,17 @@ export function firstInternalDraft(intel: GeneratorIntel, setup: GenerationSetup
   });
   const plans = setup.blocks.length ? setup.blocks : blockStructure(setup.brain, setup.weeks, null);
   if (plans.reduce((n,b) => n+b.weeks, 0) !== setup.weeks) throw new Error("Block lengths do not match the requested program duration.");
-  const minutes = setup.sessionMinutes ?? 45;
+  const minutes = Math.min(setup.sessionMinutes ?? 45, setup.maxSessionMinutes ?? 240);
+  const levelSets = level === "beginner" ? 2 : 3;
+  const targets = strength ? ["Squat","Bench","Deadlift","Back","Core"] : ["Quads","Chest","Hamstrings","Back","Core"];
+  const frequencies=targets.map((t,g)=>Math.max(0,Math.min(setup.daysPerWeek,Math.round(setup.frequency.find(v=>clean(v.target)===clean(t))?.perWeek??(g===2&&strength?1:Math.min(2,setup.daysPerWeek))))));
+  const exposureDays=frequencies.map((n,g)=>new Set(Array.from({length:n},(_,k)=>(Math.floor(k*setup.daysPerWeek/n)+g)%setup.daysPerWeek)));
+  const dose=targets.map((t,g)=>Math.max(1,Math.min(levelSets,Math.ceil((setup.volume.find(v=>clean(v.target)===clean(t))?.setsPerWeek??levelSets*frequencies[g])/Math.max(1,frequencies[g])))));
   const cap = Math.max(2, Math.min(5, Math.floor((minutes - 5) / 7)));
   const days = Array.from({length:setup.daysPerWeek}, (_,i) => {
-    const order = setup.daysPerWeek <= 3 ? [0,1,2,3,4] : i%2===0 ? [0,2,4,3,1] : [1,3,4,0,2];
+    const order = [0,1,2,3,4].filter(g=>exposureDays[g].has(i));
+    // A short accessory session may support recovery; do not fill empty days with extra heavy lifts.
+    if (!order.length || !order.some(g=>groups[g].length)) order.push(...[4,3].filter(g=>frequencies[g]>0&&!order.includes(g)));
     const picked: CatalogExercise[] = [];
     for (const g of order) {
       const choices = groups[g];
@@ -57,17 +66,21 @@ export function firstInternalDraft(intel: GeneratorIntel, setup: GenerationSetup
     if (picked.length > 12) throw new Error("Too many required exercises for one workout.");
     const exercises: BuiltExercise[] = picked.map(e => {
       const main = strength && /competition|barbell back squat|barbell bench press|conventional deadlift/.test(clean(e.name));
-      const light = setup.daysPerWeek >= 5 || minutes < 35;
-      return {exercise_id:e.id,exercise_name:e.name,role:main?"Primary":"Accessory",sets:light?1:2,reps:main?"5-6":/plank/.test(clean(e.name))?"20-30 sec":"8-12",rpe:"6",rir:null,percentage:null,percentage_of:null,rest_seconds:main?180:90,tempo:null,progression:"After coach review, add reps within the range before increasing load. Keep at least 3 reps in reserve.",notes:null,weeks:[],substitutions:[]};
+      const group=patterns.findIndex(([re])=>re.test(clean(e.name)));
+      const perExerciseCap=Math.max(1,Math.floor(Math.max(5,minutes-8)/(Math.max(1,picked.length)*4)));
+      const sets=Math.min(minutes<35?2:levelSets,perExerciseCap,group>=0?dose[group]:levelSets);
+      return {exercise_id:e.id,exercise_name:e.name,role:main?"Primary":"Accessory",sets,reps:main?"5-6":/plank/.test(clean(e.name))?"20-30 sec":"8-12",rpe:"6",rir:null,percentage:null,percentage_of:null,rest_seconds:main?180:90,tempo:null,progression:"After coach review, add reps within the range before increasing load. Keep at least 3 reps in reserve.",notes:null,weeks:[],substitutions:[]};
     });
     return {day:i+1,title:setup.daysPerWeek<=3?"Full body "+(i+1):(i%2===0?"Lower emphasis":"Upper emphasis")+" "+(i+1),focus:"Establish technique and a repeatable baseline",exercises};
   });
   const name = "First training program";
   const summary = "Conservative internal starter draft from the approved setup and available library exercises. No training history or external AI was used.";
-  const progression = "Review technique, restrictions and weekly workload before progressing; no absolute loads or maxes are assumed.";
+  const progression = restrictions.length ? "Hold progression until coach review of restrictions." : "Assess working weights once, then progress reps or load at target effort. Reassess recovery and performance before each block. No absolute loads or maxes are assumed.";
   const recovery = "Adjust frequency and volume after reviewing recovery and the first logged sessions.";
   const watch = ["Review every exercise, equipment match, session duration and coaching instruction before assigning.", "Confirm that the draft fits the client's goal and experience. Free-text instructions and injuries have not been interpreted automatically."];
-  const program: BuiltProgram = {program_name:name,summary,blocks:plans.map(b=>builtBlockSchema.parse({name:b.name,objective:b.objective,weeks:b.weeks,days,week_phases:[],progression_rules:[progression],deload_rule:recovery})),progression,recovery,changes:[{change:"Establish starting prescriptions",why:"No logged program is available; use conservative repeatable sets and effort.",evidence:[],basis:"fact"}],watch};
-  const strategy = strategySchema.parse({program_name:name,athlete_read:summary,previous_program:{intent:"First program",outcome:"No trained program available"},keep:[],change:[],prioritize:[],reduce:[],progression:{model:progression,expected:"Establish baseline",fatigue:recovery,success_criteria:[]},structure:{weeks:setup.weeks,days_per_week:setup.daysPerWeek,session_minutes:setup.sessionMinutes,blocks:plans.map(b=>({...b,phases:[]}))},weekly_layout:days.map(d=>({day:d.day,title:d.title,focus:d.focus,primary:d.exercises.slice(0,2).map(e=>e.exercise_name),notes:"Coach review required"})),frequency_targets:[],volume_targets:[],intensity:"Conservative effort, RPE 6.",exercise_plan:{retain:[],replace:[],add:days.flatMap(d=>d.exercises.map(e=>({name:e.exercise_name,why:"Verified library exercise compatible with selected equipment"})))},decisions:[{area:"starting dose",observation:"No prior trained program is available.",change:"Start with conservative effort and review the workload.",evidence:[],benefit:"Build a repeatable baseline.",monitor:"Review first sessions",basis:"fact",confidence:"medium"}],coach_requirements:[],conflicts:[],data_limits:["Internal rules do not interpret free-text notes or restrictions. Coach review is required."],monitor:watch});
+  let offset=0;
+  const blocks=plans.map((b,blockIndex)=>{const start=offset; offset+=b.weeks; return builtBlockSchema.parse({...b,days:days.map(d=>({...d,exercises:d.exercises.map(e=>starterPrescription(e,{brain:setup.brain,level,blockIndex,blockCount:plans.length,offset:start,weeks:b.weeks,restricted:restrictions.length>0}))})),week_phases:[{week:1,phase:blockIndex===0?"Assessment and working weights":"Review previous block before advancing"}],progression_rules:[progression],deload_rule:recovery});});
+  const program: BuiltProgram = {program_name:name,summary,blocks,progression,recovery,changes:[{change:"Establish starting prescriptions",why:"No logged program is available; use conservative repeatable sets and effort.",evidence:[],basis:"fact"}],watch};
+  const strategy = strategySchema.parse({program_name:name,athlete_read:summary,previous_program:{intent:"First program",outcome:"No trained program available"},keep:[],change:[],prioritize:[],reduce:[],progression:{model:progression,expected:"Establish baseline",fatigue:recovery,success_criteria:[]},structure:{weeks:setup.weeks,days_per_week:setup.daysPerWeek,session_minutes:setup.sessionMinutes,blocks:blocks.map(b=>({name:b.name,weeks:b.weeks,objective:b.objective,phases:b.week_phases}))},weekly_layout:days.map(d=>({day:d.day,title:d.title,focus:d.focus,primary:d.exercises.slice(0,2).map(e=>e.exercise_name),notes:"Coach review required"})),frequency_targets:[],volume_targets:[],intensity:restrictions.length?"Conservative effort pending coach review.":"Conservative, experience-specific effort progression.",exercise_plan:{retain:[],replace:[],add:days.flatMap(d=>d.exercises.map(e=>({name:e.exercise_name,why:"Verified library exercise compatible with selected equipment"})))},decisions:[{area:"starting dose",observation:"No prior trained program is available.",change:"Start with conservative effort and review the workload.",evidence:[],benefit:"Build a repeatable baseline.",monitor:"Review first sessions",basis:"fact",confidence:"medium"}],coach_requirements:[],conflicts:[],data_limits:["Internal rules do not interpret free-text notes or restrictions. Coach review is required."],monitor:watch});
   return {program,strategy,restrictions,setup};
 }

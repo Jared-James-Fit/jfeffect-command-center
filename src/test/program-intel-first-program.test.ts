@@ -167,7 +167,7 @@ describe("what the AI is told for a first program", () => {
   });
 
   it("the prompts: first-program rules only for a first program; the coach's notes are followed either way", () => {
-    expect(PIPELINE_PROMPT_VERSION).toBe(14);
+    expect(PIPELINE_PROMPT_VERSION).toBe(15);
     const first = strategySystemPrompt("bodybuilding", { first: true });
     expect(first).toContain(FIRST_PROGRAM_RULES);
     expect(first).toContain('"previous_program" is { "intent": "None: first program", "outcome": "None" }');
@@ -203,7 +203,7 @@ describe("the screens", () => {
     expect(ws.indexOf("<SetupSummary")).toBeLessThan(ws.indexOf("<CoachDirectionCard"));
     expect(ws.indexOf("<CoachDirectionCard")).toBeLessThan(ws.indexOf("<InsightList"));
     expect(ws.indexOf("<CoachDirectionCard")).toBeLessThan(ws.indexOf("data-workflow-section=\"generate\""));
-    expect(ws).toContain('label: intel.firstProgram ? "Generate first program" : "Generate next program"');
+    expect(ws).toContain('label: useHistory ? "Generate internal draft" : intel.firstProgram ? "Generate first program" : "Generate next program"');
     expect(readFileSync("src/components/program-intel/workflow/coach-direction.tsx", "utf8")).toContain('data-testid="gen-notes"');
   });
 
@@ -263,4 +263,23 @@ describe("mobile-first program intelligence", () => {
     expect(notes).not.toContain('data-direction-ideas');
     expect(notes).toContain('Optional coaching instructions.');
   });
+});
+
+import { starterPrescription, repeatedBlockIssues } from "@/lib/program-intel/periodization";
+import { builtBlockSchema, builtExerciseSchema } from "@/lib/program-intel/generator-schemas";
+describe("cross-block programming",()=>{
+ const e=builtExerciseSchema.parse({exercise_id:"squat",exercise_name:"Squat",role:"Primary",sets:3,reps:"5",rpe:"6",percentage:null,rest_seconds:180,tempo:null,progression:"Add load when all reps meet effort target"});
+ const block=(name:string,exercise= e)=>builtBlockSchema.parse({name,weeks:4,days:[{title:"Lower",exercises:[exercise]}]});
+ it("plans meaningful first-program progression without inventing loads",()=>{
+  const a=starterPrescription(e,{brain:"powerlifting",level:"intermediate",offset:0,weeks:4,blockIndex:0,blockCount:3,restricted:false});
+  const b=starterPrescription(e,{brain:"powerlifting",level:"intermediate",offset:8,weeks:4,blockIndex:2,blockCount:3,restricted:false});
+  expect(a.reps).toBe("5-8");expect(b.reps).toBe("3-5");expect(Number(b.rpe)).toBeGreaterThan(Number(a.rpe));expect(b.percentage).toBeNull();
+ });
+ it("identifies cosmetic block changes but permits intentional stable double progression",()=>{
+  expect(repeatedBlockIssues([block("Accumulation"),block("Intensification")],"powerlifting")[0].severe).toBe(true);
+  expect(repeatedBlockIssues([block("A"),block("B")],"bodybuilding")[0].severe).toBe(false);
+  expect(repeatedBlockIssues([block("A"),block("B",{...e,progression:null})],"bodybuilding")[0].severe).toBe(true);
+ });
+ it("does not advance a restricted prescription",()=>expect(starterPrescription(e,{brain:"powerlifting",level:"advanced",offset:8,weeks:4,blockIndex:2,blockCount:3,restricted:true}).rpe).toBe("6"));
+ it("uses distinct default objectives for multi-block strength development",()=>expect(new Set(blockStructure("powerlifting",12,null).map(b=>b.objective)).size).toBe(3));
 });

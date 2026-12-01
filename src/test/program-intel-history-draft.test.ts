@@ -33,6 +33,8 @@ describe("internal history continuation",()=>{
     const {intel,setup}=fixture();
     const {program}=historyDraft(intel,setup);
     expect(program.blocks.map(b=>b.weeks)).toEqual([4,4,4]);
+    expect(program.blocks[0].days[1].exercises[0].weeks).toHaveLength(1);
+    expect(program.blocks[1].days[1].exercises[0].weeks).toHaveLength(0);
     expect(program.blocks[0].days.map(d=>d.title)).toEqual(["Push","Pull"]);
     expect(program.blocks[0].days[0].exercises[0].progression).toBe("Double progression");
     expect(program.blocks[0].days[1].exercises[0].sets).toBe(2);

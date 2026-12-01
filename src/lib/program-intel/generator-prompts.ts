@@ -15,7 +15,7 @@ import type { BuiltBlock, Strategy } from "./generator-schemas";
 import type { CatalogExercise } from "./next-program";
 import type { GenerationSetup } from "./recommend";
 
-export const PIPELINE_PROMPT_VERSION = 14;
+export const PIPELINE_PROMPT_VERSION = 15;
 
 const EVIDENCE_RULES = `Evidence rules:
 - Facts about the past come only from the brief. Copy numbers exactly as they appear there (week labels like "B1·W2", exercises, loads, reps, RPE, percentages). Never compute, estimate or invent a past result.
@@ -203,6 +203,7 @@ export function constructUserPrompt(x: {
     ``,
     `## Blocks already built (continue their progression)`,
     before,
+    `Do not copy prescriptions into a distinct phase. Stable exercises and rep ranges are fine when justified: specify how actual load or reps progress, entry criteria for this block, and meaningful weekly targets. Never change exercises just for variety.`,
     ``,
     `## The approved strategy`,
     JSON.stringify(x.strategy, null, 1),
@@ -223,7 +224,7 @@ export function constructUserPrompt(x: {
     .join("\n");
 }
 
-export function repairUserPrompt(x: { block: BuiltBlock; blockIndex: number; issues: string[]; setup: GenerationSetup; athleteCatalog: CatalogExercise[]; libraryCatalog: CatalogExercise[]; catalogText: (l: CatalogExercise[]) => string; equipmentRules: string[] }): string {
+export function repairUserPrompt(x: { block: BuiltBlock; blockIndex: number; issues: string[]; setup: GenerationSetup; athleteCatalog: CatalogExercise[]; libraryCatalog: CatalogExercise[]; catalogText: (l: CatalogExercise[]) => string; equipmentRules: string[]; previousBlock?: BuiltBlock }): string {
   return [
     `The quality audit found problems in block ${x.blockIndex + 1}. Fix ONLY these problems; keep everything else in the block exactly as it is (same exercises, order and prescriptions where they weren't flagged). Reply with the whole corrected block in the same JSON shape.`,
     ``,
@@ -241,6 +242,7 @@ export function repairUserPrompt(x: { block: BuiltBlock; blockIndex: number; iss
     ``,
     `## The block`,
     JSON.stringify(x.block, null, 1),
+    ...(x.previousBlock?["## Earlier matching block: compare actual prescriptions and preserve continuity",JSON.stringify(x.previousBlock)]:[]),
     ``,
     `## Exercise catalog: the athlete's own exercises`,
     x.catalogText(x.athleteCatalog) || "(none)",
