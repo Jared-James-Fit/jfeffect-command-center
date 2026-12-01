@@ -81,6 +81,8 @@ async function callModel(admin: Db, edit: any, label: string, system: string, pr
   let last: any = null;
   for (const [i, model] of route.models.entries()) {
     const t0 = Date.now();
+    const clientId = edit.client_id ?? edit.personalize_client_id;
+    if (clientId) await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(clientId);
     try {
       const r = await call(model, { system, prompt, effort: route.effort, maxOutputTokens: route.maxOutputTokens, temperature: 0.2, timeoutMs: i === 0 ? PRIMARY_TIMEOUT_MS : FALLBACK_TIMEOUT_MS, tag: "edit" });
       await logCall(admin, edit.id, { label, model, system, prompt, response: r.text, ok: true, ms: r.ms, usage: r.usage });
@@ -120,7 +122,7 @@ async function logCall(admin: Db, editId: string, x: { label: string; model: str
 }
 
 /** The athlete as Program Intelligence reads them (the generator's brief, minus its setup sections). */
-async function athleteBrief(admin: Db, clientId: string): Promise<{ text: string; unit: "kg" | "lb"; maxSessionMinutes: number | null; maxLifts: string[]; pctRefs: { est_1rm: string[]; comp_pr: string[] } | null; warnings: string[]; chars: number; signals: NonNullable<EngineCtx["signals"]>; missing: Array<{ field: string; why: string; where: string }> }> {
+async function athleteBrief(admin: Db, clientId: string): Promise<{ text: string; unit: "kg" | "lb"; maxSessionMinutes: number | null; maxLifts: string[]; pctRefs: { est_1rm: string[]; comp_pr: string[] } | null; warnings: string[]; chars: number; signals: NonNullable<EngineCtx["signals"]>; missing: Array<{ field: string; why: string; where: string }>; equipment: import("@/lib/program-intel/recommend").GenerationSetup["equipment"]; hasRestrictions: boolean }> {
   const rec = await loadIntelRecords(admin, clientId, { kind: "history" });
   const intel = buildGeneratorIntel(rec);
   const setup = intel.recommendation.setup;
@@ -151,7 +153,7 @@ async function athleteBrief(admin: Db, clientId: string): Promise<{ text: string
   for (const p of intel.development.progression) if (p.exerciseId) signals.set(p.exerciseId, { decision: p.decision, why: p.why, lastKg: p.lastKg, pain: p.pain });
   // the brief writes every load in this unit (context.ts), so the program it's read beside must too
   const unit: "kg" | "lb" = rec.client.preferred_weight_unit === "kg" ? "kg" : "lb";
-  return { text, unit, maxSessionMinutes: setup.maxSessionMinutes ?? null, maxLifts, pctRefs, warnings: b.warnings, chars: text.length, signals, missing: intel.development.missing };
+  return { text, unit, maxSessionMinutes: setup.maxSessionMinutes ?? null, maxLifts, pctRefs, warnings: b.warnings, chars: text.length, signals, missing: intel.development.missing, equipment: setup.equipment, hasRestrictions: setup.restrictions.length > 0 };
 }
 
 function ctxFrom(catalog: CatalogExercise[], extra: Map<string, CatalogExercise> = new Map()): EngineCtx {
@@ -175,6 +177,7 @@ export async function runProgramAiEdit(admin: Db, editId: string | null): Promis
     let meta: Map<string, any>;
     let templateNote: string | null = null;
     const athleteId: string | null = edit.client_id ?? edit.personalize_client_id ?? null;
+    const internal = edit.model === "internal" || (!!athleteId && !(await (await import("@/lib/ai-consent/consent.server")).clientAllowsAi(athleteId)).ok);
     if (edit.target_kind === "client") {
       const { data: allowed, error } = await admin.rpc("program_intel_can_coach", { _user: edit.created_by, _client: edit.client_id });
       if (error) throw new Error(error.message);
@@ -206,6 +209,8 @@ export async function runProgramAiEdit(admin: Db, editId: string | null): Promis
     let briefInfo: { chars: number; warnings: string[] } | null = null;
     let signals: EngineCtx["signals"] = undefined;
     let missing: Array<{ field: string; why: string; where: string }> = [];
+    let equipment: import("@/lib/program-intel/recommend").GenerationSetup["equipment"] | null = null;
+    let hasRestrictions = false;
     if (athleteId) {
       await stage(admin, edit.id, "Reading their training history");
       const a = await athleteBrief(admin, athleteId);
@@ -214,6 +219,8 @@ export async function runProgramAiEdit(admin: Db, editId: string | null): Promis
       // a template personalized for someone is still a template: no progression warnings against their program
       if (edit.target_kind === "client") signals = a.signals;
       missing = a.missing;
+      equipment = a.equipment;
+      hasRestrictions = a.hasRestrictions;
       if (snap.kind === "client") {
         snap.maxSessionMinutes = a.maxSessionMinutes;
         snap.maxLifts = a.maxLifts;
@@ -276,7 +283,7 @@ export async function runProgramAiEdit(admin: Db, editId: string | null): Promis
       }
     }
 
-    const user = editUserPrompt({
+    const user = internal ? "" : editUserPrompt({
       target: snap.kind === "client" ? `Client: ${snap.title}` : `Template: ${snap.title}`,
       templateNote,
       otherPlans,
@@ -292,10 +299,10 @@ export async function runProgramAiEdit(admin: Db, editId: string | null): Promis
     // 4. ask, check, fix
     await stage(admin, edit.id, "Thinking it through");
     const started = Date.now();
-    let reply: EditReply | null = null;
-    let model = "";
+    let reply: EditReply | null = internal ? (await import("./internal-edit")).internalProgramReply({instruction:edit.instruction,snap,catalog:catalog.filter(e=>!meta.get(e.id)?.archived),equipment,hasRestrictions:hasRestrictions || rules.length > 0}) : null;
+    let model = internal ? "internal" : "";
     let prompt = user;
-    for (let call = 1; call <= MAX_CALLS; call++) {
+    for (let call = 1; !internal && call <= MAX_CALLS; call++) {
       const r = await callModel(admin, edit, call === 1 ? "edit" : `edit (fix ${call - 1})`, EDIT_SYSTEM_PROMPT, prompt);
       model = r.model;
       const parsed = parseReply(r.text);
