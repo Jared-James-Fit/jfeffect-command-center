@@ -294,13 +294,13 @@ function guardLoading(block: BuiltBlock, refs: LoadingRefs | null | undefined, c
  * model thinks): ~11k program rows paged in. Kept for a few minutes per worker, so a poll is a poll.
  */
 let catalogCache: { at: number; data: CatalogExercise[] } | null = null;
+let catalogRead: Promise<CatalogExercise[]> | null = null;
 const CATALOG_TTL_MS = 5 * 60_000;
 
 async function libraryCatalog(admin: Db): Promise<Array<CatalogExercise & { archived?: boolean }>> {
   if (catalogCache && Date.now() - catalogCache.at < CATALOG_TTL_MS) return catalogCache.data;
-  const data = await readLibraryCatalog(admin);
-  catalogCache = { at: Date.now(), data };
-  return data;
+  if(!catalogRead) catalogRead=readLibraryCatalog(admin).then(data=>{catalogCache={at:Date.now(),data};return data;}).finally(()=>{catalogRead=null;});
+  return catalogRead;
 }
 
 async function readLibraryCatalog(admin: Db): Promise<Array<CatalogExercise & { archived?: boolean }>> {
@@ -370,6 +370,7 @@ async function typicalCallTimes(admin: Db): Promise<RunProgress["typical"]> {
 async function intelFor(admin: Db, job: any): Promise<{ intel: GeneratorIntel; rec: IntelRecords; setup: GenerationSetup; edited: SetupField[] }> {
   const raw = benchRecords(await loadIntelRecords(admin, job.client_id, { kind: "history" }), job);
   // privacy-safe: no name, no notes or check-ins the athlete typed (training data kept)
+  if(raw.unreadable.includes("Goals & Setup")) throw new Error("Could not read Goals & Setup. Retry generation rather than treating an unavailable intake as missing.");
   const rec = job.privacy_safe ? privacySafeRecords(raw) : raw;
   const intel = buildGeneratorIntel(rec, { brainOverride: job.brain as Brain });
   const parsed = job.options?.setup ? setupSchema.safeParse(job.options.setup) : null;
@@ -637,7 +638,7 @@ export async function runPipelineStage(admin: Db, job: any): Promise<"next" | "d
         stages = setStage(stages, "audit", "running", `Repair round ${result.repairRound ?? 1}: block ${bi + 1} of ${result.blocks.length} · ${queue.length} remaining`);
         await save(admin, job.id, { progress: { ...meta, stages, current: "repair" } });
         let answer: {value: BuiltBlock; issues: string[]};
-        try { answer = await askChecked<BuiltBlock>(admin, job, result, "repair", `repair:block ${bi + 1}:${result.repairRound ?? 1}`, constructSystemPrompt(brain, { first: !!ctxRow.first_program }), repairUserPrompt({ block: result.blocks[bi], blockIndex: bi, issues, setup, athleteCatalog: athlete, libraryCatalog: library, catalogText, equipmentRules: ai.equipment_rules ?? [] }), builtBlockSchema, (v) => blockIssues(v, { weeks: result.blocks[bi].weeks, days: setup.daysPerWeek }));
+        try { answer = await askChecked<BuiltBlock>(admin, job, result, "repair", `repair:block ${bi + 1}:${result.repairRound ?? 1}`, constructSystemPrompt(brain, { first: !!ctxRow.first_program }), repairUserPrompt({ block: result.blocks[bi], blockIndex: bi, issues, setup, athleteCatalog: athlete, libraryCatalog: library, catalogText, equipmentRules: ai.equipment_rules ?? [], previousBlock: (()=>{const match=issues.join(" ").match(/repeats the effective prescriptions of block (\d+)/);return match?result.blocks[Number(match[1])-1]:undefined;})() }), builtBlockSchema, (v) => blockIssues(v, { weeks: result.blocks[bi].weeks, days: setup.daysPerWeek }));
           if (answer.issues.length) throw new Error("Repair did not preserve the required block structure.");
         } catch (e) {
           if (e instanceof WaitingForModel || job.options?.bench) throw e;
