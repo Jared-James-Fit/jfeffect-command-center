@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildGeneratorIntel } from "@/lib/program-intel/intelligence";
-import { adherenceGrid, buildInsights, overviewSparks, sparkPath } from "@/lib/program-intel/insights";
-import { bodybuilder, homeGym, powerlifter } from "./program-intel-scenarios";
+import { adherenceGrid, buildInsights, earlyCalibrationInsight, overviewSparks, sparkPath } from "@/lib/program-intel/insights";
+import { bodybuilder, homeGym, powerlifter, buildRecords, ex } from "./program-intel-scenarios";
 
 describe("insights: one card per underlying issue", () => {
   it("never says the same exercise twice, and ranks risks first", () => {
@@ -61,5 +61,26 @@ describe("overview pictures", () => {
     const sparks = overviewSparks(intel.history, true);
     expect(sparks.length).toBeGreaterThan(0);
     expect(new Set(sparks.map((s) => s.label)).size).toBe(sparks.length);
+  });
+});
+
+
+describe("early current-program calibration", () => {
+  const fixture = (start: string, skip?: (w:number,d:number)=>boolean) => buildRecords({
+    exercises:[ex("press","Dumbbell Bench Press",{primary_muscle_group:"Chest",equipment:"Dumbbell"})],
+    blocks:[{id:"early",name:"Foundation",start,weeks:4,offsets:[0,2,4],skip,days:[0,1,2].map(()=>({title:"Full body",exercises:[{id:"press",sets:3,reps:"8",rpe:"7",load:()=>20,done:()=>8,rpeLog:()=>9}]}))}],
+  });
+  it("surfaces a single review action for repeatable overshooting in the current program", () => {
+    const intel = buildGeneratorIntel(fixture("2026-10-26"));
+    const card = earlyCalibrationInsight(intel)!;
+    expect(card.id).toBe("early-calibration");
+    expect(card.evidence.join(" ")).toContain("Dumbbell Bench Press");
+    expect(card.reviewCurrent).toContain("Preserve completed workouts");
+    expect(buildInsights(intel).filter(i=>i.id===card.id)).toHaveLength(1);
+  });
+  it("does not review a future, expired, or untrained program", () => {
+    for(const rec of [fixture("2026-11-09"),fixture("2026-09-07"),fixture("2026-10-26",()=>true)]) {
+      expect(earlyCalibrationInsight(buildGeneratorIntel(rec))).toBeNull();
+    }
   });
 });
