@@ -881,7 +881,8 @@ function FormRequestCard({ att, mine }: { att: SharedAttachment; mine: boolean }
         .eq("form_id", formId!)
         .in("client_id", clientIds);
       if (att.competition_id !== undefined) {
-        query = att.competition_id ? query.eq("competition_id", att.competition_id) : query.is("competition_id", null);
+        // competition_id exists in the prep-form migration but is not yet in the generated client types.
+        query = att.competition_id ? query.filter("competition_id", "eq", att.competition_id) : query.filter("competition_id", "is", null);
       }
       const { data, error } = await query;
       if (error) throw error;
