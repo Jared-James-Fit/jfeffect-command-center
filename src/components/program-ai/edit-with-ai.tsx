@@ -254,6 +254,8 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
   // pick up a recent unfinished conversation about this program
   useEffect(() => {
     let live = true;
+    setThreadId(null);
+    setResumed(false);
     latest({ data: { target } })
       .then((r) => live && r.threadId && setThreadId(r.threadId))
       .catch(() => undefined)
