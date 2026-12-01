@@ -196,7 +196,7 @@ export async function runProgramAiEdit(admin: Db, editId: string | null): Promis
       }
     }
 
-    if(snap.kind==="client" && snap.blocks.every(b=>!b.visible)) templateNote = "This is an unassigned draft, hidden from the client. Edit only the displayed draft blocks; do not change the athlete’s committed training weekdays, active program, or logged workouts.";
+    if(snap.kind==="client" && snap.blocks.length && snap.blocks.every(b=>!b.visible)) templateNote = "This is an unassigned draft, hidden from the client. Edit only the displayed draft blocks; do not change the athlete’s committed training weekdays, active program, or logged workouts.";
     // the library program's own coaching guide, when the program came from one
     try {
       const guide = await loadProgramGuide(admin, snap, edit.target_kind === "client" ? null : edit.template_id);
