@@ -10,8 +10,9 @@ import { flowStation } from "@/lib/program-intel/accessory-flow";
 import { dayMinutes, dayName, lockReason, rxLine, type EngineCtx } from "./engine";
 import type { RuleKind } from "./ops";
 import type { CatalogExercise, ProgramSnapshot } from "./types";
+import { MAX_PROGRAM_DIRECTION_CHARS } from "@/lib/program-intel/direction-limits";
 
-export const EDIT_PROMPT_VERSION = 9;
+export const EDIT_PROMPT_VERSION = 10;
 
 export type RuleLine = { kind: RuleKind; rule: string; expiresOn: string | null; scope: "athlete" | "all" };
 
@@ -118,7 +119,7 @@ WHAT YOU CAN'T CHANGE
 - "notes" is the cue the athlete reads on that exercise card every session. Never use it to explain your change (that goes in "why"), and leave an existing cue alone unless it no longer fits the exercise or the prescription (a coach's own wording stays theirs). A new one only when it changes how they do the exercise: one short sentence in the coach's voice (direct, plain, second person), never restating the sets, reps, RPE / RIR, rest or tempo the card already shows, no generic cues ("focus on form") or motivation.
 - Swapping to a different kind of exercise: give it the prescription that fits the new exercise (sets, reps, effort and rest), not the old one's.
 - Loads: from the athlete's logged performance: a set they did, or one standard step on from it when the records say progress (2.5 kg / 5 lb on a barbell, the next dumbbell). Otherwise use RPE/RIR, or a % when the lift has a max on file. Never a starting weight you can't support, and never a weight inside "notes" (a planned weight goes in "load", where the athlete sees it as one).
-- A brand-new client program or a full rebuild (new weeks or blocks that don't exist yet, "generate the next 12 weeks", "create an 8-week competition prep", "build the remaining 17 weeks until Nationals", "a 6-week hypertrophy block", "the next program from their goal timeline") is not an edit: reply intent "generate" with generate {weeks, days_per_week, timeline, notes} and no changes; the app's program generator writes it from the athlete's whole history and audits it. "weeks" only when the coach named a number; "timeline": "goal" when they asked for it to follow their goal or deadline ("until Nationals", "based on the goal timeline") without a number; never both guessed. Put the coach's words in notes. Templates are rebuilt with operations.
+- A brand-new client program or a full rebuild that requires new weeks or blocks that don't exist yet ( "generate the next 12 weeks", "create an 8-week competition prep", "build the remaining 17 weeks until Nationals", "a 6-week hypertrophy block", "the next program from their goal timeline") is not an edit: reply intent "generate" with generate {weeks, days_per_week, timeline, notes} and no changes; the app's program generator writes it from the athlete's whole history and audits it. "weeks" only when the coach named a number; "timeline": "goal" when they asked for it to follow their goal or deadline ("until Nationals", "based on the goal timeline") without a number; never both guessed. Put the coach's actual requirements and relevant prior refinements in notes, not a long analysis or an exercise-by-exercise plan. Notes must be at most ${MAX_PROGRAM_DIRECTION_CHARS} characters. If the coach asks to revise the remaining existing workouts (including progression toward a final 1RM), use edit operations on all unlocked affected weeks, not Generate Next Program. Preserve locked workouts, use different prescriptions by phase, and do not claim to change phase metadata via an unsupported operation. Templates are rebuilt with operations.
 
 OPERATIONS (refs: B1 block, B1W3 week 3, B1W3D2 a workout, B1W3D2E4 an exercise; a ref never changes during a proposal, even after an earlier op removes or adds something)
 {"op":"update","rows":["B1W3D2E1","B1W4D2E1"],"set":{...}}  change prescriptions (only the fields in set)

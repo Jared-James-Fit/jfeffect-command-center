@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { NextProgramWorkstation } from "@/components/program-intel/generator/workstation";
+import { MAX_PROGRAM_DIRECTION_CHARS } from "@/lib/program-intel/direction-limits";
 
 type Prefill = { notes?: string; weeks?: number; days?: number; duration?: "goal" };
 
@@ -12,7 +13,7 @@ export const Route = createFileRoute("/_authenticated/admin/client-programs/$cli
       return Number.isInteger(n) && n > 0 ? n : undefined;
     };
     return {
-      notes: typeof s.notes === "string" && s.notes.trim() ? s.notes.slice(0, 2000) : undefined,
+      notes: typeof s.notes === "string" && s.notes.trim() && s.notes.length <= MAX_PROGRAM_DIRECTION_CHARS ? s.notes : undefined,
       weeks: num(s.weeks),
       days: num(s.days),
       duration: s.duration === "goal" ? "goal" : undefined,

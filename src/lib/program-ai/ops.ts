@@ -6,6 +6,7 @@
  */
 import { z } from "zod";
 import { parseDurationInput } from "@/lib/duration";
+import { MAX_PROGRAM_DIRECTION_CHARS } from "@/lib/program-intel/direction-limits";
 
 export const ROW_REF = /^B\d+W\d+D\d+E\d+$/;
 export const DAY_REF = /^B\d+W\d+D\d+$/;
@@ -126,7 +127,7 @@ export const replySchema = z
         weeks: z.coerce.number().int().min(1).max(24).optional(),
         days_per_week: z.coerce.number().int().min(1).max(7).optional(),
         timeline: z.enum(["goal"]).nullish(),
-        notes: text(2000).default(""),
+        notes: text(MAX_PROGRAM_DIRECTION_CHARS).default(""),
       })
       .strict()
       .nullish(),

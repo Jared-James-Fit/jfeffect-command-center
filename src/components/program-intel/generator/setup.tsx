@@ -19,6 +19,7 @@ import { EQUIPMENT_ITEMS, EQUIPMENT_LABEL } from "@/lib/program-intel/equipment"
 import type { GeneratorIntel } from "@/lib/program-intel/intelligence";
 import { blockStructure, horizonFor, setupHorizon, type Conflict, type ExerciseRef, type GenerationSetup, type Redistribution, type SetupField, type Why } from "@/lib/program-intel/recommend";
 import { DEFAULT_PROGRAM_WEEKS, MAX_PROGRAM_WEEKS, type DurationMode } from "@/lib/program-intel/horizon";
+import { MAX_PROGRAM_DIRECTION_CHARS } from "@/lib/program-intel/direction-limits";
 import { BRAIN_LABEL, BRAINS, HYPERTROPHY_BRAINS, STRENGTH_BRAINS, type Brain, type EquipmentItem, type EquipmentProfile } from "@/lib/program-intel/types";
 import { SectionTitle } from "./overview";
 
@@ -306,13 +307,13 @@ export function ProgramNotesCard({ intel, value, edited, onChange }: { intel: Ge
         It follows each note and says how it used it.
       </p>
       {setupSaid && <p className="rounded-lg bg-muted px-2.5 py-1.5 text-[12px]"><span className="font-semibold">They said at setup:</span> "{setupSaid}"</p>}
-      <Textarea value={value} onChange={(e) => onChange(e.target.value)} rows={4} maxLength={2000} className="text-[13px]" placeholder="e.g. Upper / lower with a glute day. She's nervous about barbells: start on machines and teach the squat with a goblet squat." aria-label="Notes & ideas for this program" />
+      <Textarea value={value} onChange={(e) => onChange(e.target.value)} rows={4} maxLength={MAX_PROGRAM_DIRECTION_CHARS} className="text-[13px]" placeholder="e.g. Upper / lower with a glute day. She's nervous about barbells: start on machines and teach the squat with a goblet squat." aria-label="Notes & ideas for this program" />
       <div className="flex flex-wrap gap-1.5">
         {NOTE_IDEAS.filter((idea) => !value.toLowerCase().includes(idea.toLowerCase())).map((idea) => (
           <button key={idea} type="button" onClick={() => add(idea)} className="min-h-8 rounded-full bg-secondary px-2.5 text-[11px] font-semibold text-foreground">+ {idea}</button>
         ))}
       </div>
-      <div className="text-right text-[10px] text-muted-foreground">{value.length} / 2000</div>
+      <div className="text-right text-[10px] text-muted-foreground">{value.length} / {MAX_PROGRAM_DIRECTION_CHARS}</div>
     </Card>
   );
 }
