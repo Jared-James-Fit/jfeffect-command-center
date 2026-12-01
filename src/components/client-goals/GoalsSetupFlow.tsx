@@ -304,7 +304,7 @@ export function GoalsSetupFlow({ clientId, onComplete, compact, nutritionOnly = 
         {activeStepIndex(step) === 3 && (
           <LifestyleStep preview={preview} clientId={clientId} requireEmployment={!row?.completed_at} onReady={setLifestyleReady} onSkip={() => void saveAndAdvance()} />
         )}
-        {activeStepIndex(step) === 4 && <EquipmentStep value={local} setField={setField} />}
+        {activeStepIndex(step) === 4 && <EquipmentStep key={clientId} value={local} setField={setField} />}
         {activeStepIndex(step) === 5 && <NutritionStep value={local} setField={setField} />}
         {activeStepIndex(step) === 6 && <InjuriesStep value={local} setField={setField} />}
         {activeStepIndex(step) === 7 && <FinalStep value={local} setField={setField} />}
@@ -736,11 +736,36 @@ function handleEquipmentChange(
 }
 
 /* ---------- Step 4: Gym & equipment ---------- */
+// Keep transient text (including a blank or duplicate name while editing) in
+// the input, without replacing or losing the location's saved equipment.
+function LocationNameInput({ name, onRename }: { name: string; onRename: (name: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <Input
+      value={draft ?? name}
+      onChange={(e) => {
+        const next = e.target.value;
+        setDraft(next);
+        onRename(next.trim());
+      }}
+      onBlur={() => setDraft(null)}
+      autoComplete="off"
+      placeholder="Location name (e.g. Home, Hotel gym)"
+      className="font-medium"
+    />
+  );
+}
+
 function EquipmentStep({ value, setField }: StepProps) {
   const kind = classifyLocation(value.training_location);
   const multiLoc = kind === "multi";
   const byLoc = (value.equipment_by_location as Record<string, string[]>) ?? {};
   const locKeys = Object.keys(byLoc);
+  // Location names are storage keys, not React identities. Keep a separate
+  // identity for each row throughout edits so the keyboard/caret stay put.
+  const [locationIds, setLocationIds] = useState(() => new Map<string, string>());
+  const nextLocationId = useRef(0);
+  const locationId = (name: string) => locationIds.get(name) ?? `saved:${name}`;
   const [showAll, setShowAll] = useState(false);
 
   const eq = value.equipment ?? [];
@@ -762,11 +787,18 @@ function EquipmentStep({ value, setField }: StepProps) {
   };
 
   const renameLoc = (oldKey: string, newKey: string) => {
-    if (!newKey.trim() || newKey === oldKey) return;
-    const next = { ...byLoc };
-    next[newKey] = next[oldKey] ?? [];
-    delete next[oldKey];
-    setField("equipment_by_location", next);
+    if (!newKey || newKey === oldKey || Object.prototype.hasOwnProperty.call(byLoc, newKey)) return;
+    const id = locationId(oldKey);
+    setLocationIds((prev) => {
+      const next = new Map(prev);
+      next.delete(oldKey);
+      next.set(newKey, id);
+      return next;
+    });
+    // Replace the entry in place rather than deleting and appending it.
+    setField("equipment_by_location", Object.fromEntries(
+      Object.entries(byLoc).map(([key, equipment]) => [key === oldKey ? newKey : key, equipment]),
+    ));
   };
   const setLocEquip = (k: string, eq: string[]) => {
     setField("equipment_by_location", { ...byLoc, [k]: eq });
@@ -774,11 +806,18 @@ function EquipmentStep({ value, setField }: StepProps) {
   const addLoc = () => {
     let i = 1;
     let name = "Location 1";
-    while (byLoc[name]) { i++; name = `Location ${i}`; }
+    while (Object.prototype.hasOwnProperty.call(byLoc, name)) { i++; name = `Location ${i}`; }
+    const id = `new:${nextLocationId.current++}`;
+    setLocationIds((prev) => new Map(prev).set(name, id));
     setField("equipment_by_location", { ...byLoc, [name]: [] });
   };
   const removeLoc = (k: string) => {
     const next = { ...byLoc }; delete next[k];
+    setLocationIds((prev) => {
+      const ids = new Map(prev);
+      ids.delete(k);
+      return ids;
+    });
     setField("equipment_by_location", next);
   };
 
@@ -900,14 +939,9 @@ function EquipmentStep({ value, setField }: StepProps) {
           )}
           <div className="space-y-4">
             {locKeys.map((k) => (
-              <Card key={k} className="space-y-3 p-3">
+              <Card key={locationId(k)} className="space-y-3 p-3">
                 <div className="flex items-center gap-2">
-                  <Input
-                    value={k}
-                    onChange={(e) => renameLoc(k, e.target.value)}
-                    placeholder="Location name (e.g. Home, Hotel gym)"
-                    className="font-medium"
-                  />
+                  <LocationNameInput name={k} onRename={(name) => renameLoc(k, name)} />
                   <Button size="icon" variant="ghost" onClick={() => removeLoc(k)} aria-label="Remove location">
                     <Trash2 className="h-4 w-4" />
                   </Button>
