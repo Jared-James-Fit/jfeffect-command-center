@@ -36,6 +36,7 @@ import { assignIntelDraftFn, discardIntelDraftFn, queueIntelJobFn, programIntelA
 import { generatedProgramOutcomes } from "@/lib/program-intel/outcomes";
 import { blockStructure, findConflicts, horizonFor, redistribution, setupHorizon, type GenerationSetup, type SetupField } from "@/lib/program-intel/recommend";
 import { DEFAULT_PROGRAM_WEEKS, MAX_PROGRAM_WEEKS } from "@/lib/program-intel/horizon";
+import { MAX_PROGRAM_DIRECTION_CHARS } from "@/lib/program-intel/direction-limits";
 import type { Strategy } from "@/lib/program-intel/generator-schemas";
 import type { Brain } from "@/lib/program-intel/types";
 import { useBrainOverride, useGeneratorIntel, useIntelJobs, useIntelRecords, useJobContext, useObservations, useSaveEquipmentProfile, useSaveLongTermGoal, type IntelJob } from "../use-program-intel";
@@ -181,7 +182,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
   useEffect(() => {
     if (prefilled.current || !setup || !intel || !prefill) return;
     prefilled.current = true;
-    if (prefill.notes?.trim()) change("coachNotes", prefill.notes.trim().slice(0, 2000));
+    if (prefill.notes?.trim()) change("coachNotes", prefill.notes.trim());
     // "Create the next program based on the goal timeline" / "Build the remaining 17 weeks until Nationals" / "a 6-week block"
     if (prefill.duration === "goal") {
       change("durationMode", "goal");
@@ -199,7 +200,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
     if (draftLoaded.current || !setup || !intel || prefill?.notes) return;
     draftLoaded.current = true;
     const d = readDirectionDraft(clientId);
-    if (d.trim() && !setup.coachNotes.trim()) change("coachNotes", d.slice(0, 2000));
+    if (d.trim() && !setup.coachNotes.trim()) change("coachNotes", d);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setup, intel]);
   const setBrain = (b: Brain) => {
@@ -241,7 +242,12 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
     if (!setup) return;
     const t = setup.coachNotes.trim();
     if (t.includes(line)) return;
-    change("coachNotes", (t ? `${t}\n${line}` : line).slice(0, 2000));
+    const next = t ? `${t}\n${line}` : line;
+    if (next.length > MAX_PROGRAM_DIRECTION_CHARS) {
+      toast.error("Instructions are too long to add this item. Edit the existing notes first.");
+      return;
+    }
+    change("coachNotes", next);
     toast.success("Added to your instructions");
   };
   const all = jobs.data ?? [];

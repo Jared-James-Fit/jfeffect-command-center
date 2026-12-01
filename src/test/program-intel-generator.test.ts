@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { parseReply } from "@/lib/program-ai/ops";
+import { MAX_PROGRAM_DIRECTION_CHARS } from "@/lib/program-intel/direction-limits";
 import { auditProgram, heavyClashes, maxRepsAt, unsupportedTokens } from "@/lib/program-intel/audit";
 import { buildBrief } from "@/lib/program-intel/brief";
 import { missingEquipment, requirementsOf } from "@/lib/program-intel/equipment";
@@ -658,5 +660,25 @@ describe("a strategy with empty parts goes back with its retry (blind grading, N
       weekly_layout: [1, 2].map((d) => ({ day: d, title: `Day ${d}`, focus: "Full body", primary: ["Competition Squat"], notes: "" })),
     });
     expect(strategyGaps(full)).toEqual([]);
+  });
+});
+
+
+describe("Cleo long program direction handoff", () => {
+  const setup = buildGeneratorIntel(homeGym()).recommendation.setup;
+  const notes = "Accumulation: build volume and technique. Strength: increase specificity. ".repeat(70) + "Final week: taper and test a 1RM only when readiness permits.";
+  it("preserves the entire direction through reply validation and generator setup", () => {
+    expect(notes.length).toBeGreaterThan(2000);
+    const reply = parseReply(JSON.stringify({ intent: "generate", generate: { weeks: 12, days_per_week: 4, notes } }));
+    expect(reply.ok).toBe(true);
+    if (!reply.ok) throw Error(reply.error);
+    expect(reply.value.generate?.notes).toBe(notes);
+    expect(setupSchema.parse({ ...setup, coachNotes: reply.value.generate?.notes }).coachNotes).toBe(notes);
+  });
+  it("keeps validation for invalid durations, prescriptions, and excessive direction", () => {
+    expect(parseReply(JSON.stringify({ intent: "generate", generate: { weeks: 99, notes } })).ok).toBe(false);
+    expect(parseReply(JSON.stringify({ intent: "generate", generate: { notes: "x".repeat(MAX_PROGRAM_DIRECTION_CHARS + 1) } })).ok).toBe(false);
+    expect(setupSchema.safeParse({ ...setup, coachNotes: "x".repeat(MAX_PROGRAM_DIRECTION_CHARS + 1) }).success).toBe(false);
+    expect(parseReply(JSON.stringify({ intent: "edit", changes: [{ id: "c1", title: "Unsafe edit", basis: "requested", ops: [{ op: "update", rows: ["B1W1D1E1"], set: { sets: 999 } }] }] })).ok).toBe(false);
   });
 });
