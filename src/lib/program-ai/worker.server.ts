@@ -299,7 +299,7 @@ export async function runProgramAiEdit(admin: Db, editId: string | null): Promis
     // 4. ask, check, fix
     await stage(admin, edit.id, "Thinking it through");
     const started = Date.now();
-    let reply: EditReply | null = internal ? (await import("./internal-edit")).internalProgramReply({instruction:edit.instruction,snap,catalog:catalog.filter(e=>!meta.get(e.id)?.archived),equipment,hasRestrictions:hasRestrictions || rules.length > 0}) : null;
+    let reply: EditReply | null = internal ? (await import("./internal-edit")).internalProgramReply({instruction:edit.instruction,snap,catalog:catalog.filter(e=>!meta.get(e.id)?.archived),equipment,hasRestrictions:hasRestrictions || rules.some(r=>r.kind==="hard_constraint"||r.kind==="temporary_restriction")}) : null;
     let model = internal ? "internal" : "";
     let prompt = user;
     for (let call = 1; !internal && call <= MAX_CALLS; call++) {
