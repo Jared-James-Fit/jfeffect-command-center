@@ -5,7 +5,7 @@
  * week with every prescription. Preview & edit opens the program editor;
  * nothing reaches the client until Assign.
  */
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, CalendarCheck, FileSearch, Loader2, Pencil, RotateCcw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import type { BuiltProgram, Strategy } from "@/lib/program-intel/generator-schemas";
 import { fmtRx, rxForWeek } from "@/lib/program-intel/program-view";
 import { withoutFixedLoads } from "@/lib/program-intel/loading";
-import { BRAIN_LABEL } from "@/lib/program-intel/types";
+import { BRAIN_LABEL, type IntelRecords } from "@/lib/program-intel/types";
 import { addDays, assignChecks, mondayOnOrAfter, weekOf } from "@/lib/program-intel/horizon";
 import type { IntelJob } from "../use-program-intel";
 import { SectionTitle, StatusIcon } from "./overview";
@@ -187,6 +187,50 @@ export function ProgramWeeks({ program, sessions, unmatched }: { program: BuiltP
   );
 }
 
+/** Assigned programs are live records, never the immutable generator snapshot. */
+export function savedProgramBlocks(records:IntelRecords, blockIds:string[]) {
+  const names=new Map(records.exercises.map(e=>[e.id,e.name]));
+  const completed=new Set(records.completions.filter(c=>c.completed_at).map(c=>c.day_id));
+  const rowsByDay=new Map<string,IntelRecords["rows"]>();
+  for(const r of records.rows) {const a=rowsByDay.get(r.day_id)??[];a.push(r);rowsByDay.set(r.day_id,a);}
+  const setBlocksByRow=new Map<string,IntelRecords["setBlocks"]>();
+  for(const b of records.setBlocks) {const a=setBlocksByRow.get(b.row_id)??[];a.push(b);setBlocksByRow.set(b.row_id,a);}
+  return blockIds.flatMap(id=>{
+    const b=records.blocks.find(b=>b.id===id && !b.archived);
+    if(!b) return [];
+    return [{...b,weeksSaved:records.weeks.filter(w=>w.block_id===id).sort((a,b)=>a.week_index-b.week_index).map(w=>({...w,daysSaved:records.days.filter(d=>d.week_id===w.id).sort((a,b)=>a.day_index-b.day_index).map(d=>({...d,completed:completed.has(d.id),rowsSaved:[...(rowsByDay.get(d.id)??[])].sort((a,b)=>(a.sort_order??0)-(b.sort_order??0)).map(r=>({...r,name:r.exercise_name_override || (r.exercise_id?names.get(r.exercise_id):null) || "Exercise",setBlocks:[...(setBlocksByRow.get(r.id)??[])].sort((a,b)=>(a.sort_order??0)-(b.sort_order??0))}))}))}))}];
+  });
+}
+function savedPrescription(r:{sets:number|null;reps_text:string|null;rpe:string|null;rir:string|null;percentage?:number|null;duration_seconds?:number|null;load_kg?:number|null;load_lb?:number|null;load_unit?:string|null}) {
+  const reps=r.duration_seconds!=null ? Math.round(r.duration_seconds/60*10)/10+" min" : r.reps_text;
+  const work=[r.sets!=null?r.sets+" ×":null,reps].filter(Boolean).join(" ");
+  const load=r.load_unit==="lb"&&r.load_lb!=null?r.load_lb+" lb":r.load_kg!=null?r.load_kg+" kg":r.load_lb!=null?r.load_lb+" lb":null;
+  return [work,r.rpe?"@"+r.rpe+" RPE":r.rir?r.rir+" RIR":null,r.percentage!=null?r.percentage+"%":null,load].filter(Boolean).join(" · ")||"—";
+}
+function SavedProgramWeeks({records,blockIds}:{records:IntelRecords;blockIds:string[]}) {
+  const blocks=useMemo(()=>savedProgramBlocks(records,blockIds),[records,blockIds]);
+  const [blockId,setBlockId]=useState<string|null>(null);
+  const [weekId,setWeekId]=useState<string|null>(null);
+  const block=blocks.find(b=>b.id===blockId)??blocks[0];
+  const week=block?.weeksSaved.find(w=>w.id===weekId)??block?.weeksSaved[0];
+  if(!block) return <p className="text-xs text-muted-foreground">Saved blocks are unavailable. Open the program to check its current state.</p>;
+  return <div className="space-y-2" data-testid="gen-saved-program-weeks">
+    {blocks.length>1&&<div className="flex gap-1 overflow-x-auto">{blocks.map((b,i)=><button key={b.id} type="button" onClick={()=>{setBlockId(b.id);setWeekId(null);}} className={cn("h-8 shrink-0 rounded-full px-3 text-[11px] font-bold",b.id===block.id?"bg-foreground text-background":"bg-secondary text-muted-foreground")}>{i+1}. {b.name??"Block"}</button>)}</div>}
+    <div className="flex items-center justify-between gap-2 text-xs"><span><b>{block.name??"Block"}</b> · {block.weeksSaved.length} weeks</span><Link className="shrink-0 text-primary underline-offset-2 hover:underline" to="/admin/blocks/$blockId" params={{blockId:block.id}}>Open block</Link></div>
+    <div className="flex gap-1 overflow-x-auto" role="tablist" aria-label="Saved week">{block.weeksSaved.map(w=><button key={w.id} type="button" role="tab" aria-selected={w.id===week?.id} onClick={()=>setWeekId(w.id)} className={cn("h-9 shrink-0 rounded-xl px-3 text-[11px] font-bold",w.id===week?.id?"bg-primary text-primary-foreground":"bg-secondary text-muted-foreground")}>W{w.week_index}{w.phase&&<span className="block text-[9px]">{w.phase}</span>}</button>)}</div>
+    {week?.daysSaved.map(d=><div key={d.id} className="rounded-xl bg-secondary/40 p-2.5">
+      <div className="flex justify-between gap-2 text-[13px] font-bold"><span>Day {d.day_index}: {d.title??"Workout"}</span>{d.completed&&<span className="text-xs font-medium text-success">Completed</span>}</div>
+      {d.focus&&<p className="text-[11px] text-muted-foreground">{d.focus}</p>}
+      <ol className="mt-1.5 space-y-1.5">{d.rowsSaved.map(r=><li key={r.id} className="rounded-lg bg-background p-2 text-xs">
+        <div className="flex justify-between gap-2"><span className="font-bold">{r.name}</span><span className="text-right font-bold tabular-nums">{savedPrescription(r)}</span></div>
+        {r.setBlocks.map(b=><div key={b.id} className="text-[11px] text-muted-foreground">{b.label||b.block_type||"Set block"}: {savedPrescription(b)}</div>)}
+        <div className="text-[11px] text-muted-foreground">{[r.rest_seconds!=null?"rest "+Math.floor(r.rest_seconds/60)+":"+String(r.rest_seconds%60).padStart(2,"0"):null,r.tempo?"tempo "+r.tempo:null,r.purpose_label].filter(Boolean).join(" · ")}</div>
+        {r.notes&&<div className="text-[11px] text-muted-foreground">{r.notes}</div>}
+      </li>)}</ol>
+    </div>)}
+  </div>;
+}
+
 export function DraftView({
   job,
   today,
@@ -196,6 +240,7 @@ export function DraftView({
   onInspect,
   onRename,
   onImproveDraft,
+  records,
   plan,
 }: {
   job: IntelJob;
@@ -206,6 +251,7 @@ export function DraftView({
   /** Rename the program (its draft and, once assigned, what the athlete reads); resolves true when saved. */
   onRename?: (name: string) => Promise<boolean>;
   onImproveDraft?: (blockId:string,title:string)=>void;
+  records?: IntelRecords;
   /** The run's inspector: the admin's only (undefined hides it and the model name). */
   onInspect?: () => void;
   /** Where the next program goes: its planned start, when the current one ends, and the deadline on file. */
@@ -267,15 +313,15 @@ export function DraftView({
         </div>
         {onInspect && <Button size="sm" variant="ghost" className="h-8 shrink-0 px-2 text-[11px]" onClick={onInspect} data-testid="gen-inspect"><FileSearch className="mr-1 h-3.5 w-3.5" /> Context</Button>}
       </div>
-      {audit && !editedDraft && <Scorecard audit={audit} restrictionReview={job.result?.restrictionReview === true} />}
+      {job.status !== "assigned" && audit && !editedDraft && <Scorecard audit={audit} restrictionReview={job.result?.restrictionReview === true} />}
       {editedDraft && <p className="rounded-lg border border-amber-500/40 p-3 text-xs text-muted-foreground">This program was edited after generation. The original scorecard and week-by-week snapshot are no longer current. Open the saved blocks to review the revised prescriptions before assigning.</p>}
-      {!editedDraft && unmatched.length > 0 && (
+      {job.status !== "assigned" && !editedDraft && unmatched.length > 0 && (
         <div className="flex gap-1.5 rounded-xl bg-amber-500/10 p-2.5 text-xs text-amber-800 dark:text-amber-200">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <span><b>{unmatched.length} not in your library:</b> {unmatched.join(", ")}. In the draft by name only; pick the library exercise in the editor. No exercise was created.</span>
         </div>
       )}
-      {strategy && (
+      {strategy && job.status !== "assigned" && (
         <details className="rounded-xl bg-secondary/30 p-2.5">
           <summary className="cursor-pointer select-none text-[13px] font-bold">Strategy and decisions ({strategy.decisions.length})</summary>
           <div className="mt-2 space-y-3">
@@ -285,7 +331,7 @@ export function DraftView({
           </div>
         </details>
       )}
-      {!editedDraft && <div>
+      {job.status === "assigned" ? <div className="space-y-2"><SectionTitle hint="current saved prescriptions">Assigned program</SectionTitle>{records ? <SavedProgramWeeks records={records} blockIds={blockIds} /> : <p className="text-xs text-muted-foreground">Open the saved program for the latest prescriptions.</p>}</div> : !editedDraft && <div>
         <SectionTitle hint="every week, every workout">The program</SectionTitle>
         <div className="mt-2"><ProgramWeeks program={program} sessions={audit?.sessions} unmatched={unmatched} /></div>
       </div>}
