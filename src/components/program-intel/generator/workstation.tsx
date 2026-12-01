@@ -105,7 +105,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
   const [inspecting, setInspecting] = useState<IntelJob | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
   // Adjust program on the program they're on now (the instructions box's "change the current program")
-  const [adjust, setAdjust] = useState<string | null>(null);
+  const [adjust, setAdjust] = useState<{blockId:string;text:string}|null>(null);
   const [draftAdjust, setDraftAdjust] = useState<{blockId:string;title:string}|null>(null);
   const [reportOpen, setReportOpen] = useState(() => !!reportSearch && reportSearch.tab !== "summary");
   const generateRef = useRef<HTMLElement | null>(null);
@@ -342,7 +342,10 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
   const running = (j: IntelJob | null) => !!j && (j.status === "pending" || j.status === "running");
   const busyRun = running(activeGenerate) || running(activeStrategy);
   // where the generate step stands: setup → (strategy) → build → review → assigned
-  const currentEditBlockId = intel?.prevRec?.blocks.find(b=>b.client_visible!==false && !b.archived && b.start_date && b.start_date<=intel.ctx.today && (!b.end_date || b.end_date>=intel.ctx.today))?.id ?? intel?.prevRec?.blocks.find(b=>b.client_visible!==false && !b.archived && b.start_date && b.start_date>intel.ctx.today)?.id;
+  const editToday = intel?.ctx.today ?? "";
+  const assignedBlocks = intel?.prevRec?.blocks.filter(b=>b.client_visible!==false && !b.archived && b.start_date && !/draft|archived|completed/i.test(b.status??"")) ?? [];
+  const currentEditBlockId = assignedBlocks.find(b=>b.start_date!<=editToday && (!b.end_date || b.end_date>=editToday))?.id ?? assignedBlocks.find(b=>b.start_date!>editToday)?.id;
+  const openCurrentEdit = currentEditBlockId ? (text:string)=>setAdjust({blockId:currentEditBlockId,text}) : undefined;
   const stage: "setup" | "strategy" | "building" | "review" = activeGenerate?.status === "ready" ? "review" : activeGenerate ? "building" : activeStrategy ? "strategy" : "setup";
   const STEPS: Array<[typeof stage, string]> = [["setup", "Set up"], ["strategy", "Strategy"], ["building", "Build"], ["review", "Review"]];
   const stepAt = STEPS.findIndex(([k]) => k === stage);
@@ -441,7 +444,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
               clientId={clientId}
               value={setup.coachNotes}
               onChange={(v) => change("coachNotes", v)}
-              onAdjustCurrent={currentEditBlockId ? setAdjust : undefined}
+              onAdjustCurrent={openCurrentEdit}
               send={stage === "setup" ? { action: null, label: "", hint: useInternalFirst ? "Builds a starter draft from saved goals, schedule and equipment without external AI. Review the draft and your notes before assigning. For AI drafting, the client must allow it in Account → Privacy & data." : useHistory ? "Uses the previous program and logged results internally. Notes and restrictions are for your review, not AI instructions. Any restrictions require review before assignment." : recordAccessLimited ? "Client AI permission is unavailable. Ask the client to check Account → Privacy & data, then refresh access." : "Review the finished draft before assigning." } : sendInfo}
               primary={stage === "setup" ? { label: useHistory ? "Generate internal draft" : intel.firstProgram ? "Generate first program" : "Generate next program", disabled: buildDisabled, onClick: buildNext } : undefined}
               options={stage === "setup" ? (
@@ -497,6 +500,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
                   plan={assignPlan} onAssign={(startDate, ack, allowOverlap) => run(() => assign({ data: { jobId: activeGenerate.id, startDate, acknowledgeAudit: ack, allowOverlap } }), "Assigned to the client")}
                   onDiscard={() => run(() => discard({ data: { jobId: activeGenerate.id } }), "Draft discarded")}
                   onRename={renameProgram(activeGenerate.id)}
+                  onImproveDraft={(blockId,title)=>setDraftAdjust({blockId,title})}
                 />
               )}
               {activeStrategy && (running(activeStrategy) || activeStrategy.status === "error") && (
@@ -531,7 +535,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
 
 
             <AthleteSnapshot intel={intel} />
-            <InsightList insights={insights} onAdd={addToNotes} onReviewCurrent={currentEditBlockId ? setAdjust : undefined} notes={setup.coachNotes} extra={<OutcomesCard clientId={clientId} outcomes={outcomes} recordedKeys={recordedKeys} />} />
+            <InsightList insights={insights} onAdd={addToNotes} onReviewCurrent={openCurrentEdit} notes={setup.coachNotes} extra={<OutcomesCard clientId={clientId} outcomes={outcomes} recordedKeys={recordedKeys} />} />
 
             {/* Evidence: the detailed reads and the full report, mounted only when opened */}
             <section className="rounded-2xl border border-border bg-card" data-workflow-section="evidence">
@@ -569,8 +573,8 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
               <AdvancedControls intel={intel} setup={setup} edited={edited} onChange={change} />
               <ConflictsCard conflicts={conflicts} />
             </SetupSheet>
-            {adjust != null && currentEditBlockId && (
-              <EditWithAiSheet key={currentEditBlockId} open onOpenChange={(o) => { if (!o) setAdjust(null); }} target={{ kind: "client", clientId, focusBlockId: currentEditBlockId }} title={name ? name + " · assigned program" : "Current program"} initialText={adjust} onApplied={refresh} />
+            {adjust != null && (
+              <EditWithAiSheet key={adjust.blockId} open onOpenChange={(o) => { if (!o) setAdjust(null); }} target={{ kind: "client", clientId, focusBlockId: adjust.blockId }} title={name ? name + " · assigned program" : "Current program"} initialText={adjust.text} onApplied={refresh} />
             )}
             {draftAdjust && (
               <EditWithAiSheet key={draftAdjust.blockId} open onOpenChange={(o)=>{if(!o)setDraftAdjust(null);}} target={{kind:"client",clientId,focusBlockId:draftAdjust.blockId}} title={draftAdjust.title+" · unassigned draft"} initialText="" onApplied={refresh} />
