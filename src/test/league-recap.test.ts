@@ -49,19 +49,17 @@ describe("monthly league recap", () => {
     expect(header).toContain('k === "rankings" && pendingRecap && !on');
     expect(header).toContain("data-recap-pending");
   });
-  it("shows one tappable contextual nudge without clearing the account reminder", () => {
+  it("keeps the tappable callout visible across visits until the account reminder clears", () => {
     const header = readFileSync("src/components/community/crew-header.tsx", "utf8");
     const feed = readFileSync("src/components/community/community-screen.tsx", "utf8");
     expect(header).toContain("View your monthly results");
     expect(header).toContain("data-recap-rankings-callout");
     expect(header).toContain('onOpen={() => onPick("rankings")}');
-    expect(header).toContain("RECAP_CALLOUT_MS = 5000");
-    expect(header).toContain("document.hidden");
-    expect(header).toContain('[role="dialog"]');
-    expect(header).toContain("localStorage.setItem(storageKey");
-    expect(header).not.toContain("markFeatureSeen");
-    expect(header).toContain('pendingRecap && tab !== "rankings" && recapNudgeKey');
-    expect(feed).toContain("jf:rankings-recap-nudge:${portalUserId}:${previousLeagueMonth()}");
+    const callout = header.slice(header.indexOf("function RankingsRecapCallout"));
+    expect(callout).not.toMatch(/localStorage|sessionStorage|setTimeout|setInterval|shownRecapCallouts|RECAP_CALLOUT_MS|recapNudgeKey|markFeatureSeen/);
+    expect(header).toContain('pendingRecap && tab !== "rankings" && (');
+    expect(feed).not.toContain("jf:rankings-recap-nudge");
+    expect(feed).toContain("pendingRecap={pendingRecap}");
     expect(feed).toContain('allowCenterOverflow={pendingRecap && scope.kind === "feed"}');
   });
   it("names months and ranks", () => {

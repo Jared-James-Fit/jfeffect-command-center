@@ -154,39 +154,10 @@ function warmRankingsMusic() {
   void import("@/components/community/rankings-music").then((m) => m.warmRankingsMusicIfOn(), () => {});
 }
 
-const shownRecapCallouts = new Set<string>();
-const RECAP_CALLOUT_MS = 5000;
-
-/** A one-time contextual nudge. Only the Rankings visit clears the account reminder. */
-function RankingsRecapCallout({ storageKey, onOpen }: { storageKey: string; onOpen: () => void }) {
-  const [visible, setVisible] = useState(false);
-  useEffect(() => {
-    if (shownRecapCallouts.has(storageKey)) return;
-    try { if (localStorage.getItem(storageKey)) return; } catch { /* storage unavailable */ }
-    let visibleSince: number | null = null;
-    const started = Date.now();
-    const tick = () => {
-      const busy = document.hidden || document.documentElement.hasAttribute("data-clip-held") ||
-        !!document.querySelector('[role="dialog"], [role="alertdialog"], [data-vaul-drawer]');
-      if (busy || Date.now() - started < 2000) {
-        visibleSince = null;
-        setVisible(false);
-        return;
-      }
-      visibleSince ??= Date.now();
-      if (Date.now() - visibleSince >= RECAP_CALLOUT_MS) {
-        shownRecapCallouts.add(storageKey);
-        try { localStorage.setItem(storageKey, "1"); } catch { /* storage unavailable */ }
-        setVisible(false);
-        window.clearInterval(timer);
-        return;
-      }
-      setVisible(true);
-    };
-    const timer = window.setInterval(tick, 250);
-    return () => window.clearInterval(timer);
-  }, [storageKey]);
-  if (!visible) return null;
+/** The callout and dot use the same account reminder. Never expire or
+ * suppress the callout locally; an actual Rankings visit is the only ack.
+ * Dialogs and full-screen clip playback already cover/hide the Crew bar. */
+function RankingsRecapCallout({ onOpen }: { onOpen: () => void }) {
   return (
     <button
       type="button"
@@ -203,13 +174,12 @@ function RankingsRecapCallout({ storageKey, onOpen }: { storageKey: string; onOp
   );
 }
 
-export function CrewFeedTabs({ tab, onPick, compact = false, pendingRecap = false, recapNudgeKey }: {
+export function CrewFeedTabs({ tab, onPick, compact = false, pendingRecap = false }: {
   tab: CrewTab;
   onPick: (t: CrewTab) => void;
   /** Two buttons on the left (the coach's + and Manage): a size smaller, so all three still fit. */
   compact?: boolean;
   pendingRecap?: boolean;
-  recapNudgeKey?: string;
 }) {
   return (
     <div className="relative">
@@ -254,8 +224,8 @@ export function CrewFeedTabs({ tab, onPick, compact = false, pendingRecap = fals
         );
       })}
     </div>
-    {pendingRecap && tab !== "rankings" && recapNudgeKey && (
-      <RankingsRecapCallout key={recapNudgeKey} storageKey={recapNudgeKey} onOpen={() => onPick("rankings")} />
+    {pendingRecap && tab !== "rankings" && (
+      <RankingsRecapCallout onOpen={() => onPick("rankings")} />
     )}
     </div>
   );
