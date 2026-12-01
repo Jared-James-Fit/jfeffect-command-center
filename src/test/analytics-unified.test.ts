@@ -53,8 +53,8 @@ describe("one analytics experience for the coach and the athlete", () => {
     expect(map).toContain("data-muscle-sheet");
     expect(map).not.toContain("Least trained priority");
     expect(map).toContain("Muscles trained");
-    expect(map).toContain("r.cam.yaw += dx * 0.012");
-    expect(map).toContain("r.cam.zoom = Math.max(1, Math.min(3.2");
+    expect(map).toContain("r.cam = dragCamera(");
+    expect(map).toContain("r.cam = zoomCamera(");
     expect(map).toContain("data-analytics-recovery-reports");
     const calendar=read("src/components/analytics/performance-calendar.tsx");
     expect(calendar).toContain("Previous month");

@@ -41,6 +41,7 @@ import { Segmented } from "@/components/analytics/viz";
 import { InfoTip } from "@/components/analytics/info-tip";
 import { claimGesture, heldByOther, isBackEdge, onGestureReset, releaseGesture } from "@/lib/gesture-arena";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { dragCamera, zoomCamera, midpoint, distance, PAN_ZOOM, type CameraState, type DragMode, type Point } from "@/lib/body3d/camera";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 
@@ -544,8 +545,7 @@ const FOCUS_CAM: Record<BodyFocus, { zoom: number; panY: number; pitch: number }
 };
 const FOCUS_LABEL: Record<BodyFocus, string> = { full: "Body", head: "Head", hands: "Hands", feet: "Feet" };
 const SNAP_YAW: Record<ViewSnap, number> = { front: 0.22, side: Math.PI / 2, back: Math.PI };
-/** Past this zoom a vertical drag moves the body instead of scrolling the page. */
-const PAN_ZOOM = 1.15;
+
 
 /**
  * The 3D body (2D where WebGL2 isn't there), coloured by `colorOf`. Shared by
@@ -561,7 +561,7 @@ export function BodyView({
   onList,
   preview = false,
   heightClass,
-  ariaLabel = "Body coloured by the selected mode. Drag to turn, pinch to zoom, tap a muscle for details.",
+  ariaLabel = "Body coloured by the selected mode. Drag to rotate or pan, pinch to zoom, tap a muscle for details.",
   marks,
   focusAreas = false,
   compactControls = false,
@@ -599,8 +599,9 @@ export function BodyView({
   const [pulseView,setPulseView]=useState<ViewKey>("front");
   const markSignature=JSON.stringify(marks??[]);
   const pulseMark=useMemo(()=>pulseMarkFor(JSON.parse(markSignature) as BodyMark[],pulseView),[markSignature,pulseView]);
-  // zoomed in, a drag up or down moves the body (it owns both directions); at full size up and
-  // down scroll the page and only sideways turns it (gesture arena)
+  // The interactive canvas owns both axes; scroll the surrounding page outside it.
+  const [dragMode, setDragMode] = useState<DragMode>("auto");
+  const [expanded,setExpanded]=useState(false);
   const [zoomed, setZoomed] = useState(false);
   const syncZoomed = useCallback(() => {
     const r = rendRef.current;
@@ -624,7 +625,7 @@ export function BodyView({
           const mesh = bodyMesh();
           if (cancelled || !canvasRef.current) return;
           const r = new BodyRenderer(canvasRef.current, mesh);
-          r.cam = { yaw: reduced || preview ? SNAP_YAW.front : -0.7, pitch: 0.04, zoom: 1, panY: 0 };
+          r.cam = { yaw: reduced || preview ? SNAP_YAW.front : -0.7, pitch: 0.04, zoom: 1, panX: 0, panY: 0 };
           rendRef.current = r;
           setMode3d("3d");
         } catch {
@@ -706,10 +707,11 @@ export function BodyView({
 
   // a first, gentle turn into the three-quarter view (none with reduced motion)
   const animateTo = useCallback(
-    (target: Partial<{ yaw: number; zoom: number; panY: number; pitch: number }>, ms = 650) => {
+    (target: Partial<CameraState>, ms = 650) => {
       const r = rendRef.current;
       if (!r) return;
-      if (animRef.current) cancelAnimationFrame(animRef.current);
+      if (animRef.current != null) cancelAnimationFrame(animRef.current);
+      animRef.current = null;
       const from = { ...r.cam };
       // the short way round
       let ty = target.yaw ?? from.yaw;
@@ -730,11 +732,12 @@ export function BodyView({
           yaw: from.yaw + (to.yaw - from.yaw) * e,
           pitch: from.pitch + (to.pitch - from.pitch) * e,
           zoom: from.zoom + (to.zoom - from.zoom) * e,
+          panX: from.panX + (to.panX - from.panX) * e,
           panY: from.panY + (to.panY - from.panY) * e,
         };
         draw();
         if (k < 1) animRef.current = requestAnimationFrame(step);
-        else syncZoomed();
+        else { animRef.current = null; syncZoomed(); }
       };
       animRef.current = requestAnimationFrame(step);
     },
@@ -751,85 +754,82 @@ export function BodyView({
     return () => ro.disconnect();
   }, [draw, mode3d]);
 
-  // gestures: drag turns, pinch / wheel zooms, a still tap picks a muscle. The body holds the
-  // finger in the gesture arena while it turns, so swipe-back and the other screen gestures stand
-  // down; a touch that starts on the back edge (where the edge is the app's) is the back swipe's.
-  const ptrs = useRef(new Map<number, { x: number; y: number }>());
-  const gesture = useRef<{
-    x: number;
-    y: number;
-    t: number;
-    moved: boolean;
-    dist: number | null;
-    zoom: number;
-  } | null>(null);
-  // the gesture is over without a pick: a cancel, lost capture, someone else took the finger, the app hidden
+  // One pointer owner and one camera, shared by embedded and expanded views.
+  const ptrs = useRef(new Map<number, Point>());
+  const gesture = useRef<{ start: Point; t: number; moved: boolean; forcePan: boolean; pick: boolean } | null>(null);
+  const stopAnimation = () => {
+    if (animRef.current != null) cancelAnimationFrame(animRef.current);
+    animRef.current = null;
+  };
   const endGesture = useCallback(() => {
+    const ids = [...ptrs.current.keys()];
     ptrs.current.clear();
     gesture.current = null;
+    const box = boxRef.current;
+    for (const id of ids) {
+      if (box?.hasPointerCapture?.(id)) box.releasePointerCapture(id);
+    }
     releaseGesture(arenaId);
     syncZoomed();
   }, [arenaId, syncZoomed]);
   useEffect(() => {
     const stop = onGestureReset(endGesture);
-    return () => {
-      stop();
-      releaseGesture(arenaId);
-    };
-  }, [endGesture, arenaId]);
-  const onDown = (e: React.PointerEvent) => {
+    return () => { stop(); endGesture(); };
+  }, [endGesture]);
+  useEffect(() => { endGesture(); }, [expanded, endGesture]);
+  const onDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const r = rendRef.current;
-    if (!r) return;
-    if (e.pointerType !== "mouse" && isBackEdge(e.clientX)) return;
+    if (!r || (e.pointerType === "mouse" && ![0, 1, 2].includes(e.button))) return;
+    if (!ptrs.current.size && e.pointerType !== "mouse" && isBackEdge(e.clientX)) return;
     if (!claimGesture(arenaId)) return;
-    (e.target as Element).setPointerCapture?.(e.pointerId);
-    ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (animRef.current) cancelAnimationFrame(animRef.current);
-    const pts = [...ptrs.current.values()];
-    gesture.current = {
-      x: e.clientX,
-      y: e.clientY,
-      t: performance.now(),
-      moved: pts.length > 1,
-      dist: pts.length === 2 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : null,
-      zoom: r.cam.zoom,
-    };
-  };
-  const onMove = (e: React.PointerEvent) => {
-    const r = rendRef.current;
-    const g = gesture.current;
-    if (!r || !g || !ptrs.current.has(e.pointerId)) return;
-    // the back swipe (or another screen gesture) has the finger: stop turning
-    if (heldByOther(arenaId)) return endGesture();
-    const prev = ptrs.current.get(e.pointerId)!;
-    ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    const pts = [...ptrs.current.values()];
-    if (pts.length === 2 && g.dist) {
-      const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      r.cam.zoom = Math.max(1, Math.min(3.2, (g.zoom * d) / g.dist));
-      g.moved = true;
-      draw();
-      return;
+    const point = { x: e.clientX, y: e.clientY };
+    ptrs.current.set(e.pointerId, point);
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* synthetic or ended pointer */ }
+    stopAnimation();
+    if (e.pointerType === "mouse") e.currentTarget.focus({ preventScroll: true });
+    if (gesture.current) {
+      gesture.current.moved = true;
+      gesture.current.pick = false;
+    } else {
+      gesture.current = { start: point, t: performance.now(), moved: false,
+        forcePan: e.button === 1 || e.button === 2 || e.shiftKey, pick: e.button === 0 && !e.shiftKey };
     }
-    const dx = e.clientX - prev.x;
-    const dy = e.clientY - prev.y;
-    if (Math.hypot(e.clientX - g.x, e.clientY - g.y) > 6) g.moved = true;
-    if (!g.moved) return;
-    r.cam.yaw += dx * 0.012;
-    if (r.cam.zoom > PAN_ZOOM)
-      r.cam.panY = Math.max(-0.95, Math.min(0.95, r.cam.panY - dy * (0.004 / r.cam.zoom)));
-    else r.cam.pitch = Math.max(-0.35, Math.min(0.35, r.cam.pitch + dy * 0.006));
-    draw();
   };
-  const onUp = (e: React.PointerEvent) => {
-    const r = rendRef.current;
-    const g = gesture.current;
-    ptrs.current.delete(e.pointerId);
-    if (!r || !g || ptrs.current.size) return;
-    gesture.current = null;
-    releaseGesture(arenaId);
+  const onMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = rendRef.current, g = gesture.current;
+    const prev = ptrs.current.get(e.pointerId);
+    if (!r || !g || !prev) return;
+    if (heldByOther(arenaId)) return endGesture();
+    const before = [...ptrs.current.values()];
+    const point = { x: e.clientX, y: e.clientY };
+    ptrs.current.set(e.pointerId, point);
+    const after = [...ptrs.current.values()];
+    const rect = e.currentTarget.getBoundingClientRect();
+    const viewport = { width: rect.width, height: rect.height };
+    if (after.length >= 2) {
+      g.moved = true;
+      g.pick = false;
+      if (after.length !== 2) return;
+      const local = (p: Point) => ({ x: p.x - rect.left, y: p.y - rect.top });
+      const oldDistance = distance(before[0], before[1]);
+      const ratio = oldDistance > 2 ? distance(after[0], after[1]) / oldDistance : 1;
+      r.cam = zoomCamera(r.cam, ratio, local(midpoint(before[0], before[1])), local(midpoint(after[0], after[1])), viewport);
+    } else {
+      if (!g.moved && distance(point, g.start) <= 6) return;
+      const origin = g.moved ? prev : g.start;
+      g.moved = true;
+      r.cam = dragCamera(r.cam, point.x - origin.x, point.y - origin.y, viewport, dragMode, g.forcePan || e.shiftKey);
+    }
+    draw();
     syncZoomed();
-    if (!g.moved && performance.now() - g.t < 400) {
+  };
+  const onUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = rendRef.current, g = gesture.current;
+    if (!ptrs.current.has(e.pointerId)) return;
+    ptrs.current.delete(e.pointerId);
+    if (ptrs.current.size) return;
+    endGesture();
+    if (r && g && g.pick && !g.moved && distance(g.start, { x: e.clientX, y: e.clientY }) <= 6 && performance.now() - g.t < 400) {
       const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
       const hit = r.pick(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height);
       if (!hit) return onPick(null);
@@ -854,36 +854,45 @@ export function BodyView({
       onPick(m);
     }
   };
-  // a cancelled finger (the page started scrolling, the phone took the touch) never picks a muscle
-  const onCancel = (e: React.PointerEvent) => {
-    ptrs.current.delete(e.pointerId);
-    if (!ptrs.current.size) endGesture();
+  // Ignore capture loss for an already lifted pointer; cancellation never selects anatomy.
+  const onCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!ptrs.current.has(e.pointerId)) return;
+    endGesture();
   };
-  // a trackpad pinch (ctrl + wheel) or ⌘ / shift + wheel zooms; a plain wheel scrolls the page
+  // Wheel zoom in fullscreen or a focused desktop viewer, plus trackpad pinch anywhere on the canvas.
+  // Plain scrolling over the unfocused embedded viewer still scrolls the page.
   useEffect(() => {
     const box = boxRef.current;
-    if (!box) return;
+    if (!box || preview) return;
     const onWheel = (e: WheelEvent) => {
       const r = rendRef.current;
-      if (!r || !(e.ctrlKey || e.metaKey || e.shiftKey)) return;
+      if (!r || !(expanded || document.activeElement === box || e.ctrlKey || e.metaKey || e.shiftKey)) return;
+      if (!e.cancelable) return;
       e.preventDefault();
-      r.cam.zoom = Math.max(1, Math.min(3.2, r.cam.zoom * Math.exp(-e.deltaY * 0.0025)));
+      if (animRef.current != null) cancelAnimationFrame(animRef.current);
+      animRef.current = null;
+      const rect = box.getBoundingClientRect();
+      const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? rect.height : 1;
+      const point = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      r.cam = zoomCamera(r.cam, Math.exp(-Math.max(-200, Math.min(200, e.deltaY * scale)) * 0.0025), point, point, { width: rect.width, height: rect.height });
       draw();
       syncZoomed();
     };
     box.addEventListener("wheel", onWheel, { passive: false });
     return () => box.removeEventListener("wheel", onWheel);
-  }, [draw, mode3d, syncZoomed]);
+  }, [draw, mode3d, syncZoomed, expanded, preview]);
   const [focus, setFocus] = useState<BodyFocus>("full");
-  const [expanded,setExpanded]=useState(false);
   useEffect(()=>{if(!expanded)return;const close=(e:KeyboardEvent)=>{if(e.key==="Escape")setExpanded(false);};document.addEventListener("keydown",close);return()=>document.removeEventListener("keydown",close);},[expanded]);
   const reset = () => {
     setFocus("full");
-    animateTo({ yaw: SNAP_YAW[snap], zoom: 1, panY: 0, pitch: 0.04 });
+    setDragMode("auto");
+    endGesture();
+    animateTo({ yaw: SNAP_YAW[snap], zoom: 1, panX: 0, panY: 0, pitch: 0.04 });
   };
   const focusOn = (f: BodyFocus) => {
     setFocus(f);
-    animateTo({ ...FOCUS_CAM[f], yaw: SNAP_YAW[snap] });
+    endGesture();
+    animateTo({ ...FOCUS_CAM[f], panX: 0, yaw: SNAP_YAW[snap] });
   };
 
   if (mode3d === "2d")
@@ -895,8 +904,8 @@ export function BodyView({
         className={cn(
           "relative w-full select-none overflow-hidden rounded-2xl",
           expanded?"h-[75dvh]":heightClass ?? "h-[420px] md:h-[480px]",
-          // at full size up and down scroll the page; zoomed in they move the body
-          preview ? "pointer-events-none" : zoomed ? "touch-none" : "touch-pan-y",
+          // Keep touch-action stable throughout a gesture (Safari decides at touch start).
+          preview ? "pointer-events-none" : "touch-none overscroll-contain cursor-grab active:cursor-grabbing focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary",
           "bg-[radial-gradient(ellipse_at_50%_40%,var(--muted)_0%,transparent_70%)]",
         )}
         onPointerDown={preview ? undefined : onDown}
@@ -904,7 +913,24 @@ export function BodyView({
         onPointerUp={preview ? undefined : onUp}
         onPointerCancel={preview ? undefined : onCancel}
         onLostPointerCapture={preview ? undefined : onCancel}
-        data-gesture={preview ? undefined : zoomed ? "x y" : "x"}
+        data-gesture={preview ? undefined : "x y"}
+        tabIndex={preview ? undefined : 0}
+        onContextMenu={preview ? undefined : (e) => e.preventDefault()}
+        onKeyDown={preview ? undefined : (e) => {
+          const r = rendRef.current;
+          if (!r || e.ctrlKey || e.metaKey || e.altKey) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const viewport = { width: rect.width, height: rect.height };
+          const center = { x: rect.width / 2, y: rect.height / 2 };
+          const directions: Record<string, [number, number]> = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] };
+          if (e.key === "Home") { e.preventDefault(); reset(); return; }
+          if (!directions[e.key] && !["+", "=", "-"].includes(e.key)) return;
+          e.preventDefault();
+          stopAnimation();
+          if (directions[e.key]) r.cam = dragCamera(r.cam, ...directions[e.key], viewport, dragMode, e.shiftKey);
+          else r.cam = zoomCamera(r.cam, e.key === "-" ? 1 / 1.15 : 1.15, center, center, viewport);
+          draw(); syncZoomed();
+        }}
         onDoubleClick={preview ? undefined : reset}
         role="img"
         aria-label={ariaLabel}
@@ -918,7 +944,7 @@ export function BodyView({
         <Popover><PopoverTrigger asChild><button type="button" aria-label="Navigate anatomy" className="pointer-events-auto grid size-11 place-items-center rounded-xl bg-background/90 shadow-sm"><PersonStanding className="h-5 w-5"/></button></PopoverTrigger><PopoverContent align="start" className="w-44 p-2" data-body-focus>{(Object.keys(FOCUS_CAM) as BodyFocus[]).map(f=><button key={f} type="button" onClick={()=>focusOn(f)} aria-pressed={focus===f} data-body-focus-area={f} className="flex min-h-11 w-full items-center rounded-lg px-3 text-sm hover:bg-muted">{FOCUS_LABEL[f]}</button>)}</PopoverContent></Popover>
         <div className="pointer-events-auto flex flex-col gap-2">
           <Popover><PopoverTrigger asChild><button type="button" aria-label="Rotate body" className="grid size-11 place-items-center rounded-xl bg-background/90 shadow-sm"><Rotate3D className="h-5 w-5"/></button></PopoverTrigger><PopoverContent align="end" className="w-36 p-2">{(["front","side","back"] as const).map(v=><button key={v} type="button" className="min-h-11 w-full rounded-lg px-3 text-left text-sm capitalize hover:bg-muted" onClick={()=>{setSnap(v);animateTo({yaw:SNAP_YAW[v]});}}>{v}</button>)}</PopoverContent></Popover>
-          <Popover><PopoverTrigger asChild><button type="button" aria-label="Viewer tools" className="grid size-11 place-items-center rounded-xl bg-background/90 shadow-sm"><SlidersHorizontal className="h-5 w-5"/></button></PopoverTrigger><PopoverContent align="end" className="w-44 p-2"><button type="button" className="min-h-11 w-full px-3 text-left text-sm" onClick={reset}>Reset view</button>{onList&&<button type="button" className="min-h-11 w-full px-3 text-left text-sm" onClick={()=>{setExpanded(false);onList();}}>Muscle list</button>}</PopoverContent></Popover>
+          <Popover><PopoverTrigger asChild><button type="button" aria-label="Viewer tools" className="grid size-11 place-items-center rounded-xl bg-background/90 shadow-sm"><SlidersHorizontal className="h-5 w-5"/></button></PopoverTrigger><PopoverContent align="end" className="w-56 p-2"><div className="px-3 py-1 text-xs text-muted-foreground">Drag mode</div>{(["auto","rotate","pan"] as const).map(m=><button key={m} type="button" aria-pressed={dragMode===m} className="flex min-h-11 w-full items-center justify-between rounded-lg px-3 text-left text-sm hover:bg-muted" onClick={()=>{endGesture();setDragMode(m);}}>{m==="auto"?"Automatic":m==="rotate"?"Rotate":"Move body"}{dragMode===m&&<Check className="h-4 w-4"/>}</button>)}<p className="px-3 py-2 text-xs text-muted-foreground">Pinch to zoom; two fingers to move. Scroll outside the body.</p><button type="button" className="min-h-11 w-full px-3 text-left text-sm" onClick={reset}>Reset view</button>{onList&&<button type="button" className="min-h-11 w-full px-3 text-left text-sm" onClick={()=>{setExpanded(false);onList();}}>Muscle list</button>}</PopoverContent></Popover>
           <button type="button" aria-label={expanded?"Close fullscreen":"Expand body viewer"} className="grid size-11 place-items-center rounded-xl bg-background/90 shadow-sm" onClick={()=>setExpanded(v=>!v)}>{expanded?<Minimize2 className="h-5 w-5"/>:<Maximize2 className="h-5 w-5"/>}</button>
           {zoomed&&<button type="button" aria-label="Reset view" className="grid size-11 place-items-center rounded-xl bg-background/90 shadow-sm" onClick={reset}><RotateCcw className="h-5 w-5"/></button>}
         </div>
