@@ -74,6 +74,60 @@ export function localProgramOperations({instruction,snap,catalog,equipment,hasRe
     if (!hits.length) return answer("No eligible exercise matches “"+target+"”. Use its library name or choose a narrower scope.");
     return proposal(title,Array.from({length:Math.ceil(hits.length/500)},(_,i)=>({op:"update",rows:hits.slice(i*500,i*500+500).map(x=>x.r.ref),set:patch})),safeReason);
   };
+  // Review every selected week, not merely the first eligible week. Direct catalog
+  // muscle labels are not a measure of indirect stimulus, recoverability or outcomes.
+  if (/^(?:review (?:the program(?: against their goals)?|this workout|this week|this block)|identify programming issues|evaluate the progression|check (?:this week's volume|weekly volume across the block)|is (?:their weekly volume|this week) recoverable)$/i.test(raw)) {
+    const byWeek=new Map<string,typeof selected>();
+    for(const loc of selected) byWeek.set(loc.w.ref,[...(byWeek.get(loc.w.ref)??[]),loc]);
+    const summaries:string[]=[];
+    const unknown=new Set<string>();
+    const gaps=new Map<string,number>();
+    let missingSets=0;
+    for(const group of byWeek.values()){
+      const {b,w}=group[0];
+      const rs=group.flatMap(({d})=>d.rows.filter(r=>!r.cardio));
+      const total=rs.reduce((n,r)=>n+(r.sets??0),0);
+      const counts=Object.entries(muscles).map(([name,re])=>[name,rs.reduce((n,r)=>n+(re.test(label(r))?(r.sets??0):0),0)] as const);
+      for(const r of rs){if(!label(r))unknown.add(r.name);if(r.sets==null)missingSets++;}
+      for(const [name,count] of counts)if(count===0)gaps.set(name,(gaps.get(name)??0)+1);
+      const coverage=counts.filter(([,count])=>count>0).map(([name,count])=>name+" "+count).join(", ")||"no classified sets";
+      summaries.push(b.name+" W"+w.weekIndex+": "+total+" prescribed sets; "+coverage);
+    }
+    const signatures=blocks.map(b=>JSON.stringify(b.weeks.map(w=>w.days.map(d=>d.rows.filter(r=>!r.cardio).map(r=>[r.exerciseId??r.name,r.sets,r.reps,r.rpe,r.rir,r.percentage,r.percentageBasis,r.loadKg,r.loadLb,r.restSeconds,r.tempo])))));
+    const repeated=weekNumber===null&&dayNumber===null?blocks.slice(1).filter((b,i)=>signatures[i+1]===signatures[i]&&b.weeks.some(w=>w.days.some(d=>d.rows.length))).map(b=>b.name):[];
+    const detail=summaries.slice(0,12).join("\n");
+    const flags=[
+      repeated.length?"Identical adjacent block prescriptions: "+repeated.join(", ")+". Confirm intentional repetition versus missing progression.":"",
+      missingSets?missingSets+" rows have no set count; totals are incomplete.":"",
+      unknown.size?unknown.size+" exercises lack a muscle classification; coverage may be understated.":"",
+      gaps.size?"No directly classified sets in at least one selected week: "+[...gaps].map(([name,count])=>name+" ("+count+" weeks)").join(", ")+". Check goals and indirect work before adding volume.":""
+    ].filter(Boolean).join("\n");
+    return answer(("Prescription review — "+byWeek.size+" selected weeks.\n"+detail+(summaries.length>12?"\nAdditional weeks included in the flags.":"")+(flags?"\n"+flags:"")+"\nThis is a design review, not a recovery or goal-alignment score. Actual effort, indirect stimulus, training history and athlete constraints still matter.").slice(0,4900));
+  }
+  // Explicit block emphasis: adjust existing main-lift prescriptions only, never
+  // overwrite fixed loads, percentage prescriptions, protected phases or locked days.
+  const focus=/^(?:make|change|turn)\s+(?:(?:this|the)\s+block|block\s+(\d+))\s+(?:more\s+)?(?:strength[- ]focused|strength[- ]oriented|focused on strength)$/i.exec(raw);
+  if(focus){
+    if(hasRestrictions)return answer("Saved restrictions need coach review before changing block intensity.");
+    if(weekNumber!==null||dayNumber!==null)return answer("Select the entire block for a progression change.");
+    const chosen=focus[1]?blocks.filter(b=>b.ref==="B"+focus[1]):scoped?blocks:[];
+    if(chosen.length!==1)return answer("Select one specific block for the strength-focused progression.");
+    const block=chosen[0];
+    const weeks=block.weeks.filter(w=>!protectedPhase([w.phase,block.typeLine].filter(Boolean).join(" "))&&w.days.some(d=>!d.lock));
+    const ops:EditOp[]=[];
+    for(let i=0;i<weeks.length;i++){
+      const w=weeks[i];
+      const reps=weeks.length===1?5:Math.round(5-2*i/(weeks.length-1));
+      const eligible=w.days.filter(d=>!d.lock).flatMap(d=>d.rows.filter(r=>!r.cardio&&r.timeProfile==="main_lift"&&r.percentage==null&&r.loadKg==null&&r.loadLb==null&&!r.manualOverride&&r.rir==null&&r.rpe!=null&&/^\d(?:\.\d)?$/.test(r.rpe)&&r.reps!=null&&/^\d+$/.test(r.reps)&&Number(r.reps)>reps));
+      for(const r of eligible){
+        const effort=Math.min(Number(r.rpe),7.5);
+        ops.push({op:"update",rows:[r.ref],set:{reps:String(reps),rpe:String(effort)}});
+      }
+    }
+    if(!ops.length)return answer("No eligible RPE-only main-lift rows need this rep-range adjustment. Existing low-rep work, fixed loads, percentages and protected phases were preserved.");
+    return proposal("Strength-focused main-lift progression",ops,"Conservative 5-to-3 rep progression on eligible main lifts, with effort capped at the existing RPE or 7.5. Set counts, accessories, exercise selection, block metadata and protected phases are unchanged. Review against the athlete's actual strength goals and recovery.");
+  }
+
   let m: RegExpExecArray|null;
   // Explicit changes can use the same checked operation language as the external editor.
   if ((m=/^(?:set|change|make)\s+(.+?)\s+(?:to|at)\s+(\d+)\s*(?:x|×)\s*(\d+(?:\s*-\s*\d+)?)(?:\s+(?:at\s+)?rpe\s*(\d(?:\.\d)?|10))?$/i.exec(raw))) {
