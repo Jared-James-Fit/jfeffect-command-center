@@ -160,8 +160,8 @@ export async function loadClientSnapshot(db: Db, clientId: string, opts: { focus
     }
   }
   const blocks = scopedProgramBlocks(allBlocks,today,opts.focusBlockId,jobBlockIds);
-  if(!blocks.length) throw new Error("No editable blocks are available in this program.");
-  blocks.sort((a: any, b: any) => (a.start_date ?? "9999") .localeCompare(b.start_date ?? "9999") || String(a.created_at).localeCompare(String(b.created_at)));
+  if(opts.focusBlockId && !blocks.length) throw new Error("No editable blocks are available in this program.");
+  blocks.sort((a: any, b: any) => jobBlockIds ? jobBlockIds.indexOf(a.id)-jobBlockIds.indexOf(b.id) : (a.start_date ?? "9999").localeCompare(b.start_date ?? "9999") || String(a.created_at).localeCompare(String(b.created_at)));
 
   const weeks = await inChunks(blocks.map((b: any) => b.id), "weeks", (c) => db.from("pl_weeks").select("id, block_id, week_index, start_date, end_date, phase, archived, deleted_at").in("block_id", c).order("id"));
   const liveWeeks = weeks.filter((w) => !w.archived && !w.deleted_at);
@@ -235,7 +235,7 @@ export async function loadClientSnapshot(db: Db, clientId: string, opts: { focus
       ref: bref,
       name: b.name,
       status: b.status,
-      visible: !!b.client_visible,
+      visible: b.client_visible !== false,
       start: b.start_date ?? null,
       end: b.end_date ?? null,
       current: !!b.start_date && b.start_date <= today,
