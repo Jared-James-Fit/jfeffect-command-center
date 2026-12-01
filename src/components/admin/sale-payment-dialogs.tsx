@@ -60,12 +60,14 @@ function MethodPicker({ value, onChange }: { value: Method; onChange: (m: Method
   );
 }
 
-export function RecordPaymentDialog({ sale, money, open, onOpenChange, onDone, proof: allowProof = true, description }: {
+export function RecordPaymentDialog({ sale, money, open, onOpenChange, onDone, proof: allowProof = true, description, initialMethod = "etransfer", requireActualAmount = false }: {
   sale: SaleRef; money: RecordMoney; open: boolean; onOpenChange: (open: boolean) => void; onDone: () => void;
   /** Offer a proof upload (the payment-proofs bucket is the owner's; the finance login's admin attaches one later). */
   proof?: boolean;
   /** The line under the title (defaults to the sale's name). */
   description?: string;
+  initialMethod?: Method;
+  requireActualAmount?: boolean;
 }) {
   const fn = useServerFn(recordPayment);
   const currency = sale.currency ?? money.currency ?? "CAD";
@@ -80,9 +82,9 @@ export function RecordPaymentDialog({ sale, money, open, onOpenChange, onDone, p
 
   useEffect(() => {
     if (!open) return;
-    setAmount(suggested > 0 ? (suggested / 100).toFixed(2) : "");
+    setAmount(!requireActualAmount && suggested > 0 ? (suggested / 100).toFixed(2) : "");
     setHasTax(money.rate != null);
-    setMethod("etransfer");
+    setMethod(initialMethod);
     setDate(todayLocalISO());
     setNote("");
     setAccount(null);
