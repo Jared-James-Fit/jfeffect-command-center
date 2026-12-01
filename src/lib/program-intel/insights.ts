@@ -16,6 +16,7 @@
  * sparklines, from the same records.
  */
 import type { GeneratorIntel } from "./intelligence";
+import { isAtHomeBackupReservedBlock } from "@/lib/at-home-backup";
 import { painNeedsLook, painPlaceLine, painPlaceName } from "./pain-read";
 import { overLimit, sessionLimit } from "./session-limit";
 import type { DayCompare, IntelReport } from "./types";
@@ -35,6 +36,8 @@ export type Insight = {
   sources: string[];
   /** A line the coach can add to the next program's instructions. */
   suggestion?: string;
+  /** Prefills the existing coach-reviewed current-program editor; never applies a change. */
+  reviewCurrent?: string;
 };
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -43,6 +46,40 @@ const TONE_ORDER: Record<InsightTone, number> = { risk: 0, watch: 1, win: 2, gap
 /** The subject a review line is about: its own subject, else the exercise before the colon. */
 function subjectOf(x: { subject?: string; title: string }): string {
   return norm(x.subject ?? x.title.split(":")[0]);
+}
+
+/** Surface one actionable early checkpoint from the currently assigned program, not lifetime or future logs. */
+export function earlyCalibrationInsight(intel: GeneratorIntel): Insight | null {
+  const today = intel.ctx.today;
+  const blocks = (intel.prevRec?.blocks ?? []).filter(b => b.client_visible !== false && !b.archived && !isAtHomeBackupReservedBlock(b) && !/draft|archived/i.test(b.status ?? "") && b.start_date && b.start_date <= today);
+  if (!blocks.some(b => b.end_date && b.end_date >= today) || !intel.prev) return null;
+  const start = blocks.map(b => b.start_date!).sort()[0];
+  const age = (Date.parse(today) - Date.parse(start)) / 86_400_000;
+  if (!Number.isFinite(age) || age < 0 || age >= 21) return null;
+  const days = intel.prev.days.filter(d => d.date && d.date >= start && d.date <= today && (d.status === "completed" || d.status === "partial") && d.rows.some(r => r.workingSetsDone > 0));
+  if (days.length < 2) return null;
+  const trainedWeeks = new Set(days.map(d => d.weekKey)).size;
+  const rows = days.flatMap(d => d.rows.filter(r => r.workingSetsDone > 0));
+  const sets = rows.reduce((n,r) => n + r.workingSetsDone, 0);
+  const effortSets = rows.flatMap(r => r.actual).filter(s => s.working && (s.rpe != null || s.rir != null)).length;
+  // Repeated overshooting is an observation, not a diagnosis; count distinct sessions, not sets.
+  const byExercise = new Map<string, {name:string; days:Set<string>}>();
+  for (const d of days) for (const r of d.rows) {
+    if (r.workingSetsDone < 1 || r.rpeDelta == null || r.rpeDelta < 1) continue;
+    const key = r.exerciseId ?? norm(r.exercise);
+    const found = byExercise.get(key) ?? {name:r.exercise,days:new Set<string>()};
+    found.days.add(d.dayId); byExercise.set(key,found);
+  }
+  const overshot = [...byExercise.values()].filter(e => e.days.size >= 2).sort((a,b) => b.days.size-a.days.size).slice(0,3);
+  const ready = days.length >= 3 || trainedWeeks >= 2;
+  const evidence = [days.length + " sessions with working sets; " + sets + " working sets across " + trainedWeeks + " trained weeks", effortSets + " working sets with logged RPE/RIR", ...overshot.map(e => e.name + ": effort at least 1 RPE above prescription on " + e.days.size + " sessions")];
+  return {
+    id:"early-calibration", priority:overshot.length ? 1 : 2, tone:overshot.length ? "risk" : "watch", kind:"hypothesis",
+    title:ready ? "Early program calibration review" : "First sessions: establish working weights",
+    detail: ready ? "Review whether the starting prescriptions fit the athlete. Keep tolerable exercises and volume; only propose specific changes supported by repeated logs." : "Collect another comparable session before judging the starting dose. Do not infer a plateau or increase weekly sets.",
+    evidence, sources:["Current program working sets"],
+    reviewCurrent: ready || overshot.length ? "Review early calibration for the current assigned program. Evidence: " + evidence.join("; ") + ". Verify against the latest records. Preserve completed workouts, training days, competition timeline and suitable exercise choices. Only propose future uncompleted prescription changes if supported by repeated comparable effort and rep observations, time limits or reported pain. Do not invent loads or add weekly sets on sparse evidence. If evidence is insufficient or no change is needed, say so. Return a coach-reviewed proposal, not an automatic change." : undefined,
+  };
 }
 
 export function buildInsights(intel: GeneratorIntel, approved: Array<{ statement: string; date?: string | null; category?: string | null }> = []): Insight[] {
@@ -62,6 +99,8 @@ export function buildInsights(intel: GeneratorIntel, approved: Array<{ statement
     if (!cur.suggestion && i.suggestion) cur.suggestion = i.suggestion;
   };
   const { ctx, review, development: dev } = intel;
+  const calibration = earlyCalibrationInsight(intel);
+  if (calibration) add(calibration.id, calibration);
 
   // ── look now: pain on a place, sessions past their limit, consistency ──
   for (const p of ctx.injuries.pain ?? []) {
