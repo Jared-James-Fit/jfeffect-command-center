@@ -57,7 +57,7 @@ export function refsStillMatch(snap: ProgramSnapshot, changes: EditChange[], saw
   const now = refIndex(snap);
   for (const c of changes)
     for (const op of c.ops as any[])
-      for (const ref of [...(op.rows ?? []), ...(op.days ?? []), ...(op.weeks ?? [])]) {
+      for (const ref of [...(op.rows ?? []), ...(op.days ?? []), ...(op.weeks ?? []), ...(op.blocks ?? [])]) {
         const was = saw[String(ref)];
         if (!was || now.get(String(ref))?.id !== was) return false;
       }
@@ -98,6 +98,9 @@ async function applyClient(actor: Actor, edit: any, accepted: EditChange[]): Pro
   for (const b of built.plan.day_bases) {
     const was = saw[b.id];
     if (!was || was.day !== b.day || was.rows !== b.rows || was.rows_max !== b.rows_max) throw new Error(STALE);
+  }
+  for (const b of built.plan.block_updates ?? []) {
+    if (stable(edit.result?.blockBases?.[b.id]) !== stable(b.before)) throw new Error(STALE);
   }
   if (hiddenDraft && built.schedule) throw new Error("Change committed training days only from the assigned program or client schedule. This draft is not assigned.");
   if (draftJob) {
@@ -168,7 +171,11 @@ async function verifyClient(sb: Db, plan: ReturnType<typeof buildPlan>["plan"]):
     for (const d of plan.day_inserts) if (!have.has(d.id)) problems.push("An added workout is missing.");
     for (const d of plan.day_deletes) if (have.has(d.id)) problems.push("A removed workout is still there.");
   }
-  const checked = plan.row_updates.length + plan.row_inserts.length + plan.row_deletes.length + plan.day_inserts.length + plan.day_deletes.length + plan.day_updates.length;
+  for(const b of plan.block_updates ?? []) {
+    const {data,error}=await sb.from("pl_blocks").select("name,training_focus,block_type").eq("id",b.id).maybeSingle();
+    if(error || !data || !same(data.name,b.after.name) || !same(data.training_focus,b.after.focus) || !same(data.block_type,b.after.type)) problems.push("A saved block does not match the approved phase metadata.");
+  }
+  const checked = (plan.block_updates?.length ?? 0) + plan.row_updates.length + plan.row_inserts.length + plan.row_deletes.length + plan.day_inserts.length + plan.day_deletes.length + plan.day_updates.length;
   return { ok: !problems.length, checked, problems: problems.slice(0, 10) };
 }
 
