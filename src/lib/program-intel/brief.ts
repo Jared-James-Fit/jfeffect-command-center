@@ -1,3 +1,4 @@
+import { dataMaturity, maturityGuidance } from "./first-program";
 /**
  * The athlete brief the AI stages read: everything the deterministic stages
  * found, in plain text, with its parts and sizes listed so the coach can see
@@ -184,7 +185,7 @@ export function firstProgramText(intel: GeneratorIntel): string {
   ].filter(Boolean) as string[];
   const maxes = intel.history.lifts.filter((l) => l.maxOnFileKg != null).map((l) => `${l.lift} ${fmtLoad(l.maxOnFileKg as number, ctx.unit)}`);
   return [
-    "FIRST PROGRAM: no training logged yet, so there's no previous program, no load history and no measured response.",
+    "FIRST PROGRAM: no training logged yet that counts as a working set. A planned program or external training history may exist, but no measured working-set response is available.",
     `Built from their setup answers: ${known.join(", ") || "nothing (no Goals & Setup on file: defaults)"}${ctx.goals.onFile ? "" : ". No Goals & Setup on file"}.`,
     `Maxes on file: ${maxes.join(", ") || "none (no percentages; never write a starting weight)"}.`,
     "Not known yet: their working weights, how they recover, which exercises suit them, how consistent they'll be. The setup's frequency, weekly sets, rep ranges, effort and progression are evidence-based starting points for their level, fitted to their time; the next program corrects them from what they log.",
@@ -198,6 +199,7 @@ export function buildBrief(intel: GeneratorIntel, x: { setup: GenerationSetup; e
   const add = (key: string, title: string, text: string, detail: "full" | "summary" = "full", note?: string) => sections.push({ key, title, text, chars: text.length, detail, note });
 
   add("athlete", "Athlete", athleteSection(ctx));
+  add("data_maturity", "Evidence maturity and calibration", maturityGuidance(dataMaturity(history, prev)));
   // the goal ledger: plan toward the APPROVED targets; the client's own and the projections are labelled
   if (ctx.goals.ledger) add("goals", "Goals (approved targets are the coach's; plan toward those)", `${ctx.goals.ledger}\n${GOAL_RULES}`);
   // how they're developing: the deterministic read every decision below should follow (see DEVELOPMENT_RULES)

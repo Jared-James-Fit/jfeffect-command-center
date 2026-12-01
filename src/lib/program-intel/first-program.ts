@@ -9,7 +9,7 @@
  * point the next program corrects from what they log. Deterministic.
  */
 import { levelFromYears, trainingYears } from "./athlete-development";
-import type { Brain } from "./types";
+import type { Brain, IntelReport } from "./types";
 
 export type ExperienceLevel = "beginner" | "intermediate" | "advanced";
 export const LEVEL_LABEL: Record<ExperienceLevel, string> = { beginner: "beginner", intermediate: "intermediate", advanced: "advanced" };
@@ -214,4 +214,28 @@ export function startingDose(x: {
     progression: progression[level],
     fit: { needed, fits: Number.isFinite(fits) ? fits : needed, scaled },
   };
+}
+
+/** Evidence maturity is not training age. These are conservative product
+ * thresholds for trusting aggregate workload, not physiological cutoffs.
+ * A warm-up or empty record never establishes a trained baseline. */
+export type DataMaturity = "cold_start" | "calibrating" | "developing" | "established";
+type MaturityReport = Pick<IntelReport, "coverage" | "weeks">;
+export function dataMaturity(history: MaturityReport, previous?: MaturityReport | null) {
+  const recent = previous ?? history;
+  const workingSets = recent.coverage.workingSets;
+  const sessions = recent.coverage.completedDays + recent.coverage.partialDays;
+  const trainedWeeks = recent.weeks.filter(w => w.workingSetsLogged > 0).length;
+  const stage: DataMaturity = history.coverage.workingSets === 0 ? "cold_start"
+    : workingSets < 12 || sessions < 3 || trainedWeeks < 2 ? "calibrating"
+    : workingSets < 40 || sessions < 8 || trainedWeeks < 4 ? "developing"
+    : "established";
+  return { stage, workingSets, sessions, trainedWeeks, lifetimeWorkingSets: history.coverage.workingSets };
+}
+export function maturityGuidance(m: ReturnType<typeof dataMaturity>): string {
+  const detail = "Evidence maturity: " + m.stage + "; " + m.workingSets + " working sets across " + m.sessions + " completed/partial sessions and " + m.trainedWeeks + " trained weeks in the relevant program; " + m.lifetimeWorkingSets + " lifetime working sets on file. This is not the athlete's training age.";
+  if (m.stage === "cold_start") return detail + " Start from onboarding and coach-approved targets, not presumed training response. Week 1 calibrates working weights; log reps, load, effort, completion, session length and pain.";
+  if (m.stage === "calibrating") return detail + " Use onboarding-derived starting targets and keep verified suitable movements. Treat logged loads as individual exercise observations, not evidence of weekly volume tolerance, stalls or weak points. Review after the first 2-3 comparable sessions and again after two trained weeks; advance load only when reps, effort and technique agree. Do not increase weekly sets from sparse data.";
+  if (m.stage === "developing") return detail + " Use repeated exercise-specific observations, preserve tolerable doses and avoid broad increases from one week. Confirm effort, adherence, pain and recovery across comparable exposures before changing volume. Review at the next block transition.";
+  return detail + " Use measured response where exercise-level evidence is sufficient; maturity alone does not establish reliable RPE, fatigue, technique or progression for every movement.";
 }
