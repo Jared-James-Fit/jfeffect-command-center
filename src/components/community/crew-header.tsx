@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, ChevronRight, Trophy } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /** The bar's height under the status bar: 48px, Instagram's. */
@@ -61,13 +61,14 @@ export function useBarHidden(enabled: boolean): boolean {
  * black (styles.css, `.crew-bar[data-overlay]`), so every post runs up under
  * it; always dark, like the feed under it.
  */
-export function CrewBar({ left, center, right, hidden = false, overlay = false, label }: {
+export function CrewBar({ left, center, right, hidden = false, overlay = false, label, allowCenterOverflow = false }: {
   left?: ReactNode;
   center?: ReactNode;
   right?: ReactNode;
   hidden?: boolean;
   overlay?: boolean;
   label: string;
+  allowCenterOverflow?: boolean;
 }) {
   return (
     <>
@@ -86,7 +87,7 @@ export function CrewBar({ left, center, right, hidden = false, overlay = false, 
           data-crew-bar-row
         >
           <div className="flex items-center justify-self-start">{left}</div>
-          <div className="flex min-w-0 items-center justify-center overflow-hidden px-1" data-crew-bar-center>{center}</div>
+          <div className={cn("flex min-w-0 items-center justify-center overflow-hidden px-1", allowCenterOverflow && "overflow-visible")} data-crew-bar-center>{center}</div>
           <div className="flex items-center justify-self-end">{right}</div>
         </div>
       </header>
@@ -153,14 +154,65 @@ function warmRankingsMusic() {
   void import("@/components/community/rankings-music").then((m) => m.warmRankingsMusicIfOn(), () => {});
 }
 
-export function CrewFeedTabs({ tab, onPick, compact = false, pendingRecap = false }: {
+const shownRecapCallouts = new Set<string>();
+const RECAP_CALLOUT_MS = 5000;
+
+/** A one-time contextual nudge. Only the Rankings visit clears the account reminder. */
+function RankingsRecapCallout({ storageKey, onOpen }: { storageKey: string; onOpen: () => void }) {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (shownRecapCallouts.has(storageKey)) return;
+    try { if (localStorage.getItem(storageKey)) return; } catch { /* storage unavailable */ }
+    let visibleSince: number | null = null;
+    const started = Date.now();
+    const tick = () => {
+      const busy = document.hidden || document.documentElement.hasAttribute("data-clip-held") ||
+        !!document.querySelector('[role="dialog"], [role="alertdialog"], [data-vaul-drawer]');
+      if (busy || Date.now() - started < 2000) {
+        visibleSince = null;
+        setVisible(false);
+        return;
+      }
+      visibleSince ??= Date.now();
+      if (Date.now() - visibleSince >= RECAP_CALLOUT_MS) {
+        shownRecapCallouts.add(storageKey);
+        try { localStorage.setItem(storageKey, "1"); } catch { /* storage unavailable */ }
+        setVisible(false);
+        window.clearInterval(timer);
+        return;
+      }
+      setVisible(true);
+    };
+    const timer = window.setInterval(tick, 250);
+    return () => window.clearInterval(timer);
+  }, [storageKey]);
+  if (!visible) return null;
+  return (
+    <button
+      type="button"
+      data-recap-rankings-callout
+      onClick={onOpen}
+      aria-label="View your monthly results in Rankings"
+      className="absolute right-0 top-full z-10 flex min-h-10 max-w-[calc(100vw-32px)] items-center gap-2 whitespace-nowrap rounded-xl bg-red-600 px-3 py-2 text-xs font-semibold text-white shadow-md transition active:scale-[0.98] motion-reduce:transition-none"
+    >
+      <span aria-hidden className="absolute -top-1 right-5 h-2 w-2 rotate-45 bg-red-600" />
+      <Trophy className="h-4 w-4 shrink-0" aria-hidden />
+      View your monthly results
+      <ChevronRight className="h-4 w-4 shrink-0" aria-hidden />
+    </button>
+  );
+}
+
+export function CrewFeedTabs({ tab, onPick, compact = false, pendingRecap = false, recapNudgeKey }: {
   tab: CrewTab;
   onPick: (t: CrewTab) => void;
   /** Two buttons on the left (the coach's + and Manage): a size smaller, so all three still fit. */
   compact?: boolean;
   pendingRecap?: boolean;
+  recapNudgeKey?: string;
 }) {
   return (
+    <div className="relative">
     <div
       role="tablist"
       aria-label="Crew"
@@ -176,7 +228,7 @@ export function CrewFeedTabs({ tab, onPick, compact = false, pendingRecap = fals
             type="button"
             role="tab"
             aria-selected={on}
-            aria-label={recapReady ? "Rankings, monthly recap ready" : undefined}
+            aria-label={recapReady ? "Rankings, view your monthly results" : undefined}
             onClick={() => onPick(k)}
             // Rankings' music is decoded as the finger lands, so it's ready as the tab opens
             onPointerDown={k === "rankings" ? warmRankingsMusic : undefined}
@@ -201,6 +253,10 @@ export function CrewFeedTabs({ tab, onPick, compact = false, pendingRecap = fals
           </button>
         );
       })}
+    </div>
+    {pendingRecap && tab !== "rankings" && recapNudgeKey && (
+      <RankingsRecapCallout key={recapNudgeKey} storageKey={recapNudgeKey} onOpen={() => onPick("rankings")} />
+    )}
     </div>
   );
 }

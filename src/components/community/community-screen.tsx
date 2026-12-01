@@ -35,6 +35,7 @@ import { openAppMore } from "@/lib/shell-events";
 import { bubbleFold, ease, FIRST_POST_RADIUS, FIRST_UNDER_MIN, setFeedPaging, storiesProgress, watchFeedViewport } from "@/lib/feed-paging";
 import { rankingsFromHash } from "@/lib/rankings-hash";
 import { useLeagueRecapReminder } from "@/lib/use-league-recap-reminder";
+import { previousLeagueMonth } from "@/lib/league-recap";
 import { manageTabFromHash, type ManageTab } from "@/lib/crew-manage";
 import { cachedListPost, markCommunitySeen, useMyCommunityId, useCommunityFeed, useRankedFeed, useCommunityProfile, useHintsSeen, useMarkHintSeen, usePostDetail, usePostMediaUrls, useReact, useViewerUnit } from "@/lib/community.queries";
 import { postOpenFromHash, slideForExercise, toPostOpen, withoutPostHash, type PostOpen } from "@/lib/post-open";
@@ -746,6 +747,7 @@ export function CommunityScreen({
       label="Crew"
       hidden={barHidden}
       overlay={paging}
+      allowCenterOverflow={pendingRecap && scope.kind === "feed"}
       left={
         <>
           {/* the coach's + : a post to the crew from the coach's composer */}
@@ -782,6 +784,7 @@ export function CommunityScreen({
         <CrewFeedTabs
           compact={!!coach}
           pendingRecap={pendingRecap}
+          recapNudgeKey={portalUserId ? `jf:rankings-recap-nudge:${portalUserId}:${previousLeagueMonth()}` : undefined}
           tab={scope.kind === "rankings" ? "rankings" : feedTab}
           onPick={(t) => {
             const on: CrewTab = scope.kind === "rankings" ? "rankings" : feedTab;
