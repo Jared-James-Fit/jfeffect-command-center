@@ -2685,7 +2685,7 @@ function DayFocus({ weeksData, weekIdx, dayIdx, onGo, setWeek, exercises, compac
     // One line to move between workouts, then the workout; on a wide canvas
     // what the session asks sits beside it instead of above it.
     <div className="@container" data-day-focus>
-      <div className="grid gap-x-4 gap-y-2 @[1100px]:grid-cols-[minmax(0,1fr)_260px] @[1100px]:grid-rows-[auto_1fr]">
+      <div className="grid gap-x-4 gap-y-2 @[1100px]:grid-cols-[minmax(0,62rem)_260px] @[1100px]:grid-rows-[auto_1fr]">
         <div className="flex min-w-0 items-center gap-1 @[1100px]:col-start-1" data-day-nav>
           <Button size="icon" variant="ghost" className="h-9 w-9 shrink-0 max-md:h-10 max-md:w-10" disabled={pos <= 0} onClick={() => step(-1)} aria-label="Previous workout" title="Previous workout ([)" data-day-prev>
             <ChevronLeft className="h-5 w-5" />
@@ -2845,7 +2845,7 @@ function WeekEditor({ week, setWeek, exercises, onCopyDayToFuture, hideVolumeSum
           No days in this week yet.
         </p>
       )}
-      <div className={cn("grid gap-3", layout === "grid" && "@4xl:grid-cols-2 @[96rem]:grid-cols-3", compact && "gap-2")}>
+      <div className={cn("grid gap-3", layout === "grid" && "@4xl:grid-cols-[repeat(2,minmax(0,28rem))] @[96rem]:grid-cols-[repeat(3,minmax(0,28rem))]", compact && "gap-2")}>
       {days.map((d: any, i: number) => {
         if (onlyDay != null && i !== onlyDay) return null;
         const dayMinutes = estimateDayMinutes(rowsWithNames(d.rows || [], (id) => exNameById.get(id)));
@@ -4269,7 +4269,7 @@ function RowEditor({ row, setRow, onDelete, deleteLabel, onDuplicate, onAddBacko
               )}
             </div>
             {/* a wide card: the same prescription lined up in columns */}
-            <div className="hidden shrink-0 grid-cols-[6rem_minmax(0,12rem)_6.5rem_4.5rem] items-baseline gap-3 pt-px text-sm tabular-nums @2xl/row:grid" data-row-columns>
+            <div className="hidden shrink-0 grid-cols-[6rem_minmax(0,9rem)_5.5rem_4.5rem] items-baseline gap-2 pt-px text-sm tabular-nums @2xl/row:grid" data-row-columns>
               <span className={cn("font-semibold", setsText ? "text-foreground" : "text-warning")}>{setsText ?? "Sets?"}</span>
               <span className={cn("truncate", loadSummary ? "text-foreground" : "text-muted-foreground/60")} title={loadSummary ?? undefined}>{loadSummary ?? "—"}</span>
               <span className="min-w-0">
@@ -4307,7 +4307,7 @@ function RowEditor({ row, setRow, onDelete, deleteLabel, onDuplicate, onAddBacko
       </div>
       {/* ---- Sets · Reps (or time) · RPE · RIR · Rest ---- */}
       {/* six across on a narrow card (a phone, two days side by side), twelve on a wide one */}
-      <div className="grid grid-cols-6 items-end gap-2 @xl/row:grid-cols-12">
+      <div className="grid grid-cols-6 items-end gap-2 @xl/row:grid-cols-12 @2xl/row:max-w-[48rem]">
         <RowField className="col-span-2" label="Sets">
           <RowCell dataField="sets" className={cn("text-center font-semibold tabular-nums", h, inputCls)} inputMode="numeric" placeholder="3" value={row.sets} onCommit={(v) => setRow({ ...row, sets: parseIntOrNull(v) })} />
         </RowField>
@@ -4430,7 +4430,7 @@ function RowEditor({ row, setRow, onDelete, deleteLabel, onDuplicate, onAddBacko
         </button>
       )}
       {expanded && (tracking === "reps_weight" || suggestedOn || (!isTime && kind !== "mobility") || !!row.tempo) && (
-      <div className="grid grid-cols-12 items-start gap-2">
+      <div className="grid grid-cols-12 items-start gap-2 @2xl/row:max-w-[48rem]">
         {/* ---- Suggested load: one group (only for an exercise lifted with a weight, or one that has a load) ---- */}
         {(tracking === "reps_weight" || suggestedOn) && <div className={cn("col-span-12 rounded-lg border border-border bg-background/60 p-2.5", loadMode === "none" ? "@xl/row:col-span-8" : "@xl/row:col-span-9")}>
           <div className="flex items-center justify-between gap-3">
