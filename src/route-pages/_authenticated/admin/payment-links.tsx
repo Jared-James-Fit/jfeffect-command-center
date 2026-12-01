@@ -74,6 +74,7 @@ const STATUSES = ["Active", "Draft", "Archived"] as const;
 type Product = {
   id: string;
   offer_id?: string | null;
+  is_one_off?: boolean;
   stripe_price_id?: string | null;
   name: string;
   description: string | null;
@@ -343,6 +344,7 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
   const [assigning, setAssigning] = useState<any | null>(null);
   const [previewing, setPreviewing] = useState<Product | null>(null);
   const [pendingDelete, setPendingDelete] = useState<Product | null>(null);
+  const [reactivate, setReactivate] = useState<Product | null>(null);
   const [grantFor, setGrantFor] = useState<Product | null>(null);
   const manageMode = true;
   const [viewClients, setViewClients] = useState<Product | null>(null);
@@ -378,9 +380,8 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
     onError: (e: any) => toast.error(e?.message ?? "Failed to update"),
   });
 
-  // One-off custom sales created from a client profile never belong in the
-  // reusable product catalogue.
-  const items = ((data?.items ?? []) as Product[]).filter((p: any) => !p.is_one_off);
+  // Include client-specific sales in history, never as reusable offers.
+  const items = (data?.items ?? []) as Product[];
 
   const ptSetupPending = items.some(p => p.status === "Draft" && ["1b4d0792-70f7-4a7f-86c3-f7009dfddbf9", "c0c88ad9-74b6-4b58-810d-245429f789df", "eecd0231-f3c8-4cf5-9dd8-2494f1e2c6e5", "f2ea0707-2ab3-4500-bcc3-ded01b403d8f"].includes(p.id));
   const setupPt = useMutation({
@@ -393,7 +394,7 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
     onError: (e: any) => toast.error(e?.message ?? "Stripe setup failed"),
   });
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | "Active" | "Draft" | "Archived">("Active");
+  const [statusFilter, setStatusFilter] = useState<"current" | "all" | "Active" | "Draft" | "Archived">("current");
     const [typeFilter, setTypeFilter] = useState<string>("all");
   const [deliveryFilter, setDeliveryFilter] = useState<string>("all");
   const [structureFilter, setStructureFilter] = useState<string>("all");
@@ -469,8 +470,9 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
         p.name.toLowerCase().includes(q) ||
         (p.description ?? "").toLowerCase().includes(q) ||
         (p.product_type ?? "").toLowerCase().includes(q) ||
-        (p.payment_structure ?? "").toLowerCase().includes(q);
-      const matchesStatus = statusFilter === "all" || s === statusFilter;
+        (p.payment_structure ?? "").toLowerCase().includes(q) || peopleFor(p).some(person => (person.name + " " + person.email).toLowerCase().includes(q));
+      const hasClients = peopleFor(p).length > 0;
+      const matchesStatus = statusFilter === "current" ? ((!p.is_one_off && s === "Active") || hasClients) : statusFilter === "all" || s === statusFilter;
       const matchesType = typeFilter === "all" || normalizeProductType(p.product_type) === typeFilter;
       const matchesDelivery = deliveryFilter === "all" || inferDelivery(p.product_type) === deliveryFilter;
       const matchesStructure = structureFilter === "all" || normalizePaymentStructure(p.payment_structure) === structureFilter;
@@ -480,7 +482,7 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
     }).sort((a,b) => sortBy === "assigned" ? peopleFor(b).length - peopleFor(a).length || a.name.localeCompare(b.name) : a.name.localeCompare(b.name) || a.price_cents - b.price_cents);
   }, [items, searchQuery, statusFilter, typeFilter, deliveryFilter, structureFilter, assignmentFilter, sortBy, assignmentsByProduct, assignmentsQ.isSuccess]);
   const visible = filteredItems;
-  const hasFilters = searchQuery || statusFilter !== "Active" || typeFilter !== "all" || deliveryFilter !== "all" || structureFilter !== "all" || assignmentFilter !== "all";
+  const hasFilters = searchQuery || statusFilter !== "current" || typeFilter !== "all" || deliveryFilter !== "all" || structureFilter !== "all" || assignmentFilter !== "all";
 
   const toggleSelected = (id: string) =>
     setSelected((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
@@ -573,7 +575,7 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
-              placeholder="Search products by name, description, type…"
+              placeholder="Search products or assigned clients…"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="pl-9"
@@ -585,12 +587,13 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <Badge variant={statusFilter === "current" ? "default" : "outline"} className="cursor-pointer" onClick={() => setStatusFilter("current")}>Current &amp; previously sold</Badge>
             <Badge variant={statusFilter === "all" ? "default" : "outline"} className="cursor-pointer" onClick={() => setStatusFilter("all")}>All statuses</Badge>
             <Badge variant={statusFilter === "Active" ? "default" : "outline"} className="cursor-pointer" onClick={() => setStatusFilter("Active")}>Active</Badge>
             <Badge variant={statusFilter === "Draft" ? "default" : "outline"} className="cursor-pointer" onClick={() => setStatusFilter("Draft")}>Draft</Badge>
             <Badge variant={statusFilter === "Archived" ? "default" : "outline"} className="cursor-pointer" onClick={() => setStatusFilter("Archived")}>Archived</Badge>
             {hasFilters && (
-              <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => { setSearchQuery(""); setStatusFilter("Active"); setTypeFilter("all"); setDeliveryFilter("all"); setStructureFilter("all"); setAssignmentFilter("all"); }}>
+              <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => { setSearchQuery(""); setStatusFilter("current"); setTypeFilter("all"); setDeliveryFilter("all"); setStructureFilter("all"); setAssignmentFilter("all"); }}>
                 <X className="h-3 w-3 mr-1" /> Clear filters
               </Button>
             )}
@@ -657,6 +660,8 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
                 const hasLink = !!p.payment_link_url;
                 const status = p.status ?? (p.active ? "Active" : "Draft");
                 const people = peopleFor(p);
+                const clientSpecific = !!p.is_one_off;
+                const sellable = !clientSpecific && !archived && status === "Active" && hasPriceId;
                 const installmentCount = Number(p.payment_structure?.match(/(\d+)\s+payments?\b/i)?.[1] ?? 0);
                 const priceDisplay = <div><span>{formatPrice(p.price_cents, p.currency)}<PlusTax className="text-xs" /></span>{installmentCount > 1 && <div className="text-[11px] font-normal text-muted-foreground">{installmentCount} payments · {formatPrice(p.price_cents * installmentCount, p.currency)} total</div>}</div>;
                 const clientButton = (
@@ -680,13 +685,13 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
                       <DropdownMenuItem onClick={() => setEditing({ open: true, product: p })}>
                         <Pencil className="mr-2 h-3.5 w-3.5" /> Edit product
                       </DropdownMenuItem>
-                      {!archived && hasPriceId && status === "Active" && (
+                      {sellable && (
                         <DropdownMenuItem onClick={() => setAssigning(productToOfferLike(p))}>
                           <ListChecks className="mr-2 h-3.5 w-3.5" /> Assign to client
                         </DropdownMenuItem>
                       )}
                       <DropdownMenuItem onClick={() => { setClientSearch(""); setViewClients(p); }}>View assigned clients</DropdownMenuItem>
-                      {!archived && hasLink && (
+                      {sellable && hasLink && (
                         <>
                           <DropdownMenuItem onClick={() => copyLink(p.payment_link_url!)}>
                             <Copy className="mr-2 h-3.5 w-3.5" /> Copy payment link
@@ -696,15 +701,15 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
                           </DropdownMenuItem>
                         </>
                       )}
-                      {!hasLink && hasPriceId && r.ready && (
+                      {sellable && !hasLink && r.ready && (
                         <DropdownMenuItem onClick={() => handleGenerateLink(p)} disabled={generatingLink === p.id}>
                           <Link2 className="mr-2 h-3.5 w-3.5" /> Generate payment link
                         </DropdownMenuItem>
                       )}
-                      <DropdownMenuItem onClick={() => setPreviewing(p)}>
+                      {sellable && <DropdownMenuItem onClick={() => setPreviewing(p)}>
                         <Eye className="mr-2 h-3.5 w-3.5" /> Preview checkout
-                      </DropdownMenuItem>
-                      {hasPriceId && (
+                      </DropdownMenuItem>}
+                      {sellable && (
                         <DropdownMenuItem onClick={() => handleStripePreview(p)} disabled={previewingCheckout === p.id}>
                           <CreditCard className="mr-2 h-3.5 w-3.5" /> Open in Stripe
                         </DropdownMenuItem>
@@ -712,9 +717,9 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
                       <DropdownMenuItem onClick={() => setGrantFor(p)}>
                         <LockIcon className="mr-2 h-3.5 w-3.5" /> Access granted
                       </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => duplicateMutation.mutate(p.id)}>
+                      {!clientSpecific && <DropdownMenuItem onClick={() => duplicateMutation.mutate(p.id)}>
                         <Copy className="mr-2 h-3.5 w-3.5" /> Duplicate product
-                      </DropdownMenuItem>
+                      </DropdownMenuItem>}
                       <DropdownMenuSeparator />
                       {archived ? (
                         <DropdownMenuItem onClick={() => setStatusMutation.mutate({ id: p.id, status: "Draft" })}>
@@ -736,12 +741,14 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
                     variant={status === "Active" ? "default" : "outline"}
                     className={status === "Active" ? "bg-primary" : ""}
                   >
-                    {status}
+                    {clientSpecific ? "Client-specific" : archived && people.length ? "Previously sold" : status}
                   </Badge>
                 );
-                const primary = archived ? (
-                  <Button size="sm" variant="outline" onClick={() => setStatusMutation.mutate({ id: p.id, status: "Draft" })}>
-                    <ArchiveRestore className="mr-1 h-3.5 w-3.5" /> Restore
+                const primary = clientSpecific ? (
+                  <Button size="sm" variant="outline" onClick={() => { setClientSearch(""); setViewClients(p); }}>View clients</Button>
+                ) : (archived || status === "Draft") && hasPriceId ? (
+                  <Button size="sm" variant="outline" disabled={setStatusMutation.isPending} onClick={() => setReactivate(p)}>
+                    <ArchiveRestore className="mr-1 h-3.5 w-3.5" /> Make sellable
                   </Button>
                 ) : !hasPriceId ? (
                   <Button
@@ -841,6 +848,14 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
 
       <AssignOfferDialog offer={assigning} onClose={() => { setAssigning(null); qc.invalidateQueries({ queryKey: ["coaching-product-assignments"] }); }} />
 
+      <Dialog open={!!reactivate} onOpenChange={open => { if (!open) setReactivate(null); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader><DialogTitle>Make this product available again?</DialogTitle></DialogHeader>
+          <p className="text-sm text-muted-foreground">{reactivate?.name} will be available for new sales at its existing price ({reactivate && formatPrice(reactivate.price_cents, reactivate.currency)} before tax). Existing client billing will not change.</p>
+          <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setReactivate(null)}>Cancel</Button><Button disabled={setStatusMutation.isPending} onClick={() => { if (reactivate) setStatusMutation.mutate({ id: reactivate.id, status: "Active" }, { onSuccess: () => { setReactivate(null); toast.success("Product available for new sales"); } }); }}>Make sellable</Button></div>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={!!viewClients} onOpenChange={open => { if (!open) setViewClients(null); }}>
         <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
           <DialogHeader><DialogTitle>{viewClients?.name} — clients</DialogTitle></DialogHeader>
@@ -871,7 +886,7 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
       <OfferDetailDialog
         offer={previewing ? productToOfferLike(previewing) : null}
         onClose={() => setPreviewing(null)}
-        onAssign={(o) => { setPreviewing(null); setAssigning(o); }}
+        onAssign={(o) => { if (previewing?.status === "Active" && !previewing.is_one_off) setAssigning(o); setPreviewing(null); }}
         onEdit={() => {
           const p = previewing;
           setPreviewing(null);
