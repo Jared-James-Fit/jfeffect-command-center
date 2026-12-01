@@ -44,6 +44,7 @@ export function localProgramOperations({instruction,snap,catalog,equipment,hasRe
     blocks=[target]; raw=raw.slice(0,-explicit[0].length).trim(); scoped=true;
   }
   const selected = blocks.flatMap(b=>b.weeks.filter(w=>weekNumber===null||w.weekIndex===weekNumber).flatMap(w=>w.days.filter(d=>dayNumber===null||Number(/D(\d+)$/.exec(d.ref)?.[1])===dayNumber).map(d=>({b,w,d}))));
+  if (!selected.length && scoped) return answer("The selected workout or week could not be resolved. Nothing was changed.");
   const days=selected.filter(({b,w,d})=>!d.lock&&!protectedPhase([w.phase,b.typeLine].filter(Boolean).join(" ")));
   const rows=days.flatMap(({d})=>d.rows.filter(r=>!r.cardio&&!!r.ref).map(r=>({d,r})));
   const label=(r:RowSnap)=>catalog.find(e=>e.id===r.exerciseId)?.muscle??"";
@@ -133,7 +134,7 @@ export function localProgramOperations({instruction,snap,catalog,equipment,hasRe
     const hits=matching(m[1]);
     if(!hits.length)return answer("No eligible exercise matches that name.");
     if(/^(?:all|accessories|back|chest|hamstrings|quads|glutes|shoulders|biceps|triceps|calves)\b/i.test(m[1]))return answer("Name a specific exercise to remove, or request a bounded weekly volume reduction.");
-    if(hits.some(({d})=>d.rows.filter(r=>!r.cardio).length<=1))return answer("This would leave a workout without strength exercises. Edit the workout explicitly.");
+    if(hits.some(({d})=>d.rows.filter(r=>!r.cardio&&!hits.some(h=>h.r.ref===r.ref)).length===0))return answer("This would leave a workout without strength exercises. Edit the workout explicitly.");
     return proposal("Remove "+m[1],Array.from({length:Math.ceil(hits.length/500)},(_,i)=>({op:"remove",rows:hits.slice(i*500,i*500+500).map(x=>x.r.ref)})),safeReason);
   }
   if ((m=/^(?:swap|replace)\s+(.+?)\s+(?:with|for)\s+(.+)$/i.exec(raw))) {
@@ -141,6 +142,7 @@ export function localProgramOperations({instruction,snap,catalog,equipment,hasRe
     const ex=exactExercise(m[2]);const hits=matching(m[1]);
     if(!ex||!allowed(ex))return answer("The replacement must be an eligible library exercise with verified equipment.");
     if(!hits.length)return answer("No eligible source exercise matches that name.");
+    if(new Set(hits.map(x=>x.d.ref)).size!==hits.length||new Set(hits.map(x=>norm(x.r.name))).size!==1)return answer("Name one specific exercise to swap; multiple source exercises or repeated rows matched.");
     if(hits.some(({r,d})=>r.percentage!=null||r.loadKg!=null||r.loadLb!=null||d.rows.some(x=>x.exerciseId===ex.id)))return answer("This swap needs a new load prescription or would create a duplicate. Specify the replacement manually.");
     return proposal("Swap "+m[1]+" for "+ex.name,Array.from({length:Math.ceil(hits.length/500)},(_,i)=>({op:"swap",rows:hits.slice(i*500,i*500+500).map(x=>x.r.ref),exercise:ex.code})),safeReason);
   }
