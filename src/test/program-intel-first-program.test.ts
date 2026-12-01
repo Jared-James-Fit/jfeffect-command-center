@@ -283,3 +283,47 @@ describe("cross-block programming",()=>{
  it("does not advance a restricted prescription",()=>expect(starterPrescription(e,{brain:"powerlifting",level:"advanced",offset:8,weeks:4,blockIndex:2,blockCount:3,restricted:true}).rpe).toBe("6"));
  it("uses distinct default objectives for multi-block strength development",()=>expect(new Set(blockStructure("powerlifting",12,null).map(b=>b.objective)).size).toBe(3));
 });
+
+
+import { firstInternalDraft } from "@/lib/program-intel/first-internal-draft";
+import { rxForWeek } from "@/lib/program-intel/program-view";
+import { estimateDay } from "@/lib/program-intel/session-time";
+import type { CatalogExercise } from "@/lib/program-intel/next-program";
+
+describe("internal first-program construction",()=>{
+  const catalog:CatalogExercise[] = [
+    ["squat","Competition Squat","barbell"],["bench","Competition Bench","barbell"],["deadlift","Competition Deadlift","barbell"],
+    ["dbs","Goblet Squat","dumbbell"],["dbb","Dumbbell Bench Press","dumbbell"],["rdl","Dumbbell Romanian Deadlift","dumbbell"],
+    ["row","Dumbbell Row","dumbbell"],["lat","Lat Pulldown","machine"],["curl","Dumbbell Curl","dumbbell"],
+    ["raise","Dumbbell Lateral Raise","dumbbell"],["tri","Cable Tricep Pushdown","cable"],["glute","Bodyweight Glute Bridge","bodyweight"],
+    ["bw","Bodyweight Squat","bodyweight"],["push","Push Up","bodyweight"],["core","Plank","bodyweight"]
+  ].map(([id,name,equipment])=>({id,name,equipment,family:null,muscle:null}));
+  it("honors lift frequency and starting volume without requiring historical sets or inventing loads",()=>{
+    const intel=buildGeneratorIntel(newClient({main_goal:"Powerlifting",training_experience:"More than 5 years",training_styles:["Powerlifting"],workout_length_minutes:90},{},["Monday","Tuesday","Thursday","Saturday"]));
+    const setup={...intel.recommendation.setup,daysPerWeek:4,sessionMinutes:90,maxSessionMinutes:90,cardio:null};
+    const {program,strategy}=firstInternalDraft(intel,setup,catalog);
+    const first=program.blocks[0];
+    const count=(id:string)=>first.days.filter(d=>d.exercises.some(e=>e.exercise_id===id&&e.role==="Primary")).length;
+    expect(count("bench")).toBe(3);
+    expect(count("deadlift")).toBe(2);
+    expect(first.days.flatMap(d=>d.exercises).filter(e=>e.exercise_id==="bench"&&e.role==="Primary").reduce((n,e)=>n+e.sets,0)).toBeGreaterThanOrEqual(9);
+    expect(strategy.frequency_targets.find(t=>t.target==="Bench")?.per_week).toBe(3);
+    expect(program.blocks.every(b=>b.days.every(d=>d.exercises.every(e=>e.percentage==null)))).toBe(true);
+    const e=first.days.flatMap(d=>d.exercises).find(e=>e.exercise_id==="bench")!;
+    expect(rxForWeek(e,4).sets).toBeLessThan(e.sets);
+  });
+  it("schedules explicit muscle priorities and keeps sessions within the selected time",()=>{
+    const intel=buildGeneratorIntel(newClient({training_experience:"3–5 years",workout_length_minutes:60}));
+    const setup={...intel.recommendation.setup,sessionMinutes:60,maxSessionMinutes:60,cardio:null,priorities:["Biceps","Shoulders"],frequency:[{target:"Biceps",perWeek:2},{target:"Shoulders",perWeek:2}],volume:[{target:"Biceps",setsPerWeek:6},{target:"Shoulders",setsPerWeek:6}]};
+    const {program}=firstInternalDraft(intel,setup,catalog);
+    const first=program.blocks[0];
+    for(const id of ["curl","raise"])expect(first.days.filter(d=>d.exercises.some(e=>e.exercise_id===id)).length).toBe(2);
+    for(const day of first.days)expect(estimateDay(day.exercises.map(e=>({name:e.exercise_name,equipment:catalog.find(c=>c.id===e.exercise_id)?.equipment,sets:e.sets,reps:e.reps,restSeconds:e.rest_seconds??null}))).minutes).toBeLessThanOrEqual(60);
+  });
+  it("never prescribes equipment not on file for a deliberate bodyweight-only setup",()=>{
+    const intel=buildGeneratorIntel(newClient({equipment:["Bodyweight only"],training_location:"Home gym"}));
+    const setup={...intel.recommendation.setup,cardio:null};
+    const {program}=firstInternalDraft(intel,setup,catalog);
+    expect(program.blocks.flatMap(b=>b.days.flatMap(d=>d.exercises)).every(e=>catalog.find(c=>c.id===e.exercise_id)?.equipment==="bodyweight")).toBe(true);
+  });
+});
