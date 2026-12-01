@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -10,8 +10,22 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
 import { sellSessionPack } from "@/lib/pt-pack.functions";
-import { Ticket } from "lucide-react";
+import { ChevronDown, Info, Ticket } from "lucide-react";
 
+/** Small, keyboard-accessible explanations that stay collapsed until needed. */
+function FieldInfo({ label, children }: { label: string; children: ReactNode }) {
+  const [expanded, setExpanded] = useState(false);
+  const id = useId();
+  return <div className="my-1">
+    <button type="button" aria-expanded={expanded} aria-controls={id} aria-label={`More information: ${label}`} onClick={() => setExpanded(v => !v)} className="inline-flex min-h-7 items-center gap-1 rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+      <Info className="h-3.5 w-3.5" aria-hidden="true" /><span>{expanded ? "Hide explanation" : label}</span><ChevronDown className={`h-3 w-3 transition-transform ${expanded ? "rotate-180" : ""}`} aria-hidden="true" />
+    </button>
+    <div id={id} hidden={!expanded} className="mt-1 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground">{children}</div>
+  </div>;
+}
+
+const DEFAULT_SESSION_RATE = 40;
+const DEFAULT_SESSIONS = 16;
 type Props = {
   open: boolean;
   onOpenChange: (o: boolean) => void;
@@ -27,11 +41,12 @@ export function SellSessionsDialog({ open, onOpenChange, clientId }: Props) {
   const qc = useQueryClient();
   const [mode, setMode] = useState<"package" | "custom">("package");
   const [packageId, setPackageId] = useState<string>("");
-  const [name, setName] = useState("");
-  const [sessions, setSessions] = useState<number>(6);
-  const [price, setPrice] = useState<string>("");
+  const [name, setName] = useState("Personal Training");
+  const [sessions, setSessions] = useState<number>(DEFAULT_SESSIONS);
+  const [price, setPrice] = useState<string>(String(DEFAULT_SESSION_RATE * DEFAULT_SESSIONS));
+  const [autoPrice, setAutoPrice] = useState(true);
   const [amountPaid, setAmountPaid] = useState<string>("");
-  const [paymentMode, setPaymentMode] = useState<"paid" | "partial" | "pending">("paid");
+  const [paymentMode, setPaymentMode] = useState<"paid" | "partial" | "pending">("pending");
   const [paymentMethod, setPaymentMethod] = useState("");
   const [currency, setCurrency] = useState("CAD");
   const [expiry, setExpiry] = useState<string>("");
@@ -56,11 +71,12 @@ export function SellSessionsDialog({ open, onOpenChange, clientId }: Props) {
     if (!open) return;
     setMode("package");
     setPackageId("");
-    setName("");
-    setSessions(6);
-    setPrice("");
+    setName("Personal Training");
+    setSessions(DEFAULT_SESSIONS);
+    setPrice(String(DEFAULT_SESSION_RATE * DEFAULT_SESSIONS));
+    setAutoPrice(true);
     setAmountPaid("");
-    setPaymentMode("paid");
+    setPaymentMode("pending");
     setPaymentMethod("");
     setCurrency("CAD");
     setExpiry("");
@@ -75,18 +91,23 @@ export function SellSessionsDialog({ open, onOpenChange, clientId }: Props) {
     setName(pkg.name);
     setSessions(pkg.session_count);
     setPrice(((pkg.total_price_minor ?? 0) / 100).toString());
+    setCurrency(pkg.currency ?? "CAD");
+    setAutoPrice(false);
   };
 
   const priceNum = Number(price) || 0;
   const paidNum = paymentMode === "paid" ? priceNum : paymentMode === "partial" ? Number(amountPaid) || 0 : 0;
   const perSession = sessions > 0 && priceNum > 0 ? priceNum / sessions : 0;
-  const paidPerSession = sessions > 0 && paidNum > 0 ? paidNum / sessions : 0;
+  const money = (value: number) => value.toLocaleString("en-CA", { style: "currency", currency });
+  const partialInvalid = paymentMode === "partial" && (!Number.isFinite(Number(amountPaid)) || paidNum <= 0 || paidNum >= priceNum);
   const valueGap = Math.max(priceNum - paidNum, 0);
 
   const save = async () => {
     if (!name.trim()) return toast.error("Package name is required");
-    if (!sessions || sessions < 1) return toast.error("Enter the number of sessions");
-    if (paymentMode === "partial" && paidNum <= 0) return toast.error("Enter the amount paid");
+    if (!Number.isInteger(sessions) || sessions < 1 || sessions > 200) return toast.error("Enter 1–200 sessions");
+    if (!price.trim() || !Number.isFinite(Number(price)) || priceNum < 0) return toast.error("Enter a valid package value");
+    if (paymentMode !== "paid" && priceNum === 0) return toast.error("For a free pack, select Paid in full.");
+    if (partialInvalid) return toast.error("Partial payment must be greater than zero and less than the package value.");
     if (paidNum > priceNum) return toast.error("Amount paid cannot exceed the package value");
     setSaving(true);
     try {
@@ -116,6 +137,7 @@ export function SellSessionsDialog({ open, onOpenChange, clientId }: Props) {
       qc.invalidateQueries({ queryKey: ["pt-pack-purchases", clientId] });
       qc.invalidateQueries({ queryKey: ["client-session-credits", clientId] });
       qc.invalidateQueries({ queryKey: ["client-purchases", clientId] });
+      qc.invalidateQueries({ queryKey: ["coaching-product-assignments"] });
       onOpenChange(false);
     } catch (e: any) {
       toast.error(e?.message ?? "Failed to add session pack");
@@ -132,6 +154,7 @@ export function SellSessionsDialog({ open, onOpenChange, clientId }: Props) {
         </DialogHeader>
 
         <div className="space-y-4">
+          <FieldInfo label="How does this work?">This records a session package and money already received. It does not charge a client, send a checkout link or start automatic payments. To collect payment through Stripe, use the product selling or payment request flow.</FieldInfo>
           {packages.length > 0 && (
             <div className="grid grid-cols-2 gap-2">
               <Button type="button" variant={mode === "package" ? "default" : "outline"} onClick={() => setMode("package")}>
@@ -146,6 +169,7 @@ export function SellSessionsDialog({ open, onOpenChange, clientId }: Props) {
           {mode === "package" && packages.length > 0 && (
             <div>
               <Label>Package</Label>
+              <FieldInfo label="Saved packages">Pick an existing preset to fill in the name, number of sessions and price. You can adjust the details before saving.</FieldInfo>
               <Select value={packageId} onValueChange={pickPackage}>
                 <SelectTrigger><SelectValue placeholder="Select a session package" /></SelectTrigger>
                 <SelectContent>
@@ -161,7 +185,7 @@ export function SellSessionsDialog({ open, onOpenChange, clientId }: Props) {
 
           <div>
             <Label>Package name</Label>
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Personal Training · 6 sessions" />
+            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Personal Training · 16 sessions" />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -169,12 +193,12 @@ export function SellSessionsDialog({ open, onOpenChange, clientId }: Props) {
               <Label>Sessions</Label>
               <Input
                 type="number" min={1} max={200} value={sessions}
-                onChange={(e) => setSessions(Math.max(1, parseInt(e.target.value || "1", 10) || 1))}
+                onChange={(e) => { const count = Math.min(200, Math.max(1, parseInt(e.target.value || "1", 10) || 1)); setSessions(count); if (autoPrice && currency === "CAD") setPrice(String(count * DEFAULT_SESSION_RATE)); }}
               />
             </div>
             <div>
               <Label>Currency</Label>
-              <Select value={currency} onValueChange={setCurrency}>
+              <Select value={currency} onValueChange={value => { setCurrency(value); if (value !== "CAD") { setAutoPrice(false); setPrice(""); } }}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="CAD">CAD</SelectItem>
@@ -187,16 +211,19 @@ export function SellSessionsDialog({ open, onOpenChange, clientId }: Props) {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <Label>Total package value ({currency}) <span className="ml-1 text-xs font-normal text-muted-foreground">Before tax</span></Label>
+              <FieldInfo label="What is package value?">The full agreed price of every session, excluding tax. For example, 16 sessions at CAD $40 each = CAD $640, even if the client has only paid part of it.</FieldInfo>
               <Input
-                type="number" min={0} step="0.01" value={price} placeholder="360"
-                onChange={(e) => setPrice(e.target.value)}
+                type="number" min={0} step="0.01" value={price} placeholder="640"
+                onChange={(e) => { setPrice(e.target.value); setAutoPrice(false); }}
               />
+              {currency === "CAD" && !autoPrice && <button type="button" className="mt-1 text-xs font-medium text-primary" onClick={() => { setAutoPrice(true); setPrice(String(sessions * DEFAULT_SESSION_RATE)); }}>Use $40/session</button>}
             </div>
             <div>
-              <Label>Amount paid ({currency}) <span className="ml-1 text-xs font-normal text-muted-foreground">Before tax</span></Label>
+              <Label>Amount already paid ({currency}) <span className="ml-1 text-xs font-normal text-muted-foreground">Before tax</span></Label>
+              <FieldInfo label="What has been paid?">Only enter money already received toward this package, before tax. Do not enter the next payment you want to collect. Paid in full matches the package value; Pending is always zero.</FieldInfo>
               <Input
-                type="number" min={0} step="0.01" value={paymentMode === "paid" ? price : amountPaid}
-                placeholder="300"
+                type="number" min={0} step="0.01" value={paymentMode === "paid" ? price : paymentMode === "pending" ? "0" : amountPaid}
+                placeholder="0"
                 disabled={paymentMode !== "partial"}
                 onChange={(e) => setAmountPaid(e.target.value)}
               />
@@ -204,7 +231,8 @@ export function SellSessionsDialog({ open, onOpenChange, clientId }: Props) {
           </div>
 
           <div>
-            <Label>Payment</Label>
+            <Label>Payment status</Label>
+            <FieldInfo label="Which status should I choose?"><strong>Paid in full:</strong> all money received; all sessions activate immediately.<br/><strong>Partial:</strong> some money received; enter only the amount received.<br/><strong>Pending:</strong> no payment received yet. Partial and pending packs activate when fully paid. These options record payments, not automatic installments.</FieldInfo>
             <div className="grid grid-cols-3 gap-2">
               <Button type="button" variant={paymentMode === "paid" ? "default" : "outline"} onClick={() => setPaymentMode("paid")}>
                 Paid in full
@@ -218,50 +246,46 @@ export function SellSessionsDialog({ open, onOpenChange, clientId }: Props) {
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
               {paymentMode === "paid"
-                ? "Sessions are activated immediately."
-                : "Sessions activate automatically once the pack is paid in full (edit the pack when the balance is paid, or a Stripe payment is reconciled)."}
+                ? "All sessions activate immediately. Only select this if the full amount has been received."
+                : "Sessions activate when the pack is paid in full."}
             </p>
           </div>
 
-          {perSession > 0 && (
-            <div className="rounded-md border border-primary/40 bg-primary/10 px-3 py-2 text-sm space-y-0.5">
-              <div>
-                <strong>{sessions}</strong> session{sessions === 1 ? "" : "s"} ·{" "}
-                <strong>{currency} {priceNum.toLocaleString()}</strong> value ·{" "}
-                <strong>{currency} {paidNum.toLocaleString()}</strong> paid
-              </div>
-              <div>
-                <strong>${perSession.toFixed(2)}/session</strong> value ·{" "}
-                {paidPerSession > 0 ? <><strong>${paidPerSession.toFixed(2)}/session</strong> paid value</> : "—"}
-                {valueGap > 0 && <> · <span className="text-warning">{currency} {valueGap.toFixed(2)} {paymentMode === "partial" ? "still due" : "unpaid"}</span></>}
-              </div>
-            </div>
-          )}
+          <div className="rounded-md border border-border bg-muted/20 px-3 py-3 text-sm space-y-2">
+            <div className="flex justify-between gap-2"><span>{sessions} session{sessions === 1 ? "" : "s"} · {money(perSession)}/session</span><span className="text-xs text-muted-foreground">Before tax</span></div>
+            <div className="flex justify-between"><span>Total value</span><strong>{money(priceNum)}</strong></div>
+            <div className="flex justify-between text-muted-foreground"><span>Already paid</span><span>{money(paidNum)}</span></div>
+            <div className="flex justify-between border-t pt-2"><span>Remaining balance</span><strong>{money(valueGap)}</strong></div>
+            {partialInvalid && <p className="text-xs text-destructive">Enter an amount greater than zero and less than the total.</p>}
+          </div>
 
           <div>
             <Label>Payment method / source (optional)</Label>
+            <FieldInfo label="Payment source">Record how payment was received (cash, e-transfer, Stripe, etc.). This is a note for your records, not a payment instruction.</FieldInfo>
             <Input value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)} placeholder="Cash, e-transfer, Stripe…" />
           </div>
 
           <div>
             <Label>Expiry date (optional)</Label>
+            <FieldInfo label="Expiry explained">Set the agreed date by which the package should be used. Leave blank if there is no agreed expiry.</FieldInfo>
             <Input type="date" value={expiry} onChange={(e) => setExpiry(e.target.value)} />
           </div>
 
           <div>
             <Label>Admin notes (optional)</Label>
+            <FieldInfo label="What should I note?">Record special arrangements, payment references or context for future admin review.</FieldInfo>
             <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
           </div>
 
-          <div className="flex items-center justify-between rounded-md border border-border bg-secondary/30 px-3 py-2">
-            <Label className="text-xs">Show price to client</Label>
-            <Switch checked={showValue} onCheckedChange={setShowValue} />
+          <div className="rounded-md border border-border bg-secondary/30 px-3 py-2">
+            <div className="flex items-center justify-between"><Label className="text-xs">Show price to client</Label><Switch checked={showValue} onCheckedChange={setShowValue} /></div>
+            <FieldInfo label="What can the client see?">Controls whether the package value is shown to the client. It does not change the amount owed or the number of sessions.</FieldInfo>
           </div>
         </div>
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button onClick={save} disabled={saving} className="bg-primary font-semibold">
+          <Button onClick={save} disabled={saving || partialInvalid || !price.trim() || priceNum < 0 || (paymentMode !== "paid" && priceNum === 0)} className="bg-primary font-semibold">
             {saving ? "Adding…" : "Add Session Pack"}
           </Button>
         </DialogFooter>
