@@ -238,7 +238,8 @@ export function SetupCard({
         <Chips values={setup.priorities} onChange={(v) => onChange("priorities", v)} placeholder="A lift or muscle" suggestions={liftsAndMuscles} />
       </Row>
       <Row label="Equipment" value={setup.equipment.location ?? (setup.equipment.items.length ? "On file" : "Not on file")} why={why.equipment} edited={edited.has("equipment")}>
-        <p className="text-[12px]">{setup.equipment.items.map((i) => EQUIPMENT_LABEL[i]).join(", ") || "Nothing on file: nothing is ruled out."}</p>
+        <p className="text-[12px]">{setup.equipment.items.map((i) => EQUIPMENT_LABEL[i]).join(", ") || (setup.equipment.confidence === "unknown" ? "Nothing on file: confirm available equipment." : "Bodyweight / no shared equipment.")}</p>
+        {intel.ctx.equipment.evidence.length > 0 && intel.ctx.equipment.location === "Multiple locations" && <ul className="mt-1 list-disc pl-4 text-[11px] text-muted-foreground">{intel.ctx.equipment.evidence.map((line) => <li key={line}>{line}</li>)}</ul>}
         {intel.ctx.equipment.constraints.length > 0 && <ul className="mt-1 list-disc pl-4 text-[11px] text-muted-foreground">{intel.ctx.equipment.constraints.map((c) => <li key={c}>{c}</li>)}</ul>}
         <Button type="button" size="sm" variant="outline" className="mt-2 h-9" onClick={onEditEquipment}>Edit and confirm equipment</Button>
       </Row>

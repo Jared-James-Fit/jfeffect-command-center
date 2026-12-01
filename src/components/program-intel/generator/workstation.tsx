@@ -361,7 +361,8 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
   const directionJob = activeGenerate ?? activeStrategy;
   const sendInfo = !recordAccessReady ? { action: null, label: "", hint: recordAccessLimited ? "Notes saved on this device." : "Checking client access…" } : setup ? directionSend({ stage: directionStage, notes: setup.coachNotes, used: runInstructions(directionJob), blocked: blockers.length > 0, cleo }) : null;
   const historyAvailable = !!intel?.prev?.coverage.loggedSets;
-  const useHistory = recordAccessLimited && historyAvailable;
+  const useInternalFirst = recordAccessLimited && !!intel?.firstProgram;
+  const useHistory = recordAccessLimited && (historyAvailable || useInternalFirst);
   const buildDisabled = (!recordAccessReady && !useHistory) || busy || blockers.length > 0 || busyRun || !jobs.data;
   const buildNext = () => { if (!buildDisabled) void start("generate", useHistory ? { engine: "history" } : {}).then(ok => { if (ok) toRun(); }); };
   const strategyStale = !!activeStrategy && activeStrategy.status === "ready" && !!setup?.coachNotes.trim() && !sameInstructions(setup.coachNotes, runInstructions(activeStrategy));
@@ -439,7 +440,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
               value={setup.coachNotes}
               onChange={(v) => change("coachNotes", v)}
               onAdjustCurrent={!recordAccessLimited && (intel.ctx.previous || intel.ctx.schedule.currentEnd) ? (text) => setAdjust(text) : undefined}
-              send={stage === "setup" ? { action: null, label: "", hint: useHistory ? "Uses the previous program and logged results internally. Notes and restrictions are for your review, not AI instructions. Any restrictions require review before assignment." : recordAccessLimited ? "External AI drafting is unavailable; no trained program to continue." : "Review the finished draft before assigning." } : sendInfo}
+              send={stage === "setup" ? { action: null, label: "", hint: useInternalFirst ? "Builds a starter draft from saved goals, schedule and equipment without external AI. Review the draft and your notes before assigning. For AI drafting, the client must allow it in Account → Privacy & data." : useHistory ? "Uses the previous program and logged results internally. Notes and restrictions are for your review, not AI instructions. Any restrictions require review before assignment." : recordAccessLimited ? "Client AI permission is unavailable. Ask the client to check Account → Privacy & data, then refresh access." : "Review the finished draft before assigning." } : sendInfo}
               primary={stage === "setup" ? { label: intel.firstProgram ? "Generate first program" : "Generate next program", disabled: buildDisabled, onClick: buildNext } : undefined}
               options={stage === "setup" ? (
                 <>
@@ -558,7 +559,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
             {!actionVisible && !typing && !setupOpen && !equipmentOpen && adjust == null && !inspecting && (
               <div data-viewport-pinned data-program-mobile-action className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--mobile-bar-top)+8px)] z-40 px-3 md:hidden">
                 <Button className="pointer-events-auto mx-auto flex min-h-12 w-full max-w-md shadow-lg" variant="default" disabled={stage === "setup" && buildDisabled} onClick={() => { if (stage === "setup") buildNext(); else generateRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }}>
-                  {stage !== "setup" ? "View program progress" : "Generate next program"}{stage !== "setup" && <ChevronDown className="ml-2 h-4 w-4 shrink-0" />}
+                  {stage !== "setup" ? "View program progress" : intel.firstProgram ? "Generate first program" : "Generate next program"}{stage !== "setup" && <ChevronDown className="ml-2 h-4 w-4 shrink-0" />}
                 </Button>
               </div>
             )}
