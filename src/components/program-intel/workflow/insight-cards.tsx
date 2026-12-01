@@ -30,7 +30,7 @@ export function KindTag({ kind }: { kind: InsightKind }) {
   return <span className={cn("inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[10px] font-semibold", KIND_CLASS[kind])} data-kind={kind}>{KIND_WORD[kind]}</span>;
 }
 
-function InsightCard({ i, onAdd, added }: { i: Insight; onAdd?: (line: string) => void; added: boolean }) {
+function InsightCard({ i, onAdd, onReviewCurrent, added }: { i: Insight; onAdd?: (line: string) => void; onReviewCurrent?: (line: string) => void; added: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <li className={cn("rounded-xl border p-3", i.tone === "risk" ? "border-warning/40" : "border-border")} data-insight={i.id} data-priority={i.priority}>
@@ -55,6 +55,7 @@ function InsightCard({ i, onAdd, added }: { i: Insight; onAdd?: (line: string) =
                 <ChevronDown className={cn("ml-0.5 h-3.5 w-3.5 transition-transform", open && "rotate-180")} />
               </Button>
             )}
+            {i.reviewCurrent && onReviewCurrent && <Button size="sm" variant="outline" className="min-h-11 whitespace-normal px-2 text-xs" onClick={() => onReviewCurrent(i.reviewCurrent!)} data-insight-review-current>Review current program</Button>}
             {i.suggestion && onAdd && (
               <Button size="sm" variant="ghost" className="min-h-11 whitespace-normal px-2 text-xs" disabled={added} onClick={() => onAdd(i.suggestion!)} data-insight-add>
                 {added ? <><Check className="mr-1 h-3.5 w-3.5" /> In your instructions</> : <><Plus className="mr-1 h-3.5 w-3.5" /> Add to instructions</>}
@@ -67,7 +68,7 @@ function InsightCard({ i, onAdd, added }: { i: Insight; onAdd?: (line: string) =
   );
 }
 
-export function InsightList({ insights, onAdd, notes, extra }: { insights: Insight[]; onAdd?: (line: string) => void; notes: string; extra?: React.ReactNode }) {
+export function InsightList({ insights, onAdd, onReviewCurrent, notes, extra }: { insights: Insight[]; onAdd?: (line: string) => void; onReviewCurrent?: (line: string) => void; notes: string; extra?: React.ReactNode }) {
   const groups: { label: string; tone: InsightTone; items: Insight[] }[] = [
     { label: "Needs attention", tone: "risk", items: insights.filter((i) => i.tone === "risk") },
     { label: "Adjust or monitor", tone: "watch", items: insights.filter((i) => i.tone === "watch") },
@@ -82,7 +83,7 @@ export function InsightList({ insights, onAdd, notes, extra }: { insights: Insig
         <details key={g.tone} open={g.tone === "risk" ? true : undefined} className="group border-b border-border/70 last:border-b-0">
           <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-sm font-medium [&::-webkit-details-marker]:hidden">{TONE_ICON[g.tone]}<span className="min-w-0 flex-1">{g.label}</span><span className="tabular-nums text-muted-foreground">{g.items.length}</span><ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" /></summary>
           <ul className="mb-2 space-y-2">
-            {g.items.map((i) => <InsightCard key={i.id} i={i} onAdd={onAdd} added={!!i.suggestion && notes.includes(i.suggestion)} />)}
+            {g.items.map((i) => <InsightCard key={i.id} i={i} onAdd={onAdd} onReviewCurrent={onReviewCurrent} added={!!i.suggestion && notes.includes(i.suggestion)} />)}
           </ul>
         </details>
       ))}
