@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { buildBrief } from "@/lib/program-intel/brief";
-import { experienceLevel, goalBrain, setupNotes, startingDose } from "@/lib/program-intel/first-program";
+import { dataMaturity, maturityGuidance, experienceLevel, goalBrain, setupNotes, startingDose } from "@/lib/program-intel/first-program";
 import { constructSystemPrompt, FIRST_PROGRAM_RULES, PIPELINE_PROMPT_VERSION, strategySystemPrompt, strategyUserPrompt } from "@/lib/program-intel/generator-prompts";
 import { buildGeneratorIntel } from "@/lib/program-intel/intelligence";
 import { blockStructure, findConflicts, redistribution } from "@/lib/program-intel/recommend";
 import type { IntelRecords, RawGoals } from "@/lib/program-intel/types";
-import { buildRecords, HOME_EXERCISES, homeGym } from "./program-intel-scenarios";
+import { buildRecords, HOME_EXERCISES, homeGym, sparse } from "./program-intel-scenarios";
 
 // A client who just joined: no programs, no logged sets, only what they told you at setup.
 const COMMERCIAL_GYM = ["Barbell", "Squat rack", "Bench", "Dumbbells", "Machines", "Cable station", "Leg press", "Leg extension", "Leg curl", "Lat pulldown", "Seated row"];
@@ -325,5 +325,34 @@ describe("internal first-program construction",()=>{
     const setup={...intel.recommendation.setup,cardio:null};
     const {program}=firstInternalDraft(intel,setup,catalog);
     expect(program.blocks.flatMap(b=>b.days.flatMap(d=>d.exercises)).every(e=>catalog.find(c=>c.id===e.exercise_id)?.equipment==="bodyweight")).toBe(true);
+  });
+});
+
+
+describe("training evidence maturity", () => {
+  const report = (workingSets: number, sessions: number, trainedWeeks: number) => {
+    const base = buildGeneratorIntel(newClient({})).history;
+    return { ...base, coverage: { ...base.coverage, workingSets, loggedSets: workingSets + 5, completedDays: sessions, partialDays: 0 }, weeks: Array.from({length:trainedWeeks}, () => ({workingSetsLogged:1})) as typeof base.weeks };
+  };
+  it("distinguishes warmups and sparse records from repeatable working-set history", () => {
+    expect(dataMaturity(report(0,0,0)).stage).toBe("cold_start");
+    expect(dataMaturity(report(1,1,1)).stage).toBe("calibrating");
+    expect(dataMaturity(report(20,4,2)).stage).toBe("developing");
+    expect(dataMaturity(report(40,8,4)).stage).toBe("established");
+    expect(dataMaturity(report(100,20,8), report(0,0,0)).stage).toBe("calibrating");
+  });
+  it("recommends onboarding-derived doses for sparse training, not a misleading average", () => {
+    const rec = sparse();
+    rec.goals = goals({training_experience:"More than 5 years"});
+    const intel = buildGeneratorIntel(rec);
+    expect(intel.firstProgram).toBe(false);
+    expect(dataMaturity(intel.history,intel.prev).stage).toBe("calibrating");
+    expect(intel.recommendation.why.volume?.source).toBe("Early calibration");
+    const brief = buildBrief(intel,{setup:intel.recommendation.setup,edited:[],conflicts:[],redistribution:null});
+    expect(brief.text).toContain("Evidence maturity: calibrating");
+    expect(brief.text).toContain("Do not increase weekly sets from sparse data.");
+  });
+  it("does not equate evidence maturity with athlete experience", () => {
+    expect(maturityGuidance(dataMaturity(report(1,1,1)))).toContain("not the athlete's training age");
   });
 });
