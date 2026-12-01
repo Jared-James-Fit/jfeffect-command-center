@@ -293,7 +293,6 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
 
   const send = useMutation({
     mutationFn: async (instruction: string) => {
-      if (!canSend) throw new Error("Check the client’s AI permission before sending.");
       await beforeSend?.();
       const rejected = last?.status === "ready" ? proposal.filter((c) => !picked.has(c.id)).map((c) => c.id) : [];
       return ask({ data: { target, instruction: withContext(instruction, withCtx ? context : null).slice(0, 4000), threadId: last && last.status !== "applied" ? threadId : null, rejected, internal: useInternal } });
@@ -480,7 +479,7 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
           <div className="mb-2 rounded-lg border border-border bg-muted/30 p-3 text-xs" role="status" data-cleo-ai-access>
             <div className="flex items-center gap-2 font-medium"><ShieldCheck className="h-4 w-4 shrink-0" />{access.isPending ? "Checking AI availability" : "Internal editing available"}</div>
             {!access.isPending && <p className="mt-1 text-muted-foreground">You can send supported editing requests, including adding quick accessories or reviewing the program. Internal edits stay in JF Effect and require your approval. Other edits remain available in the program builder. External AI is unavailable until the client allows it.</p>}
-            {!access.isPending && <Button type="button" variant="outline" size="sm" className="mt-2" disabled={access.isFetching} onClick={() => void access.refetch()}>Refresh permission</Button>}
+            {!access.isPending && <Button type="button" variant="outline" size="sm" className="mt-2" disabled={access.isFetching} onClick={() => void access.refetch()}>Refresh AI availability</Button>}
           </div>
         )}
         <div className="flex items-end gap-2">
