@@ -38,6 +38,7 @@ export const askProgramAiFn = createServerFn({ method: "POST" })
         instruction: z.string().trim().min(1, "Say what to change or ask a question.").max(4000),
         threadId: z.string().uuid().nullish(),
         rejected: z.array(z.string().max(16)).max(80).default([]),
+        internal: z.boolean().default(false),
       })
       .parse(d),
   )
@@ -46,7 +47,9 @@ export const askProgramAiFn = createServerFn({ method: "POST" })
     await assertCanEdit(sb, context.userId, data.target);
     // a client's program (or a template personalised for one) goes to OpenAI only with their permission (5.1.2(i))
     const aboutClient = data.target.kind === "client" ? data.target.clientId : data.target.personalizeClientId ?? null;
-    if (aboutClient) await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(aboutClient);
+    const consent = aboutClient ? await import("@/lib/ai-consent/consent.server") : null;
+    const internal = data.internal || (!!aboutClient && !(await consent!.clientAllowsAi(aboutClient)).ok);
+    if (aboutClient && !internal) await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(aboutClient);
     let parentId: string | null = null;
     if (data.threadId) {
       const { data: last } = await sb
@@ -71,6 +74,7 @@ export const askProgramAiFn = createServerFn({ method: "POST" })
       personalize_client_id: data.target.kind === "template" ? data.target.personalizeClientId ?? null : null,
       focus_block_id: data.target.kind === "client" ? data.target.focusBlockId ?? null : null,
       instruction: data.instruction,
+      model: internal ? "internal" : null,
       rejected: data.rejected,
       created_by: context.userId,
       status: "pending",

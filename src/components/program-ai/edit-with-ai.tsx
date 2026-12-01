@@ -219,7 +219,9 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
     staleTime: 15_000,
     refetchOnWindowFocus: true,
   });
-  const canSend = !aboutClient || (access.isSuccess && access.data.allowed && !access.isError);
+  const externalAllowed = !aboutClient || (access.isSuccess && access.data.allowed && !access.isError);
+  const useInternal = !!aboutClient && !externalAllowed;
+  const canSend = true;
   const getThread = useServerFn(programAiThreadFn);
   const latest = useServerFn(latestProgramAiThreadFn);
   const apply = useServerFn(applyProgramAiFn);
@@ -291,10 +293,9 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
 
   const send = useMutation({
     mutationFn: async (instruction: string) => {
-      if (!canSend) throw new Error("Check the client’s AI permission before sending.");
       await beforeSend?.();
       const rejected = last?.status === "ready" ? proposal.filter((c) => !picked.has(c.id)).map((c) => c.id) : [];
-      return ask({ data: { target, instruction: withContext(instruction, withCtx ? context : null).slice(0, 4000), threadId: last && last.status !== "applied" ? threadId : null, rejected } });
+      return ask({ data: { target, instruction: withContext(instruction, withCtx ? context : null).slice(0, 4000), threadId: last && last.status !== "applied" ? threadId : null, rejected, internal: useInternal } });
     },
     onSuccess: (r) => {
       setText("");
@@ -474,11 +475,11 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
             </button>
           </div>
         )}
-        {aboutClient && !canSend && (
+        {useInternal && (
           <div className="mb-2 rounded-lg border border-border bg-muted/30 p-3 text-xs" role="status" data-cleo-ai-access>
-            <div className="flex items-center gap-2 font-medium"><ShieldCheck className="h-4 w-4 shrink-0" />{access.isError ? "Could not check AI permission" : access.isPending ? "Checking AI permission…" : "Client AI permission required"}</div>
-            {!access.isPending && <p className="mt-1 text-muted-foreground">Your instruction stays here. If the client has not answered, they can choose on Home; otherwise they can review Account → Privacy &amp; data. Manual program editing remains available.</p>}
-            {!access.isPending && <Button type="button" variant="outline" size="sm" className="mt-2" disabled={access.isFetching} onClick={() => void access.refetch()}>Refresh permission</Button>}
+            <div className="flex items-center gap-2 font-medium"><ShieldCheck className="h-4 w-4 shrink-0" />{access.isPending ? "Checking AI availability" : "Internal editing available"}</div>
+            {!access.isPending && <p className="mt-1 text-muted-foreground">You can send supported editing requests, including adding quick accessories or reviewing the program. Internal edits stay in JF Effect and require your approval. Other edits remain available in the program builder. External AI is unavailable until the client allows it.</p>}
+            {!access.isPending && <Button type="button" variant="outline" size="sm" className="mt-2" disabled={access.isFetching} onClick={() => void access.refetch()}>Refresh AI availability</Button>}
           </div>
         )}
         <div className="flex items-end gap-2">
@@ -500,7 +501,7 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
             aria-label="Message"
             data-testid="edit-with-ai-input"
           />
-          <VoiceButton voice={voice} disabled={send.isPending || !canSend} />
+          <VoiceButton voice={voice} disabled={send.isPending || useInternal} />
           <Button type="button" size="icon" className="h-11 w-11 shrink-0" disabled={!canSend || !text.trim() || send.isPending || working || voice.recording} onClick={submit} aria-label="Send">
             {send.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
           </Button>
