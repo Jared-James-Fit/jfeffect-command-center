@@ -145,7 +145,7 @@ export async function loadClientSnapshot(db: Db, clientId: string, opts: { focus
   if (!client) throw new Error("That client wasn't found.");
   const today = todayInTimeZone(client.timezone ?? "America/Winnipeg");
   const allBlocks = filterPrimaryProgramBlocks(
-    await all(() => db.from("pl_blocks").select("id, prep_id, name, status, client_visible, start_date, end_date, archived, source_template_block_key, created_at").eq("client_id", clientId).eq("archived", false).order("id"), "blocks"),
+    await all(() => db.from("pl_blocks").select("id, prep_id, name, status, client_visible, start_date, end_date, archived, source_template_block_key, created_at, updated_at").eq("client_id", clientId).eq("archived", false).order("id"), "blocks"),
   ).filter((b: any) => b.status !== "Archived");
   const focus = allBlocks.find((b:any)=>b.id===opts.focusBlockId);
   let draftJob:DraftEditJob|null=null;
@@ -240,6 +240,9 @@ export async function loadClientSnapshot(db: Db, clientId: string, opts: { focus
       end: b.end_date ?? null,
       current: !!b.start_date && b.start_date <= today,
       weeks: weekSnaps,
+      trainingFocus: typed.rows.get(b.id)?.training_focus ?? null,
+      blockType: typed.rows.get(b.id)?.block_type ?? null,
+      updatedAt: b.updated_at ?? null,
       typeLine: blockTypeLine(resolveBlockType({ ...(typed.rows.get(b.id) ?? {}), name: b.name }, typed.library), { start: b.start_date, end: b.end_date }),
     });
   });
