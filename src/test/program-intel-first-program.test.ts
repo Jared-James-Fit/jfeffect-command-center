@@ -203,7 +203,7 @@ describe("the screens", () => {
     expect(ws.indexOf("<SetupSummary")).toBeLessThan(ws.indexOf("<CoachDirectionCard"));
     expect(ws.indexOf("<CoachDirectionCard")).toBeLessThan(ws.indexOf("<InsightList"));
     expect(ws.indexOf("<CoachDirectionCard")).toBeLessThan(ws.indexOf("data-workflow-section=\"generate\""));
-    expect(ws).toContain('label: intel.firstProgram ? "Generate first program" : "Generate next program"');
+    expect(ws).toContain('label: useHistory ? "Generate internal draft" : intel.firstProgram ? "Generate first program" : "Generate next program"');
     expect(readFileSync("src/components/program-intel/workflow/coach-direction.tsx", "utf8")).toContain('data-testid="gen-notes"');
   });
 
