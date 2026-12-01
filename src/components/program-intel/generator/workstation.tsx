@@ -530,7 +530,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
 
 
             <AthleteSnapshot intel={intel} />
-            <InsightList insights={insights} onAdd={addToNotes} notes={setup.coachNotes} extra={<OutcomesCard clientId={clientId} outcomes={outcomes} recordedKeys={recordedKeys} />} />
+            <InsightList insights={insights} onAdd={addToNotes} onReviewCurrent={recordAccessReady ? setAdjust : undefined} notes={setup.coachNotes} extra={<OutcomesCard clientId={clientId} outcomes={outcomes} recordedKeys={recordedKeys} />} />
 
             {/* Evidence: the detailed reads and the full report, mounted only when opened */}
             <section className="rounded-2xl border border-border bg-card" data-workflow-section="evidence">
