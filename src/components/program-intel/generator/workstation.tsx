@@ -106,6 +106,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
   const [setupOpen, setSetupOpen] = useState(false);
   // Adjust program on the program they're on now (the instructions box's "change the current program")
   const [adjust, setAdjust] = useState<string | null>(null);
+  const [draftAdjust, setDraftAdjust] = useState<{blockId:string;title:string}|null>(null);
   const [reportOpen, setReportOpen] = useState(() => !!reportSearch && reportSearch.tab !== "summary");
   const generateRef = useRef<HTMLElement | null>(null);
   const [actionVisible, setActionVisible] = useState(false);
@@ -341,6 +342,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
   const running = (j: IntelJob | null) => !!j && (j.status === "pending" || j.status === "running");
   const busyRun = running(activeGenerate) || running(activeStrategy);
   // where the generate step stands: setup → (strategy) → build → review → assigned
+  const currentEditBlockId = intel?.prevRec?.blocks.find(b=>b.client_visible!==false && !b.archived && b.start_date && b.start_date<=intel.ctx.today && (!b.end_date || b.end_date>=intel.ctx.today))?.id ?? intel?.prevRec?.blocks.find(b=>b.client_visible!==false && !b.archived && b.start_date && b.start_date>intel.ctx.today)?.id;
   const stage: "setup" | "strategy" | "building" | "review" = activeGenerate?.status === "ready" ? "review" : activeGenerate ? "building" : activeStrategy ? "strategy" : "setup";
   const STEPS: Array<[typeof stage, string]> = [["setup", "Set up"], ["strategy", "Strategy"], ["building", "Build"], ["review", "Review"]];
   const stepAt = STEPS.findIndex(([k]) => k === stage);
@@ -439,7 +441,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
               clientId={clientId}
               value={setup.coachNotes}
               onChange={(v) => change("coachNotes", v)}
-              onAdjustCurrent={!recordAccessLimited && (intel.ctx.previous || intel.ctx.schedule.currentEnd) ? (text) => setAdjust(text) : undefined}
+              onAdjustCurrent={currentEditBlockId ? setAdjust : undefined}
               send={stage === "setup" ? { action: null, label: "", hint: useInternalFirst ? "Builds a starter draft from saved goals, schedule and equipment without external AI. Review the draft and your notes before assigning. For AI drafting, the client must allow it in Account → Privacy & data." : useHistory ? "Uses the previous program and logged results internally. Notes and restrictions are for your review, not AI instructions. Any restrictions require review before assignment." : recordAccessLimited ? "Client AI permission is unavailable. Ask the client to check Account → Privacy & data, then refresh access." : "Review the finished draft before assigning." } : sendInfo}
               primary={stage === "setup" ? { label: useHistory ? "Generate internal draft" : intel.firstProgram ? "Generate first program" : "Generate next program", disabled: buildDisabled, onClick: buildNext } : undefined}
               options={stage === "setup" ? (
@@ -459,7 +461,6 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
                         <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between [&::-webkit-details-marker]:hidden">More options <ChevronDown className="h-4 w-4 group-open:rotate-180" /></summary>
                         <Button variant="outline" className="min-h-11 w-full" disabled={!recordAccessReady || buildDisabled} onClick={() => start("strategy").then(ok => { if (ok) toRun(); })} data-testid="gen-review-first">Review strategy first</Button>
                         <label className="mt-3 flex items-start gap-2"><Switch checked={privacySafe} onCheckedChange={setPrivacySafe} aria-label="Privacy-safe" /><span>Remove identifying details. Client AI permission is still required.</span></label>
-                        {!!setup.coachNotes.trim() && (intel.ctx.previous || intel.ctx.schedule.currentEnd) && <Button variant="ghost" className="min-h-11 w-full whitespace-normal" onClick={() => setAdjust(setup.coachNotes.trim())}>Change current program instead</Button>}
                       </details>
                     </>
                   )}
@@ -520,7 +521,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
                   <summary className="cursor-pointer select-none font-medium">Earlier programs generated ({earlier.length})</summary>
                   <div className="mt-3 space-y-2">
                     {earlier.map((j) => (
-                      <DraftView key={j.id} job={j} today={intel.ctx.today} busy={busy} onInspect={canInspect ? () => setInspecting(j) : undefined} plan={assignPlan} onAssign={(startDate, ack, allowOverlap) => run(() => assign({ data: { jobId: j.id, startDate, acknowledgeAudit: ack, allowOverlap } }), "Assigned to the client")} onDiscard={() => run(() => discard({ data: { jobId: j.id } }), "Draft discarded")} onRename={renameProgram(j.id)} />
+                      <DraftView key={j.id} job={j} today={intel.ctx.today} busy={busy} onInspect={canInspect ? () => setInspecting(j) : undefined} plan={assignPlan} onAssign={(startDate, ack, allowOverlap) => run(() => assign({ data: { jobId: j.id, startDate, acknowledgeAudit: ack, allowOverlap } }), "Assigned to the client")} onDiscard={() => run(() => discard({ data: { jobId: j.id } }), "Draft discarded")} onRename={renameProgram(j.id)} onImproveDraft={(blockId,title)=>setDraftAdjust({blockId,title})} />
                     ))}
                   </div>
                 </details>
@@ -530,7 +531,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
 
 
             <AthleteSnapshot intel={intel} />
-            <InsightList insights={insights} onAdd={addToNotes} onReviewCurrent={recordAccessReady ? setAdjust : undefined} notes={setup.coachNotes} extra={<OutcomesCard clientId={clientId} outcomes={outcomes} recordedKeys={recordedKeys} />} />
+            <InsightList insights={insights} onAdd={addToNotes} onReviewCurrent={currentEditBlockId ? setAdjust : undefined} notes={setup.coachNotes} extra={<OutcomesCard clientId={clientId} outcomes={outcomes} recordedKeys={recordedKeys} />} />
 
             {/* Evidence: the detailed reads and the full report, mounted only when opened */}
             <section className="rounded-2xl border border-border bg-card" data-workflow-section="evidence">
@@ -556,7 +557,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
               )}
             </section>
 
-            {!actionVisible && !typing && !setupOpen && !equipmentOpen && adjust == null && !inspecting && (
+            {!actionVisible && !typing && !setupOpen && !equipmentOpen && adjust == null && !draftAdjust && !inspecting && (
               <div data-viewport-pinned data-program-mobile-action className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--mobile-bar-top)+8px)] z-40 px-3 md:hidden">
                 <Button className="pointer-events-auto mx-auto flex min-h-12 w-full max-w-md shadow-lg" variant="default" disabled={stage === "setup" && buildDisabled} onClick={() => { if (stage === "setup") buildNext(); else generateRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }}>
                   {stage !== "setup" ? "View program progress" : useHistory ? "Generate internal draft" : intel.firstProgram ? "Generate first program" : "Generate next program"}{stage !== "setup" && <ChevronDown className="ml-2 h-4 w-4 shrink-0" />}
@@ -568,8 +569,11 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
               <AdvancedControls intel={intel} setup={setup} edited={edited} onChange={change} />
               <ConflictsCard conflicts={conflicts} />
             </SetupSheet>
-            {adjust != null && (
-              <EditWithAiSheet open onOpenChange={(o) => { if (!o) setAdjust(null); }} target={{ kind: "client", clientId }} title={name || "Current program"} initialText={adjust} onApplied={refresh} />
+            {adjust != null && currentEditBlockId && (
+              <EditWithAiSheet key={currentEditBlockId} open onOpenChange={(o) => { if (!o) setAdjust(null); }} target={{ kind: "client", clientId, focusBlockId: currentEditBlockId }} title={name ? name + " · assigned program" : "Current program"} initialText={adjust} onApplied={refresh} />
+            )}
+            {draftAdjust && (
+              <EditWithAiSheet key={draftAdjust.blockId} open onOpenChange={(o)=>{if(!o)setDraftAdjust(null);}} target={{kind:"client",clientId,focusBlockId:draftAdjust.blockId}} title={draftAdjust.title+" · unassigned draft"} initialText="" onApplied={refresh} />
             )}
             {equipmentOpen && <EquipmentSheet open={equipmentOpen} onOpenChange={setEquipmentOpen} intel={intel} saving={saveEquipment.isPending} onSave={(p) => saveEquipment.mutateAsync(p)} />}
             {canInspect && <ContextInspector open={!!inspecting} onOpenChange={(v) => !v && setInspecting(null)} job={inspecting} />}
