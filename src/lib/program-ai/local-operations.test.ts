@@ -46,3 +46,28 @@ describe("private Cleo operation compiler",()=>{
     expect(ops("Set Competition Bench sets to 100")).toHaveLength(0);
   });
 });
+
+describe("private block coaching",()=>{
+  it("reviews all scoped weeks and identifies repeated adjacent prescriptions",()=>{
+    const repeated = JSON.parse(JSON.stringify(snap)) as ProgramSnapshot;
+    repeated.blocks[1].weeks=JSON.parse(JSON.stringify(repeated.blocks[0].weeks).replace(/B1W/g,"B2W"));
+    const result=internalProgramReply({instruction:"Review the program",snap:repeated,catalog,equipment,hasRestrictions:false});
+    expect(result.answer).toContain("Identical adjacent block prescriptions");
+    expect(result.changes).toHaveLength(0);
+    expect(ask("[Looking at: Week 1 of “Strength”]\nCheck this week's volume").answer).toContain("Strength W1");
+  });
+  it("only adjusts eligible main lifts in one block, preserving locked and deload work",()=>{
+    const copy=JSON.parse(JSON.stringify(snap)) as ProgramSnapshot;
+    for(const b of copy.blocks)for(const w of b.weeks)for(const d of w.days){
+      d.rows[0].timeProfile="main_lift";
+      d.rows[0].reps="8";
+      d.rows[0].rpe="8";
+    }
+    const result=internalProgramReply({instruction:"Make Block 2 more strength-focused",snap:copy,catalog,equipment,hasRestrictions:false});
+    expect(result.changes.flatMap(c=>c.ops)).toEqual([
+      {op:"update",rows:["B2W1D1E1"],set:{reps:"5",rpe:"7.5"}},
+      {op:"update",rows:["B2W1D2E1"],set:{reps:"5",rpe:"7.5"}}
+    ]);
+    expect(internalProgramReply({instruction:"Make Block 2 more strength-focused",snap:copy,catalog,equipment,hasRestrictions:true}).changes).toHaveLength(0);
+  });
+});
