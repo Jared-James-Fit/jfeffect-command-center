@@ -84,7 +84,7 @@ export async function applyEdit(actor: Actor, editId: string, changeIds: string[
 async function applyClient(actor: Actor, edit: any, accepted: EditChange[]): Promise<ApplyOutcome> {
   const sb = actor.supabase;
   const { snap, meta, client, draftJob } = await loadClientSnapshot(sb, edit.client_id, { focusBlockId: edit.focus_block_id });
-  const hiddenDraft = snap.blocks.every(b=>!b.visible);
+  const hiddenDraft = snap.blocks.length > 0 && snap.blocks.every(b=>!b.visible);
   if ((edit.result?.scopeSignature && edit.result.scopeSignature !== programScopeSignature(snap)) || (hiddenDraft && !edit.result?.scopeSignature)) throw new Error(STALE);
   if (!refsStillMatch(snap, accepted, edit.result?.refs ?? {})) throw new Error(STALE);
   const ctx = applyCtx(edit.result, catalogFrom([...meta.values()], new Set(meta.keys())));
