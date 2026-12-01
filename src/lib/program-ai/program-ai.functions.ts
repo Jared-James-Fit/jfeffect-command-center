@@ -54,13 +54,13 @@ export const askProgramAiFn = createServerFn({ method: "POST" })
     if (data.threadId) {
       const { data: last } = await sb
         .from("program_ai_edits")
-        .select("id, status, client_id, template_id, updated_at")
+        .select("id, status, client_id, template_id, focus_block_id, updated_at")
         .eq("thread_id", data.threadId)
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();
       if (!last) throw new Error("That conversation wasn't found.");
-      const same = data.target.kind === "client" ? last.client_id === data.target.clientId : last.template_id === data.target.templateId;
+      const same = data.target.kind === "client" ? last.client_id === data.target.clientId && (last.focus_block_id ?? null) === (data.target.focusBlockId ?? null) : last.template_id === data.target.templateId;
       if (!same) throw new Error("That conversation is about another program.");
       if ((last.status === "pending" || last.status === "running") && Date.now() - Date.parse(last.updated_at) < 6 * 60_000) throw new Error("Still working on the last message. Give it a moment.");
       parentId = last.id;
@@ -104,6 +104,7 @@ export const latestProgramAiThreadFn = createServerFn({ method: "GET" })
     const sb = context.supabase as any;
     let q = sb.from("program_ai_edits").select("thread_id, status, created_at").order("created_at", { ascending: false }).limit(1);
     q = data.target.kind === "client" ? q.eq("client_id", data.target.clientId) : q.eq("template_id", data.target.templateId);
+    if (data.target.kind === "client") q = data.target.focusBlockId ? q.eq("focus_block_id",data.target.focusBlockId) : q.is("focus_block_id",null);
     const { data: last } = await q.maybeSingle();
     if (!last || Date.now() - Date.parse(last.created_at) > 12 * 3_600_000 || ["applied", "discarded"].includes(last.status)) return { threadId: null as string | null };
     return { threadId: last.thread_id as string };
