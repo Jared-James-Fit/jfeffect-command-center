@@ -142,20 +142,35 @@ export function InjuryDetail({report,clientId}:{report:PainFlag;clientId?:string
 }
 
 /** Full history is loaded only after the user expands the archive; no recent-only cut-off. */
-export function InjuryArchive({clientId,onPick}:{clientId:string;onPick:(report:PainFlag)=>void}) {
+export function InjuryArchive({clientId,onPick,inline=false}:{clientId:string;onPick:(report:PainFlag)=>void;inline?:boolean}) {
   const [expanded,setExpanded]=useState(false);
   const [limit,setLimit]=useState(20);
-  const history=useQuery({queryKey:["injury-archive",clientId],enabled:expanded,queryFn:async()=>await fetchAllPages((from,to)=>sb.from("pain_reports").select("*").eq("client_id",clientId).order("reported_at",{ascending:false}).order("id").range(from,to)) as Original[]});
+  const [year,setYear]=useState(String(new Date().getFullYear()));
+  const [group,setGroup]=useState<"recent"|"region"|"date">("recent");
+  const history=useQuery({queryKey:["injury-archive",clientId],enabled:inline||expanded,queryFn:async()=>await fetchAllPages((from,to)=>sb.from("pain_reports").select("*").eq("client_id",clientId).order("reported_at",{ascending:false}).order("id").range(from,to)) as Original[]});
   const rows=history.data??[];
-  return <details className="border-t border-border/60" open={expanded} onToggle={e=>setExpanded(e.currentTarget.open)} data-injury-archive>
-    <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">Full report history</summary>
-    {history.isLoading?<p className="text-xs text-muted-foreground">Loading history…</p>:history.isError?<p className="text-xs text-muted-foreground">History unavailable. <button type="button" onClick={()=>void history.refetch()} className="underline">Retry</button></p>:rows.length===0?<p className="text-xs text-muted-foreground">No structured reports saved.</p>:<>
-      <div className="divide-y divide-border/60">{rows.slice(0,limit).map(o=>{
-        const cls=symptomClass({region:o.region,site:o.site,symptom:o.symptom,score:o.score,severity:o.severity,feel:o.feel??[],timing:o.timing??[]});
-        const flag:PainFlag={reportId:o.id,reportedAt:o.reported_at,day:o.reported_on,label:placeLabel(o),score:o.score,severe:(o.score??0)>=7||o.severity==="severe",muscles:[],relevant:false,cls,region:o.region,side:o.side,site:o.site??null,symptom:o.symptom??null};
-        return <button type="button" key={o.id} className="flex min-h-12 w-full items-center justify-between gap-2 py-2 text-left" onClick={()=>onPick(flag)}><span><span className="block text-sm font-medium">{flag.label}</span><span className="text-xs text-muted-foreground">{stamp(o.reported_at)}</span></span><span className="shrink-0 text-xs text-muted-foreground">{o.score!=null?o.score+"/10":"Not rated"} ›</span></button>;
-      })}</div>
-      {rows.length>limit&&<button type="button" onClick={()=>setLimit(n=>n+20)} className="min-h-11 w-full text-sm font-medium">Show more reports</button>}
+  const years=[...new Set([String(new Date().getFullYear()),...rows.map(o=>o.reported_on.slice(0,4))])].sort().reverse();
+  const filtered=rows.filter(o=>o.reported_on.startsWith(year));
+  const grouped=new Map<string,Original[]>();
+  for(const o of filtered){
+    const key=group==="region"?placeLabel({...o,side:null,site:null}):group==="date"?o.reported_on.slice(0,10):"Recent";
+    grouped.set(key,[...(grouped.get(key)??[]),o]);
+  }
+  const report=(o:Original)=>{
+    const cls=symptomClass({region:o.region,site:o.site,symptom:o.symptom,score:o.score,severity:o.severity,feel:o.feel??[],timing:o.timing??[]});
+    const flag:PainFlag={reportId:o.id,reportedAt:o.reported_at,day:o.reported_on,label:placeLabel(o),score:o.score,severe:(o.score??0)>=7||o.severity==="severe",muscles:[],relevant:false,cls,region:o.region,side:o.side,site:o.site??null,symptom:o.symptom??null};
+    return <button type="button" key={o.id} className="flex min-h-12 w-full items-center justify-between gap-2 py-2 text-left" onClick={()=>onPick(flag)}><span><span className="block text-sm font-medium">{flag.label}</span><span className="text-xs text-muted-foreground">{classLabel(cls)} · {stamp(o.reported_at)}</span></span><span className="shrink-0 text-xs text-muted-foreground">{o.score!=null?o.score+"/10":"Not rated"} ›</span></button>;
+  };
+  let remaining=limit;
+  const content=<div className="space-y-3" data-injury-archive>
+    <div className="flex items-center gap-2">
+      <div className="flex flex-1 rounded-lg bg-muted/50 p-1" role="group" aria-label="Group reports">{(["recent","region","date"] as const).map(g=><button type="button" key={g} aria-pressed={group===g} className={"min-h-10 flex-1 rounded-md px-2 text-xs capitalize "+(group===g?"bg-background font-medium shadow-sm":"text-muted-foreground")} onClick={()=>{setGroup(g);setLimit(20);}}>{g}</button>)}</div>
+      <select aria-label="Report year" className="min-h-11 rounded-lg bg-muted/40 px-2 text-sm" value={year} onChange={e=>{setYear(e.target.value);setLimit(20);}}>{years.map(y=><option key={y}>{y}</option>)}</select>
+    </div>
+    {history.isLoading?<p className="text-xs text-muted-foreground">Loading history…</p>:history.isError?<p className="text-xs text-muted-foreground">History unavailable. <button type="button" onClick={()=>void history.refetch()} className="underline">Retry</button></p>:filtered.length===0?<p className="text-sm text-muted-foreground">No structured reports in this year.</p>:<>
+      {[...grouped].map(([key,items])=>{const visible=items.slice(0,Math.max(0,remaining));remaining-=visible.length;if(!visible.length)return null;return <section key={key}>{group!=="recent"&&<h4 className="pt-2 text-xs font-medium text-muted-foreground">{key}</h4>}<div className="divide-y divide-border/60">{visible.map(report)}</div></section>;})}
+      {filtered.length>limit&&<button type="button" onClick={()=>setLimit(n=>n+20)} className="min-h-11 w-full text-sm font-medium">Show more reports</button>}
     </>}
-  </details>;
+  </div>;
+  return inline?content:<details className="border-t border-border/60" open={expanded} onToggle={e=>setExpanded(e.currentTarget.open)}><summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">Full report history</summary>{expanded&&content}</details>;
 }
