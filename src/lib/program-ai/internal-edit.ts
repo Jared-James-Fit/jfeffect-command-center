@@ -1,4 +1,5 @@
 /** Deterministic coach-side editing. No provider calls, no external prompts. */
+import { localProgramOperations } from "./local-operations";
 import { missingEquipment } from "@/lib/program-intel/equipment";
 import type { GenerationSetup } from "@/lib/program-intel/recommend";
 import { replySchema, type EditChange, type EditReply } from "./ops";
@@ -17,6 +18,8 @@ const ACCESSORIES = [
 ] as const;
 
 export function internalProgramReply(input: { instruction:string; snap:ProgramSnapshot; catalog:CatalogExercise[]; equipment:GenerationSetup["equipment"] | null; hasRestrictions:boolean }): EditReply {
+  const expanded = localProgramOperations(input);
+  if (expanded) return expanded;
   const {snap,catalog,equipment,hasRestrictions}=input;
   const raw=input.instruction.trim().replace(/^\[Looking at:\s*(?:the |their )?whole program\]\s*/i,"");
   // The UI can attach a scoped context. Never silently expand that scope.
@@ -31,7 +34,7 @@ export function internalProgramReply(input: { instruction:string; snap:ProgramSn
   }
   const quick=/^(?:i think )?(?:we should )?(?:implement|add|include) more (?:bodybuilding accessories|bodybuilding|accessories)(?: but quick ones| keep them quick| quickly)?$/.test(text)
     || /^(?:add|include) quick (?:bodybuilding )?accessories$/.test(text);
-  if (!quick) return response("Internal editing is available for supported commands, such as “Add quick bodybuilding accessories” or “Review the program”. This request requires interpretation that the internal editor cannot safely perform. No changes were proposed; use the program builder for other edits.");
+  if (!quick) return response("I can privately edit named exercises, weekly volume, sets, reps, effort, rest, exercise order and substitutions. For example: “Reduce bench volume by 20%”, “Set Competition Bench to 3 x 5 at RPE 7”, or select a workout and say “Add Dumbbell Lateral Raise 2 x 12”. I couldn't resolve this request safely; no new changes were proposed.");
   if (!equipment || equipment.confidence==="unknown") return response("Confirm the client's available equipment first in program setup. The internal editor will not guess what they have.");
   if (hasRestrictions) return response("There are saved restrictions or coaching rules that need your judgment. Use the program builder to choose suitable accessories; the internal editor will not guess around those restrictions.");
   const eligible=catalog.filter(e=>!e.standard&&e.timeProfile==="accessory_isolation"&&!missingEquipment(e,equipment).length).filter(e=>{ const n=normalized(e.name); if (/dumbbell|hammer curl/.test(n)&&!equipment.items.some(i=>i==="dumbbells"||i==="adjustable_dumbbells")) return false; if (/pushdown|cable/.test(n)&&!equipment.items.some(i=>i==="cable_high"||i==="cable_low")) return false; if (/machine/.test(n)&&!equipment.items.some(i=>i==="machines"||i==="leg_extension"||i==="leg_curl")) return false; return true; });
