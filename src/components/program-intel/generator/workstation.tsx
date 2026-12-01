@@ -284,6 +284,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
   const refresh = async (): Promise<void> => {
     await Promise.all([
       qc.invalidateQueries({ queryKey: ["program-intel-jobs", clientId] }),
+      qc.invalidateQueries({ queryKey: ["program-intel-records", clientId] }),
       qc.invalidateQueries({ queryKey: ["program-intel-observations", clientId] }),
     ]);
   };
@@ -531,7 +532,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
                   <summary className="cursor-pointer select-none font-medium">Earlier programs generated ({earlier.length})</summary>
                   <div className="mt-3 space-y-2">
                     {earlier.map((j) => (
-                      <DraftView key={j.id} job={j} today={intel.ctx.today} busy={busy} onInspect={canInspect ? () => setInspecting(j) : undefined} plan={assignPlan} onAssign={(startDate, ack, allowOverlap) => run(() => assign({ data: { jobId: j.id, startDate, acknowledgeAudit: ack, allowOverlap } }), "Assigned to the client")} onDiscard={() => run(() => discard({ data: { jobId: j.id } }), "Draft discarded")} onRename={renameProgram(j.id)} onImproveDraft={(blockId,title)=>setDraftAdjust({blockId,title})} />
+                      <DraftView key={j.id} job={j} records={records.data} today={intel.ctx.today} busy={busy} onInspect={canInspect ? () => setInspecting(j) : undefined} plan={assignPlan} onAssign={(startDate, ack, allowOverlap) => run(() => assign({ data: { jobId: j.id, startDate, acknowledgeAudit: ack, allowOverlap } }), "Assigned to the client")} onDiscard={() => run(() => discard({ data: { jobId: j.id } }), "Draft discarded")} onRename={renameProgram(j.id)} onImproveDraft={(blockId,title)=>setDraftAdjust({blockId,title})} />
                     ))}
                   </div>
                 </details>

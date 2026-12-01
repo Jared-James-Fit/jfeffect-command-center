@@ -21,6 +21,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
+import { invalidateProgramEditQueries } from "@/lib/schedule-invalidate";
 import {
   applyProgramAiFn,
   askProgramAiFn,
@@ -323,6 +324,7 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
       await qc.invalidateQueries({ queryKey: ["program-ai-thread", threadId] });
       await qc.invalidateQueries({ queryKey: ["program-ai-history"] });
       setApplied((m) => ({ ...m, [last.id]: r }));
+      if (target.kind === "client") await invalidateProgramEditQueries(qc, target.clientId);
       await onApplied?.();
     },
     onError: (e: any) => toast.error(e?.message ?? "Couldn't apply it."),
@@ -334,6 +336,7 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
     onSuccess: async (r: any) => {
       toast.success(r.note ?? "Undone", { description: r.scheduleNote ?? undefined });
       await qc.invalidateQueries({ queryKey: ["program-ai-history"] });
+      if (target.kind === "client") await invalidateProgramEditQueries(qc, target.clientId);
       await onApplied?.();
     },
     onError: (e: any) => toast.error(e?.message ?? "Couldn't undo it."),
@@ -940,6 +943,7 @@ export function HistoryPanel({ target, onChanged }: { target: ProgramAiTarget; o
     onSuccess: async (r: any) => {
       toast.success(r.note ?? "Undone", { description: r.scheduleNote ?? undefined });
       await qc.invalidateQueries({ queryKey: ["program-ai-history"] });
+      if (target.kind === "client") await invalidateProgramEditQueries(qc, target.clientId);
       await onChanged?.();
     },
     onError: (e: any) => toast.error(e?.message ?? "Couldn't undo it."),

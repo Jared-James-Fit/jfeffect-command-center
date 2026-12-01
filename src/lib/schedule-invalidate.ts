@@ -39,3 +39,17 @@ export function invalidateScheduleQueries(
     void qc.invalidateQueries({ queryKey: ["program-gaps"] });
   }
 }
+/** Program changes can affect several blocks, workouts and the intelligence report. */
+export async function invalidateProgramEditQueries(qc: QueryClient, clientId: string) {
+  invalidateScheduleQueries(qc, { clientId });
+  await Promise.all([
+    qc.invalidateQueries({ queryKey: ["program-intel-records", clientId] }),
+    qc.invalidateQueries({ queryKey: ["program-intel-jobs", clientId] }),
+    qc.invalidateQueries({ queryKey: ["program-intel-observations", clientId] }),
+    qc.invalidateQueries({ queryKey: ["pl-blocks", clientId] }),
+    qc.invalidateQueries({ queryKey: ["client-assigned-programs"] }),
+    qc.invalidateQueries({ queryKey: ["pl-block-tree"] }),
+    qc.invalidateQueries({ queryKey: ["pl-block-summary"] }),
+    qc.invalidateQueries({ queryKey: ["pl-day"] }),
+  ]);
+}
