@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import type { BuiltProgram, Strategy } from "@/lib/program-intel/generator-schemas";
-import { fmtRx, rxForWeek } from "@/lib/program-intel/program-view";
+import { fmtRx, rxForWeek, savedProgramBlocks } from "@/lib/program-intel/program-view";
 import { withoutFixedLoads } from "@/lib/program-intel/loading";
 import { BRAIN_LABEL, type IntelRecords } from "@/lib/program-intel/types";
 import { addDays, assignChecks, mondayOnOrAfter, weekOf } from "@/lib/program-intel/horizon";
@@ -187,20 +187,6 @@ export function ProgramWeeks({ program, sessions, unmatched }: { program: BuiltP
   );
 }
 
-/** Assigned programs are live records, never the immutable generator snapshot. */
-export function savedProgramBlocks(records:IntelRecords, blockIds:string[]) {
-  const names=new Map(records.exercises.map(e=>[e.id,e.name]));
-  const completed=new Set(records.completions.filter(c=>c.completed_at).map(c=>c.day_id));
-  const rowsByDay=new Map<string,IntelRecords["rows"]>();
-  for(const r of records.rows) {const a=rowsByDay.get(r.day_id)??[];a.push(r);rowsByDay.set(r.day_id,a);}
-  const setBlocksByRow=new Map<string,IntelRecords["setBlocks"]>();
-  for(const b of records.setBlocks) {const a=setBlocksByRow.get(b.row_id)??[];a.push(b);setBlocksByRow.set(b.row_id,a);}
-  return blockIds.flatMap(id=>{
-    const b=records.blocks.find(b=>b.id===id && !b.archived);
-    if(!b) return [];
-    return [{...b,weeksSaved:records.weeks.filter(w=>w.block_id===id).sort((a,b)=>a.week_index-b.week_index).map(w=>({...w,daysSaved:records.days.filter(d=>d.week_id===w.id).sort((a,b)=>a.day_index-b.day_index).map(d=>({...d,completed:completed.has(d.id),rowsSaved:[...(rowsByDay.get(d.id)??[])].sort((a,b)=>(a.sort_order??0)-(b.sort_order??0)).map(r=>({...r,name:r.exercise_name_override || (r.exercise_id?names.get(r.exercise_id):null) || "Exercise",setBlocks:[...(setBlocksByRow.get(r.id)??[])].sort((a,b)=>(a.sort_order??0)-(b.sort_order??0))}))}))}))}];
-  });
-}
 function savedPrescription(r:{sets:number|null;reps_text:string|null;rpe:string|null;rir:string|null;percentage?:number|null;duration_seconds?:number|null;load_kg?:number|null;load_lb?:number|null;load_unit?:string|null}) {
   const reps=r.duration_seconds!=null ? Math.round(r.duration_seconds/60*10)/10+" min" : r.reps_text;
   const work=[r.sets!=null?r.sets+" ×":null,reps].filter(Boolean).join(" ");
@@ -314,7 +300,7 @@ export function DraftView({
         {onInspect && <Button size="sm" variant="ghost" className="h-8 shrink-0 px-2 text-[11px]" onClick={onInspect} data-testid="gen-inspect"><FileSearch className="mr-1 h-3.5 w-3.5" /> Context</Button>}
       </div>
       {job.status !== "assigned" && audit && !editedDraft && <Scorecard audit={audit} restrictionReview={job.result?.restrictionReview === true} />}
-      {editedDraft && <p className="rounded-lg border border-amber-500/40 p-3 text-xs text-muted-foreground">This program was edited after generation. The original scorecard and week-by-week snapshot are no longer current. Open the saved blocks to review the revised prescriptions before assigning.</p>}
+      {job.status !== "assigned" && editedDraft && <p className="rounded-lg border border-amber-500/40 p-3 text-xs text-muted-foreground">This program was edited after generation. The original scorecard and week-by-week snapshot are no longer current. Open the saved blocks to review the revised prescriptions before assigning.</p>}
       {job.status !== "assigned" && !editedDraft && unmatched.length > 0 && (
         <div className="flex gap-1.5 rounded-xl bg-amber-500/10 p-2.5 text-xs text-amber-800 dark:text-amber-200">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
