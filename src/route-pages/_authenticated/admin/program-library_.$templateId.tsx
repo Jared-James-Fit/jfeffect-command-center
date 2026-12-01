@@ -2295,7 +2295,7 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
               onClick={() => setView(v)}
               className={cn(
                 "inline-flex h-7 items-center rounded-md px-2 text-xs font-medium transition-colors",
-                view === v ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                view === v ? "bg-primary/15 text-foreground shadow-sm ring-1 ring-inset ring-primary/35" : "text-muted-foreground hover:text-foreground",
               )}
               title={`${title} (${k + 1})`}
               data-editor-view={v}
@@ -2337,7 +2337,7 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
             className={cn(
               "relative shrink-0 rounded-lg px-2 text-sm font-semibold tabular-nums transition-colors",
               phone ? "h-10 min-w-10" : "h-8 min-w-8",
-              activeIdx === i ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+              activeIdx === i ? "bg-primary/15 text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
             )}
           >
             {w.week_index}
@@ -2600,7 +2600,7 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
                   className={cn("flex flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] font-medium transition-colors active:bg-muted", view === v ? "text-foreground" : "text-muted-foreground")}
                   data-editor-view={v}
                 >
-                  <span className={cn("flex h-7 w-11 items-center justify-center rounded-full transition-colors [&_svg]:h-[18px] [&_svg]:w-[18px]", view === v && "bg-secondary")}>{icon}</span>
+                  <span className={cn("flex h-7 w-11 items-center justify-center rounded-full transition-colors [&_svg]:h-[18px] [&_svg]:w-[18px]", view === v && "bg-primary/15")}>{icon}</span>
                   {label}
                 </button>
               ))}
@@ -2704,7 +2704,7 @@ function DayFocus({ weeksData, weekIdx, dayIdx, onGo, setWeek, exercises, compac
                 onClick={() => onGo(weekIdx, j)}
                 className={cn(
                   "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors max-md:h-9",
-                  j === di ? "bg-foreground text-background" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                  j === di ? "bg-primary/20 text-foreground ring-1 ring-inset ring-primary/45" : "text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
                 data-day-tab
               >
@@ -4068,7 +4068,7 @@ function RowEditor({ row, setRow, onDelete, deleteLabel, onDuplicate, onAddBacko
   const showLabel = !followTitle && !!purposeLabel && purposeLabel !== "Assistance";
   // what this exercise is in the workout, as a quiet bar at the row's edge (its label says it in words)
   const role = exerciseRole({ purposeLabel, backoff: !!followTitle, cardio: kind === "cardio", warmup: kind === "mobility" });
-  const roleBar = ROLE_MARK[role].bar;
+  const roleBar = isMainRole(role) ? "bg-primary" : role === "cardio" ? "bg-muted-foreground/45" : ROLE_MARK[role].bar;
   // The same prescription as columns, for a card wide enough to line them up
   // (the Day view): sets × reps · load · effort · rest, each in its place.
   const setsText = hasSets && amount ? `${row.sets} × ${amount}` : hasSets ? `${row.sets} set${Number(row.sets) === 1 ? "" : "s"}` : amount ? (isTime ? amount : `${amount} reps`) : null;
