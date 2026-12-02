@@ -16,6 +16,7 @@ import { buildPlan, refIndex, resolveChanges, templatePayloadFrom, type EngineCt
 import { catalogFrom, loadClientSnapshot, loadTemplateSnapshot, programScopeSignature, toFullDays, toShortDays } from "./load.server";
 import type { EditChange } from "./ops";
 import type { CatalogExercise, ProgramSnapshot } from "./types";
+import { compareQualityAfterApply, type QualityApplyReview, type QualityScore } from "@/lib/plan-quality";
 
 type Db = any;
 export type Actor = { supabase: Db; userId: string };
@@ -25,6 +26,7 @@ export type ApplyOutcome = {
   counts: Record<string, number>;
   schedule: { trainingDays: string[] | null; moved: number; keptPinned: number; unplaced: number; error?: string } | null;
   verified: { ok: boolean; checked: number; problems: string[] };
+  qualityReview?: QualityApplyReview;
   templateId?: string;
   newTemplate?: boolean;
 };
@@ -106,6 +108,21 @@ async function applyClient(actor: Actor, edit: any, accepted: EditChange[]): Pro
     const {data:marked,error:markError}=await sb.from("program_intel_jobs").update({result:{...draftJob.result,draftEdited:true}}).eq("id",draftJob.id).eq("status","ready").select("id").maybeSingle();
     if(markError || !marked) throw new Error("This draft is no longer available for editing. Reopen it before applying.");
   }
+  // Read the assigned design immediately before and after the transaction. A failed
+  // quality read must not block an otherwise valid edit or imply a resolved concern.
+  const readQuality = async (): Promise<QualityScore | null> => {
+    if (hiddenDraft) return null;
+    try {
+      const { assertStaffReachesClient } = await import("@/lib/staff-client-access.server");
+      await assertStaffReachesClient(sb, actor.userId, edit.client_id);
+      const { programQualityFor } = await import("@/lib/program-quality.server");
+      return (await programQualityFor(await admin(), edit.client_id)).quality;
+    } catch (e) {
+      console.warn("[program-ai] quality review unavailable", e);
+      return null;
+    }
+  };
+  const qualityBefore = await readQuality();
   const { data, error } = await sb.rpc("program_ai_apply", { p_edit_id: edit.id, p_change_ids: accepted.map((c) => c.id), p_plan: built.plan });
   if (error) throw friendly(error);
   const out = data as any;
@@ -153,7 +170,17 @@ async function applyClient(actor: Actor, edit: any, accepted: EditChange[]): Pro
     verified.problems.push("The training weekdays were already set and no workout dates changed.");
   }
   verified.ok = verified.problems.length === 0 && (verified.checked > 0 || (schedule?.moved ?? 0) > 0);
-  return { versionId, counts: out, schedule, verified };
+  const qualityReview = hiddenDraft ? undefined : compareQualityAfterApply(qualityBefore, await readQuality(), verified.ok);
+  const receipt = { versionId, counts: out, schedule, verified, qualityReview };
+  // Keep the verified receipt with the applied turn, so reopening the dock does not
+  // lose the evidence. The transaction already committed; never report a failed save
+  // merely because the secondary receipt could not be written.
+  try {
+    const db = await admin();
+    const { error: receiptError } = await db.from("program_ai_edits").update({ result: { ...edit.result, applyReceipt: receipt } }).eq("id", edit.id).eq("status", "applied").eq("version_id", versionId);
+    if (receiptError) console.warn("[program-ai] receipt not retained", receiptError.message);
+  } catch (e) { console.warn("[program-ai] receipt not retained", e); }
+  return receipt;
 }
 
 /** Read every affected record back using the requesting coach's session. */
