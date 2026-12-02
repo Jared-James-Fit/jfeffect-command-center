@@ -581,7 +581,10 @@ export async function proposeAction(actor: ActorCtx, caller: Caller, kind: CleoA
   if (ins.error) throw new Error(ins.error.message);
   const id = ins.data.id as string;
   const { routineMayRunNow } = await import("@/lib/cleo-config");
-  if (canAutoRun({ kind, params, route, requested: !!opts.requested, allowed: routineMayRunNow(cfg, kind) })) {
+  // About to run without a tap: the switches are read fresh (the cache is per server instance, and an admin may have just
+  // turned run-now off on another), never decided from up to 30 s ago.
+  const mayRunNow = async () => routineMayRunNow(cfg, kind) && routineMayRunNow(await controlCenter({ fresh: true }), kind);
+  if (canAutoRun({ kind, params, route, requested: !!opts.requested, allowed: routineMayRunNow(cfg, kind) }) && (await mayRunNow().catch(() => false))) {
     // Claimed like a tap on Confirm (compare-and-set), so it can only ever run once.
     const claimed = await writeRow(id, { status: "running", executed_as: actor.userId, auto_run: true }, { from: ["proposed"], requester: actor.userId });
     if (claimed) return { id, summary, route, risk, duplicate: false, ran: await runClaimed(actor, claimed) };

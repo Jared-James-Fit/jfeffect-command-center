@@ -240,8 +240,9 @@ describe("the new kinds are read back and undone like every card", () => {
     expect(tables.tasks).toHaveLength(1);
   });
 
-  it("an unreadable Control Center fails closed: nothing runs without a tap", async () => {
+  it("an unreadable Control Center falls back to the last settings read, with nothing running without a tap", async () => {
     const { proposeAction } = await import("@/lib/cleo-actions.server");
+    await (await import("@/lib/cleo-config.server")).loadCleoConfig({ fresh: true }); // the last read: everything on, run-now on
     const realFrom = db.from;
     (db as any).from = (t: string) => (t === "cleo_config" ? { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: { code: "57014", message: "statement timeout" } }) }) }) } : realFrom(t));
     (await import("@/lib/cleo-config.server")).clearCleoConfigCache();
@@ -252,6 +253,29 @@ describe("the new kinds are read back and undone like every card", () => {
     } finally {
       (db as any).from = realFrom;
     }
+  });
+
+  it("with nothing ever read and the row unreadable, nothing is set up at all", async () => {
+    const { proposeAction } = await import("@/lib/cleo-actions.server");
+    const realFrom = db.from;
+    (db as any).from = (t: string) => (t === "cleo_config" ? { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: { code: "57014", message: "statement timeout" } }) }) }) } : realFrom(t));
+    (await import("@/lib/cleo-config.server")).clearCleoConfigCache({ all: true });
+    try {
+      await expect(proposeAction(actor(), admin, "send_message", { client_id: "00000000-0000-4000-8000-00000000c1e1", body: "Hi" })).rejects.toThrow(/Couldn't read Cleo's settings/);
+      expect(tables.cleo_actions).toHaveLength(0);
+    } finally {
+      (db as any).from = realFrom;
+    }
+  });
+
+  it("run-now is decided on a fresh read, never a cached one from before the admin turned it off", async () => {
+    const { proposeAction } = await import("@/lib/cleo-actions.server");
+    const { loadCleoConfig } = await import("@/lib/cleo-config.server");
+    await loadCleoConfig(); // cached: routine changes run when asked
+    tables.cleo_config[0].config = { approvals: { runRoutineNow: false } }; // saved on another server instance
+    const r = await proposeAction(actor(), admin, "create_task", { title: "Asked for" }, undefined, { requested: true });
+    expect(r.ran).toBeNull();
+    expect(tables.tasks).toHaveLength(1);
   });
 
   it("with self-edit switched off, Cleo can't change its settings", async () => {

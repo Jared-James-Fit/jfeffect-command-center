@@ -38,10 +38,13 @@ export function cleanConfig(raw: unknown): CleoConfig {
 export type StoredConfig = { config: CleoConfig; version: number; updatedAt: string | null; updatedBy: string | null; migrated: boolean };
 
 let cache: { at: number; value: StoredConfig } | null = null;
+/** The last settings this instance read, kept past the cache's life: what gating falls back to when a read fails. */
+let lastGood: CleoConfig | null = null;
 const CACHE_MS = 30_000;
 
-export function clearCleoConfigCache() {
+export function clearCleoConfigCache(opts: { all?: boolean } = {}) {
   cache = null;
+  if (opts.all) lastGood = null;
 }
 
 /** The settings now (cached for half a minute per server instance; a save clears it). */
@@ -54,6 +57,7 @@ export async function loadCleoConfig(opts: { fresh?: boolean } = {}): Promise<St
     ? { config: cleanConfig(data.config), version: Number(data.version ?? 0), updatedAt: data.updated_at ?? null, updatedBy: data.updated_by ?? null, migrated: true }
     : { config: DEFAULT_CLEO_CONFIG, version: 0, updatedAt: null, updatedBy: null, migrated: !error };
   cache = { at: Date.now(), value };
+  lastGood = value.config;
   return value;
 }
 
@@ -66,19 +70,31 @@ export async function cleoConfigOrDefault(): Promise<CleoConfig> {
   }
 }
 
+export const SETTINGS_UNREADABLE = "Couldn't read Cleo's settings just now, so nothing is set up or run. Try again in a moment.";
+
 /**
- * The settings a card is gated by. Fails closed: when the row can't be read
- * (anything but "not migrated yet"), nothing runs without a tap, so a switch
- * the admin turned off is never skipped by an error. `fresh` for the moment a
- * card is confirmed or approved.
+ * The settings a card is gated by, failing closed. When the row can't be read
+ * (anything but "not migrated yet"): the last settings this instance read,
+ * with nothing running without a tap; with none, `ok: false`, and the caller
+ * sets up and runs nothing (a switched-off capability is never let through by
+ * an error). `fresh` for the moment a card is confirmed, approved or about to
+ * run without a tap.
  */
-export async function cleoConfigForGating(opts: { fresh?: boolean } = {}): Promise<CleoConfig> {
+export async function cleoGate(opts: { fresh?: boolean } = {}): Promise<{ config: CleoConfig; ok: boolean }> {
   try {
-    return (await loadCleoConfig(opts)).config;
+    return { config: (await loadCleoConfig(opts)).config, ok: true };
   } catch (e) {
-    console.warn("[cleo] reading the Control Center failed; every card waits for a tap", e);
-    return { ...DEFAULT_CLEO_CONFIG, approvals: { runRoutineNow: false, alwaysConfirm: [] } };
+    console.warn("[cleo] reading the Control Center failed; falling back to the last settings read, every card waits for a tap", e);
+    const restrictive = (c: CleoConfig): CleoConfig => ({ ...c, approvals: { runRoutineNow: false, alwaysConfirm: [] } });
+    return lastGood ? { config: restrictive(lastGood), ok: true } : { config: restrictive(DEFAULT_CLEO_CONFIG), ok: false };
   }
+}
+
+/** The gate's settings, refusing outright when they can't be known. */
+export async function cleoConfigForGating(opts: { fresh?: boolean } = {}): Promise<CleoConfig> {
+  const g = await cleoGate(opts);
+  if (!g.ok) throw new Error(SETTINGS_UNREADABLE);
+  return g.config;
 }
 
 export type SaveInput = {

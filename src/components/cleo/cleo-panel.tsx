@@ -735,6 +735,8 @@ export function CleoPanel() {
         onSaved={() => {
           qc.invalidateQueries({ queryKey: ["summer-profile"] });
           qc.invalidateQueries({ queryKey: ["books-data"] });
+          // the Control Center shows the same tone and instructions
+          qc.invalidateQueries({ queryKey: ["cleo-control"] });
         }}
       />
     </aside>,

@@ -20,6 +20,15 @@ const GATEWAY = "https://ai.gateway.lovable.dev/v1";
  * cleo-model.server.ts). Longest a model gets before the answer moves to the next one.
  */
 const PRIMARY_TIMEOUT_MS = 70_000;
+/**
+ * Cleo answers inside one worker request that the database gives 300 s
+ * (cleo_turn_dispatch): every model but the last gets only what's left after
+ * keeping room for the last one, so a slow strong model never takes the
+ * fallbacks' time and the turn is never cut off mid-answer.
+ */
+const ANSWER_BUDGET_MS = 260_000;
+const LAST_MODEL_RESERVE_MS = 80_000;
+const MIN_ATTEMPT_MS = 20_000;
 
 function settle<T>(res: { data: T | null; error: any }, fallback: T): T {
   return res.error || res.data == null ? fallback : res.data;
@@ -607,9 +616,10 @@ export async function cleoAnswer(
     ]),
     // The admin's Control Center: settings for every Cleo, and the business's long-term memory.
     import("@/lib/cleo-config.server").then(async (m) => {
-      const [config, memories] = await Promise.all([m.cleoConfigOrDefault(), m.memoriesForPrompt()]);
+      const [gate, memories] = await Promise.all([m.cleoGate(), m.memoriesForPrompt()]);
       const { configPromptLines } = await import("@/lib/cleo-config");
-      return { config, memories, configPromptLines };
+      // ok false: the settings couldn't be read and none were read before, so Cleo offers no cards this answer
+      return { config: gate.config, settingsOk: gate.ok, memories, configPromptLines };
     }),
   ]);
   const [{ summerSystemPrompt }, { buildVoicePrompt, casualize }, { cleoReadTools }, { proposeAction, discardProposals }, { CLEO_ACTION_INFO, CLEO_ACTION_PARAMS, availableKinds }, { cleoProgramTools }, { looksLikeLeakedInstructions }, { generateText, stepCountIs, tool }, { cleoRoute, cleoModel, cleoFailure }] = mods;
@@ -681,6 +691,7 @@ export async function cleoAnswer(
   };
   // What the admin switched off in the Control Center is never offered; the server refuses it too (proposeAction).
   const offered = availableKinds(caller).filter((kind) => {
+    if (!control.settingsOk) return false;
     if (cfg.capabilities.disabled.includes(kind)) return false;
     if ((kind === "remember" || kind === "forget_memory") && !cfg.memory.enabled) return false;
     if (kind === "update_cleo_settings" && !selfEdit) return false;
@@ -794,7 +805,14 @@ export async function cleoAnswer(
   // The admin's effort goes with the model they chose; a fallback keeps the route's own effort.
   const effortFor = (ref: string) => (!opts.bench && ref === cfg.model.primary ? cfg.model.effort : opts.bench ? route.effort : baseRoute.effort);
   // A stronger choice gets the time it needs before the answer moves on (Cleo answers in the background).
-  const primaryTimeout = opts.bench ? PRIMARY_TIMEOUT_MS : /astra/.test(cfg.model.primary) || cfg.model.effort === "high" ? 240_000 : cfg.model.effort === "medium" ? 120_000 : PRIMARY_TIMEOUT_MS;
+  const primaryTimeout = opts.bench ? PRIMARY_TIMEOUT_MS : /astra/.test(cfg.model.primary) || cfg.model.effort === "high" ? 180_000 : cfg.model.effort === "medium" ? 120_000 : PRIMARY_TIMEOUT_MS;
+  /** A model before the last: its own limit, never past what's left once the last model's room is kept (null: skip it). */
+  const attemptLimit = (i: number): number | null => {
+    const nominal = i === 0 ? primaryTimeout : PRIMARY_TIMEOUT_MS;
+    if (opts.bench) return nominal;
+    const avail = t0 + ANSWER_BUDGET_MS - Date.now() - LAST_MODEL_RESERVE_MS;
+    return avail < MIN_ATTEMPT_MS ? null : Math.min(nominal, avail);
+  };
   const run = async (ref: string, timeoutMs?: number) => {
     const m = await cleoModel(ref, { effort: effortFor(ref), userId });
     const signal = joinSignals(opts.signal, timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined);
@@ -850,7 +868,14 @@ export async function cleoAnswer(
       const started = Date.now();
       try {
         // The first model gets 70s (more for a stronger choice) before the answer moves on; the last one as long as it needs.
-        text = (await run(models[i], i < models.length - 1 ? (i === 0 ? primaryTimeout : PRIMARY_TIMEOUT_MS) : undefined)).trim();
+        const isLast = i === models.length - 1;
+        const limit = isLast ? undefined : attemptLimit(i);
+        if (limit === null) {
+          // not enough time left for this one and the last: straight to the last model
+          trace.attempts.push({ model: models[i], ms: 0, error: "skipped: not enough time left" });
+          continue;
+        }
+        text = (await run(models[i], limit)).trim();
         trace.attempts.push({ model: models[i], ms: Date.now() - started });
         trace.model = models[i];
         break;

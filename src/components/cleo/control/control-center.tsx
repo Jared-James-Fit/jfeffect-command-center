@@ -112,9 +112,22 @@ export function CleoControlCenter() {
     }
     setSaving(true);
     try {
-      if (!same(draft.config, saved.config)) await saveFn({ data: { config: draft.config, expected: base ?? q.data.version } });
-      if (draft.tone !== saved.tone || draft.instructions.trim() !== saved.instructions.trim()) {
-        await personaFn({ data: { tone: draft.tone, instructions: draft.instructions.trim() || null } });
+      if (!same(draft.config, saved.config)) {
+        const r: any = await saveFn({ data: { config: draft.config, expected: base ?? q.data.version } });
+        // what this admin just saved is the new base: a later failure (the tone below) never makes the next Save look stale
+        if (typeof r?.version === "number") setBase(r.version);
+      }
+      const toneChanged = draft.tone !== saved.tone;
+      const instructionsChanged = draft.instructions.trim() !== saved.instructions.trim();
+      if (toneChanged || instructionsChanged) {
+        // Only what was changed here is sent; the other one is read fresh, so a change made in Cleo's panel meanwhile stays.
+        const fresh = (await getFn()) as ControlData;
+        await personaFn({
+          data: {
+            tone: toneChanged ? draft.tone : summerTone(fresh.persona.tone).value,
+            instructions: (instructionsChanged ? draft.instructions.trim() : (fresh.persona.instructions ?? "").trim()) || null,
+          },
+        });
         void qc.invalidateQueries({ queryKey: ["summer-profile"] });
       }
       await qc.invalidateQueries({ queryKey: CONTROL_KEY });
