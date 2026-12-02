@@ -94,6 +94,7 @@ async function applyClient(actor: Actor, edit: any, accepted: EditChange[]): Pro
   const built = buildPlan(snap, accepted, ctx);
   if (built.issues.some((i) => i.level === "error")) throw new Error(built.issues.find((i) => i.level === "error")!.text);
   // the workouts as the coach previewed them: any change since → ask again
+  if (built.empty && !built.schedule) throw new Error("These changes no longer modify the program. Ask again from the current program.");
   const saw = (edit.result?.bases ?? {}) as Record<string, any>;
   for (const b of built.plan.day_bases) {
     const was = saw[b.id];
@@ -137,39 +138,69 @@ async function applyClient(actor: Actor, edit: any, accepted: EditChange[]): Pro
 
   // read it back
   const verified = await verifyClient(sb, built.plan);
+  if (schedule?.error) verified.problems.push(schedule.error);
+  if (schedule?.unplaced) verified.problems.push(`${schedule.unplaced} workout(s) could not be scheduled.`);
+  if (schedule?.trainingDays) {
+    const { data: saved, error } = await sb.from("clients").select("committed_training_days").eq("id", edit.client_id).maybeSingle();
+    if (error || !saved || stable(toShortDays(saved.committed_training_days).sort()) !== stable([...schedule.trainingDays].sort())) {
+      verified.problems.push("Couldn't confirm the saved training weekdays.");
+    } else {
+      verified.checked++;
+    }
+  }
+  if (built.empty && !schedule?.moved && !schedule?.trainingDays) verified.problems.push("No workout or schedule change was confirmed.");
+  if (built.empty && schedule?.trainingDays && !schedule.moved && stable([...schedule.trainingDays].sort()) === stable(toShortDays(client.committed_training_days).sort())) {
+    verified.problems.push("The training weekdays were already set and no workout dates changed.");
+  }
+  verified.ok = verified.problems.length === 0 && (verified.checked > 0 || (schedule?.moved ?? 0) > 0);
   return { versionId, counts: out, schedule, verified };
 }
 
-async function verifyClient(sb: Db, plan: ReturnType<typeof buildPlan>["plan"]): Promise<ApplyOutcome["verified"]> {
+/** Read every affected record back using the requesting coach's session. */
+export async function verifyClient(sb: Db, plan: ReturnType<typeof buildPlan>["plan"]): Promise<ApplyOutcome["verified"]> {
   const problems: string[] = [];
-  const ids = [...plan.row_updates.map((u) => u.id), ...plan.row_inserts.map((r) => String(r.id))];
-  const rows = new Map<string, any>();
-  for (let i = 0; i < ids.length; i += 150) {
-    const { data, error } = await sb.from("pl_exercise_rows").select("*").in("id", ids.slice(i, i + 150));
-    if (error) return { ok: false, checked: 0, problems: [`Couldn't read the program back: ${error.message}`] };
-    for (const r of data ?? []) rows.set(r.id, r);
+  let checked = 0;
+  const same = (actual: unknown, expected: unknown): boolean => {
+    if (actual == null || expected == null) return actual == null && expected == null;
+    if (typeof expected === "number") return (typeof actual === "number" || (typeof actual === "string" && actual.trim() !== "")) && Number(actual) === expected;
+    return stable(actual) === stable(expected);
+  };
+  async function verifyTable(
+    table: string,
+    updates: Array<{ id: string; patch: Record<string, unknown> }>,
+    inserts: Array<Record<string, unknown>>,
+    deletes: Array<{ id: string }>,
+  ) {
+    const ids = [...new Set([...updates.map(x => x.id), ...inserts.map(x => String(x.id)), ...deletes.map(x => x.id)])];
+    const records = new Map<string, any>();
+    for (let i = 0; i < ids.length; i += 150) {
+      const { data, error } = await sb.from(table).select("*").in("id", ids.slice(i, i + 150));
+      if (error || !data) {
+        problems.push(`Couldn't read ${table} back: ${error?.message ?? "no data returned"}`);
+        return;
+      }
+      for (const record of data) records.set(String(record.id), record);
+    }
+    const verifyFields = (id: string, fields: Record<string, unknown>) => {
+      const record = records.get(id);
+      if (!record) { problems.push(`Missing saved ${table} record (${id}).`); return; }
+      const mismatches = Object.entries(fields).filter(([key, value]) => {
+        const expected = table === "pl_days" && ["title", "subtitle", "focus"].includes(key) && typeof value === "string" ? value.trim() || null : value;
+        return !same(record[key], expected);
+      });
+      if (mismatches.length) problems.push(`${table} (${id}) doesn't match: ${mismatches.map(([key]) => key).join(", ")}.`);
+      else checked++;
+    };
+    for (const u of updates) verifyFields(u.id, u.patch);
+    for (const ins of inserts) verifyFields(String(ins.id), ins);
+    for (const d of deletes) {
+      if (records.has(d.id)) problems.push(`Removed ${table} record still exists (${d.id}).`);
+      else checked++;
+    }
   }
-  const same = (a: unknown, b: unknown) => (a == null && b == null) || String(a) === String(b) || Number(a) === Number(b);
-  for (const u of plan.row_updates) {
-    const r = rows.get(u.id);
-    if (!r) problems.push(`An updated exercise is missing (${u.id}).`);
-    else for (const [k, v] of Object.entries(u.patch)) if (!same(r[k], v)) problems.push(`${k} on ${u.id} reads ${r[k]}, expected ${v}.`);
-  }
-  for (const ins of plan.row_inserts) if (!rows.has(String(ins.id))) problems.push(`An added exercise is missing (${ins.id}).`);
-  const gone = plan.row_deletes.map((d) => d.id);
-  if (gone.length) {
-    const { data } = await sb.from("pl_exercise_rows").select("id").in("id", gone.slice(0, 300));
-    if (data?.length) problems.push(`${data.length} removed exercise(s) are still there.`);
-  }
-  const dayIds = [...plan.day_inserts.map((d) => d.id), ...plan.day_deletes.map((d) => d.id)];
-  if (dayIds.length) {
-    const { data } = await sb.from("pl_days").select("id").in("id", dayIds.slice(0, 300));
-    const have = new Set(((data ?? []) as any[]).map((d) => d.id));
-    for (const d of plan.day_inserts) if (!have.has(d.id)) problems.push("An added workout is missing.");
-    for (const d of plan.day_deletes) if (have.has(d.id)) problems.push("A removed workout is still there.");
-  }
-  const checked = plan.row_updates.length + plan.row_inserts.length + plan.row_deletes.length + plan.day_inserts.length + plan.day_deletes.length + plan.day_updates.length;
-  return { ok: !problems.length, checked, problems: problems.slice(0, 10) };
+  await verifyTable("pl_exercise_rows", plan.row_updates, plan.row_inserts, plan.row_deletes);
+  await verifyTable("pl_days", plan.day_updates, plan.day_inserts, plan.day_deletes);
+  return { ok: problems.length === 0 && checked > 0, checked, problems };
 }
 
 async function applyTemplate(actor: Actor, edit: any, accepted: EditChange[], newName: string | null): Promise<ApplyOutcome> {

@@ -319,13 +319,13 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
     mutationFn: async () =>
       apply({ data: { editId: last.id, changeIds: [...picked], newTemplateName: target.kind === "template" && asNew ? newName.trim() || null : null } }),
     onSuccess: async (r: any) => {
-      toast.success(r.verified?.ok ? "Applied and checked" : "Applied", { description: r.verified?.ok ? undefined : r.verified?.problems?.[0] });
-      if (r.schedule?.error) toast.error(r.schedule.error);
+      setApplied((m) => ({ ...m, [last.id]: r }));
       await qc.invalidateQueries({ queryKey: ["program-ai-thread", threadId] });
       await qc.invalidateQueries({ queryKey: ["program-ai-history"] });
-      setApplied((m) => ({ ...m, [last.id]: r }));
       if (target.kind === "client") await invalidateProgramEditQueries(qc, target.clientId);
       await onApplied?.();
+      if (r.verified?.ok) toast.success("Applied and verified", { description: `${r.verified.checked} saved records checked.` });
+      else toast.warning("Saved · verification incomplete", { description: r.verified?.problems?.[0] ?? "Check the program before continuing." });
     },
     onError: (e: any) => toast.error(e?.message ?? "Couldn't apply it."),
   });
@@ -633,8 +633,8 @@ function AppliedLine({ turn, result, onUndo, undoing }: { turn: any; result?: an
     <div className="space-y-1 rounded-lg border border-border p-3 text-sm">
       <div className="flex items-center justify-between gap-3">
         <span className="flex items-center gap-2 font-medium">
-          <ShieldCheck className="h-4 w-4 text-success" />
-          {result ? (result.verified?.ok ? "Applied and checked" : "Applied") : "Applied"}
+          <ShieldCheck className={result?.verified?.ok ? "h-4 w-4 text-success" : "h-4 w-4 text-muted-foreground"} />
+          {result?.verified?.ok ? "Applied and verified" : result ? "Saved · verification incomplete" : "Saved · verification not retained"}
         </span>
         {turn.version_id && (
           <Button size="sm" variant="outline" disabled={undoing} onClick={() => onUndo(turn.version_id)}>
@@ -642,6 +642,7 @@ function AppliedLine({ turn, result, onUndo, undoing }: { turn: any; result?: an
           </Button>
         )}
       </div>
+      {result?.verified?.ok && <p className="text-xs text-muted-foreground">{result.verified.checked} saved record(s) checked{result.counts?.rows_updated != null ? ` · ${result.counts.rows_updated} exercises updated, ${result.counts.rows_added ?? 0} added, ${result.counts.rows_removed ?? 0} removed` : ""}.</p>}
       {result?.verified && !result.verified.ok && <p className="text-xs text-warning">{result.verified.problems.join(" ")}</p>}
       {s && !s.error && (s.trainingDays || s.moved > 0) && (
         <p className="text-xs text-muted-foreground">

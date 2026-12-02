@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { refsStillMatch } from "@/lib/program-ai/apply.server";
+import { refsStillMatch, verifyClient } from "@/lib/program-ai/apply.server";
 import { catalogFrom, toFullDays, toShortDays } from "@/lib/program-ai/load.server";
 import { changeSchema } from "@/lib/program-ai/ops";
 import { EDIT_SYSTEM_PROMPT } from "@/lib/program-ai/prompts";
@@ -98,5 +98,39 @@ describe("the AI reasons like the coach asked", () => {
   it("training days round-trip between the app's names and the model's", () => {
     expect(toShortDays(["Monday", "Thursday", "Friday"])).toEqual(["mon", "thu", "fri"]);
     expect(toFullDays(["mon", "thu"])).toEqual(["Monday", "Thursday"]);
+  });
+});
+
+
+describe("Cleo verifies the actual saved prescription", () => {
+  const plan = {
+    row_updates: [{ id: "r1", patch: { sets: 4 } }],
+    row_inserts: [{ id: "r2", day_id: "d1", reps_text: "5", sets: 3 }],
+    row_deletes: [{ id: "r3" }],
+    day_updates: [{ id: "d1", patch: { title: "Bench" } }],
+    day_inserts: [],
+    day_deletes: [{ id: "d2" }],
+    day_bases: [],
+    summary: "test",
+  };
+  const db = (rows: any[], days: any[], fail = false) => ({
+    from: (table: string) => ({ select: () => ({ in: async (_: string, ids: string[]) =>
+      fail && table === "pl_days" ? { data: null, error: { message: "read failed" } } :
+      { data: (table === "pl_days" ? days : rows).filter(r => ids.includes(r.id)), error: null }
+    }) }),
+  });
+  const rows = [{ id: "r1", sets: 4 }, { id: "r2", day_id: "d1", reps_text: "5", sets: 3 }];
+  const days = [{ id: "d1", title: "Bench" }];
+  it("checks every inserted, updated and deleted row and workout", async () => {
+    expect(await verifyClient(db(rows, days), plan)).toEqual({ ok: true, checked: 5, problems: [] });
+  });
+  it("rejects incorrect prescription, workout fields, and failed reads", async () => {
+    expect((await verifyClient(db([{ ...rows[0], sets: 0 }, { ...rows[1], reps_text: "6" }], [{ id: "d1", title: "Squat" }]), plan)).ok).toBe(false);
+    expect((await verifyClient(db(rows, days, true), plan)).ok).toBe(false);
+    expect((await verifyClient(db([...rows, { id: "r3" }], days), plan)).ok).toBe(false);
+  });
+  it("does not certify an empty mutation or equate null to zero", async () => {
+    expect((await verifyClient(db([], []), { ...plan, row_updates: [], row_inserts: [], row_deletes: [], day_updates: [], day_deletes: [] })).ok).toBe(false);
+    expect((await verifyClient(db([{ id: "r1", sets: null }, rows[1]], days), { ...plan, row_updates: [{ id: "r1", patch: { sets: 0 } }] })).ok).toBe(false);
   });
 });

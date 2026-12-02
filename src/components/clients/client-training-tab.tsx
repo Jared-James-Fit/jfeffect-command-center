@@ -122,11 +122,13 @@ export function ClientTrainingTab({ clientId, client }: { clientId: string; clie
   // the block Adjust program centres on: the one the program card shows (running, else next)
   const [focusId, setFocusId] = useState<string | null>(null);
   const schedule = useClientTrainingSchedule(clientId);
-  const afterApply = () => {
-    qc.invalidateQueries({ queryKey: programQualityKey(clientId) });
-    qc.invalidateQueries({ queryKey: clientTrainingScheduleKey(clientId) });
-    qc.invalidateQueries({ queryKey: ["client-schedule", clientId] });
-    qc.invalidateQueries({ queryKey: ["pl-blocks", clientId] });
+  const afterApply = async () => {
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: programQualityKey(clientId) }),
+      qc.invalidateQueries({ queryKey: clientTrainingScheduleKey(clientId) }),
+      qc.invalidateQueries({ queryKey: ["client-schedule", clientId] }),
+      qc.invalidateQueries({ queryKey: ["pl-blocks", clientId] }),
+    ]);
   };
   return (
     // On a phone the two columns are one list (`contents`), ordered so their analytics sits right

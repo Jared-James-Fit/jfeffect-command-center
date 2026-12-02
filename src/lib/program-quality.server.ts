@@ -79,7 +79,8 @@ export async function programQualityFor(sb: any, clientId: string): Promise<{ qu
     await all(() => sb.from("pl_blocks").select("id, name, status, client_visible, start_date, end_date, archived, source_template_block_key, created_at, prep_id").eq("client_id", clientId).eq("archived", false).order("id"), "blocks"),
   ).filter((b: any) => b.status !== "Archived" && (!b.end_date || b.end_date >= since));
   blocks.sort((a: any, b: any) => (a.start_date ?? "9999").localeCompare(b.start_date ?? "9999") || String(a.created_at).localeCompare(String(b.created_at)));
-  const liveBlocks = blocks.filter((b: any) => !b.end_date || b.end_date >= today);
+  // Score the assigned program, not unpublished generator drafts.
+  const liveBlocks = blocks.filter((b: any) => b.client_visible !== false && !!b.start_date && (!b.end_date || b.end_date >= today));
 
   const weeks = (await inChunks(blocks.map((b: any) => b.id), "weeks", (c) => sb.from("pl_weeks").select("id, block_id, week_index, phase, notes, archived, deleted_at").in("block_id", c).order("id"))).filter((w) => !w.archived && !w.deleted_at);
   const days = (
