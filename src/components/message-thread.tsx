@@ -56,7 +56,7 @@ import { shouldSendOnEnter } from "@/lib/enter-to-send";
 import { formatReadReceipt, formatReceiptStamp } from "@/lib/read-receipt";
 import { getChatSettings, DEFAULT_REACTION } from "@/lib/chat-settings";
 import { SentMediaView } from "@/components/media/media-view";
-import { mediaAttachment } from "@/lib/media/attachment";
+import { isPickedMedia, mediaAttachment } from "@/lib/media/attachment";
 import { markRecent as markSoundRecent } from "@/lib/chat-sounds";
 import { ChatSoundCard } from "@/components/chat-sound-card";
 import { ScheduledStrip } from "@/components/messages/scheduled-strip";
@@ -2193,6 +2193,9 @@ export function MessageThread({
           const isSelected = selectedIds.has(m.id);
           // A reply to a story/post: its cover leads and the words sit under it (Instagram style).
           const replyCard = !isDeleted && !m.is_internal_note ? postReplyCard(m.attachments) : null;
+          // a GIF / sticker on its own sits on the thread, not in a coloured bubble (like Instagram)
+          const pickedOnly = !isDeleted && !m.is_internal_note && !replyCard && !(m.body ?? "").trim()
+            && (m.attachments ?? []).length > 0 && (m.attachments ?? []).every((a: any) => isPickedMedia(a));
           const canModify = mine && !isDeleted;
           const otherName = mine
             ? null
@@ -2318,14 +2321,14 @@ export function MessageThread({
                   "group relative select-none touch-manipulation",
                   isEditing && "hidden",
                   "max-w-[80%] rounded-2xl text-sm transition-shadow",
-                  replyCard
+                  replyCard || pickedOnly
                     ? "text-foreground"
                     : m.is_internal_note
                     ? "border border-warning/40 bg-warning/10 px-3 py-2 shadow-sm"
                     : mine
                     ? "bg-primary text-primary-foreground rounded-br-md px-3 py-2 shadow-sm"
                     : "bg-secondary text-foreground px-3 py-2 shadow-sm",
-                  !mine && !m.is_internal_note && !replyCard && "rounded-bl-md",
+                  !mine && !m.is_internal_note && !replyCard && !pickedOnly && "rounded-bl-md",
                   isDeleted && cn("italic", !keptShown && "opacity-70"),
                   selectionMode && isSelected && "ring-2 ring-primary ring-offset-2 ring-offset-background",
                 )}
@@ -2552,7 +2555,7 @@ export function MessageThread({
                 )}
                 <div className={cn(
                   "mt-1 flex items-center gap-2 text-[10px]",
-                  replyCard ? cn("px-1 text-muted-foreground", mine && "justify-end") : mine ? "text-primary-foreground/70" : "text-muted-foreground",
+                  replyCard || pickedOnly ? cn("px-1 text-muted-foreground", mine && "justify-end") : mine ? "text-primary-foreground/70" : "text-muted-foreground",
                 )}>
                   <span>{fmtTime(m.created_at)}</span>
                   {m.edited_at && !isDeleted && (priorVersions?.length ? (

@@ -113,12 +113,14 @@ export const MediaView = memo(function MediaView({
   const [play, setPlay] = useState(false);
   const [err, setErr] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  // older sends carry no size: take the picture's own shape once it loads (no grey bars)
+  const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
   const animated = (small ? preview || src : src) as string;
   const frozen = reduced && !play;
   // offscreen: the still if there is one (stops the animation); else keep the
   // last frame loaded rather than re-downloading on every scroll
   const url = !near ? null : frozen ? still ?? animated : !visible && still && loaded ? still : animated;
-  const box = fill ? null : displayBox(width, height, max, kind);
+  const box = fill ? null : displayBox(width || natural?.w, height || natural?.h, max, kind);
   const sticker = kind === "sticker" || !!bare;
 
   useEffect(() => setErr(false), [src]);
@@ -147,7 +149,13 @@ export const MediaView = memo(function MediaView({
           draggable={false}
           width={box?.width}
           height={box?.height}
-          onLoad={() => setLoaded(true)}
+          onLoad={(e) => {
+            setLoaded(true);
+            if (!fill && (!width || !height)) {
+              const im = e.currentTarget;
+              if (im.naturalWidth && im.naturalHeight) setNatural({ w: im.naturalWidth, h: im.naturalHeight });
+            }
+          }}
           onError={() => setErr(true)}
           className={cn(
             "absolute inset-0 h-full w-full select-none transition-opacity duration-150",

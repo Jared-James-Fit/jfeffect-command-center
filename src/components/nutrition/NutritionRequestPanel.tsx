@@ -53,6 +53,8 @@ import { mealFoodShort, mealsOffTheirFoods } from "@/lib/nutrition-targets/food-
 import { allergenConflictLine, allergenConflicts, foodHistoryKey, onFileRules, type FoodHistory } from "@/lib/nutrition-targets/food-history";
 import { planSupplementsFrom, type SupplementAdvice, type SupplementPick } from "@/lib/nutrition-targets/supplements";
 import { AiSupplementsReview } from "@/components/nutrition/supplements-ui";
+import { TaskProgress } from "@/components/task-run/task-progress";
+import type { NutritionRun } from "@/lib/nutrition-run-progress";
 
 type Req = {
   id: string;
@@ -78,6 +80,8 @@ type Req = {
     revisions?: Array<{ at: string; instructions: string }> | null;
     /** The supplement advice (supplements.ts) with the coach's keep / add, published with the plan. */
     supplements?: SupplementAdvice | null;
+    /** Where it is while it's written (nutrition-run-progress.ts): real steps, a measured time left or none. */
+    run?: NutritionRun | null;
   };
 };
 
@@ -514,9 +518,16 @@ export function NutritionRequestPanel({ clientId }: { clientId: string }) {
       ) : !submitted ? (
         <p className="text-sm text-muted-foreground">{firstName} has started the form. The plan is written when they send it.</p>
       ) : writing ? (
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> Writing the targets and meal plan. A minute or two; you can leave this page.
-        </p>
+        <div className="space-y-1.5" data-nutrition-writing>
+          {plan?.run ? (
+            <TaskProgress steps={plan.run.steps} startedAt={plan.run.startedAt} typicalMs={plan.run.typicalMs} running />
+          ) : (
+            <p className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> Writing the targets and meal plan.
+            </p>
+          )}
+          <p className="text-xs text-muted-foreground">You can leave this page; it keeps going and lands here.</p>
+        </div>
       ) : plan?.status === "error" ? (
         <div className="space-y-3">
           <p className="text-sm">
@@ -599,10 +610,14 @@ export function NutritionRequestPanel({ clientId }: { clientId: string }) {
             <Section value="change" title="Change something" meta={revising ? "Updating…" : revisions.length ? `${revisions.length} made` : null}>
               <div className="space-y-2">
                 {revising ? (
-                  <p className="flex items-start gap-2 text-sm">
-                    <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" />
-                    <span>Updating: <span className="text-muted-foreground">“{plan.revise_instructions}”</span></span>
-                  </p>
+                  <div className="space-y-1.5">
+                    <p className="text-sm">Updating: <span className="text-muted-foreground">“{plan.revise_instructions}”</span></p>
+                    {plan.run ? (
+                      <TaskProgress steps={plan.run.steps} startedAt={plan.run.startedAt} typicalMs={plan.run.typicalMs} running />
+                    ) : (
+                      <p className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Working on it</p>
+                    )}
+                  </div>
                 ) : (
                   <>
                     {updateFailed && (
