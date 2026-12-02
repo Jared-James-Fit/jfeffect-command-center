@@ -44,7 +44,7 @@ export function programText(snap: ProgramSnapshot, ctx: EngineCtx): string {
   const codeOf = new Map([...ctx.catalog.values()].map((e) => [e.id, e.code]));
   const out: string[] = [];
   if (snap.kind === "client") {
-    out.push(`Today: ${snap.today}. Training days: ${snap.trainingDays.length ? snap.trainingDays.join(", ") : "not set"}. Load unit: ${snap.unit}.${snap.maxSessionMinutes ? ` Session limit: ${snap.maxSessionMinutes} min.` : ""} Maxes on file: ${snap.maxLifts?.length ? snap.maxLifts.join(", ") : "none"}.${snap.pctRefs ? ` Estimated max a % can read: ${snap.pctRefs.est_1rm.length ? snap.pctRefs.est_1rm.join(", ") : "none yet"}. Competition PR on file: ${snap.pctRefs.comp_pr.length ? snap.pctRefs.comp_pr.join(", ") : "none"}.` : ""}`);
+    out.push(`Today: ${snap.today}. Training days: ${snap.trainingDays.length ? snap.trainingDays.join(", ") : "not set"}. Load unit: ${snap.unit}.${snap.maxSessionMinutes ? ` Workout duration limit: ${snap.maxSessionMinutes} min (warm-ups, working sets, rest and transitions; excludes additional cardio).` : ""} Maxes on file: ${snap.maxLifts?.length ? snap.maxLifts.join(", ") : "none"}.${snap.pctRefs ? ` Estimated max a % can read: ${snap.pctRefs.est_1rm.length ? snap.pctRefs.est_1rm.join(", ") : "none yet"}. Competition PR on file: ${snap.pctRefs.comp_pr.length ? snap.pctRefs.comp_pr.join(", ") : "none"}.` : ""}`);
   } else out.push(`Load unit: ${snap.unit}. A library template: no athlete, no dates.`);
   if (!snap.blocks.length) out.push("(No editable program: nothing current or upcoming.)");
   for (const b of snap.blocks) {
@@ -114,7 +114,7 @@ SCOPE: DO WHAT WAS ASKED, AND ONLY THAT
 
 WHAT YOU CAN'T CHANGE
 - LOCKED workouts (trained, started, or in the past) stay exactly as they are. Never list their refs.
-- "[cardio plan]" rows belong to the client's cardio plan. Never edit, swap or remove them, and never add cardio rows.
+- "[cardio plan]" rows belong to the client's cardio plan. Never edit, swap or remove them, and never add separate cardio-plan rows. They are additional time and do not count toward the workout duration limit.
 - Exercises only from the library: use a catalog code (X12). Use a library name only for an exercise you're certain is in the app's library but missing from the catalog. Never invent an exercise or a duplicate with a slightly different name.
 - "notes" is the cue the athlete reads on that exercise card every session. Never use it to explain your change (that goes in "why"), and leave an existing cue alone unless it no longer fits the exercise or the prescription (a coach's own wording stays theirs). A new one only when it changes how they do the exercise: one short sentence in the coach's voice (direct, plain, second person), never restating the sets, reps, RPE / RIR, rest or tempo the card already shows, no generic cues ("focus on form") or motivation.
 - Swapping to a different kind of exercise: give it the prescription that fits the new exercise (sets, reps, effort and rest), not the old one's.
