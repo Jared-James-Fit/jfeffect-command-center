@@ -2899,7 +2899,9 @@ function WeekEditor({ week, setWeek, exercises, onCopyDayToFuture, hideVolumeSum
           No days in this week yet.
         </p>
       )}
-      <div className={cn("grid gap-3", layout === "grid" && "@4xl:grid-cols-[repeat(2,minmax(0,28rem))] @[96rem]:grid-cols-[repeat(3,minmax(0,28rem))]", compact && "gap-2")}>
+      {/* Week view is a single horizontal canvas when two readable cards fit.
+          Size against the workspace (including open side panels), not the viewport. */}
+      <div className={cn("grid min-w-0 gap-3", layout === "grid" && "@[44rem]:flex @[44rem]:items-start @[44rem]:overflow-x-auto @[44rem]:pb-2", compact && "gap-2")}>
       {days.map((d: any, i: number) => {
         if (onlyDay != null && i !== onlyDay) return null;
         const dayMinutes = estimateDayMinutes(rowsWithNames(d.rows || [], (id) => exNameById.get(id)));
@@ -2918,7 +2920,7 @@ function WeekEditor({ week, setWeek, exercises, onCopyDayToFuture, hideVolumeSum
           key={i}
           data-builder-day
           aria-label={`${dayLabel}${dayName ? `: ${dayName}` : ""}`}
-          className={cn("min-w-0 self-start rounded-2xl border border-border bg-card", compact && "rounded-xl")}
+          className={cn("min-w-0 self-start rounded-2xl border border-border bg-card", layout === "grid" && "@[44rem]:min-w-[20rem] @[44rem]:max-w-[28rem] @[44rem]:flex-[1_0_20rem]", compact && "rounded-xl")}
         >
           <div className={cn("flex items-start gap-1 pb-1", compact ? "px-2.5 pt-2" : "px-3 pt-2.5")}>
             <div className="min-w-0 flex-1">
