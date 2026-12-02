@@ -144,7 +144,7 @@ describe("AI consent is asked in place, never by a popup (Nov 25 2026)", () => {
   it("only a tick or a tap on Allow saves a yes; nothing is pre-ticked", () => {
     expect(ui).toContain("onClick={() => void answer(true)}");
     expect(ui).not.toMatch(/useEffect\([\s\S]{0,300}(answer|set|saveAiConsent)\(true/);
-    expect(src("src/components/join/activate-page.tsx")).toContain("const [aiAllowed, setAiAllowed] = useState(false);");
+    expect(src("src/components/join/activate-page.tsx")).not.toContain("aiAllowed");
   });
 
   it("is never asked of staff or in View as client", () => {
@@ -152,13 +152,14 @@ describe("AI consent is asked in place, never by a popup (Nov 25 2026)", () => {
     expect(ui).toMatch(/needsYes: askable &&/);
   });
 
-  it("is offered at signup, never repeated at agreement signing", () => {
+  it("never interrupts signup, Home or agreement signing", () => {
     const activate = src("src/components/join/activate-page.tsx");
-    expect(activate).toContain("<AiConsentCheckbox");
+    expect(activate).not.toContain("AiConsentCheckbox");
+    expect(src("src/routes/_authenticated/portal/index.tsx")).not.toContain("AiConsentHomeCard");
     // agreeing to the Terms never waits on it
     expect(activate).toContain("if (!agreed) return setError(SIGNUP_ACK_MISSING);");
     expect(activate).not.toMatch(/if \(!aiAllowed\)/);
-    expect(activate).toContain("if (!signErr) await recordAiConsentChoice(aiAllowed);");
+    expect(activate).not.toContain("recordAiConsentChoice");
     const sign = src("src/components/coaching-agreement/agreement-sign-flow.tsx");
     expect(sign).not.toContain("AiConsentCheckbox");
     expect(sign).not.toContain("recordAiConsentChoice");
@@ -193,8 +194,8 @@ describe("AI consent is asked in place, never by a popup (Nov 25 2026)", () => {
     const pain = src("src/components/pain/pain-reporter.tsx");
     expect(pain).toContain("if (consent.needsYes) {");
     expect(pain).toContain("data-pain-voice-consent");
-    // the weekly check-in asks once ever (server-side seen), never blocking Send
-    expect(src("src/components/messages/messenger-checkin-card.tsx")).toContain("<AiConsentOnce");
+    // Routine check-ins never ask for permission to external processing.
+    expect(src("src/components/messages/messenger-checkin-card.tsx")).not.toContain("AiConsentOnce");
     expect(AI_CONSENT_ONCE_KEY).toContain(`v${AI_CONSENT_VERSION}`);
     expect(ui).toContain("markFeatureSeen(userId, AI_CONSENT_ONCE_KEY)");
   });
