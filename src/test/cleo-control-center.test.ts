@@ -262,7 +262,8 @@ describe("the prompt: the admin's settings shape method, never the safety rules"
     expect(s).toContain("configPromptLines(cfg");
     // attempts fit the 300 s worker request; the follow-up call keeps the attempt's limit
     expect(s).toContain("ANSWER_BUDGET_MS");
-    expect(s).toMatch(/toolChoice: "none",[\s\S]{0,260}abortSignal: signal/);
+    expect(s).toMatch(/toolChoice: "none",[\s\S]{0,400}abortSignal: followSignal/);
+    expect(s).toContain("t0 + ANSWER_BUDGET_MS - LAST_MODEL_RESERVE_MS - Date.now()");
   });
 });
 

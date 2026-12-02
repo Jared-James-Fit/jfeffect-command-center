@@ -816,6 +816,7 @@ export async function cleoAnswer(
   const run = async (ref: string, timeoutMs?: number) => {
     const m = await cleoModel(ref, { effort: effortFor(ref), userId });
     const signal = joinSignals(opts.signal, timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined);
+    const followSignal = timeoutMs && !opts.bench ? joinSignals(opts.signal, AbortSignal.timeout(Math.max(1_000, t0 + ANSWER_BUDGET_MS - LAST_MODEL_RESERVE_MS - Date.now()))) : opts.signal;
     const r = await generateText({
       model: m.model,
       system,
@@ -847,8 +848,9 @@ export async function cleoAnswer(
         tools,
         toolChoice: "none",
         ...(m.providerOptions ? { providerOptions: m.providerOptions } : {}),
-        // the attempt's own limit too (not only Stop), so a follow-up never runs past the room kept for the last model
-        ...(signal ? { abortSignal: signal } : {}),
+        // bounded by the answer's budget (not the attempt's own timer, which the look-ups just used), so a follow-up never
+        // runs into the room kept for the last model; the last model's own follow-up only stops on Stop, as before
+        ...(followSignal ? { abortSignal: followSignal } : {}),
       });
       steps.push(...again.steps);
       const u2 = usageOf(again.totalUsage);
