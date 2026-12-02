@@ -357,6 +357,13 @@ export function PlanIntelligence({
                 {q.missing.slice(0, 3).join(", ").toLowerCase()}.
               </p>
             )}
+            {domain === "training" && q.recentApply && (
+              <p className="mt-1.5 text-[12px] leading-snug text-muted-foreground" data-quality-last-apply>
+                {q.recentApply.checked
+                  ? `Last verified edit: ${q.recentApply.before} → ${q.recentApply.after}${q.recentApply.before === q.recentApply.after ? " (unchanged)" : ""} · ${q.recentApply.noLongerFlagged.length} no longer flagged, ${q.recentApply.remaining.length} still flagged at recheck.`
+                  : "Last edit: quality recheck incomplete. Review before optimizing again."}
+              </p>
+            )}
             {pending && (
               <button
                 type="button"
