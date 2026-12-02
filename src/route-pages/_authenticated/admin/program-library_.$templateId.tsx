@@ -3982,6 +3982,26 @@ function RowEditor({ row, setRow, onDelete, deleteLabel, onDuplicate, onAddBacko
   const [blocksOpen, setBlocksOpen] = useState(false);
   const iconBtn = phone ? "h-10 w-10" : "h-8 w-8";
   const openCard = () => { cancelCollapse(); setCollapsed(false); };
+  const closeCard = () => {
+    // Flush the active field's blur commit before unmounting its editor.
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && rootRef.current?.contains(active)) active.blur();
+    cancelCollapse();
+    setCollapsed(true);
+  };
+  const toggleCard = () => { if (collapsed) openCard(); else closeCard(); };
+  const pointerStart = useRef<{ x: number; y: number } | null>(null);
+  const isCardControl = (target: EventTarget | null) =>
+    !(target instanceof Element) || inFloatingLayer(target) || onGrip(target) ||
+    !!target.closest('button, input, textarea, select, option, label, a, [contenteditable], [role="button"], [role="checkbox"], [role="switch"], [role="slider"], [role="combobox"], [role="spinbutton"], [role="radio"], [role="tab"], [role="link"], [tabindex]:not([data-pb-row])');
+  const isCardTap = (event: React.MouseEvent) => {
+    if (event.defaultPrevented) return false;
+    const start = pointerStart.current;
+    if (event.detail !== 0 && start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) return false;
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed && rootRef.current?.contains(selection.anchorNode)) return false;
+    return true;
+  };
   // Swap keeps every input (sets / reps / rpe / rir / load / rest / tempo /
   // notes…) and replaces only the exercise.
   const pickExercise = (ex: any) => {
@@ -4185,20 +4205,26 @@ function RowEditor({ row, setRow, onDelete, deleteLabel, onDuplicate, onAddBacko
   );
 
   const nameBlock = (
-    <div className="min-w-0 flex-1">
-      <div className={cn("flex items-start gap-1.5", phone ? "text-[15px]" : "text-sm")}>
+    <button type="button"
+      className="block w-full min-w-0 cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      aria-expanded={!collapsed}
+      aria-label={(collapsed ? "Open " : "Close ") + (followTitle || exName || "exercise")}
+      title={followTitle || exName || "No exercise yet"}
+      onClick={(e) => { if (isCardTap(e)) toggleCard(); }}
+    >
+      <span className={cn("flex items-start gap-1.5", phone ? "text-[15px]" : "text-sm")}>
         {followTitle ? (
-          <span className="min-w-0 font-semibold leading-snug" data-backoff-title>{followTitle}</span>
+          <span className="min-w-0 truncate font-semibold leading-snug" data-backoff-title>{followTitle}</span>
         ) : (
-        <span className={cn("min-w-0 leading-snug [overflow-wrap:anywhere] line-clamp-2", isMainRole(role) ? "font-semibold text-foreground" : role === "warmup" || role === "cardio" ? "font-medium text-foreground/85" : "font-semibold", isMainRole(role) && !phone && "text-[15px]")} data-row-name>
+        <span className={cn("min-w-0 leading-snug", collapsed ? "truncate" : "[overflow-wrap:anywhere] line-clamp-2", isMainRole(role) ? "font-semibold text-foreground" : role === "warmup" || role === "cardio" ? "font-medium text-foreground/85" : "font-semibold", isMainRole(role) && !phone && "text-[15px]")} data-row-name>
           {exName || <span className="font-normal italic text-muted-foreground">No exercise yet</span>}
         </span>
         )}
         {missingVideo && (
           <VideoOff className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" aria-label="No demo video on this exercise" />
         )}
-      </div>
-    </div>
+      </span>
+    </button>
   );
 
   return (
@@ -4211,8 +4237,13 @@ function RowEditor({ row, setRow, onDelete, deleteLabel, onDuplicate, onAddBacko
       // card (React events bubble out of the menu's portal)
       // (and nothing in a layer it opened, like the exercise picker, opens it)
       // (and the drag handle only ever drags: a tap or a hold never opens the card)
-      onClickCapture={(e) => { if (collapsed && !inFloatingLayer(e.target) && !onGrip(e.target)) openCard(); }}
-      onFocusCapture={(e) => { if (inFloatingLayer(e.target) || onGrip(e.target)) return; openCard(); }}
+      onPointerDownCapture={(e) => { pointerStart.current = { x: e.clientX, y: e.clientY }; }}
+      onPointerCancel={() => { pointerStart.current = null; }}
+      onClick={(e) => {
+        if (!e.currentTarget.contains(e.target as Node) || isCardControl(e.target) || !isCardTap(e)) return;
+        toggleCard();
+      }}
+      onFocusCapture={(e) => { if (!inFloatingLayer(e.target) && !onGrip(e.target)) cancelCollapse(); }}
       onBlurCapture={(e) => {
         if (inFloatingLayer(e.relatedTarget)) return;
         if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) scheduleCollapse();
@@ -4236,15 +4267,15 @@ function RowEditor({ row, setRow, onDelete, deleteLabel, onDuplicate, onAddBacko
         if (e.key === "Escape" && !collapsed) {
           // the card takes this Escape: Focus mode stays on (builder-focus.tsx skips a handled key)
           e.preventDefault();
-          (document.activeElement as HTMLElement | null)?.blur?.();
-          setCollapsed(true);
+          if (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]")) return;
+          closeCard();
         }
       }}
       className={cn(
-        "group/row @container/row relative transition-colors",
+        "group/row @container/row relative cursor-pointer transition-colors",
         collapsed
-          ? cn("cursor-pointer hover:bg-muted/40", compact ? "py-2 pl-2 pr-2" : "py-2.5 pl-2 pr-2")
-          : cn("bg-muted/40", phone ? "space-y-3 py-3 pl-2 pr-2" : "space-y-2.5 py-3 pl-2 pr-2"),
+          ? cn("box-border overflow-hidden hover:bg-muted/40 px-2", phone ? "h-24 py-2.5" : "h-[88px] py-2")
+          : cn("bg-muted/40 [&_input]:cursor-text [&_textarea]:cursor-text", phone ? "space-y-3 py-3 pl-2 pr-2" : "space-y-2.5 py-3 pl-2 pr-2"),
       )}
       title={collapsed ? "Click to edit" : undefined}
       data-row-role={role}
@@ -4260,29 +4291,28 @@ function RowEditor({ row, setRow, onDelete, deleteLabel, onDuplicate, onAddBacko
             <div className="min-w-0 flex-1">
               {nameBlock}
               {/* a narrow card: the prescription in one line */}
-              <div className={cn("mt-0.5 leading-snug text-muted-foreground @2xl/row:hidden", phone ? "text-[13px]" : "text-xs")} data-row-summary>
+              <div className={cn("mt-0.5 truncate leading-snug text-muted-foreground @2xl/row:hidden", phone ? "text-[13px]" : "text-xs")} data-row-summary title={[...summaryParts, restSummary].join(" · ")}>
                 {summaryParts.length > 0 ? summaryParts.join(" · ") : <span className="italic">No sets or reps yet</span>}
                 <span className="opacity-60"> · </span>
                 <span className="whitespace-nowrap">{restSummary}</span>
               </div>
-              {(showLabel || partner || noteText) && (
-                <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                  {showLabel && <span data-purpose-label>{purposeLabelText(purposeLabel)}</span>}
+              {(showLabel || partner) && (
+                <div className="mt-0.5 flex min-w-0 items-center gap-x-2 text-xs leading-snug text-muted-foreground">
+                  {showLabel && <span className="min-w-0 truncate" data-purpose-label title={purposeLabelText(purposeLabel)}>{purposeLabelText(purposeLabel)}</span>}
                   {partner && (
-                    <span className="inline-flex items-center gap-1 font-medium text-foreground" data-row-superset title={`Superset with ${partner}: one set of each, then rest`}>
-                      <Link2 className="h-3.5 w-3.5" /> Superset with {partner}
-                    </span>
-                  )}
-                  {noteText && (
-                    <span className="inline-flex min-w-0 max-w-full items-center gap-1" data-row-note title={noteText}>
-                      <StickyNote className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">{noteText}</span>
+                    <span className="inline-flex min-w-0 items-center gap-1 font-medium text-foreground" data-row-superset title={"Superset with " + partner + ": one set of each, then rest"}>
+                      <Link2 className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">Superset with {partner}</span>
                     </span>
                   )}
                 </div>
               )}
-              {missing.length > 0 && (row.exercise_id || row.exercise_name_override) && (
-                <div className="mt-0.5 text-xs font-medium text-warning" data-row-missing>Needs {missing.join(", ")}</div>
-              )}
+              {missing.length > 0 ? (
+                <div className="mt-0.5 truncate text-xs font-medium leading-snug text-warning" data-row-missing title={"Needs " + missing.join(", ")}>Needs {missing.join(", ")}</div>
+              ) : noteText ? (
+                <div className="mt-0.5 flex min-w-0 items-center gap-1 text-xs leading-snug text-muted-foreground" data-row-note title={noteText}>
+                  <StickyNote className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">{noteText}</span>
+                </div>
+              ) : null}
             </div>
             {/* a wide card: the same prescription lined up in columns */}
             <div className="hidden shrink-0 grid-cols-[6rem_minmax(0,9rem)_5.5rem_4.5rem] items-baseline gap-2 pt-px text-sm tabular-nums @2xl/row:grid" data-row-columns>
@@ -4721,16 +4751,6 @@ function RowEditor({ row, setRow, onDelete, deleteLabel, onDuplicate, onAddBacko
           </div>
         )}
       </div>
-      {phone && meetsMinimum && (
-        // a phone has no "click away" to fold the card back into its row
-        <Button
-          variant="secondary"
-          className="h-11 w-full"
-          onClick={() => { (document.activeElement as HTMLElement | null)?.blur?.(); cancelCollapse(); setCollapsed(true); }}
-        >
-          Done
-        </Button>
-      )}
       </>
       )}
       {maxEditor && (
