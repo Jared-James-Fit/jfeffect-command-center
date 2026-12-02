@@ -64,6 +64,7 @@ import { Route as SignupJfRouteImport } from './routes/signup.jf'
 import { Route as AuthenticatedAdminIndexRouteImport } from './routes/_authenticated/admin/index'
 import { Route as AuthenticatedAdminAccessLogRouteImport } from './routes/_authenticated/admin/access-log'
 import { Route as AuthenticatedAdminAccountRouteImport } from './routes/_authenticated/admin/account'
+import { Route as AuthenticatedAdminActivityRouteImport } from './routes/_authenticated/admin/activity'
 import { Route as AuthenticatedAdminAppointmentsRouteImport } from './routes/_authenticated/admin/appointments'
 import { Route as AuthenticatedAdminAppsRouteImport } from './routes/_authenticated/admin/apps'
 import { Route as AuthenticatedAdminArchivesRouteImport } from './routes/_authenticated/admin/archives'
@@ -633,6 +634,12 @@ const AuthenticatedAdminAccountRoute =
   AuthenticatedAdminAccountRouteImport.update({
     id: '/account',
     path: '/account',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
+const AuthenticatedAdminActivityRoute =
+  AuthenticatedAdminActivityRouteImport.update({
+    id: '/activity',
+    path: '/activity',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
 const AuthenticatedAdminAppointmentsRoute =
@@ -2408,6 +2415,7 @@ export interface FileRoutesByFullPath {
   '/coaching/': typeof CoachingIndexRoute
   '/admin/access-log': typeof AuthenticatedAdminAccessLogRoute
   '/admin/account': typeof AuthenticatedAdminAccountRoute
+  '/admin/activity': typeof AuthenticatedAdminActivityRoute
   '/admin/appointments': typeof AuthenticatedAdminAppointmentsRoute
   '/admin/apps': typeof AuthenticatedAdminAppsRoute
   '/admin/archives': typeof AuthenticatedAdminArchivesRoute
@@ -2752,6 +2760,7 @@ export interface FileRoutesByTo {
   '/coaching': typeof CoachingIndexRoute
   '/admin/access-log': typeof AuthenticatedAdminAccessLogRoute
   '/admin/account': typeof AuthenticatedAdminAccountRoute
+  '/admin/activity': typeof AuthenticatedAdminActivityRoute
   '/admin/appointments': typeof AuthenticatedAdminAppointmentsRoute
   '/admin/apps': typeof AuthenticatedAdminAppsRoute
   '/admin/archives': typeof AuthenticatedAdminArchivesRoute
@@ -3100,6 +3109,7 @@ export interface FileRoutesById {
   '/coaching/': typeof CoachingIndexRoute
   '/_authenticated/admin/access-log': typeof AuthenticatedAdminAccessLogRoute
   '/_authenticated/admin/account': typeof AuthenticatedAdminAccountRoute
+  '/_authenticated/admin/activity': typeof AuthenticatedAdminActivityRoute
   '/_authenticated/admin/appointments': typeof AuthenticatedAdminAppointmentsRoute
   '/_authenticated/admin/apps': typeof AuthenticatedAdminAppsRoute
   '/_authenticated/admin/archives': typeof AuthenticatedAdminArchivesRoute
@@ -3449,6 +3459,7 @@ export interface FileRouteTypes {
     | '/coaching/'
     | '/admin/access-log'
     | '/admin/account'
+    | '/admin/activity'
     | '/admin/appointments'
     | '/admin/apps'
     | '/admin/archives'
@@ -3793,6 +3804,7 @@ export interface FileRouteTypes {
     | '/coaching'
     | '/admin/access-log'
     | '/admin/account'
+    | '/admin/activity'
     | '/admin/appointments'
     | '/admin/apps'
     | '/admin/archives'
@@ -4140,6 +4152,7 @@ export interface FileRouteTypes {
     | '/coaching/'
     | '/_authenticated/admin/access-log'
     | '/_authenticated/admin/account'
+    | '/_authenticated/admin/activity'
     | '/_authenticated/admin/appointments'
     | '/_authenticated/admin/apps'
     | '/_authenticated/admin/archives'
@@ -4946,6 +4959,13 @@ declare module '@tanstack/react-router' {
       path: '/account'
       fullPath: '/admin/account'
       preLoaderRoute: typeof AuthenticatedAdminAccountRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/activity': {
+      id: '/_authenticated/admin/activity'
+      path: '/activity'
+      fullPath: '/admin/activity'
+      preLoaderRoute: typeof AuthenticatedAdminActivityRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
     '/_authenticated/admin/appointments': {
@@ -7149,6 +7169,7 @@ const AuthenticatedAdminClientsIdRouteWithChildren =
 interface AuthenticatedAdminRouteRouteChildren {
   AuthenticatedAdminAccessLogRoute: typeof AuthenticatedAdminAccessLogRoute
   AuthenticatedAdminAccountRoute: typeof AuthenticatedAdminAccountRoute
+  AuthenticatedAdminActivityRoute: typeof AuthenticatedAdminActivityRoute
   AuthenticatedAdminAppointmentsRoute: typeof AuthenticatedAdminAppointmentsRoute
   AuthenticatedAdminAppsRoute: typeof AuthenticatedAdminAppsRoute
   AuthenticatedAdminArchivesRoute: typeof AuthenticatedAdminArchivesRoute
@@ -7287,6 +7308,7 @@ const AuthenticatedAdminRouteRouteChildren: AuthenticatedAdminRouteRouteChildren
   {
     AuthenticatedAdminAccessLogRoute: AuthenticatedAdminAccessLogRoute,
     AuthenticatedAdminAccountRoute: AuthenticatedAdminAccountRoute,
+    AuthenticatedAdminActivityRoute: AuthenticatedAdminActivityRoute,
     AuthenticatedAdminAppointmentsRoute: AuthenticatedAdminAppointmentsRoute,
     AuthenticatedAdminAppsRoute: AuthenticatedAdminAppsRoute,
     AuthenticatedAdminArchivesRoute: AuthenticatedAdminArchivesRoute,

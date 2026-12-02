@@ -341,6 +341,8 @@ function FilloutAnswers({
   );
 }
 
+const NOT_EDITABLE = new Set(["file", "video", "image", "info", "signature", "acknowledgement", "multi_choice", "ranking", "competitions", "checklist", "sets"]);
+
 export function NativeAnswers({
   submissionId,
   formId,
@@ -397,7 +399,10 @@ export function NativeAnswers({
           order: 9999,
           answer: a,
         }));
-    return list.sort((a, b) => a.order - b.order);
+    // only answers that are words or a number can be fixed here: files, lists, signatures and
+    // checklists keep their own shape (a text box would flatten them), and the original of any
+    // fix stays in nf_answer_history
+    return list.filter((r) => !NOT_EDITABLE.has(r.type)).sort((a, b) => a.order - b.order);
   }, [answers, questions]);
 
   const [values, setValues] = useState<Record<string, string>>({});

@@ -405,7 +405,7 @@ export async function executeMeetingAction(
   kind: MeetingActionKind,
   p: any,
   ctx: { actionId: string | null },
-): Promise<{ result: string; link: ActionLink }> {
+): Promise<{ result: string; link: ActionLink; made: MeetingMade }> {
   const admin = await service();
   const c = await callerFor(actor);
   // one key per card: a retry of the same card never makes a second meeting
@@ -456,6 +456,7 @@ export async function executeMeetingAction(
       return {
         result: prepareResult({ existing: !!r.existing, title: meetingTitle(m), points, minutes: m.minutes ?? m.agenda?.minutes ?? null, booked }) + deckNote,
         link: meetingLink(m.id),
+        made: { session_id: m.id },
       };
     }
     case "book_meeting": {
@@ -506,6 +507,7 @@ export async function executeMeetingAction(
           notes: r.notes ?? [],
         }),
         link: r.sessionId ? meetingLink(r.sessionId) : WORKSPACE_LINK,
+        made: { pt_session_id: pt.id, ...(r.sessionId ? { session_id: r.sessionId } : {}) },
       };
     }
     case "send_meeting_form": {
@@ -528,7 +530,7 @@ export async function executeMeetingAction(
         if (!msg || (msg as any).client_id !== l.client_id) throw new Error("The form's message couldn't be found in their chat. Check the meeting before sending again.");
       } else if (!r.already) throw new Error("The form's message couldn't be found in their chat. Check the meeting before sending again.");
       const [{ data: f }, cl] = await Promise.all([admin.from("nf_forms").select("title").eq("id", formId).maybeSingle(), clientOf(admin, l.client_id)]);
-      return { result: sendFormResult({ already: !!r.already, formTitle: (f as any)?.title ?? "The form", firstName: cl.first }), link: meetingLink(p.session_id) };
+      return { result: sendFormResult({ already: !!r.already, formTitle: (f as any)?.title ?? "The form", firstName: cl.first }), link: meetingLink(p.session_id), made: { session_id: p.session_id, link_id: l.id } };
     }
     case "link_booking_to_meeting": {
       const booking = await import("@/lib/coaching-sessions/booking.ops.server");
@@ -537,7 +539,50 @@ export async function executeMeetingAction(
       const m = row as any;
       if (!m || m.pt_session_id !== p.pt_session_id) throw new Error("The meeting couldn't be read back on that call. Check Calls & Meetings before trying again.");
       const { data: pt } = await admin.from("pt_sessions").select("starts_at, timezone").eq("id", p.pt_session_id).maybeSingle();
-      return { result: linkResult({ meetingTitle: meetingTitle(m), when: (pt as any)?.starts_at ? callWhen(pt as any) : "booked" }), link: meetingLink(m.id) };
+      return { result: linkResult({ meetingTitle: meetingTitle(m), when: (pt as any)?.starts_at ? callWhen(pt as any) : "booked" }), link: meetingLink(m.id), made: { session_id: m.id } };
+    }
+  }
+}
+
+/** The records a meeting card made, kept on the card (`_made`) so the read-back finds them. */
+export type MeetingMade = { session_id?: string; pt_session_id?: string; link_id?: string };
+
+type MeetingCheck = { label: string; ok: boolean; detail?: string | null };
+type MeetingChange = { label: string; before?: string | null; after?: string | null; kind?: "added" | "removed" | "changed" };
+
+/**
+ * The second read-back (cleo-verify.server.ts): what the card made is still
+ * there, for this client, as it said. Reads by the ids the run kept, never by a guess.
+ */
+export async function verifyMeetingAction(db: any, kind: MeetingActionKind, p: any, made: MeetingMade | null): Promise<{ checks: MeetingCheck[]; changes: MeetingChange[] }> {
+  const sessionId = made?.session_id ?? (kind === "send_meeting_form" || kind === "link_booking_to_meeting" ? p.session_id : null);
+  const meeting = sessionId
+    ? ((await db.from("coaching_sessions").select("id, client_id, status, pt_session_id").eq("id", sessionId).maybeSingle()).data as any)
+    : null;
+  switch (kind) {
+    case "prepare_meeting": {
+      const ok = !!meeting && meeting.client_id === p.client_id && meeting.status !== "cancelled";
+      return { checks: [{ label: "Meeting on their record", ok, detail: ok ? null : "It wasn't found after preparing it." }], changes: ok ? [{ kind: "added", label: "Meeting", after: p.purpose ?? "Prepared" }] : [] };
+    }
+    case "book_meeting": {
+      const ptId = made?.pt_session_id ?? null;
+      const pt = ptId ? ((await db.from("pt_sessions").select("id, client_id, status, host_coach_id, date, start_time").eq("id", ptId).maybeSingle()).data as any) : null;
+      const booked = !!pt && pt.client_id === p.client_id && pt.status === "Scheduled";
+      const checks: MeetingCheck[] = [
+        { label: `Booked ${p.date} ${p.time}`, ok: booked, detail: booked ? null : "The booking wasn't found after making it." },
+        { label: "With the host asked for", ok: booked && (!p.host_coach_id || pt.host_coach_id === p.host_coach_id) },
+      ];
+      if (meeting) checks.push({ label: "Meeting on the booking", ok: meeting.pt_session_id === ptId });
+      return { checks, changes: booked ? [{ kind: "added", label: "Booking", after: `${p.date} ${p.time}` }] : [] };
+    }
+    case "send_meeting_form": {
+      const link = made?.link_id ? ((await db.from("coaching_session_forms").select("id, session_id, sent_at, status").eq("id", made.link_id).maybeSingle()).data as any) : null;
+      const ok = !!link && link.session_id === p.session_id && !!link.sent_at && link.status !== "cancelled";
+      return { checks: [{ label: "Form sent for the meeting", ok, detail: ok ? null : "The form wasn't found on the meeting." }], changes: ok ? [{ kind: "added", label: "Pre-meeting form", after: "Sent" }] : [] };
+    }
+    case "link_booking_to_meeting": {
+      const ok = !!meeting && meeting.pt_session_id === p.pt_session_id;
+      return { checks: [{ label: "Meeting on the booking", ok }], changes: ok ? [{ kind: "changed", label: "Meeting", after: "On the booking" }] : [] };
     }
   }
 }

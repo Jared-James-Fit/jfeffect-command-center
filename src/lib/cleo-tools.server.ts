@@ -552,6 +552,26 @@ export function cleoReadTools(ctx: ToolCtx) {
       }),
     }),
 
+    client_activity: tool({
+      description:
+        "What was changed on a client's account before, newest first: Cleo's actions (with whether reading them back confirmed they saved), program and nutrition edits and undos, cardio versions, schedule moves, profile, goal and account changes, coach notes and Autopilot updates, each with who did it and when. This is HISTORY, not the current state: use the live readers for how things are now. Use it to see what was already tried or decided, and to avoid asking the coach to repeat it.",
+      inputSchema: z.object({
+        client_id: clientId,
+        search: z.string().trim().max(80).optional().describe("Words to look for (an exercise, 'calories', 'moved')."),
+        area: z.enum(["training", "nutrition", "cardio", "schedule", "goals", "profile", "account", "notes", "messages", "billing", "competition"]).optional(),
+        limit: z.number().int().min(1).max(60).optional(),
+      }),
+      execute: safe("client_activity", async ({ client_id, search, area, limit }) => {
+        // a client's conversation reads only that client's history
+        if (ctx.scopeClientId && ctx.scopeClientId !== client_id) throw new Error("This conversation is restricted to its selected client.");
+        const c = await clientRow(db, client_id);
+        const { data, error } = await db.rpc("activity_feed", { _client: client_id, _q: search ?? null, _areas: area ? [area] : null, _via: null, _before: null, _limit: limit ?? 25 });
+        if (error) throw new Error(error.message);
+        const { activityText } = await import("@/lib/activity/activity");
+        return `${clientName(c)}: recorded changes (history, newest first)\n${activityText((data ?? []) as any[], tz)}`;
+      }),
+    }),
+
     openipf: tool({
       description:
         "A coaching client's OpenIPF: whether a profile is linked and its meets, any matches or new meets waiting for the coach, and with search: true it looks them up on OpenIPF / OpenPowerlifting by name right now (takes up to 25 seconds). To link a profile, propose link_openipf with its link; never link a lifter the lookup didn't find or the person didn't give you. Free members are never looked up.",

@@ -1,4 +1,4 @@
--- 20271206090000_calls_and_meetings.sql: what the triggers do, who reads what.
+-- 20271208090000_calls_and_meetings.sql: what the triggers do, who reads what.
 \set ON_ERROR_STOP 1
 
 -- A booking's host defaults to the client's coach; a named host is kept.

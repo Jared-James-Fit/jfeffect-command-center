@@ -1,4 +1,4 @@
--- Minimal stand-ins for what 20271206090000_calls_and_meetings.sql reads and
+-- Minimal stand-ins for what 20271208090000_calls_and_meetings.sql reads and
 -- writes: the auth context, roles, coaches, clients, bookings, forms,
 -- submissions, check-ins, meetings, and the cron / net / vault pieces the
 -- schedule calls. Coach Ana (one client, Sam), coach Ben (client Lee), an admin.

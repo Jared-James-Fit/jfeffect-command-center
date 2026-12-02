@@ -39,6 +39,7 @@ import { ChecklistAnswers, ReadinessSummary, relativeTime, useFormReadiness, ver
 import { CompetitionPlanSummary } from "@/components/forms/competition-plan-summary";
 import { NativeAnswers } from "@/components/clients/intake-answers-dialog";
 import { PrepLiftReview } from "@/components/forms/prep-lift-review";
+import { RelatedRecords, RequestMoreButton, ResponseAnswers } from "@/components/forms/response-answers";
 import { OpenInChatButton } from "@/components/forms/open-in-chat";
 import { refreshReviewQueries } from "@/lib/checkin-review";
 
@@ -425,10 +426,8 @@ function IndividualView({
     onFocus({ clientId: next.clientId, submissionId: next.responses[0]?.id ?? null });
   };
 
-  const rows = useMemo(() => {
-    if (!response) return [];
-    return answeredQuestions(data.questions as FormQuestionRow[], data.answersBySubmission.get(response.id) ?? []);
-  }, [data, response]);
+  // their response before this one: what changed is said beside each answer
+  const previousResponse = response && person ? person.responses[person.responses.findIndex((r) => r.id === response.id) + 1] ?? null : null;
 
   if (!person) {
     // asked to open someone who isn't in this form's list: say so, never show another athlete
@@ -585,6 +584,11 @@ function IndividualView({
         </div>
       </div>
 
+      <div className="flex flex-wrap items-center gap-2">
+        <RelatedRecords clientId={person.clientId} formType={data.form?.form_type ?? null} title={data.form?.title ?? ""} onLeave={onLeave} />
+        {response && <RequestMoreButton clientId={person.clientId} formTitle={data.form?.title ?? "form"} onLeave={onLeave} className="ml-auto h-8 rounded-full text-[13px]" />}
+      </div>
+
       {/* answered before, asked again since: what's on screen is the older one */}
       {person.askedAgain && response?.id === person.responses[0]?.id && (
         <p className="-mt-2 text-[13px] text-muted-foreground" data-individual-asked-again>
@@ -610,17 +614,18 @@ function IndividualView({
           <ReadinessSummary data={ready} />
           <ChecklistAnswers data={ready} />
         </div>
-      ) : rows.length === 0 ? (
-        <p className="text-[15px] text-muted-foreground">No answers were filled in.</p>
       ) : (
-        <dl className="divide-y divide-border rounded-xl border border-border" data-individual-answers>
-          {rows.map((r) => (
-            <div key={r.id} className="px-4 py-3">
-              <dt className="text-[14px] font-medium leading-snug text-muted-foreground">{r.label}</dt>
-              <dd className="mt-1 whitespace-pre-wrap break-words text-[16px] leading-relaxed">{r.value}</dd>
-            </div>
-          ))}
-        </dl>
+        <ResponseAnswers
+          key={response.id}
+          submissionId={response.id}
+          clientId={person.clientId}
+          formTitle={data.form?.title ?? "form"}
+          personName={person.name}
+          submittedAt={response.at}
+          questions={data.questions}
+          answers={data.answersBySubmission.get(response.id) ?? []}
+          previous={previousResponse ? data.answersBySubmission.get(previousResponse.id) ?? null : null}
+        />
       )}
     </div>
   );
