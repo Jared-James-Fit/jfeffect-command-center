@@ -366,11 +366,11 @@ export async function describeAction(db: any, kind: CleoActionKind, p: any): Pro
     }
     case "update_cleo_settings": {
       const { loadCleoConfig, kindTitle } = await import("@/lib/cleo-config.server");
-      const { applySelfEdit, describeConfigChanges } = await import("@/lib/cleo-config");
+      const { selfEditSummary } = await import("@/lib/cleo-config");
       const cur = await loadCleoConfig({ fresh: true });
       if (!cur.config.capabilities.selfEdit) throw new Error("Changing Cleo's own settings is switched off in the Control Center.");
-      const next = applySelfEdit(cur.config, p, () => "new");
-      const changes = describeConfigChanges(cur.config, next, kindTitle);
+      // every change, and each knowledge item added or rewritten in full with who reads it: nothing reaches anyone's Cleo unseen
+      const changes = selfEditSummary(cur.config, p, kindTitle);
       if (!changes.length) throw new Error("Those settings already read that way.");
       return [`Change Cleo's settings (now version ${cur.version}):`, ...changes, ...(p.note ? [`Why: ${p.note}`] : []), "Saved as a new version; Undo on this card or restore any version in the Control Center."].join("\n");
     }
@@ -523,11 +523,11 @@ export async function proposeAction(actor: ActorCtx, caller: Caller, kind: CleoA
   // Who may ask comes first: nothing is looked up (least of all with the service role) for a card that isn't theirs.
   const route = routeFor(kind, caller);
   if (route === "not_allowed") throw new Error(notAllowedReason(kind, "the owner"));
-  // The admin's Control Center: a capability switched off is never set up, and its approvals decide what may run without a tap.
-  const { cleoConfigOrDefault } = await import("@/lib/cleo-config.server");
-  const cfg = await cleoConfigOrDefault();
-  if (cfg.capabilities.disabled.includes(kind)) throw new Error(`"${CLEO_ACTION_INFO[kind].title}" is switched off in Cleo's settings (Control Center → Capabilities).`);
-  if ((kind === "remember" || kind === "forget_memory") && !cfg.memory.enabled) throw new Error("Long-term memory is switched off in Cleo's settings.");
+  // The admin's Control Center: a capability switched off is never set up, and its approvals decide what may run
+  // without a tap. Read failing closed: an unreadable row means every card waits for a tap.
+  const cfg = await controlCenter();
+  const off = await switchedOff(cfg, kind);
+  if (off) throw new Error(off);
   const params = CLEO_ACTION_PARAMS[kind].parse(raw);
   const admin = await service();
   // A request the owner will approve runs as this person: their client, checked now and again when it runs.
@@ -889,7 +889,7 @@ async function finishRun(row: any, kind: unknown, before: Record<string, any> | 
   if (isCleoActionKind(kind)) {
     try {
       const { verifyAction } = await import("@/lib/cleo-verify.server");
-      const v = await verifyAction(kind, row.params, before, { userId: row.requested_by, startedAt, result: run.result });
+      const v = await verifyAction(kind, row.params, before, { userId: row.requested_by, startedAt, result: run.result, actionId: row.id });
       verification = v.verification;
       changes = v.changes;
       undo = v.undo;
@@ -945,6 +945,17 @@ async function recoverStale(row: any): Promise<any> {
   return getRow(row.id);
 }
 
+/** The Control Center's settings, read failing closed (cleo-config.server.ts). */
+async function controlCenter(opts: { fresh?: boolean } = {}) {
+  const { cleoConfigForGating } = await import("@/lib/cleo-config.server");
+  return cleoConfigForGating(opts);
+}
+
+async function switchedOff(cfg: import("@/lib/cleo-config").CleoConfig, kind: CleoActionKind): Promise<string | null> {
+  const { switchedOffReason } = await import("@/lib/cleo-config");
+  return switchedOffReason(cfg, kind, CLEO_ACTION_INFO[kind].title);
+}
+
 async function getRow(id: string) {
   const admin = await service();
   const { data, error } = await admin.from("cleo_actions").select("*").eq("id", id).maybeSingle();
@@ -969,6 +980,12 @@ export async function confirmAction(actor: ActorCtx, id: string, opts: { strong?
   if (!isCleoActionKind(row.kind)) throw new Error("Unknown action.");
   const kind: CleoActionKind = row.kind;
   if (actionRisk(kind, row.params) === "sensitive" && !opts.strong) throw new Error("This one needs its second confirmation. Tap it again to confirm.");
+  // Switched off since the card was offered: it never runs (Run all goes through here too).
+  const off = await switchedOff(await controlCenter({ fresh: true }), kind);
+  if (off) {
+    await move(id, ["proposed"], "cancelled", { error: off }, actor.userId);
+    throw new Error(off);
+  }
   const caller = await loadCaller(actor.supabase, actor.userId);
   // The rule for the kind now, never the permission stored on an older card.
   const route = routeFor(kind, caller);
@@ -1029,6 +1046,12 @@ export async function approveAction(actor: ActorCtx, id: string) {
   await assertOwner(actor);
   const row = await getRow(id);
   if (row.status !== "awaiting_approval") throw new Error("This was already handled.");
+  const off = isCleoActionKind(row.kind) ? await switchedOff(await controlCenter({ fresh: true }), row.kind) : null;
+  if (off) {
+    const gone = await move(id, ["awaiting_approval"], "cancelled", { error: off, decided_by: actor.userId, decided_at: new Date().toISOString() });
+    if (gone) await pushRequester(actor.userId, gone, "declined");
+    throw new Error(off);
+  }
   const now = new Date().toISOString();
   const claimed = await move(id, ["awaiting_approval"], "running", { decided_by: actor.userId, decided_at: now, executed_as: row.requested_by }, row.requested_by);
   if (!claimed) throw new Error("This was already handled.");

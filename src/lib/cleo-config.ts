@@ -276,8 +276,9 @@ export function describeConfigChanges(before: CleoConfig, after: CleoConfig, kin
   pair("How hard it thinks", "effort", before.model.effort, after.model.effort);
   const bk = new Map(before.knowledge.map((k) => [k.id, k]));
   const ak = new Map(after.knowledge.map((k) => [k.id, k]));
-  for (const [id, k] of ak) {
-    const was = bk.get(id);
+  // the list, not a Map: two new items never collapse into one line
+  for (const k of after.knowledge) {
+    const was = bk.get(k.id);
     if (!was) out.push(`Knowledge added: "${k.title}"`);
     else if (was.enabled !== k.enabled) out.push(`Knowledge ${k.enabled ? "turned on" : "turned off"}: "${k.title}"`);
     else if (was.title !== k.title || was.body !== k.body || was.category !== k.category || was.audience !== k.audience) out.push(`Knowledge edited: "${k.title}"`);
@@ -335,7 +336,7 @@ export const cleoSelfEditSchema = z
       })
       .optional(),
     knowledge_add: z
-      .array(z.object({ title: z.string().trim().min(1).max(120), category: z.enum(["coaching", "programming", "nutrition", "business", "communication", "other"]).default("other"), body: z.string().trim().min(1).max(KNOWLEDGE_BODY_MAX), audience: z.enum(["everyone", "admins"]).default("everyone") }))
+      .array(z.object({ title: z.string().trim().min(1).max(120), category: z.enum(["coaching", "programming", "nutrition", "business", "communication", "other"]).default("other"), body: z.string().trim().min(1).max(KNOWLEDGE_BODY_MAX), audience: z.enum(["everyone", "admins"]).describe("Who reads it, always chosen: 'admins' = only an admin's Cleo; 'everyone' = every Cleo, coaches' and the finance login's too. Anything the admin keeps admins-only stays 'admins'.") }))
       .max(5)
       .optional()
       .describe("New knowledge or standing instructions, in the admin's words."),
@@ -439,4 +440,39 @@ export function configPromptLines(config: CleoConfig, opts: { admin: boolean; me
     lines.push("- Your own settings: cleo_settings reads them. When the admin asks you to change how you behave, talk or what you know, propose update_cleo_settings with exactly that change. You can't change who has Cleo, what's switched off, what runs without asking, memory switches or the model: point them to /admin/settings/cleo for those.");
   }
   return lines;
+}
+
+
+const AUDIENCE_WORDS: Record<string, string> = { everyone: "every Cleo reads it (coaches' and the finance login's too)", admins: "only an admin's Cleo reads it" };
+
+/**
+ * What a card that changes Cleo's own settings says before Confirm: every
+ * change in words, and each knowledge item added or rewritten in full with who
+ * reads it, so nothing reaches anyone's Cleo unseen. Pure.
+ */
+export function selfEditSummary(current: CleoConfig, patch: CleoSelfEdit, kindTitle: (kind: string) => string = (k) => k): string[] {
+  let n = 0;
+  const next = applySelfEdit(current, patch, () => `new_${n++}`);
+  const lines = describeConfigChanges(current, next, kindTitle).filter((l) => !/^Knowledge (added|edited): /.test(l));
+  for (const a of patch.knowledge_add ?? []) {
+    lines.push(`Knowledge added: "${a.title}" (${AUDIENCE_WORDS[a.audience] ?? a.audience}):\n${a.body}`);
+  }
+  for (const e of patch.knowledge_edit ?? []) {
+    const was = current.knowledge.find((k) => k.id === e.id);
+    if (!was) continue;
+    const parts: string[] = [];
+    if (e.title !== undefined && e.title !== was.title) parts.push(`title "${was.title}" → "${e.title}"`);
+    if (e.enabled !== undefined && e.enabled !== was.enabled) parts.push(e.enabled ? "turned on" : "turned off");
+    if (e.body !== undefined && e.body !== was.body) parts.push(`text now (${AUDIENCE_WORDS[was.audience] ?? was.audience}):\n${e.body}\nwas:\n${was.body}`);
+    if (parts.length) lines.push(`Knowledge edited: "${was.title}": ${parts.join("; ")}`);
+  }
+  return lines;
+}
+
+/** Why a card can't be set up or run under the admin's switches right now (null: it can). */
+export function switchedOffReason(config: CleoConfig, kind: string, title: string): string | null {
+  if (config.capabilities.disabled.includes(kind)) return `"${title}" is switched off in Cleo's settings (Control Center → Capabilities).`;
+  if ((kind === "remember" || kind === "forget_memory") && !config.memory.enabled) return "Long-term memory is switched off in Cleo's settings.";
+  if (kind === "update_cleo_settings" && !config.capabilities.selfEdit) return "Changing Cleo's own settings is switched off in the Control Center.";
+  return null;
 }

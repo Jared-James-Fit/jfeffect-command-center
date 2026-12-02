@@ -791,8 +791,12 @@ export async function cleoAnswer(
   const baseRoute = cleoRoute(override, null);
   const route = cleoRoute(override, opts.bench ?? { models: [cfg.model.primary, ...baseRoute.models.filter((m) => m !== cfg.model.primary)], effort: cfg.model.effort });
   const trace: CleoTrace = { model: null, effort: route.effort, ms: { context: Date.now() - t0, model: 0, total: 0 }, steps: 0, tools: [], usage: { input: null, cachedInput: null, output: null, reasoning: null }, systemChars: system.length, attempts: [] };
+  // The admin's effort goes with the model they chose; a fallback keeps the route's own effort.
+  const effortFor = (ref: string) => (!opts.bench && ref === cfg.model.primary ? cfg.model.effort : opts.bench ? route.effort : baseRoute.effort);
+  // A stronger choice gets the time it needs before the answer moves on (Cleo answers in the background).
+  const primaryTimeout = opts.bench ? PRIMARY_TIMEOUT_MS : /astra/.test(cfg.model.primary) || cfg.model.effort === "high" ? 240_000 : cfg.model.effort === "medium" ? 120_000 : PRIMARY_TIMEOUT_MS;
   const run = async (ref: string, timeoutMs?: number) => {
-    const m = await cleoModel(ref, { effort: route.effort, userId });
+    const m = await cleoModel(ref, { effort: effortFor(ref), userId });
     const signal = joinSignals(opts.signal, timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined);
     const r = await generateText({
       model: m.model,
@@ -845,8 +849,8 @@ export async function cleoAnswer(
     for (let i = 0; i < models.length; i++) {
       const started = Date.now();
       try {
-        // The first model gets 70s before the answer moves on; the last one as long as it needs.
-        text = (await run(models[i], i < models.length - 1 ? PRIMARY_TIMEOUT_MS : undefined)).trim();
+        // The first model gets 70s (more for a stronger choice) before the answer moves on; the last one as long as it needs.
+        text = (await run(models[i], i < models.length - 1 ? (i === 0 ? primaryTimeout : PRIMARY_TIMEOUT_MS) : undefined)).trim();
         trace.attempts.push({ model: models[i], ms: Date.now() - started });
         trace.model = models[i];
         break;

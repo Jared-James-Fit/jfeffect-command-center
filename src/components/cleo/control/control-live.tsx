@@ -72,7 +72,7 @@ export function MemorySection({ memories, draft, patch }: { memories: Memory[]; 
         <Textarea value={body} onChange={(e) => setBody(e.target.value.slice(0, 600))} rows={2} placeholder="e.g. New clients get a 2-week intro block before their first real block." className="text-[15px]" aria-label="Something for Cleo to remember" />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Choice ariaLabel="Kind of memory" value={kind} onChange={setKind} options={KINDS.map((k) => ({ value: k.value, label: k.label }))} />
-          <Button size="sm" className="h-9" disabled={body.trim().length < 3 || busy === "add"} onClick={() => void run("add", () => addFn({ data: { body: body.trim(), kind } }).then(() => setBody("")), "Remembered")}>
+          <Button size="sm" variant="outline" className="h-9" disabled={body.trim().length < 3 || busy === "add"} onClick={() => void run("add", () => addFn({ data: { body: body.trim(), kind } }).then(() => setBody("")), "Remembered")}>
             {busy === "add" ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : null} Remember
           </Button>
         </div>
@@ -85,7 +85,7 @@ export function MemorySection({ memories, draft, patch }: { memories: Memory[]; 
                 <div className="space-y-2">
                   <Textarea value={editing.body} onChange={(e) => setEditing({ id: m.id, body: e.target.value.slice(0, 600) })} rows={3} className="text-[15px]" aria-label="Memory" />
                   <div className="flex gap-2">
-                    <Button size="sm" className="h-9" disabled={editing.body.trim().length < 3 || busy === m.id} onClick={() => void run(m.id, () => updateFn({ data: { id: m.id, body: editing.body.trim() } }).then(() => setEditing(null)), "Saved")}>Save</Button>
+                    <Button size="sm" variant="outline" className="h-9" disabled={editing.body.trim().length < 3 || busy === m.id} onClick={() => void run(m.id, () => updateFn({ data: { id: m.id, body: editing.body.trim() } }).then(() => setEditing(null)), "Saved")}>Save</Button>
                     <Button size="sm" variant="ghost" className="h-9" onClick={() => setEditing(null)}>Cancel</Button>
                   </div>
                 </div>
@@ -154,13 +154,18 @@ type Version = { id: string; version: number; changes: string[]; note: string | 
 
 const SOURCE: Record<string, string> = { admin: "Saved", cleo: "Changed by Cleo (confirmed)", reset: "Reset", restore: "Restored" };
 
-export function VersionsSection({ versions, current }: { versions: Version[]; current: number }) {
+export function VersionsSection({ versions, current, blocked = false }: { versions: Version[]; current: number; blocked?: boolean }) {
   const qc = useQueryClient();
   const previewFn = useServerFn(getCleoConfigVersionFn);
   const restoreFn = useServerFn(restoreCleoConfigFn);
   const [asking, setAsking] = useState<{ version: number; restoring: string[] } | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   const ask = async (version: number) => {
+    // a restore under unsaved edits would be quietly overwritten by the next Save
+    if (blocked) {
+      toast.error("Save or discard your changes first.");
+      return;
+    }
     setBusy(version);
     try {
       const r: any = await previewFn({ data: { version } });

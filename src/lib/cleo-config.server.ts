@@ -66,6 +66,21 @@ export async function cleoConfigOrDefault(): Promise<CleoConfig> {
   }
 }
 
+/**
+ * The settings a card is gated by. Fails closed: when the row can't be read
+ * (anything but "not migrated yet"), nothing runs without a tap, so a switch
+ * the admin turned off is never skipped by an error. `fresh` for the moment a
+ * card is confirmed or approved.
+ */
+export async function cleoConfigForGating(opts: { fresh?: boolean } = {}): Promise<CleoConfig> {
+  try {
+    return (await loadCleoConfig(opts)).config;
+  } catch (e) {
+    console.warn("[cleo] reading the Control Center failed; every card waits for a tap", e);
+    return { ...DEFAULT_CLEO_CONFIG, approvals: { runRoutineNow: false, alwaysConfirm: [] } };
+  }
+}
+
 export type SaveInput = {
   next: unknown;
   by: string;
@@ -160,7 +175,7 @@ export async function addMemory(input: { body: string; kind: string; source: "ad
   const admin = await service();
   const body = input.body.trim();
   // The same memory twice is one: an active one with the same words comes back.
-  const { data: dupe } = await admin.from("cleo_memories").select("*").eq("status", "active").ilike("body", body.replace(/[%_]/g, (c) => `\\${c}`)).limit(1);
+  const { data: dupe } = await admin.from("cleo_memories").select("*").eq("status", "active").eq("body", body).limit(1);
   if (dupe?.[0]) return dupe[0] as CleoMemory;
   const { data, error } = await admin
     .from("cleo_memories")

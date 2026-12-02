@@ -73,7 +73,11 @@ export const getCleoControlFn = createServerFn({ method: "GET" })
       m.listConfigVersions(60),
       m.listMemories("all", 300),
       cleoUsage().catch(() => null),
-      ctx.supabase.from("summer_profiles").select("tone, instructions").eq("user_id", ctx.userId).maybeSingle().then((r: any) => r.data ?? null),
+      // A failed read is an error on the page, never "your tone is the default" (saving that would wipe their instructions).
+      ctx.supabase.from("summer_profiles").select("tone, instructions").eq("user_id", ctx.userId).maybeSingle().then((r: any) => {
+        if (r.error) throw new Error(`Couldn't read your own tone and instructions: ${r.error.message}`);
+        return r.data ?? null;
+      }),
     ]);
     const ids = [...new Set([stored.updatedBy, ...versions.map((v) => v.changed_by), ...memories.map((x) => x.created_by)].filter(Boolean) as string[])];
     const names = new Map<string, string>();
@@ -108,7 +112,11 @@ export const saveCleoConfigFn = createServerFn({ method: "POST" })
     const { saveCleoConfig } = await import("@/lib/cleo-config.server");
     const { cleoConfigSchema } = await import("@/lib/cleo-config");
     const parsed = cleoConfigSchema.safeParse(data.config);
-    if (!parsed.success) throw new Error(`That doesn't read as Cleo settings: ${parsed.error.issues[0]?.message ?? "invalid"}`);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      const k = issue?.path?.[0] === "knowledge" && typeof issue.path[1] === "number" ? (data.config as any)?.knowledge?.[issue.path[1]] : null;
+      throw new Error(k ? `"${k.title || "A knowledge item"}" needs a title and some words before it can be saved.` : `That doesn't read as Cleo settings: ${issue?.message ?? "invalid"}`);
+    }
     return saveCleoConfig({ next: parsed.data, by: ctx.userId, source: "admin", note: data.note ?? null, expected: data.expected });
   });
 

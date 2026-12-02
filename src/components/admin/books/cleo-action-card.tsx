@@ -3,7 +3,7 @@
  * it, and (for the owner) the requests waiting on their OK. Nothing runs
  * until someone taps here.
  */
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
@@ -44,6 +44,38 @@ export function useCleoActions(open: boolean) {
   };
 }
 
+/**
+ * The cards of a "Run all" plan that's running right now, so each card holds
+ * still (no Confirm or Cancel) until its turn, whatever a refetch says: a
+ * step tapped on its own mid-plan would run out of order.
+ */
+const planIds = new Set<string>();
+const planListeners = new Set<() => void>();
+let planVersion = 0;
+function setPlan(ids: string[], on: boolean) {
+  for (const id of ids) (on ? planIds.add(id) : planIds.delete(id));
+  planVersion++;
+  for (const l of planListeners) l();
+}
+function useInPlan(id: string): boolean {
+  useSyncExternalStore(
+    (l) => {
+      planListeners.add(l);
+      return () => planListeners.delete(l);
+    },
+    () => planVersion,
+    () => 0,
+  );
+  return planIds.has(id);
+}
+
+/** A card that changed Cleo's own settings or memory: the Control Center and the briefing read them again. */
+async function refreshCleoSelf(qc: ReturnType<typeof useQueryClient>, kinds: string[]) {
+  if (kinds.some((k) => k === "update_cleo_settings" || k === "remember" || k === "forget_memory")) {
+    await Promise.all([qc.invalidateQueries({ queryKey: ["cleo-control"] }), qc.invalidateQueries({ queryKey: ["cleo-briefing"] })]);
+  }
+}
+
 const TONE: Record<CleoActionView["status"], string> = {
   proposed: "text-primary",
   awaiting_approval: "text-amber-600 dark:text-amber-400",
@@ -80,6 +112,7 @@ export function CleoActionCard({
     if (action.kind === "approve_goal_target" || action.kind === "recover_meeting_goals") {
       await Promise.all([qc.invalidateQueries({ queryKey: ["client-goals"] }), qc.invalidateQueries({ queryKey: ["coaching-meetings"] }), qc.invalidateQueries({ queryKey: ["competition-workspace"] })]);
     }
+    await refreshCleoSelf(qc, [action.kind]);
     await qc.invalidateQueries({ queryKey: ["activity-feed"] });
   };
 
@@ -125,7 +158,8 @@ export function CleoActionCard({
     }
   };
 
-  const open = action.status === "proposed";
+  const inPlan = useInPlan(action.id);
+  const open = action.status === "proposed" && !inPlan;
   const asking = open && action.route === "ask_owner";
   // An older card for something this person's role can't do (money for a coach): nothing to confirm.
   const blocked = open && action.route === "not_allowed";
@@ -249,6 +283,7 @@ export function CleoActionCard({
           )}
         </div>
       )}
+      {inPlan && action.status === "proposed" && <p className="mt-1.5 text-[12px] text-muted-foreground" data-cleo-plan-waiting>Waiting its turn in the plan…</p>}
       {mode === "mine" && action.autoRun && finished && (
         <p className="mt-1.5 flex items-center gap-1 text-[11px] text-muted-foreground"><Zap className="h-3 w-3" /> A routine change you asked for, so Cleo did it right away.</p>
       )}
@@ -283,7 +318,13 @@ export function CleoPlanBar({ actions }: { actions: CleoActionView[] }) {
   const steps = actions.filter((a) => a.status === "proposed" && a.route === "run" && a.risk !== "sensitive");
   if (steps.length < 2) return null;
   const go = async () => {
+    if (busy) return;
     setBusy(true);
+    // every step of the plan shows as running at once (its own Confirm gone), and the list polls the server's progress
+    const ids = new Set(steps.map((a) => a.id));
+    setPlan([...ids], true);
+    qc.setQueryData(KEY, (old: CleoActionsData | undefined) => (old ? { ...old, actions: old.actions.map((a) => (ids.has(a.id) ? { ...a, status: "running" as const } : a)) } : old));
+    void qc.invalidateQueries({ queryKey: KEY });
     try {
       const r: any = await run({ data: { ids: steps.map((a) => a.id) } });
       if (r.done === r.total) toast.success(`All ${r.total} done`);
@@ -292,13 +333,14 @@ export function CleoPlanBar({ actions }: { actions: CleoActionView[] }) {
       toast.error(e?.message ?? "Couldn't run the plan");
     } finally {
       setBusy(false);
-      await Promise.all([qc.invalidateQueries({ queryKey: KEY }), qc.invalidateQueries({ queryKey: ["activity-feed"] })]);
+      setPlan([...ids], false);
+      await Promise.all([qc.invalidateQueries({ queryKey: KEY }), qc.invalidateQueries({ queryKey: ["activity-feed"] }), refreshCleoSelf(qc, steps.map((a) => a.kind))]);
     }
   };
   return (
     <div className="flex items-center justify-between gap-2 rounded-xl border border-border px-3 py-2" data-cleo-plan>
       <span className="text-[12.5px] text-muted-foreground">{steps.length} steps, in order. Stops if one doesn't finish.</span>
-      <Button size="sm" className="h-9" onClick={() => void go()} disabled={busy}>
+      <Button size="sm" variant="outline" className="h-9" onClick={() => void go()} disabled={busy}>
         {busy ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <ListChecks className="mr-1 h-3.5 w-3.5" />} Run all {steps.length}
       </Button>
     </div>

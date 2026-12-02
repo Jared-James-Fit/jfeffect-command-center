@@ -170,25 +170,41 @@ describe("the new kinds are read back and undone like every card", () => {
     expect(tables.tasks[0].title).toBe("Someone else's edit");
   });
 
-  it("remember saves one memory (the same words twice are one), forget archives it, both undo", async () => {
-    const { proposeAction, undoAction } = await import("@/lib/cleo-actions.server");
+  it("remember and forget always wait for a tap (even when asked), then save, archive and undo", async () => {
+    const { proposeAction, confirmAction, undoAction } = await import("@/lib/cleo-actions.server");
     const a = await proposeAction(actor(), admin, "remember", { body: "Deloads only when earned.", kind: "rule" }, undefined, { requested: true });
-    expect(a.ran?.error ?? null).toBeNull();
-    expect(a.ran?.status).toBe("done");
+    expect(a.ran).toBeNull();
+    expect(tables.cleo_memories).toHaveLength(0);
+    const ra: any = await confirmAction(actor(), a.id);
+    expect(ra.status).toBe("done");
     expect(tables.cleo_memories).toHaveLength(1);
     const id = tables.cleo_memories[0].id;
     const f = await proposeAction(actor(), admin, "forget_memory", { memory_id: id }, undefined, { requested: true });
-    expect(f.ran?.status).toBe("done");
+    expect(f.ran).toBeNull();
+    expect((await confirmAction(actor(), f.id) as any).status).toBe("done");
     expect(tables.cleo_memories[0].status).toBe("archived");
-    await undoAction(actor(), tables.cleo_actions[1].id);
+    await undoAction(actor(), f.id);
     expect(tables.cleo_memories[0].status).toBe("active");
+  });
+
+  it("remembering words already remembered is one memory, checked, with nothing to take back", async () => {
+    const { proposeAction, confirmAction } = await import("@/lib/cleo-actions.server");
+    tables.cleo_memories.push({ id: "m-old", body: "We never discount.", kind: "rule", status: "active", source: "admin", created_at: new Date(Date.now() - 86_400_000).toISOString() });
+    const a = await proposeAction(actor(), admin, "remember", { body: "We never discount.", kind: "rule" });
+    const r: any = await confirmAction(actor(), a.id);
+    expect(r.status).toBe("done");
+    expect(tables.cleo_memories).toHaveLength(1);
+    expect(tables.cleo_actions[0].undo).toBeNull();
   });
 
   it("Cleo changing its own settings waits for Confirm, saves a version as 'cleo', and Undo restores the one before", async () => {
     const { proposeAction, confirmAction, undoAction } = await import("@/lib/cleo-actions.server");
-    const card = await proposeAction(actor(), admin, "update_cleo_settings", { style: { length: "detailed" }, note: "asked for more detail" }, undefined, { requested: true });
+    const card = await proposeAction(actor(), admin, "update_cleo_settings", { style: { length: "detailed" }, knowledge_add: [{ title: "Pricing", body: "Coaching is $130 a month.", audience: "everyone" }], note: "asked for more detail" }, undefined, { requested: true });
     expect(card.ran).toBeNull();
     expect(card.summary).toContain("Answer length: Brief → Detailed");
+    // the card shows the knowledge in full and who reads it
+    expect(card.summary).toContain("Coaching is $130 a month.");
+    expect(card.summary).toMatch(/every Cleo reads it/);
     const out: any = await confirmAction(actor(), card.id);
     expect(out.status).toBe("done");
     expect(tables.cleo_config[0].config.style.length).toBe("detailed");
@@ -198,8 +214,44 @@ describe("the new kinds are read back and undone like every card", () => {
     expect(row.verification.status).toBe("verified");
     expect(row.undo).toMatchObject({ type: "restore_cleo_settings", version: 2, previous: 1 });
     await undoAction(actor(), row.id);
+    expect(tables.cleo_config[0].config.knowledge ?? []).toEqual([]);
     expect(tables.cleo_config[0].config.style?.length ?? "brief").toBe("brief");
     expect(tables.cleo_config_versions.at(-1)!.source).toBe("restore");
+  });
+
+  it("undo finds this card's own version: another admin save in between is refused, never rolled back", async () => {
+    const { proposeAction, confirmAction, undoAction } = await import("@/lib/cleo-actions.server");
+    const card = await proposeAction(actor(), admin, "update_cleo_settings", { style: { emoji: "never" } });
+    await confirmAction(actor(), card.id);
+    expect(tables.cleo_actions[0].undo).toMatchObject({ type: "restore_cleo_settings", version: 2, previous: 1 });
+    configSave({ _config: { ...tables.cleo_config[0].config, style: { length: "detailed", emoji: "never" } }, _changes: ["x"], _source: "admin", _by: ADMIN, _expected: 2 });
+    await expect(undoAction(actor(), card.id)).rejects.toThrow(/changed since/i);
+    expect(tables.cleo_config[0].version).toBe(3);
+    expect(tables.cleo_config[0].config.style.length).toBe("detailed");
+  });
+
+  it("switched off after the card was offered: Confirm cancels it instead of running it", async () => {
+    const { proposeAction, confirmAction } = await import("@/lib/cleo-actions.server");
+    const card = await proposeAction(actor(), admin, "create_task", { title: "Later" });
+    tables.cleo_config[0].config = { capabilities: { disabled: ["create_task"] } };
+    (await import("@/lib/cleo-config.server")).clearCleoConfigCache();
+    await expect(confirmAction(actor(), card.id)).rejects.toThrow(/switched off/);
+    expect(tables.cleo_actions[0].status).toBe("cancelled");
+    expect(tables.tasks).toHaveLength(1);
+  });
+
+  it("an unreadable Control Center fails closed: nothing runs without a tap", async () => {
+    const { proposeAction } = await import("@/lib/cleo-actions.server");
+    const realFrom = db.from;
+    (db as any).from = (t: string) => (t === "cleo_config" ? { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: { code: "57014", message: "statement timeout" } }) }) }) } : realFrom(t));
+    (await import("@/lib/cleo-config.server")).clearCleoConfigCache();
+    try {
+      const r = await proposeAction(actor(), admin, "create_task", { title: "Asked for" }, undefined, { requested: true });
+      expect(r.ran).toBeNull();
+      expect(tables.tasks).toHaveLength(1);
+    } finally {
+      (db as any).from = realFrom;
+    }
   });
 
   it("with self-edit switched off, Cleo can't change its settings", async () => {

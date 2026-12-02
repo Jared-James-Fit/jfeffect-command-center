@@ -20,12 +20,13 @@ export type ActionRisk = "routine" | "significant" | "sensitive";
  * own session (never a request-bound server function, which a background
  * Cleo turn can't call as them), and each can be undone from the card.
  */
-export const AUTO_RUN_KINDS = ["create_task", "complete_task", "update_task", "add_client_note", "edit_program_day", "correct_logged_exercise", "remember", "forget_memory"] as const satisfies readonly CleoActionKind[];
+export const AUTO_RUN_KINDS = ["create_task", "complete_task", "update_task", "add_client_note", "edit_program_day", "correct_logged_exercise"] as const satisfies readonly CleoActionKind[];
 
 const SENSITIVE: ReadonlySet<CleoActionKind> = new Set<CleoActionKind>(["record_payment", "send_payment_link", "update_client_identity", "link_openipf"]);
 
-// Cleo's own settings (update_cleo_settings) stay significant: a card that says exactly what changes, always a tap.
-const ROUTINE: ReadonlySet<CleoActionKind> = new Set<CleoActionKind>(["create_task", "complete_task", "update_task", "add_client_note", "correct_logged_exercise", "move_workout", "remember", "forget_memory"]);
+// Cleo's own settings and its long-term memory (update_cleo_settings, remember, forget_memory) stay
+// significant: they go into every later conversation's prompt, so a card that says exactly what changes, always a tap.
+const ROUTINE: ReadonlySet<CleoActionKind> = new Set<CleoActionKind>(["create_task", "complete_task", "update_task", "add_client_note", "correct_logged_exercise", "move_workout"]);
 
 /** A workout edit stays routine while it's small, one day, and takes nothing away. */
 export const ROUTINE_EDIT_MAX_CHANGES = 6;

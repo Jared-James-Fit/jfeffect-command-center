@@ -530,7 +530,7 @@ export function CleoPanel() {
                 <div className="text-sm font-medium">{b.title}</div>
                 <div className="truncate text-[12px] text-muted-foreground">{b.detail}</div>
               </button>
-              <button type="button" onClick={() => openLink(b.href, true)} className="shrink-0 cursor-pointer rounded-md px-2 py-1 text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground">Open</button>
+              <button type="button" onClick={() => openLink(b.href, true)} className="min-h-10 shrink-0 cursor-pointer rounded-md px-3 text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground">Open</button>
             </div>
           ))}
         </div>
@@ -611,15 +611,15 @@ export function CleoPanel() {
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-60">
+            {/* Your own tone and voice (speak answers, voice, speed) for everyone; the admin also gets the Control Center */}
+            <DropdownMenuItem onSelect={() => setCustomizing(true)}>
+              <SlidersHorizontal className="mr-2 h-4 w-4" /> {accountRole === "admin" ? "Your tone & voice" : "Customize Cleo"}
+            </DropdownMenuItem>
             {accountRole === "admin" ? (
               <DropdownMenuItem onSelect={() => openLink("/admin/settings/cleo", true)} data-cleo-control-link>
                 <SlidersHorizontal className="mr-2 h-4 w-4" /> Cleo settings
               </DropdownMenuItem>
-            ) : (
-              <DropdownMenuItem onSelect={() => setCustomizing(true)}>
-                <SlidersHorizontal className="mr-2 h-4 w-4" /> Customize Cleo
-              </DropdownMenuItem>
-            )}
+            ) : null}
             <DropdownMenuSub>
               <DropdownMenuSubTrigger>
                 Archive quiet conversations

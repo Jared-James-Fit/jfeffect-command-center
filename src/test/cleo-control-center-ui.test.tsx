@@ -7,7 +7,7 @@ import { capabilityList } from "@/lib/cleo-action-meta";
 import type { CleoActionView } from "@/lib/cleo-actions";
 
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn, createMiddleware: () => ({ server: () => ({}) }), createServerFn: () => ({ middleware: () => ({ inputValidator: () => ({ handler: () => ({}) }), handler: () => ({}) }) }) }));
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => () => {}, useRouterState: () => "", Link: (p: any) => createElement("a", p) }));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => () => {}, useRouterState: () => "", useBlocker: () => ({ status: "idle" }), Link: (p: any) => createElement("a", p) }));
 vi.mock("@/components/app-shell", () => ({ PageHeader: ({ title, actions }: any) => createElement("header", null, title, actions) }));
 vi.mock("@/lib/cleo-control.functions", () => ({
   getCleoControlFn: vi.fn(), saveCleoConfigFn: vi.fn(), resetCleoConfigFn: vi.fn(), getCleoConfigVersionFn: vi.fn(), restoreCleoConfigFn: vi.fn(),

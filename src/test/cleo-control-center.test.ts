@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   CLEO_SECTIONS, CLEO_SETTINGS_INDEX, DEFAULT_CLEO_CONFIG, KNOWLEDGE_PROMPT_BUDGET, applySelfEdit, cleoConfigSchema, cleoSelfEditSchema, configPromptLines,
-  describeConfigChanges, normalizeCleoConfig, resetSection, routineMayRunNow, sanitizeKinds, searchSettings, type CleoConfig,
+  describeConfigChanges, normalizeCleoConfig, resetSection, routineMayRunNow, sanitizeKinds, searchSettings, selfEditSummary, switchedOffReason, type CleoConfig,
 } from "@/lib/cleo-config";
 import { CLEO_ACTION_META, RUN_NOW_KINDS, canUndo, capabilityList } from "@/lib/cleo-action-meta";
 import { CLEO_ACTION_INFO, CLEO_ACTION_KINDS, CLEO_ACTION_PARAMS, CLEO_ACTION_RULES, availableKinds, routeFor } from "@/lib/cleo-actions";
@@ -89,7 +89,7 @@ describe("what changed, in plain words", () => {
 
 describe("Cleo changing its own settings", () => {
   it("can change style, behaviour, knowledge and proactive suggestions", () => {
-    const p = cleoSelfEditSchema.parse({ style: { length: "balanced" }, knowledge_add: [{ title: "Tone with clients", body: "Plain and warm." }], note: "asked" });
+    const p = cleoSelfEditSchema.parse({ style: { length: "balanced" }, knowledge_add: [{ title: "Tone with clients", body: "Plain and warm.", audience: "admins" }], note: "asked" });
     const next = applySelfEdit(cfg(), p, () => "k_new");
     expect(next.style.length).toBe("balanced");
     expect(next.knowledge[0]).toMatchObject({ id: "k_new", title: "Tone with clients", enabled: true });
@@ -106,6 +106,40 @@ describe("Cleo changing its own settings", () => {
     expect(next.approvals).toEqual(base.approvals);
     expect(next.model).toEqual(base.model);
     expect(next.memory).toEqual(base.memory);
+  });
+
+  it("a new knowledge item's audience is always chosen, never defaulted to every Cleo", () => {
+    expect(cleoSelfEditSchema.safeParse({ knowledge_add: [{ title: "Pricing", body: "Our rates." }] }).success).toBe(false);
+    expect(cleoSelfEditSchema.safeParse({ knowledge_add: [{ title: "Pricing", body: "Our rates.", audience: "admins" }] }).success).toBe(true);
+  });
+
+  it("the card shows every knowledge item added in full, with who reads it, and each edit's before and after", () => {
+    const base = cfg({ knowledge: [{ id: "k1", title: "Deloads", body: "Only when earned.", category: "programming", audience: "admins", enabled: true }] });
+    const p = cleoSelfEditSchema.parse({
+      style: { length: "balanced" },
+      knowledge_add: [
+        { title: "Pricing", body: "Coaching is $130 a month.", audience: "everyone" },
+        { title: "Refunds", body: "Never without me.", audience: "admins" },
+      ],
+      knowledge_edit: [{ id: "k1", body: "Every 4th week, or when RPE drifts." }],
+    });
+    const lines = selfEditSummary(base, p).join("\n");
+    expect(lines).toContain("Answer length: Brief → Balanced");
+    expect(lines).toContain('Knowledge added: "Pricing" (every Cleo reads it');
+    expect(lines).toContain("Coaching is $130 a month.");
+    expect(lines).toContain('Knowledge added: "Refunds" (only an admin\'s Cleo reads it)');
+    expect(lines).toContain("Never without me.");
+    expect(lines).toContain("Every 4th week, or when RPE drifts.");
+    expect(lines).toContain("was:\nOnly when earned.");
+  });
+
+  it("two items added at once are two lines, never one", () => {
+    const before = cfg();
+    const after = cfg({ knowledge: [
+      { id: "x", title: "A", body: "a", category: "other", audience: "admins", enabled: true },
+      { id: "x", title: "B", body: "b", category: "other", audience: "admins", enabled: true },
+    ] });
+    expect(describeConfigChanges(before, after).filter((l) => l.startsWith("Knowledge added"))).toHaveLength(2);
   });
 
   it("an edit or removal of knowledge that isn't there is refused; an empty change is refused", () => {
@@ -139,6 +173,21 @@ describe("the capability framework", () => {
       expect(isAutoRunKind(k), k).toBe(false);
     }
     expect(capabilityList().find((c) => c.kind === "record_payment")?.tier).toBe("sensitive");
+  });
+
+  it("memory and Cleo's own settings always wait for a tap: they go into every later conversation", () => {
+    for (const k of ["remember", "forget_memory", "update_cleo_settings"] as const) {
+      expect(isAutoRunKind(k), k).toBe(false);
+      expect(actionRisk(k, {}), k).toBe("significant");
+      expect(canAutoRun({ kind: k, params: {}, route: "run", requested: true, allowed: true }), k).toBe(false);
+    }
+  });
+
+  it("what's switched off, said in words (a capability, memory, self-edit)", () => {
+    expect(switchedOffReason(cfg({ capabilities: { disabled: ["send_message"], selfEdit: true } }), "send_message", "Send a message")).toMatch(/switched off/);
+    expect(switchedOffReason(cfg({ memory: { enabled: false, suggest: true } }), "remember", "Remember this")).toMatch(/memory is switched off/);
+    expect(switchedOffReason(cfg({ capabilities: { disabled: [], selfEdit: false } }), "update_cleo_settings", "Change Cleo's settings")).toMatch(/switched off/);
+    expect(switchedOffReason(cfg(), "create_task", "Add a task")).toBeNull();
   });
 
   it("the Control Center only ever takes the run-now away: it can't make a significant card run", () => {

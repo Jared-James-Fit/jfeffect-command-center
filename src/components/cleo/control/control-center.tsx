@@ -8,7 +8,7 @@
  * and saves it as one new version. Memory, activity and versions act at once.
  */
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useRouterState } from "@tanstack/react-router";
+import { useBlocker, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
@@ -49,6 +49,8 @@ export function CleoControlCenter() {
   const personaFn = useServerFn(saveSummerSettings);
   const q = useQuery({ queryKey: CONTROL_KEY, queryFn: () => getFn() as Promise<ControlData>, staleTime: 15_000 });
   const [draft, setDraft] = useState<Draft | null>(null);
+  // The version the draft was started from: Save refuses if anything was saved since (a restore, another admin).
+  const [base, setBase] = useState<number | null>(null);
   const [open, setOpen] = useState<string[]>([]);
   const [search, setSearch] = useState("");
   const [saving, setSaving] = useState(false);
@@ -76,36 +78,47 @@ export function CleoControlCenter() {
     if (q.isSuccess && id && CLEO_SECTIONS.some((s) => s.id === id)) go(id as CleoSectionId);
   }, [q.isSuccess, hash]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Leaving with unsaved changes asks first (the browser's own prompt).
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = "";
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  // Leaving with unsaved changes asks first: another page in the app (the router) or closing the tab (the browser's own prompt).
+  const leaving = useBlocker({
+    shouldBlockFn: ({ current, next }) => dirty && current.pathname !== next.pathname,
+    enableBeforeUnload: () => dirty,
+    withResolver: true,
+  });
 
   function go(id: CleoSectionId) {
     setOpen((cur) => (cur.includes(id) ? cur : [...cur, id]));
     window.setTimeout(() => document.getElementById(`cleo-sec-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
-    if (typeof history !== "undefined") history.replaceState(null, "", `#${id}`);
+    // keep the router's own history state, so ← still goes back where the admin came from
+    if (typeof history !== "undefined") history.replaceState(history.state, "", `#${id}`);
   }
 
-  const patch = (fn: (d: Draft) => Draft) => setDraft((d) => fn(d ?? saved!));
+  const patch = (fn: (d: Draft) => Draft) => {
+    if (!draft && q.data) setBase(q.data.version);
+    setDraft((d) => fn(d ?? saved!));
+  };
+  const discard = () => {
+    setDraft(null);
+    setBase(null);
+  };
+  /** A knowledge item with no title or words can't be saved: say which, in plain words. */
+  const unfinished = draft?.config.knowledge.find((k) => !k.title.trim() || !k.body.trim()) ?? null;
 
   const save = async () => {
     if (!q.data || !draft || !saved) return;
+    if (unfinished) {
+      toast.error(`"${unfinished.title.trim() || "New instruction"}" needs a title and some words, or remove it.`);
+      go("knowledge");
+      return;
+    }
     setSaving(true);
     try {
-      if (!same(draft.config, saved.config)) await saveFn({ data: { config: draft.config, expected: q.data.version } });
+      if (!same(draft.config, saved.config)) await saveFn({ data: { config: draft.config, expected: base ?? q.data.version } });
       if (draft.tone !== saved.tone || draft.instructions.trim() !== saved.instructions.trim()) {
         await personaFn({ data: { tone: draft.tone, instructions: draft.instructions.trim() || null } });
         void qc.invalidateQueries({ queryKey: ["summer-profile"] });
       }
       await qc.invalidateQueries({ queryKey: CONTROL_KEY });
-      setDraft(null);
+      discard();
       toast.success("Saved. Cleo uses it from the next answer.");
     } catch (e: any) {
       toast.error(e?.message ?? "Couldn't save");
@@ -119,7 +132,7 @@ export function CleoControlCenter() {
     try {
       const r: any = await resetFn({ data: { section: resetting, expected: q.data.version } });
       await qc.invalidateQueries({ queryKey: CONTROL_KEY });
-      setDraft(null);
+      discard();
       toast.success(r?.changes?.length ? `Back to the recommended settings (version ${r.version}).` : "Already on the recommended settings.");
     } catch (e: any) {
       toast.error(e?.message ?? "Couldn't reset");
@@ -128,7 +141,7 @@ export function CleoControlCenter() {
     }
   };
 
-  const openLink = (href: string) => void navigate({ to: href as any });
+  const openLink = (href: string) => void navigate({ href });
   const results = search.trim() ? searchSettings(search) : [];
 
   if (q.isLoading) {
@@ -188,7 +201,7 @@ export function CleoControlCenter() {
       case "activity":
         return open.includes("activity") ? <ActivitySection onOpen={openLink} /> : null;
       case "versions":
-        return <VersionsSection versions={d.versions as any} current={d.version} />;
+        return <VersionsSection versions={d.versions as any} current={d.version} blocked={dirty} />;
       case "access":
         return <div className="py-2"><CleoAccessCard /></div>;
     }
@@ -281,21 +294,34 @@ export function CleoControlCenter() {
       </p>
 
       {dirty ? (
-        <div className="fixed inset-x-0 z-40 px-3" style={{ bottom: "calc(var(--bottom-nav-clearance, 0px) + 12px)" }} data-cleo-savebar>
+        <div className="fixed left-0 z-40 px-3" style={{ right: "var(--cleo-open-w, 0px)", bottom: "calc(var(--bottom-nav-clearance, 0px) + 12px)" }} data-cleo-savebar>
           <div className="mx-auto flex max-w-3xl flex-col gap-2 rounded-2xl border border-border bg-background p-3 shadow-lg sm:flex-row sm:items-center">
             <div className="min-w-0 flex-1 text-[13px]">
               <div className="font-medium">{changes.length} unsaved change{changes.length === 1 ? "" : "s"}</div>
               <div className="line-clamp-2 text-[12px] text-muted-foreground">{changes.join(" · ")}</div>
             </div>
             <div className="flex shrink-0 gap-2">
-              <Button variant="ghost" className="h-10" disabled={saving} onClick={() => setDraft(null)}>Discard</Button>
-              <Button className="h-10" disabled={saving || !d.migrated && !same(current.config, saved!.config)} onClick={() => void save()}>
+              <Button variant="ghost" className="h-10" disabled={saving} onClick={discard}>Discard</Button>
+              <Button className="h-10" disabled={saving || (!d.migrated && !same(current.config, saved!.config))} onClick={() => void save()}>
                 {saving ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : null} Save
               </Button>
             </div>
           </div>
         </div>
       ) : null}
+
+      <AlertDialog open={leaving.status === "blocked"} onOpenChange={(o) => !o && leaving.reset?.()}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Leave without saving?</AlertDialogTitle>
+            <AlertDialogDescription>{changes.length} change{changes.length === 1 ? "" : "s"} to Cleo's settings haven't been saved.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={() => leaving.reset?.()}>Keep editing</AlertDialogCancel>
+            <AlertDialogAction onClick={() => leaving.proceed?.()}>Discard and leave</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={!!resetting} onOpenChange={(o) => !o && setResetting(null)}>
         <AlertDialogContent>

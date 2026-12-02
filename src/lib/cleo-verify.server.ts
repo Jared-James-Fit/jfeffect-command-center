@@ -136,8 +136,8 @@ export async function readBefore(kind: CleoActionKind, raw: unknown, db?: Db): P
         return data ? { status: data.status, body: data.body } : null;
       }
       case "update_cleo_settings": {
-        const { data } = await db.from("cleo_config").select("version").eq("id", "main").maybeSingle();
-        return { version: Number(data?.version ?? 0) };
+        const { data, error } = await db.from("cleo_config").select("version").eq("id", "main").maybeSingle();
+        return error ? null : { version: Number(data?.version ?? 0) };
       }
       default:
         return {};
@@ -158,7 +158,7 @@ const IDENTITY_LABELS: Record<string, string> = { first_name: "First name", last
  * Reads the change back. `before` is what readBefore kept (null when it
  * couldn't be read: the checks then rest on the record as it is now alone).
  */
-export async function verifyAction(kind: CleoActionKind, raw: unknown, before: Record<string, any> | null, ctx: { userId: string; startedAt: string; result?: string | null }, db?: Db): Promise<VerifyResult> {
+export async function verifyAction(kind: CleoActionKind, raw: unknown, before: Record<string, any> | null, ctx: { userId: string; startedAt: string; result?: string | null; actionId?: string | null }, db?: Db): Promise<VerifyResult> {
   db = db ?? (await service());
   const p: any = CLEO_ACTION_PARAMS[kind].parse(raw);
   const meta = (raw ?? {}) as Record<string, any>;
@@ -378,8 +378,12 @@ export async function verifyAction(kind: CleoActionKind, raw: unknown, before: R
       return done([{ label: "Memory archived", ok }], ok ? [{ kind: "removed", label: "Memory", before: String(data.body).slice(0, 140) }] : [], ok && before?.status === "active" ? { type: "restore_memory", id: p.memory_id } : null);
     }
     case "update_cleo_settings": {
-      const prev = Number(before?.version ?? 0);
-      const { data } = await db.from("cleo_config_versions").select("version, changes, source").gt("version", prev).eq("changed_by", ctx.userId).eq("source", "cleo").gte("created_at", t0).order("version", { ascending: false }).limit(1).maybeSingle();
+      // This card's own version (cleo_action_id), never "the newest by this person": another save in between is never taken for it.
+      const { data } = ctx.actionId
+        ? await db.from("cleo_config_versions").select("version, changes, source").eq("cleo_action_id", ctx.actionId).eq("source", "cleo").order("version", { ascending: false }).limit(1).maybeSingle()
+        : { data: null };
+      // undo restores the version right before this one (saves are one at a time), refused if anything was saved after it
+      const prev = data ? Number(data.version) - 1 : Number(before?.version ?? 0);
       const lines = ((data?.changes ?? []) as string[]).map((c) => {
         const [label, rest] = c.split(/:\s(.+)/);
         const [b, a] = (rest ?? "").split(" → ");
