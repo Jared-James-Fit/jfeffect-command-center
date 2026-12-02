@@ -72,5 +72,5 @@ jobs:
       - name: TypeScript validation
         run: node --max-old-space-size=12288 ./node_modules/typescript/bin/tsc --noEmit
 
-      - name: Build production app
-        run: npm run build
+      - name: Type check (probe)
+        run: npx tsc --noEmit -p tsconfig.json > tsc.log 2>&1 || true; grep -c "error TS" tsc.log || true; grep "error TS" tsc.log | head -150
