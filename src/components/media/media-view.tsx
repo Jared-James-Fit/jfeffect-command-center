@@ -96,11 +96,16 @@ export type MediaViewProps = {
   fill?: boolean;
   /** Use `preview` rather than `src` (grids). */
   small?: boolean;
+  /**
+   * No tile behind it, for a link whose kind isn't stored (a post's GIF or
+   * sticker): a GIF covers it anyway and a sticker keeps its transparency.
+   */
+  bare?: boolean;
   className?: string;
 };
 
 export const MediaView = memo(function MediaView({
-  kind, src, preview, still, width, height, title, category, blur, max = 220, fill, small, className,
+  kind, src, preview, still, width, height, title, category, blur, max = 220, fill, small, bare, className,
 }: MediaViewProps) {
   const ref = useRef<HTMLDivElement | null>(null);
   const { near, visible } = useOnScreen(ref);
@@ -114,7 +119,7 @@ export const MediaView = memo(function MediaView({
   // last frame loaded rather than re-downloading on every scroll
   const url = !near ? null : frozen ? still ?? animated : !visible && still && loaded ? still : animated;
   const box = fill ? null : displayBox(width, height, max, kind);
-  const sticker = kind === "sticker";
+  const sticker = kind === "sticker" || !!bare;
 
   useEffect(() => setErr(false), [src]);
 
@@ -131,7 +136,7 @@ export const MediaView = memo(function MediaView({
       onClick={frozen ? (e) => { e.stopPropagation(); setPlay(true); } : undefined}
     >
       {blur && !loaded && !sticker && <img src={blur} alt="" aria-hidden className="absolute inset-0 h-full w-full scale-110 object-cover blur-md" />}
-      {!loaded && !err && !blur && !sticker && <div className="absolute inset-0 jf-skeleton bg-muted" aria-hidden />}
+      {!loaded && !err && !blur && (!sticker || bare) && <div className="absolute inset-0 jf-skeleton rounded-xl bg-muted" aria-hidden />}
       {url && !err && (
         <img
           src={url}

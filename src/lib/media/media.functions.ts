@@ -1,34 +1,24 @@
 import { createServerFn } from "@tanstack/react-start";
-import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
-const Browse = z.object({
-  kind: z.enum(["gif", "sticker"]),
-  q: z.string().max(80).default(""),
-  page: z.number().int().min(1).max(50).default(1),
-});
-
-/** Trending (no q) or search, from the live provider. `available: false` = use the library. */
-export const browseMedia = createServerFn({ method: "GET" })
+/**
+ * The GIF / sticker provider's settings for a signed-in device.
+ *
+ * KLIPY requires every API request and media load to come from the person's
+ * own app or browser (docs.klipy.com/integration-requirements: no partner
+ * servers, proxies or caches without written approval). So our server never
+ * calls KLIPY: it only hands the app key (a client key by design, like any
+ * key shipped inside a mobile app) to signed-in people. Set `KLIPY_API_KEY`
+ * as a secret; with none, the picker runs on the JF Effect library alone.
+ */
+export const getMediaConfig = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((i: unknown) => Browse.parse(i))
-  .handler(async ({ data, context }) => {
-    const { klipyBrowse } = await import("@/lib/media/media.server");
-    return klipyBrowse({ kind: data.kind, q: data.q, page: data.page, userId: context.userId });
-  });
-
-const Share = z.object({
-  kind: z.enum(["gif", "sticker"]),
-  slug: z.string().min(1).max(200),
-  q: z.string().max(80).default(""),
-});
-
-/** Fire-and-forget: tells the provider what was sent. */
-export const registerMediaShare = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .inputValidator((i: unknown) => Share.parse(i))
-  .handler(async ({ data, context }) => {
-    const { klipyShare } = await import("@/lib/media/media.server");
-    void klipyShare({ kind: data.kind, slug: data.slug, q: data.q, userId: context.userId });
-    return { ok: true };
+  .handler(async () => {
+    const key = (process.env.KLIPY_API_KEY ?? "").trim();
+    return {
+      klipyKey: /^[^\s/?#]{8,200}$/.test(key) ? key : null,
+      // safe for a coaching community; KLIPY's Partner Panel adds keyword / search blocks on top
+      contentFilter: "medium" as const,
+      locale: "ca",
+    };
   });

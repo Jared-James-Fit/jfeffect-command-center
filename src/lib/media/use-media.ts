@@ -1,29 +1,45 @@
 /**
- * Data for the GIF & sticker picker: live provider pages, the app's library
- * (as the fallback and for the coach's own picks), and a person's favourites
- * and recents. Nothing loads until the picker opens; pages load as you
- * scroll; identical requests share one call (React Query + the server cache).
+ * Data for the GIF & sticker picker and the admin library.
+ *
+ * Three sources, always shown apart (KLIPY's rule: no blending):
+ * - KLIPY Trending / Search, called from this device, in KLIPY's own order;
+ * - the coach's KLIPY picks (links kept in `chat_gifs`, tagged `klipy:<slug>`);
+ * - the JF Effect library (the team's own GIFs and stickers).
+ * Plus each person's favourites and recents. Nothing loads until the picker
+ * opens; pages load as you scroll; identical requests share one call.
  */
 import { useCallback, useMemo } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
 import { listGifs } from "@/lib/chat-gifs";
-import {
-  filterLibrary, fromLibrary, mergeUnique, MEDIA_CATEGORIES,
-  type LibraryRow, type MediaItem, type MediaKind,
-} from "@/lib/media/media";
-import { browseMedia, registerMediaShare } from "@/lib/media/media.functions";
+import { filterLibrary, fromLibrary, MEDIA_CATEGORIES, type LibraryRow, type MediaItem, type MediaKind } from "@/lib/media/media";
+import { getMediaConfig } from "@/lib/media/media.functions";
+import { klipyBrowse, klipyShare, type KlipyConfig } from "@/lib/media/klipy";
 
 const db = supabase as any;
 
 export const mediaKeys = {
+  config: ["media-config"] as const,
   library: ["media-library"] as const,
   browse: (kind: MediaKind, q: string) => ["media-browse", kind, q] as const,
   saved: (userId: string | undefined) => ["media-saved", userId] as const,
 };
 
-/** The app's own library (one small table, cached for the session). */
+/** Is KLIPY connected for this app (key set on the server)? */
+export function useMediaConfig(enabled = true) {
+  const fetchConfig = useServerFn(getMediaConfig);
+  return useQuery({
+    queryKey: mediaKeys.config,
+    queryFn: async () => (await fetchConfig()) as KlipyConfig,
+    enabled,
+    staleTime: 30 * 60_000,
+    gcTime: 60 * 60_000,
+    retry: 1,
+  });
+}
+
+/** The library table (JF Effect library + coach's KLIPY picks), cached for the session. */
 export function useMediaLibrary(enabled: boolean) {
   return useQuery({
     queryKey: mediaKeys.library,
@@ -34,48 +50,48 @@ export function useMediaLibrary(enabled: boolean) {
   });
 }
 
+/** The query a picker category stands for. */
+export const categoryQuery = (category: string | null) =>
+  category ? MEDIA_CATEGORIES.find((c) => c.label === category)?.q ?? category : "";
+
 /**
- * Trending (q = "") or a search, paged. When the provider isn't available
- * (no key, outage, rate limit) the library answers instead, so the picker is
- * never empty.
+ * KLIPY Trending (q = "") or Search, paged, exactly as KLIPY returns it
+ * (pages concatenated; nothing removed, inserted or re-ranked).
  */
-export function useMediaBrowse(kind: MediaKind, q: string, category: string | null, enabled: boolean) {
-  const fetchPage = useServerFn(browseMedia);
-  const query = (category ? MEDIA_CATEGORIES.find((c) => c.label === category)?.q ?? category : q).trim();
-  const library = useMediaLibrary(enabled);
+export function useKlipyBrowse(kind: MediaKind, q: string, userId: string | undefined, enabled: boolean) {
+  const config = useMediaConfig(enabled);
+  const cfg = config.data;
   const live = useInfiniteQuery({
-    queryKey: mediaKeys.browse(kind, query.toLowerCase()),
-    enabled,
+    queryKey: mediaKeys.browse(kind, q.trim().toLowerCase()),
+    enabled: enabled && !!cfg?.klipyKey && !!userId,
     initialPageParam: 1,
     staleTime: 5 * 60_000,
     gcTime: 30 * 60_000,
-    retry: 1,
-    queryFn: async ({ pageParam }) => {
-      const r = await fetchPage({ data: { kind, q: query, page: pageParam } });
-      return r as { items: MediaItem[]; hasNext: boolean; available: boolean };
-    },
-    getNextPageParam: (last, all) => (last.available && last.hasNext && all.length < 20 ? all.length + 1 : undefined),
+    retry: (n, e: any) => n < 1 && e?.message !== "rate_limited",
+    queryFn: ({ pageParam }) => klipyBrowse(cfg!, { kind, q, page: pageParam, userId: userId! }),
+    getNextPageParam: (last, all) => (last.hasNext && all.length < 20 ? all.length + 1 : undefined),
   });
-  const available = live.data ? live.data.pages[0]?.available !== false : !live.isError;
-  const items = useMemo(() => {
-    const rows = library.data ?? [];
-    // the coach's own library leads a matching category / search; on Trending only the featured picks do
-    const matched = filterLibrary(rows, kind, category ? "" : q, category);
-    const mine = (q.trim() || category ? matched : matched.filter((r) => r.is_featured)).map(fromLibrary);
-    const remote = available ? (live.data?.pages ?? []).map((p) => p.items) : [];
-    // without the provider: the whole library of this kind for trending
-    const fallback = !available && !q.trim() && !category ? filterLibrary(rows, kind, "", null).map(fromLibrary) : [];
-    return mergeUnique([mine, remote.flat(), fallback]);
-  }, [library.data, live.data, available, kind, q, category]);
+  const items = useMemo(() => (live.data?.pages ?? []).flatMap((p) => p.items), [live.data]);
   return {
+    connected: !!cfg?.klipyKey,
+    configLoading: config.isLoading,
     items,
-    available,
-    loading: (enabled && live.isLoading) || library.isLoading,
+    loading: config.isLoading || (live.isLoading && live.fetchStatus !== "idle"),
     hasMore: !!live.hasNextPage,
     loadingMore: live.isFetchingNextPage,
     loadMore: () => { if (live.hasNextPage && !live.isFetchingNextPage) void live.fetchNextPage(); },
-    error: live.isError && library.isError,
+    error: live.isError ? ((live.error as Error)?.message === "rate_limited" ? "rate_limited" : "error") : null,
   };
+}
+
+/** The JF Effect library (or the coach's KLIPY picks), searched and filtered on the device. */
+export function useLibraryItems(kind: MediaKind, q: string, category: string | null, source: "library" | "klipy", enabled: boolean) {
+  const library = useMediaLibrary(enabled);
+  const items = useMemo(
+    () => filterLibrary(library.data ?? [], kind, q, category, source).map(fromLibrary),
+    [library.data, kind, q, category, source],
+  );
+  return { items, loading: library.isLoading, error: library.isError };
 }
 
 type SavedRow = { ref: string; kind: MediaKind; item: MediaItem; is_favorite: boolean; last_used_at: string | null; favorited_at: string | null };
@@ -116,7 +132,6 @@ const slim = (m: MediaItem): MediaItem => ({ ...m, blur: null });
 /** Star / unstar and "used just now": instant on screen, synced in the background. */
 export function useSavedMediaActions(userId: string | undefined) {
   const qc = useQueryClient();
-  const share = useServerFn(registerMediaShare);
   const key = mediaKeys.saved(userId);
 
   const patch = useCallback((fn: (rows: SavedRow[]) => SavedRow[]) => {
@@ -144,24 +159,30 @@ export function useSavedMediaActions(userId: string | undefined) {
     onError: () => qc.invalidateQueries({ queryKey: key }),
   });
 
+  /** `q`: the search that led to it ("" from Trending, a shelf or the library). */
   const markUsed = useCallback(async (item: MediaItem, q = "") => {
     if (!userId) return;
     const now = new Date().toISOString();
+    let fav = false;
+    let favAt: string | null = null;
     patch((rows) => {
       const old = rows.find((r) => r.ref === item.ref);
-      const row: SavedRow = { ref: item.ref, kind: item.kind, item, is_favorite: old?.is_favorite ?? false, favorited_at: old?.favorited_at ?? null, last_used_at: now };
-      return [row, ...rows.filter((r) => r.ref !== item.ref)];
+      fav = old?.is_favorite ?? false;
+      favAt = old?.favorited_at ?? null;
+      return [{ ref: item.ref, kind: item.kind, item, is_favorite: fav, favorited_at: favAt, last_used_at: now }, ...rows.filter((r) => r.ref !== item.ref)];
     });
+    if (item.provider === "klipy") {
+      const cfg = qc.getQueryData<KlipyConfig>(mediaKeys.config);
+      void klipyShare(cfg, { kind: item.kind, slug: item.providerId, q, userId });
+    }
     try {
-      const old = (qc.getQueryData<SavedRow[]>(key) ?? []).find((r) => r.ref === item.ref);
       await db.from("user_media_saved").upsert(
-        { user_id: userId, ref: item.ref, kind: item.kind, item: slim(item), last_used_at: now, is_favorite: old?.is_favorite ?? false, favorited_at: old?.favorited_at ?? null },
+        { user_id: userId, ref: item.ref, kind: item.kind, item: slim(item), last_used_at: now, is_favorite: fav, favorited_at: favAt },
         { onConflict: "user_id,ref" },
       );
     } catch { /* recents are a convenience */ }
-    if (item.provider === "klipy") void share({ data: { kind: item.kind, slug: item.providerId, q } }).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId, patch, share, qc]);
+  }, [userId, patch, qc]);
 
   return { toggleFavorite: (item: MediaItem, on: boolean) => toggleFavorite.mutate({ item, on }), markUsed };
 }
