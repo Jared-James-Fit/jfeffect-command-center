@@ -19,6 +19,7 @@
  * tab (Adjust program's engine: proposals with a tick per change, nothing applied
  * until the coach applies it), so the coach never leaves the tab to change it.
  */
+import { useFeature } from "@/lib/features/use-features";
 import { PlanEventTimeline } from "@/components/clients/plan-event-timeline";
 import { plansOnDate } from "@/lib/plan-event-timeline";
 import { useCleoHandoff } from "@/lib/cleo-handoff";
@@ -249,6 +250,7 @@ function ProgramQualityStrip({ clientId, dock, hasProgram, className }: { client
 /* ───────────────────────────── Program ───────────────────────────── */
 
 function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId: string; clientName: string | null; trainingDays: string[] | null; onFocus?: (blockId: string | null) => void }) {
+  const canGenerate = useFeature("cleo.program_generation");
   const qc = useQueryClient();
   const placeWorkouts = useServerFn(rescheduleFromCommittedDays);
   const [placing, setPlacing] = useState(false);
@@ -487,11 +489,11 @@ function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId
               <Button variant="outline" className="min-h-[48px]" onClick={() => setNewOpen(true)}>
                 <PenLine className="mr-2 h-4 w-4" /> Build a new block
               </Button>
-              <Button asChild variant="outline" className="min-h-[48px] sm:col-span-2" data-testid="training-write-with-ai">
+              {canGenerate && <Button asChild variant="outline" className="min-h-[48px] sm:col-span-2" data-testid="training-write-with-ai">
                 <Link to="/admin/client-programs/$clientId/next-program" params={{ clientId }}>
                   <FilePlus2 className="mr-2 h-4 w-4" /> Generate a program
                 </Link>
-              </Button>
+              </Button>}
             </div>
           </div>
         ) : !isLoading && focus ? (
@@ -736,6 +738,7 @@ function AddTrainingSheet({
   onSchedule: () => void;
   clientId: string;
 }) {
+  const canGenerate = useFeature("cleo.program_generation");
   const navigate = useNavigate();
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -746,7 +749,7 @@ function AddTrainingSheet({
         </SheetHeader>
         <div className="space-y-2">
           <ChoiceRow icon={<BookOpen className="h-5 w-5" />} title="From your library" text="A ready-made program, placed on their training days." onClick={onLibrary} />
-          <ChoiceRow icon={<FilePlus2 className="h-5 w-5" />} title="Generate a program" text="From their training so far, or their Goals & Setup when it's their first, plus your notes. You review it before they see it." onClick={() => { onOpenChange(false); void navigate({ to: "/admin/client-programs/$clientId/next-program", params: { clientId } }); }} />
+          {canGenerate && <ChoiceRow icon={<FilePlus2 className="h-5 w-5" />} title="Generate a program" text="From their training so far, or their Goals & Setup when it's their first, plus your notes. You review it before they see it." onClick={() => { onOpenChange(false); void navigate({ to: "/admin/client-programs/$clientId/next-program", params: { clientId } }); }} />}
           <ChoiceRow icon={<PenLine className="h-5 w-5" />} title="Build a new block" text="Start blank and write it in the program builder." onClick={onNew} />
           {hasDrafts && (
             <ChoiceRow icon={<CalendarPlus className="h-5 w-5" />} title="Schedule a built block" text="Put a block you've already built onto the calendar." onClick={onSchedule} />

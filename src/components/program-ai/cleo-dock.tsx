@@ -32,6 +32,8 @@
  * computer, a small pill above the tab bar on a phone, so Cleo stays one tap
  * away anywhere on the page without a second button competing with the strip.
  */
+import { useFeatures } from "@/lib/features/use-features";
+import { adjustMode } from "@/lib/features/gating";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { ChevronDown, ChevronUp, Maximize2, MessagesSquare, Minimize2, SlidersHorizontal, X } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -55,7 +57,7 @@ export const DOCK_MIN = 340;
 export const DOCK_DEFAULT = 420;
 
 /** Words for the dock's box: shown to edit, or sent at once (`send`, Optimize's Draft). */
-export type CleoSeed = { text: string; nonce: number; send?: boolean };
+export type CleoSeed = { text: string; nonce: number; send?: boolean; scoring?: { ids: string[]; notes: Record<string, string> } };
 
 /**
  * The page's handle on its dock: open it (with words in the box, or sent at once), whether it's
@@ -74,10 +76,10 @@ export function useCleoDock() {
     flowActive.current = active;
     if (active) setBrief(null);
   }, []);
-  const ask = useCallback((text?: string, opts?: { send?: boolean }) => {
+  const ask = useCallback((text?: string, opts?: { send?: boolean; scoring?: CleoSeed["scoring"] }) => {
     // Once an ask has been handed off, the conversation owns the workflow.
     setBrief(null);
-    if (text) setSeed({ text, nonce: ++serial.current, send: !!opts?.send });
+    if (text) setSeed({ text, nonce: ++serial.current, send: !!opts?.send, ...(opts?.scoring ? { scoring: opts.scoring } : {}) });
     setOpen(true);
   }, []);
   const optimize = useCallback((b: Omit<OptimizeBriefData, "nonce">) => {
@@ -91,12 +93,17 @@ export function useCleoDock() {
 
 /** Optimize's brief at the top of a dock: Draft sends the ticked opportunities, Edit puts them in the box. */
 export function DockBrief({ dock, busy }: { dock: CleoDockHandle; busy?: boolean }) {
+  const { has } = useFeatures();
   if (!dock.brief) return null;
+  // a coach with only the scoring feature picks from the score; the server writes the ask (gating.ts)
+  const domain = dock.brief.domain === "nutrition" ? "nutrition" : dock.brief.domain === "training" ? "training" : null;
+  const scoringOnly = !!domain && adjustMode(has, domain) === "scoring";
   return (
     <OptimizeBrief
       brief={dock.brief}
       busy={busy}
-      onDraft={(text) => dock.ask(text, { send: true })}
+      scoringOnly={scoringOnly}
+      onDraft={(text, pick) => dock.ask(text, { send: true, ...(scoringOnly ? { scoring: pick } : {}) })}
       onEdit={(text) => {
         dock.ask(text);
         dock.setBrief(null);
@@ -672,6 +679,7 @@ export function CleoDock({
   handle?: string | null;
 }) {
   const cleo = useCleoAccess();
+  const { has: hasFeature } = useFeatures();
   const here = useBuilderHere();
   const [tab, setTab] = useState<Tab>("chat");
   // the scope follows the view until the coach picks one
@@ -707,7 +715,7 @@ export function CleoDock({
           <p className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground">{scopes[0] === "program" ? "Their whole program" : SCOPE_LABEL[scopes[0]]}</p>
         )}
         <div role="tablist" aria-label={name} className="flex shrink-0 items-center gap-0.5">
-          {(["chat", "rules", "history"] as Tab[]).map((t) => (
+          {(["chat", "rules", "history"] as Tab[]).filter((t) => t !== "rules" || hasFeature("cleo.program_adjust")).map((t) => (
             <button
               key={t}
               type="button"

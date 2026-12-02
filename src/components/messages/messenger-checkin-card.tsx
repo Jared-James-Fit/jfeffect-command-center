@@ -51,6 +51,12 @@ import { DIGESTION_SYMPTOMS, DIGESTION_TIMINGS } from "@/lib/weight-management/d
 import type { CheckinExtra, CheckinPlan } from "@/lib/checkin-coordination/plan";
 import { addPlanSteps } from "@/lib/checkin-coordination/steps";
 import { CleoRecommendationCard } from "@/components/messages/cleo-recommendation-card";
+import { useFeature } from "@/lib/features/use-features";
+
+/** Check-in recommendations are the platform admin's unless granted (Settings → Feature access). */
+function CleoRecommendationGate({ checkinId }: { checkinId: string }) {
+  return useFeature("cleo.checkin_recommendations") ? <CleoRecommendationCard checkinId={checkinId} /> : null;
+}
 import { ReplyRecreate } from "@/components/autopilot/reply-recreate";
 import { CHANGE_FOLLOW_UPS, NU } from "@/lib/checkin-coordination/nutrition-fold";
 import { MEAL_CHOICE } from "@/lib/nutrition-history";
@@ -991,7 +997,7 @@ export function MessengerCheckinSubmissionCard({
 
           <CheckinPlanNote plan={(data as any).plan ?? null} />
           {/* one coordinated read across nutrition, cardio and training: private to the coach */}
-          {taskType === "weekly_checkin" && (data as any).status === "completed" && <CleoRecommendationCard checkinId={submissionId} />}
+          {taskType === "weekly_checkin" && (data as any).status === "completed" && <CleoRecommendationGate checkinId={submissionId} />}
           {(data as any).nutrition_submission_id && role === "admin" && (
             <a
               href={`/admin/clients/${(data as any).client_id}?tab=nutrition`}

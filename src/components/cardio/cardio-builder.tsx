@@ -7,6 +7,7 @@
  * and whether the client gets a message. Templates, Duplicate, Copy to other
  * days and the weekly total make the common jobs one or two taps.
  */
+import { useFeature } from "@/lib/features/use-features";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ChevronDown, Plus, Redo2, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -94,6 +95,7 @@ export function CardioBuilder({
   const totals = useMemo(() => planTotals(plan, ctx, view.scoreCtx.bodyweightKg), [plan, ctx, view.scoreCtx.bodyweightKg]);
   const quality = useMemo(() => scoreCardioPlan(plan, view.scoreCtx), [plan, view.scoreCtx]);
   const cleo = useCleoAccess();
+  const cardioAi = useFeature("cleo.cardio_planning");
   const effective = effectiveDate && effectiveDate > view.today ? effectiveDate : view.today;
   // what publishing would change: against the plan in force on that date (a waiting change taken back first)
   const base = useMemo(() => {
@@ -224,7 +226,7 @@ export function CardioBuilder({
               </DropdownMenuItem>
             ))}
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => onAskCleo("Build a time-efficient cardio plan around their training days")}>Ask Cleo to build one</DropdownMenuItem>
+            {cardioAi && <DropdownMenuItem onClick={() => onAskCleo("Build a time-efficient cardio plan around their training days")}>Ask Cleo to build one</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>
         <Button variant="ghost" className="h-10 text-muted-foreground" onClick={onDiscard}>
@@ -238,8 +240,8 @@ export function CardioBuilder({
         title="Draft quality"
         quality={quality}
         cleo={cleo}
-        onOptimize={(q) => dock.optimize({ domain: "cardio", what: "cardio draft", quality: q })}
-        onAskCleo={() => onAskCleo("")}
+        onOptimize={cardioAi ? (q) => dock.optimize({ domain: "cardio", what: "cardio draft", quality: q }) : undefined}
+        onAskCleo={cardioAi ? () => onAskCleo("") : undefined}
       />
 
       {/* review and publish */}

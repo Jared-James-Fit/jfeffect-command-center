@@ -16,6 +16,8 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { DayMeals } from "@/components/nutrition/nutrition-ui";
+import { useFeatures } from "@/lib/features/use-features";
+import { adjustMode } from "@/lib/features/gating";
 import {
   applyPlanEditFn,
   askPlanEditFn,
@@ -81,12 +83,16 @@ export function PlanAiChange({
   plan: PlanEditPlan & { id: string; status?: string | null; visible_to_client?: boolean | null };
   firstName: string | null;
   /** Words to start the box with (Cleo's dock opened from a recommendation or Optimize); `send` writes the change at once (Optimize's Draft). */
-  seed?: { text: string; nonce: number; send?: boolean } | null;
+  seed?: { text: string; nonce: number; send?: boolean; scoring?: { ids: string[]; notes: Record<string, string> } } | null;
   onSeedConsumed?: (nonce: number) => void;
   onFlowActive?: (active: boolean) => void;
 }) {
   const qc = useQueryClient();
   const ask = useServerFn(askPlanEditFn);
+  // a coach with only the scoring feature picks from the plan's score (Optimize); the server writes the ask (gating.ts)
+  const { has, loading: featuresLoading } = useFeatures();
+  const scoringOnly = !featuresLoading && adjustMode(has, "nutrition") !== "free";
+  const lastScoring = useRef<{ ids: string[]; notes: Record<string, string> } | null>(null);
   const apply = useServerFn(applyPlanEditFn);
   const undo = useServerFn(undoPlanEditFn);
   const discard = useServerFn(discardPlanEditFn);
@@ -161,8 +167,13 @@ export function PlanAiChange({
   };
 
   const askM = useMutation({
-    mutationFn: (instructions: string) =>
-      ask({ data: { clientId, targetId: plan.id, instructions } }),
+    mutationFn: (input: string | { scoring: { ids: string[]; notes: Record<string, string> } }) => {
+      if (typeof input !== "string") {
+        lastScoring.current = input.scoring;
+        return ask({ data: { clientId, targetId: plan.id, scoring: input.scoring } });
+      }
+      return ask({ data: { clientId, targetId: plan.id, instructions: input } });
+    },
     onSuccess: () => {
       setText("");
       qc.invalidateQueries({ queryKey: key });
@@ -179,6 +190,10 @@ export function PlanAiChange({
     const busy = askM.isPending || (!!editQ.data && (WORKING.has(editQ.data.status) || editQ.data.status === "ready"));
     if (busy) {
       toast("A change is already waiting. Review it here first.");
+      return;
+    }
+    if (scoringOnly) {
+      if (seed.scoring?.ids.length) askM.mutate({ scoring: seed.scoring });
       return;
     }
     setText(seed.text.slice(0, REVISE_MAX_CHARS));
@@ -414,7 +429,11 @@ export function PlanAiChange({
                   variant="outline"
                   className="h-9"
                   disabled={askM.isPending}
-                  onClick={() => askM.mutate(edit.instructions)}
+                  onClick={() => {
+                    if (!scoringOnly) return askM.mutate(edit.instructions);
+                    if (lastScoring.current) askM.mutate({ scoring: lastScoring.current });
+                    else toast("Pick what to work on from the plan's score again.");
+                  }}
                 >
                   Try again
                 </Button>
@@ -429,6 +448,12 @@ export function PlanAiChange({
               </div>
             </div>
           )}
+          {scoringOnly ? (
+            <p className="text-[13px] text-muted-foreground" data-scoring-composer>
+              Open the plan's score and tap Optimize to pick what to work on. You'll see what changes before it reaches the client.
+            </p>
+          ) : (
+          <>
           <div className="flex items-end gap-2">
             <Textarea
               rows={3}
@@ -479,6 +504,8 @@ export function PlanAiChange({
               You'll see what changes before it reaches the client.
             </span>
           </div>
+          </>
+          )}
           {canUndo && edit && (
             <p className="flex flex-wrap items-center gap-x-2 text-[13px] text-muted-foreground">
               <span className="min-w-0">Last change: “{edit.instructions}”</span>

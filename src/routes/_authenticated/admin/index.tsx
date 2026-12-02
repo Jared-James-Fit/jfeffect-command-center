@@ -1,3 +1,4 @@
+import { useFeature } from "@/lib/features/use-features";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { SectionErrorBoundary } from "@/components/section-error-boundary";
 import { useQuery } from "@tanstack/react-query";
@@ -251,6 +252,7 @@ function AdminDashboard() {
   const snapshotState = combineQueryViews([queryView(directoryQ as any), queryView(inboxQ as any)]).kind;
   // Check-ins and forms waiting on review (the card lists them; the same query).
   const { waiting: toReview } = useReviewQueue();
+  const autopilotOn = useFeature("cleo.autopilot");
 
   // Today's training: the one thing here no other page summarises.
   const overviewQ = useQuery({
@@ -305,7 +307,7 @@ function AdminDashboard() {
 
         {/* ---------------- COACHING UPDATES: the week's autopilot assessments, exceptions first (hidden when none) ---------------- */}
         <SectionErrorBoundary label="Coaching updates">
-          <AutopilotBoardCard onOpen={() => openLayer(AUTOPILOT_LAYER)} />
+          {autopilotOn && <AutopilotBoardCard onOpen={() => openLayer(AUTOPILOT_LAYER)} />}
           <AutopilotBoardPage open={layer === AUTOPILOT_LAYER} onBack={closeLayer} />
         </SectionErrorBoundary>
 

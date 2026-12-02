@@ -645,14 +645,19 @@ export function briefAsk(b: OptimizeBriefData, keys: Set<string>): string {
  * proposes each change with what it is now and what it'd become; the coach approves them one at a
  * time or all together.
  */
-export function OptimizeBrief({ brief, onDraft, onEdit, onClose, busy }: { brief: OptimizeBriefData; onDraft: (ask: string) => void; onEdit: (ask: string) => void; onClose: () => void; busy?: boolean }) {
+/** What a scoring-only Draft sends: the ticked recommendations' ids and the coach's own wording for any of them. */
+export type ScoringPick = { ids: string[]; notes: Record<string, string> };
+
+export function OptimizeBrief({ brief, onDraft, onEdit, onClose, busy, scoringOnly = false }: { brief: OptimizeBriefData; onDraft: (ask: string, pick: ScoringPick) => void; onEdit: (ask: string) => void; onClose: () => void; busy?: boolean; scoringOnly?: boolean }) {
   const q = brief.quality;
+  const [notes, setNotes] = useState<Record<string, string>>({});
   const items = useMemo(() => briefItems(q), [q]);
   const [keys, setKeys] = useState<Set<string>>(() => new Set(items.filter((i) => !i.optional && (!i.repeated || i.urgent)).map((i) => i.key)));
   const [sent, setSent] = useState(false);
   useEffect(() => {
     setKeys(new Set(items.filter((i) => !i.optional && (!i.repeated || i.urgent)).map((i) => i.key)));
     setSent(false);
+    setNotes({});
   }, [brief.nonce, items]);
   const ask = briefAsk(brief, keys);
   const main = items.filter((i) => !i.optional);
@@ -699,6 +704,16 @@ export function OptimizeBrief({ brief, onDraft, onEdit, onClose, busy }: { brief
             {i.repeated && <span className="block text-[12px] text-muted-foreground">Still flagged after the last saved edit. Review before changing again.</span>}
           </span>
         </label>
+        {scoringOnly && on && (
+          <input
+            value={notes[i.key] ?? ""}
+            onChange={(e) => setNotes((m) => ({ ...m, [i.key]: e.target.value.slice(0, 500) }))}
+            placeholder="Add your wording (optional)"
+            aria-label={`Your wording for ${i.title}`}
+            className="ml-8 mt-1 h-9 w-[calc(100%-2rem)] rounded-lg border border-border bg-background px-2.5 text-[13px] outline-none focus:border-foreground"
+            data-scoring-note
+          />
+        )}
       </li>
     );
   };
@@ -737,18 +752,23 @@ export function OptimizeBrief({ brief, onDraft, onEdit, onClose, busy }: { brief
         <Button
           className="h-10 gap-1.5"
           variant={n ? "default" : "outline"}
-          disabled={busy}
           onClick={() => {
             setSent(true);
-            onDraft(ask);
+            const ids = [...keys];
+            const picked: Record<string, string> = {};
+            for (const id of ids) if (notes[id]?.trim()) picked[id] = notes[id].trim();
+            onDraft(ask, { ids, notes: picked });
           }}
+          disabled={busy || (scoringOnly && !n)}
           data-optimize-draft
         >
-          <CleoMark size={15} /> {n ? `Draft for ${n} item${n === 1 ? "" : "s"}` : "Review current plan"}
+          <CleoMark size={15} /> {n ? `Draft for ${n} item${n === 1 ? "" : "s"}` : scoringOnly ? "Tick what to work on" : "Review current plan"}
         </Button>
-        <Button variant="ghost" className="h-10" onClick={() => onEdit(ask)}>
-          Edit the ask
-        </Button>
+        {!scoringOnly && (
+          <Button variant="ghost" className="h-10" onClick={() => onEdit(ask)}>
+            Edit the ask
+          </Button>
+        )}
         <button type="button" onClick={onClose} className="ml-auto h-10 cursor-pointer px-2 text-[12px] font-medium text-muted-foreground hover:text-foreground">
           Not now
         </button>

@@ -1,3 +1,4 @@
+import { useFeature } from "@/lib/features/use-features";
 import { Link, redirect, useNavigate } from "@tanstack/react-router";
 import { ErrorState, ListSkeleton, OfflineState } from "@/components/loading";
 import { queryView } from "@/lib/loading/load-state";
@@ -864,6 +865,7 @@ export function MessagesInbox({
   }, [conversations, supportVisible, groupsVisible, primary, filter, search, personalThreads, personalQ.isSuccess, clients, user?.id]);
   // Cleo and the coaching queues: the top of All with nothing narrowing it.
   const pinnedSystem = primary === "all" && filter === "Inbox" && !search;
+  const automationOn = useFeature("cleo.automation");
 
   const briefRow = briefFor ? allRows.find((r) => r.client.id === briefFor) ?? null : null;
 
@@ -1193,7 +1195,7 @@ export function MessagesInbox({
             />
           )}
           {/* Replies and follow-ups to pain reports waiting for approval (whoever has automation; it hides itself otherwise). */}
-          {pinnedSystem && <RecoveryInboxRow />}
+          {pinnedSystem && automationOn && <RecoveryInboxRow />}
           {pinnedSystem && <CompetitionsInboxRow />}
           {/* New coaching applications, with the AI's read and a text to send (admin). */}
           {role === "admin" && pinnedSystem && <LeadsInboxRow />}

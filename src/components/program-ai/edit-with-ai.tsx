@@ -14,6 +14,8 @@ import { useServerFn } from "@tanstack/react-start";
 import { AlertTriangle, ArrowUp, Check, ChevronDown, Loader2, Plus, ShieldCheck, SlidersHorizontal, Trash2, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { AutoGrowTextarea } from "@/components/ui/auto-grow-textarea";
+import { useFeatures } from "@/lib/features/use-features";
+import { adjustMode } from "@/lib/features/gating";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -128,6 +130,7 @@ export function EditWithAiSheet({ open, onOpenChange, target, title, onApplied, 
   context?: string | null }) {
   const [tab, setTab] = useState<Tab>("chat");
   const clientId = target.kind === "client" ? target.clientId : null;
+  const { has: hasFeature } = useFeatures();
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-xl" data-edit-with-ai>
@@ -141,7 +144,7 @@ export function EditWithAiSheet({ open, onOpenChange, target, title, onApplied, 
             </div>
           </div>
           <div className="mt-3 grid grid-cols-3 gap-1 rounded-lg border border-border p-1" role="tablist" aria-label="Adjust program">
-            {(["chat", "rules", "history"] as Tab[]).map((t) => (
+            {(["chat", "rules", "history"] as Tab[]).filter((t) => t !== "rules" || hasFeature("cleo.program_adjust")).map((t) => (
               <button
                 key={t}
                 type="button"
@@ -205,13 +208,18 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
   /** One-tap asks for where the coach is (Cleo's dock): they fill the box, never send by themselves. */
   quickActions?: string[];
   /** Words put in the box from elsewhere (Program Check's "Ask Cleo"): a new nonce puts them in again; `send` sends them (Optimize's Draft). */
-  seed?: { text: string; nonce: number; send?: boolean } | null;
+  seed?: { text: string; nonce: number; send?: boolean; scoring?: { ids: string[]; notes: Record<string, string> } } | null;
   onSeedConsumed?: (nonce: number) => void;
   onFlowActive?: (active: boolean) => void;
 
 }) {
   const qc = useQueryClient();
   const ask = useServerFn(askProgramAiFn);
+  // a coach with only the scoring feature picks from the score (Optimize); the server writes the ask (gating.ts)
+  const { has, loading: featuresLoading } = useFeatures();
+  const mode = featuresLoading ? "free" : adjustMode(has, "training");
+  const scoringOnly = mode !== "free";
+  const lastScoring = useRef<{ ids: string[]; notes: Record<string, string> } | null>(null);
   const checkAccess = useServerFn(programIntelAiAccessFn);
   const aboutClient = target.kind === "client" ? target.clientId : target.personalizeClientId ?? null;
   const accessKey = ["cleo-program-ai-access", aboutClient] as const;
@@ -300,10 +308,15 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
   }, [target.kind, newName]);
 
   const send = useMutation({
-    mutationFn: async (instruction: string) => {
+    mutationFn: async (input: string | { scoring: { ids: string[]; notes: Record<string, string> } }) => {
       await beforeSend?.();
       const rejected = last?.status === "ready" ? proposal.filter((c) => !picked.has(c.id)).map((c) => c.id) : [];
-      return ask({ data: { target, instruction: withContext(instruction, withCtx ? context : null).slice(0, 4000), threadId: last && last.status !== "applied" ? threadId : null, rejected, internal: useInternal } });
+      const threadArg = last && last.status !== "applied" ? threadId : null;
+      if (typeof input !== "string") {
+        lastScoring.current = input.scoring;
+        return ask({ data: { target, scoring: input.scoring, context: withCtx ? context ?? null : null, threadId: threadArg, rejected, internal: useInternal } });
+      }
+      return ask({ data: { target, instruction: withContext(input, withCtx ? context : null).slice(0, 4000), threadId: threadArg, rejected, internal: useInternal } });
     },
     onSuccess: (r) => {
       setText("");
@@ -387,6 +400,10 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
       toast("A proposal is already in progress. Review it here first.");
       return;
     }
+    if (scoringOnly) {
+      if (seed.scoring?.ids.length) send.mutate({ scoring: seed.scoring });
+      return;
+    }
     setText(seed.text.slice(0, 4000));
     send.mutate(seed.text.slice(0, 4000));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -404,7 +421,14 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
     <>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4" data-chat-scroll>
         {target.kind === "client" && <AthleteGaps clientId={target.clientId} />}
-        {!turns.length && resumed && !send.isPending && (
+        {scoringOnly && !turns.length && resumed && !send.isPending && (
+          <p className="py-2 text-sm text-muted-foreground" data-scoring-only>
+            {mode === "none"
+              ? "Cleo isn't on for your account. The admin can switch it on in Settings → Feature access."
+              : "Open the program's score and tap Optimize: pick the recommendations to work on and Cleo proposes each change for you to review. Nothing changes until you apply it."}
+          </p>
+        )}
+        {!scoringOnly && !turns.length && resumed && !send.isPending && (
           <div className="space-y-4 py-2">
             <p className="text-sm text-muted-foreground">
               {target.kind === "client"
@@ -437,7 +461,15 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
               appliedResult={applied[t.id]}
               onUndo={(v) => undoNow.mutate(v)}
               undoing={undoNow.isPending}
-              onRetry={() => { if (!send.isPending) send.mutate(t.instruction); }}
+              onRetry={() => {
+                if (send.isPending) return;
+                if (scoringOnly) {
+                  if (lastScoring.current) send.mutate({ scoring: lastScoring.current });
+                  else toast("Pick what to work on from the score again.");
+                  return;
+                }
+                send.mutate(t.instruction);
+              }}
               retrying={send.isPending}
               onRemember={remember}
               savedRules={savedRules}
@@ -476,7 +508,7 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
             )}
           </div>
         )}
-        {quickActions?.length && turns.length > 0 && !text.trim() && !working && last?.status !== "ready" ? (
+        {!scoringOnly && quickActions?.length && turns.length > 0 && !text.trim() && !working && last?.status !== "ready" ? (
           <div className="-mx-4 mb-2 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" data-quick-actions>
             {quickActions.map((q) => (
               <button key={q} type="button" onClick={() => setText(q)} className="inline-flex h-8 shrink-0 items-center rounded-full border border-border px-3 text-xs font-medium hover:bg-secondary">
@@ -505,6 +537,12 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
             {!access.isPending && <Button type="button" variant="outline" size="sm" className="mt-2" disabled={access.isFetching} onClick={() => void access.refetch()}>Refresh AI availability</Button>}
           </div>
         )}
+        {scoringOnly ? (
+          <p className="text-xs text-muted-foreground" data-scoring-composer>
+            To change something else, pick it from the program's score (Optimize). Asking in your own words isn't on for your account.
+          </p>
+        ) : (
+        <>
         <div className="flex items-end gap-2">
           <AutoGrowTextarea
             value={text}
@@ -530,6 +568,8 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
           </Button>
         </div>
         <VoiceStatus voice={voice} className="mt-2" />
+        </>
+        )}
         {last?.status === "ready" && proposal.some((c) => !picked.has(c.id)) && <p className="mt-2 text-xs text-muted-foreground">Unticked changes are left out when you apply, and dropped if you refine.</p>}
       </div>
     </>

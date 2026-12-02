@@ -17,6 +17,7 @@ import { Activity } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCleoAccess } from "@/hooks/use-cleo-access";
 import { CleoDockFrame, DockBrief, useCleoDock } from "@/components/program-ai/cleo-dock";
+import { useFeature } from "@/lib/features/use-features";
 import { PlanIntelligence, pendingReminder } from "@/components/plan-quality/plan-intelligence";
 import { cardioFingerprint, cardioSlots, sameFingerprint } from "@/lib/plan-changes";
 import { CardioTargetsPanel } from "@/components/cardio-targets-panel";
@@ -96,6 +97,8 @@ function Workspace({ view, refetch }: { view: CardioWorkspaceView; refetch: () =
   const qc = useQueryClient();
   const navigate = useNavigate();
   const cleo = useCleoAccess();
+  // Cleo — Cardio is the platform admin's unless granted (Settings → Feature access)
+  const cardioAi = useFeature("cleo.cardio_planning");
   const dock = useCleoDock();
   // a meeting's approved change lands in this dock's box (cleo-handoff.ts)
   useCleoHandoff(clientId, "cardio", dock.ask);
@@ -263,7 +266,7 @@ function Workspace({ view, refetch }: { view: CardioWorkspaceView; refetch: () =
   };
 
   const cleoPanel = (
-    <CleoDockFrame dock={dock} name={cleo ? "Cleo" : "Adjust cardio"} subtitle={`Cardio · ${view.firstName}`} branded={cleo} handle={CARDIO_CLEO_ANCHOR} conversationClientId={clientId}>
+    cardioAi && <CleoDockFrame dock={dock} name={cleo ? "Cleo" : "Adjust cardio"} subtitle={`Cardio · ${view.firstName}`} branded={cleo} handle={CARDIO_CLEO_ANCHOR} conversationClientId={clientId}>
       <DockBrief dock={dock} />
       <CardioCleoPanel
         scorePlan={(p) => scoreCardioPlan(p, view.scoreCtx).score}
@@ -306,8 +309,8 @@ function Workspace({ view, refetch }: { view: CardioWorkspaceView; refetch: () =
           quality={liveQuality}
           cleo={cleo}
           draft={view.draft ? { score: draftScore, label: "Draft" } : null}
-          onOptimize={(q) => dock.optimize({ domain: "cardio", what: "cardio plan", quality: q })}
-          onAskCleo={() => dock.ask()}
+          onOptimize={cardioAi ? (q) => dock.optimize({ domain: "cardio", what: "cardio plan", quality: q }) : undefined}
+          onAskCleo={cardioAi ? () => dock.ask() : undefined}
           messageClientId={clientId}
           pending={pending}
         />
