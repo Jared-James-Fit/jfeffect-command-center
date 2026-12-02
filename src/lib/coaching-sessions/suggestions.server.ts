@@ -15,6 +15,7 @@ import {
   addDays,
   planSuggestions,
   prepIsSufficient,
+  sharedMeetingTitle,
   untouchedPrebuilt,
   type ClientFacts,
   type Evidence,
@@ -593,7 +594,8 @@ export async function prebuildMeetings(sb: Db, now: Date = new Date()) {
     try {
       const ctx = await loadSessionContext(sb, r.client_id, { includeTests: false });
       const ref = ((r.evidence ?? []) as Evidence[]).find((e) => e?.source === "event" && e.ref)?.ref ?? null;
-      const event = pickEvent(ctx, ref, null) ?? generalEvent(r.purpose);
+      // the title is the shared screen's: neutral words, never the coach-only purpose (kept on the meeting below)
+      const event = pickEvent(ctx, ref, null) ?? generalEvent(sharedMeetingTitle(r.kind, r.level));
       const format = r.level === "touch_base" ? "touch_base" : "call";
       const at = now.toISOString();
       const prepared = await prepareFor(sb, ctx, { event, minutes: format === "touch_base" ? Math.min(r.minutes ?? 10, 10) : (r.minutes ?? null), format, now: at });

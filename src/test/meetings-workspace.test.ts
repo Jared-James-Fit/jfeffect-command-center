@@ -184,6 +184,28 @@ describe("the workspace: what a coach sees, and where", () => {
     expect(w.coaches).toEqual([]);
   });
 
+  it("a call booked another way since a suggestion closes it with its untouched pre-built meeting, never two for one conversation", async () => {
+    db.rows("pt_sessions").push(call({ id: "p7", client_id: "c1", host_coach_id: "coachA", starts_at: at(5 * D), ends_at: at(5 * D + 30 * 60_000), created_at: at(-H) }));
+    const { getMeetingsWorkspace } = await import("@/lib/coaching-sessions/workspace.ops.server");
+    const w = await getMeetingsWorkspace(as(db, "uA") as any, {});
+    expect(db.rows("meeting_suggestions").find((s) => s.id === "s1")!.status).toBe("booked");
+    expect(w.suggested.map((s) => s.id)).toEqual([]);
+    // m4 was built ahead for s1 and nobody touched it: it goes, and isn't listed beside the booked call's own
+    expect(db.rows("coaching_sessions").find((s) => s.id === "m4")!.status).toBe("cancelled");
+    expect(w.presentations.map((p) => p.sessionId)).toEqual(["m2"]);
+    expect(db.rows("coaching_session_events").some((e) => e.session_id === "m4" && e.action === "suggestion_closed")).toBe(true);
+  });
+
+  it("a pre-built meeting the coach worked on stays when its suggestion is booked another way", async () => {
+    db.rows("coaching_sessions").find((x) => x.id === "m4")!.coach_reviewed_at = at(-H);
+    db.rows("pt_sessions").push(call({ id: "p7", client_id: "c1", host_coach_id: "coachA", starts_at: at(5 * D), ends_at: at(5 * D + 30 * 60_000), created_at: at(-H) }));
+    const { getMeetingsWorkspace } = await import("@/lib/coaching-sessions/workspace.ops.server");
+    const w = await getMeetingsWorkspace(as(db, "uA") as any, {});
+    expect(db.rows("meeting_suggestions").find((s) => s.id === "s1")!.status).toBe("booked");
+    expect(db.rows("coaching_sessions").find((s) => s.id === "m4")!.status).toBe("ready");
+    expect(w.presentations.map((p) => p.sessionId).sort()).toEqual(["m2", "m4"]);
+  });
+
   it("an admin sees everyone's, or one coach's with the filter", async () => {
     const { getMeetingsWorkspace } = await import("@/lib/coaching-sessions/workspace.ops.server");
     const all = await getMeetingsWorkspace(as(db, "admin") as any, {});

@@ -83,6 +83,7 @@ import { isAiConsentError, consentErrorWords } from "@/lib/ai-consent/consent";
 import { SortableUnit, SortableUnits } from "@/components/program-editor/sortable-rows";
 import { DeckInspector, newId } from "./deck-inspector";
 import { deckKey, useDeckEditor, type DeckData } from "./deck-state";
+import { useEnsureDeckStored, usePresentWindow } from "./deck-summary-card";
 import { PresentationScreen, presentationKey, presentationVisualsKey } from "./presentation-screen";
 import { SlideCanvas, SlideFrame, SlideThumb, canvasOf, type CanvasSlide, type TextTarget } from "./slide-canvas";
 import { sessionKey } from "./keys";
@@ -208,18 +209,13 @@ function Editor({ sessionId, data }: { sessionId: string; data: DeckData }) {
   const [updatesOpen, setUpdatesOpen] = useState(false);
   const selUpdate = sel ? (deck.pending ?? []).find((u) => u.slideId === sel.id) ?? null : null;
 
-  // present, preview, script
+  // present, preview, script: what's saved (a deck still made from the plan is stored first, so the screen shows these slides)
   const updateSession = useServerFn(updateSessionFn);
+  const openPresent = usePresentWindow(sessionId);
+  const ensureStored = useEnsureDeckStored(sessionId);
   const [previewing, setPreviewing] = useState(false);
   const present = useSingleFlight(async () => {
-    await ed.flush();
-    const url = `/admin/meetings/${sessionId}/present`;
-    const w = window.open(url, `jf-present-${sessionId}`);
-    if (w) w.opener = null;
-    else {
-      toast.error("Your browser blocked the slides window. Allow pop-ups for jfeffect.com and try again.");
-      return;
-    }
+    if (!(await openPresent({ beforeStore: ed.flush }))) return;
     if (data.session.status === "ready" || data.session.status === "preparing") {
       try {
         await updateSession({ data: { sessionId, status: "live" } });
@@ -234,6 +230,7 @@ function Editor({ sessionId, data }: { sessionId: string; data: DeckData }) {
   });
   const preview = useSingleFlight(async () => {
     await ed.flush();
+    if (!(await ensureStored())) return;
     await qc.invalidateQueries({ queryKey: presentationKey(sessionId) });
     setPreviewing(true);
   });

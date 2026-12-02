@@ -58,6 +58,15 @@ export type DeckBullet = {
   basis?: string;
   /** the coach changed it (its words, kind or whether it's shown): a refresh leaves it */
   edited?: boolean;
+  /**
+   * Whether the plan showed each talking point this bullet was made from, as
+   * last read (by point id), kept only where it can't be told from `pointId`
+   * and `share` alone: a bullet the coach showed or hid against the plan, and
+   * Cleo's bullets (made from several points). A point the plan hides from then
+   * on (or no longer has) takes the bullet off the shared screen at once,
+   * edited or not (followPlanPrivacy); the coach can show it again.
+   */
+  planShare?: Record<string, boolean>;
 };
 
 export type DeckBlock =
@@ -212,7 +221,8 @@ export function hashOf(v: unknown): string {
   return (h >>> 0).toString(16).padStart(8, "0");
 }
 
-const content = (s: DeckSlide) => ({ title: s.title, subtitle: s.subtitle ?? null, layout: s.layout, bullets: s.bullets, blocks: s.blocks });
+const withoutRecord = ({ planShare: _record, ...b }: DeckBullet) => b;
+const content = (s: DeckSlide) => ({ title: s.title, subtitle: s.subtitle ?? null, layout: s.layout, bullets: s.bullets.map(withoutRecord), blocks: s.blocks });
 const sameContent = (a: DeckSlide, b: DeckSlide) => stableJson(content(a)) === stableJson(content(b));
 const fingerprint = (s: DeckSlide) => hashOf(content(s));
 
@@ -456,6 +466,10 @@ function emptySlide(over: Partial<DeckSlide> & { id: string; layout: SlideLayout
   };
 }
 
+/** The title slide's line when there's no objective it can show. */
+const openingLine = (minutes: number | null | undefined) =>
+  minutes ? `${minutes} minutes on what's working, what's next and your plan.` : "What's working, what's next and your plan.";
+
 const visualBlock = (slideId: string, visual: VisualKind): DeckBlock => ({ id: `g:${slideId}:visual:${visual}`, kind: "visual", visual, share: true });
 
 /** The inputs a deck is made from, as one fingerprint (a change means it's merged again). */
@@ -518,9 +532,7 @@ export function buildDeck(raw: Agenda | null | undefined | unknown, opts: BuildD
     ? first
       ? `${first}, ${lowerFirst(objective)}`
       : objective
-    : minutes
-      ? `${minutes} minutes on what's working, what's next and your plan.`
-      : "What's working, what's next and your plan.";
+    : openingLine(minutes);
   slides.push(
     emptySlide({
       id: "title",
@@ -798,6 +810,83 @@ export function mergeDeck(prev: Deck | null, next: Deck, now: string): { deck: D
   return { deck, changes };
 }
 
+/* ------------------------------------------------------------------ */
+/* The plan's privacy, on the deck at once                             */
+
+/** What the plan showed of each point a bullet was made from, as last read (its record, else its own point and share). */
+const recordOf = (b: DeckBullet): Record<string, boolean> | null => b.planShare ?? (b.pointId ? { [b.pointId]: b.share } : null);
+
+/** A bullet with its plan record, kept only when its own point and share don't already say it. */
+function withRecord(b: DeckBullet, record: Record<string, boolean> | null): DeckBullet {
+  const out: DeckBullet = { ...b };
+  delete out.planShare;
+  const keys = record ? Object.keys(record) : [];
+  if (!record || !keys.length) return out;
+  const implied = keys.length === 1 && keys[0] === b.pointId && record[keys[0]!] === b.share;
+  if (!implied) out.planShare = { ...record };
+  return out;
+}
+
+/** Every point on the plan (its clarifications too) and whether the shared screen may show it. */
+function planShares(agenda: Agenda): Map<string, boolean> {
+  const m = new Map<string, boolean>();
+  for (const sec of agenda.sections) for (const i of sec.items) m.set(i.id, !!i.share);
+  for (const c of agenda.clarify ?? []) m.set(c.id, !!c.share);
+  return m;
+}
+
+/**
+ * The plan's privacy, on the deck at once: a talking point the plan hides from
+ * the shared screen (or no longer has) comes off it on every slide it's on,
+ * the coach's touched slides and Cleo's rewrites included, without waiting
+ * for an update to review. It only ever takes something off the screen, never
+ * puts anything on; a point the coach showed in the deck while the plan kept
+ * it private stays shown (only a plan that hides it from then on takes it off
+ * again). A title whose line still holds an objective that has since become
+ * the coach's private priority goes back to the plain line. Updates waiting
+ * for review get the same, so applying one never puts a point back.
+ */
+export function followPlanPrivacy(deck: Deck, rawAgenda: unknown, now: string): Deck {
+  const agenda = normalizeAgenda(rawAgenda);
+  if (!agenda) return deck;
+  const shares = planShares(agenda);
+  const objective = agenda.objectivePrivate ? oneLine(agenda.objective, 200).toLowerCase().slice(0, 60) : "";
+  const fix = (s: DeckSlide): DeckSlide => {
+    let changed = false;
+    const bullets = s.bullets.map((b) => {
+      const was = recordOf(b);
+      if (!was) return b;
+      let share = b.share;
+      const record: Record<string, boolean> = {};
+      for (const [pid, shown] of Object.entries(was)) {
+        // a point the plan no longer has is one it doesn't show
+        const is = shares.get(pid) ?? false;
+        if (shown && !is) share = false;
+        record[pid] = is;
+      }
+      const next = withRecord({ ...b, share }, record);
+      if (stableJson(next) === stableJson(b)) return b;
+      changed = true;
+      return next;
+    });
+    let subtitle = s.subtitle ?? null;
+    const plain = openingLine(agenda.minutes);
+    if (objective.length >= 4 && s.stage === "title" && subtitle && subtitle !== plain && !s.edited.includes("subtitle") && subtitle.toLowerCase().includes(objective)) {
+      subtitle = plain;
+      changed = true;
+    }
+    return changed ? tidy({ ...s, bullets, subtitle }) : s;
+  };
+  const slides = deck.slides.map(fix);
+  const pending = deck.pending?.map((u) => {
+    const next = fix(u.next);
+    return next === u.next ? u : { ...u, next };
+  });
+  const changed = slides.some((x, i) => x !== deck.slides[i]) || (pending ?? []).some((u, i) => u !== deck.pending![i]);
+  if (!changed) return deck;
+  return { ...deck, slides, ...(pending ? { pending } : {}), updatedAt: now };
+}
+
 /** Whether two decks say the same thing (the stamp and empty lists aside). */
 export function sameDeck(a: Deck | null, b: Deck | null): boolean {
   const norm = (raw: Deck | null) => {
@@ -831,7 +920,16 @@ export function normalizeBullet(raw: any): DeckBullet | null {
     ...(BULLET_SOURCES.has(raw.source) ? { source: raw.source } : {}),
     ...(typeof raw.basis === "string" && raw.basis.length <= 20 ? { basis: raw.basis } : {}),
     ...(raw.edited === true ? { edited: true } : {}),
+    ...readRecord(raw.planShare),
   };
+}
+
+/** A bullet's plan record read safely (point ids to booleans, a few dozen at most). */
+function readRecord(raw: unknown): { planShare?: Record<string, boolean> } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, boolean> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(0, 40)) if (idOk(k) && typeof v === "boolean") out[k] = v;
+  return Object.keys(out).length ? { planShare: out } : {};
 }
 
 export function normalizeBlock(raw: any): DeckBlock | null {
@@ -1236,7 +1334,9 @@ export function applyDeckOp(deck: Deck, op: DeckOp, now: string, ctx: DeckOpCont
       const bi = s.bullets.findIndex((b) => b.id === op.id);
       if (bi < 0 || s.bullets[bi]!.share === op.share) return deck;
       const bullets = [...s.bullets];
-      bullets[bi] = { ...bullets[bi]!, share: op.share, edited: true };
+      const b = s.bullets[bi]!;
+      // what the plan showed stays beside the coach's choice: only a plan that hides the point from now on takes it off again
+      bullets[bi] = withRecord({ ...b, share: op.share, edited: true }, recordOf(b));
       put(slideIndex, { ...s, bullets, edited: withEdited(s, "bullets") });
       return done();
     }
@@ -1319,29 +1419,41 @@ export function applyDeckOp(deck: Deck, op: DeckOp, now: string, ctx: DeckOpCont
   return deck;
 }
 
-/** Cleo's rewrite on the slide: its words take the place of the slide's (the coach's decision, so a refresh leaves it). */
+/**
+ * Cleo's rewrite on the slide: its words take the place of what the slide
+ * showed (the coach's decision, so a refresh leaves it). What the slide kept
+ * off the shared screen stays as it was (Cleo never saw it: private points,
+ * the client's answers, questions still to ask), and so do the coach's own
+ * speaker notes (Cleo's only take the place of notes made from the plan).
+ */
 export function applyCleoDraft(s: DeckSlide, draft: CleoDraft, now: string): DeckSlide {
   // the same ids on the server and on screen (from the draft itself), so an edit right after accepting lands
   const stamp = hashOf({ id: s.id, draft }).slice(0, 6);
+  const kept = s.bullets.filter((b) => !b.share);
+  const taken = new Set(kept.map((b) => b.id));
+  // what the plan showed of every point Cleo's words were made from: a point it hides later takes them off the screen too
+  const from: Record<string, boolean> = {};
+  for (const b of s.bullets) if (b.share) for (const [pid, shown] of Object.entries(recordOf(b) ?? {})) from[pid] = (from[pid] ?? false) || shown;
   const bullets: DeckBullet[] = draft.bullets
-    .map((b, n) => ({
-      id: `cl-${stamp}-${n + 1}`,
-      text: oneLine(b.text, DECK_LIMITS.bullet),
-      kind: (b.kind === "question" || b.kind === "action" ? b.kind : "statement") as BulletKind,
-      share: true,
-      source: "cleo" as const,
-      edited: true,
-    }))
+    .map((b, n) => ({ n, text: oneLine(b.text, DECK_LIMITS.bullet), kind: (b.kind === "question" || b.kind === "action" ? b.kind : "statement") as BulletKind }))
     .filter((b) => b.text)
-    .slice(0, DECK_LIMITS.bullets);
+    // never at the cost of a point that stays
+    .slice(0, Math.max(0, DECK_LIMITS.bullets - kept.length))
+    .map((b) => {
+      let id = `cl-${stamp}-${b.n + 1}`;
+      for (let k = 2; taken.has(id); k++) id = `cl-${stamp}-${b.n + 1}-${k}`;
+      taken.add(id);
+      return { id, text: b.text, kind: b.kind, share: true, source: "cleo" as const, edited: true, ...(Object.keys(from).length ? { planShare: { ...from } } : {}) };
+    });
+  const notes = draft.notes?.trim() && !s.edited.includes("notes") ? multiLine(draft.notes, DECK_LIMITS.notes) : s.notes;
   const fields: SlideField[] = ["title", "subtitle", "bullets"];
-  if (draft.notes?.trim()) fields.push("notes");
+  if (notes !== s.notes) fields.push("notes");
   return {
     ...s,
     title: oneLine(draft.title, DECK_LIMITS.title) || s.title,
     subtitle: draft.subtitle === undefined ? (s.subtitle ?? null) : oneLine(draft.subtitle, DECK_LIMITS.subtitle) || null,
-    bullets,
-    notes: draft.notes?.trim() ? multiLine(draft.notes, DECK_LIMITS.notes) : s.notes,
+    bullets: [...bullets, ...kept],
+    notes,
     source: "cleo",
     edited: withEdited(s, ...fields),
     cleo: null,
@@ -1565,7 +1677,8 @@ export function deckUpdates(deck: Deck | null | undefined): Array<DeckUpdate & {
  * The meeting's deck now: the one on file merged with its plan when what it
  * was made from changed (the plan, the forms, the event), else as it is; with
  * no deck on file, the one the plan makes. `forms: null` (they couldn't be
- * read) never merges: a stored deck stays exactly as it is.
+ * read) never merges: a stored deck stays as it is, except that what the plan
+ * now keeps private comes off it (followPlanPrivacy, on every read).
  */
 export function deckForRow(
   row: { deck?: unknown; agenda?: unknown; purpose?: string | null; event?: any; updated_at?: string | null },
@@ -1577,11 +1690,13 @@ export function deckForRow(
   const firstName = inputs.firstName ?? null;
   if (!stored)
     return { deck: buildDeck(row.agenda, { purpose: row.purpose ?? null, event, firstName, forms: inputs.forms ?? null, now }), stored: false, changed: false, changes: [] };
-  if (inputs.forms === null || inputs.forms === undefined) return { deck: stored, stored: true, changed: false, changes: [] };
+  // what the plan now keeps private comes off the deck first, whether or not anything else is merged
+  const safe = followPlanPrivacy(stored, row.agenda, now);
+  if (inputs.forms === null || inputs.forms === undefined) return { deck: safe, stored: true, changed: !sameDeck(safe, stored), changes: [] };
   const hash = deckInputsHash({ agenda: row.agenda, forms: inputs.forms, event, firstName, template: stored.template });
-  if (hash === stored.agendaHash) return { deck: stored, stored: true, changed: false, changes: [] };
+  if (hash === stored.agendaHash) return { deck: safe, stored: true, changed: !sameDeck(safe, stored), changes: [] };
   const next = buildDeck(row.agenda, { template: stored.template, event, firstName, forms: inputs.forms, now });
-  const m = mergeDeck(stored, next, now);
+  const m = mergeDeck(safe, next, now);
   return { deck: m.deck, stored: true, changed: !sameDeck(m.deck, stored) || m.deck.agendaHash !== stored.agendaHash, changes: m.changes };
 }
 

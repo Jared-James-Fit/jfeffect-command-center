@@ -32,12 +32,19 @@ async function admin(): Promise<Db> {
 
 /* ───────────────────────────── The owner, and each coach's Google ───────────────────────────── */
 
-/** The coach rows of the business owner(s): their calls go through the workspace Google. */
+/**
+ * The coach rows of the business owner(s): their calls go through the workspace
+ * Google. Throws when either read fails: an empty answer means "no owner on
+ * file", and a read error must never pass for that (every booking would then
+ * route through the owner's account).
+ */
 export async function ownerCoachIds(sb: Db): Promise<Set<string>> {
-  const { data: owners } = await sb.from("business_owners").select("user_id");
+  const { data: owners, error } = await sb.from("business_owners").select("user_id");
+  if (error) throw new Error(`Couldn't read the business owner: ${error.message}`);
   const ids = ((owners ?? []) as any[]).map((o) => o.user_id).filter(Boolean);
   if (!ids.length) return new Set();
-  const { data: coaches } = await sb.from("coaches").select("id").in("user_id", ids);
+  const { data: coaches, error: coachError } = await sb.from("coaches").select("id").in("user_id", ids);
+  if (coachError) throw new Error(`Couldn't read the business owner's coach record: ${coachError.message}`);
   return new Set(((coaches ?? []) as any[]).map((c) => c.id as string));
 }
 
@@ -110,17 +117,19 @@ export type OwnGoogle = { coachId: string; calendarId: string; token: string };
  * A coach's own Google, ready to call: their calendar and a fresh access token
  * (refreshed and kept when it's near its end). Null for the owner (whose calls
  * go through the workspace) and for a coach who never connected their own.
- * Throws when they did but Google won't refresh it, so nothing falls back to
- * the owner's account in silence.
+ * Throws when they did but Google won't refresh it, or when their connection
+ * couldn't be read, so nothing falls back to the owner's account in silence.
  */
 export async function ownGoogleFor(sb: Db, coachId: string | null | undefined, owners?: Set<string>): Promise<OwnGoogle | null> {
   if (!coachId) return null;
   if ((owners ?? (await ownerCoachIds(sb))).has(coachId)) return null;
-  const { data } = await sb
+  const { data, error } = await sb
     .from("google_calendar_connections")
     .select("coach_id, access_token, refresh_token, token_expires_at, selected_calendar_id")
     .eq("coach_id", coachId)
     .maybeSingle();
+  // A read that failed isn't "not connected": that answer drops queued deletes and stops updates.
+  if (error) throw new Error(`Couldn't read this coach's Google connection: ${error.message}`);
   const row = data as any;
   if (!row?.refresh_token) return null;
   const calendarId = row.selected_calendar_id || "primary";

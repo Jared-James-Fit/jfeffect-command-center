@@ -591,6 +591,13 @@ function UpdateReview({ slide, update, onOps }: { slide: DeckSlide; update: Deck
 
 function CleoDraftReview({ slide, onOps }: { slide: DeckSlide; onOps: (ops: DeckOp[]) => void }) {
   const d = slide.cleo!.draft;
+  // what accepting leaves as it is (applyCleoDraft): the points kept off the screen, and notes the coach wrote
+  const privatePoints = slide.bullets.filter((b) => !b.share).length;
+  const notesReplaced = !!d.notes?.trim() && !slide.edited.includes("notes");
+  const keeps = [
+    privatePoints ? `Your ${privatePoints} private point${privatePoints === 1 ? "" : "s"} stay${privatePoints === 1 ? "s" : ""}, off the shared screen.` : null,
+    notesReplaced ? "Its speaker notes take the place of the ones made from your plan." : slide.notes.trim() ? "Your speaker notes stay." : null,
+  ].filter(Boolean);
   return (
     <Section title="Cleo's rewrite">
       <div className="rounded-xl border border-border bg-secondary/40 p-3" data-cleo-draft>
@@ -608,6 +615,11 @@ function CleoDraftReview({ slide, onOps }: { slide: DeckSlide; onOps: (ops: Deck
               </li>
             ))}
           </ul>
+        ) : null}
+        {keeps.length ? (
+          <p className="mt-2 text-[12px] text-muted-foreground" data-cleo-draft-keeps>
+            {keeps.join(" ")}
+          </p>
         ) : null}
         <div className="mt-2.5 flex gap-2">
           <Button size="sm" className="h-9" onClick={() => onOps([{ op: "accept_cleo", id: slide.id }])}>

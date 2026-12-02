@@ -23,6 +23,7 @@ import {
   deckEventOf,
   deckForRow,
   deckUpdates,
+  followPlanPrivacy,
   normalizeDeck,
   sameDeck,
   slideRewriteInput,
@@ -188,7 +189,10 @@ export async function updateDeck(c: Caller, data: { sessionId: string; ops: Deck
       const stored = normalizeDeck(row.deck);
       // the first edit stores the deck the coach was looking at (the plan's, with its forms)
       if (!stored || NEEDS_INPUTS(data.ops)) await need();
-      const base: Deck = stored ?? buildDeck(row.agenda, { purpose: row.purpose ?? null, event: deckEventOf(row.event), firstName: inputs?.firstName ?? null, forms: inputs?.forms ?? null, now });
+      // what the plan now keeps private is off it before the edit lands (every read does the same)
+      const base: Deck = stored
+        ? followPlanPrivacy(stored, row.agenda, now)
+        : buildDeck(row.agenda, { purpose: row.purpose ?? null, event: deckEventOf(row.event), firstName: inputs?.firstName ?? null, forms: inputs?.forms ?? null, now });
       const seed = (key: DeckTemplateKey) =>
         buildDeck(row.agenda, { template: key, event: deckEventOf(row.event), firstName: inputs?.firstName ?? null, forms: inputs?.forms ?? null, now });
       let deck = base;

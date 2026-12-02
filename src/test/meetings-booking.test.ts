@@ -480,6 +480,45 @@ describe("booking a call", () => {
     db.rows("pt_sessions").push({ id: "pt-train", client_id: "client-a", status: "Scheduled", session_type: "Personal Training Session" });
     await expect(o.linkBooking(owner(), { sessionId: "pres-3", ptSessionId: "pt-train" })).rejects.toThrow(/training/);
   });
+
+  it("a retry of a booking that took a presentation answers with that booking, never an error", async () => {
+    db.rows("coaching_sessions").push({ id: "pres-r", client_id: "client-a", status: "ready", pt_session_id: null, purpose: "Competition prep", deck: { v: 1 }, live: {} });
+    const o = await ops();
+    const first = await o.bookMeeting(owner(), book({ sessionId: "pres-r" }));
+    expect(first.existing).toBe(false);
+    // the answer was lost (a timeout, a Cleo card run again): the same request again
+    const again = await o.bookMeeting(owner(), book({ sessionId: "pres-r" }));
+    expect(again).toMatchObject({ existing: true, ptSessionId: first.ptSessionId, sessionId: "pres-r" });
+    expect(again.verified.booked).toBe(true);
+    expect(db.rows("pt_sessions")).toHaveLength(1);
+    expect(db.rows("coaching_sessions").filter((m) => m.status !== "cancelled")).toHaveLength(1);
+    // a different call for a meeting already booked is still refused
+    await expect(o.bookMeeting(owner(), book({ sessionId: "pres-r", startTime: "15:00" }))).rejects.toThrow(/already booked/);
+    expect(db.rows("pt_sessions")).toHaveLength(1);
+  });
+
+  it("a call's own meeting that already asked the client something never steps aside for a presentation", async () => {
+    const o = await ops();
+    const starts = new Date(Date.now() + 86_400_000).toISOString();
+    // its pre-call questions went out (the day-before message)
+    db.rows("pt_sessions").push({ id: "pt-q", client_id: "client-a", status: "Scheduled", session_type: "Consultation", starts_at: starts });
+    db.rows("coaching_sessions").push({ id: "auto-q", client_id: "client-a", status: "ready", pt_session_id: "pt-q", auto_prepared: true, coach_reviewed_at: null, deck: null, live: {}, questionnaire: { sent_at: new Date().toISOString(), auto: true } });
+    db.rows("coaching_sessions").push({ id: "pres-q", client_id: "client-a", status: "ready", pt_session_id: null, live: {} });
+    await expect(o.linkBooking(owner(), { sessionId: "pres-q", ptSessionId: "pt-q" })).rejects.toThrow(/already has its own meeting/);
+    expect(db.rows("coaching_sessions").find((m) => m.id === "auto-q")!.status).toBe("ready");
+    expect(db.rows("coaching_sessions").find((m) => m.id === "pres-q")!.pt_session_id).toBeNull();
+    // a form linked to it: the same
+    db.rows("pt_sessions").push({ id: "pt-f", client_id: "client-a", status: "Scheduled", session_type: "Consultation", starts_at: starts });
+    db.rows("coaching_sessions").push({ id: "auto-f", client_id: "client-a", status: "ready", pt_session_id: "pt-f", auto_prepared: true, coach_reviewed_at: null, deck: null, live: {}, questionnaire: null });
+    db.rows("coaching_session_forms").push({ id: "link-f", session_id: "auto-f", form_id: "form-x", status: "sent", source: "native", kind: "sent" });
+    await expect(o.linkBooking(owner(), { sessionId: "pres-q", ptSessionId: "pt-f" })).rejects.toThrow(/forms on it/);
+    expect(db.rows("coaching_sessions").find((m) => m.id === "auto-f")!.status).toBe("ready");
+    // a form taken off it no longer counts: then it's untouched and steps aside
+    db.rows("coaching_session_forms").find((l) => l.id === "link-f")!.status = "cancelled";
+    const r = await o.linkBooking(owner(), { sessionId: "pres-q", ptSessionId: "pt-f" });
+    expect(r.sessionId).toBe("pres-q");
+    expect(db.rows("coaching_sessions").find((m) => m.id === "auto-f")!.status).toBe("cancelled");
+  });
 });
 
 describe("booking options and settings", () => {

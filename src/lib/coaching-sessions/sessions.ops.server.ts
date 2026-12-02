@@ -7,6 +7,7 @@
  * the client is a staff member's own linked account).
  */
 import { admin, assertReach, hasCleo } from "./sessions.server";
+import { sharedMeetingTitle } from "./suggestions";
 
 export type Caller = { supabase: any; userId: string; trusted?: boolean; cleo?: boolean };
 
@@ -165,13 +166,31 @@ export function preparedSessionRow(x: {
   };
 }
 
-/** A suggestion the coach acted on: prepared (its meeting made or reused), from the coach's own tap. */
+/**
+ * A suggestion the coach acted on: prepared (its meeting made or reused), from
+ * the coach's own tap. The suggestion points at this meeting; any other one
+ * built ahead for it (the hourly pre-build racing this tap, or the one a past
+ * call's log stepped past) goes while nobody has touched it, so one
+ * suggestion never leaves two meetings.
+ */
 async function markSuggestionPrepared(sb: any, suggestionId: string, sessionId: string, userId: string) {
-  await sb
+  const { data: marked } = await sb
     .from("meeting_suggestions")
     .update({ status: "prepared", session_id: sessionId, decided_by: userId, decided_at: new Date().toISOString() })
     .eq("id", suggestionId)
-    .in("status", ["open", "snoozed", "expired"]);
+    .in("status", ["open", "snoozed", "expired"])
+    .select("id");
+  if (!marked?.length) return;
+  const { data: others } = await sb
+    .from("coaching_sessions")
+    .select("id")
+    .eq("suggestion_id", suggestionId)
+    .eq("auto_prepared", true)
+    .neq("id", sessionId)
+    .neq("status", "cancelled");
+  if (!others?.length) return;
+  const { cancelIfUntouched } = await import("./suggestions.server");
+  for (const o of others as any[]) await cancelIfUntouched(sb, o.id);
 }
 
 export async function prepareSession(c: Caller, data: any) {
@@ -192,9 +211,9 @@ export async function prepareSession(c: Caller, data: any) {
     if (same?.length) return { id: same[0].id as string, existing: true };
   }
   // the suggestion it comes from: this client's own, and its pre-built meeting reused (never a second one)
-  let suggestion: { id: string; session_id: string | null } | null = null;
+  let suggestion: { id: string; session_id: string | null; kind?: string | null; level?: string | null; purpose?: string | null } | null = null;
   if (data.suggestionId) {
-    const { data: s } = await sb.from("meeting_suggestions").select("id, client_id, session_id, status").eq("id", data.suggestionId).maybeSingle();
+    const { data: s } = await sb.from("meeting_suggestions").select("id, client_id, session_id, status, kind, level, purpose").eq("id", data.suggestionId).maybeSingle();
     if (!s || (s as any).client_id !== data.clientId) throw new Error("That suggestion isn't this client's.");
     suggestion = s as any;
     if (!retro && (s as any).session_id) {
@@ -271,7 +290,11 @@ export async function prepareSession(c: Caller, data: any) {
     }
   }
   const ctx = await loadSessionContext(supabase, data.clientId, c.trusted ? { includeTests: true } : {});
-  const event = pickEvent(ctx, data.eventKey, data.customTitle);
+  // a suggestion's purpose is the coach's (a follow-up's carries Cleo's private read): passed on as the
+  // title (Cleo's card), the shared screen gets the suggestion's neutral words instead
+  const sameWords = (a: unknown, b: unknown) => typeof a === "string" && typeof b === "string" && a.trim().toLowerCase() === b.trim().toLowerCase();
+  const customTitle = suggestion && sameWords(data.customTitle, suggestion.purpose) ? sharedMeetingTitle(suggestion.kind, suggestion.level) : data.customTitle;
+  const event = pickEvent(ctx, data.eventKey, customTitle);
   const prepared = await prepareFor(supabase, ctx, {
     event,
     coachNotes: data.coachNotes,

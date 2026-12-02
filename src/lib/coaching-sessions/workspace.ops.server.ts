@@ -13,7 +13,7 @@
  */
 import { NOT_TRAINING_FILTER, isTrainingSessionType } from "@/lib/booking-types";
 import { appointmentState, SELF_BOOKED_VIA, type AppointmentState } from "./lifecycle";
-import { snoozeUntil as snoozeDate, type Evidence } from "./suggestions";
+import { sharedMeetingTitle, snoozeUntil as snoozeDate, type Evidence } from "./suggestions";
 import type { Caller } from "./sessions.ops.server";
 
 const DAY = 86_400_000;
@@ -239,7 +239,7 @@ export async function getMeetingsWorkspace(c: Caller, data: { coachUserId?: stri
   for (const r of [sugRes, sessRes, callsRes]) if (r.error) throw new Error(r.error.message);
 
   let suggestions = ((sugRes.data ?? []) as any[]);
-  const sessions = (sessRes.data ?? []) as any[];
+  let sessions = (sessRes.data ?? []) as any[];
   const calls = ((callsRes.data ?? []) as any[]).filter((p) => !isTrainingSessionType(p.session_type));
   const pastCalls = ((pastCallsRes.data ?? []) as any[]).filter((p) => !isTrainingSessionType(p.session_type));
 
@@ -267,7 +267,20 @@ export async function getMeetingsWorkspace(c: Caller, data: { coachUserId?: stri
   });
   if (nowBooked.length) {
     const { admin } = await import("./sessions.server");
-    await (await admin()).from("meeting_suggestions").update({ status: "booked", decided_at: nowIso }).in("id", nowBooked).in("status", ["open", "snoozed"]);
+    const adminDb = await admin();
+    const { data: flipped } = await adminDb
+      .from("meeting_suggestions")
+      .update({ status: "booked", decided_at: nowIso })
+      .in("id", nowBooked)
+      .in("status", ["open", "snoozed"])
+      .select("id, session_id");
+    // the booked call has its own meeting: an untouched pre-built one goes, as the sweep's would (one meeting per conversation)
+    const gone = new Set<string>();
+    const { cancelIfUntouched } = await import("./suggestions.server");
+    for (const f of (flipped ?? []) as any[]) {
+      if (f.session_id && (await cancelIfUntouched(adminDb, f.session_id))) gone.add(f.session_id);
+    }
+    if (gone.size) sessions = sessions.filter((s) => !gone.has(s.id));
   }
   const waitingSuggestion = new Set(suggestions.map((s) => s.id as string));
 
@@ -576,7 +589,8 @@ export async function decideSuggestion(
     const r = await prepareSession(c, {
       clientId: s.client_id,
       eventKey: ref,
-      customTitle: ref ? null : s.purpose,
+      // the shared screen's title: neutral words, never the coach-only purpose (kept on the meeting)
+      customTitle: ref ? null : sharedMeetingTitle(s.kind, s.level),
       format: s.level === "touch_base" ? "touch_base" : "call",
       minutes: s.minutes ?? null,
       priorities: [],

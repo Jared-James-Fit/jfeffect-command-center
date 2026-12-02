@@ -733,6 +733,30 @@ export const KIND_WORDS: Record<SuggestionKind, string> = {
 
 export const LEVEL_LABEL: Record<SuggestionLevel, string> = { call: "Call", touch_base: "Touch-base" };
 
+/**
+ * The title a suggested meeting gets when it isn't about an event on file (a
+ * meet, a goal). It's the shared screen's title slide, so it's neutral words
+ * the client can read, never the suggestion's purpose: that's the coach's (a
+ * follow-up's carries Cleo's private read of the last meeting, a concern
+ * names what was flagged). The purpose stays on the meeting, coach-only.
+ */
+const SHARED_TITLES: Record<SuggestionKind, string> = {
+  concern: "Quick check-in",
+  followup: "Follow-up call",
+  handling: "Game day plan",
+  competition: "Meet plan",
+  onboarding: "Welcome call",
+  included_calls: "Check-in call",
+  program_end: "Training review",
+  nutrition_review: "Nutrition review",
+  cadence: "Check-in",
+  lifestyle: "Lifestyle check-in",
+};
+export function sharedMeetingTitle(kind: string | null | undefined, level?: string | null): string {
+  if (kind === "followup" && level === "touch_base") return "Quick follow-up";
+  return SHARED_TITLES[kind as SuggestionKind] ?? "Check-in";
+}
+
 /** How pressing it reads: red-flag concerns are urgent, meets and new clients soon, the rest routine. */
 export function urgencyOf(s: { kind: SuggestionKind; priority: number }): "urgent" | "soon" | "routine" {
   if (s.kind === "concern") return "urgent";

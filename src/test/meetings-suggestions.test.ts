@@ -5,10 +5,12 @@ import {
   followUpOffset,
   planSuggestions,
   prepIsSufficient,
+  sharedMeetingTitle,
   snoozeUntil,
   suggestMeetings,
   untouchedPrebuilt,
   urgencyOf,
+  KIND_WORDS,
   type ClientFacts,
   type ExistingSuggestion,
 } from "@/lib/coaching-sessions/suggestions";
@@ -336,5 +338,31 @@ describe("helpers", () => {
     expect(prepIsSufficient({ goingWell: [item("a")], observations: [item("b")], improve: [item("c")] })).toBe(true);
     expect(prepIsSufficient({ goingWell: [item("a"), item("b"), { text: "c", source: "record", clarify: true }] })).toBe(false);
     expect(prepIsSufficient(null)).toBe(false);
+  });
+});
+
+describe("the title a suggested meeting shows the client", () => {
+  it("neutral words per kind, never the coach-only purpose", () => {
+    const why = "she sounded overwhelmed by work and may drop the cut";
+    const [f] = candidatesFor(
+      client({ lastMeetingOn: addDays(TODAY, -12), followUp: { sessionId: "m0", on: addDays(TODAY, -12), level: "call", when: "in two weeks", why } }),
+      FORMS,
+    );
+    expect(f.kind).toBe("followup");
+    expect(f.purpose).toContain(why); // the coach's, kept on the meeting
+    const title = sharedMeetingTitle(f.kind, f.level);
+    expect(title).toBe("Follow-up call");
+    expect(title).not.toMatch(/overwhelmed|cut/);
+    expect(sharedMeetingTitle("followup", "touch_base")).toBe("Quick follow-up");
+    const [concern] = candidatesFor(client({ concern: { kind: "pain", label: "Knee", at: TODAY, reasons: ["severe"] } }), FORMS);
+    expect(concern.purpose).toMatch(/knee/);
+    expect(sharedMeetingTitle(concern.kind, concern.level)).toBe("Quick check-in");
+    // every kind has one, plain, with nothing about the client in it
+    for (const kind of Object.keys(KIND_WORDS)) {
+      const t = sharedMeetingTitle(kind, "call");
+      expect(t.trim().length).toBeGreaterThan(2);
+      expect(t).not.toMatch(/—|their|pain|Sam/i);
+    }
+    expect(sharedMeetingTitle("something_new", null)).toBe("Check-in");
   });
 });

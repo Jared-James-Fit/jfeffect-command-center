@@ -104,7 +104,7 @@ import { PlanEditor } from "./plan-editor";
 import { PresenterScript } from "./presenter-script";
 import { MeetingRecorder } from "./recorder";
 import { SessionAfter } from "./session-after";
-import { DeckSummaryCard } from "./deck-summary-card";
+import { DeckSummaryCard, usePresentWindow } from "./deck-summary-card";
 import { MeetingFormsCard, meetingFormsKey } from "./meeting-forms-card";
 import { announceDeckChange, deckKey } from "./deck-state";
 import { nextMeetingKey } from "./meeting-strip";
@@ -296,13 +296,17 @@ function CommandCentre({ data }: { data: any }) {
     appt?.title ||
     (data.firstName ? `Meeting with ${data.firstName}` : "Meeting");
 
-  const present = () => {
-    const url = `/admin/meetings/${s.id}/present`;
-    const w = window.open(url, `jf-present-${s.id}`);
-    if (w) w.opener = null;
-    else window.location.assign(url);
-    if (s.status === "ready" || s.status === "preparing") setStatus.mutate("live");
-  };
+  // the shared screen in its own window, with the slides the coach prepared (stored first when they're
+  // still the plan's); presenting starts the meeting and moves here to Connect, from any stage's Present
+  const openPresent = usePresentWindow(s.id);
+  const present = () =>
+    openPresent({
+      inTab: true,
+      onOpen: () => {
+        if (s.status === "ready" || s.status === "preparing") setStatus.mutate("live");
+        else if (s.status === "live") setStage("connect");
+      },
+    });
   const script = () => {
     if (!openScriptWindow(s.id))
       toast.error(
@@ -393,6 +397,7 @@ function CommandCentre({ data }: { data: any }) {
           onStart={() => setStatus.mutate("live")}
           starting={setStatus.isPending}
           onScript={script}
+          onPresent={present}
         />
       ) : null}
       {stage === "connect" && !retro ? (
@@ -470,6 +475,7 @@ function PrepareStage({
   onStart,
   starting,
   onScript,
+  onPresent,
 }: {
   data: any;
   agenda: Agenda | null;
@@ -482,6 +488,7 @@ function PrepareStage({
   onStart: () => void;
   starting: boolean;
   onScript: () => void;
+  onPresent: () => Promise<unknown>;
 }) {
   const s = data.session;
   const readiness = data.readiness as {
@@ -575,7 +582,7 @@ function PrepareStage({
 
       {/* what goes on the shared screen: its slides, edited in their own editor */}
       <div id="slides" className="scroll-mt-20">
-        <DeckSummaryCard sessionId={s.id} />
+        <DeckSummaryCard sessionId={s.id} onPresent={onPresent} />
       </div>
 
       {/* what they're asked before the call: the meeting's own questions, then any form linked to it */}

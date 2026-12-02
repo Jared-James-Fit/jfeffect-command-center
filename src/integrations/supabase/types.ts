@@ -33193,6 +33193,7 @@ export type Database = {
         Row: {
           attempts: number
           created_at: string
+          gcal_account: string | null
           google_calendar_id: string | null
           google_event_id: string
           id: string
@@ -33202,6 +33203,7 @@ export type Database = {
         Insert: {
           attempts?: number
           created_at?: string
+          gcal_account?: string | null
           google_calendar_id?: string | null
           google_event_id: string
           id?: string
@@ -33210,6 +33212,7 @@ export type Database = {
         Update: {
           attempts?: number
           created_at?: string
+          gcal_account?: string | null
           google_calendar_id?: string | null
           google_event_id?: string
           id?: string
@@ -33234,6 +33237,7 @@ export type Database = {
           custom_type: string | null
           end_time: string
           ends_at: string | null
+          gcal_account: string | null
           gcal_attempts: number
           gcal_claimed_at: string | null
           gcal_dirty: boolean
@@ -33279,6 +33283,7 @@ export type Database = {
           custom_type?: string | null
           end_time: string
           ends_at?: string | null
+          gcal_account?: string | null
           gcal_attempts?: number
           gcal_claimed_at?: string | null
           gcal_dirty?: boolean
@@ -33323,6 +33328,7 @@ export type Database = {
           custom_type?: string | null
           end_time?: string
           ends_at?: string | null
+          gcal_account?: string | null
           gcal_attempts?: number
           gcal_claimed_at?: string | null
           gcal_dirty?: boolean
@@ -43536,6 +43542,7 @@ export type Database = {
           custom_type: string | null
           end_time: string
           ends_at: string | null
+          gcal_account: string | null
           gcal_attempts: number
           gcal_claimed_at: string | null
           gcal_dirty: boolean
@@ -43576,6 +43583,7 @@ export type Database = {
         Returns: {
           attempts: number
           created_at: string
+          gcal_account: string | null
           google_calendar_id: string | null
           google_event_id: string
           id: string

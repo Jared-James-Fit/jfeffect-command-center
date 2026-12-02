@@ -24,6 +24,7 @@ import { useSingleFlight } from "@/hooks/use-load-phase";
 import { cn } from "@/lib/utils";
 import {
   analyseNotesFn,
+  getSessionFn,
   importTranscriptFn,
   prepareSessionFn,
   updateSessionFn,
@@ -50,6 +51,92 @@ const localDate = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pa
 const localTime = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const callWhen = (iso: string) =>
   new Date(iso).toLocaleString("en-CA", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+/** What a log is saved as. */
+export type LogRequest = {
+  /** the booking it was opened on, while that call isn't known yet: nothing can be saved */
+  waiting: boolean;
+  /** the booking it was opened on, logged with no time of its own (its call isn't in the list) */
+  bookingOnly: boolean;
+  ptSessionId: string | null;
+  scheduledAt: string | null;
+  minutes: number | null;
+  method: Method | null;
+  /** when it happened, as far as the sheet knows (none for the booking alone: the server uses its time) */
+  when: string | null;
+};
+
+/**
+ * A booked call picked from the list goes at its own time and length. The booking the sheet was
+ * opened on ("Log it" in the workspace) is still linked while that call isn't in the list (it's
+ * loading, the list couldn't load, or it's older than the list's 15): nothing is sent until the list
+ * has loaded, then it goes with no time, length or method of its own, so the server links that
+ * booking (its own meeting marked done, never a second one) and takes the booking's time. Anything
+ * else is the coach's own when, length and how.
+ */
+export function logRequest(x: {
+  initialCall: string | null;
+  callId: string | null;
+  call: { id: string; startsAt: string; minutes: number | null } | null;
+  loading: boolean;
+  typedWhen: string | null;
+  minutes: number;
+  method: Method;
+}): LogRequest {
+  if (x.call)
+    return {
+      waiting: false,
+      bookingOnly: false,
+      ptSessionId: x.call.id,
+      scheduledAt: x.call.startsAt,
+      minutes: x.call.minutes ?? x.minutes,
+      method: null,
+      when: x.call.startsAt,
+    };
+  if (x.initialCall && x.callId === x.initialCall)
+    return {
+      waiting: x.loading,
+      bookingOnly: true,
+      ptSessionId: x.initialCall,
+      scheduledAt: null,
+      minutes: null,
+      method: null,
+      when: null,
+    };
+  return {
+    waiting: false,
+    bookingOnly: false,
+    ptSessionId: null,
+    scheduledAt: x.typedWhen,
+    minutes: x.minutes,
+    method: x.method,
+    when: x.typedWhen,
+  };
+}
+
+/** Whether Log meeting can be tapped: a client, the call known (or the booking alone), never in the future. */
+export function logReady(x: {
+  hasClient: boolean;
+  req: LogRequest;
+  alreadyLogged: boolean;
+  transcriptOk: boolean;
+  now?: number;
+}) {
+  const now = x.now ?? Date.now();
+  const future = !!x.req.when && Date.parse(x.req.when) > now + 60 * 60_000;
+  const timed = x.req.bookingOnly || (!!x.req.when && !future);
+  return x.hasClient && !x.req.waiting && timed && !x.alreadyLogged && x.transcriptOk;
+}
+
+/** The coach's words go after what the meeting already holds, never over it, and never twice (a retry). */
+export function joinNotes(before: string, said: string) {
+  const b = before.trim();
+  const s = said.trim();
+  if (!s) return b.slice(0, 8000);
+  if (!b) return s.slice(0, 8000);
+  if (b === s || b.endsWith(`\n\n${s}`)) return b.slice(0, 8000);
+  return `${b}\n\n${s}`.slice(0, 8000);
+}
 
 export function LogMeetingSheet({
   open,
@@ -100,6 +187,7 @@ function LogBody({
 }) {
   const prepare = useServerFn(prepareSessionFn);
   const update = useServerFn(updateSessionFn);
+  const readSession = useServerFn(getSessionFn);
   const importTranscript = useServerFn(importTranscriptFn);
   const analyse = useServerFn(analyseNotesFn);
   const cleo = useCleoAccess();
@@ -133,14 +221,29 @@ function LogBody({
   const events = (options.data?.events ?? []).filter((e) => e.daysOut == null || e.daysOut >= -30);
   const event = events.find((e) => e.key === eventKey) ?? null;
   const purposeLabel = MEETING_PURPOSES.find((p) => p.key === purpose)?.label ?? "General";
-  const when = call ? call.startsAt : (() => {
+  const typedWhen = (() => {
     const d = new Date(`${date}T${time || "12:00"}:00`);
     return Number.isFinite(d.getTime()) ? d.toISOString() : null;
   })();
+  const req = logRequest({
+    initialCall,
+    callId,
+    call,
+    loading: options.isLoading,
+    typedWhen,
+    minutes,
+    method,
+  });
+  const when = req.when;
   const future = !!when && Date.parse(when) > Date.now() + 60 * 60_000;
   const alreadyLogged = call?.meeting?.status === "done" ? call.meeting : null;
   const transcriptOk = mode !== "transcript" || (transcript.trim().length >= 40 && consent);
-  const ready = !!client && !!when && !future && !alreadyLogged && transcriptOk;
+  const ready = logReady({
+    hasClient: !!client,
+    req,
+    alreadyLogged: !!alreadyLogged,
+    transcriptOk,
+  });
 
   const pickCall = (id: string | null) => {
     setCallId(id);
@@ -149,7 +252,7 @@ function LogBody({
   };
 
   const save = useSingleFlight(async () => {
-    if (!client || !ready || !when) return;
+    if (!client || !ready) return;
     try {
       const r = await prepare({
         data: {
@@ -157,20 +260,29 @@ function LogBody({
           eventKey: event?.key ?? null,
           customTitle: event ? null : purposeLabel,
           format: "retrospective",
-          minutes: call?.minutes ?? minutes,
+          minutes: req.minutes,
           coachNotes: null,
           priorities: [],
-          ptSessionId: call?.id ?? null,
-          scheduledAt: when,
+          ptSessionId: req.ptSessionId,
+          scheduledAt: req.scheduledAt,
           purpose: purposeLabel,
-          method: call ? null : method,
+          method: req.method,
           key,
         },
       });
       const said = notes.trim();
-      // the call's own meeting may already hold notes from the call: these go after them
-      const before = r.existing ? (call?.meeting?.notes ?? "").trim() : "";
-      if (said) await update({ data: { sessionId: r.id, live: { notes: (before ? `${before}\n\n${said}` : said).slice(0, 8000) } } });
+      if (said) {
+        // the call's own meeting may already hold notes from the call: these go after them, never
+        // over them (the booking alone: its meeting is read for them, since the list didn't have it)
+        const before = !r.existing
+          ? ""
+          : call
+            ? (call.meeting?.notes ?? "")
+            : req.bookingOnly
+              ? String((await readSession({ data: { sessionId: r.id } })).session?.live?.notes ?? "")
+              : "";
+        await update({ data: { sessionId: r.id, live: { notes: joinNotes(before, said) } } });
+      }
       if (cleo && mode === "transcript" && transcript.trim().length >= 40) {
         await importTranscript({ data: { sessionId: r.id, text: transcript.trim(), source, consent, retainDays: retain } });
       } else if (cleo && readNotes && said.length >= 40) {
@@ -228,8 +340,21 @@ function LogBody({
                     </li>
                   ))}
                 </ul>
-                {call ? null : <p className="text-[12.5px] text-muted-foreground">Leave these unpicked if it wasn't booked.</p>}
+                {call || req.bookingOnly ? null : <p className="text-[12.5px] text-muted-foreground">Leave these unpicked if it wasn't booked.</p>}
               </Field>
+            ) : null}
+            {req.bookingOnly && !req.waiting ? (
+              <div
+                className="flex items-center gap-3 rounded-xl border border-border px-3 py-2.5"
+                data-log-booking
+              >
+                <p className="min-w-0 flex-1 text-[14px]">
+                  The booked call you opened, logged at its own time.
+                </p>
+                <Button size="sm" variant="ghost" className="h-10" onClick={() => setCallId(null)}>
+                  Not this call
+                </Button>
+              </div>
             ) : null}
             {alreadyLogged ? (
               <div className="flex items-center gap-3 rounded-xl border border-border px-3 py-2.5" data-log-already>
@@ -239,7 +364,7 @@ function LogBody({
                 </Button>
               </div>
             ) : null}
-            {call ? null : (
+            {call || req.bookingOnly ? null : (
               <>
                 <Field label="When">
                   <div className="grid grid-cols-[1fr_8rem] gap-2">

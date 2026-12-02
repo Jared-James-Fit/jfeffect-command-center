@@ -15,6 +15,7 @@ import {
   athleteDeck,
   DECK_TEMPLATES,
   deckUpdates,
+  followPlanPrivacy,
   normalizeDeck,
   type Deck,
   type DeckTemplateKey,
@@ -442,7 +443,9 @@ export function recapDraft(x: {
   }>;
 }): GamePlan {
   const base = draftGamePlan(x.agenda, x.decisions, x.commitments);
-  const deck = normalizeDeck(x.deck);
+  // a point the plan made private since the deck was last written never reaches the recap
+  const raw = normalizeDeck(x.deck);
+  const deck = raw ? followPlanPrivacy(raw, x.agenda, new Date().toISOString()) : null;
   if (!deck) return base;
   const stageOfPoint = new Map<string, string>();
   for (const sec of normalizeAgenda(x.agenda)?.sections ?? [])

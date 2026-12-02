@@ -16,9 +16,11 @@
 --   * coach_meeting_settings: each coach's own way of meeting (method, length,
 --     business phone, who calls, location, link, hours, time zone, reminders).
 --   * pt_sessions: the host coach (filled from the assigned coach), how the
---     call happens (meet / phone / in person / custom link), a custom link and
---     who dials; a move or cancel of the booking moves or cancels its meeting
---     at once (a trigger), not at the next refresh.
+--     call happens (meet / phone / in person / custom link), a custom link,
+--     who dials and which Google account holds its event (gcal_account), all
+--     set only by the server or an admin (pt_sessions_host_guard); a move or
+--     cancel of the booking moves or cancels its meeting at once (a trigger),
+--     not at the next refresh, and a cancel undone reopens it.
 --
 -- Clients read none of the new tables. Staff read their own clients' rows
 -- (coached_client_ids()), admins all; every write is the server's.
@@ -174,7 +176,15 @@ ALTER TABLE public.pt_sessions
   ADD COLUMN IF NOT EXISTS host_coach_id uuid,
   ADD COLUMN IF NOT EXISTS meeting_method text,
   ADD COLUMN IF NOT EXISTS join_url text,
-  ADD COLUMN IF NOT EXISTS phone_direction text;
+  ADD COLUMN IF NOT EXISTS phone_direction text,
+  -- which Google account holds the booking's event: 'workspace' (the business
+  -- workspace connector) or 'own:<coaches.id>' (that coach's own Google). NULL
+  -- with a google_event_id is 'workspace' (every event made before this). Only
+  -- the sync (service role) and admins change it (pt_sessions_host_guard).
+  ADD COLUMN IF NOT EXISTS gcal_account text;
+-- a hard-deleted booking's event leaves the account that holds it
+ALTER TABLE public.pt_session_gcal_deletes
+  ADD COLUMN IF NOT EXISTS gcal_account text;
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'pt_sessions_host_coach_fk') THEN
@@ -197,9 +207,27 @@ BEGIN
       ADD CONSTRAINT pt_sessions_phone_direction_check
       CHECK (phone_direction IS NULL OR phone_direction IN ('coach_calls', 'client_calls'));
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'pt_sessions_gcal_account_check') THEN
+    ALTER TABLE public.pt_sessions
+      ADD CONSTRAINT pt_sessions_gcal_account_check
+      CHECK (gcal_account IS NULL OR gcal_account = 'workspace' OR gcal_account ~ '^own:[0-9a-f-]{36}$');
+  END IF;
 END $$;
+
 CREATE INDEX IF NOT EXISTS pt_sessions_host_idx ON public.pt_sessions (host_coach_id, starts_at)
   WHERE host_coach_id IS NOT NULL;
+
+-- a hard-deleted booking's event is queued with the Google account that holds it
+CREATE OR REPLACE FUNCTION public.tg_pt_session_gcal_delete()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public' AS $$
+BEGIN
+  IF OLD.google_event_id IS NOT NULL THEN
+    INSERT INTO public.pt_session_gcal_deletes (google_event_id, google_calendar_id, gcal_account)
+    VALUES (OLD.google_event_id, OLD.google_calendar_id, OLD.gcal_account);
+  END IF;
+  RETURN OLD;
+END;
+$$;
 
 -- a new booking's host is the client's coach unless the booking named one
 -- (every insert path keeps working; nothing existing is rewritten)
@@ -216,11 +244,82 @@ DROP TRIGGER IF EXISTS pt_sessions_host_default ON public.pt_sessions;
 CREATE TRIGGER pt_sessions_host_default BEFORE INSERT ON public.pt_sessions
   FOR EACH ROW EXECUTE FUNCTION public.tg_pt_sessions_host_default();
 
+-- Who hosts a call and how it happens are set only by the server (bookMeeting,
+-- linkGoogleCall, the Google sync: the service role, auth.uid() NULL) or an
+-- admin. The Google sync uses the host's own Google (their OAuth token) for a
+-- call they host, so a coach writing a booking straight through the API (the
+-- old "Coach manage assigned pt_sessions" policy) must never name another
+-- coach as host, nor set the method, link, who dials or the Google account.
+-- A coach's own booking keeps working: no host (filled from the client's
+-- coach, pt_sessions_host_default, which fires first) or themselves, and
+-- moves, cancels and notes never touch these columns.
+CREATE OR REPLACE FUNCTION public.tg_pt_sessions_host_guard()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public' AS $$
+DECLARE
+  uid uuid := (SELECT auth.uid());
+BEGIN
+  IF uid IS NULL OR (SELECT public.has_role(uid, 'admin')) THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.host_coach_id IS NOT NULL
+       AND NEW.host_coach_id IS DISTINCT FROM (SELECT c.assigned_coach_id FROM public.clients c WHERE c.id = NEW.client_id)
+       AND NEW.host_coach_id IS DISTINCT FROM (SELECT public.current_coach_id()) THEN
+      RAISE EXCEPTION 'Only an admin can book a call another coach hosts.'
+        USING ERRCODE = '42501';
+    END IF;
+    IF NEW.meeting_method IS NOT NULL OR NEW.join_url IS NOT NULL
+       OR NEW.phone_direction IS NOT NULL OR NEW.gcal_account IS NOT NULL THEN
+      RAISE EXCEPTION 'How a call happens is set when it''s booked from Meetings.'
+        USING ERRCODE = '42501';
+    END IF;
+  ELSIF NEW.host_coach_id IS DISTINCT FROM OLD.host_coach_id
+     OR NEW.meeting_method IS DISTINCT FROM OLD.meeting_method
+     OR NEW.join_url IS DISTINCT FROM OLD.join_url
+     OR NEW.phone_direction IS DISTINCT FROM OLD.phone_direction
+     OR NEW.gcal_account IS DISTINCT FROM OLD.gcal_account
+     -- an event in a coach's own Google is only ever pointed at by the sync
+     OR (OLD.gcal_account LIKE 'own:%' AND (
+           NEW.google_event_id IS DISTINCT FROM OLD.google_event_id
+        OR NEW.google_calendar_id IS DISTINCT FROM OLD.google_calendar_id)) THEN
+    RAISE EXCEPTION 'Only an admin can change who hosts a call or how it happens.'
+      USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS pt_sessions_host_guard ON public.pt_sessions;
+CREATE TRIGGER pt_sessions_host_guard BEFORE INSERT OR UPDATE ON public.pt_sessions
+  FOR EACH ROW EXECUTE FUNCTION public.tg_pt_sessions_host_guard();
+
 -- a moved or cancelled booking moves or cancels its meeting now (the refresh
--- used to catch it up to 3 hours later); a meeting that's live or done is never touched
+-- used to catch it up to 3 hours later); a meeting that's live or done is never
+-- touched. A cancel undone (back to Scheduled) reopens the meeting it cancelled,
+-- the coach's plan, deck and notes with it, unless another meeting holds the call.
 CREATE OR REPLACE FUNCTION public.tg_pt_sessions_meeting_follow()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public' AS $$
+DECLARE
+  reopen uuid;
 BEGIN
+  IF NEW.status = 'Scheduled' AND OLD.status IN ('Cancelled', 'Rescheduled')
+     AND NOT EXISTS (
+       SELECT 1 FROM public.coaching_sessions
+        WHERE pt_session_id = NEW.id AND status <> 'cancelled') THEN
+    SELECT id INTO reopen
+      FROM public.coaching_sessions
+     WHERE pt_session_id = NEW.id AND status = 'cancelled'
+     ORDER BY updated_at DESC, created_at DESC
+     LIMIT 1;
+    IF reopen IS NOT NULL THEN
+      BEGIN
+        UPDATE public.coaching_sessions
+           SET status = 'ready', scheduled_at = NEW.starts_at, prep_refreshed_at = NULL
+         WHERE id = reopen AND status = 'cancelled';
+      EXCEPTION WHEN unique_violation THEN
+        NULL; -- another meeting took the call meanwhile: the booking still goes back
+      END;
+    END IF;
+  END IF;
   IF NEW.starts_at IS DISTINCT FROM OLD.starts_at THEN
     UPDATE public.coaching_sessions
        SET scheduled_at = NEW.starts_at
@@ -236,18 +335,29 @@ BEGIN
   RETURN NULL;
 END;
 $$;
+-- starts_at is worked out by tg_pt_session_compute_ts (a BEFORE trigger) from the
+-- date, times and zone, which is all a move ever sets; a column list only sees
+-- the columns in the UPDATE, so the inputs are listed too
 DROP TRIGGER IF EXISTS pt_sessions_meeting_follow ON public.pt_sessions;
-CREATE TRIGGER pt_sessions_meeting_follow AFTER UPDATE OF starts_at, status ON public.pt_sessions
+CREATE TRIGGER pt_sessions_meeting_follow
+  AFTER UPDATE OF session_date, start_time, end_time, timezone, starts_at, status ON public.pt_sessions
   FOR EACH ROW EXECUTE FUNCTION public.tg_pt_sessions_meeting_follow();
 
 -- 6. A linked form answered: its link, and the meeting, know at once ----------
 -- The plan itself is refreshed by the server (refreshMeeting merges it, the
 -- coach's edits kept): this only marks the link and wakes the refresh
 -- (prep_refreshed_at = NULL makes coaching_sessions_due() true).
+-- Only a real submit or a change to the answers counts: a coach reviewing it
+-- (pending_review -> reviewed) changes nothing about the meeting. A one-off
+-- answer is claimed only by the send it belongs to, the newest send of that
+-- form at or before it came in (meeting-forms.ts ownerOf), so two meetings
+-- never share one answer; a form the athlete keeps updating (allow_updates)
+-- is one living copy every meeting that asked for it reads.
 CREATE OR REPLACE FUNCTION public.tg_nf_submissions_meeting_forms()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public' AS $$
 DECLARE
   ids uuid[];
+  keeps_updating boolean;
 BEGIN
   IF NEW.submitted_at IS NULL OR NEW.status = 'in_progress' OR NEW.form_id IS NULL THEN
     RETURN NULL;
@@ -255,9 +365,10 @@ BEGIN
   IF TG_OP = 'UPDATE'
      AND NEW.submitted_at IS NOT DISTINCT FROM OLD.submitted_at
      AND NEW.answers_updated_at IS NOT DISTINCT FROM OLD.answers_updated_at
-     AND NEW.status IS NOT DISTINCT FROM OLD.status THEN
+     AND OLD.status IS DISTINCT FROM 'in_progress' THEN
     RETURN NULL;
   END IF;
+  keeps_updating := coalesce((SELECT f.allow_updates FROM public.nf_forms f WHERE f.id = NEW.form_id), false);
   WITH hit AS (
     UPDATE public.coaching_session_forms l
        SET status = CASE WHEN l.status = 'reviewed' AND l.submission_id = NEW.id THEN 'reviewed' ELSE 'submitted' END,
@@ -276,6 +387,16 @@ BEGIN
        AND l.status IN ('sent', 'in_progress', 'submitted', 'reviewed')
        AND (l.submission_id IS NULL OR l.submission_id = NEW.id)
        AND (l.sent_at IS NULL OR l.sent_at <= NEW.submitted_at + interval '1 minute')
+       AND (keeps_updating OR NOT EXISTS (
+             SELECT 1 FROM public.coaching_session_forms o
+              WHERE o.client_id = NEW.client_id
+                AND o.form_id = NEW.form_id
+                AND o.source = 'native'
+                AND o.kind = 'sent'
+                AND o.status <> 'cancelled'
+                AND o.id <> l.id
+                AND o.sent_at <= NEW.submitted_at + interval '1 minute'
+                AND (o.sent_at > l.sent_at OR (o.sent_at = l.sent_at AND o.id < l.id))))
     RETURNING l.session_id
   )
   SELECT array_agg(DISTINCT session_id) INTO ids FROM hit;

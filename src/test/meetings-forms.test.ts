@@ -337,6 +337,15 @@ vi.mock("@/lib/push/push.server", () => ({
 }));
 vi.mock("@/lib/push/app-events.server", () => ({
   notifyAppEvent: async (_a: any, event: string, input: any) => void appEvents.push({ event, input }),
+  // the app's rule, as far as these meetings read it: the client's assigned coach, then every admin
+  staffUserIdsForClient: async (sb: any, clientId: string) => {
+    const ids = new Set<string>();
+    const client = sb.rows("clients").find((c: any) => c.id === clientId);
+    const coach = sb.rows("coaches").find((c: any) => c.id === client?.assigned_coach_id);
+    if (coach?.user_id) ids.add(coach.user_id);
+    for (const r of sb.rows("user_roles")) if (r.role === "admin") ids.add(r.user_id);
+    return [...ids];
+  },
 }));
 vi.mock("@/lib/coaching-sessions/meetings.server", () => ({ coachUserOf: async () => "assigned-coach-user" }));
 
@@ -439,6 +448,39 @@ describe("sending a form from a meeting", () => {
     expect(db.rows("coaching_session_forms")).toHaveLength(0);
     const r = await o.linkMeetingForm(caller(), { sessionId: "meet-A", formId: COMPETITION_PLAN_FORM, send: true });
     expect(r.sent).toBe(true);
+  });
+
+  it("a failed send leaves the assignment as it was: never asked again with no card", async () => {
+    const o = await ops();
+    const failMessages = () => {
+      const orig = db.from.bind(db);
+      (db as any).from = (t: string) => {
+        if (t === "messages") return { insert: () => ({ select: () => ({ single: async () => ({ data: null, error: { message: "boom" } }) }) }) };
+        return orig(t);
+      };
+      return () => void ((db as any).from = orig);
+    };
+    // one already on file: its settings and last send come back (the meeting it named, the question keys it carried)
+    const before = JSON.parse(JSON.stringify(db.rows("nf_assignments")[0]));
+    let restore = failMessages();
+    await expect(o.linkMeetingForm(caller(), { sessionId: "meet-A", formId: COMPETITION_PLAN_FORM, send: true })).rejects.toThrow("boom");
+    restore();
+    expect(db.rows("nf_assignments")).toHaveLength(1);
+    const after = db.rows("nf_assignments")[0];
+    expect(after.settings).toEqual(before.settings);
+    expect(after.settings.session_id).toBeUndefined();
+    expect(after.last_sent_at).toBe(before.last_sent_at);
+    expect(after.last_sent_by ?? null).toBe(before.last_sent_by ?? null);
+    // none on file: the one the send made goes
+    db.rows("nf_assignments").length = 0;
+    restore = failMessages();
+    await expect(o.linkMeetingForm(caller(), { sessionId: "meet-A", formId: COMPETITION_PLAN_FORM, send: true })).rejects.toThrow("boom");
+    restore();
+    expect(db.rows("nf_assignments")).toHaveLength(0);
+    expect(db.rows("coaching_session_forms")).toHaveLength(0);
+    // and a send that goes still writes it
+    await o.linkMeetingForm(caller(), { sessionId: "meet-A", formId: COMPETITION_PLAN_FORM, send: true });
+    expect(db.rows("nf_assignments")[0].settings.session_id).toBe("meet-A");
   });
 });
 
@@ -563,6 +605,29 @@ describe("the coach hears about it once", () => {
     // a draft is never news
     db.rows("nf_submissions").push({ id: "d-1", form_id: COMPETITION_PLAN_FORM, client_id: "client-1", status: "in_progress", created_at: new Date().toISOString() });
     expect((await o.notifyMeetingFormAnswered(db, "d-1")).notified).toEqual([]);
+  });
+
+  it("a meeting's coach who no longer reaches the client isn't told; the generic push tells whoever does", async () => {
+    const o = await ops();
+    await o.linkMeetingForm(caller(), { sessionId: "meet-B", formId: COMPETITION_PLAN_FORM, send: true });
+    // Marc moved to another coach after meet-B was made
+    db.rows("coaches").push({ id: "coach-2", user_id: "coach-2-user" });
+    db.rows("clients")[0].assigned_coach_id = "coach-2";
+    db.rows("nf_submissions").push({ id: "sub-r", form_id: COMPETITION_PLAN_FORM, client_id: "client-1", status: "pending_review", submitted_at: new Date(Date.now() + 1000).toISOString(), created_at: new Date().toISOString() });
+    const r = await o.notifyMeetingFormAnswered(db, "sub-r", { actorUserId: "client-user" });
+    // the meeting still reads the answer; nobody is told from it, so nobody is left out of the generic one
+    expect(r).toEqual({ notified: [], sessions: ["meet-B"] });
+    expect(appEvents).toEqual([]);
+    // an admin's meeting still tells them: an admin reaches every client
+    db.rows("user_roles").push({ user_id: "admin-user", role: "admin" });
+    db.rows("coaching_sessions").find((m) => m.id === "meet-A")!.coach_user_id = "admin-user";
+    // meet-B's send was earlier (never the same millisecond), so the next answer is meet-A's
+    db.rows("coaching_session_forms").find((l) => l.session_id === "meet-B")!.sent_at = hoursFromNow(-1);
+    await o.linkMeetingForm(caller(), { sessionId: "meet-A", formId: COMPETITION_PLAN_FORM, send: true });
+    db.rows("nf_submissions").push({ id: "sub-r2", form_id: COMPETITION_PLAN_FORM, client_id: "client-1", status: "pending_review", submitted_at: new Date(Date.now() + 5000).toISOString(), created_at: new Date(Date.now() + 4000).toISOString() });
+    const r2 = await o.notifyMeetingFormAnswered(db, "sub-r2", { actorUserId: "client-user" });
+    expect(r2).toEqual({ notified: ["admin-user"], sessions: ["meet-A"] });
+    expect(appEvents.map((e) => e.input.recipients)).toEqual([["admin-user"]]);
   });
 });
 

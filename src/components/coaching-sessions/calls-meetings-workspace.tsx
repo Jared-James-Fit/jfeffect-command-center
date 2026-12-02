@@ -53,7 +53,7 @@ import { MeetingSettingsSheet } from "./meeting-settings-sheet";
 import { MeetingFormPicker } from "./meeting-form-picker";
 import { CreatePresentationSheet } from "./create-presentation-sheet";
 import { LogMeetingSheet } from "./log-meeting-sheet";
-import { meetingsWorkspaceKey } from "./keys";
+import { meetingOptionsKey, meetingsKey, meetingsWorkspaceKey, sessionKey } from "./keys";
 
 type Workspace = Awaited<ReturnType<typeof getMeetingsWorkspaceFn>>;
 export type SuggestedItem = Workspace["suggested"][number];
@@ -91,8 +91,8 @@ function useRefreshMeetings() {
     void qc.invalidateQueries({ queryKey: meetingsWorkspaceKey });
     void qc.invalidateQueries({ queryKey: ["meetings-board"] });
     if (clientId) {
-      void qc.invalidateQueries({ queryKey: ["coaching-meetings", clientId] });
-      void qc.invalidateQueries({ queryKey: ["meeting-options", clientId] });
+      void qc.invalidateQueries({ queryKey: meetingsKey(clientId) });
+      void qc.invalidateQueries({ queryKey: meetingOptionsKey(clientId) });
       void qc.invalidateQueries({ queryKey: ["next-meeting", clientId] });
     }
   };
@@ -217,7 +217,6 @@ export function CallsMeetingsWorkspace({
               coach={coach}
               needsLogging={data.needsLogging}
               first={data.history}
-              stamp={q.dataUpdatedAt}
               onLog={(h) => setLog({ clientId: h.clientId, clientName: h.name, ptSessionId: h.ptSessionId ?? undefined })}
               onLogNew={() => setLog({})}
             />
@@ -498,18 +497,54 @@ export function SuggestionRow({
   );
 }
 
+/**
+ * Send a suggestion's form: its meeting made (or reused), the form linked and sent, then every list
+ * that shows that meeting read again. Preparing it starts a refresh of its own, but the link is
+ * written after that refresh began reading, so the lists are read again once it's there (also when
+ * sending fails part way, since the link may already be on file).
+ */
+export async function sendSuggestionForm(
+  deps: {
+    prepare: (s: SuggestedItem) => Promise<string | null | undefined>;
+    link: (a: { data: { sessionId: string; formId: string; send: true } }) => Promise<unknown>;
+    refresh: (clientId: string, sessionId: string) => void;
+  },
+  suggestion: SuggestedItem,
+  formId: string,
+) {
+  const sessionId = await deps.prepare(suggestion);
+  if (!sessionId) throw new Error("Couldn't make its meeting");
+  try {
+    await deps.link({ data: { sessionId, formId, send: true } });
+  } finally {
+    deps.refresh(suggestion.clientId, sessionId);
+  }
+  return sessionId;
+}
+
 /** Send the suggested form (or another) for a suggestion: its meeting is made (or reused) to follow the answers. */
 export function SendFormSheet({ suggestion, onClose }: { suggestion: SuggestedItem | null; onClose: () => void }) {
   const link = useServerFn(linkMeetingFormFn);
   const act = useDecideSuggestion();
+  const refresh = useRefreshMeetings();
+  const qc = useQueryClient();
   const [formId, setFormId] = useState<string | null>(null);
   useEffect(() => setFormId(suggestion?.formId ?? null), [suggestion?.id, suggestion?.formId]);
   const send = useSingleFlight(async () => {
     if (!suggestion || !formId) return;
     try {
-      const sessionId = await act.prepare(suggestion);
-      if (!sessionId) throw new Error("Couldn't make its meeting");
-      await link({ data: { sessionId, formId, send: true } });
+      await sendSuggestionForm(
+        {
+          prepare: act.prepare,
+          link,
+          refresh: (clientId, sessionId) => {
+            refresh(clientId);
+            void qc.invalidateQueries({ queryKey: sessionKey(sessionId) });
+          },
+        },
+        suggestion,
+        formId,
+      );
       toast.success("Form sent");
       onClose();
     } catch (e: any) {
@@ -666,29 +701,42 @@ function PresentationsTab({ items, onCreate, onBook }: { items: PresentationItem
 /* ------------------------------------------------------------------ */
 /* History                                                             */
 
+/**
+ * What the older pages hang off: whose meetings, and the first page as it reads (its meetings and
+ * where the next page starts). Only a change here starts the list over, never a background read
+ * that comes back the same, so pages loaded with Show older meetings stay while the coach reads.
+ */
+export function historyResetKey(
+  coach: string | null,
+  first: { items: Array<{ key: string }>; nextCursor: string | null },
+) {
+  return [coach ?? "mine", first.nextCursor ?? "", first.items.map((i) => i.key).join(",")].join(
+    "|",
+  );
+}
+
 function HistoryTab({
   coach,
   needsLogging,
   first,
-  stamp,
   onLog,
   onLogNew,
 }: {
   coach: string | null;
   needsLogging: HistoryItem[];
   first: { items: HistoryItem[]; nextCursor: string | null };
-  stamp: number;
   onLog: (h: HistoryItem) => void;
   onLogNew: () => void;
 }) {
   const readMore = useServerFn(getMeetingsHistoryFn);
   const [more, setMore] = useState<HistoryItem[]>([]);
   const [cursor, setCursor] = useState<string | null>(first.nextCursor);
-  // a fresh read starts the list over
+  const resetKey = historyResetKey(coach, first);
+  // a first page that changed (or another coach's meetings) starts the list over
   useEffect(() => {
     setMore([]);
     setCursor(first.nextCursor);
-  }, [stamp, first.nextCursor]);
+  }, [resetKey, first.nextCursor]);
   const load = useSingleFlight(async () => {
     if (!cursor) return;
     try {

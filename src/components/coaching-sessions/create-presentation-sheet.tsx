@@ -148,6 +148,15 @@ export function eventLine(e: SessionEvent) {
 
 const LENGTHS = [10, 15, 20, 30, 45, 60] as const;
 
+/** The longest title a meeting takes (prepareSession's customTitle); "Something else" is held to it. */
+export const CUSTOM_PURPOSE_MAX = 160;
+
+/** The title a presentation is made with: its event's (none here), else what it's for, always one the server takes. */
+export function presentationTitle(purposeLabel: string, hasEvent: boolean): string | null {
+  if (hasEvent) return null;
+  return purposeLabel.trim().slice(0, CUSTOM_PURPOSE_MAX).trim() || "General meeting";
+}
+
 /* ------------------------------------------------------------------ */
 
 export function CreatePresentationSheet({
@@ -225,7 +234,7 @@ function CreateBody({
         data: {
           clientId: client.id,
           eventKey: event?.key ?? null,
-          customTitle: event ? null : purposeLabel || "General meeting",
+          customTitle: presentationTitle(purposeLabel, !!event),
           format: minutes <= 10 ? "touch_base" : "call",
           minutes,
           coachNotes: notes.trim() || null,
@@ -299,7 +308,14 @@ function CreateBody({
                 </button>
               </div>
               {purpose === "custom" ? (
-                <Input autoFocus value={custom} onChange={(e) => setCustom(e.target.value.slice(0, 200))} placeholder="What the meeting is for" className="h-11 text-[16px]" />
+                <Input
+                  autoFocus
+                  value={custom}
+                  maxLength={CUSTOM_PURPOSE_MAX}
+                  onChange={(e) => setCustom(e.target.value.slice(0, CUSTOM_PURPOSE_MAX))}
+                  placeholder="What the meeting is for"
+                  className="h-11 text-[16px]"
+                />
               ) : null}
             </Field>
             <Field label="Slides" hint={template ? undefined : "Follows what it's for. Pick another to start from it."}>

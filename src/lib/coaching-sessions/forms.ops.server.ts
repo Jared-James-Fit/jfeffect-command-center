@@ -565,12 +565,22 @@ export async function linkMeetingForm(
   }
   const linkId = (claimed as any).id as string;
   let messageId: string | null = null;
+  // the assignment as it was, so a send that never reached them leaves it exactly so
+  const { data: asgBefore, error: asgErr } = await sb
+    .from("nf_assignments")
+    .select("settings, last_sent_at, last_sent_by")
+    .eq("form_id", f.id)
+    .eq("client_id", s.client_id)
+    .maybeSingle();
+  let asgWritten = false;
   try {
+    if (asgErr) throw new Error(asgErr.message);
     if (!f.active) {
       const { error } = await sb.from("nf_forms").update({ active: true }).eq("id", f.id);
       if (error) throw new Error(error.message);
     }
     await upsertAssignment(sb, { form: f, clientId: s.client_id, sessionId: s.id, userId, now });
+    asgWritten = true;
     const body = note || SEND_BODY(f.title);
     const { data: msg, error } = await sb
       .from("messages")
@@ -599,8 +609,9 @@ export async function linkMeetingForm(
     if (error) throw new Error(error.message);
     messageId = (msg as any).id;
   } catch (e) {
-    // nothing reached them: the claim is given back so a retry sends
+    // nothing reached them: the claim is given back so a retry sends, and the assignment put back
     await sb.from("coaching_session_forms").delete().eq("id", linkId).is("message_id", null);
+    if (asgWritten) await restoreAssignment(sb, { formId: f.id, clientId: s.client_id, sentAt: now, before: (asgBefore as any) ?? null });
     throw e;
   }
   await sb.from("coaching_session_forms").update({ message_id: messageId }).eq("id", linkId);
@@ -662,6 +673,32 @@ async function upsertAssignment(sb: Db, x: { form: any; clientId: string; sessio
     .from("nf_assignments")
     .upsert({ form_id: form.id, client_id: clientId, last_sent_by: x.userId, last_sent_at: now, settings }, { onConflict: "form_id,client_id" });
   if (error) throw new Error(error.message);
+}
+
+/**
+ * A send that failed after its assignment was written puts it back: the row
+ * it made goes, or the settings and last send it replaced come back, only
+ * while it's still this send's (a later send is never undone). The database
+ * stamps updated_at on any update, so that one moves. Never throws.
+ */
+async function restoreAssignment(
+  sb: Db,
+  x: { formId: string; clientId: string; sentAt: string; before: { settings: unknown; last_sent_at: string | null; last_sent_by: string | null } | null },
+) {
+  try {
+    const mine = () => sb.from("nf_assignments");
+    if (!x.before) {
+      await mine().delete().eq("form_id", x.formId).eq("client_id", x.clientId).eq("last_sent_at", x.sentAt);
+      return;
+    }
+    await mine()
+      .update({ settings: x.before.settings ?? {}, last_sent_at: x.before.last_sent_at ?? null, last_sent_by: x.before.last_sent_by ?? null })
+      .eq("form_id", x.formId)
+      .eq("client_id", x.clientId)
+      .eq("last_sent_at", x.sentAt);
+  } catch (e) {
+    console.warn("[meeting-forms] assignment not put back", x.formId, e);
+  }
 }
 
 /** A form already out with them (or answered) followed for the meeting without a second card. */
@@ -1066,7 +1103,9 @@ export async function notifyMeetingFormAnswered(
     const { data: sessions } = await sb.from("coaching_sessions").select("*").in("id", ids).in("status", ["preparing", "ready", "live"]);
     const notified = new Set<string>();
     const touched: string[] = [];
-    const { notifyAppEvent } = await import("@/lib/push/app-events.server");
+    const { notifyAppEvent, staffUserIdsForClient } = await import("@/lib/push/app-events.server");
+    // who still reaches the client now (their coach, the admins, a handler): read once, only if someone's told
+    const reachOf = new Map<string, Set<string>>();
     for (const s of (sessions ?? []) as any[]) {
       const { links } = await syncMeetingForms(sb, s);
       const won = links.filter((l) => l.kind === "sent" && l.submissionId === (sub as any).id && (l.status === "submitted" || l.status === "reviewed"));
@@ -1075,6 +1114,10 @@ export async function notifyMeetingFormAnswered(
       if (opts.push === false) continue;
       const coach = await meetingCoachUser(sb, s);
       if (!coach || coach === opts.actorUserId) continue;
+      // the meeting's coach no longer reaching them (reassigned, access ended) hears nothing: the
+      // generic push goes to whoever does, since only those told here are left out of it
+      if (!reachOf.has(s.client_id)) reachOf.set(s.client_id, new Set(await staffUserIdsForClient(sb, s.client_id)));
+      if (!reachOf.get(s.client_id)!.has(coach)) continue;
       for (const l of won) {
         await notifyAppEvent(sb, "meeting_form_answered", {
           clientId: s.client_id,

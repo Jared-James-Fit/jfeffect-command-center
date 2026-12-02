@@ -2,9 +2,15 @@
  * The meeting's presentation, on the command centre (Dec 2 2026): how many
  * slides it has (and how many show), whether the plan has updates for slides
  * the coach edited, the first slide as a picture, and the two things to do
- * with it: edit it, or present it (opens the shared screen in its own window
- * and starts the meeting, like the command centre's own Present).
+ * with it: edit it, or present it (the command centre's own Present when it
+ * passes one, which also moves it to Connect; else this card opens the shared
+ * screen in its own window and starts the meeting).
+ *
+ * Presenting stores the deck first when it isn't on file yet (the shared
+ * screen reads a stored deck only, else the plan's own slides), so what's
+ * shared is always the slides the coach sees here and in the editor.
  */
+import { useCallback } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -12,27 +18,87 @@ import { toast } from "sonner";
 import { MonitorPlay, Pencil, Presentation, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { getDeckFn } from "@/lib/coaching-sessions/deck.functions";
+import { getDeckFn, updateDeckFn } from "@/lib/coaching-sessions/deck.functions";
 import { updateSessionFn } from "@/lib/coaching-sessions/sessions.functions";
 import { DECK_TEMPLATES, type Deck, type MeetingFormSummary } from "@/lib/coaching-sessions/deck";
 import { useSingleFlight } from "@/hooks/use-load-phase";
-import { deckKey } from "./deck-state";
+import { announceDeckChange, deckKey } from "./deck-state";
 import { SlideThumb, canvasOf } from "./slide-canvas";
 import { sessionKey } from "./keys";
 
-export function DeckSummaryCard({ sessionId }: { sessionId: string }) {
+/**
+ * Store the deck the coach is looking at before anything reads the shared
+ * screen: the first edit stores it (an op that changes nothing, so a deck
+ * already on file is left exactly as it is). Until it's on file the shared
+ * screen and the script window read the plan's own slides, not this deck.
+ * True once it's on file.
+ */
+export function useEnsureDeckStored(sessionId: string) {
+  const qc = useQueryClient();
+  const save = useServerFn(updateDeckFn);
+  return useCallback(async (): Promise<boolean> => {
+    if ((qc.getQueryData(deckKey(sessionId)) as { stored?: boolean } | undefined)?.stored) return true;
+    try {
+      const r = (await save({ data: { sessionId, ops: [{ op: "meta" }] } })) as { deck?: Deck | null } | null;
+      qc.setQueryData(deckKey(sessionId), (old: any) => (old ? { ...old, ...(r?.deck ? { deck: r.deck } : {}), stored: true } : old));
+      // and read again (a read that started before it was stored would otherwise land with the plan's deck)
+      void qc.invalidateQueries({ queryKey: deckKey(sessionId) });
+      void qc.invalidateQueries({ queryKey: ["coaching-presentation", sessionId] });
+      // an open script window or shared screen reads the deck again (it was reading the plan's slides)
+      announceDeckChange(sessionId);
+      return true;
+    } catch (e) {
+      toast.error((e as Error)?.message ? `Couldn't save your slides: ${(e as Error).message}` : "Couldn't save your slides");
+      return false;
+    }
+  }, [qc, save, sessionId]);
+}
+
+const SLIDES_BLOCKED = "Your browser blocked the slides window. Allow pop-ups for jfeffect.com and try again.";
+
+/**
+ * Open the shared screen in its own window with the slides the coach
+ * prepared. The window opens inside the tap (so a pop-up blocker lets it
+ * through) and loads the screen only once the deck is on file. `inTab` goes
+ * there in this tab when the window was blocked; `onOpen` runs as soon as it
+ * opened (starting the meeting doesn't wait on the slides). False when it
+ * was blocked and nothing opened.
+ */
+export function usePresentWindow(sessionId: string) {
+  const ensureStored = useEnsureDeckStored(sessionId);
+  return useCallback(
+    async (opts: { beforeStore?: () => Promise<unknown>; onOpen?: () => void; inTab?: boolean } = {}): Promise<boolean> => {
+      const url = `/admin/meetings/${sessionId}/present`;
+      const w = window.open("", `jf-present-${sessionId}`);
+      if (!w && !opts.inTab) {
+        toast.error(SLIDES_BLOCKED);
+        return false;
+      }
+      if (w) w.opener = null;
+      opts.onOpen?.();
+      await opts.beforeStore?.();
+      // a deck that couldn't be saved still opens (the screen then shows the plan's slides): the meeting goes ahead
+      await ensureStored();
+      if (w) w.location.replace(url);
+      else window.location.assign(url);
+      return true;
+    },
+    [ensureStored, sessionId],
+  );
+}
+
+export function DeckSummaryCard({ sessionId, onPresent }: { sessionId: string; onPresent?: () => Promise<unknown> | void }) {
   const qc = useQueryClient();
   const read = useServerFn(getDeckFn);
   const q = useQuery({ queryKey: deckKey(sessionId), queryFn: () => read({ data: { sessionId } }), staleTime: 60_000 });
   const updateSession = useServerFn(updateSessionFn);
+  const openPresent = usePresentWindow(sessionId);
   const present = useSingleFlight(async () => {
-    const url = `/admin/meetings/${sessionId}/present`;
-    const w = window.open(url, `jf-present-${sessionId}`);
-    if (w) w.opener = null;
-    else {
-      toast.error("Your browser blocked the slides window. Allow pop-ups for jfeffect.com and try again.");
+    if (onPresent) {
+      await onPresent();
       return;
     }
+    if (!(await openPresent())) return;
     const status = q.data?.session.status;
     if (status === "ready" || status === "preparing") {
       try {

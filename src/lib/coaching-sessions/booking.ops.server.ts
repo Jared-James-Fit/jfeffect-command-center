@@ -276,9 +276,26 @@ export async function getBookingOptions(c: Caller, data: { clientId: string; hos
 
 /* ─────────────────────────────── Linking a meeting to a booking ─────────────────────────────── */
 
-/** A meeting the coach never touched (built by itself for a booking): safe to step aside for theirs. */
+/**
+ * A meeting the coach never touched (built by itself for a booking): safe to step aside for theirs.
+ * One that already asked the client something (its pre-call questions, any form on it) isn't: their
+ * answers belong to it, so it stays and the link is refused.
+ */
 const untouched = (m: any) =>
-  !!m.auto_prepared && !m.coach_reviewed_at && !m.deck && !m.coach_notes?.trim() && OPEN.has(m.status) && !(m.live && Object.keys(m.live).some((k) => k !== "key"));
+  !!m.auto_prepared &&
+  !m.coach_reviewed_at &&
+  !m.deck &&
+  !m.coach_notes?.trim() &&
+  !m.questionnaire?.sent_at &&
+  OPEN.has(m.status) &&
+  !(m.live && Object.keys(m.live).some((k) => k !== "key"));
+
+/** Forms on a meeting (sent, or answers on file linked), never counting removed ones. */
+async function hasForms(sb: Db, sessionId: string): Promise<boolean> {
+  const { count, error } = await sb.from("coaching_session_forms").select("id", { count: "exact", head: true }).eq("session_id", sessionId).neq("status", "cancelled");
+  if (error) throw new Error(error.message);
+  return (count ?? 0) > 0;
+}
 
 /**
  * Put a meeting on a booking (server side, after the caller was checked): an
@@ -299,6 +316,7 @@ async function linkBookingRow(sb: Db, x: { sessionId: string; pt: any; userId: s
     for (const h of (holders ?? []) as any[]) {
       if (h.id === m.id) continue;
       if (!untouched(h)) throw new Error("That call already has its own meeting. Open it instead.");
+      if (await hasForms(sb, h.id)) throw new Error("That call already has its own meeting, with forms on it. Open it instead.");
       await sb.from("coaching_sessions").update({ status: "cancelled" }).eq("id", h.id).in("status", ["ready", "preparing"]);
       await logSessionEvent(sb, { sessionId: h.id, clientId: h.client_id, actorId: x.userId, actor: "coach", action: "replaced_by_meeting", detail: { by: m.id, pt_session_id: x.pt.id } });
     }
@@ -506,8 +524,25 @@ export async function bookMeeting(c: Caller, data: BookMeetingInput): Promise<Bo
   if (data.sessionId) {
     const { data: s } = await sb.from("coaching_sessions").select("id, client_id, status, pt_session_id").eq("id", data.sessionId).maybeSingle();
     if (!s || (s as any).client_id !== data.clientId) throw new Error("That meeting isn't this client's.");
+    if ((s as any).pt_session_id) {
+      // a retry of this very booking (its answer lost, a card run again): the call it's already on, never an error
+      const { data: on } = await sb
+        .from("pt_sessions")
+        .select("id, client_id, booking_card_id, session_date, start_time, status, starts_at, meeting_method")
+        .eq("id", (s as any).pt_session_id)
+        .maybeSingle();
+      const pt = on as any;
+      const same =
+        !!pt &&
+        pt.client_id === data.clientId &&
+        pt.booking_card_id === card.id &&
+        pt.session_date === data.date &&
+        String(pt.start_time ?? "").slice(0, 5) === data.startTime &&
+        pt.status === "Scheduled";
+      if (same) return resultFor(sb, pt, { existing: true, method: (pt.meeting_method as MeetingMethod) ?? method, timezone: tz, formId: data.formId, notes });
+      throw new Error("That meeting is already booked.");
+    }
     if (!OPEN.has((s as any).status)) throw new Error("That meeting is over, so it can't be booked.");
-    if ((s as any).pt_session_id) throw new Error("That meeting is already booked.");
   }
   if (data.suggestionId) {
     const { data: sug } = await sb.from("meeting_suggestions").select("id, client_id").eq("id", data.suggestionId).maybeSingle();
