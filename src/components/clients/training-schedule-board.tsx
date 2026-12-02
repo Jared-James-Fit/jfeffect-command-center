@@ -849,7 +849,7 @@ export function ChangeBlockDatesDialog({
           <Button variant="outline" className="min-h-[44px]" onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button
             className="min-h-[44px]"
-            disabled={busy || !start || !effectiveEnd || effectiveEnd < start}
+            disabled={busy || !start || !effectiveEnd || effectiveEnd < start || (start === originalStart && effectiveEnd === originalEnd)}
             onClick={async () => {
               setBusy(true);
               try {
