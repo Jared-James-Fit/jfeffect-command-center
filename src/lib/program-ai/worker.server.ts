@@ -14,6 +14,7 @@ import { planningRefs } from "@/lib/strength-intel/planning";
 import { strengthText } from "@/lib/strength-intel/describe";
 import { programGuideText } from "./program-guide";
 import { buildBrief, setupText } from "@/lib/program-intel/brief";
+import { editorHistory } from "./editor-history";
 import { buildGeneratorIntel } from "@/lib/program-intel/intelligence";
 import { loadIntelRecords } from "@/lib/program-intel/load";
 import { findConflicts } from "@/lib/program-intel/recommend";
@@ -27,7 +28,7 @@ import type { CatalogExercise, ProgramSnapshot } from "./types";
 type Db = any;
 const STALE_RUN_MS = 6 * 60_000;
 const MAX_ATTEMPTS = 3;
-/** The athlete's brief: the full history unless it's larger (then summarized and said so). */
+/** Editor history budget: deterministic summaries plus relevant complete workouts. */
 const BRIEF_CHARS = 170_000;
 /** At most this many model calls per turn (the first, then a fix round), and no fix round once a turn has run this long. */
 const MAX_CALLS = 2;
@@ -136,9 +137,13 @@ async function athleteBrief(admin: Db, clientId: string): Promise<{ text: string
   // the one strength read in words (never a number of the brief's own); a read that fails never stops a turn
   const strengthRead = await fetchStrengthIntel(admin, clientId).catch(() => null);
   const strength = strengthRead ? strengthText(strengthRead, intel.ctx.unit, rec.maxes as any[]) || null : null;
-  const b = buildBrief(intel, { setup, edited: [], conflicts, redistribution: null, budgetChars: BRIEF_CHARS, exclude: ["setup", "requirements"], strength });
+  const b = buildBrief(intel, { setup, edited: [], conflicts, redistribution: null, budgetChars: BRIEF_CHARS, exclude: ["setup", "requirements", "log", "earlier"], strength });
   const flags = conflicts.length ? `\n\n## Things the data flags\n${conflicts.map((c: any) => `- [${c.severity}] ${c.title}. ${c.detail}`).join("\n")}` : "";
-  const text = `${b.text}${flags}\n\n## What the data recommends for their training (a reference, not a requirement)\n${setupText(setup)}`;
+  const core = `${b.text}${flags}\n\n## What the data recommends for their training (a reference, not a requirement)\n${setupText(setup)}`;
+  const painDates = intel.ctx.injuries.painReports.flatMap(p => p.date ? [p.date] : []);
+  const focused = editorHistory(intel.history, intel.ctx.today, painDates, BRIEF_CHARS - core.length - 2);
+  const text = `${core}\n\n${focused.text}`;
+  const briefWarnings = [...b.warnings.filter(w => !w.startsWith("The brief is ")), ...(text.length > BRIEF_CHARS ? ["Essential athlete context and measured summaries exceed the editor budget; no further raw history was added beyond the available space."] : [])];
   const maxLifts = intel.history.lifts.filter((l: any) => l.maxOnFileKg != null).map((l: any) => String(l.lift).toLowerCase());
   // what a % of Est. 1RM or of their competition PR can read (the logger's own references)
   const refs = strengthRead ? planningRefs(strengthRead) : null;
@@ -153,7 +158,7 @@ async function athleteBrief(admin: Db, clientId: string): Promise<{ text: string
   for (const p of intel.development.progression) if (p.exerciseId) signals.set(p.exerciseId, { decision: p.decision, why: p.why, lastKg: p.lastKg, pain: p.pain });
   // the brief writes every load in this unit (context.ts), so the program it's read beside must too
   const unit: "kg" | "lb" = rec.client.preferred_weight_unit === "kg" ? "kg" : "lb";
-  return { text, unit, maxSessionMinutes: setup.maxSessionMinutes ?? null, maxLifts, pctRefs, warnings: b.warnings, chars: text.length, signals, missing: intel.development.missing, equipment: setup.equipment, hasRestrictions: setup.restrictions.length > 0 };
+  return { text, unit, maxSessionMinutes: setup.maxSessionMinutes ?? null, maxLifts, pctRefs, warnings: briefWarnings, chars: text.length, signals, missing: intel.development.missing, equipment: setup.equipment, hasRestrictions: setup.restrictions.length > 0 };
 }
 
 function ctxFrom(catalog: CatalogExercise[], extra: Map<string, CatalogExercise> = new Map()): EngineCtx {
