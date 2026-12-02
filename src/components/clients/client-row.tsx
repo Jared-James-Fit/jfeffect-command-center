@@ -15,7 +15,7 @@ import { adminRemindAgreement } from "@/lib/coaching-agreement.functions";
 import type { DirectoryRow } from "@/lib/clients-directory.functions";
 import { format, parseISO, differenceInDays } from "date-fns";
 import { ClientMoreMenu } from "./quick-actions";
-import { ChangePlanSheet } from "@/components/admin/intel/change-plan-sheet";
+import { ChangeServiceSheet } from "./change-service-sheet";
 import { ClientQuickSheet, type QuickPanelKind } from "./client-quick-sheet";
 import { AssignProgramDialog } from "./assign-program-dialog";
 import { useAuth } from "@/lib/auth";
@@ -97,6 +97,8 @@ function ChipActions({
             return <RemindButton key={a} r={r} primary={i === 0} close={close} />;
           case "billing":
             return <ClientNameLink key={a} clientId={r.id} tab="billing" className={cls} onClick={close}>Open billing</ClientNameLink>;
+          case "setup":
+            return <ClientNameLink key={a} clientId={r.id} tab="summary" className={cls} onClick={close}>Open setup checklist</ClientNameLink>;
           case "profile":
             return <ClientNameLink key={a} clientId={r.id} className={cls} onClick={close}>Open profile</ClientNameLink>;
           case "agreement":
@@ -186,13 +188,13 @@ export function ClientRow({
 }) {
   const { primary, more } = rowStatusSummary(r);
   const meta = rowMetaLine(r, { showCoach, primary });
-  const { role } = useAuth();
+  const { role, viewOnly } = useAuth();
   const isAdmin = role === "admin";
   const pov = useEnterClientPov();
   const enterPov = () => pov.enter(r.id, { fallbackName: r.full_name });
   // The workout quick view (a drawer over the list), or without one client view straight onto
   // today's workout as the client sees it. Only with a program to open.
-  const canOpenWorkout = pov.canPov && !!(r.block_id || r.next_block_id);
+  const canOpenWorkout = r.service_kind !== "nutrition" && pov.canPov && !!(r.block_id || r.next_block_id);
   const openWorkout = () => (onQuickView ? onQuickView(r) : pov.enter(r.id, { to: clientWorkoutHref(), fallbackName: r.full_name }));
   const who = r.full_name ?? "the client";
   const [sheet, setSheet] = useState<QuickPanelKind | null>(null);
@@ -295,7 +297,7 @@ export function ClientRow({
           onArchive={onArchive}
           onAssignProgram={openAssign}
           onOpenPanel={setSheet}
-          onChangePlan={isAdmin ? () => setPlanOpen(true) : undefined}
+          onChangePlan={isAdmin && !viewOnly ? () => setPlanOpen(true) : undefined}
           trigger={
             <Button variant="ghost" size="icon" className="h-10 w-10 shrink-0" aria-label="More client actions">
               <MoreHorizontal className="h-4 w-4" />
@@ -306,7 +308,7 @@ export function ClientRow({
 
       <ClientQuickSheet kind={sheet} clientId={r.id} clientName={r.full_name} onClose={() => setSheet(null)} />
       <AssignProgramDialog open={assignOpen} onOpenChange={setAssignOpen} clientId={r.id} clientName={r.full_name} />
-      {isAdmin && planOpen && <ChangePlanSheet clientId={r.id} open={planOpen} onOpenChange={setPlanOpen} />}
+      {isAdmin && !viewOnly && planOpen && <ChangeServiceSheet clientId={r.id} clientName={r.full_name} open={planOpen} onOpenChange={setPlanOpen} />}
     </li>
   );
 }

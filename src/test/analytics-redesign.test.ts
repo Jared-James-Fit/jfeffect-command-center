@@ -1,3 +1,5 @@
+import { marksAt, type BodyMark } from "@/lib/body3d/paint";
+import { atlasView } from "@/lib/pain/anatomy/atlas";
 /**
  * Training analytics redesign, Nov 23 2026: every set counted with its
  * confidence, a line that never draws a light week as strength lost, the
@@ -31,7 +33,7 @@ import {
   meetCompositions,
   shareContext,
 } from "@/lib/analytics/sbd-composition";
-import { buildMuscleRead, musclesNamed, muscleRoles } from "@/lib/analytics/muscle-read";
+import { buildMuscleRead, musclesNamed, muscleRoles, compareMuscleWindows } from "@/lib/analytics/muscle-read";
 import { recoveryPatterns } from "@/lib/analytics/recovery-intel";
 import { pickObservation, type ObservationInput } from "@/lib/analytics/performance-observation";
 import { blockRows, defaultBlockType } from "@/lib/analytics/block-comparison";
@@ -316,6 +318,7 @@ describe("the performance calendar", () => {
   it("totals the span: trained, planned done, longest weekly streak", () => {
     const t = calendarTotals(days);
     expect(t.trained).toBe(3);
+    expect(t.plannedDone).toBe(days.filter(d=>d.plannedWorkouts>0&&(d.state==="done"||d.state==="partial")).length);
     expect(t.missed).toBe(1);
     expect(t.bestStreak).toBeGreaterThanOrEqual(1);
   });
@@ -495,6 +498,28 @@ describe("SBD workload", () => {
       today: "2026-11-20",
     });
     expect(p[0].prescribed?.squat).toBe(4);
+  });
+  it("excludes future and incomplete weeks without hiding planned buckets", () => {
+    const logged = ["2026-11-02", "2026-11-09", "2026-11-16", "2026-11-23", "2026-11-30"].map(
+      (day) => ls(day, "Competition Squat", "squat", true, 400, 3),
+    );
+    const input = {
+      sets: logged,
+      metric: "sets" as const,
+      scope: "comp" as const,
+      grain: "week" as const,
+      start: "2026-11-02",
+      end: "2026-12-06",
+      today: "2026-11-26",
+    };
+    const buckets = buildWorkload(input);
+    expect(buckets).toHaveLength(5);
+    expect(buckets[3].current).toBe(true);
+    expect(buckets[4].future).toBe(true);
+    expect(buckets[4].values.squat).toBeNull();
+    expect(workloadShifts(buckets, ["squat"])[0].pct).toBe(0);
+    const tooEarly = buildWorkload({ ...input, start: "2026-11-15" });
+    expect(workloadShifts(tooEarly, ["squat"])).toEqual([]);
   });
   it("shifts compare the last third with the first third of finished buckets", () => {
     const many = [0, 7, 14, 21, 28, 35].flatMap((d, i) =>
@@ -877,5 +902,35 @@ describe("the 3D body", () => {
     expect(new Set(Object.values(SITE_MUSCLE)).size).toBe(16);
     expect(muscleOfSite("vmo")).toBe("Quads");
     expect(muscleOfSite("kneecap")).toBeNull();
+  });
+});
+
+describe("historical muscle maps", () => {
+  it("compares equal elapsed periods, excluding future or extra days", () => {
+    const a={start:"2026-11-01",end:"2026-11-07"},b={start:"2026-10-01",end:"2026-10-14"};
+    const history=[ls("2026-11-01","Competition Bench","bench",true,200,3),ls("2026-11-03","Competition Bench","bench",true,200,3),ls("2026-10-01","Competition Bench","bench",true,200,3),ls("2026-10-10","Competition Bench","bench",true,200,3)];
+    const read=buildMuscleRead({muscles:[],sets:history,history,weeks:1,partial:false,profile:"powerlifting",start:a.start,end:a.end,coached:false,today:a.end});
+    const mapped=compareMuscleWindows(read,history,a,b,0.5);
+    const chest=mapped.rows.find(r=>r.muscle==="Chest")!;
+    expect(chest.period.total).toBe(2);
+    expect(chest.period.before?.total).toBe(1);
+    expect(chest.period.changePct).toBe(100);
+    expect(compareMuscleWindows(read,history,a,{start:"2026-09-01",end:"2026-09-07"},0.5).rows.find(r=>r.muscle==="Chest")?.period.before).toBeNull();
+  });
+});
+
+describe("interactive recovery map",()=>{
+  it("only selects actual reported places, including non-muscle regions",()=>{
+    const head=atlasView("front","R").parts.find(p=>p.region==="head"&&!!p.site&&!p.deep);
+    expect(head).toBeDefined();
+    if(!head || !head.region)throw new Error("Missing head atlas part or region");
+    const mark:BodyMark={region:head.region,site:head.site,side:head.side==="L"||head.side==="R"?head.side:null,tone:"general"};
+    const matches:BodyMark[][]=[];
+    for(let x=head.box.x;x<=head.box.x+head.box.w;x+=Math.max(1,head.box.w/10)){
+      for(let y=head.box.y;y<=head.box.y+head.box.h;y+=Math.max(1,head.box.h/10))matches.push(marksAt("front",x,y,[mark]));
+    }
+    expect(matches.some(ms=>ms.includes(mark))).toBe(true);
+    expect(marksAt("front",-100,-100,[mark])).toEqual([]);
+    expect(marksAt("front",200,200,[])).toEqual([]);
   });
 });

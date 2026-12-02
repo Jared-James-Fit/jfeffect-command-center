@@ -9,13 +9,16 @@
  * (`?assessment=`).
  */
 import { useState } from "react";
+import { PlanEventTimeline, planEventsKey } from "@/components/clients/plan-event-timeline";
+import { handOffToCleo } from "@/lib/cleo-handoff";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { CalendarClock, ChevronRight, Pencil, Plus, Trophy } from "lucide-react";
+import { CalendarClock, Check, ChevronDown, ChevronRight, Pencil, Plus, Trophy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { EmptyState, ErrorState } from "@/components/loading";
 import { CleoAvatar } from "@/components/summer/cleo-avatar";
 import {
@@ -83,7 +86,7 @@ const MORE = [
   ["attempts", "Cleo's attempts"],
   ["warmups", "Cleo's warm-ups"],
   ["gameday", "Meet day"],
-  ["resources", "Resources"],
+  ["resources", "Files & resources"],
   ["history", "History"],
 ] as const;
 type Section = (typeof SECTIONS)[number][0] | (typeof MORE)[number][0];
@@ -156,6 +159,7 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
   // a competition's target and date are also the goal ledger's (sync triggers): the Goals card reads again
   const invalidate = () => {
     void qc.invalidateQueries({ queryKey: ["competition-workspace", clientId] });
+    void qc.invalidateQueries({ queryKey: planEventsKey(clientId) });
     void qc.invalidateQueries({ queryKey: ["client-goals", clientId] });
   };
   const saveSchedule = useServerFn(saveScheduleFn);
@@ -280,6 +284,7 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
         selected={comp}
         brief={brief}
         onPick={(id) => {
+          setAssessmentId(null);
           setCompetitionId(id);
           setSection("overview");
         }}
@@ -369,6 +374,9 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
         </p>
       ) : null}
 
+      {section === "overview" || section === "resources" ? (
+        <AthleteIntelCard key={comp.id} clientId={clientId} competitionId={comp.id} athleteFirst={sel.prep?.client?.first ?? "the athlete"} coachName={sel.prep?.handling?.existingCoach?.name ?? null} coachContactOk={sel.prep?.handling?.shareWithCoach === "yes"} onChanged={invalidate} />
+      ) : null}
       {section === "overview" ? (
         sel.prep ? (
           <div className="space-y-4">
@@ -389,15 +397,6 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
                 )
               }
               extra={<OverviewAssessments clientId={clientId} sel={sel} rewrite={rewrite} onOpen={setAssessmentId} />}
-            />
-            {/* uploaded athlete information (athlete-intel): logs, programs, their coach's notes */}
-            <AthleteIntelCard
-              clientId={clientId}
-              competitionId={comp.id}
-              athleteFirst={sel.prep.client?.first ?? "the athlete"}
-              coachName={sel.prep.handling?.existingCoach?.name ?? null}
-              coachContactOk={sel.prep.handling?.shareWithCoach === "yes"}
-              onChanged={invalidate}
             />
             {/* the targets at this meet (the goal ledger): theirs, the projection, the approved one */}
             <GoalSummary clientId={clientId} competitionId={comp.id} compact hideWhenEmpty />
@@ -423,12 +422,21 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
         ) : (
           <>
             <Overview clientId={clientId} sel={sel} rewrite={rewrite} onOpen={setAssessmentId} onSection={setSection} />
-            <AthleteIntelCard clientId={clientId} competitionId={comp.id} athleteFirst="the athlete" coachName={null} coachContactOk={false} onChanged={invalidate} />
             <GoalSummary clientId={clientId} competitionId={comp.id} compact hideWhenEmpty />
           </>
         )
       ) : null}
       {section === "gameplan" && sel.prep ? <GameplanSection prep={sel.prep} onChanged={invalidate} /> : null}
+      {section === "timeline" && <PlanEventTimeline clientId={clientId} selectedEventId={comp.id} renderMilestone={(m) => (
+        <div className="space-y-2">
+          <p className="text-muted-foreground">Open a coaching workspace with this milestone in Cleo.</p>
+          <div className="flex flex-wrap gap-2">
+            {(["nutrition", "training", "cardio"] as const).map((area) => (
+              <Link key={area} to="/admin/clients/$id" params={{ id: clientId }} search={{ tab: area }} onClick={() => handOffToCleo(clientId, area, "Review the " + area + " plan for " + m.event.name + " at " + m.label + " (" + m.date + "). Identify the recorded plan if available, compare it to the current plan, and show proposals for review only.")} className="rounded-md border border-border px-3 py-2 capitalize hover:bg-muted">{area}</Link>
+            ))}
+          </div>
+        </div>
+      )} />}
       {section === "timeline" && sel.prep ? (
         <TimelineSection
           timeline={sel.prep.timeline}
@@ -632,6 +640,13 @@ function Card({
   );
 }
 
+function meetClock(value: string): string {
+  const [h, m] = value.split(":").map(Number);
+  return Number.isInteger(h) && Number.isInteger(m) && h >= 0 && h < 24 && m >= 0 && m < 60
+    ? `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`
+    : value;
+}
+
 function Header({
   competitions,
   selected,
@@ -648,6 +663,12 @@ function Header({
   onEdit: () => void;
 }) {
   const days = brief?.daysOut;
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const groups = [
+    { label: "Upcoming", items: competitions.filter((c) => c.status === "upcoming").sort((a, b) => String(a.meet_date).localeCompare(String(b.meet_date))) },
+    { label: "Past", items: competitions.filter((c) => c.status === "completed") },
+    { label: "Other competitions", items: competitions.filter((c) => !["upcoming", "completed"].includes(c.status)) },
+  ];
   return (
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
@@ -668,28 +689,29 @@ function Header({
           {[
             fmtDate(selected.meet_date),
             selected.federation,
-            selected.weight_class ? `${selected.weight_class} kg` : null,
+            selected.weight_class ? `${String(selected.weight_class).replace(/\s*kg$/i, "")} kg` : null,
+            selected.division,
+            selected.equipment_event,
             selected.level ? `${selected.level[0].toUpperCase()}${selected.level.slice(1)}` : null,
           ]
             .filter(Boolean)
             .join(" · ")}
         </p>
+        <p className="mt-1 text-[13px] text-muted-foreground" data-meet-logistics-summary>
+          {[
+            selected.session_label,
+            selected.flight ? `Flight ${selected.flight}` : null,
+            selected.weigh_in_at ? `Weigh-in ${meetClock(selected.weigh_in_at)}` : null,
+            selected.lifting_start ? `Lifting ${meetClock(selected.lifting_start)}` : null,
+            selected.location,
+          ].filter(Boolean).join(" · ")}
+        </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {competitions.length > 1 ? (
-          <select
-            className="h-9 max-w-[220px] rounded-lg border border-input bg-background px-2 text-[13px]"
-            value={selected.id}
-            onChange={(e) => onPick(e.target.value)}
-            aria-label="Competition"
-          >
-            {competitions.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name} · {String(c.meet_date).slice(0, 10)}
-                {c.status !== "upcoming" ? ` (${c.status})` : ""}
-              </option>
-            ))}
-          </select>
+          <Button size="sm" variant="outline" onClick={() => setPickerOpen(true)} aria-label="Switch competition">
+            Switch meet <ChevronDown className="h-4 w-4" />
+          </Button>
         ) : null}
         <Button size="sm" variant="outline" onClick={onEdit} aria-label="Edit competition">
           <Pencil className="h-4 w-4" />
@@ -698,6 +720,33 @@ function Header({
           <Plus className="h-4 w-4" /> Add
         </Button>
       </div>
+      <Sheet open={pickerOpen} onOpenChange={setPickerOpen}>
+        <SheetContent side="bottom" className="max-h-[80dvh] overflow-y-auto rounded-t-2xl pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+          <SheetHeader>
+            <SheetTitle>Competitions</SheetTitle>
+            <SheetDescription>Choose the meet you want to review.</SheetDescription>
+          </SheetHeader>
+          <div className="mt-3 space-y-4" data-competition-picker>
+            {groups.filter((g) => g.items.length).map((g) => (
+              <section key={g.label}>
+                <h3 className="mb-1 text-xs font-medium text-muted-foreground">{g.label}</h3>
+                <div className="divide-y divide-border">
+                  {g.items.map((c) => (
+                    <button key={c.id} type="button" aria-pressed={c.id === selected.id} onClick={() => { setPickerOpen(false); onPick(c.id); }} className="flex min-h-12 w-full items-center gap-3 py-3 text-left">
+                      <Trophy className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block break-words text-sm font-medium">{c.name}</span>
+                        <span className="block text-xs text-muted-foreground">{[fmtDate(c.meet_date), c.weight_class ? String(c.weight_class).replace(/\s*kg$/i, "") + " kg" : null, c.status !== "upcoming" ? c.status : null].filter(Boolean).join(" · ")}</span>
+                      </span>
+                      {c.id === selected.id ? <Check className="h-4 w-4 shrink-0 text-success" /> : null}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            ))}
+          </div>
+        </SheetContent>
+      </Sheet>
       {typeof days === "number" ? <span className="sr-only">{countdownWords(days)}</span> : null}
     </div>
   );

@@ -13,7 +13,7 @@ const admin = { isAdmin: true, permissions: [] as string[] };
 
 describe("who may ask for what", () => {
   it("a coach's client work waits for the owner; the owner's own kinds and money never reach a coach", () => {
-    for (const k of ["send_message", "schedule_message", "add_client_note", "mark_check_ins_reviewed", "build_program", "edit_program_day", "publish_program", "correct_logged_exercise", "set_nutrition_targets"] as const) {
+    for (const k of ["update_client_identity", "send_message", "schedule_message", "add_client_note", "mark_check_ins_reviewed", "build_program", "edit_program_day", "publish_program", "correct_logged_exercise", "set_nutrition_targets"] as const) {
       expect(routeFor(k, coach), k).toBe("ask_owner");
     }
     for (const k of ["record_payment", "send_payment_link", "assign_program_template", "add_workout", "remove_workout", "move_workout", "book_appointment", "restore_program_version"] as const) {
@@ -88,7 +88,13 @@ describe("an approvable card never goes through a request-bound server function"
       const isProgram = /"(build_program|edit_program_day|publish_program|correct_logged_exercise|set_nutrition_targets)"/.test(`"${kind}"`);
       const block = isProgram
         ? caseBlock(program, "export async function executeProgramAction", kind)
-        : caseBlock(actions, "async function execute(", kind);
+        : kind === "update_meet_from_attachment"
+          ? actions.slice(actions.indexOf('if (kind === "update_meet_from_attachment") {', actions.indexOf("async function execute(")), actions.indexOf('const senderRole:', actions.indexOf("async function execute(")))
+          : caseBlock(actions, "async function execute(", kind);
+      if (kind === "update_meet_from_attachment") {
+        expect(block).toContain('admin.rpc("cleo_apply_meet_intake"');
+        expect(block).toContain("assertRequesterReaches");
+      }
       expect(block).not.toMatch(/\w+\(\{\s*data:/);
     });
   }
@@ -162,6 +168,8 @@ function fake(via: string) {
 }
 
 const service = fake("service");
+const goalCalls = vi.hoisted(() => ({ decide: vi.fn(), recover: vi.fn(), assess: vi.fn() }));
+vi.mock("@/lib/goal-intel/goals.server", () => ({ decideGoal: goalCalls.decide, extractFromMeeting: goalCalls.recover, assessClient: goalCalls.assess }));
 const pushed: Row[] = [];
 vi.mock("@/integrations/supabase/client.server", () => ({ supabaseAdmin: service }));
 vi.mock("@/lib/push/message-push.server", () => ({ pushNewMessage: async (_db: any, msg: Row) => { pushed.push(msg); return { results: [] }; } }));
@@ -171,6 +179,7 @@ describe("approving a coach's card", () => {
   beforeEach(() => {
     writes.length = 0;
     pushed.length = 0;
+    goalCalls.decide.mockReset(); goalCalls.recover.mockReset(); goalCalls.assess.mockReset();
     tables = {
       user_roles: [{ user_id: OWNER, role: "admin" }, { user_id: ANA, role: "coach" }],
       role_permissions: [],
@@ -200,6 +209,41 @@ describe("approving a coach's card", () => {
     return { supabase: own, db: own, userId: OWNER };
   };
 
+  it("approves a reviewed goal through the ledger as the assigned coach", async () => {
+    const { approveAction } = await import("@/lib/cleo-actions.server");
+    const goal = crypto.randomUUID();
+    tables.client_goals = [{ id: goal, client_id: MARC, version: 2, status: "proposed", kind: "lift" }];
+    goalCalls.decide.mockResolvedValue({ title: "Squat target", approved_kg: 102.5 });
+    const id = card("approve_goal_target", { client_id: MARC, goal_id: goal, expected_version: 2, value: 102.5, unit: "kg", client_facing: false });
+    const result = await approveAction(ownerActor(), id);
+    expect(result.status).toBe("done");
+    expect(goalCalls.decide).toHaveBeenCalledWith(service, goal, { action: "approve", expectedVersion: 2, value: 102.5, unit: "kg", clientFacing: false }, { userId: ANA, kind: "coach" });
+  });
+
+  it("refuses a stale or mismatched goal before the ledger writes anything", async () => {
+    const { approveAction } = await import("@/lib/cleo-actions.server");
+    const goal = crypto.randomUUID();
+    tables.client_goals = [{ id: goal, client_id: MARC, version: 3, status: "proposed", kind: "lift" }];
+    const params = { client_id: MARC, goal_id: goal, expected_version: 2, value: 102.5, unit: "kg", client_facing: false };
+    expect((await approveAction(ownerActor(), card("approve_goal_target", params))).status).toBe("failed");
+    tables.client_goals[0].client_id = NICO;
+    expect((await approveAction(ownerActor(), card("approve_goal_target", { ...params, expected_version: 3 }))).status).toBe("failed");
+    expect(goalCalls.decide).not.toHaveBeenCalled();
+  });
+
+  it("recovers proposals only for a completed, analyzed meeting belonging to the client", async () => {
+    const { approveAction } = await import("@/lib/cleo-actions.server");
+    const session = crypto.randomUUID();
+    tables.coaching_sessions = [{ id: session, client_id: MARC, status: "done", analysis_status: "ready" }];
+    goalCalls.recover.mockResolvedValue({ created: 2, updated: 0 });
+    expect((await approveAction(ownerActor(), card("recover_meeting_goals", { client_id: MARC, session_id: session }))).status).toBe("done");
+    expect(goalCalls.recover).toHaveBeenCalledWith(service, session);
+    expect(goalCalls.decide).not.toHaveBeenCalled();
+    tables.coaching_sessions[0].status = "ready";
+    expect((await approveAction(ownerActor(), card("recover_meeting_goals", { client_id: MARC, session_id: session }))).status).toBe("failed");
+    expect(goalCalls.recover).toHaveBeenCalledTimes(1);
+  });
+
   it("sends the message as the coach, not the owner, and records who approved", async () => {
     const { approveAction } = await import("@/lib/cleo-actions.server");
     const id = card("send_message", { client_id: MARC, body: "Nice work today." });
@@ -212,6 +256,46 @@ describe("approving a coach's card", () => {
     const row = tables.cleo_actions.find((r) => r.id === id)!;
     expect(row).toMatchObject({ status: "done", decided_by: OWNER, executed_as: ANA });
     expect(row.decided_at).toBeTruthy();
+  });
+
+  it("updates the reviewed full name without removing the nickname, as the assigned coach", async () => {
+    const { approveAction } = await import("@/lib/cleo-actions.server");
+    Object.assign(tables.clients[0], { first_name: "Al", last_name: null, full_name: "Al", preferred_name: "Al" });
+    const id = card("update_client_identity", {
+      client_id: MARC, first_name: "Alex", last_name: "Morgan",
+      _identity_before: { first_name: "Al", last_name: null, full_name: "Al", preferred_name: "Al" },
+    });
+    expect((await approveAction(ownerActor() as any, id)).status).toBe("done");
+    expect(tables.clients[0]).toMatchObject({ first_name: "Alex", last_name: "Morgan", full_name: "Alex Morgan", preferred_name: "Al", info_last_updated_by: "coach" });
+    expect(tables.cleo_actions.find(r => r.id === id)).toMatchObject({ executed_as: ANA });
+  });
+
+  it("does not offer identity edits to unrelated roles", () => {
+    expect(routeFor("update_client_identity", coach)).toBe("ask_owner");
+    expect(routeFor("update_client_identity", admin)).toBe("run");
+    expect(routeFor("update_client_identity", finance)).toBe("not_allowed");
+    expect(routeFor("update_client_identity", { isAdmin: false, permissions: [] })).toBe("not_allowed");
+  });
+
+  it("refuses an identity update for another coach's client", async () => {
+    const { approveAction } = await import("@/lib/cleo-actions.server");
+    const id = card("update_client_identity", {
+      client_id: NICO, first_name: "Alex", last_name: "Morgan",
+      _identity_before: { first_name: null, last_name: null, full_name: null, preferred_name: null },
+    });
+    expect((await approveAction(ownerActor() as any, id)).status).toBe("failed");
+    expect(tables.clients[1].full_name).toBeUndefined();
+  });
+
+  it("refuses a stale identity update", async () => {
+    const { approveAction } = await import("@/lib/cleo-actions.server");
+    Object.assign(tables.clients[0], { first_name: "Newer", last_name: null, full_name: "Newer", preferred_name: null });
+    const id = card("update_client_identity", {
+      client_id: MARC, first_name: "Alex", last_name: "Morgan",
+      _identity_before: { first_name: "Al", last_name: null, full_name: "Al", preferred_name: null },
+    });
+    expect((await approveAction(ownerActor() as any, id)).status).toBe("failed");
+    expect(tables.clients[0].full_name).toBe("Newer");
   });
 
   it("refuses when the client isn't the coach's (any more)", async () => {

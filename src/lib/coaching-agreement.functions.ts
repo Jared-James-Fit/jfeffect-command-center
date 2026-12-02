@@ -268,7 +268,14 @@ export const getMyAgreementState = createServerFn({ method: "GET" })
       legacy: { ...EMPTY_LEGACY },
     };
     try {
-      const clientId = await resolvePovClientId(supabase, userId, pov);
+      let clientId: string | null;
+      if (isPovRequest(userId, pov)) {
+        clientId = await resolvePovClientId(supabase, userId, pov);
+      } else {
+        const { data: own, error: ownError } = await supabase.from("clients").select("id").eq("user_id", userId).maybeSingle();
+        if (ownError) throw new Error(ownError.message);
+        clientId = own?.id ?? null;
+      }
       if (!clientId) return { ...base, applicable: false, reason: "no_client" };
 
       const { data: client, error } = await supabase
@@ -278,7 +285,8 @@ export const getMyAgreementState = createServerFn({ method: "GET" })
         )
         .eq("id", clientId)
         .maybeSingle();
-      if (error || !client) return { ...base, applicable: false, reason: "no_client" };
+      if (error) throw new Error(error.message);
+      if (!client) return { ...base, applicable: false, reason: "no_client" };
       // the coaching agreement is for coaching: a JF member never signs it
       if ((client as any).service_tier === "self_serve")
         return { ...base, clientId, applicable: false, reason: "self_serve" };
@@ -915,13 +923,20 @@ export const adminRequestAgreement = createServerFn({ method: "POST" })
 
     const { data: client } = await supabaseAdmin
       .from("clients")
-      .select("id, user_id, email, full_name, first_name, preferred_name, service_tier")
+      .select("id, user_id, email, full_name, first_name, preferred_name, service_tier, archived, status, portal_access_disabled")
       .eq("id", data.clientId)
       .maybeSingle();
     if (!client) throw new Error("Client not found");
     if (!client.user_id) throw new Error("This client doesn't have an app account yet.");
     if ((client as any).service_tier === "self_serve")
       throw new Error("This is a JF Membership account: they accept the Membership Agreement in the app, not the Coaching Agreement.");
+    if (data.onlyIfOutstanding) {
+      if (!isActiveClient(client)) throw new Error("This account is not active.");
+      const { state, adminState } = await loadAgreementForClient(supabaseAdmin, client.id);
+      if (state.state !== "needs_signature" || adminState?.resign_requested_at) {
+        return { ok: true as const, skipped: true, emailed: false, pushed: 0 };
+      }
+    }
     if (!isAdmin) {
       // A coach can send to their own clients, but only an admin can override an exemption.
       const { data: current } = await supabaseAdmin
@@ -971,7 +986,7 @@ export const adminRequestAgreement = createServerFn({ method: "POST" })
       kind: "request",
       isFirst: (count ?? 0) === 0,
     });
-    return { ok: true as const, ...sent };
+    return { ok: true as const, skipped: false, ...sent };
   });
 
 export const adminCancelAgreementRequest = createServerFn({ method: "POST" })

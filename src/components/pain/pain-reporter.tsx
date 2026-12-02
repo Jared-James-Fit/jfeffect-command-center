@@ -81,7 +81,7 @@ export function PainReporter({ picks, onChange, ctx }: { picks: PainPick[]; onCh
   const [openUid, setOpenUid] = useState<string | null>(null);
   const [flashUids, setFlashUids] = useState<string[]>([]);
   const [askConsent, setAskConsent] = useState(false);
-  const [map, setMap] = useState<{ open: boolean; replaceUid: string | null }>({ open: false, replaceUid: null });
+  const [map, setMap] = useState<{ open: boolean; replaceUid: string | null; symptoms?: boolean }>({ open: false, replaceUid: null });
   // the places the last description was about (for "it's sharp" said next)
   const lastUids = useRef<string[]>([]);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -325,7 +325,7 @@ export function PainReporter({ picks, onChange, ctx }: { picks: PainPick[]; onCh
             : "Tap to speak";
 
   const secondary = (
-    <div className="flex items-center justify-center gap-1 text-[13px] text-muted-foreground" data-pain-secondary>
+    <div className="flex flex-wrap items-center justify-center gap-1 text-[13px] text-muted-foreground" data-pain-secondary>
       {mode === "voice" ? (
         <button type="button" onClick={typeInstead} className="inline-flex h-9 items-center rounded-full px-2.5 font-medium hover:text-foreground" data-pain-type-instead>
           Type instead
@@ -355,6 +355,10 @@ export function PainReporter({ picks, onChange, ctx }: { picks: PainPick[]; onCh
         data-pain-select-area
       >
         Select area
+      </button>
+      <span aria-hidden>·</span>
+      <button type="button" onClick={() => { feedback("tap"); setMap({ open: true, replaceUid: null, symptoms: true }); }} className="inline-flex h-9 items-center rounded-full px-2.5 font-medium text-foreground hover:bg-muted" data-pain-select-symptoms>
+        Symptoms
       </button>
     </div>
   );
@@ -583,6 +587,7 @@ export function PainReporter({ picks, onChange, ctx }: { picks: PainPick[]; onCh
         picks={picks}
         ctx={ctx}
         focusUid={map.replaceUid}
+        initialMode={map.symptoms ? "symptoms" : "map"}
         onPick={pickFromMap}
       />
     </div>

@@ -198,6 +198,56 @@ function when(date: string, time: string): string {
   return d.toLocaleString("en-CA", { timeZone: BUSINESS_TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
+const identityFields = ["first_name", "last_name", "full_name", "preferred_name"] as const;
+
+function identityBefore(c: any) {
+  return Object.fromEntries(identityFields.map(key => [key, c[key] ?? null]));
+}
+
+function identityPatch(p: any) {
+  const patch: Record<string, string | null> = {};
+  if (p.first_name !== undefined && p.last_name !== undefined) {
+    patch.first_name = p.first_name;
+    patch.last_name = p.last_name;
+    patch.full_name = [p.first_name, p.last_name].join(" ");
+  }
+  if (p.preferred_name !== undefined) patch.preferred_name = p.preferred_name;
+  return patch;
+}
+
+function identitySummary(c: any, p: any) {
+  const before = identityBefore(c);
+  const patch = identityPatch(p);
+  const changes = Object.entries(patch).filter(([key, value]) => before[key] !== value);
+  if (!changes.length) throw new Error("That name is already saved.");
+  const lines: string[] = [];
+  if (changes.some(([key]) => key === "full_name" || key === "first_name" || key === "last_name")) {
+    const oldName = before.full_name ?? [before.first_name, before.last_name].filter(Boolean).join(" ");
+    lines.push(`Full name: ${oldName || "Not set"} → ${patch.full_name}`);
+    // If the display name was already correct, show which split name fields are being corrected.
+    if (before.full_name === patch.full_name) {
+      for (const [key, value] of changes.filter(([key]) => key === "first_name" || key === "last_name")) lines.push(`${key.replace(/_/g, " ")}: ${before[key] ?? "Not set"} → ${value}`);
+    }
+  }
+  if (changes.some(([key]) => key === "preferred_name")) lines.push(`Preferred name: ${before.preferred_name ?? "Not set"} → ${patch.preferred_name ?? "Not set"}`);
+  return [`Update ${clientLabel(c)}'s profile name.`, ...lines].join("\n");
+}
+
+async function reviewedGoal(db: any, p: any) {
+  const { data: g, error } = await db.from("client_goals").select("*").eq("id", p.goal_id).eq("client_id", p.client_id).maybeSingle();
+  if (error || !g) throw new Error("That goal does not belong to this client or is unavailable.");
+  if (g.version !== p.expected_version || !["proposed", "active"].includes(g.status)) throw new Error("The goal changed since review. Ask Cleo for a new card.");
+  if (!["lift", "total", "bodyweight"].includes(g.kind)) throw new Error("This action needs a measurable goal.");
+  const { toKg } = await import("@/lib/goal-intel/types");
+  if (toKg(p.value, p.unit) > 1500) throw new Error("That weight is outside the supported range.");
+  return g;
+}
+async function reviewedMeeting(db: any, p: any) {
+  const { data: s, error } = await db.from("coaching_sessions").select("id, event, scheduled_at, created_at, updated_at, status, analysis_status").eq("id", p.session_id).eq("client_id", p.client_id).maybeSingle();
+  if (error || !s || s.status !== "done" || s.analysis_status !== "ready") throw new Error("That completed meeting's analysis is not available for this client.");
+  return s;
+}
+
 /** The card's words, from the database. Throws when the thing doesn't exist or can't be done. */
 export async function describeAction(db: any, kind: CleoActionKind, p: any): Promise<string> {
   if (kind === "restore_program_version") {
@@ -207,6 +257,24 @@ export async function describeAction(db: any, kind: CleoActionKind, p: any): Pro
   const program = await import("@/lib/cleo-program.server");
   if (program.isProgramKind(kind)) return program.describeProgramAction(db, kind, p, businessToday());
   switch (kind) {
+    case "approve_goal_target": {
+      const g = await reviewedGoal(db, p);
+      const { fmtClientTarget, toKg } = await import("@/lib/goal-intel/types");
+      const { dualLoadText } = await import("@/lib/dual-weight");
+      const before = g.approved_kg != null ? dualLoadText(Number(g.approved_kg), "kg") : "Not approved";
+      const discussed = fmtClientTarget(g) ?? "Not on file";
+      return [clientLabel(await client(db, p.client_id)) + " · " + g.title, "Discussed: " + discussed + (g.client_unit_source === "inferred" ? " (unit inferred)" : ""), "Approved target: " + before + " → " + dualLoadText(toKg(p.value, p.unit), "kg"), "Source: " + (g.source_kind ?? "On file") + (g.source_at ? " · " + g.source_at.slice(0, 10) : ""), "Visibility: " + (g.client_facing ? "client-visible" : "private") + " → " + (p.client_facing ? "client-visible; normal goal update review applies" : "private coaching target"), "This does not set platform attempts."].join("\n");
+    }
+    case "recover_meeting_goals": {
+      const s = await reviewedMeeting(db, p);
+      return "Re-read " + clientLabel(await client(db, p.client_id)) + "'s " + (s.event?.title ?? "meeting") + " (" + String(s.scheduled_at ?? s.created_at).slice(0,10) + "). Recover missing goal proposals for review; no targets will be approved.";
+    }
+    case "update_client_identity": {
+      const c = await client(db, p.client_id);
+      return identitySummary(c, p);
+    }
+    case "update_meet_from_attachment":
+      throw new Error("A source attachment is required.");
     case "create_task":
       return `Add "${p.title}" to the team board${p.due_date ? `, due ${p.due_date}` : ""}.${p.notes ? `\nNotes: ${p.notes}` : ""}`;
     case "complete_task": {
@@ -274,6 +342,14 @@ export async function actionLink(db: any, kind: CleoActionKind, p: any): Promise
       case "send_message":
       case "schedule_message":
         return { href: `/admin/communication?tab=messages&client=${p.client_id}`, label: "Open the chat" };
+      case "approve_goal_target":
+        return client(p.client_id, "summary", "Review goals");
+      case "recover_meeting_goals":
+        return client(p.client_id, "meetings", "Open meetings");
+      case "update_client_identity":
+        return client(p.client_id, "info", "Open account info");
+      case "update_meet_from_attachment":
+        return { href: `/admin/competition/${p.competition_id}`, label: "Open competition" };
       case "add_client_note":
         return client(p.client_id, "notes", "Open their notes");
       case "mark_check_ins_reviewed":
@@ -326,7 +402,7 @@ export async function actionLink(db: any, kind: CleoActionKind, p: any): Promise
 }
 
 /** A new card. Returns what Cleo should tell the person. */
-export async function proposeAction(actor: ActorCtx, caller: Caller, kind: CleoActionKind, raw: unknown) {
+export async function proposeAction(actor: ActorCtx, caller: Caller, kind: CleoActionKind, raw: unknown, source?: { path: string; name: string }) {
   // Who may ask comes first: nothing is looked up (least of all with the service role) for a card that isn't theirs.
   const route = routeFor(kind, caller);
   if (route === "not_allowed") throw new Error(notAllowedReason(kind, "the owner"));
@@ -334,13 +410,46 @@ export async function proposeAction(actor: ActorCtx, caller: Caller, kind: CleoA
   const admin = await service();
   // A request the owner will approve runs as this person: their client, checked now and again when it runs.
   if (route === "ask_owner") await assertRequesterReaches(admin, actor.userId, await targetClientOf(admin, kind, params));
-  const summary = await describeAction(actor.db, kind, params);
+  let intakeMeta: Record<string, unknown> = {};
+  let summary: string;
+  if (kind === "update_meet_from_attachment") {
+    const p = CLEO_ACTION_PARAMS.update_meet_from_attachment.parse(raw);
+    await assertRequesterReaches(admin, actor.userId, p.client_id);
+    if (!source || !source.path.startsWith(`${actor.userId}/`)) throw new Error("Attach the original schedule first.");
+    const { data: attachment, error: attError } = await admin.from("summer_attachments").select("path, message_id").eq("path", source.path).eq("user_id", actor.userId).maybeSingle();
+    if (attError || !attachment?.message_id) throw new Error("The original attachment is not available.");
+    const { data: row, error } = await admin.from("competitions").select("*").eq("id", p.competition_id).eq("client_id", p.client_id).maybeSingle();
+    if (error || !row) throw new Error("That competition does not belong to this client.");
+    const { logisticsBefore, logisticsChanges } = await import("@/lib/competition/attachment-intake");
+    const before = logisticsBefore(row, p.fields);
+    intakeMeta = { _meet_before: before, _meet_source: source };
+    summary = [`Update ${clientLabel(await client(admin, p.client_id))}'s ${row.name} (${row.meet_date}).`, ...logisticsChanges(before, p.fields), `Source: ${source.name}`, `Extraction confidence: ${p.confidence}${p.confidence !== "high" ? " — needs review" : ""}`, "Confirm to apply the listed changes; cancel to keep current values."].join("\n");
+  } else if (kind === "update_client_identity") {
+    const p = CLEO_ACTION_PARAMS.update_client_identity.parse(raw);
+    await assertRequesterReaches(admin, actor.userId, p.client_id);
+    const c = await client(actor.db, p.client_id);
+    const before = identityBefore(c);
+    // Snapshot is server-derived, not supplied by the model.
+    intakeMeta = { _identity_before: before };
+    summary = identitySummary(c, p);
+    if (p.source_id && p.source_quote) {
+      const { requireClientAiConsent } = await import("@/lib/ai-consent/consent.server");
+      await requireClientAiConsent(p.client_id);
+      const { verifyCompetitionNameEvidence } = await import("@/lib/cleo-competition-evidence.server");
+      const file = await verifyCompetitionNameEvidence(actor.db, { ...p, source_id: p.source_id, source_quote: p.source_quote });
+      intakeMeta._identity_source = { id: file.id, name: file.file_name };
+      summary += `\nSource: ${file.file_name ?? "Competition file"}`;
+    }
+  } else {
+    if (kind === "approve_goal_target" || kind === "recover_meeting_goals") await assertRequesterReaches(admin, actor.userId, (params as { client_id: string }).client_id);
+    summary = await describeAction(actor.db, kind, params);
+  }
   const permission = actionPermission(kind, params);
   // Kept with the params (the schema drops unknown keys when it runs).
   const link = await actionLink(actor.db, kind, params);
   const { data, error } = await admin
     .from("cleo_actions")
-    .insert({ requested_by: actor.userId, kind, params: { ...params, ...(link ? { _link: link } : {}) }, summary, permission, status: "proposed" })
+    .insert({ requested_by: actor.userId, kind, params: { ...params, ...intakeMeta, ...(link ? { _link: link } : {}) }, summary, permission, status: "proposed" })
     .select("id")
     .single();
   if (error) throw new Error(error.message);
@@ -356,6 +465,15 @@ async function execute(actor: ActorCtx, kind: CleoActionKind, raw: unknown): Pro
   const p: any = CLEO_ACTION_PARAMS[kind].parse(raw);
   // Defense in depth: request-bound kinds would act as whoever tapped Approve.
   if (actor.asRequester && !CLEO_ACTION_RULES[kind].approvable) throw new Error("Only the owner can do this one himself.");
+  if (kind === "update_meet_from_attachment") {
+    const meta = raw as { _meet_before?: Record<string, unknown>; _meet_source?: { path: string; name: string } };
+    if (!meta._meet_before || !meta._meet_source) throw new Error("The reviewed source is missing. Ask Cleo for a new card.");
+    const admin = await service();
+    await assertRequesterReaches(admin, actor.userId, p.client_id);
+    const { error } = await admin.rpc("cleo_apply_meet_intake", { _requester: actor.userId, _client: p.client_id, _competition: p.competition_id, _before: meta._meet_before, _patch: p.fields, _source_path: meta._meet_source.path, _source_name: meta._meet_source.name, _confidence: p.confidence, _evidence: p.evidence });
+    if (error) throw new Error(error.message);
+    return "Competition logistics updated and source recorded in the meet history.";
+  }
   const senderRole: "admin" | "coach" = actor.asRequester?.role ?? "admin";
   if (kind === "restore_program_version") {
     const { restoreVersion } = await import("@/lib/cleo-history.server");
@@ -366,6 +484,49 @@ async function execute(actor: ActorCtx, kind: CleoActionKind, raw: unknown): Pro
   const sb = actor.supabase;
   const myCoachId = async () => (await sb.from("coaches").select("id").eq("user_id", actor.userId).maybeSingle()).data?.id ?? null;
   switch (kind) {
+    case "approve_goal_target": {
+      const admin = await service();
+      await assertRequesterReaches(admin, actor.userId, p.client_id);
+      await reviewedGoal(admin, p);
+      const { decideGoal } = await import("@/lib/goal-intel/goals.server");
+      const g = await decideGoal(admin, p.goal_id, { action: "approve", expectedVersion: p.expected_version, value: p.value, unit: p.unit, clientFacing: p.client_facing }, { userId: actor.userId, kind: "coach" });
+      const { dualLoadText } = await import("@/lib/dual-weight");
+      return g.title + ": approved " + dualLoadText(Number(g.approved_kg), "kg") + ". Goal history updated.";
+    }
+    case "recover_meeting_goals": {
+      const admin = await service();
+      await assertRequesterReaches(admin, actor.userId, p.client_id);
+      await reviewedMeeting(admin, p);
+      const { extractFromMeeting, assessClient } = await import("@/lib/goal-intel/goals.server");
+      const result = await extractFromMeeting(admin, p.session_id);
+      await assessClient(admin, p.client_id, { force: true });
+      return "Meeting checked: " + result.created + " new and " + result.updated + " updated goal proposals. No targets approved.";
+    }
+    case "update_client_identity": {
+      const before = (raw as { _identity_before?: Record<string, string | null> })._identity_before;
+      if (!before || identityFields.some(key => !Object.prototype.hasOwnProperty.call(before, key))) throw new Error("The reviewed name is missing. Ask Cleo for a new card.");
+      await assertRequesterReaches(await service(), actor.userId, p.client_id);
+      if (p.source_id && p.source_quote) {
+        const { requireClientAiConsent } = await import("@/lib/ai-consent/consent.server");
+        await requireClientAiConsent(p.client_id);
+        const { verifyCompetitionNameEvidence } = await import("@/lib/cleo-competition-evidence.server");
+        await verifyCompetitionNameEvidence(actor.db, p);
+      }
+      const patch = identityPatch(p);
+      const fields = Object.keys(patch).filter(key => key !== "full_name" && patch[key] !== before[key]);
+      let query = sb.from("clients").update({
+        ...patch,
+        info_last_updated_at: new Date().toISOString(),
+        info_last_updated_by: senderRole,
+        info_last_updated_fields: fields,
+      }).eq("id", p.client_id);
+      // Compare the exact reviewed identity, so a newer manual edit cannot be overwritten.
+      for (const key of identityFields) query = before[key] === null ? query.is(key, null) : query.eq(key, before[key]);
+      const { data, error } = await query.select("id, full_name, preferred_name").maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!data) throw new Error("The profile changed since review or is no longer accessible. Ask Cleo for a new card.");
+      return `Profile name updated: ${data.full_name ?? data.preferred_name ?? "saved"}.`;
+    }
     case "create_task": {
       const { error } = await sb.from("tasks").insert({
         title: p.title,

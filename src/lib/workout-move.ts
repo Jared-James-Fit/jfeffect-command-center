@@ -117,6 +117,7 @@ export function scheduleQueryKeys(clientId: string | null | undefined) {
     ["my-workouts", id],
     ["scheduled-workouts", id],
     ["client-schedule", id],
+    ["client-training-schedule", id],
     ["week-sched-data"],
     ["schedule-manager"],
     ["today-dashboard", id],

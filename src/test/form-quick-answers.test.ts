@@ -41,6 +41,34 @@ describe("numbers: a tap or the keypad, and a check before it's sent", () => {
     expect(numberIssue(q({}), "99999")).toBeNull();
   });
 
+  it("validates lift weights with either unit without blocking partial submissions", () => {
+    const load=q({units:["kg","lb"],min:0});
+    expect(numberIssue(load,{value:"250",unit:"kg"})).toBeNull();
+    expect(numberIssue(load,{value:"551.2",unit:"lb"})).toBeNull();
+    expect(numberIssue(load,{value:"",unit:"kg"})).toBeNull();
+    expect(numberIssue(load,{value:"-1",unit:"kg"})).toContain("at least 0 kg");
+    expect(numberIssue(load,{value:"abc",unit:"lb"})).toBe("Numbers only");
+    expect(numberIssue(load,{value:"100",unit:"stone"})).toBe("Choose a valid unit");
+    const rpe=q({min:0,max:10});
+    expect(numberIssue(rpe,"9.5")).toBeNull();
+    expect(numberIssue(rpe,"")).toBeNull();
+    expect(numberIssue(rpe,"10.5")).toContain("10 or less");
+    const form=read("src/components/forms/client-form-renderer.tsx");
+    expect(form).toContain("data-lift-primary-field");
+    const rpeInput=form.split("\n").find(line=>line.includes('data-lift-primary-field="rpe"')) ?? "";
+    expect(rpeInput).toContain("<input");
+    expect(rpeInput).toContain('inputMode="decimal"');
+    expect(rpeInput).toContain("saveAnswer(rpe,e.target.value");
+    expect(rpeInput).toContain("{defer:true}");
+    expect(rpeInput).toContain("flushSaves(rpe.id)");
+    expect(rpeInput).toContain("aria-invalid={!!rpeIssue}");
+    expect(rpeInput).not.toContain("QuickValueSelect");
+    expect(form).toContain("data-lift-request-row");
+    expect(form).toContain('data-lift-primary-field="weight"');
+    expect(form).toContain('data-lift-primary-field="rpe"');
+    expect(form).not.toContain("Tap to add video or details");
+  });
+
   it("labels big quick numbers the way they're read", () => {
     expect(quickNumberLabel("10000")).toBe((10000).toLocaleString());
     expect(quickNumberLabel("5")).toBe("5");
@@ -81,7 +109,12 @@ describe("choices are buttons a thumb can't miss", () => {
     expect(form).toContain("onChange={(v, typed) => saveAnswer(q, v, { defer: typed })}");
     expect(form).toContain("await flushSaves();\n    await submitSubmission(submission.id);");
     // follow-up questions follow what's on screen
-    expect(form).toContain("const shownQuestions = questions.filter((q) => shouldShowQuestion(q, liveAnswers));");
+    expect(form).toContain("const shownQuestions = questions.filter((q) => !legacyView?.hidden.has(q.id) && shouldShowQuestion(q, liveAnswers));");
+    expect(form).toContain("const visible = questions.filter((q) => !legacyView?.hidden.has(q.id) && shouldShowQuestion(q, liveAnswers));");
+    expect(form).toContain("legacyView?.titles.get(item.id) ?? item.title");
+    expect(form).toContain("visibleFinalPrepItems(group.items,revealedLiftIds,rowHasData)");
+    expect(form).toContain("data-add-prep-lift");
+    expect(form).toContain('data-lift-primary-field="reps"');
   });
 
   it("the coach sets quick answers and a number's range in the form builder", () => {

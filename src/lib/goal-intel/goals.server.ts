@@ -8,6 +8,7 @@
  * review window in the outbox.
  */
 import { assessGoal, meaningfulChange, resolveOutcome } from "./feasibility";
+import { readRules } from "@/lib/competition/rules";
 import { dedupeKey, goalNotes, goalTitle, inferUnit, measurableGoals, statedGoals, wordedGoal, type GoalCandidate } from "./extract";
 import { loadGoalContext, localToday, readGoals, type GoalClient, type LoadedGoalContext } from "./load.server";
 import {
@@ -120,7 +121,7 @@ export async function assessClient(sb: Db, clientId: string, opts: { force?: boo
     }
     if (data) {
       goals[i] = data as GoalRow;
-      if (recStatus === "open" && recAt !== g.recommendation_at) await goalEvent(sb, g, { userId: null, kind: "cleo" }, "recommendation", { kind: rec.kind, line: rec.line, score: f.score });
+      if (recStatus === "open" && recAt !== g.recommendation_at) await goalEvent(sb, g, { userId: null, kind: "cleo" }, "recommendation", { kind: rec.kind, line: rec.line, score: f.score, suggested_kg: rec.suggestedKg });
     }
   }
   return { goals, loaded: { ...loaded, goals } };
@@ -214,6 +215,9 @@ export async function upsertCandidate(
   meta: CandidateMeta,
   loaded: Pick<LoadedGoalContext, "ctx"> | null,
 ): Promise<"created" | "updated" | "same" | "skipped"> {
+  // The ledger's identity is one final-result target per lift and competition.
+  // Openers/seconds remain meeting discussion, never replace the final target.
+  if (cand.kind === "lift" && (cand.timing === "opener" || cand.timing === "second")) return "skipped";
   const unitPref = unitOf(client);
   const names = [client.first_name, client.preferred_name, ...(client.full_name ?? "").split(" ")].filter(Boolean) as string[];
   const competitionId = cand.kind === "lift" || cand.kind === "total" || cand.kind === "preference" || cand.timing ? meta.competitionId : null;
@@ -267,7 +271,7 @@ export async function upsertCandidate(
     // a coach's note from a call is context, never the client's own number
     if (meta.speaker === "coach" && g.source_speaker !== "coach") return "same";
     // something said earlier never replaces something said later (an old meeting read after a newer message)
-    if (g.source_id !== meta.sourceId && saidAt != null && g.source_at && saidAt < Date.parse(g.source_at)) return "same";
+    if (g.source_id !== meta.sourceId && saidAt != null && g.source_at && saidAt < Date.parse(g.source_at)) return "skipped";
     const same = isNumber
       ? g.client_value != null && Number(g.client_value) === lo && (g.client_value_max == null ? hi == null : Number(g.client_value_max) === hi) && (g.client_unit === unit || unitSource === "inferred")
       : (g.client_text ?? "").trim() === cand.text.trim();
@@ -390,6 +394,7 @@ export async function extractFromMeeting(sb: Db, sessionId: string): Promise<{ c
     const a = s.analysis as any;
     for (const it of (a.items ?? []) as any[]) {
       if (it?.kind !== "goal" && it?.kind !== "objective") continue;
+      if (it.basis === "interpretation") continue;
       const text = String(it.text ?? "");
       const quote = String(it.quote ?? text);
       const measured = measurableGoals(text, quote);
@@ -400,7 +405,12 @@ export async function extractFromMeeting(sb: Db, sessionId: string): Promise<{ c
       if (it?.kind !== "goal") continue;
       const text = String(it.text ?? "");
       const quote = String(it.quote ?? text);
-      if (measurableGoals(text, quote).length) continue; // the items carry the numbers
+      const measured = measurableGoals(text, quote);
+      // Some older analyses saved a goal only as intelligence, not as an item.
+      if (measured.length) {
+        for (const c of measured) cands.push({ c, speaker: it.speaker === "coach" || it.speaker === "athlete" ? it.speaker : "unclear", due: it.expiresOn ?? null, context: text, tentative: c.tentative });
+        continue;
+      }
       const w = wordedGoal(text, quote);
       if (w && w.kind !== "preference") cands.push({ c: w, speaker: it.speaker === "coach" || it.speaker === "athlete" ? it.speaker : "unclear", due: it.expiresOn ?? null, context: text, tentative: false });
     }
@@ -411,7 +421,10 @@ export async function extractFromMeeting(sb: Db, sessionId: string): Promise<{ c
     const needsEvidence = cands.some((x) => x.c.values.length && !x.c.unit);
     const loaded = needsEvidence ? await loadGoalContext(sb, client.id, { goals: [], evidence: true }).catch(() => null) : null;
     const seen = new Set<string>();
-    for (const x of cands) {
+    // Prefer final-attempt candidates, then preserve source ordering. Earlier
+    // attempts are visible in the source meeting rather than in the result ledger.
+    for (const x of [...cands].sort((a,b) => Number(b.c.timing === "third") - Number(a.c.timing === "third"))) {
+      if (x.c.kind === "lift" && (x.c.timing === "opener" || x.c.timing === "second")) continue;
       // a meet goal: an attempt, a meet word, or due on the meet day
       const atMeet = !!s.competition_id && (x.c.timing != null || x.due === compDate || x.c.kind === "preference");
       const meta: CandidateMeta = {
@@ -525,6 +538,11 @@ export async function extractFromMessages(sb: Db): Promise<number> {
 export type GoalDecision =
   | {
       action: "approve";
+      /** the version the coach approved from (refused when the goal moved since) */
+      expectedVersion?: number;
+      /** the unit the coach confirmed the client meant, when it was only inferred */
+      confirmedSourceUnit?: Unit | null;
+      changeReason?: "round_up" | "restore";
       value?: number | null;
       unit?: Unit | null;
       approach?: ApproachKey | null;
@@ -534,9 +552,9 @@ export type GoalDecision =
       text?: string | null;
       clientFacing?: boolean | null;
     }
-  | { action: "dismiss" }
+  | { action: "dismiss"; expectedVersion?: number }
   | { action: "archive" }
-  | { action: "reopen" }
+  | { action: "reopen"; expectedVersion?: number }
   | { action: "client_facing"; clientFacing: boolean }
   | { action: "result"; result: "achieved" | "missed"; actualValue?: number | null; unit?: Unit | null };
 
@@ -579,7 +597,9 @@ export async function decideGoal(sb: Db, goalId: string, d: GoalDecision, actor:
   const unitPref: Unit = client?.preferred_weight_unit === "kg" ? "kg" : "lb";
   let patch: Record<string, unknown> = {};
   let action: string = d.action;
+  if ("expectedVersion" in d && d.expectedVersion != null && g.version !== d.expectedVersion) throw new Error("The goal changed since you opened it. Refresh and try again.");
   if (d.action === "approve") {
+    if (d.confirmedSourceUnit && (d.expectedVersion == null || g.client_unit !== d.confirmedSourceUnit || g.client_unit_source !== "inferred")) throw new Error("The discussed unit changed. Refresh and confirm again.");
     const measurable = g.kind === "lift" || g.kind === "total" || g.kind === "bodyweight";
     let kg: number | null = null;
     let value: number | null = null;
@@ -631,7 +651,7 @@ export async function decideGoal(sb: Db, goalId: string, d: GoalDecision, actor:
       ...(d.deadline !== undefined ? { deadline: d.deadline } : {}),
       ...(d.clientFacing != null ? { client_facing: d.clientFacing } : {}),
       // a unit the coach approved is a unit confirmed
-      ...(g.client_unit_source === "inferred" && unit && g.client_unit === unit ? { client_unit_source: "coach" } : {}),
+      ...(g.client_unit_source === "inferred" && (d.confirmedSourceUnit === g.client_unit && d.confirmedSourceUnit != null || (d.confirmedSourceUnit === undefined && unit && g.client_unit === unit)) ? { client_unit_source: "coach" } : {}),
       recommendation_status: g.recommendation_status === "open" ? "approved" : g.recommendation_status,
       ...(g.kind === "bodyweight" && kg != null ? bodyweightApproval(g, kg) : {}),
     };
@@ -657,15 +677,18 @@ export async function decideGoal(sb: Db, goalId: string, d: GoalDecision, actor:
   if (!data) throw new Error("The goal changed since you opened it. Refresh and try again.");
   const next = data as GoalRow;
   await goalEvent(sb, g, actor, action, {
-    before: { status: g.status, approved_kg: g.approved_kg, approved_text: g.approved_text, deadline: g.deadline },
-    after: { status: next.status, approved_kg: next.approved_kg, approved_text: next.approved_text, deadline: next.deadline, approach: next.approved_approach },
+    ...(d.action === "approve" && d.changeReason ? { change_reason: d.changeReason } : {}),
+    ...(d.action === "approve" && d.confirmedSourceUnit ? { confirmed_source_unit: d.confirmedSourceUnit } : {}),
+    before: { status: g.status, approved_kg: g.approved_kg, approved_value: g.approved_value, approved_unit: g.approved_unit, approved_text: g.approved_text, deadline: g.deadline },
+    after: { status: next.status, approved_kg: next.approved_kg, approved_value: next.approved_value, approved_unit: next.approved_unit, approved_text: next.approved_text, deadline: next.deadline, approach: next.approved_approach },
   });
   // fresh read with the new target
   await assessClient(sb, g.client_id, { force: true }).catch((e) => console.warn("[goal-intel] reread failed", e?.message));
   const fresh = await goalById(sb, g.id);
-  // tell the client about an approved, client-facing change (after the review window); a switch or a note is never news
+  // tell the client about an approved, client-facing change (after the review window); a switch, a note,
+  // setting a goal aside or restoring one is never news (setting it aside never told them it was gone)
   const changedTarget =
-    (d.action === "approve" || d.action === "reopen") &&
+    d.action === "approve" &&
     next.status === "active" &&
     (g.status !== "active" || !sameKg(g.approved_kg, next.approved_kg) || (g.approved_text ?? "").trim() !== (next.approved_text ?? "").trim());
   if (changedTarget && next.client_facing && client?.user_id && next.kind !== "preference") {
@@ -728,7 +751,7 @@ export async function addGoal(
     throw new Error(error.message);
   }
   const g = data as GoalRow;
-  await goalEvent(sb, g, actor, "created", { from: "coach" });
+  await goalEvent(sb, g, actor, "created", { from: "coach", after: { approved_kg: g.approved_kg, approved_value: g.approved_value, approved_unit: g.approved_unit } });
   const { goals } = await assessClient(sb, clientId, { force: true });
   const fresh = goals.find((x) => x.id === g.id) ?? g;
   // a bodyweight goal's direction once there's a read (it's how its outcome is judged later)
@@ -1189,13 +1212,13 @@ export type GoalsView = {
   outbox: any | null;
   settings: GoalUpdateSettings;
   history: Array<{ goal_id: string | null; actor: string; action: string; detail: any; at: string }>;
-  competitions: Array<{ id: string; name: string; meet_date: string }>;
+  competitions: Array<{ id: string; name: string; meet_date: string; incrementKg: number; rulesConfirmed: boolean }>;
 };
 
 /** One client's goals, read fresh when stale, with the waiting update and the recent history. */
 export async function goalsView(sb: Db, clientId: string, opts: { refresh?: boolean } = {}): Promise<GoalsView> {
   const goals0 = await readGoals(sb, clientId);
-  const stale = goals0.some((g) => OPEN_STATUSES.includes(g.status) && (!g.assessed_at || Date.now() - Date.parse(g.assessed_at) > 60 * 60_000));
+  const stale = goals0.some((g) => OPEN_STATUSES.includes(g.status) && (!g.assessed_at || Date.now() - Date.parse(g.assessed_at) > 60 * 60_000 || (g.feasibility?.projection?.source === "meet_forecast" && !g.data_hash?.startsWith("forecast-evidence-v2|"))));
   let goals = goals0;
   let loaded: LoadedGoalContext | null = null;
   if (stale || opts.refresh) {
@@ -1223,7 +1246,7 @@ export async function goalsView(sb: Db, clientId: string, opts: { refresh?: bool
         return rows.find((o) => o.status !== "sending") ?? rows[0] ?? null;
       }),
     sb.from("client_goal_events").select("goal_id, actor, action, detail, at").eq("client_id", clientId).order("at", { ascending: false }).limit(60).then((r: any) => r.data ?? []),
-    sb.from("competitions").select("id, name, meet_date").eq("client_id", clientId).eq("status", "upcoming").order("meet_date").limit(10).then((r: any) => r.data ?? []),
+    sb.from("competitions").select("id, name, meet_date, rules, federation").eq("client_id", clientId).eq("status", "upcoming").order("meet_date").limit(10).then((r: any) => r.data ?? []),
     readUpdateSettings(sb),
   ]);
   return {
@@ -1235,7 +1258,7 @@ export async function goalsView(sb: Db, clientId: string, opts: { refresh?: bool
     outbox,
     settings,
     history,
-    competitions: comps,
+    competitions: comps.map((c: any) => { const r = readRules(c.rules, c.federation); return { id: c.id, name: c.name, meet_date: c.meet_date, incrementKg: r.incrementKg, rulesConfirmed: r.confirmed }; }),
   };
 }
 

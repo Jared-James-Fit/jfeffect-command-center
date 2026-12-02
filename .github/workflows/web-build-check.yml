@@ -3,6 +3,8 @@ name: Web Build Check
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 jobs:
@@ -33,6 +35,42 @@ jobs:
         run: |
           sed -i -E 's#https://europe-west[0-9]-npm\.pkg\.dev/lovable-core-prod/[a-z0-9-]+/#https://registry.npmjs.org/#g' bun.lock
           bun install --frozen-lockfile --ignore-scripts
+
+      - name: Run analytics regression tests
+        run: npm test -- src/test/performance-ring.test.ts src/test/analytics-redesign.test.ts src/test/analytics-unified.test.ts src/test/analytics-plain-language.test.ts src/test/workouts-analytics-areas.test.ts src/test/regional-anatomy.test.ts src/test/injury-detail.test.ts src/test/body-camera.test.ts src/test/gesture-arena.test.ts
+
+      - name: Run Cleo permission and execution regression tests
+        run: npm test -- src/test/cleo-actions-run-as-requester.test.ts src/test/cleo-competition-evidence.test.ts src/test/cleo-local-attempts.test.ts src/test/cleo-local-client.test.ts
+
+      - name: Run meeting intelligence regression tests
+        run: npm test -- src/test/coaching-sessions-after.test.ts src/test/meeting-intelligence.test.ts src/test/meeting-memory.test.ts
+
+      - name: Run POV identity and parity regression tests
+        run: npm test -- src/test/pov-passive-activity.test.ts src/test/pov-scoped-reads.test.ts
+
+      - name: Run prep request regression tests
+        run: npm test -- src/test/lift-request-template.test.ts src/test/lift-recorded-date.test.ts src/test/lift-request-send.test.ts src/test/form-quick-answers.test.ts
+
+      - name: Run camera framing, motion and audio regression tests
+        run: npm test -- src/test/crew-camera-tools.test.ts src/test/workout-camera-guides.test.ts src/test/workout-level-permission.test.ts src/test/film-music.test.ts src/test/crew-camera-framing.test.ts src/test/crew-create-flow.test.ts
+
+      - name: Run Program Intelligence and authorization regression tests
+        run: npm test -- src/test/program-intel-first-program.test.ts src/test/program-intel-history-draft.test.ts src/test/program-intel-direction-send.test.ts src/test/program-intel-generator.test.ts src/test/program-intel-insights.test.ts src/test/program-intel-consistency.test.ts src/test/program-intel-generation.test.ts src/test/program-intel-worker.test.ts src/test/program-run-progress.test.ts src/test/ai-consent.test.ts src/lib/program-ai/internal-edit.test.ts src/lib/program-ai/local-operations.test.ts src/test/adaptive-training.test.ts src/test/recovery-reassessment.test.ts src/test/plan-quality-adaptive.test.ts src/test/program-ai-wiring.test.ts src/test/plan-quality-intel.test.ts
+
+      - name: Run coach creation and invite regression tests
+        run: npm test -- src/test/coach-creation-workspace.test.ts src/test/coach-invite-accept.test.ts
+
+      - name: Run staff client messaging regression tests
+        run: npm test -- src/test/staff-direct-client-actions.test.ts src/test/direct-message-requests.test.ts src/test/member-support-in-messages.test.ts
+
+      - name: Run monthly recap and Rankings regression tests
+        run: npm test -- src/test/league-recap.test.ts src/test/crew-feed-tabs.test.ts src/test/rankings-swipe-recap.test.ts
+
+      - name: Run training calendar regression tests
+        run: npm test -- src/test/training-date-calendar.test.ts src/test/schedule-calendar-chips.test.ts src/test/block-schedule-model.test.ts src/test/coach-schedule.test.ts
+
+      - name: TypeScript validation
+        run: node --max-old-space-size=12288 ./node_modules/typescript/bin/tsc --noEmit
 
       - name: Build production app
         run: npm run build

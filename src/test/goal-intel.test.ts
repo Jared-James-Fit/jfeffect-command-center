@@ -87,6 +87,11 @@ describe("extracting goals from what was said", () => {
     expect(g).toMatchObject({ kind: "lift", lift: "squat", values: [220, 225], unit: null, timing: "third", tentative: true });
   });
 
+  it("does not let one lift's attempt label bleed into a different lift", () => {
+    const gs = measurableGoals("Squat opener 100 kg, bench third attempt 60 kg");
+    expect(gs.map(g => [g.lift, g.timing])).toEqual([["squat", "opener"], ["bench", "third"]]);
+  });
+
   it("reads several lifts on one line (the coach's notes from the call)", () => {
     const gs = measurableGoals("Thinking for thirds:\n\nsquat 220 - 225\n\nbench 110-115\n\ndeadlift 264 - 280\n\nWant to hit top end don't care about going 9/9");
     expect(gs.map((g) => [g.lift, g.values])).toEqual([
@@ -152,6 +157,16 @@ describe("feasibility", () => {
     expect(scoreAgainst(97.5, anchors, "up").score).toBe(95);
     expect(scoreAgainst(117.5, anchors, "up").score).toBe(15);
     expect(scoreAgainst(140, anchors, "up").score).toBeLessThan(15);
+  });
+
+
+  it("preserves exact lift forecast evidence and separates the approach preference", () => {
+    const original = ctx();
+    const c = ctx({ meets: { comp1: { ...original.meets.comp1, liftBasis: { squat: ["Training: 92.5 kg × 1 @ 7.5 on Nov 23", "Platform conversion assumed 1.0 (no past meets to calibrate)"] } } }, preferences: { comp1: ["Go for the top end"] } });
+    const f = assessGoal(spec({ competition_id: "comp1", deadline: "2026-12-05" }), c);
+    expect(f.projection?.basis).toContain("Training: 92.5 kg × 1 @ 7.5 on Nov 23");
+    expect(f.recommendationEvidence).toBe("Go for the top end");
+    expect(f.recommendedWhy).toContain("not a guaranteed lift");
   });
 
   it("an athlete's stated thirds against the meet forecast: supported, with room above", () => {

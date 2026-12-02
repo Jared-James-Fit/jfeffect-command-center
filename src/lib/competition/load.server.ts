@@ -177,6 +177,8 @@ export function readCompetitionFacts(c: any): CompetitionFacts {
     liftingStart: c.lifting_start ?? null,
     weighInAt: c.weigh_in_at ?? null,
     flight: c.flight ?? null,
+    sessionLabel: c.session_label ?? null,
+    equipmentEvent: c.equipment_event ?? null,
     location: c.location ?? null,
     rules: readRules(c.rules, c.federation),
     athleteGoalTotal: c.athlete_goal_total_kg != null ? Number(c.athlete_goal_total_kg) : null,
@@ -470,10 +472,11 @@ export async function loadCompetitionContext(
         (
           await sb
             .from("competition_assessments")
-            .select("internal, competition_id, competitions!inner(meet_date, results)")
+            .select("internal, competition_id, competitions!inner(meet_date, results, internal_test)")
             .eq("client_id", clientId)
             .eq("kind", "confirm")
             .neq("competition_id", competitionId)
+            .eq("competitions.internal_test", false)
             .not("competitions.results", "is", null)
             .limit(10)
         ).data ?? [],

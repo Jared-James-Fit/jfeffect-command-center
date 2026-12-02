@@ -197,7 +197,9 @@ export function measurableGoals(text: string, quote = text): GoalCandidate[] {
   const q = String(quote ?? t);
   const separateQuote = q.trim() !== t.trim();
   const out: GoalCandidate[] = [];
-  const timing = timingOf(t);
+  // the line's own timing is what's said before its first lift ("Thirds: squat 220, bench 110");
+  // a timing word next to one lift ("opener 200, third 225") is that lift's
+  const timing = timingOf(t.slice(0, hits[0].index));
   const seen = new Set<string>();
   const before = new Map<Hit, NonNullable<ReturnType<typeof numberBefore>>>();
   for (const h of hits) {
@@ -232,7 +234,7 @@ export function measurableGoals(text: string, quote = text): GoalCandidate[] {
       lift: h.what === "total" || h.what === "bodyweight" ? null : h.what,
       values: v.values,
       unit,
-      timing: h.what === "bodyweight" ? null : timing,
+      timing: h.what === "bodyweight" ? null : (timingOf(numberFirst ? t.slice(hits[i - 1]?.end ?? 0, h.index) : t.slice(h.end, hits[i + 1]?.index ?? t.length)) ?? timing),
       text: t.trim().slice(0, 300),
       quote: q.trim().slice(0, 600),
       tentative: HEDGES.test(q) || HEDGES.test(t) || !inQuote,

@@ -101,7 +101,7 @@ export const firstOf = (c: any) =>
 /* The read                                                           */
 
 const COMP_COLS =
-  "id, client_id, prep_id, name, meet_date, meet_end_date, federation, division, weight_class, location, level, objective, status, registration, lifting_start, weigh_in_at, flight, weigh_in_kg, rules, sport, timezone, session_label, flights_in_session, lifters_per_flight, platforms, lot_number, schedule, checklist, athlete_info, athlete_info_at, athlete_info_changes, prep_reminders, internal_test, results, target_total_kg";
+  "id, client_id, prep_id, name, meet_date, meet_end_date, federation, division, weight_class, location, level, objective, status, registration, lifting_start, weigh_in_at, flight, weigh_in_kg, rules, sport, timezone, session_label, equipment_event, flights_in_session, lifters_per_flight, platforms, lot_number, schedule, checklist, athlete_info, athlete_info_at, athlete_info_changes, prep_reminders, internal_test, results, target_total_kg";
 export const PLAN_COLS =
   "id, competition_id, client_id, version, source, status, based_on, plan, summary, created_by, created_at, approved_at, approved_by, athlete_confirmed_at, decided_at, decision_note";
 
@@ -199,7 +199,9 @@ export async function loadPrep(
   const limit = classLimitKg(comp.weight_class);
   const bodyweight = info.bodyweightKg ?? (comp.weigh_in_kg != null ? Number(comp.weigh_in_kg) : null) ?? opts.brief?.inputs?.bodyweightAvg ?? null;
   const states: Record<string, ItemState> = { ...(await formChecklistStates(sb, comp.client_id, String(comp.meet_date))), ...readChecklistStates(comp.checklist) };
+  const liftPrep = await import("./prep-evidence.server").then(m=>m.readPrepRequestStatus(sb,comp.client_id,competitionId)).then(x=>({...x,cuesApproved:!!approved&&Object.values(plan.cues??{}).some(v=>v.length>0)})).catch(()=>undefined);
   const items = buildChecklist({
+    liftPrep,
     today,
     meetDate: String(comp.meet_date),
     sport: comp.sport ?? "powerlifting",

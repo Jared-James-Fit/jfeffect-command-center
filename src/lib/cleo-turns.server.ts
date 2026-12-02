@@ -308,16 +308,16 @@ export async function pollTurns(own: Db, userId: string, ids: string[], token: s
 // The worker.
 
 const briefCache = new Map<string, { at: number; text: string }>();
-const BRIEF_TTL_MS = 10 * 60_000;
+const BRIEF_TTL_MS = 60_000;
 
 /** The shared client intelligence for a client's conversation (cached a few minutes per server instance). */
 async function clientBrief(own: Db, userId: string, clientId: string, section: CleoSection | null): Promise<string | null> {
   const focus = section === "nutrition" ? "nutrition" : section === "cardio" ? "cardio" : "training";
   const key = `${userId}:${clientId}:${focus}`;
-  const hit = briefCache.get(key);
-  if (hit && Date.now() - hit.at < BRIEF_TTL_MS) return hit.text;
   const { staffCanReachClient } = await import("@/lib/staff-client-access.server");
   if (!(await staffCanReachClient(own, userId, clientId))) return null;
+  const hit = briefCache.get(key);
+  if (hit && Date.now() - hit.at < BRIEF_TTL_MS) return hit.text;
   const sb = await admin();
   const work = (async () => {
     const [{ loadWeightManagement }, { clientIntelText }] = await Promise.all([import("@/lib/weight-management/load.server"), import("@/lib/client-intel/brief.server")]);
@@ -538,16 +538,6 @@ export async function runTurn(messageId: string, token: string): Promise<{ ok: b
     await fail("That conversation is gone.");
     return { ok: false, status: "failed", reason: "no chat" };
   }
-  // A client's conversation sends their records to OpenAI: only with their permission (5.1.2(i),
-  // src/lib/ai-consent). Refused, the answer says why and nothing reaches the model.
-  if (chat.client_id) {
-    const [{ clientAllowsAi }, { coachConsentMessage }] = await Promise.all([import("@/lib/ai-consent/consent.server"), import("@/lib/ai-consent/consent")]);
-    const consent = await clientAllowsAi(chat.client_id);
-    if (!consent.ok) {
-      await fail(coachConsentMessage(consent.name));
-      return { ok: false, status: "failed", reason: "no AI consent" };
-    }
-  }
   let questionRow: ChatMessage | null = null;
   if (row.reply_to) {
     const { data } = await own.from("summer_messages").select(`${MESSAGE_COLS}`).eq("id", row.reply_to).maybeSingle();
@@ -556,6 +546,55 @@ export async function runTurn(messageId: string, token: string): Promise<{ ok: b
   if (!questionRow) {
     await fail("The question for this answer is gone.");
     return { ok: false, status: "failed", reason: "no question" };
+  }
+
+  // Internal staff queries are independent of permission to send personal
+  // data outside JF Effect. If external processing is unavailable, reuse the
+  // existing authorized read tools instead of failing the whole conversation.
+  if (chat.client_id) {
+    const { clientAllowsAi } = await import("@/lib/ai-consent/consent.server");
+    const consent = await clientAllowsAi(chat.client_id);
+    const hasAttachments = !!questionRow.attachments?.length;
+    const { isLocalAttemptQuestion } = await import("@/lib/cleo-local-attempts.server");
+    const setupQuestion = /^(review (account|coaching) setup|what (access issues are|is still) outstanding|(?:show|review|check) (?:(?:client|competition|meet|handling) )?(?:onboarding|intake|setup)(?: status)?|what(?:'s| is) (?:missing|left) (?:from|in) (?:onboarding|setup|intake))[?.!]*$/i.test(questionRow.content.trim());
+    const attemptQuestion = isLocalAttemptQuestion(questionRow.content);
+    if (!cleo.viewOnly && (!consent.ok || (!hasAttachments && (attemptQuestion || setupQuestion)))) {
+      try {
+        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+        const { localClientReply } = await import("@/lib/cleo-local-client.server");
+        const { localClientIntent, contextualLocalClientIntent, isLocalFollowup } = await import("@/lib/cleo-local-intent");
+        let intent = localClientIntent(questionRow.content);
+        // Resolve only from this user's active conversation, never another client.
+        if (!hasAttachments && !intent.action && !intent.topics.length && isLocalFollowup(questionRow.content)) {
+          const { data: prior } = await own.from("summer_messages")
+            .select("content").eq("chat_id", chat.id).eq("user_id", userId)
+            .eq("role", "user").is("superseded_at", null)
+            .lt("created_at", questionRow.created_at)
+            .order("created_at", { ascending: false }).limit(8);
+          intent = contextualLocalClientIntent(questionRow.content, (prior ?? []).map((m: { content: string }) => m.content));
+        }
+        // Exact setup/attempt commands retain their established semantics.
+        if (!hasAttachments && !intent.action && (attemptQuestion || setupQuestion)) {
+          intent.topics = [attemptQuestion ? "attempts" : "setup"];
+        }
+        const reply = await localClientReply({
+          db: cleo.db, admin: supabaseAdmin, requester: userId,
+          clientId: chat.client_id, coach: cleo.coach, question: questionRow.content,
+          attachments: hasAttachments, intent,
+        });
+        await own.from("summer_messages").update({ content: reply.text, choices: reply.choices ?? null, status: "done", progress: null, error: null }).eq("id", messageId).eq("status", "running");
+        return { ok: true, status: "done" };
+      } catch {
+        await fail("I couldn't access this client's records with your current staff permissions. Check the client profile or try again.");
+        return { ok: false, status: "failed", reason: "internal client read failed" };
+      }
+    }
+    // The finance view is not coaching access. Never send unapproved client
+    // data to an external provider, including chat history and attachments.
+    if (!consent.ok) {
+      await own.from("summer_messages").update({ content: "This conversation is limited to authorized internal coaching reads. Open the relevant client record in the app to review it.", status: "done", progress: null, error: null }).eq("id", messageId).eq("status", "running");
+      return { ok: true, status: "done" };
+    }
   }
 
   // Stop: the row says so (checked every couple of seconds), and it doubles as a heartbeat.

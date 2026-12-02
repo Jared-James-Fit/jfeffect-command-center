@@ -11,7 +11,7 @@
  *            live: a shutter, nothing measured (their coach reviews it). A coach
  *            taking it in person gets the live camera, rear-facing first.
  *   review   the photo, Use this photo or Retake
- *   done     sent for review (the photo on file stays until it's accepted)
+ *   done     saved automatically when checks pass, otherwise sent for review
  *
  * The photo and a strip of small frames go straight into the private bucket
  * under the server's capture session, then the server checks them itself
@@ -72,6 +72,8 @@ function CaptureFlow({ mode, clientId, clientName, onClose, onDone }: { mode: Mo
   const [helpSent, setHelpSent] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<"pending" | "accepted" | null>(null);
+  const uploadedSession = useRef<string | null>(null);
+  const sendingRef = useRef(false);
   const startMine = useServerFn(startMyHeadshotCapture);
   const startCoach = useServerFn(startCoachHeadshotCapture);
   const submit = useServerFn(submitHeadshotCapture);
@@ -104,7 +106,8 @@ function CaptureFlow({ mode, clientId, clientName, onClose, onDone }: { mode: Mo
   };
 
   const send = async () => {
-    if (!captured || !session) return;
+    if (!captured || !session || sendingRef.current) return;
+    sendingRef.current = true;
     setPhase("sending");
     setError(null);
     try {
@@ -114,8 +117,13 @@ function CaptureFlow({ mode, clientId, clientName, onClose, onDone }: { mode: Mo
         // a retry after a dropped connection: the file is already there
         if (e && !/exists|duplicate/i.test(e.message)) throw e;
       };
-      await up(session.photoPath, captured.photo, "image/jpeg");
-      if (session.method !== "coach_assisted") await up(session.evidencePath, captured.evidence, "image/png");
+      // Once storage has accepted both files, retry only finalization. The server
+      // no longer allows uploads after the session becomes pending or accepted.
+      if (uploadedSession.current !== session.id) {
+        await up(session.photoPath, captured.photo, "image/jpeg");
+        if (session.method !== "coach_assisted") await up(session.evidencePath, captured.evidence, "image/png");
+        uploadedSession.current = session.id;
+      }
       const r = (await submit({ data: { headshotId: session.id, device: captured.device as any } })) as
         | { ok: true; status: "pending" | "accepted" }
         | { ok: false; message: string };
@@ -134,12 +142,15 @@ function CaptureFlow({ mode, clientId, clientName, onClose, onDone }: { mode: Mo
       feedback("error");
       setError(e?.message ? `Couldn't send it: ${e.message}` : "Couldn't send it. Check your connection and try again.");
       setPhase("review");
+    } finally {
+      sendingRef.current = false;
     }
   };
 
   const retake = () => {
     if (captured) URL.revokeObjectURL(captured.photoUrl);
     setCaptured(null);
+    uploadedSession.current = null;
     setError(null);
     setSession(null);
     setAttempt((a) => a + 1);
@@ -213,14 +224,14 @@ function CaptureFlow({ mode, clientId, clientName, onClose, onDone }: { mode: Mo
             <p className="max-w-sm text-center text-[14px] text-amber-300" role="alert" data-headshot-error>{error}</p>
           ) : (
             <p className="max-w-sm text-center text-[14px] text-white/70">
-              {mode === "coach" ? "Saved as their account headshot when you tap Use this photo." : "Your coach reviews it. Your current photo stays until it's approved."}
+              {mode === "coach" ? "Saved as their account headshot when you tap Use this photo." : method === "guided" ? "Your headshot saves automatically when the checks pass." : "Your coach will review this photo before it replaces your current one."}
             </p>
           )}
           <div className="flex w-full max-w-sm flex-col gap-2 pb-[max(env(safe-area-inset-bottom),16px)]">
             {!error || session ? (
               <Button size="lg" className="h-12 rounded-full" onClick={() => void send()} disabled={phase === "sending"} data-headshot-use>
                 {phase === "sending" ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <Check className="mr-2 h-5 w-5" />}
-                {phase === "sending" ? "Sending…" : "Use this photo"}
+                {phase === "sending" ? "Saving…" : error && session ? "Retry save" : "Use this photo"}
               </Button>
             ) : null}
             <Button size="lg" variant="secondary" className="h-12 rounded-full" onClick={retake} disabled={phase === "sending"} data-headshot-retake>
@@ -239,7 +250,7 @@ function CaptureFlow({ mode, clientId, clientName, onClose, onDone }: { mode: Mo
           <h2 className="text-[22px] font-semibold">{result === "accepted" ? "Headshot saved" : "Sent for review"}</h2>
           <p className="max-w-sm text-[15px] text-white/70">
             {result === "accepted"
-              ? "It's on their account now."
+              ? mode === "coach" ? "It’s on their account now." : "Your account headshot is updated."
               : "Thanks! Your coach will look at it soon. Your current photo stays on your account until it's approved."}
           </p>
           <Button size="lg" className="mt-2 h-12 w-full max-w-sm rounded-full" onClick={onClose} data-headshot-finish>Done</Button>
@@ -268,7 +279,7 @@ function Intro({ onGuided, onLive, onAskCoach, helpSent, onLater }: { onGuided: 
       </p>
       <div className="mx-auto mt-auto flex w-full max-w-sm flex-col gap-2 pt-6">
         <Button size="lg" className="h-12 rounded-full" onClick={onGuided} data-headshot-agree>Agree and start</Button>
-        <Button size="lg" variant="secondary" className="h-12 rounded-full" onClick={onLive} data-headshot-simple>Take it without the checks</Button>
+        <Button size="lg" variant="secondary" className="h-12 rounded-full" onClick={onLive} data-headshot-simple>Take it without checks (requires review)</Button>
         <button type="button" onClick={onAskCoach} disabled={helpSent} className="h-11 text-[14px] font-semibold text-white/80 disabled:text-emerald-400" data-headshot-ask-coach>
           {helpSent ? "Your coach knows. They can take it with you in person." : "Ask my coach to take it with me"}
         </button>

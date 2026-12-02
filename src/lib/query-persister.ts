@@ -25,6 +25,8 @@ export const QUERY_PERSIST_MAX_AGE = 24 * 60 * 60 * 1000; // 24h
 // Query keys we never want to persist to disk. These are either large,
 // sensitive, or change too often for a cached copy to be useful.
 const DO_NOT_PERSIST_PREFIXES = [
+  // Private client POV results are short-lived and must never be restored from disk.
+  "pov-crew",
   // The full exercise lists are mutable operational data. Rehydrating a disk
   // snapshot can hide exercises created in another tab or device, including
   // immediately after a successful save. Always obtain these lists fresh.
@@ -70,6 +72,11 @@ const DO_NOT_PERSIST_PREFIXES = [
   // Agreement status gates a mandatory popup: a stale "unsigned" snapshot must never
   // flash on the phone after the client has signed.
   "coaching-agreement",
+  "admin-agreement-form-",
+  "admin-legal-form-evidence",
+  "staff-form-requirements",
+  "membership-agreement",
+  "legal-status",
   // One-time "What's new" popups: seen state must always come fresh from the
   // server, never from a stale on-device snapshot.
   "feature-announcement",

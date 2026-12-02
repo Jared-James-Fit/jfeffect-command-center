@@ -38,6 +38,7 @@ import { readinessLine } from "@/lib/form-checklist";
 import { ChecklistAnswers, ReadinessSummary, relativeTime, useFormReadiness, verdictTone } from "@/components/forms/readiness-view";
 import { CompetitionPlanSummary } from "@/components/forms/competition-plan-summary";
 import { NativeAnswers } from "@/components/clients/intake-answers-dialog";
+import { PrepLiftReview } from "@/components/forms/prep-lift-review";
 import { OpenInChatButton } from "@/components/forms/open-in-chat";
 import { refreshReviewQueries } from "@/lib/checkin-review";
 
@@ -45,7 +46,7 @@ const db = supabase as any;
 
 export const formResponsesKey = (formId: string) => ["form-responses", formId] as const;
 
-type FormMeta = { id: string; title: string; form_type: string | null; allow_updates: boolean | null; kind: string | null };
+type FormMeta = { id: string; title: string; form_type: string | null; allow_updates: boolean | null; kind: string | null; description?: string | null; settings?: Record<string, unknown> | null };
 type QuestionRow = SummaryQuestion & { archived_at?: string | null };
 
 export type FormResponsesData = {
@@ -68,7 +69,7 @@ async function readAll<T>(build: (from: number, to: number) => any): Promise<T[]
 
 async function loadFormResponses(formId: string): Promise<FormResponsesData> {
   const [{ data: form }, questions, assignments, submissions] = await Promise.all([
-    db.from("nf_forms").select("id, title, form_type, allow_updates, kind").eq("id", formId).maybeSingle(),
+    db.from("nf_forms").select("id, title, form_type, allow_updates, kind, description, settings").eq("id", formId).maybeSingle(),
     readAll<QuestionRow>((a, b) =>
       db.from("nf_questions").select("id, label, order_index, question_type, options, validation, archived_at").eq("form_id", formId).order("order_index").range(a, b),
     ),
@@ -414,7 +415,8 @@ function IndividualView({
   const person = found >= 0 ? people[found] : null;
   const response = person?.responses.find((r) => r.id === focus.submissionId) ?? person?.responses[0] ?? null;
   const keepsUpdating = !!data.form?.allow_updates;
-  const { data: ready } = useFormReadiness(response?.id, data.form?.id ?? "", { enabled: keepsUpdating && !!response });
+  const isLiftRequest = data.form?.settings?.lift_request === true;
+  const { data: ready } = useFormReadiness(response?.id, data.form?.id ?? "", { enabled: keepsUpdating && !!response && !isLiftRequest });
   useEffect(() => setEditing(false), [response?.id]);
 
   const go = (d: -1 | 1) => {
@@ -600,6 +602,8 @@ function IndividualView({
         </p>
       ) : editing ? (
         <NativeAnswers submissionId={response.id} formId={data.form?.id ?? null} />
+      ) : isLiftRequest && data.form ? (
+        <PrepLiftReview form={data.form} submissionId={response.id} clientId={person.clientId} />
       ) : ready ? (
         <div className="space-y-3">
           <p className={cn("text-[15px] font-medium", verdictTone(ready.readiness))}>{readinessLine(ready.readiness)}</p>
@@ -734,6 +738,7 @@ export function FormResponsesSheet({
   title,
   submissionId,
   clientId,
+  initialView,
   open,
   onOpenChange,
 }: {
@@ -741,6 +746,7 @@ export function FormResponsesSheet({
   title?: string | null;
   submissionId?: string | null;
   clientId?: string | null;
+  initialView?: View;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -762,7 +768,7 @@ export function FormResponsesSheet({
           </div>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] pt-4">
-          <FormResponsesView key={`${formId}:${submissionId ?? ""}:${clientId ?? ""}`} formId={formId} submissionId={submissionId} clientId={clientId} onLeave={() => onOpenChange(false)} />
+          <FormResponsesView key={`${formId}:${submissionId ?? ""}:${clientId ?? ""}`} formId={formId} submissionId={submissionId} clientId={clientId} initialView={initialView} onLeave={() => onOpenChange(false)} />
         </div>
       </DialogContent>
     </Dialog>

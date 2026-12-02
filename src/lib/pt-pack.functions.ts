@@ -356,3 +356,106 @@ export const applySessionCreditUpgrade = createServerFn({ method: "POST" })
       sessionsConverted: transfers.reduce((s, t) => s + t.avail, 0),
     };
   });
+
+// Sell an actual session package through the existing purchase/ledger/checkout
+// pipeline. Client-issued request ID makes retries of the same sale safe.
+const SessionPackageSaleInput = z.object({
+  requestId: z.string().uuid(),
+  clientId: z.string().uuid(),
+  productId: z.string().uuid().nullable(),
+  channel: z.enum(["stripe", "etransfer", "cash"]),
+  customSessions: z.number().int().min(1).max(200),
+  customRateCents: z.number().int().min(50).max(1000000),
+  expiry: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+  note: z.string().max(2000).nullable(),
+});
+
+export const createSessionPackageSale = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((i: unknown) => SessionPackageSaleInput.parse(i))
+  .handler(async ({ data, context }) => {
+    const { supabase, userId } = context;
+    const { data: role } = await supabase.from("user_roles").select("role").eq("user_id", userId).eq("role", "admin").maybeSingle();
+    if (!role) throw new Error("Only admins can sell session packs.");
+    const { data: client, error: clientError } = await supabase.from("clients").select("id").eq("id", data.clientId).single();
+    if (clientError || !client) throw new Error("Client not found.");
+    const db: any = supabase;
+    const existing = await db.from("purchase_records").select("id,client_id,offer_id,offer_name,offer_snapshot,full_payable_amount,currency,sessions_purchased,number_of_payments,installment_amount").eq("id", data.requestId).maybeSingle();
+    if (existing.error) throw new Error(existing.error.message);
+    if (existing.data) {
+      const sale = existing.data;
+      if (sale.client_id !== data.clientId || sale.offer_snapshot?.source !== "session_package_sale" || sale.offer_snapshot?.channel !== data.channel || (sale.offer_id ?? null) !== data.productId || (data.productId === null && (sale.sessions_purchased !== data.customSessions || Number(sale.full_payable_amount) * 100 !== data.customSessions * data.customRateCents))) throw new Error("This sale was already created with different details. Open Billing to review it.");
+      return { purchaseId: sale.id as string, name: sale.offer_name as string, totalCents: Math.round(Number(sale.full_payable_amount) * 100), currency: sale.currency as string };
+    }
+    let name = `Personal Training · ${data.customSessions} session${data.customSessions === 1 ? "" : "s"}`;
+    let sessions = data.customSessions;
+    let cents = data.customRateCents * sessions;
+    let count = 1;
+    let frequency: string | null = null;
+    let currency = "CAD";
+    let priceId: string | null = null;
+    let stripeProductId: string | null = null;
+    let structure = "One-time payment";
+    let product: any = null;
+    if (data.productId) {
+      const { data: p, error } = await db.from("coaching_products").select("*").eq("id", data.productId).single();
+      if (error || !p || p.archived || p.is_one_off || !p.active || p.status !== "Active" || !p.sessions_included) throw new Error("This session product is not available for sale.");
+      product = p;
+      name = p.name; sessions = Number(p.sessions_included);
+      currency = String(p.currency).toUpperCase();
+      structure = p.payment_structure || "One-time payment";
+      if (p.mode === "subscription") {
+        count = Number(structure.match(/(\d+)\s+payments?\b/i)?.[1] ?? 0);
+        if (!Number.isInteger(count) || count < 2 || data.channel !== "stripe") throw new Error("Choose a fixed installment Stripe package, or a paid-in-full package for manual payment.");
+        frequency = /bi-?weekly|every 2 week/i.test(structure) ? "biweekly" : /weekly/i.test(structure) ? "weekly" : /monthly/i.test(structure) ? "monthly" : null;
+        if (!frequency) throw new Error("Unsupported payment frequency.");
+      }
+      cents = Number(p.price_cents) * count;
+      if (data.channel === "stripe") { priceId = p.stripe_price_id; stripeProductId = p.stripe_product_id; }
+    }
+    if (!Number.isSafeInteger(cents) || cents < 50 || cents > 10000000) throw new Error("Invalid package price.");
+    if (data.channel === "stripe") {
+      const { stripeFetch, formEncode } = await import("@/lib/stripe.server");
+      if (!product) {
+        // Reuse the canonical single-session Stripe product and immutable
+        // tax-exclusive prices for custom quantities. No subscriptions here.
+        const { data: base } = await db.from("coaching_products").select("stripe_product_id").eq("id", "1b4d0792-70f7-4a7f-86c3-f7009dfddbf9").eq("status", "Active").eq("active", true).eq("archived", false).maybeSingle();
+        stripeProductId = base?.stripe_product_id ?? null;
+        if (!stripeProductId) throw new Error("Activate the standard Personal Training product first.");
+        const list = await stripeFetch(`/prices?product=${encodeURIComponent(stripeProductId)}&active=true&type=one_time&currency=cad&limit=100`);
+        const match = (list?.data ?? []).find((p: any) => p.unit_amount === cents && p.tax_behavior === "exclusive" && !p.recurring);
+        const price = match ?? await stripeFetch("/prices", { method: "POST", idempotencyKey: `jf-session-pack:${stripeProductId}:cad:${cents}`, body: formEncode({ product: stripeProductId, unit_amount: cents, currency: "cad", tax_behavior: "exclusive" }) });
+        priceId = price.id;
+      }
+      if (!priceId) throw new Error("This product has no Stripe price.");
+      const price = await stripeFetch(`/prices/${priceId}`);
+      const expectedInterval = frequency === "monthly" ? "month" : "week";
+      const expectedIntervalCount = frequency === "biweekly" ? 2 : 1;
+      if (!price.active || price.unit_amount !== cents / count || price.currency !== currency.toLowerCase() || price.tax_behavior !== "exclusive" || (count > 1 ? price.recurring?.interval !== expectedInterval || price.recurring?.interval_count !== expectedIntervalCount || price.metadata?.plan_type !== "fixed_term" || Number(price.metadata?.payment_count) !== count : !!price.recurring)) throw new Error("Stripe price or installment schedule does not match this package. No sale created.");
+    }
+    const now = new Date().toISOString();
+    const row = {
+      id: data.requestId, client_id: data.clientId, offer_id: data.productId,
+      offer_name: name, offer_type: "Personal Training Sessions",
+      offer_snapshot: { source: "session_package_sale", channel: data.channel },
+      currency, full_payable_amount: cents / 100, contract_value_cents: cents,
+      amount_paid_cents: 0, amount_outstanding_cents: cents,
+      number_of_payments: count > 1 ? count : null, installment_amount: count > 1 ? cents / count / 100 : null,
+      payment_structure: structure, payment_frequency: frequency, is_recurring: count > 1, is_fixed_term_commitment: count > 1,
+      stripe_product_id: stripeProductId, stripe_price_id: priceId,
+      payment_status: "Pending", service_status: "Not Started",
+      sessions_purchased: sessions, package_tracking_enabled: true,
+      session_fulfillment: count > 1 || data.channel !== "stripe" ? "per_installment" : "first_payment",
+      package_expiry_date: data.expiry, show_value_to_client: true,
+      admin_notes: [data.channel === "stripe" ? "Stripe checkout" : data.channel === "etransfer" ? "Payment via e-transfer" : "Payment via cash", data.note].filter(Boolean).join(" · "),
+      purchased_at: now, assigned_at: now, assigned_by: userId,
+      last_payment_update_source: "session_package_sale", last_payment_update_at: now,
+    };
+    const { error } = await db.from("purchase_records").insert(row);
+    if (error) {
+      if (error.code !== "23505") throw new Error(error.message);
+      const { data: duplicate } = await db.from("purchase_records").select("id,client_id,offer_snapshot,offer_id,full_payable_amount,sessions_purchased,currency").eq("id", data.requestId).maybeSingle();
+      if (!duplicate || duplicate.client_id !== data.clientId || duplicate.offer_snapshot?.source !== "session_package_sale" || duplicate.offer_snapshot?.channel !== data.channel || (duplicate.offer_id ?? null) !== data.productId || Number(duplicate.full_payable_amount) !== cents / 100 || duplicate.sessions_purchased !== sessions || duplicate.currency !== currency) throw new Error("Sale request already exists with different details.");
+    }
+    return { purchaseId: data.requestId, name, totalCents: cents, currency };
+  });

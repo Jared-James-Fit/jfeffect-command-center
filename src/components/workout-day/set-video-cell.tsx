@@ -31,6 +31,7 @@ import { FILM_SET_EVENT, setVideoKey } from "@/lib/set-videos/filming-reminder";
 import { looksFilmedInApp } from "@/lib/set-videos/phone-copy";
 import { SET_RECORD_MAX_SECONDS, canFilmInApp } from "@/lib/camera/film-settings";
 import { primeCamera } from "@/lib/camera/camera-prime";
+import { primeWorkoutLevel } from "@/lib/camera/workout-level-permission";
 import { setTitle, setWord } from "@/lib/set-videos/label";
 import { analysableExercise } from "@/lib/lift-analysis/exercise";
 import { supabase } from "@/integrations/supabase/client";
@@ -395,6 +396,7 @@ export function SetVideoCell(props: SetVideoCellProps) {
     if (!canAdd) return;
     if (!canFilmInApp()) return openPicker();
     // the camera asked for in this tap, so a camera already allowed opens without asking again (camera-prime.ts)
+    primeWorkoutLevel(user?.id);
     primeCamera();
     void loadFlow().catch(() => {});
     void import("@/lib/video-edit/pick").then((m) => m.preloadVideoEngine()).catch(() => {});

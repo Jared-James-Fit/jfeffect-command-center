@@ -14,7 +14,7 @@ import { describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn, createServerFn: () => ({}) }));
-vi.mock("@/lib/competition/handling.functions", () => ({ createHandlingFn: vi.fn(), handlingLinkFn: vi.fn(), markInviteSentFn: vi.fn(), handlingPaymentFn: vi.fn(), updateHandlingFn: vi.fn(), gameplanActionFn: vi.fn(), saveScheduleFn: vi.fn(), meetProgressFn: vi.fn(), tickChecklistFn: vi.fn(), reviewChangesFn: vi.fn(), coachSaveInfoFn: vi.fn(), shareWithCoachFn: vi.fn(), handlingOpportunitiesFn: vi.fn(), listHandlingFn: vi.fn(), handlingRecapFn: vi.fn(), getMyMeetFn: vi.fn(), saveMyMeetInfoFn: vi.fn(), acceptMyTermsFn: vi.fn(), confirmMyGameplanFn: vi.fn(), suggestMyGameplanFn: vi.fn(), tickMyChecklistFn: vi.fn(), myHandlingPayUrlFn: vi.fn(), getHandlingInviteFn: vi.fn(), claimHandlingInviteFn: vi.fn(), }));
+vi.mock("@/lib/competition/handling.functions", () => ({ createHandlingFn: vi.fn(), handlingLinkFn: vi.fn(), markInviteSentFn: vi.fn(), handlingPaymentFn: vi.fn(), updateHandlingFn: vi.fn(), gameplanActionFn: vi.fn(), saveScheduleFn: vi.fn(), meetProgressFn: vi.fn(), tickChecklistFn: vi.fn(), reviewChangesFn: vi.fn(), coachSaveInfoFn: vi.fn(), shareWithCoachFn: vi.fn(), handlingOpportunitiesFn: vi.fn(), listHandlingFn: vi.fn(), handlingRecapFn: vi.fn(), getMyMeetFn: vi.fn(), saveMyMeetInfoFn: vi.fn(), acceptMyTermsFn: vi.fn(), confirmMyGameplanFn: vi.fn(), suggestMyGameplanFn: vi.fn(), tickMyChecklistFn: vi.fn(), myHandlingPayUrlFn: vi.fn(), getHandlingInviteFn: vi.fn(), claimHandlingInviteFn: vi.fn(), getCompetitionPrepEvidenceFn: vi.fn(), getCompetitionPrepVideoFn: vi.fn(), draftCompetitionCuesFn: vi.fn(), reviewCompetitionPrepLiftFn: vi.fn(), }));
 vi.mock("@tanstack/react-router", async () => {
   const { createElement: h } = await import("react");
   return { Link: ({ children }: any) => h("a", { href: "#" }, children), useNavigate: () => () => undefined };
@@ -99,6 +99,8 @@ describe("competition preparation screens", () => {
   it("the overview is countdown, readiness, one recommendation and what's outstanding", () => {
     const html = wrap(createElement(PrepOverview, { prep, onSection: () => {}, onChanged: () => {}, onReviewChanges: () => {} }));
     expect(html).toContain("data-countdown");
+    expect(html).toContain("Checklist readiness");
+    expect(html).toContain("Review plan");
     expect(html).toContain(`data-readiness="${readiness.verdict}"`);
     expect(html).toContain("Approve Cleo&#x27;s gameplan");
     expect(html).toContain("Ari changed their meet details");
@@ -119,9 +121,15 @@ describe("competition preparation screens", () => {
     expect(html).toMatch(/data-status="(estimated|recommended|unconfirmed)"/);
   });
 
-  it("the checklist lists what's due by importance", () => {
-    const html = wrap(createElement(ChecklistSection, { items: checklist, readiness, today: TODAY, who: "athlete" }));
-    expect(html).toContain("data-prep-checklist");
+  it("the checklist shows completed and open items by default for coach and athlete", () => {
+    const items = checklist.map((item, index) => index === 0 ? { ...item, state: "done" as const } : item);
+    for (const who of ["coach", "athlete"] as const) {
+      const html = wrap(createElement(ChecklistSection, { items, readiness, today: TODAY, who }));
+      expect(html).toContain("data-prep-checklist");
+      expect(html).toContain('data-state="done"');
+      expect(html).toContain('data-state="open"');
+      expect(html).toContain("Hide what&#x27;s done");
+    }
   });
 
   it("onboarding asks only the steps that apply, the terms last, and never pays in a preview", () => {
@@ -138,7 +146,10 @@ describe("competition preparation screens", () => {
     expect(html).toContain(`Step ${prep.steps.length} of ${prep.steps.length}`);
     expect(html).toContain("data-handling-terms");
     expect(html).toContain("data-web-only");
-    expect(html).toContain("They tap Done here");
+    expect(html).toContain("Close preview");
+    expect(html).toContain("Client preview · nothing is saved or signed.");
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>[\s\S]*?Pay<\/button>/);
+    expect(html).toMatch(/<button[^>]*(?:disabled|aria-disabled="true")[^>]*data-accept-terms[^>]*>|<button[^>]*data-accept-terms[^>]*(?:disabled|aria-disabled="true")[^>]*>/);
     // a sport that isn't powerlifting is never asked lifts or warm-ups
     expect(stepsFor({ sport: "strongman", handled: false })).not.toContain("lifts");
   });
@@ -170,8 +181,61 @@ describe("wiring", () => {
     expect(fns).toMatch(/myHandlingPayUrlFn[\s\S]{0,400}nativeAppRequest\(\)\) return \{ url: null \}/);
     expect(readFileSync("src/components/competition/prep/meet-onboarding.tsx", "utf8")).toContain("goToPayment(");
   });
-  it("nothing in preparation calls a model", () => {
-    for (const f of ["prep.server.ts", "handling.functions.ts", "gameplan.ts", "event-timeline.ts", "prep-checklist.ts", "opportunities.ts"])
+  it("preparation and Game Day do not call a model except for an explicitly requested cue draft", () => {
+    for (const f of ["prep.server.ts", "gameplan.ts", "event-timeline.ts", "prep-checklist.ts", "opportunities.ts"])
       expect(readFileSync(`src/lib/competition/${f}`, "utf8")).not.toMatch(/callModel|askRoute|stagedCall/);
+    const handling=readFileSync("src/lib/competition/handling.functions.ts","utf8");
+    const start=handling.indexOf("export const draftCompetitionCuesFn");
+    const end=handling.indexOf("export const reviewCompetitionPrepLiftFn",start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    expect(handling.slice(0,start)+handling.slice(end)).not.toMatch(/callModel|askRoute|stagedCall/);
+    const draft=handling.slice(start,end);
+    expect(draft).toMatch(/method:\s*"POST"/);
+    expect(draft).toContain("staffRole");
+    expect(draft).toContain("reachCompetition");
+    expect(draft).toContain("requireClientAiConsent");
+    expect(draft).not.toMatch(/insertVersion|\.upsert\(|\.update\(/);
+    const editor=readFileSync("src/components/competition/prep/gameplan-editor.tsx","utf8");
+    expect(editor).toContain("onClick={()=>void organizeCues()}");
+  });
+});
+
+
+describe("competition review clarity", () => {
+  it("uses an app-styled picker rather than a native competition select", () => {
+    const tab = readFileSync("src/components/competition/competition-tab.tsx", "utf8");
+    expect(tab).toContain("data-competition-picker");
+    expect(tab).toContain('aria-label="Switch competition"');
+    expect(tab).not.toContain('aria-label="Competition"');
+    expect(tab).toMatch(/setAssessmentId\(null\);\s*setCompetitionId\(id\)/);
+  });
+  it("renders the assessment's own meet and keeps detailed analysis available", () => {
+    const sheet = readFileSync("src/components/competition/assessment-sheet.tsx", "utf8");
+    expect(sheet).toContain("a.competition_context.name");
+    expect(sheet).toContain("Detailed coaching analysis");
+    expect(sheet).toContain("n.coach_summary");
+    expect(sheet).toContain("Issues to review");
+    const fn = readFileSync("src/lib/competition/competition.functions.ts", "utf8");
+    const get = fn.slice(fn.indexOf("export const getAssessmentFn"), fn.indexOf("export const assessmentActionFn"));
+    expect(get).toContain("reachAssessment");
+    expect(get).toContain('.eq("id", row.competition_id)');
+  });
+});
+
+
+describe("internal competition isolation", () => {
+  it("excludes named rehearsal fixtures but preserves actual meets with test delivery protection", () => {
+    const workspace = readFileSync("src/lib/competition/workspace.server.ts", "utf8");
+    const coach = workspace.slice(workspace.indexOf("export async function loadWorkspace"), workspace.indexOf("export async function loadOverview"));
+    const overview = workspace.slice(workspace.indexOf("export async function loadOverview"));
+    const fn = readFileSync("src/lib/competition/competition.functions.ts", "utf8");
+    const athlete = fn.slice(fn.indexOf("export const getMyCompetitionsFn"));
+    for (const source of [coach, overview, athlete]) expect(source).toContain('.or("internal_test.eq.false,name.not.ilike.Validation rehearsal:*")');
+    expect(coach).toContain('String(c.meet_end_date ?? c.meet_date) >= today');
+  });
+  it("does not use test results for real forecast calibration", () => {
+    const loader = readFileSync("src/lib/competition/load.server.ts", "utf8");
+    expect(loader).toContain('.eq("competitions.internal_test", false)');
   });
 });

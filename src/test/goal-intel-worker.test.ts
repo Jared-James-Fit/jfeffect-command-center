@@ -174,6 +174,17 @@ describe("goals from a meeting", () => {
     expect(tables.client_goals.every((g) => !/ana/.test(g.dedupe_key))).toBe(true);
   });
 
+  it("keeps openers and AI interpretations out of the final-result goal ledger", async () => {
+    const { extractFromMeeting } = await import("@/lib/goal-intel/goals.server");
+    tables.coaching_sessions[0].analysis.items.unshift(
+      { kind: "objective", text: "Squat opener 90 kg", quote: "squat opener 90 kg", speaker: "coach", due: "2026-12-05", basis: "confirmed" },
+      { kind: "objective", text: "Squat third attempt 150 kg", quote: "squat third attempt 150 kg", speaker: "unclear", due: "2026-12-05", basis: "interpretation" },
+    );
+    await extractFromMeeting(db, SESSION);
+    expect(lift("squat")).toMatchObject({ client_value: 220, client_value_max: 225, status: "proposed" });
+    expect(tables.client_goals.filter(g => g.kind === "lift")).toHaveLength(3);
+  });
+
   it("reads each proposed goal against the meet forecast and recommends the top end she asked for", async () => {
     const { extractFromMeeting, assessClient } = await import("@/lib/goal-intel/goals.server");
     await extractFromMeeting(db, SESSION);
@@ -186,6 +197,39 @@ describe("goals from a meeting", () => {
     // her deadlift range tops out between the conservative and moderate scenarios: supported, room above
     expect(lift("deadlift").feasibility.score).toBeGreaterThanOrEqual(80);
     expect(tables.client_goals.find((g) => g.kind === "physique").feasibility.headline).toMatch(/Not scored/);
+  });
+});
+
+describe("recoverable goal decisions", () => {
+  it("sets aside and restores the same proposed goal with source and audit history intact", async () => {
+    const { extractFromMeeting, decideGoal } = await import("@/lib/goal-intel/goals.server");
+    await extractFromMeeting(db, SESSION);
+    const before = {...lift("squat")};
+    const actor = {userId: COACH_USER, kind: "coach" as const};
+    await expect(decideGoal(db,before.id,{action:"dismiss",expectedVersion:before.version+1},actor)).rejects.toThrow("changed");
+    const saved = await decideGoal(db,before.id,{action:"dismiss",expectedVersion:before.version},actor);
+    expect(saved).toMatchObject({id:before.id,status:"dismissed",source_id:before.source_id,source_quote:before.source_quote,client_value:220,client_value_max:225});
+    expect(tables.client_update_outbox).toHaveLength(0);
+    const restored = await decideGoal(db,saved.id,{action:"reopen",expectedVersion:saved.version},actor);
+    expect(restored).toMatchObject({id:before.id,status:"proposed",source_id:before.source_id,source_quote:before.source_quote,client_value:220,client_value_max:225});
+    expect(tables.client_goals.filter(g=>g.id===before.id)).toHaveLength(1);
+    expect(tables.client_goal_events.some(e=>e.goal_id===before.id&&e.action==="dismiss")).toBe(true);
+    expect(tables.client_goal_events.some(e=>e.goal_id===before.id&&e.action==="reopen")).toBe(true);
+    expect(tables.client_update_outbox).toHaveLength(0);
+  });
+  it("can approve a target without falsely confirming inferred source units", async () => {
+    const { extractFromMeeting, decideGoal } = await import("@/lib/goal-intel/goals.server");
+    await extractFromMeeting(db, SESSION);
+    const g = lift("squat");
+    const saved = await decideGoal(db,g.id,{action:"approve",expectedVersion:g.version,confirmedSourceUnit:null,value:225,unit:"lb"},{userId:COACH_USER,kind:"coach"});
+    expect(saved).toMatchObject({status:"active",client_unit:"lb",client_unit_source:"inferred",client_value:220,client_value_max:225});
+  });
+  it("approves a rounded kilogram target after explicit confirmation of the original pounds", async () => {
+    const { extractFromMeeting, decideGoal } = await import("@/lib/goal-intel/goals.server");
+    await extractFromMeeting(db, SESSION);
+    const g = lift("squat");
+    const saved = await decideGoal(db,g.id,{action:"approve",expectedVersion:g.version,confirmedSourceUnit:"lb",value:105,unit:"kg"},{userId:COACH_USER,kind:"coach"});
+    expect(saved).toMatchObject({status:"active",approved_kg:105,approved_unit:"kg",client_unit:"lb",client_unit_source:"coach",client_value:220,client_value_max:225});
   });
 });
 
@@ -435,7 +479,7 @@ describe("review fixes: what's read for goals", () => {
     const cand = (v: number) => ({ kind: "lift" as const, lift: "squat" as const, values: [v], unit: "lb" as const, timing: "third" as const, text: `squat ${v}`, quote: `squat ${v}`, tentative: false });
     expect(await upsertCandidate(db, client, cand(240), { ...meta, sourceId: "s-notes", sourceAt: new Date().toISOString(), speaker: "coach" }, null)).toBe("same");
     expect(lift("squat").client_value).toBe(220);
-    expect(await upsertCandidate(db, client, cand(200), { ...meta, sourceId: "s-old", sourceAt: iso(400 * 86_400_000), speaker: "athlete" }, null)).toBe("same");
+    expect(await upsertCandidate(db, client, cand(200), { ...meta, sourceId: "s-old", sourceAt: iso(400 * 86_400_000), speaker: "athlete" }, null)).toBe("skipped");
     expect(lift("squat").client_value).toBe(220);
   });
 

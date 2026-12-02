@@ -56,7 +56,7 @@ async function reachAssessment(context: any, id: string) {
 
 const uuid = z.string().uuid();
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-const hhmm = z.string().regex(/^\d{2}:\d{2}$/);
+const hhmm = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 const kgNum = z.number().min(20).max(1500);
 const OBJECTIVES = [
   "win",
@@ -90,6 +90,8 @@ const fields = z.object({
   lifting_start: hhmm.nullable().optional(),
   weigh_in_at: hhmm.nullable().optional(),
   flight: z.string().trim().max(40).nullable().optional(),
+  session_label: z.string().trim().max(40).nullable().optional(),
+  equipment_event: z.string().trim().max(100).nullable().optional(),
   weigh_in_kg: z.number().min(25).max(300).nullable().optional(),
   release_policy: z.enum(["approve_all", "auto_routine"]).optional(),
   rules: z.record(z.string(), z.unknown()).optional(),
@@ -107,6 +109,24 @@ export const getCompetitionWorkspaceFn = createServerFn({ method: "POST" })
     await assertReach(context.supabase, context.userId, data.clientId);
     const { loadWorkspace } = await import("./workspace.server");
     return loadWorkspace(await admin(), data.clientId, data.competitionId ?? null);
+  });
+
+/** Lightweight shared event calendar for plan builders. No assessments or AI calls. */
+export const getPlanEventsFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) => z.object({ clientId: uuid }).parse(d))
+  .handler(async ({ data, context }): Promise<Array<{ id: string; name: string; meet_date: string; status: string; is_primary: boolean }>> => {
+    await assertReach(context.supabase, context.userId, data.clientId);
+    const sb = await admin();
+    const { data: rows, error } = await sb
+      .from("competitions")
+      .select("id,name,meet_date,status,is_primary")
+      .eq("client_id", data.clientId)
+      .in("status", ["upcoming", "completed"])
+      .or("internal_test.eq.false,name.not.ilike.Validation rehearsal:*")
+      .order("meet_date", { ascending: false });
+    if (error) throw new Error(error.message);
+    return rows ?? [];
   });
 
 /** Every competition that needs the coach, read with the caller's own login (RLS: their clients). */
@@ -139,6 +159,7 @@ export const createCompetitionFn = createServerFn({ method: "POST" })
       .select("id")
       .eq("client_id", data.clientId)
       .eq("status", "upcoming")
+      .or("internal_test.eq.false,name.not.ilike.Validation rehearsal:*")
       .eq("is_primary", true)
       .limit(1);
     const f = data.fields;
@@ -365,13 +386,16 @@ export const getAssessmentFn = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { sb } = await reachAssessment(context, data.assessmentId);
     const { markOpened } = await import("./release.server");
-    if (data.markOpened) return markOpened(sb, data.assessmentId, context.userId);
-    const { data: row } = await sb
-      .from("competition_assessments")
-      .select("*")
-      .eq("id", data.assessmentId)
+    const row = data.markOpened
+      ? await markOpened(sb, data.assessmentId, context.userId)
+      : (await sb.from("competition_assessments").select("*").eq("id", data.assessmentId).maybeSingle()).data;
+    if (!row) return row;
+    const { data: competition } = await sb
+      .from("competitions")
+      .select("id, name, meet_date, weight_class, internal_test")
+      .eq("id", row.competition_id)
       .maybeSingle();
-    return row;
+    return { ...row, competition_context: competition ?? null };
   });
 
 export const assessmentActionFn = createServerFn({ method: "POST" })
@@ -993,10 +1017,11 @@ export const getMyCompetitionsFn = createServerFn({ method: "POST" })
     const { data: comps } = await sb
       .from("competitions")
       .select(
-        "id, name, meet_date, meet_end_date, location, federation, weight_class, division, status, is_primary, results, lifting_start, weigh_in_at, flight",
+        "id, name, meet_date, meet_end_date, location, federation, weight_class, division, status, is_primary, results, lifting_start, weigh_in_at, flight, session_label, equipment_event",
       )
       .eq("client_id", clientId)
       .in("status", ["upcoming", "completed"])
+      .or("internal_test.eq.false,name.not.ilike.Validation rehearsal:*")
       .order("meet_date", { ascending: false })
       .limit(20);
     const ids = (comps ?? []).map((c: any) => c.id);

@@ -9,6 +9,7 @@ import { Download, Dumbbell } from "lucide-react";
 import { SectionErrorBoundary } from "@/components/section-error-boundary";
 import { supabase } from "@/integrations/supabase/client";
 import { Card } from "@/components/ui/card";
+import { Sheet, SheetContent, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { loadPdfLogo, makeAndDeliverPdf } from "@/lib/pdf/deliver";
@@ -39,9 +40,7 @@ import { TrainingTimeCard } from "@/components/analytics/training-time-card";
 import { getClientAnalyticsSettings } from "@/lib/analytics/settings";
 import { isPrimaryProgramBlock } from "@/lib/at-home-backup";
 import { TrainingLoadSection } from "@/components/analytics/training-load-section";
-import { LiftsMovingCard, MoreDetail } from "@/components/analytics/analytics-area-cards";
-import { consistencyOf, liftsTrending } from "@/lib/analytics/analytics-areas";
-import { comparableE1rm } from "@/lib/analytics/strength-read";
+import { MoreDetail } from "@/components/analytics/analytics-area-cards";
 import { useCheckouts } from "@/lib/analytics/recovery-trends.queries";
 import { useAnalyticsUnit } from "@/lib/analytics/use-analytics-unit";
 import {
@@ -53,7 +52,7 @@ import {
 import { useTrainingLoad, resultsToLoadSets } from "@/lib/analytics/training-load.queries";
 import { useCompetitionData } from "@/lib/analytics/competition-strength.queries";
 import { analyticsProfile, compSessionsSince } from "@/lib/analytics/analytics-profile";
-import { liftStrengths, liftNow, mainLift } from "@/lib/analytics/lift-strength";
+import { liftStrengths } from "@/lib/analytics/lift-strength";
 import { envelopeTrend, type EnvelopeTrend } from "@/lib/analytics/strength-estimate";
 import {
   buildCalendar,
@@ -64,16 +63,11 @@ import {
   lifetimeTotals,
   personalRecords,
   recordsByExercise,
-  isHeadlineRecord,
 } from "@/lib/analytics/records";
-import { buildWorkload, splitShift } from "@/lib/analytics/sbd-workload";
-import { estimatedComposition, meetCompositions } from "@/lib/analytics/sbd-composition";
-import { buildMuscleRead, muscleWindowChanges, musclesNamed } from "@/lib/analytics/muscle-read";
+import { clientBodyweightQueryKey, loadClientBodyweight } from "@/lib/client-bodyweight";
+import { buildMuscleRead, musclesNamed } from "@/lib/analytics/muscle-read";
 import { recoveryPatterns } from "@/lib/analytics/recovery-intel";
-import { pickObservation } from "@/lib/analytics/performance-observation";
 import { blockRows } from "@/lib/analytics/block-comparison";
-import { inferBlockType } from "@/lib/block-types";
-import { useCleoAccess } from "@/hooks/use-cleo-access";
 import { cn } from "@/lib/utils";
 import { PerformanceCalendar, type DayMeta } from "@/components/analytics/performance-calendar";
 import { SbdDonut } from "@/components/analytics/sbd-donut";
@@ -82,13 +76,10 @@ import { phasesFromBlocks } from "@/lib/strength-intel/phases";
 import { SbdWorkloadChart } from "@/components/analytics/sbd-workload-chart";
 import { BlockComparisonCard } from "@/components/analytics/block-comparison-card";
 import { RecordsView } from "@/components/analytics/records-view";
+import { useTodayRecovery, useRecoveryColor } from "@/components/workouts/recovery-performance";
 import { MuscleMap, useSupportCredit } from "@/components/analytics/muscle-map";
 import {
-  CleoObservationCard,
-  ConsistencyBlock,
-  KpiStrip,
   RecoveryPatternList,
-  type Kpi,
 } from "@/components/analytics/overview-pieces";
 import { Change, SectionTitle, LB_PER_KG } from "@/components/analytics/viz";
 
@@ -120,22 +111,23 @@ export interface ClientAnalyticsDashboardProps {
 }
 
 /**
- * Overview · Strength · Training · Records. Old addresses (volume,
- * consistency, recovery) open Training, where those now live.
+ * Overview, Progress and Recovery; retain historical URL aliases.
  */
-export type AnalyticsView = "overview" | "strength" | "training" | "records";
+export type AnalyticsView = "overview" | "strength" | "training" | "records" | "recovery";
 export const ANALYTICS_VIEWS: Array<[AnalyticsView, string]> = [
   ["overview", "Overview"],
-  ["strength", "Strength"],
-  ["training", "Training"],
-  ["records", "Records"],
+  ["strength", "Progress"],
+  ["recovery", "Recovery"],
 ];
 const LEGACY_VIEW: Record<string, AnalyticsView> = {
-  volume: "training",
-  consistency: "training",
-  recovery: "training",
+  training: "overview",
+  records: "strength",
+  volume: "overview",
+  consistency: "overview",
+  recovery: "recovery",
   calendar: "overview",
-  lifetime: "records",
+  lifetime: "strength",
+  exercises: "strength",
 };
 export function viewFromSearch(v: string | null | undefined): AnalyticsView | undefined {
   if (!v) return undefined;
@@ -150,7 +142,7 @@ const isoDay = (d: Date) => format(d, "yyyy-MM-dd");
  * Training analytics: identical numbers for the athlete and the coach (the
  * coach adds programming detail). Every module reads one shared set of reads
  * (lib/analytics: lift-strength, performance-calendar, records, sbd-workload,
- * sbd-composition, muscle-read, recovery-intel, performance-observation), so
+ * sbd-composition, muscle-read, recovery-intel), so
  * nothing on the page can disagree with anything else.
  */
 export function ClientAnalyticsDashboard({
@@ -168,7 +160,6 @@ export function ClientAnalyticsDashboard({
   onViewChange,
 }: ClientAnalyticsDashboardProps) {
   const navigate = useNavigate();
-  const cleoOn = useCleoAccess();
   const {
     data: clientBlocks = [],
     isLoading: blocksLoading,
@@ -226,14 +217,28 @@ export function ClientAnalyticsDashboard({
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const [view, setView] = useState<AnalyticsView>(() => {
-    if (typeof window !== "undefined" && window.location.hash === "#recovery") return "training";
-    return initialView ?? "overview";
+    if (typeof window !== "undefined" && window.location.hash === "#recovery") return "recovery";
+    return viewFromSearch(initialView) ?? "overview";
   });
+  const [recordsOpen,setRecordsOpen]=useState(initialView==="records"||initialView==="strength");
+  const [recoveryMapActive,setRecoveryMapActive]=useState(false);
+  const todayRecovery=useTodayRecovery(clientId,[],view==="overview"&&recoveryMapActive);
+  const recoveryColors=useRecoveryColor(todayRecovery.recovery);
+  const [recordSection,setRecordSection]=useState<"gym"|"competitions"|"lifetime">("gym");
   const changeView = (v: AnalyticsView) => {
-    setView(v);
-    onViewChange?.(v);
-    if (typeof window !== "undefined")
-      window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+    const next = viewFromSearch(v) ?? "overview";
+    setView(next);
+    if(v==="records")setRecordsOpen(true);
+    onViewChange?.(next);
+    if (typeof window !== "undefined") {
+      if (v === "training" || v === "records") {
+        window.requestAnimationFrame(() => {
+          const section = document.getElementById(v === "training" ? "analytics-muscles" : "analytics-records");
+
+          section?.scrollIntoView({ block: "start" });
+        });
+      } else window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+    }
   };
 
   const today = isoDay(new Date());
@@ -341,6 +346,8 @@ export function ClientAnalyticsDashboard({
     [displayUnit],
   );
   const [selectedDot, setSelectedDot] = useState<GraphDotPoint | null>(null);
+  const [muscleExercise, setMuscleExercise] = useState<string | null>(null);
+
 
   const startDay = isoDay(filter.start);
   const endDay = isoDay(filter.end);
@@ -355,16 +362,7 @@ export function ClientAnalyticsDashboard({
     [results, startMs, endMs],
   );
   const history = useMemo(() => buildExerciseHistory(filteredResults as any), [filteredResults]);
-  // the competition lifts have their own chart above; this one is every other exercise
-  const otherHistory = useMemo(() => {
-    const comp = new Set(
-      (filteredResults as any[])
-        .filter((r) => compLiftOfResult(r))
-        .map((r) => String(r.exercise_name)),
-    );
-    const rest = history.filter((h) => !comp.has(h.name));
-    return rest.length ? rest : history;
-  }, [history, filteredResults]);
+  const comparisonHistory=useMemo(()=>view==="strength"||muscleExercise?buildExerciseHistory(allResults as any):[],[allResults,view,muscleExercise]);
 
   const trainingLoad = useTrainingLoad({
     clientId,
@@ -373,7 +371,6 @@ export function ClientAnalyticsDashboard({
     end: filter.end,
     blockId: activeBlockId,
   });
-  const consistency = useMemo(() => consistencyOf(trainingLoad.load), [trainingLoad.load]);
 
   // ── the shared reads ────────────────────────────────────────────────
   const compSessions12w = useMemo(
@@ -391,7 +388,7 @@ export function ClientAnalyticsDashboard({
     compSessions12w,
     hasMeet: !!nextMeetDate,
   });
-  const competition = useCompetitionData(clientId, hasPowerlifting);
+  const competition = useCompetitionData(clientId, hasPowerlifting || profile === "powerlifting" || recordsOpen || view==="strength");
   const meets = useMemo(() => competition.data?.meets ?? [], [competition.data]);
   // the training phases the strength read judges lower sessions in (a volume block's
   // tired sets aren't lost strength): the athlete's blocks, by their type or their words
@@ -487,8 +484,10 @@ export function ClientAnalyticsDashboard({
         today,
         coached,
         supportCredit,
+        plan: trainingLoad.plan,
       }),
     [
+      trainingLoad.plan,
       trainingLoad.load,
       periodLoadSets,
       allLoadSets,
@@ -585,92 +584,6 @@ export function ClientAnalyticsDashboard({
     [checkouts.data, patternDays, strength, ratedCompSets, today],
   );
 
-  // Cleo's one observation: the last six weeks, whatever period is on screen
-  const observation = useMemo(() => {
-    const sixAgo = isoDay(new Date(Date.now() - 42 * DAY));
-    const lastSunday = (() => {
-      const d = new Date();
-      d.setDate(d.getDate() - ((d.getDay() + 7) % 7 || 7));
-      return isoDay(d);
-    })();
-    const shiftStart = isoDay(new Date(Date.parse(`${lastSunday}T12:00:00`) - 41 * DAY));
-    const wk = (metric: "sets" | "avgRpe") =>
-      buildWorkload({
-        sets: allLoadSets,
-        metric,
-        scope: "both",
-        grain: "week",
-        start: shiftStart,
-        end: lastSunday,
-        today,
-      });
-    const liftTrends: Partial<Record<CompLift, EnvelopeTrend>> = {};
-    for (const l of COMP_LIFTS) liftTrends[l] = liftNow(strength[l], sixAgo, today).trend;
-    const cur = blocks.find((b) => b.current);
-    const currentWeekPhase =
-      trainingLoad.plan.find(
-        (p) => p.day && p.day <= today && p.day >= isoDay(new Date(Date.now() - 6 * DAY)),
-      )?.weekPhase ?? null;
-    const phase =
-      (
-        cur?.typeKey ??
-        inferBlockType({ phase: currentWeekPhase }) ??
-        currentWeekPhase ??
-        null
-      )?.toLowerCase() ?? null;
-    const recent = records
-      .filter((r) => r.day >= isoDay(new Date(Date.now() - 14 * DAY)))
-      .sort(
-        (a, b) =>
-          Number(isHeadlineRecord(b)) - Number(isHeadlineRecord(a)) || b.day.localeCompare(a.day),
-      )
-      .map((r) => ({ exercise: r.exercise, load: r.load, reps: r.reps, day: r.day }));
-    return pickObservation({
-      coached,
-      phase,
-      unit: displayUnit,
-      conv,
-      liftTrends,
-      setShifts: splitShift(wk("sets")),
-      rpeShifts: splitShift(wk("avgRpe")),
-      patterns,
-      recentRecords: recent,
-      consistency: {
-        recentPct: consistency.recent?.pct ?? null,
-        beforePct: consistency.before?.pct ?? null,
-        planned: consistency.planned ?? 0,
-      },
-      mainLift: mainLift(strength, sixAgo, today),
-      insight:
-        trainingLoad.load.insights.find((i) => i.audience === "both" && i.actionNeeded) ?? null,
-      profile,
-      muscles: muscleWindowChanges({
-        sets: allLoadSets,
-        start: sixAgo,
-        end: today,
-        profile,
-        named,
-        supportCredit,
-      }),
-    });
-  }, [
-    profile,
-    named,
-    supportCredit,
-    allLoadSets,
-    strength,
-    today,
-    blocks,
-    trainingLoad.plan,
-    trainingLoad.load.insights,
-    records,
-    coached,
-    displayUnit,
-    conv,
-    patterns,
-    consistency,
-  ]);
-
   // the workouts' names for the calendar's day detail
   const periodDayIds = useMemo(
     () => [...new Set(calendarDays.flatMap((d) => d.dayIds))],
@@ -715,103 +628,15 @@ export function ClientAnalyticsDashboard({
     },
   });
 
-  // compositions: the estimate (when all three lifts are current) then each meet
-  const est = useMemo(() => estimatedComposition(strength, today), [strength, today]);
-  const compositions = useMemo(
-    () => [...(est.composition ? [est.composition] : []), ...meetCompositions(meets)],
-    [est, meets],
-  );
+  const bodyweightHistory = useQuery({
+    queryKey: clientBodyweightQueryKey(clientId),
+    queryFn: () => loadClientBodyweight(clientId),
+    enabled: !!clientId && !hideBodyweight && (view === "overview" || view === "records" || view === "training" || view === "strength"),
+    staleTime: 60_000,
+  });
 
   // ── key numbers for this athlete ────────────────────────────────────
   const fmtDay = (d: string) => format(new Date(`${d}T12:00:00`), "MMM d");
-  const liftsMoving = useMemo(
-    () => liftsTrending(results as any[], startDay, endDay, (x) => comparableE1rm(x as any)),
-    [results, startDay, endDay],
-  );
-  const main =
-    mainLift(strength, startDay, endDay) ??
-    (profile === "powerlifting"
-      ? ((["squat", "bench", "deadlift"] as CompLift[]).find((l) => strength[l].sessions.length) ??
-        null)
-      : null);
-  const kpis: Kpi[] = [];
-  if (profile === "powerlifting" && main) {
-    const n = liftNow(strength[main], startDay, endDay);
-    const t = n.trend;
-    kpis.push({
-      key: "lift",
-      label: `${COMP_LIFT_LABEL[main]} strength`,
-      value: n.now ? (
-        <>
-          {Math.round(conv(n.now.value))}
-          <span className="ml-0.5 text-[13px] font-medium text-muted-foreground">{displayUnit}</span>
-        </>
-      ) : (
-        "—"
-      ),
-      sub:
-        t.kind === "unclear" ? (
-          t.reason === "held" ? (
-            "Estimated max · no hard sets lately"
-          ) : (
-            "Estimated max · too early to tell"
-          )
-        ) : (
-          <>
-            Estimated max,{" "}
-            <span className={t.kind === "up" ? "text-success" : undefined}>
-              {t.kind === "up" ? "up" : t.kind === "down" ? "down" : "steady"}
-              {t.kind !== "steady" ? ` ${Math.abs(Math.round(t.pct * 10) / 10)}%` : ""}
-            </span>{" "}
-            since {fmtDay(t.from.day)}
-          </>
-        ),
-      onOpen: () => changeView("strength"),
-    });
-  } else if (liftsMoving.tracked) {
-    kpis.push({
-      key: "moving",
-      label: "Lifts improving",
-      value: `${liftsMoving.up} of ${liftsMoving.tracked}`,
-      sub: "Based on your hardest sets",
-      onOpen: () => changeView("strength"),
-    });
-  }
-  kpis.push({
-    key: "consistency",
-    label: consistency.planned ? "Workouts done" : "Workouts",
-    value: consistency.planned ? `${consistency.pct}%` : String(consistency.logged),
-    ring: consistency.planned ? consistency.pct : undefined,
-    sub: consistency.planned
-      ? `${consistency.done} of ${consistency.planned} planned`
-      : "logged this period",
-    onOpen: () => changeView("training"),
-  });
-  if (profile === "physique" && kpis.length < 3) {
-    const t = trainingLoad.load.totals;
-    kpis.push({
-      key: "sets",
-      label: trainingLoad.load.perWeekBasis.partial ? "Sets this week" : "Sets a week",
-      value: String(t.setsPerWeek),
-      sub: "Work sets, not warm-ups",
-      onOpen: () => changeView("training"),
-    });
-  }
-  kpis.push({
-    key: "records",
-    label: "New records",
-    value: String(recordsInPeriod.length),
-    sub: (() => {
-      const main = recordsInPeriod.filter(isHeadlineRecord).length;
-      return recordsInPeriod.length
-        ? main
-          ? `${main} on squat, bench or deadlift`
-          : "On other exercises"
-        : "None this period";
-    })(),
-    onOpen: () => changeView("records"),
-  });
-
   // The period as a PDF (progress-report-pdf.ts), made on the tap.
   const [reportBusy, setReportBusy] = useState(false);
   const downloadReport = () => {
@@ -863,7 +688,7 @@ export function ClientAnalyticsDashboard({
 
   return (
     <>
-      <div className={cn("mx-auto max-w-5xl space-y-4", className)}>
+      <div className={cn("mx-auto max-w-5xl space-y-3", className)}>
         {headerLeadingNode}
         <div className="flex items-center gap-2" data-analytics-controls>
           <AnalyticsPeriodControl
@@ -938,72 +763,40 @@ export function ClientAnalyticsDashboard({
           <OfflineState what="training data" />
         ) : resultsState === "error" ? (
           <ErrorState error={resultsQ.error} what="training data" onRetry={() => resultsQ.refetch()} retrying={resultsQ.isFetching} />
-        ) : (allResults as any[]).length === 0 ? (
+        ) : (allResults as any[]).length === 0 && !meets.length && view === "strength" ? (
           <AnalyticsEmptyPreview />
         ) : (
           <>
             <AnalyticsTabs view={view} onChange={changeView} />
 
-            {view === "overview" && (
-              <div
-                className="space-y-6"
-                data-analytics-view="overview"
-                data-analytics-profile={profile}
-              >
-                {observation && (
-                  <SectionErrorBoundary label="Observation">
-                    <CleoObservationCard
-                      o={observation}
-                      askCleo={coach && cleoOn}
-                      athleteName={athlete?.first_name ?? athlete?.full_name ?? null}
+            {view==="overview"&&<div className="space-y-4" data-analytics-view="overview" data-analytics-profile={profile}>
+                <MoreDetail label="Body map details">
+                <Card className="p-3 sm:p-4 scroll-mt-20" id="analytics-muscles" data-training-muscles>
+                  <SectionTitle
+                    title="Body map"
+                  />
+                  <SectionErrorBoundary label="Muscle training map">
+                    <MuscleMap
+                      recoveryMap={{active:recoveryMapActive,onToggle:setRecoveryMapActive,data:todayRecovery.recovery,loading:todayRecovery.loading,colorOf:recoveryColors.colorOf,marks:recoveryColors.marks}}
+                      read={muscleRead}
+                      coached={coached}
+                      credit={supportCredit}
+                      onCredit={setSupportCredit}
+                      onExercise={setMuscleExercise}
+                      history={allLoadSets}
+                      regionalResults={filteredResults} regionalClientId={clientId} regionalBlockId={activeBlockId}
+                      start={startDay}
+                      end={endDay < today ? endDay : today}
+                      periods={blocks.map(b=>({id:b.id,name:b.name,start:b.start,end:b.end < today ? b.end : today}))}
                     />
                   </SectionErrorBoundary>
-                )}
-                <KpiStrip items={kpis.slice(0, 3)} />
-                <div
-                  className={cn(
-                    "grid gap-6",
-                    profile === "powerlifting" &&
-                      compositions.length > 0 &&
-                      "lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]",
-                  )}
-                >
-                  {profile === "powerlifting" && compositions.length > 0 && (
-                    <Card className="p-4" data-overview-total>
-                      <SectionTitle
-                        title="Your total"
-                        sub={
-                          est.composition
-                            ? "How much each lift adds to your squat + bench + deadlift"
-                            : "Your meet totals, lift by lift"
-                        }
-                        info={
-                          <>
-                            <p>
-                              Your total is your best squat, bench and deadlift added together, the
-                              number powerlifting meets rank you by.
-                            </p>
-                            <p>
-                              The ring shows how much of it each lift makes up. Tap a lift for its
-                              numbers. Every lifter's split is different, so it isn't a score.
-                            </p>
-                          </>
-                        }
-                      />
-                      <SectionErrorBoundary label="Total">
-                        <SbdDonut
-                          compositions={compositions}
-                          missing={est.missing}
-                          unit={displayUnit}
-                          maxes={competition.data?.maxes ?? []}
-                        />
-                      </SectionErrorBoundary>
-                    </Card>
-                  )}
-                  <Card className="p-4" data-overview-calendar>
+                </Card>
+                </MoreDetail>
+
+                  <Card className="p-3 sm:p-4">
                     <SectionTitle
                       title="Training calendar"
-                      sub="Every day you trained. Tap a day to see it."
+
                     />
                     <SectionErrorBoundary label="Calendar">
                       <PerformanceCalendar
@@ -1017,53 +810,48 @@ export function ClientAnalyticsDashboard({
                       />
                     </SectionErrorBoundary>
                   </Card>
-                </div>
-                {profile === "physique" && muscleRead.rows.some((r) => r.perWeek > 0) && (
-                  <section aria-label="Your most trained muscles">
-                    <SectionTitle
-                      title="Your most trained muscles"
-                      sub="Sets a week for each muscle"
-                      right={
-                        <button
-                          type="button"
-                          onClick={() => changeView("training")}
-                          className="min-h-10 text-[13px] font-medium text-foreground"
-                        >
-                          See all muscles
-                        </button>
-                      }
-                    />
-                    <ul className="space-y-1.5">
-                      {[...muscleRead.rows]
-                        .sort((a, b) => b.perWeek - a.perWeek)
-                        .slice(0, 5)
-                        .map((r, _i, top) => (
-                          <li key={r.muscle} className="flex items-center gap-3 text-[14px]">
-                            <span className="w-24 shrink-0 truncate">{r.muscle}</span>
-                            <span className="relative h-2 flex-1 rounded-full bg-muted/60">
-                              <span
-                                className="absolute inset-y-0 left-0 rounded-full bg-[var(--chart-4)]"
-                                style={{ width: `${(r.perWeek / Math.max(0.1, top[0].perWeek)) * 100}%` }}
-                              />
-                            </span>
-                            <span className="w-20 shrink-0 text-right text-[13px] tabular-nums text-muted-foreground">
-                              {r.perWeek} a week
-                            </span>
-                          </li>
-                        ))}
-                    </ul>
-                  </section>
-                )}
-              </div>
-            )}
 
-            {view === "strength" && (
-              <div className="space-y-6" data-analytics-view="strength">
+              <MoreDetail label="Recent workouts">                  <section aria-label="Recent workouts">
+                    
+                    <PlannedVsActualCard
+                      clientId={clientId}
+                      formula={analyticsSettings?.e1rm_formula}
+                      workingRpeMin={analyticsSettings?.working_set_rpe_min}
+                      startDate={filter.start}
+                      endDate={filter.end}
+                      blockId={activeBlockId}
+                    />
+                  </section>
+</MoreDetail>
+            </div>}
+            {view==="strength"&&<div className="space-y-4" data-analytics-view="strength">
+                  {profile === "powerlifting" && (
+                    <Card className="p-4" data-overview-total>
+                      <SectionTitle
+                        title="Performance"
+                        info="Current strength projections, official competition totals and gym records are separate views."
+                      />
+                      <SectionErrorBoundary label="Total">
+                        <SbdDonut
+                          strength={strength}
+                          meets={meets}
+                          results={allResults as any[]}
+                          bodyweights={hideBodyweight ? [] : bodyweightHistory.data?.entries ?? []}
+                          hideBodyweight={hideBodyweight}
+                          periods={blocks.map(b=>({id:"block:"+b.id,name:b.name,start:b.start,end:b.end<today?b.end:today})).filter(b=>!!b.start&&!!b.end&&b.start<=b.end)}
+                          sex={competition.data?.sex ?? null}
+                          today={today}
+                          unit={displayUnit}
+                          onRecords={() => {setRecordSection("gym");changeView("records");}}
+                          onCompetitions={() => {setRecordSection("competitions");changeView("records");}}
+                        />
+                      </SectionErrorBoundary>
+                    </Card>
+                  )}
                 {hasPowerlifting && (
-                  <Card className="p-4" data-strength-section>
+                  <Card className="p-3 sm:p-4">
                     <SectionTitle
-                      title="Squat, bench and deadlift strength"
-                      sub="Your estimated max for each lift over time"
+                      title="Competition lift trends"
                       info={
                         <>
                           <p>
@@ -1095,83 +883,35 @@ export function ClientAnalyticsDashboard({
                     </SectionErrorBoundary>
                   </Card>
                 )}
-                {profile !== "powerlifting" && (
-                  <section aria-label="Your lifts">
-                    <SectionTitle
-                      title="Your lifts"
-                      sub="How your estimated max changed this period"
-                      info={
-                        <p>
-                          Your estimated max is the most you could likely lift for one rep, worked
-                          out from your hardest sets (the weight, the reps and how hard they felt).
-                          It compares the start of the period with the end.
-                        </p>
-                      }
-                    />
-                    <LiftsMovingCard data={liftsMoving} unit={displayUnit} conv={conv} />
-                  </section>
-                )}
+
                 <Card className="p-4">
                   <SectionTitle
-                    title={hasPowerlifting ? "Other exercises" : "Any exercise"}
+                    title="Exercise metrics"
                     sub="Pick an exercise to see its progress. Each dot is your best set that day."
                   />
                   <SectionErrorBoundary label="Exercise progress">
                     <LiftProgressCard
-                      history={hasPowerlifting ? otherHistory : history}
+                      history={history}
+                      comparisonHistory={comparisonHistory}
+                      periods={blocks.map(b=>({id:b.id,name:b.name,start:b.start,end:b.end<today?b.end:today}))}
                       displayUnit={displayUnit}
                       conv={conv}
                       onOpenSet={setSelectedDot}
                       compact
+                      detailed
                     />
                   </SectionErrorBoundary>
                 </Card>
-                {blocks.length >= 2 && (
-                  <Card className="p-4">
-                    <SectionTitle
-                      title="Compare your training blocks"
-                      sub="See how each block went, side by side"
-                      info={
-                        <p>
-                          A training block is a few weeks of training with one aim, like building
-                          muscle or peaking for a meet. Compare blocks of the same kind: a lighter
-                          block is meant to be lighter.
-                        </p>
-                      }
-                    />
-                    <SectionErrorBoundary label="Blocks">
-                      <BlockComparisonCard rows={blocks} powerlifter={hasPowerlifting} />
-                    </SectionErrorBoundary>
-                  </Card>
-                )}
-                {coach && (
-                  <MoreDetail label="Programming detail (coach)">
-                    <SectionErrorBoundary label="Powerlifting exposure">
-                      <PowerliftingExposureSection
-                        clientId={clientId}
-                        filter={filter}
-                        results={results as any[]}
-                        displayUnit={displayUnit}
-                        blockId={activeBlockId}
-                        admin={coach}
-                        navigateToBuilderHref={`/admin/clients/${clientId}?tab=training`}
-                      />
-                    </SectionErrorBoundary>
-                    <SectionErrorBoundary label="Predicted window">
-                      <PredictedWindowCard
-                        clientId={clientId}
-                        currentBlockId={activeBlockId ?? resolvedCurrentBlockId}
-                      />
+                <div id="analytics-records" className="scroll-mt-20">
+                  <MoreDetail label="Records & competitions" open={recordsOpen} onOpenChange={setRecordsOpen}>
+                    <SectionErrorBoundary label="Records">
+                      <RecordsView initialSection={recordSection} onSectionChange={setRecordSection} lifetime={lifetime} records={records} byExercise={byExercise} meets={meets} unit={displayUnit} bodyweights={hideBodyweight ? [] : bodyweightHistory.data?.entries ?? []} sex={competition.data?.sex ?? null} results={allResults as any[]} today={today} />
                     </SectionErrorBoundary>
                   </MoreDetail>
-                )}
-              </div>
-            )}
+                </div>
 
-            {view === "training" && (
-              <div className="space-y-6" data-analytics-view="training">
                 {hasSbdInPeriod && (
-                  <Card className="p-4" data-training-workload>
+                  <MoreDetail label="Squat, bench and deadlift workload">
                     <SectionTitle
                       title="Squat, bench and deadlift training"
                       sub="How much you did of each lift, week by week"
@@ -1208,110 +948,49 @@ export function ClientAnalyticsDashboard({
                         }))}
                       />
                     </SectionErrorBoundary>
-                  </Card>
+                  </MoreDetail>
                 )}
-                <Card className="p-4" data-training-muscles>
-                  <SectionTitle
-                    title="Muscle training map"
-                    sub="See which muscles you've trained the most."
-                  />
-                  <SectionErrorBoundary label="Muscle training map">
-                    <MuscleMap
-                      read={muscleRead}
-                      coached={coached}
-                      credit={supportCredit}
-                      onCredit={setSupportCredit}
-                    />
-                  </SectionErrorBoundary>
-                </Card>
-                <section aria-label="Consistency">
-                  <SectionTitle
-                    title="How often you train"
-                    sub="Planned workouts you did, for days that have passed"
-                  />
-                  <ConsistencyBlock c={consistency} loading={trainingLoad.planLoading} />
-                </section>
-                {patterns.length > 0 && (
-                  <section aria-label="Recovery patterns">
+
+                {coach && blocks.length >= 2 && (
+                  <MoreDetail label="Compare training blocks">
                     <SectionTitle
-                      title="What helps your training"
-                      sub="Patterns in your sleep, effort and recovery"
+                      title="Compare your training blocks"
+                      sub="See how each block went, side by side"
                       info={
                         <p>
-                          Found by comparing your own workouts and the check-ins after them. A
-                          pattern shows up only when there's enough data, and it shows what tends to
-                          go together, not what causes what.
+                          A training block is a few weeks of training with one aim, like building
+                          muscle or peaking for a meet. Compare blocks of the same kind: a lighter
+                          block is meant to be lighter.
                         </p>
                       }
                     />
-                    <RecoveryPatternList patterns={patterns} />
-                  </section>
+                    <SectionErrorBoundary label="Blocks">
+                      <BlockComparisonCard rows={blocks} powerlifter={hasPowerlifting} />
+                    </SectionErrorBoundary>
+                  </MoreDetail>
                 )}
-                <SectionErrorBoundary label="Running">
-                  <RunningAnalyticsSection
-                    clientId={clientId}
-                    rangeStart={filter.start}
-                    rangeEnd={filter.end}
-                    rangeLabel={filter.short}
-                  />
-                </SectionErrorBoundary>
-                <MoreDetail label="More: workouts, sleep, bodyweight and cardio">
-                  <section aria-label="Recent workouts">
-                    <SectionTitle
-                      title="Recent workouts"
-                      sub="What you did, set by set, next to what was planned"
-                    />
-                    <PlannedVsActualCard
-                      clientId={clientId}
-                      formula={analyticsSettings?.e1rm_formula}
-                      workingRpeMin={analyticsSettings?.working_set_rpe_min}
-                      startDate={filter.start}
-                      endDate={filter.end}
-                      blockId={activeBlockId}
-                    />
-                  </section>
-                  <section aria-label="What you logged" id="recovery">
-                    <SectionTitle
-                      title="Sleep, recovery and pain"
-                      sub="What you told us after each workout"
-                    />
-                    <SectionErrorBoundary label="Recovery">
-                      <RecoveryTrendsCard
+
+                {coach && (
+                  <MoreDetail label="Programming detail (coach)">
+                    <SectionErrorBoundary label="Powerlifting exposure">
+                      <PowerliftingExposureSection
                         clientId={clientId}
-                        start={filter.start}
-                        end={filter.end}
-                      />
-                    </SectionErrorBoundary>
-                  </section>
-                  {!hideBodyweight && (
-                    <SectionErrorBoundary label="Bodyweight trend">
-                      <BodyweightTrendCard
-                        clientId={clientId}
+                        filter={filter}
+                        results={results as any[]}
                         displayUnit={displayUnit}
-                        rangeStart={filter.start}
-                        rangeEnd={filter.end}
-                        rangeLabel={filter.short}
+                        blockId={activeBlockId}
+                        admin={coach}
+                        navigateToBuilderHref={`/admin/clients/${clientId}?tab=training`}
                       />
                     </SectionErrorBoundary>
-                  )}
-                  <SectionErrorBoundary label="Cardio">
-                    <CardioAnalyticsSection
-                      clientId={clientId}
-                      rangeStart={filter.start}
-                      rangeEnd={filter.end}
-                      rangeLabel={filter.short}
-                    />
-                  </SectionErrorBoundary>
-                  <SectionErrorBoundary label="Training time">
-                    <TrainingTimeCard
-                      clientId={clientId}
-                      rangeStart={filter.start}
-                      rangeEnd={filter.end}
-                      rangeLabel={filter.short}
-                      nextMeetDate={nextMeetDate}
-                      canOpenLog={canOpenLog}
-                    />
-                  </SectionErrorBoundary>
+                    <SectionErrorBoundary label="Predicted window">
+                      <PredictedWindowCard
+                        clientId={clientId}
+                        currentBlockId={activeBlockId ?? resolvedCurrentBlockId}
+                      />
+                    </SectionErrorBoundary>
+                  </MoreDetail>
+                )}
                   {coach && (
                     <SectionErrorBoundary label="Volume and workload">
                       <TrainingLoadSection
@@ -1331,27 +1010,97 @@ export function ClientAnalyticsDashboard({
                       />
                     </SectionErrorBoundary>
                   )}
-                </MoreDetail>
-              </div>
-            )}
 
-            {view === "records" && (
-              <div data-analytics-view="records">
-                <SectionErrorBoundary label="Records">
-                  <RecordsView
-                    lifetime={lifetime}
-                    records={records}
-                    byExercise={byExercise}
-                    meets={meets}
-                    unit={displayUnit}
+            </div>}
+            {view==="recovery"&&<div className="space-y-4" data-analytics-view="recovery">
+                  <section aria-label="What you logged" id="recovery">
+                    <SectionTitle
+                      title="Sleep, recovery and pain"
+                      sub="What you told us after each workout"
+                    />
+                    <SectionErrorBoundary label="Recovery">
+                      <RecoveryTrendsCard
+                        clientId={clientId}
+                        start={filter.start}
+                        end={filter.end}
+                      />
+                    </SectionErrorBoundary>
+                  </section>
+
+                {patterns.length > 0 && (
+                  <MoreDetail label="Recovery patterns">
+                  <section aria-label="Recovery patterns">
+                    <SectionTitle
+                      title="What helps your training"
+                      sub="Patterns in your sleep, effort and recovery"
+                      info={
+                        <p>
+                          Found by comparing your own workouts and the check-ins after them. A
+                          pattern shows up only when there's enough data, and it shows what tends to
+                          go together, not what causes what.
+                        </p>
+                      }
+                    />
+                    <RecoveryPatternList patterns={patterns} />
+                  </section>
+                  </MoreDetail>
+                )}
+
+                  {!hideBodyweight && (
+                    <SectionErrorBoundary label="Bodyweight trend">
+                      <BodyweightTrendCard
+                        clientId={clientId}
+                        displayUnit={displayUnit}
+                        rangeStart={filter.start}
+                        rangeEnd={filter.end}
+                        rangeLabel={filter.short}
+                      />
+                    </SectionErrorBoundary>
+                  )}
+
+                  <SectionErrorBoundary label="Cardio">
+                    <CardioAnalyticsSection
+                      clientId={clientId}
+                      rangeStart={filter.start}
+                      rangeEnd={filter.end}
+                      rangeLabel={filter.short}
+                    />
+                  </SectionErrorBoundary>
+
+                <SectionErrorBoundary label="Running">
+                  <RunningAnalyticsSection
+                    clientId={clientId}
+                    rangeStart={filter.start}
+                    rangeEnd={filter.end}
+                    rangeLabel={filter.short}
                   />
                 </SectionErrorBoundary>
-              </div>
-            )}
+
+
+              <MoreDetail label="Training time">                  <SectionErrorBoundary label="Training time">
+                    <TrainingTimeCard
+                      clientId={clientId}
+                      rangeStart={filter.start}
+                      rangeEnd={filter.end}
+                      rangeLabel={filter.short}
+                      nextMeetDate={nextMeetDate}
+                      canOpenLog={canOpenLog}
+                    />
+                  </SectionErrorBoundary>
+</MoreDetail>
+            </div>}
+
           </>
         )}
       </div>
 
+      <Sheet open={!!muscleExercise} onOpenChange={(open) => { if (!open) setMuscleExercise(null); }}>
+        <SheetContent side="bottom" swipeToClose className="max-h-[85dvh] overflow-y-auto rounded-t-2xl p-4">
+          <SheetTitle>{muscleExercise ?? "Exercise"}</SheetTitle>
+          <SheetDescription>{filter.label} · Exercise performance</SheetDescription>
+          {muscleExercise && <LiftProgressCard key={muscleExercise} history={history.filter((h) => h.name === muscleExercise)} comparisonHistory={comparisonHistory} periods={blocks.map(b=>({id:b.id,name:b.name,start:b.start,end:b.end<today?b.end:today}))} displayUnit={displayUnit} conv={conv} onOpenSet={setSelectedDot} compact single />}
+        </SheetContent>
+      </Sheet>
       <GraphDotDetail
         point={selectedDot}
         clientId={clientId}
@@ -1362,50 +1111,12 @@ export function ClientAnalyticsDashboard({
   );
 }
 
-/** Four areas as one row of equal tabs: always all on screen, never a sideways scroll. */
-function AnalyticsTabs({
-  view,
-  onChange,
-}: {
-  view: AnalyticsView;
-  onChange: (v: AnalyticsView) => void;
-}) {
-  return (
-    <div
-      className="relative -mx-4 border-b border-border px-4 md:mx-0 md:px-0"
-      data-analytics-tabs-wrap
-    >
-      <div
-        role="tablist"
-        aria-label="Analytics sections"
-        className="grid grid-cols-4"
-        data-analytics-tabs
-      >
-        {ANALYTICS_VIEWS.map(([v, label]) => (
-          <button
-            key={v}
-            type="button"
-            role="tab"
-            aria-selected={view === v}
-            onClick={() => onChange(v)}
-            className={cn(
-              "relative h-11 min-w-0 text-[15px] font-medium transition-colors",
-              view === v ? "text-foreground" : "text-muted-foreground hover:text-foreground",
-            )}
-            data-analytics-tab={v}
-          >
-            {label}
-            {view === v && (
-              <span
-                aria-hidden
-                className="absolute inset-x-3 -bottom-px h-0.5 rounded-full bg-foreground"
-              />
-            )}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
+/** Two destinations; historical URLs remain compatible. */
+function AnalyticsTabs({view,onChange}:{view:AnalyticsView;onChange:(v:AnalyticsView)=>void}) {
+  return <nav aria-label="Analytics sections" className="grid grid-cols-3 gap-1 rounded-xl bg-muted/50 p-1" data-analytics-tabs-wrap>
+    {ANALYTICS_VIEWS.map(([v,label])=><button type="button" key={v} aria-current={view===v?"page":undefined} onClick={()=>onChange(v)}
+      className={cn("min-h-11 rounded-lg px-2 text-sm font-medium",view===v?"bg-background text-foreground shadow-sm":"text-muted-foreground")}>{label}</button>)}
+  </nav>;
 }
 
 function AnalyticsEmptyPreview() {

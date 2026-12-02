@@ -4,8 +4,8 @@
  * Never a popup, and never part of agreeing to anything else:
  *
  * - `AiConsentCheckbox`: an optional box, unticked, beside the Terms and
- *   Privacy Policy when an account is made (/activate) and in the Coaching
- *   Agreement's permissions when it's signed. `recordAiConsentChoice` saves
+ *   Privacy Policy when an account is made (/activate), never in the Coaching
+ *   Agreement. `recordAiConsentChoice` saves
  *   what it says once the agreement went through (`checkboxDecision`).
  * - `AiConsentInline`: someone with no answer yet meets one small request,
  *   in place, where a feature is about to send data (Allow / Don't allow, so
@@ -146,7 +146,7 @@ function MoreToggle({ open, onToggle }: { open: boolean; onToggle: () => void })
 /* ---------- the optional box in an agreement flow ---------- */
 
 /**
- * The optional, unticked box beside the Terms / Coaching Agreement. Controlled;
+ * The optional, unticked box beside the signup Terms. Controlled;
  * agreeing to the rest never depends on it.
  */
 export function AiConsentCheckbox({
@@ -414,6 +414,27 @@ export function AiConsentOnce({ use, className }: { use: string; className?: str
   }
   if (!show) return null;
   return <AiConsentInline use={use} className={className} onAllowed={() => setAnswered(true)} onNo={() => setAnswered(false)} />;
+}
+
+/* ---------- Home: catch existing accounts before coach-side AI is needed ---------- */
+
+/** A non-blocking, account-owned decision on Home for clients who have never
+ * answered (or whose permission needs updating). Unlike the one-time check-in
+ * hint, an unanswered choice remains available until explicitly answered.
+ * Existing yes/no decisions and staff/preview sessions never see this card.
+ */
+export function AiConsentHomeCard() {
+  const { unanswered } = useMyAiConsent();
+  if (!unanswered) return null;
+  return (
+    <section className="space-y-2 rounded-xl border border-border bg-card p-3" data-ai-consent-home aria-label="Optional AI processing">
+      <p className="text-sm font-semibold text-foreground">AI features · optional</p>
+      <p className="text-[13px] leading-snug text-muted-foreground">
+        Allow AI to help with coaching drafts, training, nutrition, imports and voice notes. This can include your training logs, check-ins and health notes. Your app and coaching still work if you don't allow it.
+      </p>
+      <AiConsentInline use="supports these features" via="OpenAI and Google (Gemini)" />
+    </section>
+  );
 }
 
 /* ---------- Account → Privacy & data ---------- */

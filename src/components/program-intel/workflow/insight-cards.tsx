@@ -30,7 +30,7 @@ export function KindTag({ kind }: { kind: InsightKind }) {
   return <span className={cn("inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[10px] font-semibold", KIND_CLASS[kind])} data-kind={kind}>{KIND_WORD[kind]}</span>;
 }
 
-function InsightCard({ i, onAdd, added }: { i: Insight; onAdd?: (line: string) => void; added: boolean }) {
+function InsightCard({ i, onAdd, onReviewCurrent, added }: { i: Insight; onAdd?: (line: string) => void; onReviewCurrent?: (line: string) => void; added: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <li className={cn("rounded-xl border p-3", i.tone === "risk" ? "border-warning/40" : "border-border")} data-insight={i.id} data-priority={i.priority}>
@@ -41,7 +41,7 @@ function InsightCard({ i, onAdd, added }: { i: Insight; onAdd?: (line: string) =
           {i.detail ? <p className={cn("mt-0.5 text-[13px] leading-relaxed text-muted-foreground", !open && "line-clamp-2")}>{i.detail}</p> : null}
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <KindTag kind={i.kind} />
-            <span className="truncate text-[11px] text-muted-foreground">{i.sources.join(" · ")}</span>
+            <span className="break-words text-xs text-muted-foreground">{i.sources.join(" · ")}</span>
           </div>
           {open && i.evidence.length > 0 && (
             <ul className="mt-2 space-y-0.5 border-t border-border pt-2 text-xs text-muted-foreground" data-insight-evidence>
@@ -55,8 +55,9 @@ function InsightCard({ i, onAdd, added }: { i: Insight; onAdd?: (line: string) =
                 <ChevronDown className={cn("ml-0.5 h-3.5 w-3.5 transition-transform", open && "rotate-180")} />
               </Button>
             )}
+            {i.reviewCurrent && onReviewCurrent && <Button size="sm" variant="outline" className="min-h-11 whitespace-normal px-2 text-xs" onClick={() => onReviewCurrent(i.reviewCurrent!)} data-insight-review-current>Review current program</Button>}
             {i.suggestion && onAdd && (
-              <Button size="sm" variant="ghost" className="h-8 px-2 text-xs" disabled={added} onClick={() => onAdd(i.suggestion!)} data-insight-add>
+              <Button size="sm" variant="ghost" className="min-h-11 whitespace-normal px-2 text-xs" disabled={added} onClick={() => onAdd(i.suggestion!)} data-insight-add>
                 {added ? <><Check className="mr-1 h-3.5 w-3.5" /> In your instructions</> : <><Plus className="mr-1 h-3.5 w-3.5" /> Add to instructions</>}
               </Button>
             )}
@@ -67,30 +68,25 @@ function InsightCard({ i, onAdd, added }: { i: Insight; onAdd?: (line: string) =
   );
 }
 
-export function InsightList({ insights, onAdd, notes, extra }: { insights: Insight[]; onAdd?: (line: string) => void; notes: string; extra?: React.ReactNode }) {
-  const [all, setAll] = useState(false);
-  const shown = all ? insights : insights.slice(0, 5);
-  const counts = { risk: insights.filter((i) => i.tone === "risk").length, watch: insights.filter((i) => i.tone === "watch").length, win: insights.filter((i) => i.tone === "win").length };
+export function InsightList({ insights, onAdd, onReviewCurrent, notes, extra }: { insights: Insight[]; onAdd?: (line: string) => void; onReviewCurrent?: (line: string) => void; notes: string; extra?: React.ReactNode }) {
+  const groups: { label: string; tone: InsightTone; items: Insight[] }[] = [
+    { label: "Needs attention", tone: "risk", items: insights.filter((i) => i.tone === "risk") },
+    { label: "Adjust or monitor", tone: "watch", items: insights.filter((i) => i.tone === "watch") },
+    { label: "Keep what works", tone: "win", items: insights.filter((i) => i.tone === "win") },
+    { label: "Data gaps & context", tone: "gap", items: insights.filter((i) => i.tone === "gap") },
+  ];
   return (
-    <Card className="space-y-3 p-4" data-workflow-section="insights" data-testid="gen-insights">
-      <div>
-        <h2 className="text-base font-semibold">What stands out</h2>
-        <span className="block text-xs text-muted-foreground">
-          {[counts.risk ? `${counts.risk} to look at` : null, counts.watch ? `${counts.watch} to watch` : null, counts.win ? `${counts.win} working` : null].filter(Boolean).join(" · ") || "Nothing stands out"}
-        </span>
-      </div>
-      {insights.length === 0 ? (
-        <p className="text-[13px] text-muted-foreground">Nothing in the records needs your attention.</p>
-      ) : (
-        <ul className="space-y-2">
-          {shown.map((i) => <InsightCard key={i.id} i={i} onAdd={onAdd} added={!!i.suggestion && notes.includes(i.suggestion)} />)}
-        </ul>
-      )}
-      {insights.length > 5 && (
-        <Button variant="ghost" className="h-9 w-full text-sm" onClick={() => setAll((v) => !v)}>
-          {all ? "Show fewer" : `Show all ${insights.length}`}
-        </Button>
-      )}
+    <Card className="min-w-0 space-y-1 p-3 sm:p-4" data-workflow-section="insights" data-testid="gen-insights">
+      <h2 className="text-base font-semibold">Programming recommendations</h2>
+      {insights.length === 0 && <p className="text-sm text-muted-foreground">No findings to review.</p>}
+      {groups.filter((g) => g.items.length).map((g) => (
+        <details key={g.tone} open={g.tone === "risk" ? true : undefined} className="group border-b border-border/70 last:border-b-0">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-sm font-medium [&::-webkit-details-marker]:hidden">{TONE_ICON[g.tone]}<span className="min-w-0 flex-1">{g.label}</span><span className="tabular-nums text-muted-foreground">{g.items.length}</span><ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" /></summary>
+          <ul className="mb-2 space-y-2">
+            {g.items.map((i) => <InsightCard key={i.id} i={i} onAdd={onAdd} onReviewCurrent={onReviewCurrent} added={!!i.suggestion && notes.includes(i.suggestion)} />)}
+          </ul>
+        </details>
+      ))}
       {extra}
     </Card>
   );

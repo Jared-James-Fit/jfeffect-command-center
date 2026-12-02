@@ -57,14 +57,15 @@ export const sendNutritionRequestFn = createServerFn({ method: "POST" })
     const { data: form } = await sb.from("nf_forms").select("id, title").eq("id", formId).maybeSingle();
     if (!form) throw new Error("Nutrition Update Request form is missing");
 
-    await sb.from("nf_assignments").upsert(
+    const { error: assignmentError } = await sb.from("nf_assignments").upsert(
       { form_id: formId, client_id: data.clientId, recurrence: "none", assigned_by: context.userId, settings: { phase: data.phase ?? null, workout_meals: data.workoutMeals ?? "auto" } },
       { onConflict: "form_id,client_id" },
     );
+    if (assignmentError) throw new Error(assignmentError.message);
 
     const note = data.note?.trim();
     const body = note || "Time to update your nutrition 🍽️ Fill this out and I'll build your new targets and meal plan.";
-    const { error } = await sb.from("messages").insert({
+    const { data: requestMessage, error } = await sb.from("messages").insert({
       client_id: data.clientId,
       sender_id: context.userId,
       sender_role: "admin",
@@ -83,8 +84,8 @@ export const sendNutritionRequestFn = createServerFn({ method: "POST" })
       delivery_status: "sent",
       sent_at: new Date().toISOString(),
       read_by_admin_at: new Date().toISOString(),
-    });
-    if (error) throw new Error(error.message);
+    }).select("id").single();
+    if (error || !requestMessage) throw new Error(error?.message ?? "Request message not created");
     const { notifyAppEvent } = await import("@/lib/push/app-events.server");
     await notifyAppEvent(sb, "nutrition_requested", {
       clientId: data.clientId,
@@ -92,7 +93,7 @@ export const sendNutritionRequestFn = createServerFn({ method: "POST" })
       sourceId: `${formId}:${data.clientId}:${new Date().toISOString().slice(0, 10)}`,
       actorUserId: context.userId,
     });
-    return { ok: true };
+    return { ok: true, messageId: requestMessage.id };
   });
 
 /**
@@ -311,7 +312,7 @@ export const undoPlanEditFn = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => z.object({ editId: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
     if (!(await canSeeEdit(context.supabase, context.userId, data.editId))) throw new Error("Coach access required");
-    return (await planEdits()).undoPlanEdit(await admin(), data.editId);
+    return (await planEdits()).undoPlanEdit(await admin(), data.editId, context.userId);
   });
 
 /** Put a written or failed change away without applying it. */

@@ -1,15 +1,15 @@
+import { useGoalsServiceScope } from "@/lib/client-goals/use-goals-service-scope";
 import { HomeSectionLabel } from "@/components/portal/home-section-label";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
-import { usePortalUserId } from "@/lib/client-impersonation";
-import { isGoalsSetupComplete, type ClientGoalsSetupRow } from "@/lib/client-goals/schema";
+import { usePortalUserId, useViewingAsClient } from "@/lib/client-impersonation";
+import { HandlingSetupDialog } from "@/components/portal/setup-handling-dialog";
+import { type ClientGoalsSetupRow } from "@/lib/client-goals/schema";
 import { toast } from "sonner";
 import type { WeightUnit } from "@/lib/progress-metrics";
-import { HomeScreenSetupTracker } from "@/components/home-screen-setup-card";
 import { UpcomingEventsPanel } from "@/components/events/upcoming-events-panel";
-import { InstallAppCard } from "@/components/portal/install-app-card";
 import { UpcomingScheduleCard } from "@/components/home/upcoming-schedule-card";
 import { PickPlanCard } from "@/components/portal/pick-plan-card";
 import { ProgressSummaryCard } from "@/components/progress/progress-summary-card";
@@ -41,16 +41,6 @@ import { useServiceTier } from "@/lib/service-tier";
 
 export const Route = createFileRoute("/_authenticated/portal/")({ component: PortalHome });
 
-/** Clients the Goals & Setup prompt already opened for in this app launch (module state: a reload starts over). */
-const goalsPromptShownFor = new Set<string>();
-
-/** No popup, sheet or drawer open, so a new one never stacks on another. */
-function uiIsClear() {
-  return !document.querySelector(
-    '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [data-vaul-drawer][data-state="open"]',
-  );
-}
-
 function greeting() {
   const h = new Date().getHours();
   if (h < 12) return "Good morning";
@@ -61,6 +51,7 @@ function greeting() {
 function PortalHome() {
   const { user, role } = useAuth();
   const portalUserId = usePortalUserId();
+  const viewingAsClient = useViewingAsClient();
   const offlineNoCache = useIsOfflineWithoutCache();
   const qc = useQueryClient();
   // A JF member (self-serve): same Home, without the coach's pieces.
@@ -140,44 +131,10 @@ function PortalHome() {
   }, [client?.id, coaching, bootstrapOcc, ensureMessengerCheckins, qc]);
 
 
-  const { data: goalsSetup } = useQuery({
-    queryKey: ["client-goals-setup", client?.id],
-    enabled: !!client?.id,
-    queryFn: async () => {
-      const { data } = await (supabase as any)
-        .from("client_goals_setup")
-        .select("*")
-        .eq("client_id", client!.id)
-        .maybeSingle();
-      return data as ClientGoalsSetupRow | null;
-    },
-  });
-
+  const scope = useGoalsServiceScope(client?.id);
+  const needsGeneralSetup = scope.requirements?.generalGoals === true;
   const [goalsSetupPromptOpen, setGoalsSetupPromptOpen] = useState(false);
-
-  // Prompt incomplete clients once per app launch (not on every visit to Home),
-  // and only once nothing else is open: it waits for any other popup or sheet to
-  // close first. Closing never marks Goals & Setup complete, so it comes back on
-  // the next launch; the setup checklist keeps its row in between.
-  const goalsIncomplete = goalsSetup !== undefined && !isGoalsSetupComplete(goalsSetup ?? null);
-  const promptClientId = client?.id ?? null;
-  useEffect(() => {
-    if (!promptClientId || !coaching || !goalsIncomplete || goalsPromptShownFor.has(promptClientId)) return;
-    let stopped = false;
-    let timer = 0;
-    const tick = () => {
-      if (stopped || goalsPromptShownFor.has(promptClientId)) return;
-      if (uiIsClear()) {
-        goalsPromptShownFor.add(promptClientId);
-        setGoalsSetupPromptOpen(true);
-        return;
-      }
-      timer = window.setTimeout(tick, 1200);
-    };
-    timer = window.setTimeout(tick, 1500);
-    return () => { stopped = true; window.clearTimeout(timer); };
-  }, [promptClientId, coaching, goalsIncomplete]);
-
+  const [handlingSetupMeet, setHandlingSetupMeet] = useState<{ clientId: string; meetId: string } | null>(null);
 
   // Only derive the name from the loaded client record. Falling back to the
   // email username mid-load caused a visible "jaredm…" → "Jared" flash.
@@ -193,10 +150,14 @@ function PortalHome() {
 
   return (
     <>
+      {/* The same guided meet questionnaire is offered on Home, not only on the invite or Competition page. */}
+      {handlingSetupMeet && handlingSetupMeet.clientId === client?.id && !viewingAsClient && (
+        <HandlingSetupDialog key={`${handlingSetupMeet.clientId}:${handlingSetupMeet.meetId}`} clientId={handlingSetupMeet.clientId} meetId={handlingSetupMeet.meetId} onClose={() => setHandlingSetupMeet(null)} />
+      )}
       {/* Background gates / popups — keep wired exactly as before. */}
-      {client?.id && coaching && (
+      {client?.id && needsGeneralSetup && !viewingAsClient && (
         <Dialog
-          open={goalsSetupPromptOpen && !isGoalsSetupComplete(goalsSetup ?? null)}
+          open={goalsSetupPromptOpen}
           onOpenChange={setGoalsSetupPromptOpen}
         >
           <DialogContent className="max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-3xl overflow-y-auto rounded-2xl p-4 sm:p-6">
@@ -206,17 +167,14 @@ function PortalHome() {
               </div>
               <DialogTitle>Finish your Goals & Setup</DialogTitle>
               <DialogDescription>
-                Complete the remaining coaching details so your program, nutrition and recommendations can be tailored to you. You can close this for now, but it will remind you again next time you load the app until setup is complete.
+                {scope.nutritionOnly ? "Complete your nutrition preferences so your coach can tailor your nutrition." : "Tell us about your goals, training, lifestyle and nutrition so we can tailor your experience."} You can close this for now and finish later.
               </DialogDescription>
             </DialogHeader>
-            <GoalsSetupFlow clientId={client.id} />
+            <GoalsSetupFlow key={`${client.id}:${scope.nutritionOnly}`} clientId={client.id} nutritionOnly={scope.nutritionOnly} onComplete={() => setGoalsSetupPromptOpen(false)} />
           </DialogContent>
         </Dialog>
       )}
       {client?.id && portalUserId && <MissingBodyweightPrompt userId={portalUserId} />}
-      {/* Installing the app is asked by the launch popup (HomeScreenSetupGate) and
-          InstallAppCard below; this only records it for the coach once it's done. */}
-      {client?.id && <HomeScreenSetupTracker clientId={client.id} status={(client as any).home_screen_setup_status} />}
 
       <div className="mx-auto w-full max-w-2xl space-y-6 px-4 pb-safe-bottom pt-3 md:max-w-5xl md:px-8 md:pt-6 animate-fade-in">
         {/* Home is two sections: Today (what to do) and Progress (what to log).
@@ -227,6 +185,26 @@ function PortalHome() {
           <GreetingHeader firstName={firstName} />
           {/* only says something when it matters: offline, or a refresh that failed */}
           <DashboardRefreshIndicator />
+
+          {/* Needs-you items: each hides itself once it's done. The setup checklist
+              is the one onboarding card (agreement, photo, info, schedule, Goals &
+              Setup, calendar sync); once only the agreement is left, or a new
+              version needs signing, the agreement card takes its place. */}
+          {client?.id && portalUserId && (coaching || isSelfServe) && (
+            <SectionErrorBoundary label="Setup checklist">
+              <SetupChecklistBanner
+                clientId={client.id}
+                userId={portalUserId ?? ""}
+                onOpenGoals={viewingAsClient ? undefined : () => setGoalsSetupPromptOpen(true)}
+                onOpenMeet={viewingAsClient ? undefined : (meetId) => setHandlingSetupMeet({ clientId: client.id, meetId })}
+                whenHidden={
+                  <SectionErrorBoundary label="Coaching agreement">
+                    <AgreementDashboardCard />
+                  </SectionErrorBoundary>
+                }
+              />
+            </SectionErrorBoundary>
+          )}
 
           {/* the week strip and the selected day's workout / sessions (full calendar one tap away) */}
           {client?.id && (
@@ -242,23 +220,6 @@ function PortalHome() {
 
           {clientSettled && !client ? <NoProfileCard /> : null}
 
-          {/* Needs-you items: each hides itself once it's done. The setup checklist
-              is the one onboarding card (agreement, photo, info, schedule, Goals &
-              Setup, calendar sync); once only the agreement is left, or a new
-              version needs signing, the agreement card takes its place. */}
-          {client?.id && portalUserId && coaching && (
-            <SectionErrorBoundary label="Setup checklist">
-              <SetupChecklistBanner
-                clientId={client.id}
-                userId={portalUserId ?? ""}
-                whenHidden={
-                  <SectionErrorBoundary label="Coaching agreement">
-                    <AgreementDashboardCard />
-                  </SectionErrorBoundary>
-                }
-              />
-            </SectionErrorBoundary>
-          )}
           {/* an account headshot update that's outstanding (hidden once snoozed or done; a new client's
               first one is the setup checklist's step) */}
           {client?.id && coaching && (
@@ -340,7 +301,6 @@ function PortalHome() {
             step and the Calendar page's own card, so it isn't asked a third time. */}
         {client && (
           <div className="space-y-3">
-            <InstallAppCard hideWhenDone />
             <NotificationSetupPrompt problemsOnly />
           </div>
         )}

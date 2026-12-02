@@ -1,11 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { groupLiftQuestions, liftQuestionMeta, liftRequestHint, liftRequestInstructions, finalPrepView, visibleFinalPrepItems } from "@/lib/lift-request-template";
+import { ExistingLiftPicker } from "./existing-lift-picker";
+import { readOriginalRecordingDate } from "@/lib/video-edit/recorded-date";
 import { useVideoTrimmer } from "@/components/video-trimmer";
 import { looksLikeVideo, pickVideo } from "@/lib/video-edit/pick";
 import { useNavigate, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { askedQuestions } from "@/lib/coaching-sessions/questionnaire";
 import { supabase } from "@/integrations/supabase/client";
-import { usePortalUserId } from "@/lib/client-impersonation";
+import { useClientImpersonation, usePortalUserId } from "@/lib/client-impersonation";
+import { useAuth } from "@/lib/auth";
+import { povEditing } from "@/lib/pov/pov-store";
 import { PageHeader } from "@/components/app-shell";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -13,7 +18,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { Loader2, Send, MessageCircle, Upload, ArrowLeft, ExternalLink, Check, X, RotateCcw, Camera } from "lucide-react";
+import { Loader2, Send, MessageCircle, Upload, ArrowLeft, ExternalLink, Check, X, RotateCcw, Camera, Video, Ellipsis, Plus } from "lucide-react";
 import { useFilmCamera } from "@/components/camera/use-film-camera";
 import { canFilmInApp } from "@/lib/camera/film-settings";
 import { ActionButton } from "@/components/action-button";
@@ -57,6 +62,8 @@ import type { UnitValue } from "@/lib/form-prefill";
 export type ClientFormRendererProps = {
   /** Form to render. */
   formId: string;
+  competitionId?: string | null;
+  clientId?: string;
   /** True when hosted inside a sheet/modal — hides the page chrome. */
   embedded?: boolean;
   /** Called instead of navigating back when embedded. */
@@ -64,6 +71,7 @@ export type ClientFormRendererProps = {
 };
 
 const NO_ANSWERS: NfAnswer[] = [];
+const NO_QUESTIONS: NfQuestion[] = [];
 
 /** A number asked in a unit (bodyweight in lb or kg): `validation.units`. */
 function questionUnits(q: NfQuestion): Array<"kg" | "lb"> | null {
@@ -77,8 +85,12 @@ function isUnitValue(v: unknown): v is UnitValue {
 }
 const todayLocal = () => new Date().toLocaleDateString("en-CA");
 
-export function ClientFormRenderer({ formId, embedded = false, onClose }: ClientFormRendererProps) {
+export function ClientFormRenderer({ formId, competitionId, clientId, embedded = false, onClose }: ClientFormRendererProps) {
   const portalUserId = usePortalUserId();
+  const {loading:authLoading}=useAuth();
+  const {client:povClient,isImpersonating}=useClientImpersonation();
+  const previewOnly=isImpersonating&&!povEditing(povClient?.pov??null);
+  const targetClientId=clientId??povClient?.id;
   const navigate = useNavigate();
   const qc = useQueryClient();
   const closeOrBack = () => {
@@ -86,48 +98,57 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
     else navigate({ to: "/portal/messages" });
   };
 
-  const { data: client } = useQuery({
-    queryKey: ["my-client", portalUserId],
+  const clientQuery = useQuery({
+    queryKey: ["form-client", portalUserId, targetClientId],
     enabled: !!portalUserId,
     queryFn: async () => {
-      const { data } = await supabase
-        .from("clients")
+      let query = supabase.from("clients")
         .select("id, user_id, full_name, first_name, last_name, email")
-        .eq("user_id", portalUserId!)
-        .maybeSingle();
+        .eq("user_id", portalUserId!).eq("archived", false);
+      if (targetClientId) query = query.eq("id", targetClientId);
+      const { data, error } = await query.maybeSingle();
+      if (error) throw error;
       return data;
     },
+    retry: 1,
   });
+  const client = clientQuery.data;
 
-  const { data: accessibleForms = [], isFetched: formsFetched } = useQuery({
+  const formsQuery = useQuery({
     queryKey: ["nf-forms-for-client", client?.id],
     enabled: !!client?.id,
     queryFn: () => listFormsForClient(client!.id),
+    refetchOnMount: "always", retry: 1,
   });
+  const { data: accessibleForms = [], isSuccess: formsFetched } = formsQuery;
   const form = useMemo<NfForm | undefined>(() => accessibleForms.find((item) => item.id === formId), [accessibleForms, formId]);
 
-  const { data: allQuestions = [] } = useQuery({
+  const questionsQuery = useQuery({
     queryKey: ["nf-questions", formId],
     queryFn: () => listQuestions(formId),
-    enabled: !!form && form.kind !== "external",
+    enabled: !!form && form.kind !== "external", retry: 1,
   });
+  const allQuestions = questionsQuery.data ?? NO_QUESTIONS;
   // A send can ask only some of a form's questions (a coaching session's pre-call
   // questions: the assignment's settings.ask_keys, coaching-sessions/questionnaire.ts).
   const keyed = useMemo(() => allQuestions.some((q) => typeof (q.validation as any)?.session_key === "string"), [allQuestions]);
-  const { data: askKeys, isFetched: askKeysFetched } = useQuery({
+  const askQuery = useQuery({
     queryKey: ["nf-assignment-ask-keys-v2", formId, client?.id],
     enabled: !!client?.id && keyed,
     queryFn: async () => {
-      const { data } = await (supabase as any)
+      const { data, error } = await (supabase as any)
         .from("nf_assignments")
         .select("settings")
         .eq("form_id", formId)
         .eq("client_id", client!.id)
         .maybeSingle();
+      if (error) throw error;
       const st = (data?.settings ?? {}) as any;
       return st.ask_keys ? { keys: st.ask_keys as string[], labels: (st.ask_labels ?? null) as Record<string, string> | null } : null;
     },
+    refetchOnMount: "always", retry: 1,
   });
+  const { data: askKeys, isSuccess: askKeysFetched } = askQuery;
   const questions = useMemo(() => askedQuestions(allQuestions, askKeys?.keys ?? null, askKeys?.labels ?? null), [allQuestions, askKeys]);
   const waitingOnAsk = keyed && !askKeysFetched;
 
@@ -135,30 +156,34 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
   // schedule, birth year, weigh-ins, when they train. Each source is read only when a question asks.
   const prefillQs = useMemo(() => questions.filter((q) => questionPrefill(q)), [questions]);
   const { data: prefillProfile, isFetched: prefillFetched } = useQuery({
-    queryKey: ["form-prefill-profile", client?.id, formId],
+    queryKey: ["form-prefill-profile", client?.id, formId, competitionId===undefined?"default":competitionId],
     enabled: !!client?.id && prefillQs.length > 0,
-    queryFn: () => loadPrefillProfile(client!.id, (client as any)?.user_id ?? portalUserId, formId, new Set(prefillQs.map((q) => questionPrefill(q)!))),
+    queryFn: () => loadPrefillProfile(client!.id, (client as any)?.user_id ?? portalUserId, formId, new Set(prefillQs.map((q) => questionPrefill(q)!)), competitionId),
   });
 
-  const { data: submission } = useQuery({
-    queryKey: ["nf-current-submission", formId, client?.id],
+  const submissionQuery = useQuery({
+    queryKey: ["nf-current-submission",formId,client?.id,competitionId===undefined?"default":competitionId,previewOnly?"preview":"edit"],
     enabled: !!form && !!client?.id,
-    queryFn: () => getOrCreateCurrentSubmission(form!, client!.id),
+    queryFn: () => getOrCreateCurrentSubmission(form!, client!.id, previewOnly, competitionId),
+    retry: false, refetchOnMount: "always",
   });
+  const submission = submissionQuery.data;
 
   // NB: no `= []` default here — a fresh array every render re-fires the
   // effect below (setLocal) forever ("Maximum update depth exceeded").
-  const { data: answersData } = useQuery({
+  const answersQuery = useQuery({
     queryKey: ["nf-answers", submission?.id],
     enabled: !!submission?.id,
-    queryFn: () => listAnswers(submission!.id),
+    queryFn: () => listAnswers(submission!.id), retry: 1,
   });
+  const answersData = answersQuery.data;
 
-  const { data: files = [] } = useQuery({
+  const filesQuery = useQuery({
     queryKey: ["nf-files", submission?.id],
     enabled: !!submission?.id,
-    queryFn: () => listFiles(submission!.id),
+    queryFn: () => listFiles(submission!.id), retry: 1,
   });
+  const files = filesQuery.data ?? [];
 
   const { data: review } = useQuery({
     queryKey: ["nf-review", submission?.id],
@@ -175,6 +200,12 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
   }, [answersRaw]);
 
   const [local, setLocal] = useState<Record<string, any>>({});
+  const [openLift, setOpenLift] = useState<string | null>(null);
+  const [openLiftDetails, setOpenLiftDetails] = useState<string | null>(null);
+  const [revealedLiftIds,setRevealedLiftIds] = useState<Set<string>>(()=>new Set());
+  useEffect(()=>{setRevealedLiftIds(new Set());setOpenLift(null);setOpenLiftDetails(null);},[formId,submission?.id]);
+  const liftDateEdited = useRef(new Set<string>());
+  const liftMetadata = useRef(new Map<string, { recorded_at: string; source: string; corrected?: boolean }>());
   // Start from the saved answers when they change, and only then: React can re-run this effect
   // with the form's state kept (a part below it suspending after the first paint), and a reset
   // then wiped answers just prefilled or typed.
@@ -190,14 +221,19 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
         base[a.question_id] = { value: a.value_number == null ? "" : String(a.value_number), unit: j.unit === "kg" ? "kg" : "lb" };
         continue;
       }
+      if (j && typeof j === "object" && !Array.isArray(j) && j.recording_metadata) {
+        liftMetadata.current.set(a.question_id, j.recording_metadata);
+        base[a.question_id] = a.value_text ?? "";
+        continue;
+      }
       base[a.question_id] = a.value_json ?? a.value_text ?? a.value_number ?? "";
     }
     setLocal(base);
   }, [answersRaw]);
 
   // A form the coach lets them keep updating (a meet checklist) stays open after it's sent.
-  const updating = !!submission && submission.status !== "in_progress" && !!form?.allow_updates;
-  const readOnly = !!submission && submission.status !== "in_progress" && !form?.allow_updates;
+  const updating = !previewOnly && !!submission && submission.status !== "in_progress" && !!form?.allow_updates;
+  const readOnly = previewOnly || (!!submission && submission.status !== "in_progress" && !form?.allow_updates);
 
   // Typed answers save a beat after the last key (and when the box is left),
   // and each question's writes go one at a time, so an older keystroke can
@@ -219,6 +255,7 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
       payload.value_json = raw ?? [];
     } else {
       payload.value_text = raw == null ? null : String(raw);
+      if (q.question_type === "date" && liftMetadata.current.has(q.id)) payload.value_json = { recording_metadata: liftMetadata.current.get(q.id) };
     }
     inFlight.current += 1;
     setSaveState("saving");
@@ -237,8 +274,13 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
     saveChains.current.set(q.id, next);
     return next;
   }
-  function saveAnswer(q: NfQuestion, raw: any, opts: { defer?: boolean } = {}) {
-    if (!submission) return;
+  function saveAnswer(q: NfQuestion, raw: any, opts: { defer?: boolean; detected?: boolean } = {}) {
+    if (!submission || previewOnly) return;
+    if (liftQuestionMeta(q)?.field === "date" && !opts.detected) {
+      liftDateEdited.current.add(q.id);
+      const meta = liftMetadata.current.get(q.id);
+      if (meta) liftMetadata.current.set(q.id, {...meta, corrected:true});
+    }
     setLocal((s) => ({ ...s, [q.id]: raw }));
     setFlagged((f) => (f.has(q.id) ? new Set([...f].filter((id) => id !== q.id)) : f));
     if (readOnly) return;
@@ -324,7 +366,7 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
   const seeded = useRef(new Set<string>());
   const [carried, setCarried] = useState(false);
   useEffect(() => {
-    if (!submission || submission.status !== "in_progress" || !answersData) return;
+    if (previewOnly || !submission || submission.status !== "in_progress" || !answersData) return;
     if (prefillQs.length && !prefillFetched) return;
     if (rememberQs.length && !lastFetched) return;
     let any = false;
@@ -342,7 +384,7 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
     if (any) setCarried(true);
     // saveAnswer is recreated each render; the inputs below decide when to seed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [submission, answersData, prefillProfile, prefillFetched, lastAnswers, lastFetched, questions, prefillQs, rememberQs, answersMap]);
+  }, [previewOnly, submission, answersData, prefillProfile, prefillFetched, lastAnswers, lastFetched, questions, prefillQs, rememberQs, answersMap]);
 
   const [busyQ, setBusyQ] = useState<Record<string, "uploading" | "removing" | "replacing" | undefined>>({});
 
@@ -364,12 +406,29 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
     return { ok: true as const, video: res.video };
   };
 
+  // Only an explicit capture tag may prefill the performed date. Never use File.lastModified.
+  function suggestRecordingDate(q: NfQuestion, file: File) {
+    const group = liftQuestionMeta(q);
+    if (!group || group.field !== "video") return;
+    const dateQ = questions.find(other => {
+      const m = liftQuestionMeta(other);
+      return m?.item_id === group.item_id && m.field === "date";
+    });
+    if (!dateQ || answeredNow(dateQ) || liftDateEdited.current.has(dateQ.id)) return;
+    void readOriginalRecordingDate(file).then(meta => {
+      if (!meta || liftDateEdited.current.has(dateQ.id) || liftMetadata.current.has(dateQ.id)) return;
+      liftMetadata.current.set(dateQ.id, { recorded_at: meta.recordedAt, source: meta.source });
+      void saveAnswer(dateQ, meta.date, {detected:true});
+    }).catch(()=>{ /* Missing metadata is normal. */ });
+  }
+
   async function handleFileUpload(q: NfQuestion, file: File) {
     if (!submission || !client) return;
     setBusyQ((s) => ({ ...s, [q.id]: "uploading" }));
     try {
       const read = await readVideo(file);
       if (!read.ok) return;
+      suggestRecordingDate(q, file);
       await uploadFormFile({ clientId: client.id, submissionId: submission.id, questionId: q.id, file, video: read.video });
       toast.success("Uploaded");
       qc.invalidateQueries({ queryKey: ["nf-files", submission.id] });
@@ -424,12 +483,15 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
   function answeredNow(q: NfQuestion): boolean {
     if (q.question_type === "checklist") return checklistAnswered(visibleItems(checklistItems(q), liveAnswers), local[q.id], !!q.required);
     if (q.question_type === "ranking") return rankItemsFor(q).length > 0 || isAnswered(q, local[q.id], files);
+    if (liftQuestionMeta(q)?.field === "video" && typeof local[q.id] === "string" && /^(set|lift):[0-9a-f-]{36}$/i.test(local[q.id])) return true;
     return isAnswered(q, local[q.id], files);
   }
 
   async function handleSubmit() {
-    if (!submission) return;
-    const visible = questions.filter((q) => shouldShowQuestion(q, liveAnswers));
+    if (!submission || readOnly) return;
+    if (questions.some(q=>liftQuestionMeta(q)) && Object.values(busyQ).some(Boolean)) throw new Error("Wait for your uploads to finish before submitting.");
+    const legacyView = form ? finalPrepView(form, questions) : null;
+    const visible = questions.filter((q) => !legacyView?.hidden.has(q.id) && shouldShowQuestion(q, liveAnswers));
     const missing = visible.filter((q) => q.required && !answeredNow(q));
     const off = visible.filter((q) => q.question_type === "number" && numberIssue(q, local[q.id]));
     if (missing.length > 0 || off.length > 0) {
@@ -478,7 +540,42 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
     qc.invalidateQueries({ queryKey: ["nf-submissions-for-client", client?.id] });
   }
 
-  if (client?.id && formsFetched && !form) {
+  const loadFailed = clientQuery.isError || formsQuery.isError || submissionQuery.isError ||
+    questionsQuery.isError || askQuery.isError || answersQuery.isError || filesQuery.isError;
+  const noClient = !authLoading && (!portalUserId || (clientQuery.isSuccess && !client));
+  const loadingForm = !form || (!submission && !(previewOnly && submissionQuery.isSuccess)) ||
+    (form.kind !== "external" && !questionsQuery.isSuccess) || waitingOnAsk ||
+    (!!submission?.id && (!answersQuery.isSuccess || !filesQuery.isSuccess));
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    if (!loadingForm || loadFailed || noClient) return;
+    const timer = setTimeout(() => setSlow(true), 12000);
+    return () => clearTimeout(timer);
+  }, [formId, targetClientId, loadingForm, loadFailed, noClient]);
+
+  if (loadFailed || noClient) {
+    return (
+      <>
+        {!embedded && <PageHeader title="Form unavailable" backTo="/portal/messages" backLabel="Back to Messages" />}
+        <div className="mx-auto max-w-2xl p-4" role="alert">
+          <Card className="border-border bg-card p-5 text-sm">
+            <p className="font-semibold">Couldn't open this form</p>
+            <p className="mt-1 text-muted-foreground">{noClient ? "This form is not linked to your current account." : "Something went wrong while loading the form. Please try again."}</p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {!noClient && <Button onClick={() => {
+                for (const query of [clientQuery, formsQuery, questionsQuery, askQuery, submissionQuery, answersQuery, filesQuery]) {
+                  if (query.isError) void query.refetch();
+                }
+              }}>Try again</Button>}
+              <Button variant="outline" onClick={closeOrBack}>Back to Messages</Button>
+            </div>
+          </Card>
+        </div>
+      </>
+    );
+  }
+  if (client?.id && formsFetched && !formsQuery.isFetching && !form) {
     return (
       <>
         {!embedded && (
@@ -498,15 +595,23 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
     );
   }
 
-  if (!form || !submission || waitingOnAsk) {
+  if (loadingForm || !form) {
     return (
-      <div className="grid min-h-[60vh] place-items-center">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+      <div className="grid min-h-[60vh] place-items-center" role="status">
+        {slow ? (
+          <div className="space-y-3 text-center text-sm text-muted-foreground">
+            <p>This form is taking longer than expected.</p>
+            <Button variant="outline" onClick={closeOrBack}>Back to Messages</Button>
+          </div>
+        ) : <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />}
       </div>
     );
   }
 
-  if (form.kind === "external") {
+  if (form.kind === "external" && previewOnly) {
+    return <Card className="p-4 text-sm text-muted-foreground">This external form is read-only in account preview.</Card>;
+  }
+  if (form.kind === "external" && submission) {
     return (
       <ExternalFormView
         form={form}
@@ -525,9 +630,17 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
     );
   }
 
-  const shownQuestions = questions.filter((q) => shouldShowQuestion(q, liveAnswers));
+  const legacyView = finalPrepView(form, questions);
+  const shownQuestions = questions.filter((q) => !legacyView?.hidden.has(q.id) && shouldShowQuestion(q, liveAnswers));
+  const liftGroups = groupLiftQuestions(shownQuestions).map(group => ({ ...group, items: group.items.map(item => ({ ...item, title: legacyView?.titles.get(item.id) ?? item.title })) }));
+  const dynamicFinalPrep = !!legacyView;
+  const rowHasData = (item: (typeof liftGroups)[number]["items"][number]) => item.questions.some(q=>q.question_type!=="info"&&(answeredNow(q)||!!busyQ[q.id]||flagged.has(q.id)));
+  const displayedLiftGroups = liftGroups.map(group=>({...group, items: dynamicFinalPrep ? visibleFinalPrepItems(group.items,revealedLiftIds,rowHasData) : group.items}));
+  const liftGrid = dynamicFinalPrep ? "grid grid-cols-[24px_minmax(64px,1fr)_44px_44px_44px_44px] items-center gap-1 sm:grid-cols-[minmax(54px,0.7fr)_minmax(88px,1.3fr)_56px_56px_44px_44px]" : "grid grid-cols-[minmax(0,1fr)_minmax(88px,1.15fr)_48px_44px_44px] items-center gap-1";
+  const liftCount = liftGroups.reduce((n,g)=>n+g.items.length,0);
+  const liftsProvided = liftGroups.reduce((n,g)=>n+g.items.filter(i=>i.questions.some(q=>q.question_type!=="info"&&answeredNow(q))).length,0);
   const checklists = shownQuestions.filter((q) => q.question_type === "checklist");
-  const progress = checklists.length
+  const progress = liftCount ? {done:liftsProvided,total:liftCount} : checklists.length
     ? checklistTotals(checklists, local, liveAnswers)
     : formProgress(shownQuestions.filter((q) => q.required).map((q) => ({ answered: answeredNow(q) })));
   // Everything marked Still need, critical first: what's left to sort before the meet.
@@ -540,7 +653,7 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
     })
     .sort((a, b) => Number(b.critical) - Number(a.critical));
   const meet = form.form_type === MEET_CHECKLIST_FORM_TYPE ? meetFacts(questions, liveAnswers) : null;
-  const sent = submission.status !== "in_progress";
+  const sent = !!submission && submission.status !== "in_progress";
   // what Submit would stop on, in order: the end of the form offers the first one
   const stillMissing = shownQuestions.filter((q) => q.required && q.question_type !== "info" && !answeredNow(q));
   const numbered = shownQuestions.filter((x) => x.question_type !== "info" && x.question_type !== "checklist");
@@ -561,7 +674,7 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
           backTo="/portal/messages"
           backLabel="Back to Messages"
           title={form.title}
-          subtitle={submission.period_start ? `Week of ${submission.period_start}` : undefined}
+          subtitle={submission?.period_start ? `Week of ${submission.period_start}` : undefined}
           // while they're filling it in the progress line says where it stands; a status badge only once it's news
           actions={sent ? <Badge className={statusTone(submission.status) + " border"}>{statusLabel(submission.status)}</Badge> : undefined}
         />
@@ -572,6 +685,7 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
         // nothing fixed over the form: its end is the end of the page, clear of the tab bar or the sheet's edge
         style={{ paddingBottom: embedded ? "max(env(safe-area-inset-bottom), 1rem)" : "1.5rem" }}
       >
+        {previewOnly && <p className="rounded-xl bg-muted px-3.5 py-2.5 text-sm text-muted-foreground">Account preview · No answers will be saved.</p>}
         {review && (
           <Card className="border-emerald-500/30 bg-emerald-500/5 p-4">
             <div className="mb-2 text-xs font-bold uppercase tracking-wider text-emerald-600">
@@ -591,7 +705,7 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
         {meet && <MeetLine name={meet.meetName} date={meet.meetDate} />}
         {stillToSort.length > 0 && <StillToSort rows={stillToSort} onGo={goTo} />}
 
-        {!readOnly && <ProgressLine done={progress.done} total={progress.total} noun={checklists.length ? "checked" : "required"} save={saveState} />}
+        {!readOnly && <ProgressLine done={progress.done} total={progress.total} noun={dynamicFinalPrep ? "open-lifts" : liftCount ? "lifts" : checklists.length ? "checked" : "required"} save={saveState} />}
 
         {carried && !readOnly && (
           <p className="rounded-xl bg-muted px-3.5 py-2.5 text-[14px]" data-form-carried>
@@ -599,7 +713,67 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
           </p>
         )}
 
-        {shownQuestions.map((q) => {
+        {!!liftCount && <p className="px-1 text-sm leading-snug text-muted-foreground whitespace-pre-wrap">{legacyView?.instructions ?? liftRequestInstructions(form.description)}</p>}
+        {displayedLiftGroups.map(group=><section key={group.exercise} className="space-y-1 border-b border-border/60 pb-3" data-lift-request-group>
+          <div className="flex items-center justify-between gap-2 px-1">
+            <h3 className="text-base font-semibold">{group.exercise}</h3>
+            <span className="text-xs tabular-nums text-muted-foreground">{dynamicFinalPrep ? `${group.items.filter(i=>i.questions.some(q=>q.question_type!=="info"&&answeredNow(q))).length} added` : `${group.items.filter(i=>i.questions.some(q=>q.question_type!=="info"&&answeredNow(q))).length}/${group.items.length}`}</span>
+          </div>
+          <div className={cn(liftGrid,"text-center text-[11px] text-muted-foreground")}>
+            <span className="text-left">{dynamicFinalPrep?"#":"Lift"}</span><span>Weight</span>{dynamicFinalPrep&&<span>Reps</span>}<span>RPE</span><span>Video</span><span>More</span>
+          </div>
+          {group.items.map(item=>{
+            const fields=item.questions.filter(q=>q.question_type!=="info");
+            const heading=item.questions.find(q=>q.question_type==="info");
+            const mediaOpen=openLift===item.id;
+            const primaryFields=dynamicFinalPrep?["weight","reps","rpe","video"]:["weight","rpe","video"];
+            const detailsOpen=openLiftDetails===item.id || fields.some(q=>flagged.has(q.id)&&!primaryFields.includes(liftQuestionMeta(q)?.field??""));
+            const weight=fields.find(q=>liftQuestionMeta(q)?.field==="weight");
+            const rpe=fields.find(q=>liftQuestionMeta(q)?.field==="rpe");
+            const reps=fields.find(q=>liftQuestionMeta(q)?.field==="reps");
+            const repsIssue=dynamicFinalPrep&&reps?numberIssue(reps,local[reps.id]):null;
+            const video=fields.find(q=>liftQuestionMeta(q)?.field==="video");
+            const units=weight?questionUnits(weight):null;
+            const preferredUnit=prefillProfile?.bodyweight?.unit??units?.[0]??"kg";
+            const cur:UnitValue=weight&&isUnitValue(local[weight.id])?local[weight.id]:{value:weight&&local[weight.id]!=null?String(local[weight.id]):"",unit:preferredUnit};
+            const weightIssue=weight?numberIssue(weight,local[weight.id]):null;
+            const rpeIssue=rpe?numberIssue(rpe,local[rpe.id]):null;
+            const videoAdded=!!video&&(answeredNow(video)||!!local[video.id]);
+            const otherFields=fields.filter(q=>!primaryFields.includes(liftQuestionMeta(q)?.field??""));
+            const detailAdded=otherFields.some(answeredNow);
+            const questionInput=(q:NfQuestion)=><QuestionInput q={q} value={local[q.id]} files={files.filter(f=>f.question_id===q.id)} readOnly={!!readOnly} busy={busyQ[q.id]} onChange={(v,typed)=>saveAnswer(q,v,{defer:typed})} onDone={()=>void flushSaves(q.id)} onUpload={file=>handleFileUpload(q,file)} onRemove={id=>handleFileRemove(q,id)} onReplace={(id,file)=>handleFileReplace(q,id,file)}/>;
+            return <div key={item.id} className="space-y-1 py-0.5" data-lift-request-row>
+              <div className={liftGrid}>
+                <span className="min-w-0 break-words text-[13px] font-medium leading-tight" title={item.title}>{dynamicFinalPrep?<><span className="sm:hidden" aria-hidden>{item.title.replace("Lift ","")}</span><span className="sr-only sm:not-sr-only">{item.title}</span></>:item.title}</span>
+                {weight?<div id={`q-${weight.id}`} data-lift-primary-field="weight" className={cn("flex h-11 min-w-0 items-center rounded-lg border bg-background",weightIssue&&"border-destructive")}>
+                  <input aria-label={`${group.exercise} ${item.title} weight`} className="min-w-0 flex-1 bg-transparent px-1 text-center text-base tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" inputMode="decimal" type="text" placeholder="—" value={cur.value} disabled={!!readOnly} onChange={e=>void saveAnswer(weight,{value:e.target.value.replace(",",".").replace(/[^0-9.]/g,"").replace(/(\..*)\./g,"$1"),unit:cur.unit},{defer:true})} onBlur={()=>void flushSaves(weight.id)}/>
+                  <button type="button" aria-label={`${group.exercise} ${item.title} weight unit: ${cur.unit}; switch unit`} disabled={!!readOnly} className="h-11 shrink-0 px-1.5 text-xs text-muted-foreground" onClick={()=>void saveAnswer(weight,{value:cur.value,unit:cur.unit==="kg"?"lb":"kg"})}>{cur.unit}</button>
+                </div>:<span/>}
+                {dynamicFinalPrep&&(reps?<input id={`q-${reps.id}`} aria-label={`${group.exercise} ${item.title} reps`} data-lift-primary-field="reps" className={cn("h-11 w-full min-w-0 rounded-lg border bg-background px-0.5 text-center text-base tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",repsIssue&&"border-destructive")} type="text" inputMode="numeric" placeholder="—" value={local[reps.id]==null?"":String(local[reps.id])} disabled={!!readOnly} onChange={e=>void saveAnswer(reps,e.target.value.replace(/[^0-9]/g,""),{defer:true})} onBlur={()=>void flushSaves(reps.id)}/>:<span/>)}
+                {rpe?<input id={`q-${rpe.id}`} aria-label={`${group.exercise} ${item.title} RPE`} data-lift-primary-field="rpe" className={cn("h-11 w-full min-w-0 rounded-lg border bg-background px-0.5 text-center text-base tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",rpeIssue&&"border-destructive")} type="text" inputMode="decimal" enterKeyHint="done" placeholder="—" value={local[rpe.id]==null?"":String(local[rpe.id])} disabled={!!readOnly} aria-invalid={!!rpeIssue} onChange={e=>void saveAnswer(rpe,e.target.value.replace(",",".").replace(/[^0-9.]/g,"").replace(/(\..*)\./g,"$1"),{defer:true})} onBlur={()=>void flushSaves(rpe.id)}/>:<span/>}
+                {video?<button type="button" id={`q-${video.id}`} aria-expanded={mediaOpen} aria-label={`${group.exercise} ${item.title} video`} title={videoAdded?"Video added":"Add video"} onClick={()=>setOpenLift(v=>v===item.id?null:item.id)} className={cn("grid h-11 w-11 place-items-center rounded-lg border bg-background",videoAdded?"text-success":"text-muted-foreground")}>{busyQ[video.id]?<Loader2 className="h-4 w-4 animate-spin"/>:videoAdded?<Check className="h-5 w-5"/>:<Video className="h-5 w-5"/>}</button>:<span/>}
+                <button type="button" aria-expanded={detailsOpen} aria-label={`${group.exercise} ${item.title} additional details`} title={dynamicFinalPrep?"Date and notes":"Reps, date and notes"} onClick={()=>setOpenLiftDetails(v=>v===item.id?null:item.id)} className={cn("grid h-11 w-11 place-items-center rounded-lg text-muted-foreground",detailAdded&&"text-foreground")}>{detailsOpen?<X className="h-4 w-4"/>:<Ellipsis className="h-5 w-5"/>}</button>
+              </div>
+              {(weightIssue||rpeIssue||repsIssue)&&<p className="text-xs text-destructive">{weightIssue||rpeIssue||repsIssue}</p>}
+              {heading?.help_text&&<p className="px-1 text-xs text-muted-foreground whitespace-pre-wrap">{heading.help_text}</p>}
+              {mediaOpen&&video&&<div className="space-y-2 rounded-lg bg-muted/30 p-2">
+                {questionInput(video)}
+                {client?.id&&<ExistingLiftPicker clientId={client.id} value={typeof local[video.id]==="string"?local[video.id]:""} disabled={!!readOnly||!!busyQ[video.id]} onPick={clip=>{
+                  if(clip&&liftGroups.some(g=>g.items.some(i=>i.id!==item.id&&i.questions.some(q=>liftQuestionMeta(q)?.field==="video"&&local[q.id]===clip.ref)))){toast.error("This lift is already added. Choose another lift.");return;}
+                  void saveAnswer(video,clip?.ref??"");if(!clip)return;
+                  for(const field of fields){const m=liftQuestionMeta(field);if(!m||answeredNow(field))continue;if(m.field==="weight"&&clip.weight)void saveAnswer(field,clip.weight);if(m.field==="reps"&&clip.reps!=null)void saveAnswer(field,clip.reps);if(m.field==="rpe"&&clip.rpe!=null)void saveAnswer(field,clip.rpe);if(m.field==="date"&&clip.date)void saveAnswer(field,clip.date);if(m.field==="notes"&&clip.notes)void saveAnswer(field,clip.notes);}
+                  setOpenLift(null);
+                }}/>}
+              </div>}
+              {detailsOpen&&<div className="space-y-2 rounded-lg bg-muted/30 p-2">
+                {liftRequestHint(item.title)&&<p className="text-xs text-muted-foreground">{liftRequestHint(item.title)}</p>}
+                {otherFields.map(q=><div key={q.id} id={`q-${q.id}`} className="space-y-1"><p className="text-sm font-medium">{({reps:"Reps",date:"Date",notes:"Notes"} as Record<string,string>)[liftQuestionMeta(q)?.field??""]??q.label}</p>{questionInput(q)}{q.question_type==="number"&&numberIssue(q,local[q.id])&&<p className="text-xs text-destructive">{numberIssue(q,local[q.id])}</p>}</div>)}
+              </div>}
+            </div>;
+          })}
+          {dynamicFinalPrep&&!readOnly&&(()=>{const next=liftGroups.find(g=>g.exercise===group.exercise)?.items.find(i=>!group.items.some(shown=>shown.id===i.id));return next?<Button type="button" variant="ghost" className="h-11 w-full justify-start px-1 text-sm font-medium" aria-label={`Add lift for ${group.exercise}`} data-add-prep-lift onClick={()=>setRevealedLiftIds(prev=>new Set([...prev,next.id]))}><Plus className="mr-1 h-4 w-4"/> Add lift</Button>:<p className="px-1 text-xs text-muted-foreground">All available lift slots shown.</p>;})()}
+        </section>)}
+        {shownQuestions.filter(q=>!liftQuestionMeta(q)).map((q) => {
           if (q.question_type === "info") {
             return (
               <section key={q.id} id={`q-${q.id}`} className="px-1 pt-2" data-form-question="info">
@@ -741,7 +915,7 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
                 closeOrBack();
               }}
             >
-              <Check className="mr-2 h-5 w-5" /> Done
+              <Check className="mr-2 h-5 w-5" /> {liftCount?"Done · changes saved":"Done"}
             </Button>
             <p className="mt-2 px-1 text-center text-[13px] leading-snug text-muted-foreground">Changes save as you go, and your coach sees them in your chat.</p>
           </section>
@@ -766,7 +940,7 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
               </button>
             ) : (
               progress.total > 0 &&
-              !checklists.length && (
+              !checklists.length && !liftCount && (
                 <p className="mb-2.5 flex items-center gap-1.5 px-1 text-[14px] text-muted-foreground" data-form-complete>
                   <Check className="h-4 w-4 text-success" aria-hidden /> Every required question is answered
                 </p>
@@ -782,13 +956,13 @@ export function ClientFormRenderer({ formId, embedded = false, onClose }: Client
               className="h-12 w-full rounded-xl bg-primary text-[16px] font-semibold"
               icon={<Send className="h-5 w-5" />}
             >
-              {form.button_label ||
+              {liftCount ? "Submit lifts" : form.button_label ||
                 (form.title?.toLowerCase().includes("check")
                   ? "Submit Weekly Check-In"
                   : `Submit ${form.title}`)}
             </ActionButton>
             <p className="mt-2 px-1 text-center text-[13px] leading-snug text-muted-foreground" data-form-after-submit>
-              {form.allow_updates ? "Your coach sees it in your chat, and you can keep updating it after." : "Your answers go to your coach in your chat."}
+              {liftCount ? (Object.values(busyQ).some(Boolean) ? "Keep this screen open until uploads finish." : "Submit what you have. You can add more later.") : form.allow_updates ? "Your coach sees it in your chat, and you can keep updating it after." : "Your answers go to your coach in your chat."}
             </p>
           </section>
         )}
@@ -844,9 +1018,9 @@ function QuestionHead({ q, n, mark }: { q: NfQuestion; n: number; mark: Required
 }
 
 /** How far along they are (required questions, or a checklist's items) and whether it's saved. Never fixed over the form. */
-function ProgressLine({ done, total, noun, save }: { done: number; total: number; noun: "required" | "checked"; save: "idle" | "saving" | "saved" | "error" }) {
+function ProgressLine({ done, total, noun, save }: { done: number; total: number; noun: "required" | "checked" | "lifts" | "open-lifts"; save: "idle" | "saving" | "saved" | "error" }) {
   const all = total > 0 && done >= total;
-  const count = total === 0 ? null : noun === "checked" ? `${done} of ${total} checked` : all ? `All ${total} required answered` : `${done} of ${total} required`;
+  const count = noun === "open-lifts" ? `${done} ${done===1?"lift":"lifts"} added` : total === 0 ? null : noun === "lifts" ? `${done}/${total} lifts added` : noun === "checked" ? `${done} of ${total} checked` : all ? `All ${total} required answered` : `${done} of ${total} required`;
   return (
     <div className="px-1" data-form-progress>
       <div className="flex items-center justify-between gap-3 text-[13px] leading-none text-muted-foreground">
@@ -865,7 +1039,7 @@ function ProgressLine({ done, total, noun, save }: { done: number; total: number
           )}
         </span>
       </div>
-      {total > 0 && (
+      {total > 0 && noun !== "open-lifts" && (
         <div className="mt-2 h-1 overflow-hidden rounded-full bg-muted" aria-hidden>
           <div className={cn("h-full rounded-full transition-[width] duration-300", all ? "bg-success" : "bg-foreground/60")} style={{ width: `${Math.min(100, (done / total) * 100)}%` }} />
         </div>
@@ -925,7 +1099,7 @@ function QuestionCard({ q, index, flagged, mark, children }: { q: NfQuestion; in
  * coach sent it with (the assignment's settings), their next meet prep, or
  * their own Competition Calendar answers (meet-checklist.ts pickMeet).
  */
-async function loadMeetGuess(clientId: string, formId: string) {
+async function loadMeetGuess(clientId: string, formId: string, competitionId?: string|null) {
   const db = supabase as any;
   const today = todayLocal();
   const [{ data: assignment }, { data: preps }, { data: lastPlan }] = await Promise.all([
@@ -949,7 +1123,9 @@ async function loadMeetGuess(clientId: string, formId: string) {
     ]);
     if (qs?.length) plan = competitionPlanFromAnswers(qs, answers);
   }
-  const sent = (assignment?.settings as any)?.meet ?? null;
+  const settings=(assignment?.settings as any)??{};
+  if(competitionId!==undefined){if(competitionId===null)return null;return settings.prep_competitions?.[competitionId]??(settings.competition_id===competitionId?settings.meet:null)??null;}
+  const sent = settings.meet ?? null;
   return pickMeet({ sent, preps: preps ?? [], plan }, today);
 }
 
@@ -969,7 +1145,7 @@ function rememberedValue(q: NfQuestion, prev: NfAnswer): unknown {
  * Everything the form's synced questions read (form-prefill.ts), each source only when a question
  * asks for it, with the client's own login (RLS), so a coach previewing sees what the client would.
  */
-async function loadPrefillProfile(clientId: string, userId: string | null | undefined, formId: string, keys: Set<PrefillKey>): Promise<PrefillProfile | null> {
+async function loadPrefillProfile(clientId: string, userId: string | null | undefined, formId: string, keys: Set<PrefillKey>, competitionId?:string|null): Promise<PrefillProfile | null> {
   const db = supabase as any;
   const today = todayLocal();
   const wants = (...k: PrefillKey[]) => k.some((x) => keys.has(x));
@@ -995,7 +1171,7 @@ async function loadPrefillProfile(clientId: string, userId: string | null | unde
   // Unknown (lookup failed) is null, so nothing gets pre-answered.
   const has_nutrition_plan = !plans || plans.error ? null : ((plans.data ?? []) as any[]).some((t) => (t.nutrition_target_days ?? []).length > 0);
   const [meet, bodyweight, recent] = await Promise.all([
-    wants("meet_name", "meet_date", "meet_weight_class") ? loadMeetGuess(clientId, formId).catch(() => null) : Promise.resolve(null),
+    wants("meet_name", "meet_date", "meet_weight_class") ? loadMeetGuess(clientId, formId, competitionId).catch(() => null) : Promise.resolve(null),
     wants("bodyweight") ? loadLatestWeighIn(clientId, userId).catch(() => null) : Promise.resolve(null),
     wants("weight_class") ? loadRecentBodyweight(clientId, userId).catch(() => null) : Promise.resolve(null),
   ]);

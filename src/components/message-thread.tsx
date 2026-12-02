@@ -609,6 +609,9 @@ function AttachmentView({
     return (
       <FormRequestChatCard
         formId={a.form_id}
+        competitionId={a.competition_id}
+        competitionName={a.competition_name}
+        competitionDate={a.competition_date}
         title={a.request_title ?? null}
         note={a.request_note ?? null}
         clientId={clientId}
@@ -2975,12 +2978,13 @@ export function MessageThread({
               : undefined}
               onAttach={role === "admin" ? async (att, noteBody) => {
                 // a request card goes on its own: the coach's typed message stays in the box
-                await doSend({
+                const sent = await doSend({
                   body: noteBody,
                   extraAttachments: [att as unknown as MessageAttachment],
                   standalone: true,
                   messageType: (att as any)?.kind === "form_request" ? "Form" : undefined,
                 });
+                if (!sent && att.kind === "form_request") throw new Error("The form was not delivered. Check the chat for a failed message and retry it, or try sending again.");
               } : undefined}
               onPickGif={async (m) => {
                 if (!user) return;

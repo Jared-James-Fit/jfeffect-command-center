@@ -54,7 +54,7 @@ describe("Crew · Following tabs", () => {
   it("Following is people's own posts from the ones you follow, read on the server; following nobody shows the way to people", () => {
     expect(screen).toContain("const followsNobody = following && followingIds.size === 0;");
     expect(screen).toContain(
-      "useRankedFeed(following && !followsNobody && !previewOnly, { follows: followKey })",
+      "useRankedFeed(following && !followsNobody, { follows: followKey })",
     );
     expect(screen).toContain("const activeFeed = following ? followingFeed : ranked;");
     expect(screen).toContain(
@@ -113,6 +113,15 @@ describe("Crew · Following tabs", () => {
   it("a tap on the tab you're on goes to its top; a preview never shows the coach's own follows", () => {
     expect(screen).toContain('const on: CrewTab = scope.kind === "rankings" ? "rankings" : feedTab;');
     expect(screen).toContain('if (t === on) return window.scrollTo({ top: 0, behavior: "smooth" });');
-    expect(screen).toContain('if (t === "following" && previewOnly) return void toast(');
+    // Authorized POV now uses the selected member's feed rather than blocking the tab.
+    expect(screen).toContain("useFollowState(!hideTabs)");
+    expect(screen).not.toContain('if (t === "following" && previewOnly) return void toast(');
+    expect(read("src/lib/community-social.ts")).toContain('pov.read("follows", "community_follow_state")');
+    expect(queries).toContain('const pov = usePovCrewRead()');
+    expect(queries).toContain('queryKey: pov.key(following');
+    expect(queries).toContain('"ranked", "community_feed_ranked"');
+    const adapter = read("src/lib/pov/pov-crew-read.ts");
+    expect(adapter).toContain('if (!session || !target) throw');
+    expect(adapter).toContain('db.rpc("admin_pov_crew_read"');
   });
 });

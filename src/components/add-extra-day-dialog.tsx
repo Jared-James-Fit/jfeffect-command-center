@@ -13,7 +13,8 @@
  *   <AddExtraDayDialog weekId={week.id} blockId={block.id} existingDayCount={days.length} onAdded={() => refetch()} />
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { invalidateScheduleQueries } from "@/lib/schedule-invalidate";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -61,23 +62,32 @@ interface AddExtraDayDialogProps {
   weekId: string;
   blockId: string;
   existingDayCount: number;
+  initialDate?: string;
+  nextDayIndex?: number;
+  clientId?: string;
   onAdded?: () => void;
   /** Optional: pass block start/end dates to constrain the date picker */
   blockStartDate?: string | null;
   blockEndDate?: string | null;
   /** The trigger's size and place where it's shown (the program editor's bottom row). */
   triggerClassName?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  onDraftAdd?: (fields: { title: string; scheduled_date: string; notes: string | null }) => void;
 }
 
-export function AddExtraDayDialog({ weekId, blockId, existingDayCount, onAdded, blockStartDate, blockEndDate, triggerClassName }: AddExtraDayDialogProps) {
-  const [open, setOpen] = useState(false);
-  const [date, setDate] = useState("");
+export function AddExtraDayDialog({ weekId, blockId, existingDayCount, onAdded, blockStartDate, blockEndDate, triggerClassName, open: controlledOpen, onOpenChange, onDraftAdd, initialDate, nextDayIndex, clientId }: AddExtraDayDialogProps) {
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = (value: boolean) => { setInternalOpen(value); onOpenChange?.(value); };
+  const [date, setDate] = useState(initialDate ?? "");
+  useEffect(() => { if (open && initialDate) setDate(initialDate); }, [open, initialDate]);
   const [dayType, setDayType] = useState("regular");
   const [customTitle, setCustomTitle] = useState("");
   const [notes, setNotes] = useState("");
   const qc = useQueryClient();
 
-  const nextDayNum = existingDayCount + 1;
+  const nextDayNum = nextDayIndex ?? existingDayCount + 1;
   const autoTitle = date ? formatDateTitle(date, dayType, nextDayNum) : "";
   const finalTitle = customTitle.trim() || autoTitle || `Day ${nextDayNum}`;
 
@@ -93,6 +103,8 @@ export function AddExtraDayDialog({ weekId, blockId, existingDayCount, onAdded, 
           day_index: nextDayNum,
           title: finalTitle,
           scheduled_date: date,
+          schedule_source: "manual",
+          schedule_locked: true,
           notes: notes.trim() || null,
         })
         .select("*")
@@ -107,6 +119,12 @@ export function AddExtraDayDialog({ weekId, blockId, existingDayCount, onAdded, 
       qc.invalidateQueries({ queryKey: ["block-tree", blockId] });
       qc.invalidateQueries({ queryKey: ["pl-block", blockId] });
       qc.invalidateQueries({ queryKey: ["pl-days"] });
+      qc.invalidateQueries({ queryKey: ["pl-block-tree", blockId] });
+      if (clientId) {
+        invalidateScheduleQueries(qc, { clientId, blockId });
+        void qc.invalidateQueries({ queryKey: ["client-training-schedule", clientId] });
+        void qc.invalidateQueries({ queryKey: ["program-quality", clientId] });
+      }
       setOpen(false);
       setDate("");
       setDayType("regular");
@@ -121,12 +139,12 @@ export function AddExtraDayDialog({ weekId, blockId, existingDayCount, onAdded, 
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
+      {controlledOpen === undefined && <DialogTrigger asChild>
         <Button size="sm" variant="outline" className={cn("gap-1.5 border-dashed text-muted-foreground", triggerClassName ?? "h-7 text-xs")}>
           <CalendarPlus className="h-4 w-4" />
           Add extra day
         </Button>
-      </DialogTrigger>
+      </DialogTrigger>}
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -202,7 +220,13 @@ export function AddExtraDayDialog({ weekId, blockId, existingDayCount, onAdded, 
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
           <Button
-            onClick={() => mutation.mutate()}
+            onClick={() => {
+              if (!onDraftAdd) { mutation.mutate(); return; }
+              if (!date) return;
+              onDraftAdd({ title: finalTitle, scheduled_date: date, notes: notes.trim() || null });
+              setOpen(false);
+              setDate(""); setDayType("regular"); setCustomTitle(""); setNotes("");
+            }}
             disabled={!date || mutation.isPending}
             className="gap-1.5"
           >

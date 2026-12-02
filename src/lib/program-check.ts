@@ -22,7 +22,7 @@
  * Every finding points at the workouts it's about (`at`), so a tap opens
  * the day. Workouts already trained or started are never changed (`locked`).
  */
-import { estimateDayMinutes, rowsWithNames } from "@/lib/pl-programs";
+import { estimateWorkoutMinutes, rowsWithNames } from "@/lib/pl-programs";
 import { rowProblems, ROW_LABEL } from "@/lib/pl-template-validation";
 import { weekPurposeLabelsByDay } from "@/lib/program-editor-labels";
 import { classifyExercise, type MovementPattern } from "@/lib/exercise-classifier";
@@ -233,7 +233,7 @@ export function programCompleteness(input: CheckInput): Completeness {
     let parts = 0;
     parts++;
     if (limit?.minutes != null) scoreParts++;
-    else gaps.push({ text: "No session length on file (Goals & Setup)", fix: "goals" });
+    else gaps.push({ text: "No workout duration on file (Goals & Setup)", fix: "goals" });
     parts++;
     if (input.athlete?.equipment && input.athlete.equipment.confidence !== "unknown") scoreParts++;
     else gaps.push({ text: "Their equipment isn't on file, so nothing can be checked against it", fix: "athlete_setup" });
@@ -291,7 +291,7 @@ function sessionsOverLimit(input: CheckInput, limit: number): Array<{ label: str
   const out = new Map<string, { label: string; minutes: number; at: Loc; weeks: number[] }>();
   eachDay(input, (d, at, w, b) => {
     if (input.locked?.(at) || !rows(d).length) return;
-    const m = estimateDayMinutes(rowsWithNames(rows(d), (id) => input.exercises.get(id)?.name) as any);
+    const m = estimateWorkoutMinutes(rowsWithNames(rows(d), (id) => input.exercises.get(id)?.name) as any);
     if (!overLimit(m, limit)) return;
     // one line per workout slot (its day in the block), whichever weeks run over
     const key = `${b.id}|${d.day_index ?? at.day}`;
@@ -452,9 +452,9 @@ export function programCheck(input: CheckInput, depth: "quick" | "deep"): CheckF
   if (limit?.minutes != null) {
     const over = sessionsOverLimit(input, limit.minutes);
     const far = over.filter((o) => o.minutes > limit.minutes! + 15);
-    if (far.length) out.push({ id: "warning:duration", level: "warning", area: "duration", title: `${far.length} workout${far.length === 1 ? " runs" : "s run"} well past ${limit.short}`, detail: far.slice(0, 4).map((o) => `${o.label}: about ${o.minutes} min`).join(" · "), at: far.map((o) => o.at), ask: `Bring every workout within ${limit.minutes} minutes (${limit.source === "pt" ? "their booked PT session" : "their stated limit"}): trim accessory sets or exercises first, keep the main lifts' work. Workouts over: ${far.map((o) => `${o.label} ~${o.minutes} min`).join("; ")}.` });
+    if (far.length) out.push({ id: "warning:duration", level: "warning", area: "duration", title: `${far.length} workout${far.length === 1 ? " runs" : "s run"} well past ${limit.short}`, detail: far.slice(0, 4).map((o) => `${o.label}: about ${o.minutes} min`).join(" · "), at: far.map((o) => o.at), ask: `Bring every workout within ${limit.minutes} minutes (${limit.source === "pt" ? "their booked PT session" : "their stated workout duration, excluding additional cardio"}): trim accessory sets or exercises first, keep the main lifts' work. Workouts over: ${far.map((o) => `${o.label} ~${o.minutes} min`).join("; ")}.` });
     const near = over.filter((o) => o.minutes <= limit.minutes! + 15);
-    if (near.length) out.push({ id: "decision:duration", level: "decision", area: "duration", title: `${near.length} workout${near.length === 1 ? " is" : "s are"} a little over ${limit.short}`, detail: near.slice(0, 4).map((o) => `${o.label}: about ${o.minutes} min`).join(" · "), at: near.map((o) => o.at), ask: `Trim these workouts to about ${limit.minutes} minutes without touching the main lifts: ${near.map((o) => o.label).join("; ")}.` });
+    if (near.length) out.push({ id: "decision:duration", level: "decision", area: "duration", title: `${near.length} workout${near.length === 1 ? " is" : "s are"} a little over ${limit.short}`, detail: near.slice(0, 4).map((o) => `${o.label}: about ${o.minutes} min`).join(" · "), at: near.map((o) => o.at), ask: `Trim these workouts to about ${limit.minutes} minutes excluding additional cardio and without touching the main lifts: ${near.map((o) => o.label).join("; ")}.` });
   }
 
   // volume per muscle in each block's first live week

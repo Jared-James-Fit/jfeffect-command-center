@@ -3,6 +3,7 @@ import { CardSkeleton, EmptyState, ErrorState, OfflineState, SlowNote } from "@/
 import { PovAccessLogDialog } from "@/components/pov/pov-access-log";
 import { noteAccessAttempt } from "@/lib/pov/access-check";
 import { useAuth } from "@/lib/auth";
+import { getClientMemberLinkFn } from "@/lib/members.functions";
 import { loadErrorKind, queryView } from "@/lib/loading/load-state";
 import { ClientFormsOverview } from "@/components/forms/client-forms-overview";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -20,8 +21,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { ExternalLink, Save, Trash2, Mail, Archive, KeyRound, Copy, CheckCircle2, AlertCircle, BellRing, Tag, Dumbbell, MessageSquare, Link2, MoreHorizontal, Phone, Calendar, ChevronDown } from "lucide-react";
-import { adminClientAgreementDetail } from "@/lib/coaching-agreement.functions";
-import { ADMIN_AGREEMENT_QUERY_ROOT } from "@/components/coaching-agreement/admin-agreement-parts";
+import { adminClientAgreementDetail, adminRequestAgreement } from "@/lib/coaching-agreement.functions";
+import { ADMIN_AGREEMENT_QUERY_ROOT, SendAgreementDialog } from "@/components/coaching-agreement/admin-agreement-parts";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ClientScheduleSheet } from "@/components/messages/booking-invite";
 import { PtSessionDialog } from "@/components/pt-session-dialog";
@@ -57,6 +58,12 @@ import { replaceClientNativeFormAssignments } from "@/lib/native-forms.functions
 import { ActionButton } from "@/components/action-button";
 import { IntakeAnswersBigButton } from "@/components/clients/intake-answers-dialog";
 import { describeAccountAccess } from "@/lib/client-account-access";
+import { isBasicInfoComplete } from "@/lib/basic-info";
+import { isGoalsSetupComplete } from "@/lib/client-goals/schema";
+import { useGoalsServiceScope } from "@/lib/client-goals/use-goals-service-scope";
+import { requestGoalsUpdateFn } from "@/lib/client-goals/goals.functions";
+import { pendingSetupRequests, type SetupRequestKind } from "@/lib/client-setup-requests";
+import { PACKAGES_PAGE_URL } from "@/lib/coaching-packages/packages";
 import { WorkspaceIdentityHeader } from "@/components/workspace";
 import {
   IdentityCard,
@@ -80,6 +87,7 @@ const lazyDefault = <T,>(loader: () => Promise<{ [k: string]: T }>, name: string
     const m = await loader();
     return { default: (m as any)[name] as ComponentType<any> };
   });
+const MemberProfileSection = lazyDefault(() => import("@/route-pages/_authenticated/admin/members.$memberId"), "MemberProfileWorkspace");
 const ClientSessionsPanel = lazyDefault(() => import("@/components/sessions/client-sessions-panel"), "ClientSessionsPanel");
 const NutritionRequestPanel = lazyDefault(() => import("@/components/nutrition/NutritionRequestPanel"), "NutritionRequestPanel");
 const NutritionTargetsPanel = lazyDefault(() => import("@/components/nutrition-targets-panel"), "NutritionTargetsPanel");
@@ -123,12 +131,23 @@ function TabFallback() {
   );
 }
 
-function SectionNav({ activeTab, onChange, heading }: { activeTab: TabValue; onChange: (v: TabValue) => void; compact?: boolean; heading?: string }) {
+/** Membership controls are lazy and local to the relevant shared tab. */
+function MembershipWorkspaceSection({ memberId, section, label }: { memberId: string; section: string; label: string }) {
+  const [open, setOpen] = useState(false);
+  return <details className="md:col-span-3 rounded-xl border bg-card p-4" onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary className="cursor-pointer text-sm font-semibold">{label}</summary>
+    {open && <div className="mt-4"><Suspense fallback={<TabFallback />}><MemberProfileSection key={memberId + ":" + section} memberId={memberId} initialTab={section} sectionOnly /></Suspense></div>}
+  </details>;
+}
+
+function SectionNav({ activeTab, onChange, heading, clientId, selfServe }: { activeTab: TabValue; onChange: (v: TabValue) => void; compact?: boolean; heading?: string; clientId?: string; selfServe?: boolean }) {
   return (
     <ClientWorkspaceTabs
       activeTab={activeTab as WorkspaceTab}
+      clientId={clientId}
       onChange={(next) => onChange(next as TabValue)}
       heading={heading}
+      selfServe={selfServe}
     />
   );
 }
@@ -274,6 +293,8 @@ export function ClientProfileWorkspace({
   // the access record is the admin's alone (the database refuses anyone else too)
   const { role: loginRole } = useAuth();
   const isAdminLogin = loginRole === "admin";
+  const readMember = useServerFn(getClientMemberLinkFn);
+  const memberLink = useQuery({ queryKey: ["client-member-link", id], enabled: isAdminLogin && !!data?.user_id, queryFn: () => readMember({ data: { clientId: id } }) });
 
   if (!form) {
     // A client that isn't there (deleted, a wrong link), a failed read or offline: said, with a way back,
@@ -680,12 +701,17 @@ export function ClientProfileWorkspace({
       <Tabs value={tab ?? "summary"} onValueChange={(v) => setTab(v as TabValue)}>
         <SectionNav
           activeTab={(tab ?? "summary") as TabValue}
+          clientId={id}
           onChange={(v) => setTab(v)}
           compact={embedded}
           heading={embedded ? "Workspace" : undefined}
+          selfServe={form.service_tier === "self_serve"}
         />
 
         <TabsContent value="summary" className={WORKSPACE_GRID_CLASS}>
+          <ClientSetupStatus form={data ?? form} clientId={id} onGoToTab={setTab} onSendSetup={sendSetup} onCopySetup={copySetupLink} onTextSetup={smsLink("setup")} memberSetup={memberLink.data} memberSetupUnknown={memberLink.isError} />
+          {memberLink.data && form.service_tier === "self_serve" && <Card className="md:col-span-3 p-4 flex items-center justify-between gap-3"><div><p className="text-xs text-muted-foreground">Membership</p><p className="text-sm font-semibold">{memberLink.data.type === "jf_member" ? "JF Membership" : memberLink.data.type === "program_only" ? "Program-only" : "App account"}</p><p className="text-xs text-muted-foreground">{memberLink.data.subscription || memberLink.data.status} · Membership access {memberLink.data.accessActive ? "on" : "off"}</p></div><Button size="sm" variant="outline" onClick={() => setTab("account")}>Manage</Button></Card>}
+          {memberLink.isError && form.service_tier === "self_serve" && <Card className="md:col-span-3 p-4 text-sm">Membership details couldn’t load. <button className="underline" onClick={() => memberLink.refetch()}>Retry</button></Card>}
           <ClientOverviewSnapshot
             form={form}
             clientId={id}
@@ -892,13 +918,14 @@ export function ClientProfileWorkspace({
               {/* A check-in response is written from Check-in conversations, just below. */}
               <Button asChild variant="outline" size="sm"><Link to="/admin/forms" search={{ tab: "builder" } as any}>Form library</Link></Button>
             </div>
-            <ClientFormsOverview clientId={id} firstName={(form as any).preferred_name || (form as any).first_name || String((form as any).full_name ?? "").split(" ")[0] || null} />
+            <ClientFormsOverview clientId={id} onOpenSetup={key=>setTab(key==="setup_goals"?"goals-setup":"competition")} firstName={(form as any).preferred_name || (form as any).first_name || String((form as any).full_name ?? "").split(" ")[0] || null} />
             <details className="rounded-xl border border-border px-3 py-2">
               <summary className="cursor-pointer text-[13px] font-semibold">Which forms they can open</summary>
               <div className="pt-2">
                 <ClientNativeFormsAssignment clientId={id} />
               </div>
             </details>
+            <details className="rounded-xl border border-border px-3 py-2"><summary className="cursor-pointer text-[13px] font-semibold">Check-in settings</summary><div className="space-y-2 pt-2">
             <div className="grid gap-3 md:grid-cols-2">
               <div>
                 <Label>Check-in due day</Label>
@@ -928,6 +955,7 @@ export function ClientProfileWorkspace({
               </div>
             </div>
             <p className="text-[11px] text-muted-foreground">Use the Save button at the top of the page to apply changes.</p>
+            </div></details>
           </Card>
 
           <ClientCheckInConversations clientId={id} onCompose={() => setCheckInResponseOpen(true)} />
@@ -935,7 +963,7 @@ export function ClientProfileWorkspace({
           {/* The in-app Coaching Agreement first; SignNow and the hand-set record fold away under it. */}
           <div className="md:col-span-3">
             <Suspense fallback={<TabFallback />}>
-              <ClientAgreementPanel clientId={id} clientName={form?.full_name} />
+              <ClientAgreementPanel clientId={id} clientName={form?.full_name} historicalOnly={form.service_tier === "self_serve"} />
             </Suspense>
           </div>
           <OlderAgreements clientId={id} client={form} />
@@ -984,6 +1012,7 @@ export function ClientProfileWorkspace({
 
 
         <TabsContent value="purchases" className={WORKSPACE_GRID_CLASS}>
+          {memberLink.data && <MembershipWorkspaceSection memberId={memberLink.data.id} section="subscription" label="Membership subscription" />}
           <Suspense fallback={<TabFallback />}>
             <ClientBillingPanel clientId={id} onOpenSessions={() => setTab("sessions")} />
             <ClientSalesTable clientId={id} />
@@ -997,6 +1026,7 @@ export function ClientProfileWorkspace({
         </TabsContent>
 
         <TabsContent value="notes" className={WORKSPACE_GRID_CLASS}>
+          {memberLink.data && <MembershipWorkspaceSection memberId={memberLink.data.id} section="notes" label="Legacy membership notes" />}
           {/* Personal context: coach-only (relationship, work & lifestyle with sources, private notes, history) */}
           <Suspense fallback={<TabFallback />}>
             <SectionErrorBoundary label="Personal context">
@@ -1024,6 +1054,7 @@ export function ClientProfileWorkspace({
         </TabsContent>
 
         <TabsContent value="info" className={WORKSPACE_GRID_CLASS}>
+          {memberLink.data && <MembershipWorkspaceSection memberId={memberLink.data.id} section="setup" label="Saved membership intake" />}
           {/* the account headshot first: status, a photo waiting to review, request / retake (private reason), take it with them */}
           <div className="md:col-span-3">
             <Suspense fallback={<TabFallback />}>
@@ -1150,6 +1181,9 @@ export function ClientProfileWorkspace({
         </TabsContent>
 
         <TabsContent value="account" className={WORKSPACE_GRID_CLASS}>
+          {memberLink.data && <MembershipWorkspaceSection memberId={memberLink.data.id} section="sms" label="Membership SMS history" />}
+          {memberLink.data && <MembershipWorkspaceSection memberId={memberLink.data.id} section="summary" label="Advanced membership settings" />}
+          {memberLink.data && <MembershipWorkspaceSection memberId={memberLink.data.id} section="access" label="Membership access and feature grants" />}
         <Card className="border-border bg-card p-6 md:col-span-3 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-muted-foreground">Login & Access</h3>
@@ -1855,6 +1889,169 @@ function CommsToggleRow({ title, description, checked, onChange }: { title: stri
   );
 }
 
+/** Coach-facing progress from the same saved account, agreement, and intake records
+ * used by the athlete's Home setup checklist. Unknown reads never count as complete. */
+function ClientSetupStatus({ form, clientId, onGoToTab, onSendSetup, onCopySetup, onTextSetup, memberSetup, memberSetupUnknown }: { memberSetup?: { applies: boolean; missing: string[] } | null; memberSetupUnknown?: boolean; form: any; clientId: string; onGoToTab: (tab: TabValue) => void; onSendSetup: () => Promise<void>; onCopySetup: () => Promise<void>; onTextSetup: () => Promise<void> }) {
+  const coaching = form.service_tier !== "self_serve";
+  const agreementFn = useServerFn(adminClientAgreementDetail);
+  const scope = useGoalsServiceScope(clientId);
+  const [agreementOpen, setAgreementOpen] = useState(false);
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchNote, setBatchNote] = useState("");
+  const [batchItems, setBatchItems] = useState<SetupRequestKind[]>([]);
+  const sendAgreement = useServerFn(adminRequestAgreement);
+  const requestGoals = useServerFn(requestGoalsUpdateFn);
+  const qc = useQueryClient();
+  const sendGoals = async () => {
+    try {
+      await requestGoals({ data: { clientId, message: "Please complete your setup details in the app." } });
+      await qc.invalidateQueries({ queryKey: ["client-goals-setup", clientId] });
+      toast.success("Setup requested in the client’s app");
+    } catch (e: any) {
+      toast.error(e?.message ?? "Could not request setup");
+      throw e;
+    }
+  };
+  const agreement = useQuery({
+    queryKey: [ADMIN_AGREEMENT_QUERY_ROOT, "detail", clientId],
+    queryFn: () => agreementFn({ data: { clientId } }),
+    enabled: coaching, staleTime: 15_000,
+  });
+  const goals = useQuery({
+    queryKey: ["client-goals-setup", clientId],
+    queryFn: async () => {
+      const { data, error } = await (supabase as any).from("client_goals_setup").select("*").eq("client_id", clientId).maybeSingle();
+      if (error) throw error;
+      return data;
+    },
+    enabled: coaching || scope.requirements?.generalGoals === true, staleTime: 60_000,
+  });
+  const outstanding = pendingSetupRequests({
+    eligible: coaching && !!form.user_id && !form.archived && !form.portal_access_disabled && !["Archived", "Deactivated", "Deleted"].includes(form.status),
+    agreement: agreement.isSuccess && agreement.data?.canSend ? { needsSignature: agreement.data.state.state === "needs_signature", requested: !!agreement.data.resignRequestedAt } : null,
+    goals: scope.ready && goals.isSuccess ? { complete: isGoalsSetupComplete(goals.data, scope.nutritionOnly), requested: !!goals.data?.update_requested_at } : null,
+  });
+  const sendOutstanding = async () => {
+    if (batchBusy) return;
+    setBatchBusy(true);
+    const sent: string[] = [], failed: string[] = [];
+    const note = batchNote.trim() || undefined;
+    try {
+      for (const item of batchItems) {
+        try {
+          const result = item === "agreement"
+            ? await sendAgreement({ data: { clientId, note, onlyIfOutstanding: true } })
+            : await requestGoals({ data: { clientId, message: note ?? "Please complete your setup details in the app.", onlyIfOutstanding: true } });
+          if (!result.skipped) sent.push(item === "agreement" ? "Agreement" : "Setup details");
+        } catch (e: any) { failed.push((item === "agreement" ? "Agreement" : "Setup details") + ": " + (e?.message ?? "could not send")); }
+      }
+      await Promise.all([qc.invalidateQueries({ queryKey: [ADMIN_AGREEMENT_QUERY_ROOT] }), qc.invalidateQueries({ queryKey: ["client-goals-setup", clientId] })]);
+      if (sent.length) toast.success(sent.join(" and ") + " requested");
+      if (failed.length) toast.error(failed.join(" · "));
+      if (!sent.length && !failed.length) toast.info("Already completed or requested — nothing sent.");
+      setBatchOpen(false); setBatchNote("");
+    } finally { setBatchBusy(false); }
+  };
+  const access = describeAccountAccess(form);
+  const invite = form.invite_last_resent_at || form.invite_sent_at;
+  const signedIn = !!form.last_signed_in_at;
+  type Step = { label: string; state: "Completed" | "Not sent" | "Awaiting client" | "Needs review" | "Check status"; tab: TabValue };
+  const steps: Step[] = [
+    { label: "Account access", state: form.portal_access_disabled || form.needs_admin_help ? "Needs review" : signedIn ? "Completed" : access.stage === "setup_expired" || (!invite && !form.user_id) ? "Not sent" : "Awaiting client", tab: "account" },
+  ];
+  if (!coaching && !scope.ready && memberSetup?.applies) steps.push({ label: "Membership setup", state: memberSetup.missing.length ? "Awaiting client" : "Completed", tab: "info" });
+  if (!coaching && !scope.ready && memberSetupUnknown && !memberSetup?.applies) steps.push({ label: "Membership setup", state: "Check status", tab: "account" });
+  if (coaching) {
+    const a = agreement.data;
+    steps.push({ label: "Coaching agreement", state: !a ? "Check status" : a.state.state !== "needs_signature" ? "Completed" : !form.user_id ? "Not sent" : a.resignRequestedAt ? "Awaiting client" : "Not sent", tab: "documents" });
+    steps.push({ label: "Basic information", state: isBasicInfoComplete(form) ? "Completed" : "Awaiting client", tab: "info" });
+    steps.push({ label: "Account photo", state: form.profile_picture_url ? "Completed" : "Awaiting client", tab: "info" });
+    if (!scope.ready) {
+      steps.push({ label: "Service setup", state: "Check status", tab: "goals-setup" });
+    } else if (!scope.nutritionOnly) {
+      steps.push({ label: "Training schedule", state: form.training_schedule_completed ? "Completed" : "Awaiting client", tab: "training" });
+      steps.push({ label: "Goals & setup", state: !goals.isSuccess ? "Check status" : isGoalsSetupComplete(goals.data) ? "Completed" : "Awaiting client", tab: "goals-setup" });
+    } else {
+      steps.push({ label: "Nutrition setup", state: !goals.isSuccess ? "Check status" : isGoalsSetupComplete(goals.data, true) ? "Completed" : "Awaiting client", tab: "goals-setup" });
+    }
+  }
+  if (scope.membership?.applicable) {
+    steps.push({ label: scope.membership.free ? "Training setup" : "Membership setup", state: scope.membership.complete ? "Completed" : "Awaiting client", tab: "info" });
+  }
+  if (!coaching && scope.requirements?.basicInfo) {
+    steps.push({ label: "Basic information", state: isBasicInfoComplete(form) ? "Completed" : "Awaiting client", tab: "info" });
+    if (scope.requirements?.headshot) steps.push({ label: "Account photo", state: form.profile_picture_url ? "Completed" : "Awaiting client", tab: "info" });
+  }
+  if (!coaching && scope.requirements?.generalGoals) steps.push({ label: "Goals & setup", state: !goals.isSuccess ? "Check status" : isGoalsSetupComplete(goals.data, scope.nutritionOnly) ? "Completed" : "Awaiting client", tab: "goals-setup" });
+  if (!scope.ready && !coaching) steps.push({ label: "Service setup", state: "Check status", tab: "account" });
+  for (const meet of scope.handlingMeets) {
+    steps.push({ label: `Competition details · ${meet.name}`, state: meet.intakeDone ? "Completed" : "Awaiting client", tab: "competition" });
+    steps.push({ label: `Handling terms · ${meet.name}`, state: meet.termsDone ? "Completed" : "Awaiting client", tab: "competition" });
+  }
+  const incomplete = steps.filter((step) => step.state !== "Completed");
+  const completed = steps.length - incomplete.length;
+  return (
+    <Card className="md:col-span-3 space-y-2 p-4" data-client-onboarding-status>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-semibold">Client setup <span className="font-normal text-muted-foreground">{completed}/{steps.length}</span></h3>
+          <p className="text-xs text-muted-foreground">Account and saved setup requirements · select an item to manage it.</p>
+        </div>
+        <a href={PACKAGES_PAGE_URL} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-muted-foreground underline underline-offset-4">Compare packages</a>
+      </div>
+      {!signedIn && !form.portal_access_disabled && (
+        <div className="flex flex-wrap items-center gap-2">
+          {form.email && <ActionButton variant="outline" size="sm" onAction={onSendSetup} loadingLabel="Sending…" successLabel="Sent" successToast={false} errorToast={false} icon={<Mail className="h-4 w-4" />}>
+            {invite ? "Resend setup email" : "Send setup email"}
+          </ActionButton>}
+          {form.phone && <ActionButton variant="outline" size="sm" onAction={onTextSetup} loadingLabel="Texting…" successLabel="Texted" successToast={false} errorToast={false} icon={<MessageSquare className="h-4 w-4" />}>Text setup link</ActionButton>}
+          <ActionButton variant="outline" size="sm" onAction={onCopySetup} loadingLabel="Copying…" successLabel="Copied" successToast={false} errorToast={false} icon={<Copy className="h-4 w-4" />}>Copy setup link</ActionButton>
+        </div>
+      )}
+      {coaching && form.user_id && (
+        <div className="flex flex-wrap items-center gap-2">
+          {outstanding.length > 1 && <Button size="sm" onClick={() => { setBatchItems(outstanding); setBatchOpen(true); }}>Send outstanding ({outstanding.length})</Button>}
+          {agreement.data?.canSend && agreement.data.state.state === "needs_signature" && (
+            <Button variant="outline" size="sm" onClick={() => setAgreementOpen(true)}>
+              {agreement.data.resignRequestedAt ? "Resend agreement" : "Send agreement"}
+            </Button>
+          )}
+          {scope.ready && goals.isSuccess && !isGoalsSetupComplete(goals.data, scope.nutritionOnly) && (
+            <ActionButton variant="outline" size="sm" onAction={sendGoals} loadingLabel="Requesting…" successLabel="Requested" successToast={false} errorToast={false}>
+              {goals.data?.update_requested_at ? "Request setup again" : "Request setup details"}
+            </ActionButton>
+          )}
+        </div>
+      )}
+      <AlertDialog open={batchOpen} onOpenChange={open => { if (!batchBusy) setBatchOpen(open); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Send outstanding setup</AlertDialogTitle>
+            <AlertDialogDescription>Request {batchItems.map(item => item === "agreement" ? "the coaching agreement" : "setup details").join(" and ")} from {form.full_name || "this client"}. Completed or already requested items will be skipped. No billing changes.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <Textarea value={batchNote} onChange={e => setBatchNote(e.target.value)} placeholder="Optional note to the client" maxLength={500} disabled={batchBusy} aria-label="Optional setup note" />
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={batchBusy}>Cancel</AlertDialogCancel>
+            <Button disabled={batchBusy} onClick={() => void sendOutstanding()}>{batchBusy ? "Sending…" : "Send requests"}</Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      {agreementOpen && <SendAgreementDialog clientId={clientId} clientName={form.full_name || "the client"} alreadySigned={!!agreement.data?.signatures?.length} open={agreementOpen} onOpenChange={setAgreementOpen} />}
+      <ul className="divide-y divide-border">
+        {steps.map((step) => (
+          <li key={step.label}>
+            <button type="button" onClick={() => onGoToTab(step.tab)} className="flex min-h-10 w-full items-center justify-between gap-3 py-2 text-left text-sm">
+              <span className={cn(step.state === "Completed" && "line-through text-muted-foreground")}>{step.label}</span>
+              <span className={cn("shrink-0 text-xs", step.state === "Completed" ? "text-emerald-600 dark:text-emerald-400" : step.state === "Not sent" || step.state === "Needs review" ? "text-warning" : "text-muted-foreground")}>{step.state === "Completed" ? "✓ Completed" : `${step.state} ›`}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 function ClientOverviewSnapshot({
   form, clientId, onSendSetup, onGoToTab,
 }: {
@@ -1902,7 +2099,7 @@ function ClientOverviewSnapshot({
     },
     { key: "user_id", label: "Login account", jumpTo: "account", populated: !!form.user_id },
   ];
-  const missing = critical.filter((c) => !c.populated && c.key !== "user_id");
+  const missing = critical.filter((c) => !c.populated && c.key !== "user_id" && (form.service_tier !== "self_serve" || ["first_name", "email"].includes(c.key)));
   // Login problems (no account yet, invite expired, never signed in, portal
   // off) sit in the same list as the missing fields: one short "Missing" card,
   // shown only when something is. The details live on Login & access.

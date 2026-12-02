@@ -52,7 +52,9 @@ export const getMyHeadshot = createServerFn({ method: "GET" })
       await assertStaffFor(supabase, userId, data.viewAsClientId);
       return { ...(await s.myHeadshot(db, await s.clientById(db, data.viewAsClientId))), preview: true };
     }
-    return { ...(await s.myHeadshot(db, await s.clientForUser(db, userId))), preview: false };
+    let client = await s.clientForUser(db, userId);
+    if (await s.recoverPendingHeadshot(db, client)) client = await s.clientForUser(db, userId);
+    return { ...(await s.myHeadshot(db, client)), preview: false };
   });
 
 /** "Remind me later": the Home card and pushes wait for the next reminder moment. */
@@ -76,7 +78,7 @@ export const startMyHeadshotCapture = createServerFn({ method: "POST" })
     const db = await admin();
     const s = await import("./headshots.server");
     const c = await s.clientForUser(db, userId);
-    if (!c || !s.headshotApplies(c)) throw new Error("An account headshot is for coaching clients.");
+    if (!c || !s.headshotApplies(c)) throw new Error("An account headshot is for clients with an active coaching or handling service.");
     return s.startCapture(db, { client: c, actor: userId, method: data.method, consent: data.consent });
   });
 
@@ -92,6 +94,10 @@ export const submitHeadshotCapture = createServerFn({ method: "POST" })
     if (!h || h.user_id !== userId) return { ok: false as const, reason: "missing", message: "That capture isn't there any more. Please try again." };
     // a coach-assisted photo is the coach's own (taken in person) and accepted as they send it
     if (h.method === "coach_assisted") await assertStaffFor(supabase, userId, h.client_id);
+    else {
+      const c = await s.clientById(db, h.client_id);
+      if (!c || c.user_id !== userId || !s.headshotApplies(c)) throw new Error("This capture is no longer linked to your account.");
+    }
     return s.submitCapture(db, { headshotId: data.headshotId, actor: userId, device: data.device as any, staffAccepts: h.method === "coach_assisted" });
   });
 
@@ -157,6 +163,7 @@ export const getClientHeadshot = createServerFn({ method: "GET" })
     await assertStaffFor(supabase, userId, data.clientId);
     const db = await admin();
     const s = await import("./headshots.server");
+    await s.recoverPendingHeadshot(db, await s.clientById(db, data.clientId));
     const view = await s.staffView(db, data.clientId, userId);
     const c = await s.clientById(db, data.clientId);
     return { ...view, applies: s.headshotApplies(c), hasLogin: !!c?.user_id, isAdmin: await isAdmin(supabase, userId) };
@@ -188,7 +195,7 @@ export const requestClientHeadshot = createServerFn({ method: "POST" })
     const db = await admin();
     const s = await import("./headshots.server");
     const c = await s.clientById(db, data.clientId);
-    if (!c || !s.headshotApplies(c)) throw new Error("A headshot can be asked of a coaching client with a login.");
+    if (!c || !s.headshotApplies(c)) throw new Error("A headshot can be asked of a coaching or handling client with a login.");
     await s.openRequest(db, { client: c, kind: "manual", actor: userId, reason: data.reason ?? null });
     return { ok: true };
   });
@@ -215,7 +222,7 @@ export const startCoachHeadshotCapture = createServerFn({ method: "POST" })
     const db = await admin();
     const s = await import("./headshots.server");
     const c = await s.clientById(db, data.clientId);
-    if (!c || !s.headshotApplies(c)) throw new Error("A headshot can be taken for a coaching client with a login.");
+    if (!c || !s.headshotApplies(c)) throw new Error("A headshot can be taken for a coaching or handling client with a login.");
     return s.startCapture(db, { client: c, actor: userId, method: "coach_assisted", consent: true });
   });
 

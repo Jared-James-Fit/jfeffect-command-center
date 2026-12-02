@@ -74,12 +74,16 @@ export function PlanAiChange({
   plan,
   firstName,
   seed,
+  onSeedConsumed,
+  onFlowActive,
 }: {
   clientId: string;
   plan: PlanEditPlan & { id: string; status?: string | null; visible_to_client?: boolean | null };
   firstName: string | null;
   /** Words to start the box with (Cleo's dock opened from a recommendation or Optimize); `send` writes the change at once (Optimize's Draft). */
   seed?: { text: string; nonce: number; send?: boolean } | null;
+  onSeedConsumed?: (nonce: number) => void;
+  onFlowActive?: (active: boolean) => void;
 }) {
   const qc = useQueryClient();
   const ask = useServerFn(askPlanEditFn);
@@ -90,7 +94,10 @@ export function PlanAiChange({
   // speak it instead of typing (the coach's mic, OpenAI only): the words land in the box to read first
   const voice = useCoachVoice((said) => setText((cur) => (cur.trim() ? `${cur.trim()} ${said}` : said).slice(0, REVISE_MAX_CHARS)));
   useEffect(() => {
-    if (seed?.text && !seed.send) setText(seed.text.slice(0, REVISE_MAX_CHARS));
+    if (seed?.text && !seed.send) {
+      setText(seed.text.slice(0, REVISE_MAX_CHARS));
+      onSeedConsumed?.(seed.nonce);
+    }
   }, [seed?.nonce, seed?.text, seed?.send]);
   const key = ["nutrition-plan-edit", plan.id];
   const boxRef = useRef<HTMLDivElement | null>(null);
@@ -142,6 +149,8 @@ export function PlanAiChange({
   const refreshPlan = () => {
     qc.invalidateQueries({ queryKey: ["nutrition-quality", clientId] });
     qc.invalidateQueries({ queryKey: ["nutrition-targets", clientId] });
+    qc.invalidateQueries({ queryKey: ["nutrition-plan-revisions", clientId] });
+    qc.invalidateQueries({ queryKey: ["food-history", clientId] });
     qc.invalidateQueries({ queryKey: ["nutrition-targets"] });
     qc.invalidateQueries({ queryKey: key });
     void invalidateGroceryList(qc, clientId);
@@ -157,6 +166,7 @@ export function PlanAiChange({
     onSuccess: () => {
       setText("");
       qc.invalidateQueries({ queryKey: key });
+      qc.invalidateQueries({ queryKey: ["nutrition-quality", clientId] });
     },
     onError: (e: any) => toast.error(e?.message ?? "Couldn't send that change"),
   });
@@ -165,12 +175,13 @@ export function PlanAiChange({
   useEffect(() => {
     if (!seed?.send || !seed.text || sentSeed.current === seed.nonce || editQ.isLoading) return;
     sentSeed.current = seed.nonce;
-    const busy = !!editQ.data && (WORKING.has(editQ.data.status) || editQ.data.status === "ready");
+    onSeedConsumed?.(seed.nonce);
+    const busy = askM.isPending || (!!editQ.data && (WORKING.has(editQ.data.status) || editQ.data.status === "ready"));
     if (busy) {
-      setText(seed.text.slice(0, REVISE_MAX_CHARS));
-      toast("A change is already waiting. The ask is in the box for when it's done.");
+      toast("A change is already waiting. Review it here first.");
       return;
     }
+    setText(seed.text.slice(0, REVISE_MAX_CHARS));
     askM.mutate(seed.text.slice(0, REVISE_MAX_CHARS));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seed?.nonce, editQ.isLoading]);
@@ -200,9 +211,18 @@ export function PlanAiChange({
   });
   const discardM = useMutation({
     mutationFn: (editId: string) => discard({ data: { editId } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: key }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: key });
+      await qc.invalidateQueries({ queryKey: ["nutrition-quality", clientId] });
+    },
     onError: (e: any) => toast.error(e?.message ?? "Couldn't put it away"),
   });
+
+  const flowActive = askM.isPending || applyM.isPending || discardM.isPending ||
+    (!!edit && (WORKING.has(edit.status) || edit.status === "ready"));
+  useEffect(() => {
+    onFlowActive?.(flowActive);
+  }, [flowActive, onFlowActive]);
 
   // The AI's answer read against the plan it was asked about; refused answers say why.
   const review = useMemo(() => {

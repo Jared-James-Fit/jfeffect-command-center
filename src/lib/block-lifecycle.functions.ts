@@ -92,17 +92,17 @@ async function loadBlockSchedule(supabase: any, blockId: string) {
   const { data: completions } = dayIds.length
     ? await supabase
         .from("pl_day_completions")
-        .select("id, day_id, scheduled_workout_id, completed_at")
+        .select("id, day_id, scheduled_workout_id, completed_at, started_at, in_progress_at")
         .eq("client_id", block.client_id)
         .in("day_id", dayIds)
     : { data: [] as any[] };
 
   const completedDayIds = new Set<string>(
-    (completions ?? []).filter((c: any) => c.completed_at).map((c: any) => String(c.day_id)),
+    (completions ?? []).filter((c: any) => c.completed_at || c.started_at || c.in_progress_at).map((c: any) => String(c.day_id)),
   );
   const completedInstanceIds = new Set<string>(
     (completions ?? [])
-      .filter((c: any) => c.completed_at && c.scheduled_workout_id)
+      .filter((c: any) => (c.completed_at || c.started_at || c.in_progress_at) && c.scheduled_workout_id)
       .map((c: any) => String(c.scheduled_workout_id)),
   );
 
@@ -205,6 +205,15 @@ export const endBlockEarlyFn = createServerFn({ method: "POST" })
     const loaded = await loadBlockSchedule(ctx.supabase, data.blockId);
     await assertCoachOrAdmin(ctx, loaded.block.client_id);
 
+    const { data: client, error: clientErr } = await ctx.supabase.from("clients").select("timezone").eq("id", loaded.block.client_id).maybeSingle();
+    if (clientErr) throw new Error(clientErr.message);
+    const { todayInTimeZone } = await import("@/lib/committed-schedule-realign");
+    if (data.newEnd < todayInTimeZone(client?.timezone)) throw new Error("Choose today or a later date to protect training history.");
+    const first = loaded.actualStart ?? loaded.block.start_date;
+    const last = loaded.actualEnd ?? loaded.block.end_date;
+    if ((first && data.newEnd < first) || (last && data.newEnd >= last)) throw new Error("Choose a final date within the block and before its current end.");
+    if (loaded.instances.some((i: any) => i.scheduled_date > data.newEnd && isCompletedInstance(i, loaded.completedInstanceIds, loaded.completedDayIds)) || loaded.days.some((d: any) => d.scheduled_date > data.newEnd && loaded.completedDayIds.has(d.id))) throw new Error("A workout after this date has already started. Choose a later final date.");
+
     // Execute the schedule cleanup + block completion as ONE database
     // transaction. This prevents a late block-update failure from leaving the
     // client's future schedule partially cleared.
@@ -251,7 +260,8 @@ export const setBlockScheduleFn = createServerFn({ method: "POST" })
     const weeks = Number(loaded.block.weeks ?? 0);
     const computedEnd = weeks ? addDaysISO(data.startDate, weeks * dur - 1) : null;
     const endDate = data.endDate ?? computedEnd;
-    const oldStart = loaded.block.start_date as string | null;
+    if (endDate && endDate < data.startDate) throw new Error("Block end date must be on or after its start date.");
+    const oldStart = (loaded.block.start_date as string | null) ?? loaded.actualStart;
     const delta = oldStart ? diffDays(oldStart, data.startDate) : 0;
 
     const now = new Date();
@@ -353,4 +363,21 @@ export const endAndStartNextFn = createServerFn({ method: "POST" })
       data: { blockId: data.nextBlockId, startDate: data.nextStart, start: true },
     });
     return { ok: true as const, ended, started };
+  });
+
+
+/** Move an unstarted block and all following visible blocks in its assignment.
+ * The database owns authorization, date placement and the all-or-nothing write. */
+export const rescheduleFutureProgramFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: { anchorId: string; startDate: string; blockIds: string[]; mode?: "smart" | "custom"; scope?: "single" | "following"; overrides?: { blockId: string; start?: string; end?: string; breakBefore?: { start: string; end: string } | null }[] }) =>
+    z.object({ anchorId: z.string().uuid(), startDate: isoDate, blockIds: z.array(z.string().uuid()).min(1).max(100), mode: z.enum(["smart", "custom"]).default("smart"), scope: z.enum(["single", "following"]).default("following"), overrides: z.array(z.object({blockId:z.string().uuid(),start:isoDate.optional(),end:isoDate.optional(),breakBefore:z.object({start:isoDate,end:isoDate}).nullable().optional()})).max(100).default([]) }).parse(d),
+  )
+  .handler(async ({ data, context }) => {
+    const ctx = context as unknown as Ctx;
+    const { data: result, error } = await ctx.supabase.rpc("pl_reschedule_future_program", {
+      _anchor: data.anchorId, _requested: data.startDate, _expected: data.blockIds, _mode: data.mode, _overrides: data.overrides, _scope: data.scope,
+    });
+    if (error) throw new Error(error.message);
+    return { ok: true as const, changed: Number(result?.changed ?? 0), blocks: result?.blocks ?? [] };
   });

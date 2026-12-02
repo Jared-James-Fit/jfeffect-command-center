@@ -8,7 +8,7 @@
  *     (storage policy account_headshot_upload_ok), then read back and checked
  *     here: timing, files, the evidence frames (evidence.ts), the photo's
  *     header, the same photo sent twice or from another account
- *   - a submission that passes waits for review; accepting it copies the photo
+ *   - a guided submission that passes saves automatically; exceptions wait for review; accepting copies the photo
  *     into the avatars bucket as the account photo, closes the request and its
  *     reminders; declining keeps the old photo and asks again, in the same
  *     standard words as any request
@@ -101,6 +101,7 @@ type ClientRow = {
   id: string;
   user_id: string | null;
   service_tier: string | null;
+  handling_active?: boolean;
   archived: boolean | null;
   status: string | null;
   created_at: string;
@@ -112,17 +113,22 @@ type ClientRow = {
 };
 const CLIENT_COLS = "id, user_id, service_tier, archived, status, created_at, timezone, first_name, preferred_name, full_name, profile_picture_url";
 
-export function headshotApplies(c: Pick<ClientRow, "user_id" | "service_tier" | "archived" | "status"> | null | undefined): boolean {
-  return !!c && !!c.user_id && c.service_tier === "coaching" && !c.archived && !GONE.has(String(c.status ?? ""));
+export function headshotApplies(c: Pick<ClientRow, "user_id" | "service_tier" | "handling_active" | "archived" | "status"> | null | undefined): boolean {
+  return !!c && !!c.user_id && (c.service_tier === "coaching" || c.handling_active === true) && !c.archived && !GONE.has(String(c.status ?? ""));
 }
 
+async function withHandlingAccess(db: Admin, c: ClientRow | null): Promise<ClientRow | null> {
+  if (!c || c.service_tier === "coaching" || c.archived || !c.user_id) return c;
+  const { loadHandlingSetup } = await import("@/lib/competition/handling-setup.server");
+  return { ...c, handling_active: (await loadHandlingSetup(db, c.id)).length > 0 };
+}
 export async function clientForUser(db: Admin, userId: string): Promise<ClientRow | null> {
   const { data } = await (db as any).from("clients").select(CLIENT_COLS).eq("user_id", userId).maybeSingle();
-  return (data as ClientRow) ?? null;
+  return withHandlingAccess(db, (data as ClientRow) ?? null);
 }
 export async function clientById(db: Admin, clientId: string): Promise<ClientRow | null> {
   const { data } = await (db as any).from("clients").select(CLIENT_COLS).eq("id", clientId).maybeSingle();
-  return (data as ClientRow) ?? null;
+  return withHandlingAccess(db, (data as ClientRow) ?? null);
 }
 
 type RequestRow = {
@@ -285,9 +291,17 @@ const MIN_CAPTURE_MS = 1500;
 const MAX_PHOTO_BYTES = 3 * 1024 * 1024;
 const MAX_EVIDENCE_BYTES = 1024 * 1024;
 
+/** Only server-confirmed guided captures are eligible. EXIF alone is not evidence of spoofing. */
+export function canAutoSaveHeadshot(method: string, flags: unknown, checks: any): boolean {
+  return method === "guided" && Array.isArray(flags) &&
+    flags.every((f) => f === "exif" || f === "same_as_before") &&
+    checks?.blink?.confirmed === true && checks?.turn?.confirmed === true &&
+    Array.isArray(checks?.deviceProblems) && checks.deviceProblems.length === 0;
+}
+
 /**
  * The submission, checked on the server. Hard failures end the session ("try
- * again", with what to change); everything else goes for review with the
+ * again", with what to change); passing guided captures save automatically; exceptions go for review with the
  * server's own findings and the device's report side by side.
  */
 export async function submitCapture(
@@ -303,6 +317,21 @@ export async function submitCapture(
     await removeFiles(db, h.client_id, h.id);
     return { ok: false, reason, message: FAIL_WORDS[reason] };
   };
+  // A lost response or a transient approval error must not require taking a
+  // new photo. Only the original actor can retry this already-checked capture.
+  if (h.status === "pending") {
+    const automatic = canAutoSaveHeadshot(h.method, h.flags, h.server_checks);
+    if ((h.method === "coach_assisted" && args.staffAccepts) || automatic) {
+      await decide(db, { headshotId: h.id, actor: args.actor, decision: "accept", note: null, automatic }, now);
+      return { ok: true, status: "accepted", flags: h.flags ?? [] };
+    }
+    return { ok: true, status: "pending", flags: h.flags ?? [] };
+  }
+  if (h.status === "accepted") {
+    const client = await clientById(db, h.client_id);
+    if (h.display_path && client?.profile_picture_url === h.display_path) return { ok: true, status: "accepted", flags: h.flags ?? [] };
+    return { ok: false, reason: "expired", message: FAIL_WORDS.expired };
+  }
   if (h.status !== "capturing") return { ok: false, reason: "expired", message: FAIL_WORDS.expired };
   if (new Date(h.expires_at).getTime() < now.getTime()) return fail("expired");
   const elapsed = now.getTime() - new Date(h.started_at).getTime();
@@ -373,9 +402,10 @@ export async function submitCapture(
     deviceProblems,
   };
   const coachAccepts = h.method === "coach_assisted" && !!args.staffAccepts;
+  const automatic = canAutoSaveHeadshot(h.method, uniqueFlags, serverChecks);
   // one waiting per client: an older pending submission gives way to this one
   await (db as any).from("account_headshots").update({ status: "superseded" }).eq("client_id", h.client_id).eq("status", "pending");
-  const { error } = await (db as any)
+  const { data: submitted, error } = await (db as any)
     .from("account_headshots")
     .update({
       status: "pending",
@@ -390,16 +420,19 @@ export async function submitCapture(
       flags: uniqueFlags,
     })
     .eq("id", h.id)
-    .eq("status", "capturing");
+    .eq("status", "capturing")
+    .select("id")
+    .maybeSingle();
   if (error) {
     // the unique fingerprints: another submission got there first with these files
     if (/duplicate|unique/i.test(error.message)) return fail("replay");
     throw new Error(error.message);
   }
+  if (!submitted) throw new Error("This capture changed while saving. Retry save to check its status.");
   await logHeadshotEvent(db, { clientId: h.client_id, headshotId: h.id, actor: args.actor, kind: "submitted", detail: { method: h.method, flags: uniqueFlags } });
 
-  if (coachAccepts) {
-    await decide(db, { headshotId: h.id, actor: args.actor, decision: "accept", note: null }, now);
+  if (coachAccepts || automatic) {
+    await decide(db, { headshotId: h.id, actor: args.actor, decision: "accept", note: null, automatic }, now);
     return { ok: true, status: "accepted", flags: uniqueFlags };
   }
   await notifyReviewers(db, h.client_id, h.id);
@@ -436,11 +469,15 @@ async function notifyReviewers(db: Admin, clientId: string, headshotId: string) 
 
 export async function decide(
   db: Admin,
-  args: { headshotId: string; actor: string; decision: "accept" | "decline"; note: string | null },
+  args: { headshotId: string; actor: string; decision: "accept" | "decline"; note: string | null; automatic?: boolean },
   now = new Date(),
 ): Promise<{ status: "accepted" | "declined" }> {
   const { data: h } = await (db as any).from("account_headshots").select("*").eq("id", args.headshotId).maybeSingle();
   if (!h) throw new Error("That headshot isn't there any more.");
+  if (h.status === "accepted" && args.decision === "accept") {
+    const c = await clientById(db, h.client_id);
+    if (h.display_path && c?.profile_picture_url === h.display_path) return { status: "accepted" };
+  }
   if (h.status !== "pending") throw new Error("That headshot was already reviewed.");
   const c = await clientById(db, h.client_id);
   if (!c) throw new Error("That client isn't there any more.");
@@ -458,39 +495,19 @@ export async function decide(
   const photo = await download(db, BUCKET, h.photo_path);
   if (!photo) throw new Error("The photo file is missing. Ask for a new one.");
   if (!c.user_id) throw new Error("This client has no login.");
-  const displayPath = `${c.user_id}/headshot-${now.getTime()}.jpg`;
-  const { error: upErr } = await db.storage.from(AVATARS).upload(displayPath, new Blob([photo as BlobPart], { type: "image/jpeg" }), { contentType: "image/jpeg", upsert: false });
+  // A stable, session-specific key lets us safely retry the same checked photo.
+  const displayPath = `${c.user_id}/headshot-${h.id}.jpg`;
+  const { error: upErr } = await db.storage.from(AVATARS).upload(displayPath, new Blob([photo as BlobPart], { type: "image/jpeg" }), { contentType: "image/jpeg", upsert: true });
   if (upErr) throw new Error(upErr.message);
-  const previous = c.profile_picture_url;
-  const { error: cErr } = await (db as any)
-    .from("clients")
-    .update({
-      profile_picture_url: displayPath,
-      profile_picture_updated_at: now.toISOString(),
-      profile_picture_updated_by: h.method === "coach_assisted" ? "coach" : "client",
-      profile_picture_source: h.method === "coach_assisted" ? "coach_assisted" : h.method === "guided" ? "camera_verified" : "camera_reviewed",
-      profile_picture_needs_update: false,
-      profile_picture_needs_update_at: null,
-      profile_picture_needs_update_reason: null,
-    })
-    .eq("id", c.id);
-  if (cErr) {
-    await db.storage.from(AVATARS).remove([displayPath]).catch(() => {});
-    throw new Error(cErr.message);
-  }
-  await (db as any).from("account_headshots").update({ status: "superseded" }).eq("client_id", c.id).eq("status", "accepted");
-  await (db as any)
-    .from("account_headshots")
-    .update({ status: "accepted", decided_by: args.actor, decided_at: now.toISOString(), decision_note: note, display_path: displayPath })
-    .eq("id", h.id);
-  await (db as any)
-    .from("account_headshot_requests")
-    .update({ resolved_at: now.toISOString(), resolved_headshot_id: h.id, snoozed_until: null })
-    .eq("client_id", c.id)
-    .is("resolved_at", null)
-    .is("cancelled_at", null);
-  await logHeadshotEvent(db, { clientId: c.id, headshotId: h.id, actor: args.actor, kind: "accepted", detail: { method: h.method, note } });
-  await removeOldDisplay(db, previous, displayPath);
+  // One DB transaction: no success unless the profile, decision and request
+  // have all persisted. Do not delete the staged file on an uncertain response.
+  const { data: committed, error: commitErr } = await (db as any).rpc("commit_account_headshot", {
+    _headshot: h.id, _actor: args.actor, _display_path: displayPath, _note: note, _decided_at: now.toISOString(), ...(args.automatic === true ? { _automatic: true } : {}),
+  });
+  if (commitErr) throw new Error(commitErr.message);
+  const saved = await clientById(db, c.id);
+  if (saved?.profile_picture_url !== displayPath) throw new Error("The account photo could not be verified. Retry save.");
+  await removeOldDisplay(db, typeof committed === "string" ? committed : null, displayPath);
   return { status: "accepted" };
 }
 
@@ -623,10 +640,43 @@ export async function sendDueReminder(db: Admin, c: ClientRow, now = new Date(),
   return true;
 }
 
+/** Finish a previously checked self-capture without waiting for the hourly worker.
+ * Called only after real owner or staff access has been checked. Never invoked by POV.
+ * The atomic RPC independently checks the current account owner and stored evidence.
+ */
+export async function recoverPendingHeadshot(db: Admin, c: ClientRow | null, now = new Date()): Promise<boolean> {
+  if (!c || !headshotApplies(c)) return false;
+  const { data: h, error } = await (db as any).from("account_headshots")
+    .select("id,user_id,method,flags,server_checks")
+    .eq("client_id", c.id).eq("status", "pending").eq("method", "guided")
+    .order("submitted_at", { ascending: false }).limit(1).maybeSingle();
+  if (error || !h || h.user_id !== c.user_id || !canAutoSaveHeadshot(h.method, h.flags, h.server_checks)) return false;
+  try {
+    await decide(db, { headshotId: h.id, actor: h.user_id, decision: "accept", note: null, automatic: true }, now);
+    return true;
+  } catch (e) {
+    console.warn("[headshots] pending capture recovery failed", h.id, e);
+    return false;
+  }
+}
+
 /** The hourly tick: onboarding requests, due reminders, expired sessions, evidence past retention. */
 export async function runHeadshotTick(db: Admin, now = new Date()): Promise<{ reminders: number; purged: number; expired: number }> {
   const s = await loadPhotoSettings(db);
   let reminders = 0;
+  // Recover previously submitted, fully checked photos, including interrupted finalizations.
+  // Only eligible rows are selected; the commit RPC independently checks ownership and evidence.
+  const { data: ready } = await (db as any).from("account_headshots")
+    .select("id, user_id, method, flags, server_checks")
+    .eq("status", "pending").eq("method", "guided")
+    .contains("server_checks", { blink: { confirmed: true }, turn: { confirmed: true } })
+    .containedBy("flags", ["exif", "same_as_before"]).order("submitted_at").limit(100);
+  for (const h of ready ?? []) {
+    if (!canAutoSaveHeadshot(h.method, h.flags, h.server_checks)) continue;
+    try {
+      await decide(db, { headshotId: h.id, actor: h.user_id, decision: "accept", note: null, automatic: true }, now);
+    } catch (e) { console.warn("[headshots] automatic finalization failed", h.id, e); }
+  }
   // new coaching clients since onboarding headshots began, with no photo: their onboarding request
   if (s.headshot.requiredSince) {
     const { data: fresh } = await (db as any)
@@ -651,7 +701,8 @@ export async function runHeadshotTick(db: Admin, now = new Date()): Promise<{ re
     for (let i = 0; i < ids.length; i += 100) {
       const { data: rows } = await (db as any).from("clients").select(CLIENT_COLS).in("id", ids.slice(i, i + 100));
       for (const c of (rows ?? []) as ClientRow[]) {
-        if (await sendDueReminder(db, c, now, s).catch(() => false)) reminders++;
+        const scoped = await withHandlingAccess(db, c).catch(() => null);
+        if (scoped && await sendDueReminder(db, scoped, now, s).catch(() => false)) reminders++;
       }
     }
   }
@@ -856,7 +907,8 @@ export async function headshotQueue(db: Admin, reachable: (ids: string[]) => Pro
   if (!ids.length) return [];
   const ok = await reachable(ids);
   const { data: clients } = await (db as any).from("clients").select(CLIENT_COLS).in("id", ids.filter((i) => ok.has(i)));
-  const byId = new Map(((clients ?? []) as ClientRow[]).filter(headshotApplies).map((c) => [c.id, c]));
+  const scopedClients = await Promise.all(((clients ?? []) as ClientRow[]).map(c => withHandlingAccess(db, c).catch(() => null)));
+  const byId = new Map(scopedClients.filter((c): c is ClientRow => !!c && headshotApplies(c)).map((c) => [c.id, c]));
   const nameOf = (c: ClientRow) => c.preferred_name || c.full_name || c.first_name || "Client";
   const out: HeadshotQueueItem[] = [];
   const seen = new Set<string>();

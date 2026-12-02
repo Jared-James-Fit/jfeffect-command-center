@@ -1,16 +1,16 @@
 /**
  * Quick post-workout review. One compact screen, session questions first:
  *
- *   How hard was it?  — Easy … Max, stored as session RPE (the one required tap)
+ *   How hard was it?  — Easy … Max, stored as session RPE (required)
  *   Anything hurt?    — No/Yes; Yes asks where (any number of places, each
- *                       with an optional side) + how bad (feeds coach flags)
- *   Sleep last night  — <5h / 5–6h / 6–7h / 7–8h / 8h+ (optional)
- *   Energy going in   — 1–5 (optional)
+ *                       with a side where applicable) + how bad (feeds coach flags)
+ *   Sleep last night  — <5h / 5–6h / 6–7h / 7–8h / 8h+ (required)
+ *   Energy going in   — 1–5 (required)
  *   Note              — behind "Add a note"
  *
  * Nothing is pre-selected, so every stored answer is one the athlete tapped.
- * Fastest finish is two taps (effort, then the button); the button says how
- * many optional answers that skips, which nudges filling them in.
+ * All four answers are required; the button directs the athlete to the
+ * first missing answer. Notes and film remain optional.
  *
  * These are the markers the recovery score and the load suggestions use.
  * See src/lib/workout-review.ts for the mapping and why v1 was replaced.
@@ -185,7 +185,8 @@ export function WorkoutReviewEditor({
   const [sleepBucket, setSleepBucket] = useState<SleepBucket | null>(initial?.sleepBucket ?? null);
   const [recoveryToday, setRecoveryToday] = useState<number | null>(initial?.recoveryToday ?? null);
   // null = not answered. Edits show the stored value; new reviews start blank.
-  const [pain, setPain] = useState<boolean | null>(initial?.submittedAt ? !!initial.pain : null);
+  const savedPain = initial?.submittedAt ? initial.pain ?? null : null;
+  const [pain, setPain] = useState<boolean | null>(savedPain);
   // Each place that hurt, with its own answers (src/lib/pain/). An older review
   // opens on its pain_area places; its saved places replace them once loaded.
   const initialPain = () => (initial?.pain ? picksFromLegacy(initial?.painArea ?? null, initial?.painLevel ?? null) : []);
@@ -205,7 +206,7 @@ export function WorkoutReviewEditor({
     setEffort(initialEffort(initial));
     setSleepBucket(initial?.sleepBucket ?? null);
     setRecoveryToday(initial?.recoveryToday ?? null);
-    setPain(initial?.submittedAt ? !!initial.pain : null);
+    setPain(savedPain);
     painTouched.current = false;
     setPainPicksState(initialPain());
     setNote(initial?.clientNote ?? "");
@@ -254,7 +255,7 @@ export function WorkoutReviewEditor({
     effort !== initialEffort(initial) ||
     sleepBucket !== (initial?.sleepBucket ?? null) ||
     recoveryToday !== (initial?.recoveryToday ?? null) ||
-    pain !== (initial?.submittedAt ? !!initial.pain : null) ||
+    pain !== savedPain ||
     painTouched.current ||
     note.trim() !== (initial?.clientNote ?? "").trim();
   const requestClose = () => {
@@ -286,10 +287,9 @@ export function WorkoutReviewEditor({
     const root = bodyRef.current;
     if (!root || !cta.missing) return;
     const gap = cta.missing === "pain-side" ? "side" : cta.missing === "pain-score" ? "score" : cta.missing === "pain-where" ? "where" : null;
-    const el =
-      cta.missing === "effort"
-        ? root.querySelector<HTMLElement>("[data-review-effort]")
-        : (gap && root.querySelector<HTMLElement>(`[data-pain-gaps~="${gap}"]`)) || root.querySelector<HTMLElement>("[data-pain-reporter]");
+    const el = gap
+      ? root.querySelector<HTMLElement>(`[data-pain-gaps~="${gap}"]`) || root.querySelector<HTMLElement>("[data-pain-reporter]") || root.querySelector<HTMLElement>("[data-review-pain]")
+      : root.querySelector<HTMLElement>(`[data-review-${cta.missing}]`);
     if (!el) return;
     feedback("warning");
     el.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -301,13 +301,14 @@ export function WorkoutReviewEditor({
 
   const mutation = useMutation({
     mutationFn: async () => {
-      if (effort == null) throw new Error("Pick how hard it was");
+      if (!cta.enabled) throw new Error(cta.label);
+      if (effort == null || pain == null || sleepBucket == null || recoveryToday == null) throw new Error("Complete all four review answers");
       if (pain && !painReports.length) throw new Error("Say where it hurts");
       const painCols = legacyColumns(painReports);
       savingRef.current = true;
       const wasEdit = isEdit;
       const overallRating = deriveOverallRating({
-        pain: !!pain,
+        pain,
         sessionRpe: effort,
         recoveryToday,
       });
@@ -316,8 +317,7 @@ export function WorkoutReviewEditor({
           ...ctx,
           overallRating,
           sessionRpe: effort,
-          // Skipped = "no pain reported"; the column is NOT NULL.
-          pain: !!pain,
+          pain,
           // Constraint pl_workout_feedback_pain_consistency requires:
           // pain=true → pain_level IS NOT NULL AND pain_area IS NOT NULL
           painLevel: pain ? painCols.painLevel : null,
@@ -437,7 +437,8 @@ export function WorkoutReviewEditor({
           </Row>
           </div>
 
-          <Row title="Anything hurt?">
+          <div className="rounded-xl" data-review-pain>
+          <Row title="Anything hurt?" hint={pain == null ? "Required" : undefined}>
             <div className="grid grid-cols-2 gap-1.5">
               <Chip active={pain === false} onClick={() => setPain(false)} label="No pain">
                 No
@@ -457,7 +458,9 @@ export function WorkoutReviewEditor({
             )}
           </Row>
 
-          <Row title="Sleep last night">
+          </div>
+          <div className="rounded-xl" data-review-sleep>
+          <Row title="Sleep last night" hint={sleepChip(sleepBucket) == null ? "Required" : undefined}>
             <div className="grid grid-cols-5 gap-1.5">
               {SLEEP_OPTIONS.map((o) => {
                 // An older review may hold 8_9 / 9h+; it shows as "8h+" and
@@ -467,7 +470,7 @@ export function WorkoutReviewEditor({
                   <Chip
                     key={o.v}
                     active={active}
-                    onClick={() => setSleepBucket(active ? null : o.v)}
+                    onClick={() => setSleepBucket(o.v)}
                     label={`Sleep ${o.label}`}
                     className="text-sm"
                   >
@@ -478,13 +481,15 @@ export function WorkoutReviewEditor({
             </div>
           </Row>
 
-          <Row title="Energy going in">
+          </div>
+          <div className="rounded-xl" data-review-energy>
+          <Row title="Energy going in" hint={recoveryToday == null ? "Required" : undefined}>
             <div className="grid grid-cols-5 gap-1.5">
               {RECOVERY_OPTIONS.map((o) => (
                 <Chip
                   key={o.v}
                   active={recoveryToday === o.v}
-                  onClick={() => setRecoveryToday(recoveryToday === o.v ? null : o.v)}
+                  onClick={() => setRecoveryToday(o.v)}
                   label={`Energy ${o.label}`}
                 >
                   <span className="text-xl leading-none" aria-hidden="true">
@@ -495,6 +500,8 @@ export function WorkoutReviewEditor({
               ))}
             </div>
           </Row>
+
+          </div>
 
           {noteOpen ? (
             <div>
