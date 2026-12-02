@@ -12,7 +12,14 @@ declare
   cursor_date date := _requested;
   new_start date;
   new_end date;
-  delta integer;
+  wk public.pl_weeks%rowtype;
+  day_row public.pl_days%rowtype;
+  week_start date;
+  committed_dates date[];
+  free_dates date[];
+  target date;
+  core_count integer;
+  slot integer;
   ids uuid[];
   day_ids uuid[];
   changed integer := 0;
@@ -24,7 +31,8 @@ begin
     raise exception 'Program not found or access denied.';
   end if;
   select * into client_row from public.clients where id = a.client_id for update;
-  today := (now() at time zone coalesce(nullif(client_row.timezone,''), 'UTC'))::date;
+  today := (now() at time zone case when exists(select 1 from pg_timezone_names where name=client_row.timezone) then client_row.timezone else 'UTC' end)::date;
+  if coalesce(cardinality(client_row.committed_training_days),0)=0 then raise exception 'Set committed training days before moving the program.'; end if;
   if _requested is null or _requested < today then raise exception 'Choose today or a later date.'; end if;
 
   -- Serialize changes to this assignment and use its stable program ordering.
@@ -72,27 +80,44 @@ begin
         or trim(to_char(d,'Day'))=any(client_row.committed_training_days);
     if new_start is null then raise exception 'Set valid committed training days before moving the program.'; end if;
     new_end := new_start + b.weeks*7-1;
-    delta := new_start-b.start_date;
     if exists(select 1 from public.pl_blocks other where other.client_id=a.client_id and not(other.id=any(ids))
       and other.client_visible is true and not coalesce(other.archived,false) and other.status is distinct from 'Archived'
       and other.start_date<=new_end and coalesce(other.end_date,other.start_date)>=new_start) then
       raise exception 'The new dates overlap another block. Choose a later start.';
     end if;
-    if exists(select 1 from public.pl_scheduled_workouts s join public.pl_days d on d.id=s.source_day_id join public.pl_weeks w on w.id=d.week_id
-      where s.client_id=a.client_id and w.block_id=b.id and (s.scheduled_date+delta<new_start or s.scheduled_date+delta>new_end)) then
-      raise exception 'A workout falls outside the new block dates. Adjust it individually first.';
-    end if;
+    -- Use the canonical week/day order. Core sessions consume committed days
+    -- before optional recovery sessions, which may use other free dates.
     update public.pl_blocks set start_date=new_start,end_date=new_end where id=b.id;
-    update public.pl_weeks set start_date=new_start+(week_index-1)*7,end_date=new_start+(week_index-1)*7+6,date_source='auto'
-      where block_id=b.id and not coalesce(archived,false) and deleted_at is null;
-    update public.pl_scheduled_workouts s set scheduled_date=s.scheduled_date+delta, schedule_source='moved'
-      from public.pl_days d, public.pl_weeks w
-      where s.source_day_id=d.id and d.week_id=w.id and w.block_id=b.id and s.client_id=a.client_id
-        and not coalesce(d.archived,false) and d.deleted_at is null and delta<>0;
-    update public.pl_days d set scheduled_date=coalesce(
-      (select min(s.scheduled_date) from public.pl_scheduled_workouts s where s.source_day_id=d.id and s.client_id=a.client_id),
-      d.scheduled_date+delta)
-      from public.pl_weeks w where d.week_id=w.id and w.block_id=b.id and not coalesce(d.archived,false) and d.deleted_at is null;
+    for wk in select * from public.pl_weeks where block_id=b.id and not coalesce(archived,false) and deleted_at is null order by week_index loop
+      if wk.week_index is null or wk.week_index<1 or wk.week_index>b.weeks then raise exception 'Invalid program week order.'; end if;
+      week_start := new_start+(wk.week_index-1)*7;
+      select array_agg(d::date order by d) into committed_dates
+        from generate_series(week_start::timestamp,(week_start+6)::timestamp,interval '1 day') d
+        where trim(to_char(d,'Day'))=any(client_row.committed_training_days);
+      select array_agg(d::date order by d) into free_dates
+        from generate_series(week_start::timestamp,(week_start+6)::timestamp,interval '1 day') d
+        where not(trim(to_char(d,'Day'))=any(client_row.committed_training_days));
+      select count(*) filter (where not coalesce(is_optional,false)) into core_count from public.pl_days
+        where week_id=wk.id and not coalesce(archived,false) and deleted_at is null;
+      if core_count>coalesce(cardinality(committed_dates),0) then
+        raise exception 'This block has more required workouts than committed training days.';
+      end if;
+      update public.pl_weeks set start_date=week_start,end_date=week_start+6,date_source='auto' where id=wk.id;
+      slot := 0;
+      for day_row in select * from public.pl_days where week_id=wk.id and not coalesce(archived,false) and deleted_at is null
+        order by coalesce(is_optional,false),day_index,id loop
+        slot := slot+1;
+        target := case when slot<=coalesce(cardinality(committed_dates),0) then committed_dates[slot]
+          else free_dates[slot-coalesce(cardinality(committed_dates),0)] end;
+        if target is null then raise exception 'This week has more workouts than available days.'; end if;
+        if (select count(*) from public.pl_scheduled_workouts where client_id=a.client_id and source_day_id=day_row.id)>1 then
+          raise exception 'A workout has multiple calendar instances. Resolve it individually first.';
+        end if;
+        update public.pl_scheduled_workouts set scheduled_date=target,schedule_source='moved'
+          where client_id=a.client_id and source_day_id=day_row.id and scheduled_date is distinct from target;
+        update public.pl_days set scheduled_date=target,schedule_source='auto',schedule_locked=false where id=day_row.id;
+      end loop;
+    end loop;
     result := result || jsonb_build_array(jsonb_build_object('blockId',b.id,'start',new_start,'end',new_end));
     changed := changed+1;
     cursor_date := new_end+1;
