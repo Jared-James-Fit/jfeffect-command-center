@@ -106,21 +106,51 @@ Home's Meetings card (`MeetingsDashboardCard`, `meetingsBoard`), the Meetings
 tab and the coach's 15-minute push (`/admin/meetings/by-booking/$ptSessionId`,
 which prepares the meeting if it isn't yet). Three stages:
 
-- Prepare: readiness strip, what's new since last look, the objective and
-  outcome, clarifications, the plan (`PlanEditor`: edit, skip, reorder, move,
-  add, hide from the screen), client prep, Cleo's brief, private notes. Start
-  meeting.
-- Connect: Join (15 minutes before to the end), Present and Script windows
-  (one `presentChannel`; the script reports its slide so the plan highlights
-  the stage), the timer, the recorder, the plan in meeting mode (mark
-  addressed, what sounds covered), notes, decisions, commitments. End meeting.
+- Prepare: new answers pinned first (a linked form answered after the plan
+  was made: Review opens them and counts them read), readiness strip, Start
+  meeting and Script, how they meet (`MeetingAccessCard`: Join, Call, Copy
+  link / number / address, Reschedule or cancel through the session sheet;
+  for a meeting not on the calendar, Book this meeting opens
+  `BookMeetingSheet` with this meeting attached), what's new since last
+  look, the objective and outcome, clarifications, the presentation
+  (`DeckSummaryCard`: Edit, Present, updates waiting), the questions before
+  the call while they're unsent and the meeting's forms
+  (`MeetingFormsCard`), the plan (`PlanEditor`: edit, skip, reorder, move,
+  add, hide from the screen), Cleo's brief, private notes. `#slides`,
+  `#forms` and `#book` in the link open that part.
+- Connect: Present, Script and Slides, the timer, Join or Call (Join is the
+  main button from 15 minutes before to the end), the recorder, the
+  presenter script (a stored deck's own speaker notes, saved through
+  `updateDeckFn` and announced to the other windows; else the plan's), the
+  plan in meeting mode (mark addressed, what sounds covered), notes,
+  decisions, commitments. End meeting.
 - Execute (session-after.tsx): what Cleo did and what's still the coach's,
-  the outcome (feedback, to improve, decided, their part, your part,
-  objectives, wins, still open, floated), recommendations whose status never
-  claims more than happened (Suggested · Needs review · Approved, not applied
-  yet · Applied · Kept as is · Later · Dismissed; Mark applied only after
-  applying it in the tab's own editor), commitments, memories, the optional
-  recap, speakers to name, the transcript (edit a line), deletion.
+  what was asked, shown and decided (`MeetingRecord`: each linked form with
+  its answers, the slides as the client saw them, the count of decisions and
+  commitments), the outcome (feedback, to improve, decided, their part, your
+  part, objectives, wins, still open, floated), the next conversation the
+  analysis agreed on (`analysis.followUp`: booked, a meeting ready, or Book,
+  which marks the sweep's follow-up suggestion booked and attaches its
+  pre-built meeting), recommendations whose status never claims more than
+  happened (Suggested · Needs review · Approved, not applied yet · Applied ·
+  Kept as is · Later · Dismissed; Mark applied only after applying it in the
+  tab's own editor), commitments, memories, the optional recap (drafted from
+  what the slides showed when there's a deck: `recapDraft` files each shown
+  point by the plan stage it came from, in the slide's words; a point taken
+  off the screen never reaches it), speakers to name, the transcript (edit a
+  line), deletion.
+
+`getSession` returns, beside the meeting: `access` (connect.ts
+`meetingAccess`, from the booking's method, link and number), `forms` (each
+linked form's summary and whether its answers are new, from
+`syncMeetingForms`; null when they couldn't be read, never a failed meeting),
+`deck` (the presentation in a few numbers: slides, shown, updates, Cleo's
+drafts, what the client sees) and, after the meeting, `nextConversation`.
+The client's Meetings tab rows show each meeting's forms ("2 forms · 1
+answered", New answers opening `#forms`) and a Slides link; the meeting strip
+has Join (a Meet or the coach's own link), Prepare, Slides and, for a
+meeting made and not booked yet, Book; Home's Meetings card links each row's
+slides and All to Calls & Meetings.
 
 ## Appointments
 

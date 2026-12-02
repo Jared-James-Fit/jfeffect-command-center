@@ -68,6 +68,14 @@ async function gapi(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, b
   return { ok: res.ok, status: res.status, data };
 }
 
+type OwnGoogleRoute = { coachId: string; calendarId: string; token: string };
+
+/** The Calendar API with a host's own token (their own Google), never the workspace connector. */
+async function ownApiCall(token: string, method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown) {
+  const { ownApi } = await import("@/lib/coaching-sessions/calendar.ops.server");
+  return ownApi(token, method, path, body);
+}
+
 function eventPath(calendarId: string, eventId?: string) {
   const base = `/calendars/${encodeURIComponent(calendarId)}/events`;
   // sendUpdates=none: the app never adds guests, and nobody is ever emailed by Google
@@ -93,6 +101,9 @@ type SessionRow = {
   wants_meet?: boolean | null;
   meet_link?: string | null;
   time_set_at?: string | null;
+  host_coach_id?: string | null;
+  meeting_method?: string | null;
+  booked_via?: string | null;
 };
 
 // Unique per attempt: Google ignores a repeated requestId, so a restored
@@ -132,17 +143,57 @@ export function sessionEventBody(s: SessionRow, clientName: string | null) {
   };
 }
 
-/** The calendar the app writes sessions to: the client's coach's pick, else the workspace pick. */
+/**
+ * The calendar the app writes sessions to: the booking's host's pick (an admin
+ * can book a call another coach hosts, pt_sessions.host_coach_id), else the
+ * client's coach's, else the owner's workspace pick. Only picks made in the
+ * workspace account (the owner's own Google) count: a coach who signed in with
+ * their own Google keeps their own calendar, reached with their own token
+ * (`owners` / `ownHosts`, `syncRoute`), never by its id in the owner's account.
+ */
 async function makeCalendarResolver(admin: Admin) {
-  const { data: conns } = await admin
-    .from("google_calendar_connections")
-    .select("coach_id, selected_calendar_id, updated_at")
-    .not("selected_calendar_id", "is", null)
-    .order("updated_at", { ascending: false });
+  const [{ data: conns }, owners] = await Promise.all([
+    admin
+      .from("google_calendar_connections")
+      .select("coach_id, selected_calendar_id, refresh_token, updated_at")
+      .order("updated_at", { ascending: false }),
+    import("@/lib/coaching-sessions/calendar.ops.server")
+      .then((m) => m.ownerCoachIds(admin))
+      .catch(() => new Set<string>()),
+  ]);
+  const rows = (conns ?? []) as any[];
+  // Who the owner is unknown (no business_owners row): every pick reads as before.
+  const known = owners.size > 0;
+  const workspace = rows.filter((c) => !known || owners.has(c.coach_id) || !c.refresh_token);
   const byCoach = new Map<string, string>();
-  for (const c of (conns ?? []) as any[]) if (!byCoach.has(c.coach_id)) byCoach.set(c.coach_id, c.selected_calendar_id);
-  const fallback = ((conns ?? []) as any[])[0]?.selected_calendar_id ?? "primary";
-  return (coachId: string | null | undefined) => (coachId && byCoach.get(coachId)) || fallback;
+  for (const c of workspace) if (c.selected_calendar_id && !byCoach.has(c.coach_id)) byCoach.set(c.coach_id, c.selected_calendar_id);
+  const fallback =
+    workspace.find((c) => owners.has(c.coach_id) && c.selected_calendar_id)?.selected_calendar_id ??
+    workspace.find((c) => c.selected_calendar_id)?.selected_calendar_id ??
+    "primary";
+  const ownHosts = new Set<string>(known ? rows.filter((c) => !owners.has(c.coach_id) && c.refresh_token).map((c) => c.coach_id) : []);
+  const resolve = (coachId: string | null | undefined) => (coachId && byCoach.get(coachId)) || fallback;
+  return Object.assign(resolve, { owners, ownHosts, known });
+}
+
+/**
+ * Which account one booking's event lives in. A call booked from Calls &
+ * Meetings (it has a meeting method) hosted by a coach with their own Google
+ * goes through that coach's own Google; a Meet for a coach with neither the
+ * workspace (the owner) nor their own is refused, never made in the owner's
+ * account; everything else, every booking from before methods were stored and
+ * every event brought in from the workspace calendar, goes through the
+ * workspace as it always has.
+ */
+export function syncRoute(
+  row: { host_coach_id?: string | null; meeting_method?: string | null; booked_via?: string | null },
+  hosts: { owners: Set<string>; ownHosts: Set<string>; known: boolean },
+): "workspace" | "own" | "refuse_meet" {
+  const host = row.host_coach_id ?? null;
+  if (!host || !row.meeting_method || !hosts.known || row.booked_via === "google_calendar") return "workspace";
+  if (hosts.owners.has(host)) return "workspace";
+  if (hosts.ownHosts.has(host)) return "own";
+  return row.meeting_method === "meet" ? "refuse_meet" : "workspace";
 }
 
 /** Google's "slow down" (403 rateLimitExceeded / 429): a wait, not a failure. */
@@ -183,6 +234,17 @@ export async function syncPtSessionsToGoogle(admin: Admin, limit = 12): Promise<
 
   if (rows.length) {
     const resolveCalendar = await makeCalendarResolver(admin);
+    // A host's own Google (their token), read once per host per run, only when a booking needs it.
+    const ownByHost = new Map<string, Promise<OwnGoogleRoute | null>>();
+    const ownGoogle = (hostId: string | null) => {
+      if (!hostId) return Promise.resolve(null);
+      if (!ownByHost.has(hostId))
+        ownByHost.set(
+          hostId,
+          import("@/lib/coaching-sessions/calendar.ops.server").then((m) => m.ownGoogleFor(admin, hostId, resolveCalendar.owners)),
+        );
+      return ownByHost.get(hostId)!;
+    };
     const clientIds = Array.from(new Set(rows.map((r) => r.client_id)));
     const { data: clients } = await admin
       .from("clients")
@@ -213,11 +275,20 @@ export async function syncPtSessionsToGoogle(admin: Admin, limit = 12): Promise<
       try {
         const client = clientById.get(row.client_id);
         const action = gcalAction(row);
+        // The account its event lives in: the workspace (the owner's), or the host's own Google.
+        const route = syncRoute(row, resolveCalendar);
+        if (route === "refuse_meet" && action === "write" && !eventId)
+          throw new Error("The host hasn't connected their own Google, so this call's Meet can't be made.");
+        const own = route === "own" ? await ownGoogle(row.host_coach_id ?? null) : null;
+        if (route === "own" && !own) throw new Error("The host's own Google isn't connected any more.");
+        const api = own
+          ? (method: "GET" | "POST" | "PATCH" | "DELETE", path: string, b?: unknown) => ownApiCall(own.token, method, path, b)
+          : gapi;
         if (action === "write") {
-          let target: string = calendarId || resolveCalendar(client?.assigned_coach_id);
+          let target: string = calendarId || (own ? own.calendarId : resolveCalendar(row.host_coach_id ?? client?.assigned_coach_id));
           const body = sessionEventBody(row, client?.full_name ?? null);
           let patch: Record<string, unknown> = body;
-          if (eventId) {
+          if (eventId && !own) {
             // Write to the event itself, never an invitation copy of it: Google carries
             // the event's changes to every copy.
             const cals = await calendars();
@@ -236,7 +307,7 @@ export async function syncPtSessionsToGoogle(admin: Admin, limit = 12): Promise<
           }
           calendarId = target;
           if (eventId) {
-            const r = await gapi("PATCH", eventPath(target, eventId), patch);
+            const r = await api("PATCH", eventPath(target, eventId), patch);
             if (r.ok && patch !== body) result.guestsDropped = (result.guestsDropped ?? 0) + 1;
             if (r.ok) result.updated++;
             else if (r.status === 404 || r.status === 410) {
@@ -249,23 +320,32 @@ export async function syncPtSessionsToGoogle(admin: Admin, limit = 12): Promise<
           if (!eventId) {
             // Video-call sessions get a Meet link made with the event. If the
             // calendar won't add one, the session still goes in without it.
-            let r = row.wants_meet && !meetLink
-              ? await gapi("POST", `${eventPath(target)}&conferenceDataVersion=1`, { ...body, conferenceData: MEET_REQUEST(row.id) })
+            let r = row.wants_meet && !meetLink && route !== "refuse_meet"
+              ? await api("POST", `${eventPath(target)}&conferenceDataVersion=1`, { ...body, conferenceData: MEET_REQUEST(row.id) })
               : null;
             // Only a clear "no" (4xx) falls back to a plain event. A 5xx may have
             // created the event anyway, so that retries later instead of doubling it.
             if (r && !r.ok && r.status >= 500) throw new Error(r.data?.error?.message || `Google create failed (${r.status})`);
-            if (!r?.ok || !r.data?.id) r = await gapi("POST", eventPath(target), body);
+            if (!r?.ok || !r.data?.id) r = await api("POST", eventPath(target), body);
             if (!r.ok || !r.data?.id) throw new Error(r.data?.error?.message || `Google create failed (${r.status})`);
             eventId = r.data.id as string;
             meetLink = meetLink || meetLinkOf(r.data);
             result.created++;
           }
+        } else if (action === "remove" && eventId && own) {
+          // The host's own Google: the event goes from their calendar.
+          const r = await api("DELETE", eventPath(calendarId || own.calendarId, eventId));
+          if (!r.ok && r.status !== 404 && r.status !== 410) {
+            throw new Error(r.data?.error?.message || `Google delete failed (${r.status})`);
+          }
+          eventId = null;
+          meetLink = null;
+          result.removed++;
         } else if (action === "remove" && eventId) {
           // Off the calendar before it's over: a cancel or late cancel frees the slot. A session
           // banked or changed after it ended stays in Google as history (it's the coach's own record).
           // The event itself goes (its invitations with it), never only an invitation copy of it.
-          const linked = calendarId || resolveCalendar(client?.assigned_coach_id);
+          const linked = calendarId || resolveCalendar(row.host_coach_id ?? client?.assigned_coach_id);
           const home = await eventHome(linked, eventId, (await calendars()).writable);
           const r = await gapi("DELETE", eventPath(home?.calendarId ?? linked, eventId));
           if (!r.ok && r.status !== 404 && r.status !== 410) {
@@ -302,7 +382,7 @@ export async function syncPtSessionsToGoogle(admin: Admin, limit = 12): Promise<
             .select("id");
           if (!still?.length && eventId && calendarId) {
             // Deleted while we were syncing: don't leave an orphan behind in Google.
-            await gapi("DELETE", eventPath(calendarId, eventId));
+            await api("DELETE", eventPath(calendarId, eventId));
           }
         }
       } catch (e: any) {

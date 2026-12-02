@@ -203,6 +203,7 @@ import { Route as AuthenticatedAdminEventsIdRouteImport } from './routes/_authen
 import { Route as AuthenticatedAdminEventsFormatGuideRouteImport } from './routes/_authenticated/admin/events.format-guide'
 import { Route as AuthenticatedAdminFinanceBooksRouteImport } from './routes/_authenticated/admin/finance_.books'
 import { Route as AuthenticatedAdminFinancePaymentsRouteImport } from './routes/_authenticated/admin/finance_.payments'
+import { Route as AuthenticatedAdminMeetingsIndexRouteImport } from './routes/_authenticated/admin/meetings.index'
 import { Route as AuthenticatedAdminMemberPlansIndexRouteImport } from './routes/_authenticated/admin/member-plans.index'
 import { Route as AuthenticatedAdminMemberPlansPlanIdRouteImport } from './routes/_authenticated/admin/member-plans.$planId'
 import { Route as AuthenticatedAdminMemberPlansNewRouteImport } from './routes/_authenticated/admin/member-plans.new'
@@ -298,6 +299,7 @@ import { Route as ApiPublicHooksLeadRepliesTickRouteImport } from './routes/api/
 import { Route as ApiPublicHooksLiftArchiveTickRouteImport } from './routes/api/public/hooks/lift-archive-tick'
 import { Route as ApiPublicHooksMediaArchiveRouteImport } from './routes/api/public/hooks/media-archive'
 import { Route as ApiPublicHooksMeetChecklistRemindersRouteImport } from './routes/api/public/hooks/meet-checklist-reminders'
+import { Route as ApiPublicHooksMeetingSuggestionsTickRouteImport } from './routes/api/public/hooks/meeting-suggestions-tick'
 import { Route as ApiPublicHooksNutritionImportsTickRouteImport } from './routes/api/public/hooks/nutrition-imports-tick'
 import { Route as ApiPublicHooksNutritionPlansTickRouteImport } from './routes/api/public/hooks/nutrition-plans-tick'
 import { Route as ApiPublicHooksNutritionRoadmapTickRouteImport } from './routes/api/public/hooks/nutrition-roadmap-tick'
@@ -344,6 +346,7 @@ import { Route as AuthenticatedAdminClientsIdScheduleRouteImport } from './route
 import { Route as AuthenticatedAdminCrmContactsIndexRouteImport } from './routes/_authenticated/admin/crm.contacts.index'
 import { Route as AuthenticatedAdminCrmContactsIdRouteImport } from './routes/_authenticated/admin/crm.contacts.$id'
 import { Route as AuthenticatedAdminMeetingsSessionIdIndexRouteImport } from './routes/_authenticated/admin/meetings.$sessionId.index'
+import { Route as AuthenticatedAdminMeetingsSessionIdDeckRouteImport } from './routes/_authenticated/admin/meetings.$sessionId.deck'
 import { Route as AuthenticatedAdminMeetingsSessionIdPresentRouteImport } from './routes/_authenticated/admin/meetings.$sessionId.present'
 import { Route as AuthenticatedAdminMeetingsSessionIdScriptRouteImport } from './routes/_authenticated/admin/meetings.$sessionId.script'
 import { Route as AuthenticatedAdminMeetingsByBookingPtSessionIdRouteImport } from './routes/_authenticated/admin/meetings.by-booking.$ptSessionId'
@@ -1442,6 +1445,12 @@ const AuthenticatedAdminFinancePaymentsRoute =
     path: '/finance/payments',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
+const AuthenticatedAdminMeetingsIndexRoute =
+  AuthenticatedAdminMeetingsIndexRouteImport.update({
+    id: '/meetings/',
+    path: '/meetings/',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
 const AuthenticatedAdminMemberPlansIndexRoute =
   AuthenticatedAdminMemberPlansIndexRouteImport.update({
     id: '/member-plans/',
@@ -2009,6 +2018,12 @@ const ApiPublicHooksMeetChecklistRemindersRoute =
     path: '/api/public/hooks/meet-checklist-reminders',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicHooksMeetingSuggestionsTickRoute =
+  ApiPublicHooksMeetingSuggestionsTickRouteImport.update({
+    id: '/api/public/hooks/meeting-suggestions-tick',
+    path: '/api/public/hooks/meeting-suggestions-tick',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicHooksNutritionImportsTickRoute =
   ApiPublicHooksNutritionImportsTickRouteImport.update({
     id: '/api/public/hooks/nutrition-imports-tick',
@@ -2280,6 +2295,12 @@ const AuthenticatedAdminMeetingsSessionIdIndexRoute =
   AuthenticatedAdminMeetingsSessionIdIndexRouteImport.update({
     id: '/meetings/$sessionId/',
     path: '/meetings/$sessionId/',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
+const AuthenticatedAdminMeetingsSessionIdDeckRoute =
+  AuthenticatedAdminMeetingsSessionIdDeckRouteImport.update({
+    id: '/meetings/$sessionId/deck',
+    path: '/meetings/$sessionId/deck',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
 const AuthenticatedAdminMeetingsSessionIdPresentRoute =
@@ -2603,6 +2624,7 @@ export interface FileRoutesByFullPath {
   '/api/public/hooks/lift-archive-tick': typeof ApiPublicHooksLiftArchiveTickRoute
   '/api/public/hooks/media-archive': typeof ApiPublicHooksMediaArchiveRoute
   '/api/public/hooks/meet-checklist-reminders': typeof ApiPublicHooksMeetChecklistRemindersRoute
+  '/api/public/hooks/meeting-suggestions-tick': typeof ApiPublicHooksMeetingSuggestionsTickRoute
   '/api/public/hooks/nutrition-imports-tick': typeof ApiPublicHooksNutritionImportsTickRoute
   '/api/public/hooks/nutrition-plans-tick': typeof ApiPublicHooksNutritionPlansTickRoute
   '/api/public/hooks/nutrition-roadmap-tick': typeof ApiPublicHooksNutritionRoadmapTickRoute
@@ -2645,6 +2667,7 @@ export interface FileRoutesByFullPath {
   '/admin/coaches/': typeof AuthenticatedAdminCoachesIndexRoute
   '/admin/crm/': typeof AuthenticatedAdminCrmIndexRoute
   '/admin/events/': typeof AuthenticatedAdminEventsIndexRoute
+  '/admin/meetings/': typeof AuthenticatedAdminMeetingsIndexRoute
   '/admin/member-plans/': typeof AuthenticatedAdminMemberPlansIndexRoute
   '/admin/members/': typeof AuthenticatedAdminMembersIndexRoute
   '/admin/membership/': typeof AuthenticatedAdminMembershipIndexRoute
@@ -2665,6 +2688,7 @@ export interface FileRoutesByFullPath {
   '/admin/clients/$id/progress': typeof AuthenticatedAdminClientsIdProgressRoute
   '/admin/clients/$id/schedule': typeof AuthenticatedAdminClientsIdScheduleRoute
   '/admin/crm/contacts/$id': typeof AuthenticatedAdminCrmContactsIdRoute
+  '/admin/meetings/$sessionId/deck': typeof AuthenticatedAdminMeetingsSessionIdDeckRoute
   '/admin/meetings/$sessionId/present': typeof AuthenticatedAdminMeetingsSessionIdPresentRoute
   '/admin/meetings/$sessionId/script': typeof AuthenticatedAdminMeetingsSessionIdScriptRoute
   '/admin/meetings/by-booking/$ptSessionId': typeof AuthenticatedAdminMeetingsByBookingPtSessionIdRoute
@@ -2943,6 +2967,7 @@ export interface FileRoutesByTo {
   '/api/public/hooks/lift-archive-tick': typeof ApiPublicHooksLiftArchiveTickRoute
   '/api/public/hooks/media-archive': typeof ApiPublicHooksMediaArchiveRoute
   '/api/public/hooks/meet-checklist-reminders': typeof ApiPublicHooksMeetChecklistRemindersRoute
+  '/api/public/hooks/meeting-suggestions-tick': typeof ApiPublicHooksMeetingSuggestionsTickRoute
   '/api/public/hooks/nutrition-imports-tick': typeof ApiPublicHooksNutritionImportsTickRoute
   '/api/public/hooks/nutrition-plans-tick': typeof ApiPublicHooksNutritionPlansTickRoute
   '/api/public/hooks/nutrition-roadmap-tick': typeof ApiPublicHooksNutritionRoadmapTickRoute
@@ -2985,6 +3010,7 @@ export interface FileRoutesByTo {
   '/admin/coaches': typeof AuthenticatedAdminCoachesIndexRoute
   '/admin/crm': typeof AuthenticatedAdminCrmIndexRoute
   '/admin/events': typeof AuthenticatedAdminEventsIndexRoute
+  '/admin/meetings': typeof AuthenticatedAdminMeetingsIndexRoute
   '/admin/member-plans': typeof AuthenticatedAdminMemberPlansIndexRoute
   '/admin/members': typeof AuthenticatedAdminMembersIndexRoute
   '/admin/membership': typeof AuthenticatedAdminMembershipIndexRoute
@@ -3005,6 +3031,7 @@ export interface FileRoutesByTo {
   '/admin/clients/$id/progress': typeof AuthenticatedAdminClientsIdProgressRoute
   '/admin/clients/$id/schedule': typeof AuthenticatedAdminClientsIdScheduleRoute
   '/admin/crm/contacts/$id': typeof AuthenticatedAdminCrmContactsIdRoute
+  '/admin/meetings/$sessionId/deck': typeof AuthenticatedAdminMeetingsSessionIdDeckRoute
   '/admin/meetings/$sessionId/present': typeof AuthenticatedAdminMeetingsSessionIdPresentRoute
   '/admin/meetings/$sessionId/script': typeof AuthenticatedAdminMeetingsSessionIdScriptRoute
   '/admin/meetings/by-booking/$ptSessionId': typeof AuthenticatedAdminMeetingsByBookingPtSessionIdRoute
@@ -3289,6 +3316,7 @@ export interface FileRoutesById {
   '/api/public/hooks/lift-archive-tick': typeof ApiPublicHooksLiftArchiveTickRoute
   '/api/public/hooks/media-archive': typeof ApiPublicHooksMediaArchiveRoute
   '/api/public/hooks/meet-checklist-reminders': typeof ApiPublicHooksMeetChecklistRemindersRoute
+  '/api/public/hooks/meeting-suggestions-tick': typeof ApiPublicHooksMeetingSuggestionsTickRoute
   '/api/public/hooks/nutrition-imports-tick': typeof ApiPublicHooksNutritionImportsTickRoute
   '/api/public/hooks/nutrition-plans-tick': typeof ApiPublicHooksNutritionPlansTickRoute
   '/api/public/hooks/nutrition-roadmap-tick': typeof ApiPublicHooksNutritionRoadmapTickRoute
@@ -3331,6 +3359,7 @@ export interface FileRoutesById {
   '/_authenticated/admin/coaches/': typeof AuthenticatedAdminCoachesIndexRoute
   '/_authenticated/admin/crm/': typeof AuthenticatedAdminCrmIndexRoute
   '/_authenticated/admin/events/': typeof AuthenticatedAdminEventsIndexRoute
+  '/_authenticated/admin/meetings/': typeof AuthenticatedAdminMeetingsIndexRoute
   '/_authenticated/admin/member-plans/': typeof AuthenticatedAdminMemberPlansIndexRoute
   '/_authenticated/admin/members/': typeof AuthenticatedAdminMembersIndexRoute
   '/_authenticated/admin/membership/': typeof AuthenticatedAdminMembershipIndexRoute
@@ -3351,6 +3380,7 @@ export interface FileRoutesById {
   '/_authenticated/admin/clients/$id/progress': typeof AuthenticatedAdminClientsIdProgressRoute
   '/_authenticated/admin/clients/$id/schedule': typeof AuthenticatedAdminClientsIdScheduleRoute
   '/_authenticated/admin/crm/contacts/$id': typeof AuthenticatedAdminCrmContactsIdRoute
+  '/_authenticated/admin/meetings/$sessionId/deck': typeof AuthenticatedAdminMeetingsSessionIdDeckRoute
   '/_authenticated/admin/meetings/$sessionId/present': typeof AuthenticatedAdminMeetingsSessionIdPresentRoute
   '/_authenticated/admin/meetings/$sessionId/script': typeof AuthenticatedAdminMeetingsSessionIdScriptRoute
   '/_authenticated/admin/meetings/by-booking/$ptSessionId': typeof AuthenticatedAdminMeetingsByBookingPtSessionIdRoute
@@ -3635,6 +3665,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/lift-archive-tick'
     | '/api/public/hooks/media-archive'
     | '/api/public/hooks/meet-checklist-reminders'
+    | '/api/public/hooks/meeting-suggestions-tick'
     | '/api/public/hooks/nutrition-imports-tick'
     | '/api/public/hooks/nutrition-plans-tick'
     | '/api/public/hooks/nutrition-roadmap-tick'
@@ -3677,6 +3708,7 @@ export interface FileRouteTypes {
     | '/admin/coaches/'
     | '/admin/crm/'
     | '/admin/events/'
+    | '/admin/meetings/'
     | '/admin/member-plans/'
     | '/admin/members/'
     | '/admin/membership/'
@@ -3697,6 +3729,7 @@ export interface FileRouteTypes {
     | '/admin/clients/$id/progress'
     | '/admin/clients/$id/schedule'
     | '/admin/crm/contacts/$id'
+    | '/admin/meetings/$sessionId/deck'
     | '/admin/meetings/$sessionId/present'
     | '/admin/meetings/$sessionId/script'
     | '/admin/meetings/by-booking/$ptSessionId'
@@ -3975,6 +4008,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/lift-archive-tick'
     | '/api/public/hooks/media-archive'
     | '/api/public/hooks/meet-checklist-reminders'
+    | '/api/public/hooks/meeting-suggestions-tick'
     | '/api/public/hooks/nutrition-imports-tick'
     | '/api/public/hooks/nutrition-plans-tick'
     | '/api/public/hooks/nutrition-roadmap-tick'
@@ -4017,6 +4051,7 @@ export interface FileRouteTypes {
     | '/admin/coaches'
     | '/admin/crm'
     | '/admin/events'
+    | '/admin/meetings'
     | '/admin/member-plans'
     | '/admin/members'
     | '/admin/membership'
@@ -4037,6 +4072,7 @@ export interface FileRouteTypes {
     | '/admin/clients/$id/progress'
     | '/admin/clients/$id/schedule'
     | '/admin/crm/contacts/$id'
+    | '/admin/meetings/$sessionId/deck'
     | '/admin/meetings/$sessionId/present'
     | '/admin/meetings/$sessionId/script'
     | '/admin/meetings/by-booking/$ptSessionId'
@@ -4320,6 +4356,7 @@ export interface FileRouteTypes {
     | '/api/public/hooks/lift-archive-tick'
     | '/api/public/hooks/media-archive'
     | '/api/public/hooks/meet-checklist-reminders'
+    | '/api/public/hooks/meeting-suggestions-tick'
     | '/api/public/hooks/nutrition-imports-tick'
     | '/api/public/hooks/nutrition-plans-tick'
     | '/api/public/hooks/nutrition-roadmap-tick'
@@ -4362,6 +4399,7 @@ export interface FileRouteTypes {
     | '/_authenticated/admin/coaches/'
     | '/_authenticated/admin/crm/'
     | '/_authenticated/admin/events/'
+    | '/_authenticated/admin/meetings/'
     | '/_authenticated/admin/member-plans/'
     | '/_authenticated/admin/members/'
     | '/_authenticated/admin/membership/'
@@ -4382,6 +4420,7 @@ export interface FileRouteTypes {
     | '/_authenticated/admin/clients/$id/progress'
     | '/_authenticated/admin/clients/$id/schedule'
     | '/_authenticated/admin/crm/contacts/$id'
+    | '/_authenticated/admin/meetings/$sessionId/deck'
     | '/_authenticated/admin/meetings/$sessionId/present'
     | '/_authenticated/admin/meetings/$sessionId/script'
     | '/_authenticated/admin/meetings/by-booking/$ptSessionId'
@@ -4482,6 +4521,7 @@ export interface RootRouteChildren {
   ApiPublicHooksLiftArchiveTickRoute: typeof ApiPublicHooksLiftArchiveTickRoute
   ApiPublicHooksMediaArchiveRoute: typeof ApiPublicHooksMediaArchiveRoute
   ApiPublicHooksMeetChecklistRemindersRoute: typeof ApiPublicHooksMeetChecklistRemindersRoute
+  ApiPublicHooksMeetingSuggestionsTickRoute: typeof ApiPublicHooksMeetingSuggestionsTickRoute
   ApiPublicHooksNutritionImportsTickRoute: typeof ApiPublicHooksNutritionImportsTickRoute
   ApiPublicHooksNutritionPlansTickRoute: typeof ApiPublicHooksNutritionPlansTickRoute
   ApiPublicHooksNutritionRoadmapTickRoute: typeof ApiPublicHooksNutritionRoadmapTickRoute
@@ -5881,6 +5921,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminFinancePaymentsRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
+    '/_authenticated/admin/meetings/': {
+      id: '/_authenticated/admin/meetings/'
+      path: '/meetings'
+      fullPath: '/admin/meetings/'
+      preLoaderRoute: typeof AuthenticatedAdminMeetingsIndexRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
     '/_authenticated/admin/member-plans/': {
       id: '/_authenticated/admin/member-plans/'
       path: '/member-plans'
@@ -6546,6 +6593,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicHooksMeetChecklistRemindersRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/meeting-suggestions-tick': {
+      id: '/api/public/hooks/meeting-suggestions-tick'
+      path: '/api/public/hooks/meeting-suggestions-tick'
+      fullPath: '/api/public/hooks/meeting-suggestions-tick'
+      preLoaderRoute: typeof ApiPublicHooksMeetingSuggestionsTickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/nutrition-imports-tick': {
       id: '/api/public/hooks/nutrition-imports-tick'
       path: '/api/public/hooks/nutrition-imports-tick'
@@ -6866,6 +6920,13 @@ declare module '@tanstack/react-router' {
       path: '/meetings/$sessionId'
       fullPath: '/admin/meetings/$sessionId/'
       preLoaderRoute: typeof AuthenticatedAdminMeetingsSessionIdIndexRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/meetings/$sessionId/deck': {
+      id: '/_authenticated/admin/meetings/$sessionId/deck'
+      path: '/meetings/$sessionId/deck'
+      fullPath: '/admin/meetings/$sessionId/deck'
+      preLoaderRoute: typeof AuthenticatedAdminMeetingsSessionIdDeckRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
     '/_authenticated/admin/meetings/$sessionId/present': {
@@ -7201,6 +7262,7 @@ interface AuthenticatedAdminRouteRouteChildren {
   AuthenticatedAdminCoachesIndexRoute: typeof AuthenticatedAdminCoachesIndexRoute
   AuthenticatedAdminCrmIndexRoute: typeof AuthenticatedAdminCrmIndexRoute
   AuthenticatedAdminEventsIndexRoute: typeof AuthenticatedAdminEventsIndexRoute
+  AuthenticatedAdminMeetingsIndexRoute: typeof AuthenticatedAdminMeetingsIndexRoute
   AuthenticatedAdminMemberPlansIndexRoute: typeof AuthenticatedAdminMemberPlansIndexRoute
   AuthenticatedAdminMembersIndexRoute: typeof AuthenticatedAdminMembersIndexRoute
   AuthenticatedAdminProductsHistoryIndexRoute: typeof AuthenticatedAdminProductsHistoryIndexRoute
@@ -7211,6 +7273,7 @@ interface AuthenticatedAdminRouteRouteChildren {
   AuthenticatedAdminClientProgramsClientIdIntelligenceRoute: typeof AuthenticatedAdminClientProgramsClientIdIntelligenceRoute
   AuthenticatedAdminClientProgramsClientIdNextProgramRoute: typeof AuthenticatedAdminClientProgramsClientIdNextProgramRoute
   AuthenticatedAdminCrmContactsIdRoute: typeof AuthenticatedAdminCrmContactsIdRoute
+  AuthenticatedAdminMeetingsSessionIdDeckRoute: typeof AuthenticatedAdminMeetingsSessionIdDeckRoute
   AuthenticatedAdminMeetingsSessionIdPresentRoute: typeof AuthenticatedAdminMeetingsSessionIdPresentRoute
   AuthenticatedAdminMeetingsSessionIdScriptRoute: typeof AuthenticatedAdminMeetingsSessionIdScriptRoute
   AuthenticatedAdminMeetingsByBookingPtSessionIdRoute: typeof AuthenticatedAdminMeetingsByBookingPtSessionIdRoute
@@ -7379,6 +7442,7 @@ const AuthenticatedAdminRouteRouteChildren: AuthenticatedAdminRouteRouteChildren
     AuthenticatedAdminCoachesIndexRoute: AuthenticatedAdminCoachesIndexRoute,
     AuthenticatedAdminCrmIndexRoute: AuthenticatedAdminCrmIndexRoute,
     AuthenticatedAdminEventsIndexRoute: AuthenticatedAdminEventsIndexRoute,
+    AuthenticatedAdminMeetingsIndexRoute: AuthenticatedAdminMeetingsIndexRoute,
     AuthenticatedAdminMemberPlansIndexRoute:
       AuthenticatedAdminMemberPlansIndexRoute,
     AuthenticatedAdminMembersIndexRoute: AuthenticatedAdminMembersIndexRoute,
@@ -7396,6 +7460,8 @@ const AuthenticatedAdminRouteRouteChildren: AuthenticatedAdminRouteRouteChildren
     AuthenticatedAdminClientProgramsClientIdNextProgramRoute:
       AuthenticatedAdminClientProgramsClientIdNextProgramRoute,
     AuthenticatedAdminCrmContactsIdRoute: AuthenticatedAdminCrmContactsIdRoute,
+    AuthenticatedAdminMeetingsSessionIdDeckRoute:
+      AuthenticatedAdminMeetingsSessionIdDeckRoute,
     AuthenticatedAdminMeetingsSessionIdPresentRoute:
       AuthenticatedAdminMeetingsSessionIdPresentRoute,
     AuthenticatedAdminMeetingsSessionIdScriptRoute:
@@ -7720,6 +7786,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicHooksMediaArchiveRoute: ApiPublicHooksMediaArchiveRoute,
   ApiPublicHooksMeetChecklistRemindersRoute:
     ApiPublicHooksMeetChecklistRemindersRoute,
+  ApiPublicHooksMeetingSuggestionsTickRoute:
+    ApiPublicHooksMeetingSuggestionsTickRoute,
   ApiPublicHooksNutritionImportsTickRoute:
     ApiPublicHooksNutritionImportsTickRoute,
   ApiPublicHooksNutritionPlansTickRoute: ApiPublicHooksNutritionPlansTickRoute,

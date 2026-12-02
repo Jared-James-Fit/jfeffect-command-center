@@ -1,4 +1,4 @@
-import { createFileRoute, Outlet, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { CLIENT_VIEW_HOME } from "@/lib/launch-home";
 import { useEffect, useMemo } from "react";
 import { useAuth } from "@/lib/auth";
@@ -23,12 +23,21 @@ import { TeamPreviewBanner } from "@/components/team-preview-banner";
  */
 const CREW_OWN_BAR = ["/admin/community"] as const;
 
+/**
+ * A meeting's shared screen and the coach's script window: their own full
+ * windows. Nothing of the admin's may float over them (Cleo's panel and its
+ * answer toasts, task pop-ups, the return pill), since the slides window is
+ * the one the coach shares.
+ */
+const SHARED_WINDOW_PATH = /^\/admin\/meetings\/[^/]+\/(present|script)\/?$/;
+
 export const Route = createFileRoute("/_authenticated/admin")({
   component: AdminLayout,
 });
 
 function AdminLayout() {
   const { role, viewOnly, preview, loading } = useAuth();
+  const sharedWindow = useRouterState({ select: (st) => SHARED_WINDOW_PATH.test(st.location.pathname) });
   // Cleo is the admin's, and the finance login's or coaches' only while switched on (Settings → AI & Cleo).
   const cleoOn = useCleoAccess();
   const navigate = useNavigate();
@@ -93,9 +102,9 @@ function AdminLayout() {
       <TeamPreviewBanner />
       {viewOnly && !preview && <ViewOnlyStrip />}
       <Outlet />
-      {!viewOnly && <TaskPopupGate />}
-      <ReturnToDashboardPill />
-      {cleoOn && <SummerAssistant />}
+      {!viewOnly && !sharedWindow && <TaskPopupGate />}
+      {!sharedWindow && <ReturnToDashboardPill />}
+      {cleoOn && !sharedWindow && <SummerAssistant />}
       {/* "View as": why, and confirm-it's-you before edits in a member's account */}
       <PovStartHost />
     </AppShell>

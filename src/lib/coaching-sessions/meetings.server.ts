@@ -11,6 +11,7 @@
 import { isTrainingSessionType } from "@/lib/booking-types";
 import { agendaChanges, mergeAgenda, normalizeAgenda } from "./prepare";
 import { appointmentState, SELF_BOOKED_VIA, type AppointmentState } from "./lifecycle";
+import { methodOf, type MeetingMethod, type PhoneDirection } from "./methods";
 
 type Db = any;
 
@@ -35,6 +36,23 @@ export async function coachUserOf(db: Db, clientId: string): Promise<string | nu
     .eq("id", (c as any).assigned_coach_id)
     .maybeSingle();
   return (coach as any)?.user_id ?? null;
+}
+
+/**
+ * The coach behind a booked call: its host's login (an admin can book a call
+ * hosted by another coach, pt_sessions.host_coach_id), else the client's
+ * assigned coach's (coachUserOf). Null when neither has a login.
+ */
+export async function coachUserOfBooking(db: Db, ptSessionId: string | null | undefined, clientId: string): Promise<string | null> {
+  if (ptSessionId) {
+    const { data: pt } = await db.from("pt_sessions").select("host_coach_id").eq("id", ptSessionId).maybeSingle();
+    const host = (pt as any)?.host_coach_id as string | null | undefined;
+    if (host) {
+      const { data: coach } = await db.from("coaches").select("user_id").eq("id", host).maybeSingle();
+      if ((coach as any)?.user_id) return (coach as any).user_id as string;
+    }
+  }
+  return coachUserOf(db, clientId);
 }
 
 /**
@@ -200,6 +218,10 @@ export async function refreshMeeting(
   const hash = prepHash(prepared.prep);
   const cleoOk = await cleoForUser(sb, s.coach_user_id).catch(() => false);
   let changed: string[] = [];
+  // the coach's presentation follows the plan too, merged in the same write (deck.ts mergeDeck:
+  // their edits stay, an edited slide gets an update to review); only when there's one on file
+  const deckOps = s.deck ? await import("./deck.ops.server") : null;
+  const deckIn = deckOps ? await deckOps.deckInputs(sb, s).catch(() => null) : null;
   // merged into the plan as it is when written (a coach's tap meanwhile is kept, never undone)
   const { writeFresh } = await import("./fresh-write.server");
   const res = await writeFresh(
@@ -244,6 +266,10 @@ export async function refreshMeeting(
             Object.assign(patch, { write_up_status: "queued", attempts: 0 });
         }
       }
+      if (deckOps && deckIn) {
+        const deckPatch = deckOps.mergedDeckPatch(row, patch.agenda ?? row.agenda, patch.event ?? row.event, deckIn, now);
+        if (deckPatch) Object.assign(patch, deckPatch);
+      }
       return patch;
     },
     { first: s },
@@ -281,6 +307,14 @@ export type AppointmentInfo = {
   } | null;
   bookedByClient: boolean;
   sessionType: string | null;
+  /** how it happens (methods.ts `methodOf`: the stored method, else read from the booking) */
+  method: MeetingMethod | null;
+  /** the link to join: its Meet, else the coach's own link (coalesce(meet_link, join_url)) */
+  joinUrl: string | null;
+  /** a phone call's number to dial: the client's when the coach calls, the coach's business phone when they call in */
+  phone: string | null;
+  phoneDirection: PhoneDirection | null;
+  hostCoachId: string | null;
 };
 
 /** The booked call behind a meeting, as both sides see it. */
@@ -293,7 +327,7 @@ export async function appointmentFor(
     db
       .from("pt_sessions")
       .select(
-        "id, title, session_type, starts_at, ends_at, timezone, location, meet_link, status, booked_via, client_confirmed_at, confirmation_requested_at",
+        "id, client_id, title, session_type, starts_at, ends_at, timezone, location, meet_link, join_url, meeting_method, wants_meet, phone_direction, host_coach_id, booking_card_id, status, booked_via, client_confirmed_at, confirmation_requested_at",
       )
       .eq("id", ptSessionId)
       .maybeSingle(),
@@ -307,6 +341,34 @@ export async function appointmentFor(
   if (!p) return null;
   const r = (req ?? [])[0] as any;
   const bookedByClient = SELF_BOOKED_VIA.has(String((p as any).booked_via ?? ""));
+  const call = p as any;
+  // a booking from before the method was stored: its booking type's mode says how it happens
+  let mode: string | null = null;
+  if (!call.meeting_method && !call.wants_meet && !call.meet_link && !call.join_url && call.booking_card_id) {
+    const { data: card } = await db.from("booking_cards").select("location_mode").eq("id", call.booking_card_id).maybeSingle();
+    mode = (card as any)?.location_mode ?? null;
+  }
+  const method = methodOf({ ...call, location_mode: mode });
+  const joinUrl = (call.meet_link as string | null) || (call.join_url as string | null) || null;
+  let phone: string | null = null;
+  let phoneDirection: PhoneDirection | null = null;
+  if (method === "phone") {
+    phoneDirection = call.phone_direction === "client_calls" ? "client_calls" : "coach_calls";
+    try {
+      if (phoneDirection === "coach_calls") {
+        const { data: cl } = await db.from("clients").select("phone").eq("id", call.client_id).maybeSingle();
+        phone = (cl as any)?.phone?.trim() || null;
+      } else if (call.host_coach_id) {
+        const [{ data: st }, { data: co }] = await Promise.all([
+          db.from("coach_meeting_settings").select("business_phone").eq("coach_id", call.host_coach_id).maybeSingle(),
+          db.from("coaches").select("phone").eq("id", call.host_coach_id).maybeSingle(),
+        ]);
+        phone = (st as any)?.business_phone?.trim() || (co as any)?.phone?.trim() || null;
+      }
+    } catch {
+      phone = null;
+    }
+  }
   return {
     ptSessionId: (p as any).id,
     title: (p as any).title || (p as any).session_type || "Call",
@@ -314,7 +376,13 @@ export async function appointmentFor(
     endsAt: (p as any).ends_at ?? null,
     timezone: (p as any).timezone ?? null,
     location: (p as any).location ?? null,
-    meetLink: (p as any).meet_link ?? null,
+    // the link to join (a custom link joins like a Meet does)
+    meetLink: joinUrl,
+    method,
+    joinUrl,
+    phone,
+    phoneDirection,
+    hostCoachId: call.host_coach_id ?? null,
     status: (p as any).status,
     sessionType: (p as any).session_type ?? null,
     state: appointmentState({

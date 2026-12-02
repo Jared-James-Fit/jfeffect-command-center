@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { decideCleoAction, getCleoActions, undoCleoChange } from "@/lib/business-books.functions";
 import { statusLabel, type CleoActionView } from "@/lib/cleo-actions";
+import { MEETING_QUERY_PREFIXES, isMeetingKind } from "@/lib/cleo-meetings";
 
 type CleoActionsData = { actions: CleoActionView[]; approvals: CleoActionView[]; ownerName: string };
 
@@ -93,7 +94,11 @@ export function CleoActionCard({
         if (action.kind === "approve_goal_target" || action.kind === "recover_meeting_goals") {
           await Promise.all([qc.invalidateQueries({ queryKey: ["client-goals"] }), qc.invalidateQueries({ queryKey: ["coaching-meetings"] }), qc.invalidateQueries({ queryKey: ["competition-workspace"] })]);
         }
-        toast.success(r.result ?? "Done", action.link && onOpen ? { action: { label: "Open", onClick: () => onOpen(action.link!.href) } } : undefined);
+        // a meeting prepared or booked, a form sent for one: every screen that shows meetings reads again
+        if (isMeetingKind(action.kind)) await Promise.all(MEETING_QUERY_PREFIXES.map((queryKey) => qc.invalidateQueries({ queryKey: [...queryKey] })));
+        // the work it made (the meeting) once it's done, else where the card pointed
+        const link: { href: string } | null = r.link?.href ? r.link : action.link;
+        toast.success(r.result ?? "Done", link && onOpen ? { action: { label: "Open", onClick: () => onOpen(link.href) } } : undefined);
       }
       else if (r?.status === "failed") toast.error(r.error ?? "That didn't work");
       else if (r?.status === "awaiting_approval") toast.success(`Sent to ${ownerName} for approval`);
