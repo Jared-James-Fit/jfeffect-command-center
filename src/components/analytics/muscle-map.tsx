@@ -277,12 +277,12 @@ export function MuscleMap({
         <div className="flex items-center gap-2">
           <button type="button" className="flex min-h-14 flex-1 items-center gap-3 rounded-xl bg-muted/40 px-3 text-left" onClick={()=>symptomMode?setHistoryOpen(true):setReadinessOpen(true)} data-recovery-open>
             <span className="text-2xl font-semibold tabular-nums">{symptomMode?reports.length:recovering?recovery?.score??"–":read.rows.filter(r=>r.period.total>0).length}{recovering&&!symptomMode&&<span className="text-xs text-muted-foreground"> /100</span>}</span>
-            <span className="min-w-0 flex-1"><span className="block text-sm font-medium">{symptomMode?"Recent symptom reports":recovering?"Estimated readiness":"Muscles trained"}</span><span className="block truncate text-xs text-muted-foreground">{symptomMode?"Last 21 days · confirm current status":!recovering?(start&&end?shortRange(start,end):"Selected training period"):recoveryMap.loading?"Loading…":recovery?.score==null?"Insufficient recent data":recovery.status+(priorities.length?" · "+priorities.length+" priorities":"")}</span></span>
+            <span className="min-w-0 flex-1"><span className="block text-sm font-medium">{symptomMode?"Recent body reports":recovering?"Estimated readiness":"Muscles trained"}</span><span className="block truncate text-xs text-muted-foreground">{symptomMode?"Pain, soreness & tightness · 21 days":!recovering?(start&&end?shortRange(start,end):"Selected training period"):recoveryMap.loading?"Loading…":recovery?.score==null?"Insufficient recent data":recovery.status+(priorities.length?" · "+priorities.length+" priorities":"")}</span></span>
             <ChevronRight className="h-4 w-4 text-muted-foreground"/>
           </button>
           {regionalClientId&&<button type="button" className="grid size-11 shrink-0 place-items-center rounded-xl bg-muted/40" aria-label="Report history" onClick={()=>setHistoryOpen(true)}><History className="h-5 w-5"/></button>}
         </div>
-        <Segmented value={symptomMode?"symptoms":recovering?"recovery":"training"} onChange={switchMode} options={[{key:"recovery",label:"Recovery"},{key:"training",label:"Volume"},{key:"symptoms",label:"Symptoms"}]} label="Body map view" />
+        <Segmented value={symptomMode?"symptoms":recovering?"recovery":"training"} onChange={switchMode} options={[{key:"recovery",label:"Recovery"},{key:"training",label:"Volume"},{key:"symptoms",label:"Pain"}]} label="Body map view" />
         <Sheet open={readinessOpen} onOpenChange={setReadinessOpen}><SheetContent side="bottom" swipeToClose className="max-h-[80dvh] overflow-y-auto rounded-t-2xl p-5">
           <SheetTitle>{recovering?"Recovery priorities":"Training volume"}</SheetTitle><SheetDescription>{recovering?"Estimated readiness from your logs, not a medical assessment.":"Logged muscle exposure in the selected period. Supporting sets use the configured credit."}</SheetDescription>{!recovering?<div className="divide-y divide-border/60">{[...read.rows].filter(r=>r.period.total>0).sort((a,b)=>b.period.total-a.period.total).map(r=><button key={r.muscle} type="button" onClick={()=>{setReadinessOpen(false);pickFromBody(r.muscle);}} className="flex min-h-12 w-full items-center justify-between gap-2 text-left text-sm"><span>{r.muscle}</span><span className="tabular-nums text-muted-foreground">{fmtSets(r.period.total)} credited sets ›</span></button>)}{!read.rows.some(r=>r.period.total>0)&&<p className="text-sm text-muted-foreground">No logged working sets in this period.</p>}</div>:<>
           <div className="text-3xl font-semibold tabular-nums">{recovery?.score??"–"}<span className="text-sm text-muted-foreground"> /100</span></div>
@@ -291,7 +291,7 @@ export function MuscleMap({
           {recovery?.painCapped&&<p className="text-xs text-muted-foreground">Reported pain can cap readiness. Historical reports do not confirm current symptoms.</p>}</>}
         </SheetContent></Sheet>
         <Sheet open={historyOpen} onOpenChange={setHistoryOpen}><SheetContent side="bottom" swipeToClose className="max-h-[85dvh] overflow-y-auto rounded-t-2xl p-5" data-analytics-recovery-reports>
-          <SheetTitle>Symptom history</SheetTitle><SheetDescription>Past reports are not confirmation of current symptoms.</SheetDescription>
+          <SheetTitle>Body report history</SheetTitle><SheetDescription>Past reports are not confirmation of current symptoms.</SheetDescription>
           {regionalClientId&&<InjuryArchive clientId={regionalClientId} inline onPick={r=>{setHistoryOpen(false);setSymptomsOnly(true);recoveryMap.onToggle(true);openReport([r]);}}/>}
         </SheetContent></Sheet>
       </>}
@@ -304,8 +304,8 @@ export function MuscleMap({
       {display==="list"&&recoveryMap&&<button type="button" className="min-h-11 text-sm font-medium" onClick={()=>setDisplay("body")}>Back to body view</button>}
       {display==="body"?<div className="mx-auto w-full max-w-md" data-muscle-workspace>
         <BodyView colorOf={symptomMode?()=>null:recovering?(recoveryMap!.loading?()=>null:recoveryMap!.colorOf):colorOf} picked={picked} onPick={pickFromBody} dark={dark}
-          heightClass={compact?"h-[clamp(240px,36dvh,320px)] md:h-[340px]":"h-[clamp(300px,48dvh,400px)] md:h-[400px]"} compactControls focusAreas={!!recoveryMap} pulsePaused={detailOpen} onRegionPick={regionalResults ? openRegion : undefined} onList={()=>{setDisplay("list");setPicked(null);setSheetOpen(false);}} marks={recovering&&!recoveryMap!.loading?recoveryMap!.marks:undefined}
-          onMarkPick={recovering?(marks)=>{const matches=reports.filter(r=>marks.some(m=>m.region===r.region&&m.site===r.site&&m.side===r.side));if(matches.length){openReport(matches);return true;}return false;}:undefined}/>
+          heightClass={compact?"h-[clamp(240px,36dvh,320px)] md:h-[340px]":"h-[clamp(300px,48dvh,400px)] md:h-[400px]"} compactControls focusAreas={!!recoveryMap} pulsePaused={detailOpen} emphasizeMarks={symptomMode} preferMuscles={recovering&&!symptomMode} onRegionPick={regionalResults ? openRegion : undefined} onList={()=>{setDisplay("list");setPicked(null);setSheetOpen(false);}} marks={recovering&&!recoveryMap!.loading?recoveryMap!.marks:undefined}
+          onMarkPick={symptomMode?(marks)=>{const matches=reports.filter(r=>marks.some(m=>m.region===r.region&&m.site===r.site&&m.side===r.side));if(matches.length){openReport(matches);return true;}return false;}:undefined}/>
         {!recoveryMap&&<p className="text-center text-xs text-muted-foreground">Drag to rotate · Tap for details</p>}
       </div>:recovering?<div className="divide-y divide-border/60">{read.rows.map(r=><button key={r.muscle} type="button" className="flex min-h-11 w-full items-center gap-2 text-left text-sm" onClick={()=>pickFromBody(r.muscle)}><span className="h-2.5 w-2.5 rounded-full" style={{background:recoveryMap!.colorOf(r.muscle)??undefined}}/><span className="flex-1">{r.muscle}</span><span className="text-xs text-muted-foreground">{recoveryMap!.loading?"Loading":RECOVERY_LABEL[recoveryMap!.data.muscles[r.muscle]?.state??"none"]} ›</span></button>)}</div>:<MuscleList read={read} mode={mode} dark={dark} picked={phone?null:picked} onPick={pickFromBody} coached={coached} credit={credit} onExercise={onExercise}/>}
       {regionalResults && start && end && <>
@@ -319,7 +319,7 @@ export function MuscleMap({
         </Sheet>
       </>}
       {recovering?<div className="space-y-2">
-        {recoveryMap!.loading?<p role="status" className="text-xs text-muted-foreground">Loading recovery…</p>:<><Popover><PopoverTrigger asChild><button type="button" className="mx-auto flex min-h-11 items-center gap-2 text-xs text-muted-foreground">{symptomMode?"Symptom key":"Fatigue"}{!symptomMode&&<span className="flex gap-0.5">{RECOVERY_STATES.map(state=><span key={state} className="h-2 w-5 rounded-sm" style={{background:RECOVERY_COLORS[dark?"dark":"light"][state]}}/>)}</span>}<span aria-hidden>ⓘ</span></button></PopoverTrigger><PopoverContent className="w-72 space-y-2 text-xs"><div className="flex flex-wrap justify-center items-center gap-x-3 gap-y-1 text-xs text-muted-foreground" aria-label="Estimated fatigue legend" hidden={symptomMode}>
+        {recoveryMap!.loading?<p role="status" className="text-xs text-muted-foreground">Loading recovery…</p>:<><Popover><PopoverTrigger asChild><button type="button" className="mx-auto flex min-h-11 items-center gap-2 text-xs text-muted-foreground">{symptomMode?"Report key":"Fatigue"}{!symptomMode&&<span className="flex gap-0.5">{RECOVERY_STATES.map(state=><span key={state} className="h-2 w-5 rounded-sm" style={{background:RECOVERY_COLORS[dark?"dark":"light"][state]}}/>)}</span>}<span aria-hidden>ⓘ</span></button></PopoverTrigger><PopoverContent className="w-72 space-y-2 text-xs"><div className="flex flex-wrap justify-center items-center gap-x-3 gap-y-1 text-xs text-muted-foreground" aria-label="Estimated fatigue legend" hidden={symptomMode}>
           {RECOVERY_STATES.map((state,i)=><span key={state} className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm" style={{background:RECOVERY_COLORS[dark?"dark":"light"][state]}}/>{RECOVERY_WORDS[i]}</span>)}
         </div>
         {recoveryMap!.marks.length>0&&<div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">{(["limit","general","reported"] as const).filter(t=>recoveryMap!.marks.some(m=>m.tone===t)).map(t=><span key={t} className="inline-flex items-center gap-1"><span className="h-2.5 w-3 rounded-sm border" style={{borderColor:MARK_COLORS[dark?"dark":"light"][t],background:t==="reported"?"transparent":`repeating-linear-gradient(45deg, ${MARK_COLORS[dark?"dark":"light"][t]} 0 2px, transparent 2px 4px)`}}/>{t==="limit"?"Pain / joint symptoms":t==="general"?"Other symptoms":"Reported soreness / tightness"}</span>)}</div>}
@@ -361,7 +361,7 @@ export function MuscleMap({
           <span aria-hidden className="mx-auto mt-2.5 block h-1 w-10 rounded-full bg-muted-foreground/30"/>
           <SheetTitle className="sr-only">{picked??"Reported symptoms"}</SheetTitle><SheetDescription className="sr-only">{recovering?"Recent recovery and reported symptoms":"Training details for the selected muscle"}</SheetDescription>
           {recovering?<div className="space-y-3 p-5" data-analytics-recovery-muscle>
-            <div className="flex items-center justify-between"><h3 className="text-lg font-semibold">{selectedReports.length?"Injury details":picked??"Reported symptoms"}</h3><button type="button" className="h-11 w-11" aria-label="Close recovery detail" onClick={()=>setSheetOpen(false)}><X className="mx-auto h-4 w-4"/></button></div>
+            <div className="flex items-center justify-between"><h3 className="text-lg font-semibold">{selectedReports.length?"Report details":picked??"Reported symptoms"}</h3><button type="button" className="h-11 w-11" aria-label="Close recovery detail" onClick={()=>setSheetOpen(false)}><X className="mx-auto h-4 w-4"/></button></div>
             {symptomMode&&!selectedReports.length&&!reports.some(r=>picked&&r.muscles.includes(picked))&&<p className="text-sm text-muted-foreground">No recent symptom report linked to this region.</p>}{recoveryMap?.loading?<p>Loading recovery…</p>:recoveryMuscle&&<><p className="text-sm font-medium">{RECOVERY_LABEL[recoveryMuscle.state]}</p><div className="grid grid-cols-2 gap-3"><Stat label="Last trained" value={recoveryMuscle.lastTrained??"No recent log"}/><Stat label="Sets in last 3 days" value={fmtSets(recoveryMuscle.sets72h)}/></div>{recoveryMuscle.mainExercise&&<p className="text-sm text-muted-foreground">Main contributing exercise: {recoveryMuscle.mainExercise}</p>}</>}
             {selectedReports.length>0?<>
               {selectedReports.length>1&&<label className="block text-xs text-muted-foreground">Reported area<select className="mt-1 block min-h-11 w-full rounded-lg border bg-background px-2 text-sm text-foreground" value={selectedReportIndex} onChange={e=>setSelectedReportIndex(Number(e.target.value))}>{selectedReports.map((r,i)=><option key={r.reportId??i} value={i}>{r.label}</option>)}</select></label>}
@@ -568,8 +568,12 @@ export function BodyView({
   onMarkPick,
   onRegionPick,
   pulsePaused = false,
+  emphasizeMarks = false,
+  preferMuscles = false,
 }: {
   pulsePaused?: boolean;
+  emphasizeMarks?: boolean;
+  preferMuscles?: boolean;
   onRegionPick?: (region: TrainingRegion)=>void;
   colorOf: (m: FineMuscle) => string | null;
   picked: FineMuscle | null;
@@ -669,12 +673,12 @@ export function BodyView({
     if (mode3d !== "3d" || !r) return;
     const th = BODY_THEME[dark ? "dark" : "light"];
     const views = (["front", "back", "side"] as ViewKey[]).map((k) =>
-      paintView(k, colorOf, th, picked, undefined, marks ?? [], dark),
+      paintView(k, colorOf, th, picked, undefined, marks ?? [], dark, emphasizeMarks),
     );
     r.setTheme(dark);
     r.setTextures(views as [HTMLCanvasElement, HTMLCanvasElement, HTMLCanvasElement]);
     draw();
-  }, [mode3d, colorOf, picked, dark, draw, marks]);
+  }, [mode3d, colorOf, picked, dark, draw, marks, emphasizeMarks]);
 
   // One visible injury cue, with quiet gaps and no idle GPU loop. The
   // texture is anchored to the body so turning/pinching keeps it on the spot.
@@ -691,7 +695,7 @@ export function BodyView({
       const step=(now:number)=>{
         if(disposed||!visible||document.hidden||media.matches){stop();return;}
         const elapsed=now-start;
-        if(elapsed>=2600){r.setPulse(0);draw();timer=window.setTimeout(run,7600);return;}
+        if(elapsed>=2600){r.setPulse(0);draw();timer=window.setTimeout(run,emphasizeMarks?2400:7600);return;}
         // Two gentle 1.3-second waves, at no more than 30 renders/sec.
         if(now-last>=32){last=now;r.setPulse(Math.pow(Math.sin(Math.PI*elapsed/1300),2)*0.95);draw();}
         frame=requestAnimationFrame(step);
@@ -703,7 +707,7 @@ export function BodyView({
     if(observer)observer.observe(box);else{visible=true;refresh();}
     document.addEventListener("visibilitychange",refresh);media.addEventListener?.("change",refresh);
     return()=>{disposed=true;observer?.disconnect();document.removeEventListener("visibilitychange",refresh);media.removeEventListener?.("change",refresh);stop();};
-  },[mode3d,pulseMark,preview,reduced,pulsePaused,draw]);
+  },[mode3d,pulseMark,preview,reduced,pulsePaused,draw,emphasizeMarks]);
 
   // a first, gentle turn into the three-quarter view (none with reduced motion)
   const animateTo = useCallback(
@@ -842,7 +846,9 @@ export function BodyView({
             : "side";
       const [x, y, z] = hit.p;
       const px=view==="front"?x:view==="back"?400-x:z+205;
-      if(onMarkPick&&marks?.length&&onMarkPick(marksAt(view,px,y,marks)))return;
+      if(onMarkPick&&marks?.length&&onMarkPick(marksAt(view,px,y,marks,18)))return;
+       const muscle=muscleAt(view,px,y);
+       if(preferMuscles&&muscle)return onPick(muscle);
       const region=regionForSite(partAt(atlasView(view,"R").parts.filter(p=>!p.deep),[px,y],4)?.region);
       if(region && onRegionPick){if(focusAreas)focusOn(region);onRegionPick(region);return;}
       const m =
@@ -896,7 +902,7 @@ export function BodyView({
   };
 
   if (mode3d === "2d")
-    return <div><Body2D colorOf={colorOf} picked={picked} onPick={onPick} dark={dark} still={preview} marks={marks} onMarkPick={onMarkPick} onRegionPick={onRegionPick} pulseMark={!preview&&!pulsePaused&&!reduced?pulseMark:null} />{!preview&&(onRegionPick||onList)&&<div className="flex justify-center gap-2"><Popover><PopoverTrigger asChild><button type="button" className="min-h-11 rounded-lg bg-muted/40 px-3 text-sm" aria-label="Navigate anatomy"><PersonStanding className="inline h-4 w-4"/> Regions</button></PopoverTrigger><PopoverContent className="w-44 p-2">{onRegionPick&&REGIONS.map(r=><button type="button" key={r.key} className="min-h-11 w-full text-left text-sm" onClick={()=>onRegionPick(r.key)}>{r.label}</button>)}{onList&&<button type="button" className="min-h-11 w-full text-left text-sm" onClick={onList}>Muscle list</button>}</PopoverContent></Popover></div>}</div>;
+    return <div><Body2D colorOf={colorOf} picked={picked} onPick={onPick} dark={dark} still={preview} marks={marks} onMarkPick={onMarkPick} onRegionPick={onRegionPick} emphasizeMarks={emphasizeMarks} preferMuscles={preferMuscles} pulseMark={!preview&&!pulsePaused&&!reduced?pulseMark:null} />{!preview&&(onRegionPick||onList)&&<div className="flex justify-center gap-2"><Popover><PopoverTrigger asChild><button type="button" className="min-h-11 rounded-lg bg-muted/40 px-3 text-sm" aria-label="Navigate anatomy"><PersonStanding className="inline h-4 w-4"/> Regions</button></PopoverTrigger><PopoverContent className="w-44 p-2">{onRegionPick&&REGIONS.map(r=><button type="button" key={r.key} className="min-h-11 w-full text-left text-sm" onClick={()=>onRegionPick(r.key)}>{r.label}</button>)}{onList&&<button type="button" className="min-h-11 w-full text-left text-sm" onClick={onList}>Muscle list</button>}</PopoverContent></Popover></div>}</div>;
   return (
     <div className={cn("relative",expanded&&"fixed inset-0 z-50 flex flex-col justify-center bg-background p-4")} data-body3d={mode3d} data-body-preview={preview ? "" : undefined}>
       <div
@@ -1003,8 +1009,12 @@ function Body2D({
   onMarkPick,
   onRegionPick,
   pulseMark,
+  emphasizeMarks = false,
+  preferMuscles = false,
 }: {
   pulseMark?: BodyMark | null;
+  emphasizeMarks?: boolean;
+  preferMuscles?: boolean;
   onRegionPick?: (region: TrainingRegion)=>void;
   colorOf: (m: FineMuscle) => string | null;
   picked: FineMuscle | null;
@@ -1019,8 +1029,8 @@ function Body2D({
   const markColors = MARK_COLORS[dark ? "dark" : "light"];
   const hatchId = useId().replace(/:/g, "");
   return (
-    <div className={cn("grid grid-cols-2 gap-2", still && "pointer-events-none")} data-body2d>
-      <style>{`@media(prefers-reduced-motion:no-preference){[data-body2d] [data-pulse-mark]{animation:body-symptom-cue 10.2s ease-in-out infinite}@keyframes body-symptom-cue{0%,12.7%,25.5%,100%{opacity:0}6.4%,19.1%{opacity:.9}}}`}</style>
+    <div className={cn("grid grid-cols-2 gap-2", still && "pointer-events-none")} data-body2d data-symptom-emphasis={emphasizeMarks?"true":undefined}>
+      <style>{`@media(prefers-reduced-motion:no-preference){[data-body2d] [data-pulse-mark]{animation:body-symptom-cue 10.2s ease-in-out infinite}@keyframes body-symptom-cue{0%,12.7%,25.5%,100%{opacity:0}6.4%,19.1%{opacity:.9}}[data-body2d][data-symptom-emphasis="true"] [data-pulse-mark]{animation:body-symptom-cue 5s ease-in-out infinite}}`}</style>
       {(["front", "back"] as const).map((k) => {
         const v = atlasView(k, "R");
         return (
@@ -1030,6 +1040,19 @@ function Body2D({
               className={still ? "h-[150px] w-full" : "h-[340px] w-full"}
               role="img"
               aria-label={`${k === "front" ? "Front" : "Back"} of the body`}
+              onClickCapture={still?undefined:e=>{
+                if(!onMarkPick&&!preferMuscles)return;
+                const matrix=e.currentTarget.getScreenCTM();
+                if(!matrix)return;
+                const point=e.currentTarget.createSVGPoint();
+                point.x=e.clientX;point.y=e.clientY;
+                const {x,y}=point.matrixTransform(matrix.inverse());
+                if(onMarkPick&&marks?.length&&onMarkPick(marksAt(k,x,y,marks,18))){
+                  e.stopPropagation();return;
+                }
+                const muscle=preferMuscles?muscleAt(k,x,y):null;
+                if(muscle){e.stopPropagation();onPick(muscle);}
+              }}
             >
               <path d={v.silhouette} fill={th.skin} />
               <path d={v.head} fill={th.skin} />
@@ -1052,7 +1075,7 @@ function Body2D({
                   );
                 })}
               {onRegionPick && v.parts.filter(p=>!p.deep && regionForSite(p.region)).map(p=><path key={"region-"+p.id} d={p.d} fill="transparent" className="cursor-pointer" onClick={()=>onRegionPick(regionForSite(p.region)!)}><title>{REGIONS.find(r=>r.key===regionForSite(p.region))?.label}</title></path>)}
-              {pulseMark && k === (atlasView("front","R").parts.some(p=>partShowsMark(p,pulseMark,true)&&(!p.deep||p.site===pulseMark.site))?"front":"back") && v.parts.filter(p=>(!p.deep||p.site===pulseMark.site)&&partShowsMark(p,pulseMark,true)).map(p=><path key={"pulse-"+p.id} d={p.d} fill="none" stroke={markColors.limit} strokeWidth={5} opacity={0} pointerEvents="none" data-pulse-mark/>)}
+              {pulseMark && k === (atlasView("front","R").parts.some(p=>partShowsMark(p,pulseMark,true)&&(!p.deep||p.site===pulseMark.site))?"front":"back") && v.parts.filter(p=>(!p.deep||p.site===pulseMark.site)&&partShowsMark(p,pulseMark,true)).map(p=><path key={"pulse-"+p.id} d={p.d} fill="none" stroke={markColors.limit} strokeWidth={emphasizeMarks?8:5} opacity={0} pointerEvents="none" data-pulse-mark/>)}
               {marks?.length ? (
                 <>
                   <defs>
@@ -1066,7 +1089,10 @@ function Body2D({
                     v.parts
                       .filter((p) => (!p.deep || marks.some((m) => m.site === p.site)) && marks.some((m) => m.tone === t && partShowsMark(p, m, true)))
                       .map((p) => (
-                        <path key={`${t}-${p.id}`} d={p.d} fill={`url(#${hatchId}-${t})`} stroke={markColors[t]} strokeWidth={1.8} strokeDasharray={t === "reported" ? "3 2.5" : undefined} pointerEvents={onMarkPick?"visiblePainted":"none"} onClick={onMarkPick?()=>onMarkPick(marks.filter(m=>partShowsMark(p,m,true))):undefined} data-body-mark={t} />
+                        <g key={`${t}-${p.id}`} pointerEvents="none">
+                          {emphasizeMarks&&<path d={p.d} fill={markColors[t]} opacity={t==="reported"?0.18:0.35}/>}
+                          <path d={p.d} fill={`url(#${hatchId}-${t})`} stroke={markColors[t]} strokeWidth={emphasizeMarks?(t==="reported"?3:4):1.8} strokeDasharray={t === "reported" ? "3 2.5" : undefined} data-body-mark={t}/>
+                        </g>
                       )),
                   )}
                 </>
