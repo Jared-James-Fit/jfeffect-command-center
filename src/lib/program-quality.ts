@@ -293,6 +293,10 @@ export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): Qua
   // the change log decides when there is one (a minor edit never restarts the read); else the last change
   const settling = ctx.changeLog ? ctx.changeLog.settling : settlingOf("training", ctx.changedOn ?? null, ctx.today);
   const lightWeek = phase === "deload" || phase === "taper" || phase === "peak";
+  // Generic minimums are not a reason to push an athlete during an active
+  // load-tolerance or recovery concern. Keep explicit safety warnings visible.
+  const recoveryLimited = byId(findings, "warning:pain").length > 0 || harder || ctx.recoveryFlags >= 2;
+  const deferGenericIncreases = lightWeek || recoveryLimited;
 
   // ── Goal alignment ──
   const goalConcerns: CategoryConcern[] = [];
@@ -407,7 +411,7 @@ export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): Qua
         else if (sets > Math.max(24, target * 2)) high.push(`${group} ${sets}`);
         if (g && week.days >= 3 && g.days.size < 2 && style !== "powerlifting") rare.push(group);
       }
-      if (low.length && !lightWeek) {
+      if (low.length && !deferGenericIncreases) {
         s -= Math.min(30, low.length * 8);
         notes.push(`Low weekly sets for ${level === "beginner" ? "a beginner" : `an ${level} lifter`}: ${low.join(", ")}`);
       }
@@ -415,7 +419,7 @@ export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): Qua
         s -= Math.min(30, high.length * 10);
         notes.push(`More weekly sets than most recover from: ${high.join(", ")}`);
       }
-      if (rare.length && level !== "beginner") {
+      if (rare.length && level !== "beginner" && !deferGenericIncreases) {
         s -= Math.min(15, rare.length * 5);
         notes.push(`Trained once a week: ${rare.join(", ")} (twice usually grows more)`);
       }
@@ -426,11 +430,11 @@ export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): Qua
       for (const l of ["squat", "bench", "deadlift"] as Lift[]) {
         const x = compLift(l);
         const want = Math.max(2, Math.round(dose[(l.charAt(0).toUpperCase() + l.slice(1)) as "Squat" | "Bench" | "Deadlift"] * lshare));
-        if (x.sets && x.sets < want * 0.5 && !lightWeek) {
+        if (x.sets && x.sets < want * 0.5 && !deferGenericIncreases) {
           s -= 6;
           notes.push(`${l.charAt(0).toUpperCase() + l.slice(1)} ${x.sets} sets a week (about ${want} for their level)`);
         }
-        if (l !== "deadlift" && x.sets && x.days.size < 2 && week.days >= 3 && style === "powerlifting") {
+        if (l !== "deadlift" && x.sets && x.days.size < 2 && week.days >= 3 && style === "powerlifting" && !deferGenericIncreases) {
           s -= 6;
           notes.push(`${l.charAt(0).toUpperCase() + l.slice(1)} once a week (twice builds the skill faster)`);
         }
@@ -442,6 +446,7 @@ export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): Qua
       s -= Math.min(20, n * 2);
       notes.push(effortless.title);
     }
+    if (recoveryLimited && !lightWeek) notes.push("Generic minimum volume and frequency targets deferred while load tolerance or recovery needs review; keep tolerated productive work and reassess.");
     if (!notes.length)
       notes.push(lightWeek ? `A lighter ${phase === "deload" ? "deload" : phase} week by design (${week.sets} working sets)` : `${week.sets} working sets a week, spread to suit ${level === "beginner" ? "a beginner" : `an ${level} lifter`}`);
     cats.push({ key: "dose", label: "Volume, intensity and frequency", score: clampScore(s), weight: 0.14, notes });
@@ -524,7 +529,7 @@ export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): Qua
       notes.push(`${prog.missing.length} main lift${prog.missing.length === 1 ? " stays" : "s stay"} the same every week with no note on how to progress`);
     }
     const easier = ctx.easier ?? 0;
-    if (ctx.effort && ctx.effort.rated >= 6 && easier / ctx.effort.rated >= 0.4 && !lightWeek) {
+    if (ctx.effort && ctx.effort.rated >= 6 && easier / ctx.effort.rated >= 0.4 && !deferGenericIncreases) {
       s -= 12;
       notes.push(`${easier} of ${ctx.effort.rated} sets at the loads you set ran 2+ RPE under target lately: room to progress the loads faster`);
     }
