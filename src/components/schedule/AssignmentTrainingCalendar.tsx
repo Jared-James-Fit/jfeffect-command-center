@@ -59,7 +59,7 @@ export function AssignmentTrainingCalendar({ clientId, start, onStartChange, blo
     const committed = normalizeCommittedDays(data.client?.committed_training_days);
     const result = planCommittedRealign({
       committed, blocks: shiftedBlocks, weeks, days,
-      instances: data.scheduledInstances ?? [],
+      instances: (data.scheduledInstances ?? []).map(i => ({ ...i, schedule_source: i.schedule_source ?? null })),
       touchedDayIds: new Set(data.completions.filter(c => c.completed_at || c.started_at || c.in_progress_at).map(c => c.day_id)),
       todayISO: todayInTimeZone(data.client?.timezone), role: "coach", includePinned: false,
     });
