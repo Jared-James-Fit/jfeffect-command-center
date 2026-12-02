@@ -55,7 +55,7 @@ export const Route = createFileRoute("/_authenticated/admin/blocks/$blockId")({
   // "Something went wrong loading this page" fallback. Coaches reporting
   // "the block won't open" need the underlying message + a working
   // back-to-clients link — not a bare Try again button.
-  errorComponent: BlockEditorErrorFallback,
+  errorComponent: BlockEditorErrorFallback as unknown as import("@tanstack/react-router").ErrorRouteComponent,
 });
 
 function BlockEditorErrorFallback({ error, reset }: { error: Error; reset: () => void }) {

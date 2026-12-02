@@ -70,8 +70,8 @@
     "@tanstack/query-sync-storage-persister": "^5.101.0",
     "@tanstack/react-query": "^5.83.0",
     "@tanstack/react-query-persist-client": "^5.101.0",
-    "@tanstack/react-router": "^1.170.23",
-    "@tanstack/react-start": "^1.168.60",
+    "@tanstack/react-router": "^1.170.46",
+    "@tanstack/react-start": "1.168.60",
     "@tanstack/router-plugin": "^1.168.27",
     "@tanstack/zod-adapter": "^1.167.0",
     "@types/qrcode": "^1.5.6",
@@ -138,7 +138,9 @@
   },
   "overrides": {
     "tar": "7.5.19",
-    "cross-spawn": "^7.1.0"
+    "cross-spawn": "^7.1.0",
+    "@tanstack/router-core": "1.171.39",
+    "@tanstack/react-router": "1.170.46"
   },
   "pnpm": {
     "overrides": {
