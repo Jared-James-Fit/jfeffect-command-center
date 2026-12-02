@@ -47,6 +47,7 @@ import { meetSummary, useFormReadiness } from "@/components/forms/readiness-view
 import { readinessLine } from "@/lib/form-checklist";
 import { MEET_CHECKLIST_FORM_TYPE, type MeetFacts } from "@/lib/meet-checklist";
 import { answeredQuestions, type FormAnswerRow, type FormQuestionRow } from "@/lib/form-answer-text";
+import { FormMediaStrip, formFileItems } from "@/components/forms/form-media";
 import { DIGESTION_SYMPTOMS, DIGESTION_TIMINGS } from "@/lib/weight-management/digestion";
 import type { CheckinExtra, CheckinPlan } from "@/lib/checkin-coordination/plan";
 import { addPlanSteps } from "@/lib/checkin-coordination/steps";
@@ -1628,7 +1629,11 @@ function SubmittedFormGlance({
       ]);
       if (q.error) throw q.error;
       if (a.error) throw a.error;
+      // its photos and videos, playable right in the card (form-media.tsx)
+      const files = await db.from("nf_files").select("id, question_id, storage_path, original_name, mime_type, created_at").eq("submission_id", submissionId);
+      const labels = new Map(((q.data ?? []) as FormQuestionRow[]).map((x) => [x.id, x.label]));
       return {
+        media: formFileItems((files.data ?? []) as any[], (id) => labels.get(id) ?? "Upload"),
         rows: answeredQuestions((q.data ?? []) as FormQuestionRow[], (a.data ?? []) as FormAnswerRow[]),
         plan: (p.data ?? null) as ChatPlan,
         competition: f.data?.form_type === "competition_strategy",
@@ -1698,7 +1703,7 @@ function SubmittedFormGlance({
           {planLine.tone !== "busy" && <ChevronRight className="h-4 w-4 shrink-0" />}
         </a>
       ) : rows.length === 0 ? (
-        <div className={cn("text-[13px]", FORM_MUTED)}>No answers were filled in.</div>
+        data?.media?.length ? null : <div className={cn("text-[13px]", FORM_MUTED)}>No answers were filled in.</div>
       ) : (
         <dl className="divide-y divide-blue-200/70 border-t border-blue-200/70 dark:divide-blue-400/15 dark:border-blue-400/15" data-card-answers>
           {rows.slice(0, ANSWERS_PREVIEW).map((r) => (
@@ -1712,6 +1717,7 @@ function SubmittedFormGlance({
           )}
         </dl>
       )}
+      {!data?.competition && !planLine && (data?.media?.length ?? 0) > 0 && <FormMediaStrip items={data?.media ?? []} compact />}
     </div>
   );
 }

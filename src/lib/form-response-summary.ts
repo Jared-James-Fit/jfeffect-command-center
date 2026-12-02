@@ -29,7 +29,7 @@ export type QuestionSummary =
   | { kind: "text"; id: string; label: string; answered: number; entries: Array<{ name: string; clientId: string; submissionId: string; at: string; text: string }> };
 
 const CHOICE_TYPES = new Set(["single_choice", "dropdown", "multi_choice"]);
-const SKIP = new Set(["file", "video", "info"]);
+const SKIP = new Set(["file", "video", "image", "info"]);
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
@@ -67,7 +67,7 @@ export function summarizeQuestion(q: SummaryQuestion, responses: SummaryResponse
     };
   }
 
-  if (q.question_type === "number" || q.question_type === "rating") {
+  if (q.question_type === "number" || q.question_type === "rating" || q.question_type === "slider") {
     const values = rows
       .map(({ r, a }) => {
         const raw = a!.value_number ?? a!.value_text;
@@ -80,8 +80,8 @@ export function summarizeQuestion(q: SummaryQuestion, responses: SummaryResponse
     const unitAnswer = rows.find(({ a }) => a!.value_json && typeof a!.value_json === "object" && typeof (a!.value_json as any).unit === "string");
     const unit = (unitAnswer?.a?.value_json as any)?.unit ?? (typeof q.validation?.unit === "string" ? (q.validation.unit as string) : null);
     let scale: ChoiceCount[] | null = null;
-    if (q.question_type === "rating") {
-      const max = Math.max(10, ...nums.map((n) => Math.round(n)));
+    if (q.question_type === "rating" || q.question_type === "slider") {
+      const max = Math.max(q.question_type === "slider" ? Math.round(Number(q.validation?.max) || 10) : 10, ...nums.map((n) => Math.round(n)));
       scale = Array.from({ length: max }, (_, i) => {
         const count = nums.filter((n) => Math.round(n) === i + 1).length;
         return { label: String(i + 1), count, share: values.length ? count / values.length : 0 };
