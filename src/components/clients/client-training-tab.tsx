@@ -591,6 +591,7 @@ function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId
         <EndBlockEarlyDialog
           block={endEarlyFor}
           blocks={blocks}
+          trainingDays={trainingDays}
           open
           onOpenChange={(v) => !v && setEndEarlyFor(null)}
           onDone={() => { setEndEarlyFor(null); refresh(); }}
