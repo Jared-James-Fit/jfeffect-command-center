@@ -299,7 +299,7 @@ BEGIN
        AND tablename IN ('app_settings', 'chat_gifs', 'chat_sounds', 'coach_faqs', 'coaching_packages',
                          'media_activity_events', 'media_campaigns', 'media_content_comments',
                          'media_content_records', 'media_content_review_events', 'media_pages',
-                         'media_performance_entries', 'task_comments', 'task_subtasks', 'cardio_completions')
+                         'media_performance_entries', 'task_comments', 'task_subtasks')
        AND (position(pat IN coalesce(qual, '')) > 0 OR position(pat IN coalesce(with_check, '')) > 0)
   LOOP
     q := replace(p.qual, pat, rep);
@@ -645,12 +645,16 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public'
   ), false)
 $$;
 
-/** Any synthetic account: a test login, an account classed test/demo/sandbox, or a virtual account. */
+/**
+ * Any synthetic account: a test login, an account classed test/sandbox, or a
+ * virtual account. App Review demo accounts (class 'demo') are left out on
+ * purpose: reviewers must be able to use Crew as a member would.
+ */
 CREATE OR REPLACE FUNCTION public.is_synthetic_user(_uid uuid)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public' AS $$
   SELECT _uid IS NOT NULL AND (
     public.is_test_login(_uid)
-    OR EXISTS (SELECT 1 FROM public.account_classifications a WHERE a.user_id = _uid AND a.class IN ('test', 'demo', 'sandbox'))
+    OR EXISTS (SELECT 1 FROM public.account_classifications a WHERE a.user_id = _uid AND a.class IN ('test', 'sandbox'))
     OR EXISTS (SELECT 1 FROM public.virtual_accounts v WHERE v.user_id = _uid))
 $$;
 
@@ -658,7 +662,7 @@ $$;
 CREATE OR REPLACE FUNCTION public.synthetic_user_ids()
 RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public' AS $$
   SELECT t.user_id FROM public.test_accounts t
-  UNION SELECT a.user_id FROM public.account_classifications a WHERE a.class IN ('test', 'demo', 'sandbox')
+  UNION SELECT a.user_id FROM public.account_classifications a WHERE a.class IN ('test', 'sandbox')
   UNION SELECT v.user_id FROM public.virtual_accounts v WHERE v.converted_at IS NOT NULL
 $$;
 
