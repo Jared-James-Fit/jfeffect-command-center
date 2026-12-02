@@ -1,8 +1,8 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  displayBox, filterLibrary, fromLibrary, isAllowedMediaUrl, mergeUnique, parseKlipy,
-  postMediaKind, postMediaUrl, pushHistory, suggestFor, toSent, MEDIA_CATEGORIES, type LibraryRow,
+  displayBox, filterLibrary, fromLibrary, isAllowedMediaUrl, klipyPickRow, mergeUnique, parseKlipy,
+  pushHistory, suggestFor, toSent, MEDIA_CATEGORIES, type LibraryRow,
 } from "@/lib/media/media";
 
 const read = (p: string) => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
@@ -133,23 +133,55 @@ describe("picker helpers", () => {
     expect(displayBox(null, null, 200)).toEqual({ width: 200, height: 200 });
     expect(displayBox(200, 200, 200, "sticker").width).toBeLessThan(200);
   });
-  it("a post's sticker is marked so it draws without a tile", () => {
+  it("a coach's KLIPY pick is a link (never a copy) and the same item as in KLIPY's results", () => {
     const m = parseKlipy({ data: { data: [klipyItem("s")] } }, "sticker").items[0];
-    expect(postMediaUrl(m)).toBe("https://static.klipy.com/ii/s/md.webp#sticker");
-    expect(postMediaKind(postMediaUrl(m))).toBe("sticker");
-    expect(postMediaKind("https://static.klipy.com/a.gif")).toBe("gif");
+    const row = klipyPickRow(m, "Hype");
+    expect(row.media_url).toBe(m.url);
+    expect(row.tags).toEqual(["klipy:s"]);
+    const back = fromLibrary({ id: "x", title: row.title, category: "Hype", tags: row.tags, media_url: row.media_url, media_type: row.media_type, thumb_url: row.thumb_url, kind: "sticker" });
+    expect(back.ref).toBe(m.ref);
+    expect(back.provider).toBe("klipy");
     expect(toSent(m).preview).toBe("https://static.klipy.com/ii/s/sm.webp");
+  });
+  it("sources stay apart: the JF Effect library never includes KLIPY picks, and the reverse", () => {
+    const rows: LibraryRow[] = [
+      { id: "1", title: "a", category: "Hype", tags: [], media_url: "https://media.tenor.com/a.gif", media_type: "image/gif", thumb_url: null },
+      { id: "2", title: "b", category: "Hype", tags: ["klipy:b"], media_url: "https://static.klipy.com/ii/b.gif", media_type: "image/gif", thumb_url: null },
+    ];
+    expect(filterLibrary(rows, "gif", "", null).map((r) => r.id)).toEqual(["1"]);
+    expect(filterLibrary(rows, "gif", "", null, "klipy").map((r) => r.id)).toEqual(["2"]);
   });
 });
 
 describe("wiring", () => {
-  it("the key stays on the server; users go to KLIPY as an opaque hash", () => {
-    const server = read("src/lib/media/media.server.ts");
-    expect(server).toContain('process.env.KLIPY_API_KEY');
-    expect(server).toContain('createHash("sha256")');
-    expect(read("src/lib/media/use-media.ts")).not.toContain("KLIPY_API_KEY");
-    expect(read("src/components/gif-picker.tsx")).not.toContain("api.klipy.com");
+  it("KLIPY is called from the device, never through our server (KLIPY's integration requirement)", () => {
+    expect(existsSync(new URL("../../src/lib/media/media.server.ts", import.meta.url))).toBe(false);
+    const fn = read("src/lib/media/media.functions.ts");
+    expect(fn).not.toContain("api.klipy.com");
+    expect(fn).toContain("process.env.KLIPY_API_KEY");
+    const client = read("src/lib/media/klipy.ts");
+    expect(client).toContain('const KLIPY_BASE = "https://api.klipy.com/api/v1"');
+    expect(client).toContain('crypto.subtle.digest("SHA-256"');
+    expect(client).toContain("/share/");
   });
+  it("KLIPY's results are shown as returned: no merging, re-ranking or removal", () => {
+    const hooks = read("src/lib/media/use-media.ts");
+    expect(hooks).toContain("(live.data?.pages ?? []).flatMap((p) => p.items)");
+    expect(hooks).not.toContain("mergeUnique");
+    expect(read("src/components/gif-picker.tsx")).toContain("key={`${m.ref}-${i}`}");
+  });
+  it("attribution: 'Search KLIPY' in the search box on KLIPY results, Powered by KLIPY shown", () => {
+    const picker = read("src/components/gif-picker.tsx");
+    expect(picker).toContain('live ? "Search KLIPY"');
+    expect(picker).toContain("Powered by KLIPY");
+    expect(read("src/route-pages/_authenticated/admin/chat-gifs.tsx")).toContain('placeholder="Search KLIPY"');
+  });
+  it("links are never altered (no fragments or rewritten URLs on posts)", () => {
+    const attach = read("src/components/community/post-attach.tsx");
+    expect(attach).toContain("a.pickGif(m.url)");
+    expect(attach).not.toContain("#sticker");
+  });
+
   it("one picker everywhere, stickers included", () => {
     for (const f of ["src/components/community/comments-sheet.tsx", "src/components/composer-plus-menu.tsx", "src/components/community/post-attach.tsx", "src/components/community/crew-stories.tsx"]) {
       expect(read(f)).toContain("<GifPicker");
