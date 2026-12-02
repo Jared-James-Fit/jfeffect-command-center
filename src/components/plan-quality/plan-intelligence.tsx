@@ -609,8 +609,12 @@ export function briefAsk(b: OptimizeBriefData, keys: Set<string>): string {
   const q = b.quality;
   const concerns = q.concerns.filter((c) => keys.has(`concern:${c.key}`));
   const opportunities = q.opportunities.filter((o) => keys.has(o.key));
-  if (!concerns.length && !opportunities.length) return reviewAskFrom(b.what, q);
+  if (!concerns.length && !opportunities.length) {
+    if (b.domain === "training" && q.recentApply?.checked && q.recentApply.remaining.length) return `Review the ${b.what} after the last saved edit. Explain why any remaining concern is still flagged, what has actually changed, and what evidence would justify another change. Do not draft a repeated edit without a new, specific reason. Keep safety concerns visible.`;
+    return reviewAskFrom(b.what, q);
+  }
   const ask = optimizeAskFrom(b.what, { ...q, concerns, opportunities }) ?? reviewAskFrom(b.what, q);
+  if (b.domain !== "training") return ask;
   const selected = briefItems(q).filter(i => keys.has(i.key));
   const scope = selected.map((i, n) => { const c = concerns.find(c => `concern:${c.key}` === i.key); return `${n + 1}. ${i.title}${i.detail ? `: ${i.detail}` : ""}${c?.ask ? `\nSpecific check: ${c.ask}` : ""}${i.repeated ? "\nStill flagged after the last saved edit. Review the saved changes and explain the remaining reason or propose a genuinely different correction, not an equivalent edit." : ""}`; }).join("\n");
   // Explicitly distinguish a checked list from an open-ended optimization.
