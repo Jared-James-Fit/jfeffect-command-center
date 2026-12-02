@@ -46,7 +46,7 @@ describe("who may ask for a meeting card", () => {
       expect(routeFor(k, finance), k).toBe("not_allowed");
       expect(CLEO_ACTION_INFO[k].title, k).toMatch(/^[A-Z][a-z]/);
     }
-    expect(availableKinds(finance).sort()).toEqual(["complete_task", "create_task", "record_payment", "send_payment_link"]);
+    expect(availableKinds(finance).sort()).toEqual(["complete_task", "create_task", "record_payment", "send_payment_link", "update_task"]);
     expect(availableKinds(coach)).toEqual(expect.arrayContaining([...MEETING_ACTION_KINDS]));
   });
 
@@ -199,7 +199,7 @@ describe("meeting cards never go through a request-bound server function", () =>
   it("the action server checks the client again on an approval and keeps the work's link", () => {
     const actions = readFileSync("src/lib/cleo-actions.server.ts", "utf8");
     expect(actions).toContain("if (actor.asRequester) await assertRequesterReaches(await service(), actor.userId, await targetClientOf(await service(), kind, p));");
-    expect(actions).toContain("const outcome = await execute(actor, kind, row.params, { actionId: row.id });");
+    expect(actions).toContain("const outcome = await execute(actor, kind, { ...row.params, _action_id: row.id }, { actionId: row.id });");
     expect(actions).toContain("...(made ? { _link: made } : {})");
     expect(readFileSync("src/lib/cleo-verify.server.ts", "utf8")).toContain("verifyMeetingAction(db, kind, p, (meta._made ?? null) as any)");
   });
