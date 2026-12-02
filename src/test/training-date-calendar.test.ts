@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { buildScheduleChips } from "@/lib/schedule-calendar-chips";
-import { blockCoverStart, blockCoverEnd, deriveSchedule, nextEligibleTrainingDate, planSequentialBlockDates } from "@/lib/block-schedule-model";
+import { blockCoverStart, blockCoverEnd, deriveSchedule, nextEligibleTrainingDate, planSequentialBlockDates, planSmartProgramDates, savedBlockDateOverride } from "@/lib/block-schedule-model";
 
 const read = (path: string) => readFileSync(path, "utf8");
 
@@ -28,10 +28,10 @@ describe("contextual training calendar", () => {
     const calendar = read("src/components/schedule/TrainingDateCalendar.tsx");
     const dialog = read("src/components/clients/training-schedule-board.tsx");
     const server = read("src/lib/block-lifecycle.functions.ts");
-    expect(calendar).toContain("b.effective_start ?? blockCoverStart(b)");
-    expect(calendar).toContain("b.effective_end ?? blockCoverEnd(b)");
+    expect(calendar).toContain("blockCoverStart(b)");
+    expect(calendar).toContain("blockCoverEnd(b)");
     expect(dialog).toContain("effectiveEnd < start");
-    expect(dialog).toContain("md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]");
+    expect(dialog).toContain("dateTarget");
     expect(server).toContain("endDate < data.startDate");
     expect(server.indexOf("endDate < data.startDate")).toBeLessThan(server.indexOf("const { error: upErr }"));
   });
@@ -48,7 +48,8 @@ describe("contextual training calendar", () => {
   });
   it("reuses existing colour and workout status semantics", () => {
     const calendar = read("src/components/schedule/TrainingDateCalendar.tsx");
-    expect(calendar).toContain("colorClass(resolveBlockType(b, library).type)");
+    expect(calendar).toContain("const boundaries = spans.flatMap");
+    expect(calendar).not.toContain("s.color.bar");
     expect(calendar).toContain("WorkoutStatusMark");
     expect(calendar).toContain("buildScheduleChips");
     expect(calendar).toContain('w.status !== "done"');
@@ -72,7 +73,7 @@ describe("future program rescheduling", () => {
     const dialog = read("src/components/clients/training-schedule-board.tsx");
     const server = read("src/lib/block-lifecycle.functions.ts");
     expect(tab).toContain("<ChangeProgramDatesDialog");
-    expect(dialog).toContain("planSequentialBlockDates(blocks, start, trainingDays)");
+    expect(dialog).toContain("planSmartProgramDates(blocks, start, { mode, overrides })");
     expect(dialog).toContain("blockIds: blocks.map(b => b.id)");
     expect(server).toContain('rpc("pl_reschedule_future_program"');
     expect(server).toContain("_expected: data.blockIds");
@@ -86,5 +87,29 @@ describe("future program rescheduling", () => {
     expect(sql).toContain("at_home_backup_sessions_v1");
     expect(sql).toContain("core_count>coalesce(cardinality(committed_dates),0)");
     expect(sql).toContain("revoke all on function");
+  });
+});
+
+describe("Monday-first smart scheduling", () => {
+  const blocks = [{id:"a", weeks:4},{id:"b", weeks:4},{id:"c", weeks:4}];
+  it("uses Monday through Sunday independently of workout weekdays", () => {
+    expect(planSmartProgramDates(blocks, "2026-12-01", {mode:"smart"})).toEqual([
+      {blockId:"a",start:"2026-12-07",end:"2027-01-03"},
+      {blockId:"b",start:"2027-01-04",end:"2027-01-31"},
+      {blockId:"c",start:"2027-02-01",end:"2027-02-28"},
+    ]);
+  });
+  it("pauses before a block, preserves length and cascades the remaining dates", () => {
+    const gap={start:"2027-01-04",end:"2027-01-10"};
+    const result=planSmartProgramDates(blocks,"2026-12-07",{mode:"smart",overrides:[{blockId:"b",breakBefore:gap}]});
+    expect(result[1]).toEqual({blockId:"b",start:"2027-01-11",end:"2027-02-07",breakBefore:gap});
+    expect(result[2].start).toBe("2027-02-08");
+  });
+  it("supports exact custom dates and rejects overlap", () => {
+    expect(planSmartProgramDates(blocks,"2026-12-01",{mode:"custom"})[0].start).toBe("2026-12-01");
+    expect(() => planSmartProgramDates(blocks,"2026-12-07",{mode:"smart",overrides:[{blockId:"b",start:"2027-01-01"}]})).toThrow();
+  });
+  it("reads saved vacation / break settings", () => {
+    expect(savedBlockDateOverride({id:"b",block_meta:{training_schedule:{breakBefore:{start:"2027-01-04",end:"2027-01-10"}}}}).breakBefore?.end).toBe("2027-01-10");
   });
 });

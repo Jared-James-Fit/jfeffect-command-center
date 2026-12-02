@@ -39,6 +39,7 @@ export type ScheduleBlockStatus =
 
 export type ScheduleBlockInput = {
   id: string;
+  block_meta?: unknown;
   name?: string | null;
   prep_id?: string | null;
   status?: string | null;
@@ -446,6 +447,48 @@ export function nextEligibleTrainingDate(date: string, trainingDays?: readonly s
     if (parsed && known.has(WEEKDAY_NAMES[parsed.getDay()])) return candidate;
   }
   return date;
+}
+
+/** Block boundaries are independent of the athlete's workout weekdays. */
+export function mondayOnOrAfter(date: string): string {
+  const day = parseLocalDate(date);
+  if (!day) throw new Error("Choose a valid date.");
+  return addDaysISO(date, (8 - day.getDay()) % 7);
+}
+
+export type ProgramBreak = { start: string; end: string };
+export type BlockDateOverride = { blockId: string; start?: string; breakBefore?: ProgramBreak | null };
+export function savedBlockDateOverride(block: Pick<ScheduleBlockInput, "id" | "block_meta">): BlockDateOverride {
+  const meta = block.block_meta as { training_schedule?: { customStart?: string; breakBefore?: ProgramBreak } } | null;
+  const entry = meta?.training_schedule;
+  return { blockId: block.id, ...(entry?.customStart ? { start: entry.customStart } : {}), ...(entry?.breakBefore ? { breakBefore: entry.breakBefore } : {}) };
+}
+
+/** Exact preview for future blocks. A vacation/break is an inclusive range between blocks.
+ * No training is removed; weeks follow the break, and later blocks follow automatically. */
+export function planSmartProgramDates(
+  blocks: readonly Pick<ScheduleBlockInput, "id" | "weeks" | "week_duration_days">[],
+  requestedStart: string,
+  options: { mode: "smart" | "custom"; overrides?: readonly BlockDateOverride[] },
+): { blockId: string; start: string; end: string; breakBefore?: ProgramBreak }[] {
+  const validDate = (date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date) && !!parseLocalDate(date) && addDaysISO(date, 0) === date;
+  if (!validDate(requestedStart)) throw new Error("Choose a valid program start date.");
+  let cursor = requestedStart;
+  return blocks.map((b, i) => {
+    const override = options.overrides?.find(o => o.blockId === b.id);
+    const gap = override?.breakBefore;
+    const weeks = Number(b.weeks), dur = Number(b.week_duration_days ?? 7);
+    if (!Number.isInteger(weeks) || weeks < 1 || dur !== 7) throw new Error("Only complete seven-day training weeks can be scheduled together.");
+    if (gap) {
+      if (!validDate(gap.start) || !validDate(gap.end) || gap.end < gap.start || gap.start < cursor) throw new Error("Vacation / Break must start after the preceding block ends and have valid dates.");
+      cursor = addDaysISO(gap.end, 1);
+    }
+    const start = override?.start || (options.mode === "smart" ? mondayOnOrAfter(cursor) : cursor);
+    if (!validDate(start) || start < cursor) throw new Error("Block dates overlap or start before the break ends.");
+    const end = addDaysISO(start, weeks * dur - 1);
+    cursor = addDaysISO(end, 1);
+    return { blockId: b.id, start, end, ...(gap ? { breakBefore: gap } : {}) };
+  });
 }
 
 /** Sequential date preview. Coverage includes ordinary rest days; next blocks begin on an eligible day. */

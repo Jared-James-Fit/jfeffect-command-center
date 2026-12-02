@@ -1,6 +1,6 @@
 -- Atomic date changes for the unstarted remainder of an assigned program.
 -- Never change history or silently override a manual workout placement.
-create or replace function public.pl_reschedule_future_program(_anchor uuid, _requested date, _expected uuid[])
+create or replace function public.pl_reschedule_future_program(_anchor uuid, _requested date, _expected uuid[], _mode text default 'smart', _overrides jsonb default '[]'::jsonb)
 returns jsonb
 language plpgsql security definer set search_path = public
 as $$
@@ -12,6 +12,10 @@ declare
   cursor_date date := _requested;
   new_start date;
   new_end date;
+  entry jsonb;
+  break_from date;
+  break_to date;
+  schedule_meta jsonb;
   wk public.pl_weeks%rowtype;
   day_row public.pl_days%rowtype;
   week_start date;
@@ -34,6 +38,7 @@ begin
   today := (now() at time zone case when exists(select 1 from pg_timezone_names where name=client_row.timezone) then client_row.timezone else 'UTC' end)::date;
   if coalesce(cardinality(client_row.committed_training_days),0)=0 then raise exception 'Set committed training days before moving the program.'; end if;
   if _requested is null or _requested < today then raise exception 'Choose today or a later date.'; end if;
+  if _mode not in ('smart','custom') or _mode is null or jsonb_typeof(_overrides) is distinct from 'array' then raise exception 'Invalid schedule options.'; end if;
 
   -- Serialize changes to this assignment and use its stable program ordering.
   perform id from public.pl_blocks where prep_id = a.prep_id and client_id = a.client_id order by id for update;
@@ -54,6 +59,7 @@ begin
   ) t where id = _anchor);
   if coalesce(cardinality(ids),0)=0 then raise exception 'No upcoming blocks to move.'; end if;
   if ids is distinct from _expected then raise exception 'Program dates changed. Reopen the calendar and review the updated sequence.'; end if;
+  if exists (select 1 from jsonb_array_elements(_overrides) x where x->>'blockId' is null or not ((x->>'blockId')::uuid=any(ids))) then raise exception 'A custom date is outside this program.'; end if;
 
   perform id from public.pl_weeks where block_id = any(ids) order by id for update;
   select array_agg(d.id) into day_ids from public.pl_days d join public.pl_weeks w on w.id=d.week_id where w.block_id=any(ids);
@@ -78,10 +84,19 @@ begin
     if b.start_date is null or b.start_date < today or coalesce(b.weeks,0)<1 or coalesce(b.week_duration_days,7)<>7 then
       raise exception 'Only dated, unstarted seven-day-week blocks can be moved together.';
     end if;
-    select min(d::date) into new_start from generate_series(cursor_date::timestamp,(cursor_date+6)::timestamp,interval '1 day') d
-      where coalesce(cardinality(client_row.committed_training_days),0)=0
-        or trim(to_char(d,'Day'))=any(client_row.committed_training_days);
-    if new_start is null then raise exception 'Set valid committed training days before moving the program.'; end if;
+    select x into entry from jsonb_array_elements(_overrides) x where x->>'blockId'=b.id::text limit 1;
+    break_from := nullif(entry->'breakBefore'->>'start','')::date;
+    break_to := nullif(entry->'breakBefore'->>'end','')::date;
+    if break_from is not null or break_to is not null then
+      if break_from is null or break_to is null or break_to<break_from or break_from<cursor_date then
+        raise exception 'Vacation / Break must have valid dates after the preceding block.';
+      end if;
+      cursor_date := break_to+1;
+    end if;
+    new_start := coalesce(nullif(entry->>'start','')::date,
+      case when _mode='smart' then cursor_date + ((8-extract(isodow from cursor_date)::integer)%7) else cursor_date end);
+    if new_start<cursor_date then raise exception 'Block dates overlap or start before the break ends.'; end if;
+    schedule_meta := jsonb_strip_nulls(jsonb_build_object('mode',_mode,'customStart',entry->>'start','breakBefore',case when break_from is not null then jsonb_build_object('start',break_from,'end',break_to) end));
     new_end := new_start + b.weeks*7-1;
     if exists(select 1 from public.pl_blocks other where other.client_id=a.client_id and not(other.id=any(ids))
       and other.client_visible is true and not coalesce(other.archived,false)
@@ -91,7 +106,7 @@ begin
     end if;
     -- Use the canonical week/day order. Core sessions consume committed days
     -- before optional recovery sessions, which may use other free dates.
-    update public.pl_blocks set start_date=new_start,end_date=new_end where id=b.id;
+    update public.pl_blocks set start_date=new_start,end_date=new_end,block_meta=jsonb_set(coalesce(block_meta,'{}'::jsonb),'{training_schedule}',schedule_meta,true) where id=b.id;
     for wk in select * from public.pl_weeks where block_id=b.id and not coalesce(archived,false) and deleted_at is null order by week_index loop
       if wk.week_index is null or wk.week_index<1 or wk.week_index>b.weeks then raise exception 'Invalid program week order.'; end if;
       week_start := new_start+(wk.week_index-1)*7;
@@ -126,8 +141,9 @@ begin
     changed := changed+1;
     cursor_date := new_end+1;
   end loop;
+  update public.pl_preps set start_date=(select min(start_date) from public.pl_blocks where prep_id=a.prep_id and not coalesce(archived,false) and client_visible is true), end_date=(select max(end_date) from public.pl_blocks where prep_id=a.prep_id and not coalesce(archived,false) and client_visible is true) where id=a.prep_id and client_id=a.client_id;
   return jsonb_build_object('blocks',result,'changed',changed,'clientId',a.client_id);
 end;
 $$;
-revoke all on function public.pl_reschedule_future_program(uuid,date,uuid[]) from public, anon;
-grant execute on function public.pl_reschedule_future_program(uuid,date,uuid[]) to authenticated;
+revoke all on function public.pl_reschedule_future_program(uuid,date,uuid[],text,jsonb) from public, anon;
+grant execute on function public.pl_reschedule_future_program(uuid,date,uuid[],text,jsonb) to authenticated;
