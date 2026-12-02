@@ -262,7 +262,7 @@ export async function clientIntelText(sb: any, x: ClientIntelInput, focus: Intel
       .map((d) => ({ minutes: d.minutes, kind: durationKindOf(d) }));
     const planned = sessions.map((c) => Number(c.estimated_duration_min)).filter((n) => n > 0).sort((a, b) => a - b);
     const lines = sessionLengthFacts(reads, limit, planned.length ? planned[planned.length >> 1] : null);
-    out.push(`SESSION LENGTH (measured = a confirmed time or the session clock; reconstructed = from logged set times; estimates are never counted):\n${lines.join("\n")}`);
+    out.push(`WORKOUT DURATION (excludes additional cardio; measured = a confirmed time or the session clock; reconstructed = from logged set times; estimates are never counted):\n${lines.join("\n")}`);
   } catch {
     /* optional */
   }
