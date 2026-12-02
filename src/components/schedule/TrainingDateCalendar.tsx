@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { WorkoutStatusMark } from "@/components/workouts/workout-status-mark";
 import { buildScheduleChips } from "@/lib/schedule-calendar-chips";
 import { coachMark, coachStatus, STATUS_WORD, workoutName } from "@/lib/coach-schedule";
-import { addDaysISO, blockCoverEnd, blockCoverStart, formatRange, todayISO, type ScheduleBlock } from "@/lib/block-schedule-model";
+import { addDaysISO, blockCoverEnd, blockCoverStart, formatRange, todayISO, nextEligibleTrainingDate, type ScheduleBlock } from "@/lib/block-schedule-model";
 import { useClientTrainingSchedule } from "@/lib/use-client-training-schedule";
 import { getClientSchedule } from "@/lib/schedule-bulk.functions";
 import { colorClass, resolveBlockType } from "@/lib/block-types";
@@ -22,7 +22,7 @@ type Props = {
   selected: string;
   onSelect: (date: string) => void;
   editing?: { blockId: string; start: string; end: string };
-  incoming?: { blockIds: readonly string[]; start: string; programName?: string | null; generated?: boolean };
+  incoming?: { blockIds: readonly string[]; start: string; programName?: string | null; generated?: boolean; sequential?: boolean };
   onAdd?: (date: string) => void;
   onMove?: (target: TrainingCalendarTarget) => void;
 };
@@ -54,16 +54,16 @@ export function TrainingDateCalendar({ clientId, selected, onSelect, editing, in
     const weeks = (data.weeks ?? []).filter((w: any) => incomingIds.has(w.block_id) && !w.archived && !w.deleted_at);
     const weekIds = new Set(weeks.map((w: any) => w.id));
     const days = (data.days ?? []).filter((d: any) => weekIds.has(d.week_id) && !d.archived && !d.deleted_at);
+    const committed = normalizeCommittedDays(data.client?.committed_training_days);
     const shifted = plannedBlocks.map(b => {
       const dur = incoming.generated ? 7 : Number(b.week_duration_days ?? 7) || 7;
       const count = incoming.generated ? Math.max(1, weeks.filter((w: any) => w.block_id === b.id).length) : Math.max(1, Number(b.weeks ?? 1));
-      const start = cursor;
+      const start = incoming.sequential ? nextEligibleTrainingDate(cursor, committed) : cursor;
       const end = addDaysISO(start, count * dur - 1);
       cursor = addDaysISO(end, 1);
       spans.push({ block: b, start, end, color: colorClass(resolveBlockType(b, library).type), preview: true });
       return { id: b.id, start_date: start, week_duration_days: dur };
     });
-    const committed = normalizeCommittedDays(data.client?.committed_training_days);
     const instances = data.scheduledInstances ?? [];
     const result = planCommittedRealign({ committed, blocks: shifted, weeks, days, instances, touchedDayIds: new Set<string>((data.completions ?? []).filter((c: any) => c.completed_at || c.started_at || c.in_progress_at).map((c: any) => c.day_id)), todayISO: todayInTimeZone(data.client?.timezone), role: "coach", includePinned: false });
     const moves = new Map(result.moves.map(m => [m.dayId, m.next]));
