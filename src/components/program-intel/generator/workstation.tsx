@@ -501,6 +501,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
               {activeGenerate?.status === "ready" && (
                 <DraftView
                   job={activeGenerate}
+                  records={records.data}
                   today={intel.ctx.today}
                   busy={busy}
                   onInspect={canInspect ? () => setInspecting(activeGenerate) : undefined}
