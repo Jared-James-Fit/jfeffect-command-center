@@ -673,3 +673,53 @@ describe("Grandfathered prices change only with consent (Nov 24 2026)", () => {
     expect((await S.previewChange(db, state, "free")).agreement).toBeNull();
   });
 });
+
+describe("paid access ends → the automatic move to Free (entitlements.server.ts)", () => {
+  const cancelledSale = (subId: string) => sale(subId, { payment_status: "Cancelled", service_status: "Cancelled", stripe_subscription_status: "canceled", last_payment_update_at: new Date(NOW).toISOString() });
+  const settings = { id: "set-1", key: "access_auto_free", value: JSON.stringify({ enabled: true, grace_days: 3, since: "2026-11-01" }) };
+
+  it("schedules it after the grace days, tells the coach first, then moves them on its day keeping everything", async () => {
+    const sub = stripe.subscribe("cus_dev", "price_comp", 3);
+    const db = seed({ clients: [coached()], sales: [cancelledSale(sub.id)], enrollments: [enrolled()] });
+    db.rows("app_settings").push(settings);
+    stripe.subs[sub.id].status = "canceled";
+    await S.onPlanSubscriptionDeleted(db, stripe.subs[sub.id]);
+    const auto = db.rows("plan_changes").find((r) => r.source === "system");
+    expect(auto).toMatchObject({ kind: "end", status: "scheduled", to_family: "free" });
+    expect(String(auto!.effective_at).slice(0, 10)).toBe("2026-11-26");
+    expect(client(db).service_tier).toBe("coaching"); // nothing moves before its day
+    expect(pushes.every((p) => p.uid === "owner-user")).toBe(true); // the client hears only when it happens
+
+    vi.setSystemTime(NOW + 4 * DAY);
+    await S.runPlanChangesTick(db);
+    expect(change(db, auto!.id).status).toBe("applied");
+    expect(client(db)).toMatchObject({ service_tier: "self_serve", status: "Member", assigned_coach_id: null });
+    expect(db.rows("app_members")[0]).toMatchObject({ subscription_status: "Free" });
+    expect(db.rows("client_access_events").map((e) => e.kind)).toEqual(["auto_free_scheduled", "auto_free_applied"]);
+    expect(pushes.some((p) => p.uid === "u-dev" && /free app/.test(p.title))).toBe(true);
+  });
+
+  it("a renewal before its day keeps coaching: it's read again then", async () => {
+    const sub = stripe.subscribe("cus_dev", "price_comp", 3);
+    const db = seed({ clients: [coached()], sales: [cancelledSale(sub.id)], enrollments: [enrolled()] });
+    db.rows("app_settings").push(settings);
+    await S.onPlanSubscriptionDeleted(db, { ...stripe.subs[sub.id], status: "canceled" });
+    const auto = db.rows("plan_changes").find((r) => r.source === "system")!;
+    db.rows("purchase_records").push(sale("sub_new", { id: "sale-renew", payment_status: "Active Subscription" }));
+    vi.setSystemTime(NOW + 4 * DAY);
+    await S.runPlanChangesTick(db);
+    expect(change(db, auto.id)).toMatchObject({ status: "cancelled" });
+    expect(change(db, auto.id).note).toMatch(/still covers coaching/);
+    expect(client(db).service_tier).toBe("coaching");
+  });
+
+  it("the admin's override wins: nothing is scheduled while access is kept", async () => {
+    const sub = stripe.subscribe("cus_dev", "price_comp", 3);
+    const db = seed({ clients: [coached()], sales: [cancelledSale(sub.id)], enrollments: [enrolled()] });
+    db.rows("app_settings").push(settings);
+    db.rows("client_access_overrides").push({ id: "ov-1", client_id: "c-dev", mode: "keep_access", reason: "renewing", ends_on: null, created_at: "2026-11-20T00:00:00Z", revoked_at: null });
+    await S.onPlanSubscriptionDeleted(db, { ...stripe.subs[sub.id], status: "canceled" });
+    expect(db.rows("plan_changes").some((r) => r.source === "system")).toBe(false);
+    expect(client(db).service_tier).toBe("coaching");
+  });
+});

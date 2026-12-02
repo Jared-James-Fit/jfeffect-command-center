@@ -173,6 +173,15 @@ export async function clientIntelText(sb: any, x: ClientIntelInput, focus: Intel
     }
   }
   out.push(`CONFIRMED FACTS:\n${facts.join("\n")}`);
+  // what they bought decides what the coach does for them (entitlements.ts): never propose work outside it
+  try {
+    const { loadEntitlements } = await import("@/lib/entitlements/entitlements.server");
+    const { servicesForAi } = await import("@/lib/entitlements/entitlements");
+    const ent = await loadEntitlements(sb, clientId);
+    if (ent) out.push(servicesForAi(ent));
+  } catch {
+    /* the services section is optional */
+  }
   if (life) out.push(life);
 
   // Coach instructions
