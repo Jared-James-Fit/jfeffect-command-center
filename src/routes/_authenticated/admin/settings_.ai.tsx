@@ -50,6 +50,7 @@ const TASK_LABEL: Record<string, string> = {
   athlete_intel: "Athlete information: reading uploaded logs, programs, PDFs, photos and coach notes into checked facts for meet preparation",
   session_brief: "Meeting prep: Cleo's short brief before a client call, organized from what's on file (never a new fact)",
   session_analysis: "Meeting notes and transcripts: what was agreed, floated and committed to, with recommendations you decide on in your own editors",
+  session_slide: "Meeting presentations: one slide rewritten on your tap, from what the slide already shows (never a new number), as a draft you accept",
   support_answer: "JF Effect Support: Cleo's first answer to an app or account question from the help answers, or a hand-off to you (members and clients)",
 };
 

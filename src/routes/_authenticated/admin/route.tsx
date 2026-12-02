@@ -104,7 +104,7 @@ function AdminLayout() {
       <Outlet />
       {!viewOnly && !sharedWindow && <TaskPopupGate />}
       {!sharedWindow && <ReturnToDashboardPill />}
-      {cleoOn && !sharedWindow && <SummerAssistant />}
+      {!sharedWindow && <>{cleoOn && <SummerAssistant />}</>}
       {/* "View as": why, and confirm-it's-you before edits in a member's account */}
       <PovStartHost />
     </AppShell>

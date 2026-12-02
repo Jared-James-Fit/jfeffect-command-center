@@ -6984,12 +6984,17 @@ export type Database = {
       }
       cleo_actions: {
         Row: {
+          auto_run: boolean
+          before: Json | null
+          changes: Json | null
+          client_id: string | null
           created_at: string
           decided_at: string | null
           decided_by: string | null
           done_at: string | null
           error: string | null
           executed_as: string | null
+          fingerprint: string | null
           id: string
           kind: string
           message_id: string | null
@@ -6997,18 +7002,32 @@ export type Database = {
           permission: string
           requested_by: string
           result: string | null
+          risk: string | null
+          stage: string | null
+          started_at: string | null
           status: string
+          steps: Json | null
           summary: string
+          undo: Json | null
+          undone_at: string | null
+          undone_by: string | null
           updated_at: string
+          verification: Json | null
+          verified_at: string | null
         }
         ComputedFields: never
         Insert: {
+          auto_run?: boolean
+          before?: Json | null
+          changes?: Json | null
+          client_id?: string | null
           created_at?: string
           decided_at?: string | null
           decided_by?: string | null
           done_at?: string | null
           error?: string | null
           executed_as?: string | null
+          fingerprint?: string | null
           id?: string
           kind: string
           message_id?: string | null
@@ -7016,17 +7035,31 @@ export type Database = {
           permission: string
           requested_by: string
           result?: string | null
+          risk?: string | null
+          stage?: string | null
+          started_at?: string | null
           status?: string
+          steps?: Json | null
           summary: string
+          undo?: Json | null
+          undone_at?: string | null
+          undone_by?: string | null
           updated_at?: string
+          verification?: Json | null
+          verified_at?: string | null
         }
         Update: {
+          auto_run?: boolean
+          before?: Json | null
+          changes?: Json | null
+          client_id?: string | null
           created_at?: string
           decided_at?: string | null
           decided_by?: string | null
           done_at?: string | null
           error?: string | null
           executed_as?: string | null
+          fingerprint?: string | null
           id?: string
           kind?: string
           message_id?: string | null
@@ -7034,9 +7067,18 @@ export type Database = {
           permission?: string
           requested_by?: string
           result?: string | null
+          risk?: string | null
+          stage?: string | null
+          started_at?: string | null
           status?: string
+          steps?: Json | null
           summary?: string
+          undo?: Json | null
+          undone_at?: string | null
+          undone_by?: string | null
           updated_at?: string
+          verification?: Json | null
+          verified_at?: string | null
         }
         Relationships: [
           {

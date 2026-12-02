@@ -566,7 +566,7 @@ export async function verifyMeetingAction(db: any, kind: MeetingActionKind, p: a
     }
     case "book_meeting": {
       const ptId = made?.pt_session_id ?? null;
-      const pt = ptId ? ((await db.from("pt_sessions").select("id, client_id, status, host_coach_id, date, start_time").eq("id", ptId).maybeSingle()).data as any) : null;
+      const pt = ptId ? ((await db.from("pt_sessions").select("id, client_id, status, host_coach_id").eq("id", ptId).maybeSingle()).data as any) : null;
       const booked = !!pt && pt.client_id === p.client_id && pt.status === "Scheduled";
       const checks: MeetingCheck[] = [
         { label: `Booked ${p.date} ${p.time}`, ok: booked, detail: booked ? null : "The booking wasn't found after making it." },

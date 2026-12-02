@@ -261,7 +261,9 @@ export async function refreshMeeting(
             row.write_up_status !== "running" &&
             row.write_up_status !== "queued" &&
             Date.now() - last > 12 * 3_600_000 &&
-            cleoOk
+            cleoOk &&
+            // a suggested meeting built ahead that nobody has opened yet costs no Cleo call until a coach takes it up
+            !(row.auto_prepared && row.suggestion_id && !row.coach_reviewed_at)
           )
             Object.assign(patch, { write_up_status: "queued", attempts: 0 });
         }

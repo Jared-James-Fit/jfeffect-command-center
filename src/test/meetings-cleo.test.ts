@@ -200,7 +200,8 @@ describe("meeting cards never go through a request-bound server function", () =>
     const actions = readFileSync("src/lib/cleo-actions.server.ts", "utf8");
     expect(actions).toContain("if (actor.asRequester) await assertRequesterReaches(await service(), actor.userId, await targetClientOf(await service(), kind, p));");
     expect(actions).toContain("const outcome = await execute(actor, kind, row.params, { actionId: row.id });");
-    expect(actions).toContain("params: { ...(row.params ?? {}), _link: made }");
+    expect(actions).toContain("...(made ? { _link: made } : {})");
+    expect(readFileSync("src/lib/cleo-verify.server.ts", "utf8")).toContain("verifyMeetingAction(db, kind, p, (meta._made ?? null) as any)");
   });
   it("Cleo is told the order and never to claim a booking before it's read back", async () => {
     const { summerSystemPrompt } = await import("@/lib/summer-context");
