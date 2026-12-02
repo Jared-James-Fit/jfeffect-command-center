@@ -130,6 +130,17 @@ describe("Home-gym athlete (4-day strength + hypertrophy, the real test case)", 
     expect(b.text).toContain("Load references (latest sets of each exercise)");
     expect(b.text).toContain("Patterns across programs");
   });
+  it("the compact editor keeps symptom-related older workouts and does not repeat older raw logs", () => {
+    const day = intel.history.days.find(d => d.date && d.date < "2026-10-01" && d.date >= "2026-09-01" && d.status === "completed")!;
+    expect(day).toBeDefined();
+    const withPain = { ...intel, ctx: { ...intel.ctx, injuries: { ...intel.ctx.injuries,
+      painReports: [...intel.ctx.injuries.painReports, { date: day.date!, area: "Shoulder", level: 4, note: "test report" }] } } };
+    const b = buildBrief(withPain, { setup: s, edited: [], conflicts: [], redistribution: null, budgetChars: 170_000, compactPreviousLog: true });
+    expect(b.text).toContain(`· ${day.date} · COMPLETED`);
+    expect(b.sections.find(x => x.key === "log")?.detail).toBe("summary");
+    expect(b.sections.some(x => x.key === "earlier")).toBe(false);
+    expect(b.text).toContain("Missing detail is not evidence of tolerance");
+  });
   it("a strategy-only history target summarizes older logs without changing recent logs or notes", () => {
     const args = { setup: s, edited: [], conflicts: [], redistribution: null };
     const full = buildBrief(intel, args);
