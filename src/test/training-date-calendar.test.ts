@@ -64,3 +64,27 @@ describe("contextual training calendar", () => {
     expect(sheet).toContain("b.client_visible !== false");
   });
 });
+
+
+describe("future program rescheduling", () => {
+  it("previews the exact ordered assignment and calls the atomic mutation", () => {
+    const tab = read("src/components/clients/client-training-tab.tsx");
+    const dialog = read("src/components/clients/training-schedule-board.tsx");
+    const server = read("src/lib/block-lifecycle.functions.ts");
+    expect(tab).toContain("<ChangeProgramDatesDialog");
+    expect(dialog).toContain("planSequentialBlockDates(blocks, start, trainingDays)");
+    expect(dialog).toContain("blockIds: blocks.map(b => b.id)");
+    expect(server).toContain('rpc("pl_reschedule_future_program"');
+    expect(server).toContain("_expected: data.blockIds");
+  });
+  it("enforces server-side authorization, history protection, and reviewed scope", () => {
+    const sql = read("supabase/migrations/20270221090000_reschedule_future_program.sql");
+    expect(sql).toContain("program_intel_can_coach(auth.uid(), a.client_id)");
+    expect(sql).toContain("ids is distinct from _expected");
+    expect(sql).toContain("started_at is not null or in_progress_at is not null or completed_at is not null");
+    expect(sql).toContain("schedule_source='manual'");
+    expect(sql).toContain("at_home_backup_sessions_v1");
+    expect(sql).toContain("core_count>coalesce(cardinality(committed_dates),0)");
+    expect(sql).toContain("revoke all on function");
+  });
+});
