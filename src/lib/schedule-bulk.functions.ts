@@ -39,7 +39,7 @@ export async function resolveActorAccess(
   const { supabase, userId } = ctx;
   const { data: client } = await supabase
     .from("clients")
-    .select("id, user_id, schedule_locked, assigned_coach_id, full_name, timezone")
+    .select("id, user_id, schedule_locked, assigned_coach_id, full_name, timezone, committed_training_days")
     .eq("id", clientId)
     .maybeSingle();
   if (!client) throw new Error("Client not found.");
