@@ -208,6 +208,74 @@ retention date. The 5-minute `appointment-reminders` tick runs
 - **Recordings finish.** A part waiting on the client's AI permission is re-checked every 10 minutes (no model call); a part cut off on its last try is failed; audio that never became a transcript goes when its retention runs out (`coaching_audio_due()`), and the Execute stage offers the transcript upload instead.
 - **Small guards.** A reading whose transcript is deleted keeps nothing; the questions' send is claimed before it goes (no double send) and carries this send's wording; Undo of a memory only touches that client's rows; a meeting links only to its own client's booking; the background queries filter training sessions before their limit; the day-before message uses the client's own clock.
 
+## Calls & Meetings (Dec 2026)
+
+One workspace, `/admin/meetings` (Calendar → Calls & Meetings), over the same
+`coaching_sessions` record: Book meeting, Create presentation and Log past
+meeting at the top, then Suggested · Upcoming · Presentations · History (and
+Needs logging). Presentations, bookings and forms each work on their own and
+all attach to the one meeting row; nothing makes a second meeting for a
+booking. Migration `20271208090000_calls_and_meetings.sql`; database tests in
+`supabase/tests/calls-meetings`.
+
+- **Suggested meetings** (`meeting_suggestions`, suggestions.ts pure and
+  tested, suggestions.server.ts): the `meeting-suggestions-tick` hook (pg_cron
+  hourly) reads every coaching client's facts in batches and keeps at most one
+  open suggestion per client (concern, follow-up from a done meeting,
+  competition plan / final prep, handling, onboarding, included calls about to
+  lapse, program ending, nutrition review, cadence), each with its purpose,
+  reasons with evidence, length, window, a suggested form and its reason. It
+  stays quiet while a call is booked in the next 14 days, a meeting happened in
+  the last 10 or the coach already has one open; meet week is concerns only;
+  service shapes it (nutrition-only never raises training, handling-only gets
+  only the game-day plan); 6 open per coach at most; a dismissed fingerprint
+  stays quiet 30 days. Up to 3 a run get a deterministic pre-built meeting
+  (`write_up` none: no Cleo call until a coach takes it up), cancelled again if
+  nobody touched it once the suggestion goes. Nothing is booked or sent: the
+  coach reviews, prepares, books, sends the form, snoozes or dismisses.
+- **Presentations** (deck.ts pure and tested, deck.ops.server.ts,
+  `/admin/meetings/$id/deck`): `coaching_sessions.deck` is the slides, built
+  lazily from the plan by purpose template (check-in, progress review,
+  competition prep, game day, onboarding, program review, nutrition review,
+  blank) and stored on the first edit. The editor is a slide rail (drag to
+  reorder), the slide, and an inspector (layout, points, client data, form
+  answers, stats, images and video links, decisions, actions, questions,
+  private speaker notes, hide), with undo / redo and an autosaving op queue. A
+  refresh merges (`mergeDeck`): a slide the coach edited gets "updates
+  available" (Apply / Keep mine), never an overwrite. Ask Cleo to rewrite a
+  slide (route `session_slide`, OpenAI key only, the client's AI consent,
+  numbers checked against the slide) makes a draft to accept. The present
+  window only ever receives `athleteDeck` (shown, shared content); notes,
+  hidden slides, drafts and private answers never leave the coach's screen,
+  and the window syncs by slide id over `presentChannel`.
+- **Forms** (`coaching_session_forms`, meeting-forms.ts, forms.ops.server.ts):
+  a meeting's forms (sent for it, or prior answers / weekly check-ins linked)
+  with Not started / In progress / Submitted / Reviewed from the link's own
+  `sent_at`, never the shared assignment. A submission marks its open link
+  (database trigger) and wakes the plan; answers arriving after the plan was
+  made show as "New answers" and slides get updates, never a silent change.
+  One push to the meeting's coach (`meeting_form_answered`), optional reminders
+  (one push 26 to 3 hours before, `runMeetingFormReminders`). Answers stay
+  coach-only unless the coach puts them on a slide.
+- **Booking** (methods.ts pure and tested, booking.ops.server.ts,
+  `coach_meeting_settings`): each coach's own method (Google Meet by default,
+  phone, in person, custom link), lengths, business phone and who calls, hours,
+  buffer, time zone and reminders. `bookMeeting` is server-side and idempotent
+  (slot claim + key): a General Call with no credit, `pt_sessions.host_coach_id`
+  / `meeting_method` / `join_url` / `phone_direction` set, the meeting
+  prepared or attached, the suggestion marked booked, the form sent, and every
+  result read back (`verified`). A Meet is made only through the host's own
+  authorized Google, or the workspace connector when the host is the business
+  owner (`meetHostCheck`, `syncRoute`); otherwise it's refused with the reason,
+  never quietly made in the owner's account. Moving or cancelling the booking
+  moves or cancels its meeting (`pt_sessions_meeting_follow`).
+- **Cleo**: the `meetings` lookup (done, upcoming, suggested, detail, booking)
+  and four cards (`prepare_meeting`, `book_meeting`, `send_meeting_form`,
+  `link_booking_to_meeting`) run through the same operations as the buttons, as
+  the person who asked, and are read back twice (by the card and by
+  `verifyMeetingAction`) before they're called done, with an Open link to the
+  meeting.
+
 ## Where an approved change goes
 
 Training, nutrition and cardio: words in that tab's own Cleo dock
