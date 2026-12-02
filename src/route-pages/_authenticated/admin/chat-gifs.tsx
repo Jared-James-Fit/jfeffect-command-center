@@ -109,7 +109,10 @@ export function ChatGifsPage({ embedded = false }: { embedded?: boolean } = {}) 
       toast.error("Add a title and an https:// media link");
       return;
     }
+    // its shape, so bubbles and comments draw it without bars
+    const size = await measure(editing.media_url.trim());
     const payload: Partial<ChatGif> = {
+      ...(size ? { width: size.w, height: size.h } : {}),
       title: editing.title.trim(),
       category: editing.category,
       tags: editing.tags.split(",").map((t) => t.trim()).filter(Boolean),
@@ -181,7 +184,7 @@ export function ChatGifsPage({ embedded = false }: { embedded?: boolean } = {}) 
               <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search title, category, tag" className="h-9 pl-9" />
             </div>
             <Select value={kind} onValueChange={(v) => setKind(v as KindFilter)}>
-              <SelectTrigger className="h-9 w-32"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="h-9 w-40"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">GIFs & stickers</SelectItem>
                 <SelectItem value="gif">GIFs</SelectItem>
@@ -189,7 +192,7 @@ export function ChatGifsPage({ embedded = false }: { embedded?: boolean } = {}) 
               </SelectContent>
             </Select>
             <Select value={state} onValueChange={(v) => setState(v as StateFilter)}>
-              <SelectTrigger className="h-9 w-32"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="h-9 w-36"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="live">In the picker</SelectItem>
                 <SelectItem value="featured">Featured</SelectItem>
@@ -357,6 +360,19 @@ export function ChatGifsPage({ embedded = false }: { embedded?: boolean } = {}) 
       </Dialog>
     </div>
   );
+}
+
+/** A picture's own size (null for a video or a link that won't load). */
+function measure(url: string): Promise<{ w: number; h: number } | null> {
+  return new Promise((res) => {
+    if (typeof Image === "undefined") return res(null);
+    const im = new Image();
+    const t = setTimeout(() => res(null), 8000);
+    im.onload = () => { clearTimeout(t); res(im.naturalWidth && im.naturalHeight ? { w: im.naturalWidth, h: im.naturalHeight } : null); };
+    im.onerror = () => { clearTimeout(t); res(null); };
+    im.referrerPolicy = "no-referrer";
+    im.src = url;
+  });
 }
 
 function Stat({ label, value }: { label: string; value: number }) {
