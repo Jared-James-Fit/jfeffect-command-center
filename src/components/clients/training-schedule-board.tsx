@@ -1085,7 +1085,7 @@ export function ChangeProgramDatesDialog({ clientId, blocks, trainingDays, open,
     if (!valid || busy) return;
     setBusy(true);
     try {
-      const result = await save({ data: { anchorId: blocks[0].id, startDate: start } });
+      const result = await save({ data: { anchorId: blocks[0].id, startDate: start, blockIds: blocks.map(b => b.id) } });
       toast.success("Program dates saved", { description: `${result.changed} blocks and their upcoming workouts rescheduled.` });
       onDone();
     } catch (e: any) {
