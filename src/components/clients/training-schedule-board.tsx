@@ -49,7 +49,7 @@ import {
 import {
   currentBlock as pickCurrent, upcomingBlocks, draftBlocks, historyBlocks,
   findOverlaps, gapDays, suggestedNextStart, bestNextStart, defaultStartFor, todayISO, addDaysISO,
-  blockGap, blockCoverEnd, blockCoverStart,
+  blockGap, blockCoverEnd, blockCoverStart, nextEligibleTrainingDate,
   formatRange, durationLabel, STATUS_LABEL, type ScheduleBlock,
 } from "@/lib/block-schedule-model";
 import {
@@ -613,10 +613,11 @@ const DIALOG_CLASS =
   "pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]";
 
 export function EndBlockEarlyDialog({
-  block, blocks, open, onOpenChange, onDone,
+  block, blocks, open, onOpenChange, onDone, trainingDays,
 }: {
   block: ScheduleBlock;
   blocks: ScheduleBlock[];
+  trainingDays?: readonly string[] | null;
   open: boolean;
   onOpenChange: (v: boolean) => void;
   onDone: () => void;
@@ -631,7 +632,7 @@ export function EndBlockEarlyDialog({
   const candidates = blocks.filter((b) => !!block.prep_id && b.prep_id === block.prep_id && b.id !== block.id && b.client_visible !== false && b.status_derived === "Upcoming" && !!b.effective_start && b.effective_start > (block.effective_start ?? today)).sort((a, b) => String(a.effective_start).localeCompare(String(b.effective_start)));
   const [startNext, setStartNext] = useState(candidates.length === 1);
   const [nextId, setNextId] = useState(candidates[0]?.id ?? "");
-  const [nextStart, setNextStart] = useState(addDaysISO(newEnd, 1));
+  const [nextStart, setNextStart] = useState(nextEligibleTrainingDate(addDaysISO(newEnd, 1), trainingDays));
 
   const loadPreview = async (date: string) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
@@ -665,7 +666,7 @@ export function EndBlockEarlyDialog({
               value={newEnd}
               onChange={(e) => {
                 setNewEnd(e.target.value);
-                if (e.target.value) setNextStart(addDaysISO(e.target.value, 1));
+                if (e.target.value) setNextStart(nextEligibleTrainingDate(addDaysISO(e.target.value, 1), trainingDays));
                 setInfo(null);
                 void loadPreview(e.target.value);
               }}
@@ -715,9 +716,9 @@ export function EndBlockEarlyDialog({
                   <div>
                     <Label htmlFor="next-start" className="text-xs">Next block starts</Label>
                     <Input id="next-start" type="date" className="min-h-[44px]" value={nextStart} onChange={(e) => setNextStart(e.target.value)} />
-                    {gapDays(newEnd, nextStart) > 0 && (
+                    {blockGap(newEnd, nextStart, trainingDays).days > 0 && (
                       <p className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">
-                        {gapDays(newEnd, nextStart)}-day training gap (allowed)
+                        {blockGap(newEnd, nextStart, trainingDays).days}-day training gap (allowed)
                       </p>
                     )}
                     {nextStart <= newEnd && (
