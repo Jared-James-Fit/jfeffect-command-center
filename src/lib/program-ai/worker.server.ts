@@ -13,7 +13,8 @@ import { fetchStrengthIntel } from "@/lib/strength-intel/read";
 import { planningRefs } from "@/lib/strength-intel/planning";
 import { strengthText } from "@/lib/strength-intel/describe";
 import { programGuideText } from "./program-guide";
-import { buildBrief, setupText } from "@/lib/program-intel/brief";
+import { buildBrief, setupText, exerciseSummaryFromDays } from "@/lib/program-intel/brief";
+import { trainingLogMarkdown } from "@/lib/program-intel/export";
 import { buildGeneratorIntel } from "@/lib/program-intel/intelligence";
 import { loadIntelRecords } from "@/lib/program-intel/load";
 import { findConflicts } from "@/lib/program-intel/recommend";
@@ -136,9 +137,28 @@ async function athleteBrief(admin: Db, clientId: string): Promise<{ text: string
   // the one strength read in words (never a number of the brief's own); a read that fails never stops a turn
   const strengthRead = await fetchStrengthIntel(admin, clientId).catch(() => null);
   const strength = strengthRead ? strengthText(strengthRead, intel.ctx.unit, rec.maxes as any[]) || null : null;
-  const b = buildBrief(intel, { setup, edited: [], conflicts, redistribution: null, budgetChars: BRIEF_CHARS, exclude: ["setup", "requirements"], strength });
+  // The editor already has the full writable snapshot; don't repeat every
+  // old prescription and set. Keep measured long-term summaries and recent
+  // actual training in detail, bounded by the available budget.
+  const b = buildBrief(intel, { setup, edited: [], conflicts, redistribution: null, budgetChars: 90_000, exclude: ["setup", "requirements", "log", "earlier"], strength });
+  const completed = intel.history.days.filter(d => d.rows.some(r => r.actual.some(s => s.logged)));
   const flags = conflicts.length ? `\n\n## Things the data flags\n${conflicts.map((c: any) => `- [${c.severity}] ${c.title}. ${c.detail}`).join("\n")}` : "";
-  const text = `${b.text}${flags}\n\n## What the data recommends for their training (a reference, not a requirement)\n${setupText(setup)}`;
+  const recommended = setupText(setup);
+  const summary = exerciseSummaryFromDays(intel.history.days, intel.ctx.unit);
+  const base = `${b.text}${flags}\n\n## What the data recommends for their training (a reference, not a requirement)\n${recommended}\n\n## All logged training, summarized per exercise\n${summary}`;
+  const sorted = completed.slice().sort((a,b) => String(b.date ?? "").localeCompare(String(a.date ?? "")));
+  const recent = sorted.slice(0, 32);
+  const room = Math.max(0, BRIEF_CHARS - base.length - 300);
+  // Keep whole workout entries, newest first in selection, then chronological
+  // order in the prompt. No partial set records or invented numbers.
+  const selected: typeof recent = [];
+  for (const d of recent) {
+    const trial = [...selected,d].reverse();
+    if (trainingLogMarkdown({ ...intel.history, days: trial }).length > room) break;
+    selected.push(d);
+  }
+  const text = base + (selected.length ? "\n\n## Recent logged workouts in detail\n" + trainingLogMarkdown({ ...intel.history, days: selected.reverse() }) : "");
+  const warnings = [...b.warnings.filter(w => !w.includes("previous program alone")), ...(base.length > BRIEF_CHARS ? ["Athlete summary exceeds the target budget; no redundant full workout log was added."] : [])];
   const maxLifts = intel.history.lifts.filter((l: any) => l.maxOnFileKg != null).map((l: any) => String(l.lift).toLowerCase());
   // what a % of Est. 1RM or of their competition PR can read (the logger's own references)
   const refs = strengthRead ? planningRefs(strengthRead) : null;
@@ -153,7 +173,7 @@ async function athleteBrief(admin: Db, clientId: string): Promise<{ text: string
   for (const p of intel.development.progression) if (p.exerciseId) signals.set(p.exerciseId, { decision: p.decision, why: p.why, lastKg: p.lastKg, pain: p.pain });
   // the brief writes every load in this unit (context.ts), so the program it's read beside must too
   const unit: "kg" | "lb" = rec.client.preferred_weight_unit === "kg" ? "kg" : "lb";
-  return { text, unit, maxSessionMinutes: setup.maxSessionMinutes ?? null, maxLifts, pctRefs, warnings: b.warnings, chars: text.length, signals, missing: intel.development.missing, equipment: setup.equipment, hasRestrictions: setup.restrictions.length > 0 };
+  return { text, unit, maxSessionMinutes: setup.maxSessionMinutes ?? null, maxLifts, pctRefs, warnings, chars: text.length, signals, missing: intel.development.missing, equipment: setup.equipment, hasRestrictions: setup.restrictions.length > 0 };
 }
 
 function ctxFrom(catalog: CatalogExercise[], extra: Map<string, CatalogExercise> = new Map()): EngineCtx {
