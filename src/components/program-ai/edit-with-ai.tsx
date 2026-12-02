@@ -195,7 +195,7 @@ function AthleteGaps({ clientId }: { clientId: string }) {
 // ---------------------------------------------------------------------------
 // The conversation
 
-export function ChatPanel({ target, onApplied, initialText, context, beforeSend, quickActions, seed }: {
+export function ChatPanel({ target, onApplied, initialText, context, beforeSend, quickActions, seed, onSeedConsumed, onFlowActive }: {
   target: ProgramAiTarget;
   onApplied?: () => void | Promise<void>;
   initialText?: string;
@@ -206,6 +206,8 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
   quickActions?: string[];
   /** Words put in the box from elsewhere (Program Check's "Ask Cleo"): a new nonce puts them in again; `send` sends them (Optimize's Draft). */
   seed?: { text: string; nonce: number; send?: boolean } | null;
+  onSeedConsumed?: (nonce: number) => void;
+  onFlowActive?: (active: boolean) => void;
 
 }) {
   const qc = useQueryClient();
@@ -240,7 +242,10 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
     hadCtx.current = !!context;
   }, [context]);
   useEffect(() => {
-    if (seed?.text) setText(seed.text.slice(0, 4000));
+    if (seed?.text && !seed.send) {
+      setText(seed.text.slice(0, 4000));
+      onSeedConsumed?.(seed.nonce);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seed?.nonce]);
   // spoken words land in the box (after anything typed) to read and change before sending
@@ -304,6 +309,7 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
       setText("");
       setThreadId(r.threadId);
       void qc.invalidateQueries({ queryKey: ["program-ai-thread", r.threadId] });
+      if (target.kind === "client") void qc.invalidateQueries({ queryKey: ["program-quality", target.clientId] });
     },
     onError: (e: any) => {
       if (aboutClient && isCoachConsentMessage(e?.message)) {
@@ -346,6 +352,8 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
     mutationFn: async () => discard({ data: { editId: last.id } }),
     onSuccess: () => {
       setThreadId(null);
+      void qc.invalidateQueries({ queryKey: ["program-ai-thread", threadId] });
+      if (target.kind === "client") void qc.invalidateQueries({ queryKey: ["program-quality", target.clientId] });
       toast("Proposal discarded. Nothing changed.");
     },
   });
@@ -361,18 +369,28 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
     }
   };
 
+  const flowActive = working || send.isPending || applyNow.isPending || discardNow.isPending || (!!threadId && thread.isFetching && !last) || proposal.some(c => c.ok);
+  useEffect(() => {
+    onFlowActive?.(flowActive);
+  }, [flowActive, onFlowActive]);
   // Optimize's Draft: sent once the conversation it belongs to is known and nothing is running
   const sentSeed = useRef<number | null>(null);
   useEffect(() => {
-    if (!seed?.send || !seed.text || sentSeed.current === seed.nonce || !resumed || working || send.isPending) return;
+    if (!seed?.send || !seed.text || sentSeed.current === seed.nonce || !resumed || (threadId && !last && thread.isFetching)) return;
     if (!canSend) {
       if (access.isSuccess && !access.data.allowed) sentSeed.current = seed.nonce;
       return;
     }
     sentSeed.current = seed.nonce;
+    onSeedConsumed?.(seed.nonce);
+    if (working || send.isPending || applyNow.isPending || discardNow.isPending || proposal.some(c => c.ok)) {
+      toast("A proposal is already in progress. Review it here first.");
+      return;
+    }
+    setText(seed.text.slice(0, 4000));
     send.mutate(seed.text.slice(0, 4000));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [seed?.nonce, resumed, working, send.isPending, canSend, access.isSuccess, access.data?.allowed]);
+  }, [seed?.nonce, resumed, threadId, last?.id, thread.isFetching, working, send.isPending, applyNow.isPending, discardNow.isPending, canSend, access.isSuccess, access.data?.allowed]);
 
   const okCount = proposal.filter((c) => c.ok && picked.has(c.id)).length;
   const starters = quickActions?.length ? quickActions : target.kind === "client" ? CLIENT_STARTERS : TEMPLATE_STARTERS;

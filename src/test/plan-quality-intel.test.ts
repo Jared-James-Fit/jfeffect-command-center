@@ -380,6 +380,26 @@ describe("one signature strip on every management tab", () => {
     expect(read("src/lib/nutrition-plan-edits.server.ts")).toMatch(/onlyDays\?: number\[\]/);
   });
 
+  it("all three editors consume each optimization handoff once and keep the active proposal in control", () => {
+    const dock = read("src/components/program-ai/cleo-dock.tsx");
+    expect(dock).toContain("current?.nonce === nonce ? null : current");
+    expect(dock).toMatch(/const ask = useCallback[\s\S]*?setBrief\(null\);[\s\S]*?setSeed/);
+    expect(dock).toContain("if (!flowActive.current) setBrief");
+    expect(dock).toContain("if (active) setBrief(null)");
+    for (const file of ["src/components/program-ai/cleo-dock.tsx", "src/components/nutrition/nutrition-cleo-dock.tsx", "src/components/cardio/cardio-workspace.tsx"]) {
+      const src = read(file);
+      expect(src).toContain("onSeedConsumed={dock.consumeSeed}");
+      expect(src).toContain("onFlowActive={dock.setFlowActive}");
+    }
+    for (const file of ["src/components/program-ai/edit-with-ai.tsx", "src/components/nutrition/PlanAiChange.tsx", "src/components/cardio/cardio-cleo-panel.tsx"]) {
+      const src = read(file);
+      expect(src).toContain("sentSeed.current === seed.nonce");
+      expect(src).toContain("onSeedConsumed?.(seed.nonce)");
+      expect(src).toContain("onFlowActive?.(flowActive)");
+      expect(src).toContain("Review it here first.");
+    }
+  });
+
   it("an approved change rescores the plan", () => {
     expect(read("src/components/nutrition/PlanAiChange.tsx")).toMatch(/queryKey: \["nutrition-quality", clientId\]/);
     const training = read("src/components/clients/client-training-tab.tsx");
