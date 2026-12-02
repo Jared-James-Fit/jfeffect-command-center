@@ -66,19 +66,25 @@ let installed = false;
  * Stops direct database writes while the view is view-only (they'd be made with the staff
  * member's own sign-in), and notes the ones made with edits on. Installed once, in the browser.
  */
+/** Operate as in view mode: direct database writes are refused on the device too (the server refuses them as well). */
+let operateViewOnly = false;
+export function setOperateViewOnly(on: boolean) {
+  operateViewOnly = on;
+}
+
 export function installPovFetchGuard(dbBase: string | undefined) {
   if (installed || typeof window === "undefined" || !dbBase) return;
   installed = true;
   const original = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (!current && !pending) return original(input, init);
+    if (!current && !pending && !operateViewOnly) return original(input, init);
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     if (!url.startsWith(dbBase)) return original(input, init);
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
     const c = classifyDbRequest(url, method);
     if (!c || c.kind === "read") return original(input, init);
-    if (!current || !povEditing()) {
-      if (current) recordPovEvent({ kind: "blocked", method, target: c.target });
+    if (operateViewOnly || !current || !povEditing()) {
+      if (current || operateViewOnly) recordPovEvent({ kind: "blocked", method, target: c.target });
       return new Response(JSON.stringify({ code: "42501", message: POV_VIEW_ONLY_MESSAGE, details: null, hint: null }), {
         status: 403,
         headers: { "content-type": "application/json" },

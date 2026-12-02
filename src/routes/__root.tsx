@@ -1,3 +1,4 @@
+import { OperateAsBar } from "@/components/pov/operate-as-bar";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { THEME_BOOT_SCRIPT, THEME_COLOR, THEME_COLOR_SCRIPT, useResolvedTheme, useThemeSync } from "@/lib/theme";
 import { IOS_WEB_APP_BOOT_SCRIPT } from "@/lib/ios-edge";
@@ -416,6 +417,8 @@ function RootComponent() {
     <AuthProvider>
       <ClientImpersonationProvider>
           <MediaViewerProvider>
+            {/* The admin's strip while operating as an account: in the flow above every page, like the client view's banner */}
+            <OperateAsBar />
             {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
             <Outlet />
             <RouteTracker />

@@ -6,6 +6,7 @@ import { getTeamPreview, isPreviewSafeFn, PREVIEW_HEADER, PREVIEW_MESSAGE } from
 import { mfaExemptFn } from "@/lib/mfa-rules";
 import { NATIVE_APP_HEADER } from "@/lib/native-purchases";
 import { POV_MODE_HEADER, POV_OWN_FNS, POV_SESSION_HEADER, POV_VIEW_ONLY_MESSAGE } from "@/lib/pov/pov-rules";
+import { operateRefusal } from "@/lib/pov/operate-rules";
 import { povHeaders } from "@/lib/pov/pov-store";
 import { isNative } from "@/platform";
 
@@ -63,6 +64,29 @@ const povGuard = createMiddleware({ type: "function" })
   });
 
 /**
+ * Operate as (src/lib/pov/operate-rules.ts): a session the server minted for the platform admin
+ * to use an account. Recognised by the login session itself (never a header), so it holds for
+ * every call: view mode refuses anything that isn't a read, and a real account's own decisions
+ * (legal, consent, deletion, two-step, money, sign-in details) are refused even with edits on.
+ */
+const operateGuard = createMiddleware({ type: "function" }).server(async ({ next, serverFnMeta }) => {
+  const { getRequest } = await import("@tanstack/react-start/server");
+  const req = getRequest();
+  const auth = req?.headers.get("authorization");
+  if (!req || !auth) return next();
+  const { operateSessionFor, noteOperateRefusal } = await import("@/lib/pov/operate.server");
+  const live = await operateSessionFor(auth);
+  if (!live) return next();
+  const name = serverFnMeta?.name ?? null;
+  const why = operateRefusal(name, { mode: live.mode, synthetic: live.synthetic, read: req.method === "GET" || isPreviewSafeFn(name) });
+  if (why) {
+    await noteOperateRefusal(live.id, name).catch(() => undefined);
+    throw new Error(why);
+  }
+  return next();
+});
+
+/**
  * Two-step sign-in (src/lib/mfa-rules.ts): a session from a login that has a
  * way to confirm, not confirmed yet, is refused before any server function
  * runs (many check admin rights themselves and then act as the server).
@@ -88,6 +112,6 @@ const nativeAppMark = createMiddleware({ type: "function" }).client(async ({ nex
 );
 
 export const startInstance = createStart(() => ({
-  functionMiddleware: [attachSupabaseAuth, staffMfaGuard, teamPreviewGuard, povGuard, nativeAppMark],
+  functionMiddleware: [attachSupabaseAuth, staffMfaGuard, teamPreviewGuard, povGuard, operateGuard, nativeAppMark],
   requestMiddleware: [errorMiddleware],
 }));
