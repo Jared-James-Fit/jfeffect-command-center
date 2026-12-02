@@ -47,7 +47,7 @@ function athleteSection(ctx: AthleteContext): string {
   if (ctx.competition.plan) lines.push(ctx.competition.plan);
   if (ctx.competition.planPending) lines.push(ctx.competition.planPending);
   lines.push(`Schedule: committed ${ctx.schedule.committedDays.join(", ") || "—"}${ctx.schedule.committedFrequency ? ` (${ctx.schedule.committedFrequency}/week)` : ""}${ctx.schedule.updatedAt ? `, set ${ctx.schedule.updatedAt.slice(0, 10)}` : ""} · Goals & Setup ${ctx.schedule.goalsDaysPerWeek ?? "—"} days/week · available ${ctx.schedule.availableWeekdays.join(", ") || "—"} · actually trained on ${ctx.schedule.observedWeekdays.join(", ") || "—"}${ctx.schedule.preferredTime ? ` · prefers ${ctx.schedule.preferredTime}` : ""}${ctx.schedule.notes ? ` · notes: ${ctx.schedule.notes}` : ""}`);
-  lines.push(`Session length: Goals & Setup ${ctx.session.goalsMinutes ?? "—"} min · logged sessions median ${ctx.session.observedMedian ?? "—"} min, 80th percentile ${ctx.session.observedP80 ?? "—"} min (${ctx.session.entries} with a duration)${ctx.session.ptMinutes ? ` · trains in booked ${ctx.session.ptMinutes}-min PT sessions with the coach (${ctx.session.ptBooked} booked 8 weeks back to 4 ahead): the warm-up, the lifting and the cardio after it all fit inside that hour` : ""}`);
+  lines.push(`Workout duration (excludes additional cardio): Goals & Setup ${ctx.session.goalsMinutes ?? "—"} min · logged sessions median ${ctx.session.observedMedian ?? "—"} min, 80th percentile ${ctx.session.observedP80 ?? "—"} min (${ctx.session.entries} with a duration)${ctx.session.ptMinutes ? ` · trains in booked ${ctx.session.ptMinutes}-min PT sessions with the coach (${ctx.session.ptBooked} booked 8 weeks back to 4 ahead): the warm-up and workout fit inside that hour; additional cardio is separate` : ""}`);
   lines.push(`Training environment: ${e.location ?? "not on file"} · equipment (${e.confidence}${e.source === "program" ? ": proven by the exercises trained in the last program" : e.source === "coach" ? ": confirmed by the coach" : e.source === "goals" ? ": from Goals & Setup" : ""}): ${e.items.map((i) => EQUIPMENT_LABEL[i]).join(", ") || "unknown (nothing ruled out)"}`);
   if (e.constraints.length) lines.push(`Equipment rules:\n${list(e.constraints)}`);
   if (e.conflicts.length) lines.push(`Equipment conflicts in the records:\n${list(e.conflicts)}`);
@@ -69,8 +69,8 @@ const FIELD_LABEL: Partial<Record<SetupField, string>> = {
   weeks: "Weeks written now",
   durationMode: "Length chosen by",
   startDate: "Starts",
-  sessionMinutes: "Target session minutes",
-  maxSessionMinutes: "Maximum session minutes",
+  sessionMinutes: "Target workout minutes",
+  maxSessionMinutes: "Maximum workout minutes",
   blocks: "Blocks",
   priorities: "Priorities",
   equipment: "Equipment",

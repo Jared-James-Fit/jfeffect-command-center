@@ -576,6 +576,7 @@ function AvailabilityStep({
 
       <div className="space-y-3">
         <Q required>How long can each workout be?</Q>
+        <Sub>Includes warm-ups and rest. Excludes additional cardio.</Sub>
         <ChipGrid
           options={WORKOUT_LENGTHS}
           value={value.workout_length_minutes ?? null}

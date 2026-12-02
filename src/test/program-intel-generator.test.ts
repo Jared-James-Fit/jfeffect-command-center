@@ -318,6 +318,19 @@ describe("Program quality audit and scorecard", () => {
     expect(a.overall).not.toBe("failed");
     expect(a.sessions.filter((x) => x.week === 1)).toHaveLength(4);
   });
+  it("additional cardio does not change the workout duration audit, but genuinely long workouts fail", () => {
+    const program = good();
+    const baseline = auditProgram(input(program));
+    const longest = Math.max(...baseline.sessions.map((s) => s.minutes));
+    const cardio = { source: "plan", origin: "coach", why: "separate cardio", trainingDay: { type: "Walk", minutes: 20, perWeek: 4, weekdays: [], incline: null, zone: null }, restDay: null, updatedAt: null, done: null };
+    const within = { ...setup, sessionMinutes: longest, maxSessionMinutes: longest };
+    const without = auditProgram(input(program, { setup: { ...within, cardio: null } }));
+    const withCardio = auditProgram(input(program, { setup: { ...within, cardio } }));
+    expect(withCardio.sessions).toEqual(without.sessions);
+    expect(withCardio.findings.filter((f) => f.criterion === "practicality")).toEqual(without.findings.filter((f) => f.criterion === "practicality"));
+    const over = auditProgram(input(program, { setup: { ...within, maxSessionMinutes: longest - 10, cardio } }));
+    expect(over.findings.some((f) => f.criterion === "practicality" && f.status === "failed" && /maximum/.test(f.text))).toBe(true);
+  });
   it("what the station grouping moved is said under Session practicality, never as a problem", () => {
     const a = auditProgram({ ...input(good()), flowNotes: ["Lower A: Hip Thrust - Barbell moved up to follow the main lift at the same setup (3 → 1 station change after the main lifts)."] });
     const row = a.scorecard.find((r) => r.criterion === "practicality")!;

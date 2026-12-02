@@ -139,7 +139,7 @@ function CardioRow({ setup, recommended, why, edited, onChange }: { setup: Gener
     <Row label="Cardio" value={value} why={why} edited={edited} testId="gen-cardio">
       {recommended?.source === "plan" ? (
         <p className="text-[12px] text-muted-foreground">
-          This is their cardio plan: the app adds the after-lifting session to every workout and the program leaves time for it. Change it in their cardio targets or nutrition plan.
+          This is their cardio plan: the app adds the after-lifting session separately; it does not count toward workout duration. Change it in their cardio targets or nutrition plan.
         </p>
       ) : recommended?.source === "proposed" ? (
         <div className="space-y-2">
@@ -219,7 +219,7 @@ export function SetupCard({
         </div>
       )}
       <DurationRow intel={intel} setup={setup} edited={edited} onChange={onChange} onSaveGoal={onSaveGoal} />
-      <Row label="Session length" value={`${setup.sessionMinutes ?? "—"} min${setup.maxSessionMinutes ? ` (max ${setup.maxSessionMinutes})` : ""}`} why={why.sessionMinutes} edited={edited.has("sessionMinutes") || edited.has("maxSessionMinutes")}>
+      <Row label="Workout duration" value={`${setup.sessionMinutes ?? "—"} min${setup.maxSessionMinutes ? ` (max ${setup.maxSessionMinutes})` : ""}`} why={why.sessionMinutes} edited={edited.has("sessionMinutes") || edited.has("maxSessionMinutes")}>
         <div className="grid grid-cols-2 gap-2">
           <div>
             <Label className="text-[11px]">Target minutes</Label>

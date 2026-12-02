@@ -30,7 +30,7 @@
  * never as something to fix. Adherence and results sit beside the score.
  */
 import { classifyExercise, type MovementPattern, type MuscleKey } from "@/lib/exercise-classifier";
-import { estimateDayMinutes } from "@/lib/pl-programs";
+import { estimateWorkoutMinutes, rowsWithNames } from "@/lib/pl-programs";
 import { mainLiftProgression, programCheck, type CheckFinding, type CheckInput, type ProgramStyle } from "@/lib/program-check";
 import { MUSCLE_DOSE, LIFT_DOSE, type ExperienceLevel } from "@/lib/program-intel/first-program";
 import { blockTypeFamily, resolveBlockType } from "@/lib/block-types";
@@ -626,7 +626,7 @@ export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): Qua
       s -= Math.min(15, near.at.length * 4);
       notes.push(near.title);
     }
-    const mins = (input.blocks[live!.bi].weeks[live!.wi].days ?? []).filter((d) => rows(d).length).map((d) => estimateDayMinutes(rows(d) as any));
+    const mins = (input.blocks[live!.bi].weeks[live!.wi].days ?? []).filter((d) => rows(d).length).map((d) => estimateWorkoutMinutes(rowsWithNames(rows(d), (id) => input.exercises.get(id)?.name) as any)).filter((m) => m > 0);
     const longest = mins.length ? Math.max(...mins) : 0;
     if (!input.athlete?.sessionLimit?.minutes && longest > 120) {
       s -= 10;
@@ -637,7 +637,7 @@ export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): Qua
       notes.push(`Only ${adh}% of workouts done lately, which fits sessions running long`);
     }
     if (!notes.length) notes.push(mins.length ? `About ${Math.min(...mins)}–${longest} min a session${input.athlete?.sessionLimit?.minutes ? `, inside ${input.athlete.sessionLimit.short}` : ""}` : "Sessions are a sensible length");
-    cats.push({ key: "duration", label: "Session length", score: clampScore(s), weight: 0.1, notes, critical: pt ? "a booked PT session" : adh != null && adh < FOLLOW_LOW ? "they're missing workouts" : null, concerns });
+    cats.push({ key: "duration", label: "Workout duration", score: clampScore(s), weight: 0.1, notes, critical: pt ? "a booked PT session" : adh != null && adh < FOLLOW_LOW ? "they're missing workouts" : null, concerns });
   }
 
   // ── Competition timeline (only with a meet) ──
