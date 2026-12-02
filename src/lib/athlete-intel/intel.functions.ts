@@ -58,13 +58,9 @@ export const getIntelFn = createServerFn({ method: "POST" })
     await reach(context, data.clientId);
     const sb = await admin();
     const s = await import("./intel.server");
-    // a source that waited for AI permission is read once it's given
-    const { data: waiting } = await sb.from("athlete_intel_sources").select("id").eq("client_id", data.clientId).eq("status", "waiting_consent").limit(20);
-    if (waiting?.length) {
-      const { clientAllowsAi } = await import("@/lib/ai-consent/consent.server");
-      if ((await clientAllowsAi(data.clientId)).ok)
-        await sb.from("athlete_intel_sources").update({ status: "queued", error: null }).in("id", waiting.map((w: any) => w.id));
-    }
+    // a source that waited for AI permission is read once it's given (the worker checks every 10 minutes
+    // too; opening the card checks now), queued and touched so the worker takes it
+    await (await import("./worker.server")).recheckConsent(sb, { clientId: data.clientId }).catch(() => 0);
     return s.loadIntel(sb, data.clientId, data.competitionId ?? null, { staffView: true });
   });
 
@@ -176,14 +172,20 @@ export const sourceActionFn = createServerFn({ method: "POST" })
     const s = await import("./intel.server");
     const now = new Date().toISOString();
     if (data.action === "retry") {
-      await sb.from("athlete_intel_sources").update({ status: "queued", attempts: 0, error: null, retry_at: null, progress: null }).eq("id", src.id).in("status", ["failed", "waiting_ai", "waiting_consent", "ready", "stored"]);
+      // started over and touched (a stuck read too); see readAgain
+      await (await import("./worker.server")).readAgain(sb, src.id);
     } else if (data.action === "delete") {
       if (src.status === "deleted") return { ok: true };
       await sb.from("athlete_intel_sources").update({ status: "deleted", status_before_delete: src.status, deleted_at: now, deleted_by: context.userId }).eq("id", src.id);
       await s.afterChange(sb, src.client_id);
     } else if (data.action === "restore") {
       if (src.status !== "deleted") return { ok: true };
-      await sb.from("athlete_intel_sources").update({ status: src.status_before_delete ?? "ready", deleted_at: null, deleted_by: null }).eq("id", src.id);
+      // a read the delete cut short is read again; one waiting to be read is touched, so the worker takes it
+      const back = src.status_before_delete === "reading" ? "queued" : src.status_before_delete ?? "ready";
+      await sb
+        .from("athlete_intel_sources")
+        .update({ status: back, deleted_at: null, deleted_by: null, ...(back === "queued" || back === "waiting_ai" ? { updated_at: now } : {}) })
+        .eq("id", src.id);
       await s.afterChange(sb, src.client_id);
     } else if (data.action === "restore_version") {
       // an older version back: the one that replaced it steps aside (kept as history)
@@ -198,9 +200,16 @@ export const sourceActionFn = createServerFn({ method: "POST" })
       if (data.providerName !== undefined) patch.provider_name = data.providerName;
       if (data.purposes) patch.purposes = data.purposes;
       if (data.context !== undefined) patch.context = data.context;
-      // who it's from and what it's for change how it's read: read again
-      const { error } = await sb.from("athlete_intel_sources").update({ ...patch, ...(["ready", "waiting_consent", "failed"].includes(src.status) ? { status: "queued", attempts: 0, error: null, retry_at: null, progress: null } : {}) }).eq("id", src.id);
+      // who it's from and what it's for change how it's read: read again (one waiting on AI too, so the
+      // change is in at once), touched so the worker takes it
+      const requeue = ["ready", "waiting_consent", "failed", "waiting_ai"].includes(src.status);
+      const { data: was } = requeue ? await sb.from("athlete_intel_sources").select("progress").eq("id", src.id).maybeSingle() : { data: null };
+      const { error } = await sb
+        .from("athlete_intel_sources")
+        .update({ ...patch, ...(requeue ? { status: "queued", attempts: 0, error: null, retry_at: null, progress: null, updated_at: now } : {}) })
+        .eq("id", src.id);
       if (error) throw new Error(error.message);
+      if (requeue) await (await import("./worker.server")).cancelPending(was?.progress);
     }
     await s.logIntel(sb, { clientId: src.client_id, competitionId: src.competition_id, sourceId: src.id, actorId: context.userId, actor: "coach", action: `source_${data.action}` });
     return { ok: true };

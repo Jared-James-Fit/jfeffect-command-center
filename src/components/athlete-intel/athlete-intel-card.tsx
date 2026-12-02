@@ -29,6 +29,7 @@ import {
 import { MEET_LOGISTICS_LABELS } from "@/lib/competition/attachment-intake";
 import { defaultMeetFileSelection, validMeetFileValue, type MeetFileProposal } from "@/lib/athlete-intel/meet-files";
 import { factLine } from "@/lib/athlete-intel/findings";
+import { canReadAgain, inFlight, pollEvery } from "@/lib/athlete-intel/source-status";
 import { PROVIDERS, PROVIDER_LABEL, PURPOSE_LABEL, type Provider, type Fact, type FactKind } from "@/lib/athlete-intel/types";
 import { AddInfoSheet } from "./add-info-sheet";
 
@@ -46,6 +47,9 @@ const STATUS_WORD: Record<string, string> = {
   replaced: "Older version",
   deleted: "Deleted",
 };
+/** An upload nobody finished says so (it's removed, or read if it landed, in a few hours). */
+const statusWord = (s: { status: string; created_at?: string | null; updated_at?: string | null }) =>
+  s.status === "uploading" && !inFlight(s) ? "Didn't finish uploading" : STATUS_WORD[s.status] ?? s.status;
 const KIND_ICON: Record<string, any> = { xlsx: FileSpreadsheet, csv: FileSpreadsheet, docx: FileText, pdf: FileText, image: ImageIcon, video: FileVideo, text: NotebookPen, manual: NotebookPen };
 const FACT_GROUP: Array<[FactKind[], string]> = [
   [["attempt_plan", "warmup"], "Attempts and warm-ups"],
@@ -83,7 +87,8 @@ export function AthleteIntelCard({
     queryKey: intelKey(clientId, competitionId),
     queryFn: () => read({ data: { clientId, competitionId } }),
     staleTime: 15_000,
-    refetchInterval: (query) => ((query.state.data as any)?.pending ? 4_000 : false),
+    // quickly while something's moving, slowly while only waiting on AI, never for an upload nobody finished
+    refetchInterval: (query) => pollEvery((query.state.data as any)?.sources ?? []),
   });
   const data = q.data as any;
   // when reading finishes, the competition read (forecast, gameplan draft) moves with it
@@ -113,7 +118,7 @@ export function AthleteIntelCard({
   const findings: any[] = data?.findings ?? [];
   const recs: any[] = data?.recommendations ?? [];
   const question = data?.questions?.now?.[0] ?? null;
-  const reading = sources.filter((s) => ["uploading", "queued", "reading", "waiting_ai"].includes(s.status));
+  const reading = sources.filter((s) => inFlight(s));
   const latest = sources.find((s) => s.status === "ready" || s.status === "waiting_consent" || s.status === "stored");
   const shownFindings = showAll ? findings : findings.slice(0, 3);
 
@@ -201,7 +206,7 @@ export function AthleteIntelCard({
                       </span>
                     </span>
                     <span className={cn("shrink-0 text-[11.5px]", s.status === "failed" ? "text-destructive" : s.status === "waiting_consent" ? "text-warning" : "text-muted-foreground")}>
-                      {STATUS_WORD[s.status] ?? s.status}
+                      {statusWord(s)}
                     </span>
                     <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
                   </button>
@@ -561,7 +566,7 @@ function SourceSheet({ source, facts, onClose, onReplace, onDone }: { source: an
         </SheetHeader>
         <div className="mt-3 space-y-3 text-[13.5px]">
           <p>
-            <span className="font-medium">{STATUS_WORD[source.status] ?? source.status}</span>
+            <span className="font-medium">{statusWord(source)}</span>
             {source.summary?.line ? ` · ${source.summary.line}` : ""}
           </p>
           {source.error ? <p className={cn("text-[13px]", source.status === "failed" ? "text-destructive" : "text-muted-foreground")}>{source.error}</p> : null}
@@ -576,7 +581,7 @@ function SourceSheet({ source, facts, onClose, onReplace, onDone }: { source: an
                 Open original
               </Button>
             ) : null}
-            {["failed", "waiting_ai", "waiting_consent", "ready"].includes(source.status) ? (
+            {canReadAgain(source) && source.status !== "stored" ? (
               <Button size="sm" variant="outline" loading={run.isPending} onClick={() => run.mutate("retry")}>
                 Read again
               </Button>
@@ -594,7 +599,7 @@ function SourceSheet({ source, facts, onClose, onReplace, onDone }: { source: an
               Delete
             </Button>
           </div>
-          {["ready", "waiting_consent", "failed", "stored"].includes(source.status) ? <SourceMetadataEditor key={source.id} source={source} onDone={onDone} /> : null}
+          {["ready", "waiting_consent", "failed", "stored", "waiting_ai"].includes(source.status) ? <SourceMetadataEditor key={source.id} source={source} onDone={onDone} /> : null}
           {mine.length ? (
             <div className="space-y-3 border-t border-border pt-3">
               <p className="text-[12px] text-muted-foreground">What Cleo read from it ({mine.filter((f) => f.status === "active").length} in use)</p>

@@ -19,6 +19,7 @@ import type { Fact, FactData, Lift, Provider, RawFact, SourceRow, TrainingData }
 import { toKg } from "./types";
 import { fileKindOf, MAX_FILE_BYTES, MAX_VIDEO_BYTES, RIGHTS_TEXT, safeName } from "./uploads";
 import { loadFacts, rowToFact } from "./fact-store.server";
+import { inFlight } from "./source-status";
 
 type Db = any;
 
@@ -633,7 +634,8 @@ export async function loadIntel(sb: Db, clientId: string, competitionId: string 
     questions: { now: shown.now, later: shown.later, deferred: shown.deferred },
     answered: qs.filter((q) => q.status === "answered").slice(0, 20).map((q) => ({ id: q.id, text: q.text, answer: q.answer, answered_at: q.answered_at, answered_role: q.answered_role })),
     links: o.staffView ? ((links ?? []) as any[]).filter((l) => !l.revoked_at && Date.parse(l.expires_at) > Date.now()) : [],
-    pending: sources.filter((s) => ["uploading", "queued", "reading", "waiting_ai"].includes(s.status)).length,
+    // still on its way (never an upload nobody finished, or a read the worker can't get to any more)
+    pending: sources.filter((s) => inFlight(s)).length,
     consent,
   };
 }
@@ -749,12 +751,18 @@ export async function startUploads(
     if (f.hash && !o.replacesId) {
       const dupQuery = sb
         .from("athlete_intel_sources")
-        .select("id, file_name")
+        .select("id, file_name, status, created_at")
         .eq("client_id", o.clientId)
         .eq("content_hash", f.hash)
         .not("status", "in", "(deleted,replaced)");
-      const { data: dup } = await (o.competitionId ? dupQuery.eq("competition_id", o.competitionId) : dupQuery.is("competition_id", null)).limit(1);
-      if (dup?.[0]) {
+      const { data: same } = await (o.competitionId ? dupQuery.eq("competition_id", o.competitionId) : dupQuery.is("competition_id", null)).limit(5);
+      // an earlier upload of it that never finished isn't a duplicate: it goes (its file with it) and this one goes up
+      const dup: any[] = [];
+      for (const d of (same ?? []) as any[]) {
+        if (d.status === "uploading" && !inFlight(d)) await sb.from("athlete_intel_sources").delete().eq("id", d.id).eq("status", "uploading");
+        else dup.push(d);
+      }
+      if (dup[0]) {
         out.push({ name: f.name, sourceId: null, path: null, token: null, duplicateOf: dup[0].file_name ?? "a file already added", problem: null, kind });
         continue;
       }

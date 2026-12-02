@@ -73,11 +73,27 @@ function orFilter(expr: string): Filter {
 export class FakeDb {
   tables = new Map<string, Row[]>();
   unique = new Map<string, string[][]>();
+  /** Stored objects by path (empty unless a test puts one there): `list` and `download` see them. */
+  files = new Map<string, string>();
   storage = {
     from: (_b: string) => ({
-      remove: async (_p: string[]) => ({ error: null }),
-      download: async (_p: string) => ({ data: null, error: { message: "no file" } }),
+      remove: async (p: string[]) => {
+        for (const x of p) this.files.delete(x);
+        return { error: null };
+      },
+      download: async (p: string) =>
+        this.files.has(p)
+          ? { data: { type: "application/octet-stream", arrayBuffer: async () => new TextEncoder().encode(this.files.get(p)!).buffer }, error: null }
+          : { data: null, error: { message: "no file" } },
+      list: async (folder: string, o: { search?: string } = {}) => ({
+        data: [...this.files.keys()]
+          .filter((k) => k.split("/").slice(0, -1).join("/") === folder)
+          .map((k) => ({ name: k.split("/").pop()! }))
+          .filter((f) => !o.search || f.name.includes(o.search)),
+        error: null,
+      }),
       createSignedUrl: async () => ({ data: { signedUrl: "https://example.test/file" }, error: null }),
+      createSignedUploadUrl: async (p: string) => ({ data: { token: `upload-${p}`, signedUrl: `https://example.test/upload/${p}`, path: p }, error: null }),
     }),
   };
 
