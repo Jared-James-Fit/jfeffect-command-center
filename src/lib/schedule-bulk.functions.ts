@@ -329,13 +329,13 @@ export async function realignClientToCommittedDays(args: {
 
   const { data: blocks } = await supabaseAdmin
     .from("pl_blocks")
-    .select("id, start_date, week_duration_days, status, archived, source_template_block_key")
+    .select("id, start_date, week_duration_days, status, archived, completed_at, source_template_block_key")
     .eq("client_id", clientId)
     .neq("status", "Archived");
   // Primary program blocks only (reserved At-Home Backup blocks are excluded),
   // including Draft / hidden blocks that haven't started yet.
   const blockList = filterPrimaryProgramBlocks(
-    (blocks ?? []).filter((b: any) => b.start_date && !b.archived),
+    (blocks ?? []).filter((b: any) => b.start_date && !b.archived && b.status !== "Completed" && !b.completed_at),
   );
   if (blockList.length === 0) return empty;
 
