@@ -317,6 +317,16 @@ describe("powerlifting: planned fatigue and lower-rep phases aren't read as a fa
     expect(dose.notes[0]).toMatch(/A lighter deload week by design/);
   });
 
+  it("defers generic dose escalation while recovery flags are active", () => {
+    const light = plBlock("strength", "Strength");
+    for (const w of light.weeks) for (const d of w.days) d.rows = d.rows.slice(0, 1).map((x: any) => ({ ...x, sets: 1 }));
+    const q = scoreProgram(plInput(light), plCtx({ recoveryFlags: 2, effort: { rated: 12, harder: 0 }, easier: 8 }));
+    const dose = q.categories.find((c) => c.key === "dose")!;
+    expect(dose.notes.join(" ")).toContain("Generic minimum volume and frequency targets deferred");
+    expect(dose.notes.join(" ")).not.toMatch(/Low weekly sets|sets a week \(about|once a week \(twice/);
+    expect(q.categories.find((c) => c.key === "progression")!.notes.join(" ")).not.toContain("room to progress the loads faster");
+  });
+
   it("loads running well under target RPE are room to progress faster", () => {
     const q = scoreProgram(plInput(plBlock("strength", "Strength")), plCtx({ lowerPerformance: "steady", effort: { rated: 12, harder: 0 }, easier: 8 }));
     expect(q.categories.find((c) => c.key === "progression")!.notes.join(" ")).toMatch(/ran 2\+ RPE under target lately: room to progress the loads faster/);
