@@ -39,6 +39,7 @@ export type ScheduleBlockStatus =
 
 export type ScheduleBlockInput = {
   id: string;
+  block_meta?: unknown;
   name?: string | null;
   prep_id?: string | null;
   status?: string | null;
@@ -217,6 +218,9 @@ export function coveredSpan(
   ev?: BlockEvidence,
 ): { start: string | null; end: string | null; fromSchedule: boolean } {
   if (ev?.first && ev.last) {
+    if ((b.block_meta as any)?.training_schedule && b.start_date && b.end_date) {
+      return { start: b.start_date < ev.first ? b.start_date : ev.first, end: b.end_date > ev.last ? b.end_date : ev.last, fromSchedule: true };
+    }
     return { start: ev.first, end: ev.last, fromSchedule: true };
   }
   return { start: b.start_date ?? null, end: effectiveEnd(b), fromSchedule: false };
@@ -448,6 +452,76 @@ export function nextEligibleTrainingDate(date: string, trainingDays?: readonly s
   return date;
 }
 
+/** Block boundaries are independent of the athlete's workout weekdays. */
+export function mondayOnOrAfter(date: string): string {
+  const day = parseLocalDate(date);
+  if (!day) throw new Error("Choose a valid date.");
+  return addDaysISO(date, (8 - day.getDay()) % 7);
+}
+
+export type ProgramBreak = { start: string; end: string };
+export type BlockDateOverride = { blockId: string; start?: string; end?: string; breakBefore?: ProgramBreak | null };
+export function savedBlockDateOverride(block: Pick<ScheduleBlockInput, "id" | "block_meta">): BlockDateOverride {
+  const meta = block.block_meta as { training_schedule?: { customStart?: string; customEnd?: string; mode?: "smart" | "custom"; breakBefore?: ProgramBreak } } | null;
+  const entry = meta?.training_schedule;
+  return { blockId: block.id, ...(entry?.customStart ? { start: entry.customStart } : {}), ...(entry?.customEnd ? { end: entry.customEnd } : {}), ...(entry?.breakBefore ? { breakBefore: entry.breakBefore } : {}) };
+}
+
+export function savedProgramScheduleMode(block?: Pick<ScheduleBlockInput, "block_meta"> | null): "smart" | "custom" {
+  const meta = block?.block_meta as { training_schedule?: { mode?: string } } | null;
+  return meta?.training_schedule?.mode === "custom" ? "custom" : "smart";
+}
+
+/** Stable program order, separate from the workout calendar order. */
+export function futureProgramSequence(blocks: readonly ScheduleBlock[], anchor: ScheduleBlock, today: string): ScheduleBlock[] {
+  const same = blocks.filter(b => b.prep_id && b.prep_id === anchor.prep_id && b.client_visible === true && !b.archived && !b.completed_at && b.status !== "Completed" && b.status !== "Archived")
+    .sort((a,b) => (a.sort_order ?? 2147483647) - (b.sort_order ?? 2147483647) || String(a.start_date ?? "9999").localeCompare(String(b.start_date ?? "9999")) || a.id.localeCompare(b.id));
+  const idx = same.findIndex(b => b.id === anchor.id);
+  if (idx < 0) return [];
+  const sequence = same.slice(idx);
+  return sequence.every(b => !!b.start_date && b.start_date >= today) ? sequence : [];
+}
+
+/** The next block defaults to the Monday after the preceding block, not after a stale gap. */
+export function smartProgramStart(anchor: ScheduleBlock, all: readonly ScheduleBlock[], today: string): string {
+  const saved = savedBlockDateOverride(anchor);
+  const stored = saved.breakBefore?.start ?? saved.start ?? anchor.start_date ?? today;
+  if (saved.breakBefore || saved.start || (anchor.block_meta as any)?.training_schedule) return stored < today ? today : stored;
+  const prior = all.filter(b => b.id !== anchor.id && b.prep_id === anchor.prep_id && !b.archived && b.client_visible !== false && b.start_date && anchor.start_date && b.start_date < anchor.start_date)
+    .map(blockCoverEnd).filter((v): v is string => !!v).sort().pop();
+  const date = prior ? addDaysISO(prior, 1) : stored;
+  return mondayOnOrAfter(date < today ? today : date);
+}
+
+/** Exact preview for future blocks. A vacation/break is an inclusive range between blocks.
+ * No training is removed; weeks follow the break, and later blocks follow automatically. */
+export function planSmartProgramDates(
+  blocks: readonly Pick<ScheduleBlockInput, "id" | "weeks" | "week_duration_days">[],
+  requestedStart: string,
+  options: { mode: "smart" | "custom"; overrides?: readonly BlockDateOverride[] },
+): { blockId: string; start: string; end: string; breakBefore?: ProgramBreak }[] {
+  const validDate = (date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date) && !!parseLocalDate(date) && addDaysISO(date, 0) === date;
+  if (!validDate(requestedStart)) throw new Error("Choose a valid program start date.");
+  let cursor = requestedStart;
+  return blocks.map((b, i) => {
+    const override = options.overrides?.find(o => o.blockId === b.id);
+    const gap = override?.breakBefore;
+    const weeks = Number(b.weeks), dur = Number(b.week_duration_days ?? 7);
+    if (!Number.isInteger(weeks) || weeks < 1 || dur !== 7) throw new Error("Only complete seven-day training weeks can be scheduled together.");
+    if (gap) {
+      if (!validDate(gap.start) || !validDate(gap.end) || gap.end < gap.start || gap.start < cursor) throw new Error("Vacation / Break must start after the preceding block ends and have valid dates.");
+      cursor = addDaysISO(gap.end, 1);
+    }
+    const start = override?.start || (options.mode === "smart" ? mondayOnOrAfter(cursor) : cursor);
+    if (!validDate(start) || start < cursor) throw new Error("Block dates overlap or start before the break ends.");
+    const minimumEnd = addDaysISO(start, weeks * dur - 1);
+    const end = override?.end || minimumEnd;
+    if (!validDate(end) || end < minimumEnd) throw new Error("End date must cover every programmed week. Use End block early to shorten an active block.");
+    cursor = addDaysISO(end, 1);
+    return { blockId: b.id, start, end, ...(gap ? { breakBefore: gap } : {}) };
+  });
+}
+
 /** Sequential date preview. Coverage includes ordinary rest days; next blocks begin on an eligible day. */
 export function planSequentialBlockDates(
   blocks: readonly Pick<ScheduleBlockInput, "id" | "weeks" | "week_duration_days">[],
@@ -479,16 +553,19 @@ export function blockGap(
   prevEnd: string | null,
   nextStart: string | null,
   trainingDays?: readonly string[] | null,
+  plannedBreak?: ProgramBreak | null,
 ): { days: number; calendarDays: number; suggestedStart: string | null } {
   const calendarDays = gapDays(prevEnd, nextStart);
   const suggestedStart = prevEnd ? addDaysISO(prevEnd, 1) : null;
   if (!prevEnd || !calendarDays) return { days: 0, calendarDays: 0, suggestedStart };
   const known = new Set((trainingDays ?? []).filter((d) => WEEKDAY_NAMES.includes(d)));
-  if (!known.size || calendarDays > 366) return { days: calendarDays, calendarDays, suggestedStart };
+  if (calendarDays > 366) return { days: calendarDays, calendarDays, suggestedStart };
   let days = 0;
   for (let i = 1; i <= calendarDays; i++) {
-    const d = parseLocalDate(addDaysISO(prevEnd, i));
-    if (d && known.has(WEEKDAY_NAMES[d.getDay()])) days++;
+    const date = addDaysISO(prevEnd, i);
+    if (plannedBreak && date >= plannedBreak.start && date <= plannedBreak.end) continue;
+    const d = parseLocalDate(date);
+    if (d && (!known.size || known.has(WEEKDAY_NAMES[d.getDay()]))) days++;
   }
   return { days, calendarDays, suggestedStart };
 }

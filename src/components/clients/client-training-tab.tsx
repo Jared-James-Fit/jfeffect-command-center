@@ -63,7 +63,7 @@ import { AssignProgramDialog } from "@/components/clients/assign-program-dialog"
 import { WorkoutArchiveDialog } from "@/components/clients/workout-archive-dialog";
 import { DeleteProgramDialog } from "@/components/clients/delete-program-dialog";
 import {
-  AddNextBlockDialog, ChangeBlockDatesDialog, EndBlockEarlyDialog,
+  AddNextBlockDialog, ChangeBlockDatesDialog, ChangeProgramDatesDialog, EndBlockEarlyDialog,
 } from "@/components/clients/training-schedule-board";
 import { TrainingScheduleCard } from "@/components/training-schedule-card";
 import { useServerFn } from "@tanstack/react-start";
@@ -260,6 +260,7 @@ function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId
   const [scheduleBlock, setScheduleBlock] = useState<{ id: string | null } | null>(null);
   const [datesFor, setDatesFor] = useState<ScheduleBlock | null>(null);
   const [datesStart, setDatesStart] = useState<string | null>(null);
+  const [programDatesOpen, setProgramDatesOpen] = useState(false);
   const [endEarlyFor, setEndEarlyFor] = useState<ScheduleBlock | null>(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [pastOpen, setPastOpen] = useState(false);
@@ -282,6 +283,8 @@ function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId
     return g ? gapParts(g, { schedule: false }).join(" · ") : "";
   }, [gapsByClient, clientId]);
   const current = roadmap.current;
+  const movableSequence = blocks.filter(b => b.prep_id && b.prep_id === assignmentId && b.client_visible === true && !b.archived && !b.completed_at && b.status !== 'Completed' && b.status !== 'Archived' && !!b.start_date && b.start_date >= today && (b.status_derived === 'Upcoming' || b.status_derived === 'Active'))
+    .sort((a,b) => (a.sort_order ?? 2147483647) - (b.sort_order ?? 2147483647) || String(a.start_date).localeCompare(String(b.start_date)) || a.id.localeCompare(b.id));
   // What "Edit program" opens: the running block, else the next one, else a built one.
   const focus = current ?? roadmap.live[0] ?? roadmap.drafts[0] ?? null;
   const program = useMemo(() => {
@@ -377,6 +380,7 @@ function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
+              {movableSequence.length > 0 && <DropdownMenuItem onClick={() => setProgramDatesOpen(true)}><CalendarDays className="mr-2 h-4 w-4" /> Program schedule</DropdownMenuItem>}
               {current && (
                 <>
                   <DropdownMenuItem onClick={() => { setDatesStart(null); setDatesFor(current); }}><Pencil className="mr-2 h-4 w-4" /> Change block dates</DropdownMenuItem>
@@ -577,6 +581,7 @@ function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId
           onAssignLibrary={() => { setScheduleBlock(null); setAssignOpen(true); }}
         />
       )}
+      {programDatesOpen && movableSequence.length > 0 && <ChangeProgramDatesDialog clientId={clientId} blocks={movableSequence} trainingDays={trainingDays} open onOpenChange={setProgramDatesOpen} onDone={() => { setProgramDatesOpen(false); refresh(); }} />}
       {datesFor && (
         <ChangeBlockDatesDialog
           clientId={clientId}
