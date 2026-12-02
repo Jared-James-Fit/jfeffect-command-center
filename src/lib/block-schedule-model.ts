@@ -436,6 +436,37 @@ export function blockCoverStart(b: CoverBlock | null | undefined): string | null
 
 const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
+/** First committed training day on or after a calendar date; no schedule means any day. */
+export function nextEligibleTrainingDate(date: string, trainingDays?: readonly string[] | null): string {
+  const known = new Set((trainingDays ?? []).filter(d => WEEKDAY_NAMES.includes(d)));
+  if (!known.size) return date;
+  for (let i = 0; i < 7; i++) {
+    const candidate = addDaysISO(date, i);
+    const parsed = parseLocalDate(candidate);
+    if (parsed && known.has(WEEKDAY_NAMES[parsed.getDay()])) return candidate;
+  }
+  return date;
+}
+
+/** Sequential date preview. Coverage includes ordinary rest days; next blocks begin on an eligible day. */
+export function planSequentialBlockDates(
+  blocks: readonly Pick<ScheduleBlockInput, "id" | "weeks" | "week_duration_days">[],
+  requestedStart: string,
+  trainingDays?: readonly string[] | null,
+): { blockId: string; start: string; end: string }[] {
+  let cursor = requestedStart;
+  return blocks.map(block => {
+    const start = nextEligibleTrainingDate(cursor, trainingDays);
+    const weeks = Number(block.weeks);
+    const duration = Number(block.week_duration_days ?? 7);
+    if (!Number.isInteger(weeks) || weeks < 1 || !Number.isInteger(duration) || duration < 1) throw new Error("Invalid block duration.");
+    const end = addDaysISO(start, weeks * duration - 1);
+    cursor = addDaysISO(end, 1);
+    return { blockId: block.id, start, end };
+  });
+}
+
+
 /**
  * A real gap between two blocks: the days between the end of what one covers and the start of
  * the next that the client trains on (every day when no training days are on file). A rest day

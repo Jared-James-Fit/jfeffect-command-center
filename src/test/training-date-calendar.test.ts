@@ -1,20 +1,50 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { buildScheduleChips } from "@/lib/schedule-calendar-chips";
-import { blockCoverStart, blockCoverEnd, deriveSchedule } from "@/lib/block-schedule-model";
+import { blockCoverStart, blockCoverEnd, deriveSchedule, nextEligibleTrainingDate, planSequentialBlockDates } from "@/lib/block-schedule-model";
 
 const read = (path: string) => readFileSync(path, "utf8");
 
 describe("contextual training calendar", () => {
+  it("starts consecutive blocks on the next committed training day without overlap", () => {
+    const days = ["Tuesday", "Thursday", "Saturday"];
+    expect(nextEligibleTrainingDate("2026-12-20", days)).toBe("2026-12-22");
+    expect(planSequentialBlockDates([{ id: "a", weeks: 4 }, { id: "b", weeks: 4 }], "2026-12-01", days)).toEqual([
+      { blockId: "a", start: "2026-12-01", end: "2026-12-28" },
+      { blockId: "b", start: "2026-12-29", end: "2027-01-25" },
+    ]);
+  });
+  it("does not re-place ended blocks or permit unsafe early termination", () => {
+    expect(read("src/lib/schedule-bulk.functions.ts")).toContain('b.status !== "Completed" && !b.completed_at');
+    expect(read("src/lib/block-lifecycle.functions.ts")).toContain("Choose today or a later date to protect training history.");
+  });
+
   it("retains block coverage across rest days", () => {
     const [b] = deriveSchedule([{ id: "b", start_date: "2026-12-07", end_date: "2027-01-03", weeks: 4 }], "2026-12-01");
     expect(blockCoverStart(b)).toBe("2026-12-07");
     expect(blockCoverEnd(b)).toBe("2027-01-03");
   });
+  it("uses roadmap effective dates for the saved calendar and protects reversed ranges", () => {
+    const calendar = read("src/components/schedule/TrainingDateCalendar.tsx");
+    const dialog = read("src/components/clients/training-schedule-board.tsx");
+    const server = read("src/lib/block-lifecycle.functions.ts");
+    expect(calendar).toContain("b.effective_start ?? blockCoverStart(b)");
+    expect(calendar).toContain("b.effective_end ?? blockCoverEnd(b)");
+    expect(dialog).toContain("effectiveEnd < start");
+    expect(dialog).toContain("md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]");
+    expect(server).toContain("endDate < data.startDate");
+    expect(server.indexOf("endDate < data.startDate")).toBeLessThan(server.indexOf("const { error: upErr }"));
+  });
   it("renders canonical instance dates instead of stale source dates", () => {
     const chips = buildScheduleChips({ days: [{ id: "day", day_index: 1, title: "Squat", scheduled_date: "2026-12-01", week_id: "week" }], instances: [{ id: "instance", source_day_id: "day", scheduled_date: "2026-12-03", scheduled_time: null, order_index: 0 }], completions: [] });
     expect(chips).toHaveLength(1);
     expect(chips[0]).toMatchObject({ instanceId: "instance", dayId: "day", scheduledDate: "2026-12-03" });
+  });
+  it("reuses the same contextual calendar for generated program assignment and next blocks", () => {
+    expect(read("src/components/program-intel/generator/draft-view.tsx")).toContain("<AssignmentTrainingCalendar");
+    expect(read("src/components/clients/training-schedule-board.tsx")).toContain("<AssignmentTrainingCalendar");
+    expect(read("src/components/schedule/AssignmentTrainingCalendar.tsx")).toContain("<TrainingDateCalendar");
+    expect(read("src/components/schedule/TrainingDateCalendar.tsx")).toContain("planCommittedRealign");
   });
   it("reuses existing colour and workout status semantics", () => {
     const calendar = read("src/components/schedule/TrainingDateCalendar.tsx");
