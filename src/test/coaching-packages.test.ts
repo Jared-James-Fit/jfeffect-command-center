@@ -14,6 +14,7 @@ import {
   changeWords,
   costAnswer,
   ctaHref,
+  dailyPriceLine,
   ctaText,
   fromPublicRow,
   listedPackages,
@@ -163,9 +164,12 @@ describe("coaching packages: prices and where the buttons go", () => {
   it("anchors the recommended package on the next listed package's price, never a made-up one", () => {
     const nutrition = toPublic(pkg({ slug: "nutrition", name: "Nutrition Coaching", price_cents: 9900, recommended: false, sort_order: 20 }));
     const plusLive = { ...plusDraft, listed: true };
-    expect(anchorLine(complete, [nutrition, complete, plusLive])).toBe("$31 more than Nutrition Coaching");
-    // nothing cheaper listed: no anchor at all (never a crossed-out or "worth" price)
-    expect(anchorLine(complete, [complete, plusLive])).toBeNull();
+    // a higher package listed: the middle one reads against it, how much less
+    expect(anchorLine(complete, [nutrition, complete, plusLive])).toBe(`${priceLabel(plusLive.priceCents! - complete.priceCents!)} less than ${plusLive.name}`);
+    // nothing higher listed: how much more than the next cheaper one
+    expect(anchorLine(complete, [nutrition, complete])).toBe("$31 more than Nutrition Coaching");
+    // nothing to compare with: no anchor at all (never a crossed-out or "worth" price)
+    expect(anchorLine(complete, [complete])).toBeNull();
     // only the recommended one carries it
     expect(anchorLine(plusLive, [nutrition, complete, plusLive])).toBeNull();
   });
@@ -414,7 +418,7 @@ describe("every way in, side by side on the landing page (Nov 23 2026)", () => {
 
   it("anchors the recommended card on the one just under it", () => {
     const cards = optionCards([free, nutrition, complete, plus], { free: true });
-    expect(cards.map((p) => anchorLine(p, cards))).toEqual([null, null, "$31 more than Nutrition Coaching", null]);
+    expect(cards.map((p) => anchorLine(p, cards))).toEqual([null, null, "$119 less than Coaching Plus", null]);
   });
 
   it("the grid lays four out four across, two by two, then one under another", () => {
@@ -467,5 +471,32 @@ describe("focused package comparison and sharing", () => {
   });
   it("rejects unlisted, unknown and duplicate selections", () => {
     expect(selectedPublicSlugs([complete, free, plusDraft], ["plus", "complete", "unknown", "complete", "free"])).toEqual(["complete", "free"]);
+  });
+});
+
+describe("the paid packages are the comparison, the free app a strip beside it (Dec 2 2026)", () => {
+  const grid = read("src/components/sales/coaching-packages.tsx");
+  const landing = read("src/components/landing/landing-page.tsx");
+
+  it("says a monthly price as a day's worth, from the listed price", () => {
+    expect(dailyPriceLine({ kind: "subscription", priceCents: 13000, interval: "month" })).toBe("About $4.33 a day");
+    expect(dailyPriceLine({ kind: "subscription", priceCents: 24900, interval: "month" })).toBe("About $8.30 a day");
+    expect(dailyPriceLine({ kind: "subscription", priceCents: 9900, interval: "month" })).toBe("About $3.30 a day");
+    expect(dailyPriceLine({ kind: "free", priceCents: 0, interval: null })).toBeNull();
+    expect(dailyPriceLine({ kind: "one_time", priceCents: 7900, interval: "once" })).toBeNull();
+  });
+
+  it("draws the free app as a strip, never a fourth card, and the chooser opens on the recommended plan", () => {
+    expect(grid).toContain('const plans = all.filter((p) => p.kind !== "free")');
+    expect(grid).toContain("{freePlan && (");
+    expect(grid).toContain("data-free-strip");
+    expect(grid).toContain("Not ready for a coach yet?");
+    expect(grid).toContain('plans.findIndex((p) => p.recommended && p.kind !== "free")');
+  });
+
+  it("leads the pricing section with coaching, and the $0 moment points to the packages", () => {
+    expect(landing).toContain('title: "Choose how much coaching you want."');
+    expect(landing).not.toContain("Start free. Add a coach when you want one.");
+    expect(landing).toContain("data-reveal-coaching-link");
   });
 });

@@ -111,8 +111,8 @@ export const PLANS_JUMP = "See plans and prices";
 /** The options section's words; the cards themselves come from the packages. */
 const PRICING = {
   eyebrow: "Plans and prices",
-  title: "Start free. Add a coach when you want one.",
-  sub: "Every coaching package includes the full app. Prices in Canadian dollars, plus applicable tax.",
+  title: "Choose how much coaching you want.",
+  sub: "Every package includes the full app. Prices in Canadian dollars, plus applicable tax.",
   note: "Applying doesn't charge you. We talk on a short call first, and you only pay once we've agreed to start.",
   more: "How coaching works",
 };
@@ -437,6 +437,15 @@ function FreeReveal() {
               {JOIN_CTA}
             </PrimaryCta>
           </div>
+          <a
+            href="#pricing"
+            onClick={() => trackSite("cta_coaching", "reveal-packages")}
+            className="mt-5 inline-flex items-center gap-1 text-[15px] font-medium text-foreground underline-offset-4 hover:underline"
+            data-reveal-coaching-link
+          >
+            Want a coach? See the packages
+            <ChevronDown className="h-4 w-4" aria-hidden />
+          </a>
         </div>
       </div>
     </section>

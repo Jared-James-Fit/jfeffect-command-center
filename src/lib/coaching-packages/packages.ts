@@ -219,18 +219,33 @@ export function callsPolicy(p: { name: string; includedCalls: number; callMinute
 }
 
 /**
- * The honest anchor for a recommended monthly package: how much more it is
- * than the next cheaper monthly package on the site ("$31 more than Nutrition
- * Coaching"). Both prices are listed ones, never a made-up "worth" or a
- * crossed-out price; null when there's nothing cheaper to compare with.
+ * The honest anchor for a recommended monthly package. With a higher monthly
+ * package on the site it says how much less the recommended one is ("$119 less
+ * than Coaching Plus": both listed prices, so the middle package reads against
+ * the top one, never against the cheapest); with none above it, how much more
+ * it is than the next cheaper one ("$31 more than Nutrition Coaching"). Never
+ * a made-up "worth" or a crossed-out price; null when there's nothing to
+ * compare with.
  */
 export function anchorLine<T extends PublicPackage>(pkg: T, listed: readonly T[]): string | null {
   if (!pkg.recommended || pkg.kind !== "subscription" || !pkg.priceCents) return null;
-  const cheaper = listed
-    .filter((p) => p.slug !== pkg.slug && p.kind === "subscription" && p.interval === pkg.interval && p.priceCents && p.priceCents < pkg.priceCents!)
-    .sort((a, b) => (b.priceCents ?? 0) - (a.priceCents ?? 0))[0];
+  const price = pkg.priceCents;
+  const monthly = listed.filter((p) => p.slug !== pkg.slug && p.kind === "subscription" && p.interval === pkg.interval && p.priceCents);
+  const higher = monthly.filter((p) => p.priceCents! > price).sort((a, b) => a.priceCents! - b.priceCents!)[0];
+  if (higher) return `${priceLabel(higher.priceCents! - price)} less than ${higher.name}`;
+  const cheaper = monthly.filter((p) => p.priceCents! < price).sort((a, b) => b.priceCents! - a.priceCents!)[0];
   if (!cheaper) return null;
-  return `${priceLabel(pkg.priceCents - (cheaper.priceCents ?? 0))} more than ${cheaper.name}`;
+  return `${priceLabel(price - cheaper.priceCents!)} more than ${cheaper.name}`;
+}
+
+/**
+ * A monthly price as a day's worth ("About $4.33 a day"): the listed monthly
+ * price over 30 days, so a monthly price reads as the small number it is.
+ * Only for a monthly subscription; null otherwise.
+ */
+export function dailyPriceLine(p: { kind: PackageKind; priceCents: number | null; interval?: BillingInterval | null }): string | null {
+  if (p.kind !== "subscription" || p.interval !== "month" || !p.priceCents) return null;
+  return `About ${priceLabel(Math.round(p.priceCents / 30))} a day`;
 }
 
 /** One row of the closing "which one is you?" section. */

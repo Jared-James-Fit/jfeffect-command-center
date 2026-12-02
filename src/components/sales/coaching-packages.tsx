@@ -10,6 +10,7 @@ import {
   anchorLine,
   callsLine,
   ctaText,
+  dailyPriceLine,
   intervalLabel,
   listedPackages,
   optionCards,
@@ -84,6 +85,11 @@ export function PackageCard({
       <p className={cn("mt-2 text-[13px]", muted)} data-package-tax>
         {pkg.kind === "free" ? "No card, nothing to cancel" : TAX_NOTE}
       </p>
+      {dailyPriceLine(pkg) && (
+        <p className={cn("mt-1 text-[13px] font-medium", muted)} data-package-daily>
+          {dailyPriceLine(pkg)}
+        </p>
+      )}
       {anchor && (
         <p
           className={cn(
@@ -166,12 +172,21 @@ function CallRow({ pkg, from }: { pkg: PublicPackage; from?: string }) {
  * Every plan on a phone, as one selection: a switch with each plan's name and
  * price (the comparison at a glance) over a row of the same cards, swiped or
  * picked from the switch. Tablets and computers get the cards side by side
- * instead (CoachingPackagesGrid hides this from md up). It opens on the first
- * plan, the free app, so the plans read in order: free, then each step up.
+ * instead (CoachingPackagesGrid hides this from md up). It opens on the
+ * recommended plan, the middle one, with the others a swipe either side.
  */
 function PlanChooser({ plans, from }: { plans: PublicPackage[]; from?: string }) {
   const railRef = useRef<HTMLDivElement | null>(null);
-  const [active, setActive] = useState(0);
+  // opens on the recommended plan, so the middle option is the first one seen
+  const start = Math.max(0, plans.findIndex((p) => p.recommended && p.kind !== "free"));
+  const [active, setActive] = useState(start);
+  useEffect(() => {
+    // place the row on it before anyone scrolls: the row only, never the page
+    const rail = railRef.current;
+    const card = rail?.querySelectorAll<HTMLElement>("[data-chooser-card]")[start];
+    if (rail && card && start > 0) rail.scrollLeft = card.offsetLeft - (rail.clientWidth - card.clientWidth) / 2;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
     const rail = railRef.current;
     if (!rail || typeof IntersectionObserver === "undefined") return;
@@ -253,14 +268,49 @@ function PlanChooser({ plans, from }: { plans: PublicPackage[]; from?: string })
 }
 
 /**
- * The packages on the site, as cards in price order: the monthly packages, and
- * with `free` the free app first, so every way in sits side by side (the
- * landing page's four: Free · Nutrition · Complete · Plus). One-time calls are
+ * The free app beside the paid packages, never as one of them: a quiet strip
+ * under the comparison ("Not ready for a coach yet?"), so the three coaching
+ * packages are what's compared while the free app stays one clear tap away.
+ */
+function FreeStrip({ pkg, from, width }: { pkg: PublicPackage; from?: string; width: string }) {
+  return (
+    <div
+      className={cn(
+        "mx-auto mt-6 flex flex-col items-center gap-3 rounded-[22px] bg-muted/50 px-6 py-5 text-center ring-1 ring-border/60 sm:flex-row sm:justify-between sm:text-left",
+        width,
+      )}
+      data-package={pkg.slug}
+      data-free-strip
+    >
+      <div className="min-w-0">
+        <p className="text-[16px] font-semibold leading-snug">Not ready for a coach yet?</p>
+        <p className="mt-0.5 text-[14px] leading-relaxed text-muted-foreground">
+          {pkg.tagline || "The app is free: programs, logging, progress and nutrition."} No card, nothing to cancel.
+        </p>
+      </div>
+      <Link
+        to={FREE_JOIN_PATH}
+        onClick={() => trackSite("cta_free", from ? `package:${from}` : "package")}
+        className="inline-flex h-11 w-full shrink-0 items-center justify-center rounded-xl bg-background px-5 text-[15px] font-semibold text-foreground ring-1 ring-inset ring-foreground/20 transition hover:bg-secondary active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-auto"
+        data-package-cta
+      >
+        {ctaText(pkg)}
+      </Link>
+    </div>
+  );
+}
+
+/**
+ * The packages on the site, as cards in price order: the monthly packages
+ * (the landing page's three: Nutrition · Complete · Plus, the recommended one
+ * in the middle), and with `free` the free app as a strip under them rather
+ * than a fourth card, so the paid packages are what's compared and the free
+ * app is still one tap away. One-time calls are
  * rows under them unless `calls` is off (the landing page keeps them off so
- * nothing pulls attention from the monthly packages). Four cards are four
- * across on a wide screen, two by two on a tablet and one under another on a
- * phone, a little tighter (`compact`); the recommended one is the inverted
- * card, raised where they sit in one row. Nothing renders when no paid package
+ * nothing pulls attention from the monthly packages). Three cards sit in one
+ * row on a wide screen and one under another on a tablet or phone (four, if
+ * ever listed, go four across, a little tighter, `compact`); the recommended
+ * one is the inverted card, raised where they sit in one row. Nothing renders when no paid package
  * is listed or they couldn't be read: the page around it still makes sense.
  */
 export function CoachingPackagesGrid({
@@ -274,14 +324,16 @@ export function CoachingPackagesGrid({
   packages: readonly PublicPackage[];
   from?: string;
   calls?: boolean;
-  /** Put the free app first, as one of the options. */
+  /** Offer the free app beside them, as a strip under the paid cards. */
   free?: boolean;
   /** On a phone, every plan as one selection (a switch over a row of cards) instead of a stack of cards. */
   chooser?: boolean;
   className?: string;
 }) {
   const listed = listedPackages(packages);
-  const plans = optionCards(packages, { free: showFree });
+  const all = optionCards(packages, { free: showFree });
+  const freePlan = all.find((p) => p.kind === "free");
+  const plans = all.filter((p) => p.kind !== "free");
   const calls = showCalls ? listed.filter((p) => p.kind === "one_time") : [];
   if (!plans.length && !calls.length) return null;
   const four = plans.length >= 4;
@@ -320,6 +372,14 @@ export function CoachingPackagesGrid({
             />
           ))}
         </div>
+      )}
+      {freePlan && (
+        <FreeStrip
+          pkg={freePlan}
+          from={from}
+          // the same width as the cards above it
+          width={four ? "max-w-md md:max-w-3xl xl:max-w-6xl" : plans.length === 3 ? "max-w-md lg:max-w-5xl" : plans.length === 2 ? "max-w-3xl" : "max-w-md"}
+        />
       )}
       {calls.length > 0 && (
         <div className="mx-auto mt-10 max-w-3xl">
