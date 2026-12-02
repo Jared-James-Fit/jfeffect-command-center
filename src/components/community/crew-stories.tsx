@@ -1636,7 +1636,7 @@ function momentLine(post: CommunityPost): string {
   if (words) return words;
   if (post.locked_in_at) return "Locked in";
   if (post.media_type) return post.media_type === "video" ? "A clip" : "A photo";
-  return post.gif_url ? (post.gif_url.endsWith("#sticker") ? "A sticker" : "A GIF") : post.audio ? "A voice memo" : post.poll ? "A poll" : "A post";
+  return post.gif_url ? "A GIF" : post.audio ? "A voice memo" : post.poll ? "A poll" : "A post";
 }
 
 /**

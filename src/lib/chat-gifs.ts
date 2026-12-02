@@ -56,6 +56,8 @@ export async function createGif(input: Partial<ChatGif>) {
     media_type: input.media_type ?? "image/gif",
     kind: input.kind === "sticker" ? "sticker" : "gif",
     thumb_url: input.thumb_url ?? null,
+    width: input.width ?? null,
+    height: input.height ?? null,
     is_featured: !!input.is_featured,
     active: input.active ?? true,
     archived: false,
