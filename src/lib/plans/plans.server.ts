@@ -1443,7 +1443,7 @@ export async function onPlanSubscriptionDeleted(db: Db, sub: any): Promise<void>
 /** Paid access ended: schedule the move to Free when nothing else covers coaching (entitlements.server.ts). Never fails the webhook. */
 async function autoFreeAfterEnd(db: Db, clientId: string, trigger: string) {
   try {
-    const { scheduleAutoFreeIfDue } = await import("@/lib/entitlements/entitlements.server");
+    const { scheduleAutoFreeIfDue } = await import("@/lib/entitlements/auto-free.server");
     await scheduleAutoFreeIfDue(db, clientId, trigger);
   } catch (e) {
     console.warn("[plans] automatic move to Free not scheduled", clientId, e);
@@ -1512,7 +1512,7 @@ export async function runPlanChangesTick(db: Db): Promise<Record<string, number>
       // the automatic move to Free once paid access ended: read again on its day
       if (row.source === "system" && row.kind === "end" && row.status === "scheduled") {
         if (!row.effective_at || Date.parse(row.effective_at) > now) continue;
-        const { settleAutoFree } = await import("@/lib/entitlements/entitlements.server");
+        const { settleAutoFree } = await import("@/lib/entitlements/auto-free.server");
         if ((await settleAutoFree(db, row)) === "applied") out.applied++;
         continue;
       }

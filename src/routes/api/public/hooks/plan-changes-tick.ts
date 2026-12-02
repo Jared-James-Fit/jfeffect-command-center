@@ -19,7 +19,7 @@ export const Route = createFileRoute("/api/public/hooks/plan-changes-tick")({
           // the daily look for paid access that ran out (pg_cron 'access-expiry-scan', { "scan": "access" })
           const body = (await request.json().catch(() => ({}))) as { scan?: string };
           if (body?.scan === "access") {
-            const { runAccessExpiryScan } = await import("@/lib/entitlements/entitlements.server");
+            const { runAccessExpiryScan } = await import("@/lib/entitlements/auto-free.server");
             return Response.json({ scan: await runAccessExpiryScan(supabaseAdmin as any), tick: await runPlanChangesTick(supabaseAdmin as any) });
           }
           return Response.json(await runPlanChangesTick(supabaseAdmin as any));

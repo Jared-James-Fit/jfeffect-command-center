@@ -80,7 +80,7 @@ export const setClientAccessFn = createServerFn({ method: "POST" })
     if (data.mode === "automatic") {
       const res = await endAccessOverride(db, data.clientId, userId);
       // back to automatic: if their paid access already ended, the move to Free is scheduled now (after the grace days)
-      const { scheduleAutoFreeIfDue } = await import("./entitlements.server");
+      const { scheduleAutoFreeIfDue } = await import("./auto-free.server");
       const scheduled = await scheduleAutoFreeIfDue(db, data.clientId, "access back to automatic").catch(() => "none");
       return { ...res, scheduled: scheduled === "scheduled" };
     }
