@@ -1,8 +1,8 @@
 /**
  * Membership badges (pure). The database decides a person's badge from what they actually have
  * (`_membership_badge`: an active coaching client, Premium, a paid or complimentary membership,
- * else free; null when they hid it), never stored, so a plan change shows at once. Staff get the
- * coach mark instead. Premium and a membership share the platinum emblem; the word tells them apart.
+ * else free), never stored, so a plan change shows at once. Internal: only admin screens draw it;
+ * the public sees the verification check for staff and nothing for anyone else.
  */
 
 export type MembershipBadge = "coaching" | "premium" | "member" | "free";
@@ -27,16 +27,10 @@ export function isMembershipBadge(v: unknown): v is MembershipBadge {
   return v === "coaching" || v === "premium" || v === "member" || v === "free";
 }
 
-/** The marks shown beside a person's name: the coach mark, else their emblem; and a virtual label. */
-export function nameMarks(p: {
-  is_coach?: boolean | null;
-  badge?: string | null;
-  virtual?: boolean | null;
-}): { coach: boolean; badge: MembershipBadge | null; virtual: boolean } {
-  const coach = !!p.is_coach;
-  return {
-    coach,
-    badge: !coach && isMembershipBadge(p.badge) ? p.badge : null,
-    virtual: !!p.virtual,
-  };
+/**
+ * What the public sees beside a name: the verification check for staff, nothing else. Membership
+ * badges are internal (admin screens only), and so is anything that says an account is virtual.
+ */
+export function nameMarks(p: { is_coach?: boolean | null }): { verified: boolean } {
+  return { verified: !!p.is_coach };
 }

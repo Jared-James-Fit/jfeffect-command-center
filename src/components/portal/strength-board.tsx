@@ -12,7 +12,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { AvatarPhoto } from "@/components/user-avatar";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { CoachTag } from "@/components/portal/coach-tag";
+import { VerifiedBadge } from "@/components/verified-badge";
 import { ATHLETE_SEX_KEYS, SexChoice } from "@/components/athlete-sex";
 import { saveMySexFn } from "@/lib/athlete-sex.functions";
 import type { AthleteSex } from "@/lib/athlete-sex";
@@ -808,7 +808,7 @@ function PodiumSpot({ row, rank, mode, unit, showSource, tier, onOpen }: {
       <div className="mt-1 line-clamp-2 w-full break-words text-xs font-bold leading-tight">{row.display_name}</div>
       <NameLine row={row} />
       <AlumniLine row={row} />
-      {row.is_coach && <CoachTag className="mt-0.5" />}
+      {row.is_coach && <VerifiedBadge className="mt-0.5" />}
       <div className={cn("mt-0.5 font-bold tabular-nums leading-tight", first ? "text-lg" : "text-base")}>
         <Headline row={row} mode={mode} unit={unit} />
       </div>
@@ -850,7 +850,7 @@ function NotRankedYet({ people }: { people: UnrankedPerson[] }) {
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-center gap-1.5">
                 <span className="truncate text-sm font-bold text-foreground/85">{p.display_name}{p.is_me ? " (You)" : ""}</span>
-                {p.is_coach && <CoachTag />}
+                {p.is_coach && <VerifiedBadge />}
               </div>
               {p.is_alumni && <div className="text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">Alumni</div>}
             </div>
@@ -875,7 +875,7 @@ function BoardLine({ row, rank, mode, unit, showSource, tier, onOpen }: {
         {/* The name gets its own line so it's never squeezed by tags. */}
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="truncate text-sm font-bold">{row.display_name}{row.is_me ? " (You)" : ""}</span>
-          {row.is_coach && <CoachTag />}
+          {row.is_coach && <VerifiedBadge />}
         </div>
         <NameLine row={row} />
         <AlumniLine row={row} />
