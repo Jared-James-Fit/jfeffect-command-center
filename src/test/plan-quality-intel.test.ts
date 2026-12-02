@@ -678,7 +678,7 @@ describe("verified optimization outcome", () => {
 
 describe("symptom management remains visible without needless re-drafts", () => {
   const shoulder = {key: "shoulder", label: "Shoulder", sides: [], reports: 3, days: 3, first: "2026-11-02", last: "2026-11-20", worst: 5, trend: "same" as const, evidence: []};
-  const make = (notes: string, pain = shoulder, rpe = "6-7") => {
+  const make = (notes: string, pain: NonNullable<NonNullable<CheckInput["athlete"]>["pain"]>[number] = shoulder, rpe = "6-7") => {
     const block = hypertrophyBlock(5, () => rpe);
     for (const w of block.weeks) for (const d of w.days) for (const r of d.rows) Object.assign(r, {notes});
     return scoreProgram(input([block], {pain: [pain]}), pctx());
