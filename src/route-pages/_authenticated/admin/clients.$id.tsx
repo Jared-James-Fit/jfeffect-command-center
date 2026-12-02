@@ -117,7 +117,7 @@ const PriceCardPickerDialog = lazyDefault(() => import("@/components/price-card-
 const AgreementsPanel = lazyDefault(() => import("@/components/agreements-panel"), "AgreementsPanel");
 const ClientBillingPanel = lazyDefault(() => import("@/components/admin/client-billing-panel"), "ClientBillingPanel");
 const ClientPackageSnapshot = lazyDefault(() => import("@/components/billing/package-snapshot"), "ClientPackageSnapshot");
-const ClientPackageCard = lazyDefault(() => import("@/components/admin/coaching-sales/enrollments-sheet"), "ClientPackageCard");
+const ClientServicesCard = lazyDefault(() => import("@/components/clients/client-services-card"), "ClientServicesCard");
 const PersonalContextCard = lazyDefault(() => import("@/components/client-context/personal-context"), "PersonalContextCard");
 const GoalsSetupPanel = lazyDefault(() => import("@/components/clients/goals-setup-panel"), "GoalsSetupPanel");
 const ClientTrainingTab = lazyDefault(() => import("@/components/clients/client-training-tab"), "ClientTrainingTab");
@@ -2119,12 +2119,11 @@ function ClientOverviewSnapshot({
           onOpenBilling={() => onGoToTab("purchases")}
         />
       </Suspense>
-      {/* Which coaching package they're on (coaching_package_enrollments): what they pay, their included calls. */}
-      {form.service_tier !== "self_serve" && (
-        <Suspense fallback={null}>
-          <ClientPackageCard clientId={clientId} />
-        </Suspense>
-      )}
+      {/* What they get and what you owe them (entitlements.ts): their package and other services, access and
+          billing said apart, the admin's access override, and Change service (the one way to switch package). */}
+      <Suspense fallback={<div className="h-28 rounded-2xl bg-muted" />}>
+        <ClientServicesCard clientId={clientId} clientName={form.full_name ?? null} />
+      </Suspense>
       {/* What they're working toward (the goal ledger): their target, Cleo's projection, the approved target, feasibility, time left, Cleo's action. */}
       {form.service_tier !== "self_serve" && (
         <Suspense fallback={<div className="h-24 rounded-2xl bg-muted" />}>

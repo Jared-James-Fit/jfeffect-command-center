@@ -273,7 +273,7 @@ describe("find_in_app", () => {
 
 describe("wiring", () => {
   it("the migration is admin-read, server-written and keeps every version", () => {
-    const m = read("../supabase/migrations/20271206090000_cleo_control_center.sql");
+    const m = read("../supabase/migrations/20271206100000_cleo_control_center.sql");
     expect(m).toContain("create table if not exists public.cleo_config");
     expect(m).toContain("cleo_config_versions_keep");
     expect(m).toContain("revoke all on function public.cleo_config_save");

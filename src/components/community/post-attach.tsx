@@ -9,7 +9,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { CommunityPost } from "@/lib/community";
 import { GifPicker } from "@/components/gif-picker";
 import { MediaView } from "@/components/media/media-view";
-import { postMediaKind, postMediaUrl } from "@/lib/media/media";
 import { RecordingBar, VoiceMemoPlayer, useVoiceMemoRecorder } from "@/components/community/voice-memo";
 
 const db = supabase as any;
@@ -150,8 +149,8 @@ export function AttachPreview({ a, dark, className }: { a: PostAttach; dark?: bo
       )}
       {a.gif && (
         <div className="relative">
-          <MediaView kind={postMediaKind(a.gif)} src={a.gif} max={64} />
-          <button type="button" onClick={a.removeGif} className={x} aria-label={postMediaKind(a.gif) === "sticker" ? "Remove sticker" : "Remove GIF"}>
+          <MediaView kind="gif" bare src={a.gif} max={64} />
+          <button type="button" onClick={a.removeGif} className={x} aria-label="Remove GIF or sticker">
             <X className="h-3.5 w-3.5" strokeWidth={3} />
           </button>
         </div>
@@ -170,7 +169,7 @@ export function AttachPreview({ a, dark, className }: { a: PostAttach; dark?: bo
 
 /** The library, opened from the GIF button. */
 export function AttachGifPicker({ a }: { a: PostAttach }) {
-  return <GifPicker hideTrigger asDialog showSounds={false} controlledOpen={a.gifOpen} onControlledOpenChange={a.setGifOpen} onPick={(m) => a.pickGif(postMediaUrl(m))} />;
+  return <GifPicker hideTrigger asDialog showSounds={false} controlledOpen={a.gifOpen} onControlledOpenChange={a.setGifOpen} onPick={(m) => a.pickGif(m.url)} />;
 }
 
 /** Buttons, previews and the picker together, for a sheet or dialog. */
@@ -193,7 +192,7 @@ export function PostExtras({ post, className }: { post: Pick<CommunityPost, "id"
   if (!post.gif_url && !post.audio) return null;
   return (
     <div data-post-extras className={cn("flex flex-col items-start gap-2", className)} onClick={(e) => e.stopPropagation()}>
-      {post.gif_url && <MediaView kind={postMediaKind(post.gif_url)} src={post.gif_url} max={240} />}
+      {post.gif_url && <MediaView kind="gif" bare src={post.gif_url} max={240} className="rounded-2xl" />}
       {post.audio && <VoiceMemoPlayer src={src} duration={post.audio.duration} seed={hashSeed(post.id)} />}
     </div>
   );

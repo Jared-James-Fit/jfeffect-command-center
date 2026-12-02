@@ -227,9 +227,10 @@ function keepClip(id: string, from: string, dir: string) {
 }
 function normalise(src: string, out: string) {
   // the picture as shown (rotation applied), H.264 at most 1920 px long, a keyframe every second,
-  // every frame kept at its own time
+  // every frame kept at its own time; bit-exact scaling and one encoder thread, so every machine
+  // makes the same clip from the same video (a read never depends on which runner it landed on)
   const vf =
-    "scale='if(gte(iw,ih),min(1920,iw),-2)':'if(gte(iw,ih),-2,min(1920,ih))':flags=lanczos,format=yuv420p";
+    "scale='if(gte(iw,ih),min(1920,iw),-2)':'if(gte(iw,ih),-2,min(1920,ih))':flags=lanczos+bitexact+accurate_rnd,format=yuv420p";
   execFileSync(
     "ffmpeg",
     [
@@ -249,6 +250,8 @@ function normalise(src: string, out: string) {
       "veryfast",
       "-crf",
       "16",
+      "-threads",
+      "1",
       "-force_key_frames",
       "expr:gte(t,n_forced*1)",
       "-fps_mode",

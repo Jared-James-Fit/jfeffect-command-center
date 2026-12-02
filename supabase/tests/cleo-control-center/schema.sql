@@ -1,4 +1,4 @@
--- Minimal stand-ins for what 20271206090000_cleo_control_center.sql reads and
+-- Minimal stand-ins for what 20271206100000_cleo_control_center.sql reads and
 -- writes: the auth context, roles and the cleo_actions table it extends. An
 -- admin and a coach.
 \set ON_ERROR_STOP 1

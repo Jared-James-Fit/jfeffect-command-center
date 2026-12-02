@@ -754,7 +754,7 @@ async function move(id: string, from: CleoActionStatus[], to: CleoActionStatus, 
     return q.select("*").maybeSingle();
   };
   let { data, error } = await run(extra);
-  // Before 20270507093000 there's no executed_as column, and before 20271206090000 no started_at /
+  // Before 20270507093000 there's no executed_as column, and before 20271206100000 no started_at /
   // workflow_id / auto_run: who it ran as is still the requester (the code holds it).
   if (error && /executed_as|started_at|workflow_id|auto_run/.test(String(error.message ?? ""))) {
     const { executed_as: _a, started_at: _b, workflow_id: _c, auto_run: _d, ...rest } = extra;

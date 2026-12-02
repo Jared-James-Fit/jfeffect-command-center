@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Cleo's Control Center database tests (20271206090000_cleo_control_center.sql) on a local Postgres 16.
+# Cleo's Control Center database tests (20271206100000_cleo_control_center.sql) on a local Postgres 16.
 # Usage: PSQL="psql -h /tmp/pgcleo -p 54340 -U postgres" supabase/tests/cleo-control-center/run.sh
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 PSQL=${PSQL:-psql}
 DB=${DB:-cleo_control}
 T=supabase/tests/cleo-control-center
-M=supabase/migrations/20271206090000_cleo_control_center.sql
+M=supabase/migrations/20271206100000_cleo_control_center.sql
 
 $PSQL -q -c "drop database if exists $DB" -c "create database $DB"
 run() {
