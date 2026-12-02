@@ -11,10 +11,13 @@ name: Velocity worker (bar speed from set videos)
 # overlap (the concurrency group keeps one running and one waiting, so the
 # chain can't double up). The schedule only restarts the chain if it ever
 # breaks: GitHub runs this repository's crons hours late or not at all, so it
-# can't be what keeps videos moving. A reader that stops on its own inside
-# 10 minutes (a refused token, a broken build) doesn't start another run;
-# the schedule tries again later and velocity_worker_watch tells the owner
-# when videos wait 45 minutes.
+# can't be what keeps videos moving. Starting the next run is retried. A run
+# the app refused, or that never reached it (the worker exits 3), doesn't start
+# another: that's a setting to fix, and the schedule tries again later. Any
+# other failure (setup, a crash) starts the next run after a pause that
+# doubles each time it happens in a row, and after 5 in a row the chain rests
+# until the schedule restarts it. velocity_worker_watch tells the owner when
+# videos wait 45 minutes.
 #
 # It authenticates to the app with this job's GitHub OIDC token (id-token:
 # write): the app checks GitHub's signature and that the token is this
@@ -34,6 +37,10 @@ on:
         description: 'Start the next run when this one ends (keeps the reader going)'
         required: false
         default: 'true'
+      fails:
+        description: 'Failed runs in a row before this one (set by the chain)'
+        required: false
+        default: '0'
 
 permissions:
   contents: read
@@ -92,20 +99,45 @@ jobs:
           PAGE_BUNDLE_DIR: /tmp/vw-page
         run: |
           echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
+          set +e
           node_modules/.bin/tsx --tsconfig tsconfig.json scripts/velocity-worker/worker.ts
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          exit $code
 
       - name: Start the next run
         if: ${{ !cancelled() && github.event.inputs.chain != 'false' }}
         env:
           GH_TOKEN: ${{ github.token }}
           STARTED: ${{ steps.read.outputs.started }}
+          CODE: ${{ steps.read.outputs.code }}
           READ_OUTCOME: ${{ steps.read.outcome }}
+          FAILS: ${{ github.event.inputs.fails || '0' }}
         run: |
           now=$(date +%s)
           ran=$(( now - ${STARTED:-$now} ))
-          if [ "$READ_OUTCOME" != "success" ] && [ "$ran" -lt 600 ]; then
-            echo "The reader stopped after ${ran}s ($READ_OUTCOME); not starting another run. The schedule will try again."
+          if [ "$CODE" = "3" ]; then
+            echo "The app refused this reader or was never reached; not starting another run. The schedule will try again."
             exit 0
           fi
-          gh workflow run velocity-worker.yml --repo "$GITHUB_REPOSITORY" --ref main
-          echo "Next run started (this one read for $(( ran / 60 )) min)."
+          fails=0
+          if [ "$READ_OUTCOME" != "success" ] && [ "$ran" -lt 600 ]; then
+            fails=$(( ${FAILS:-0} + 1 ))
+            if [ "$fails" -gt 5 ]; then
+              echo "$fails failed runs in a row; resting until the schedule restarts the reader."
+              exit 0
+            fi
+            pause=$(( 60 * (1 << fails) ))
+            [ "$pause" -gt 900 ] && pause=900
+            echo "This run failed ($READ_OUTCOME after ${ran}s); starting the next in ${pause}s."
+            sleep "$pause"
+          fi
+          for try in 1 2 3 4 5; do
+            if gh workflow run velocity-worker.yml --repo "$GITHUB_REPOSITORY" --ref main -f fails="$fails"; then
+              echo "Next run started (this one read for $(( ran / 60 )) min)."
+              exit 0
+            fi
+            sleep $(( 10 * (1 << try) ))
+          done
+          echo "Couldn't start the next run; the schedule will restart the reader."
+          exit 1

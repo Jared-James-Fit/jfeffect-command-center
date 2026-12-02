@@ -70,6 +70,10 @@ const IDLE_MS = 20_000;
 const IDLE_MAX_MS = 60_000;
 /** How long to wait when the app doesn't answer (a publish, a blip) before asking again. */
 const APP_DOWN_MS = 60_000;
+/** A run that hasn't reached the app once in this long stops (exit 3) instead of polling a dead address. */
+const NEVER_REACHED_MS = 30 * 60_000;
+/** The app refusing who this worker is, or no hook at this address. */
+const FATAL_STATUS = new Set([401, 403, 404, 405, 410]);
 const MAX_DOWNLOAD = 800 * 1024 * 1024;
 
 const log = (msg: string) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${msg}`);
@@ -81,7 +85,10 @@ async function oidc(): Promise<string> {
   if (token && Date.now() - token.at < 4 * 60_000) return token.value;
   const url = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
   const bearer = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
-  if (!url || !bearer) throw new Error("No GitHub OIDC token (the workflow needs id-token: write)");
+  if (!url || !bearer)
+    throw Object.assign(new Error("No GitHub OIDC token (the workflow needs id-token: write)"), {
+      fatal: true,
+    });
   const res = await fetch(`${url}&audience=${encodeURIComponent(AUDIENCE)}`, {
     headers: { authorization: `bearer ${bearer}`, accept: "application/json" },
   });
@@ -182,12 +189,20 @@ async function hook(action: string, payload: Record<string, unknown> = {}): Prom
       } catch {
         body = { error: "non_json", status: res.status };
       }
-      if (res.status === 401)
-        throw Object.assign(new Error(`unauthorized: ${body?.why ?? ""}`), { fatal: true });
+      // a refusal or a wrong address won't fix itself by asking again: stop, and don't chain
+      if (FATAL_STATUS.has(res.status))
+        throw Object.assign(new Error(`refused ${res.status}: ${body?.why ?? body?.error ?? ""}`), {
+          fatal: true,
+        });
+      // a request the app can't take (too big, malformed) is this job's problem: no point repeating it
+      if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429)
+        throw Object.assign(new Error(`hook ${action} ${res.status} ${body?.error ?? ""}`), {
+          final: true,
+        });
       if (!res.ok) throw new Error(`hook ${action} ${res.status} ${body?.error ?? ""}`);
       return body;
     } catch (e: any) {
-      if (e?.fatal || attempt >= 4) throw e;
+      if (e?.fatal || e?.final || attempt >= 4) throw e;
       await sleep(2000 * 2 ** attempt);
     }
   }
@@ -516,15 +531,20 @@ async function main() {
   let reader: BrowserReader | null = null;
   const tally: Record<string, number> = {};
   let quiet = 0;
+  let reached = false;
   try {
     while (Date.now() - start < RUN_MS) {
       // bar speed first (it goes on the set); bodies when nothing else is waiting
       let jobs: WorkerJob[] = [];
       try {
         ({ jobs } = (await hook("claim", { max: 1 })) as { jobs: WorkerJob[] });
+        reached = true;
       } catch (e: any) {
         // A run lasts hours: the app being published or briefly down never ends it.
         if (e?.fatal || ONCE || DRY || DRY_POSE) throw e;
+        // ...but an app never reached at all is a wrong address or a broken network, not a blip
+        if (!reached && Date.now() - start > NEVER_REACHED_MS)
+          throw Object.assign(new Error("the app never answered"), { fatal: true });
         log(`the app didn't answer; asking again in a minute (${String(e?.message ?? e).slice(0, 80)})`);
         tally.app_unreachable = (tally.app_unreachable ?? 0) + 1;
         await sleep(APP_DOWN_MS);
@@ -569,7 +589,9 @@ async function main() {
   }
 }
 
+// exit 3: refused or never reached (misconfiguration: the workflow doesn't start another run);
+// exit 1: anything else (a crash: the workflow starts another run after a pause)
 main().catch((e) => {
   console.error(`worker stopped: ${String(e?.message ?? e).slice(0, 200)}`);
-  process.exit(1);
+  process.exit(e?.fatal ? 3 : 1);
 });
