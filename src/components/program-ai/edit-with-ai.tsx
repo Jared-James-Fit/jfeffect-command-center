@@ -620,7 +620,7 @@ export function TurnView({ turn, latest, picked, onToggle, appliedResult, onUndo
             </div>
           )}
           {turn.status === "applied" && (
-            <AppliedLine turn={turn} result={appliedResult} onUndo={onUndo} undoing={undoing} />
+            <AppliedLine turn={turn} result={appliedResult ?? r.applyReceipt} onUndo={onUndo} undoing={undoing} />
           )}
           {latest && r.remember?.length > 0 && (
             <div className="space-y-2 rounded-lg border border-border p-3">
@@ -647,6 +647,7 @@ export function TurnView({ turn, latest, picked, onToggle, appliedResult, onUndo
 
 function AppliedLine({ turn, result, onUndo, undoing }: { turn: any; result?: any; onUndo: (v: string) => void; undoing: boolean }) {
   const s = result?.schedule;
+  const review = result?.qualityReview;
   return (
     <div className="space-y-1 rounded-lg border border-border p-3 text-sm">
       <div className="flex items-center justify-between gap-3">
@@ -671,6 +672,16 @@ function AppliedLine({ turn, result, onUndo, undoing }: { turn: any; result?: an
         </p>
       )}
       {s?.error && <p className="text-xs text-warning">{s.error}</p>}
+      {review && <div className="mt-2 space-y-1 border-t border-border pt-2 text-xs" data-apply-quality-review>
+        <p className="font-medium">{review.checked ? `Design score: ${review.before} → ${review.after}${review.before === review.after ? " (unchanged)" : ""}` : "Quality recheck incomplete"}</p>
+        {review.checked ? <>
+          {review.noLongerFlagged.map((c: {key: string; text: string}) => <p key={c.key} className="text-muted-foreground">No longer flagged: {c.text}</p>)}
+          {review.remaining.map((c: {key: string; text: string}) => <p key={c.key} className="text-warning">Still flagged: {c.text}</p>)}
+          {review.newFlags.map((c: {key: string; text: string}) => <p key={c.key} className="text-warning">New flag: {c.text}</p>)}
+          {review.before === review.after && <p className="text-muted-foreground">Saved changes do not guarantee a higher design score. The weighted checks may be unchanged; clinical recovery and results require new evidence.</p>}
+          <p className="text-muted-foreground">This is the check immediately after applying, not a live symptom assessment.</p>
+        </> : <p className="text-muted-foreground">The save and design review are separate. Recheck the current program before drafting another change.</p>}
+      </div>}
       {result?.newTemplate && result.templateId && (
         <Link to="/admin/program-library/$templateId" params={{ templateId: result.templateId }} className="text-xs underline">
           Open the new template
