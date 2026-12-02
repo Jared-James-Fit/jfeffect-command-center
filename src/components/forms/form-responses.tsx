@@ -34,6 +34,7 @@ import {
   type SubmissionRow,
 } from "@/lib/form-response-status";
 import { pctLabel, summarizeForm, type QuestionSummary, type SummaryQuestion, type SummaryResponse } from "@/lib/form-response-summary";
+import { checklistText, stateWords } from "@/lib/form-checklist";
 import { ChecklistAnswers, ReadinessSummary, relativeTime, useFormReadiness } from "@/components/forms/readiness-view";
 import { CompetitionPlanSummary } from "@/components/forms/competition-plan-summary";
 import { NativeAnswers } from "@/components/clients/intake-answers-dialog";
@@ -425,7 +426,8 @@ function QuestionView({ data, onOpen }: { data: FormResponsesData; onOpen: (clie
           </div>
         )}
         {latest.map((r) => {
-          const answer = formAnswerText(r.answers.find((a) => a.question_id === q.id)).trim();
+          const raw = r.answers.find((a) => a.question_id === q.id);
+          const answer = q.question_type === "checklist" ? checklistText(raw?.value_json, stateWords(q).ready) : formAnswerText(raw).trim();
           return (
             <div key={r.submissionId} className="space-y-1 px-3.5 py-2.5">
               <button type="button" className="text-left text-[13px] font-semibold hover:underline" onClick={() => onOpen(r.clientId, r.submissionId)}>{r.name} <span className="font-normal text-muted-foreground">· {fmtDay(r.at)}</span></button>
@@ -467,7 +469,8 @@ function IndividualView({
   const response = person?.responses.find((r) => r.id === focus.submissionId) ?? person?.responses[0] ?? null;
   const keepsUpdating = !!data.form?.allow_updates;
   const isLiftRequest = data.form?.settings?.lift_request === true;
-  const { data: ready } = useFormReadiness(response?.id, data.form?.id ?? "", { enabled: keepsUpdating && !!response && !isLiftRequest });
+  const hasChecklist = data.questions.some((q) => q.question_type === "checklist" && !q.archived_at);
+  const { data: ready } = useFormReadiness(response?.id, data.form?.id ?? "", { enabled: (keepsUpdating || hasChecklist) && !!response && !isLiftRequest });
   useEffect(() => setEditing(false), [response?.id]);
 
   const go = (d: -1 | 1) => {
