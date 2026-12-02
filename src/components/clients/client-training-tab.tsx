@@ -122,11 +122,14 @@ export function ClientTrainingTab({ clientId, client }: { clientId: string; clie
   // the block Adjust program centres on: the one the program card shows (running, else next)
   const [focusId, setFocusId] = useState<string | null>(null);
   const schedule = useClientTrainingSchedule(clientId);
-  const afterApply = () => {
-    qc.invalidateQueries({ queryKey: programQualityKey(clientId) });
-    qc.invalidateQueries({ queryKey: clientTrainingScheduleKey(clientId) });
-    qc.invalidateQueries({ queryKey: ["client-schedule", clientId] });
-    qc.invalidateQueries({ queryKey: ["pl-blocks", clientId] });
+  const afterApply = async () => {
+    dock.setBrief(null);
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: programQualityKey(clientId) }),
+      qc.invalidateQueries({ queryKey: clientTrainingScheduleKey(clientId) }),
+      qc.invalidateQueries({ queryKey: ["client-schedule", clientId] }),
+      qc.invalidateQueries({ queryKey: ["pl-blocks", clientId] }),
+    ]);
   };
   return (
     // On a phone the two columns are one list (`contents`), ordered so their analytics sits right
@@ -172,7 +175,7 @@ export function ClientTrainingTab({ clientId, client }: { clientId: string; clie
           the strip's Optimize / Ask Cleo; once that's scrolled away the closed dock shows its handle. */}
       <CleoDock
         dock={dock}
-        target={{ kind: "client", clientId, focusBlockId: focusId }}
+        target={{ kind: "client", clientId, focusBlockId: null }}
         title={name ?? "Their program"}
         onApplied={afterApply}
         scopes={["program"]}
@@ -236,7 +239,7 @@ function ProgramQualityStrip({ clientId, dock, hasProgram, className }: { client
       onRetry={() => void q.refetch()}
       cleo={cleo}
       className={className}
-      onOptimize={hasProgram ? (x) => dock.optimize({ domain: "training", what: "training program", quality: x }) : undefined}
+      onOptimize={hasProgram ? () => { void q.refetch().then(r => { if (r.isSuccess && r.data?.quality) dock.optimize({ domain: "training", what: "training program", quality: r.data.quality }); else toast.error("Could not refresh the program quality. Try again."); }); } : undefined}
       onAskCleo={hasProgram ? () => dock.ask() : undefined}
       messageClientId={clientId}
       pending={q.data?.pending ? pendingReminder("program", q.data.pending.at, { count: q.data.pending.count, cleo, onOpen: () => dock.ask() }) : null}
