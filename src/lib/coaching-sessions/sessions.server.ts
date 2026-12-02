@@ -518,8 +518,11 @@ export async function cleoForUser(sb: any, userId: string | null): Promise<boole
     const r = new Set(((roles ?? []) as any[]).map((x) => String(x.role)));
     if (r.has("admin")) return true;
     if (!r.has("coach")) return false;
+    // meeting intelligence is a platform feature (cleo.meetings), on top of having Cleo
+    const { featureEnabledFor } = await import("@/lib/features/features.server");
+    if (!(await featureEnabledFor(sb, userId, "cleo.meetings"))) return false;
     const { data } = await sb.rpc("cleo_access_settings");
-    return (data as any)?.coach === true || (data as any)?.coach === "true";
+    return (data as any)?.coach === true || (data as any)?.coach === "true" || (await featureEnabledFor(sb, userId, "cleo.chat"));
   }, false);
 }
 
@@ -568,11 +571,16 @@ export function answersForPrep(q: any): { answers: Record<string, string>; topic
   return { answers, topics: a.topics?.text ?? null, covered };
 }
 
-/** Cleo's parts are Cleo's: on for whoever has Cleo (cleo_allowed()), the prep itself for every coach. */
+/**
+ * Cleo's parts are Cleo's: on for whoever has Cleo (cleo_allowed()) and meeting intelligence
+ * (the cleo.meetings platform feature; the admin has both), the prep itself for every coach.
+ */
 export async function hasCleo(supabase: any, userId: string): Promise<boolean> {
   try {
     const { cleoAllowed } = await import("@/lib/cleo-access.server");
-    return (await cleoAllowed({ supabase, userId } as any)).allowed;
+    if (!(await cleoAllowed({ supabase, userId } as any)).allowed) return false;
+    const { hasFeature } = await import("@/lib/features/gate.server");
+    return await hasFeature({ supabase, userId }, "cleo.meetings");
   } catch {
     return false;
   }

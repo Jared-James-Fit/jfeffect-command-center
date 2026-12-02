@@ -21,6 +21,12 @@ async function assertReach(supabase: any, userId: string, clientId: string) {
   await assertStaffReachesClient(supabase, userId, clientId);
 }
 
+/** Autopilot and the check-in reply are platform features (the admin has every one). */
+async function feature(context: any, key: "cleo.autopilot" | "cleo.checkin_recaps") {
+  const { requireFeature } = await import("@/lib/features/gate.server");
+  await requireFeature(context, key);
+}
+
 async function isAdmin(supabase: any, userId: string): Promise<boolean> {
   const { data } = await supabase.rpc("has_role", { _user_id: userId, _role: "admin" });
   return !!data;
@@ -70,6 +76,8 @@ export const getAutopilotBoardFn = createServerFn({ method: "GET" })
   .handler(async ({ context }): Promise<AutopilotBoard> => {
     const empty: AutopilotBoard = { available: false, rows: [], counts: { requires_attention: 0, awaiting_approval: 0, auto_updated: 0, missing_info: 0, on_track: 0 }, cost30: { calls: 0, tokens: 0, usd: 0, clients: 0 }, globalPaused: false };
     if (!(await isStaff(context.supabase, context.userId))) return empty;
+    const { hasFeature } = await import("@/lib/features/gate.server");
+    if (!(await hasFeature(context, "cleo.autopilot"))) return empty;
     const sb = context.supabase as any;
     const since = new Date(Date.now() - 21 * 86_400_000).toISOString();
     // the caller's own login: RLS decides whose rows come back
@@ -154,6 +162,7 @@ export const getAutopilotSettingsFn = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => z.object({ clientId: z.string().uuid().nullable() }).parse(d))
   .handler(async ({ data, context }) => {
+    await feature(context, "cleo.autopilot");
     if (!(await isStaff(context.supabase, context.userId))) throw new Error("Coach access required");
     if (data.clientId) await assertReach(context.supabase, context.userId, data.clientId);
     const { loadSettingsRows } = await import("@/lib/autopilot/run.server");
@@ -166,6 +175,7 @@ export const saveAutopilotSettingsFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => settingsSchema.parse(d))
   .handler(async ({ data, context }) => {
+    await feature(context, "cleo.autopilot");
     if (data.clientId) await assertReach(context.supabase, context.userId, data.clientId);
     else if (!(await isAdmin(context.supabase, context.userId))) throw new Error("Only an admin changes the global autopilot settings.");
     const sb = await admin();
@@ -207,6 +217,7 @@ export const decideAutopilotFn = createServerFn({ method: "POST" })
       .parse(d),
   )
   .handler(async ({ data, context }) => {
+    await feature(context, "cleo.autopilot");
     const sb = await admin();
     const { data: decs } = await sb.from("autopilot_decisions").select("id, client_id, status, domains").in("id", data.ids);
     const results: Array<{ id: string; status: string; published?: Domain[]; waiting?: string | null; errors?: string[] }> = [];
@@ -260,6 +271,7 @@ export const runAutopilotNowFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => z.object({ clientId: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
+    await feature(context, "cleo.autopilot");
     await assertReach(context.supabase, context.userId, data.clientId);
     const { runAssessment } = await import("@/lib/autopilot/run.server");
     const r = await runAssessment(await admin(), data.clientId, { trigger: "manual", checkinId: null });
@@ -288,6 +300,7 @@ export const recreateReplyFn = createServerFn({ method: "POST" })
       .parse(d),
   )
   .handler(async ({ data, context }) => {
+    await feature(context, "cleo.checkin_recaps");
     const sb = await admin();
     await assertReach(context.supabase, context.userId, await checkinClient(sb, data.checkinId));
     if (data.style === "custom" && !data.custom?.trim()) throw new Error("Say how you'd like it changed.");
@@ -315,6 +328,7 @@ export const pickReplyVersionFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => z.object({ checkinId: z.string().uuid(), versionId: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
+    await feature(context, "cleo.checkin_recaps");
     const sb = await admin();
     await assertReach(context.supabase, context.userId, await checkinClient(sb, data.checkinId));
     const { pickReplyVersion } = await import("@/lib/autopilot/reply.server");

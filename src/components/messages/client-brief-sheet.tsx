@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { UserAvatar } from "@/components/user-avatar";
 import { cn } from "@/lib/utils";
 import { getClientBriefAi, type ClientBriefAi } from "@/lib/client-brief.functions";
+import { useFeature } from "@/lib/features/use-features";
 import { briefWaitingLines, waitingCount, type ClientSignals } from "@/lib/inbox-brief";
 import { gapDetail } from "@/lib/program-gaps";
 
@@ -56,9 +57,11 @@ export function ClientBriefSheet({
     [signals, waitingOnClient?.since],
   );
   const key = ["client-brief-ai", client?.id ?? "", lines.join("|")];
+  // the read is Cleo's client brief (a platform feature): without it the sheet is the waiting list alone
+  const briefOn = useFeature("cleo.client_brief");
   const ai = useQuery({
     queryKey: key,
-    enabled: open && !!client,
+    enabled: open && !!client && briefOn,
     staleTime: 10 * 60_000,
     gcTime: 30 * 60_000,
     retry: 1,
@@ -100,7 +103,7 @@ export function ClientBriefSheet({
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
           {/* The AI read */}
-          <section className="rounded-2xl border border-border bg-muted/40 p-3.5" data-brief-ai>
+          {briefOn && <section className="rounded-2xl border border-border bg-muted/40 p-3.5" data-brief-ai>
             <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
               What's going on
               {ai.data && (
@@ -135,9 +138,9 @@ export function ClientBriefSheet({
                 )}
               </>
             ) : null}
-          </section>
+          </section>}
 
-          <div className="mt-3 space-y-2">
+          <div className={cn("space-y-2", briefOn && "mt-3")}>
             {/* the same order as the row's line: pain first, it's someone's body */}
             {s?.pain.map((p) => (
               <BriefRow key={p.messageId} tone="urgent" icon={<AlertTriangle className="h-4 w-4" />} title="Pain flagged" detail={`${p.line} · ${ago(p.at)}`} onClick={go} />

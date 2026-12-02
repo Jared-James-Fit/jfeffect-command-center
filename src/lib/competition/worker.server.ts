@@ -159,6 +159,16 @@ export async function processMilestone(
     await sb.from("competition_milestones").update({ progress: state }).eq("id", m.id);
   };
   const state: any = m.progress ?? {};
+  // competition intelligence is a platform feature of the client's coach (the admin's clients always):
+  // without it the milestone is set aside, no model is asked; "Run now" picks it up once it's on
+  const { clientHasFeature } = await import("@/lib/features/gate.server");
+  if (!(await clientHasFeature(sb, m.client_id, "cleo.competition"))) {
+    await sb
+      .from("competition_milestones")
+      .update({ status: "skipped", attempts: Math.max(0, m.attempts - 1), last_error: "Competition intelligence isn't on for this client's coach.", locked_at: null })
+      .eq("id", m.id);
+    return { status: "not_enabled" };
+  }
   try {
     // the athlete's records go to OpenAI only with their permission (5.1.2(i), src/lib/ai-consent): refused,
     // the milestone fails with the words for the coach, no model is asked

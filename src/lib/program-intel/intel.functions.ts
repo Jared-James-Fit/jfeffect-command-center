@@ -57,12 +57,23 @@ async function assertCoach(ctx: { supabase: unknown; userId: string }, clientId:
   return "coach";
 }
 
-/** Coach-scoped preflight: never reads or returns private client records. */
+/** Program Intelligence's AI runs and their drafts are Generate programs (a platform feature; the admin has it). */
+async function requireGeneration(ctx: { supabase: unknown; userId: string }) {
+  const { requireFeature } = await import("@/lib/features/gate.server");
+  await requireFeature(ctx, "cleo.program_generation");
+}
+
+/**
+ * Coach-scoped preflight: never reads or returns private client records. It only says whether the
+ * client allows AI, for whoever may run any program AI (generation, or Adjust program either way).
+ */
 export const programIntelAiAccessFn = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => z.object({ clientId: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
     await assertCoach(context, data.clientId);
+    const { requireAnyFeature } = await import("@/lib/features/gate.server");
+    await requireAnyFeature(context, ["cleo.program_generation", "cleo.program_adjust", "cleo.training_scoring"]);
     const { clientAllowsAi } = await import("@/lib/ai-consent/consent.server");
     const access = await clientAllowsAi(data.clientId);
     if(access.unavailable) throw new Error("Could not verify AI access. Retry before generating; no client records were sent to AI.");
@@ -74,6 +85,7 @@ export const queueIntelJobFn = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => queueSchema.parse(d))
   .handler(async ({ data, context }) => {
     await assertCoach(context, data.clientId);
+    await requireGeneration(context);
     // their records go to OpenAI: only with the client's permission (5.1.2(i), src/lib/ai-consent)
     if (data.options.engine !== "history") await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(data.clientId);
     // one run at a time per client: a second tap, a second device or a strategy beside a build
@@ -118,6 +130,7 @@ export const retryIntelJobFn = createServerFn({ method: "POST" })
     const { data: job } = await sb.from("program_intel_jobs").select("id, client_id, status, kind, options").eq("id", data.jobId).maybeSingle();
     if (!job) throw new Error("That run wasn't found.");
     await assertCoach(context, job.client_id);
+    await requireGeneration(context);
     if (job.status !== "error") throw new Error("Only a failed run can be retried.");
     if (!(job.kind === "generate" && job.options?.engine === "history")) await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(job.client_id);
     // it picks up at the stage that failed
@@ -134,6 +147,7 @@ export const assignIntelDraftFn = createServerFn({ method: "POST" })
     const { data: job } = await sb.from("program_intel_jobs").select("id, client_id, kind, status, result").eq("id", data.jobId).maybeSingle();
     if (!job || job.kind !== "generate") throw new Error("That draft wasn't found.");
     const role = await assertCoach(context, job.client_id);
+    await requireGeneration(context);
     if (job.status !== "ready") throw new Error(job.status === "assigned" ? "This draft is already assigned." : "This draft isn't ready to assign.");
     if ((job.result?.audit?.overall === "failed" || job.result?.draftEdited === true) && !data.acknowledgeAudit) throw new Error("This draft failed validation or was edited after its audit. Review the saved blocks and confirm before assigning.");
     const blockIds: string[] = (job.result?.blockIds ?? []).filter(Boolean);
@@ -264,6 +278,7 @@ export const renameIntelProgramFn = createServerFn({ method: "POST" })
     const { data: job } = await sb.from("program_intel_jobs").select("id, client_id, kind, status, result").eq("id", data.jobId).maybeSingle();
     if (!job || job.kind !== "generate" || !job.result?.program) throw new Error("That program wasn't found.");
     await assertCoach(context, job.client_id);
+    await requireGeneration(context);
     if (job.status !== "ready" && job.status !== "assigned") throw new Error("Only a finished program can be renamed.");
     const name = cleanProgramName(data.name);
     if (!name) throw new Error("Give it a name, like Westerns Prep or Off-Season Strength.");
@@ -307,6 +322,7 @@ export const discardIntelDraftFn = createServerFn({ method: "POST" })
     const { data: job } = await sb.from("program_intel_jobs").select("id, client_id, kind, status, result").eq("id", data.jobId).maybeSingle();
     if (!job) throw new Error("That run wasn't found.");
     await assertCoach(context, job.client_id);
+    await requireGeneration(context);
     if (job.status === "assigned") throw new Error("An assigned program is kept; edit or archive it from the client's program.");
     const blockIds: string[] = (job.result?.blockIds ?? []).filter(Boolean);
     // Only blocks the client never saw and that hold no training are removed.

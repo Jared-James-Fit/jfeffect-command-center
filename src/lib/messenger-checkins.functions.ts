@@ -1014,6 +1014,13 @@ export async function recapCheckin(sb: any, row: any): Promise<{ status: "ready"
     await sb.from("messenger_checkins").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", row.id);
     return { status: "failed", failure };
   }
+  // the AI recap and the coordinated recommendation are platform features of the client's coach
+  // (the admin's clients: always); the deterministic reads below run either way
+  const { clientHasFeature } = await import("@/lib/features/gate.server");
+  const [recapsOn, recommendationsOn] = await Promise.all([
+    clientHasFeature(sb, row.client_id, "cleo.checkin_recaps"),
+    clientHasFeature(sb, row.client_id, "cleo.checkin_recommendations"),
+  ]);
   const taskType = row.task_type as MessengerCheckinTaskType;
   const { data: occurrence } = row.occurrence_id
     ? await sb.from("client_task_occurrences").select("due_local_date, client_tz").eq("id", row.occurrence_id).maybeSingle()
@@ -1042,8 +1049,10 @@ export async function recapCheckin(sb: any, row: any): Promise<{ status: "ready"
     // one coordinated recommendation for the coach (weight management + cardio's recovery read),
     // private to them on this check-in's card; never sent or applied by itself
     try {
-      const { recordCheckinRecommendation } = await import("@/lib/coaching-recommendation/record.server");
-      await recordCheckinRecommendation(sb, row.client_id, row.id, loaded);
+      if (recommendationsOn) {
+        const { recordCheckinRecommendation } = await import("@/lib/coaching-recommendation/record.server");
+        await recordCheckinRecommendation(sb, row.client_id, row.id, loaded);
+      }
     } catch (err: any) {
       console.error("[checkin] coaching recommendation unavailable", err?.message);
     }
@@ -1061,7 +1070,7 @@ export async function recapCheckin(sb: any, row: any): Promise<{ status: "ready"
   // check-ins, what's changing and what lines up with it, with the recovery
   // options their history earns (never one the coach already used recently).
   let painText = "";
-  if (taskType === "weekly_checkin") {
+  if (taskType === "weekly_checkin" && recapsOn) {
     try {
       const { loadPainEntries, loadPainSessions, loadGivenSuggestions, todayIn } = await import("@/lib/pain/load");
       const { buildPainHistory } = await import("@/lib/pain/history");
@@ -1096,7 +1105,11 @@ export async function recapCheckin(sb: any, row: any): Promise<{ status: "ready"
       console.error("[checkin] autopilot assessment unavailable", err?.message);
     }
   }
-  const { analysis, failure, model, usage } = await generateAnalysis(sb, taskType, row.answers ?? {}, snapshot, row.client_id, programContextText(program), weightText, painText, autopilot?.text ?? "");
+  // recaps off: the stand-in from their own answers (never a reply), and the card says why
+  const recapOff: RecapFailure | null = recapsOn ? null : { kind: "feature", words: "Check-in recaps aren't on for this client's coach." };
+  const { analysis, failure, model, usage } = recapOff
+    ? { analysis: fallbackAnalysis(taskType, (row.answers ?? {}) as Record<string, any>), failure: recapOff, model: null as string | null, usage: undefined }
+    : await generateAnalysis(sb, taskType, row.answers ?? {}, snapshot, row.client_id, programContextText(program), weightText, painText, autopilot?.text ?? "");
   const had = row.ai_analysis && !isStandInRecap(row.ai_analysis) ? row.ai_analysis : null;
   if (failure && had) {
     // a Redo that failed never replaces a real recap with the stand-in

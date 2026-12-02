@@ -95,6 +95,8 @@ export const getClientBriefAi = createServerFn({ method: "POST" })
     const sb = context.supabase as any;
     const { data: isStaff } = await sb.rpc("is_coach_or_admin", { _user_id: context.userId });
     if (!isStaff) throw new Error("Forbidden");
+    // the client brief is Cleo's (a platform feature; the admin has every one)
+    await (await import("@/lib/features/gate.server")).requireFeature(context, "cleo.client_brief");
 
     // As the coach: RLS decides whether this client (and their chat) is theirs to read.
     const { data: client, error: clientError } = await sb

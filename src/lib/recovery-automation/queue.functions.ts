@@ -77,9 +77,16 @@ async function caps(context: any): Promise<MyCapabilities> {
   return callerCapabilities(context.supabase, context.userId);
 }
 
+/** Coaching automation is also a platform feature (cleo.automation; the admin has every one). */
+async function automationOn(context: any): Promise<boolean> {
+  const { hasFeature } = await import("@/lib/features/gate.server");
+  return hasFeature(context, "cleo.automation");
+}
+
 async function requireQueue(context: any) {
   const c = await caps(context);
   if (!c.features.includes("automation.approval_queue")) throw new Error("Automation isn't part of your plan.");
+  if (!(await automationOn(context))) throw new Error("Coaching automation isn't on for your account.");
   return c;
 }
 
@@ -103,7 +110,7 @@ export const getRecoveryQueueFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }): Promise<RecoveryQueue> => {
     const c = await caps(context);
-    if (!c.features.includes("automation.approval_queue")) return { enabled: false, caps: c };
+    if (!c.features.includes("automation.approval_queue") || !(await automationOn(context))) return { enabled: false, caps: c };
     const sb = (context as any).supabase;
     const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
     const [open, recent, settings, rules, record] = await Promise.all([
@@ -273,6 +280,7 @@ export const saveRecoverySettingsFn = createServerFn({ method: "POST" })
           .strict() }).parse(d),
   )
   .handler(async ({ data, context }) => {
+    await requireQueue(context);
     const { data: saved, error } = await (context as any).supabase.rpc("coach_automation_settings_set", { _paused: data.paused, _modes: data.modes });
     if (error) throw new Error(error.message);
     return saved as RecoverySettings;
@@ -284,6 +292,7 @@ export const setClientRecoveryModeFn = createServerFn({ method: "POST" })
     z.object({ clientId: z.string().uuid(), category: z.enum(CATEGORY_KEYS), mode: modeSchema.nullable() }).parse(d),
   )
   .handler(async ({ data, context }) => {
+    await requireQueue(context);
     const { error } = await (context as any).supabase.rpc("coach_automation_client_rule_set", { _client: data.clientId, _category: data.category, _mode: data.mode });
     if (error) throw new Error(error.message);
     return { ok: true };
@@ -295,7 +304,7 @@ export const getClientRecoveryFn = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => z.object({ clientId: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
     const c = await caps(context);
-    if (!c.features.includes("automation.approval_queue")) return null;
+    if (!c.features.includes("automation.approval_queue") || !(await automationOn(context))) return null;
     const sb = (context as any).supabase;
     const [settings, rules, items] = await Promise.all([
       sb.from("coach_automation_settings").select("paused, modes").maybeSingle(),

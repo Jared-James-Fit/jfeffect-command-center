@@ -21,6 +21,12 @@ async function assertReach(supabase: any, userId: string, clientId: string) {
   await assertStaffReachesClient(supabase, userId, clientId);
 }
 
+/** A platform feature the caller must have (the admin has every one). */
+async function feature(context: any, key: import("@/lib/features/catalog").PlatformFeature) {
+  const { requireFeature } = await import("@/lib/features/gate.server");
+  await requireFeature(context, key);
+}
+
 const uuid = z.string().uuid();
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const sessions = z.array(z.record(z.string(), z.unknown())).max(14);
@@ -93,6 +99,7 @@ export const askCardioCleoFn = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }): Promise<CardioProposal> => {
     await assertReach(context.supabase, context.userId, data.clientId);
+    await feature(context, "cleo.cardio_planning");
     await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(data.clientId);
     const { askCardioCleo } = await import("@/lib/cardio/cleo.server");
     return askCardioCleo(await admin(), { ...data, userId: context.userId });
@@ -103,6 +110,7 @@ export const decideCardioProposalFn = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => z.object({ clientId: uuid, id: uuid, status: z.enum(["applied", "dismissed"]), note: z.string().max(1000).nullable() }).parse(d))
   .handler(async ({ data, context }) => {
     await assertReach(context.supabase, context.userId, data.clientId);
+    await feature(context, "cleo.cardio_planning");
     const { decideCardioProposal } = await import("@/lib/cardio/cleo.server");
     return decideCardioProposal(await admin(), { ...data, userId: context.userId });
   });
@@ -123,6 +131,8 @@ export const getCheckinRecommendationFn = createServerFn({ method: "POST" })
     const { data: c } = await sb.from("messenger_checkins").select("client_id").eq("id", data.checkinId).maybeSingle();
     if (!c) return null;
     await assertReach(context.supabase, context.userId, c.client_id);
+    const { hasFeature } = await import("@/lib/features/gate.server");
+    if (!(await hasFeature(context, "cleo.checkin_recommendations"))) return null;
     const { recommendationForCheckin } = await import("@/lib/coaching-recommendation/record.server");
     return recommendationForCheckin(sb, data.checkinId);
   });
@@ -134,6 +144,7 @@ export const decideRecommendationFn = createServerFn({ method: "POST" })
     const clientId = await recommendationClient(data.id);
     if (!clientId) throw new Error("That recommendation wasn't found.");
     await assertReach(context.supabase, context.userId, clientId);
+    await feature(context, "cleo.checkin_recommendations");
     const { decideRecommendation } = await import("@/lib/coaching-recommendation/record.server");
     return decideRecommendation(await admin(), { ...data, userId: context.userId });
   });
@@ -145,6 +156,7 @@ export const applyRecommendationItemFn = createServerFn({ method: "POST" })
     const clientId = await recommendationClient(data.id);
     if (!clientId) throw new Error("That recommendation wasn't found.");
     await assertReach(context.supabase, context.userId, clientId);
+    await feature(context, "cleo.checkin_recommendations");
     const { applyRecommendationItem } = await import("@/lib/coaching-recommendation/record.server");
     return applyRecommendationItem(await admin(), { ...data, userId: context.userId });
   });
@@ -157,6 +169,7 @@ export const getNutritionQualityFn = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => z.object({ clientId: uuid }).parse(d))
   .handler(async ({ data, context }): Promise<{ quality: QualityScore | null; planId: string | null; pending?: { at: string; count: number } | null }> => {
     await assertReach(context.supabase, context.userId, data.clientId);
+    await feature(context, "cleo.nutrition_scoring");
     const { nutritionQualityFor } = await import("@/lib/nutrition-targets/plan-quality.server");
     return nutritionQualityFor(await admin(), data.clientId);
   });

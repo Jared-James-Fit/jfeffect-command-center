@@ -60,14 +60,18 @@ export async function featureEnabledFor(admin: any, userId: string | null | unde
  * the admin's features apply, so `true` for JF Effect clients with no coach.
  */
 export async function featureEnabledForClient(admin: any, clientId: string, key: PlatformFeature): Promise<boolean> {
-  const { data, error } = await admin
-    .from("clients")
-    .select("assigned_coach_id, org_id, coach:assigned_coach_id(user_id)")
-    .eq("id", clientId)
-    .maybeSingle();
+  // read on its own: clients.assigned_coach_id has no foreign key to coaches (AGENTS.md), so no embed
+  let { data, error } = await admin.from("clients").select("assigned_coach_id, org_id").eq("id", clientId).maybeSingle();
+  // before 0018 adds clients.org_id
+  if (error && /org_id/.test(error.message ?? "")) ({ data, error } = await admin.from("clients").select("assigned_coach_id").eq("id", clientId).maybeSingle());
   if (error && !isMissing(error)) throw new Error(error.message);
-  const coachUser = (data as any)?.coach?.user_id as string | undefined;
-  if (coachUser) return featureEnabledFor(admin, coachUser, key);
+  const coachId = (data as any)?.assigned_coach_id as string | undefined;
+  if (coachId) {
+    const { data: coach, error: ce } = await admin.from("coaches").select("user_id").eq("id", coachId).maybeSingle();
+    if (ce && !isMissing(ce)) throw new Error(ce.message);
+    const coachUser = (coach as any)?.user_id as string | undefined;
+    if (coachUser) return featureEnabledFor(admin, coachUser, key);
+  }
   const org = (data as any)?.org_id as string | undefined;
   return !org || org === JF_ORG_ID;
 }

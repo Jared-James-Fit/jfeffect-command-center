@@ -700,6 +700,98 @@ export function optimizeAskFrom(
   return out.length > 1900 ? `${out.slice(0, 1898)}…` : out;
 }
 
+/* ───────────────────────── Scoring-only asks (coaches) ───────────────────────── */
+
+/** A recommendation's own wording, edited by the coach, is at most this long. */
+export const SCORING_NOTE_MAX = 500;
+/** At most this many recommendations in one ask. */
+export const SCORING_MAX_IDS = 12;
+/** The whole ask stays under the engines' boxes (Adjust program 4000 with its context line, Adjust plan 2000). */
+export const SCORING_ASK_MAX: Record<QualityDomain, number> = { training: 3900, nutrition: 1990, cardio: 1990 };
+
+/** One thing a scoring-only coach can pick: a concern (`concern:<key>`) or an opportunity (its category key). */
+export type ScoringItem = { id: string; title: string; detail: string; concern: boolean; optional: boolean; urgent: boolean; ask?: string; repeated: boolean };
+
+/**
+ * What the score offers to work on, by a stable id (the same ids Optimize's brief ticks): every
+ * concern first (safety and recovery stay visible, never applied by themselves), then the
+ * opportunities whose category has no concern of its own. Monitoring is never offered: it's
+ * documented management, not a reason to redraft.
+ */
+export function scoringItems(q: Pick<QualityScore, "concerns" | "opportunities"> & Partial<Pick<QualityScore, "recentApply">>): ScoringItem[] {
+  const previous = q.recentApply?.checked ? q.recentApply.remaining : [];
+  return [
+    ...q.concerns.map((c) => ({
+      id: `concern:${c.key}`,
+      title: noStop(c.text),
+      detail: [c.detail, REASON_WORD[c.reason] || c.label].filter(Boolean).join(" · "),
+      concern: true,
+      optional: false,
+      urgent: c.severity === "urgent",
+      ...(c.ask ? { ask: c.ask } : {}),
+      repeated: previous.some((p) => p.key === c.key && p.text === c.text),
+    })),
+    ...q.opportunities
+      .filter((o) => !q.concerns.some((c) => c.category === o.key))
+      .map((o) => ({ id: o.key, title: noStop(o.title), detail: [o.label, o.why].filter(Boolean).join(" · "), concern: false, optional: o.optional, urgent: false, repeated: false })),
+  ];
+}
+
+/** A coach's edited wording: one paragraph, no control characters, at most SCORING_NOTE_MAX. */
+export function cleanScoringNote(note: unknown): string {
+  if (typeof note !== "string") return "";
+  return note
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, SCORING_NOTE_MAX)
+    .trim();
+}
+
+/**
+ * The instruction a scoring-only ask sends, built on the server from the plan's current score:
+ * only ids that are recommendations or concerns right now are kept (in the score's own order,
+ * whatever order they came in), each with the coach's optional wording, and Cleo is told to stay
+ * within them. Null when nothing picked is current (the screen asks them to rescore and pick
+ * again). Deterministic: the same score and picks always give the same words.
+ */
+export function scoringAskFrom(
+  domain: QualityDomain,
+  what: string,
+  q: QualityScore,
+  ids: readonly string[],
+  notes: Readonly<Record<string, unknown>> = {},
+): { ask: string; ids: string[] } | null {
+  const wanted = new Set(ids.slice(0, 50));
+  const picked = scoringItems(q)
+    .filter((i) => wanted.has(i.id))
+    .slice(0, SCORING_MAX_IDS);
+  if (!picked.length) return null;
+  const concerns = q.concerns.filter((c) => picked.some((i) => i.id === `concern:${c.key}`));
+  const opportunities = q.opportunities.filter((o) => picked.some((i) => i.id === o.key));
+  const scope = picked
+    .map((i, n) => {
+      const note = Object.prototype.hasOwnProperty.call(notes, i.id) ? cleanScoringNote(notes[i.id]) : "";
+      return [
+        `${n + 1}. ${i.title}${i.detail ? `: ${i.detail}` : ""}`,
+        note ? `Coach's wording (stay within this recommendation): ${note}` : "",
+        i.ask ? `Specific check: ${i.ask}` : "",
+        i.repeated ? "Still flagged after the last saved edit: explain the remaining reason or propose a genuinely different correction, never an equivalent edit." : "",
+        i.urgent ? "Safety first: propose the change for the coach to review, never anything applied by itself." : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    })
+    .join("\n");
+  const ranked = optimizeAskFrom(what, { ...q, concerns, opportunities }) ?? "";
+  const monitoring = q.monitoring?.length
+    ? `\nMonitoring (not a reason to repeat an edit): ${q.monitoring.map((m) => noStop(m.text)).join("; ")}. Keep documented symptom-dependent adjustments unless new evidence warrants review. Do not claim symptoms resolved.`
+    : "";
+  const ask = `Optimize the ${what}. Address ONLY these recommendations from its score, in order:\n${scope}\nFor each, either draft a directly related change or explain why no change is justified yet. Do not substitute unrelated changes and change nothing else.\n${ranked}${monitoring}`;
+  const max = SCORING_ASK_MAX[domain];
+  return { ask: ask.length > max ? `${ask.slice(0, max - 1)}…` : ask, ids: picked.map((i) => i.id) };
+}
+
 /**
  * Every domain's score is finished here, so all three read the same way. `none` is a plan with
  * nothing in it to judge (no cardio): no number, just whether that's right for them (and an ask

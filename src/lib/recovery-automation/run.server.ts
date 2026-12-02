@@ -921,7 +921,7 @@ export async function scanMissedSessions(admin: any): Promise<{ looked: number; 
   const { data: coaches } = await admin.from("coaches").select("id, user_id, status, archived").eq("status", "Active").eq("archived", false).not("user_id", "is", null);
   const able: { id: string; user_id: string }[] = [];
   for (const c of (coaches ?? []) as any[]) {
-    if ((await userHasFeature(admin, c.user_id, "automation.approval_queue")) && (await userHasFeature(admin, c.user_id, "automation.follow_ups"))) able.push(c);
+    if ((await userHasFeature(admin, c.user_id, "automation.approval_queue")) && (await userHasFeature(admin, c.user_id, "automation.follow_ups")) && (await automationFeature(admin, c.user_id))) able.push(c);
   }
   if (!able.length) return { looked: 0, queued: 0 };
   const coachOf = new Map(able.map((c) => [c.id, c.user_id]));
@@ -989,6 +989,16 @@ export async function scanMissedSessions(admin: any): Promise<{ looked: number; 
   return { looked: active.length, queued };
 }
 
+/** The coach's cleo.automation platform feature (a check that can't be answered counts as off). */
+async function automationFeature(admin: any, userId: string | null | undefined): Promise<boolean> {
+  try {
+    const { featureEnabledFor } = await import("@/lib/features/features.server");
+    return await featureEnabledFor(admin, userId, "cleo.automation");
+  } catch {
+    return false;
+  }
+}
+
 async function processItem(admin: any, item: Item): Promise<TickResult> {
   // a run cut off after its message went: that was the send
   const already = await sentMessage(admin, item);
@@ -1004,6 +1014,8 @@ async function processItem(admin: any, item: Item): Promise<TickResult> {
     return { id: item.id, outcome: "sent (approved)" };
   }
   if (!(await userHasFeature(admin, item.coach_user_id, "automation.approval_queue"))) return cancel(admin, item, "automation isn't part of the coach's plan");
+  // and a platform feature of the coach's (cleo.automation; the admin has every one): nothing drafted without it
+  if (!(await automationFeature(admin, item.coach_user_id))) return cancel(admin, item, "coaching automation isn't on for the coach");
   const { data: mode, error } = await admin.rpc("coach_automation_mode_for", { _uid: item.coach_user_id, _client: item.client_id, _category: item.category });
   if (error) throw new Error(error.message);
   if (!mode || mode === "off") return cancel(admin, item, "switched off");

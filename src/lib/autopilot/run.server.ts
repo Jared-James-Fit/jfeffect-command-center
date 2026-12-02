@@ -235,6 +235,9 @@ export async function runAssessment(
 ): Promise<RunResult> {
   try {
     if (!(await autopilotAvailable(sb))) return null;
+    // Autopilot is a platform feature of the client's coach (the admin's clients: always)
+    const { clientHasFeature } = await import("@/lib/features/gate.server");
+    if (!(await clientHasFeature(sb, clientId, "cleo.autopilot"))) return null;
     if (x.checkinId) {
       // a redone recap reads the decision already on record (one assessment per check-in)
       const { data: had } = await sb.from("autopilot_decisions").select("*").eq("checkin_id", x.checkinId).maybeSingle();
@@ -629,7 +632,7 @@ export async function scanAutopilot(sb: Db, opts: { budgetMs?: number } = {}): P
   // 1. publish what's due (approved by the coach and waiting on a window, or allowed by itself)
   const { data: due } = await sb
     .from("autopilot_decisions")
-    .select("id, status, publish_after, domains")
+    .select("id, client_id, status, publish_after, domains")
     .in("status", ["open", "approved", "publishing"])
     .gte("created_at", new Date(Date.now() - 14 * 86_400_000).toISOString())
     .order("created_at")
@@ -637,6 +640,9 @@ export async function scanAutopilot(sb: Db, opts: { budgetMs?: number } = {}): P
   for (const d of due ?? []) {
     if (Date.now() > stop) break;
     if (d.publish_after && Date.parse(d.publish_after) > Date.now()) continue;
+    // nothing drafted or published for a client whose coach no longer has Autopilot
+    const { clientHasFeature } = await import("@/lib/features/gate.server");
+    if (!(await clientHasFeature(sb, d.client_id, "cleo.autopilot"))) continue;
     const doms = Object.values((d.domains ?? {}) as Record<string, StoredDomain>);
     // drafts that failed to start (a busy builder) get one more go
     if (d.status === "open" && doms.some((s) => s.change === "propose" && s.routing?.action !== "none" && !s.draft && !s.draftError)) {

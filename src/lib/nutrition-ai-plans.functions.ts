@@ -161,6 +161,8 @@ export const reviseNutritionPlanFn = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const clientId = await submissionClient(data.submissionId);
     if (!(await staffForClient(context.supabase, context.userId, clientId))) throw new Error("Coach access required");
+    // the coach's own words to the AI (a platform feature; the admin always has it)
+    await (await import("@/lib/features/gate.server")).requireFeature(context, "cleo.nutrition_adjust");
     if (clientId) await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(clientId);
     return (await aiPlans()).queueNutritionRevision(await admin(), data.submissionId, data.instructions);
   });
@@ -273,20 +275,56 @@ async function canSeeEdit(supabase: any, userId: string, editId: string) {
   return !!data;
 }
 
-/** Ask the AI to change the client's current plan; it's written in the background and nothing reaches the client until applied. */
+/** Seeing, applying, undoing or discarding a plan change needs one of the two nutrition features (the admin has both). */
+async function requirePlanAi(ctx: { supabase: unknown; userId: string }) {
+  const { requireAnyFeature } = await import("@/lib/features/gate.server");
+  const { adjustKeys } = await import("@/lib/features/gating");
+  await requireAnyFeature(ctx, adjustKeys("nutrition"));
+}
+
+/**
+ * Ask the AI to change the client's current plan; it's written in the background and nothing
+ * reaches the client until applied. In your own words needs cleo.nutrition_adjust; a coach with
+ * only cleo.nutrition_scoring sends `scoring` (recommendations picked from the plan's score) and
+ * the server writes the instruction from the score as it is now.
+ */
 export const askPlanEditFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) =>
-    z.object({
-      clientId: z.string().uuid(),
-      targetId: z.string().uuid(),
-      instructions: z.string().trim().min(3, "Say what to change").max(REVISE_MAX_CHARS),
-    }).parse(d),
+    z
+      .object({
+        clientId: z.string().uuid(),
+        targetId: z.string().uuid(),
+        instructions: z.string().trim().min(3, "Say what to change").max(REVISE_MAX_CHARS).optional(),
+        scoring: z
+          .object({
+            ids: z.array(z.string().min(1).max(120)).min(1, "Pick at least one recommendation.").max(50),
+            notes: z.record(z.string().max(120), z.string().max(2000)).optional(),
+          })
+          .optional(),
+      })
+      .refine((d) => !!d.scoring || !!d.instructions, { message: "Say what to change" })
+      .parse(d),
   )
   .handler(async ({ data, context }) => {
     if (!(await canSeePlan(context.supabase, context.userId, data.targetId))) throw new Error("Coach access required");
+    // the plan belongs to the client named (never another client's plan under this one's consent)
+    const { data: plan } = await (await admin()).from("nutrition_targets").select("client_id").eq("id", data.targetId).maybeSingle();
+    if (!plan || plan.client_id !== data.clientId) throw new Error("That plan isn't this client's.");
+    const { requireAdjustAsk } = await import("@/lib/features/gate.server");
+    await requireAdjustAsk(context, "nutrition", data.scoring ? "scoring" : "free");
+    let instructions = data.instructions ?? "";
+    if (data.scoring) {
+      const { nutritionQualityFor } = await import("@/lib/nutrition-targets/plan-quality.server");
+      const { scoringAskFrom } = await import("@/lib/plan-quality");
+      const { quality, planId } = await nutritionQualityFor(await admin(), data.clientId);
+      if (planId && planId !== data.targetId) throw new Error("Their plan changed since it was scored. Look at the score again and pick from what's there now.");
+      const built = quality ? scoringAskFrom("nutrition", "nutrition plan", quality, data.scoring.ids, data.scoring.notes ?? {}) : null;
+      if (!built) throw new Error("Those recommendations aren't on the plan's score any more. Look at the score again and pick from what's there now.");
+      instructions = built.ask.slice(0, REVISE_MAX_CHARS);
+    }
     await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(data.clientId);
-    return (await planEdits()).queuePlanEdit(await admin(), { ...data, userId: context.userId });
+    return (await planEdits()).queuePlanEdit(await admin(), { clientId: data.clientId, targetId: data.targetId, instructions, userId: context.userId });
   });
 
 /** Put the AI's change on the plan (in place, with Undo). */
@@ -302,6 +340,7 @@ export const applyPlanEditFn = createServerFn({ method: "POST" })
       .parse(d),
   )
   .handler(async ({ data, context }) => {
+    await requirePlanAi(context);
     if (!(await canSeeEdit(context.supabase, context.userId, data.editId))) throw new Error("Coach access required");
     return (await planEdits()).applyPlanEdit(await admin(), data.editId, context.userId, data.days);
   });
@@ -311,6 +350,7 @@ export const undoPlanEditFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => z.object({ editId: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
+    await requirePlanAi(context);
     if (!(await canSeeEdit(context.supabase, context.userId, data.editId))) throw new Error("Coach access required");
     return (await planEdits()).undoPlanEdit(await admin(), data.editId, context.userId);
   });
@@ -320,6 +360,7 @@ export const discardPlanEditFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => z.object({ editId: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
+    await requirePlanAi(context);
     if (!(await canSeeEdit(context.supabase, context.userId, data.editId))) throw new Error("Coach access required");
     return (await planEdits()).discardPlanEdit(await admin(), data.editId);
   });

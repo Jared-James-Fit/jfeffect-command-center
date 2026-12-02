@@ -41,6 +41,11 @@ async function clientOfAssessment(
   if (!data) throw new Error("Assessment not found");
   return { clientId: data.client_id, competitionId: data.competition_id };
 }
+/** Cleo's competition reads and assessments are a platform feature (the admin has every one). */
+async function requireCompetitionAi(context: any) {
+  const { requireFeature } = await import("@/lib/features/gate.server");
+  await requireFeature(context, "cleo.competition");
+}
 async function reachCompetition(context: any, competitionId: string) {
   const sb = await admin();
   const clientId = await clientOfCompetition(sb, competitionId);
@@ -310,6 +315,7 @@ export const runMilestoneNowFn = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { sb, clientId } = await reachCompetition(context, data.competitionId);
+    await requireCompetitionAi(context);
     const { todayWinnipeg } = await import("./load.server");
     const { currentMilestone, daysBetween } = await import("./milestones");
     const { data: comp } = await sb
@@ -411,6 +417,7 @@ export const assessmentActionFn = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { sb } = await reachAssessment(context, data.assessmentId);
+    await requireCompetitionAi(context);
     const r = await import("./release.server");
     if (data.action === "review") await r.markReviewed(sb, data.assessmentId, context.userId);
     else if (data.action === "request_changes")
@@ -439,6 +446,7 @@ export const retryRewriteFn = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => z.object({ competitionId: uuid, milestoneId: uuid }).parse(d))
   .handler(async ({ data, context }) => {
     const { sb } = await reachCompetition(context, data.competitionId);
+    await requireCompetitionAi(context);
     const { data: m } = await sb
       .from("competition_milestones")
       .select("competition_id")
@@ -465,6 +473,7 @@ export const editAthleteVersionFn = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { sb } = await reachAssessment(context, data.assessmentId);
+    await requireCompetitionAi(context);
     const { editAthleteVersion } = await import("./release.server");
     const { assessmentId, ...patch } = data;
     await editAthleteVersion(sb, assessmentId, context.userId, patch);
@@ -695,6 +704,7 @@ export const extractCompetitionFn = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { sb } = await reachCompetition(context, data.competitionId);
+    await requireCompetitionAi(context);
     const { extractRoster, extractTraining, extractMeetInfo } = await import("./extract.server");
     const { todayWinnipeg } = await import("./load.server");
     if (data.kind === "meet_info")
@@ -1120,6 +1130,7 @@ export const decideProposalFn = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { sb } = await reachAssessment(context, data.assessmentId);
+    await requireCompetitionAi(context);
     const { decideProposal } = await import("./release.server");
     return decideProposal(sb, data.assessmentId, context.userId, data.proposalId, data.use);
   });
@@ -1148,6 +1159,7 @@ export const readLinkFn = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { sb } = await reachCompetition(context, data.competitionId);
+    await requireCompetitionAi(context);
     const { readLink } = await import("./research.server");
     const page = await readLink(data.url);
     if (!page.ok) return { ok: false as const, error: page.error };

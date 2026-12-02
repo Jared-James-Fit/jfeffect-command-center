@@ -130,6 +130,19 @@ async function runJob(sb: Db, s: any, job: Job): Promise<string> {
     // External AI remains opt-in. Meeting analysis can always use the private extractive path.
     const { clientAllowsAi } = await import("@/lib/ai-consent/consent.server");
     const consent = await clientAllowsAi(s.client_id);
+    // meeting intelligence is a platform feature of the client's coach (the admin's clients always):
+    // without it there's no brief, and notes are read by the private extractive path only
+    const { clientHasFeature } = await import("@/lib/features/gate.server");
+    const aiOn = await clientHasFeature(sb, s.client_id, "cleo.meetings");
+    if (!aiOn && job === "brief") {
+      const words = "Meeting briefs aren't on for this client's coach.";
+      await sb
+        .from("coaching_sessions")
+        .update({ write_up_status: "failed", locked_at: null, write_up: { ...(s.write_up ?? {}), error: words } })
+        .eq("id", s.id);
+      await log(sb, s, "brief_failed", { error: words, reason: "feature_off" });
+      return "feature_off";
+    }
     if (!consent.ok && job === "brief") {
       const { coachConsentMessage } = await import("@/lib/ai-consent/consent");
       const words = coachConsentMessage(consent.name);
@@ -143,7 +156,7 @@ async function runJob(sb: Db, s: any, job: Job): Promise<string> {
     }
     const { resolveRoute } = await import("@/lib/ai/routing");
     const { readRouteOverride } = await import("@/lib/ai/route-call.server");
-    const route = consent.ok ? resolveRoute(job === "analysis" ? "session_analysis" : "session_brief", await readRouteOverride(sb), { openaiOnly: true }) : null;
+    const route = consent.ok && aiOn ? resolveRoute(job === "analysis" ? "session_analysis" : "session_brief", await readRouteOverride(sb), { openaiOnly: true }) : null;
     if (job === "brief") {
       const brief = await writeBrief(sb, s, route, state, save);
       // Cleo's phrasing goes onto the points it refines (never one the coach wrote or edited)
