@@ -273,6 +273,40 @@ export async function runProgramAiEdit(admin: Db, editId: string | null): Promis
       }
     }
 
+    // Use the existing structured pain history and applied edits as the evidence
+    // for a targeted fatigue intervention and its later reassessment. Do not send
+    // this extra context to an AI when the athlete has opted out.
+    if (!internal && edit.target_kind === "client" && athleteId) {
+      try {
+        const { loadPainEntries, loadPainSessions, todayIn } = await import("@/lib/pain/load");
+        const { buildPainHistory } = await import("@/lib/pain/history");
+        const { painHistoryForAi } = await import("@/lib/pain/ai");
+        const { programEditChanges } = await import("@/lib/plan-changes");
+        const { adaptiveTrainingEvidence } = await import("./adaptive-training");
+        const { data: athlete } = await admin.from("clients").select("timezone").eq("id", athleteId).maybeSingle();
+        const tz = athlete?.timezone ?? null;
+        const today = todayIn(tz);
+        const byClient = await loadPainEntries(admin, [athleteId], { tz: new Map([[athleteId, tz]]) });
+        const entries = byClient.get(athleteId) ?? [];
+        if (entries.length) {
+          const [sessions, appliedEdits] = await Promise.all([
+            loadPainSessions(admin, athleteId, tz).catch(() => []),
+            admin.from("program_ai_edits").select("applied_at, applied_changes, result")
+              .eq("client_id", athleteId).eq("status", "applied").not("applied_at", "is", null)
+              .gte("applied_at", new Date(Date.now() - 90 * 86_400_000).toISOString())
+              .order("applied_at", { ascending: false }).limit(12),
+          ]);
+          const history = buildPainHistory(entries, today);
+          const changes = (appliedEdits.data ?? []).flatMap((e: any) =>
+            programEditChanges(e.result, e.applied_changes, String(e.applied_at).slice(0, 10)));
+          const response = adaptiveTrainingEvidence(history, sessions, changes);
+          otherPlans = [otherPlans, painHistoryForAi(history, { sessions }), response].filter(Boolean).join("\n\n");
+        }
+      } catch {
+        // Optional evidence only: a missing read is not evidence of recovery.
+      }
+    }
+
     // Historical blocks are reference-only, never added to the writable program snapshot.
     if (edit.target_kind === "client" && athleteId) {
       const ids = [...new Set(Array.from(String(edit.instruction ?? "").matchAll(/\bblock ID ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/gi), (m) => m[1]))];
