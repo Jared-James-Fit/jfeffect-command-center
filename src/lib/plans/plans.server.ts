@@ -1403,7 +1403,13 @@ export async function onPlanSubscriptionDeleted(db: Db, sub: any): Promise<void>
       await patchChange(db, row.id, { status: "failed", error: "The subscription ended before the change could happen" });
     }
   }
-  if (handled) return;
+  if (handled) {
+    // a cancel set in Stripe (the portal, the dashboard) ended the package without moving them: nothing else
+    // pays for coaching → the automatic move to Free (after the grace days, read again then)
+    const clientId = (rows ?? [])[0]?.client_id;
+    if (clientId) await autoFreeAfterEnd(db, clientId, "subscription ended");
+    return;
+  }
   // Ended in Stripe with nothing scheduled here (cancelled in the dashboard, failed payments):
   // the package ends; whether coaching ends is the coach's call, so they're told, nothing more.
   const { data: sale } = await db.from("purchase_records").select("id, client_id").eq("stripe_subscription_id", s.id).maybeSingle();
@@ -1430,6 +1436,17 @@ export async function onPlanSubscriptionDeleted(db: Db, sub: any): Promise<void>
     await notifyPlanChange(db, row, "ended_in_stripe");
   } catch (e) {
     if (!(e instanceof PlanError)) throw e;
+  }
+  await autoFreeAfterEnd(db, sale.client_id, "subscription ended in Stripe");
+}
+
+/** Paid access ended: schedule the move to Free when nothing else covers coaching (entitlements.server.ts). Never fails the webhook. */
+async function autoFreeAfterEnd(db: Db, clientId: string, trigger: string) {
+  try {
+    const { scheduleAutoFreeIfDue } = await import("@/lib/entitlements/entitlements.server");
+    await scheduleAutoFreeIfDue(db, clientId, trigger);
+  } catch (e) {
+    console.warn("[plans] automatic move to Free not scheduled", clientId, e);
   }
 }
 
@@ -1490,6 +1507,13 @@ export async function runPlanChangesTick(db: Db): Promise<Record<string, number>
           await patchChange(db, row.id, { status: "cancelled", note: "Checkout wasn't finished" }, ["checkout"]);
           out.expired++;
         }
+        continue;
+      }
+      // the automatic move to Free once paid access ended: read again on its day
+      if (row.source === "system" && row.kind === "end" && row.status === "scheduled") {
+        if (!row.effective_at || Date.parse(row.effective_at) > now) continue;
+        const { settleAutoFree } = await import("@/lib/entitlements/entitlements.server");
+        if ((await settleAutoFree(db, row)) === "applied") out.applied++;
         continue;
       }
       if (!row.stripe_subscription_id) continue;
@@ -1596,7 +1620,11 @@ export function noticeCopy(row: Record<string, any>, notice: PlanNotice, firstNa
   const from = row.from_label ?? "your plan";
   const when = fmtDay(row.effective_at);
   const toFree = row.to_family === "free";
+  // the automatic move to Free once paid access ended: the coach hears first (to renew), the client at the move
+  const expiry = row.source === "system" && row.kind === "end";
   const client: { title: string; body: string } | null = (() => {
+    if (expiry && notice === "scheduled") return null;
+    if (expiry && notice === "applied") return { title: "You're on the free app now", body: "Your paid coaching has ended. Everything you logged is still here. Come back to coaching any time." };
     switch (notice) {
       case "started":
         return row.kind === "start"
@@ -1627,7 +1655,9 @@ export function noticeCopy(row: Record<string, any>, notice: PlanNotice, firstNa
   const verb: Record<PlanNotice, string> = {
     started: row.kind === "start" ? `started ${to}` : `upgraded to ${to}`,
     applied: toFree ? `moved to the free app (from ${from})` : `moved to ${to}`,
-    scheduled: toFree ? `cancelled ${from} (ends ${when ?? "at period end"})` : `is moving to ${to} on ${when ?? "their next billing date"}`,
+    scheduled: expiry
+      ? `moves to the free app on ${when ?? "soon"}: paid access ended`
+      : toFree ? `cancelled ${from} (ends ${when ?? "at period end"})` : `is moving to ${to} on ${when ?? "their next billing date"}`,
     undone: `is keeping ${from}`,
     failed: `tried to change to ${to}, but the payment didn't go through`,
     requested: `asked to change from ${from} to ${to}`,
@@ -1641,7 +1671,9 @@ export function noticeCopy(row: Record<string, any>, notice: PlanNotice, firstNa
   const admin = {
     title: `${firstName} ${verb[notice]}`.replace(" 's", "'s"),
     body:
-      notice === "ended_in_stripe"
+      expiry && notice === "scheduled"
+        ? "Nothing pays for their coaching any more. Renew it, or keep their access, before then."
+        : notice === "ended_in_stripe"
         ? "They're still set up as before. Open their plan to end coaching or set it up again."
         : notice === "comeback_requested"
           ? "Approve or decline it in Sales → Plans."
@@ -1657,6 +1689,11 @@ export function chatConfirmation(row: Record<string, any>, notice: PlanNotice): 
   const when = fmtDay(row.effective_at);
   const toFree = row.to_family === "free";
   const price = row.to_price_cents != null && row.to_family !== "free" ? ` It's ${money(row.to_price_cents)} a month plus tax.` : "";
+  if (row.source === "system" && row.kind === "end") {
+    return notice === "applied"
+      ? "Your paid coaching has ended, so your account is on the free app now. Everything you logged is still here, and you can come back to coaching any time."
+      : null;
+  }
   switch (notice) {
     case "started":
       return row.kind === "start" ? `You're on ${to} now.${price} Welcome in.` : `Your plan is now ${to}.${price}`;

@@ -33,6 +33,8 @@ export type DirectoryNextAction = {
 export type DirectoryRow = {
   id: string;
   service_kind?: "nutrition";
+  /** What they receive, from their purchases and access (entitlements.ts): "Complete Online Coaching", "Personal training · 6 left". */
+  service_label?: string | null;
   full_name: string | null;
   email: string | null;
   profile_picture_url: string | null;
@@ -157,7 +159,7 @@ export const listClientsDirectoryFn = createServerFn({ method: "POST" })
       });
       // Do not silently publish a partial list if the existing directory cap is reached.
       if (all.rows.length === all.total && all.rows.some((r) => nutritionIds.has(r.id))) {
-        return organizeDirectoryServices(all.rows, nutritionIds, data);
+        return withServiceLabels(db, organizeDirectoryServices(all.rows, nutritionIds, data));
       }
     }
 
@@ -177,10 +179,28 @@ export const listClientsDirectoryFn = createServerFn({ method: "POST" })
     );
     if (error) throw new Error(error.message);
     const payload = (rpc ?? {}) as any;
-    return {
+    return withServiceLabels(db, {
       rows: (payload.rows ?? []) as DirectoryRow[],
       total: Number(payload.total ?? 0),
       // Fill every key, so a database that predates a filter shows 0 rather than blank.
       counts: { ...emptyCounts(), ...((payload.counts ?? {}) as Partial<DirectoryCounts>) },
-    };
+    });
   });
+
+/**
+ * Each row on the page says what the client receives, read from their purchases and access through the
+ * caller's own login (RLS: a coach only their clients). Best effort: a failed read leaves the old line.
+ */
+async function withServiceLabels<T extends { rows: DirectoryRow[]; nutritionRows?: DirectoryRow[] }>(db: any, result: T): Promise<T> {
+  const rows = [...result.rows, ...(result.nutritionRows ?? [])];
+  if (!rows.length) return result;
+  try {
+    const { loadEntitlementsMany } = await import("@/lib/entitlements/entitlements.server");
+    const ents = await loadEntitlementsMany(db, rows.map((r) => r.id));
+    const label = (r: DirectoryRow): DirectoryRow => ({ ...r, service_label: ents.get(r.id)?.serviceLabel ?? null });
+    return { ...result, rows: result.rows.map(label), ...(result.nutritionRows ? { nutritionRows: result.nutritionRows.map(label) } : {}) };
+  } catch (e) {
+    console.warn("[clients] service labels unavailable", e);
+    return result;
+  }
+}
