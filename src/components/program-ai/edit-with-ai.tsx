@@ -319,7 +319,8 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
     mutationFn: async () =>
       apply({ data: { editId: last.id, changeIds: [...picked], newTemplateName: target.kind === "template" && asNew ? newName.trim() || null : null } }),
     onSuccess: async (r: any) => {
-      toast.success(r.verified?.ok ? "Applied and checked" : "Applied", { description: r.verified?.ok ? undefined : r.verified?.problems?.[0] });
+      if (r.verified?.ok && !r.schedule?.error) toast.success("Applied and checked", { description: `${r.verified.checked} saved records verified.` });
+      else toast.warning("Saved — verification incomplete", { description: r.verified?.problems?.[0] ?? r.schedule?.error ?? "Reopen the program to check the saved changes." });
       if (r.schedule?.error) toast.error(r.schedule.error);
       await qc.invalidateQueries({ queryKey: ["program-ai-thread", threadId] });
       await qc.invalidateQueries({ queryKey: ["program-ai-history"] });
@@ -633,8 +634,8 @@ function AppliedLine({ turn, result, onUndo, undoing }: { turn: any; result?: an
     <div className="space-y-1 rounded-lg border border-border p-3 text-sm">
       <div className="flex items-center justify-between gap-3">
         <span className="flex items-center gap-2 font-medium">
-          <ShieldCheck className="h-4 w-4 text-success" />
-          {result ? (result.verified?.ok ? "Applied and checked" : "Applied") : "Applied"}
+          <ShieldCheck className={cn("h-4 w-4", result?.verified?.ok && !s?.error ? "text-success" : "text-muted-foreground")} />
+          {result ? (result.verified?.ok && !s?.error ? "Applied and checked" : "Saved — verification incomplete") : "Applied"}
         </span>
         {turn.version_id && (
           <Button size="sm" variant="outline" disabled={undoing} onClick={() => onUndo(turn.version_id)}>
@@ -642,6 +643,7 @@ function AppliedLine({ turn, result, onUndo, undoing }: { turn: any; result?: an
           </Button>
         )}
       </div>
+      {result?.verified?.ok && <p className="text-xs text-muted-foreground">{result.verified.checked} saved exercise/workout records verified.</p>}
       {result?.verified && !result.verified.ok && <p className="text-xs text-warning">{result.verified.problems.join(" ")}</p>}
       {s && !s.error && (s.trainingDays || s.moved > 0) && (
         <p className="text-xs text-muted-foreground">
