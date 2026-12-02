@@ -208,3 +208,22 @@ describe("wiring", () => {
     expect(read("src/lib/direct-chats.ts")).toContain("...(media ? { _media: media } : {})");
   });
 });
+
+describe("polish (Dec 2 2026 production pass)", () => {
+  it("the picker dialog has its own close, not the floating Back that covered the tabs", () => {
+    const picker = read("src/components/gif-picker.tsx");
+    expect(picker).toContain("<DialogContent showBackButton={false}");
+    expect(picker).toContain('aria-label="Close"');
+  });
+  it("a GIF / sticker on its own isn't wrapped in a coloured bubble", () => {
+    for (const f of ["src/components/message-thread.tsx", "src/components/group-message-thread.tsx"]) {
+      const s = read(f);
+      expect(s).toContain("every((a: any) => isPickedMedia(a))");
+      expect(s).toContain("replyCard || pickedOnly");
+    }
+  });
+  it("media without a stored size takes its own shape; the admin form measures new GIFs", () => {
+    expect(read("src/components/media/media-view.tsx")).toContain("setNatural({ w: im.naturalWidth, h: im.naturalHeight })");
+    expect(read("src/route-pages/_authenticated/admin/chat-gifs.tsx")).toContain("const size = await measure(editing.media_url.trim());");
+  });
+});
