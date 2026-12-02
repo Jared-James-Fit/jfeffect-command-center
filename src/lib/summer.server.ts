@@ -847,7 +847,8 @@ export async function cleoAnswer(
         tools,
         toolChoice: "none",
         ...(m.providerOptions ? { providerOptions: m.providerOptions } : {}),
-        ...(opts.signal ? { abortSignal: opts.signal } : {}),
+        // the attempt's own limit too (not only Stop), so a follow-up never runs past the room kept for the last model
+        ...(signal ? { abortSignal: signal } : {}),
       });
       steps.push(...again.steps);
       const u2 = usageOf(again.totalUsage);

@@ -51,6 +51,8 @@ export function CleoControlCenter() {
   const [draft, setDraft] = useState<Draft | null>(null);
   // The version the draft was started from: Save refuses if anything was saved since (a restore, another admin).
   const [base, setBase] = useState<number | null>(null);
+  // Your own tone and instructions as they were when the draft started: a change made meanwhile in Cleo's panel is never read as an edit here.
+  const [basePersona, setBasePersona] = useState<{ tone: string; instructions: string } | null>(null);
   const [open, setOpen] = useState<string[]>([]);
   const [search, setSearch] = useState("");
   const [saving, setSaving] = useState(false);
@@ -65,10 +67,11 @@ export function CleoControlCenter() {
   const changes = useMemo(() => {
     if (!saved || !draft) return [] as string[];
     const out = describeConfigChanges(saved.config, draft.config, titleOf);
-    if (draft.tone !== saved.tone) out.unshift(`Your tone: ${summerTone(saved.tone).label} → ${summerTone(draft.tone).label}`);
-    if (draft.instructions.trim() !== saved.instructions.trim()) out.unshift("Your own instructions edited");
+    const was = basePersona ?? saved;
+    if (draft.tone !== was.tone) out.unshift(`Your tone: ${summerTone(was.tone).label} → ${summerTone(draft.tone).label}`);
+    if (draft.instructions.trim() !== was.instructions.trim()) out.unshift("Your own instructions edited");
     return out;
-  }, [saved, draft, titleOf]);
+  }, [saved, draft, titleOf, basePersona]);
   const dirty = changes.length > 0;
 
   // A link to a section (#knowledge, from Cleo or search) opens it.
@@ -93,12 +96,16 @@ export function CleoControlCenter() {
   }
 
   const patch = (fn: (d: Draft) => Draft) => {
-    if (!draft && q.data) setBase(q.data.version);
+    if (!draft && q.data && saved) {
+      setBase(q.data.version);
+      setBasePersona({ tone: saved.tone, instructions: saved.instructions });
+    }
     setDraft((d) => fn(d ?? saved!));
   };
   const discard = () => {
     setDraft(null);
     setBase(null);
+    setBasePersona(null);
   };
   /** A knowledge item with no title or words can't be saved: say which, in plain words. */
   const unfinished = draft?.config.knowledge.find((k) => !k.title.trim() || !k.body.trim()) ?? null;
@@ -117,8 +124,9 @@ export function CleoControlCenter() {
         // what this admin just saved is the new base: a later failure (the tone below) never makes the next Save look stale
         if (typeof r?.version === "number") setBase(r.version);
       }
-      const toneChanged = draft.tone !== saved.tone;
-      const instructionsChanged = draft.instructions.trim() !== saved.instructions.trim();
+      const was = basePersona ?? saved;
+      const toneChanged = draft.tone !== was.tone;
+      const instructionsChanged = draft.instructions.trim() !== was.instructions.trim();
       if (toneChanged || instructionsChanged) {
         // Only what was changed here is sent; the other one is read fresh, so a change made in Cleo's panel meanwhile stays.
         const fresh = (await getFn()) as ControlData;

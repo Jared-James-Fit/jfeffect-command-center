@@ -38,13 +38,19 @@ export function cleanConfig(raw: unknown): CleoConfig {
 export type StoredConfig = { config: CleoConfig; version: number; updatedAt: string | null; updatedBy: string | null; migrated: boolean };
 
 let cache: { at: number; value: StoredConfig } | null = null;
-/** The last settings this instance read, kept past the cache's life: what gating falls back to when a read fails. */
+/** The last settings this instance read or saved, kept past the cache's life: what gating falls back to when a read fails. */
 let lastGood: CleoConfig | null = null;
+let lastGoodAt = 0;
+/** Older than this, a fallback could be from before the admin switched something off on another server: refused instead. */
+const LAST_GOOD_MAX_MS = 10 * 60_000;
 const CACHE_MS = 30_000;
 
 export function clearCleoConfigCache(opts: { all?: boolean } = {}) {
   cache = null;
-  if (opts.all) lastGood = null;
+  if (opts.all) {
+    lastGood = null;
+    lastGoodAt = 0;
+  }
 }
 
 /** The settings now (cached for half a minute per server instance; a save clears it). */
@@ -58,6 +64,7 @@ export async function loadCleoConfig(opts: { fresh?: boolean } = {}): Promise<St
     : { config: DEFAULT_CLEO_CONFIG, version: 0, updatedAt: null, updatedBy: null, migrated: !error };
   cache = { at: Date.now(), value };
   lastGood = value.config;
+  lastGoodAt = Date.now();
   return value;
 }
 
@@ -86,7 +93,8 @@ export async function cleoGate(opts: { fresh?: boolean } = {}): Promise<{ config
   } catch (e) {
     console.warn("[cleo] reading the Control Center failed; falling back to the last settings read, every card waits for a tap", e);
     const restrictive = (c: CleoConfig): CleoConfig => ({ ...c, approvals: { runRoutineNow: false, alwaysConfirm: [] } });
-    return lastGood ? { config: restrictive(lastGood), ok: true } : { config: restrictive(DEFAULT_CLEO_CONFIG), ok: false };
+    const recent = lastGood && Date.now() - lastGoodAt < LAST_GOOD_MAX_MS;
+    return recent ? { config: restrictive(lastGood!), ok: true } : { config: restrictive(DEFAULT_CLEO_CONFIG), ok: false };
   }
 }
 
@@ -127,6 +135,11 @@ export async function saveCleoConfig(input: SaveInput): Promise<{ version: numbe
     _expected: input.expected ?? null,
   });
   clearCleoConfigCache();
+  if (!error) {
+    // what was just saved is the newest known, never the settings from before it
+    lastGood = next;
+    lastGoodAt = Date.now();
+  }
   if (error) {
     if (/stale/i.test(String(error.message))) throw new Error("These settings changed since you opened them. Reload to see the latest, then save again.");
     throw new Error(error.message);

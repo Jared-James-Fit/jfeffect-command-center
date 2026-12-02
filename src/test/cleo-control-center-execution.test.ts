@@ -255,6 +255,30 @@ describe("the new kinds are read back and undone like every card", () => {
     }
   });
 
+  it("after a save, a failed read falls back to what was just saved, never the settings from before it", async () => {
+    const { proposeAction } = await import("@/lib/cleo-actions.server");
+    const m = await import("@/lib/cleo-config.server");
+    await m.loadCleoConfig({ fresh: true }); // read: everything on
+    await m.saveCleoConfig({ next: { capabilities: { disabled: ["create_task"] } }, by: ADMIN, source: "admin", expected: 1 });
+    const realFrom = db.from;
+    (db as any).from = (t: string) => (t === "cleo_config" ? { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: { code: "57014", message: "statement timeout" } }) }) }) } : realFrom(t));
+    m.clearCleoConfigCache();
+    try {
+      await expect(proposeAction(actor(), admin, "create_task", { title: "x" })).rejects.toThrow(/switched off/);
+    } finally {
+      (db as any).from = realFrom;
+    }
+  });
+
+  it("a capability switched off since the cached read never runs without a tap", async () => {
+    const { proposeAction } = await import("@/lib/cleo-actions.server");
+    await (await import("@/lib/cleo-config.server")).loadCleoConfig(); // cached: create_task on, run-now on
+    tables.cleo_config[0].config = { capabilities: { disabled: ["create_task"] } }; // switched off on another instance
+    const r = await proposeAction(actor(), admin, "create_task", { title: "Asked for" }, undefined, { requested: true });
+    expect(r.ran).toBeNull();
+    expect(tables.tasks).toHaveLength(1);
+  });
+
   it("with nothing ever read and the row unreadable, nothing is set up at all", async () => {
     const { proposeAction } = await import("@/lib/cleo-actions.server");
     const realFrom = db.from;
