@@ -37,6 +37,10 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import { TrainingDateCalendar, type TrainingCalendarTarget } from "@/components/schedule/TrainingDateCalendar";
+import { ScheduleWorkoutSheet } from "@/components/schedule/ScheduleWorkoutSheet";
+import { MoveWorkoutSheet } from "@/components/schedule/MoveWorkoutSheet";
+import { invalidateScheduleQueries } from "@/lib/schedule-invalidate";
 import { AssignProgramDialog } from "@/components/clients/assign-program-dialog";
 import {
   useClientTrainingSchedule, clientTrainingScheduleKey, type CalendarWorkout,
@@ -323,6 +327,7 @@ export function TrainingScheduleBoard({
       )}
       {datesFor && (
         <ChangeBlockDatesDialog
+          clientId={clientId}
           block={datesFor}
           open
           onOpenChange={(v) => !v && setDatesFor(null)}
@@ -756,8 +761,9 @@ export function EndBlockEarlyDialog({
 }
 
 export function ChangeBlockDatesDialog({
-  block, open, onOpenChange, onDone, initialStart,
+  clientId, block, open, onOpenChange, onDone, initialStart,
 }: {
+  clientId: string;
   block: ScheduleBlock;
   open: boolean;
   onOpenChange: (v: boolean) => void;
@@ -773,13 +779,24 @@ export function ChangeBlockDatesDialog({
   const [busy, setBusy] = useState(false);
 
   const dur = Number(block.week_duration_days ?? 7) || 7;
-  const computedEnd = block.weeks ? addDaysISO(start, Number(block.weeks) * dur - 1) : end;
+  const computedEnd = block.weeks && start ? addDaysISO(start, Number(block.weeks) * dur - 1) : end;
+  const effectiveEnd = endTouched ? end : computedEnd;
+  const [selected, setSelected] = useState(initialStart ?? block.start_date ?? todayISO());
+  const [addDate, setAddDate] = useState<string | null>(null);
+  const [moveTarget, setMoveTarget] = useState<TrainingCalendarTarget | null>(null);
+  const qc = useQueryClient();
+  const refreshCalendar = () => {
+    invalidateScheduleQueries(qc, { clientId });
+    void qc.invalidateQueries({ queryKey: clientTrainingScheduleKey(clientId) });
+  };
+  const chooseStart = (date: string) => { setStart(date); if (!endTouched) setEnd(""); };
 
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+  return (<>
+    <Dialog open={open && !addDate && !moveTarget} onOpenChange={onOpenChange}>
       <DialogContent className={DIALOG_CLASS}>
         <DialogHeader>
           <DialogTitle>Change block dates</DialogTitle>
+          <p className="text-xs text-muted-foreground">{block.name ?? "Training block"}</p>
           <DialogDescription>
             Its upcoming workouts move with it onto their training days; ones you placed by hand keep
             their spacing. Done and past sessions keep the dates they really happened.
@@ -793,7 +810,7 @@ export function ChangeBlockDatesDialog({
               type="date"
               className="min-h-[44px]"
               value={start}
-              onChange={(e) => { setStart(e.target.value); if (!endTouched) setEnd(""); }}
+              onChange={(e) => { chooseStart(e.target.value); if (e.target.value) setSelected(e.target.value); }}
             />
           </div>
           <div>
@@ -803,11 +820,16 @@ export function ChangeBlockDatesDialog({
               type="date"
               className="min-h-[44px]"
               value={endTouched ? end : computedEnd}
-              onChange={(e) => { setEnd(e.target.value); setEndTouched(true); }}
+              onChange={(e) => { setEnd(e.target.value); setEndTouched(true); if (e.target.value) setSelected(e.target.value); }}
             />
             <p className="mt-1 text-[11px] text-muted-foreground">
               {endTouched ? "Manual end date." : "Calculated from start + block length."}
             </p>
+          </div>
+          <TrainingDateCalendar clientId={clientId} selected={selected} onSelect={setSelected} editing={{ blockId: block.id, start, end: effectiveEnd }} onAdd={setAddDate} onMove={setMoveTarget} />
+          <div className="flex gap-2">
+            <Button type="button" variant="outline" size="sm" className="flex-1" onClick={() => chooseStart(selected)}>Use as start</Button>
+            <Button type="button" variant="outline" size="sm" className="flex-1" onClick={() => { setEnd(selected); setEndTouched(true); }}>Use as end</Button>
           </div>
           <div className="flex items-center justify-between rounded-md border border-border p-3">
             <Label className="text-xs">Move this block's upcoming workouts too</Label>
@@ -818,7 +840,7 @@ export function ChangeBlockDatesDialog({
           <Button variant="outline" className="min-h-[44px]" onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button
             className="min-h-[44px]"
-            disabled={busy || !start}
+            disabled={busy || !start || (!!effectiveEnd && effectiveEnd < start)}
             onClick={async () => {
               setBusy(true);
               try {
@@ -848,7 +870,9 @@ export function ChangeBlockDatesDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
+    {addDate && <ScheduleWorkoutSheet open clientId={clientId} initialDate={parseISO(addDate)} onOpenChange={v => { if (!v) { setAddDate(null); refreshCalendar(); } }} />}
+    {moveTarget && <MoveWorkoutSheet open dayId={moveTarget.dayId} scheduledWorkoutId={moveTarget.instanceId} clientId={clientId} coachControls currentScheduledDate={parseISO(moveTarget.date)} onOpenChange={v => { if (!v) { setMoveTarget(null); refreshCalendar(); } }} />}
+  </>);
 }
 
 export function AddNextBlockDialog({

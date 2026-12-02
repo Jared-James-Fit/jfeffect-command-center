@@ -579,6 +579,7 @@ function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId
       )}
       {datesFor && (
         <ChangeBlockDatesDialog
+          clientId={clientId}
           block={datesFor}
           initialStart={datesStart}
           open
