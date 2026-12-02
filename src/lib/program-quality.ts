@@ -272,10 +272,15 @@ export function hasPainManagementPrescription(row: any, region: string): boolean
   if (!regionRe || !regionRe.test(notes)) return false;
   // Only credit an explicit if/only-if guard tied to symptoms and an action or a
   // symptom-dependent progression rule. Do not treat generic technique cues as management.
-  const guarded = notes.split(/[.!?;·]+/).some(line =>
-    regionRe.test(line) && /\b(if|only when|only after|only between|only if)\b/.test(line) &&
-    /\b(pain|flare|flares|worse|sharper|aggravat\w*|increase\w*|calm|quiet|controlled|tolerat\w*)\b/.test(line) &&
-    /\b(stop|reduce|hold|skip|limit|swap|cap|add|progress|benchmark)\w*\b/.test(line));
+  const guarded = notes.split(/(?:[.!?](?:\s|$)|[;·])/).some(line => {
+    if (!regionRe.test(line)) return false;
+    const conditional = /\b(if|only when|only after|only between|only if)\b/.test(line);
+    const adverse = /\b(pain|flare|flares|worse|sharper|aggravat\w*|increase\w*|controlled|tolerat\w*)\b/.test(line);
+    const response = /\b(stop|reduce|hold|skip|limit|swap|cap)\w*\b/.test(line) && !/\b(?:don't|do not|never)\s+(?:stop|reduce|hold|skip|limit|swap|cap)\b/.test(line);
+    const gatedProgress = /\b(add|progress|benchmark)\w*\b/.test(line) &&
+      /\b(no (?:shoulder |joint )?(?:pain|flare)|without aggravating|stays? calm|stays? quiet)\b/.test(line);
+    return conditional && ((adverse && response) || gatedProgress);
+  });
   if (!guarded) return false;
   const effort = String(row?.rpe ?? "").trim();
   if (!/^\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?$/.test(effort)) return false;
