@@ -19,7 +19,7 @@
  * still below the screen, none at all with reduced motion.
  */
 import { ChevronDown } from "lucide-react";
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import type { CostAnchors } from "@/lib/coaching-packages/cost-anchors";
 import type { TrainerAnchor } from "@/lib/coaching-packages/trainer-cost";
 import type { OnlineAnchor } from "@/lib/coaching-packages/online-coaching-cost";
@@ -228,5 +228,49 @@ export function CostAnchorsSection({ anchors }: { anchors: CostAnchors }) {
       {online && <OnlineStage online={online} alone={!trainer} />}
       <DifferentStage />
     </section>
+  );
+}
+
+/**
+ * The same trainer example, said in one line for the pricing section (Dec 2
+ * 2026): the landing page no longer opens with three staged cost screens, but
+ * the number still sits beside the prices it's measured against, with its
+ * working and sources a tap away, and is still counted as `cost_anchor_view`.
+ * Shown only while the example belongs on the page (cost-anchors.ts).
+ */
+export function CostAnchorLine({ anchors }: { anchors: CostAnchors }) {
+  const { trainer } = anchors;
+  const ref = useRef<HTMLDivElement | null>(null);
+  useSeen(ref, "cost_anchor_view", "home", 0.5);
+  if (!trainer) return null;
+  return (
+    <div ref={ref} className="mx-auto -mt-2 mb-8 max-w-xl text-center" data-anchor-line>
+      <p className="text-balance text-[15px] leading-relaxed text-muted-foreground">
+        For comparison, a personal trainer twice a week runs about{" "}
+        <span className="font-semibold text-foreground">{trainer.year} a year</span> at a city rec centre's published rate.
+      </p>
+      <Sources summary={ANCHOR_WORDS.trainerSources}>
+        <p className="font-medium text-foreground">{trainer.maths}</p>
+        <p>{trainer.otherFrequencies}</p>
+        <ul className="space-y-2.5">
+          {[trainer.source, ...trainer.others].map((s) => (
+            <li key={s.provider}>
+              <span className="font-medium text-foreground">{s.provider}.</span> {s.detail}{" "}
+              <a
+                href={s.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="whitespace-nowrap font-medium text-foreground underline underline-offset-4"
+              >
+                See their rates
+              </a>
+            </li>
+          ))}
+        </ul>
+        <p>
+          Checked {trainer.checkedOn}. {ANCHOR_WORDS.trainerGyms}
+        </p>
+      </Sources>
+    </div>
   );
 }
