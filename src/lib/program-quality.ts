@@ -252,6 +252,39 @@ function executionOf(ctx: ProgramQualityContext, phase: TrainingPhase, harder: b
   };
 }
 
+/**
+ * A documented response to symptoms, not proof of tolerance. Require a region-specific
+ * conditional adjustment on the actual row, a conservative explicit effort target,
+ * and no contradictory fixed load. Generic "pain-free" wording alone is insufficient.
+ */
+export function hasPainManagementPrescription(row: any, region: string): boolean {
+  const notes = String(row?.notes ?? "").toLowerCase();
+  const regionWords: Record<string, RegExp> = {
+    shoulder: /\bshoulders?\b/, chest: /\b(chest|pecs?)\b/, elbow: /\belbows?\b/,
+    wrist_hand: /\b(wrists?|hands?)\b/, upper_arm: /\b(upper arm|biceps?|triceps?)\b/,
+    low_back: /\b(low(?:er)? back|lumbar)\b/, mid_back: /\b(mid(?:dle)? back|thoracic)\b/,
+    hip_groin: /\b(hips?|groin|adductors?)\b/, glute: /\bglutes?\b/,
+    knee: /\bknees?\b/, hamstring: /\bhamstrings?\b/, quad: /\bquads?\b/,
+    calf: /\b(calves|calf)\b/, ankle_foot: /\b(ankles?|feet|foot)\b/,
+    neck: /\bneck\b/, upper_back: /\bupper back\b/, shoulder_blade: /\b(shoulder blades?|scapula)\b/, ribs: /\bribs?\b/,
+  };
+  const regionRe = regionWords[region];
+  if (!regionRe || !regionRe.test(notes)) return false;
+  // Only credit an explicit if/only-if guard tied to symptoms and an action or a
+  // symptom-dependent progression rule. Do not treat generic technique cues as management.
+  const guarded = notes.split(/[.!?;·]+/).some(line =>
+    regionRe.test(line) && /\b(if|only when|only after|only between|only if)\b/.test(line) &&
+    /\b(pain|flare|flares|worse|sharper|aggravat\w*|increase\w*|calm|quiet|controlled|tolerat\w*)\b/.test(line) &&
+    /\b(stop|reduce|hold|skip|limit|swap|cap|add|progress|benchmark)\w*\b/.test(line));
+  if (!guarded) return false;
+  const effort = String(row?.rpe ?? "").trim();
+  if (!/^\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?$/.test(effort)) return false;
+  const values = effort.match(/\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+  if (!values.length || Math.max(...values) > 8 || Math.min(...values) < 1) return false;
+  if (row.load_kg != null || row.load_lb != null || (row.percentage != null && !["top_set", "prev_set"].includes(String(row.percentage_basis ?? "")))) return false;
+  return true;
+}
+
 export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): QualityScore {
   const live = liveWeekOf(input);
   const phase = phaseOf(input, live);
@@ -284,6 +317,7 @@ export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): Qua
   const findings = programCheck(input, "deep");
   const level: ExperienceLevel = ctx.level ?? "intermediate";
   const cats: QualityCategory[] = [];
+  const monitoring: NonNullable<QualityScore["monitoring"]> = [];
   const style = ctx.style;
   const compLift = (l: Lift) => week.lifts[l];
   const connections: QualityConnection[] = [];
@@ -355,11 +389,21 @@ export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): Qua
     const concerns: CategoryConcern[] = [];
     const pain = byId(findings, "warning:pain");
     for (const f of pain) {
-      s -= 15;
       const place = f.title.split(":")[0];
-      notes.push(`${place}: pain on file, and the program loads it`);
       const worst = Number(/worst (\d+)\/10/.exec(f.title)?.[1] ?? 0);
-      concerns.push({ id: f.id, text: `${place}: pain ${/getting worse/.test(f.title) ? "getting worse" : "on file"}, and the program still loads it`, detail: f.detail, ask: f.ask, severity: /getting worse/.test(f.title) || worst >= 7 ? "urgent" : "significant", reason: "safety" });
+      const urgent = /getting worse/.test(f.title) || worst >= 7;
+      const region = f.id.slice("warning:pain:".length);
+      const guarded = f.at.filter(at => at.row != null && hasPainManagementPrescription(input.blocks[at.block]?.weeks[at.week]?.days?.[at.day]?.rows?.[at.row], region)).length;
+      if (!urgent && f.at.length > 0 && guarded === f.at.length) {
+        s -= 5;
+        const detail = `${guarded} upcoming prescription${guarded === 1 ? "" : "s"} include a symptom-dependent adjustment and bounded effort. Pain remains on file; reassess tolerance after relevant sessions, and review any worsening promptly.`;
+        notes.push(`${place}: pain-management instructions on file; monitor tolerance`);
+        monitoring.push({ key: f.id, text: `${place}: loading modified or guarded; monitor tolerance`, detail });
+        continue;
+      }
+      s -= 15;
+      notes.push(`${place}: pain on file, and the program loads it`);
+      concerns.push({ id: f.id, text: `${place}: pain ${/getting worse/.test(f.title) ? "getting worse" : "on file"}, and the program still loads it`, detail: guarded ? `${f.detail} ${guarded}/${f.at.length} affected prescriptions have documented symptom-dependent adjustments; review the remaining coverage${urgent ? " and the urgent symptom history" : ""}.` : f.detail, ask: f.ask, severity: urgent ? "urgent" : "significant", reason: "safety" });
     }
     const equip = findings.find((f) => f.id === "warning:equipment");
     if (equip) {
@@ -391,7 +435,7 @@ export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): Qua
       notes.push(cues.title);
     }
     if (!notes.length) notes.push("Stable, loadable exercises that suit their equipment and what's on file");
-    cats.push({ key: "selection", label: "Exercise selection", score: clampScore(s), weight: 0.12, notes, critical: pain.length ? "pain on file" : null, concerns });
+    cats.push({ key: "selection", label: "Exercise selection", score: clampScore(s), weight: 0.12, notes, critical: pain.some(f => !monitoring.some(m => m.key === f.id)) ? "pain on file" : null, concerns });
   }
 
   // ── Volume, intensity and frequency (against their level) ──
@@ -674,5 +718,7 @@ export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): Qua
     cats.push({ key: "timeline", label: "Competition timeline", score: clampScore(s), weight: 0.08, notes, critical: ctx.meet.weeksOut <= 12 ? `a meet in ${Math.round(ctx.meet.weeksOut)} weeks` : null, concerns });
   }
 
-  return finishQuality(cats, { what: "training program", points, missing, execution, connections, recovery, settling, changes: ctx.changeLog?.changes, domain: "training", firstName: ctx.firstName });
+  const quality = finishQuality(cats, { what: "training program", points, missing, execution, connections, recovery, settling, changes: ctx.changeLog?.changes, domain: "training", firstName: ctx.firstName });
+  quality.monitoring = monitoring;
+  return quality;
 }
