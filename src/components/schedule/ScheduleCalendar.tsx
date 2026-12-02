@@ -255,6 +255,11 @@ export interface ScheduleCalendarProps {
   onReorder?: (date: string, orderedInstanceIds: string[]) => void;
   /** today, for tests (yyyy-mm-dd) */
   todayISO?: string;
+  /** Open on the proposed start, but keep date inspection separate from assigning. */
+  initialDate?: string;
+  blockSpans?: { id: string; label: string; start: string; end: string; preview?: boolean }[];
+  previewDates?: ReadonlyMap<string, readonly string[]>;
+  renderDateActions?: (date: string) => React.ReactNode;
 }
 
 export function ScheduleCalendar(props: ScheduleCalendarProps) {
@@ -263,8 +268,8 @@ export function ScheduleCalendar(props: ScheduleCalendarProps) {
   const today = isoDate(todayIso);
   const phone = useIsMobileNow();
   const [weekStart, setWeekStart] = useState<Date>(() => startOfWeek(today, { weekStartsOn: 1 }));
-  const [cursor, setCursor] = useState<Date>(() => startOfMonth(today));
-  const [selected, setSelected] = useState<string>(todayIso);
+  const [cursor, setCursor] = useState<Date>(() => startOfMonth(isoDate(props.initialDate ?? todayIso)));
+  const [selected, setSelected] = useState<string>(props.initialDate ?? todayIso);
   const [dragId, setDragId] = useState<string | null>(null);
   const suppressNextSelectRef = useRef(false);
   const thisWeekStart = startOfWeek(today, { weekStartsOn: 1 });
@@ -560,8 +565,24 @@ export function ScheduleCalendar(props: ScheduleCalendarProps) {
           <div className="grid grid-cols-7 pb-1 text-center text-[11px] font-medium text-muted-foreground">
             {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => <div key={d}>{phone ? d.slice(0, 1) : d}</div>)}
           </div>
-          <div className="grid grid-cols-7 overflow-hidden rounded-lg border border-border/70">
-            {cells.map((date, i) => {
+          <div className="overflow-hidden rounded-lg border border-border/70">
+            {Array.from({ length: cells.length / 7 }, (_, row) => {
+              const week = cells.slice(row * 7, row * 7 + 7);
+              const spans = (props.blockSpans ?? []).filter((b) => b.start <= ymd(week[6]) && b.end >= ymd(week[0]));
+              return <div key={ymd(week[0])} className={cn(row > 0 && "border-t border-border/70")}>
+                {spans.length > 0 && <div className="grid grid-cols-7 gap-y-0.5 px-0.5 pt-0.5">
+                  {spans.map((b) => {
+                    const first = week.findIndex((d) => ymd(d) >= b.start);
+                    const last = week.reduce((n, d, i) => ymd(d) <= b.end ? i : n, -1);
+                    return <div key={b.id} style={{ gridColumn: `${Math.max(0, first) + 1} / ${last + 2}` }}
+                      title={`${b.label} · ${b.start} – ${b.end}`}
+                      className={cn("truncate rounded-sm border px-1 text-[10px] leading-4 text-foreground", b.preview ? "border-dashed border-foreground/40 bg-transparent" : "border-foreground/20 bg-muted")}>
+                      {b.label}
+                    </div>;
+                  })}
+                </div>}
+                <div className="grid grid-cols-7">
+            {week.map((date, i) => {
               const iso = ymd(date);
               const list = byDate.get(iso) ?? [];
               const inMonth = isSameMonth(date, cursor);
@@ -576,7 +597,6 @@ export function ScheduleCalendar(props: ScheduleCalendarProps) {
                   className={cn(
                     "min-w-0 cursor-pointer space-y-1 border-border/50 p-1 transition-colors",
                     i % 7 !== 0 && "border-l",
-                    i >= 7 && "border-t",
                     phone ? "min-h-[52px]" : "min-h-[96px]",
                     !inMonth && "bg-muted/40 text-muted-foreground",
                     isSelected && "bg-muted",
@@ -602,8 +622,14 @@ export function ScheduleCalendar(props: ScheduleCalendarProps) {
                       />
                     ))
                   )}
+                  {!!props.previewDates?.get(iso)?.length && <div title={props.previewDates.get(iso)?.join(" · ")} className="flex justify-center gap-0.5">
+                    {props.previewDates.get(iso)?.map((name, idx) => <span key={idx} title={name} className="h-1.5 w-1.5 rounded-full border border-foreground/70" />)}
+                  </div>}
                 </DropDay>
               );
+            })}
+                </div>
+              </div>;
             })}
           </div>
 
@@ -623,7 +649,9 @@ export function ScheduleCalendar(props: ScheduleCalendarProps) {
               {selected === todayIso && <span className="font-normal text-muted-foreground"> · Today</span>}
             </div>
             <div className="space-y-1.5">
-              {selectedList.length ? rows(selectedList) : <div className="px-1 text-[13px] text-muted-foreground">Rest</div>}
+              {selectedList.length ? rows(selectedList) : <div className="px-1 text-[13px] text-muted-foreground">No existing workouts</div>}
+              {props.previewDates?.get(selected)?.map((name, i) => <div key={i} className="rounded-md border border-dashed border-border px-2 py-1 text-xs text-muted-foreground">{name} · Preview</div>)}
+              {props.renderDateActions?.(selected)}
             </div>
             {canEdit && <DragHint phone={phone} />}
           </div>
