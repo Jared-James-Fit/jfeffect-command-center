@@ -496,7 +496,7 @@ export function ScheduleCalendar(props: ScheduleCalendarProps) {
               const list = byDate.get(iso) ?? [];
               const isToday = iso === todayIso;
               return (
-                <DropDay key={iso} date={d} className="flex items-start gap-3 py-2">
+                <DropDay key={iso} date={d} onClick={props.renderDateActions ? () => setSelected(iso) : undefined} className="flex items-start gap-3 py-2">
                   <div className="w-10 shrink-0 pt-0.5 text-center" aria-label={format(d, "EEEE, MMMM d")}>
                     <div className={cn("text-[11px] font-medium", isToday ? "text-foreground" : "text-muted-foreground")}>{format(d, "EEE")}</div>
                     <div className={cn("mx-auto mt-0.5 grid h-7 w-7 place-items-center rounded-full text-[14px] font-semibold tabular-nums", isToday && "bg-foreground text-background")}>
@@ -505,6 +505,7 @@ export function ScheduleCalendar(props: ScheduleCalendarProps) {
                   </div>
                   <div className="min-w-0 flex-1 space-y-1.5 self-center">
                     {list.length ? rows(list) : <div className="py-1.5 text-[13px] text-muted-foreground">Rest</div>}
+                    {selected === iso && props.renderDateActions?.(iso)}
                   </div>
                 </DropDay>
               );
@@ -574,11 +575,11 @@ export function ScheduleCalendar(props: ScheduleCalendarProps) {
                   {spans.map((b) => {
                     const first = week.findIndex((d) => ymd(d) >= b.start);
                     const last = week.reduce((n, d, i) => ymd(d) <= b.end ? i : n, -1);
-                    return <div key={b.id} style={{ gridColumn: `${Math.max(0, first) + 1} / ${last + 2}` }}
+                    return <button type="button" key={b.id} onClick={() => setSelected(ymd(week[Math.max(0, first)]))} style={{ gridColumn: `${Math.max(0, first) + 1} / ${last + 2}` }}
                       title={`${b.label} · ${b.start} – ${b.end}`}
-                      className={cn("truncate rounded-sm border px-1 text-[10px] leading-4 text-foreground", b.preview ? "border-dashed border-foreground/40 bg-transparent" : "border-foreground/20 bg-muted")}>
+                      className={cn("truncate rounded-sm border px-1 text-left text-[10px] leading-4 text-foreground", b.preview ? "border-dashed border-foreground/40 bg-transparent" : "border-foreground/20 bg-muted")}>
                       {b.label}
-                    </div>;
+                    </button>;
                   })}
                 </div>}
                 <div className="grid grid-cols-7">
@@ -649,7 +650,8 @@ export function ScheduleCalendar(props: ScheduleCalendarProps) {
               {selected === todayIso && <span className="font-normal text-muted-foreground"> · Today</span>}
             </div>
             <div className="space-y-1.5">
-              {selectedList.length ? rows(selectedList) : <div className="px-1 text-[13px] text-muted-foreground">No existing workouts</div>}
+              {(props.blockSpans ?? []).filter(b => selected >= b.start && selected <= b.end).map(b => <div key={b.id} className="text-[11px] text-muted-foreground">{b.label} · {b.start} – {b.end}{b.preview ? " · Preview" : ""}</div>)}
+              {selectedList.length ? rows(selectedList) : <div className="px-1 text-[13px] text-muted-foreground">{props.previewDates ? "No existing workouts" : "Rest"}</div>}
               {props.previewDates?.get(selected)?.map((name, i) => <div key={i} className="rounded-md border border-dashed border-border px-2 py-1 text-xs text-muted-foreground">{name} · Preview</div>)}
               {props.renderDateActions?.(selected)}
             </div>
