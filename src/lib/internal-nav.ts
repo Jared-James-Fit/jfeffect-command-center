@@ -29,7 +29,7 @@ import {
   Layers, Briefcase, Archive, UserPlus, UserCog, Settings, AlertCircle,
   FileSignature, ShoppingBag, Tags, Library, KeyRound, BarChart3, RefreshCw,
   Link as LinkIcon, Trophy, ShieldCheck, UsersRound, Contact,
-  ListChecks, FileText, PowerOff, Landmark, Wallet, BadgeCheck, Image as ImageIcon, Swords, Gauge,
+  ListChecks, FileText, PowerOff, Landmark, Wallet, BadgeCheck, Image as ImageIcon, Swords, Gauge, History,
 } from "lucide-react";
 import type { NavItem } from "@/components/app-shell";
 
@@ -283,6 +283,8 @@ const REGISTRY: Entry[] = [
     visibleTo: ["admin", "operations"] },
   { to: "/admin/access-log", label: "Account access", icon: ShieldCheck, group: "Team", searchOnly: true,
     visibleTo: ["admin"], keywords: ["view as", "pov", "audit", "access log", "security", "who opened"] },
+  { to: "/admin/activity", label: "Activity history", icon: History, group: "Team", searchOnly: true,
+    visibleTo: ["admin"], keywords: ["activity", "history", "audit", "changes", "cleo tasks", "who changed", "undo"] },
 
   // ── SETTINGS ─────────────────────────────────────────────────────────
   // Everything you set once lives here (the old Add-ons and the chat media

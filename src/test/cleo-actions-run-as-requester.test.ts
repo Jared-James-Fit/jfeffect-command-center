@@ -125,8 +125,10 @@ function fake(via: string) {
     let op: "select" | "insert" | "update" | "delete" = "select";
     let payload: any = null;
     let returning = false;
+    let counting = false;
+    let head = false;
     const q: any = {
-      select: () => { if (op !== "select") returning = true; return q; },
+      select: (_cols?: string, opts?: { count?: string; head?: boolean }) => { if (op !== "select") returning = true; counting = !!opts?.count; head = !!opts?.head; return q; },
       insert: (rows: any) => { op = "insert"; payload = rows; return q; },
       update: (patch: any) => { op = "update"; payload = patch; return q; },
       delete: () => { op = "delete"; return q; },
@@ -134,6 +136,9 @@ function fake(via: string) {
       neq: (c: string, v: any) => { filters.push((r) => r[c] !== v); return q; },
       in: (c: string, vs: any[]) => { filters.push((r) => vs.includes(r[c])); return q; },
       is: (c: string, v: any) => { filters.push((r) => (r[c] ?? null) === v); return q; },
+      gte: (c: string, v: any) => { filters.push((r) => r[c] != null && r[c] >= v); return q; },
+      lte: (c: string, v: any) => { filters.push((r) => r[c] != null && r[c] <= v); return q; },
+      not: (c: string, operator: string, v: any) => { filters.push((r) => (operator === "is" ? (r[c] ?? null) !== v : r[c] !== v)); return q; },
       order: () => q,
       limit: () => q,
       run() {
@@ -153,7 +158,7 @@ function fake(via: string) {
           writes.push({ via, table, op });
           return { data: null, error: null };
         }
-        return { data: hit, error: null };
+        return { data: head ? null : hit, error: null, ...(counting ? { count: hit.length } : {}) };
       },
       maybeSingle: async () => { const r = q.run(); return { data: Array.isArray(r.data) ? r.data[0] ?? null : r.data, error: r.error }; },
       single: async () => { const r = q.run(); return { data: Array.isArray(r.data) ? r.data[0] : r.data, error: r.error }; },
@@ -213,7 +218,11 @@ describe("approving a coach's card", () => {
     const { approveAction } = await import("@/lib/cleo-actions.server");
     const goal = crypto.randomUUID();
     tables.client_goals = [{ id: goal, client_id: MARC, version: 2, status: "proposed", kind: "lift" }];
-    goalCalls.decide.mockResolvedValue({ title: "Squat target", approved_kg: 102.5 });
+    // the ledger writes the approved target (read back afterwards, like the real one)
+    goalCalls.decide.mockImplementation(async () => {
+      Object.assign(tables.client_goals[0], { approved_kg: 102.5, client_facing: false, status: "active" });
+      return { title: "Squat target", approved_kg: 102.5 };
+    });
     const id = card("approve_goal_target", { client_id: MARC, goal_id: goal, expected_version: 2, value: 102.5, unit: "kg", client_facing: false });
     const result = await approveAction(ownerActor(), id);
     expect(result.status).toBe("done");
