@@ -11,6 +11,17 @@ describe("contextual training calendar", () => {
     expect(blockCoverStart(b)).toBe("2026-12-07");
     expect(blockCoverEnd(b)).toBe("2027-01-03");
   });
+  it("uses roadmap effective dates for the saved calendar and protects reversed ranges", () => {
+    const calendar = read("src/components/schedule/TrainingDateCalendar.tsx");
+    const dialog = read("src/components/clients/training-schedule-board.tsx");
+    const server = read("src/lib/block-lifecycle.functions.ts");
+    expect(calendar).toContain("b.effective_start ?? blockCoverStart(b)");
+    expect(calendar).toContain("b.effective_end ?? blockCoverEnd(b)");
+    expect(dialog).toContain("effectiveEnd < start");
+    expect(dialog).toContain("md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]");
+    expect(server).toContain("endDate < data.startDate");
+    expect(server.indexOf("endDate < data.startDate")).toBeLessThan(server.indexOf("const { error: upErr }"));
+  });
   it("renders canonical instance dates instead of stale source dates", () => {
     const chips = buildScheduleChips({ days: [{ id: "day", day_index: 1, title: "Squat", scheduled_date: "2026-12-01", week_id: "week" }], instances: [{ id: "instance", source_day_id: "day", scheduled_date: "2026-12-03", scheduled_time: null, order_index: 0 }], completions: [] });
     expect(chips).toHaveLength(1);
