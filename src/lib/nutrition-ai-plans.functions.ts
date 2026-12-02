@@ -208,9 +208,27 @@ export const listNutritionRequestsFn = createServerFn({ method: "POST" })
       .eq("form_id", NUTRITION_REQUEST_FORM_ID)
       .eq("client_id", data.clientId)
       .maybeSingle();
+    // A plan being written says where it is (nutrition-run-progress.ts), from its own run record
+    // and measured past calls; the run record itself (prompts, answers) never leaves the server.
+    const { nutritionRun, NUTRITION_CALL_KEYS } = await import("@/lib/nutrition-run-progress");
+    const writing = (plans ?? []).some((p: any) => p.status === "pending" || p.status === "generating");
+    const samples: Record<string, number[]> = {};
+    if (writing) {
+      const { data: calls } = await sb
+        .from("ai_call_log")
+        .select("feature, ms")
+        .in("task", ["nutrition", "nutrition_write"])
+        .in("feature", [...NUTRITION_CALL_KEYS])
+        .eq("ok", true)
+        .gte("at", new Date(Date.now() - 60 * 86_400_000).toISOString())
+        .order("at", { ascending: false })
+        .limit(400);
+      for (const c of (calls ?? []) as any[]) if (c.feature && c.ms > 0) (samples[c.feature] ??= []).push(Number(c.ms));
+    }
     const out = [];
     for (const s of subs ?? []) {
-      const plan = (plans ?? []).find((p: any) => p.submission_id === s.id) ?? null;
+      const row = (plans ?? []).find((p: any) => p.submission_id === s.id) ?? null;
+      const plan = row ? (({ progress, ...rest }: any) => ({ ...rest, run: nutritionRun(rest.status, progress, samples, !!rest.revise_instructions) }))(row) : null;
       const qas = s.status === "in_progress" ? [] : (await loadQAs(sb, s.id)).qas;
       out.push({ ...s, plan, answers: qas });
     }

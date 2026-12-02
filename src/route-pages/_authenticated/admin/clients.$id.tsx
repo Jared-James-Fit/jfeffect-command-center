@@ -110,6 +110,8 @@ const ClientDocumentsPanel = lazyDefault(() => import("@/components/documents/do
 const HealthCard = lazyDefault(() => import("@/components/health/HealthCard"), "HealthCard");
 const AccountHeadshotPanel = lazyDefault(() => import("@/components/headshots/headshot-admin"), "AccountHeadshotPanel");
 const HeadshotSheet = lazyDefault(() => import("@/components/headshots/headshot-admin"), "HeadshotSheet");
+// The account's activity history, from the ⋯ (mounted on first open).
+const ActivityHistorySheet = lazyDefault(() => import("@/components/activity/activity-sheet"), "ActivityHistorySheet");
 const AgreementStatusPanel = lazyDefault(() => import("@/components/agreement-status-panel"), "AgreementStatusPanel");
 const ClientAgreementPanel = lazyDefault(() => import("@/components/coaching-agreement/client-agreement-panel"), "ClientAgreementPanel");
 const ClientSalesTable = lazyDefault(() => import("@/components/admin/client-sales-table"), "ClientSalesTable");
@@ -287,6 +289,9 @@ export function ClientProfileWorkspace({
   };
 
   const [accessLogOpen, setAccessLogOpen] = useState(false);
+  // Every change to the account (Cleo's, the team's, the client's), for the admin and their coach.
+  const [activityOpen, setActivityOpen] = useState(false);
+  const [activityMounted, setActivityMounted] = useState(false);
   // The account headshot, one tap from the header's ⋯ (mounted on first open).
   const [headshotOpen, setHeadshotOpen] = useState(false);
   const [headshotMounted, setHeadshotMounted] = useState(false);
@@ -581,6 +586,11 @@ export function ClientProfileWorkspace({
         ) : (
           <DropdownMenuItem onSelect={() => setDeactivateOpen(true)}><PauseCircle className="mr-2 h-4 w-4" />Deactivate</DropdownMenuItem>
         )}
+        {(isAdminLogin || loginRole === "coach") && (
+          <DropdownMenuItem onSelect={() => { setActivityMounted(true); setActivityOpen(true); }} data-header-activity>
+            <History className="mr-2 h-4 w-4" />Activity history
+          </DropdownMenuItem>
+        )}
         {isAdminLogin && (
           <DropdownMenuItem onSelect={() => setAccessLogOpen(true)}><History className="mr-2 h-4 w-4" />Account access log</DropdownMenuItem>
         )}
@@ -594,6 +604,11 @@ export function ClientProfileWorkspace({
   const accessLog = (
     <>
       {isAdminLogin && <PovAccessLogDialog clientId={id} name={form.full_name} open={accessLogOpen} onOpenChange={setAccessLogOpen} />}
+      {activityMounted && (
+        <Suspense fallback={null}>
+          <ActivityHistorySheet clientId={id} name={form.full_name} open={activityOpen} onOpenChange={setActivityOpen} />
+        </Suspense>
+      )}
       {headshotMounted && (
         <Suspense fallback={null}>
           <HeadshotSheet open={headshotOpen} onOpenChange={setHeadshotOpen} clientId={id} clientName={form.full_name} />
