@@ -1,45 +1,34 @@
 /**
- * Cleo's capability framework: what each action is, how risky it is, how it's
- * undone and how long it usually takes. Pure: shared by the server (what may
- * run without a tap, what gets verified and undone) and the Control Center.
+ * Cleo's capability framework for the Control Center: where each action lives
+ * in the app, what it does in one line, how it's undone and where to change it
+ * by hand. Pure.
+ *
+ * How careful an action has to be (routine / significant / sensitive) is
+ * cleo-risk.ts's alone, never a setting: the admin can turn a capability off
+ * or make a routine one always ask first, but nothing here makes a message,
+ * money or a program run unconfirmed.
  *
  * Adding a capability: its params and words in cleo-actions.ts, who may do it
  * in CLEO_ACTION_RULES, its line here, how it runs in cleo-actions.server.ts
  * and (when it can be checked) its read-back in cleo-verify.server.ts. A test
  * fails when a kind is missing here.
- *
- * The risk is a property of the action, never of a setting: the admin can turn
- * a capability off, and can let a LOW risk one run without a tap, but nothing
- * makes a message, a payment, a program or Cleo's own settings run unconfirmed.
  */
 import { CLEO_ACTION_INFO, CLEO_ACTION_KINDS, type CleoActionKind } from "@/lib/cleo-actions";
+import { AUTO_RUN_KINDS, actionRisk, isAutoRunKind, type ActionRisk } from "@/lib/cleo-risk";
 
 /** Where it lives in the app, for the Control Center's grouping. */
 export type CapabilityArea = "Tasks & notes" | "Messages" | "Clients" | "Coaching" | "Programs & nutrition" | "Calendar" | "Competitions" | "Money" | "Cleo itself";
 
 /**
- * low: internal to the team and fully reversible (a task, a coach note, a memory).
- * medium: changes something a client may see, reversible or recorded (a program, targets, a name).
- * external: reaches a person outside the app's screens (a message, a text, an email).
- * financial: money.
- * destructive: removes something (a workout card).
- * config: changes how Cleo itself behaves.
- */
-export type CapabilityRisk = "low" | "medium" | "external" | "financial" | "destructive" | "config";
-
-/**
  * restore_point: program history keeps the state before it (cleo-history.server.ts).
- * direct: a specific undo (cleo-verify.server.ts `undoAction`).
+ * direct: a specific undo on the card (cleo-verify.server.ts).
  * none: done is done; the card says where to change it.
  */
 export type CapabilityUndo = "restore_point" | "direct" | "none";
 
 export type CapabilityMeta = {
   area: CapabilityArea;
-  risk: CapabilityRisk;
   undo: CapabilityUndo;
-  /** A fair guess before any history: how long running it takes. */
-  typicalMs: number;
   /** One plain line for the Control Center. */
   plain: string;
   /** Where to change it by hand when there's no undo. */
@@ -47,77 +36,66 @@ export type CapabilityMeta = {
 };
 
 export const CLEO_ACTION_META: Record<CleoActionKind, CapabilityMeta> = {
-  create_task: { area: "Tasks & notes", risk: "low", undo: "direct", typicalMs: 800, plain: "Adds a task to the team board." },
-  complete_task: { area: "Tasks & notes", risk: "low", undo: "direct", typicalMs: 800, plain: "Marks a task on the board done." },
-  update_task: { area: "Tasks & notes", risk: "low", undo: "direct", typicalMs: 800, plain: "Renames a task, rewrites its notes or moves its due date." },
-  add_client_note: { area: "Tasks & notes", risk: "low", undo: "direct", typicalMs: 800, plain: "Adds a private coach note to a client's file." },
-  send_message: { area: "Messages", risk: "external", undo: "none", typicalMs: 1500, plain: "Sends a client a message in their coach chat, as you.", manual: "A sent message can be unsent from the chat." },
-  schedule_message: { area: "Messages", risk: "external", undo: "direct", typicalMs: 1000, plain: "Schedules a message to a client for a set time." },
-  mark_check_ins_reviewed: { area: "Coaching", risk: "medium", undo: "none", typicalMs: 1200, plain: "Closes everything waiting for review for one client.", manual: "Reviews stay on the client's Forms tab." },
-  approve_goal_target: { area: "Coaching", risk: "medium", undo: "none", typicalMs: 2000, plain: "Approves or edits a client's goal target in the goal ledger.", manual: "Change it again from the client's goals; every change is in the goal history." },
-  recover_meeting_goals: { area: "Coaching", risk: "low", undo: "none", typicalMs: 4000, plain: "Reads a past meeting again for goal proposals (proposals only)." },
-  update_client_identity: { area: "Clients", risk: "medium", undo: "direct", typicalMs: 1200, plain: "Corrects a client's name on their profile." },
-  link_openipf: { area: "Clients", risk: "medium", undo: "none", typicalMs: 2500, plain: "Links a client's OpenIPF profile so their meets sync.", manual: "Remove it from the client's OpenIPF row." },
-  assign_program_template: { area: "Programs & nutrition", risk: "medium", undo: "restore_point", typicalMs: 6000, plain: "Puts a client on a program template from the library." },
-  build_program: { area: "Programs & nutrition", risk: "medium", undo: "restore_point", typicalMs: 8000, plain: "Builds a new training block for a client from library exercises." },
-  edit_program_day: { area: "Programs & nutrition", risk: "medium", undo: "restore_point", typicalMs: 3000, plain: "Changes a workout: prescriptions, swaps, added or removed exercises." },
-  add_workout: { area: "Programs & nutrition", risk: "medium", undo: "restore_point", typicalMs: 3000, plain: "Adds an extra workout on a date." },
-  remove_workout: { area: "Programs & nutrition", risk: "destructive", undo: "restore_point", typicalMs: 2500, plain: "Takes a workout card off a client's calendar." },
-  move_workout: { area: "Programs & nutrition", risk: "medium", undo: "restore_point", typicalMs: 2000, plain: "Moves a workout to another date." },
-  publish_program: { area: "Programs & nutrition", risk: "medium", undo: "restore_point", typicalMs: 2000, plain: "Shows a block to the client, or hides it." },
-  correct_logged_exercise: { area: "Programs & nutrition", risk: "medium", undo: "restore_point", typicalMs: 1500, plain: "Relabels which exercise a client actually did (their sets stay as logged)." },
-  restore_program_version: { area: "Programs & nutrition", risk: "medium", undo: "none", typicalMs: 3000, plain: "Puts a program or nutrition change back the way it was." },
-  set_nutrition_targets: { area: "Programs & nutrition", risk: "medium", undo: "restore_point", typicalMs: 2500, plain: "Sets a client's calories and macros per day type." },
-  book_appointment: { area: "Calendar", risk: "medium", undo: "none", typicalMs: 3000, plain: "Books an appointment on the calendar.", manual: "Cancel or move it from the calendar." },
-  update_meet_from_attachment: { area: "Competitions", risk: "medium", undo: "none", typicalMs: 2000, plain: "Updates a meet's logistics from a schedule someone sent.", manual: "Every change is in the meet's history on the Competition tab." },
-  record_payment: { area: "Money", risk: "financial", undo: "none", typicalMs: 2500, plain: "Records a payment that came in another way than Stripe.", manual: "A hand-recorded payment is voided from the client's Billing." },
-  send_payment_link: { area: "Money", risk: "financial", undo: "none", typicalMs: 3000, plain: "Emails or texts a client the payment link for a purchase." },
-  update_cleo_settings: { area: "Cleo itself", risk: "config", undo: "direct", typicalMs: 800, plain: "Changes Cleo's own style, behaviour or knowledge (never who has access or what runs without asking)." },
-  remember: { area: "Cleo itself", risk: "low", undo: "direct", typicalMs: 600, plain: "Saves something to Cleo's long-term memory." },
-  forget_memory: { area: "Cleo itself", risk: "low", undo: "direct", typicalMs: 600, plain: "Archives something in Cleo's long-term memory." },
+  create_task: { area: "Tasks & notes", undo: "direct", plain: "Adds a task to the team board." },
+  complete_task: { area: "Tasks & notes", undo: "direct", plain: "Marks a task on the board done." },
+  update_task: { area: "Tasks & notes", undo: "direct", plain: "Renames a task, rewrites its notes or moves its due date." },
+  add_client_note: { area: "Tasks & notes", undo: "direct", plain: "Adds a private coach note to a client's file." },
+  send_message: { area: "Messages", undo: "none", plain: "Sends a client a message in their coach chat, as you.", manual: "A sent message can be unsent from the chat." },
+  schedule_message: { area: "Messages", undo: "direct", plain: "Schedules a message to a client for a set time." },
+  mark_check_ins_reviewed: { area: "Coaching", undo: "none", plain: "Closes everything waiting for review for one client.", manual: "Reviews stay on the client's Forms tab." },
+  approve_goal_target: { area: "Coaching", undo: "none", plain: "Approves or edits a client's goal target in the goal ledger.", manual: "Change it again from the client's goals; every change is in the goal history." },
+  recover_meeting_goals: { area: "Coaching", undo: "none", plain: "Reads a past meeting again for goal proposals (proposals only)." },
+  update_client_identity: { area: "Clients", undo: "direct", plain: "Corrects a client's name on their profile." },
+  link_openipf: { area: "Clients", undo: "none", plain: "Links a client's OpenIPF profile so their meets sync.", manual: "Remove it from the client's OpenIPF row." },
+  assign_program_template: { area: "Programs & nutrition", undo: "restore_point", plain: "Puts a client on a program template from the library." },
+  build_program: { area: "Programs & nutrition", undo: "restore_point", plain: "Builds a new training block for a client from library exercises." },
+  edit_program_day: { area: "Programs & nutrition", undo: "restore_point", plain: "Changes a workout: prescriptions, swaps, added or removed exercises." },
+  add_workout: { area: "Programs & nutrition", undo: "restore_point", plain: "Adds an extra workout on a date." },
+  remove_workout: { area: "Programs & nutrition", undo: "restore_point", plain: "Takes a workout card off a client's calendar." },
+  move_workout: { area: "Programs & nutrition", undo: "restore_point", plain: "Moves a workout to another date." },
+  publish_program: { area: "Programs & nutrition", undo: "restore_point", plain: "Shows a block to the client, or hides it." },
+  correct_logged_exercise: { area: "Programs & nutrition", undo: "restore_point", plain: "Relabels which exercise a client actually did (their sets stay as logged)." },
+  restore_program_version: { area: "Programs & nutrition", undo: "none", plain: "Puts a program or nutrition change back the way it was." },
+  set_nutrition_targets: { area: "Programs & nutrition", undo: "restore_point", plain: "Sets a client's calories and macros per day type." },
+  book_appointment: { area: "Calendar", undo: "none", plain: "Books an appointment on the calendar.", manual: "Cancel or move it from the calendar." },
+  update_meet_from_attachment: { area: "Competitions", undo: "none", plain: "Updates a meet's logistics from a schedule someone sent.", manual: "Every change is in the meet's history on the Competition tab." },
+  record_payment: { area: "Money", undo: "none", plain: "Records a payment that came in another way than Stripe.", manual: "A hand-recorded payment is voided from the client's Billing." },
+  send_payment_link: { area: "Money", undo: "none", plain: "Emails or texts a client the payment link for a purchase." },
+  update_cleo_settings: { area: "Cleo itself", undo: "direct", plain: "Changes Cleo's own style, behaviour or knowledge (never who has access or what runs without asking)." },
+  remember: { area: "Cleo itself", undo: "direct", plain: "Saves something to Cleo's long-term memory." },
+  forget_memory: { area: "Cleo itself", undo: "direct", plain: "Archives something in Cleo's long-term memory." },
 };
 
 export const CAPABILITY_AREAS: CapabilityArea[] = ["Tasks & notes", "Messages", "Clients", "Coaching", "Programs & nutrition", "Calendar", "Competitions", "Money", "Cleo itself"];
 
-export const RISK_LABEL: Record<CapabilityRisk, { label: string; help: string }> = {
-  low: { label: "Low risk", help: "Internal to the team and easy to undo." },
-  medium: { label: "Changes client data", help: "Something a client may see. Recorded or reversible." },
-  external: { label: "Reaches a person", help: "Goes out to a client the moment it runs." },
-  financial: { label: "Money", help: "Payments and payment links. Always asks first." },
-  destructive: { label: "Removes something", help: "Takes something away. Always asks first." },
-  config: { label: "Cleo's settings", help: "Changes how Cleo behaves. Always asks first." },
+export const RISK_LABEL: Record<ActionRisk, { label: string; help: string }> = {
+  routine: { label: "Routine", help: "Small and undoable. Runs at once when you ask for exactly it, checked, with Undo." },
+  significant: { label: "Needs your OK", help: "Changes what a client sees or reaches a person. One Confirm on a card that says what changes." },
+  sensitive: { label: "Confirm twice", help: "Money, identity or outside records. A second, explicit confirmation." },
 };
 
-/** Only these may run without a tap, and only when the admin switches them on. Enforced on the server. */
-export function autoRunEligible(kind: CleoActionKind): boolean {
-  return CLEO_ACTION_META[kind]?.risk === "low";
+/** A capability's tier as the Control Center shows it (a workout edit is routine only while small). */
+export function capabilityTier(kind: CleoActionKind): ActionRisk {
+  if (kind === "edit_program_day") return "routine";
+  return actionRisk(kind, {});
 }
 
-/** The kinds the admin may switch to "runs without asking". */
-export const AUTO_RUN_ELIGIBLE: CleoActionKind[] = CLEO_ACTION_KINDS.filter(autoRunEligible);
+/** The kinds that can ever run without a tap: the only ones "always ask first" applies to. */
+export const RUN_NOW_KINDS: CleoActionKind[] = [...AUTO_RUN_KINDS];
 
 /** Whether a card can be undone at all (by any means). */
 export function canUndo(kind: CleoActionKind): boolean {
   return CLEO_ACTION_META[kind]?.undo !== "none";
 }
 
-/**
- * "About 3 seconds" from the kind's own history (median of past runs) when
- * there's enough of it, else its typical time. Never a promise.
- */
-export function estimateMs(kind: CleoActionKind, past: number[] = []): number {
-  const ok = past.filter((n) => Number.isFinite(n) && n > 0 && n < 10 * 60_000).sort((a, b) => a - b);
-  if (ok.length >= 3) return ok[Math.floor(ok.length / 2)];
-  return CLEO_ACTION_META[kind]?.typicalMs ?? 2000;
-}
-
-export function estimateWords(ms: number): string {
-  if (ms < 1500) return "about a second";
-  if (ms < 60_000) return `about ${Math.round(ms / 1000)} seconds`;
-  return `about ${Math.round(ms / 60_000)} minute${Math.round(ms / 60_000) === 1 ? "" : "s"}`;
-}
-
 /** The Control Center's list, grouped and labelled. */
 export function capabilityList() {
-  return CLEO_ACTION_KINDS.map((kind) => ({ kind, title: CLEO_ACTION_INFO[kind].title, ...CLEO_ACTION_META[kind], autoRunEligible: autoRunEligible(kind) }));
+  return CLEO_ACTION_KINDS.map((kind) => ({
+    kind,
+    title: CLEO_ACTION_INFO[kind].title,
+    ...CLEO_ACTION_META[kind],
+    tier: capabilityTier(kind),
+    tierNote: kind === "edit_program_day" ? "Routine while it's one day, six changes or fewer and removes nothing; otherwise it needs your OK." : null,
+    canRunNow: isAutoRunKind(kind),
+  }));
 }

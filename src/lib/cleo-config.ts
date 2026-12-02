@@ -91,8 +91,14 @@ export const cleoConfigSchema = z.object({
     .default({}),
   approvals: z
     .object({
-      /** Low-risk kinds that run without a tap (the server re-checks each is low risk). */
-      autoRun: z.array(z.string().max(64)).max(20).default([]),
+      /**
+       * A routine change the person asked for in so many words runs at once,
+       * checked after with Undo on its card (cleo-risk.ts `canAutoRun`, which
+       * still decides what's routine). Off: every card waits for a tap.
+       */
+      runRoutineNow: z.boolean().default(true),
+      /** Routine kinds that always wait for a tap anyway. */
+      alwaysConfirm: z.array(z.string().max(64)).max(20).default([]),
     })
     .default({}),
   proactive: z
@@ -132,15 +138,24 @@ export function normalizeCleoConfig(raw: unknown): CleoConfig {
   return out as CleoConfig;
 }
 
-/** Drops action kinds the app doesn't have, and auto-run kinds that aren't eligible. */
+/** Drops action kinds the app doesn't have, and "always ask" kinds that never run without a tap anyway. */
 export function sanitizeKinds(config: CleoConfig, known: readonly string[], eligible: readonly string[]): CleoConfig {
   const k = new Set(known);
   const e = new Set(eligible);
   return {
     ...config,
     capabilities: { ...config.capabilities, disabled: [...new Set(config.capabilities.disabled.filter((x) => k.has(x)))] },
-    approvals: { autoRun: [...new Set(config.approvals.autoRun.filter((x) => k.has(x) && e.has(x)))] },
+    approvals: { ...config.approvals, alwaysConfirm: [...new Set(config.approvals.alwaysConfirm.filter((x) => k.has(x) && e.has(x)))] },
   };
+}
+
+/**
+ * The Control Center's say on whether a routine card may run without a tap.
+ * Only ever takes the permission away: what's routine is cleo-risk.ts's call,
+ * and nothing here can make a message, money or a program run unconfirmed.
+ */
+export function routineMayRunNow(config: CleoConfig, kind: string): boolean {
+  return config.approvals.runRoutineNow && !config.approvals.alwaysConfirm.includes(kind);
 }
 
 // ---------------------------------------------------------------------------
@@ -181,7 +196,8 @@ export const CLEO_SETTINGS_INDEX: SettingEntry[] = [
   { id: "suggestMemory", section: "memory", label: "Cleo suggests things to remember", help: "Cleo offers a card to save a decision or preference.", keywords: ["remember", "suggest"] },
   { id: "capabilities", section: "capabilities", label: "Capabilities", help: "Turn any action off for everyone's Cleo.", keywords: ["permissions", "abilities", "actions", "integrations", "turn off", "disable"] },
   { id: "selfEdit", section: "capabilities", label: "Cleo can change its own settings", help: "Cleo proposes changes to its style, behaviour or knowledge; you confirm each.", keywords: ["self edit", "settings", "configure"] },
-  { id: "autoRun", section: "approvals", label: "Runs without asking", help: "Only low-risk actions, only when you switch them on.", keywords: ["auto", "automatic", "confirm", "approval", "execute"] },
+  { id: "runRoutineNow", section: "approvals", label: "Routine changes run when you ask", help: "A small, undoable change you asked for in so many words runs at once, checked, with Undo.", keywords: ["auto", "automatic", "confirm", "approval", "execute", "run now", "without asking"] },
+  { id: "alwaysConfirm", section: "approvals", label: "Always ask first for", help: "Routine actions that should still wait for your tap.", keywords: ["confirm", "approval", "ask first", "tap"] },
   { id: "briefing", section: "proactive", label: "Worth a look", help: "Things Cleo brings up when you open it.", keywords: ["briefing", "suggestions", "proactive", "inbox", "today"] },
   { id: "model", section: "model", label: "Model", help: "Which model answers.", keywords: ["gpt", "openai", "model", "ai", "brain"] },
   { id: "effort", section: "model", label: "How hard it thinks", help: "Low, medium or high reasoning.", keywords: ["reasoning", "effort", "thinking", "speed"] },
@@ -274,10 +290,11 @@ export function describeConfigChanges(before: CleoConfig, after: CleoConfig, kin
   for (const k of offA) if (!offB.has(k)) out.push(`Turned off: ${kindTitle(k)}`);
   for (const k of offB) if (!offA.has(k)) out.push(`Turned on: ${kindTitle(k)}`);
   if (before.capabilities.selfEdit !== after.capabilities.selfEdit) out.push(`Cleo can change its own settings: ${after.capabilities.selfEdit ? "on" : "off"}`);
-  const runB = new Set(before.approvals.autoRun);
-  const runA = new Set(after.approvals.autoRun);
-  for (const k of runA) if (!runB.has(k)) out.push(`Runs without asking: ${kindTitle(k)}`);
-  for (const k of runB) if (!runA.has(k)) out.push(`Asks first again: ${kindTitle(k)}`);
+  if (before.approvals.runRoutineNow !== after.approvals.runRoutineNow) out.push(`Routine changes you ask for: ${after.approvals.runRoutineNow ? "run at once" : "wait for a tap"}`);
+  const askB = new Set(before.approvals.alwaysConfirm);
+  const askA = new Set(after.approvals.alwaysConfirm);
+  for (const k of askA) if (!askB.has(k)) out.push(`Always asks first: ${kindTitle(k)}`);
+  for (const k of askB) if (!askA.has(k)) out.push(`Runs when you ask: ${kindTitle(k)}`);
   for (const key of ["briefing", "messages", "reviews", "leads", "tasks", "alerts", "sessions"] as const) {
     if (before.proactive[key] !== after.proactive[key]) out.push(`${PROACTIVE_LABEL[key]}: ${after.proactive[key] ? "on" : "off"}`);
   }

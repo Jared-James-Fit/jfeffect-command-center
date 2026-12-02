@@ -43,9 +43,9 @@ exception when check_violation then null;
 end $$;
 update cleo_memories set status = 'archived', archived_at = now();
 select 'ok: memories' as ok;
--- new action columns exist with defaults
-do $$ begin assert (select count(*) from information_schema.columns where table_name = 'cleo_actions' and column_name in ('started_at','verified','verification','changes','ref','undone_at','undone_by','undo_result','auto_run','workflow_id')) = 10; end $$;
-select 'ok: action columns' as ok;
+-- nothing here changes cleo_actions (its steps, checks and undo are 20271207090000's)
+do $$ begin assert (select count(*) from information_schema.columns where table_name = 'cleo_actions' and column_name in ('started_at','verified','changes','ref','auto_run','workflow_id')) = 0; end $$;
+select 'ok: cleo_actions untouched' as ok;
 reset role;
 
 -- Who reads: the admin yes, a coach no; nobody writes from the browser.

@@ -186,40 +186,12 @@ export const setCleoMemoryStatusFn = createServerFn({ method: "POST" })
     return { ok: true };
   });
 
-/** Activity & errors: every card anyone's Cleo set up or ran. Admin only. */
-export const listCleoActivityFn = createServerFn({ method: "GET" })
-  .middleware([requireSupabaseAuth])
-  .inputValidator((d: unknown) =>
-    z
-      .object({
-        status: z.enum(["all", "done", "failed", "waiting", "cancelled"]).default("all"),
-        kind: z.string().max(64).nullable().optional(),
-        q: z.string().max(120).nullable().optional(),
-        offset: z.number().int().min(0).max(5000).default(0),
-      })
-      .parse(d ?? {}),
-  )
-  .handler(async ({ data, context }) => {
-    await adminCtx(context);
-    const { listActivity } = await import("@/lib/cleo-actions.server");
-    return listActivity({ ...data, limit: 40 });
-  });
-
 async function cleoActor(context: unknown) {
   const { assertCleo } = await import("@/lib/cleo-access.server");
   const { db } = await assertCleo(context as any);
   const ctx = ctxOf(context);
   return { supabase: ctx.supabase, db, userId: ctx.userId };
 }
-
-/** The card's Undo, for every kind that has one (program history or a direct undo). */
-export const undoCleoActionFn = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .inputValidator((d: unknown) => z.object({ id: z.string().uuid() }).parse(d))
-  .handler(async ({ data, context }) => {
-    const { undoAction } = await import("@/lib/cleo-actions.server");
-    return undoAction(await cleoActor(context), data.id);
-  });
 
 /** "Run all": the cards of one plan, in order, stopping at the first that doesn't finish. */
 export const runCleoActionsFn = createServerFn({ method: "POST" })

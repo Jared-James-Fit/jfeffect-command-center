@@ -3,11 +3,11 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   CLEO_SECTIONS, CLEO_SETTINGS_INDEX, DEFAULT_CLEO_CONFIG, KNOWLEDGE_PROMPT_BUDGET, applySelfEdit, cleoConfigSchema, cleoSelfEditSchema, configPromptLines,
-  describeConfigChanges, normalizeCleoConfig, resetSection, sanitizeKinds, searchSettings, type CleoConfig,
+  describeConfigChanges, normalizeCleoConfig, resetSection, routineMayRunNow, sanitizeKinds, searchSettings, type CleoConfig,
 } from "@/lib/cleo-config";
-import { AUTO_RUN_ELIGIBLE, CLEO_ACTION_META, autoRunEligible, canUndo, estimateMs, estimateWords } from "@/lib/cleo-action-meta";
+import { CLEO_ACTION_META, RUN_NOW_KINDS, canUndo, capabilityList } from "@/lib/cleo-action-meta";
 import { CLEO_ACTION_INFO, CLEO_ACTION_KINDS, CLEO_ACTION_PARAMS, CLEO_ACTION_RULES, availableKinds, routeFor } from "@/lib/cleo-actions";
-import { judge, diffReadings, DIRECT_UNDO } from "@/lib/cleo-verify.server";
+import { actionRisk, canAutoRun, isAutoRunKind } from "@/lib/cleo-risk";
 import { buildBriefing } from "@/lib/cleo-briefing";
 import { findInApp } from "@/lib/cleo-find";
 import { EMPTY_APP_SNAPSHOT } from "@/lib/summer-app";
@@ -22,7 +22,7 @@ describe("Cleo's config: recommended defaults, tolerant reads, resets", () => {
     expect(DEFAULT_CLEO_CONFIG.style.length).toBe("brief");
     expect(DEFAULT_CLEO_CONFIG.model.primary).toBe("openai:gpt-5.5");
     expect(DEFAULT_CLEO_CONFIG.model.effort).toBe("low");
-    expect(DEFAULT_CLEO_CONFIG.approvals.autoRun).toEqual([]);
+    expect(DEFAULT_CLEO_CONFIG.approvals).toEqual({ runRoutineNow: true, alwaysConfirm: [] });
     expect(DEFAULT_CLEO_CONFIG.capabilities.disabled).toEqual([]);
   });
 
@@ -39,10 +39,14 @@ describe("Cleo's config: recommended defaults, tolerant reads, resets", () => {
     for (const v of ["openai:gpt-5.5", "openai:gpt-5-mini", "openai:gpt-6-astra"]) expect(cleoConfigSchema.safeParse({ model: { primary: v } }).success).toBe(true);
   });
 
-  it("unknown kinds are dropped and only low-risk kinds may run without asking", () => {
-    const c = sanitizeKinds(cfg({ capabilities: { disabled: ["send_message", "nope"], selfEdit: true }, approvals: { autoRun: ["create_task", "send_message", "record_payment", "x"] } }), CLEO_ACTION_KINDS, AUTO_RUN_ELIGIBLE);
+  it("unknown kinds are dropped; 'always ask first' only lists kinds that could ever run without a tap", () => {
+    const c = sanitizeKinds(cfg({ capabilities: { disabled: ["send_message", "nope"], selfEdit: true }, approvals: { runRoutineNow: true, alwaysConfirm: ["create_task", "send_message", "record_payment", "x"] } }), CLEO_ACTION_KINDS, RUN_NOW_KINDS);
     expect(c.capabilities.disabled).toEqual(["send_message"]);
-    expect(c.approvals.autoRun).toEqual(["create_task"]);
+    expect(c.approvals.alwaysConfirm).toEqual(["create_task"]);
+  });
+
+  it("an older stored shape reads as the recommended approvals", () => {
+    expect(normalizeCleoConfig({ approvals: { autoRun: ["create_task"] } }).approvals).toEqual(DEFAULT_CLEO_CONFIG.approvals);
   });
 
   it("resetting a section puts back only that section", () => {
@@ -70,13 +74,14 @@ describe("what changed, in plain words", () => {
     const after = cfg({
       style: { ...before.style, length: "detailed" },
       capabilities: { disabled: ["send_message"], selfEdit: true },
-      approvals: { autoRun: ["create_task"] },
+      approvals: { runRoutineNow: false, alwaysConfirm: ["create_task"] },
       knowledge: [{ id: "k1", title: "Deloads", body: "Only when earned.", category: "programming", audience: "everyone", enabled: true }],
     });
     const out = describeConfigChanges(before, after, (k) => (CLEO_ACTION_INFO as any)[k]?.title ?? k);
     expect(out).toContain("Answer length: Brief → Detailed");
     expect(out).toContain("Turned off: Send a message");
-    expect(out).toContain("Runs without asking: Add a task");
+    expect(out).toContain("Routine changes you ask for: wait for a tap");
+    expect(out).toContain("Always asks first: Add a task");
     expect(out).toContain('Knowledge added: "Deloads"');
     expect(describeConfigChanges(after, after)).toEqual([]);
   });
@@ -91,7 +96,7 @@ describe("Cleo changing its own settings", () => {
   });
 
   it("can never grant itself anything: capabilities, approvals, memory switches and the model are stripped", () => {
-    const parsed = cleoSelfEditSchema.parse({ style: { emoji: "never" }, capabilities: { disabled: [] }, approvals: { autoRun: ["send_message"] }, model: { primary: "openai:gpt-6-astra" }, memory: { enabled: false } } as any);
+    const parsed = cleoSelfEditSchema.parse({ style: { emoji: "never" }, capabilities: { disabled: [] }, approvals: { runRoutineNow: true, alwaysConfirm: [] }, model: { primary: "openai:gpt-6-astra" }, memory: { enabled: false } } as any);
     expect(Object.keys(parsed)).not.toContain("capabilities");
     expect(Object.keys(parsed)).not.toContain("approvals");
     expect(Object.keys(parsed)).not.toContain("model");
@@ -111,44 +116,47 @@ describe("Cleo changing its own settings", () => {
   it("the card's params are the self-edit schema, and it's the admin's alone, never approvable or auto-run", () => {
     expect(CLEO_ACTION_PARAMS.update_cleo_settings).toBe(cleoSelfEditSchema);
     expect(CLEO_ACTION_RULES.update_cleo_settings).toEqual({ need: "owner", approvable: false });
-    expect(autoRunEligible("update_cleo_settings")).toBe(false);
+    expect(isAutoRunKind("update_cleo_settings")).toBe(false);
+    expect(actionRisk("update_cleo_settings", {})).toBe("significant");
     expect(routeFor("update_cleo_settings", { isAdmin: false, isCoach: true, permissions: [] })).toBe("not_allowed");
     expect(routeFor("update_cleo_settings", { isAdmin: true, permissions: [] })).toBe("run");
   });
 });
 
 describe("the capability framework", () => {
-  it("every action kind has its meta (a new kind must say its risk, undo and time)", () => {
+  it("every action kind has its meta (a new kind must say where it lives, what it does and how it's undone)", () => {
     for (const k of CLEO_ACTION_KINDS) {
       expect(CLEO_ACTION_META[k], k).toBeTruthy();
       expect(CLEO_ACTION_META[k].plain.length).toBeGreaterThan(5);
     }
   });
 
-  it("only low-risk, internal kinds can ever run without a tap", () => {
-    for (const k of AUTO_RUN_ELIGIBLE) expect(CLEO_ACTION_META[k].risk).toBe("low");
-    for (const k of ["send_message", "schedule_message", "record_payment", "send_payment_link", "remove_workout", "build_program", "set_nutrition_targets", "update_cleo_settings"] as const) {
-      expect(autoRunEligible(k), k).toBe(false);
+  it("the tier shown is cleo-risk's; only its routine kinds can ever run without a tap", () => {
+    for (const c of capabilityList()) {
+      if (c.canRunNow) expect(["routine"], c.kind).toContain(c.tier);
     }
+    for (const k of ["send_message", "schedule_message", "record_payment", "send_payment_link", "remove_workout", "build_program", "set_nutrition_targets", "update_cleo_settings"] as const) {
+      expect(isAutoRunKind(k), k).toBe(false);
+    }
+    expect(capabilityList().find((c) => c.kind === "record_payment")?.tier).toBe("sensitive");
+  });
+
+  it("the Control Center only ever takes the run-now away: it can't make a significant card run", () => {
+    const route = "run" as const;
+    const off = cfg({ approvals: { runRoutineNow: false, alwaysConfirm: [] } });
+    const ask = cfg({ approvals: { runRoutineNow: true, alwaysConfirm: ["create_task"] } });
+    expect(canAutoRun({ kind: "create_task", params: {}, route, requested: true, allowed: routineMayRunNow(cfg(), "create_task") })).toBe(true);
+    expect(canAutoRun({ kind: "create_task", params: {}, route, requested: true, allowed: routineMayRunNow(off, "create_task") })).toBe(false);
+    expect(canAutoRun({ kind: "create_task", params: {}, route, requested: true, allowed: routineMayRunNow(ask, "create_task") })).toBe(false);
+    expect(canAutoRun({ kind: "complete_task", params: {}, route, requested: true, allowed: routineMayRunNow(ask, "complete_task") })).toBe(true);
+    expect(canAutoRun({ kind: "send_message", params: {}, route, requested: true, allowed: routineMayRunNow(cfg(), "send_message") })).toBe(false);
   });
 
   it("money and messages never claim an undo they don't have", () => {
     expect(canUndo("record_payment")).toBe(false);
     expect(canUndo("send_message")).toBe(false);
     expect(canUndo("create_task")).toBe(true);
-    // every direct-undo kind is marked direct in the meta, and the view's list matches
-    for (const k of DIRECT_UNDO) expect(CLEO_ACTION_META[k].undo, k).toBe("direct");
-    for (const k of CLEO_ACTION_KINDS) if (CLEO_ACTION_META[k].undo === "direct") expect(DIRECT_UNDO.has(k), k).toBe(true);
-    const server = read("lib/cleo-actions.server.ts");
-    const listed = /DIRECT_UNDO_KINDS: ReadonlySet<string> = new Set\(\[([^\]]+)\]\)/.exec(server)?.[1] ?? "";
-    for (const k of DIRECT_UNDO) expect(listed, k).toContain(`"${k}"`);
-  });
-
-  it("estimates come from history once there is some, else the typical time, said in words", () => {
-    expect(estimateMs("create_task")).toBe(CLEO_ACTION_META.create_task.typicalMs);
-    expect(estimateMs("create_task", [1000, 3000, 2000, 900000000])).toBe(2000);
-    expect(estimateWords(800)).toBe("about a second");
-    expect(estimateWords(8000)).toBe("about 8 seconds");
+    expect(canUndo("update_task")).toBe(true);
   });
 
   it("memory and settings kinds are the admin's (a coach never gets them)", () => {
@@ -156,31 +164,12 @@ describe("the capability framework", () => {
     for (const k of ["remember", "forget_memory", "update_cleo_settings"] as const) expect(coach).not.toContain(k);
     expect(coach).toContain("update_task");
   });
-});
 
-describe("verification: the database read back against what the card said", () => {
-  it("a created task that's on the board checks out; a missing one doesn't", () => {
-    expect(judge("create_task", { title: "Call Marc" }, {}, { Task: "Call Marc", Due: null, Status: "open" }).verified).toBe(true);
-    expect(judge("create_task", { title: "Call Marc" }, {}, {}).verified).toBe(false);
-  });
-
-  it("a moved workout is on the asked date, nutrition shows every day's numbers", () => {
-    expect(judge("move_workout", { date: "2026-12-05" }, { Date: "2026-12-04" }, { Date: "2026-12-05" }).verified).toBe(true);
-    expect(judge("move_workout", { date: "2026-12-05" }, { Date: "2026-12-04" }, { Date: "2026-12-04" }).verified).toBe(false);
-    const days = [{ day_label: "Training Day", calories: 2400, protein: 180, carbs: 250, fats: 74 }];
-    expect(judge("set_nutrition_targets", { days }, {}, { "Training Day": "2,400 kcal · P180 C250 F74" }).verified).toBe(true);
-    expect(judge("set_nutrition_targets", { days }, {}, { "Training Day": "2,200 kcal · P180 C200 F74" }).verified).toBe(false);
-  });
-
-  it("no reader is 'not independently checked', never a pass", () => {
-    const r = judge("send_payment_link", {}, null, null);
-    expect(r.verified).toBeNull();
-    expect(r.verification).toMatch(/Not independently checked/);
-  });
-
-  it("before → after lists only what moved", () => {
-    expect(diffReadings({ Date: "a", Status: "x" }, { Date: "b", Status: "x" })).toEqual([{ label: "Date", before: "a", after: "b" }]);
-    expect(diffReadings({}, { Task: "New" })).toEqual([{ label: "Task", before: null, after: "New" }]);
+  it("every new kind is read back and has a way back", () => {
+    const v = read("lib/cleo-verify.server.ts");
+    for (const k of ["update_task", "remember", "forget_memory", "update_cleo_settings"]) expect(v, k).toContain(`case "${k}"`);
+    const server = read("lib/cleo-actions.server.ts");
+    for (const t of ["restore_task", "archive_memory", "restore_memory", "restore_cleo_settings"]) expect(server, t).toContain(`case "${t}"`);
   });
 });
 
@@ -272,8 +261,9 @@ describe("find_in_app", () => {
 });
 
 describe("wiring", () => {
-  it("the migration is admin-read, server-written and keeps every version", () => {
+  it("the migration is admin-read, server-written, keeps every version, and leaves cleo_actions to the tasks migration", () => {
     const m = read("../supabase/migrations/20271206100000_cleo_control_center.sql");
+    expect(m).not.toMatch(/alter table public\.cleo_actions/i);
     expect(m).toContain("create table if not exists public.cleo_config");
     expect(m).toContain("cleo_config_versions_keep");
     expect(m).toContain("revoke all on function public.cleo_config_save");
@@ -288,10 +278,10 @@ describe("wiring", () => {
     expect(read("routeTree.gen.ts")).toContain("'/admin/settings/cleo'");
   });
 
-  it("every Control Center server function checks the admin first (or Cleo access for undo, run all, briefing)", () => {
+  it("every Control Center server function checks the admin first (or Cleo access for run all and the briefing)", () => {
     const f = read("lib/cleo-control.functions.ts");
     const fns = [...f.matchAll(/export const (\w+) = createServerFn/g)].map((m) => m[1]);
-    expect(fns.length).toBeGreaterThanOrEqual(12);
+    expect(fns.length).toBeGreaterThanOrEqual(10);
     for (const name of fns) {
       const body = f.slice(f.indexOf(`export const ${name}`), f.indexOf("export const", f.indexOf(`export const ${name}`) + 10) >>> 0 || undefined);
       expect(/adminCtx\(context\)|cleoActor\(context\)|assertCleo\(context/.test(body), name).toBe(true);

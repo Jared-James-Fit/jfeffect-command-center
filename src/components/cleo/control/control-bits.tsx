@@ -47,14 +47,10 @@ export function Choice<T extends string>({ value, options, onChange, disabled, a
   );
 }
 
+/** The tier cleo-risk.ts gives an action. Amber only for what asks twice. */
 export function RiskTag({ risk }: { risk: string }) {
-  const tone =
-    risk === "low"
-      ? "text-muted-foreground"
-      : risk === "financial" || risk === "destructive"
-      ? "text-destructive"
-      : "text-amber-700 dark:text-amber-400";
-  const label: Record<string, string> = { low: "Low risk", medium: "Client data", external: "Reaches a person", financial: "Money", destructive: "Removes", config: "Cleo's settings" };
+  const tone = risk === "sensitive" ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground";
+  const label: Record<string, string> = { routine: "Routine", significant: "Needs your OK", sensitive: "Confirm twice" };
   return <span className={cn("shrink-0 text-[11px] font-medium", tone)}>{label[risk] ?? risk}</span>;
 }
 

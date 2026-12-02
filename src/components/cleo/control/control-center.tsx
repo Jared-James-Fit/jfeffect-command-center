@@ -159,7 +159,7 @@ export function CleoControlCenter() {
     knowledge: cfg.knowledge.length ? `${cfg.knowledge.filter((k) => k.enabled).length} on` : "None yet",
     memory: cfg.memory.enabled ? `${activeMemories} remembered` : "Off",
     capabilities: `${d.capabilities.length - cfg.capabilities.disabled.length} of ${d.capabilities.length} on`,
-    approvals: cfg.approvals.autoRun.length ? `${cfg.approvals.autoRun.length} run without asking` : "Everything asks first",
+    approvals: !cfg.approvals.runRoutineNow ? "Everything asks first" : cfg.approvals.alwaysConfirm.length ? `Routine changes run when asked · ${cfg.approvals.alwaysConfirm.length} always ask` : "Routine changes run when asked",
     proactive: cfg.proactive.briefing ? "On" : "Off",
     model: `${modelLabel(cfg.model.primary)} · ${cfg.model.effort}`,
     activity: "",

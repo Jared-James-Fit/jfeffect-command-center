@@ -2,7 +2,7 @@
 --
 --   cleo_config           one row ('main'): the admin's settings for every Cleo
 --                         (style, behaviour, knowledge, capabilities switched off,
---                         low-risk actions that run without a tap, proactive
+--                         whether routine changes asked for run at once, proactive
 --                         suggestions, model and effort). Shape: src/lib/cleo-config.ts.
 --   cleo_config_versions  every saved version, never changed or deleted: who saved
 --                         it (the admin, Cleo on a confirmed card, a reset or a
@@ -10,10 +10,9 @@
 --   cleo_memories         the business's long-term memory: decisions, preferences,
 --                         rules and facts the admin confirmed, read into every admin
 --                         Cleo conversation. Archived, never deleted by the app.
---   cleo_actions          + execution and verification: when it started, whether the
---                         database read back what it should (`verified`), before and
---                         after in words (`changes`), the rows it made (`ref`), a
---                         direct undo, whether it ran without a tap, the plan it ran in.
+--
+-- How a card runs, is checked and is undone is 20271207090000_cleo_tasks_activity.sql
+-- (cleo_actions' steps, verification and undo); nothing here changes cleo_actions.
 --
 -- Everything is written by the server after it checks the caller is an admin
 -- (cleo-config.server.ts, cleo-actions.server.ts). Admins read; nobody else.
@@ -87,22 +86,6 @@ create table if not exists public.cleo_memories (
   check ((status = 'archived') = (archived_at is not null))
 );
 create index if not exists cleo_memories_active_idx on public.cleo_memories (created_at desc) where status = 'active';
-
--- Execution, verification and undo on the existing cards.
-alter table public.cleo_actions
-  add column if not exists started_at timestamptz,
-  add column if not exists verified boolean,
-  add column if not exists verification text,
-  add column if not exists changes jsonb,
-  add column if not exists ref jsonb,
-  add column if not exists undone_at timestamptz,
-  add column if not exists undone_by uuid references auth.users (id) on delete set null,
-  add column if not exists undo_result text,
-  add column if not exists auto_run boolean not null default false,
-  add column if not exists workflow_id uuid;
-
-create index if not exists cleo_actions_activity_idx on public.cleo_actions (updated_at desc);
-create index if not exists cleo_actions_kind_done_idx on public.cleo_actions (kind, done_at desc) where status = 'done';
 
 -- One save: the version bumps, the version row and the current row change together.
 -- `_expected` is the version the admin's screen read: another save in between refuses

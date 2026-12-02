@@ -24,7 +24,7 @@ import { Choice, RiskTag, SettingRow } from "./control-bits";
 export type Draft = { config: CleoConfig; tone: SummerTone; instructions: string };
 export type Patch = (fn: (d: Draft) => Draft) => void;
 
-type Capability = { kind: string; title: string; area: CapabilityArea; risk: string; undo: string; plain: string; manual?: string; autoRunEligible: boolean };
+type Capability = { kind: string; title: string; area: CapabilityArea; tier: string; tierNote?: string | null; undo: string; plain: string; manual?: string | null; canRunNow: boolean };
 
 const set = <K extends keyof CleoConfig>(patch: Patch, key: K, value: Partial<CleoConfig[K]>) =>
   patch((d) => ({ ...d, config: { ...d.config, [key]: Array.isArray(d.config[key]) ? value : { ...(d.config[key] as object), ...value } } }));
@@ -247,9 +247,10 @@ export function CapabilitiesSection({ draft, patch, capabilities }: { draft: Dra
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <span className={cn("text-[14px] font-medium", off.has(c.kind) && "text-muted-foreground")}>{c.title}</span>
-                      <RiskTag risk={c.risk} />
+                      <RiskTag risk={c.tier} />
                     </div>
                     <div className="text-[12px] text-muted-foreground">{c.plain}</div>
+                    {c.tierNote ? <div className="text-[11.5px] text-muted-foreground">{c.tierNote}</div> : null}
                     <div className="text-[11.5px] text-muted-foreground">{c.undo === "none" ? `No undo. ${c.manual ?? ""}` : c.undo === "restore_point" ? "Undo: program history keeps a restore point." : "Undo from the card."}</div>
                   </div>
                   <Switch checked={!off.has(c.kind)} onCheckedChange={(v) => toggle(c.kind, v)} aria-label={`${c.title}: ${off.has(c.kind) ? "off" : "on"}`} />
@@ -264,25 +265,34 @@ export function CapabilitiesSection({ draft, patch, capabilities }: { draft: Dra
 }
 
 export function ApprovalsSection({ draft, patch, capabilities }: { draft: Draft; patch: Patch; capabilities: Capability[] }) {
-  const auto = new Set(draft.config.approvals.autoRun);
-  const eligible = capabilities.filter((c) => c.autoRunEligible);
-  const locked = capabilities.filter((c) => !c.autoRunEligible);
+  const a = draft.config.approvals;
+  const ask = new Set(a.alwaysConfirm);
+  const runNow = capabilities.filter((c) => c.canRunNow);
+  const locked = capabilities.filter((c) => !c.canRunNow);
   return (
     <div className="space-y-3 py-2">
-      <p className="text-[12.5px] text-muted-foreground">Every action waits for your tap on Confirm, then runs as you, is checked against the database and (where it can be) undone from its card. A coach's request for their client waits for your OK first.</p>
-      <SettingRow id="autoRun" title="Runs without asking" help="Low-risk, internal things only. Cleo still shows the card, checked, with Undo." recommended="All off until you trust them">
+      <p className="text-[12.5px] text-muted-foreground">Each action runs as you, is read back from the database to check it changed, and (where it can be) is undone from its card. Anything that reaches a client or changes what they see waits for Confirm; money and identity ask twice; a coach's request for their client waits for your OK first.</p>
+      <SettingRow
+        id="runRoutineNow"
+        title="Routine changes run when you ask"
+        help="When you ask for exactly one small, undoable change (“add a task to call Marc”), it runs at once and the card shows it checked, with Undo. Off: every card waits for your tap."
+        recommended="On"
+      >
+        <Switch checked={a.runRoutineNow} onCheckedChange={(v) => set(patch, "approvals", { runRoutineNow: v })} aria-label="Routine changes run when you ask" />
+      </SettingRow>
+      <SettingRow id="alwaysConfirm" title="Always ask first for" help="Routine actions that should still wait for your tap." recommended="None">
         <ul className="divide-y divide-border/60 rounded-xl border border-border">
-          {eligible.map((c) => (
+          {runNow.map((c) => (
             <li key={c.kind} className="flex items-center gap-3 p-3">
               <div className="min-w-0 flex-1">
                 <div className="text-[14px] font-medium">{c.title}</div>
                 <div className="text-[12px] text-muted-foreground">{c.plain}</div>
               </div>
               <Switch
-                checked={auto.has(c.kind)}
-                disabled={draft.config.capabilities.disabled.includes(c.kind)}
-                onCheckedChange={(v) => set(patch, "approvals", { autoRun: v ? [...auto, c.kind] : [...auto].filter((k) => k !== c.kind) })}
-                aria-label={`${c.title} runs without asking`}
+                checked={ask.has(c.kind) || !a.runRoutineNow}
+                disabled={!a.runRoutineNow || draft.config.capabilities.disabled.includes(c.kind)}
+                onCheckedChange={(v) => set(patch, "approvals", { alwaysConfirm: v ? [...ask, c.kind] : [...ask].filter((k) => k !== c.kind) })}
+                aria-label={`${c.title} always asks first`}
               />
             </li>
           ))}
@@ -298,7 +308,7 @@ export function ApprovalsSection({ draft, patch, capabilities }: { draft: Draft;
             {locked.map((c) => (
               <li key={c.kind} className="flex items-center justify-between gap-2">
                 <span>{c.title}</span>
-                <span className="text-[11.5px] text-muted-foreground">{RISK_LABEL[c.risk as keyof typeof RISK_LABEL]?.label}</span>
+                <span className="text-[11.5px] text-muted-foreground">{RISK_LABEL[c.tier as keyof typeof RISK_LABEL]?.label}</span>
               </li>
             ))}
           </ul>

@@ -6,14 +6,15 @@ import { DEFAULT_CLEO_CONFIG } from "@/lib/cleo-config";
 import { capabilityList } from "@/lib/cleo-action-meta";
 import type { CleoActionView } from "@/lib/cleo-actions";
 
-vi.mock("@tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn, createServerFn: () => ({ middleware: () => ({ inputValidator: () => ({ handler: () => ({}) }), handler: () => ({}) }) }) }));
+vi.mock("@tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn, createMiddleware: () => ({ server: () => ({}) }), createServerFn: () => ({ middleware: () => ({ inputValidator: () => ({ handler: () => ({}) }), handler: () => ({}) }) }) }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => () => {}, useRouterState: () => "", Link: (p: any) => createElement("a", p) }));
 vi.mock("@/components/app-shell", () => ({ PageHeader: ({ title, actions }: any) => createElement("header", null, title, actions) }));
 vi.mock("@/lib/cleo-control.functions", () => ({
   getCleoControlFn: vi.fn(), saveCleoConfigFn: vi.fn(), resetCleoConfigFn: vi.fn(), getCleoConfigVersionFn: vi.fn(), restoreCleoConfigFn: vi.fn(),
-  addCleoMemoryFn: vi.fn(), updateCleoMemoryFn: vi.fn(), setCleoMemoryStatusFn: vi.fn(), listCleoActivityFn: vi.fn(), undoCleoActionFn: vi.fn(), runCleoActionsFn: vi.fn(), getCleoBriefingFn: vi.fn(),
+  addCleoMemoryFn: vi.fn(), updateCleoMemoryFn: vi.fn(), setCleoMemoryStatusFn: vi.fn(), runCleoActionsFn: vi.fn(), getCleoBriefingFn: vi.fn(),
 }));
-vi.mock("@/lib/business-books.functions", () => ({ saveSummerSettings: vi.fn(), decideCleoAction: vi.fn(), getCleoActions: vi.fn() }));
+vi.mock("@/lib/business-books.functions", () => ({ saveSummerSettings: vi.fn(), decideCleoAction: vi.fn(), getCleoActions: vi.fn(), undoCleoAction: vi.fn() }));
+vi.mock("@/lib/activity/activity.functions", () => ({ getActivityFeed: vi.fn() }));
 vi.mock("@/lib/cleo-access.functions", () => ({ getCleoAccessSettingsFn: vi.fn(), setCleoAccessFn: vi.fn() }));
 
 const sections = await import("@/components/cleo/control/control-sections");
@@ -35,19 +36,21 @@ describe("Control Center sections", () => {
     expect(out).toContain('aria-checked="true"');
   });
 
-  it("capabilities: every action with its risk", () => {
+  it("capabilities: every action with its tier", () => {
     const out = html(createElement(sections.CapabilitiesSection, { draft, patch: () => {}, capabilities: capabilityList() as any }));
     expect(out).toContain("Send a message");
-    expect(out).toContain("Reaches a person");
+    expect(out).toContain("Needs your OK");
     expect(out).toContain("Record a payment");
+    expect(out).toContain("Confirm twice");
     expect(out).toContain("Cleo can change its own settings");
   });
 
-  it("approvals: only low-risk kinds have a switch; money and messages are locked", () => {
+  it("approvals: the routine switch, then 'always ask' only for routine kinds; money and messages are locked", () => {
     const out = html(createElement(sections.ApprovalsSection, { draft, patch: () => {}, capabilities: capabilityList() as any }));
-    expect(out).toContain("Add a task runs without asking");
-    expect(out).not.toContain("Send a message runs without asking");
-    expect(out).not.toContain("Record a payment runs without asking");
+    expect(out).toContain("Routine changes run when you ask");
+    expect(out).toContain("Add a task always asks first");
+    expect(out).not.toContain("Send a message always asks first");
+    expect(out).not.toContain("Record a payment always asks first");
     expect(out).toMatch(/Always asks first \(\d+\)/);
   });
 
@@ -90,7 +93,7 @@ describe("the page", () => {
       expect(out, title).toContain(title);
     }
     expect(out).toContain("1 remembered");
-    expect(out).toContain("Everything asks first");
+    expect(out).toContain("Routine changes run when asked");
     expect(out).toContain("Version 3");
     expect(out).toContain("Search Cleo&#x27;s settings");
     // nothing unsaved yet: no save bar
@@ -98,34 +101,24 @@ describe("the page", () => {
   });
 });
 
-describe("the chat's card", () => {
+describe("the chat's plan bar", () => {
   const base: CleoActionView = {
-    id: "a1", messageId: "m1", kind: "create_task", title: "Add a task", summary: 'Add "Call Marc" to the team board.', status: "done", route: "run",
-    result: "Task added.", error: null, requestedBy: "u", requesterName: "Jared", createdAt: "2026-12-02T10:00:00Z", link: { href: "/admin/tasks", label: "Open Tasks" }, undo: null,
-    startedAt: "2026-12-02T10:00:01Z", doneAt: "2026-12-02T10:00:02Z", verified: true, verification: "Checked: the task is on the board.",
-    changes: [{ label: "Task", before: null, after: "Call Marc" }], directUndo: { available: true, undoneAt: null, result: null }, autoRun: false, estimateMs: 800,
+    id: "a1", messageId: "m1", kind: "create_task", title: "Add a task", summary: 'Add "Call Marc" to the team board.', status: "proposed", route: "run",
+    result: null, error: null, requestedBy: "u", requesterName: "Jared", createdAt: "2026-12-02T10:00:00Z", link: { href: "/admin/tasks", label: "Open Tasks" }, undo: null,
+    risk: "routine", autoRun: false, steps: null, startedAt: null, doneAt: null, typicalMs: null, changes: null, verification: null, canUndo: false, undoneAt: null,
   };
 
-  it("a done card says when, that it checked out, what changed, and offers Undo", () => {
-    const out = html(createElement(CleoActionCard, { action: base, ownerName: "Jared", onOpen: () => {} }));
-    expect(out).toContain("Checked: the task is on the board.");
-    expect(out).toContain("Started ");
-    expect(out).toContain("Call Marc");
-    expect(out).toContain("Undo");
-    expect(out).toContain("Open Tasks");
+  it("two or more steps the person can run themselves offer Run all; one doesn't", () => {
+    expect(html(createElement(CleoPlanBar, { actions: [{ ...base, id: "x" }, { ...base, id: "y" }] }))).toContain("Run all 2");
+    expect(html(createElement(CleoPlanBar, { actions: [base] }))).toBe("");
   });
 
-  it("a card that didn't check out never reads as checked", () => {
-    const out = html(createElement(CleoActionCard, { action: { ...base, verified: false, verification: "Didn't check out: the new task isn't on the board." }, ownerName: "Jared" }));
-    expect(out).toContain("Didn&#x27;t check out");
-    expect(out).not.toContain("Checked:");
+  it("sensitive steps and requests waiting for the owner are never part of it", () => {
+    expect(html(createElement(CleoPlanBar, { actions: [{ ...base, id: "x" }, { ...base, id: "y", risk: "sensitive", kind: "record_payment" }] }))).toBe("");
+    expect(html(createElement(CleoPlanBar, { actions: [{ ...base, id: "x" }, { ...base, id: "y", route: "ask_owner" }] }))).toBe("");
   });
 
-  it("a running card says about how long; a plan of two proposed steps offers Run all", () => {
-    const running = html(createElement(CleoActionCard, { action: { ...base, status: "running", doneAt: null, verified: null, verification: null }, ownerName: "Jared" }));
-    expect(running).toContain("Running, usually about a second.");
-    const plan = html(createElement(CleoPlanBar, { actions: [{ ...base, status: "proposed", id: "x" }, { ...base, status: "proposed", id: "y" }] }));
-    expect(plan).toContain("Run all 2");
-    expect(html(createElement(CleoPlanBar, { actions: [{ ...base, status: "proposed" }] }))).toBe("");
+  it("a proposed card still renders on main's card", () => {
+    expect(html(createElement(CleoActionCard, { action: base, ownerName: "Jared" }))).toContain("Call Marc");
   });
 });

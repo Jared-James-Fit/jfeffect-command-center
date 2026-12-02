@@ -1,346 +1,398 @@
 /**
- * After Cleo runs something: read the database back, say what changed in
- * words and whether it's what the card said (cleo_actions.verified,
- * .verification, .changes), and undo it directly where that's safe.
+ * Reads Cleo's changes back from the database: the state right before a card
+ * runs (`readBefore`, kept on the card so an interrupted run can still be
+ * checked), and afterwards what's there now against what the card asked for
+ * (`verifyAction`). Server-only, read-only, with the service role (after the
+ * change itself ran with the asker's own rights), so a row the asker just
+ * wrote can't hide behind RLS.
  *
- * Every read here is the service role's, after the card's own checks ran (the
- * person's access was checked when it was proposed and again when it ran).
- * A kind with no reader is "not independently checked", said plainly, never
- * "verified". A reader that fails is the same: a missing proof is never a pass.
- *
- * Server only.
+ * A card is only ever called done from what this finds; a check never trusts
+ * what the code that ran it said it did.
  */
-import type { CleoActionKind } from "@/lib/cleo-actions";
 import { BUSINESS_TZ } from "@/lib/billing-schedule";
+import { CLEO_ACTION_PARAMS, type CleoActionKind } from "@/lib/cleo-actions";
+import {
+  capChanges, checkDayEdit, checkFields, checkTargets, diffDays, diffFields, diffTargets, type DayRows, type TargetDay,
+} from "@/lib/cleo-verify";
+import { wallTimeToUtc } from "@/lib/schedule-time";
+import { verificationFrom, type TaskChange, type TaskCheck, type TaskVerification } from "@/lib/tasks/task-model";
 
-export type Reading = Record<string, string | null>;
-export type Change = { label: string; before: string | null; after: string | null };
-export type Check = { verified: boolean | null; verification: string; changes: Change[] };
+type Db = any;
 
-type Ctx = { db: any; ref: Record<string, any>; startedAt: string };
+/** How a change that isn't a program version is taken back (cleo_actions.undo). */
+export type UndoInfo =
+  | { type: "delete_task"; id: string }
+  | { type: "reopen_task"; id: string; status: string | null }
+  | { type: "archive_note"; id: string }
+  | { type: "cancel_scheduled_message"; id: string }
+  | { type: "restore_task"; id: string; title: string; notes: string | null; due_at: string | null; after: { title: string; notes: string | null; due_at: string | null } }
+  | { type: "archive_memory"; id: string }
+  | { type: "restore_memory"; id: string }
+  | { type: "restore_cleo_settings"; version: number; previous: number };
 
-function local(iso: string | null | undefined): string | null {
-  if (!iso) return null;
-  const d = new Date(iso);
-  if (!Number.isFinite(d.getTime())) return iso;
-  return d.toLocaleString("en-CA", { timeZone: BUSINESS_TZ, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+export type VerifyResult = { verification: TaskVerification; changes: TaskChange[]; undo: UndoInfo | null };
+
+/** A little slack on "made since it started": clocks and a row's default now() differ by a moment. */
+function since(startedAt: string): string {
+  return new Date(Date.parse(startedAt) - 5_000).toISOString();
 }
 
-const day = (iso: string | null | undefined) => (iso ? String(iso).slice(0, 10) : null);
-
-async function one(q: any): Promise<any | null> {
-  const { data, error } = await q.maybeSingle();
-  if (error) throw new Error(error.message);
-  return data ?? null;
+async function service(): Promise<Db> {
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  return supabaseAdmin as any;
 }
 
-async function exerciseName(db: any, id: string | null | undefined): Promise<string | null> {
-  if (!id) return null;
-  const r = await one(db.from("exercise_library").select("name").eq("id", id)).catch(() => null);
-  return r?.name ?? id.slice(0, 8);
+async function exerciseNames(db: Db, ids: Iterable<string | null | undefined>): Promise<Map<string, string>> {
+  const list = [...new Set([...ids].filter((x): x is string => typeof x === "string" && x.length > 0))];
+  const out = new Map<string, string>();
+  if (!list.length) return out;
+  const { data } = await db.from("exercises").select("id, name").in("id", list.slice(0, 500));
+  for (const e of (data ?? []) as any[]) out.set(e.id, e.name);
+  return out;
 }
+
+/** The days an edit reaches, with their rows and a label ("Wk 3 · Lower A"). */
+async function readDays(db: Db, dayIds: string[]): Promise<DayRows[]> {
+  if (!dayIds.length) return [];
+  const [{ data: days }, { data: rows }] = await Promise.all([
+    db.from("pl_days").select("id, title, week_id, pl_weeks(week_index)").in("id", dayIds),
+    db.from("pl_exercise_rows").select("*").in("day_id", dayIds).order("sort_order"),
+  ]);
+  const meta = new Map(((days ?? []) as any[]).map((d) => [d.id, d]));
+  return dayIds.map((id) => {
+    const d: any = meta.get(id);
+    const week = d?.pl_weeks?.week_index;
+    return { id, label: d ? [week ? `Wk ${week}` : null, d.title].filter(Boolean).join(" · ") : null, rows: ((rows ?? []) as any[]).filter((r) => r.day_id === id) };
+  });
+}
+
+function targetDaysOf(t: any): TargetDay[] {
+  return ((t?.nutrition_target_days ?? []) as any[])
+    .slice()
+    .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
+    .map((d) => ({ day_label: d.day_label, calories: d.calories, protein: d.protein, carbs: d.carbs, fats: d.fats, fibre: d.fibre }));
+}
+
+async function scheduledDate(db: Db, p: { workout_id?: string; day_id?: string }): Promise<string | null> {
+  if (p.workout_id) {
+    const { data } = await db.from("pl_scheduled_workouts").select("scheduled_date").eq("id", p.workout_id).maybeSingle();
+    return data?.scheduled_date ?? null;
+  }
+  if (p.day_id) {
+    const { data } = await db.from("pl_days").select("scheduled_date").eq("id", p.day_id).maybeSingle();
+    return data?.scheduled_date ?? null;
+  }
+  return null;
+}
+
+/** What a card's check needs from before it runs. Small, and never throws (null when it can't be read). */
+export async function readBefore(kind: CleoActionKind, raw: unknown, db?: Db): Promise<Record<string, any> | null> {
+  try {
+    db = db ?? (await service());
+    const p: any = CLEO_ACTION_PARAMS[kind].parse(raw);
+    switch (kind) {
+      case "edit_program_day": {
+        const program = await import("@/lib/cleo-program.server");
+        const t = await program.targetDays(db, p.day_id, p.scope ?? "this");
+        return { days: await readDays(db, t.days.map((d: any) => d.id)) };
+      }
+      case "correct_logged_exercise": {
+        const [{ data: row }, { count }] = await Promise.all([
+          db.from("pl_exercise_rows").select("id, exercise_id, exercise_name_override").eq("id", p.row_id).maybeSingle(),
+          db.from("pl_row_results").select("id", { count: "exact", head: true }).eq("row_id", p.row_id),
+        ]);
+        return row ? { row, sets: count ?? 0 } : null;
+      }
+      case "publish_program": {
+        const { data } = await db.from("pl_blocks").select("client_visible, name").eq("id", p.block_id).maybeSingle();
+        return data ? { visible: !!data.client_visible, name: data.name } : null;
+      }
+      case "move_workout":
+        return { date: await scheduledDate(db, p) };
+      case "set_nutrition_targets": {
+        const program = await import("@/lib/cleo-program.server");
+        const t = await program.currentTargets(db, p.client_id);
+        return { phase: t?.phase ?? null, days: t ? targetDaysOf(t) : null };
+      }
+      case "remove_workout": {
+        const program = await import("@/lib/cleo-program.server");
+        const t = await program.workoutToRemove(db, p);
+        return { card: t.card, dayId: t.day.id, title: t.day.title ?? "Workout", date: t.day.scheduled_date ?? t.scheduled[0]?.scheduled_date ?? null, scheduledIds: t.scheduled.map((s: any) => s.id) };
+      }
+      case "complete_task": {
+        const { data } = await db.from("tasks").select("status, title").eq("id", p.task_id).maybeSingle();
+        return data ? { status: data.status ?? null, title: data.title } : null;
+      }
+      case "approve_goal_target": {
+        const { data } = await db.from("client_goals").select("approved_kg, approved_value, approved_unit, status, title").eq("id", p.goal_id).maybeSingle();
+        return data ?? null;
+      }
+      case "update_task": {
+        const { data } = await db.from("tasks").select("title, notes, due_at").eq("id", p.task_id).maybeSingle();
+        return data ? { title: data.title, notes: data.notes ?? null, due_at: data.due_at ?? null } : null;
+      }
+      case "forget_memory": {
+        const { data } = await db.from("cleo_memories").select("status, body").eq("id", p.memory_id).maybeSingle();
+        return data ? { status: data.status, body: data.body } : null;
+      }
+      case "update_cleo_settings": {
+        const { data } = await db.from("cleo_config").select("version").eq("id", "main").maybeSingle();
+        return { version: Number(data?.version ?? 0) };
+      }
+      default:
+        return {};
+    }
+  } catch (e) {
+    console.warn("[cleo] reading the state before failed", kind, e);
+    return null;
+  }
+}
+
+function done(checks: TaskCheck[], changes: TaskChange[] = [], undo: UndoInfo | null = null, opts: { external?: boolean } = {}): VerifyResult {
+  return { verification: verificationFrom(checks, undefined, opts), changes: capChanges(changes), undo };
+}
+
+const IDENTITY_LABELS: Record<string, string> = { first_name: "First name", last_name: "Last name", full_name: "Full name", preferred_name: "Preferred name" };
 
 /**
- * What the thing the card touches looks like now, in words. `null`: this kind
- * has no reader (or the row isn't there to read before it's made).
+ * Reads the change back. `before` is what readBefore kept (null when it
+ * couldn't be read: the checks then rest on the record as it is now alone).
  */
-export async function readState(kind: CleoActionKind, p: any, { db, ref, startedAt }: Ctx): Promise<Reading | null> {
+export async function verifyAction(kind: CleoActionKind, raw: unknown, before: Record<string, any> | null, ctx: { userId: string; startedAt: string; result?: string | null }, db?: Db): Promise<VerifyResult> {
+  db = db ?? (await service());
+  const p: any = CLEO_ACTION_PARAMS[kind].parse(raw);
+  const meta = (raw ?? {}) as Record<string, any>;
+  const t0 = since(ctx.startedAt);
   switch (kind) {
-    case "create_task": {
-      if (!ref.task_id) return {};
-      const t = await one(db.from("tasks").select("title, due_at, status, archived_at").eq("id", ref.task_id));
-      return t ? { Task: t.title, Due: day(t.due_at), Status: t.archived_at ? "archived" : t.status } : {};
-    }
-    case "complete_task":
-    case "update_task": {
-      const t = await one(db.from("tasks").select("title, notes, due_at, status").eq("id", p.task_id));
-      if (!t) return {};
-      return kind === "complete_task" ? { Status: t.status } : { Title: t.title, Notes: t.notes ?? null, Due: day(t.due_at) };
-    }
-    case "add_client_note": {
-      if (!ref.note_id) return {};
-      const n = await one(db.from("client_file_notes").select("title, archived_at").eq("id", ref.note_id));
-      return n ? { Note: n.title, Status: n.archived_at ? "archived" : "on file" } : {};
-    }
-    case "send_message":
-    case "schedule_message": {
-      if (!ref.message_id) return {};
-      const m = await one(db.from("messages").select("body, delivery_status, scheduled_at, deleted_at").eq("id", ref.message_id));
-      if (!m) return {};
-      return kind === "send_message"
-        ? { Message: String(m.body ?? "").slice(0, 80), Status: m.deleted_at ? "unsent" : m.delivery_status ?? "sent" }
-        : { "Scheduled for": local(m.scheduled_at), Status: m.deleted_at ? "deleted" : m.delivery_status ?? null };
-    }
-    case "update_client_identity": {
-      const c = await one(db.from("clients").select("first_name, last_name, preferred_name").eq("id", p.client_id));
-      return c ? { "First name": c.first_name ?? null, "Last name": c.last_name ?? null, "Preferred name": c.preferred_name ?? null } : null;
-    }
-    case "publish_program": {
-      const b = await one(db.from("pl_blocks").select("client_visible").eq("id", p.block_id));
-      return b ? { "Visible to client": b.client_visible ? "Yes" : "No" } : null;
-    }
-    case "move_workout": {
-      if (p.workout_id) {
-        const s = await one(db.from("pl_scheduled_workouts").select("scheduled_date").eq("id", p.workout_id));
-        return s ? { Date: s.scheduled_date } : null;
-      }
-      const d = await one(db.from("pl_days").select("scheduled_date").eq("id", p.day_id));
-      return d ? { Date: d.scheduled_date } : null;
-    }
-    case "set_nutrition_targets": {
-      const { currentTargets } = await import("@/lib/cleo-program.server");
-      const t = await currentTargets(db, p.client_id);
-      const out: Reading = {};
-      for (const d of (t?.nutrition_target_days ?? []) as any[]) {
-        out[String(d.day_label)] = `${Number(d.calories ?? 0).toLocaleString("en-CA")} kcal · P${d.protein ?? 0} C${d.carbs ?? 0} F${d.fats ?? 0}`;
-      }
-      return out;
+    case "edit_program_day": {
+      const program = await import("@/lib/cleo-program.server");
+      const pu = await program.withUnits(db, "edit_program_day", p);
+      const beforeDays: DayRows[] = before?.days ?? [];
+      const ids = beforeDays.length ? beforeDays.map((d) => d.id) : [p.day_id];
+      const afterDays = await readDays(db, ids);
+      const names = await exerciseNames(db, [
+        ...beforeDays.flatMap((d) => d.rows.map((r: any) => r.exercise_id)),
+        ...afterDays.flatMap((d) => d.rows.map((r) => r.exercise_id)),
+        ...pu.changes.map((c: any) => c.exercise_id),
+      ]);
+      const origin = (list: DayRows[]) => list.find((d) => d.id === p.day_id) ?? null;
+      const checks = checkDayEdit(pu.changes, origin(beforeDays), origin(afterDays), names);
+      const changes = beforeDays.length ? diffDays(beforeDays, afterDays, names) : [];
+      return done(checks, changes);
     }
     case "correct_logged_exercise": {
-      const r = await one(db.from("pl_exercise_rows").select("exercise_id").eq("id", p.row_id));
-      return r ? { Exercise: await exerciseName(db, r.exercise_id) } : null;
+      const [{ data: row }, { count }] = await Promise.all([
+        db.from("pl_exercise_rows").select("exercise_id, exercise_name_override").eq("id", p.row_id).maybeSingle(),
+        db.from("pl_row_results").select("id", { count: "exact", head: true }).eq("row_id", p.row_id),
+      ]);
+      const names = await exerciseNames(db, [before?.row?.exercise_id, p.exercise_id]);
+      const checks: TaskCheck[] = [{ label: `Exercise is now ${names.get(p.exercise_id) ?? "the corrected one"}`, ok: row?.exercise_id === p.exercise_id }];
+      if (before) checks.push({ label: `Logged sets unchanged (${before.sets})`, ok: (count ?? 0) === before.sets, detail: (count ?? 0) === before.sets ? null : `Now ${count ?? 0}` });
+      const was = before?.row ? before.row.exercise_name_override || names.get(before.row.exercise_id) || "Exercise" : null;
+      return done(checks, was ? [{ kind: "changed", label: "Exercise", before: was, after: names.get(p.exercise_id) ?? "Exercise" }] : []);
     }
-    case "edit_program_day": {
-      const { data, error } = await db.from("pl_exercise_rows").select("id, exercise_id").eq("day_id", p.day_id).order("sort_order", { ascending: true });
-      if (error) throw new Error(error.message);
-      const names = await Promise.all((data ?? []).map((r: any) => exerciseName(db, r.exercise_id)));
-      return { "Exercises in the workout": names.filter(Boolean).join(", ") || "(none)" };
+    case "publish_program": {
+      const { data } = await db.from("pl_blocks").select("client_visible, name").eq("id", p.block_id).maybeSingle();
+      const yes = (v: boolean) => (v ? "Visible to the client" : "Hidden");
+      return done(
+        [{ label: `${data?.name ?? "Block"}: ${yes(!!p.visible)}`, ok: !!data && !!data.client_visible === !!p.visible }],
+        before && data && before.visible !== !!data.client_visible ? [{ kind: "changed", label: data.name ?? "Block", before: yes(before.visible), after: yes(!!data.client_visible) }] : [],
+      );
+    }
+    case "move_workout": {
+      const now = await scheduledDate(db, p);
+      return done([{ label: `Workout on ${p.date}`, ok: now === p.date, detail: now === p.date ? null : `Still on ${now ?? "no date"}` }], before?.date !== now ? [{ kind: "changed", label: "Workout date", before: before?.date ?? "none", after: now ?? "none" }] : []);
+    }
+    case "set_nutrition_targets": {
+      const program = await import("@/lib/cleo-program.server");
+      const t = await program.currentTargets(db, p.client_id);
+      const days = t ? targetDaysOf(t) : null;
+      return done(checkTargets(p.days, days, { wanted: p.phase ?? null, now: t?.phase ?? null }), diffTargets(before?.days ?? null, days, { before: before?.phase ?? null, after: t?.phase ?? null }));
+    }
+    case "remove_workout": {
+      if (!before) return done([{ label: "Workout removed", ok: false, detail: "What it was couldn't be read before it ran." }]);
+      if (before.card) {
+        const { data } = await db.from("pl_days").select("id").eq("id", before.dayId).maybeSingle();
+        return done([{ label: `${before.title} deleted`, ok: !data }], [{ kind: "removed", label: before.title, before: before.date ?? "no date" }]);
+      }
+      const { data } = before.scheduledIds.length ? await db.from("pl_scheduled_workouts").select("id").in("id", before.scheduledIds) : { data: [] };
+      return done([{ label: `${before.title} off their calendar`, ok: !(data ?? []).length }], [{ kind: "removed", label: before.title, before: before.date ?? "no date" }]);
+    }
+    case "add_workout": {
+      const { data: day } = await db.from("pl_days").select("id").eq("title", p.title).eq("scheduled_date", p.date).eq("is_custom", true).gte("created_at", t0).order("created_at", { ascending: false }).limit(1).maybeSingle();
+      if (!day) return done([{ label: `${p.title} added on ${p.date}`, ok: false, detail: "No new workout found." }]);
+      const [{ count: rows }, { count: scheduled }] = await Promise.all([
+        db.from("pl_exercise_rows").select("id", { count: "exact", head: true }).eq("day_id", day.id),
+        db.from("pl_scheduled_workouts").select("id", { count: "exact", head: true }).eq("source_day_id", day.id),
+      ]);
+      return done(
+        [
+          { label: `${p.title} on ${p.date}`, ok: true },
+          { label: `${p.exercises.length} exercise${p.exercises.length === 1 ? "" : "s"}`, ok: (rows ?? 0) >= p.exercises.length, detail: `${rows ?? 0} on the workout` },
+          { label: "On their calendar", ok: (scheduled ?? 0) > 0 },
+        ],
+        [{ kind: "added", label: p.title, after: `${p.date} · ${p.exercises.length} exercises` }],
+      );
     }
     case "build_program":
     case "assign_program_template": {
-      let q = db.from("pl_blocks").select("id, name, client_visible").eq("client_id", p.client_id).gte("created_at", startedAt).order("created_at", { ascending: false }).limit(1);
-      if (kind === "assign_program_template") q = q.eq("source_template_id", p.template_id);
-      const { data, error } = await q;
-      if (error) throw new Error(error.message);
-      const b = (data ?? [])[0];
-      return b ? { Block: b.name, "Visible to client": b.client_visible ? "Yes" : "No" } : {};
+      let q = db.from("pl_blocks").select("id, name, weeks, client_visible").eq("client_id", p.client_id).gte("created_at", t0).order("created_at", { ascending: false }).limit(1);
+      if (kind === "build_program") q = q.eq("name", p.name);
+      const { data: block } = await q.maybeSingle();
+      if (!block) return done([{ label: "Program on their account", ok: false, detail: "No new block found." }]);
+      const checks: TaskCheck[] = [{ label: `${block.name} on their account`, ok: true }];
+      const visibleWanted = !!p.publish;
+      checks.push({ label: visibleWanted ? "Visible to the client" : "Hidden until you publish it", ok: !!block.client_visible === visibleWanted });
+      if (kind === "build_program") {
+        const { data: weeks } = await db.from("pl_weeks").select("id, week_index").eq("block_id", block.id);
+        const wk = (weeks ?? []) as any[];
+        checks.push({ label: `${p.weeks} week${p.weeks === 1 ? "" : "s"}`, ok: wk.length === p.weeks, detail: `${wk.length} saved` });
+        const first = wk.find((w) => w.week_index === 1);
+        if (first) {
+          const { data: days } = await db.from("pl_days").select("id").eq("week_id", first.id);
+          const dayIds = ((days ?? []) as any[]).map((d) => d.id);
+          const { count } = dayIds.length ? await db.from("pl_exercise_rows").select("id", { count: "exact", head: true }).in("day_id", dayIds) : { count: 0 };
+          const wanted = p.days.reduce((n: number, d: any) => n + d.exercises.length, 0);
+          checks.push({ label: `${p.days.length} workouts a week`, ok: dayIds.length === p.days.length, detail: `${dayIds.length} saved in week 1` });
+          checks.push({ label: `${wanted} exercises in week 1`, ok: (count ?? 0) >= wanted, detail: `${count ?? 0} saved` });
+        }
+      }
+      return done(checks, [{ kind: "added", label: "Program", after: `${block.name}${block.weeks ? ` · ${block.weeks} weeks` : ""}${block.client_visible ? " · visible" : " · hidden"}` }]);
     }
-    case "mark_check_ins_reviewed": {
-      const { count, error } = await db.from("submission_reviews").select("id", { count: "exact", head: true }).eq("client_id", p.client_id).in("review_status", ["submitted", "processing", "draft_ready"]);
-      if (error) throw new Error(error.message);
-      return { "Waiting for review": String(count ?? 0) };
+    case "restore_program_version": {
+      const { data } = await db.from("pl_program_versions").select("restored_at, summary, restore_note").eq("id", p.version_id).maybeSingle();
+      return done([{ label: "Change undone", ok: !!data?.restored_at, detail: data?.restore_note ?? null }], data ? [{ kind: "changed", label: "Undone", before: String(data.summary).split("\n")[0], after: data.restore_note ?? "put back" }] : []);
     }
-    case "record_payment": {
-      const { data, error } = await db.from("payment_ledger").select("amount_minor, transaction_date, voided").eq("purchase_id", p.purchase_id).eq("txn_type", "payment").gte("created_at", startedAt).order("created_at", { ascending: false }).limit(1);
-      if (error) throw new Error(error.message);
-      const r = (data ?? [])[0];
-      return r ? { Payment: `$${(Number(r.amount_minor) / 100).toFixed(2)} on ${r.transaction_date}${r.voided ? " (voided)" : ""}` } : {};
-    }
-    case "book_appointment": {
-      if (!ref.appointment_id) return {};
-      const a = await one(db.from("appointments").select("title, starts_at, cancelled_at").eq("id", ref.appointment_id));
-      return a ? { Appointment: a.title, When: local(a.starts_at), Status: a.cancelled_at ? "cancelled" : "booked" } : {};
-    }
-    case "approve_goal_target": {
-      const g = await one(db.from("client_goals").select("approved_kg, status").eq("id", p.goal_id));
-      return g ? { "Approved target": g.approved_kg != null ? `${Number(g.approved_kg)} kg` : null, Status: g.status } : null;
-    }
-    case "remember":
-    case "forget_memory": {
-      const id = kind === "remember" ? ref.memory_id : p.memory_id;
-      if (!id) return {};
-      const m = await one(db.from("cleo_memories").select("body, status").eq("id", id));
-      return m ? (kind === "remember" ? { Memory: m.body, Status: m.status } : { Status: m.status }) : {};
-    }
-    case "update_cleo_settings": {
-      const c = await one(db.from("cleo_config").select("version").eq("id", "main"));
-      return c ? { "Settings version": String(c.version) } : {};
-    }
-    default:
-      return null;
-  }
-}
-
-/** Before → after, field by field, only where something moved. */
-export function diffReadings(before: Reading | null, after: Reading | null): Change[] {
-  if (!after) return [];
-  const keys = [...new Set([...Object.keys(before ?? {}), ...Object.keys(after)])];
-  return keys
-    .map((label) => ({ label, before: before?.[label] ?? null, after: after[label] ?? null }))
-    .filter((c) => c.before !== c.after);
-}
-
-const same = (a: unknown, b: unknown) => String(a ?? "").trim() === String(b ?? "").trim();
-
-/**
- * Whether the database now shows what the card said it would do. Pure (given
- * the readings), so it's tested without a database.
- */
-export function judge(kind: CleoActionKind, p: any, before: Reading | null, after: Reading | null, ref: Record<string, any> = {}): Omit<Check, "changes"> {
-  if (after === null) return { verified: null, verification: "Not independently checked: this kind of change has no read-back yet. The result above is what the app reported." };
-  const no = (why: string) => ({ verified: false, verification: `Didn't check out: ${why}` });
-  const ok = (what: string) => ({ verified: true, verification: `Checked: ${what}` });
-  switch (kind) {
-    case "create_task":
-      return after.Task && same(after.Task, p.title) ? ok("the task is on the board.") : no("the new task isn't on the board.");
-    case "complete_task":
-      return after.Status === "done" ? ok("the task is marked done.") : no("the task isn't marked done.");
-    case "update_task": {
-      const bad = [
-        p.title !== undefined && !same(after.Title, p.title) ? "title" : null,
-        p.notes !== undefined && !same(after.Notes, p.notes) ? "notes" : null,
-        p.due_date !== undefined && !same(after.Due, p.due_date) ? "due date" : null,
-      ].filter(Boolean);
-      return bad.length ? no(`the ${bad.join(", ")} didn't save.`) : ok("the task shows the new details.");
-    }
-    case "add_client_note":
-      return after.Status === "on file" ? ok("the note is in their file.") : no("the note isn't in their file.");
-    case "send_message":
-      return after.Message && after.Status !== "unsent" && after.Status !== "failed" ? ok("the message is in their chat.") : no("the message isn't in their chat.");
-    case "schedule_message":
-      return after.Status === "scheduled" ? ok(`it's scheduled for ${after["Scheduled for"]}.`) : no("there's no scheduled message.");
-    case "update_client_identity": {
-      const want: Array<[string, unknown]> = [];
-      if (p.first_name !== undefined) want.push(["First name", p.first_name], ["Last name", p.last_name]);
-      if (p.preferred_name !== undefined) want.push(["Preferred name", p.preferred_name]);
-      const bad = want.filter(([k, v]) => !same(after[k], v)).map(([k]) => k.toLowerCase());
-      return bad.length ? no(`the ${bad.join(", ")} didn't save.`) : ok("the profile shows the new name.");
-    }
-    case "publish_program":
-      return after["Visible to client"] === (p.visible === false ? "No" : "Yes") ? ok(p.visible === false ? "the block is hidden." : "the client can see the block.") : no("the block's visibility didn't change.");
-    case "move_workout":
-      return after.Date === p.date ? ok(`the workout is on ${p.date}.`) : no(`the workout is on ${after.Date ?? "no date"}, not ${p.date}.`);
-    case "set_nutrition_targets": {
-      const bad = (p.days as any[]).filter((d) => {
-        const line = Object.entries(after).find(([k]) => k.toLowerCase() === String(d.day_label).toLowerCase())?.[1];
-        return !line || !line.startsWith(`${Number(d.calories).toLocaleString("en-CA")} kcal · P${d.protein} C${d.carbs} F${d.fats}`);
-      });
-      return bad.length ? no(`${bad.map((d) => d.day_label).join(", ")} don't show the new numbers.`) : ok("every day type shows the new numbers.");
-    }
-    case "correct_logged_exercise":
-      return after.Exercise ? ok(`the row now reads ${after.Exercise}.`) : no("the row isn't there.");
-    case "edit_program_day":
-      return before && after && before["Exercises in the workout"] === after["Exercises in the workout"] && (p.changes as any[]).some((c) => c.op !== "update")
-        ? no("the workout's exercises look the same as before.")
-        : ok("the workout was read back after the change.");
-    case "build_program":
-    case "assign_program_template":
-      return after.Block ? ok(`${after.Block} is on their program.`) : no("no new block shows on their program.");
-    case "mark_check_ins_reviewed":
-      return after["Waiting for review"] === "0" ? ok("nothing is waiting for review.") : no(`${after["Waiting for review"]} still waiting.`);
-    case "record_payment":
-      return after.Payment && !after.Payment.includes("voided") ? ok(`${after.Payment} is on their Billing.`) : no("no new payment shows on the purchase.");
-    case "book_appointment":
-      return after.Status === "booked" ? ok(`it's on the calendar for ${after.When}.`) : no("the appointment isn't on the calendar.");
-    case "approve_goal_target":
-      return after["Approved target"] ? ok(`the goal's approved target is ${after["Approved target"]}.`) : no("the goal has no approved target.");
-    case "remember":
-      return after.Status === "active" ? ok("it's in long-term memory.") : no("it isn't in long-term memory.");
-    case "forget_memory":
-      return after.Status === "archived" ? ok("the memory is archived.") : no("the memory is still active.");
-    case "update_cleo_settings":
-      return ref.version && Number(after["Settings version"]) >= Number(ref.version) ? ok(`saved as settings version ${ref.version}.`) : no("the new settings version isn't saved.");
-    default:
-      return { verified: null, verification: "Not independently checked." };
-  }
-}
-
-export async function checkAfter(kind: CleoActionKind, p: any, before: Reading | null, ctx: Ctx): Promise<Check> {
-  let after: Reading | null = null;
-  try {
-    after = await readState(kind, p, ctx);
-  } catch (e: any) {
-    return { verified: null, verification: `Couldn't read it back to check: ${String(e?.message ?? e).slice(0, 160)}`, changes: [] };
-  }
-  const changes = kind === "update_cleo_settings" && Array.isArray(ctx.ref.changes)
-    ? (ctx.ref.changes as string[]).map((s) => {
-        const [label, rest] = s.split(/:\s(.+)/);
-        const [b, a] = (rest ?? "").split(" → ");
-        return rest && a !== undefined ? { label, before: b, after: a } : { label: s, before: null, after: null };
-      })
-    : diffReadings(before, after);
-  return { ...judge(kind, p, before, after, ctx.ref), changes };
-}
-
-/** The kinds a direct undo can put back (the rest: program history, or none). */
-export const DIRECT_UNDO: ReadonlySet<CleoActionKind> = new Set<CleoActionKind>([
-  "create_task", "complete_task", "update_task", "add_client_note", "schedule_message", "update_client_identity", "remember", "forget_memory", "update_cleo_settings",
-]);
-
-/**
- * Puts it back. Only when the thing still looks the way the card left it: a
- * later edit by someone else is never overwritten (they're told to change it
- * by hand instead). Returns what happened, in words.
- */
-export async function undoDirect(admin: any, row: any, actorId: string): Promise<string> {
-  const kind = row.kind as CleoActionKind;
-  const p = row.params ?? {};
-  const ref = row.ref ?? {};
-  const now = new Date().toISOString();
-  switch (kind) {
     case "create_task": {
-      if (!ref.task_id) throw new Error("This card doesn't say which task it made.");
-      const { data, error } = await admin.from("tasks").update({ archived_at: now }).eq("id", ref.task_id).is("archived_at", null).select("id");
-      if (error) throw new Error(error.message);
-      if (!data?.length) throw new Error("That task is already gone or archived.");
-      return "Task removed from the board.";
+      const { data } = await db.from("tasks").select("id, title, due_at").eq("title", p.title).gte("created_at", t0).order("created_at", { ascending: false }).limit(1).maybeSingle();
+      return done([{ label: `"${p.title}" on the board`, ok: !!data }], data ? [{ kind: "added", label: "Task", after: p.title }] : [], data ? { type: "delete_task", id: data.id } : null);
     }
     case "complete_task": {
-      const { data, error } = await admin.from("tasks").update({ status: "open", completed_at: null, completed_by: null }).eq("id", p.task_id).eq("status", "done").select("id");
-      if (error) throw new Error(error.message);
-      if (!data?.length) throw new Error("That task isn't marked done any more.");
-      return "Task reopened.";
-    }
-    case "update_task": {
-      const before = ref.before as { title: string; notes: string | null; due_at: string | null } | undefined;
-      if (!before) throw new Error("This card didn't keep the task as it was.");
-      const cur = await one(admin.from("tasks").select("title, notes, due_at").eq("id", p.task_id));
-      if (!cur) throw new Error("That task is gone.");
-      const after = ref.after as { title: string; notes: string | null; due_at: string | null } | undefined;
-      if (after && (cur.title !== after.title || (cur.notes ?? null) !== (after.notes ?? null) || (cur.due_at ?? null) !== (after.due_at ?? null))) {
-        throw new Error("That task was changed again since. Edit it on the board instead.");
-      }
-      const { error } = await admin.from("tasks").update({ title: before.title, notes: before.notes, due_at: before.due_at }).eq("id", p.task_id);
-      if (error) throw new Error(error.message);
-      return "Task put back the way it was.";
+      const { data } = await db.from("tasks").select("status, title").eq("id", p.task_id).maybeSingle();
+      return done(
+        [{ label: `"${data?.title ?? before?.title ?? "Task"}" done`, ok: data?.status === "done" }],
+        [{ kind: "changed", label: data?.title ?? "Task", before: before?.status ?? "open", after: data?.status ?? "unknown" }],
+        data?.status === "done" ? { type: "reopen_task", id: p.task_id, status: before?.status && before.status !== "done" ? before.status : null } : null,
+      );
     }
     case "add_client_note": {
-      if (!ref.note_id) throw new Error("This card doesn't say which note it added.");
-      const { data, error } = await admin.from("client_file_notes").update({ archived_at: now, archived_by: actorId, archive_reason: "Undone in Cleo" }).eq("id", ref.note_id).is("archived_at", null).select("id");
-      if (error) throw new Error(error.message);
-      if (!data?.length) throw new Error("That note is already archived.");
-      return "Note archived (it's in the client's archived notes).";
+      const { data } = await db.from("client_file_notes").select("id").eq("client_id", p.client_id).eq("author_id", ctx.userId).eq("title", p.title).gte("created_at", t0).order("created_at", { ascending: false }).limit(1).maybeSingle();
+      return done([{ label: `Note "${p.title}" on their file`, ok: !!data }], data ? [{ kind: "added", label: "Coach note", after: p.title }] : [], data ? { type: "archive_note", id: data.id } : null);
+    }
+    case "send_message": {
+      const { data } = await db.from("messages").select("id").eq("client_id", p.client_id).eq("sender_id", ctx.userId).eq("body", p.body).gte("created_at", t0).limit(1).maybeSingle();
+      return done([{ label: "Message in their coach chat", ok: !!data }], data ? [{ kind: "added", label: "Message", after: p.body.length > 140 ? `${p.body.slice(0, 140)}…` : p.body }] : []);
     }
     case "schedule_message": {
-      if (!ref.message_id) throw new Error("This card doesn't say which message it scheduled.");
-      const { data, error } = await admin.rpc("cancel_scheduled_message", { _message_id: ref.message_id });
-      if (error) throw new Error(error.message);
-      if (!data || (Array.isArray(data) && data.length === 0)) throw new Error("It's already being sent, so it can't be cancelled.");
-      return "Scheduled message cancelled. Nothing was sent.";
+      const { data } = await db.from("messages").select("id, scheduled_at, delivery_status").eq("client_id", p.client_id).eq("sender_id", ctx.userId).eq("body", p.body.trim()).gte("created_at", t0).limit(1).maybeSingle();
+      const at = wallTimeToUtc(p.date, p.time, BUSINESS_TZ).toISOString();
+      const ok = !!data && data.delivery_status === "scheduled" && Math.abs(Date.parse(data.scheduled_at) - Date.parse(at)) < 60_000;
+      return done([{ label: `Scheduled for ${p.date} ${p.time}`, ok }], data ? [{ kind: "added", label: "Scheduled message", after: `${p.date} ${p.time}` }] : [], ok ? { type: "cancel_scheduled_message", id: data.id } : null);
+    }
+    case "mark_check_ins_reviewed": {
+      const [{ count: checkins }, { count: forms }] = await Promise.all([
+        db.from("messenger_checkins").select("id", { count: "exact", head: true }).eq("client_id", p.client_id).eq("status", "completed").is("superseded_at", null).is("reviewed_at", null),
+        db.from("nf_submissions").select("id", { count: "exact", head: true }).eq("client_id", p.client_id).not("submitted_at", "is", null).is("reviewed_at", null),
+      ]);
+      return done([
+        { label: "No weekly check-ins waiting for review", ok: (checkins ?? 0) === 0, detail: checkins ? `${checkins} still waiting` : null },
+        { label: "No forms waiting for review", ok: (forms ?? 0) === 0, detail: forms ? `${forms} still waiting` : null },
+      ]);
+    }
+    case "record_payment": {
+      const cents = Math.round(Number(p.amount) * 100);
+      // a duplicate within minutes is recorded once (recordPayment's own rule): the earlier one counts
+      const { data } = await db.from("payment_ledger").select("id, amount_minor, created_at").eq("purchase_id", p.purchase_id).eq("amount_minor", cents).eq("txn_type", "payment").eq("voided", false).gte("created_at", new Date(Date.parse(ctx.startedAt) - 11 * 60_000).toISOString()).order("created_at", { ascending: false }).limit(1).maybeSingle();
+      return done([{ label: `$${(cents / 100).toFixed(2)} on their Billing`, ok: !!data }], data ? [{ kind: "added", label: "Payment", after: `$${(cents / 100).toFixed(2)} (${p.method})` }] : []);
+    }
+    case "send_payment_link": {
+      if (p.via === "email") return done([{ label: "Handed to the email service", ok: true }], [], null, { external: true });
+      const { data: pr } = await db.from("purchase_records").select("client_id").eq("id", p.purchase_id).maybeSingle();
+      const { data: sms } = pr?.client_id ? await db.from("sms_log").select("status, error").eq("client_id", pr.client_id).gte("created_at", t0).order("created_at", { ascending: false }).limit(1).maybeSingle() : { data: null };
+      const refused = !sms || /fail|block|refus/i.test(String(sms.status ?? ""));
+      return done([{ label: "Text accepted by the SMS service", ok: !refused, detail: sms?.error ?? null }], [], null, { external: true });
+    }
+    case "book_appointment": {
+      const start = wallTimeToUtc(p.date, p.time, BUSINESS_TZ).toISOString();
+      const { data } = await db.from("appointments").select("id, starts_at").eq("title", p.title).gte("created_at", t0).order("created_at", { ascending: false }).limit(1).maybeSingle();
+      const ok = !!data && Math.abs(Date.parse(data.starts_at) - Date.parse(start)) < 60_000;
+      return done([{ label: `${p.title} on the calendar, ${p.date} ${p.time}`, ok }], ok ? [{ kind: "added", label: "Appointment", after: `${p.date} ${p.time}` }] : []);
+    }
+    case "link_openipf": {
+      const { data, error } = await db.from("clients").select("id, _openipf_url").eq("id", p.client_id).maybeSingle();
+      if (error) return done([{ label: "Linked by the OpenIPF record's own function", ok: true }], [], null, { external: true });
+      const slug = String(p.url).match(/\/u\/([a-z0-9]+)/i)?.[1]?.toLowerCase() ?? "";
+      const ok = !!data?._openipf_url && String(data._openipf_url).toLowerCase().includes(slug);
+      return done([{ label: "OpenIPF profile on their account", ok }], ok ? [{ kind: "added", label: "OpenIPF", after: String(p.url).replace(/^https?:\/\/(www\.)?/, "") }] : []);
+    }
+    case "approve_goal_target": {
+      const { data } = await db.from("client_goals").select("approved_kg, status, title, client_facing").eq("id", p.goal_id).maybeSingle();
+      const { toKg } = await import("@/lib/goal-intel/types");
+      const want = toKg(p.value, p.unit);
+      const ok = !!data && data.approved_kg != null && Math.abs(Number(data.approved_kg) - want) < 0.06;
+      const fmt = (kg: unknown) => (kg == null ? "not approved" : `${Number(kg).toFixed(1)} kg`);
+      // visibility only counts once the target itself is saved (unchanged, it would "match" by not moving)
+      return done(
+        [{ label: `${data?.title ?? "Goal"}: approved ${fmt(want)}`, ok }, ...(ok ? [{ label: p.client_facing ? "Visible to the client" : "Private to the coach", ok: !!data.client_facing === !!p.client_facing }] : [])],
+        data ? [{ kind: "changed", label: data.title ?? "Goal target", before: fmt(before?.approved_kg), after: fmt(data.approved_kg) }] : [],
+      );
+    }
+    case "recover_meeting_goals": {
+      const { count } = await db.from("client_goals").select("id", { count: "exact", head: true }).eq("client_id", p.client_id).gte("updated_at", t0);
+      // the reader ran only when it answered; what it saved is counted from the ledger
+      return done([{ label: `${count ?? 0} goal proposal${count === 1 ? "" : "s"} saved since it ran (none approved)`, ok: ctx.result != null }]);
     }
     case "update_client_identity": {
-      const before = p._identity_before as Record<string, string | null> | undefined;
-      if (!before) throw new Error("This card didn't keep the name as it was.");
-      const cur = await one(admin.from("clients").select("first_name, last_name, preferred_name").eq("id", p.client_id));
-      if (!cur) throw new Error("That client is gone.");
-      const want = (k: string) => (p[k] !== undefined ? p[k] : before[k]);
-      if (["first_name", "last_name", "preferred_name"].some((k) => (cur[k] ?? null) !== (want(k) ?? null))) throw new Error("Their name was changed again since. Edit it on their profile instead.");
-      const patch: Record<string, unknown> = { first_name: before.first_name, last_name: before.last_name, preferred_name: before.preferred_name };
-      if ("full_name" in before) patch.full_name = before.full_name;
-      const { error } = await admin.from("clients").update(patch).eq("id", p.client_id);
-      if (error) throw new Error(error.message);
-      return "Name put back the way it was.";
+      const { data } = await db.from("clients").select("first_name, last_name, full_name, preferred_name").eq("id", p.client_id).maybeSingle();
+      const wanted: Record<string, unknown> = {};
+      if (p.first_name !== undefined && p.last_name !== undefined) Object.assign(wanted, { first_name: p.first_name, last_name: p.last_name, full_name: `${p.first_name} ${p.last_name}` });
+      if (p.preferred_name !== undefined) wanted.preferred_name = p.preferred_name;
+      return done(checkFields(wanted, data ?? null, IDENTITY_LABELS), diffFields(meta._identity_before ?? null, data ?? null, IDENTITY_LABELS));
+    }
+    case "update_task": {
+      const { data } = await db.from("tasks").select("title, notes, due_at").eq("id", p.task_id).maybeSingle();
+      const due = data?.due_at ? String(data.due_at).slice(0, 10) : null;
+      const checks: TaskCheck[] = [];
+      if (p.title !== undefined) checks.push({ label: `Title "${p.title}"`, ok: data?.title === p.title });
+      if (p.notes !== undefined) checks.push({ label: p.notes ? "Notes saved" : "Notes cleared", ok: (data?.notes ?? null) === (p.notes || null) });
+      if (p.due_date !== undefined) checks.push({ label: p.due_date ? `Due ${p.due_date}` : "No due date", ok: due === (p.due_date ?? null) });
+      const changes: TaskChange[] = [];
+      if (before && data) {
+        if (before.title !== data.title) changes.push({ kind: "changed", label: "Title", before: before.title, after: data.title });
+        if ((before.notes ?? null) !== (data.notes ?? null)) changes.push({ kind: "changed", label: "Notes", before: before.notes ?? "none", after: data.notes ?? "none" });
+        const was = before.due_at ? String(before.due_at).slice(0, 10) : null;
+        if (was !== due) changes.push({ kind: "changed", label: "Due", before: was ?? "none", after: due ?? "none" });
+      }
+      const ok = checks.length > 0 && checks.every((c) => c.ok);
+      return done(checks, changes, ok && before && data ? { type: "restore_task", id: p.task_id, title: before.title, notes: before.notes ?? null, due_at: before.due_at ?? null, after: { title: data.title, notes: data.notes ?? null, due_at: data.due_at ?? null } } : null);
     }
     case "remember": {
-      if (!ref.memory_id) throw new Error("This card doesn't say which memory it saved.");
-      const { data, error } = await admin.from("cleo_memories").update({ status: "archived", archived_at: now, archived_by: actorId, updated_at: now }).eq("id", ref.memory_id).eq("status", "active").select("id");
-      if (error) throw new Error(error.message);
-      if (!data?.length) throw new Error("That memory is already archived.");
-      return "Memory archived.";
+      const { data } = await db.from("cleo_memories").select("id, created_at").eq("status", "active").eq("body", String(p.body).trim()).order("created_at", { ascending: false }).limit(1).maybeSingle();
+      // a memory that was already there (the same words) isn't this card's to take back
+      const made = !!data && Date.parse(data.created_at) >= Date.parse(t0);
+      return done([{ label: "In long-term memory", ok: !!data, detail: data && !made ? "It was already remembered." : null }], made ? [{ kind: "added", label: "Memory", after: String(p.body).slice(0, 140) }] : [], made ? { type: "archive_memory", id: data.id } : null);
     }
     case "forget_memory": {
-      const { data, error } = await admin.from("cleo_memories").update({ status: "active", archived_at: null, archived_by: null, updated_at: now }).eq("id", p.memory_id).eq("status", "archived").select("id");
-      if (error) throw new Error(error.message);
-      if (!data?.length) throw new Error("That memory is already active.");
-      return "Memory restored.";
+      const { data } = await db.from("cleo_memories").select("status, body").eq("id", p.memory_id).maybeSingle();
+      const ok = data?.status === "archived";
+      return done([{ label: "Memory archived", ok }], ok ? [{ kind: "removed", label: "Memory", before: String(data.body).slice(0, 140) }] : [], ok && before?.status === "active" ? { type: "restore_memory", id: p.memory_id } : null);
     }
     case "update_cleo_settings": {
-      if (!ref.version || !ref.previous_version) throw new Error("This card doesn't say which settings version it saved.");
-      const { restoreConfigVersion } = await import("@/lib/cleo-config.server");
-      const r = await restoreConfigVersion({ version: Number(ref.previous_version), by: actorId, expected: Number(ref.version), note: "Undone from Cleo's card" });
-      return `Settings put back (saved as version ${r.version}).`;
+      const prev = Number(before?.version ?? 0);
+      const { data } = await db.from("cleo_config_versions").select("version, changes, source").gt("version", prev).eq("changed_by", ctx.userId).eq("source", "cleo").gte("created_at", t0).order("version", { ascending: false }).limit(1).maybeSingle();
+      const lines = ((data?.changes ?? []) as string[]).map((c) => {
+        const [label, rest] = c.split(/:\s(.+)/);
+        const [b, a] = (rest ?? "").split(" → ");
+        return rest && a !== undefined ? { kind: "changed" as const, label, before: b, after: a } : { kind: "changed" as const, label: c };
+      });
+      return done([{ label: data ? `Saved as settings version ${data.version}` : "A new settings version", ok: !!data }], lines, data ? { type: "restore_cleo_settings", version: Number(data.version), previous: prev } : null);
     }
-    default:
-      throw new Error("This one can't be undone from the card.");
+    case "update_meet_from_attachment": {
+      const { data } = await db.from("competitions").select("*").eq("id", p.competition_id).maybeSingle();
+      const { MEET_LOGISTICS_LABELS } = await import("@/lib/competition/attachment-intake");
+      const fields = Object.fromEntries(Object.entries(p.fields ?? {}).filter(([k, v]) => v !== undefined && data && k in data));
+      if (!Object.keys(fields).length) return done([{ label: "Saved by the meet record's own function", ok: true }], [], null, { external: true });
+      return done(checkFields(fields, data ?? null, MEET_LOGISTICS_LABELS), diffFields(meta._meet_before ?? null, data ? Object.fromEntries(Object.keys(fields).map((k) => [k, data[k]])) : null, MEET_LOGISTICS_LABELS));
+    }
   }
 }

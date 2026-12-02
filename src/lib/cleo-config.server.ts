@@ -10,7 +10,7 @@
  * Server only.
  */
 import { CLEO_ACTION_INFO, CLEO_ACTION_KINDS, isCleoActionKind } from "@/lib/cleo-actions";
-import { AUTO_RUN_ELIGIBLE } from "@/lib/cleo-action-meta";
+import { RUN_NOW_KINDS } from "@/lib/cleo-action-meta";
 import { DEFAULT_CLEO_CONFIG, describeConfigChanges, normalizeCleoConfig, sanitizeKinds, type CleoConfig, type CleoMemoryLine } from "@/lib/cleo-config";
 
 async function service(): Promise<any> {
@@ -32,7 +32,7 @@ export async function assertCleoAdmin(ctx: { supabase: any; userId: string }): P
 export const kindTitle = (k: string) => (isCleoActionKind(k) ? CLEO_ACTION_INFO[k].title : k);
 
 export function cleanConfig(raw: unknown): CleoConfig {
-  return sanitizeKinds(normalizeCleoConfig(raw), CLEO_ACTION_KINDS, AUTO_RUN_ELIGIBLE);
+  return sanitizeKinds(normalizeCleoConfig(raw), CLEO_ACTION_KINDS, RUN_NOW_KINDS);
 }
 
 export type StoredConfig = { config: CleoConfig; version: number; updatedAt: string | null; updatedBy: string | null; migrated: boolean };
@@ -164,7 +164,7 @@ export async function addMemory(input: { body: string; kind: string; source: "ad
   if (dupe?.[0]) return dupe[0] as CleoMemory;
   const { data, error } = await admin
     .from("cleo_memories")
-    .insert({ body, kind: input.kind, source: input.source, created_by: input.by, cleo_action_id: input.actionId ?? null })
+    .insert({ body, kind: input.kind, status: "active", source: input.source, created_by: input.by, cleo_action_id: input.actionId ?? null })
     .select("*")
     .single();
   if (error) throw new Error(missingTable(error) ? NOT_MIGRATED : error.message);

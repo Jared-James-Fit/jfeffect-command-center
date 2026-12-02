@@ -14,6 +14,8 @@ import { meetIntakeParams } from "@/lib/competition/attachment-intake";
 import type { Permission } from "@/lib/permissions";
 import { WEEKDAYS, rxSchema } from "@/lib/cleo-program";
 import { cleoSelfEditSchema } from "@/lib/cleo-config";
+import type { ActionRisk } from "@/lib/cleo-risk";
+import type { TaskChange, TaskStep, TaskVerification } from "@/lib/tasks/task-model";
 
 /** Stored on a card (cleo_actions.permission); older cards say "admin" or a role permission. */
 export type ActionPermission = ActionNeed | Permission | "admin";
@@ -366,10 +368,27 @@ export function notAllowedReason(kind: CleoActionKind, ownerName: string): strin
   }
 }
 
-export type CleoActionStatus = "proposed" | "cancelled" | "awaiting_approval" | "declined" | "running" | "done" | "failed";
+export type CleoActionStatus = "proposed" | "cancelled" | "awaiting_approval" | "declined" | "running" | "done" | "partial" | "failed";
 
 /** A card as the chat shows it. */
 export type CleoActionView = {
+  /** How careful it has to be (cleo-risk.ts): a sensitive card asks twice. */
+  risk: ActionRisk;
+  /** It ran on the person's say-so in the chat, without a tap. */
+  autoRun: boolean;
+  /** Where it is while it runs: real steps from the server, never a timer. */
+  steps: TaskStep[] | null;
+  startedAt: string | null;
+  doneAt: string | null;
+  /** The measured usual length of this kind of task (null with too few runs to say). */
+  typicalMs: number | null;
+  /** What it changed, before → after, from reading the database back. */
+  changes: TaskChange[] | null;
+  /** What reading the database back found. */
+  verification: TaskVerification | null;
+  /** A change that isn't a program version, taken back from the card. */
+  canUndo: boolean;
+  undoneAt: string | null;
   id: string;
   messageId: string | null;
   kind: CleoActionKind;
@@ -387,20 +406,6 @@ export type CleoActionView = {
   link: { href: string; label: string } | null;
   /** Done program/nutrition changes: the restore point in program history. */
   undo: { versionId: string; undone: boolean } | null;
-  /** When it started running and when it finished (ISO), for the card's timeline. */
-  startedAt?: string | null;
-  doneAt?: string | null;
-  /** The database read back after it ran: true matched, false didn't, null not checkable. */
-  verified?: boolean | null;
-  verification?: string | null;
-  /** Before → after, in words. */
-  changes?: Array<{ label: string; before: string | null; after: string | null }>;
-  /** A direct undo (not program history) is available, and whether it was used. */
-  directUndo?: { available: boolean; undoneAt: string | null; result: string | null } | null;
-  /** It ran without a tap (a low-risk kind the admin allowed). */
-  autoRun?: boolean;
-  /** About how long running it takes, for the running state. */
-  estimateMs?: number;
 };
 
 /** Proposals go stale: the books, the calendar and the thread move on. */
@@ -419,6 +424,7 @@ export function statusLabel(status: CleoActionStatus, ownerName: string): string
     case "declined": return `${ownerName} said no`;
     case "running": return "Working on it…";
     case "done": return "Done";
+    case "partial": return "Partly done";
     case "failed": return "Didn't work";
   }
 }
