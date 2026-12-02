@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { addDays, addMonths, endOfMonth, endOfWeek, format, isSameMonth, parseISO, startOfMonth, startOfWeek } from "date-fns";
@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { WorkoutStatusMark } from "@/components/workouts/workout-status-mark";
 import { buildScheduleChips } from "@/lib/schedule-calendar-chips";
 import { coachMark, coachStatus, STATUS_WORD, workoutName } from "@/lib/coach-schedule";
-import { blockCoverEnd, blockCoverStart, formatRange, todayISO, type ScheduleBlock } from "@/lib/block-schedule-model";
+import { addDaysISO, blockCoverEnd, blockCoverStart, formatRange, todayISO, type ScheduleBlock } from "@/lib/block-schedule-model";
 import { useClientTrainingSchedule } from "@/lib/use-client-training-schedule";
 import { getClientSchedule } from "@/lib/schedule-bulk.functions";
 import { colorClass, resolveBlockType } from "@/lib/block-types";
@@ -34,14 +34,15 @@ export function TrainingDateCalendar({ clientId, selected, onSelect, editing, on
   const { library } = useBlockTypeLibrary();
   const today = todayISO();
   const [month, setMonth] = useState(() => startOfMonth(parseISO(selected || today)));
+  useEffect(() => { if (selected) setMonth(startOfMonth(parseISO(selected))); }, [selected]);
   const data = schedule.data as any;
   const blocks = (roadmap.data?.blocks ?? []).filter(b => b.id === editing?.blockId || (b.client_visible !== false && b.status_derived !== "Draft" && b.status_derived !== "Archived"));
-  const preps = new Map((roadmap.data?.preps ?? []).map((p: any) => [p.id, p.title as string]));
+  const preps = new Map<string, string>((roadmap.data?.preps ?? []).map((p: any) => [p.id, p.title ?? "Training program"] as [string, string]));
   const spans = blocks.flatMap(b => {
     const start = blockCoverStart(b), end = blockCoverEnd(b);
     return start && end ? [{ block: b, start, end, color: colorClass(resolveBlockType(b, library).type) }] : [];
   });
-  const blockLabel = (b: ScheduleBlock) => preps.get(b.prep_id) || "Training program";
+  const blockLabel = (b: ScheduleBlock) => preps.get(b.prep_id ?? "") || "Training program";
   const byDate = useMemo(() => {
     const days = new Map<string, any>((data?.days ?? []).map((d: any) => [d.id, d]));
     const weeks = new Map<string, any>((data?.weeks ?? []).map((w: any) => [w.id, w]));
@@ -67,6 +68,8 @@ export function TrainingDateCalendar({ clientId, selected, onSelect, editing, on
   const selectedWorkouts = (byDate.get(selected) ?? []).filter(w => blocks.some(b => b.id === w.blockId));
   const selectedSpans = spans.filter(b => b.start <= selected && selected <= b.end);
   const overlap = editing?.start && editing?.end ? spans.filter(s => s.block.id !== editing.blockId && s.start <= editing.end && s.end >= editing.start) : [];
+  const prior = editing ? spans.filter(s => s.block.id !== editing.blockId && s.end < editing.start).sort((a, b) => b.end.localeCompare(a.end))[0] : null;
+  const nextStart = prior ? addDaysISO(prior.end, 1) : null;
   const isLoading = schedule.isLoading || roadmap.isLoading;
   const failed = schedule.isError || roadmap.isError;
 
@@ -117,12 +120,13 @@ export function TrainingDateCalendar({ clientId, selected, onSelect, editing, on
         const b = blocks.find(b => b.id === w.blockId);
         return <div key={w.instanceId ?? w.dayId} className="flex items-center gap-2 rounded-md bg-muted/30 px-2 py-1.5">
           <WorkoutStatusMark mark={coachMark(w.status)} />
-          <span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium">{w.name}</span><span className="block truncate text-[10px] text-muted-foreground">{b?.name ?? "Block"}{w.week != null ? " · Week " + w.week : ""}{STATUS_WORD[w.status] ? " · " + STATUS_WORD[w.status] : ""}</span></span>
+          <span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium">{w.name}</span><span className="block truncate text-[10px] text-muted-foreground">{b ? blockLabel(b) + " · " + (b.name ?? "Block") : "Block"}{w.week != null ? " · Week " + w.week : ""}{STATUS_WORD[w.status] ? " · " + STATUS_WORD[w.status] : ""}</span></span>
           {onMove && w.status !== "done" && <Button type="button" size="sm" variant="ghost" className="h-8 px-2 text-xs" onClick={() => onMove(w)}>Move</Button>}
         </div>;
       })}
     </div>
-    {editing && <p className="text-[11px] text-muted-foreground">Coloured bars show saved block coverage; outlined days show the proposed block range. Workout marks show actual scheduled dates.</p>}
+    {editing && <p className="text-[11px] text-muted-foreground">Block colours show saved coverage; outlines show the proposed range. Workout marks are actual scheduled dates.</p>}
+    {nextStart && editing && nextStart !== editing.start && <button type="button" className="text-left text-xs font-medium text-primary hover:underline" onClick={() => onSelect(nextStart)}>Previous block ends {format(parseISO(prior!.end), "MMM d")} · Select {format(parseISO(nextStart), "MMM d")} as the next available start</button>}
     {overlap.length > 0 && <p role="alert" className="text-xs text-warning">Proposed dates overlap {overlap.map(s => s.block.name ?? "another block").join(", ")}.</p>}
   </div>;
 }

@@ -166,7 +166,7 @@ export function ScheduleManagerShell({ clientId, mode }: ScheduleManagerShellPro
                 ))}
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
-                <Button size="sm" variant="outline" className="h-10 gap-1 px-3" onClick={() => setAddOpen(true)} aria-label="Add a workout">
+                <Button size="sm" variant="outline" className="h-10 gap-1 px-3" onClick={() => { setAddDate(null); setAddOpen(true); }} aria-label="Add a workout">
                   <Plus className="h-4 w-4" /> <span className="hidden sm:inline">Add workout</span>
                 </Button>
                 <DropdownMenu>

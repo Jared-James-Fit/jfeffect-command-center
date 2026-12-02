@@ -773,8 +773,8 @@ export function ChangeBlockDatesDialog({
 }) {
   const setSchedule = useServerFn(setBlockScheduleFn);
   const [start, setStart] = useState(initialStart ?? block.start_date ?? todayISO());
-  const [end, setEnd] = useState(block.effective_end ?? "");
-  const [endTouched, setEndTouched] = useState(false);
+  const [end, setEnd] = useState(block.end_date ?? block.effective_end ?? "");
+  const [endTouched, setEndTouched] = useState(!!block.end_date && !initialStart);
   const [shift, setShift] = useState(true);
   const [busy, setBusy] = useState(false);
 
@@ -789,7 +789,7 @@ export function ChangeBlockDatesDialog({
     invalidateScheduleQueries(qc, { clientId });
     void qc.invalidateQueries({ queryKey: clientTrainingScheduleKey(clientId) });
   };
-  const chooseStart = (date: string) => { setStart(date); if (!endTouched) setEnd(""); };
+  const chooseStart = (date: string) => { if (date !== start) { setEndTouched(false); setEnd(""); } setStart(date); };
 
   return (<>
     <Dialog open={open && !addDate && !moveTarget} onOpenChange={onOpenChange}>
@@ -870,7 +870,7 @@ export function ChangeBlockDatesDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
-    {addDate && <ScheduleWorkoutSheet open clientId={clientId} initialDate={parseISO(addDate)} onOpenChange={v => { if (!v) { setAddDate(null); refreshCalendar(); } }} />}
+    {addDate && <ScheduleWorkoutSheet key={addDate} open clientId={clientId} initialDate={parseISO(addDate)} onOpenChange={v => { if (!v) { setAddDate(null); refreshCalendar(); } }} />}
     {moveTarget && <MoveWorkoutSheet open dayId={moveTarget.dayId} scheduledWorkoutId={moveTarget.instanceId} clientId={clientId} coachControls currentScheduledDate={parseISO(moveTarget.date)} onOpenChange={v => { if (!v) { setMoveTarget(null); refreshCalendar(); } }} />}
   </>);
 }

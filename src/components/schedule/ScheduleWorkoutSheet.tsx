@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useNavigate } from "@tanstack/react-router";
 import { getClientSchedule } from "@/lib/schedule-bulk.functions";
+import { useClientTrainingSchedule } from "@/lib/use-client-training-schedule";
+import { blockCoverStart, blockCoverEnd } from "@/lib/block-schedule-model";
 import { focusBlockEditorWeek } from "@/lib/block-editor-focus";
 import { AddExtraDayDialog } from "@/components/add-extra-day-dialog";
 import { TrainingDateCalendar } from "./TrainingDateCalendar";
@@ -84,18 +86,20 @@ export function ScheduleWorkoutSheet({
   const [selectedDayIds, setSelectedDayIds] = useState<string[]>([]);
   const [time, setTime] = useState<string>("");
   const [search, setSearch] = useState("");
+  const initialISO = initialDate ? toYMD(initialDate) : null;
+  const roadmap = useClientTrainingSchedule(open ? clientId : "");
 
   useEffect(() => {
     if (!open) return;
-    setStep(initialDate ? "block" : "date");
-    setDate(initialDate ?? new Date());
+    setStep(initialISO ? "block" : "date");
+    setDate(initialISO ? parseISO(initialISO) : new Date());
     setCreateWeek(null);
     setWeekChoice("");
     setBlockId(null);
     setSelectedDayIds([]);
     setTime("");
     setSearch("");
-  }, [open, initialDate]);
+  }, [open, initialISO]);
 
   const blocksQ = useQuery({
     queryKey: ["schedulable-workouts", clientId],
@@ -117,7 +121,10 @@ export function ScheduleWorkoutSheet({
       }),
   });
 
-  const blocks = blocksQ.data?.blocks ?? [];
+  const iso = date ? toYMD(date) : "";
+  const visibleBlocks = new Map((roadmap.data?.blocks ?? []).filter(b => b.client_visible !== false && !b.archived && ["Active", "Upcoming"].includes(b.status_derived)).map(b => [b.id, b]));
+  const coversDate = (id: string) => { const b = visibleBlocks.get(id); const start = b && blockCoverStart(b); const end = b && blockCoverEnd(b); return !!start && !!end && start <= iso && iso <= end; };
+  const blocks = (blocksQ.data?.blocks ?? []).filter((b: any) => visibleBlocks.has(b.id)).sort((a: any, b: any) => Number(coversDate(b.id)) - Number(coversDate(a.id)));
   const selectedBlock = blocks.find((b: any) => b.id === blockId) ?? null;
   const eligibleWeeks = (scheduleData?.weeks ?? []).filter((w: any) => w.block_id === blockId);
   const placedIds = useMemo(() => new Set<string>([...(scheduleData?.scheduledInstances ?? []).map((i: any) => i.source_day_id), ...(scheduleData?.days ?? []).filter((d: any) => d.scheduled_date).map((d: any) => d.id), ...(scheduleData?.completions ?? []).filter((c: any) => c.completed_at || c.started_at || c.in_progress_at).map((c: any) => c.day_id)]), [scheduleData]);
@@ -158,6 +165,7 @@ export function ScheduleWorkoutSheet({
   });
 
   const toggleDay = (id: string) => {
+    if (placedIds.has(id)) return;
     setSelectedDayIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
     );
@@ -175,7 +183,8 @@ export function ScheduleWorkoutSheet({
     else if (step === "block") setStep("date");
   };
 
-  const existingCount = existingQ.data?.length ?? 0;
+  const existingCount = (existingQ.data?.length ?? 0) + (scheduleData?.days ?? []).filter((d: any) => d.scheduled_date === iso && !(scheduleData?.scheduledInstances ?? []).some((i: any) => i.source_day_id === d.id)).length;
+  const scheduleReady = clientSchedule.isSuccess && roadmap.isSuccess && blocksQ.isSuccess;
 
   return (
     <>
@@ -211,15 +220,17 @@ export function ScheduleWorkoutSheet({
 
           {step === "block" && (
             <div className="space-y-3">
-              <div className="text-sm font-medium">Choose a program / block</div>
-              {blocksQ.isLoading && (
+              <div className="text-sm font-medium">Choose a program / block · {date ? format(date, "EEE, MMM d") : ""}</div>
+              {existingCount > 0 && <p className="text-xs text-warning">{existingCount} workout(s) already scheduled on this date. Additional workouts will not replace them.</p>}
+              {(clientSchedule.isError || roadmap.isError || blocksQ.isError) && <p role="alert" className="text-xs text-destructive">Could not load the schedule. <button className="underline" onClick={() => { void clientSchedule.refetch(); void roadmap.refetch(); void blocksQ.refetch(); }}>Retry</button></p>}
+              {(blocksQ.isLoading || roadmap.isLoading || clientSchedule.isLoading) && (
                 <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
                   <Loader2 className="h-4 w-4 animate-spin" /> Loading assigned programs…
                 </div>
               )}
-              {!blocksQ.isLoading && !blocks.length && (
+              {scheduleReady && !blocks.length && (
                 <div className="rounded-md border border-border bg-secondary/40 p-4 text-sm text-muted-foreground">
-                  This client has no assigned programs yet.
+                  This client has no active or upcoming training block. Assign or create a block first.
                 </div>
               )}
               <div className="space-y-2">
@@ -228,8 +239,11 @@ export function ScheduleWorkoutSheet({
                     key={b.id}
                     onClick={() => {
                       setBlockId(b.id);
+                      setSelectedDayIds([]);
+                      setSearch("");
                       setStep("workouts");
                     }}
+                    disabled={!scheduleReady}
                     className={`w-full text-left rounded-lg border p-3 transition ${
                       blockId === b.id
                         ? "border-primary bg-primary/10"
@@ -245,7 +259,8 @@ export function ScheduleWorkoutSheet({
                       )}
                     </div>
                     <div className="text-xs text-muted-foreground mt-1">
-                      {b.program_name ? `${b.program_name} · ` : ""}
+                      {(() => { const block = visibleBlocks.get(b.id); const program = roadmap.data?.preps.find((p: any) => p.id === block?.prep_id); return program?.title ? `${program.title} · ` : ""; })()}
+                      {coversDate(b.id) ? "Covers selected date · " : ""}
                       {b.days?.length ?? 0} workouts
                     </div>
                   </button>
@@ -257,7 +272,7 @@ export function ScheduleWorkoutSheet({
           {step === "workouts" && selectedBlock && (
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2"><div className="text-sm font-medium">Choose unscheduled workout(s)</div>
-                <Button type="button" size="sm" variant="outline" onClick={() => {
+                <Button type="button" size="sm" variant="outline" disabled={!scheduleReady || !eligibleWeeks.length} onClick={() => {
                   const iso = date ? toYMD(date) : "";
                   const exact = eligibleWeeks.find((w: any) => w.start_date && w.end_date && w.start_date <= iso && iso <= w.end_date);
                   setWeekChoice(exact?.id ?? (eligibleWeeks.length === 1 ? eligibleWeeks[0].id : ""));
@@ -432,7 +447,7 @@ export function ScheduleWorkoutSheet({
             <Button
               className="flex-1"
               onClick={() => scheduleMutation.mutate()}
-              disabled={scheduleMutation.isPending || !selectedDayIds.length}
+              disabled={scheduleMutation.isPending || !scheduleReady || !selectedDayIds.length || selectedDayIds.some(id => placedIds.has(id))}
             >
               {scheduleMutation.isPending ? (
                 <Loader2 className="mr-1 h-4 w-4 animate-spin" />
