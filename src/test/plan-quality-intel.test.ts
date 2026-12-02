@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { CRITICAL_LOW, FOLLOW_CONCERN, finishQuality, isReviewAsk, MIN_JUDGED, OPPORTUNITY_BELOW, opportunitiesOf, optimizeAskFrom, SETTLE_DAYS, UNPROVEN_MAX, verdictOf, WEAK_SPOT, type QualityCategory, type QualityConcern } from "@/lib/plan-quality";
+import { CRITICAL_LOW, FOLLOW_CONCERN, finishQuality, compareQualityAfterApply, isReviewAsk, MIN_JUDGED, OPPORTUNITY_BELOW, opportunitiesOf, optimizeAskFrom, SETTLE_DAYS, UNPROVEN_MAX, verdictOf, WEAK_SPOT, type QualityCategory, type QualityConcern } from "@/lib/plan-quality";
 import { briefAsk, briefItems } from "@/components/plan-quality/plan-intelligence";
 import { scoreProgram, type ProgramQualityContext } from "@/lib/program-quality";
 import type { CheckExercise, CheckInput } from "@/lib/program-check";
@@ -642,5 +642,36 @@ describe("one way into Cleo per page, and it stays reachable", () => {
 
   it("a review that keeps the plan says so instead of asking the coach to reword it", () => {
     expect(read("src/components/nutrition/PlanAiChange.tsx")).toMatch(/isReviewAsk\(edit\.instructions\) \? "No changes: Cleo would keep the plan as it is\."/);
+  });
+});
+
+describe("verified optimization outcome", () => {
+  const make = (concerns: NonNullable<QualityCategory["concerns"]>) => finishQuality([
+    {...cat("selection", concerns.length ? 70 : 100), concerns}, cat("goal", 100), cat("dose", 100),
+  ], { what: "training program", points: 5, missing: [] });
+  const pain = {id: "warning:pain:shoulder", text: "Shoulder still loaded", severity: "significant" as const, reason: "safety" as const, ask: "Review pressing load"};
+  const equipment = {id: "warning:equipment", text: "Equipment mismatch", severity: "significant" as const, reason: "weak_spot" as const, ask: "Swap unavailable equipment"};
+  it("independently identifies same-category concerns and drafts only the checked issue", () => {
+    const q = make([pain, equipment]);
+    expect(briefItems(q).map(x => x.key)).toEqual(expect.arrayContaining(["concern:warning:pain:shoulder", "concern:warning:equipment"]));
+    const ask = briefAsk({ domain: "training", what: "training program", quality: q, nonce: 1 }, new Set(["concern:warning:equipment"]));
+    expect(ask).toContain("Swap unavailable equipment");
+    expect(ask).not.toContain("Review pressing load");
+  });
+  it("reports remaining and no-longer-flagged findings independently of score movement", () => {
+    const before = make([pain, equipment]);
+    const after = make([pain]);
+    const review = compareQualityAfterApply(before, after, true);
+    expect(review.checked).toBe(true);
+    expect(review.before).toBe(review.after);
+    expect(review.remaining.map(c => c.key)).toEqual([pain.id]);
+    expect(review.noLongerFlagged.map(c => c.key)).toEqual([equipment.id]);
+    expect(briefItems({...after, recentApply: review}).find(x => x.key === "concern:" + pain.id)?.repeated).toBe(true);
+  });
+  it("never claims a resolved issue after failed verification or incomplete reads", () => {
+    const before = make([pain, equipment]), after = make([]);
+    expect(compareQualityAfterApply(before, after, false).noLongerFlagged).toEqual([]);
+    expect(compareQualityAfterApply(before, null, true).checked).toBe(false);
+    expect(compareQualityAfterApply(before, {...after, missing: ["Equipment"]}, true).checked).toBe(false);
   });
 });
