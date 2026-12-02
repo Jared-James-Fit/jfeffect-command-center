@@ -38,7 +38,7 @@ import {
 import { useGroupPresence } from "@/hooks/use-group-presence";
 import { getChatSettings, DEFAULT_REACTION } from "@/lib/chat-settings";
 import { markRecent as markSoundRecent } from "@/lib/chat-sounds";
-import { mediaAttachment } from "@/lib/media/attachment";
+import { isPickedMedia, mediaAttachment } from "@/lib/media/attachment";
 import {
   AttachmentView, WaveformBars, useVoiceRecorder, type RecordedVoiceTake,
   attachIcon, fakePeaks, fmtDuration, fmtTime,
@@ -731,6 +731,9 @@ export function GroupMessageThread({
           const isEditing = editingId === m.id;
           // A reply to a story/post: its cover leads and the words sit under it (Instagram style).
           const replyCard = !m.deleted_at ? postReplyCard(m.attachments) : null;
+          // a GIF / sticker on its own sits on the thread, not in a coloured bubble (like Instagram)
+          const pickedOnly = !m.deleted_at && !replyCard && !(m.body ?? "").trim()
+            && (m.attachments ?? []).length > 0 && (m.attachments ?? []).every((a: any) => isPickedMedia(a));
           const isSelected = selectedIds.has(m.id);
           const canModify = mine && !isDeleted;
           const mem = m.sender_id ? memberById.get(m.sender_id) : undefined;
@@ -825,7 +828,7 @@ export function GroupMessageThread({
                     "group relative select-none touch-manipulation",
                     isEditing && "hidden",
                     "max-w-[80%] rounded-2xl text-sm transition-shadow",
-                    replyCard
+                    replyCard || pickedOnly
                       ? "text-foreground"
                       : mine
                       ? "bg-primary text-primary-foreground rounded-br-md px-3 py-2 shadow-sm"
@@ -926,7 +929,7 @@ export function GroupMessageThread({
 
                   <div className={cn(
                     "mt-1 flex items-center gap-2 text-[10px]",
-                    replyCard ? cn("px-1 text-muted-foreground", mine && "justify-end") : mine ? "text-primary-foreground/70" : "text-muted-foreground",
+                    replyCard || pickedOnly ? cn("px-1 text-muted-foreground", mine && "justify-end") : mine ? "text-primary-foreground/70" : "text-muted-foreground",
                   )}>
                     <span>{fmtTime(m.created_at)}</span>
                     {m.edited_at && !isDeleted && <span>· edited</span>}

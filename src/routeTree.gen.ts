@@ -64,6 +64,7 @@ import { Route as SignupJfRouteImport } from './routes/signup.jf'
 import { Route as AuthenticatedAdminIndexRouteImport } from './routes/_authenticated/admin/index'
 import { Route as AuthenticatedAdminAccessLogRouteImport } from './routes/_authenticated/admin/access-log'
 import { Route as AuthenticatedAdminAccountRouteImport } from './routes/_authenticated/admin/account'
+import { Route as AuthenticatedAdminActivityRouteImport } from './routes/_authenticated/admin/activity'
 import { Route as AuthenticatedAdminAppointmentsRouteImport } from './routes/_authenticated/admin/appointments'
 import { Route as AuthenticatedAdminAppsRouteImport } from './routes/_authenticated/admin/apps'
 import { Route as AuthenticatedAdminArchivesRouteImport } from './routes/_authenticated/admin/archives'
@@ -243,6 +244,7 @@ import { Route as AuthenticatedAdminSalesCoachingApplicationsRouteImport } from 
 import { Route as AuthenticatedAdminSalesMembershipRouteImport } from './routes/_authenticated/admin/sales.membership'
 import { Route as AuthenticatedAdminSettingsAiRouteImport } from './routes/_authenticated/admin/settings_.ai'
 import { Route as AuthenticatedAdminSettingsChatRouteImport } from './routes/_authenticated/admin/settings_.chat'
+import { Route as AuthenticatedAdminSettingsCleoRouteImport } from './routes/_authenticated/admin/settings_.cleo'
 import { Route as AuthenticatedAdminSettingsNutritionAutomationRouteImport } from './routes/_authenticated/admin/settings_.nutrition-automation'
 import { Route as AuthenticatedAdminSettingsSmsRouteImport } from './routes/_authenticated/admin/settings_.sms'
 import { Route as AuthenticatedAdminSettingsVelocityRouteImport } from './routes/_authenticated/admin/settings_.velocity'
@@ -630,6 +632,12 @@ const AuthenticatedAdminAccountRoute =
   AuthenticatedAdminAccountRouteImport.update({
     id: '/account',
     path: '/account',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
+const AuthenticatedAdminActivityRoute =
+  AuthenticatedAdminActivityRouteImport.update({
+    id: '/activity',
+    path: '/activity',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
 const AuthenticatedAdminAppointmentsRoute =
@@ -1682,6 +1690,12 @@ const AuthenticatedAdminSettingsChatRoute =
     path: '/settings/chat',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
+const AuthenticatedAdminSettingsCleoRoute =
+  AuthenticatedAdminSettingsCleoRouteImport.update({
+    id: '/settings_/cleo',
+    path: '/settings/cleo',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
 const AuthenticatedAdminSettingsNutritionAutomationRoute =
   AuthenticatedAdminSettingsNutritionAutomationRouteImport.update({
     id: '/settings_/nutrition-automation',
@@ -2387,6 +2401,7 @@ export interface FileRoutesByFullPath {
   '/coaching/': typeof CoachingIndexRoute
   '/admin/access-log': typeof AuthenticatedAdminAccessLogRoute
   '/admin/account': typeof AuthenticatedAdminAccountRoute
+  '/admin/activity': typeof AuthenticatedAdminActivityRoute
   '/admin/appointments': typeof AuthenticatedAdminAppointmentsRoute
   '/admin/apps': typeof AuthenticatedAdminAppsRoute
   '/admin/archives': typeof AuthenticatedAdminArchivesRoute
@@ -2555,6 +2570,7 @@ export interface FileRoutesByFullPath {
   '/admin/sales/membership': typeof AuthenticatedAdminSalesMembershipRoute
   '/admin/settings/ai': typeof AuthenticatedAdminSettingsAiRoute
   '/admin/settings/chat': typeof AuthenticatedAdminSettingsChatRoute
+  '/admin/settings/cleo': typeof AuthenticatedAdminSettingsCleoRoute
   '/admin/settings/nutrition-automation': typeof AuthenticatedAdminSettingsNutritionAutomationRoute
   '/admin/settings/sms': typeof AuthenticatedAdminSettingsSmsRoute
   '/admin/settings/velocity': typeof AuthenticatedAdminSettingsVelocityRoute
@@ -2728,6 +2744,7 @@ export interface FileRoutesByTo {
   '/coaching': typeof CoachingIndexRoute
   '/admin/access-log': typeof AuthenticatedAdminAccessLogRoute
   '/admin/account': typeof AuthenticatedAdminAccountRoute
+  '/admin/activity': typeof AuthenticatedAdminActivityRoute
   '/admin/appointments': typeof AuthenticatedAdminAppointmentsRoute
   '/admin/apps': typeof AuthenticatedAdminAppsRoute
   '/admin/archives': typeof AuthenticatedAdminArchivesRoute
@@ -2895,6 +2912,7 @@ export interface FileRoutesByTo {
   '/admin/sales/membership': typeof AuthenticatedAdminSalesMembershipRoute
   '/admin/settings/ai': typeof AuthenticatedAdminSettingsAiRoute
   '/admin/settings/chat': typeof AuthenticatedAdminSettingsChatRoute
+  '/admin/settings/cleo': typeof AuthenticatedAdminSettingsCleoRoute
   '/admin/settings/nutrition-automation': typeof AuthenticatedAdminSettingsNutritionAutomationRoute
   '/admin/settings/sms': typeof AuthenticatedAdminSettingsSmsRoute
   '/admin/settings/velocity': typeof AuthenticatedAdminSettingsVelocityRoute
@@ -3073,6 +3091,7 @@ export interface FileRoutesById {
   '/coaching/': typeof CoachingIndexRoute
   '/_authenticated/admin/access-log': typeof AuthenticatedAdminAccessLogRoute
   '/_authenticated/admin/account': typeof AuthenticatedAdminAccountRoute
+  '/_authenticated/admin/activity': typeof AuthenticatedAdminActivityRoute
   '/_authenticated/admin/appointments': typeof AuthenticatedAdminAppointmentsRoute
   '/_authenticated/admin/apps': typeof AuthenticatedAdminAppsRoute
   '/_authenticated/admin/archives': typeof AuthenticatedAdminArchivesRoute
@@ -3241,6 +3260,7 @@ export interface FileRoutesById {
   '/_authenticated/admin/sales/membership': typeof AuthenticatedAdminSalesMembershipRoute
   '/_authenticated/admin/settings_/ai': typeof AuthenticatedAdminSettingsAiRoute
   '/_authenticated/admin/settings_/chat': typeof AuthenticatedAdminSettingsChatRoute
+  '/_authenticated/admin/settings_/cleo': typeof AuthenticatedAdminSettingsCleoRoute
   '/_authenticated/admin/settings_/nutrition-automation': typeof AuthenticatedAdminSettingsNutritionAutomationRoute
   '/_authenticated/admin/settings_/sms': typeof AuthenticatedAdminSettingsSmsRoute
   '/_authenticated/admin/settings_/velocity': typeof AuthenticatedAdminSettingsVelocityRoute
@@ -3419,6 +3439,7 @@ export interface FileRouteTypes {
     | '/coaching/'
     | '/admin/access-log'
     | '/admin/account'
+    | '/admin/activity'
     | '/admin/appointments'
     | '/admin/apps'
     | '/admin/archives'
@@ -3587,6 +3608,7 @@ export interface FileRouteTypes {
     | '/admin/sales/membership'
     | '/admin/settings/ai'
     | '/admin/settings/chat'
+    | '/admin/settings/cleo'
     | '/admin/settings/nutrition-automation'
     | '/admin/settings/sms'
     | '/admin/settings/velocity'
@@ -3760,6 +3782,7 @@ export interface FileRouteTypes {
     | '/coaching'
     | '/admin/access-log'
     | '/admin/account'
+    | '/admin/activity'
     | '/admin/appointments'
     | '/admin/apps'
     | '/admin/archives'
@@ -3927,6 +3950,7 @@ export interface FileRouteTypes {
     | '/admin/sales/membership'
     | '/admin/settings/ai'
     | '/admin/settings/chat'
+    | '/admin/settings/cleo'
     | '/admin/settings/nutrition-automation'
     | '/admin/settings/sms'
     | '/admin/settings/velocity'
@@ -4104,6 +4128,7 @@ export interface FileRouteTypes {
     | '/coaching/'
     | '/_authenticated/admin/access-log'
     | '/_authenticated/admin/account'
+    | '/_authenticated/admin/activity'
     | '/_authenticated/admin/appointments'
     | '/_authenticated/admin/apps'
     | '/_authenticated/admin/archives'
@@ -4272,6 +4297,7 @@ export interface FileRouteTypes {
     | '/_authenticated/admin/sales/membership'
     | '/_authenticated/admin/settings_/ai'
     | '/_authenticated/admin/settings_/chat'
+    | '/_authenticated/admin/settings_/cleo'
     | '/_authenticated/admin/settings_/nutrition-automation'
     | '/_authenticated/admin/settings_/sms'
     | '/_authenticated/admin/settings_/velocity'
@@ -4906,6 +4932,13 @@ declare module '@tanstack/react-router' {
       path: '/account'
       fullPath: '/admin/account'
       preLoaderRoute: typeof AuthenticatedAdminAccountRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/activity': {
+      id: '/_authenticated/admin/activity'
+      path: '/activity'
+      fullPath: '/admin/activity'
+      preLoaderRoute: typeof AuthenticatedAdminActivityRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
     '/_authenticated/admin/appointments': {
@@ -6161,6 +6194,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminSettingsChatRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
+    '/_authenticated/admin/settings_/cleo': {
+      id: '/_authenticated/admin/settings_/cleo'
+      path: '/settings/cleo'
+      fullPath: '/admin/settings/cleo'
+      preLoaderRoute: typeof AuthenticatedAdminSettingsCleoRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
     '/_authenticated/admin/settings_/nutrition-automation': {
       id: '/_authenticated/admin/settings_/nutrition-automation'
       path: '/settings/nutrition-automation'
@@ -7088,6 +7128,7 @@ const AuthenticatedAdminClientsIdRouteWithChildren =
 interface AuthenticatedAdminRouteRouteChildren {
   AuthenticatedAdminAccessLogRoute: typeof AuthenticatedAdminAccessLogRoute
   AuthenticatedAdminAccountRoute: typeof AuthenticatedAdminAccountRoute
+  AuthenticatedAdminActivityRoute: typeof AuthenticatedAdminActivityRoute
   AuthenticatedAdminAppointmentsRoute: typeof AuthenticatedAdminAppointmentsRoute
   AuthenticatedAdminAppsRoute: typeof AuthenticatedAdminAppsRoute
   AuthenticatedAdminArchivesRoute: typeof AuthenticatedAdminArchivesRoute
@@ -7191,6 +7232,7 @@ interface AuthenticatedAdminRouteRouteChildren {
   AuthenticatedAdminSalesMembershipRoute: typeof AuthenticatedAdminSalesMembershipRoute
   AuthenticatedAdminSettingsAiRoute: typeof AuthenticatedAdminSettingsAiRoute
   AuthenticatedAdminSettingsChatRoute: typeof AuthenticatedAdminSettingsChatRoute
+  AuthenticatedAdminSettingsCleoRoute: typeof AuthenticatedAdminSettingsCleoRoute
   AuthenticatedAdminSettingsNutritionAutomationRoute: typeof AuthenticatedAdminSettingsNutritionAutomationRoute
   AuthenticatedAdminSettingsSmsRoute: typeof AuthenticatedAdminSettingsSmsRoute
   AuthenticatedAdminSettingsVelocityRoute: typeof AuthenticatedAdminSettingsVelocityRoute
@@ -7224,6 +7266,7 @@ const AuthenticatedAdminRouteRouteChildren: AuthenticatedAdminRouteRouteChildren
   {
     AuthenticatedAdminAccessLogRoute: AuthenticatedAdminAccessLogRoute,
     AuthenticatedAdminAccountRoute: AuthenticatedAdminAccountRoute,
+    AuthenticatedAdminActivityRoute: AuthenticatedAdminActivityRoute,
     AuthenticatedAdminAppointmentsRoute: AuthenticatedAdminAppointmentsRoute,
     AuthenticatedAdminAppsRoute: AuthenticatedAdminAppsRoute,
     AuthenticatedAdminArchivesRoute: AuthenticatedAdminArchivesRoute,
@@ -7364,6 +7407,7 @@ const AuthenticatedAdminRouteRouteChildren: AuthenticatedAdminRouteRouteChildren
       AuthenticatedAdminSalesMembershipRoute,
     AuthenticatedAdminSettingsAiRoute: AuthenticatedAdminSettingsAiRoute,
     AuthenticatedAdminSettingsChatRoute: AuthenticatedAdminSettingsChatRoute,
+    AuthenticatedAdminSettingsCleoRoute: AuthenticatedAdminSettingsCleoRoute,
     AuthenticatedAdminSettingsNutritionAutomationRoute:
       AuthenticatedAdminSettingsNutritionAutomationRoute,
     AuthenticatedAdminSettingsSmsRoute: AuthenticatedAdminSettingsSmsRoute,

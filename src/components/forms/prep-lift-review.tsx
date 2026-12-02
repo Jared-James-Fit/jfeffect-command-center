@@ -1,7 +1,8 @@
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Play, Video, Loader2 } from "lucide-react";
+import { Video } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { FormMediaStrip } from "@/components/forms/form-media";
+import { setLine, type MediaItem } from "@/lib/form-media";
 import { supabase } from "@/integrations/supabase/client";
 import { listAnswers, listFiles, getFileSignedUrl, type NfQuestion, type NfAnswer, type NfFile } from "@/lib/native-forms";
 import { groupLiftQuestions, liftQuestionMeta, finalPrepView } from "@/lib/lift-request-template";
@@ -50,22 +51,24 @@ async function openClip(clip: Clip, clientId: string) {
   query = set ? query.is("deleted_at", null) : query.neq("status", "Archived");
   const { data, error } = await query.maybeSingle();
   if (error || !data?.[column]) throw new Error("Video unavailable");
-  const result = await supabase.storage.from(set ? "message-attachments" : "lift-videos").createSignedUrl(data[column], 600);
+  const result = await supabase.storage.from(set ? "message-attachments" : "lift-videos").createSignedUrl(data[column], 60 * 60);
   if (result.error || !result.data?.signedUrl) throw new Error("Could not open video");
   return result.data.signedUrl;
 }
 
-function PrepVideo({ clip, clientId, label }: { clip: Clip; clientId: string; label: string }) {
-  const [playing, setPlaying] = useState(false);
-  const query = useQuery({ queryKey: ["prep-review-video", clientId, clip.id, clip.path ?? clip.ref], queryFn: () => openClip(clip, clientId), enabled: playing, staleTime: 5 * 60_000, retry: 1 });
-  if (playing && query.data && !query.isError) return <video className="max-h-[55vh] w-full rounded-lg bg-black" src={query.data} controls playsInline preload="metadata" aria-label={label} />;
-  return <div className="space-y-1">
-    <Button type="button" variant="outline" className="h-11 w-full justify-start" disabled={playing && query.isFetching} onClick={() => { if (playing) void query.refetch(); else setPlaying(true); }}>
-      {playing && query.isFetching ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Play className="mr-2 h-4 w-4" />}
-      {query.isError ? "Retry video" : "Watch lift video"}
-    </Button>
-    {query.isError && <p role="alert" className="text-xs text-destructive">Could not open this private video. Retry or check access.</p>}
-  </div>;
+/** A lift's clips as media items: the set's numbers, date and notes ride on each as its caption. */
+function liftMedia(lift: Lift, exercise: string, clientId: string): MediaItem[] {
+  const set = setLine(lift.weight, lift.unit, lift.reps, lift.rpe);
+  const lines = [lift.title, set, lift.date, lift.notes].filter(Boolean) as string[];
+  return lift.clips.map((clip, i) => ({
+    key: clip.id,
+    kind: "video" as const,
+    name: `${exercise} video ${i + 1}`,
+    source: clip.path
+      ? { bucket: "form-uploads", path: clip.path }
+      : { cacheKey: `${clientId}:${clip.ref}`, resolve: () => openClip(clip, clientId) },
+    caption: { title: exercise, lines },
+  }));
 }
 
 export function PrepLiftReview({ form, submissionId, clientId }: { form: FormMeta; submissionId: string; clientId: string }) {
@@ -103,8 +106,47 @@ export function PrepLiftReview({ form, submissionId, clientId }: { form: FormMet
           <div className="shrink-0 text-right"><p className="text-xs text-muted-foreground">Athlete RPE</p><p className="text-lg font-semibold tabular-nums">{lift.rpe ?? "—"}</p></div>
         </div>
         {lift.notes && <div className="rounded-lg bg-muted/40 p-2"><p className="text-xs font-medium text-muted-foreground">Athlete notes</p><p className="mt-1 whitespace-pre-wrap break-words text-sm">{lift.notes}</p></div>}
-        {lift.clips.length ? lift.clips.map((clip,i)=><PrepVideo key={clip.id} clip={clip} clientId={clientId} label={group.exercise+" "+lift.title+" video "+(i+1)} />) : <p className="flex items-center gap-2 text-xs text-muted-foreground"><Video className="h-4 w-4"/>No video attached</p>}
+        {lift.clips.length ? <FormMediaStrip items={liftMedia(lift, group.exercise, clientId)} /> : <p className="flex items-center gap-2 text-xs text-muted-foreground"><Video className="h-4 w-4"/>No video attached</p>}
       </article>)}
     </section>)}
   </div>;
+}
+
+/**
+ * The athlete's Final Prep Lift Review on their competition file: the response
+ * itself (read where it lives, never copied), the newest one sent for this meet
+ * or with no meet named, with every lift and its videos. Hidden when there's none.
+ */
+export function CompetitionPrepLifts({ clientId, competitionId }: { clientId: string; competitionId: string }) {
+  const query = useQuery({
+    queryKey: ["competition-prep-lifts", clientId, competitionId],
+    staleTime: 60_000,
+    queryFn: async () => {
+      const { data, error } = await db
+        .from("nf_submissions")
+        .select("id, submitted_at, competition_id, form:form_id(id, title, description, settings)")
+        .eq("client_id", clientId)
+        .neq("status", "in_progress")
+        .or(`competition_id.eq.${competitionId},competition_id.is.null`)
+        .order("submitted_at", { ascending: false, nullsFirst: false })
+        .limit(20);
+      if (error) throw error;
+      const rows = (data ?? []).filter((r: any) => r.form?.settings?.lift_request === true);
+      // this meet's response first, else the newest with no meet named
+      return rows.find((r: any) => r.competition_id === competitionId) ?? rows[0] ?? null;
+    },
+  });
+  const row = query.data as { id: string; submitted_at: string | null; form: FormMeta } | null | undefined;
+  if (!row) return null;
+  const day = row.submitted_at ? new Date(row.submitted_at).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : null;
+  return (
+    <details className="rounded-2xl border border-border px-4 py-3" data-competition-prep-lifts open>
+      <summary className="cursor-pointer text-[14px] font-medium">
+        {row.form.title}{day ? <span className="font-normal text-muted-foreground"> · sent {day}</span> : null}
+      </summary>
+      <div className="mt-3">
+        <PrepLiftReview form={row.form} submissionId={row.id} clientId={clientId} />
+      </div>
+    </details>
+  );
 }
