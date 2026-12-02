@@ -655,9 +655,13 @@ export function optimizeAskFrom(
   what: string,
   q: Pick<QualityScore, "opportunities" | "strengths" | "execution" | "connections"> & Partial<Pick<QualityScore, "concerns" | "settling" | "recovery" | "changes">>,
 ): string | null {
-  const concerns = (q.concerns ?? []).filter((c) => !q.opportunities.some((o) => o.key === c.category));
-  const main = q.opportunities.filter((o) => !o.optional);
-  const optional = q.opportunities.filter((o) => o.optional);
+  // Training safety and recovery concerns must lead the request even when a
+  // category already represents them. Generic dose targets are secondary.
+  const training = what === "training program";
+  const priority = training ? (q.concerns ?? []).filter(c => c.reason === "safety" || c.reason === "recovery") : [];
+  const concerns = (q.concerns ?? []).filter((c) => priority.includes(c) || !q.opportunities.some((o) => o.key === c.category));
+  const main = q.opportunities.filter((o) => !o.optional && !priority.some(c => c.category === o.key));
+  const optional = q.opportunities.filter((o) => o.optional && !priority.some(c => c.category === o.key));
   if (!main.length && !optional.length && !concerns.length) return null;
   const lines = [
     ...concerns.map((c) => `${c.text} (${(REASON_WORD[c.reason] || c.label).toLowerCase()}, needs looking at)`),
@@ -666,7 +670,11 @@ export function optimizeAskFrom(
   const list = lines.length ? ` What matters most for them, in order:\n${lines.map((l, i) => `${i + 1}. ${l}`).join("\n")}` : "";
   const opt = optional.length ? `\nOptional, only if clearly worth it for them: ${optional.slice(0, 3).map((o) => lower(o.title)).join("; ")}.` : "";
   const keep = q.strengths.length ? `\nKeep what's working: ${q.strengths.slice(0, 2).map(lower).join("; ")}.` : "";
-  const out = `Optimize the ${what}.${list}${opt}${keep}${contextLines({ execution: q.execution, connections: q.connections, settling: q.settling ?? null, recovery: q.recovery ?? null, changes: q.changes })}\n${KEEP_LINE} ${HOW_LINE}`;
+  const instruction = training && priority.length ? "Address the selected safety/recovery concern first, as a coordinated prescription adjustment where warranted. Low adherence or a recent change is context, not a reason to ignore safety. Review related competition lifts, indirect loading, frequency, RPE, weekly sets and recovery spacing. Do not increase generic dose targets to chase a score. Name exact affected upcoming workouts, review criteria, and what to keep. If evidence cannot support a safe adjustment, state why and ask the minimum necessary question. Do not substitute unrelated accessory tidying for this review." : KEEP_LINE;
+  const context = contextLines({ execution: q.execution, connections: q.connections, settling: q.settling ?? null, recovery: q.recovery ?? null, changes: q.changes });
+  const out = training && priority.length
+    ? `Optimize the ${what}.\n${instruction} ${HOW_LINE}${list}${opt}${keep}${context}`
+    : `Optimize the ${what}.${list}${opt}${keep}${context}\n${instruction} ${HOW_LINE}`;
   return out.length > 1900 ? `${out.slice(0, 1898)}…` : out;
 }
 
