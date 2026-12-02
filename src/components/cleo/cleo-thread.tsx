@@ -20,7 +20,7 @@ import { extractLinks } from "@/lib/summer-voice-text";
 import { CleoText, plainText } from "./cleo-text";
 import { isOpenTurn, type CleoMsg } from "./use-cleo-conversation";
 import { MessageAttachments } from "@/components/admin/books/cleo-attachments-ui";
-import { CleoActionCard } from "@/components/admin/books/cleo-action-card";
+import { CleoActionCard, CleoPlanBar } from "@/components/admin/books/cleo-action-card";
 import type { CleoActionView } from "@/lib/cleo-actions";
 
 const NEAR_BOTTOM_PX = 96;
@@ -310,6 +310,7 @@ export function CleoThread({
                   )}
                   {cards.length > 0 && (
                     <div className="mt-2.5 space-y-2">
+                      <CleoPlanBar actions={cards} />
                       {cards.map((a) => (
                         <CleoActionCard key={a.id} action={a} ownerName={ownerName} onOpen={(h) => onLink(h, true)} />
                       ))}

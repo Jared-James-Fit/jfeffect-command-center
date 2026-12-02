@@ -23,6 +23,8 @@ import { toast } from "sonner";
 import { Check, ChevronDown, Maximize2, Menu, Minimize2, MoreHorizontal, SlidersHorizontal, SquarePen, User, Users, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
+import { getCleoBriefingFn } from "@/lib/cleo-control.functions";
+import type { BriefingItem } from "@/lib/cleo-briefing";
 import { useIsMobileNow } from "@/hooks/use-mobile";
 import { useVisualViewportBox } from "@/hooks/use-touch-viewport";
 import { CleoMark } from "@/components/summer/cleo-mark";
@@ -105,7 +107,7 @@ function clientStarters(first: string, section: string | null): string[] {
 
 export function CleoPanel() {
   const qc = useQueryClient();
-  const { user } = useAuth();
+  const { user, accountRole } = useAuth();
   const userId = user?.id ?? null;
   const phone = useIsMobileNow();
   const pathname = useRouterState({ select: (r) => r.location.pathname });
@@ -150,6 +152,15 @@ export function CleoPanel() {
   });
   const tone = summerTone(persona?.tone);
   const cleoActions = useCleoActions(open);
+  // "Worth a look" on an empty conversation, by the admin's Proactive switches.
+  const briefingFn = useServerFn(getCleoBriefingFn);
+  const { data: briefingData } = useQuery({
+    queryKey: ["cleo-briefing"],
+    queryFn: () => briefingFn() as Promise<{ items: BriefingItem[] }>,
+    enabled: open,
+    staleTime: 2 * 60_000,
+  });
+  const briefing = briefingData?.items ?? [];
 
   // ---- speaking answers
   const speechFn = useServerFn(summerSpeech);
@@ -510,6 +521,20 @@ export function CleoPanel() {
         <p className="text-[15px] font-medium">{client ? `What do you need for ${first}?` : tone.greeting}</p>
         <p className="text-[12px] text-muted-foreground">Cleo remembers this conversation and changes nothing until you tap Confirm.</p>
       </div>
+      {!client && briefing.length ? (
+        <div className="space-y-1.5 text-left" data-cleo-briefing>
+          <p className="text-[12px] font-medium text-muted-foreground">Worth a look</p>
+          {briefing.map((b) => (
+            <div key={b.key} className="flex items-start gap-2 rounded-xl border border-border px-3 py-2">
+              <button type="button" onClick={() => void send(b.ask, { dictated: false })} className="min-w-0 flex-1 cursor-pointer text-left">
+                <div className="text-sm font-medium">{b.title}</div>
+                <div className="truncate text-[12px] text-muted-foreground">{b.detail}</div>
+              </button>
+              <button type="button" onClick={() => openLink(b.href, true)} className="shrink-0 cursor-pointer rounded-md px-2 py-1 text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground">Open</button>
+            </div>
+          ))}
+        </div>
+      ) : null}
       <div className="flex flex-col gap-1.5 text-left">
         {starters.map((s) => (
           <button key={s} type="button" onClick={() => void send(s, { dictated: false })} className="min-h-10 cursor-pointer rounded-xl border border-border px-3 py-2 text-sm hover:bg-muted">
@@ -586,9 +611,15 @@ export function CleoPanel() {
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-60">
-            <DropdownMenuItem onSelect={() => setCustomizing(true)}>
-              <SlidersHorizontal className="mr-2 h-4 w-4" /> Customize Cleo
-            </DropdownMenuItem>
+            {accountRole === "admin" ? (
+              <DropdownMenuItem onSelect={() => openLink("/admin/settings/cleo", true)} data-cleo-control-link>
+                <SlidersHorizontal className="mr-2 h-4 w-4" /> Cleo settings
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem onSelect={() => setCustomizing(true)}>
+                <SlidersHorizontal className="mr-2 h-4 w-4" /> Customize Cleo
+              </DropdownMenuItem>
+            )}
             <DropdownMenuSub>
               <DropdownMenuSubTrigger>
                 Archive quiet conversations

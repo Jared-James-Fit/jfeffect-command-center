@@ -50,7 +50,7 @@ describe("who may ask for what", () => {
     expect(offered).not.toContain("restore_program_version");
     expect(offered).toContain("send_message");
     expect(availableKinds(admin)).toEqual(CLEO_ACTION_KINDS);
-    expect(availableKinds(finance).sort()).toEqual(["complete_task", "create_task", "record_payment", "send_payment_link"]);
+    expect(availableKinds(finance).sort()).toEqual(["complete_task", "create_task", "record_payment", "send_payment_link", "update_task"]);
     expect(availableKinds({ isAdmin: false, permissions: [] })).toEqual([]);
   });
 

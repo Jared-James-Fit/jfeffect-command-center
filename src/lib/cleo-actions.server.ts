@@ -23,6 +23,7 @@ import { BUSINESS_TZ, businessToday } from "@/lib/billing-schedule";
 import { clientTaxRate } from "@/lib/client-billing-summary";
 import { taxInside } from "@/lib/sale-money";
 import { wallTimeToUtc } from "@/lib/schedule-time";
+import { estimateMs } from "@/lib/cleo-action-meta";
 import {
   CLEO_ACTION_INFO, CLEO_ACTION_PARAMS, CLEO_ACTION_RULES, actionPermission, isCleoActionKind, isStale, notAllowedReason, routeFor,
   type Caller, type CleoActionKind, type CleoActionStatus, type CleoActionView,
@@ -283,6 +284,34 @@ export async function describeAction(db: any, kind: CleoActionKind, p: any): Pro
       if (data.status === "done") throw new Error(`"${data.title}" is already done.`);
       return `Mark "${data.title}" done.`;
     }
+    case "update_task": {
+      const { data } = await db.from("tasks").select("title, notes, due_at, archived_at").eq("id", p.task_id).maybeSingle();
+      if (!data || data.archived_at) throw new Error("I couldn't find that task.");
+      const lines = [`Edit "${data.title}":`];
+      if (p.title !== undefined && p.title !== data.title) lines.push(`Title: ${data.title} → ${p.title}`);
+      if (p.notes !== undefined) lines.push(`Notes: ${data.notes ? "rewritten" : "added"}${p.notes ? `: ${p.notes}` : " (cleared)"}`);
+      if (p.due_date !== undefined) lines.push(`Due: ${data.due_at ? String(data.due_at).slice(0, 10) : "none"} → ${p.due_date ?? "none"}`);
+      if (lines.length === 1) throw new Error("That task already reads that way.");
+      return lines.join("\n");
+    }
+    case "update_cleo_settings": {
+      const { loadCleoConfig, kindTitle } = await import("@/lib/cleo-config.server");
+      const { applySelfEdit, describeConfigChanges } = await import("@/lib/cleo-config");
+      const cur = await loadCleoConfig({ fresh: true });
+      if (!cur.config.capabilities.selfEdit) throw new Error("Changing Cleo's own settings is switched off in the Control Center.");
+      const next = applySelfEdit(cur.config, p, () => "new");
+      const changes = describeConfigChanges(cur.config, next, kindTitle);
+      if (!changes.length) throw new Error("Those settings already read that way.");
+      return [`Change Cleo's settings (now version ${cur.version}):`, ...changes, ...(p.note ? [`Why: ${p.note}`] : []), "Saved as a new version; it can be undone from this card or restored from the Control Center."].join("\n");
+    }
+    case "remember":
+      return `Remember (${p.kind ?? "preference"}): ${p.body}\nIt goes in every future conversation. You can edit or archive it in the Control Center.`;
+    case "forget_memory": {
+      const { data } = await (await service()).from("cleo_memories").select("body, status").eq("id", p.memory_id).maybeSingle();
+      if (!data) throw new Error("I couldn't find that memory.");
+      if (data.status !== "active") throw new Error("That memory is already archived.");
+      return `Forget: ${data.body}\nArchived, not deleted: it can be restored from the Control Center.`;
+    }
     case "send_message":
       return `Message ${clientLabel(await client(db, p.client_id))} now:\n"${p.body}"`;
     case "schedule_message": {
@@ -338,7 +367,13 @@ export async function actionLink(db: any, kind: CleoActionKind, p: any): Promise
     switch (kind) {
       case "create_task":
       case "complete_task":
+      case "update_task":
         return { href: "/admin/tasks", label: "Open Tasks" };
+      case "update_cleo_settings":
+        return { href: "/admin/settings/cleo#versions", label: "Open Cleo settings" };
+      case "remember":
+      case "forget_memory":
+        return { href: "/admin/settings/cleo#memory", label: "Open Cleo's memory" };
       case "send_message":
       case "schedule_message":
         return { href: `/admin/communication?tab=messages&client=${p.client_id}`, label: "Open the chat" };
@@ -406,6 +441,11 @@ export async function proposeAction(actor: ActorCtx, caller: Caller, kind: CleoA
   // Who may ask comes first: nothing is looked up (least of all with the service role) for a card that isn't theirs.
   const route = routeFor(kind, caller);
   if (route === "not_allowed") throw new Error(notAllowedReason(kind, "the owner"));
+  // The admin's Control Center: a capability switched off is never offered or set up.
+  const { cleoConfigOrDefault } = await import("@/lib/cleo-config.server");
+  const cfg = await cleoConfigOrDefault();
+  if (cfg.capabilities.disabled.includes(kind)) throw new Error(`"${CLEO_ACTION_INFO[kind].title}" is switched off in Cleo's settings (Control Center → Capabilities).`);
+  if ((kind === "remember" || kind === "forget_memory") && !cfg.memory.enabled) throw new Error("Long-term memory is switched off in Cleo's settings.");
   const params = CLEO_ACTION_PARAMS[kind].parse(raw);
   const admin = await service();
   // A request the owner will approve runs as this person: their client, checked now and again when it runs.
@@ -453,7 +493,16 @@ export async function proposeAction(actor: ActorCtx, caller: Caller, kind: CleoA
     .select("id")
     .single();
   if (error) throw new Error(error.message);
-  return { id: data.id as string, summary, route };
+  // A low-risk kind the admin lets run without a tap runs now, as this person, checked like any other.
+  const { autoRunEligible } = await import("@/lib/cleo-action-meta");
+  if (route === "run" && autoRunEligible(kind) && cfg.approvals.autoRun.includes(kind)) {
+    const claimed = await move(data.id, ["proposed"], "running", { executed_as: actor.userId, started_at: new Date().toISOString(), auto_run: true }, actor.userId);
+    if (claimed) {
+      const ran = await runClaimed(actor, claimed);
+      return { id: data.id as string, summary, route, ran };
+    }
+  }
+  return { id: data.id as string, summary, route, ran: null as Awaited<ReturnType<typeof runClaimed>> | null };
 }
 
 /**
@@ -461,7 +510,10 @@ export async function proposeAction(actor: ActorCtx, caller: Caller, kind: CleoA
  * functions and RLS as the app), or with the service role on an approved
  * request (`asRequester`), where every row this writes names the requester.
  */
-async function execute(actor: ActorCtx, kind: CleoActionKind, raw: unknown): Promise<string> {
+/** What running a card returns: its result in words, and (when it made a row) the row's id for the read-back and undo. */
+type ExecOut = string | { result: string; ref?: Record<string, unknown> };
+
+async function execute(actor: ActorCtx, kind: CleoActionKind, raw: unknown): Promise<ExecOut> {
   const p: any = CLEO_ACTION_PARAMS[kind].parse(raw);
   // Defense in depth: request-bound kinds would act as whoever tapped Approve.
   if (actor.asRequester && !CLEO_ACTION_RULES[kind].approvable) throw new Error("Only the owner can do this one himself.");
@@ -528,7 +580,7 @@ async function execute(actor: ActorCtx, kind: CleoActionKind, raw: unknown): Pro
       return `Profile name updated: ${data.full_name ?? data.preferred_name ?? "saved"}.`;
     }
     case "create_task": {
-      const { error } = await sb.from("tasks").insert({
+      const { data: made, error } = await sb.from("tasks").insert({
         title: p.title,
         notes: p.notes ?? null,
         // Midday local, so the date reads the same in every time zone the board is opened in.
@@ -536,9 +588,9 @@ async function execute(actor: ActorCtx, kind: CleoActionKind, raw: unknown): Pro
         quadrant: "do",
         scope: "admin",
         created_by: await myCoachId(),
-      });
+      }).select("id").single();
       if (error) throw new Error(error.message);
-      return "Task added.";
+      return { result: "Task added.", ref: { task_id: made?.id } };
     }
     case "complete_task": {
       const { data, error } = await sb
@@ -549,6 +601,39 @@ async function execute(actor: ActorCtx, kind: CleoActionKind, raw: unknown): Pro
       if (error) throw new Error(error.message);
       if (!data?.length) throw new Error("That task couldn't be changed.");
       return "Task done.";
+    }
+    case "update_task": {
+      const { data: cur, error: readErr } = await sb.from("tasks").select("title, notes, due_at").eq("id", p.task_id).maybeSingle();
+      if (readErr) throw new Error(readErr.message);
+      if (!cur) throw new Error("That task couldn't be found.");
+      const patch: Record<string, unknown> = {};
+      if (p.title !== undefined) patch.title = p.title;
+      if (p.notes !== undefined) patch.notes = p.notes || null;
+      if (p.due_date !== undefined) patch.due_at = p.due_date ? wallTimeToUtc(p.due_date, "12:00", BUSINESS_TZ).toISOString() : null;
+      const { data, error } = await sb.from("tasks").update(patch).eq("id", p.task_id).select("title, notes, due_at");
+      if (error) throw new Error(error.message);
+      if (!data?.length) throw new Error("That task couldn't be changed.");
+      return { result: "Task updated.", ref: { before: { title: cur.title, notes: cur.notes ?? null, due_at: cur.due_at ?? null }, after: { title: data[0].title, notes: data[0].notes ?? null, due_at: data[0].due_at ?? null } } };
+    }
+    case "update_cleo_settings": {
+      const { loadCleoConfig, saveCleoConfig } = await import("@/lib/cleo-config.server");
+      const { applySelfEdit } = await import("@/lib/cleo-config");
+      const cur = await loadCleoConfig({ fresh: true });
+      if (!cur.config.capabilities.selfEdit) throw new Error("Changing Cleo's own settings is switched off in the Control Center.");
+      const next = applySelfEdit(cur.config, p);
+      const saved = await saveCleoConfig({ next, by: actor.userId, source: "cleo", note: p.note ?? null, actionId: (raw as any)?._action_id ?? null, expected: cur.version });
+      if (!saved.changes.length) return "Nothing to change: the settings already read that way.";
+      return { result: `Saved as settings version ${saved.version}.`, ref: { version: saved.version, previous_version: saved.previousVersion, changes: saved.changes } };
+    }
+    case "remember": {
+      const { addMemory } = await import("@/lib/cleo-config.server");
+      const m = await addMemory({ body: p.body, kind: p.kind ?? "preference", source: "cleo", by: actor.userId, actionId: (raw as any)?._action_id ?? null });
+      return { result: "Saved to long-term memory.", ref: { memory_id: m.id } };
+    }
+    case "forget_memory": {
+      const { setMemoryStatus } = await import("@/lib/cleo-config.server");
+      await setMemoryStatus(p.memory_id, "archived", actor.userId);
+      return "Memory archived.";
     }
     case "send_message": {
       // The same row the inbox writes (messages.ts sendMessage), then the same push.
@@ -575,23 +660,25 @@ async function execute(actor: ActorCtx, kind: CleoActionKind, raw: unknown): Pro
       } catch (e) {
         console.warn("[cleo] message push failed", e);
       }
-      return "Message sent.";
+      return { result: "Message sent.", ref: { message_id: data.id } };
     }
     case "schedule_message": {
       // The same row scheduleMessage writes, as the person who asked.
       const at = wallTimeToUtc(p.date, p.time, BUSINESS_TZ);
       if (at.getTime() < Date.now() - 30_000) throw new Error("That time has already passed.");
       const { scheduledMessageRow } = await import("@/lib/scheduled-messages.functions");
-      const { error } = await sb
+      const { data: made, error } = await sb
         .from("messages")
-        .insert(scheduledMessageRow({ clientId: p.client_id, senderId: actor.userId, senderRole, body: p.body.trim(), when: at, tz: BUSINESS_TZ }));
+        .insert(scheduledMessageRow({ clientId: p.client_id, senderId: actor.userId, senderRole, body: p.body.trim(), when: at, tz: BUSINESS_TZ }))
+        .select("id")
+        .single();
       if (error) throw new Error(error.message);
-      return `Scheduled for ${when(p.date, p.time)}.`;
+      return { result: `Scheduled for ${when(p.date, p.time)}.`, ref: { message_id: made?.id } };
     }
     case "add_client_note": {
-      const { error } = await sb.from("client_file_notes").insert({ client_id: p.client_id, author_id: actor.userId, title: p.title, body: p.body, source: "client_file" });
+      const { data: made, error } = await sb.from("client_file_notes").insert({ client_id: p.client_id, author_id: actor.userId, title: p.title, body: p.body, source: "client_file" }).select("id").single();
       if (error) throw new Error(error.message);
-      return "Note added.";
+      return { result: "Note added.", ref: { note_id: made?.id } };
     }
     case "mark_check_ins_reviewed": {
       // On an approved request: the same updates, reviewed by the coach who asked (the RPC checks them again).
@@ -629,7 +716,7 @@ async function execute(actor: ActorCtx, kind: CleoActionKind, raw: unknown): Pro
     case "book_appointment": {
       const start = wallTimeToUtc(p.date, p.time, BUSINESS_TZ);
       const { createAppointment } = await import("@/lib/appointments.functions");
-      await createAppointment({
+      const booked: any = await createAppointment({
         data: {
           appointment_type: p.appointment_type,
           title: p.title,
@@ -642,7 +729,7 @@ async function execute(actor: ActorCtx, kind: CleoActionKind, raw: unknown): Pro
           sms_reminders_enabled: true,
         },
       });
-      return "Booked.";
+      return { result: "Booked.", ref: { appointment_id: booked?.id ?? null } };
     }
     case "link_openipf": {
       const { error } = await sb.rpc("openipf_link_url", { _client: p.client_id, _athlete: null, _url: p.url });
@@ -667,37 +754,59 @@ async function move(id: string, from: CleoActionStatus[], to: CleoActionStatus, 
     return q.select("*").maybeSingle();
   };
   let { data, error } = await run(extra);
-  // Before 20270507093000 there's no executed_as column: who it ran as is still the requester (the code holds it).
-  if (error && "executed_as" in extra && /executed_as/.test(String(error.message ?? ""))) {
-    const { executed_as: _skip, ...rest } = extra;
+  // Before 20270507093000 there's no executed_as column, and before 20271206090000 no started_at /
+  // workflow_id / auto_run: who it ran as is still the requester (the code holds it).
+  if (error && /executed_as|started_at|workflow_id|auto_run/.test(String(error.message ?? ""))) {
+    const { executed_as: _a, started_at: _b, workflow_id: _c, auto_run: _d, ...rest } = extra;
     ({ data, error } = await run(rest));
   }
   if (error) throw new Error(error.message);
   return data as any | null;
 }
 
-/** Runs a claimed card as `actor` (who is always its requester) and records the outcome. */
+/** Runs a claimed card as `actor` (who is always its requester) and records the outcome, read back and checked. */
 async function runClaimed(actor: ActorCtx, row: any) {
   const admin = await service();
+  const startedAt = row.started_at ?? new Date().toISOString();
   try {
     const kind: unknown = row.kind;
     if (!isCleoActionKind(kind)) throw new Error("Unknown action.");
     if (actor.userId !== row.requested_by) throw new Error("A card only ever runs as the person who asked for it.");
     // Program history: the state right before, so it can be undone.
     const history = await import("@/lib/cleo-history.server");
+    const verify = await import("@/lib/cleo-verify.server");
     const params = CLEO_ACTION_PARAMS[kind].parse(row.params);
-    const before = await history.captureBefore(actor.supabase, kind, params).catch((e) => {
-      console.warn("[cleo] program history capture failed", e);
-      return null;
-    });
-    const result = await execute(actor, kind, row.params);
+    const [before, reading] = await Promise.all([
+      history.captureBefore(actor.supabase, kind, params).catch((e) => {
+        console.warn("[cleo] program history capture failed", e);
+        return null;
+      }),
+      verify.readState(kind, params, { db: admin, ref: {}, startedAt }).catch(() => null),
+    ]);
+    const out = await execute(actor, kind, { ...row.params, _action_id: row.id });
+    const result = typeof out === "string" ? out : out.result;
+    const ref = typeof out === "string" ? {} : out.ref ?? {};
     if (before) await history.saveVersion(actor.supabase, before, kind, params, row.summary, row.id, actor.userId);
-    await admin.from("cleo_actions").update({ status: "done", result, done_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", row.id);
-    return { status: "done" as const, result };
+    // Read it back: what changed, and whether it's what the card said.
+    const check = await verify.checkAfter(kind, params, reading, { db: admin, ref, startedAt }).catch((e: any) => ({ verified: null, verification: `Couldn't read it back to check: ${errText(e)}`, changes: [] }));
+    const doneAt = new Date().toISOString();
+    await recordOutcome(admin, row.id, { status: "done", result, done_at: doneAt, updated_at: doneAt, verified: check.verified, verification: check.verification, changes: check.changes, ref });
+    return { status: "done" as const, result, verified: check.verified, verification: check.verification, changes: check.changes };
   } catch (e) {
     const error = errText(e);
-    await admin.from("cleo_actions").update({ status: "failed", error, updated_at: new Date().toISOString() }).eq("id", row.id);
+    await recordOutcome(admin, row.id, { status: "failed", error, updated_at: new Date().toISOString() });
     return { status: "failed" as const, error };
+  }
+}
+
+/** Saves how it went; before the Control Center's migration the new columns are left out. */
+async function recordOutcome(admin: any, id: string, fields: Record<string, unknown>) {
+  const { error } = await admin.from("cleo_actions").update(fields).eq("id", id);
+  if (error && /verified|verification|changes|ref|started_at|column/i.test(String(error.message ?? ""))) {
+    const { verified: _v, verification: _vv, changes: _c, ref: _r, ...rest } = fields;
+    await admin.from("cleo_actions").update(rest).eq("id", id);
+  } else if (error) {
+    console.warn("[cleo] couldn't record the outcome", error.message);
   }
 }
 
@@ -710,7 +819,7 @@ async function getRow(id: string) {
 }
 
 /** The requester taps Confirm (or "Ask <owner>"). */
-export async function confirmAction(actor: ActorCtx, id: string) {
+export async function confirmAction(actor: ActorCtx, id: string, opts: { workflowId?: string } = {}) {
   const row = await getRow(id);
   if (row.requested_by !== actor.userId) throw new Error("Only the person Cleo offered this to can confirm it.");
   if (row.status !== "proposed") throw new Error("This was already handled.");
@@ -728,7 +837,7 @@ export async function confirmAction(actor: ActorCtx, id: string) {
     throw new Error(notAllowedReason(kind, "the owner"));
   }
   if (route === "run") {
-    const claimed = await move(id, ["proposed"], "running", { executed_as: actor.userId }, actor.userId);
+    const claimed = await move(id, ["proposed"], "running", { executed_as: actor.userId, started_at: new Date().toISOString(), ...(opts.workflowId ? { workflow_id: opts.workflowId } : {}) }, actor.userId);
     if (!claimed) throw new Error("This was already handled.");
     return runClaimed(actor, claimed);
   }
@@ -781,7 +890,7 @@ export async function approveAction(actor: ActorCtx, id: string) {
   const row = await getRow(id);
   if (row.status !== "awaiting_approval") throw new Error("This was already handled.");
   const now = new Date().toISOString();
-  const claimed = await move(id, ["awaiting_approval"], "running", { decided_by: actor.userId, decided_at: now, executed_as: row.requested_by }, row.requested_by);
+  const claimed = await move(id, ["awaiting_approval"], "running", { decided_by: actor.userId, decided_at: now, executed_as: row.requested_by, started_at: now }, row.requested_by);
   if (!claimed) throw new Error("This was already handled.");
   let out: { status: "done"; result: string } | { status: "failed"; error: string };
   try {
@@ -850,7 +959,7 @@ async function pushRequester(ownerId: string, row: any, outcome: "approved" | "d
   }
 }
 
-function toView(row: any, caller: Caller, names: Map<string, string>, versions: Map<string, any> = new Map()): CleoActionView {
+function toView(row: any, caller: Caller, names: Map<string, string>, versions: Map<string, any> = new Map(), estimates: Map<string, number> = new Map()): CleoActionView {
   const v = versions.get(row.id);
   const k: unknown = row.kind;
   const kind: CleoActionKind = isCleoActionKind(k) ? k : "create_task";
@@ -869,7 +978,36 @@ function toView(row: any, caller: Caller, names: Map<string, string>, versions: 
     createdAt: row.created_at,
     link: row.params?._link?.href && String(row.params._link.href).startsWith("/admin") ? { href: row.params._link.href, label: String(row.params._link.label ?? "Open") } : null,
     undo: v && row.status === "done" ? { versionId: v.id, undone: !!v.restored_at } : null,
+    startedAt: row.started_at ?? null,
+    doneAt: row.done_at ?? null,
+    verified: typeof row.verified === "boolean" ? row.verified : null,
+    verification: row.verification ?? null,
+    changes: Array.isArray(row.changes) ? row.changes : [],
+    directUndo: row.status === "done" && DIRECT_UNDO_KINDS.has(kind) ? { available: !row.undone_at, undoneAt: row.undone_at ?? null, result: row.undo_result ?? null } : null,
+    autoRun: !!row.auto_run,
+    estimateMs: estimates.get(kind) ?? estimateMs(kind),
   };
+}
+
+/** Kinds with a direct undo (cleo-verify.server.ts DIRECT_UNDO), named here so the view needs no server import. */
+const DIRECT_UNDO_KINDS: ReadonlySet<string> = new Set(["create_task", "complete_task", "update_task", "add_client_note", "schedule_message", "update_client_identity", "remember", "forget_memory", "update_cleo_settings"]);
+
+/** How long each kind has taken lately (median of the last runs), for "about N seconds". */
+async function loadEstimates(admin: any): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  try {
+    const { data, error } = await admin.from("cleo_actions").select("kind, started_at, done_at").eq("status", "done").not("started_at", "is", null).order("done_at", { ascending: false }).limit(300);
+    if (error) return out;
+    const by = new Map<string, number[]>();
+    for (const r of data ?? []) {
+      const ms = Date.parse(r.done_at) - Date.parse(r.started_at);
+      if (Number.isFinite(ms)) by.set(r.kind, [...(by.get(r.kind) ?? []), ms]);
+    }
+    for (const [k, list] of by) if (isCleoActionKind(k)) out.set(k, estimateMs(k, list));
+  } catch {
+    // estimates are a nicety
+  }
+  return out;
 }
 
 /** Cards for this person's chat, plus (for the owner) everything waiting on them. */
@@ -884,7 +1022,7 @@ export async function listActions(actor: ActorCtx) {
     ownerUserIds(),
   ]);
   const rows = [...(mine.data ?? []), ...(waiting.data ?? [])];
-  const names = await firstNames([...new Set([...rows.map((r: any) => r.requested_by), ...owners])]);
+  const [names, estimates] = await Promise.all([firstNames([...new Set([...rows.map((r: any) => r.requested_by), ...owners])]), loadEstimates(admin)]);
   // Restore points for this person's done changes (admins only: history is theirs to undo).
   const versions = new Map<string, any>();
   const doneIds = (mine.data ?? []).filter((r: any) => r.status === "done").map((r: any) => r.id);
@@ -893,8 +1031,8 @@ export async function listActions(actor: ActorCtx) {
     for (const v of data ?? []) versions.set(v.cleo_action_id, v);
   }
   return {
-    actions: (mine.data ?? []).map((r: any) => toView(r, caller, names, versions)),
-    approvals: (waiting.data ?? []).map((r: any) => toView(r, caller, names)),
+    actions: (mine.data ?? []).map((r: any) => toView(r, caller, names, versions, estimates)),
+    approvals: (waiting.data ?? []).map((r: any) => toView(r, caller, names, new Map(), estimates)),
     ownerName: owners.map((id) => names.get(id)).find(Boolean) ?? "the owner",
   };
 }
@@ -920,4 +1058,93 @@ export async function undoChange(actor: ActorCtx, versionId: string) {
   if (!caller.isAdmin) throw new Error("Only an admin can undo program changes.");
   const { restoreVersion } = await import("@/lib/cleo-history.server");
   return { result: await restoreVersion(actor, versionId) };
+}
+
+
+/**
+ * The card's Undo, for every kind that has one: program history's restore
+ * point, or a direct undo (cleo-verify.server.ts). The person who asked for it
+ * or an admin; once only (compare-and-set on undone_at).
+ */
+export async function undoAction(actor: ActorCtx, id: string) {
+  const row = await getRow(id);
+  if (row.status !== "done") throw new Error("Only something that's done can be undone.");
+  if (row.undone_at) throw new Error("That was already undone.");
+  const caller = await loadCaller(actor.supabase, actor.userId);
+  if (row.requested_by !== actor.userId && !caller.isAdmin) throw new Error("Only the person who asked for it, or an admin, can undo it.");
+  const kind: unknown = row.kind;
+  if (!isCleoActionKind(kind)) throw new Error("Unknown action.");
+  const admin = await service();
+  const { CLEO_ACTION_META } = await import("@/lib/cleo-action-meta");
+  let result: string;
+  if (CLEO_ACTION_META[kind].undo === "restore_point") {
+    if (!caller.isAdmin) throw new Error("Only an admin can undo program changes.");
+    const { data: v } = await admin.from("pl_program_versions").select("id, restored_at").eq("cleo_action_id", id).maybeSingle();
+    if (!v) throw new Error("There's no restore point for this one.");
+    if (v.restored_at) throw new Error("That was already undone.");
+    const { restoreVersion } = await import("@/lib/cleo-history.server");
+    result = await restoreVersion(actor, v.id);
+  } else if (CLEO_ACTION_META[kind].undo === "direct") {
+    if (row.requested_by !== actor.userId && !caller.isAdmin) throw new Error("Not yours to undo.");
+    // A coach may only undo within what their role can still do: the same route rule as running it.
+    if (routeFor(kind, caller) === "not_allowed") throw new Error(notAllowedReason(kind, "the owner"));
+    const { undoDirect } = await import("@/lib/cleo-verify.server");
+    result = await undoDirect(admin, row, actor.userId);
+  } else {
+    throw new Error(CLEO_ACTION_META[kind].manual ?? "This one can't be undone from the card.");
+  }
+  const { error } = await admin.from("cleo_actions").update({ undone_at: new Date().toISOString(), undone_by: actor.userId, undo_result: result, updated_at: new Date().toISOString() }).eq("id", id).is("undone_at", null);
+  if (error && !/undone/.test(String(error.message))) console.warn("[cleo] couldn't record the undo", error.message);
+  return { result };
+}
+
+/**
+ * "Run all": several cards from one answer, in order, as one plan. Stops at the
+ * first that doesn't finish (failed, or waiting on the owner's OK) so a later
+ * step never runs on top of a step that didn't happen.
+ */
+export async function runActions(actor: ActorCtx, ids: string[]) {
+  const workflowId = globalThis.crypto?.randomUUID?.() ?? null;
+  const steps: Array<{ id: string; status: string; result?: string; error?: string; verified?: boolean | null }> = [];
+  for (const id of ids) {
+    try {
+      const r: any = await confirmAction(actor, id, workflowId ? { workflowId } : {});
+      steps.push({ id, status: r.status, result: r.result, error: r.error, verified: r.verified ?? null });
+      if (r.status !== "done") break;
+    } catch (e) {
+      steps.push({ id, status: "failed", error: errText(e) });
+      break;
+    }
+  }
+  const done = steps.filter((x) => x.status === "done").length;
+  return { workflowId, steps, done, total: ids.length, stopped: done < ids.length ? steps[steps.length - 1] ?? null : null };
+}
+
+export type ActivityFilter = { status?: "all" | "done" | "failed" | "waiting" | "cancelled"; kind?: string | null; q?: string | null; limit?: number; offset?: number };
+
+/** Everything Cleo set up or ran, for anyone (the admin's Activity & errors). The caller is checked by the caller. */
+export async function listActivity(filter: ActivityFilter = {}) {
+  const admin = await service();
+  let q = admin.from("cleo_actions").select("*", { count: "exact" }).order("updated_at", { ascending: false });
+  const status = filter.status ?? "all";
+  if (status === "done") q = q.eq("status", "done");
+  else if (status === "failed") q = q.in("status", ["failed", "declined"]);
+  else if (status === "waiting") q = q.in("status", ["proposed", "awaiting_approval", "running"]);
+  else if (status === "cancelled") q = q.eq("status", "cancelled");
+  if (filter.kind && isCleoActionKind(filter.kind)) q = q.eq("kind", filter.kind);
+  if (filter.q?.trim()) q = q.ilike("summary", `%${filter.q.trim().replace(/[%_]/g, (c) => `\\${c}`)}%`);
+  const limit = Math.min(Math.max(filter.limit ?? 40, 1), 100);
+  const offset = Math.max(filter.offset ?? 0, 0);
+  const { data, error, count } = await q.range(offset, offset + limit - 1);
+  if (error) throw new Error(error.message);
+  const rows = data ?? [];
+  const caller: Caller = { isAdmin: true, permissions: [] };
+  const [names, estimates] = await Promise.all([firstNames([...new Set<string>(rows.map((r: any) => String(r.requested_by)))]), loadEstimates(admin)]);
+  const doneIds = rows.filter((r: any) => r.status === "done").map((r: any) => r.id);
+  const versions = new Map<string, any>();
+  if (doneIds.length) {
+    const { data: vs } = await admin.from("pl_program_versions").select("id, cleo_action_id, restored_at").in("cleo_action_id", doneIds);
+    for (const v of vs ?? []) versions.set(v.cleo_action_id, v);
+  }
+  return { items: rows.map((r: any) => ({ ...toView(r, caller, names, versions, estimates), error: r.error ?? null, workflowId: r.workflow_id ?? null })), total: count ?? rows.length };
 }
