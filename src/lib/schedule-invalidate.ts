@@ -43,6 +43,7 @@ export function invalidateScheduleQueries(
 export async function invalidateProgramEditQueries(qc: QueryClient, clientId: string) {
   invalidateScheduleQueries(qc, { clientId });
   await Promise.all([
+    qc.invalidateQueries({ queryKey: ["program-quality", clientId] }),
     qc.invalidateQueries({ queryKey: ["program-intel-records", clientId] }),
     qc.invalidateQueries({ queryKey: ["program-intel-jobs", clientId] }),
     qc.invalidateQueries({ queryKey: ["program-intel-observations", clientId] }),
