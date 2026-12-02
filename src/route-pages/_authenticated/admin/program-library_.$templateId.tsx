@@ -2389,6 +2389,7 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
         >
           <Plus className="h-4 w-4" />
         </button>
+      {weeksData[activeIdx] && view !== "program" && <DayAddControl key={`${positionKey ?? blockIndex}:${activeIdx}`} week={weeksData[activeIdx]} blockId={ctxBlockId} setWeek={(w) => setWeekAt(activeIdx, w)} />}
     </div>
   );
   const fmtWeekLine = (i: number) => {
@@ -2532,7 +2533,8 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
                 onCopyDayToFuture={(di) => copyDayToFuture(activeIdx, di)}
                 compact={compact}
                 layout="grid"
-                dayKeyPrefix={`wk${aw.week_index ?? activeIdx}`}
+                 hideAddDay
+                 dayKeyPrefix={`wk${aw.week_index ?? activeIdx}`}
                 blockId={ctxBlockId}
                 blockStartDate={null}
                 blockEndDate={null}
@@ -2587,6 +2589,7 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
                     onCopyDayToFuture={(di) => copyDayToFuture(wi, di)}
                     compact={compact}
                     hideVolumeSummary={!advWeeks[wi]}
+                    hideAddDay
                     dayKeyPrefix={`wk${w.week_index ?? wi}`}
                     blockId={ctxBlockId}
                     blockStartDate={null}
@@ -2784,7 +2787,31 @@ function DayFocus({ weeksData, weekIdx, dayIdx, onGo, setWeek, exercises, compac
   );
 }
 
-function WeekEditor({ week, setWeek, exercises, onCopyDayToFuture, hideVolumeSummary, compact, dayKeyPrefix, blockId, blockStartDate, blockEndDate, onExtraDayAdded, dayScheduleStatus, onFixCalendarIssue, layout = "stack", onlyDay }: { week: any; setWeek: (w: any) => void; exercises: any[]; onCopyDayToFuture?: (dayIdx: number) => void; hideHeader?: boolean; hideVolumeSummary?: boolean; compact?: boolean; dayKeyPrefix?: string; blockId?: string | null; blockStartDate?: string | null; blockEndDate?: string | null; onExtraDayAdded?: () => void; dayScheduleStatus?: Map<string, ProgramDayScheduleStatus>; onFixCalendarIssue?: (dayId: string) => void; layout?: "stack" | "grid";
+// Both actions target the selected week and retain the existing editor save/undo flow.
+function DayAddControl({ week, setWeek, blockId }: { week: any; setWeek: (w: any) => void; blockId?: string | null }) {
+  const [datedOpen, setDatedOpen] = useState(false);
+  const days = week.days ?? [];
+  const append = (fields: Record<string, any> = {}) => {
+    const nextIdx = (days[days.length - 1]?.day_index ?? 0) + 1;
+    setWeek({ ...week, days: [...days, { day_index: nextIdx, title: "", subtitle: "", rows: [], ...fields }] });
+  };
+  const buttonClass = "h-8 shrink-0 gap-1 px-2 text-xs text-primary pointer-coarse:h-10";
+  const label = <><Plus className="h-4 w-4" /><span className="max-md:hidden">Add day</span><span className="md:hidden">Day</span></>;
+  if (!blockId) return <Button size="sm" variant="ghost" className={buttonClass} onClick={() => append()} aria-label="Add day">{label}</Button>;
+  return <>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild><Button size="sm" variant="ghost" className={buttonClass} aria-label="Add day">{label}<ChevronDown className="h-3 w-3" /></Button></DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-60">
+        <DropdownMenuLabel>Week {week.week_index}</DropdownMenuLabel>
+        <DropdownMenuItem onSelect={() => append()}><span>Blank workout<span className="block text-xs text-muted-foreground">Add to this week</span></span></DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => setDatedOpen(true)}><span>Dated workout<span className="block text-xs text-muted-foreground">Choose a calendar date and day type</span></span></DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+    <AddExtraDayDialog weekId={week._dbId ?? ""} blockId={blockId} existingDayCount={days.length} open={datedOpen} onOpenChange={setDatedOpen} onDraftAdd={(fields) => append(fields)} />
+  </>;
+}
+
+function WeekEditor({ week, setWeek, exercises, onCopyDayToFuture, hideVolumeSummary, compact, dayKeyPrefix, blockId, dayScheduleStatus, onFixCalendarIssue, layout = "stack", onlyDay, hideAddDay }: { hideAddDay?: boolean; week: any; setWeek: (w: any) => void; exercises: any[]; onCopyDayToFuture?: (dayIdx: number) => void; hideHeader?: boolean; hideVolumeSummary?: boolean; compact?: boolean; dayKeyPrefix?: string; blockId?: string | null; blockStartDate?: string | null; blockEndDate?: string | null; onExtraDayAdded?: () => void; dayScheduleStatus?: Map<string, ProgramDayScheduleStatus>; onFixCalendarIssue?: (dayId: string) => void; layout?: "stack" | "grid";
   /** The Day view: only this day of the week, with nothing of the week around it. */
   onlyDay?: number }) {
   const days = week.days || [];
@@ -2798,13 +2825,6 @@ function WeekEditor({ week, setWeek, exercises, onCopyDayToFuture, hideVolumeSum
     const copy = [...days];
     copy[i] = next;
     setWeek({ ...week, days: copy });
-  };
-  const addDay = () => {
-    const nextIdx = (days[days.length - 1]?.day_index ?? 0) + 1;
-    // Do not seed `title` with a generated "Day N" string — the label is
-    // derived from position at render time. Keep `title` NULL and let the
-    // coach fill in an optional workout `subtitle` (e.g. "Final Heavy").
-    setWeek({ ...week, days: [...days, { day_index: nextIdx, title: "", subtitle: "", rows: [] }] });
   };
   const dupDay = (i: number) => {
     const copy = JSON.parse(JSON.stringify(days[i]));
@@ -2848,6 +2868,7 @@ function WeekEditor({ week, setWeek, exercises, onCopyDayToFuture, hideVolumeSum
   };
   return (
     <div className={cn("space-y-3", layout === "grid" && "@container")}>
+      {!hideAddDay && onlyDay == null && <div className="flex justify-end"><DayAddControl week={week} setWeek={setWeek} blockId={blockId} /></div>}
       {!hideVolumeSummary && onlyDay == null && <WeeklyVolumeSummary week={week} exercises={exercises as any} weekIndex={week?.week_index} />}
       {onlyDay == null && <WeekPriorityWarnings week={week} exercises={exercises as any} />}
       {days.length === 0 && onlyDay == null && (
@@ -3009,24 +3030,7 @@ function WeekEditor({ week, setWeek, exercises, onCopyDayToFuture, hideVolumeSum
         </section>
       )})}
       </div>
-      {onlyDay == null && (
-      <div className="flex flex-wrap gap-2">
-        <Button variant="outline" className="h-11 flex-1 border-dashed text-muted-foreground md:h-10" onClick={addDay}>
-          <Plus className="mr-1.5 h-4 w-4" /> Add day
-        </Button>
-        {blockId && week._dbId && (
-          <AddExtraDayDialog
-            weekId={week._dbId}
-            blockId={blockId}
-            existingDayCount={days.length}
-            blockStartDate={blockStartDate}
-            blockEndDate={blockEndDate}
-            onAdded={onExtraDayAdded}
-            triggerClassName="h-11 flex-1 md:h-10"
-          />
-        )}
-      </div>
-      )}
+      
     </div>
   );
 }
