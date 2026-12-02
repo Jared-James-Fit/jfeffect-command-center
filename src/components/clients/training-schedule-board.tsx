@@ -609,7 +609,7 @@ function ScheduleCalendarView({
 /* ───────────────────────── Dialogs ───────────────────────── */
 
 const DIALOG_CLASS =
-  "max-h-[100dvh] w-full gap-3 overflow-y-auto sm:max-w-lg " +
+  "max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] gap-3 overflow-y-auto sm:max-w-lg " +
   "pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]";
 
 export function EndBlockEarlyDialog({
@@ -773,16 +773,19 @@ export function ChangeBlockDatesDialog({
   initialStart?: string | null;
 }) {
   const setSchedule = useServerFn(setBlockScheduleFn);
-  const [start, setStart] = useState(initialStart ?? block.start_date ?? todayISO());
-  const [end, setEnd] = useState(block.end_date ?? block.effective_end ?? "");
-  const [endTouched, setEndTouched] = useState(!!block.end_date && !initialStart);
+  const originalStart = block.effective_start ?? block.start_date ?? todayISO();
+  const originalEnd = block.effective_end ?? block.end_date ?? "";
+  const [start, setStart] = useState(initialStart ?? originalStart);
+  const [end, setEnd] = useState(originalEnd);
+  const [endTouched, setEndTouched] = useState(false);
+  const [manualEnd, setManualEnd] = useState(false);
   const [shift, setShift] = useState(true);
   const [busy, setBusy] = useState(false);
 
   const dur = Number(block.week_duration_days ?? 7) || 7;
-  const computedEnd = block.weeks && start ? addDaysISO(start, Number(block.weeks) * dur - 1) : end;
+  const computedEnd = start === originalStart && originalEnd >= start ? originalEnd : block.weeks && start ? addDaysISO(start, Number(block.weeks) * dur - 1) : "";
   const effectiveEnd = endTouched ? end : computedEnd;
-  const [selected, setSelected] = useState(initialStart ?? block.start_date ?? todayISO());
+  const [selected, setSelected] = useState(initialStart ?? originalStart);
   const [addDate, setAddDate] = useState<string | null>(null);
   const [moveTarget, setMoveTarget] = useState<TrainingCalendarTarget | null>(null);
   const qc = useQueryClient();
@@ -790,20 +793,22 @@ export function ChangeBlockDatesDialog({
     invalidateScheduleQueries(qc, { clientId });
     void qc.invalidateQueries({ queryKey: clientTrainingScheduleKey(clientId) });
   };
-  const chooseStart = (date: string) => { if (date !== start) { setEndTouched(false); setEnd(""); } setStart(date); };
+  const chooseStart = (date: string) => { if (!date) return; if (date !== start) { setEndTouched(false); setManualEnd(false); setEnd(""); } setStart(date); };
 
   return (<>
     <Dialog open={open && !addDate && !moveTarget} onOpenChange={onOpenChange}>
-      <DialogContent className={DIALOG_CLASS}>
+      <DialogContent className={cn(DIALOG_CLASS, "sm:max-w-[min(96vw,64rem)]")}>
         <DialogHeader>
-          <DialogTitle>Change block dates</DialogTitle>
+          <DialogTitle>Adjust block schedule</DialogTitle>
           <p className="text-xs text-muted-foreground">{block.name ?? "Training block"}</p>
           <DialogDescription>
             Its upcoming workouts move with it onto their training days; ones you placed by hand keep
             their spacing. Done and past sessions keep the dates they really happened.
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-3">
+        <div className="grid min-w-0 gap-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+          <div className="min-w-0"><TrainingDateCalendar clientId={clientId} selected={selected} onSelect={setSelected} editing={{ blockId: block.id, start, end: effectiveEnd }} onAdd={setAddDate} onMove={setMoveTarget} /></div>
+          <div className="min-w-0 space-y-3">
           <div>
             <Label htmlFor="blk-start">Start date</Label>
             <Input
@@ -815,33 +820,36 @@ export function ChangeBlockDatesDialog({
             />
           </div>
           <div>
-            <Label htmlFor="blk-end">End date</Label>
+            <div className="flex items-center justify-between gap-2"><Label htmlFor="blk-end">End date</Label><Button type="button" size="sm" variant="ghost" onClick={() => { setManualEnd(v => !v); setEndTouched(false); setEnd(computedEnd); }}>{manualEnd ? "Automatic" : "Adjust"}</Button></div>
+            {manualEnd ? <>
             <Input
               id="blk-end"
               type="date"
               className="min-h-[44px]"
+              min={start}
               value={endTouched ? end : computedEnd}
               onChange={(e) => { setEnd(e.target.value); setEndTouched(true); if (e.target.value) setSelected(e.target.value); }}
             />
             <p className="mt-1 text-[11px] text-muted-foreground">
               {endTouched ? "Manual end date." : "Calculated from start + block length."}
-            </p>
+            </p></> : <p className="rounded-md border border-border p-3 text-sm font-medium">{pretty(effectiveEnd)}</p>}
+            {effectiveEnd && effectiveEnd < start && <p role="alert" className="text-xs text-destructive">End date must be on or after the start date.</p>}
           </div>
-          <TrainingDateCalendar clientId={clientId} selected={selected} onSelect={setSelected} editing={{ blockId: block.id, start, end: effectiveEnd }} onAdd={setAddDate} onMove={setMoveTarget} />
           <div className="flex gap-2">
             <Button type="button" variant="outline" size="sm" className="flex-1" onClick={() => chooseStart(selected)}>Use as start</Button>
-            <Button type="button" variant="outline" size="sm" className="flex-1" onClick={() => { setEnd(selected); setEndTouched(true); }}>Use as end</Button>
+            {manualEnd && <Button type="button" variant="outline" size="sm" className="flex-1" disabled={selected < start} onClick={() => { setEnd(selected); setEndTouched(true); }}>Use as end</Button>}
           </div>
           <div className="flex items-center justify-between rounded-md border border-border p-3">
             <Label className="text-xs">Move this block's upcoming workouts too</Label>
             <Switch checked={shift} onCheckedChange={setShift} />
           </div>
+          </div>
         </div>
-        <DialogFooter className="gap-2">
+        <DialogFooter className="sticky bottom-0 z-10 gap-2 border-t border-border bg-card py-2">
           <Button variant="outline" className="min-h-[44px]" onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button
             className="min-h-[44px]"
-            disabled={busy || !start || (!!effectiveEnd && effectiveEnd < start)}
+            disabled={busy || !start || !effectiveEnd || effectiveEnd < start}
             onClick={async () => {
               setBusy(true);
               try {
