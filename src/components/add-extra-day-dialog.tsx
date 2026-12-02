@@ -67,10 +67,15 @@ interface AddExtraDayDialogProps {
   blockEndDate?: string | null;
   /** The trigger's size and place where it's shown (the program editor's bottom row). */
   triggerClassName?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  onDraftAdd?: (fields: { title: string; scheduled_date: string; notes: string | null }) => void;
 }
 
-export function AddExtraDayDialog({ weekId, blockId, existingDayCount, onAdded, blockStartDate, blockEndDate, triggerClassName }: AddExtraDayDialogProps) {
-  const [open, setOpen] = useState(false);
+export function AddExtraDayDialog({ weekId, blockId, existingDayCount, onAdded, blockStartDate, blockEndDate, triggerClassName, open: controlledOpen, onOpenChange, onDraftAdd }: AddExtraDayDialogProps) {
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = (value: boolean) => { setInternalOpen(value); onOpenChange?.(value); };
   const [date, setDate] = useState("");
   const [dayType, setDayType] = useState("regular");
   const [customTitle, setCustomTitle] = useState("");
@@ -121,12 +126,12 @@ export function AddExtraDayDialog({ weekId, blockId, existingDayCount, onAdded, 
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
+      {controlledOpen === undefined && <DialogTrigger asChild>
         <Button size="sm" variant="outline" className={cn("gap-1.5 border-dashed text-muted-foreground", triggerClassName ?? "h-7 text-xs")}>
           <CalendarPlus className="h-4 w-4" />
           Add extra day
         </Button>
-      </DialogTrigger>
+      </DialogTrigger>}
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -202,7 +207,13 @@ export function AddExtraDayDialog({ weekId, blockId, existingDayCount, onAdded, 
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
           <Button
-            onClick={() => mutation.mutate()}
+            onClick={() => {
+              if (!onDraftAdd) { mutation.mutate(); return; }
+              if (!date) return;
+              onDraftAdd({ title: finalTitle, scheduled_date: date, notes: notes.trim() || null });
+              setOpen(false);
+              setDate(""); setDayType("regular"); setCustomTitle(""); setNotes("");
+            }}
             disabled={!date || mutation.isPending}
             className="gap-1.5"
           >
