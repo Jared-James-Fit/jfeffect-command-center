@@ -18,8 +18,8 @@ import { Star, Search, Play, Pause, Volume2, X, Loader2, Clock, TrendingUp } fro
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import { MediaView } from "@/components/media/media-view";
-import { MEDIA_CATEGORIES, pushHistory, suggestFor, type MediaItem, type MediaKind } from "@/lib/media/media";
-import { categoryQuery, splitSaved, useKlipyBrowse, useLibraryItems, useMediaConfig, useSavedMedia, useSavedMediaActions } from "@/lib/media/use-media";
+import { isKlipyRow, MEDIA_CATEGORIES, pushHistory, suggestFor, type MediaItem, type MediaKind } from "@/lib/media/media";
+import { categoryQuery, splitSaved, useKlipyBrowse, useLibraryItems, useMediaConfig, useMediaLibrary, useSavedMedia, useSavedMediaActions } from "@/lib/media/use-media";
 import {
   listSounds, listFavorites as listSoundFavs, listRecent as listSoundRecent,
   toggleFavorite as toggleSoundFav, markRecent as markSoundRecent,
@@ -206,9 +206,15 @@ function PickerBody({
     if (live && el.scrollTop + el.clientHeight > el.scrollHeight - 600) klipy.loadMore();
   };
 
+  // without KLIPY, a Stickers tab only appears once the library has stickers (no empty tab)
+  const libraryRows = useMediaLibrary(isMedia).data;
+  const hasLibraryStickers = useMemo(() => (libraryRows ?? []).some((r) => r.kind === "sticker" && !isKlipyRow(r)), [libraryRows]);
+  const stickersAvailable = connected || hasLibraryStickers;
+  useEffect(() => { if (mode === "sticker" && !stickersAvailable && libraryRows) setMode(kinds.includes("gif") ? "gif" : mode); }, [mode, stickersAvailable, libraryRows, kinds]);
+
   const tabs: { v: Mode; label: string }[] = [
     ...(kinds.includes("gif") ? [{ v: "gif" as const, label: "GIFs" }] : []),
-    ...(kinds.includes("sticker") ? [{ v: "sticker" as const, label: "Stickers" }] : []),
+    ...(kinds.includes("sticker") && stickersAvailable ? [{ v: "sticker" as const, label: "Stickers" }] : []),
     ...(connected ? [{ v: "library" as const, label: "JF Effect" }] : []),
     ...(sounds ? [{ v: "sounds" as const, label: "Sounds" }] : []),
   ];
