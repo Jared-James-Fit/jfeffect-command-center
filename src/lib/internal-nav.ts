@@ -29,7 +29,7 @@ import {
   Layers, Briefcase, Archive, UserPlus, UserCog, Settings, AlertCircle,
   FileSignature, ShoppingBag, Tags, Library, KeyRound, BarChart3, RefreshCw,
   Link as LinkIcon, Trophy, ShieldCheck, UsersRound, Contact,
-  ListChecks, FileText, PowerOff, Landmark, Wallet, BadgeCheck, Image as ImageIcon, Swords, Gauge, History,
+  ListChecks, FileText, PowerOff, Landmark, Wallet, BadgeCheck, Image as ImageIcon, Swords, Gauge, Video, History,
 } from "lucide-react";
 import type { NavItem } from "@/components/app-shell";
 
@@ -126,6 +126,10 @@ const REGISTRY: Entry[] = [
   { to: "/admin/calendar", label: "Calendar", icon: Calendar, group: "Calendar",
     visibleTo: ["admin", "coach", "assistant_coach", "sales", "support", "operations", "media_manager"],
     keywords: ["calendar", "schedule", "appointments", "upcoming", "book", "booking"] },
+  // Calls & Meetings: every client conversation (suggested, upcoming, presentations, history).
+  { to: "/admin/meetings", label: "Calls & Meetings", icon: Video, group: "Calendar",
+    visibleTo: ["admin", "coach"],
+    keywords: ["calls", "meetings", "video call", "presentations", "slides", "suggested meetings", "book a call", "log a meeting", "meeting history", "check-in call"] },
   { to: "/admin/pt-calendar", label: "Sessions", icon: Calendar, group: "Calendar", searchOnly: true,
     visibleTo: ["admin", "coach"], keywords: ["pt", "personal training", "1:1", "sessions", "pt calendar"] },
   { to: "/admin/google-calendar", label: "Calendar Setup", icon: LinkIcon, group: "Calendar", searchOnly: true,
@@ -492,6 +496,7 @@ function primaryChildLabel(workspace: WorkspaceKey, rowLabel: string, pageLabel:
     case "Clients": return "All Clients";
     case "Crew": return "Feed";
     case "Sales": return "Sales & payments";
+    case "Calendar": return "Schedule";
     default: return "Overview";
   }
 }

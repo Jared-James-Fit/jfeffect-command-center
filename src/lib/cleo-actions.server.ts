@@ -160,6 +160,13 @@ export async function targetClientOf(admin: any, kind: CleoActionKind, p: any): 
       id = data?.day_id ? await clientOfDay(admin, data.day_id) : null;
       break;
     }
+    case "send_meeting_form":
+    case "link_booking_to_meeting": {
+      // the meeting's client (a session id, never a client id the model passes)
+      const { meetingClientOf } = await import("@/lib/cleo-meetings.server");
+      id = await meetingClientOf(admin, kind, p);
+      break;
+    }
     default:
       id = typeof p?.client_id === "string" ? p.client_id : null;
   }
@@ -203,6 +210,11 @@ export async function scopeClientOf(kind: CleoActionKind, p: any): Promise<strin
       case "restore_program_version": {
         const { data } = await admin.from("pl_program_versions").select("client_id").eq("id", p.version_id).maybeSingle();
         return data?.client_id ?? null;
+      }
+      case "send_meeting_form":
+      case "link_booking_to_meeting": {
+        const { meetingClientOf } = await import("@/lib/cleo-meetings.server");
+        return await meetingClientOf(admin, kind, p);
       }
       default:
         return typeof p?.client_id === "string" ? p.client_id : null;
@@ -319,8 +331,11 @@ async function reviewedMeeting(db: any, p: any) {
   return s;
 }
 
-/** The card's words, from the database. Throws when the thing doesn't exist or can't be done. */
-export async function describeAction(db: any, kind: CleoActionKind, p: any): Promise<string> {
+/**
+ * The card's words, from the database. Throws when the thing doesn't exist or can't be done.
+ * `requester`: who's asking (the meeting cards check what their own role and login can do).
+ */
+export async function describeAction(db: any, kind: CleoActionKind, p: any, requester = ""): Promise<string> {
   if (kind === "restore_program_version") {
     const { describeRestore } = await import("@/lib/cleo-history.server");
     return describeRestore(await service(), p.version_id);
@@ -414,6 +429,14 @@ export async function describeAction(db: any, kind: CleoActionKind, p: any): Pro
       const who = p.client_id ? ` with ${clientLabel(await client(db, p.client_id))}` : "";
       return `Book "${p.title}" (${p.appointment_type})${who}, ${when(p.date, p.time)} for ${p.duration_minutes ?? 60} min${p.video_call ? ", video call" : ""}${p.location ? `, at ${p.location}` : ""}.`;
     }
+    case "prepare_meeting":
+    case "book_meeting":
+    case "send_meeting_form":
+    case "link_booking_to_meeting": {
+      if (!requester) throw new Error("Who's asking is needed for a meeting card.");
+      const { describeMeetingAction } = await import("@/lib/cleo-meetings.server");
+      return describeMeetingAction(db, kind, p, requester);
+    }
   }
 }
 
@@ -495,6 +518,14 @@ export async function actionLink(db: any, kind: CleoActionKind, p: any): Promise
         return client(p.client_id, "nutrition", "Open their nutrition");
       case "link_openipf":
         return p.client_id ? { href: `/admin/clients/${p.client_id}?tab=training#openipf`, label: "Open their OpenIPF" } : null;
+      case "prepare_meeting":
+      case "book_meeting":
+      case "send_meeting_form":
+      case "link_booking_to_meeting": {
+        // until it runs; a done card links the meeting itself (runClaimed keeps the link execute returns)
+        const { meetingActionLinkAtPropose } = await import("@/lib/cleo-meetings.server");
+        return meetingActionLinkAtPropose(kind, p);
+      }
       case "restore_program_version": {
         const { data } = await (await service()).from("pl_program_versions").select("client_id, kind").eq("id", p.version_id).maybeSingle();
         return data?.kind === "set_nutrition_targets" ? client(data?.client_id, "nutrition", "Open their nutrition") : training(data?.client_id);
@@ -507,10 +538,11 @@ export async function actionLink(db: any, kind: CleoActionKind, p: any): Promise
 }
 
 /** What happened when a card ran (or what's already there for the same change). */
-export type RunOutcome = { status: CleoActionStatus; result: string | null; error: string | null; verification: any | null; changes: any[] | null };
+export type RunOutcome = { status: CleoActionStatus; result: string | null; error: string | null; verification: any | null; changes: any[] | null; link?: ActionLink | null };
 
 function outcomeOf(row: any): RunOutcome {
-  return { status: row.status, result: row.result ?? null, error: row.error ?? null, verification: row.verification ?? null, changes: row.changes ?? null };
+  const made = row.params?._link;
+  return { status: row.status, result: row.result ?? null, error: row.error ?? null, verification: row.verification ?? null, changes: row.changes ?? null, ...(made && typeof made.href === "string" && made.href.startsWith("/admin/meetings/") ? { link: made } : {}) };
 }
 
 /**
@@ -564,7 +596,7 @@ export async function proposeAction(actor: ActorCtx, caller: Caller, kind: CleoA
     }
   } else {
     if (kind === "approve_goal_target" || kind === "recover_meeting_goals") await assertRequesterReaches(admin, actor.userId, (params as { client_id: string }).client_id);
-    summary = await describeAction(actor.db, kind, params);
+    summary = await describeAction(actor.db, kind, params, actor.userId);
   }
   const permission = actionPermission(kind, params);
   const risk: ActionRisk = actionRisk(kind, params);
@@ -612,12 +644,16 @@ async function recentDuplicate(admin: any, userId: string, fingerprint: string):
   return data ?? null;
 }
 
+/** What a done card says, and (for work it made, like a meeting) where that work is. */
+export type ExecuteOutcome = string | { result: string; link?: ActionLink | null; made?: Record<string, string> };
+
 /**
  * Runs it as `actor.userId`: with their own session on Confirm (same server
  * functions and RLS as the app), or with the service role on an approved
  * request (`asRequester`), where every row this writes names the requester.
+ * `run.actionId`: the card, so a retry of the same card never does the work twice.
  */
-async function execute(actor: ActorCtx, kind: CleoActionKind, raw: unknown): Promise<string> {
+async function execute(actor: ActorCtx, kind: CleoActionKind, raw: unknown, run: { actionId: string | null } = { actionId: null }): Promise<ExecuteOutcome> {
   const p: any = CLEO_ACTION_PARAMS[kind].parse(raw);
   // Defense in depth: request-bound kinds would act as whoever tapped Approve.
   if (actor.asRequester && !CLEO_ACTION_RULES[kind].approvable) throw new Error("Only the owner can do this one himself.");
@@ -828,6 +864,16 @@ async function execute(actor: ActorCtx, kind: CleoActionKind, raw: unknown): Pro
       });
       return "Booked.";
     }
+    case "prepare_meeting":
+    case "book_meeting":
+    case "send_meeting_form":
+    case "link_booking_to_meeting": {
+      // The same Caller-taking operations as the app's buttons (never a request-bound server
+      // function), as the requester: on an approval, checked again that the client is still theirs.
+      if (actor.asRequester) await assertRequesterReaches(await service(), actor.userId, await targetClientOf(await service(), kind, p));
+      const { executeMeetingAction } = await import("@/lib/cleo-meetings.server");
+      return executeMeetingAction(actor, kind, p, run);
+    }
     case "link_openipf": {
       const { error } = await sb.rpc("openipf_link_url", { _client: p.client_id, _athlete: null, _url: p.url });
       if (missingFunction(error)) throw new Error("OpenIPF isn't set up in the database yet.");
@@ -853,7 +899,9 @@ async function move(id: string, from: CleoActionStatus[], to: CleoActionStatus, 
  * only when what it asked for is in the database; partial when some of it is;
  * failed when none of it is (it's read back even when the run threw part way).
  */
-async function runClaimed(actor: ActorCtx, row: any): Promise<RunOutcome> {
+async function runClaimed(actor: ActorCtx, claimedRow: any): Promise<RunOutcome> {
+  let row = claimedRow;
+  let link: ActionLink | null = null;
   const startedAt = new Date().toISOString();
   let steps: TaskStep[] = stepsAt([...TASK_STEPS], 0, startedAt);
   const step = async (i: number, extra: Record<string, unknown> = {}) => {
@@ -879,14 +927,24 @@ async function runClaimed(actor: ActorCtx, row: any): Promise<RunOutcome> {
     const { readBefore } = await import("@/lib/cleo-verify.server");
     before = await readBefore(kind, row.params);
     await step(2, { before });
-    result = await execute(actor, kind, { ...row.params, _action_id: row.id });
+    const outcome = await execute(actor, kind, { ...row.params, _action_id: row.id }, { actionId: row.id });
+    result = typeof outcome === "string" ? outcome : outcome.result;
+    // work the card made (a meeting) is where its Open goes and what the read-back checks, worked out from what was read back
+    const made = typeof outcome === "string" ? null : outcome.link && outcome.link.href.startsWith("/admin") ? outcome.link : null;
+    const ids = typeof outcome === "string" ? null : outcome.made ?? null;
+    if (made || ids) {
+      row = { ...row, params: { ...(row.params ?? {}), ...(made ? { _link: made } : {}), ...(ids ? { _made: ids } : {}) } };
+      link = made;
+      await writeRow(row.id, { params: row.params }).catch(() => null);
+    }
     if (cap) await history.saveVersion(actor.supabase, cap, kind, params, row.summary, row.id, actor.userId);
     await step(3);
   } catch (e) {
     error = errText(e);
     steps = stepsFinished(steps, "failed");
   }
-  return finishRun(row, kind, before, startedAt, { result, error, steps });
+  const out = await finishRun(row, kind, before, startedAt, { result, error, steps });
+  return link && out.status !== "failed" ? { ...out, link } : out;
 }
 
 /** Reads the change back and records how it ended. */

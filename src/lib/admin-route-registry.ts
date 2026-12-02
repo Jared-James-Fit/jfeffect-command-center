@@ -18,7 +18,7 @@ import {
   FileText, ExternalLink, Image as ImageIcon, PowerOff, Bell, Image,
   Mail, Smartphone, ListTodo, Database, GitBranch, Globe, Package,
   Wrench, Plus, Send, Mic, Music, Eye, Landmark, type LucideIcon,
-  UsersRound, Swords,
+  UsersRound, Swords, Video,
 } from "lucide-react";
 
 export type AdminRole = "admin" | "coach" | "media_manager";
@@ -216,6 +216,9 @@ export const ADMIN_ROUTE_REGISTRY: AdminRouteEntry[] = [
   { id: "calendar", label: "Calendar", to: "/admin/calendar",
     category: "Calendar", parent: "Admin → Calendar", roles: ALL, icon: Calendar,
     keywords: ["schedule", "events", "agenda"] },
+  { id: "meetings", label: "Calls & Meetings", to: "/admin/meetings",
+    category: "Calendar", parent: "Admin → Calendar", roles: ADMIN_COACH, icon: Video,
+    keywords: ["calls", "meetings", "presentations", "slides", "suggested meetings", "book a call", "log a meeting", "meeting history"] },
   { id: "appointments", label: "Appointments", to: "/admin/appointments",
     category: "Calendar", parent: "Admin → Calendar", roles: ADMIN_COACH, icon: Calendar, hidden: true },
   { id: "booking-links", label: "Booking Links", to: "/admin/booking-links",

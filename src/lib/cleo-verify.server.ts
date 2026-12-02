@@ -349,6 +349,14 @@ export async function verifyAction(kind: CleoActionKind, raw: unknown, before: R
       if (p.preferred_name !== undefined) wanted.preferred_name = p.preferred_name;
       return done(checkFields(wanted, data ?? null, IDENTITY_LABELS), diffFields(meta._identity_before ?? null, data ?? null, IDENTITY_LABELS));
     }
+    case "prepare_meeting":
+    case "book_meeting":
+    case "send_meeting_form":
+    case "link_booking_to_meeting": {
+      const { verifyMeetingAction } = await import("@/lib/cleo-meetings.server");
+      const v = await verifyMeetingAction(db, kind, p, (meta._made ?? null) as any);
+      return done(v.checks, v.changes);
+    }
     case "update_task": {
       const { data } = await db.from("tasks").select("title, notes, due_at").eq("id", p.task_id).maybeSingle();
       const due = data?.due_at ? String(data.due_at).slice(0, 10) : null;
