@@ -92,17 +92,17 @@ async function loadBlockSchedule(supabase: any, blockId: string) {
   const { data: completions } = dayIds.length
     ? await supabase
         .from("pl_day_completions")
-        .select("id, day_id, scheduled_workout_id, completed_at")
+        .select("id, day_id, scheduled_workout_id, completed_at, started_at, in_progress_at")
         .eq("client_id", block.client_id)
         .in("day_id", dayIds)
     : { data: [] as any[] };
 
   const completedDayIds = new Set<string>(
-    (completions ?? []).filter((c: any) => c.completed_at).map((c: any) => String(c.day_id)),
+    (completions ?? []).filter((c: any) => c.completed_at || c.started_at || c.in_progress_at).map((c: any) => String(c.day_id)),
   );
   const completedInstanceIds = new Set<string>(
     (completions ?? [])
-      .filter((c: any) => c.completed_at && c.scheduled_workout_id)
+      .filter((c: any) => (c.completed_at || c.started_at || c.in_progress_at) && c.scheduled_workout_id)
       .map((c: any) => String(c.scheduled_workout_id)),
   );
 
@@ -204,6 +204,15 @@ export const endBlockEarlyFn = createServerFn({ method: "POST" })
     const ctx = context as unknown as Ctx;
     const loaded = await loadBlockSchedule(ctx.supabase, data.blockId);
     await assertCoachOrAdmin(ctx, loaded.block.client_id);
+
+    const { data: client, error: clientErr } = await ctx.supabase.from("clients").select("timezone").eq("id", loaded.block.client_id).maybeSingle();
+    if (clientErr) throw new Error(clientErr.message);
+    const { todayInTimeZone } = await import("@/lib/committed-schedule-realign");
+    if (data.newEnd < todayInTimeZone(client?.timezone)) throw new Error("Choose today or a later date to protect training history.");
+    const first = loaded.actualStart ?? loaded.block.start_date;
+    const last = loaded.actualEnd ?? loaded.block.end_date;
+    if ((first && data.newEnd < first) || (last && data.newEnd >= last)) throw new Error("Choose a final date within the block and before its current end.");
+    if (loaded.instances.some((i: any) => i.scheduled_date > data.newEnd && isCompletedInstance(i, loaded.completedInstanceIds, loaded.completedDayIds)) || loaded.days.some((d: any) => d.scheduled_date > data.newEnd && loaded.completedDayIds.has(d.id))) throw new Error("A workout after this date has already started. Choose a later final date.");
 
     // Execute the schedule cleanup + block completion as ONE database
     // transaction. This prevents a late block-update failure from leaving the
