@@ -136,6 +136,10 @@ const NOTE: Record<QualityNote, { title: string; tip: string }> = {
     title: "Estimated from this angle",
     tip: "Read automatically: the end of the bar was followed by its picture and the plate's height (450 mm at any angle) is the ruler, so the speed is logged as an estimate (≈). Filming from the side at hip height measures it more closely.",
   },
+  rep_left_out: {
+    title: "One rep's speed couldn't be read",
+    tip: "The plate was hidden for most of one rep, so the set's speed is the other reps' average, logged as an estimate (≈) with a wider margin.",
+  },
   implausible_scale: {
     title: "Couldn't trust the plate's size",
     tip: "The numbers it gave were impossible for a barbell, so no speeds are shown. If the biggest plate is smaller than 450 mm, set its size.",
@@ -163,6 +167,7 @@ export function shownNotes(a: LiftAnalysis): QualityNote[] {
     "short_track",
     "after_set",
     "reps_edited",
+    "rep_left_out",
     "estimated_track",
   ];
   return order.filter((n) => a.quality.notes.includes(n));
