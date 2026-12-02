@@ -19,9 +19,9 @@ function unitsPerPixel(zoom: number, v: Viewport) {
 function bounded(cam: CameraState): CameraState {
   return { ...cam, panX: clamp(cam.panX, -0.55, 0.55), panY: clamp(cam.panY, -0.95, 0.95) };
 }
-/** One-finger/left drag rotates at fit and pans when enlarged unless explicitly overridden. */
+/** One-finger/left drag rotates at every zoom level; explicit pan or two-finger gestures reposition the body. */
 export function dragCamera(cam: CameraState, dx: number, dy: number, viewport: Viewport, mode: DragMode = "auto", forcePan = false): CameraState {
-  if (forcePan || mode === "pan" || (mode === "auto" && cam.zoom > PAN_ZOOM)) {
+  if (forcePan || mode === "pan") {
     const scale = unitsPerPixel(cam.zoom, viewport);
     return bounded({ ...cam, panX: cam.panX - dx * scale, panY: cam.panY + dy * scale });
   }

@@ -6,15 +6,30 @@ const cam: CameraState = { yaw: 0, pitch: 0, zoom: 1, panX: 0, panY: 0 };
 const v = { width: 320, height: 400 };
 const center = { x: 160, y: 200 };
 describe("body camera gestures", () => {
-  it("rotates at fit and translates in both directions when zoomed", () => {
-    expect(dragCamera(cam, 20, 10, v)).toMatchObject({ yaw: .24, panX: 0, panY: 0 });
-    const enlarged = { ...cam, zoom: 2 };
-    const p = dragCamera(enlarged, 20, 10, v);
-    expect(p.yaw).toBe(0);
-    expect(p.panX).toBeLessThan(0);
-    expect(p.panY).toBeGreaterThan(0);
-    expect(dragCamera(enlarged, 20, 0, v, "rotate").yaw).toBeCloseTo(.24);
-    expect(dragCamera(cam, 20, 0, v, "auto", true).panX).toBeLessThan(0);
+  it("rotates at every zoom level by default, including after pinching", () => {
+    for (const zoom of [1, 1.15, 1.16, 2, 3.2]) {
+      const enlarged = { ...cam, zoom, panX: .12, panY: -.2 };
+      for (const mode of ["auto", "rotate"] as const) {
+        const next = dragCamera(enlarged, 20, 10, v, mode);
+        expect(next).toMatchObject({ zoom, panX: .12, panY: -.2 });
+        expect(next.yaw).toBeCloseTo(.24);
+        expect(next.pitch).toBeCloseTo(.06);
+      }
+    }
+    const pinched = zoomCamera(cam, 3.2, center, { x: 180, y: 220 }, v);
+    const rotated = dragCamera(pinched, 40, 0, v);
+    expect(rotated.yaw).toBeCloseTo(.48);
+    expect(rotated).toMatchObject({ zoom: pinched.zoom, panX: pinched.panX, panY: pinched.panY });
+  });
+  it("preserves explicit pan and modified drag at every zoom level", () => {
+    for (const zoom of [1, 2, 3.2]) {
+      const enlarged = { ...cam, zoom };
+      for (const p of [dragCamera(enlarged, 20, 10, v, "pan"), dragCamera(enlarged, 20, 10, v, "auto", true)]) {
+        expect(p.yaw).toBe(0);
+        expect(p.panX).toBeLessThan(0);
+        expect(p.panY).toBeGreaterThan(0);
+      }
+    }
   });
   it("pans a moving pinch centroid without changing zoom", () => {
     const p = zoomCamera({ ...cam, zoom: 2 }, 1, center, midpoint({ x: 160, y: 180 }, { x: 200, y: 260 }), v);
