@@ -2821,6 +2821,25 @@ function WeekEditor({ week, setWeek, exercises, onCopyDayToFuture, hideVolumeSum
   const clip = useClip();
   // Days that show their Focus line even before one is typed.
   const [dayOpts, setDayOpts] = useState<Record<number, boolean>>({});
+  const dayColumnsRef = useRef<HTMLDivElement | null>(null);
+  // Equalize natural header content only in the side-by-side canvas.
+  // Observe the inner content rather than the equal-height shell.
+  useLayoutEffect(() => {
+    const columns = dayColumnsRef.current;
+    if (!columns || layout !== "grid") return;
+    const headers = Array.from(columns.querySelectorAll<HTMLElement>("[data-builder-day-header-content]"));
+    const sync = () => {
+      const height = Math.max(0, ...headers.map((header) => header.offsetHeight));
+      columns.style.setProperty("--pb-day-header-height", height + "px");
+    };
+    sync();
+    const observer = new ResizeObserver(sync);
+    headers.forEach((header) => observer.observe(header));
+    return () => {
+      observer.disconnect();
+      columns.style.removeProperty("--pb-day-header-height");
+    };
+  }, [layout, days.length, onlyDay]);
   const setDayAt = (i: number, next: any) => {
     const copy = [...days];
     copy[i] = next;
@@ -2878,7 +2897,7 @@ function WeekEditor({ week, setWeek, exercises, onCopyDayToFuture, hideVolumeSum
       )}
       {/* Week view is a single horizontal canvas when two readable cards fit.
           Size against the workspace (including open side panels), not the viewport. */}
-      <div className={cn("grid min-w-0 gap-3", layout === "grid" && "@[44rem]:flex @[44rem]:items-start @[44rem]:overflow-x-auto @[44rem]:pb-2", compact && "gap-2")}>
+      <div ref={dayColumnsRef} className={cn("grid min-w-0 gap-3", layout === "grid" && "@[44rem]:flex @[44rem]:items-start @[44rem]:overflow-x-auto @[44rem]:pb-2", compact && "gap-2")}>
       {days.map((d: any, i: number) => {
         if (onlyDay != null && i !== onlyDay) return null;
         const dayMinutes = estimateDayMinutes(rowsWithNames(d.rows || [], (id) => exNameById.get(id)));
@@ -2899,7 +2918,9 @@ function WeekEditor({ week, setWeek, exercises, onCopyDayToFuture, hideVolumeSum
           aria-label={`${dayLabel}${dayName ? `: ${dayName}` : ""}`}
           className={cn("min-w-0 self-start rounded-2xl border border-border bg-card", layout === "grid" && "@[44rem]:min-w-[20rem] @[44rem]:max-w-[28rem] @[44rem]:flex-[1_0_20rem]", compact && "rounded-xl")}
         >
-          <div className={cn("flex items-start gap-1 pb-1", compact ? "px-2.5 pt-2" : "px-3 pt-2.5")}>
+          <div className={cn(layout === "grid" && "@[44rem]:min-h-[var(--pb-day-header-height,0px)]")}>
+           <div data-builder-day-header-content className="flow-root">
+           <div className={cn("flex items-start gap-1 pb-1", compact ? "px-2.5 pt-2" : "px-3 pt-2.5")}>
             <div className="min-w-0 flex-1">
               {/* One quiet line: which day, when, how it stands, how long. */}
               <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
@@ -3026,7 +3047,9 @@ function WeekEditor({ week, setWeek, exercises, onCopyDayToFuture, hideVolumeSum
               Not on the calendar yet. Set a date so it shows up for them.
             </p>
           )}
-          <DayEditor day={d} setDay={(nd) => setDayAt(i, nd)} exercises={exercises} compact={compact} dayKey={dKey} purposeLabels={purposeLabelsByDay[i]} />
+          </div>
+           </div>
+           <DayEditor day={d} setDay={(nd) => setDayAt(i, nd)} exercises={exercises} compact={compact} dayKey={dKey} purposeLabels={purposeLabelsByDay[i]} />
         </section>
       )})}
       </div>
@@ -3355,13 +3378,15 @@ function DayEditor({ day, setDay, exercises, compact, dayKey, purposeLabels: wee
             return (
             <Fragment key={unitIds[ui]}>
               {!phone && ui > 0 && (
+              <div className="relative z-10 h-0">
               <InlineAddExerciseButton
                 exercises={exercises}
                 onPick={(exId: string) => insertExercise(exId, ui)}
                 label="Insert exercise here"
               />
+              </div>
               )}
-              <SortableUnit id={unitIds[ui]} flash={fresh?.key === unitIds[ui]} className="border-t border-border/70">
+              <SortableUnit id={unitIds[ui]} flash={fresh?.key === unitIds[ui]}>
                 {(handle: GripHandle) => rows.slice(u.start, u.end).map((r: any, k: number) => {
                   const i = u.start + k;
                   const followOn = k > 0;
@@ -3656,7 +3681,7 @@ function InlineAddExercisePopover({
           }}
           data-add-exercise={prominent ? "" : undefined}
           className={prominent ? cn(ADD_EXERCISE_ROW, dropActive && "bg-primary/10 text-foreground") : cn(
-            "group/insert relative -my-1.5 flex w-full items-center justify-center transition-all",
+            "group/insert absolute inset-x-0 top-0 -translate-y-1/2 flex w-full items-center justify-center transition-all",
             dropActive ? "h-10 opacity-100" : pbDragging === "exercise" ? "h-6 opacity-100" : "h-3 opacity-0 hover:opacity-100 focus:opacity-100",
           )}
         >
@@ -4231,6 +4256,7 @@ function RowEditor({ row, setRow, onDelete, deleteLabel, onDuplicate, onAddBacko
     <div
       ref={rootRef}
       data-pb-row
+      data-row-state={collapsed ? "collapsed" : "expanded"}
       data-pb-flash={flash ? "new" : undefined}
       data-backoff-row={followTitle ? "" : undefined}
       // a row's ⋯ is its own: opening it or picking from it never opens the
@@ -4272,7 +4298,7 @@ function RowEditor({ row, setRow, onDelete, deleteLabel, onDuplicate, onAddBacko
         }
       }}
       className={cn(
-        "group/row @container/row relative cursor-pointer transition-colors",
+        "group/row @container/row relative border-t border-border/70 cursor-pointer transition-colors",
         collapsed
           ? cn("box-border overflow-hidden hover:bg-muted/40 px-2", phone ? "h-24 py-2.5" : "h-[88px] py-2")
           : cn("bg-muted/40 [&_input]:cursor-text [&_textarea]:cursor-text", phone ? "space-y-3 py-3 pl-2 pr-2" : "space-y-2.5 py-3 pl-2 pr-2"),
