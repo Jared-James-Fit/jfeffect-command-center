@@ -1048,7 +1048,8 @@ function BlockEditor() {
         statusLeading={<BlockTypeChip resolved={resolvedType} onClick={() => setTypeOpen(true)} />}
         navLeading={
           <BlockSwitcher
-            variant="menu"
+            variant="pills"
+            allowAdd
             clientId={clientId}
             currentBlockId={blockId}
             statusMap={blockStatusMap}
