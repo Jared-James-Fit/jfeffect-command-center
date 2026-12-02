@@ -12,7 +12,7 @@ import type { RuleKind } from "./ops";
 import type { CatalogExercise, ProgramSnapshot } from "./types";
 import { MAX_PROGRAM_DIRECTION_CHARS } from "@/lib/program-intel/direction-limits";
 
-export const EDIT_PROMPT_VERSION = 10;
+export const EDIT_PROMPT_VERSION = 11;
 
 export type RuleLine = { kind: RuleKind; rule: string; expiresOn: string | null; scope: "athlete" | "all" };
 
@@ -150,6 +150,7 @@ REPLY: ONE JSON object, nothing else:
   "remember": [{"kind": "hard_constraint" | "coach_preference" | "client_preference" | "temporary_restriction", "rule": "Prefers SBD on Fridays", "why": "the coach said so"}],   // only lasting rules the coach stated, never your own hypotheses; [] usually
   "questions": []          // only when you truly can't act without an answer
 }
+An Optimize the training program request is a request for concrete operations, not just advice. Address every selected concern in the answer. When a safe change is supported, its exact editable refs and prescriptions must appear in ops, with the scope and review criteria. When the primary concern cannot safely be addressed with the available evidence, explain what is missing; do not offer unrelated changes as a substitute or claim the concern is fixed. Never rewrite completed workouts.
 Refining: when there's a CURRENT PROPOSAL, return only new changes, or a changed one under the same id, plus ids to drop. Unchanged changes carry forward on their own; don't repeat them and don't rebuild the proposal for a small adjustment.
 A question gets intent "question" and no changes, unless the coach asked you to make them; offer the edits in the answer instead ("Say the word and I'll…").
 Keep titles under 10 words. No markdown in the JSON strings. Refs (B1W2D3E2) are only for ops: in answer, analysis, why and evidence name workouts the way a coach would ("Thursday's hinge day, weeks 2–4").`;
