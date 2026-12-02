@@ -2363,7 +2363,7 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
         aria-label="Weeks"
         className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        {thisBlock && overview && overview.blocks.length > 1 ? (
+        {thisBlock && overview && overview.blocks.length > 1 && !ctxClientId ? (
           <span
             className="flex max-w-[11rem] shrink-0 items-center gap-1.5 px-1 text-xs text-muted-foreground max-md:hidden @max-[56rem]/tb:hidden"
             title={`${thisBlock.name}${thisBlock.resolved.type ? ` · ${thisBlock.resolved.type.name}` : ""}`}
@@ -2390,12 +2390,12 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
             className={cn(
               "relative shrink-0 rounded-lg px-2 text-sm font-semibold tabular-nums transition-colors",
               phone ? "h-10 min-w-10" : "h-8 min-w-8",
-              activeIdx === i ? "bg-primary/15 text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+              activeIdx === i ? "bg-primary/15 text-foreground ring-1 ring-inset ring-primary/35" : "text-muted-foreground hover:bg-muted hover:text-foreground",
             )}
           >
             {w.week_index}
-            {/* the week on screen carries its block's colour underneath */}
-            {activeIdx === i && blockTint && (
+            {/* Client blocks already carry their phase colour in the switcher. */}
+            {activeIdx === i && blockTint && !ctxClientId && (
               <span aria-hidden className={cn("absolute inset-x-2 bottom-0.5 h-[2px] rounded-full", blockTint.bar)} />
             )}
           </button>

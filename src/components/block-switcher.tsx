@@ -12,6 +12,7 @@ import {
 import { listClientBlocks, getBlockTree } from "@/lib/pl-programs";
 import { type CanonicalBlockStatus } from "@/lib/block-status";
 import { cn } from "@/lib/utils";
+import { colorClass, resolveBlockType, type ResolvedBlockType } from "@/lib/block-types";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -41,6 +42,7 @@ export function BlockSwitcher({
   currentBlockName,
   onDiscardUnsaved,
   statusMap,
+  resolvedTypes,
   variant = "pills",
 }: {
   /** "menu": one compact "Block 2 of 4 ▾" in the editor's navigator row (Nov 23 2026). */
@@ -59,6 +61,8 @@ export function BlockSwitcher({
   /** Canonical per-block display statuses (deriveBlockStatuses). When
    *  omitted, falls back to the raw DB status. */
   statusMap?: Map<string, CanonicalBlockStatus>;
+  /** The editor’s resolved types, including custom colours and current local edits. */
+  resolvedTypes?: ReadonlyMap<string, ResolvedBlockType>;
 }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -109,19 +113,21 @@ export function BlockSwitcher({
   const at = list.findIndex((b) => b.id === currentBlockId);
   const statusOf = (b: any): string | null => statusMap?.get(b.id) ?? b.status ?? null;
   const shortName = (n: string) => n.replace(/^block\s*\d+\s*[—–:-]\s*/i, "").trim() || n;
+  const tintFor = (b: any) => colorClass((resolvedTypes?.get(b.id) ?? resolveBlockType(b)).type);
+  const selectedTint = at >= 0 ? tintFor(list[at]) : colorClass(null);
   const menu = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-medium text-foreground transition-colors hover:bg-muted max-md:h-10"
+          className={cn("inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-medium ring-1 ring-inset transition-colors hover:opacity-90 focus-visible:outline-2 focus-visible:outline-primary max-md:h-10", selectedTint.chip, selectedTint.ring)}
           aria-label={`Block ${at + 1} of ${list.length}: switch block`}
-          title="This client's blocks"
+          title="Switch training block"
           data-block-switcher-menu
         >
-          <Layers className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
-          <span className="tabular-nums">Block {at + 1}<span className="text-muted-foreground">/{list.length}</span></span>
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          <span className="tabular-nums">Block {at >= 0 ? at + 1 : "–"}<span className="opacity-70">/{list.length}</span></span>
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-75" aria-hidden />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-72">
@@ -129,6 +135,7 @@ export function BlockSwitcher({
         {list.map((b, i) => {
           const active = b.id === currentBlockId;
           const status = statusOf(b);
+          const tint = tintFor(b);
           const missingDates = !b.start_date && (status === "Upcoming" || status === "Draft");
           return (
             <DropdownMenuItem
@@ -136,9 +143,10 @@ export function BlockSwitcher({
               disabled={!!switching}
               onSelect={() => { void handleClick(null, b.id); }}
               onMouseEnter={() => handleMouseEnter(b.id)}
-              className="gap-2"
+              className={cn("gap-2", active && "bg-muted/60 ring-1 ring-inset", active && tint.ring)}
+              aria-current={active ? "true" : undefined}
             >
-              <span className="w-4 shrink-0 text-center text-xs tabular-nums text-muted-foreground">{i + 1}</span>
+              <span className={cn("inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs font-semibold tabular-nums", tint.chip)}>{i + 1}</span>
               <span className="min-w-0 flex-1">
                 <span className={cn("block truncate", active && "font-semibold")}>{shortName(b.name)}</span>
                 <span className="block truncate text-xs text-muted-foreground">
@@ -146,7 +154,7 @@ export function BlockSwitcher({
                 </span>
               </span>
               {missingDates ? <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning" aria-label="No dates scheduled" /> : null}
-              {active ? <Check className="h-4 w-4 shrink-0" /> : null}
+              {active ? <Check className={cn("h-4 w-4 shrink-0", tint.text)} aria-label="Current block" /> : null}
             </DropdownMenuItem>
           );
         })}
