@@ -17,6 +17,7 @@ import { assignClientToCoach, setCoachStatus } from "@/lib/coaches.functions";
 import { useAuth } from "@/lib/auth";
 import { UserAvatar } from "@/components/user-avatar";
 import { CoachAccessRecord } from "@/components/admin/coach-access-record";
+import { operateAsWithStepUp } from "@/components/pov/operate-as";
 const ProfilePictureCapture = lazyWithRetry(() =>
   import("@/components/profile-picture-capture").then((m) => ({
     default: m.ProfilePictureCapture,
@@ -149,7 +150,14 @@ function CoachDetailPage() {
         }
         subtitle={coach.email}
         actions={
-          <Link to="/admin/coaches"><Button variant="outline" size="sm"><ArrowLeft className="mr-2 h-3 w-3" />All coaches</Button></Link>
+          <div className="flex items-center gap-2">
+            {coach.user_id && role === "admin" && (
+              <Button variant="outline" size="sm" onClick={() => void operateAsWithStepUp({ userId: coach.user_id!, name: coach.full_name, kind: "coach" })} data-operate-as>
+                Operate as
+              </Button>
+            )}
+            <Link to="/admin/coaches"><Button variant="outline" size="sm"><ArrowLeft className="mr-2 h-3 w-3" />All coaches</Button></Link>
+          </div>
         }
       />
       <div className="grid gap-4 p-6 md:grid-cols-3 md:p-8">

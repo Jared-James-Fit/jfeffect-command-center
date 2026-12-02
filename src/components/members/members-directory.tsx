@@ -1,3 +1,4 @@
+import { operateAsWithStepUp } from "@/components/pov/operate-as";
 import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -17,6 +18,7 @@ import {
   UserCheck,
   UserPlus,
   Users,
+  LogIn,
 } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -390,6 +392,7 @@ function MemberMenu({ r, onPlan, onDetails }: { r: AccountRow; onPlan: () => voi
     onError: (e: any) => toast.error(e?.message ?? "Couldn't change that"),
   });
   const archived = r.lifecycle === "archived";
+  const isPlatformAdmin = useAuth().accountRole === "admin";
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -401,6 +404,11 @@ function MemberMenu({ r, onPlan, onDetails }: { r: AccountRow; onPlan: () => voi
         <DropdownMenuItem onSelect={onDetails}>
           <UserCheck className="mr-2 h-4 w-4" /> Account details
         </DropdownMenuItem>
+        {r.user_id && isPlatformAdmin && (
+          <DropdownMenuItem onSelect={() => void operateAsWithStepUp({ userId: r.user_id!, name: r.name })} data-operate-as>
+            <LogIn className="mr-2 h-4 w-4" /> Operate as
+          </DropdownMenuItem>
+        )}
         {r.client_id && (
           <DropdownMenuItem asChild>
             <Link to="/admin/messages" search={{ client: r.client_id } as any}>
