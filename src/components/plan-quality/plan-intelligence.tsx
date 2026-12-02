@@ -606,7 +606,8 @@ export function briefItems(q: QualityScore): BriefItem[] {
 /** The ask built from what the coach kept ticked; nothing ticked is a review (which may say keep it). */
 export function briefAsk(b: OptimizeBriefData, keys: Set<string>): string {
   const q = b.quality;
-  const concerns = q.concerns.filter((c) => keys.has(`concern:${c.key}`));
+  // A selected category can represent a safety concern: keep that concern in the actual ask.
+  const concerns = q.concerns.filter((c) => keys.has(`concern:${c.key}`) || (keys.has(c.category) && q.opportunities.some(o => o.key === c.category)));
   const opportunities = q.opportunities.filter((o) => keys.has(o.key));
   if (!concerns.length && !opportunities.length) return reviewAskFrom(b.what, q);
   return optimizeAskFrom(b.what, { ...q, concerns, opportunities }) ?? reviewAskFrom(b.what, q);
