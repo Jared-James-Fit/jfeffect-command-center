@@ -1,6 +1,6 @@
 -- Atomic date changes for the unstarted remainder of an assigned program.
 -- Never change history or silently override a manual workout placement.
-create or replace function public.pl_reschedule_future_program(_anchor uuid, _requested date)
+create or replace function public.pl_reschedule_future_program(_anchor uuid, _requested date, _expected uuid[])
 returns jsonb
 language plpgsql security definer set search_path = public
 as $$
@@ -41,16 +41,19 @@ begin
     select id, row_number() over (order by coalesce(sort_order,2147483647), start_date nulls last, id) as pos
       from public.pl_blocks where prep_id = a.prep_id and client_id = a.client_id
       and not coalesce(archived,false) and client_visible is true
+      and coalesce(source_template_block_key,'') not in ('at_home_backup_definitions_v1','at_home_backup_sessions_v1')
       and status is distinct from 'Completed' and status is distinct from 'Archived'
       and completed_at is null
   ) s where pos >= (select pos from (
     select id, row_number() over (order by coalesce(sort_order,2147483647), start_date nulls last, id) as pos
       from public.pl_blocks where prep_id = a.prep_id and client_id = a.client_id
       and not coalesce(archived,false) and client_visible is true
+      and coalesce(source_template_block_key,'') not in ('at_home_backup_definitions_v1','at_home_backup_sessions_v1')
       and status is distinct from 'Completed' and status is distinct from 'Archived'
       and completed_at is null
   ) t where id = _anchor);
   if coalesce(cardinality(ids),0)=0 then raise exception 'No upcoming blocks to move.'; end if;
+  if ids is distinct from _expected then raise exception 'Program dates changed. Reopen the calendar and review the updated sequence.'; end if;
 
   perform id from public.pl_weeks where block_id = any(ids) order by id for update;
   select array_agg(d.id) into day_ids from public.pl_days d join public.pl_weeks w on w.id=d.week_id where w.block_id=any(ids);
@@ -81,7 +84,8 @@ begin
     if new_start is null then raise exception 'Set valid committed training days before moving the program.'; end if;
     new_end := new_start + b.weeks*7-1;
     if exists(select 1 from public.pl_blocks other where other.client_id=a.client_id and not(other.id=any(ids))
-      and other.client_visible is true and not coalesce(other.archived,false) and other.status is distinct from 'Archived'
+      and other.client_visible is true and not coalesce(other.archived,false)
+      and coalesce(other.source_template_block_key,'') not in ('at_home_backup_definitions_v1','at_home_backup_sessions_v1') and other.status is distinct from 'Archived'
       and other.start_date<=new_end and coalesce(other.end_date,other.start_date)>=new_start) then
       raise exception 'The new dates overlap another block. Choose a later start.';
     end if;
@@ -125,5 +129,5 @@ begin
   return jsonb_build_object('blocks',result,'changed',changed,'clientId',a.client_id);
 end;
 $$;
-revoke all on function public.pl_reschedule_future_program(uuid,date) from public, anon;
-grant execute on function public.pl_reschedule_future_program(uuid,date) to authenticated;
+revoke all on function public.pl_reschedule_future_program(uuid,date,uuid[]) from public, anon;
+grant execute on function public.pl_reschedule_future_program(uuid,date,uuid[]) to authenticated;
