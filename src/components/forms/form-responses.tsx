@@ -1,6 +1,6 @@
 /**
  * A form's responses, Google Forms' way: Summary (each question once, counted
- * and charted), Individual (one person's full response, large and readable,
+ * and charted), Question (one question across people), Individual (one person's full response, large and readable,
  * with Mark reviewed, Message and Profile) and Table (everyone at once,
  * filtered and sorted). One viewer for the Forms library, the form editor's
  * Responses tab, the chat's "View full response" and the Submissions inbox,
@@ -34,8 +34,7 @@ import {
   type SubmissionRow,
 } from "@/lib/form-response-status";
 import { pctLabel, summarizeForm, type QuestionSummary, type SummaryQuestion, type SummaryResponse } from "@/lib/form-response-summary";
-import { readinessLine } from "@/lib/form-checklist";
-import { ChecklistAnswers, ReadinessSummary, relativeTime, useFormReadiness, verdictTone } from "@/components/forms/readiness-view";
+import { ChecklistAnswers, ReadinessSummary, relativeTime, useFormReadiness } from "@/components/forms/readiness-view";
 import { CompetitionPlanSummary } from "@/components/forms/competition-plan-summary";
 import { NativeAnswers } from "@/components/clients/intake-answers-dialog";
 import { PrepLiftReview } from "@/components/forms/prep-lift-review";
@@ -130,7 +129,7 @@ export function useFormResponses(formId: string | null | undefined, enabled = tr
   });
 }
 
-type View = "summary" | "individual" | "table";
+type View = "summary" | "question" | "individual" | "table";
 
 const fmtDay = (iso: string | null | undefined, withTime = false) => {
   if (!iso) return "";
@@ -235,8 +234,8 @@ export function FormResponsesView({
           {counts.toReview > 0 && <span className="font-medium text-sky-700 dark:text-sky-400"> · {counts.toReview} to review</span>}
           {counts.archived > 0 && <span className="text-muted-foreground"> · {counts.archived} archived</span>}
         </p>
-        <div className="grid grid-cols-3 rounded-lg bg-muted p-1" role="tablist" aria-label="Responses view">
-          {(["summary", "individual", "table"] as const).map((v) => (
+        <div className="grid grid-cols-4 rounded-lg bg-muted p-1" role="tablist" aria-label="Responses view">
+          {(["summary", "question", "individual", "table"] as const).map((v) => (
             <button
               key={v}
               type="button"
@@ -244,18 +243,19 @@ export function FormResponsesView({
               aria-selected={view === v}
               onClick={() => setView(v)}
               className={cn(
-                "h-10 rounded-md text-[15px] font-medium transition-colors",
+                "h-10 min-w-0 rounded-md text-[13px] font-medium transition-colors sm:text-[15px]",
                 view === v ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
               )}
               data-responses-view={v}
             >
-              {v === "summary" ? "Summary" : v === "individual" ? "Individual" : "Table"}
+              {v === "summary" ? "Summary" : v === "question" ? "Question" : v === "individual" ? "Individual" : "Table"}
             </button>
           ))}
         </div>
       </div>
 
       {view === "summary" && data && <SummaryView data={data} onOpen={open} />}
+      {view === "question" && data && <QuestionView data={data} onOpen={open} />}
       {view === "individual" && data && focus && (
         <IndividualView data={data} focus={focus} onFocus={setFocus} onLeave={onLeave} />
       )}
@@ -390,6 +390,56 @@ function Bars({ rows }: { rows: Array<{ label: string; count: number; share: num
         </li>
       ))}
     </ul>
+  );
+}
+
+/* ───────────────────────────── Question ───────────────────────────── */
+
+function QuestionView({ data, onOpen }: { data: FormResponsesData; onOpen: (clientId: string, sid: string | null) => void }) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const questions = useMemo(() => data.questions.filter((q) => !q.archived_at && q.question_type !== "info").sort((a, b) => (a.order_index ?? 0) - (b.order_index ?? 0)), [data]);
+  const latest = useMemo(() => latestResponses(data), [data]);
+  const summaries = useMemo(() => summarizeForm(questions, latest), [questions, latest]);
+  const idx = Math.max(0, questions.findIndex((q) => q.id === selected));
+  const q = questions[idx];
+  if (!q) return <p className="text-[15px] text-muted-foreground">No questions to compare.</p>;
+  const summary = summaries.find((item) => item.id === q.id);
+  const media = ["file", "video", "image"].includes(q.question_type);
+  return (
+    <div className="space-y-3" data-responses-question>
+      <div className="flex items-center gap-2">
+        <Button variant="outline" size="icon" className="h-11 w-11 shrink-0" aria-label="Previous question" disabled={idx === 0} onClick={() => setSelected(questions[idx - 1].id)}><ChevronLeft className="h-5 w-5" /></Button>
+        <select aria-label="Question" value={q.id} onChange={(e) => setSelected(e.target.value)} className="h-11 min-w-0 flex-1 truncate rounded-lg border border-border bg-background px-2 text-[14px]">
+          {questions.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+        </select>
+        <span className="shrink-0 text-[13px] tabular-nums text-muted-foreground">{idx + 1}/{questions.length}</span>
+        <Button variant="outline" size="icon" className="h-11 w-11 shrink-0" aria-label="Next question" disabled={idx === questions.length - 1} onClick={() => setSelected(questions[idx + 1].id)}><ChevronRight className="h-5 w-5" /></Button>
+      </div>
+      <section className="divide-y divide-border rounded-xl border border-border">
+        {summary && summary.kind !== "text" ? (
+          <QuestionSummaryBlock key={q.id} s={summary} total={latest.length} onOpenPerson={onOpen} />
+        ) : (
+          <div className="p-3.5">
+            <h3 className="text-[15px] font-semibold leading-snug">{q.label}</h3>
+            <p className="text-[13px] text-muted-foreground">{summary ? `${summary.answered} of ${latest.length} answered` : "Open an individual response to review attachments."}</p>
+          </div>
+        )}
+        {latest.map((r) => {
+          const answer = formAnswerText(r.answers.find((a) => a.question_id === q.id)).trim();
+          return (
+            <div key={r.submissionId} className="space-y-1 px-3.5 py-2.5">
+              <button type="button" className="text-left text-[13px] font-semibold hover:underline" onClick={() => onOpen(r.clientId, r.submissionId)}>{r.name} <span className="font-normal text-muted-foreground">· {fmtDay(r.at)}</span></button>
+              {media ? (
+                <button type="button" onClick={() => onOpen(r.clientId, r.submissionId)} className="block text-[14px] text-muted-foreground underline">View attachments in response</button>
+              ) : (
+                <p className={cn("whitespace-pre-wrap break-words text-[15px] leading-snug", !answer && "text-muted-foreground")}>{answer || "Not answered"}</p>
+              )}
+            </div>
+          );
+        })}
+        {!latest.length && <p className="p-3.5 text-[14px] text-muted-foreground">No responses yet.</p>}
+      </section>
+    </div>
   );
 }
 
@@ -608,24 +658,26 @@ function IndividualView({
         <NativeAnswers submissionId={response.id} formId={data.form?.id ?? null} />
       ) : isLiftRequest && data.form ? (
         <PrepLiftReview form={data.form} submissionId={response.id} clientId={person.clientId} />
-      ) : ready ? (
-        <div className="space-y-3">
-          <p className={cn("text-[15px] font-medium", verdictTone(ready.readiness))}>{readinessLine(ready.readiness)}</p>
-          <ReadinessSummary data={ready} />
-          <ChecklistAnswers data={ready} />
-        </div>
       ) : (
-        <ResponseAnswers
-          key={response.id}
-          submissionId={response.id}
-          clientId={person.clientId}
-          formTitle={data.form?.title ?? "form"}
-          personName={person.name}
-          submittedAt={response.at}
-          questions={data.questions}
-          answers={data.answersBySubmission.get(response.id) ?? []}
-          previous={previousResponse ? data.answersBySubmission.get(previousResponse.id) ?? null : null}
-        />
+        <>
+          {ready && (
+            <div className="space-y-3">
+              <ReadinessSummary data={ready} />
+              <ChecklistAnswers data={ready} inline />
+            </div>
+          )}
+          <ResponseAnswers
+            key={response.id}
+            submissionId={response.id}
+            clientId={person.clientId}
+            formTitle={data.form?.title ?? "form"}
+            personName={person.name}
+            submittedAt={response.at}
+            questions={ready ? data.questions.filter((q) => q.question_type !== "checklist" || q.archived_at) : data.questions}
+            answers={data.answersBySubmission.get(response.id) ?? []}
+            previous={previousResponse ? data.answersBySubmission.get(previousResponse.id) ?? null : null}
+          />
+        </>
       )}
     </div>
   );
@@ -642,7 +694,17 @@ function TableView({ data, onOpen }: { data: FormResponsesData; onOpen: (clientI
   const [filter, setFilter] = useState<TableFilter>("all");
   const [sort, setSort] = useState<TableSort>("newest");
   const questions = useMemo(
-    () => data.questions.filter((q) => !q.archived_at && !["file", "video", "info"].includes(q.question_type)).sort((a, b) => (a.order_index ?? 0) - (b.order_index ?? 0)),
+    () => data.questions.filter((q) => {
+      if (q.archived_at || ["file", "video", "image", "info"].includes(q.question_type)) return false;
+      // Omit only a name column that is identical to the existing person column.
+      // The submitted value still lives in Individual and Question.
+      if (!/^(your name|first and last name|full name|name)$/i.test(q.label.trim())) return true;
+      const submitted = data.people.filter((p) => p.responses.length);
+      return !submitted.length || !submitted.every((p) => {
+        const answer = formAnswerText((data.answersBySubmission.get(p.responses[0].id) ?? []).find((a) => a.question_id === q.id));
+        return answer.trim() === p.name.trim();
+      });
+    }).sort((a, b) => (a.order_index ?? 0) - (b.order_index ?? 0)),
     [data],
   );
   const people = data.people;
@@ -705,7 +767,7 @@ function TableView({ data, onOpen }: { data: FormResponsesData; onOpen: (clientI
             {rows.map((p) => (
               <tr key={p.clientId} onClick={() => onOpen(p.clientId, p.responses[0]?.id ?? null)} className="cursor-pointer border-b border-border last:border-0 hover:bg-muted/40" data-table-row>
                 <td className="sticky left-0 z-10 bg-background px-3 py-2.5 font-medium dark:bg-card">
-                  <span className="block max-w-[150px] truncate">{p.name}</span>
+                  <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(p.clientId, p.responses[0]?.id ?? null); }} className="block max-w-[150px] truncate text-left hover:underline">{p.name}</button>
                 </td>
                 <td className="whitespace-nowrap px-3 py-2.5">
                   <span className={p.counted ? STATE_TONE[p.state] : "text-muted-foreground"}>{!p.counted ? "Archived" : p.askedAgain ? "Asked again" : STATE_LABEL[p.state]}</span>
