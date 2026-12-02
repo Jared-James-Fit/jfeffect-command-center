@@ -13,6 +13,7 @@ import { z } from "zod";
 import { meetIntakeParams } from "@/lib/competition/attachment-intake";
 import type { Permission } from "@/lib/permissions";
 import { WEEKDAYS, rxSchema } from "@/lib/cleo-program";
+import { cleoSelfEditSchema } from "@/lib/cleo-config";
 import type { ActionRisk } from "@/lib/cleo-risk";
 import type { TaskChange, TaskStep, TaskVerification } from "@/lib/tasks/task-model";
 
@@ -73,6 +74,20 @@ export const CLEO_ACTION_PARAMS = {
     due_date: ymd.optional(),
   }),
   complete_task: z.object({ task_id: uuid }),
+  update_task: z
+    .object({
+      task_id: uuid,
+      title: z.string().trim().min(1).max(200).optional(),
+      notes: z.string().trim().max(2000).nullable().optional(),
+      due_date: ymd.nullable().optional().describe("YYYY-MM-DD, or null to clear the due date."),
+    })
+    .refine((p) => p.title !== undefined || p.notes !== undefined || p.due_date !== undefined, "Change at least one of title, notes or due_date."),
+  update_cleo_settings: cleoSelfEditSchema,
+  remember: z.object({
+    body: z.string().trim().min(3).max(600).describe("The decision, preference or rule, in one or two plain sentences."),
+    kind: z.enum(["decision", "preference", "rule", "fact"]).default("preference"),
+  }),
+  forget_memory: z.object({ memory_id: uuid.describe("From cleo_settings' memories.") }),
   send_message: z.object({ client_id: uuid, body: z.string().trim().min(1).max(4000) }),
   schedule_message: z.object({ client_id: uuid, body: z.string().trim().min(1).max(4000), date: ymd, time: hm }),
   add_client_note: z.object({
@@ -217,6 +232,10 @@ export const CLEO_ACTION_INFO: Record<CleoActionKind, { title: string; tool: str
   update_meet_from_attachment: { title: "Update competition logistics", tool: "Update the existing competition record from a schedule attachment. First resolve the exact client and competition using competition_intake_matches. Never guess an ID, never use a coach note instead, omit uncertain fields, and flag conflicting existing values before confirming. Times are local 24-hour HH:MM. If multiple accounts or meets match, ask the coach to choose." },
   create_task: { title: "Add a task", tool: "Add a task to the team board." },
   complete_task: { title: "Complete a task", tool: "Mark a task on the team board done (task ids are in OPEN TASKS)." },
+  update_task: { title: "Edit a task", tool: "Change a task on the team board: its title, notes or due date (task ids are in OPEN TASKS). Only the fields given change." },
+  update_cleo_settings: { title: "Change Cleo's settings", tool: "Change your own settings in the Control Center when the admin asks: answer style, behaviour, proactive suggestions, or the business knowledge you follow (add, edit by id, remove by id; ids from cleo_settings). Only what they asked for. It never changes who has Cleo, what's switched off, what runs without asking or the model. Saved as a new version they can restore." },
+  remember: { title: "Remember this", tool: "Save one lasting decision, preference or rule to your long-term memory so it carries into every future conversation (the admin sees and edits every memory). Never a client's private details: those go in their file." },
+  forget_memory: { title: "Forget a memory", tool: "Archive one long-term memory (ids from cleo_settings) when it's wrong or out of date. It can be restored from the Control Center." },
   send_message: { title: "Send a message", tool: "Send a client a message in their coach thread now, from the coach account. Write it in the coach's voice, ready to send." },
   schedule_message: { title: "Schedule a message", tool: "Schedule a message to a client's coach thread for a date and time (business time zone)." },
   add_client_note: { title: "Add a coach note", tool: "Add a note to a client's file (staff only; the client never sees it)." },
@@ -270,6 +289,11 @@ export const CLEO_ACTION_RULES: Record<CleoActionKind, ActionRule> = {
   update_meet_from_attachment: { need: "client", approvable: true },
   create_task: { need: "tasks", approvable: false },
   complete_task: { need: "tasks", approvable: false },
+  update_task: { need: "tasks", approvable: false },
+  // Cleo itself: the admin's settings and the business memory.
+  update_cleo_settings: { need: "owner", approvable: false },
+  remember: { need: "owner", approvable: false },
+  forget_memory: { need: "owner", approvable: false },
   send_message: { need: "client", approvable: true },
   schedule_message: { need: "client", approvable: true },
   add_client_note: { need: "client", approvable: true },

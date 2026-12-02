@@ -329,6 +329,8 @@ const REGISTRY: Entry[] = [
   // still found by More's search and the ⌘K palette.
   { to: "/admin/onboarding", label: "Onboarding", icon: ClipboardCheck, group: "Settings", searchOnly: true,
     visibleTo: ["admin"], section: "Advanced" },
+  { to: "/admin/settings/cleo", label: "Cleo", icon: ShieldCheck, group: "Settings",
+    visibleTo: ["admin"], section: "Business", keywords: ["cleo", "assistant", "ai", "personality", "knowledge", "memory", "capabilities", "approvals", "model", "activity", "control center"] },
   { to: "/admin/settings/ai", label: "AI & Cleo", icon: ShieldCheck, group: "Settings", searchOnly: true,
     visibleTo: ["admin"], section: "Advanced", keywords: ["ai", "cleo", "assistant", "who has cleo", "cleo access", "credits", "ai credits", "usage limits", "credit packs", "models", "gpt", "claude", "gemini", "program generator", "errors"] },
   { to: "/admin/settings/velocity", label: "Bar speed from videos", icon: ShieldCheck, group: "Settings", searchOnly: true,

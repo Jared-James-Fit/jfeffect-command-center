@@ -20,6 +20,15 @@ const GATEWAY = "https://ai.gateway.lovable.dev/v1";
  * cleo-model.server.ts). Longest a model gets before the answer moves to the next one.
  */
 const PRIMARY_TIMEOUT_MS = 70_000;
+/**
+ * Cleo answers inside one worker request that the database gives 300 s
+ * (cleo_turn_dispatch): every model but the last gets only what's left after
+ * keeping room for the last one, so a slow strong model never takes the
+ * fallbacks' time and the turn is never cut off mid-answer.
+ */
+const ANSWER_BUDGET_MS = 260_000;
+const LAST_MODEL_RESERVE_MS = 80_000;
+const MIN_ATTEMPT_MS = 20_000;
 
 function settle<T>(res: { data: T | null; error: any }, fallback: T): T {
   return res.error || res.data == null ? fallback : res.data;
@@ -570,7 +579,7 @@ export async function cleoAnswer(
     return { owner, finance, section: ["BOOKS", buildSummerContext(data, year, owed)].join("\n") };
   });
 
-  const [booksPart, app, links, history, profile, me, ownerName, coachVoice, caller, override, mods] = await Promise.all([
+  const [booksPart, app, links, history, profile, me, ownerName, coachVoice, caller, override, mods, control] = await Promise.all([
     booksRead,
     loadAppSnapshot(supabase).catch(() => EMPTY_APP_SNAPSHOT),
     summerLinkCatalog(input.coach ? "coach" : "admin"),
@@ -605,9 +614,20 @@ export async function cleoAnswer(
       import("ai"),
       import("@/lib/cleo-model.server"),
     ]),
+    // The admin's Control Center: settings for every Cleo, and the business's long-term memory.
+    import("@/lib/cleo-config.server").then(async (m) => {
+      const [gate, memories] = await Promise.all([m.cleoGate(), m.memoriesForPrompt()]);
+      const { configPromptLines } = await import("@/lib/cleo-config");
+      // ok false: the settings couldn't be read and none were read before, so Cleo offers no cards this answer
+      return { config: gate.config, settingsOk: gate.ok, memories, configPromptLines };
+    }),
   ]);
   const [{ summerSystemPrompt }, { buildVoicePrompt, casualize }, { cleoReadTools }, { proposeAction, discardProposals }, { CLEO_ACTION_INFO, CLEO_ACTION_PARAMS, availableKinds }, { cleoProgramTools }, { looksLikeLeakedInstructions }, { generateText, stepCountIs, tool }, { cleoRoute, cleoModel, cleoFailure }] = mods;
   const { owner, finance, section: booksSection } = booksPart;
+  const cfg = control.config;
+  // An admin's Cleo reads the admin-only knowledge and the business memory; a coach's and the finance login's never do.
+  const asAdmin = caller.isAdmin && !input.coach;
+  const selfEdit = asAdmin && cfg.capabilities.selfEdit && !cfg.capabilities.disabled.includes("update_cleo_settings");
 
   // Stable first, so the instructions, the books and the app are read from the
   // prompt cache on a follow-up; the time of day goes with the question (below).
@@ -622,6 +642,8 @@ export async function cleoAnswer(
       userName: firstName(me.data?.full_name),
       ownerName,
     }),
+    "",
+    ...control.configPromptLines(cfg, { admin: asAdmin, memories: control.memories, selfEdit }),
     "",
     `WRITING AS ${ownerName ?? "THE COACH"}: when asked to write, draft or reword anything that goes out as him (community posts, captions, shout-outs, messages to clients, replies), write it in HIS voice below, not yours. Your own tone is only for talking to the person using the app. For a post to the whole community, keep it group-friendly (no nicknames, no edgy words).`,
     // His My Voice rules say "You are Jared…": that is for writing as him. Cleo stays Cleo and
@@ -660,22 +682,32 @@ export async function cleoAnswer(
    */
   const toolSchema = (kind: import("@/lib/cleo-actions").CleoActionKind) => {
     const schema: any = CLEO_ACTION_PARAMS[kind];
-    if (!isAutoRunKind(kind) || routeFor(kind, caller) !== "run") return schema;
+    if (!isAutoRunKind(kind) || routeFor(kind, caller) !== "run" || !routineMayRunNow(cfg, kind)) return schema;
     const base: any = schema instanceof z.ZodEffects ? schema.innerType() : schema;
     if (!(base instanceof z.ZodObject)) return schema;
     return base.extend({
       run_now: z.boolean().optional().describe("True only when the person explicitly asked for exactly this change in their latest message (\"add calf raises to today's workout\"). A small, reversible change then happens right away and is checked; leave it out when you're suggesting it, or when anything is unclear."),
     });
   };
+  // What the admin switched off in the Control Center is never offered; the server refuses it too (proposeAction).
+  const offered = availableKinds(caller).filter((kind) => {
+    if (!control.settingsOk) return false;
+    if (cfg.capabilities.disabled.includes(kind)) return false;
+    if ((kind === "remember" || kind === "forget_memory") && !cfg.memory.enabled) return false;
+    if (kind === "update_cleo_settings" && !selfEdit) return false;
+    return true;
+  });
+  const maxCards = cfg.behaviour.maxSteps;
+  const { routineMayRunNow } = await import("@/lib/cleo-config");
   const actionTools = Object.fromEntries(
-    availableKinds(caller).map((kind) => [
+    offered.map((kind) => [
       `propose_${kind}`,
       tool({
-        description: `${CLEO_ACTION_INFO[kind].tool} Puts a card on screen; nothing happens until the person taps it${isAutoRunKind(kind) && routeFor(kind, caller) === "run" ? ", unless run_now (a routine change they explicitly asked for), which does it now and checks it saved" : ""}.`,
+        description: `${CLEO_ACTION_INFO[kind].tool} Puts a card on screen; nothing happens until the person taps it${isAutoRunKind(kind) && routeFor(kind, caller) === "run" && routineMayRunNow(cfg, kind) ? ", unless run_now (a routine change they explicitly asked for), which does it now and checks it saved" : ""}.`,
         inputSchema: toolSchema(kind),
         execute: async (rawParams: unknown) => {
           const { run_now: runNow, ...params } = (rawParams ?? {}) as Record<string, unknown> & { run_now?: boolean };
-          if (proposed.length >= 3) return "Too many cards in one answer. Ask which one they want first.";
+          if (proposed.length >= maxCards) return `That's ${maxCards} cards in one answer, the most the admin's settings allow. Ask which ones they want first, or do the rest after these run.`;
           try {
             // A client's conversation only ever changes that client.
             if (opts.scopeClient) {
@@ -739,8 +771,9 @@ export async function cleoAnswer(
   const tz = BUSINESS_TZ;
   // Not strict: OpenAI's Responses API makes every field of a strict tool required, and the model then fills
   // the optional ones with placeholders (Nov 18 2026's benchmark: a calf raise card at "0.0001 lb, 1% of 1RM").
+  const controlTools = await cleoControlTools({ asAdmin, coach: !!input.coach && !owner, selfEdit, cfg, memories: control.memories });
   const tools = Object.fromEntries(
-    Object.entries({ ...cleoReadTools({ db: supabase, tz, today: businessToday(), books: owner || finance, money: owner || finance || caller.isAdmin, caller: userId, analytics: caller.isAdmin, clientActions: caller.isAdmin || caller.isCoach, scopeClientId: opts.scopeClient?.id }), ...cleoProgramTools({ db: supabase, today: businessToday() }), ...(opts.extraTools ?? {}), ...actionTools, ask_choice: askChoice }).map(([name, t]) => [name, { ...(t as any), strict: false }]),
+    Object.entries({ ...controlTools, ...cleoReadTools({ db: supabase, tz, today: businessToday(), books: owner || finance, money: owner || finance || caller.isAdmin, caller: userId, analytics: caller.isAdmin, clientActions: caller.isAdmin || caller.isCoach, scopeClientId: opts.scopeClient?.id }), ...cleoProgramTools({ db: supabase, today: businessToday() }), ...(opts.extraTools ?? {}), ...actionTools, ask_choice: askChoice }).map(([name, t]) => [name, { ...(t as any), strict: false }]),
   );
 
   // Earlier attachments come back as words (what was read from them); the
@@ -765,11 +798,25 @@ export async function cleoAnswer(
       : { role: "user" as const, content: ask },
   ];
   const usable = (t: string) => (looksLikeLeakedInstructions(t) ? "" : t.trim());
-  const route = cleoRoute(override, opts.bench ?? null);
+  // The Control Center's model and effort, the route's fallbacks behind it (OpenAI only, never Lovable credits).
+  const baseRoute = cleoRoute(override, null);
+  const route = cleoRoute(override, opts.bench ?? { models: [cfg.model.primary, ...baseRoute.models.filter((m) => m !== cfg.model.primary)], effort: cfg.model.effort });
   const trace: CleoTrace = { model: null, effort: route.effort, ms: { context: Date.now() - t0, model: 0, total: 0 }, steps: 0, tools: [], usage: { input: null, cachedInput: null, output: null, reasoning: null }, systemChars: system.length, attempts: [] };
+  // The admin's effort goes with the model they chose; a fallback keeps the route's own effort.
+  const effortFor = (ref: string) => (!opts.bench && ref === cfg.model.primary ? cfg.model.effort : opts.bench ? route.effort : baseRoute.effort);
+  // A stronger choice gets the time it needs before the answer moves on (Cleo answers in the background).
+  const primaryTimeout = opts.bench ? PRIMARY_TIMEOUT_MS : /astra/.test(cfg.model.primary) || cfg.model.effort === "high" ? 180_000 : cfg.model.effort === "medium" ? 120_000 : PRIMARY_TIMEOUT_MS;
+  /** A model before the last: its own limit, never past what's left once the last model's room is kept (null: skip it). */
+  const attemptLimit = (i: number): number | null => {
+    const nominal = i === 0 ? primaryTimeout : PRIMARY_TIMEOUT_MS;
+    if (opts.bench) return nominal;
+    const avail = t0 + ANSWER_BUDGET_MS - Date.now() - LAST_MODEL_RESERVE_MS;
+    return avail < MIN_ATTEMPT_MS ? null : Math.min(nominal, avail);
+  };
   const run = async (ref: string, timeoutMs?: number) => {
-    const m = await cleoModel(ref, { effort: route.effort, userId });
+    const m = await cleoModel(ref, { effort: effortFor(ref), userId });
     const signal = joinSignals(opts.signal, timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined);
+    const followSignal = timeoutMs && !opts.bench ? joinSignals(opts.signal, AbortSignal.timeout(Math.max(1_000, t0 + ANSWER_BUDGET_MS - LAST_MODEL_RESERVE_MS - Date.now()))) : opts.signal;
     const r = await generateText({
       model: m.model,
       system,
@@ -801,7 +848,9 @@ export async function cleoAnswer(
         tools,
         toolChoice: "none",
         ...(m.providerOptions ? { providerOptions: m.providerOptions } : {}),
-        ...(opts.signal ? { abortSignal: opts.signal } : {}),
+        // bounded by the answer's budget (not the attempt's own timer, which the look-ups just used), so a follow-up never
+        // runs into the room kept for the last model; the last model's own follow-up only stops on Stop, as before
+        ...(followSignal ? { abortSignal: followSignal } : {}),
       });
       steps.push(...again.steps);
       const u2 = usageOf(again.totalUsage);
@@ -821,8 +870,15 @@ export async function cleoAnswer(
     for (let i = 0; i < models.length; i++) {
       const started = Date.now();
       try {
-        // The first model gets 70s before the answer moves on; the last one as long as it needs.
-        text = (await run(models[i], i < models.length - 1 ? PRIMARY_TIMEOUT_MS : undefined)).trim();
+        // The first model gets 70s (more for a stronger choice) before the answer moves on; the last one as long as it needs.
+        const isLast = i === models.length - 1;
+        const limit = isLast ? undefined : attemptLimit(i);
+        if (limit === null) {
+          // not enough time left for this one and the last: straight to the last model
+          trace.attempts.push({ model: models[i], ms: 0, error: "skipped: not enough time left" });
+          continue;
+        }
+        text = (await run(models[i], limit)).trim();
         trace.attempts.push({ model: models[i], ms: Date.now() - started });
         trace.model = models[i];
         break;
@@ -932,4 +988,69 @@ async function ownerFirstName(): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * Cleo's look-ups about itself and the app: where things are (every role) and,
+ * for an admin, its own settings, knowledge and memories with their ids.
+ */
+async function cleoControlTools(o: { asAdmin: boolean; coach: boolean; selfEdit: boolean; cfg: import("@/lib/cleo-config").CleoConfig; memories: import("@/lib/cleo-config").CleoMemoryLine[] }) {
+  const { tool } = await import("ai");
+  const out: Record<string, unknown> = {
+    find_in_app: tool({
+      description:
+        "Find where something is in the app: a page, a setting or a feature, by a few words (e.g. 'sms settings', 'add a discount code', 'who has cleo', 'client billing'). Returns real pages with their paths. Use it before telling someone where to go, then link the page.",
+      inputSchema: z.object({ query: z.string().trim().min(1).max(120) }),
+      execute: async ({ query }: { query: string }) => {
+        const [{ findInApp }, entries] = await Promise.all([import("@/lib/cleo-find"), appFindEntries(o.coach ? "coach" : "admin", o.asAdmin)]);
+        const hits = findInApp(query, entries, 6);
+        if (!hits.length) return "Nothing in the app matches those words. Try other words, or say it isn't a page and explain where it's done.";
+        return hits.map((h) => `- ${h.label}: ${h.to}${h.where ? ` (${h.where})` : ""}${h.description ? `. ${h.description}` : ""}`).join("\n");
+      },
+    }),
+  };
+  if (o.asAdmin) {
+    out.cleo_settings = tool({
+      description: "Read your own Control Center settings: style, behaviour, model, what's switched off, what runs without asking, the business knowledge (with ids) and your long-term memories (with ids). Use before changing a setting or a memory.",
+      inputSchema: z.object({}),
+      execute: async () => {
+        const c = o.cfg;
+        const { CLEO_ACTION_INFO } = await import("@/lib/cleo-actions");
+        const title = (k: string) => (CLEO_ACTION_INFO as any)[k]?.title ?? k;
+        return wellFormed([
+          `Style: length ${c.style.length}, emojis ${c.style.emoji}${c.style.addressAs ? `, calls them "${c.style.addressAs}"` : ""}.`,
+          `Behaviour: speaking up ${c.behaviour.proactivity}, clarify ${c.behaviour.clarify}, offer actions ${c.behaviour.offerActions}, sources ${c.behaviour.sources}, up to ${c.behaviour.maxSteps} steps a plan.`,
+          `Model: ${c.model.primary}, effort ${c.model.effort} (only the admin changes these, at /admin/settings/cleo#model).`,
+          `Switched off: ${c.capabilities.disabled.map(title).join(", ") || "nothing"}. Routine changes they ask for: ${c.approvals.runRoutineNow ? `run at once (run_now)${c.approvals.alwaysConfirm.length ? `, except ${c.approvals.alwaysConfirm.map(title).join(", ")}` : ""}` : "always wait for a tap"}. Changing your own settings: ${o.selfEdit ? "allowed with a confirmed card" : "switched off"}.`,
+          `Proactive: ${Object.entries(c.proactive).filter(([, v]) => v).map(([k]) => k).join(", ") || "off"}.`,
+          `Knowledge (${c.knowledge.length}):`,
+          ...c.knowledge.map((k) => `- id ${k.id} | ${k.title} | ${k.category} | ${k.audience} | ${k.enabled ? "on" : "off"}\n  ${k.body.slice(0, 400)}`),
+          `Memories (${o.memories.length} active):`,
+          ...o.memories.map((m) => `- id ${m.id} | ${m.kind} | ${m.body}`),
+          "Settings page: /admin/settings/cleo (sections: #personality #behaviour #knowledge #memory #capabilities #approvals #proactive #model #activity #versions).",
+        ].join("\n"));
+      },
+    });
+  }
+  return out;
+}
+
+/** Every page this role can open, plus the Control Center's own sections (admins), for find_in_app. */
+async function appFindEntries(role: "admin" | "coach", admin: boolean): Promise<import("@/lib/cleo-find").FindEntry[]> {
+  const out: import("@/lib/cleo-find").FindEntry[] = [];
+  try {
+    const { ADMIN_ROUTE_REGISTRY } = await import("@/lib/admin-route-registry");
+    for (const e of ADMIN_ROUTE_REGISTRY) {
+      if (!(e.roles as readonly string[]).includes(role) || e.isAction || !e.to.startsWith("/admin")) continue;
+      out.push({ label: e.label, to: e.to, where: e.parent ?? null, keywords: e.keywords ?? [], description: e.description ?? null });
+    }
+  } catch {
+    // the registry is a nicety
+  }
+  if (admin) {
+    const { CLEO_SETTINGS_INDEX, CLEO_SECTIONS } = await import("@/lib/cleo-config");
+    for (const sec of CLEO_SECTIONS) out.push({ label: `Cleo settings: ${sec.title}`, to: `/admin/settings/cleo#${sec.id}`, where: "Admin → Settings → Cleo", keywords: ["cleo", "assistant", "ai"], description: sec.blurb });
+    for (const st of CLEO_SETTINGS_INDEX) out.push({ label: `Cleo: ${st.label}`, to: `/admin/settings/cleo#${st.section}`, where: "Admin → Settings → Cleo", keywords: st.keywords, description: st.help });
+  }
+  return out;
 }
