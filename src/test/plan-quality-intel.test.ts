@@ -384,7 +384,7 @@ describe("one signature strip on every management tab", () => {
     expect(read("src/components/nutrition/PlanAiChange.tsx")).toMatch(/queryKey: \["nutrition-quality", clientId\]/);
     const training = read("src/components/clients/client-training-tab.tsx");
     expect(training).toMatch(/onApplied=\{afterApply\}/);
-    expect(training).toMatch(/const afterApply = \(\) => \{\n {4}qc\.invalidateQueries\(\{ queryKey: programQualityKey\(clientId\) \}\)/);
+    expect(training).toMatch(/const afterApply = async \(\) => \{\s*await Promise\.all\(\[\s*qc\.invalidateQueries\(\{ queryKey: programQualityKey\(clientId\) \}\)/);
   });
 
   it("the training score is read only after the staff member is checked against the client", () => {

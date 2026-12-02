@@ -25,7 +25,7 @@ describe("Edit with AI is where the coach edits programs, and only there", () =>
   it("a rebuild hands over to Generate Next Program with the coach's words, never a second generator", () => {
     expect(read("src/components/program-ai/edit-with-ai.tsx")).toContain('to="/admin/client-programs/$clientId/next-program"');
     expect(read("src/routes/_authenticated/admin/client-programs.$clientId.next-program.tsx")).toContain("validateSearch");
-    expect(read("src/components/program-intel/generator/workstation.tsx")).toContain('change("coachNotes", prefill.notes.trim().slice(0, 2000))');
+    expect(read("src/components/program-intel/generator/workstation.tsx")).toContain('change("coachNotes", prefill.notes.trim())');
   });
 });
 
