@@ -1,6 +1,6 @@
 -- Atomic date changes for the unstarted remainder of an assigned program.
 -- Never change history or silently override a manual workout placement.
-create or replace function public.pl_reschedule_future_program(_anchor uuid, _requested date, _expected uuid[], _mode text default 'smart', _overrides jsonb default '[]'::jsonb)
+create or replace function public.pl_reschedule_future_program(_anchor uuid, _requested date, _expected uuid[], _mode text default 'smart', _overrides jsonb default '[]'::jsonb, _scope text default 'following')
 returns jsonb
 language plpgsql security definer set search_path = public
 as $$
@@ -12,6 +12,7 @@ declare
   cursor_date date := _requested;
   new_start date;
   new_end date;
+  minimum_end date;
   entry jsonb;
   break_from date;
   break_to date;
@@ -38,7 +39,7 @@ begin
   today := (now() at time zone case when exists(select 1 from pg_timezone_names where name=client_row.timezone) then client_row.timezone else 'UTC' end)::date;
   if coalesce(cardinality(client_row.committed_training_days),0)=0 then raise exception 'Set committed training days before moving the program.'; end if;
   if _requested is null or _requested < today then raise exception 'Choose today or a later date.'; end if;
-  if _mode not in ('smart','custom') or _mode is null or jsonb_typeof(_overrides) is distinct from 'array' then raise exception 'Invalid schedule options.'; end if;
+  if _mode not in ('smart','custom') or _mode is null or _scope not in ('single','following') or _scope is null or jsonb_typeof(_overrides) is distinct from 'array' then raise exception 'Invalid schedule options.'; end if;
 
   -- Serialize changes to this assignment and use its stable program ordering.
   perform id from public.pl_blocks where prep_id = a.prep_id and client_id = a.client_id order by id for update;
@@ -58,6 +59,7 @@ begin
       and completed_at is null
   ) t where id = _anchor);
   if coalesce(cardinality(ids),0)=0 then raise exception 'No upcoming blocks to move.'; end if;
+  if _scope='single' then ids := array[_anchor]; end if;
   if ids is distinct from _expected then raise exception 'Program dates changed. Reopen the calendar and review the updated sequence.'; end if;
   if exists (select 1 from jsonb_array_elements(_overrides) x where x->>'blockId' is null or not ((x->>'blockId')::uuid=any(ids))) then raise exception 'A custom date is outside this program.'; end if;
 
@@ -96,8 +98,10 @@ begin
     new_start := coalesce(nullif(entry->>'start','')::date,
       case when _mode='smart' then cursor_date + ((8-extract(isodow from cursor_date)::integer)%7) else cursor_date end);
     if new_start<cursor_date then raise exception 'Block dates overlap or start before the break ends.'; end if;
-    schedule_meta := jsonb_strip_nulls(jsonb_build_object('mode',_mode,'customStart',entry->>'start','breakBefore',case when break_from is not null then jsonb_build_object('start',break_from,'end',break_to) end));
-    new_end := new_start + b.weeks*7-1;
+    schedule_meta := jsonb_strip_nulls(jsonb_build_object('mode',_mode,'customStart',entry->>'start','customEnd',entry->>'end','breakBefore',case when break_from is not null then jsonb_build_object('start',break_from,'end',break_to) end));
+    minimum_end := new_start + b.weeks*7-1;
+    new_end := coalesce(nullif(entry->>'end','')::date,minimum_end);
+    if new_end < minimum_end then raise exception 'End date must cover every programmed week.'; end if;
     if exists(select 1 from public.pl_blocks other where other.client_id=a.client_id and not(other.id=any(ids))
       and other.client_visible is true and not coalesce(other.archived,false)
       and coalesce(other.source_template_block_key,'') not in ('at_home_backup_definitions_v1','at_home_backup_sessions_v1') and other.status is distinct from 'Archived'
@@ -145,5 +149,5 @@ begin
   return jsonb_build_object('blocks',result,'changed',changed,'clientId',a.client_id);
 end;
 $$;
-revoke all on function public.pl_reschedule_future_program(uuid,date,uuid[],text,jsonb) from public, anon;
-grant execute on function public.pl_reschedule_future_program(uuid,date,uuid[],text,jsonb) to authenticated;
+revoke all on function public.pl_reschedule_future_program(uuid,date,uuid[],text,jsonb,text) from public, anon;
+grant execute on function public.pl_reschedule_future_program(uuid,date,uuid[],text,jsonb,text) to authenticated;

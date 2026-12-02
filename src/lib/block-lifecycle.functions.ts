@@ -370,13 +370,13 @@ export const endAndStartNextFn = createServerFn({ method: "POST" })
  * The database owns authorization, date placement and the all-or-nothing write. */
 export const rescheduleFutureProgramFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { anchorId: string; startDate: string; blockIds: string[]; mode?: "smart" | "custom"; overrides?: { blockId: string; start?: string; breakBefore?: { start: string; end: string } | null }[] }) =>
-    z.object({ anchorId: z.string().uuid(), startDate: isoDate, blockIds: z.array(z.string().uuid()).min(1).max(100), mode: z.enum(["smart", "custom"]).default("smart"), overrides: z.array(z.object({blockId:z.string().uuid(),start:isoDate.optional(),breakBefore:z.object({start:isoDate,end:isoDate}).nullable().optional()})).max(100).default([]) }).parse(d),
+  .inputValidator((d: { anchorId: string; startDate: string; blockIds: string[]; mode?: "smart" | "custom"; scope?: "single" | "following"; overrides?: { blockId: string; start?: string; end?: string; breakBefore?: { start: string; end: string } | null }[] }) =>
+    z.object({ anchorId: z.string().uuid(), startDate: isoDate, blockIds: z.array(z.string().uuid()).min(1).max(100), mode: z.enum(["smart", "custom"]).default("smart"), scope: z.enum(["single", "following"]).default("following"), overrides: z.array(z.object({blockId:z.string().uuid(),start:isoDate.optional(),end:isoDate.optional(),breakBefore:z.object({start:isoDate,end:isoDate}).nullable().optional()})).max(100).default([]) }).parse(d),
   )
   .handler(async ({ data, context }) => {
     const ctx = context as unknown as Ctx;
     const { data: result, error } = await ctx.supabase.rpc("pl_reschedule_future_program", {
-      _anchor: data.anchorId, _requested: data.startDate, _expected: data.blockIds, _mode: data.mode, _overrides: data.overrides,
+      _anchor: data.anchorId, _requested: data.startDate, _expected: data.blockIds, _mode: data.mode, _overrides: data.overrides, _scope: data.scope,
     });
     if (error) throw new Error(error.message);
     return { ok: true as const, changed: Number(result?.changed ?? 0), blocks: result?.blocks ?? [] };

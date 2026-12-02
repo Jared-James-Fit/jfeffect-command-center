@@ -380,7 +380,7 @@ function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
-              {movableSequence.length > 0 && <DropdownMenuItem onClick={() => setProgramDatesOpen(true)}><CalendarDays className="mr-2 h-4 w-4" /> Change program start date</DropdownMenuItem>}
+              {movableSequence.length > 0 && <DropdownMenuItem onClick={() => setProgramDatesOpen(true)}><CalendarDays className="mr-2 h-4 w-4" /> Program schedule</DropdownMenuItem>}
               {current && (
                 <>
                   <DropdownMenuItem onClick={() => { setDatesStart(null); setDatesFor(current); }}><Pencil className="mr-2 h-4 w-4" /> Change block dates</DropdownMenuItem>

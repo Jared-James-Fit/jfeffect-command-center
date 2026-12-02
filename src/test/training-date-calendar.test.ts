@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { buildScheduleChips } from "@/lib/schedule-calendar-chips";
-import { blockCoverStart, blockCoverEnd, deriveSchedule, nextEligibleTrainingDate, planSequentialBlockDates, planSmartProgramDates, savedBlockDateOverride } from "@/lib/block-schedule-model";
+import { blockCoverStart, blockCoverEnd, blockGap, buildEvidence, deriveSchedule, nextEligibleTrainingDate, planSequentialBlockDates, planSmartProgramDates, savedBlockDateOverride } from "@/lib/block-schedule-model";
 
 const read = (path: string) => readFileSync(path, "utf8");
 
@@ -73,8 +73,8 @@ describe("future program rescheduling", () => {
     const dialog = read("src/components/clients/training-schedule-board.tsx");
     const server = read("src/lib/block-lifecycle.functions.ts");
     expect(tab).toContain("<ChangeProgramDatesDialog");
-    expect(dialog).toContain("planSmartProgramDates(blocks, start, { mode, overrides })");
-    expect(dialog).toContain("blockIds: blocks.map(b => b.id)");
+    expect(dialog).toContain("planSmartProgramDates(scoped, start, { mode, overrides })");
+    expect(dialog).toContain("blockIds: scoped.map(b => b.id)");
     expect(server).toContain('rpc("pl_reschedule_future_program"');
     expect(server).toContain("_expected: data.blockIds");
   });
@@ -111,5 +111,20 @@ describe("Monday-first smart scheduling", () => {
   });
   it("reads saved vacation / break settings", () => {
     expect(savedBlockDateOverride({id:"b",block_meta:{training_schedule:{breakBefore:{start:"2027-01-04",end:"2027-01-10"}}}}).breakBefore?.end).toBe("2027-01-10");
+  });
+});
+
+describe("saved date boundaries and individual scope", () => {
+  it("keeps Monday/Sunday boundaries distinct from actual workouts", () => {
+    const [b] = deriveSchedule([{id:"a",start_date:"2026-12-07",end_date:"2027-01-03",weeks:4,block_meta:{training_schedule:{mode:"smart"}}}], "2026-12-07", buildEvidence([{blockId:"a",date:"2026-12-08"},{blockId:"a",date:"2027-01-02"}],"2026-12-07"));
+    expect([b.effective_start,b.effective_end,b.schedule_start,b.schedule_end]).toEqual(["2026-12-07","2027-01-03","2026-12-08","2027-01-02"]);
+  });
+  it("does not count an explicitly planned vacation as a gap", () => {
+    expect(blockGap("2027-01-03","2027-01-11",["Tuesday","Thursday","Saturday"],{start:"2027-01-04",end:"2027-01-10"}).days).toBe(0);
+  });
+  it("extends a block without dropping weeks and cascades the next block", () => {
+    const result=planSmartProgramDates([{id:"a",weeks:4},{id:"b",weeks:4}],"2026-12-07",{mode:"smart",overrides:[{blockId:"a",end:"2027-01-10"}]});
+    expect(result[1].start).toBe("2027-01-11");
+    expect(() => planSmartProgramDates([{id:"a",weeks:4}],"2026-12-07",{mode:"smart",overrides:[{blockId:"a",end:"2026-12-20"}]})).toThrow();
   });
 });
