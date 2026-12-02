@@ -10337,6 +10337,74 @@ export type Database = {
           },
         ]
       }
+      coach_meeting_settings: {
+        Row: {
+          buffer_minutes: number
+          business_phone: string | null
+          coach_id: string
+          custom_url: string | null
+          day_end: string
+          day_start: string
+          default_minutes: number
+          durations: Json
+          form_reminders: boolean
+          in_person_location: string | null
+          phone_direction: string
+          preferred_method: string
+          reminder_minutes: number
+          timezone: string | null
+          updated_at: string
+          updated_by: string | null
+          work_days: Json
+        }
+        Insert: {
+          buffer_minutes?: number
+          business_phone?: string | null
+          coach_id: string
+          custom_url?: string | null
+          day_end?: string
+          day_start?: string
+          default_minutes?: number
+          durations?: Json
+          form_reminders?: boolean
+          in_person_location?: string | null
+          phone_direction?: string
+          preferred_method?: string
+          reminder_minutes?: number
+          timezone?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          work_days?: Json
+        }
+        Update: {
+          buffer_minutes?: number
+          business_phone?: string | null
+          coach_id?: string
+          custom_url?: string | null
+          day_end?: string
+          day_start?: string
+          default_minutes?: number
+          durations?: Json
+          form_reminders?: boolean
+          in_person_location?: string | null
+          phone_direction?: string
+          preferred_method?: string
+          reminder_minutes?: number
+          timezone?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          work_days?: Json
+        }
+        Relationships: [
+          {
+            foreignKeyName: "coach_meeting_settings_coach_id_fkey"
+            columns: ["coach_id"]
+            isOneToOne: false
+            referencedRelation: "coaches"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       coach_invites: {
         Row: {
           accepted_at: string | null
@@ -12109,8 +12177,130 @@ export type Database = {
           },
         ]
       }
+      coaching_session_forms: {
+        Row: {
+          answers_seen_at: string | null
+          answers_updated_at: string | null
+          checkin_id: string | null
+          client_id: string
+          created_at: string
+          created_by: string | null
+          form_id: string | null
+          id: string
+          kind: string
+          last_reminded_at: string | null
+          message_id: string | null
+          note: string | null
+          reminder_count: number
+          reminders_enabled: boolean
+          required: boolean
+          sent_at: string | null
+          sent_by: string | null
+          session_id: string
+          source: string
+          status: string
+          submission_id: string | null
+          submitted_at: string | null
+          updated_at: string
+          updates_available: boolean
+        }
+        Insert: {
+          answers_seen_at?: string | null
+          answers_updated_at?: string | null
+          checkin_id?: string | null
+          client_id: string
+          created_at?: string
+          created_by?: string | null
+          form_id?: string | null
+          id?: string
+          kind?: string
+          last_reminded_at?: string | null
+          message_id?: string | null
+          note?: string | null
+          reminder_count?: number
+          reminders_enabled?: boolean
+          required?: boolean
+          sent_at?: string | null
+          sent_by?: string | null
+          session_id: string
+          source?: string
+          status?: string
+          submission_id?: string | null
+          submitted_at?: string | null
+          updated_at?: string
+          updates_available?: boolean
+        }
+        Update: {
+          answers_seen_at?: string | null
+          answers_updated_at?: string | null
+          checkin_id?: string | null
+          client_id?: string
+          created_at?: string
+          created_by?: string | null
+          form_id?: string | null
+          id?: string
+          kind?: string
+          last_reminded_at?: string | null
+          message_id?: string | null
+          note?: string | null
+          reminder_count?: number
+          reminders_enabled?: boolean
+          required?: boolean
+          sent_at?: string | null
+          sent_by?: string | null
+          session_id?: string
+          source?: string
+          status?: string
+          submission_id?: string | null
+          submitted_at?: string | null
+          updated_at?: string
+          updates_available?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: "coaching_session_forms_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "coaching_sessions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "coaching_session_forms_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "coaching_session_forms_form_id_fkey"
+            columns: ["form_id"]
+            isOneToOne: false
+            referencedRelation: "nf_forms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "coaching_session_forms_submission_id_fkey"
+            columns: ["submission_id"]
+            isOneToOne: false
+            referencedRelation: "nf_submissions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "coaching_session_forms_checkin_id_fkey"
+            columns: ["checkin_id"]
+            isOneToOne: false
+            referencedRelation: "messenger_checkins"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       coaching_sessions: {
         Row: {
+          deck: Json | null
+          deck_updated_at: string | null
+          form_updates_at: string | null
+          purpose: string | null
+          suggestion_id: string | null
           agenda: Json | null
           analysis: Json | null
           analysis_error: string | null
@@ -12158,6 +12348,11 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          deck?: Json | null
+          deck_updated_at?: string | null
+          form_updates_at?: string | null
+          purpose?: string | null
+          suggestion_id?: string | null
           agenda?: Json | null
           analysis?: Json | null
           analysis_error?: string | null
@@ -12204,6 +12399,11 @@ export type Database = {
           write_up_status?: string
         }
         Update: {
+          deck?: Json | null
+          deck_updated_at?: string | null
+          form_updates_at?: string | null
+          purpose?: string | null
+          suggestion_id?: string | null
           agenda?: Json | null
           analysis?: Json | null
           analysis_error?: string | null
@@ -21020,6 +21220,112 @@ export type Database = {
             columns: ["screening_id"]
             isOneToOne: false
             referencedRelation: "health_screenings"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      meeting_suggestions: {
+        Row: {
+          client_id: string
+          coach_user_id: string | null
+          created_at: string
+          decided_at: string | null
+          decided_by: string | null
+          dedupe_key: string
+          dismiss_reason: string | null
+          evidence: Json
+          fingerprint: string | null
+          form_id: string | null
+          form_reason: string | null
+          id: string
+          kind: string
+          level: string
+          minutes: number | null
+          priority: number
+          purpose: string
+          reasons: Json
+          session_id: string | null
+          snooze_until: string | null
+          status: string
+          timing: string | null
+          updated_at: string
+          window_from: string | null
+          window_to: string | null
+        }
+        Insert: {
+          client_id: string
+          coach_user_id?: string | null
+          created_at?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          dedupe_key: string
+          dismiss_reason?: string | null
+          evidence?: Json
+          fingerprint?: string | null
+          form_id?: string | null
+          form_reason?: string | null
+          id?: string
+          kind: string
+          level?: string
+          minutes?: number | null
+          priority?: number
+          purpose: string
+          reasons?: Json
+          session_id?: string | null
+          snooze_until?: string | null
+          status?: string
+          timing?: string | null
+          updated_at?: string
+          window_from?: string | null
+          window_to?: string | null
+        }
+        Update: {
+          client_id?: string
+          coach_user_id?: string | null
+          created_at?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          dedupe_key?: string
+          dismiss_reason?: string | null
+          evidence?: Json
+          fingerprint?: string | null
+          form_id?: string | null
+          form_reason?: string | null
+          id?: string
+          kind?: string
+          level?: string
+          minutes?: number | null
+          priority?: number
+          purpose?: string
+          reasons?: Json
+          session_id?: string | null
+          snooze_until?: string | null
+          status?: string
+          timing?: string | null
+          updated_at?: string
+          window_from?: string | null
+          window_to?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "meeting_suggestions_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "meeting_suggestions_form_id_fkey"
+            columns: ["form_id"]
+            isOneToOne: false
+            referencedRelation: "nf_forms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "meeting_suggestions_session_fk"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "coaching_sessions"
             referencedColumns: ["id"]
           },
         ]
@@ -32871,6 +33177,10 @@ export type Database = {
       }
       pt_sessions: {
         Row: {
+          host_coach_id: string | null
+          join_url: string | null
+          meeting_method: string | null
+          phone_direction: string | null
           booked_via: string | null
           booking_card_id: string | null
           client_confirmed_at: string | null
@@ -32912,6 +33222,10 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          host_coach_id?: string | null
+          join_url?: string | null
+          meeting_method?: string | null
+          phone_direction?: string | null
           booked_via?: string | null
           booking_card_id?: string | null
           client_confirmed_at?: string | null
@@ -32952,6 +33266,10 @@ export type Database = {
           wants_meet?: boolean
         }
         Update: {
+          host_coach_id?: string | null
+          join_url?: string | null
+          meeting_method?: string | null
+          phone_direction?: string | null
           booked_via?: string | null
           booking_card_id?: string | null
           client_confirmed_at?: string | null
