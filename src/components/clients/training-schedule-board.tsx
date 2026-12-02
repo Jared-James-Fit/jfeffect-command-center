@@ -49,11 +49,11 @@ import {
 import {
   currentBlock as pickCurrent, upcomingBlocks, draftBlocks, historyBlocks,
   findOverlaps, gapDays, suggestedNextStart, bestNextStart, defaultStartFor, todayISO, addDaysISO,
-  blockGap, blockCoverEnd, blockCoverStart, nextEligibleTrainingDate,
+  blockGap, blockCoverEnd, blockCoverStart, nextEligibleTrainingDate, planSequentialBlockDates,
   formatRange, durationLabel, STATUS_LABEL, type ScheduleBlock,
 } from "@/lib/block-schedule-model";
 import {
-  previewEndBlockEarlyFn, endBlockEarlyFn, setBlockScheduleFn,
+  previewEndBlockEarlyFn, endBlockEarlyFn, setBlockScheduleFn, rescheduleFutureProgramFn,
 } from "@/lib/block-lifecycle.functions";
 import { assignIntelDraftFn } from "@/lib/program-intel/intel.functions";
 import { supabase } from "@/integrations/supabase/client";
@@ -1054,6 +1054,73 @@ export function AddNextBlockDialog({
               {busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" />} {draft && draftBlocks.length > 1 ? "Start program" : "Start block"}
             </Button>
           )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+
+/** One date for the unstarted remainder of the assigned program. */
+export function ChangeProgramDatesDialog({ clientId, blocks, trainingDays, open, onOpenChange, onDone }: {
+  clientId: string;
+  blocks: ScheduleBlock[];
+  trainingDays: readonly string[] | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onDone: () => void;
+}) {
+  const save = useServerFn(rescheduleFutureProgramFn);
+  const [start, setStart] = useState(blocks[0]?.start_date ?? todayISO());
+  const [busy, setBusy] = useState(false);
+  const today = todayISO();
+  let preview: ReturnType<typeof planSequentialBlockDates> = [];
+  let valid = !!start && start >= today && !!trainingDays?.length && blocks.length > 0;
+  if (valid) {
+    try { preview = planSequentialBlockDates(blocks, start, trainingDays); }
+    catch { valid = false; }
+  }
+  const end = preview[preview.length - 1]?.end;
+  const run = async () => {
+    if (!valid || busy) return;
+    setBusy(true);
+    try {
+      const result = await save({ data: { anchorId: blocks[0].id, startDate: start } });
+      toast.success("Program dates saved", { description: `${result.changed} blocks and their upcoming workouts rescheduled.` });
+      onDone();
+    } catch (e: any) {
+      toast.error(e.message ?? "Could not move the program.");
+    } finally { setBusy(false); }
+  };
+  return (
+    <Dialog open={open} onOpenChange={v => { if (!busy) onOpenChange(v); }}>
+      <DialogContent className={cn(DIALOG_CLASS, "sm:max-w-[min(96vw,64rem)]")}>
+        <DialogHeader>
+          <DialogTitle>Change program start date</DialogTitle>
+          <DialogDescription>Move the unstarted blocks together. Finished and started workouts stay where they are.</DialogDescription>
+        </DialogHeader>
+        <div className="grid min-w-0 gap-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+          <TrainingDateCalendar clientId={clientId} selected={start} onSelect={setStart}
+            incoming={{ blockIds: blocks.map(b => b.id), start, sequential: true }} />
+          <div className="min-w-0 space-y-3">
+            <div>
+              <Label htmlFor="program-start">Program start</Label>
+              <Input id="program-start" type="date" min={today} value={start} className="min-h-[44px]" onChange={e => setStart(e.target.value)} />
+            </div>
+            {preview.length > 0 && <div className="rounded-md border border-border p-3 text-xs">
+              <p className="font-semibold">{pretty(preview[0].start)} – {pretty(end)}</p>
+              <div className="mt-2 space-y-2">{preview.map((p, i) => <div key={p.blockId} className="border-t border-border pt-2">
+                <p className="font-medium">{blocks[i]?.name ?? `Block ${i+1}`}</p>
+                <p className="text-muted-foreground">{pretty(p.start)} – {pretty(p.end)}</p>
+              </div>)}</div>
+            </div>}
+            {!trainingDays?.length && <p className="text-xs text-destructive">Set committed training days first.</p>}
+            <p className="text-xs text-muted-foreground">Manual workout dates and any training history are protected. If a block cannot move safely, no dates are changed.</p>
+          </div>
+        </div>
+        <DialogFooter className="sticky bottom-0 z-10 gap-2 border-t border-border bg-card py-2">
+          <Button variant="outline" className="min-h-[44px]" disabled={busy} onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button className="min-h-[44px]" disabled={!valid || busy} onClick={run}>{busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" />} Save program dates</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
