@@ -51,6 +51,9 @@ import { fireAppEvent } from "@/lib/push/app-events.functions";
 import { cn } from "@/lib/utils";
 import { choiceLayout, formProgress, requiredMark, numberIssue, numberRange, quickAnswers, quickExclusive, quickNumberLabel, quickPicked, toggleQuick } from "@/lib/form-quick";
 import { NF_JSON_TYPES } from "@/lib/native-forms";
+import { extraAnswered } from "@/lib/form-fields-extra";
+import { AcknowledgementInput, ExerciseInput, SetsInput, SignatureInput, SliderInput, TimeInput } from "@/components/forms/extra-field-inputs";
+import { FormMediaStrip, formFileItems } from "@/components/forms/form-media";
 import { alignRanking, meetItems } from "@/lib/form-fields";
 import { GroupedChoice, MeetsInput, RankingInput } from "@/components/forms/form-field-inputs";
 import { ChecklistSection, StillToSort, UnitNumberInput } from "@/components/forms/checklist-input";
@@ -249,7 +252,7 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
     if (isUnitValue(raw)) {
       payload.value_number = raw.value === "" || !Number.isFinite(Number(raw.value)) ? null : Number(raw.value);
       payload.value_json = { unit: raw.unit };
-    } else if (q.question_type === "number" || q.question_type === "rating") {
+    } else if (q.question_type === "number" || q.question_type === "rating" || q.question_type === "slider") {
       payload.value_number = raw === "" || raw == null || !Number.isFinite(Number(raw)) ? null : Number(raw);
     } else if (NF_JSON_TYPES.has(q.question_type)) {
       payload.value_json = raw ?? [];
@@ -1239,6 +1242,8 @@ async function loadLatestWeighIn(clientId: string, userId: string | null | undef
 /** Answered: a file uploaded, something picked, or words typed (spaces don't count). */
 function isAnswered(q: NfQuestion, v: any, files: { question_id: string }[]): boolean {
   if (q.question_type === "file" || q.question_type === "video") return files.some((f) => f.question_id === q.id);
+  const extra = extraAnswered(q.question_type, v, files.filter((f) => f.question_id === q.id).length);
+  if (extra !== null) return extra;
   if (isUnitValue(v)) return v.value.trim() !== "" && Number.isFinite(Number(v.value));
   if (Array.isArray(v)) return v.length > 0;
   if (typeof v === "string") return v.trim() !== "";
@@ -1271,7 +1276,7 @@ function QuestionInput({
   onChange: (v: any, typed?: boolean) => void;
   /** Left the box: save what was typed now. */
   onDone: () => void;
-  onUpload: (f: File) => void;
+  onUpload: (f: File) => void | Promise<void>;
   onRemove: (fileId: string) => void;
   onReplace: (fileId: string, file: File) => void;
 }) {
@@ -1424,80 +1429,108 @@ function QuestionInput({
       />
     );
   }
-  if (q.question_type === "file" || q.question_type === "video") {
-    const accept = q.question_type === "video" ? "video/*" : "*/*";
-    return (
-      <div className="space-y-3">
-        {files.length > 0 && (
-          <ul className="space-y-2 text-sm">
-            {files.map((f) => (
-              <li
-                key={f.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded bg-muted/30 px-3 py-2"
-              >
-                <span className="truncate">{f.original_name}</span>
-                {!readOnly && (
-                  <div className="flex items-center gap-2">
-                    <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-border bg-background px-2 py-1 text-xs hover:bg-muted">
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      <span>{busy === "replacing" ? "Replacing…" : "Replace"}</span>
-                      <input
-                        type="file"
-                        accept={accept}
-                        className="hidden"
-                        disabled={!!busy}
-                        onChange={(e) => {
-                          const nf = e.target.files?.[0];
-                          if (nf) onReplace(f.id, nf);
-                          e.target.value = "";
-                        }}
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      disabled={!!busy}
-                      onClick={() => {
-                        if (confirm("Remove this file?")) onRemove(f.id);
-                      }}
-                      className="inline-flex items-center gap-1 rounded border border-destructive/40 bg-destructive/10 px-2 py-1 text-xs text-destructive hover:bg-destructive/20 disabled:opacity-50"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                      {busy === "removing" ? "Removing…" : "Remove"}
-                    </button>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-        {!readOnly && (
-          <div className="flex flex-wrap items-center gap-2">
-          <CheckinCamera video={q.question_type === "video"} disabled={!!busy} onFile={onUpload} />
-          <label className={`inline-flex cursor-pointer items-center gap-2 rounded-md border border-dashed border-border bg-muted/20 px-3 py-2 text-sm hover:bg-muted/40 ${busy ? "pointer-events-none opacity-60" : ""}`}>
-            {busy === "uploading" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-            <span>
-              {busy === "uploading"
-                ? "Uploading…"
-                : `Upload ${q.question_type === "video" ? "video" : "file"}`}
-            </span>
-            <input
-              type="file"
-              accept={accept}
-              className="hidden"
-              disabled={!!busy}
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) onUpload(f);
-                e.target.value = "";
-              }}
-            />
-          </label>
-          </div>
-        )}
-      </div>
-    );
+  if (q.question_type === "time") return <TimeInput value={value} readOnly={readOnly} onChange={(t) => onChange(t)} />;
+  if (q.question_type === "slider") return <SliderInput validation={v} value={value} readOnly={readOnly} label={q.label} onChange={(n) => onChange(n)} />;
+  if (q.question_type === "acknowledgement") return <AcknowledgementInput value={value} readOnly={readOnly} label={q.label} onChange={(x) => onChange(x)} />;
+  if (q.question_type === "signature") return <SignatureInput value={value} readOnly={readOnly} onChange={(x) => onChange(x)} />;
+  if (q.question_type === "exercise") return <ExerciseInput value={value} readOnly={readOnly} onChange={(x) => onChange(x)} />;
+  if (q.question_type === "sets") {
+    // the unit the question asks in, else the one their weigh-ins are in
+    const unit = (Array.isArray(v.units) && v.units[0] === "lb") || (profile as any)?.bodyweight?.unit === "lb" ? "lb" : "kg";
+    return <SetsInput validation={v} value={value} readOnly={readOnly} unit={unit} onChange={(rows) => onChange(rows, true)} />;
+  }
+  if (q.question_type === "file" || q.question_type === "video" || q.question_type === "image") {
+    return <FileQuestionInput q={q} files={files} readOnly={readOnly} busy={busy} onUpload={onUpload} onRemove={onRemove} onReplace={onReplace} />;
   }
   return null;
+}
+
+/**
+ * A file, photo or video question: what's already sent as real previews (a
+ * frame of each video, the photo itself; one tap plays or opens it), several
+ * picked at once, the in-app camera beside the library, and each upload's
+ * progress said as "Uploading 2 of 3".
+ */
+function FileQuestionInput({
+  q,
+  files,
+  readOnly,
+  busy,
+  onUpload,
+  onRemove,
+  onReplace,
+}: {
+  q: NfQuestion;
+  files: any[];
+  readOnly: boolean;
+  busy?: "uploading" | "removing" | "replacing";
+  onUpload: (f: File) => void | Promise<void>;
+  onRemove: (fileId: string) => void;
+  onReplace: (fileId: string, file: File) => void;
+}) {
+  const v = (q.validation ?? {}) as Record<string, any>;
+  const kind = q.question_type;
+  const accept = kind === "video" ? "video/*" : kind === "image" ? "image/*" : typeof v.accept === "string" && v.accept ? v.accept : "*/*";
+  const multiple = v.multiple === true || kind === "image";
+  const [batch, setBatch] = useState<{ done: number; total: number } | null>(null);
+  const items = useMemo(() => formFileItems(files, () => q.label), [files, q.label]);
+  async function pickMany(list: FileList | null) {
+    const picked = list ? Array.from(list) : [];
+    if (!picked.length) return;
+    setBatch({ done: 0, total: picked.length });
+    try {
+      // one at a time: each upload is resumable and the server checks each video
+      for (let i = 0; i < picked.length; i++) {
+        setBatch({ done: i, total: picked.length });
+        await onUpload(picked[i]);
+      }
+    } finally {
+      setBatch(null);
+    }
+  }
+  const noun = kind === "video" ? "video" : kind === "image" ? "photo" : "file";
+  return (
+    <div className="space-y-3">
+      {files.length > 0 && <FormMediaStrip items={items} compact={files.length > 1} />}
+      {files.length > 0 && !readOnly && (
+        <ul className="space-y-1.5 text-sm">
+          {files.map((f) => (
+            <li key={f.id} className="flex items-center justify-between gap-2 rounded-lg bg-muted/40 px-3 py-1.5">
+              <span className="min-w-0 truncate text-[13px] text-muted-foreground">{f.original_name}</span>
+              <div className="flex shrink-0 items-center gap-1">
+                <label className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md px-2 text-xs hover:bg-muted">
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>{busy === "replacing" ? "Replacing…" : "Replace"}</span>
+                  <input type="file" accept={accept} className="hidden" disabled={!!busy} onChange={(e) => { const nf = e.target.files?.[0]; if (nf) onReplace(f.id, nf); e.target.value = ""; }} />
+                </label>
+                <button type="button" disabled={!!busy} onClick={() => { if (confirm(`Remove this ${noun}?`)) onRemove(f.id); }} className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs text-destructive hover:bg-destructive/10 disabled:opacity-50">
+                  <X className="h-3.5 w-3.5" /> {busy === "removing" ? "Removing…" : "Remove"}
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!readOnly && (multiple || files.length === 0) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {(kind === "video" || kind === "image" || kind === "file") && <CheckinCamera video={kind === "video"} disabled={!!busy || !!batch} onFile={(f) => void onUpload(f)} />}
+          <label className={cn("inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-dashed border-border bg-muted/20 px-3.5 text-[14px] font-medium hover:bg-muted/40", (busy || batch) && "pointer-events-none opacity-60")}>
+            {busy === "uploading" || batch ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+            <span>
+              {batch && batch.total > 1
+                ? `Uploading ${batch.done + 1} of ${batch.total}…`
+                : busy === "uploading" || batch
+                  ? "Uploading…"
+                  : files.length
+                    ? `Add another ${noun}`
+                    : `Choose ${multiple ? `${noun}s` : `a ${noun}`}`}
+            </span>
+            <input type="file" accept={accept} multiple={multiple} className="hidden" disabled={!!busy || !!batch} onChange={(e) => { void pickMany(e.target.files); e.target.value = ""; }} />
+          </label>
+        </div>
+      )}
+    </div>
+  );
 }
 
 /**
