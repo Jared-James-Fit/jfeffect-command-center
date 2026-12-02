@@ -52,11 +52,6 @@ import type { CheckinExtra, CheckinPlan } from "@/lib/checkin-coordination/plan"
 import { addPlanSteps } from "@/lib/checkin-coordination/steps";
 import { CleoRecommendationCard } from "@/components/messages/cleo-recommendation-card";
 import { useFeature } from "@/lib/features/use-features";
-
-/** Check-in recommendations are the platform admin's unless granted (Settings → Feature access). */
-function CleoRecommendationGate({ checkinId }: { checkinId: string }) {
-  return useFeature("cleo.checkin_recommendations") ? <CleoRecommendationCard checkinId={checkinId} /> : null;
-}
 import { ReplyRecreate } from "@/components/autopilot/reply-recreate";
 import { CHANGE_FOLLOW_UPS, NU } from "@/lib/checkin-coordination/nutrition-fold";
 import { MEAL_CHOICE } from "@/lib/nutrition-history";
@@ -1720,4 +1715,9 @@ function SubmittedFormGlance({
       )}
     </div>
   );
+}
+
+/** Check-in recommendations are the platform admin's unless granted (Settings → Feature access). */
+function CleoRecommendationGate({ checkinId }: { checkinId: string }) {
+  return useFeature("cleo.checkin_recommendations") ? <CleoRecommendationCard checkinId={checkinId} /> : null;
 }
