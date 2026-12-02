@@ -1,11 +1,24 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { buildScheduleChips } from "@/lib/schedule-calendar-chips";
-import { blockCoverStart, blockCoverEnd, deriveSchedule } from "@/lib/block-schedule-model";
+import { blockCoverStart, blockCoverEnd, deriveSchedule, nextEligibleTrainingDate, planSequentialBlockDates } from "@/lib/block-schedule-model";
 
 const read = (path: string) => readFileSync(path, "utf8");
 
 describe("contextual training calendar", () => {
+  it("starts consecutive blocks on the next committed training day without overlap", () => {
+    const days = ["Tuesday", "Thursday", "Saturday"];
+    expect(nextEligibleTrainingDate("2026-12-20", days)).toBe("2026-12-22");
+    expect(planSequentialBlockDates([{ id: "a", weeks: 4 }, { id: "b", weeks: 4 }], "2026-12-01", days)).toEqual([
+      { blockId: "a", start: "2026-12-01", end: "2026-12-28" },
+      { blockId: "b", start: "2026-12-29", end: "2027-01-25" },
+    ]);
+  });
+  it("does not re-place ended blocks or permit unsafe early termination", () => {
+    expect(read("src/lib/schedule-bulk.functions.ts")).toContain('b.status !== "Completed" && !b.completed_at');
+    expect(read("src/lib/block-lifecycle.functions.ts")).toContain("Choose today or a later date to protect training history.");
+  });
+
   it("retains block coverage across rest days", () => {
     const [b] = deriveSchedule([{ id: "b", start_date: "2026-12-07", end_date: "2027-01-03", weeks: 4 }], "2026-12-01");
     expect(blockCoverStart(b)).toBe("2026-12-07");
