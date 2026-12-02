@@ -227,3 +227,11 @@ describe("polish (Dec 2 2026 production pass)", () => {
     expect(read("src/route-pages/_authenticated/admin/chat-gifs.tsx")).toContain("const size = await measure(editing.media_url.trim());");
   });
 });
+
+describe("no empty Stickers tab", () => {
+  it("without KLIPY the Stickers tab only shows once the library has stickers", () => {
+    const picker = read("src/components/gif-picker.tsx");
+    expect(picker).toContain("const stickersAvailable = connected || hasLibraryStickers;");
+    expect(picker).toContain('kinds.includes("sticker") && stickersAvailable');
+  });
+});
