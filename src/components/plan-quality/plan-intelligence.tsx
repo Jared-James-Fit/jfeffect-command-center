@@ -351,6 +351,14 @@ export function PlanIntelligence({
               )}
               <span className="text-[11px] text-muted-foreground">{CONFIDENCE_LABEL[q.confidence]}</span>
             </div>
+            {!!q.monitoring?.length && (
+              <div className="mt-2 space-y-1" data-quality-monitoring>
+                {q.monitoring.map(m => <div key={m.key} className="text-[12px] leading-snug text-muted-foreground">
+                  <span className="font-medium text-foreground">Monitoring · </span>{m.text}
+                  <p>{m.detail}</p>
+                </div>)}
+              </div>
+            )}
             {thin && q.missing.length > 0 && (
               <p className="mt-1.5 text-[12px] leading-snug text-muted-foreground" data-quality-missing-inline>
                 {q.score == null ? "To score it: " : "Would make it surer: "}
@@ -614,11 +622,12 @@ export function briefItems(q: QualityScore): BriefItem[] {
 /** The ask built from what the coach kept ticked; nothing ticked is a review (which may say keep it). */
 export function briefAsk(b: OptimizeBriefData, keys: Set<string>): string {
   const q = b.quality;
+  const monitoring = q.monitoring?.length ? `\nMonitoring (not a reason to repeat an edit): ${q.monitoring.map(m => m.text).join("; ")}. Keep documented symptom-dependent adjustments unless new evidence warrants review. Do not claim symptoms resolved.` : "";
   const concerns = q.concerns.filter((c) => keys.has(`concern:${c.key}`));
   const opportunities = q.opportunities.filter((o) => keys.has(o.key));
   if (!concerns.length && !opportunities.length) {
     if (b.domain === "training" && q.recentApply?.checked && q.recentApply.remaining.length) return `Review the ${b.what} after the last saved edit. Explain why any remaining concern is still flagged, what has actually changed, and what evidence would justify another change. Do not draft a repeated edit without a new, specific reason. Keep safety concerns visible.`;
-    return reviewAskFrom(b.what, q);
+    return (reviewAskFrom(b.what, q) + monitoring).slice(0, 3900);
   }
   const ask = optimizeAskFrom(b.what, { ...q, concerns, opportunities }) ?? reviewAskFrom(b.what, q);
   if (b.domain !== "training") return ask;
@@ -626,7 +635,7 @@ export function briefAsk(b: OptimizeBriefData, keys: Set<string>): string {
   const scope = selected.map((i, n) => { const c = concerns.find(c => `concern:${c.key}` === i.key); return `${n + 1}. ${i.title}${i.detail ? `: ${i.detail}` : ""}${c?.ask ? `\nSpecific check: ${c.ask}` : ""}${i.repeated ? "\nStill flagged after the last saved edit. Review the saved changes and explain the remaining reason or propose a genuinely different correction, not an equivalent edit." : ""}`; }).join("\n");
   // Explicitly distinguish a checked list from an open-ended optimization.
   // Put the selected issues first, before context that might be shortened.
-  return `Optimize the ${b.what}. Address ONLY these coach-selected issues in order:\n${scope}\nFor each, either draft a directly related change or explain why no change is justified yet. Do not substitute unrelated changes.\n${ask}`.slice(0, 3900);
+  return `Optimize the ${b.what}. Address ONLY these coach-selected issues in order:\n${scope}\nFor each, either draft a directly related change or explain why no change is justified yet. Do not substitute unrelated changes.\n${ask}${monitoring}`.slice(0, 3900);
 }
 
 /**
@@ -708,6 +717,10 @@ export function OptimizeBrief({ brief, onDraft, onEdit, onClose, busy }: { brief
           </p>
         </div>
       </div>
+      {!!q.monitoring?.length && <div className="mt-2 space-y-1 rounded-lg bg-muted/40 px-2 py-2 text-[12px] text-muted-foreground">
+        <p className="font-medium text-foreground">Monitoring — no automatic redraft</p>
+        {q.monitoring.map(m => <p key={m.key}>{m.text}. {m.detail}</p>)}
+      </div>}
       {main.length > 0 && <ul className="mt-2.5 space-y-1.5">{main.map(row)}</ul>}
       {optional.length > 0 && (
         <div className="mt-2">

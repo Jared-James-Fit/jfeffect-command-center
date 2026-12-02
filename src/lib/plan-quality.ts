@@ -141,6 +141,7 @@ export type QualityApplyReview = {
   remaining: Array<{ key: string; text: string }>;
   noLongerFlagged: Array<{ key: string; text: string }>;
   newFlags: Array<{ key: string; text: string }>;
+  monitoring?: Array<{ key: string; text: string }>;
 };
 
 /** An observed design check, not evidence that pain or recovery has resolved. */
@@ -148,14 +149,18 @@ export function compareQualityAfterApply(before: QualityScore | null, after: Qua
   const checked = verified && !!before && !!after && before.score != null && after.score != null && !after.missing.some(m => !before.missing.includes(m));
   const old = before?.concerns ?? [];
   const current = after?.concerns ?? [];
+  const monitoring = after?.monitoring ?? [];
   const compact = (c: QualityConcern) => ({ key: c.key, text: c.text });
   return { before: before?.score ?? null, after: after?.score ?? null, checked,
     remaining: checked ? current.filter(c => old.some(o => o.key === c.key)).map(compact) : [],
-    noLongerFlagged: checked ? old.filter(c => !current.some(o => o.key === c.key)).map(compact) : [],
+    noLongerFlagged: checked ? old.filter(c => !current.some(o => o.key === c.key) && !monitoring.some(m => m.key === c.key)).map(compact) : [],
+    monitoring: checked ? monitoring.map(m => ({ key: m.key, text: m.text })) : [],
     newFlags: checked ? current.filter(c => !old.some(o => o.key === c.key)).map(compact) : [] };
 }
 
 export type QualityScore = {
+  /** Documented management of a still-active symptom; never clinical clearance. */
+  monitoring?: Array<{ key: string; text: string; detail: string }>;
   /** Last observed verified edit; historical, never substitutes for the live check. */
   recentApply?: QualityApplyReview | null;
   /** 0–100, null when there isn't enough to score. */

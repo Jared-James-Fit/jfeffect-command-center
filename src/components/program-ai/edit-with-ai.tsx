@@ -677,6 +677,7 @@ function AppliedLine({ turn, result, onUndo, undoing }: { turn: any; result?: an
         {review.checked ? <>
           {review.noLongerFlagged.map((c: {key: string; text: string}) => <p key={c.key} className="text-muted-foreground">No longer flagged: {c.text}</p>)}
           {review.remaining.map((c: {key: string; text: string}) => <p key={c.key} className="text-warning">Still flagged: {c.text}</p>)}
+          {review.monitoring?.map((c: {key: string; text: string}) => <p key={c.key} className="text-muted-foreground">Monitoring: {c.text}</p>)}
           {review.newFlags.map((c: {key: string; text: string}) => <p key={c.key} className="text-warning">New flag: {c.text}</p>)}
           {review.before === review.after && <p className="text-muted-foreground">Saved changes do not guarantee a higher design score. The weighted checks may be unchanged; clinical recovery and results require new evidence.</p>}
           <p className="text-muted-foreground">This is the check immediately after applying, not a live symptom assessment.</p>
