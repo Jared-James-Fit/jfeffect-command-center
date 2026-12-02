@@ -17,8 +17,11 @@ describe("coach prep lift review", () => {
     expect(review).toContain("getFileSignedUrl(clip.path)");
     expect(review).toContain('.eq("client_id", clientId)');
     expect(review).toContain("createSignedUrl");
-    expect(review).toContain("controls playsInline");
-    expect(review).toContain("Retry video");
+    // clips play in place through the shared form media (one tap, real frame, retry on failure)
+    expect(review).toContain("FormMediaStrip");
+    const media = read("src/components/forms/form-media.tsx");
+    expect(media).toContain("playsInline");
+    expect(media).toContain("Couldn't load · Try again");
     expect(review).toContain("No video attached");
     expect(review).toContain('number("rpe")');
     expect(review).toContain('string("notes")');
