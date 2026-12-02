@@ -666,6 +666,9 @@ export async function cleoAnswer(
     return true;
   });
   const maxCards = cfg.behaviour.maxSteps;
+  // Cards that already ran without a tap in this answer: a fallback model asking for the same
+  // thing again gets "already done", never a second run, and they stay on the final reply.
+  const autoRan = new Map<string, string>();
   const actionTools = Object.fromEntries(
     offered.map((kind) => [
       `propose_${kind}`,
@@ -691,8 +694,15 @@ export async function cleoAnswer(
               if (!a?.path) return "I need the original schedule attachment. Please attach it again.";
               source = { path: a.path, name: a.name };
             }
+            const sig = `${kind}:${JSON.stringify(params)}`;
+            const ranId = autoRan.get(sig);
+            if (ranId) {
+              if (!proposed.includes(ranId)) proposed.push(ranId);
+              return "That already ran in this answer (its card is on screen). Don't do it again.";
+            }
             const r = await proposeAction({ supabase: own, db: supabase, userId }, caller, kind, params, source);
             proposed.push(r.id);
+            if (r.ran) autoRan.set(sig, r.id);
             if (r.ran) {
               // A low-risk kind the admin lets run without a tap: it already happened (or failed), say which.
               return wellFormed(
@@ -829,6 +839,8 @@ export async function cleoAnswer(
         if (!f.retry || i === models.length - 1) throw e;
         console.warn(`[cleo] ${models[i]} failed (${f.timedOut ? "timeout" : f.status}); trying ${models[i + 1]}`, String(e?.message ?? e).slice(0, 200));
         await discardProposals(userId, proposed.splice(0));
+        // what already ran stays on the reply (discardProposals only removes cards still waiting)
+        proposed.push(...autoRan.values());
         choices = null;
       }
     }
