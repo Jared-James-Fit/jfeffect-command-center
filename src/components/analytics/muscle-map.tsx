@@ -41,7 +41,7 @@ import { Segmented } from "@/components/analytics/viz";
 import { InfoTip } from "@/components/analytics/info-tip";
 import { claimGesture, heldByOther, isBackEdge, onGestureReset, releaseGesture } from "@/lib/gesture-arena";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { dragCamera, zoomCamera, midpoint, distance, PAN_ZOOM, type CameraState, type DragMode, type Point } from "@/lib/body3d/camera";
+import { dragCamera, zoomCamera, midpoint, distance, PAN_ZOOM, viewSnap, snapYaw, shortestYaw, type ViewSnap, type CameraState, type DragMode, type Point } from "@/lib/body3d/camera";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 
@@ -303,6 +303,7 @@ export function MuscleMap({
       {compact && !recoveryMap && <div className="flex items-center justify-between gap-2"><p className="text-xs text-muted-foreground">Working sets · last 7 days</p><button type="button" aria-pressed={display==="list"} className="min-h-11 px-2 text-xs text-muted-foreground" onClick={()=>{setDisplay(d=>d==="body"?"list":"body");setPicked(null);setSheetOpen(false);}}>{display==="body"?"List":"Body"}</button></div>}
       {display==="list"&&recoveryMap&&<button type="button" className="min-h-11 text-sm font-medium" onClick={()=>setDisplay("body")}>Back to body view</button>}
       {display==="body"?<div className="mx-auto w-full max-w-md" data-muscle-workspace>
+        {/* One mounted viewer: changing the metric repaints textures, not the camera. */}
         <BodyView colorOf={symptomMode?()=>null:recovering?(recoveryMap!.loading?()=>null:recoveryMap!.colorOf):colorOf} picked={picked} onPick={pickFromBody} dark={dark}
           heightClass={compact?"h-[clamp(240px,36dvh,320px)] md:h-[340px]":"h-[clamp(300px,48dvh,400px)] md:h-[400px]"} compactControls focusAreas={!!recoveryMap} pulsePaused={detailOpen} emphasizeMarks={symptomMode} preferMuscles={recovering&&!symptomMode} onRegionPick={regionalResults ? openRegion : undefined} onList={()=>{setDisplay("list");setPicked(null);setSheetOpen(false);}} marks={recovering&&!recoveryMap!.loading?recoveryMap!.marks:undefined}
           onMarkPick={symptomMode?(marks)=>{const matches=reports.filter(r=>marks.some(m=>m.region===r.region&&m.site===r.site&&m.side===r.side));if(matches.length){openReport(matches);return true;}return false;}:undefined}/>
@@ -534,7 +535,6 @@ function ModeLegend({ mode, dark }: { mode: MuscleMode; dark: boolean }) {
 
 // ── the body ───────────────────────────────────────────────────────────
 
-type ViewSnap = "front" | "side" | "back";
 /** Where the camera goes for each area (the drawing's y mapped into the 3D world, y up). */
 export type BodyFocus = "full" | "head" | "hands" | "feet";
 const FOCUS_CAM: Record<BodyFocus, { zoom: number; panY: number; pitch: number }> = {
@@ -544,7 +544,6 @@ const FOCUS_CAM: Record<BodyFocus, { zoom: number; panY: number; pitch: number }
   feet: { zoom: 2.9, panY: -0.9, pitch: 0.12 },
 };
 const FOCUS_LABEL: Record<BodyFocus, string> = { full: "Body", head: "Head", hands: "Hands", feet: "Feet" };
-const SNAP_YAW: Record<ViewSnap, number> = { front: 0.22, side: Math.PI / 2, back: Math.PI };
 
 
 /**
@@ -610,7 +609,7 @@ export function BodyView({
   const syncZoomed = useCallback(() => {
     const r = rendRef.current;
     setZoomed(!!r && r.cam.zoom > PAN_ZOOM);
-    if(r){const c=Math.cos(r.cam.yaw);setPulseView(c>.5?"front":c<-.5?"back":"side");}
+    if(r){setSnap(viewSnap(r.cam.yaw));const c=Math.cos(r.cam.yaw);setPulseView(c>.5?"front":c<-.5?"back":"side");}
   }, []);
   const arenaId = `body3d:${useId()}`;
 
@@ -629,7 +628,7 @@ export function BodyView({
           const mesh = bodyMesh();
           if (cancelled || !canvasRef.current) return;
           const r = new BodyRenderer(canvasRef.current, mesh);
-          r.cam = { yaw: reduced || preview ? SNAP_YAW.front : -0.7, pitch: 0.04, zoom: 1, panX: 0, panY: 0 };
+          r.cam = { yaw: 0, pitch: 0, zoom: 1, panX: 0, panY: 0 };
           rendRef.current = r;
           setMode3d("3d");
         } catch {
@@ -709,18 +708,16 @@ export function BodyView({
     return()=>{disposed=true;observer?.disconnect();document.removeEventListener("visibilitychange",refresh);media.removeEventListener?.("change",refresh);stop();};
   },[mode3d,pulseMark,preview,reduced,pulsePaused,draw,emphasizeMarks]);
 
-  // a first, gentle turn into the three-quarter view (none with reduced motion)
+  // Explicit view shortcuts animate the same camera as touch gestures.
   const animateTo = useCallback(
-    (target: Partial<CameraState>, ms = 650) => {
+    (target: Partial<CameraState>, ms = 360) => {
       const r = rendRef.current;
       if (!r) return;
       if (animRef.current != null) cancelAnimationFrame(animRef.current);
       animRef.current = null;
       const from = { ...r.cam };
       // the short way round
-      let ty = target.yaw ?? from.yaw;
-      while (ty - from.yaw > Math.PI) ty -= 2 * Math.PI;
-      while (from.yaw - ty > Math.PI) ty += 2 * Math.PI;
+      const ty = shortestYaw(from.yaw, target.yaw ?? from.yaw);
       const to = { ...from, ...target, yaw: ty };
       if (reduced) {
         r.cam = to;
@@ -740,16 +737,14 @@ export function BodyView({
           panY: from.panY + (to.panY - from.panY) * e,
         };
         draw();
+        syncZoomed();
         if (k < 1) animRef.current = requestAnimationFrame(step);
-        else { animRef.current = null; syncZoomed(); }
+        else animRef.current = null;
       };
       animRef.current = requestAnimationFrame(step);
     },
     [draw, reduced, syncZoomed],
   );
-  useEffect(() => {
-    if (mode3d === "3d" && !preview) animateTo({ yaw: SNAP_YAW.front }, 1100);
-  }, [mode3d, animateTo, preview]);
   useEffect(() => {
     const box = boxRef.current;
     if (!box || typeof ResizeObserver === "undefined") return;
@@ -893,12 +888,19 @@ export function BodyView({
     setFocus("full");
     setDragMode("auto");
     endGesture();
-    animateTo({ yaw: SNAP_YAW[snap], zoom: 1, panX: 0, panY: 0, pitch: 0.04 });
+    animateTo({ yaw: 0, zoom: 1, panX: 0, panY: 0, pitch: 0 });
   };
   const focusOn = (f: BodyFocus) => {
     setFocus(f);
     endGesture();
-    animateTo({ ...FOCUS_CAM[f], panX: 0, yaw: SNAP_YAW[snap] });
+    animateTo({ ...FOCUS_CAM[f], panX: 0 });
+  };
+
+  const turnTo = (v: ViewSnap) => {
+    const r = rendRef.current;
+    if (!r) return;
+    endGesture();
+    animateTo({ yaw: snapYaw(v, r.cam.yaw), pitch: 0 });
   };
 
   if (mode3d === "2d")
@@ -949,8 +951,8 @@ export function BodyView({
       {!preview && focusAreas && <div className="absolute inset-x-2 top-2 flex items-start justify-between pointer-events-none">
         <Popover><PopoverTrigger asChild><button type="button" aria-label="Navigate anatomy" className="pointer-events-auto grid size-11 place-items-center rounded-xl bg-background/90 shadow-sm"><PersonStanding className="h-5 w-5"/></button></PopoverTrigger><PopoverContent align="start" className="w-44 p-2" data-body-focus>{(Object.keys(FOCUS_CAM) as BodyFocus[]).map(f=><button key={f} type="button" onClick={()=>focusOn(f)} aria-pressed={focus===f} data-body-focus-area={f} className="flex min-h-11 w-full items-center rounded-lg px-3 text-sm hover:bg-muted">{FOCUS_LABEL[f]}</button>)}</PopoverContent></Popover>
         <div className="pointer-events-auto flex flex-col gap-2">
-          <Popover><PopoverTrigger asChild><button type="button" aria-label="Rotate body" className="grid size-11 place-items-center rounded-xl bg-background/90 shadow-sm"><Rotate3D className="h-5 w-5"/></button></PopoverTrigger><PopoverContent align="end" className="w-36 p-2">{(["front","side","back"] as const).map(v=><button key={v} type="button" className="min-h-11 w-full rounded-lg px-3 text-left text-sm capitalize hover:bg-muted" onClick={()=>{setSnap(v);animateTo({yaw:SNAP_YAW[v]});}}>{v}</button>)}</PopoverContent></Popover>
-          <Popover><PopoverTrigger asChild><button type="button" aria-label="Viewer tools" className="grid size-11 place-items-center rounded-xl bg-background/90 shadow-sm"><SlidersHorizontal className="h-5 w-5"/></button></PopoverTrigger><PopoverContent align="end" className="w-56 p-2"><div className="px-3 py-1 text-xs text-muted-foreground">Drag mode</div>{(["auto","rotate","pan"] as const).map(m=><button key={m} type="button" aria-pressed={dragMode===m} className="flex min-h-11 w-full items-center justify-between rounded-lg px-3 text-left text-sm hover:bg-muted" onClick={()=>{endGesture();setDragMode(m);}}>{m==="auto"?"Automatic":m==="rotate"?"Rotate":"Move body"}{dragMode===m&&<Check className="h-4 w-4"/>}</button>)}<p className="px-3 py-2 text-xs text-muted-foreground">Drag to rotate at any zoom. Pinch to zoom; two fingers to move. Scroll outside the body.</p><button type="button" className="min-h-11 w-full px-3 text-left text-sm" onClick={reset}>Reset view</button>{onList&&<button type="button" className="min-h-11 w-full px-3 text-left text-sm" onClick={()=>{setExpanded(false);onList();}}>Muscle list</button>}</PopoverContent></Popover>
+          <Popover><PopoverTrigger asChild><button type="button" aria-label="Rotate body" className="grid size-11 place-items-center rounded-xl bg-background/90 shadow-sm"><Rotate3D className="h-5 w-5"/></button></PopoverTrigger><PopoverContent align="end" className="w-36 p-2">{(["front","side","back"] as const).map(v=><button key={v} type="button" className="min-h-11 w-full rounded-lg px-3 text-left text-sm capitalize hover:bg-muted" aria-pressed={snap===v} onClick={()=>turnTo(v)}>{v}{snap===v&&<Check className="ml-2 inline h-3.5 w-3.5"/>}</button>)}</PopoverContent></Popover>
+          <Popover><PopoverTrigger asChild><button type="button" aria-label="Viewer tools" className="grid size-11 place-items-center rounded-xl bg-background/90 shadow-sm"><SlidersHorizontal className="h-5 w-5"/></button></PopoverTrigger><PopoverContent align="end" className="w-56 p-2"><div className="px-3 py-1 text-xs text-muted-foreground">Drag mode</div>{(["auto","pan"] as const).map(m=><button key={m} type="button" aria-pressed={dragMode===m} className="flex min-h-11 w-full items-center justify-between rounded-lg px-3 text-left text-sm hover:bg-muted" onClick={()=>{endGesture();setDragMode(m);}}>{m==="auto"?"Rotate":"Move body"}{dragMode===m&&<Check className="h-4 w-4"/>}</button>)}<p className="px-3 py-2 text-xs text-muted-foreground">Drag to rotate at any zoom. Pinch to zoom; two fingers to move. Scroll outside the body.</p><button type="button" className="min-h-11 w-full px-3 text-left text-sm" onClick={reset}>Reset view</button>{onList&&<button type="button" className="min-h-11 w-full px-3 text-left text-sm" onClick={()=>{setExpanded(false);onList();}}>Muscle list</button>}</PopoverContent></Popover>
           <button type="button" aria-label={expanded?"Close fullscreen":"Expand body viewer"} className="grid size-11 place-items-center rounded-xl bg-background/90 shadow-sm" onClick={()=>setExpanded(v=>!v)}>{expanded?<Minimize2 className="h-5 w-5"/>:<Maximize2 className="h-5 w-5"/>}</button>
           {zoomed&&<button type="button" aria-label="Reset view" className="grid size-11 place-items-center rounded-xl bg-background/90 shadow-sm" onClick={reset}><RotateCcw className="h-5 w-5"/></button>}
         </div>
@@ -960,10 +962,7 @@ export function BodyView({
         {!compactControls && (
         <Segmented
           value={snap}
-          onChange={(v) => {
-            setSnap(v);
-            animateTo({ yaw: SNAP_YAW[v] });
-          }}
+          onChange={turnTo}
           options={[
             { key: "front", label: "Front" },
             { key: "side", label: "Side" },

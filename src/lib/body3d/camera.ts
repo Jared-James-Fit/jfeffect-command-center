@@ -3,6 +3,24 @@ export type CameraState = { yaw: number; pitch: number; zoom: number; panX: numb
 export type Point = { x: number; y: number };
 export type Viewport = { width: number; height: number };
 export type DragMode = "auto" | "rotate" | "pan";
+export type ViewSnap = "front" | "side" | "back";
+/** Derive the selected orientation from the actual camera, including either side. */
+export function viewSnap(yaw: number): ViewSnap {
+  const facing = Math.cos(yaw);
+  return facing >= Math.SQRT1_2 ? "front" : facing <= -Math.SQRT1_2 ? "back" : "side";
+}
+/** Return an equivalent target angle along the shortest arc from the current angle. */
+export function shortestYaw(from: number, to: number): number {
+  const delta = to - from;
+  return from + Math.atan2(Math.sin(delta), Math.cos(delta));
+}
+/** Side uses whichever profile is closer instead of forcing an unnecessary half-turn. */
+export function snapYaw(view: ViewSnap, from: number): number {
+  if (view === "front") return shortestYaw(from, 0);
+  if (view === "back") return shortestYaw(from, Math.PI);
+  const a = shortestYaw(from, Math.PI / 2), b = shortestYaw(from, -Math.PI / 2);
+  return Math.abs(a - from) <= Math.abs(b - from) ? a : b;
+}
 export const PAN_ZOOM = 1.15;
 export const BODY_FOV = (26 * Math.PI) / 180;
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));

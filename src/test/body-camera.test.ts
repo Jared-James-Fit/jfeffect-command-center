@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { dragCamera, zoomCamera, midpoint, cameraDistance, BODY_FOV, type CameraState } from "../lib/body3d/camera";
+import { dragCamera, zoomCamera, midpoint, cameraDistance, BODY_FOV, viewSnap, snapYaw, shortestYaw, type CameraState } from "../lib/body3d/camera";
 
 const cam: CameraState = { yaw: 0, pitch: 0, zoom: 1, panX: 0, panY: 0 };
 const v = { width: 320, height: 400 };
@@ -30,6 +30,19 @@ describe("body camera gestures", () => {
         expect(p.panY).toBeGreaterThan(0);
       }
     }
+  });
+  it("tracks the actual orientation through complete turns and either profile", () => {
+    for (const turn of [-4, 0, 4]) {
+      const yaw = turn * Math.PI * 2;
+      expect(viewSnap(yaw)).toBe("front");
+      expect(viewSnap(yaw + Math.PI / 2)).toBe("side");
+      expect(viewSnap(yaw - Math.PI / 2)).toBe("side");
+      expect(viewSnap(yaw + Math.PI)).toBe("back");
+    }
+    expect(snapYaw("side", -1)).toBeCloseTo(-Math.PI / 2);
+    expect(snapYaw("side", 1)).toBeCloseTo(Math.PI / 2);
+    expect(shortestYaw(2 * Math.PI - .1, 0)).toBeCloseTo(2 * Math.PI);
+    expect(shortestYaw(-2 * Math.PI + .1, 0)).toBeCloseTo(-2 * Math.PI);
   });
   it("pans a moving pinch centroid without changing zoom", () => {
     const p = zoomCamera({ ...cam, zoom: 2 }, 1, center, midpoint({ x: 160, y: 180 }, { x: 200, y: 260 }), v);
@@ -61,6 +74,9 @@ describe("body camera gestures", () => {
     expect(viewer).toContain('data-gesture={preview ? undefined : "x y"}');
     expect(viewer).toContain("touch-none overscroll-contain");
     expect(viewer).toContain("g.pick = false");
+    expect(viewer).toContain("setSnap(viewSnap(r.cam.yaw))");
+    expect(viewer).toContain("animateTo({ ...FOCUS_CAM[f], panX: 0 })");
+    expect(viewer).not.toContain("SNAP_YAW");
     expect(viewer).toContain("if (!ptrs.current.has(e.pointerId)) return;");
   });
 });
