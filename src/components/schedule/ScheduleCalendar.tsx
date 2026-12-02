@@ -214,6 +214,10 @@ function DropDay({ date, className, children, onClick, selected }: {
   );
 }
 
+function ButtonForDate({ date, onAdd }: { date: Date; onAdd: (date: Date) => void }) {
+  return <button type="button" className="flex h-9 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-primary hover:bg-muted" aria-label={"Add workout on " + format(date, "MMM d")} onClick={e => { e.stopPropagation(); onAdd(date); }}><CalendarPlus className="h-4 w-4" /><span className="hidden sm:inline">Add</span></button>;
+}
+
 function DragHint({ phone }: { phone: boolean }) {
   return (
     <p className="mt-2 px-1 text-xs text-muted-foreground">
@@ -253,23 +257,20 @@ export interface ScheduleCalendarProps {
    * instance ids for that date; legacy chips (no instance) can't be ordered.
    */
   onReorder?: (date: string, orderedInstanceIds: string[]) => void;
+  /** Coach-only contextual entry to the existing Add workout sheet. */
+  onAddWorkout?: (date: Date) => void;
   /** today, for tests (yyyy-mm-dd) */
   todayISO?: string;
-  /** Open on the proposed start, but keep date inspection separate from assigning. */
-  initialDate?: string;
-  blockSpans?: { id: string; label: string; start: string; end: string; preview?: boolean }[];
-  previewDates?: ReadonlyMap<string, readonly string[]>;
-  renderDateActions?: (date: string) => React.ReactNode;
 }
 
 export function ScheduleCalendar(props: ScheduleCalendarProps) {
-  const { days, weeks, blocks, completions, scheduledInstances, canEdit, view, onMoveDay, onSelectDay, onReorder } = props;
+  const { days, weeks, blocks, completions, scheduledInstances, canEdit, view, onMoveDay, onSelectDay, onReorder, onAddWorkout } = props;
   const todayIso = props.todayISO ?? ymd(new Date());
   const today = isoDate(todayIso);
   const phone = useIsMobileNow();
   const [weekStart, setWeekStart] = useState<Date>(() => startOfWeek(today, { weekStartsOn: 1 }));
-  const [cursor, setCursor] = useState<Date>(() => startOfMonth(isoDate(props.initialDate ?? todayIso)));
-  const [selected, setSelected] = useState<string>(props.initialDate ?? todayIso);
+  const [cursor, setCursor] = useState<Date>(() => startOfMonth(today));
+  const [selected, setSelected] = useState<string>(todayIso);
   const [dragId, setDragId] = useState<string | null>(null);
   const suppressNextSelectRef = useRef(false);
   const thisWeekStart = startOfWeek(today, { weekStartsOn: 1 });
@@ -496,7 +497,7 @@ export function ScheduleCalendar(props: ScheduleCalendarProps) {
               const list = byDate.get(iso) ?? [];
               const isToday = iso === todayIso;
               return (
-                <DropDay key={iso} date={d} onClick={props.renderDateActions ? () => setSelected(iso) : undefined} className="flex items-start gap-3 py-2">
+                <DropDay key={iso} date={d} className="flex items-start gap-3 py-2">
                   <div className="w-10 shrink-0 pt-0.5 text-center" aria-label={format(d, "EEEE, MMMM d")}>
                     <div className={cn("text-[11px] font-medium", isToday ? "text-foreground" : "text-muted-foreground")}>{format(d, "EEE")}</div>
                     <div className={cn("mx-auto mt-0.5 grid h-7 w-7 place-items-center rounded-full text-[14px] font-semibold tabular-nums", isToday && "bg-foreground text-background")}>
@@ -505,8 +506,8 @@ export function ScheduleCalendar(props: ScheduleCalendarProps) {
                   </div>
                   <div className="min-w-0 flex-1 space-y-1.5 self-center">
                     {list.length ? rows(list) : <div className="py-1.5 text-[13px] text-muted-foreground">Rest</div>}
-                    {selected === iso && props.renderDateActions?.(iso)}
                   </div>
+                  {onAddWorkout && <ButtonForDate date={d} onAdd={onAddWorkout} />}
                 </DropDay>
               );
             })}
@@ -566,24 +567,8 @@ export function ScheduleCalendar(props: ScheduleCalendarProps) {
           <div className="grid grid-cols-7 pb-1 text-center text-[11px] font-medium text-muted-foreground">
             {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => <div key={d}>{phone ? d.slice(0, 1) : d}</div>)}
           </div>
-          <div className="overflow-hidden rounded-lg border border-border/70">
-            {Array.from({ length: cells.length / 7 }, (_, row) => {
-              const week = cells.slice(row * 7, row * 7 + 7);
-              const spans = (props.blockSpans ?? []).filter((b) => b.start <= ymd(week[6]) && b.end >= ymd(week[0]));
-              return <div key={ymd(week[0])} className={cn(row > 0 && "border-t border-border/70")}>
-                {spans.length > 0 && <div className="grid grid-cols-7 gap-y-0.5 px-0.5 pt-0.5">
-                  {spans.map((b) => {
-                    const first = week.findIndex((d) => ymd(d) >= b.start);
-                    const last = week.reduce((n, d, i) => ymd(d) <= b.end ? i : n, -1);
-                    return <button type="button" key={b.id} onClick={() => setSelected(ymd(week[Math.max(0, first)]))} style={{ gridColumn: `${Math.max(0, first) + 1} / ${last + 2}` }}
-                      title={`${b.label} · ${b.start} – ${b.end}`}
-                      className={cn("truncate rounded-sm border px-1 text-left text-[10px] leading-4 text-foreground", b.preview ? "border-dashed border-foreground/40 bg-transparent" : "border-foreground/20 bg-muted")}>
-                      {b.label}
-                    </button>;
-                  })}
-                </div>}
-                <div className="grid grid-cols-7">
-            {week.map((date, i) => {
+          <div className="grid grid-cols-7 overflow-hidden rounded-lg border border-border/70">
+            {cells.map((date, i) => {
               const iso = ymd(date);
               const list = byDate.get(iso) ?? [];
               const inMonth = isSameMonth(date, cursor);
@@ -598,6 +583,7 @@ export function ScheduleCalendar(props: ScheduleCalendarProps) {
                   className={cn(
                     "min-w-0 cursor-pointer space-y-1 border-border/50 p-1 transition-colors",
                     i % 7 !== 0 && "border-l",
+                    i >= 7 && "border-t",
                     phone ? "min-h-[52px]" : "min-h-[96px]",
                     !inMonth && "bg-muted/40 text-muted-foreground",
                     isSelected && "bg-muted",
@@ -623,14 +609,8 @@ export function ScheduleCalendar(props: ScheduleCalendarProps) {
                       />
                     ))
                   )}
-                  {!!props.previewDates?.get(iso)?.length && <div title={props.previewDates.get(iso)?.join(" · ")} className="flex justify-center gap-0.5">
-                    {props.previewDates.get(iso)?.map((name, idx) => <span key={idx} title={name} className="h-1.5 w-1.5 rounded-full border border-foreground/70" />)}
-                  </div>}
                 </DropDay>
               );
-            })}
-                </div>
-              </div>;
             })}
           </div>
 
@@ -645,15 +625,13 @@ export function ScheduleCalendar(props: ScheduleCalendarProps) {
           )}
 
           <div className="mt-3" data-schedule-selected-day>
-            <div className="px-1 pb-1.5 text-[13px] font-semibold">
-              {format(isoDate(selected), "EEEE, MMM d")}
-              {selected === todayIso && <span className="font-normal text-muted-foreground"> · Today</span>}
+            <div className="flex items-center justify-between px-1 pb-1.5 text-[13px] font-semibold">
+              <span>{format(isoDate(selected), "EEEE, MMM d")}
+              {selected === todayIso && <span className="font-normal text-muted-foreground"> · Today</span>}</span>
+              {onAddWorkout && <ButtonForDate date={isoDate(selected)} onAdd={onAddWorkout} />}
             </div>
             <div className="space-y-1.5">
-              {(props.blockSpans ?? []).filter(b => selected >= b.start && selected <= b.end).map(b => <div key={b.id} className="text-[11px] text-muted-foreground">{b.label} · {b.start} – {b.end}{b.preview ? " · Preview" : ""}</div>)}
-              {selectedList.length ? rows(selectedList) : <div className="px-1 text-[13px] text-muted-foreground">{props.previewDates ? "No existing workouts" : "Rest"}</div>}
-              {props.previewDates?.get(selected)?.map((name, i) => <div key={i} className="rounded-md border border-dashed border-border px-2 py-1 text-xs text-muted-foreground">{name} · Preview</div>)}
-              {props.renderDateActions?.(selected)}
+              {selectedList.length ? rows(selectedList) : <div className="px-1 text-[13px] text-muted-foreground">Rest</div>}
             </div>
             {canEdit && <DragHint phone={phone} />}
           </div>

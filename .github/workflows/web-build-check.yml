@@ -66,6 +66,9 @@ jobs:
       - name: Run monthly recap and Rankings regression tests
         run: npm test -- src/test/league-recap.test.ts src/test/crew-feed-tabs.test.ts src/test/rankings-swipe-recap.test.ts
 
+      - name: Run training calendar regression tests
+        run: npm test -- src/test/training-date-calendar.test.ts src/test/schedule-calendar-chips.test.ts src/test/block-schedule-model.test.ts src/test/coach-schedule.test.ts
+
       - name: TypeScript validation
         run: node --max-old-space-size=12288 ./node_modules/typescript/bin/tsc --noEmit
 

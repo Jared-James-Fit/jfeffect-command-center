@@ -335,7 +335,7 @@ export function DraftView({
           {confirming ? (
             <div className="space-y-2 rounded-xl bg-secondary/50 p-2.5">
               <Label className="text-xs">Start date</Label>
-              <Input type="date" value={start} onChange={(e) => setStart(e.target.value)} className="h-11" />
+              <Input type="date" value={start} onChange={(e) => { setStart(e.target.value); setOverlapOk(false); }} className="h-11" />
               {records?.client.id && <AssignmentTrainingCalendar clientId={records.client.id} start={start} onStartChange={(date) => { setStart(date); setOverlapOk(false); }} blockIds={blockIds} programName={program.program_name} />}
               {checks.map((c) => (
                 <div key={c.id} className="space-y-1 rounded-lg bg-amber-500/10 p-2 text-[12px] text-amber-900 dark:text-amber-100" data-testid={`gen-assign-${c.id}`}>

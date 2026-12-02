@@ -306,34 +306,38 @@ export function buildBrief(intel: GeneratorIntel, x: { setup: GenerationSetup; e
     note = `${checkinText.length - shown.length} older check-ins left out (input size); the newest ${shown.length} are included.`;
   }
   add("notes", "Coach notes, athlete notes and check-ins", [`Coach notes:\n${list(ctx.notes.coach)}`, `Athlete's notes in the logger:\n${list(ctx.notes.client)}`, `Check-ins and forms (newest first):\n${shown.join("\n") || "- none"}${note ? `\n- NOTE: ${note}` : ""}`].join("\n"), note ? "summary" : "full", note);
-  if (prev && !x.exclude?.includes("log")) {
-    const full = trainingLogMarkdown(prev);
+  if (x.compactPreviousLog && !x.exclude?.includes("log") && history.days.length) {
+    // Editing needs relevant completed-session evidence, not another copy of
+    // the writable plan. Preserve all-history summaries and prioritize reports.
     const used = sections.filter(s => !x.exclude?.includes(s.key)).reduce((n, s) => n + s.chars + s.title.length + 8, 0);
-    // The editor has a smaller budget than program generation. Keep the
-    // complete exercise history in aggregate and recent sessions in detail.
-    if (x.compactPreviousLog && used + full.length > budget * 0.75) {
-      const summary = exerciseSummaryFromDays(prev.days, prev.client.unit);
-      const cap = Math.max(0, Math.floor(budget * 0.75) - used - summary.length - 500);
-      const newest = [...prev.days].filter(d => d.date && d.rows.some(r => r.actual.some(s => s.logged))).sort((a,b) => String(b.date).localeCompare(String(a.date)));
-      let recent: IntelReport["days"] = [];
-      let detail = "";
-      for (const d of newest) {
-        const next = [d, ...recent];
-        const candidate = trainingLogMarkdown({ ...prev, days: next });
-        if (candidate.length > cap) break;
-        recent = next;
-        detail = candidate;
-      }
-      const msg = `Previous program summarized across all exercises; ${recent.length} most recent logged workouts are included set by set. Full logs remain in Program Intelligence.`;
-      add("log", "Previous program: measured history and recent detailed logs", `${msg}\n${summary}\n${detail}`, "summary", msg);
-    } else add("log", "Previous program: full log, set by set", full);
+    const days = history.days.filter(d => d.status !== "upcoming" && (!d.date || d.date <= ctx.today));
+    const summary = exerciseSummaryFromDays(days, history.client.unit);
+    const gap = (a: string, b: string) => (Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86_400_000;
+    const dates = [...new Set([...ctx.injuries.painReports.flatMap(p => p.date ? [p.date] : []),
+      ...days.flatMap(d => d.feedback?.pain && d.date ? [d.date] : [])])].filter(d => gap(d, ctx.today) >= 0 && gap(d, ctx.today) <= 84);
+    const prioritized = days.map((d, index) => ({ d, index, priority: d.date && dates.some(date => gap(d.date!, date) >= 0 && gap(d.date!, date) <= 3) ? 2 :
+      d.date && gap(d.date, ctx.today) <= 28 ? 1 : 0 })).filter(x => x.priority > 0)
+      .sort((a,b) => b.priority - a.priority || String(b.d.date).localeCompare(String(a.d.date)) || b.index - a.index);
+    let remaining = Math.max(0, Math.min(45_000, Math.floor(budget * 0.75) - used - summary.length - 500));
+    const selected: { index: number; text: string }[] = [];
+    for (const { d, index } of prioritized) {
+      const text = trainingLogMarkdown({ ...history, days: [d] });
+      if (text.length + 2 > remaining) continue;
+      selected.push({ index, text });
+      remaining -= text.length + 2;
+    }
+    const detail = selected.sort((a,b) => a.index - b.index).map(s => s.text).join("\n\n");
+    const msg = `Previous program summarized across all exercises (including earlier history); ${selected.length} of ${days.length} past workout records included set by set, prioritizing symptom reports and the preceding three days, then recent training. Full logs remain in Program Intelligence. Missing detail is not evidence of tolerance.`;
+    add("log", "Measured history and selected detailed logs", `${msg}\n${summary}\n${detail}`, "summary", msg);
+  } else if (prev && !x.exclude?.includes("log")) {
+    add("log", "Previous program: full log, set by set", trainingLogMarkdown(prev));
   }
 
   // Earlier programs: set by set if it fits, else per exercise (said so).
   const fixed = sections.filter(s => !x.exclude?.includes(s.key)).reduce((n, s) => n + s.chars + s.title.length + 8, 0);
   const prevIds = new Set(intel.prevRec?.blocks.map((b) => b.id) ?? []);
   const earlierDays = history.days.filter((d) => !prevIds.has(d.weekKey.split(":")[0]));
-  if (earlierDays.length && !x.exclude?.includes("earlier")) {
+  if (earlierDays.length && !x.compactPreviousLog && !x.exclude?.includes("earlier")) {
     const earlier: IntelReport = { ...history, days: earlierDays, weeks: history.weeks.filter((w) => !prevIds.has(w.blockId)) };
     // (a report whose days are the earlier programs only)
     const full = trainingLogMarkdown(earlier).replace("## Full training log: prescribed vs actual", "## Earlier programs: full log");

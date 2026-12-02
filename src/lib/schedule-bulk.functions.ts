@@ -90,13 +90,13 @@ export const getClientSchedule = createServerFn({ method: "GET" })
       return { client, blocks: [], weeks: [], days: [], completions: [] };
     }
     const { data: weeks } = await supabase
-      .from("pl_weeks").select("id, week_index, block_id, training_days, start_date, end_date")
+      .from("pl_weeks").select("id, week_index, block_id, training_days, start_date, end_date, archived, deleted_at")
       .in("block_id", blockIds).order("week_index");
     const weekIds = (weeks ?? []).map((w: any) => w.id);
     const { data: days } = weekIds.length
       ? await supabase
           .from("pl_days")
-          .select("id, day_index, title, subtitle, focus, scheduled_date, schedule_source, schedule_locked, week_id, archived, is_optional")
+          .select("id, day_index, title, subtitle, focus, scheduled_date, schedule_source, schedule_locked, week_id, archived, is_optional, deleted_at")
           .in("week_id", weekIds)
           .eq("archived", false)
           .order("day_index")

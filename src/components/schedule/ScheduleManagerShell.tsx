@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Loader2, History as HistoryIcon, ListChecks, CalendarRange, CalendarDays, ListTodo, MoreHorizontal, Plus } from "lucide-react";
@@ -10,7 +10,7 @@ import { getClientSchedule } from "@/lib/schedule-bulk.functions";
 import { reorderScheduledWorkouts } from "@/lib/scheduled-workouts.functions";
 import { useMoveWithUndo } from "@/lib/use-move-workout";
 import { scheduleQueryKeys } from "@/lib/workout-move";
-import { format, parseISO } from "date-fns";
+import { format } from "date-fns";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { ScheduleCalendar } from "./ScheduleCalendar";
@@ -64,8 +64,7 @@ export function ScheduleManagerShell({ clientId, mode }: ScheduleManagerShellPro
   const [historyOpen, setHistoryOpen] = useState(false);
   const [weeklyWeekId, setWeeklyWeekId] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
-  const [addDate, setAddDate] = useState<string | null>(null);
-  const initialAddDate = useMemo(() => addDate ? parseISO(addDate) : null, [addDate]);
+  const [addDate, setAddDate] = useState<Date | null>(null);
   // The athlete's own page keeps Calendar / Schedule Manager.
   const [view, setView] = useState<"calendar" | "list">("calendar");
   // The coach's: Week (this week, the default) · Month · Program (every
@@ -240,7 +239,7 @@ export function ScheduleManagerShell({ clientId, mode }: ScheduleManagerShellPro
               onMoveDay={handleMove}
               onSelectDay={handleSelectDay}
               onReorder={handleReorder}
-              renderDateActions={coach ? date => <Button type="button" size="sm" variant="outline" onClick={() => { setAddDate(date); setAddOpen(true); }}><Plus className="mr-1 h-4 w-4" /> Add workout</Button> : undefined}
+              onAddWorkout={coach ? date => { setAddDate(date); setAddOpen(true); } : undefined}
             />
           ) : (
             <ScheduleManagerList
@@ -309,7 +308,7 @@ export function ScheduleManagerShell({ clientId, mode }: ScheduleManagerShellPro
       />
       <ScheduleHistoryDrawer clientId={clientId} open={historyOpen} onOpenChange={setHistoryOpen} />
       {coach && (
-        <ScheduleWorkoutSheet open={addOpen} onOpenChange={setAddOpen} clientId={clientId} clientName={client?.full_name ?? null} initialDate={initialAddDate} />
+        <ScheduleWorkoutSheet open={addOpen} onOpenChange={v => { setAddOpen(v); if (!v) setAddDate(null); }} initialDate={addDate} clientId={clientId} clientName={client?.full_name ?? null} />
       )}
     </div>
   );
