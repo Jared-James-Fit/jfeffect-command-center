@@ -2,7 +2,7 @@
  * One account's history, read from the records that already keep it (Cleo's
  * actions, program and nutrition versions, cardio versions, schedule moves,
  * profile and goal changes, account events, coach notes, Autopilot), never a
- * second copy: `activity_feed()` (20271206090000_cleo_tasks_activity.sql)
+ * second copy: `activity_feed()` (20271207090000_cleo_tasks_activity.sql)
  * returns these rows and this file says them for a person. Pure.
  */
 import type { TaskChange } from "@/lib/tasks/task-model";

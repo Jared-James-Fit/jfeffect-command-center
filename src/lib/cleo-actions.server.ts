@@ -76,7 +76,7 @@ function missingFunction(error: { code?: string; message?: string } | null | und
 }
 
 // ── Task records ───────────────────────────────────────────────────────────
-// What a card did, not only that it ran (20271206090000_cleo_tasks_activity.sql).
+// What a card did, not only that it ran (20271207090000_cleo_tasks_activity.sql).
 // Until that migration is applied the columns aren't there: every write falls
 // back to the columns that are, and a part-done task is then said as failed.
 const TASK_COLUMNS = ["client_id", "risk", "auto_run", "fingerprint", "stage", "steps", "started_at", "before", "changes", "verification", "verified_at", "undo", "undone_at", "undone_by"];

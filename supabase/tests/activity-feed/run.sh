@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# activity_feed() and the cleo_actions task columns (20271206090000_cleo_tasks_activity.sql) on a local Postgres 16.
+# activity_feed() and the cleo_actions task columns (20271207090000_cleo_tasks_activity.sql) on a local Postgres 16.
 # Usage: PSQL="psql -h /tmp/pgact -p 54341 -U postgres" supabase/tests/activity-feed/run.sh
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 PSQL=${PSQL:-psql}
 DB=${DB:-activity_feed}
 T=supabase/tests/activity-feed
-M=supabase/migrations/20271206090000_cleo_tasks_activity.sql
+M=supabase/migrations/20271207090000_cleo_tasks_activity.sql
 
 $PSQL -q -c "drop database if exists $DB" -c "create database $DB"
 run() {

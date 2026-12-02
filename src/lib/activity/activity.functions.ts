@@ -1,6 +1,6 @@
 /**
  * An account's activity history, and every account's for the admin, read with
- * the caller's own login: activity_feed() (20271206090000) decides who sees
+ * the caller's own login: activity_feed() (20271207090000) decides who sees
  * what (the admin anything, a coach only their own clients, nobody else).
  */
 import { createServerFn } from "@tanstack/react-start";

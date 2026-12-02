@@ -1,4 +1,4 @@
--- Minimal stand-ins for what 20271206090000_cleo_tasks_activity.sql reads and
+-- Minimal stand-ins for what 20271207090000_cleo_tasks_activity.sql reads and
 -- changes: the auth context, roles, clients and their coaches, profiles, and
 -- the history tables activity_feed() reads (columns as in production). A coach
 -- (Ana) with one client (Sam), a second coach (Ben) with another (Lee), and an admin.
