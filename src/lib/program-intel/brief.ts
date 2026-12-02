@@ -192,7 +192,7 @@ export function firstProgramText(intel: GeneratorIntel): string {
   ].join("\n");
 }
 
-export function buildBrief(intel: GeneratorIntel, x: { setup: GenerationSetup; edited: SetupField[]; conflicts: Conflict[]; redistribution: Redistribution | null; budgetChars?: number; earlierLogBudgetChars?: number; outcomes?: string[]; exclude?: string[]; previousRoadmap?: string | null; /** the strength read in words (strength-intel/describe.ts) */ strength?: string | null }): Brief {
+export function buildBrief(intel: GeneratorIntel, x: { setup: GenerationSetup; edited: SetupField[]; conflicts: Conflict[]; redistribution: Redistribution | null; budgetChars?: number; earlierLogBudgetChars?: number; compactPreviousLog?: boolean; outcomes?: string[]; exclude?: string[]; previousRoadmap?: string | null; /** the strength read in words (strength-intel/describe.ts) */ strength?: string | null }): Brief {
   const budget = x.budgetChars ?? BRIEF_BUDGET_CHARS;
   const { ctx, prev, history } = intel;
   const sections: Array<BriefSection & { text: string }> = [];
@@ -306,10 +306,31 @@ export function buildBrief(intel: GeneratorIntel, x: { setup: GenerationSetup; e
     note = `${checkinText.length - shown.length} older check-ins left out (input size); the newest ${shown.length} are included.`;
   }
   add("notes", "Coach notes, athlete notes and check-ins", [`Coach notes:\n${list(ctx.notes.coach)}`, `Athlete's notes in the logger:\n${list(ctx.notes.client)}`, `Check-ins and forms (newest first):\n${shown.join("\n") || "- none"}${note ? `\n- NOTE: ${note}` : ""}`].join("\n"), note ? "summary" : "full", note);
-  if (prev && !x.exclude?.includes("log")) add("log", "Previous program: full log, set by set", trainingLogMarkdown(prev));
+  if (prev && !x.exclude?.includes("log")) {
+    const full = trainingLogMarkdown(prev);
+    const used = sections.filter(s => !x.exclude?.includes(s.key)).reduce((n, s) => n + s.chars + s.title.length + 8, 0);
+    // The editor has a smaller budget than program generation. Keep the
+    // complete exercise history in aggregate and recent sessions in detail.
+    if (x.compactPreviousLog && used + full.length > budget * 0.75) {
+      const summary = exerciseSummaryFromDays(prev.days, prev.client.unit);
+      const cap = Math.max(0, Math.floor(budget * 0.75) - used - summary.length - 500);
+      const newest = [...prev.days].filter(d => d.date && d.rows.some(r => r.actual.some(s => s.logged))).sort((a,b) => String(b.date).localeCompare(String(a.date)));
+      let recent: IntelReport["days"] = [];
+      let detail = "";
+      for (const d of newest) {
+        const next = [d, ...recent];
+        const candidate = trainingLogMarkdown({ ...prev, days: next });
+        if (candidate.length > cap) break;
+        recent = next;
+        detail = candidate;
+      }
+      const msg = `Previous program summarized across all exercises; ${recent.length} most recent logged workouts are included set by set. Full logs remain in Program Intelligence.`;
+      add("log", "Previous program: measured history and recent detailed logs", `${msg}\n${summary}\n${detail}`, "summary", msg);
+    } else add("log", "Previous program: full log, set by set", full);
+  }
 
   // Earlier programs: set by set if it fits, else per exercise (said so).
-  const fixed = sections.reduce((n, s) => n + s.chars, 0);
+  const fixed = sections.filter(s => !x.exclude?.includes(s.key)).reduce((n, s) => n + s.chars + s.title.length + 8, 0);
   const prevIds = new Set(intel.prevRec?.blocks.map((b) => b.id) ?? []);
   const earlierDays = history.days.filter((d) => !prevIds.has(d.weekKey.split(":")[0]));
   if (earlierDays.length && !x.exclude?.includes("earlier")) {
@@ -320,13 +341,13 @@ export function buildBrief(intel: GeneratorIntel, x: { setup: GenerationSetup; e
     if (fixed + full.length <= earlierBudget) add("earlier", "Earlier programs: full log, set by set", full);
     else {
       const sets = earlierDays.reduce((n, d) => n + d.rows.reduce((m, r) => m + r.actual.filter((s) => s.logged).length, 0), 0);
-      const msg = `Earlier programs summarized per exercise: their ${sets} logged sets didn't fit the input budget (${Math.round(earlierBudget / 1000)}k characters). The previous program is complete set by set.`;
+      const msg = `Earlier programs summarized per exercise: their ${sets} logged sets didn't fit the input budget (${Math.round(earlierBudget / 1000)}k characters). The previous program detail is described in its own section.`;
       add("earlier", "Earlier programs: per exercise", `NOTE: ${msg}\n${exerciseSummaryFromDays(earlierDays, history.client.unit)}`, "summary", msg);
     }
   }
   const kept = x.exclude?.length ? sections.filter((s) => !x.exclude!.includes(s.key)) : sections;
   const text = kept.map((s) => `## ${s.title}\n${s.text}`).join("\n\n");
   const warnings = kept.filter((s) => s.note).map((s) => s.note as string);
-  if (text.length > budget) warnings.push(`The brief is ${Math.round(text.length / 1000)}k characters, over the ${Math.round(budget / 1000)}k budget, because the previous program alone is that large; nothing from it was cut.`);
+  if (text.length > budget) warnings.push(`The brief is ${Math.round(text.length / 1000)}k characters, over the ${Math.round(budget / 1000)}k budget. ${x.compactPreviousLog ? "Core coaching evidence and summaries were retained." : "The previous program was retained in full."}`);
   return { text, sections: kept.map(({ text: _t, ...s }) => s), warnings, chars: text.length, estTokens: Math.round(text.length / 4) };
 }

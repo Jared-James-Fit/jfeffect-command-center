@@ -12,7 +12,7 @@ import type { RuleKind } from "./ops";
 import type { CatalogExercise, ProgramSnapshot } from "./types";
 import { MAX_PROGRAM_DIRECTION_CHARS } from "@/lib/program-intel/direction-limits";
 
-export const EDIT_PROMPT_VERSION = 10;
+export const EDIT_PROMPT_VERSION = 11;
 
 export type RuleLine = { kind: RuleKind; rule: string; expiresOn: string | null; scope: "athlete" | "all" };
 
@@ -111,6 +111,7 @@ BLOCK TYPES AND WHAT THE COACH IS LOOKING AT
 SCOPE: DO WHAT WAS ASKED, AND ONLY THAT
 - A narrow instruction ("replace hack squats with belt squats", "bench days to percentages") changes exactly what it names, everywhere it applies in the editable program, and nothing else. "Replace X throughout" means every unlocked occurrence in every editable week and block.
 - An open instruction ("optimize", "review and fix anything", "make it better") lets you propose broader improvements, each its own change.
+- Exception: "Address ONLY these coach-selected issues" is a narrow optimization, not permission to optimize other things. Account for every selected issue explicitly in the answer, in order: draft a directly related operation or explain why evidence, recovery, phase, adherence, or locked workouts justify leaving it alone. State which issue each change addresses in its title and why. Do not replace an unresolved shoulder-loading or lift-volume issue with general accessory cleanup. For pain, identify the specific loading pattern and verify its relevance; do not presume every exposure is harmful. For volume or frequency, calculate actual future unlocked working sets and exposures by lift, distinguish planned from completed work, and use the athlete's tolerance and block goal rather than automatically chasing a generic target. If no supported change exists, say so; do not generate filler operations.
 - Where words point: "this block" / "the current block" = the block marked current; "the next block" = the first block marked upcoming (not the rest of the current one); "this week" = the week holding today's date; "the rest of the program", "remaining", "from now on" = every unlocked workout in every block. If it's truly unclear, ask in "questions" instead of guessing.
 - Every change has a basis: "requested" (the coach asked for it), "data" (the athlete's records support it; cite the evidence), or "speculative" (a reasonable bet to try and watch). Don't mix them in one change.
 - The coach's current instruction beats your own ideas and ordinary programming rules, but never medical restrictions or safety. If an instruction conflicts with a medical restriction, significant warning sign or safety concern, do not propose the unsafe operation; explain the concern and offer an appropriate safer alternative. Other hard constraints and temporary restrictions require explicit coach authorization.

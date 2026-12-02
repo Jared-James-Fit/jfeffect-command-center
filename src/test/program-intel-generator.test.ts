@@ -123,6 +123,13 @@ describe("Home-gym athlete (4-day strength + hypertrophy, the real test case)", 
     expect(b.text).toContain("Station 2 — High cable");
     expect(b.chars).toBeLessThan(70_000);
   });
+  it("the editor can summarize a large previous log without losing measured history", () => {
+    const b = buildBrief(intel, { setup: s, edited: [], conflicts: [], redistribution: null, budgetChars: 1000, compactPreviousLog: true });
+    expect(b.sections.find(x => x.key === "log")?.detail).toBe("summary");
+    expect(b.text).toContain("Previous program summarized across all exercises");
+    expect(b.text).toContain("Load references (latest sets of each exercise)");
+    expect(b.text).toContain("Patterns across programs");
+  });
   it("a strategy-only history target summarizes older logs without changing recent logs or notes", () => {
     const args = { setup: s, edited: [], conflicts: [], redistribution: null };
     const full = buildBrief(intel, args);

@@ -609,7 +609,13 @@ export function briefAsk(b: OptimizeBriefData, keys: Set<string>): string {
   const concerns = q.concerns.filter((c) => keys.has(`concern:${c.key}`));
   const opportunities = q.opportunities.filter((o) => keys.has(o.key));
   if (!concerns.length && !opportunities.length) return reviewAskFrom(b.what, q);
-  return optimizeAskFrom(b.what, { ...q, concerns, opportunities }) ?? reviewAskFrom(b.what, q);
+  const ask = optimizeAskFrom(b.what, { ...q, concerns, opportunities }) ?? reviewAskFrom(b.what, q);
+  if (b.domain !== "training") return ask;
+  const selected = briefItems(q).filter(i => keys.has(i.key));
+  const scope = selected.map((i, n) => `${n + 1}. ${i.title}${i.detail ? `: ${i.detail}` : ""}`).join("\n");
+  // Explicitly distinguish a checked list from an open-ended optimization.
+  // Put the selected issues first, before context that might be shortened.
+  return `Optimize the ${b.what}. Address ONLY these coach-selected issues in order:\n${scope}\nFor each, either draft a directly related change or explain why no change is justified yet. Do not substitute unrelated changes.\n${ask}`.slice(0, 3900);
 }
 
 /**

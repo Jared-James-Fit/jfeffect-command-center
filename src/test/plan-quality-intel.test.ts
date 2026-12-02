@@ -530,7 +530,10 @@ describe("Optimize with Cleo is always there", () => {
     const items = briefItems(q);
     expect(items.map((i) => [i.key, i.optional])).toEqual([["order", true]]);
     expect(isReviewAsk(briefAsk({ domain: "training", what: "training program", quality: q, nonce: 1 }, new Set()))).toBe(true);
-    expect(briefAsk({ domain: "training", what: "training program", quality: q, nonce: 1 }, new Set(["order"]))).toMatch(/Optional, only if clearly worth it for them: could move between fewer stations/);
+    const selected = briefAsk({ domain: "training", what: "training program", quality: q, nonce: 1 }, new Set(["order"]));
+    expect(selected).toMatch(/Optional, only if clearly worth it for them: could move between fewer stations/);
+    expect(selected).toContain("Address ONLY these coach-selected issues");
+    expect(selected).toContain("Do not substitute unrelated changes.");
     const r = scoreProgram(input([hypertrophyBlock()]), pctx({ lowerPerformance: "down", recoveryFlags: 1 }));
     const ri = briefItems(r);
     expect(ri[0]).toMatchObject({ key: "concern:recovery", concern: true, optional: false });
