@@ -55,7 +55,7 @@ import { feedback } from "@/lib/feedback";
 import { ProgressAcrossWeeksSheet } from "@/components/program-editor/progress-across-weeks";
 import { rowAtSlot } from "@/lib/program-sheet";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { CornerDownRight } from "lucide-react";
 import { RowGrip, SortableUnit, SortableUnits, useRowKeys, type GripHandle } from "@/components/program-editor/sortable-rows";
 import {
@@ -1142,6 +1142,14 @@ function EditorChrome({ meta, summary, typeLabel, autosave, save, dirty, statusT
 // Where the week navigation goes: the canvas toolbar's middle, so the weeks
 // share one row with undo / redo instead of stacking a bar of their own.
 const WeekNavSlotContext = createContext<HTMLElement | null>(null);
+const BlockNavSlotContext = createContext<HTMLElement | null>(null);
+function revealBuilderTab(el: HTMLElement | null) {
+  const tab = el?.querySelector<HTMLElement>('[aria-selected="true"]');
+  if (!el || !tab) return;
+  const a = el.getBoundingClientRect(), b = tab.getBoundingClientRect();
+  if (b.left < a.left) el.scrollLeft += b.left - a.left;
+  else if (b.right > a.right) el.scrollLeft += b.right - a.right;
+}
 
 export function StructureCanvas({ type, payload, setP, exercises, appendRowToFirstDay, undo, redo, canUndo, canRedo, clientId, blockId, toolbarExtras, templateId, dayScheduleStatus, onFixCalendarIssue, toolbarTarget, singleBlock, programStyle = null, athlete = null, blockTypeOverride, needsDates = false, onAskCleo, onFixGap, programOverview, statusLeading, navLeading }: {
   /** First in the navigator row, before the views and weeks (a client's block picker). */
@@ -1205,6 +1213,8 @@ export function StructureCanvas({ type, payload, setP, exercises, appendRowToFir
   const zoom = phone ? 1 : zoomPref;
   const compact = phone ? false : compactPref;
   const [weekSlot, setWeekSlot] = useState<HTMLDivElement | null>(null);
+  const [blockSlot, setBlockSlot] = useState<HTMLDivElement | null>(null);
+  const hasBlockFooter = type === "block" || type === "full_prep";
   const [maxesOpen, setMaxesOpen] = useState(false);
   const [viewGuideOpen, setViewGuideOpen] = useState(false);
   // a template's version history (the library builder; a client's block has its own record)
@@ -1366,14 +1376,13 @@ export function StructureCanvas({ type, payload, setP, exercises, appendRowToFir
   // computer, and one ⋯ for everything a coach reaches for now and then.
   const toolbar = (
     <div className="@container/tb flex items-center gap-0.5 px-1.5 py-1 md:px-2" data-builder-toolbar>
-      <Button size="icon" variant="ghost" className={cn(tap, "shrink-0")} disabled={!canUndo} aria-label="Undo" title="Undo (Cmd/Ctrl+Z)" onClick={undo}>
+      <Button size="icon" variant="ghost" className={cn(tap, "shrink-0", phone && "hidden")} disabled={!canUndo} aria-label="Undo" title="Undo (Cmd/Ctrl+Z)" onClick={undo}>
         <Undo2 className="h-4 w-4" />
       </Button>
-      <Button size="icon" variant="ghost" className={cn(tap, "shrink-0")} disabled={!canRedo} aria-label="Redo" title="Redo (Cmd/Ctrl+Shift+Z)" onClick={redo}>
+      <Button size="icon" variant="ghost" className={cn(tap, "shrink-0", phone && "hidden")} disabled={!canRedo} aria-label="Redo" title="Redo (Cmd/Ctrl+Shift+Z)" onClick={redo}>
         <Redo2 className="h-4 w-4" />
       </Button>
       <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-border" />
-      {navLeading}
       <div ref={setWeekSlot} className="flex min-w-0 flex-1 items-center" />
       {toolbarExtras}
       {!phone && status ? <><span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-border" />{status}</> : null}
@@ -1385,6 +1394,7 @@ export function StructureCanvas({ type, payload, setP, exercises, appendRowToFir
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-60">
+          {phone && <><DropdownMenuItem disabled={!canUndo} onSelect={undo}>Undo</DropdownMenuItem><DropdownMenuItem disabled={!canRedo} onSelect={redo}>Redo</DropdownMenuItem><DropdownMenuSeparator /></>}
           <DropdownMenuItem onSelect={() => setViewGuideOpen(true)}>
             <HelpCircle className="mr-2 h-4 w-4" /> View guide
           </DropdownMenuItem>
@@ -1462,6 +1472,7 @@ export function StructureCanvas({ type, payload, setP, exercises, appendRowToFir
     <MaxesContext.Provider value={maxesCtx}>
     <BuilderPhoneContext.Provider value={phone}>
     <WeekNavSlotContext.Provider value={weekSlot}>
+    <BlockNavSlotContext.Provider value={blockSlot}>
     <BuilderAthleteContext.Provider value={athlete}>
     <ProgramOverviewContext.Provider value={programOverview ?? null}>
     {portalToolbar && createPortal(toolbar, toolbarTarget!)}
@@ -1516,9 +1527,10 @@ export function StructureCanvas({ type, payload, setP, exercises, appendRowToFir
       )}
 
       <div
-        className={cn(!phone && "flex gap-0 overflow-hidden")}
+        className={cn(!phone && "flex min-w-0 flex-col overflow-hidden")}
         style={phone ? undefined : { height: canvasH }}
       >
+        <div className={cn(!phone && "flex min-h-0 min-w-0 flex-1 gap-0 overflow-hidden")}>
         {!phone && (
         <ExerciseLibraryPanel
           exercises={exercises as ExerciseRef[]}
@@ -1538,7 +1550,7 @@ export function StructureCanvas({ type, payload, setP, exercises, appendRowToFir
           }}
         />
         )}
-        <div className={cn(!phone && "@container flex-1 overflow-auto")} ref={canvasRef}>
+        <div className={cn(!phone && "@container min-w-0 flex-1 overflow-auto")} ref={canvasRef}>
           <div
             style={
               phone
@@ -1555,10 +1567,20 @@ export function StructureCanvas({ type, payload, setP, exercises, appendRowToFir
             <StructureEditor type={type} payload={payload} setPayload={setP} exercises={exercises as any[]} compact={compact} templateId={templateId} dayScheduleStatus={dayScheduleStatus} onFixCalendarIssue={onFixCalendarIssue} singleBlock={singleBlock} />
           </div>
         </div>
+        </div>
+        {hasBlockFooter && <>
+          {phone && <div aria-hidden className="h-[calc(56px+env(safe-area-inset-bottom))]" />}
+          <nav data-builder-viewbar data-builder-blockbar aria-label="Training blocks" className={cn("min-w-0 shrink-0 border-t border-border bg-background", phone ? "phone-column fixed inset-x-0 bottom-0 z-40 pb-[env(safe-area-inset-bottom)]" : "relative")}>
+            {navLeading}
+            {!singleBlock && <div ref={setBlockSlot} className="min-w-0" />}
+          </nav>
+        </>}
+
       </div>
     </div>
     </ProgramOverviewContext.Provider>
     </BuilderAthleteContext.Provider>
+    </BlockNavSlotContext.Provider>
     </WeekNavSlotContext.Provider>
     </BuilderPhoneContext.Provider>
     </MaxesContext.Provider>
@@ -1618,6 +1640,10 @@ function MultiBlockStructureEditor({ type, payload, setPayload, exercises, compa
     return active[0]?.id ?? null;
   }, [search.block, active]);
   const activeBlock = active.find((b) => b.id === activeBlockId) ?? null;
+  const blockNavSlot = useContext(BlockNavSlotContext);
+  const templateTabsRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => { revealBuilderTab(templateTabsRef.current); }, [activeBlockId, active.length, blockNavSlot]);
+  const { blockId: editingClientBlockId } = useClientMaxesCtx();
 
   const setActive = (id: string) => {
     navigate({ search: (prev: any) => ({ ...prev, block: id }), replace: true } as any);
@@ -1764,9 +1790,10 @@ function MultiBlockStructureEditor({ type, payload, setPayload, exercises, compa
       {/* The program's blocks (templates only): one row of tabs, the block
           you're on carrying its settings, + to add one. A client's block
           editor is one block, so it has none of this. */}
-      {!singleBlock && (
-        <div className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Blocks">
-          {active.map((b) => {
+      {!singleBlock && (() => {
+        const tabs = (<div className="flex min-w-0 items-center gap-1 px-2 py-1">
+          <div ref={templateTabsRef} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overscroll-x-contain" role="tablist" aria-label="Blocks">
+          {active.map((b, blockPosition) => {
             const isActive = b.id === activeBlockId;
             return (
               <div
@@ -1776,12 +1803,13 @@ function MultiBlockStructureEditor({ type, payload, setPayload, exercises, compa
                   isActive ? "bg-secondary font-semibold text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
               >
-                <button type="button" role="tab" aria-selected={isActive} className="inline-flex max-w-[220px] items-center gap-1.5 truncate pr-1" onClick={() => setActive(b.id)} title={`${b.weeks.length} weeks`}>
+                <button type="button" role="tab" aria-selected={isActive} className="relative inline-flex h-full max-w-[260px] items-center gap-1.5 whitespace-nowrap pr-1" onClick={() => setActive(b.id)} title={`${b.weeks.length} weeks`}>
                   {(() => {
                     const rt = resolveBlockType(b, blockTypes);
                     return <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", rt.type ? colorClass(rt.type).dot : "border border-dashed border-muted-foreground/60")} data-block-tab-type={rt.type?.key ?? ""} />;
                   })()}
-                  <span className="truncate">{b.name}</span>
+                  <span className="truncate" title={b.name}>Block {blockPosition + 1} · {b.name}</span>
+                   {isActive && <span aria-hidden className={cn("absolute inset-x-0 bottom-0 h-0.5 rounded-full", colorClass(resolveBlockType(b, blockTypes).type).bar)} />}
                   <span className="ml-1.5 text-xs font-normal text-muted-foreground">{b.phase || b.training_focus ? `${b.phase || b.training_focus} · ` : ""}{b.weeks.length}w</span>
                 </button>
                 {isActive && (
@@ -1837,14 +1865,13 @@ function MultiBlockStructureEditor({ type, payload, setPayload, exercises, compa
               </div>
             );
           })}
+          </div>
           <Button size="sm" variant="ghost" className="h-9 shrink-0 text-muted-foreground max-md:h-10" onClick={handleAddBlock} disabled={inRecovery}>
             <Plus className="mr-1 h-4 w-4" /> Block
           </Button>
-          {active.length === 0 && (
-            <span className="text-xs text-muted-foreground">No active blocks. Add one to start.</span>
-          )}
-        </div>
-      )}
+          </div>);
+        return blockNavSlot ? createPortal(tabs, blockNavSlot) : tabs;
+      })()}
 
       {typeBlock && (
         <BlockTypeSheet
@@ -1901,7 +1928,8 @@ function MultiBlockStructureEditor({ type, payload, setPayload, exercises, compa
           }}
         >
         <BlockPayloadEditor
-          key={activeBlock.id}
+          key={editingClientBlockId ?? activeBlock.id}
+          positionKey={editingClientBlockId ?? activeBlock.id}
           weeksData={activeBlock.weeks}
           setWeeksData={setActiveBlockWeeks}
           exercises={exercises}
@@ -1945,17 +1973,19 @@ function EditorViewPreview({ view }: { view: EditorView }) {
   );
 }
 
-export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact, dayScheduleStatus, onFixCalendarIssue, blockIndex = 0, blockName = null }: { weeksData: any[]; setWeeksData: (wd: any[]) => void; exercises: any[]; compact?: boolean; dayScheduleStatus?: Map<string, ProgramDayScheduleStatus>; onFixCalendarIssue?: (dayId: string) => void; blockIndex?: number; blockName?: string | null }) {
+export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact, dayScheduleStatus, onFixCalendarIssue, blockIndex = 0, blockName = null, positionKey }: { positionKey?: string; weeksData: any[]; setWeeksData: (wd: any[]) => void; exercises: any[]; compact?: boolean; dayScheduleStatus?: Map<string, ProgramDayScheduleStatus>; onFixCalendarIssue?: (dayId: string) => void; blockIndex?: number; blockName?: string | null }) {
   // Persist the coach's editing position (active week, day + view) across
   // refreshes via localStorage so they return to exactly where they left off.
-  const POS_KEY = "pb.block-editor.pos:v1";
+  const GLOBAL_POS_KEY = "pb.block-editor.pos:v1";
+  const POS_KEY = positionKey ? `${GLOBAL_POS_KEY}:${positionKey}` : GLOBAL_POS_KEY;
   const readPos = (): { view: EditorView; activeIdx: number; dayIdx: number } => {
     // Day is where programming happens: a coach who has never picked a view starts there
     if (typeof window === "undefined") return { view: "day", activeIdx: 0, dayIdx: 0 };
     try {
       const raw = window.localStorage.getItem(POS_KEY);
-      if (!raw) return { view: "day", activeIdx: 0, dayIdx: 0 };
-      const p = JSON.parse(raw);
+      const global = JSON.parse(window.localStorage.getItem(GLOBAL_POS_KEY) ?? "{}");
+      const p = raw ? JSON.parse(raw) : { activeIdx: 0, dayIdx: 0 };
+      p.view = global.view ?? p.view;
       return {
         view: EDITOR_VIEWS.some((x) => x.v === p.view) ? p.view : "day",
         activeIdx: Number.isFinite(p.activeIdx) ? p.activeIdx : 0,
@@ -1973,7 +2003,7 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
   const view: EditorView = phone && viewPref === "sheet" ? "week" : viewPref;
   const writePos = (next: { view: EditorView; activeIdx: number; dayIdx: number }) => {
     if (typeof window === "undefined") return;
-    try { window.localStorage.setItem(POS_KEY, JSON.stringify(next)); } catch {}
+    try { window.localStorage.setItem(POS_KEY, JSON.stringify(next)); window.localStorage.setItem(GLOBAL_POS_KEY, JSON.stringify(next)); } catch {}
   };
   const setActiveIdx = (idx: number) => { _setActiveIdx(idx); writePos({ view: viewPref, activeIdx: idx, dayIdx }); };
   const setDayIdx = (idx: number) => { _setDayIdx(idx); writePos({ view: viewPref, activeIdx, dayIdx: idx }); };
@@ -2232,6 +2262,8 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
   // Week notes / phase: opened from the week's ⋯, edited in place.
   const [weekDetailsOpen, setWeekDetailsOpen] = useState(false);
   const weekNavSlot = useContext(WeekNavSlotContext);
+  const weekTabsRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => { revealBuilderTab(weekTabsRef.current); }, [activeIdx, weeksData.length, weekNavSlot]);
   const goWeek = (i: number) => {
     setActiveIdx(i);
     if (view === "block") {
@@ -2302,11 +2334,9 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
   const blockTint = thisBlock?.resolved.type ? colorClass(thisBlock.resolved.type) : null;
   const weekNav = (
     <div className="flex min-w-0 flex-1 items-center gap-1">
-      {!phone && (
-        // a narrow toolbar (a tablet, the library open): the views fold into one menu
-        <DropdownMenu>
+      <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button type="button" className="mr-1 hidden h-8 shrink-0 items-center gap-1.5 rounded-lg bg-primary/15 px-2.5 text-xs font-medium ring-1 ring-inset ring-primary/35 pointer-coarse:h-11 @max-[64rem]/tb:inline-flex" aria-label={`View: ${EDITOR_VIEWS.find((x) => x.v === view)?.label ?? ""}`} data-editor-view-menu>
+            <button type="button" className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-primary/15 px-2 text-xs font-medium ring-1 ring-inset ring-primary/35 pointer-coarse:h-10" aria-label={`View: ${EDITOR_VIEWS.find((x) => x.v === view)?.label ?? ""}`} data-editor-view-menu>
               <span aria-hidden="true" className="text-primary">{EDITOR_VIEWS.find((x) => x.v === view)?.icon}</span>
               {EDITOR_VIEWS.find((x) => x.v === view)?.label} <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
             </button>
@@ -2315,7 +2345,7 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
             <DropdownMenuLabel>Builder view</DropdownMenuLabel>
             <DropdownMenuRadioGroup value={view} onValueChange={(v) => setView(v as EditorView)}>
               {EDITOR_VIEWS.map(({ v, label, title, icon }, k) => (
-                <DropdownMenuRadioItem key={v} value={v} className="gap-2 py-2 pointer-coarse:min-h-11">
+                <DropdownMenuRadioItem key={v} value={v} disabled={phone && v === "sheet"} className="gap-2 py-2 pointer-coarse:min-h-11">
                   <span aria-hidden="true" className="shrink-0 text-muted-foreground">{icon}</span>
                   <span className="min-w-0 flex-1">{label}<span className="block text-xs text-muted-foreground">{title}</span></span>
                   <DropdownMenuShortcut>{k + 1}</DropdownMenuShortcut>
@@ -2324,59 +2354,8 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
-      )}
-      {!phone && (
-        <TooltipProvider delayDuration={500} skipDelayDuration={300}>
-        <div role="tablist" aria-label="View" className="mr-1 inline-flex shrink-0 items-center rounded-lg bg-muted p-0.5 @max-[64rem]/tb:hidden">
-          {EDITOR_VIEWS.map(({ v, label, title, icon }, k) => (
-            <Fragment key={v}>
-            {v === "sheet" && <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-border" />}
-            <Tooltip>
-            <TooltipTrigger asChild>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={view === v}
-              onClick={() => setView(v)}
-              className={cn(
-                "inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors pointer-coarse:h-11 focus-visible:outline-2 focus-visible:outline-primary",
-                view === v ? "bg-primary/15 text-foreground shadow-sm ring-1 ring-inset ring-primary/35" : "text-muted-foreground hover:text-foreground",
-              )}
-              aria-label={`${label}: ${title}`}
-              data-editor-view={v}
-            >
-              <span aria-hidden="true" className={cn(view === v && "text-primary")}>{icon}</span>{label}
-            </button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom" sideOffset={8} className="flex w-64 items-center gap-3 border border-border bg-popover p-3 text-popover-foreground shadow-lg" >
-              <EditorViewPreview view={v} />
-              <div className="min-w-0"><div className="font-semibold">{label} <span className="ml-1 font-normal text-muted-foreground">· {k + 1}</span></div><p className="mt-0.5 text-xs text-muted-foreground">{title}</p></div>
-            </TooltipContent>
-            </Tooltip>
-            </Fragment>
-          ))}
-        </div>
-        </TooltipProvider>
-      )}
-      <div
-        role="tablist"
-        aria-label="Weeks"
-        className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      <div ref={weekTabsRef} role="tablist" aria-label="Weeks" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto overscroll-x-contain"
       >
-        {thisBlock && overview && overview.blocks.length > 1 && !ctxClientId ? (
-          <span
-            className="flex max-w-[11rem] shrink-0 items-center gap-1.5 px-1 text-xs text-muted-foreground max-md:hidden @max-[56rem]/tb:hidden"
-            title={`${thisBlock.name}${thisBlock.resolved.type ? ` · ${thisBlock.resolved.type.name}` : ""}`}
-            data-week-nav-block
-          >
-            <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", blockTint ? blockTint.dot : "border border-dashed border-muted-foreground/60")} />
-            <span className="truncate font-medium text-foreground">{thisBlock.name}</span>
-            <span aria-hidden>·</span>
-            <span className="shrink-0">Week</span>
-          </span>
-        ) : (
-          <span className="shrink-0 px-1 text-xs text-muted-foreground max-md:hidden @max-[56rem]/tb:hidden">Week</span>
-        )}
         {weeksData.map((w: any, i: number) => (
           <button
             key={i}
@@ -2400,6 +2379,7 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
             )}
           </button>
         ))}
+      </div>
         <button
           type="button"
           onClick={addWeek}
@@ -2409,7 +2389,6 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
         >
           <Plus className="h-4 w-4" />
         </button>
-      </div>
     </div>
   );
   const fmtWeekLine = (i: number) => {
@@ -2638,30 +2617,7 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
           </div>
         </div>
       )}
-      {phone && (
-        <>
-          <div aria-hidden className="h-[calc(64px+env(safe-area-inset-bottom))]" />
-          <nav className="phone-column fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background px-2 pb-[env(safe-area-inset-bottom)]" aria-label="View" data-builder-viewbar>
-            <div role="tablist" className="grid h-[56px] grid-cols-4">
-              {EDITOR_VIEWS.filter((x) => x.v !== "sheet").map(({ v, label, icon, title }) => (
-                <button
-                  key={v}
-                  type="button"
-                  role="tab"
-                  aria-selected={view === v}
-                  onClick={() => { feedback("tap"); setView(v); }}
-                  className={cn("flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] font-medium transition-colors active:bg-muted focus-visible:outline-2 focus-visible:outline-primary", view === v ? "text-foreground" : "text-muted-foreground")}
-                  aria-label={`${label}: ${title}`}
-                  data-editor-view={v}
-                >
-                  <span className={cn("flex h-7 w-11 items-center justify-center rounded-full transition-colors [&_svg]:h-[18px] [&_svg]:w-[18px]", view === v && "bg-primary/15 text-primary")}>{icon}</span>
-                  {label}
-                </button>
-              ))}
-            </div>
-          </nav>
-        </>
-      )}
+      
     </div>
   );
 }
