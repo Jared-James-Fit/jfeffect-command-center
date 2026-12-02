@@ -628,8 +628,8 @@ export function EndBlockEarlyDialog({
   const [newEnd, setNewEnd] = useState(block.effective_end && block.effective_end > today ? today : block.effective_end ?? today);
   const [info, setInfo] = useState<any>(null);
   const [busy, setBusy] = useState(false);
-  const [startNext, setStartNext] = useState(false);
-  const candidates = blocks.filter((b) => b.id !== block.id && (b.status_derived === "Upcoming" || b.status_derived === "Draft"));
+  const candidates = blocks.filter((b) => !!block.prep_id && b.prep_id === block.prep_id && b.id !== block.id && b.client_visible !== false && b.status_derived === "Upcoming" && !!b.effective_start && b.effective_start > (block.effective_start ?? today)).sort((a, b) => String(a.effective_start).localeCompare(String(b.effective_start)));
+  const [startNext, setStartNext] = useState(candidates.length === 1);
   const [nextId, setNextId] = useState(candidates[0]?.id ?? "");
   const [nextStart, setNextStart] = useState(addDaysISO(newEnd, 1));
 
@@ -659,11 +659,13 @@ export function EndBlockEarlyDialog({
             <Input
               id="new-end"
               type="date"
+              min={today}
+              max={block.effective_end ? addDaysISO(block.effective_end, -1) : undefined}
               className="min-h-[44px]"
               value={newEnd}
               onChange={(e) => {
                 setNewEnd(e.target.value);
-                setNextStart(addDaysISO(e.target.value, 1));
+                if (e.target.value) setNextStart(addDaysISO(e.target.value, 1));
                 setInfo(null);
                 void loadPreview(e.target.value);
               }}
@@ -699,7 +701,7 @@ export function EndBlockEarlyDialog({
           {candidates.length > 0 && (
             <div className="rounded-md border border-border p-3">
               <div className="flex items-center justify-between gap-2">
-                <Label className="text-xs">Start the next block too</Label>
+                <Label className="text-xs">Advance the next block</Label>
                 <Switch checked={startNext} onCheckedChange={setStartNext} />
               </div>
               {startNext && (
@@ -734,7 +736,7 @@ export function EndBlockEarlyDialog({
           <Button variant="outline" className="min-h-[44px]" onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button
             className="min-h-[44px]"
-            disabled={busy || !newEnd}
+            disabled={busy || !newEnd || newEnd < today || (!!block.effective_start && newEnd < block.effective_start) || (!!block.effective_end && newEnd >= block.effective_end) || (startNext && (!nextId || !nextStart || nextStart <= newEnd))}
             onClick={async () => {
               setBusy(true);
               try {
