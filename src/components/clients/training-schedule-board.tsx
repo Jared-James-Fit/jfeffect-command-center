@@ -38,6 +38,7 @@ import {
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { AssignProgramDialog } from "@/components/clients/assign-program-dialog";
+import { AssignmentTrainingCalendar } from "@/components/schedule/AssignmentTrainingCalendar";
 import {
   useClientTrainingSchedule, clientTrainingScheduleKey, type CalendarWorkout,
 } from "@/lib/use-client-training-schedule";
@@ -895,6 +896,7 @@ export function AddNextBlockDialog({
         id: j.id,
         blockIds: ((j.result?.blockIds ?? []) as string[]).filter(Boolean),
         failed: j.result?.audit?.overall === "failed" || j.result?.draftEdited === true,
+        programName: typeof j.result?.program?.program_name === "string" ? j.result.program.program_name : null,
       }));
     },
   });
@@ -976,6 +978,7 @@ export function AddNextBlockDialog({
             <div>
               <Label htmlFor="next-block-start">Start date</Label>
               <Input id="next-block-start" type="date" className="min-h-[44px]" value={start} onChange={(e) => setPicked(e.target.value || null)} />
+              {open && blockId && <AssignmentTrainingCalendar clientId={clientId} start={start} onStartChange={setPicked} blockIds={draft ? draft.blockIds : [blockId]} programName={draft?.programName} />}
               <div className="mt-1 flex items-center justify-between gap-2 text-[12px] text-muted-foreground" data-best-start>
                 <span>Best start: {pretty(best.date)}, {best.why}{before?.effective_end ? ` (${pretty(before.effective_end)})` : ""}.</span>
                 {start !== best.date && (
