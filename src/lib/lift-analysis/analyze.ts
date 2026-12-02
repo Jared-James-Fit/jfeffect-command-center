@@ -78,7 +78,9 @@ export type QualityNote =
   /** The athlete took out a rise that isn't a rep. */
   | "reps_edited"
   /** Read by the server's estimate (estimate.ts: the bar's end followed by its picture, its height the ruler). */
-  | "estimated_track";
+  | "estimated_track"
+  /** One rep's speed couldn't be read (the plate hidden mid-press): the set's estimate is the other reps' mean. */
+  | "rep_left_out";
 
 export type LiftAnalysis = {
   engine: string;
