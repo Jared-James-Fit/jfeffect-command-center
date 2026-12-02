@@ -251,7 +251,8 @@ export const setBlockScheduleFn = createServerFn({ method: "POST" })
     const weeks = Number(loaded.block.weeks ?? 0);
     const computedEnd = weeks ? addDaysISO(data.startDate, weeks * dur - 1) : null;
     const endDate = data.endDate ?? computedEnd;
-    const oldStart = loaded.block.start_date as string | null;
+    if (endDate && endDate < data.startDate) throw new Error("Block end date must be on or after its start date.");
+    const oldStart = loaded.actualStart ?? (loaded.block.start_date as string | null);
     const delta = oldStart ? diffDays(oldStart, data.startDate) : 0;
 
     const now = new Date();
