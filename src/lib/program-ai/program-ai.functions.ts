@@ -106,7 +106,7 @@ export const latestProgramAiThreadFn = createServerFn({ method: "GET" })
     q = data.target.kind === "client" ? q.eq("client_id", data.target.clientId) : q.eq("template_id", data.target.templateId);
     if (data.target.kind === "client") q = data.target.focusBlockId ? q.eq("focus_block_id",data.target.focusBlockId) : q.is("focus_block_id",null);
     const { data: last } = await q.maybeSingle();
-    if (!last || Date.now() - Date.parse(last.created_at) > 12 * 3_600_000 || ["applied", "discarded"].includes(last.status)) return { threadId: null as string | null };
+    if (!last || Date.now() - Date.parse(last.created_at) > 12 * 3_600_000 || last.status === "discarded") return { threadId: null as string | null };
     return { threadId: last.thread_id as string };
   });
 

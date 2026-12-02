@@ -359,12 +359,13 @@ export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): Qua
       const place = f.title.split(":")[0];
       notes.push(`${place}: pain on file, and the program loads it`);
       const worst = Number(/worst (\d+)\/10/.exec(f.title)?.[1] ?? 0);
-      concerns.push({ text: `${place}: pain ${/getting worse/.test(f.title) ? "getting worse" : "on file"}, and the program still loads it`, severity: /getting worse/.test(f.title) || worst >= 7 ? "urgent" : "significant", reason: "safety" });
+      concerns.push({ id: f.id, text: `${place}: pain ${/getting worse/.test(f.title) ? "getting worse" : "on file"}, and the program still loads it`, detail: f.detail, ask: f.ask, severity: /getting worse/.test(f.title) || worst >= 7 ? "urgent" : "significant", reason: "safety" });
     }
     const equip = findings.find((f) => f.id === "warning:equipment");
     if (equip) {
       s -= equip.level === "warning" ? 15 : 8;
       notes.push(equip.title);
+      concerns.push({ id: equip.id, text: equip.title, detail: equip.detail, ask: equip.ask, severity: "significant", reason: "weak_spot" });
     }
     const weak = findings.find((f) => f.id === "decision:selection");
     if (weak) {
