@@ -20,6 +20,7 @@ export function invalidateScheduleQueries(
   }
   if (clientId) {
     void qc.invalidateQueries({ queryKey: ["client-schedule", clientId] });
+    void qc.invalidateQueries({ queryKey: ["client-training-schedule", clientId] });
     void qc.invalidateQueries({ queryKey: ["my-workouts", clientId] });
     void qc.invalidateQueries({ queryKey: ["workouts-experience-client", clientId] });
     void qc.invalidateQueries({ queryKey: ["missed-workouts", clientId] });

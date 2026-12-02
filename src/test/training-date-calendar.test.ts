@@ -1,0 +1,36 @@
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { buildScheduleChips } from "@/lib/schedule-calendar-chips";
+import { blockCoverStart, blockCoverEnd, deriveSchedule } from "@/lib/block-schedule-model";
+
+const read = (path: string) => readFileSync(path, "utf8");
+
+describe("contextual training calendar", () => {
+  it("retains block coverage across rest days", () => {
+    const [b] = deriveSchedule([{ id: "b", start_date: "2026-12-07", end_date: "2027-01-03", weeks: 4 }], "2026-12-01");
+    expect(blockCoverStart(b)).toBe("2026-12-07");
+    expect(blockCoverEnd(b)).toBe("2027-01-03");
+  });
+  it("renders canonical instance dates instead of stale source dates", () => {
+    const chips = buildScheduleChips({ days: [{ id: "day", day_index: 1, title: "Squat", scheduled_date: "2026-12-01", week_id: "week" }], instances: [{ id: "instance", source_day_id: "day", scheduled_date: "2026-12-03", scheduled_time: null, order_index: 0 }], completions: [] });
+    expect(chips).toHaveLength(1);
+    expect(chips[0]).toMatchObject({ instanceId: "instance", dayId: "day", scheduledDate: "2026-12-03" });
+  });
+  it("reuses existing colour and workout status semantics", () => {
+    const calendar = read("src/components/schedule/TrainingDateCalendar.tsx");
+    expect(calendar).toContain("colorClass(resolveBlockType(b, library).type)");
+    expect(calendar).toContain("WorkoutStatusMark");
+    expect(calendar).toContain("buildScheduleChips");
+    expect(calendar).toContain('w.status !== "done"');
+  });
+  it("routes contextual actions through existing schedule sheets and extra-day builder", () => {
+    const dates = read("src/components/clients/training-schedule-board.tsx");
+    const sheet = read("src/components/schedule/ScheduleWorkoutSheet.tsx");
+    expect(dates).toContain("onAdd={setAddDate} onMove={setMoveTarget}");
+    expect(dates).toContain("scheduledWorkoutId={moveTarget.instanceId}");
+    expect(sheet).toContain("AddExtraDayDialog");
+    expect(sheet).toContain("focusBlockEditorWeek(createWeek.week_index)");
+    expect(sheet).toContain("placedIds.has(d.id)");
+    expect(sheet).toContain("b.client_visible !== false");
+  });
+});
