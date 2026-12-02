@@ -10,7 +10,7 @@ import { scheduleQueryKeys } from "@/lib/workout-move";
 import { normalizeCommittedDays, planCommittedRealign, todayInTimeZone } from "@/lib/committed-schedule-realign";
 import { draftBlockDates } from "@/lib/program-intel/next-program";
 import { useClientTrainingSchedule } from "@/lib/use-client-training-schedule";
-import { ScheduleCalendar } from "./ScheduleCalendar";
+import { ScheduleCalendar, type ScheduleBlock, type ScheduleDay, type ScheduleWeek, type ScheduleCompletion, type ScheduledInstance } from "./ScheduleCalendar";
 import { ScheduleWorkoutSheet } from "./ScheduleWorkoutSheet";
 import { MoveWorkoutSheet } from "./MoveWorkoutSheet";
 import { toast } from "sonner";
@@ -35,8 +35,16 @@ export function AssignmentTrainingCalendar({ clientId, start, onStartChange, blo
   const timeline = useClientTrainingSchedule(clientId);
   const [addDate, setAddDate] = useState<string | null>(null);
   const [move, setMove] = useState<{ dayId: string; instanceId: string | null; target?: Date } | null>(null);
-  const data = schedule.data;
+  const data = schedule.data as unknown as {
+    client: { full_name?: string | null; timezone?: string | null; committed_training_days?: string[] | null };
+    blocks: (ScheduleBlock & { client_visible?: boolean | null })[];
+    weeks: ScheduleWeek[];
+    days: ScheduleDay[];
+    completions: ScheduleCompletion[];
+    scheduledInstances?: ScheduledInstance[];
+  } | undefined;
   const selectedBlocks = new Set(blockIds);
+  const initialAddDate = useMemo(() => addDate ? parseISO(addDate) : null, [addDate]);
   const preview = useMemo(() => {
     const spans: { id: string; label: string; start: string; end: string; preview?: boolean }[] = [];
     const dates = new Map<string, string[]>();
@@ -51,14 +59,15 @@ export function AssignmentTrainingCalendar({ clientId, start, onStartChange, blo
     const committed = normalizeCommittedDays(data.client?.committed_training_days);
     const result = planCommittedRealign({
       committed, blocks: shiftedBlocks, weeks, days,
-      instances: "scheduledInstances" in data ? data.scheduledInstances ?? [] : [],
+      instances: data.scheduledInstances ?? [],
       touchedDayIds: new Set(data.completions.filter(c => c.completed_at || c.started_at || c.in_progress_at).map(c => c.day_id)),
       todayISO: todayInTimeZone(data.client?.timezone), role: "coach", includePinned: false,
     });
     const dayDates = new Map(result.moves.map(m => [m.dayId, m.next]));
     for (const d of days) {
-      const date = dayDates.get(d.id);
-      if (!date) continue;
+      const existing = (data.scheduledInstances ?? []).filter(i => i.source_day_id === d.id).map(i => i.scheduled_date).sort()[0] ?? d.scheduled_date;
+      const date = dayDates.get(d.id) ?? existing;
+      if (!date || !ranges.some(range => date >= range.start && date <= range.end)) continue;
       const labels = dates.get(date) ?? [];
       labels.push(d.title ?? "Workout");
       dates.set(date, labels);
@@ -74,8 +83,8 @@ export function AssignmentTrainingCalendar({ clientId, start, onStartChange, blo
   const visibleWeekIds = new Set(weeks.map(w => w.id));
   const days = data.days.filter(d => visibleWeekIds.has(d.week_id));
   const dayIds = new Set(days.map(d => d.id));
-  const instances = ("scheduledInstances" in data ? data.scheduledInstances ?? [] : []).filter(i => dayIds.has(i.source_day_id));
-  const preps = new Map((timeline.data?.preps ?? []).map(p => [p.id, p.title]));
+  const instances = (data.scheduledInstances ?? []).filter(i => dayIds.has(i.source_day_id));
+  const preps = new Map<string, string | null>((timeline.data?.preps ?? []).map(p => [p.id, p.title]));
   const spans = (timeline.data?.blocks ?? []).flatMap(b => {
     if (!visibleBlockIds.has(b.id) || !b.effective_start || !b.effective_end) return [];
     const label = [b.prep_id ? preps.get(b.prep_id) : null, b.name].filter(Boolean).join(" · ") || "Block";
@@ -96,7 +105,7 @@ export function AssignmentTrainingCalendar({ clientId, start, onStartChange, blo
       </div>}
     />
     <p className="text-[11px] text-muted-foreground">Dashed bars and outlined dots are the new program preview. Existing workout changes save separately from program assignment.{preview.unplaced > 0 ? " Some preview workouts have no committed training slot; review the training days." : ""}</p>
-    {addDate && <ScheduleWorkoutSheet open clientId={clientId} clientName={data.client?.full_name} initialDate={parseISO(addDate)} onOpenChange={open => { if (!open) { setAddDate(null); refresh(); } }} />}
+    {addDate && <ScheduleWorkoutSheet open clientId={clientId} clientName={data.client?.full_name} initialDate={initialAddDate} onOpenChange={open => { if (!open) { setAddDate(null); refresh(); } }} />}
     {move && <MoveWorkoutSheet open clientId={clientId} dayId={move.dayId} scheduledWorkoutId={move.instanceId} coachControls initialTargetDate={move.target} onOpenChange={open => { if (!open) { setMove(null); refresh(); } }} />}
   </div>;
 }
