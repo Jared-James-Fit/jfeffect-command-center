@@ -18,6 +18,7 @@ import { decideQuestions, questionsToShow, requestMessage, type Question } from 
 import type { Fact, FactData, Lift, Provider, RawFact, SourceRow, TrainingData } from "./types";
 import { toKg } from "./types";
 import { fileKindOf, MAX_FILE_BYTES, MAX_VIDEO_BYTES, RIGHTS_TEXT, safeName } from "./uploads";
+import { uploadMimeFor, uploadProblem } from "./upload-mime";
 import { loadFacts, rowToFact } from "./fact-store.server";
 
 type Db = any;
@@ -436,6 +437,9 @@ export async function answerQuestion(sb: Db, q: any, a: AnswerInput, by: { userI
 async function insertAnswerFact(sb: Db, f: Fact, data: FactData, userId: string | null) {
   const row = correctedFrom(f, data);
   const { id: _id, ...rest } = { ...row, id: undefined } as any;
+  // an answer given by someone else (the handler, the athlete) never keeps the original provider's name
+  const { data: orig } = await sb.from("athlete_intel_facts").select("provider").eq("id", f.id).maybeSingle();
+  if (!orig || orig.provider !== rest.provider) rest.provider_name = null;
   await sb.from("athlete_intel_facts").upsert(
     {
       client_id: rest.client_id,
@@ -742,6 +746,13 @@ export async function startUploads(
       out.push({ name: f.name, sourceId: null, path: null, token: null, duplicateOf: null, problem: "This kind of file can't be read: use a spreadsheet, CSV, PDF, Word, a photo, a video or text", kind: null });
       continue;
     }
+    // stored (and uploaded) as one type the bucket takes and the reader reads, never the browser's own;
+    // a photo the phone didn't convert (HEIC, GIF…) or a video in another container is refused up front
+    const mime = uploadMimeFor(f.name, f.type);
+    if (!mime) {
+      out.push({ name: f.name, sourceId: null, path: null, token: null, duplicateOf: null, problem: uploadProblem(f.name, f.type) ?? "This file can't be read", kind: null });
+      continue;
+    }
     if (f.size > (kind === "video" ? MAX_VIDEO_BYTES : MAX_FILE_BYTES)) {
       out.push({ name: f.name, sourceId: null, path: null, token: null, duplicateOf: null, problem: kind === "video" ? "Videos up to 200 MB: trim it or add a link instead" : "Files up to 25 MB", kind });
       continue;
@@ -768,7 +779,7 @@ export async function startUploads(
       kind,
       file_name: f.name.slice(0, 200),
       file_path: path,
-      mime: f.type || null,
+      mime,
       bytes: f.size,
       content_hash: f.hash ?? null,
       provider: o.provider,

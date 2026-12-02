@@ -30,6 +30,8 @@ import { MEET_LOGISTICS_LABELS } from "@/lib/competition/attachment-intake";
 import { defaultMeetFileSelection, validMeetFileValue, type MeetFileProposal } from "@/lib/athlete-intel/meet-files";
 import { factLine } from "@/lib/athlete-intel/findings";
 import { PROVIDERS, PROVIDER_LABEL, PURPOSE_LABEL, type Provider, type Fact, type FactKind } from "@/lib/athlete-intel/types";
+import { PROVIDER_PICK_LABEL } from "@/lib/athlete-intel/attribution";
+import { latestLine } from "@/lib/athlete-intel/latest-line";
 import { AddInfoSheet } from "./add-info-sheet";
 
 export const intelKey = (clientId: string, competitionId: string | null) => ["athlete-intel", clientId, competitionId] as const;
@@ -114,7 +116,8 @@ export function AthleteIntelCard({
   const recs: any[] = data?.recommendations ?? [];
   const question = data?.questions?.now?.[0] ?? null;
   const reading = sources.filter((s) => ["uploading", "queued", "reading", "waiting_ai"].includes(s.status));
-  const latest = sources.find((s) => s.status === "ready" || s.status === "waiting_consent" || s.status === "stored");
+  // the newest file that's finished being read, said for what happened to it (failed and partly read included)
+  const latest = latestLine(sources, { now: Date.now(), athleteFirst, meetDetailsToConfirm: !!competitionId && (data?.meetLogistics?.length ?? 0) > 0 });
   const shownFindings = showAll ? findings : findings.slice(0, 3);
 
   return (
@@ -138,16 +141,12 @@ export function AthleteIntelCard({
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
           {reading.some((s) => s.status === "waiting_ai") ? "Waiting for AI to read the rest: it carries on by itself" : `Reading ${reading.length} item${reading.length === 1 ? "" : "s"}…`}
         </p>
-      ) : latest && latest.summary?.line && Date.now() - Date.parse(latest.analyzed_at ?? latest.updated_at) < 6 * 3600_000 ? (
-        <p className="mt-3 text-[13px]" data-intel-latest>
-          <span className="text-muted-foreground">{latest.file_name ?? "Your note"}: </span>
-          {latest.summary.line}.
-          {latest.summary.impact?.before && latest.summary.impact?.after ? (
-            <span className="text-muted-foreground"> Expected total {latest.summary.impact.before} → {latest.summary.impact.after} kg.</span>
-          ) : (
-            <span className="text-muted-foreground"> Read and organized; meet changes require confirmation.</span>
-          )}
-        </p>
+      ) : latest ? (
+        <button type="button" className="mt-3 block w-full text-left text-[13px]" onClick={() => setOpenSource(latest.sourceId)} data-intel-latest={latest.tone}>
+          <span className="text-muted-foreground">{latest.name}: </span>
+          <span className={cn(latest.tone === "failed" && "text-destructive", latest.tone === "partial" && "text-warning")}>{latest.text}</span>
+          {latest.tail ? <span className="text-muted-foreground"> {latest.tail}</span> : null}
+        </button>
       ) : null}
 
       {competitionId && data?.meetLogistics?.length ? (
@@ -640,12 +639,17 @@ function SourceMetadataEditor({ source, onDone }: { source: any; onDone: () => v
       {open ? <div className="mt-2 space-y-2">
         <label className="block text-[12px] font-medium">Provided by
           <select className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 text-[13px]" disabled={run.isPending} value={provider} onChange={e => {setProvider(e.target.value as Provider);setName("");}}>
-            {PROVIDERS.map(p => <option key={p} value={p}>{PROVIDER_LABEL[p]}</option>)}
+            {/* a handler's file keeps its handler's name; picking "Me (handler)" for another file makes it yours */}
+            {PROVIDERS.map(p => <option key={p} value={p}>{p === "handler" && source.provider === "handler" ? (source.provider_name || PROVIDER_LABEL.handler) : PROVIDER_PICK_LABEL[p]}</option>)}
           </select>
         </label>
-        <label className="block text-[12px] font-medium">Source name (optional)
-          <Input className="mt-1 h-9 text-[13px]" value={name} maxLength={120} disabled={run.isPending} onChange={e => setName(e.target.value)} />
-        </label>
+        {provider === "handler" ? (
+          source.provider === "handler" ? null : <p className="text-[11.5px] text-muted-foreground">Saved under your own name.</p>
+        ) : (
+          <label className="block text-[12px] font-medium">Source name (optional)
+            <Input className="mt-1 h-9 text-[13px]" value={name} maxLength={120} disabled={run.isPending} onChange={e => setName(e.target.value)} />
+          </label>
+        )}
         <label className="block text-[12px] font-medium">Context / notes (optional)
           <textarea className="mt-1 min-h-16 w-full rounded-md border border-border bg-background p-2 text-[13px]" value={context} maxLength={1000} disabled={run.isPending} onChange={e => setContext(e.target.value)} />
         </label>

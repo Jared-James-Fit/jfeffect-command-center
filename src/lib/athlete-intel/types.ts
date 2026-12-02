@@ -192,6 +192,8 @@ export type SourceSummary = {
   completedSets: number;
   prescribedSets: number;
   unknownSets: number;
+  /** meet schedule and rules details read from it (notes, each one to confirm before it changes the meet) */
+  meetDetails?: number;
   /** read with AI, without it, or only partly (AI not allowed yet) */
   method: "parsed" | "ai" | "both" | "none";
   notes: string[];
@@ -204,7 +206,8 @@ export type SourceSummary = {
 export const PROVIDER_LABEL: Record<Provider, string> = {
   primary_coach: "Primary coach",
   athlete: "Athlete",
-  handler: "Me (handler)",
+  // what everyone else reads (other staff, Cleo, the athlete's gameplan); the picker says "Me (handler)" (attribution.ts)
+  handler: "Game day handler",
   other_coach: "Another coach",
   other: "Other",
   unknown: "Unknown",

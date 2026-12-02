@@ -21,6 +21,11 @@ async function reach(context: any, clientId: string) {
   const { assertStaffReachesClient } = await import("@/lib/staff-client-access.server");
   await assertStaffReachesClient(context.supabase, context.userId, clientId);
 }
+/** The name stored with what a staff member adds: their own ("Coach Jared") for "Me (handler)", never one typed in; else what was typed. */
+async function providerNameFor(sb: any, provider: string, typed: string | null | undefined, userId: string): Promise<string | null> {
+  const { attributedName, staffDisplayName } = await import("./attribution");
+  return attributedName(provider as any, typed, provider === "handler" ? await staffDisplayName(sb, userId) : null);
+}
 async function sourceClient(sb: any, sourceId: string) {
   const { data } = await sb.from("athlete_intel_sources").select("id, client_id, competition_id, status, file_path, kind, status_before_delete").eq("id", sourceId).maybeSingle();
   if (!data) throw new Error("That file isn't there any more");
@@ -98,7 +103,7 @@ export const startUploadFn = createServerFn({ method: "POST" })
       clientId: data.clientId,
       competitionId: data.competitionId ?? null,
       provider: data.provider,
-      providerName: data.providerName ?? null,
+      providerName: await providerNameFor(sb, data.provider, data.providerName, context.userId),
       purposes: data.purposes,
       context: data.context ?? null,
       files: data.files,
@@ -138,7 +143,7 @@ export const addNoteFn = createServerFn({ method: "POST" })
         kind: "manual",
         file_name: null,
         provider: data.provider,
-        provider_name: data.providerName ?? null,
+        provider_name: await providerNameFor(sb, data.provider, data.providerName, context.userId),
         purposes: data.purposes,
         context: data.context ?? null,
         source_text: data.text,
@@ -195,7 +200,11 @@ export const sourceActionFn = createServerFn({ method: "POST" })
     } else if (data.action === "update") {
       const patch: Record<string, unknown> = {};
       if (data.provider) patch.provider = data.provider;
-      if (data.providerName !== undefined) patch.provider_name = data.providerName;
+      if (data.provider === "handler") {
+        // "Me (handler)" is the person choosing it, by their own name; a handler's file keeps its handler's
+        const { data: cur } = await sb.from("athlete_intel_sources").select("provider").eq("id", src.id).maybeSingle();
+        if (cur?.provider !== "handler") patch.provider_name = await providerNameFor(sb, "handler", null, context.userId);
+      } else if (data.providerName !== undefined) patch.provider_name = data.providerName;
       if (data.purposes) patch.purposes = data.purposes;
       if (data.context !== undefined) patch.context = data.context;
       // who it's from and what it's for change how it's read: read again
