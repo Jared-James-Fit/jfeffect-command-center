@@ -24,7 +24,11 @@ export type UndoInfo =
   | { type: "delete_task"; id: string }
   | { type: "reopen_task"; id: string; status: string | null }
   | { type: "archive_note"; id: string }
-  | { type: "cancel_scheduled_message"; id: string };
+  | { type: "cancel_scheduled_message"; id: string }
+  | { type: "restore_task"; id: string; title: string; notes: string | null; due_at: string | null; after: { title: string; notes: string | null; due_at: string | null } }
+  | { type: "archive_memory"; id: string }
+  | { type: "restore_memory"; id: string }
+  | { type: "restore_cleo_settings"; version: number; previous: number };
 
 export type VerifyResult = { verification: TaskVerification; changes: TaskChange[]; undo: UndoInfo | null };
 
@@ -123,6 +127,18 @@ export async function readBefore(kind: CleoActionKind, raw: unknown, db?: Db): P
         const { data } = await db.from("client_goals").select("approved_kg, approved_value, approved_unit, status, title").eq("id", p.goal_id).maybeSingle();
         return data ?? null;
       }
+      case "update_task": {
+        const { data } = await db.from("tasks").select("title, notes, due_at").eq("id", p.task_id).maybeSingle();
+        return data ? { title: data.title, notes: data.notes ?? null, due_at: data.due_at ?? null } : null;
+      }
+      case "forget_memory": {
+        const { data } = await db.from("cleo_memories").select("status, body").eq("id", p.memory_id).maybeSingle();
+        return data ? { status: data.status, body: data.body } : null;
+      }
+      case "update_cleo_settings": {
+        const { data, error } = await db.from("cleo_config").select("version").eq("id", "main").maybeSingle();
+        return error ? null : { version: Number(data?.version ?? 0) };
+      }
       default:
         return {};
     }
@@ -142,7 +158,7 @@ const IDENTITY_LABELS: Record<string, string> = { first_name: "First name", last
  * Reads the change back. `before` is what readBefore kept (null when it
  * couldn't be read: the checks then rest on the record as it is now alone).
  */
-export async function verifyAction(kind: CleoActionKind, raw: unknown, before: Record<string, any> | null, ctx: { userId: string; startedAt: string; result?: string | null }, db?: Db): Promise<VerifyResult> {
+export async function verifyAction(kind: CleoActionKind, raw: unknown, before: Record<string, any> | null, ctx: { userId: string; startedAt: string; result?: string | null; actionId?: string | null }, db?: Db): Promise<VerifyResult> {
   db = db ?? (await service());
   const p: any = CLEO_ACTION_PARAMS[kind].parse(raw);
   const meta = (raw ?? {}) as Record<string, any>;
@@ -340,6 +356,48 @@ export async function verifyAction(kind: CleoActionKind, raw: unknown, before: R
       const { verifyMeetingAction } = await import("@/lib/cleo-meetings.server");
       const v = await verifyMeetingAction(db, kind, p, (meta._made ?? null) as any);
       return done(v.checks, v.changes);
+    }
+    case "update_task": {
+      const { data } = await db.from("tasks").select("title, notes, due_at").eq("id", p.task_id).maybeSingle();
+      const due = data?.due_at ? String(data.due_at).slice(0, 10) : null;
+      const checks: TaskCheck[] = [];
+      if (p.title !== undefined) checks.push({ label: `Title "${p.title}"`, ok: data?.title === p.title });
+      if (p.notes !== undefined) checks.push({ label: p.notes ? "Notes saved" : "Notes cleared", ok: (data?.notes ?? null) === (p.notes || null) });
+      if (p.due_date !== undefined) checks.push({ label: p.due_date ? `Due ${p.due_date}` : "No due date", ok: due === (p.due_date ?? null) });
+      const changes: TaskChange[] = [];
+      if (before && data) {
+        if (before.title !== data.title) changes.push({ kind: "changed", label: "Title", before: before.title, after: data.title });
+        if ((before.notes ?? null) !== (data.notes ?? null)) changes.push({ kind: "changed", label: "Notes", before: before.notes ?? "none", after: data.notes ?? "none" });
+        const was = before.due_at ? String(before.due_at).slice(0, 10) : null;
+        if (was !== due) changes.push({ kind: "changed", label: "Due", before: was ?? "none", after: due ?? "none" });
+      }
+      const ok = checks.length > 0 && checks.every((c) => c.ok);
+      return done(checks, changes, ok && before && data ? { type: "restore_task", id: p.task_id, title: before.title, notes: before.notes ?? null, due_at: before.due_at ?? null, after: { title: data.title, notes: data.notes ?? null, due_at: data.due_at ?? null } } : null);
+    }
+    case "remember": {
+      const { data } = await db.from("cleo_memories").select("id, created_at").eq("status", "active").eq("body", String(p.body).trim()).order("created_at", { ascending: false }).limit(1).maybeSingle();
+      // a memory that was already there (the same words) isn't this card's to take back
+      const made = !!data && Date.parse(data.created_at) >= Date.parse(t0);
+      return done([{ label: "In long-term memory", ok: !!data, detail: data && !made ? "It was already remembered." : null }], made ? [{ kind: "added", label: "Memory", after: String(p.body).slice(0, 140) }] : [], made ? { type: "archive_memory", id: data.id } : null);
+    }
+    case "forget_memory": {
+      const { data } = await db.from("cleo_memories").select("status, body").eq("id", p.memory_id).maybeSingle();
+      const ok = data?.status === "archived";
+      return done([{ label: "Memory archived", ok }], ok ? [{ kind: "removed", label: "Memory", before: String(data.body).slice(0, 140) }] : [], ok && before?.status === "active" ? { type: "restore_memory", id: p.memory_id } : null);
+    }
+    case "update_cleo_settings": {
+      // This card's own version (cleo_action_id), never "the newest by this person": another save in between is never taken for it.
+      const { data } = ctx.actionId
+        ? await db.from("cleo_config_versions").select("version, changes, source").eq("cleo_action_id", ctx.actionId).eq("source", "cleo").order("version", { ascending: false }).limit(1).maybeSingle()
+        : { data: null };
+      // undo restores the version right before this one (saves are one at a time), refused if anything was saved after it
+      const prev = data ? Number(data.version) - 1 : Number(before?.version ?? 0);
+      const lines = ((data?.changes ?? []) as string[]).map((c) => {
+        const [label, rest] = c.split(/:\s(.+)/);
+        const [b, a] = (rest ?? "").split(" → ");
+        return rest && a !== undefined ? { kind: "changed" as const, label, before: b, after: a } : { kind: "changed" as const, label: c };
+      });
+      return done([{ label: data ? `Saved as settings version ${data.version}` : "A new settings version", ok: !!data }], lines, data ? { type: "restore_cleo_settings", version: Number(data.version), previous: prev } : null);
     }
     case "update_meet_from_attachment": {
       const { data } = await db.from("competitions").select("*").eq("id", p.competition_id).maybeSingle();
