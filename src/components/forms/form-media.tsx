@@ -47,7 +47,9 @@ export function useMediaUrls(items: MediaItem[], enabled = true) {
       queryFn: async () => {
         const { data, error } = await supabase.storage.from(bucket).createSignedUrls(paths, SIGN_SECONDS);
         if (error) throw error;
+        // a path storage won't sign (gone, or not this caller's to read) comes back as "" so its tile says so
         const out: Record<string, string> = {};
+        for (const p of paths) out[`${bucket}:${p}`] = "";
         for (const row of data ?? []) if (row.path && row.signedUrl) out[`${bucket}:${row.path}`] = row.signedUrl;
         return out;
       },
@@ -68,14 +70,24 @@ export function useMediaUrls(items: MediaItem[], enabled = true) {
   });
   const map: Record<string, string> = {};
   for (const q of [...signed, ...resolved]) if (q.data) Object.assign(map, q.data);
+  const refFailed = new Set<string>();
+  resolved.forEach((q, i) => { if (q.isError) refFailed.add(sourceKey(refs[i].source)); });
   const pending = [...signed, ...resolved].some((q) => q.isPending && q.fetchStatus !== "idle");
-  const failed = [...signed, ...resolved].some((q) => q.isError);
+  const failed = signed.some((q) => q.isError);
   const retry = () => { for (const q of [...signed, ...resolved]) if (q.isError) void q.refetch(); };
+  /** Sign everything again (a link that ran out while the tile stayed open, or one that failed). */
+  const refresh = () => { for (const q of [...signed, ...resolved]) void q.refetch(); };
   return {
-    urlOf: (it: MediaItem): string | null => map[sourceKey(it.source)] ?? null,
+    urlOf: (it: MediaItem): string | null => map[sourceKey(it.source)] || null,
+    /** Signing settled and this file has no link: show it as couldn't-load, never a spinner. */
+    failedOf: (it: MediaItem): boolean => {
+      const k = sourceKey(it.source);
+      return map[k] === "" || refFailed.has(k);
+    },
     pending,
     failed,
     retry,
+    refresh,
   };
 }
 
@@ -115,18 +127,29 @@ export function FormMediaStrip({ items, className, compact = false }: { items: M
       )}
       <div className={cn(single ? "" : "-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none]")}>
         {items.map((it, i) => (
-          <MediaTile key={it.key} item={it} url={urls.urlOf(it)} large={single} onExpand={() => setOpenAt(i)} />
+          <MediaTile key={it.key} item={it} url={urls.urlOf(it)} unavailable={urls.failedOf(it)} onRefresh={urls.refresh} large={single} onExpand={() => setOpenAt(i)} />
         ))}
       </div>
       {openAt != null && (
-        <FormMediaGallery items={items} urlOf={urls.urlOf} index={openAt} onIndex={setOpenAt} onClose={() => setOpenAt(null)} />
+        <FormMediaGallery items={items} urlOf={urls.urlOf} failedOf={urls.failedOf} onRefresh={urls.refresh} index={openAt} onIndex={setOpenAt} onClose={() => setOpenAt(null)} />
       )}
     </div>
   );
 }
 
-function MediaTile({ item, url, large, onExpand }: { item: MediaItem; url: string | null; large: boolean; onExpand: () => void }) {
-  if (item.kind === "video") return <VideoTile item={item} url={url} large={large} onExpand={onExpand} />;
+type TileProps = { item: MediaItem; url: string | null; unavailable: boolean; onRefresh: () => void; large: boolean; onExpand: () => void };
+
+function Unavailable({ onRefresh, className }: { onRefresh: () => void; className?: string }) {
+  return (
+    <button type="button" onClick={onRefresh} className={cn("flex flex-col items-center justify-center gap-1.5 rounded-xl bg-muted px-3 text-center text-[13px] text-muted-foreground", className)} data-form-media-unavailable>
+      <RotateCcw className="h-5 w-5" /> Couldn't load · Try again
+    </button>
+  );
+}
+
+function MediaTile({ item, url, unavailable, onRefresh, large, onExpand }: TileProps) {
+  if (unavailable && !url) return <Unavailable onRefresh={onRefresh} className={large ? "min-h-[120px] w-full max-w-md" : "h-[168px] w-[132px] shrink-0"} />;
+  if (item.kind === "video") return <VideoTile item={item} url={url} unavailable={unavailable} onRefresh={onRefresh} large={large} onExpand={onExpand} />;
   const key = sourceKey(item.source);
   const tile = large ? "w-full max-w-md" : "h-[168px] w-[132px] shrink-0";
   if (item.kind === "image") {
@@ -175,7 +198,7 @@ function MediaTile({ item, url, large, onExpand }: { item: MediaItem; url: strin
   );
 }
 
-function VideoTile({ item, url, large, onExpand }: { item: MediaItem; url: string | null; large: boolean; onExpand: () => void }) {
+function VideoTile({ item, url, onRefresh, large, onExpand }: TileProps) {
   const key = sourceKey(item.source);
   const [box, near] = useNear<HTMLDivElement>();
   const ref = useRef<HTMLVideoElement>(null);
@@ -241,7 +264,7 @@ function VideoTile({ item, url, large, onExpand }: { item: MediaItem; url: strin
       ) : null}
       {(!src || (!ready && failed <= retry)) && <span className="jf-skeleton absolute inset-0 opacity-30" aria-hidden />}
       {failed > retry && (
-        <button type="button" onClick={() => setRetry((r) => r + 1)} className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-[13px] text-white/85" data-form-media-video-retry>
+        <button type="button" onClick={() => { onRefresh(); setRetry((r) => r + 1); }} className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-[13px] text-white/85" data-form-media-video-retry>
           <RotateCcw className="h-5 w-5" /> Couldn't load · Try again
         </button>
       )}
@@ -286,12 +309,16 @@ function VideoTile({ item, url, large, onExpand }: { item: MediaItem; url: strin
 export function FormMediaGallery({
   items,
   urlOf,
+  failedOf,
+  onRefresh,
   index,
   onIndex,
   onClose,
 }: {
   items: MediaItem[];
   urlOf: (it: MediaItem) => string | null;
+  failedOf?: (it: MediaItem) => boolean;
+  onRefresh?: () => void;
   index: number;
   onIndex: (i: number) => void;
   onClose: () => void;
@@ -385,7 +412,11 @@ export function FormMediaGallery({
           )}
 
           <div className="relative flex min-h-0 flex-1 items-center justify-center">
-            {!url ? (
+            {!url && failedOf?.(item) ? (
+              <button type="button" onClick={() => onRefresh?.()} className="flex flex-col items-center gap-2 text-[14px] text-white/80" data-form-media-unavailable>
+                <RotateCcw className="h-6 w-6" /> Couldn't load this file · Try again
+              </button>
+            ) : !url ? (
               <Loader2 className="h-6 w-6 animate-spin text-white/70" />
             ) : item.kind === "video" ? (
               <video

@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { NativeFormPreviewDialog } from "@/components/forms/native-form-preview";
 import { FormThumb, useFormThumbs } from "@/components/forms/form-thumb";
 import { useLibraryForms } from "@/lib/form-library.queries";
+import { isSetupSystemForm } from "@/lib/form-library";
 import { duplicateForm, getForm, upsertForm, type NfForm, type NfQuestion } from "@/lib/native-forms";
 import {
   GALLERY_CATEGORIES,
@@ -91,7 +92,7 @@ export function TemplateGallery({ open, onClose, onCreated }: { open: boolean; o
   const [preview, setPreview] = useState<FormTemplate | null>(null);
   const { data: forms = [] } = useLibraryForms(open);
   const library = forms as unknown as NfForm[];
-  const yours = useMemo(() => library.filter((f) => f.is_template && !f.archived && f.kind !== "external"), [library]);
+  const yours = useMemo(() => library.filter((f) => f.is_template && !f.archived && f.kind !== "external" && f.settings?.system_setup !== true && !isSetupSystemForm(f as any)), [library]);
   const thumbs = useFormThumbs(yours.map((f) => f.id), open && yours.length > 0);
   const groups = useMemo(() => (cat === "yours" ? [] : galleryGroups(query, cat)), [query, cat]);
   const shownYours = yours.filter((f) => !query.trim() || f.title.toLowerCase().includes(query.trim().toLowerCase()));

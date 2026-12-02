@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 const db = supabase as any;
 
 /** The review's note source on client_file_notes: the client's coach notes, tied to this response. */
+/** The link key that ties a coach note to one response (client_file_notes.quick_note_id). */
 export const formNoteSource = (submissionId: string) => `form_review:${submissionId}`;
 
 /**
@@ -183,43 +184,60 @@ function OrphanFiles({ files, known, labelOf, personName, day }: { files: NfFile
 /**
  * The coach's notes on this response: separate from what the client sent (their
  * answers are never changed by a note), kept with the client's coach notes
- * (client_file_notes, so they show on the client's profile too) and tied to the
- * response by their source.
+ * (client_file_notes, source 'client_file', so they show on the client's profile
+ * too) and tied to the response by its link key (`quick_note_id` =
+ * `form_review:<submission>`; client_file_notes.source only allows 'client_file'
+ * and 'quick_note', and the key is unique per author, so each staff member keeps
+ * one note per response that they edit).
  */
 function ReviewNotes({ submissionId, clientId, formTitle, day }: { submissionId: string; clientId: string; formTitle: string; day: string | null }) {
   const qc = useQueryClient();
+  const link = formNoteSource(submissionId);
   const key = ["form-review-notes", submissionId];
-  const { data: notes = [] } = useQuery({
+  const { data } = useQuery({
     queryKey: key,
     staleTime: 30_000,
     queryFn: async () => {
-      const { data, error } = await db
-        .from("client_file_notes")
-        .select("id, body, created_at")
-        .eq("client_id", clientId)
-        .eq("source", formNoteSource(submissionId))
-        .is("archived_at", null)
-        .order("created_at", { ascending: true });
+      const [{ data: rows, error }, { data: auth }] = await Promise.all([
+        db
+          .from("client_file_notes")
+          .select("id, body, author_id, created_at, updated_at")
+          .eq("client_id", clientId)
+          .eq("quick_note_id", link)
+          .is("archived_at", null)
+          .order("created_at", { ascending: true }),
+        supabase.auth.getUser(),
+      ]);
       if (error) throw error;
-      return (data ?? []) as Array<{ id: string; body: string; created_at: string }>;
+      return { rows: (rows ?? []) as Array<{ id: string; body: string; author_id: string; created_at: string; updated_at: string }>, me: auth.user?.id ?? null };
     },
   });
+  const notes = data?.rows ?? [];
+  const mine = notes.find((n) => n.author_id === data?.me) ?? null;
   const [text, setText] = useState("");
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const start = () => { setText(mine?.body ?? ""); setOpen(true); };
   const save = async () => {
     if (!text.trim() || saving) return;
     setSaving(true);
     try {
-      const { data: auth } = await supabase.auth.getUser();
-      const { error } = await db.from("client_file_notes").insert({
-        client_id: clientId,
-        author_id: auth.user?.id,
-        title: `${formTitle}${day ? ` · ${day}` : ""}`.slice(0, 200),
-        body: text.trim(),
-        source: formNoteSource(submissionId),
-      });
-      if (error) throw error;
+      if (mine) {
+        const { data: done, error } = await db.from("client_file_notes").update({ body: text.trim() }).eq("id", mine.id).select("id");
+        if (error) throw error;
+        if (!done?.length) throw new Error("Couldn't save the note");
+      } else {
+        const { data: auth } = await supabase.auth.getUser();
+        const { error } = await db.from("client_file_notes").insert({
+          client_id: clientId,
+          author_id: auth.user?.id,
+          title: `${formTitle}${day ? ` · ${day}` : ""}`.slice(0, 200),
+          body: text.trim(),
+          source: "client_file",
+          quick_note_id: link,
+        });
+        if (error) throw error;
+      }
       setText("");
       setOpen(false);
       void qc.invalidateQueries({ queryKey: key });
@@ -233,12 +251,14 @@ function ReviewNotes({ submissionId, clientId, formTitle, day }: { submissionId:
   };
   return (
     <div className="border-t border-border pt-3" data-review-notes>
-      {notes.map((n) => (
+      {notes.map((n) => (n.id === mine?.id && open ? null : (
         <div key={n.id} className="mb-2 rounded-lg bg-warning/10 px-3 py-2">
           <p className="whitespace-pre-wrap break-words text-[14px] leading-snug">{n.body}</p>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">Your note · {new Date(n.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</p>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            {n.id === mine?.id ? "Your note" : "Team note"} · {new Date(n.updated_at ?? n.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+          </p>
         </div>
-      ))}
+      )))}
       {open ? (
         <div className="space-y-2">
           <Textarea autoFocus value={text} onChange={(e) => setText(e.target.value)} rows={3} placeholder="Only you and your team see this. Their answers stay as they sent them." className="text-[16px]" />
@@ -248,8 +268,8 @@ function ReviewNotes({ submissionId, clientId, formTitle, day }: { submissionId:
           </div>
         </div>
       ) : (
-        <button type="button" onClick={() => setOpen(true)} className="inline-flex min-h-[40px] items-center gap-1.5 text-[14px] font-medium text-muted-foreground hover:text-foreground" data-add-review-note>
-          <StickyNote className="h-4 w-4" /> Add a private note
+        <button type="button" onClick={start} className="inline-flex min-h-[40px] items-center gap-1.5 text-[14px] font-medium text-muted-foreground hover:text-foreground" data-add-review-note>
+          <StickyNote className="h-4 w-4" /> {mine ? "Edit your note" : "Add a private note"}
         </button>
       )}
     </div>

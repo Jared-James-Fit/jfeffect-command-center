@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Plus, Search, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { SignaturePad } from "@/components/coaching-agreement/signature-pad";
@@ -74,6 +74,21 @@ export function SignatureInput({ value, readOnly, onChange }: { value: unknown; 
   const v = (value && typeof value === "object" ? value : {}) as Partial<SignatureValue>;
   const [name, setName] = useState(v.name ?? "");
   const [image, setImage] = useState<string | null>(v.image ?? null);
+  // The saved answer can arrive after this mounts (the form paints, then fills its answers):
+  // take it then, so a reopened draft shows its signature and a blur never erases it.
+  const typing = useRef(false);
+  const shownImage = useRef<string | null>(v.image ?? null);
+  const [padKey, setPadKey] = useState(0);
+  useEffect(() => {
+    if (!typing.current) setName(v.name ?? "");
+    const saved = v.image ?? null;
+    if (saved !== shownImage.current) {
+      // a drawing that came from the server (not one drawn here): the pad paints it only when it mounts
+      shownImage.current = saved;
+      setImage(saved);
+      setPadKey((k) => k + 1);
+    }
+  }, [v.name, v.image]);
   const emit = (n: string, img: string | null) => onChange(n.trim() ? { agreed: true, name: n.trim(), image: img, at: new Date().toISOString() } : null);
   if (readOnly && v.name) {
     return (
@@ -85,13 +100,14 @@ export function SignatureInput({ value, readOnly, onChange }: { value: unknown; 
   }
   return (
     <div className="space-y-2" data-signature-input>
-      <Input className={field} value={name} disabled={readOnly} placeholder="Type your full name" autoComplete="name" onChange={(e) => setName(e.target.value)} onBlur={() => emit(name, image)} />
+      <Input className={field} value={name} disabled={readOnly} placeholder="Type your full name" autoComplete="name" onFocus={() => { typing.current = true; }} onChange={(e) => setName(e.target.value)} onBlur={() => { typing.current = false; if (name.trim() !== (v.name ?? "").trim()) emit(name, image); }} />
       <SignaturePad
+        key={padKey}
         height={120}
         disabled={readOnly}
         initialDataUrl={image}
         ariaLabel="Draw your signature (optional)"
-        onChange={(d) => { setImage(d); if (name.trim()) emit(name, d); }}
+        onChange={(d) => { shownImage.current = d; setImage(d); if (name.trim()) emit(name, d); }}
       />
       <p className="text-[12px] text-muted-foreground">Typing your name signs it. Drawing is optional.</p>
     </div>

@@ -552,7 +552,9 @@ export function existingFor<T extends { form_type?: string | null; title: string
   const live = forms.filter((f) => !f.archived && f.kind !== "external");
   return (
     live.find((f) => !!m.form_type && !!f.form_type && m.form_type.includes(f.form_type)) ??
-    live.find((f) => m.lift_request === true && f.settings?.lift_request === true) ??
+    // only a real final-prep request (a lift request can be Attempt Selection, Technique Review…)
+    live.find((f) => m.lift_request === true && f.settings?.lift_request === true && f.settings?.dynamic_final_prep === true) ??
+    live.find((f) => m.lift_request === true && f.settings?.lift_request === true && /final prep/i.test(f.title)) ??
     live.find((f) => !!m.title && m.title.test(f.title)) ??
     null
   );

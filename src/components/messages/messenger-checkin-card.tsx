@@ -1703,7 +1703,7 @@ function SubmittedFormGlance({
           {planLine.tone !== "busy" && <ChevronRight className="h-4 w-4 shrink-0" />}
         </a>
       ) : rows.length === 0 ? (
-        data?.media.length ? null : <div className={cn("text-[13px]", FORM_MUTED)}>No answers were filled in.</div>
+        data?.media?.length ? null : <div className={cn("text-[13px]", FORM_MUTED)}>No answers were filled in.</div>
       ) : (
         <dl className="divide-y divide-blue-200/70 border-t border-blue-200/70 dark:divide-blue-400/15 dark:border-blue-400/15" data-card-answers>
           {rows.slice(0, ANSWERS_PREVIEW).map((r) => (
@@ -1717,7 +1717,7 @@ function SubmittedFormGlance({
           )}
         </dl>
       )}
-      {!data?.competition && !planLine && (data?.media.length ?? 0) > 0 && <FormMediaStrip items={data!.media} compact />}
+      {!data?.competition && !planLine && (data?.media?.length ?? 0) > 0 && <FormMediaStrip items={data?.media ?? []} compact />}
     </div>
   );
 }

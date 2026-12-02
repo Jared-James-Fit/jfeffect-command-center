@@ -213,6 +213,8 @@ export function AdminNativeForms({ embedded = false }: { embedded?: boolean } = 
     onSelect: (checked: boolean) => formSelection.setOne(f.id, checked),
     onEdit: () => { setEditTab(f.kind === "native" ? "questions" : "settings"); setEditing(f); },
     onSettings: () => { setEditTab("settings"); setEditing(f); },
+    // a coach can't make a form a team template (RLS: is_template stays false on their forms)
+    canTemplate: accountRole === "admin",
     onSend: () => { setEditTab("shared"); setEditing(f); },
     layout: (view === "grid" && !selecting ? "card" : "row") as "card" | "row",
     thumb: thumbs.data?.get(f.id) ?? (f.kind === "native" ? undefined : []),
@@ -508,6 +510,7 @@ function FormRow({
   onSend,
   layout = "row",
   thumb,
+  canTemplate = false,
 }: {
   form: NfForm;
   /** From nf_form_library_stats: one read for the whole list. */
@@ -528,6 +531,8 @@ function FormRow({
   layout?: "row" | "card";
   /** The first questions, for the card's preview (one read for the whole grid). */
   thumb?: ThumbQuestion[];
+  /** Admins only: "Save as template" / "Remove from templates". */
+  canTemplate?: boolean;
 }) {
   const qc = useQueryClient();
   // Only a preview loads the questions (the list's counts come from the stats).
@@ -617,11 +622,13 @@ function FormRow({
         >
           <Copy className="mr-2 h-4 w-4" /> Duplicate
         </DropdownMenuItem>
-        {native && (
+        {native && canTemplate && !systemSetup && (
           <DropdownMenuItem
             onClick={async () => {
               try {
-                await upsertForm({ id: form.id, is_template: !form.is_template } as any);
+                const { data: done, error } = await supabase.from("nf_forms").update({ is_template: !form.is_template } as any).eq("id", form.id).select("id");
+                if (error) throw error;
+                if (!done?.length) throw new Error("You can't change this form");
                 refresh();
                 toast.success(form.is_template ? "No longer a template" : "Saved as a template: it's in your template gallery");
               } catch (e: any) {

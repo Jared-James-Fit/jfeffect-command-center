@@ -1140,7 +1140,7 @@ function rememberedValue(q: NfQuestion, prev: NfAnswer): unknown {
     return prev.value_number == null ? null : { value: String(prev.value_number), unit: j.unit === "kg" ? "kg" : "lb" };
   }
   if (NF_JSON_TYPES.has(q.question_type)) return prev.value_json;
-  if (q.question_type === "number" || q.question_type === "rating") return prev.value_number;
+  if (q.question_type === "number" || q.question_type === "rating" || q.question_type === "slider") return prev.value_number;
   return prev.value_text;
 }
 

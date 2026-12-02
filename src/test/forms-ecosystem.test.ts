@@ -218,4 +218,25 @@ describe("wiring", () => {
   it("puts the Final Prep lift review on the athlete's competition file", () => {
     expect(read("src/components/competition/competition-tab.tsx")).toContain("<CompetitionPrepLifts");
   });
+  it("final prep matches only a real final-prep request, never another lift request", () => {
+    const prep = FORM_TEMPLATES.find((t) => t.key === "final_prep_lifts")!;
+    const forms = [
+      { id: "a", title: "Attempt Selection", settings: { lift_request: true } },
+      { id: "f", title: "Final Prep Lift Review", settings: { lift_request: true } },
+    ];
+    expect(existingFor(prep, forms)?.id).toBe("f");
+    expect(existingFor(prep, [forms[0]])).toBeNull();
+  });
+  it("keeps review notes within client_file_notes' allowed sources and a saved slider remembered", () => {
+    const notes = read("src/components/forms/response-answers.tsx");
+    expect(notes).toContain('source: "client_file"');
+    expect(notes).toContain("quick_note_id: link");
+    expect(read("src/components/forms/client-form-renderer.tsx")).toMatch(/"rating" \|\| q\.question_type === "slider"\) return prev\.value_number/);
+  });
+  it("never reads media off an old cached chat card and never spins on a file it can't sign", () => {
+    expect(read("src/components/messages/messenger-checkin-card.tsx")).not.toMatch(/data\?\.media\.length/);
+    const media = read("src/components/forms/form-media.tsx");
+    expect(media).toContain("failedOf");
+    expect(read("src/components/forms/prep-lift-review.tsx")).toContain("createSignedUrl(data[column], 60 * 60)");
+  });
 });

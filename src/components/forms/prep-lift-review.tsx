@@ -51,7 +51,7 @@ async function openClip(clip: Clip, clientId: string) {
   query = set ? query.is("deleted_at", null) : query.neq("status", "Archived");
   const { data, error } = await query.maybeSingle();
   if (error || !data?.[column]) throw new Error("Video unavailable");
-  const result = await supabase.storage.from(set ? "message-attachments" : "lift-videos").createSignedUrl(data[column], 600);
+  const result = await supabase.storage.from(set ? "message-attachments" : "lift-videos").createSignedUrl(data[column], 60 * 60);
   if (result.error || !result.data?.signedUrl) throw new Error("Could not open video");
   return result.data.signedUrl;
 }
