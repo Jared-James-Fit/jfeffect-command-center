@@ -43,7 +43,7 @@ export type ConcernReason = "safety" | "recovery" | "timeline" | "results" | "ad
 export type ConcernSeverity = "urgent" | "significant";
 
 /** A specific issue an engine flags in a category (an allergen on the plan, pain loaded, loads heavier than written…). */
-export type CategoryConcern = { text: string; severity: ConcernSeverity; reason: ConcernReason };
+export type CategoryConcern = { text: string; severity: ConcernSeverity; reason: ConcernReason; id?: string; detail?: string; ask?: string };
 
 export type QualityCategory = {
   key: string;
@@ -98,6 +98,8 @@ export type QualityVerdict = {
 /** Something that needs the coach whatever the overall score says. */
 export type QualityConcern = {
   key: string;
+  detail?: string;
+  ask?: string;
   /** The category it's in (null: plan-wide, like recovery slipping or adherence). */
   category: string | null;
   label: string;
@@ -132,7 +134,30 @@ export type QualityChange = { summary: string; size: "minor" | "substantial"; on
 /** Something one of the client's other plans means for this one (cardio against lifting recovery…). */
 export type QualityConnection = { domain: QualityDomain; text: string };
 
+export type QualityApplyReview = {
+  before: number | null;
+  after: number | null;
+  checked: boolean;
+  remaining: Array<{ key: string; text: string }>;
+  noLongerFlagged: Array<{ key: string; text: string }>;
+  newFlags: Array<{ key: string; text: string }>;
+};
+
+/** An observed design check, not evidence that pain or recovery has resolved. */
+export function compareQualityAfterApply(before: QualityScore | null, after: QualityScore | null, verified: boolean): QualityApplyReview {
+  const checked = verified && !!before && !!after && before.score != null && after.score != null && !after.missing.some(m => !before.missing.includes(m));
+  const old = before?.concerns ?? [];
+  const current = after?.concerns ?? [];
+  const compact = (c: QualityConcern) => ({ key: c.key, text: c.text });
+  return { before: before?.score ?? null, after: after?.score ?? null, checked,
+    remaining: checked ? current.filter(c => old.some(o => o.key === c.key)).map(compact) : [],
+    noLongerFlagged: checked ? old.filter(c => !current.some(o => o.key === c.key)).map(compact) : [],
+    newFlags: checked ? current.filter(c => !old.some(o => o.key === c.key)).map(compact) : [] };
+}
+
 export type QualityScore = {
+  /** Last observed verified edit; historical, never substitutes for the live check. */
+  recentApply?: QualityApplyReview | null;
   /** 0–100, null when there isn't enough to score. */
   score: number | null;
   band: "strong" | "good" | "fair" | "weak" | null;
@@ -376,7 +401,7 @@ export function concernsOf(
 ): QualityConcern[] {
   const out: QualityConcern[] = [];
   for (const c of categories) {
-    const own = (c.concerns ?? []).map((x, i) => ({ key: `${c.key}:${i}`, category: c.key, label: c.label, text: noStop(x.text), severity: x.severity, reason: x.reason }));
+    const own = (c.concerns ?? []).map((x, i) => ({ key: x.id ?? `${c.key}:${i}`, category: c.key, label: c.label, text: noStop(x.text), severity: x.severity, reason: x.reason, ...(x.detail ? { detail: x.detail } : {}), ...(x.ask ? { ask: x.ask } : {}) }));
     out.push(...own);
     if (own.length || c.score == null) continue;
     const why = c.notes[0] ? `: ${lower(noStop(c.notes[0]))}` : "";
