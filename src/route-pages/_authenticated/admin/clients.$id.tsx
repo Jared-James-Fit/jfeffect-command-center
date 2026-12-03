@@ -933,6 +933,13 @@ export function ClientProfileWorkspace({
               {/* A check-in response is written from Check-in conversations, just below. */}
               <Button asChild variant="outline" size="sm"><Link to="/admin/forms" search={{ tab: "builder" } as any}>Form library</Link></Button>
             </div>
+            <IntakeAnswersBigButton
+              clientId={id}
+              clientName={form.full_name ?? null}
+              completedOnly
+              label="View completed form responses"
+              subtitle="In-app forms and intake responses on this client’s record"
+            />
             <ClientFormsOverview clientId={id} onOpenSetup={key=>setTab(key==="setup_goals"?"goals-setup":"competition")} firstName={(form as any).preferred_name || (form as any).first_name || String((form as any).full_name ?? "").split(" ")[0] || null} />
             <details className="rounded-xl border border-border px-3 py-2">
               <summary className="cursor-pointer text-[13px] font-semibold">Which forms they can open</summary>

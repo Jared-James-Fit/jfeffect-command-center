@@ -315,7 +315,7 @@ export async function runPlan(
         previous = await loadPreviousPlan(sb, sub, qas).catch(() => null);
         if (previous) await sb.from("nutrition_ai_plans").update({ previous_plan: previous }).eq("submission_id", submissionId);
       }
-      const [coach, basics, history, program, cardioRows, trainingDays, athlete, food, meet, weight] = await Promise.all([
+      const [coach, basics, history, program, cardioRows, trainingDays, athlete, food, meet, weight, forms] = await Promise.all([
         coachSettings(sb, sub.client_id),
         loadClientBasics(sb, sub.client_id),
         // Never let a history lookup block the plan.
@@ -334,6 +334,7 @@ export async function runPlan(
         loadMeetInfo(sb, sub.client_id),
         // the weight-management read (trajectory, the goal's pace, cardio, water, digestion), never blocking the plan
         loadWeightText(sb, sub.client_id),
+        import("@/lib/client-intel/form-context.server").then((m) => m.completedFormContextText(sb, sub.client_id, { focus: "nutrition", primarySubmissionId: submissionId })).catch(() => null),
       ]);
       const selected = phaseOverride ?? coach.phase;
       const workoutMeals = workoutMealsOverride ?? coach.workoutMeals ?? "auto";
@@ -353,7 +354,7 @@ export async function runPlan(
         flags: food.flags,
       });
       progress.targetsPrompt = targetsUserPrompt(basics, qas, selected, programContextText(program, { readout: false }), previousPlanText(previous), currentCardioText(cardioRows, { trainingDays }), {
-        athlete: [athlete?.text, weight].filter(Boolean).join("\n\n") || null,
+        athlete: [athlete?.text, weight, forms].filter(Boolean).join("\n\n") || null,
         safety: safetyNotes([...qas, ...healthQAs(food.health)]),
         foodNotes: food.text,
         supplements: supplementsForAi(adviseSupplements(supplementIn)),

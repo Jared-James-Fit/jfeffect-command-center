@@ -413,7 +413,7 @@ describe("one signature strip on every management tab", () => {
   });
 
   it("the training Cleo reads the client's cardio and nutrition too", () => {
-    expect(read("src/lib/program-ai/worker.server.ts")).toMatch(/otherPlansForTraining\(admin, athleteId\)/);
+    expect(read("src/lib/program-ai/worker.server.ts")).toContain("otherPlansForTraining(admin, athleteId, { includeForms: !internal })");
     expect(read("src/lib/program-ai/prompts.ts")).toMatch(/THEIR OTHER PLANS/);
   });
 });

@@ -474,6 +474,10 @@ export async function runPipelineStage(admin: Db, job: any): Promise<"next" | "d
       models: { strategy: routes.strategy.models[0], construct: routes.construct.models[0], repair: routes.repair.models[0], review: routes.review.models[0] },
       scale: briefScale(brief.chars),
     };
+    const [life, forms] = await Promise.all([
+      import("@/lib/client-context/load.server").then((m) => m.clientContextText(admin, job.client_id, "client_facing")).catch(() => null),
+      import("@/lib/client-intel/form-context.server").then((m) => m.completedFormContextText(admin, job.client_id, { focus: "training" })).catch(() => null),
+    ]);
     const context = {
       version: 2,
       prompt_version: PIPELINE_PROMPT_VERSION,
@@ -489,9 +493,9 @@ export async function runPipelineStage(admin: Db, job: any): Promise<"next" | "d
       redistribution: red,
       brief: { sections: brief.sections, warnings: brief.warnings, chars: brief.chars, est_tokens: brief.estTokens },
       // their work & lifestyle (client-facing profile only: the program's notes reach the athlete)
-      brief_text: [brief.text, await import("@/lib/client-context/load.server").then((m) => m.clientContextText(admin, job.client_id, "client_facing")).catch(() => null)].filter(Boolean).join("\n\n"),
+      brief_text: [brief.text, life, forms].filter(Boolean).join("\n\n"),
       construct_brief: { sections: compact.sections, chars: compact.chars, est_tokens: compact.estTokens, left_out: CONSTRUCT_EXCLUDE },
-      construct_brief_text: compact.text,
+      construct_brief_text: [compact.text, forms].filter(Boolean).join("\n\n"),
       sources: {
         blocks: intel.history.blocks.length,
         workouts: intel.history.days.length,
