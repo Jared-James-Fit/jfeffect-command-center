@@ -312,8 +312,8 @@ export function RecoveryPerformanceSection({
   const { big, status } = scoreWords(recovery);
 
   return (
-    <section className="space-y-2 rounded-2xl border border-border bg-card p-3 sm:p-4" aria-labelledby="recovery-performance-title" data-recovery-performance={loading ? "loading" : ""}>
-      <div className="flex items-center justify-between gap-2">
+    <section className="space-y-2 rounded-2xl border border-border bg-card px-3 pb-2 pt-1 sm:px-4" aria-labelledby="recovery-performance-title" data-recovery-performance={loading ? "loading" : ""}>
+      <div className="-mb-1 flex items-center justify-between gap-2">
         <h2 id="recovery-performance-title" className="min-w-0 text-[15px] font-semibold">Body analytics</h2>
         <Link to={analyticsTo as any} className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" data-view-analytics>
           Full analytics <ChevronRight className="h-3.5 w-3.5" aria-hidden />
