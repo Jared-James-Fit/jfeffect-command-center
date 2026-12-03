@@ -1054,8 +1054,8 @@ export function estimateRead(frames: Frame[], opts: EstimateOptions): EstimateRe
     if (offsets) {
       a.quality.notes.push("camera_stabilized");
       // Kinematics use the background reference. Draw the track over the original video.
-      const original = (v: number | null, offset: number, extent: number) =>
-        v == null ? v : Math.round((v + offset / extent) * 10000) / 10000;
+      const original = (v: number, offset: number, extent: number) =>
+        Math.round((v + offset / extent) * 10000) / 10000;
       a.series.x = a.series.x.map((x, i) => original(x, offsets[i].dx, frames[0].w));
       a.series.y = a.series.y.map((y, i) => original(y, offsets[i].dy, frames[0].h));
       for (const rep of a.reps) {
