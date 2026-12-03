@@ -72,7 +72,6 @@ function ReactorsSheetBody({ postId, onClose, onOpenAuthor, title = "Likes" }: R
           {rows?.map((r) => {
             const other = r.emoji && r.emoji !== REACTION.key ? reactionEmoji(r.emoji) : null;
             const open = onOpenAuthor && !r.is_me ? () => (onClose(), onOpenAuthor(r.author)) : undefined;
-            const sub = r.author.username ? `@${r.author.username}` : r.author.title;
             return (
               <div key={r.author.user_id} className="flex w-full items-center gap-2 rounded-xl pr-3" data-reactor-row>
                 {/* another reaction sits on the photo (a ❤️ is the like itself), so it lines up whatever the Follow button says;
@@ -91,7 +90,6 @@ function ReactorsSheetBody({ postId, onClose, onOpenAuthor, title = "Likes" }: R
                       <span className="truncate">{r.is_me ? "You" : r.author.name}</span>
                       <NameMarks person={r.author as any} userId={r.author.user_id} />
                     </span>
-                    {sub && <span className="block truncate text-[13px] text-muted-foreground">{sub}</span>}
                   </span>
                 </button>
                 {/* Instagram's likes list: follow people right from it */}

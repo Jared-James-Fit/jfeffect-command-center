@@ -53,7 +53,7 @@ describe("Activity shows your own like", () => {
   });
   it("names you as you, with no Follow button, and refreshes after a like", async () => {
     const { activityNote } = await import("@/lib/community");
-    expect(activityNote({ user_id: "a", name: "Jared", avatar_url: null, is_coach: true, username: "jared", reaction: "heart", is_me: true })).toBe("@jared · You");
+    expect(activityNote({ user_id: "a", name: "Jared", avatar_url: null, is_coach: true, username: "jared", reaction: "heart", is_me: true })).toBe("You");
     expect(readFileSync("src/components/community/post-activity.tsx", "utf8")).toContain("{follow && !p.is_me && <FollowIfNot p={p} />}");
     expect(queries).toContain('queryKey: ["community-post-activity", post.id]');
   });

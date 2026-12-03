@@ -102,7 +102,7 @@ function SearchResults({ term, onOpen }: { term: string; onOpen: (a: CommunityAu
     return (
       <div className="px-6 py-10 text-center" data-discover-empty>
         <div className="text-[15px] font-bold">No one called “{term}”</div>
-        <p className="mt-1 text-[13px] text-muted-foreground">Try a first name or their @username.</p>
+        <p className="mt-1 text-[13px] text-muted-foreground">Try their full name or @username.</p>
       </div>
     );
   }
