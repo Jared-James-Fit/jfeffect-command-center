@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { FullScreenPage, useFullScreenLayer } from "@/components/full-screen-page";
 import { DeferRender } from "@/components/defer-render";
+import { RecoveryLogActions } from "@/components/workouts/recovery-log-actions";
 import { TrainingPlanPage } from "@/components/workouts/training-plan-page";
 import type { PlanEntry } from "@/lib/workouts/training-plan";
 import { supabase } from "@/integrations/supabase/client";
@@ -364,6 +365,18 @@ export function WorkoutsExperience({
     setMountedLogs((current) => ({ ...current, [kind]: true }));
     setLogOpen(kind);
   };
+  const showBodyAnalytics = mode === "self" && !noProgram && !isLoading && dayItems.length > 0;
+  const logActions = {
+    onLogActivity: ownLogs ? () => openLog("activity") : undefined,
+    onReportSymptom: ownLogs ? () => openLog("symptom") : undefined,
+  };
+  // Logging stays usable while the deferred analytics module loads.
+  const recoveryFallback = (
+    <div className="space-y-2 rounded-2xl border border-border bg-card p-3 sm:p-4">
+      <RecoveryLogActions {...logActions} />
+      <div className="h-[320px] rounded-xl bg-muted/30 jf-skeleton" aria-hidden />
+    </div>
+  );
   const { prefs: calendarPrefs, setPrefs: setCalendarPrefs } = useCalendarPrefs({
     local: mode === "coach" || !!pov.viewAsClientId,
   });
@@ -625,27 +638,20 @@ export function WorkoutsExperience({
             )}
         </div>
 
-        {ownLogs && (
-          <div className="flex flex-wrap gap-x-2">
-            <button type="button" className="min-h-11 px-2 text-sm font-medium text-muted-foreground" onClick={() => openLog("activity")}>+ Log activity</button>
-            {(noProgram || dayItems.length === 0) && (
-              <button type="button" className="min-h-11 px-2 text-sm font-medium text-muted-foreground" onClick={() => openLog("symptom")}>+ Report symptom</button>
-            )}
-          </div>
-        )}
+        {ownLogs && !showBodyAnalytics && <RecoveryLogActions {...logActions} />}
 
         {/* How recovered for today's workout, and am I progressing: one section (it replaced the
             readiness row and the Performance card), loaded once it's near the screen. */}
-        {mode === "self" && !noProgram && !isLoading && dayItems.length > 0 && (
+        {showBodyAnalytics && (
           <DeferRender placeholderHeight="h-[208px]">
-            <Suspense fallback={<div className="h-[208px] rounded-2xl bg-muted/30 jf-skeleton" aria-hidden />}>
+            <Suspense fallback={recoveryFallback}>
               <RecoveryPerformanceSection
                 clientId={clientId}
                 accountUnit={(client as any)?.preferred_weight_unit === "kg" ? "kg" : "lb"}
                 dayIds={todayDayIds}
                 week={weekProgress}
                 onOpenRecovery={() => openLayer("recovery")}
-                onReportSymptom={ownLogs ? () => openLog("symptom") : undefined}
+                {...logActions}
                 timezone={client?.timezone ?? "America/Winnipeg"}
               />
             </Suspense>
@@ -2119,3 +2125,4 @@ export function BackToToday({ selectedDate, onSelectDate }: { selectedDate: Date
     </button>
   );
 }
+

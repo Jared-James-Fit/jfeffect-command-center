@@ -39,6 +39,7 @@ import { resultsToLoadSets } from "@/lib/analytics/training-load.queries";
 import { buildMuscleRead } from "@/lib/analytics/muscle-read";
 import { InfoTip } from "@/components/analytics/info-tip";
 import { MuscleActivityContributions } from "@/components/analytics/muscle-activity-contributions";
+import { RecoveryLogActions } from "@/components/workouts/recovery-log-actions";
 import { BodyView, MuscleMap, useDark, useSupportCredit } from "@/components/analytics/muscle-map";
 import { MARK_COLORS, type BodyMark } from "@/lib/body3d/paint";
 import { classLabel } from "@/lib/pain/symptoms";
@@ -278,6 +279,7 @@ export function RecoveryPerformanceSection({
   clientId,
   dayIds,
   onOpenRecovery,
+  onLogActivity,
   onReportSymptom,
   timezone,
   analyticsTo = "/portal/workouts/analytics",
@@ -289,6 +291,7 @@ export function RecoveryPerformanceSection({
   /** this week's (Mon–Sun) planned workouts and how many are done */
   week: { planned: number; done: number } | null;
   onOpenRecovery: () => void;
+  onLogActivity?: () => void;
   onReportSymptom?: () => void;
   timezone?: string | null;
   analyticsTo?: string;
@@ -305,20 +308,19 @@ export function RecoveryPerformanceSection({
     return buildMuscleRead({ muscles: load.muscles, sets, weeks: 1, partial: false, profile: "general", start, end: today, today, coached: false, supportCredit: credit });
   }, [results, start, today, credit]);
 
-  if (loading) return <div className="h-[320px] rounded-2xl bg-muted/30 jf-skeleton" aria-hidden data-recovery-performance="loading" />;
   // Keep the body map reachable for clients with duration-only regional training.
   const { big, status } = scoreWords(recovery);
 
   return (
-    <section className="rounded-2xl border border-border bg-card p-3 sm:p-4" aria-labelledby="recovery-performance-title" data-recovery-performance>
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <h2 id="recovery-performance-title" className="text-[15px] font-semibold">Body analytics</h2>
-        {onReportSymptom && <button type="button" onClick={onReportSymptom} className="ml-auto min-h-11 text-left text-xs font-medium text-muted-foreground">+ Report symptom</button>}
-        <Link to={analyticsTo as any} className="inline-flex min-h-11 shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground" data-view-analytics>
+    <section className="space-y-2 rounded-2xl border border-border bg-card p-3 sm:p-4" aria-labelledby="recovery-performance-title" data-recovery-performance={loading ? "loading" : ""}>
+      <div className="flex items-center justify-between gap-2">
+        <h2 id="recovery-performance-title" className="min-w-0 text-[15px] font-semibold">Body analytics</h2>
+        <Link to={analyticsTo as any} className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" data-view-analytics>
           Full analytics <ChevronRight className="h-3.5 w-3.5" aria-hidden />
         </Link>
       </div>
-      <MuscleMap
+      <RecoveryLogActions onLogActivity={onLogActivity} onReportSymptom={onReportSymptom} />
+      {loading ? <div className="h-[320px] rounded-xl bg-muted/30 jf-skeleton" aria-hidden /> : <MuscleMap
         compact read={read} coached={false} credit={credit}
         regionalResults={results ?? []} regionalClientId={clientId} start={start} end={today}
         recoveryMap={{ active: recovering, onToggle: setRecovering, data: recovery, loading, colorOf, marks }}
@@ -333,7 +335,7 @@ export function RecoveryPerformanceSection({
             {recovery.score != null && recovery.confidence === "low" && <span className="text-xs text-muted-foreground">Limited data</span>}
           </button>
         }
-      />
+      />}
     </section>
   );
 }
@@ -550,3 +552,4 @@ function Fact({ label, value }: { label: string; value: string }) {
     </div>
   );
 }
+

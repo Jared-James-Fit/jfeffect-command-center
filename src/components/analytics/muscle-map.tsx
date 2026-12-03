@@ -278,13 +278,13 @@ export function MuscleMap({
   return (
     <div data-muscle-map data-muscle-mode={symptomMode?"symptoms":recovering?"recovery":mode} className="space-y-2">
       {recoveryMap&&<>
-        <div className="flex items-center gap-2">
-          <button type="button" className="flex min-h-14 flex-1 items-center gap-3 rounded-xl bg-muted/40 px-3 text-left" onClick={()=>symptomMode?setHistoryOpen(true):setReadinessOpen(true)} data-recovery-open>
-            <span className="text-2xl font-semibold tabular-nums">{symptomMode?reports.length:recovering?recovery?.score??"–":read.rows.filter(r=>r.period.total>0).length}{recovering&&!symptomMode&&<span className="text-xs text-muted-foreground"> /100</span>}</span>
+        <div className="flex items-center rounded-xl bg-muted/30">
+          <button type="button" className="flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={()=>symptomMode?setHistoryOpen(true):setReadinessOpen(true)} data-recovery-open>
+            <span className="shrink-0 text-2xl font-semibold tabular-nums">{symptomMode?reports.length:recovering?recovery?.score??"–":read.rows.filter(r=>r.period.total>0).length}{recovering&&!symptomMode&&<span className="text-xs text-muted-foreground"> /100</span>}</span>
             <span className="min-w-0 flex-1"><span className="block text-sm font-medium">{symptomMode?"Recent body reports":recovering?"Estimated readiness":"Muscles trained"}</span><span className="block truncate text-xs text-muted-foreground">{symptomMode?"Pain, soreness & tightness · 21 days":!recovering?(start&&end?shortRange(start,end):"Selected training period"):recoveryMap.loading?"Loading…":recovery?.score==null?"Insufficient recent data":recovery.status+(priorities.length?" · "+priorities.length+" priorities":"")}</span></span>
-            <ChevronRight className="h-4 w-4 text-muted-foreground"/>
+            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
           </button>
-          {regionalClientId&&<button type="button" className="grid size-11 shrink-0 place-items-center rounded-xl bg-muted/40" aria-label="Report history" onClick={()=>setHistoryOpen(true)}><History className="h-5 w-5"/></button>}
+          {regionalClientId&&<button type="button" className="mr-1 grid size-11 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label="Report history" title="Report history" onClick={()=>setHistoryOpen(true)}><History className="h-4 w-4" aria-hidden /></button>}
         </div>
         <Segmented value={symptomMode?"symptoms":recovering?"recovery":"training"} onChange={switchMode} options={[{key:"recovery",label:"Recovery"},{key:"training",label:"Volume"},{key:"symptoms",label:"Pain"}]} label="Body map view" />
         <Sheet open={readinessOpen} onOpenChange={setReadinessOpen}><SheetContent side="bottom" swipeToClose className="max-h-[80dvh] overflow-y-auto rounded-t-2xl p-5">
@@ -907,10 +907,72 @@ export function BodyView({
     animateTo({ yaw: snapYaw(v, r.cam.yaw), pitch: 0 });
   };
 
+  const viewerControlClass = "grid size-11 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground data-[state=open]:bg-muted/60 data-[state=open]:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
   if (mode3d === "2d")
     return <div><Body2D colorOf={colorOf} picked={picked} onPick={onPick} dark={dark} still={preview} marks={marks} onMarkPick={onMarkPick} onRegionPick={onRegionPick} emphasizeMarks={emphasizeMarks} preferMuscles={preferMuscles} pulseMark={!preview&&!pulsePaused&&!reduced?pulseMark:null} />{!preview&&(onRegionPick||onList)&&<div className="flex justify-center gap-2"><Popover><PopoverTrigger asChild><button type="button" className="min-h-11 rounded-lg bg-muted/40 px-3 text-sm" aria-label="Navigate anatomy"><PersonStanding className="inline h-4 w-4"/> Regions</button></PopoverTrigger><PopoverContent className="w-44 p-2">{onRegionPick&&REGIONS.map(r=><button type="button" key={r.key} className="min-h-11 w-full text-left text-sm" onClick={()=>onRegionPick(r.key)}>{r.label}</button>)}{onList&&<button type="button" className="min-h-11 w-full text-left text-sm" onClick={onList}>Muscle list</button>}</PopoverContent></Popover></div>}</div>;
   return (
     <div className={cn("relative",expanded&&"fixed inset-0 z-50 flex flex-col justify-center bg-background p-4")} data-body3d={mode3d} data-body-preview={preview ? "" : undefined}>
+      {!preview && focusAreas && (
+        <div className="mb-1 flex justify-end">
+          <div className="inline-flex items-center gap-0.5 rounded-xl bg-muted/30 p-0.5" role="group" aria-label="Body viewer controls" data-body-viewer-tools>
+            <Popover>
+              <PopoverTrigger asChild>
+                <button type="button" aria-label="Navigate anatomy" title="Navigate anatomy" className={viewerControlClass}>
+                  <PersonStanding className="h-4 w-4" aria-hidden />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-44 p-2" data-body-focus>
+                {(Object.keys(FOCUS_CAM) as BodyFocus[]).map(f => (
+                  <button key={f} type="button" onClick={() => focusOn(f)} aria-pressed={focus === f} data-body-focus-area={f} className="flex min-h-11 w-full items-center rounded-lg px-3 text-sm hover:bg-muted">
+                    {FOCUS_LABEL[f]}
+                  </button>
+                ))}
+              </PopoverContent>
+            </Popover>
+            <Popover>
+              <PopoverTrigger asChild>
+                <button type="button" aria-label="Rotate body" title="Rotate body" className={viewerControlClass}>
+                  <Rotate3D className="h-4 w-4" aria-hidden />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-36 p-2">
+                {(["front", "side", "back"] as const).map(v => (
+                  <button key={v} type="button" className="min-h-11 w-full rounded-lg px-3 text-left text-sm capitalize hover:bg-muted" aria-pressed={snap === v} onClick={() => turnTo(v)}>
+                    {v}{snap === v && <Check className="ml-2 inline h-3.5 w-3.5" aria-hidden />}
+                  </button>
+                ))}
+              </PopoverContent>
+            </Popover>
+            <Popover>
+              <PopoverTrigger asChild>
+                <button type="button" aria-label="Viewer tools" title="Viewer tools" className={viewerControlClass}>
+                  <SlidersHorizontal className="h-4 w-4" aria-hidden />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-56 p-2">
+                <div className="px-3 py-1 text-xs text-muted-foreground">Drag mode</div>
+                {(["auto", "pan"] as const).map(m => (
+                  <button key={m} type="button" aria-pressed={dragMode === m} className="flex min-h-11 w-full items-center justify-between rounded-lg px-3 text-left text-sm hover:bg-muted" onClick={() => { endGesture(); setDragMode(m); }}>
+                    {m === "auto" ? "Rotate" : "Move body"}{dragMode === m && <Check className="h-4 w-4" aria-hidden />}
+                  </button>
+                ))}
+                <p className="px-3 py-2 text-xs text-muted-foreground">Drag to rotate at any zoom. Pinch to zoom; two fingers to move. Scroll outside the body.</p>
+                <button type="button" className="min-h-11 w-full px-3 text-left text-sm" onClick={reset}>Reset view</button>
+                {onList && <button type="button" className="min-h-11 w-full px-3 text-left text-sm" onClick={() => { setExpanded(false); onList(); }}>Muscle list</button>}
+              </PopoverContent>
+            </Popover>
+            <button type="button" aria-label={expanded ? "Close fullscreen" : "Expand body viewer"} title={expanded ? "Close fullscreen" : "Expand body viewer"} className={viewerControlClass} onClick={() => setExpanded(v => !v)}>
+              {expanded ? <Minimize2 className="h-4 w-4" aria-hidden /> : <Maximize2 className="h-4 w-4" aria-hidden />}
+            </button>
+            {zoomed && (
+              <button type="button" aria-label="Reset view" title="Reset view" className={viewerControlClass} onClick={reset}>
+                <RotateCcw className="h-4 w-4" aria-hidden />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       <div
         ref={boxRef}
         className={cn(
@@ -952,15 +1014,6 @@ export function BodyView({
           <div className="absolute inset-0 jf-skeleton rounded-2xl bg-muted/40" aria-hidden />
         )}
       </div>
-      {!preview && focusAreas && <div className="absolute inset-x-2 top-2 flex items-start justify-between pointer-events-none">
-        <Popover><PopoverTrigger asChild><button type="button" aria-label="Navigate anatomy" className="pointer-events-auto grid size-11 place-items-center rounded-xl bg-background/90 shadow-sm"><PersonStanding className="h-5 w-5"/></button></PopoverTrigger><PopoverContent align="start" className="w-44 p-2" data-body-focus>{(Object.keys(FOCUS_CAM) as BodyFocus[]).map(f=><button key={f} type="button" onClick={()=>focusOn(f)} aria-pressed={focus===f} data-body-focus-area={f} className="flex min-h-11 w-full items-center rounded-lg px-3 text-sm hover:bg-muted">{FOCUS_LABEL[f]}</button>)}</PopoverContent></Popover>
-        <div className="pointer-events-auto flex flex-col gap-2">
-          <Popover><PopoverTrigger asChild><button type="button" aria-label="Rotate body" className="grid size-11 place-items-center rounded-xl bg-background/90 shadow-sm"><Rotate3D className="h-5 w-5"/></button></PopoverTrigger><PopoverContent align="end" className="w-36 p-2">{(["front","side","back"] as const).map(v=><button key={v} type="button" className="min-h-11 w-full rounded-lg px-3 text-left text-sm capitalize hover:bg-muted" aria-pressed={snap===v} onClick={()=>turnTo(v)}>{v}{snap===v&&<Check className="ml-2 inline h-3.5 w-3.5"/>}</button>)}</PopoverContent></Popover>
-          <Popover><PopoverTrigger asChild><button type="button" aria-label="Viewer tools" className="grid size-11 place-items-center rounded-xl bg-background/90 shadow-sm"><SlidersHorizontal className="h-5 w-5"/></button></PopoverTrigger><PopoverContent align="end" className="w-56 p-2"><div className="px-3 py-1 text-xs text-muted-foreground">Drag mode</div>{(["auto","pan"] as const).map(m=><button key={m} type="button" aria-pressed={dragMode===m} className="flex min-h-11 w-full items-center justify-between rounded-lg px-3 text-left text-sm hover:bg-muted" onClick={()=>{endGesture();setDragMode(m);}}>{m==="auto"?"Rotate":"Move body"}{dragMode===m&&<Check className="h-4 w-4"/>}</button>)}<p className="px-3 py-2 text-xs text-muted-foreground">Drag to rotate at any zoom. Pinch to zoom; two fingers to move. Scroll outside the body.</p><button type="button" className="min-h-11 w-full px-3 text-left text-sm" onClick={reset}>Reset view</button>{onList&&<button type="button" className="min-h-11 w-full px-3 text-left text-sm" onClick={()=>{setExpanded(false);onList();}}>Muscle list</button>}</PopoverContent></Popover>
-          <button type="button" aria-label={expanded?"Close fullscreen":"Expand body viewer"} className="grid size-11 place-items-center rounded-xl bg-background/90 shadow-sm" onClick={()=>setExpanded(v=>!v)}>{expanded?<Minimize2 className="h-5 w-5"/>:<Maximize2 className="h-5 w-5"/>}</button>
-          {zoomed&&<button type="button" aria-label="Reset view" className="grid size-11 place-items-center rounded-xl bg-background/90 shadow-sm" onClick={reset}><RotateCcw className="h-5 w-5"/></button>}
-        </div>
-      </div>}
       {!preview && !focusAreas && (!compactControls || zoomed || onList) && (
       <div className="mt-2 flex items-center justify-center gap-2">
         {!compactControls && (
@@ -1344,3 +1397,4 @@ function MuscleList({
     </div>
   );
 }
+
