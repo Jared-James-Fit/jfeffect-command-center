@@ -63,12 +63,12 @@ describe("the inbox explains itself", () => {
     expect(page).not.toContain("filterHelp(filter, newChats)}");
   });
 
-  it("the Inbox line and chip carry the badge's number", () => {
+  it("the Unread chip counts the selected inbox", () => {
     expect(inboxHelp(0)).toBe("No new messages. Every chat is here, newest first.");
     expect(inboxHelp(1)).toBe("1 chat has a new message (the blue dot). Every chat is here, newest first.");
     expect(inboxHelp(3)).toBe("3 chats have new messages (the blue dot). Every chat is here, newest first.");
-    // the Unread chip: chats with a new message + group chats with something new, the badge's number
-    expect(page).toContain("unread={newChats + unreadGroups}");
+    expect(page).toContain("unread={newChats}");
+    expect(page).toContain("(showWork ? workUnread : 0) + (showPersonal ? personalCount : 0)");
     expect(read("src/components/messages/inbox-chips.tsx")).toContain('tone === "unread" ? cn(UNREAD_DOT, "text-white")');
   });
 

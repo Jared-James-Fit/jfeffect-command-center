@@ -140,11 +140,14 @@ export function CompetitionsCard() {
 export function CompetitionsInboxRow() {
   const navigate = useNavigate();
   const { view } = useCompetitionOverview();
-  const top = view?.items.find((i) => i.kind !== "meet_day" && i.kind !== "call") ?? null;
+  const items = view?.items.filter((i) => i.kind !== "meet_day" && i.kind !== "call") ?? [];
+  const top = items.find((i) => i.urgent) ?? items[0];
   if (!view || !top) return null;
   return (
     <ChatListRow
       data-competitions-row
+      data-workspace-row
+      data-workspace-urgent={top.urgent || undefined}
       avatar={
         <span
           className="flex shrink-0 items-center justify-center"
