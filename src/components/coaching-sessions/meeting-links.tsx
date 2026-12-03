@@ -13,6 +13,10 @@ import { cn } from "@/lib/utils";
 
 export type MeetingFormCount = { linked: number; answered: number; updates: number };
 
+// The generated types can lag this table's migration; read it untyped.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type UntypedDb = { from: (t: string) => any };
+
 /** Under the client's meetings key, so anything that refreshes their meetings refreshes this too. */
 export const meetingFormCountsKey = (clientId: string) =>
   ["coaching-meetings", clientId, "form-counts"] as const;
@@ -23,7 +27,7 @@ export function useMeetingFormCounts(clientId: string) {
     queryKey: meetingFormCountsKey(clientId),
     staleTime: 60_000,
     queryFn: async () => {
-      const { data, error } = await supabase
+      const { data, error } = await (supabase as unknown as UntypedDb)
         .from("coaching_session_forms")
         .select("session_id, status, updates_available")
         .eq("client_id", clientId)

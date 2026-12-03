@@ -1,5 +1,10 @@
 # Roadmap
 
+## Build memory failure (current request)
+- [x] Diagnose the exit-134 failure from the build diagnostics and V8 heap report.
+- [x] Align the preview build's heap allowance with the existing production build.
+- [x] Focused memory regression test passed; automatic build reported build OK after both changes. Not published.
+
 ## Automatic set-video velocity (current request)
 - [x] Audit upload/scanner/logger/analytics/permissions and stored screenshot reads; remote GitHub synchronization unavailable.
 - [x] Extend existing analysis with durable bounded jobs, Web Worker decoding and correction-safe canonical writeback.
