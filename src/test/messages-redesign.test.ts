@@ -68,9 +68,12 @@ describe("the coach's inbox", () => {
     expect(page).toContain("Clear filter");
   });
 
-  it("keeps Cleo and the coaching queues at the top of All only", () => {
+  it("keeps Cleo distinct from the collapsible workspace and preserves queue deep links", () => {
     expect(page).toContain('const pinnedSystem = primary === "all" && filter === "Inbox" && !search;');
-    expect(page).toContain("{pinnedSystem && <RecoveryInboxRow />}");
+    expect(page).toContain("aria-expanded={workspaceOpen}");
+    expect(page).toContain("data-workspace-urgent");
+    expect(page).toContain("showWork && (pinnedSystem || queueLink)");
+    expect(page).toContain("<RecoveryInboxRow />");
     expect(page).toContain("data-cleo-row");
   });
 

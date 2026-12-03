@@ -335,11 +335,12 @@ export function NewMessageSheet({
 
 /** Writing to someone new: what a request means, then the first message. */
 export function NewRequestView({
-  to, onBack, onSent, staffClientId,
+  to, onBack, onSent, staffClientId, senderLabel,
 }: {
   to: CommunityAuthor;
   /** Authorized staff first message, not a community request. */
   staffClientId?: string;
+  senderLabel?: string;
   onBack: () => void;
   onSent: (groupId: string) => void | Promise<void>;
 }) {
@@ -368,7 +369,7 @@ export function NewRequestView({
         <UserAvatar src={to.avatar_url} name={to.name} size={36} expandable={false} />
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-bold">{to.name}</div>
-          <div className="truncate text-[11px] text-muted-foreground">{staffClientId ? "Direct message" : direct ? "Follows you" : "New message request"}</div>
+          <div className="truncate text-[11px] text-muted-foreground">{staffClientId ? (senderLabel ?? "Direct message") : direct ? "Follows you" : "New message request"}</div>
         </div>
         <Button variant="ghost" size="icon" className="hidden h-8 w-8 md:inline-flex" onClick={onBack} aria-label="Cancel">
           <X className="h-5 w-5" />
