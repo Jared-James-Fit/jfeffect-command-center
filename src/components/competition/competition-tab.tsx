@@ -494,7 +494,7 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
             await tickChecklist({ data: { competitionId: comp.id, key, state } });
             const prefix = ["competition-workspace", clientId];
             await qc.cancelQueries({ queryKey: prefix });
-            qc.setQueriesData<any>({ queryKey: prefix }, (old) => {
+            qc.setQueriesData<NonNullable<typeof q.data>>({ queryKey: prefix }, (old: typeof q.data) => {
               if (old?.selected?.competition?.id !== comp.id || !old.selected.prep) return old;
               const prep = old.selected.prep;
               const checklist = applyChecklistChanges(prep.checklist, [{ key, state }]);

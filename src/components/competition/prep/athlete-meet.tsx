@@ -273,7 +273,7 @@ export function AthleteMeet({
             await tickFn({ data: { competitionId, key: k, state } });
             const prefix = ["my-meet", competitionId];
             await qc.cancelQueries({ queryKey: prefix });
-            qc.setQueriesData<any>({ queryKey: prefix }, (old) => {
+            qc.setQueriesData<NonNullable<typeof q.data>>({ queryKey: prefix }, (old: typeof q.data) => {
               if (!old?.checklist) return old;
               const checklist = applyChecklistChanges(old.checklist, [{ key: k, state }]);
               return { ...old, checklist, readiness: readinessOf(checklist, old.today) };
