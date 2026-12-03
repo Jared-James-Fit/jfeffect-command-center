@@ -25,7 +25,6 @@
 -- Clients read none of the new tables. Staff read their own clients' rows
 -- (coached_client_ids()), admins all; every write is the server's.
 
-BEGIN;
 SET LOCAL lock_timeout = '10s';
 
 -- 1. Suggestions first (coaching_sessions points at them) ---------------------
@@ -478,4 +477,3 @@ END $$;
 
 -- Release the new relations and columns to the API on commit.
 NOTIFY pgrst, 'reload schema';
-COMMIT;
