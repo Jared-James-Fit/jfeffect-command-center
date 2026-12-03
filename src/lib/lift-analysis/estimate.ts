@@ -29,18 +29,19 @@ import { DEFAULT_PLATE, type PlateSize } from "@/lib/lift-analysis/calibrate";
 import { proposePlate } from "@/lib/lift-analysis/detect";
 import { MOVEMENT_ROM_MM, type Movement } from "@/lib/lift-analysis/exercise";
 import { median, percentile, type Frame } from "@/lib/lift-analysis/image";
+import { cameraTranslation } from "@/lib/lift-analysis/motion";
 import { SPEED_RULES, type SetSpeed } from "@/lib/lift-analysis/quality";
 import type { TrackPoint } from "@/lib/lift-analysis/track";
 import { velocityVerdict } from "@/lib/lift-analysis/verdict";
 
-export const ESTIMATE_ENGINE = "bar-path/8f";
+export const ESTIMATE_ENGINE = "bar-path/8g";
 
 /* ── where the bar's end could be ──────────────────────────────────────── */
 
 export type Blob = { t: number; fi: number; x: number; y: number; w: number; h: number; dark: number };
 
 /** A dark, solid, roughly upright blob (a plate stack front-on, a dark plate's face): per frame. */
-export function darkBlobs(f: Frame, fi = 0, minRun = 0): Blob[] {
+export function darkBlobs(f: Frame, fi = 0, minRun = 0, maxAspect = 5): Blob[] {
   const { w: W, h: H, px } = f;
   const n = W * H;
   const T = Math.max(22, Math.min(70, percentile(px, 0.2)));
@@ -110,7 +111,7 @@ export function darkBlobs(f: Frame, fi = 0, minRun = 0): Blob[] {
     const bh = y1 - y0 + 1;
     const fill = cnt / (bw * bh);
     if (bh < 0.04 * H || bw < 0.025 * W || bh > 0.4 * H || bw > 0.4 * W) continue;
-    if (bh / bw < 0.55 || bh / bw > 5 || fill < 0.5) continue;
+    if (bh / bw < 0.55 || bh / bw > maxAspect || fill < 0.5) continue;
     out.push({ t: f.t, fi, x: sx / cnt, y: sy / cnt, w: bw, h: bh, dark: sum / cnt });
   }
   return out;
@@ -129,12 +130,12 @@ export type BlobTrack = {
 };
 
 /** The same blob from frame to frame (samples a few a second): near where it was, about its size. */
-export function stackTracks(samples: Frame[], minRun = 0): BlobTrack[] {
+export function stackTracks(samples: Frame[], minRun = 0, maxAspect = 5): BlobTrack[] {
   type Open = { hits: Blob[]; last: Blob };
   const open: Open[] = [];
   const done: Open[] = [];
   samples.forEach((f, fi) => {
-    const blobs = darkBlobs(f, fi, minRun);
+    const blobs = darkBlobs(f, fi, minRun, maxAspect);
     const used = new Set<number>();
     for (const tr of open) {
       const l = tr.last;
@@ -605,25 +606,28 @@ export function measureByMotion(
   frames: Frame[],
   points: TrackPoint[],
   seed: BoxSeed,
+  offsets?: { dx: number; dy: number }[],
 ): { b: number; relB: number; pairs: number } | null {
+  const yAt = (i: number) => points[i].y - (offsets?.[i].dy ?? 0);
   const still: { i: number; v: number }[] = [];
   for (let i = 1; i < points.length - 1; i++) {
     const a = points[i - 1];
     const p = points[i];
     const c = points[i + 1];
     if (!a.found || !p.found || !c.found || a.conf < 0.4 || p.conf < 0.4 || c.conf < 0.4) continue;
-    const v = Math.hypot(c.x - a.x, c.y - a.y) / Math.max(1e-3, c.t - a.t);
+    const dx = c.x - a.x - ((offsets?.[i + 1].dx ?? 0) - (offsets?.[i - 1].dx ?? 0));
+    const v = Math.hypot(dx, yAt(i + 1) - yAt(i - 1)) / Math.max(1e-3, c.t - a.t);
     if (v <= 0.6 * seed.hh) still.push({ i, v });
   }
   if (still.length < 4) return null;
   // the stillest moments high and low in the travel: a lift is mostly at the top, a turnaround at the bottom
-  const ys = still.map((s) => points[s.i].y);
+  const ys = still.map((s) => yAt(s.i));
   const yTop = percentile(ys, 0.1);
   const yBot = Math.max(...ys);
   // needs to have moved: at least a third of the core's height
   if (yBot - yTop < 0.66 * seed.hh) return null;
-  const highs = still.filter((s) => points[s.i].y <= yTop + 0.15 * (yBot - yTop));
-  const lows = still.filter((s) => points[s.i].y >= yBot - 0.15 * (yBot - yTop));
+  const highs = still.filter((s) => yAt(s.i) <= yTop + 0.15 * (yBot - yTop));
+  const lows = still.filter((s) => yAt(s.i) >= yBot - 0.15 * (yBot - yTop));
   const pick = (arr: typeof still, n: number) => {
     const out: number[] = [];
     for (let g = 0; g < Math.min(n, arr.length); g++) {
@@ -644,6 +648,8 @@ export function measureByMotion(
     pa: TrackPoint,
     pb: TrackPoint,
     dir: -1 | 1,
+    staticDx: number,
+    staticDy: number,
   ): number | null => {
     // rows of fa outward from the plate's centre (dir −1: up), the share of the band that moved with it
     const dx = pb.x - pa.x;
@@ -655,17 +661,19 @@ export function measureByMotion(
     for (let k = 0; k <= reach; k++) {
       const y = Math.round(pa.y + dir * k);
       const yb = Math.round(pa.y + dy + dir * k);
-      if (y < 0 || y >= fa.h || yb < 0 || yb >= fb.h) break;
+      const ys = y + staticDy;
+      if (y < 0 || y >= fa.h || yb < 0 || yb >= fb.h || ys < 0 || ys >= fb.h) break;
       let plate = 0;
       let bg = 0;
       let n = 0;
       for (let j = -band; j <= band; j++) {
         const x = Math.round(pa.x + j);
         const xb = Math.round(pa.x + dx + j);
-        if (x < 0 || x >= W || xb < 0 || xb >= fb.w) continue;
+        const xs = x + staticDx;
+        if (x < 0 || x >= W || xb < 0 || xb >= fb.w || xs < 0 || xs >= fb.w) continue;
         const va = fa.px[y * W + x];
         const dMoved = Math.abs(va - fb.px[yb * fb.w + xb]);
-        const dStatic = Math.abs(va - fb.px[y * fb.w + x]);
+        const dStatic = Math.abs(va - fb.px[ys * fb.w + xs]);
         n++;
         // with the plate: the same in B where the bar took it, different from what B shows here;
         // the background: the same in B here, different where the bar went. Anything else says nothing
@@ -693,10 +701,12 @@ export function measureByMotion(
       const pb = points[ib];
       const fa = frames[ia];
       const fb = frames[ib];
-      if (pb.y - pa.y < 0.66 * seed.hh) continue;
+      if (yAt(ib) - yAt(ia) < 0.66 * seed.hh) continue;
+      const dx = Math.round((offsets?.[ib].dx ?? 0) - (offsets?.[ia].dx ?? 0));
+      const dy = Math.round((offsets?.[ib].dy ?? 0) - (offsets?.[ia].dy ?? 0));
       // A's top edge (above its centre), B's bottom edge (below its centre)
-      const up = edgeRow(fa, fb, pa, pb, -1);
-      const down = edgeRow(fb, fa, pb, pa, 1);
+      const up = edgeRow(fa, fb, pa, pb, -1, dx, dy);
+      const down = edgeRow(fb, fa, pb, pa, 1, -dx, -dy);
       if (up != null) ups.push(up);
       if (down != null) downs.push(down);
     }
@@ -726,6 +736,8 @@ export type EstimateOptions = {
   plate?: PlateSize & { confirmed?: boolean };
   /** Seeds from elsewhere (the plate engine's circles), tried with the stacks. */
   extraSeeds?: BoxSeed[];
+  /** The strict plate pass saw camera movement. An uncorrected estimate must not replace it. */
+  cameraMoved?: boolean;
   hiRes?: { frameAt: (t: number) => Frame | null; k: number };
   /** Called as each candidate is tried (the worker's progress). */
   onCandidate?: (i: number, n: number) => void;
@@ -751,7 +763,7 @@ export type EstimateTry = {
 
 export type EstimateResult =
   | { ok: true; analysis: LiftAnalysis; tried: EstimateTry[] }
-  | { ok: false; why: "no_candidates" | "no_read" | "disagree"; tried: EstimateTry[]; best: LiftAnalysis | null };
+  | { ok: false; why: "no_candidates" | "no_read" | "disagree" | "camera_moved"; tried: EstimateTry[]; best: LiftAnalysis | null };
 
 /**
  * The range a rep of each movement travels, tighter than the logging rule's
@@ -801,8 +813,8 @@ export function circleSeeds(samples: Frame[]): BoxSeed[] {
   return out;
 }
 
-export function stackSeeds(samples: Frame[], max = 4, minRun = 0): BoxSeed[] {
-  return stackTracks(samples, minRun)
+export function stackSeeds(samples: Frame[], max = 4, minRun = 0, maxAspect = 5): BoxSeed[] {
+  return stackTracks(samples, minRun, maxAspect)
     .slice(0, max)
     .map((tr) => {
       // the hit most like the track's own size, in its middle third of time
@@ -812,6 +824,20 @@ export function stackSeeds(samples: Frame[], max = 4, minRun = 0): BoxSeed[] {
       const b = pool.reduce((x, y) => (Math.abs(y.h - tr.h) + Math.abs(y.w - tr.w) < Math.abs(x.h - tr.h) + Math.abs(x.w - tr.w) ? y : x));
       return { t: b.t, x: b.x, y: b.y, hw: b.w / 2, hh: b.h / 2, from: minRun ? "wide" : "stack" };
     });
+}
+
+/** Exclude stationary dark rack structure from detection only. All reads still use the original pixels. */
+function movingStackSeeds(samples: Frame[]): BoxSeed[] {
+  const reference = Array.from({ length: 12 }, (_, i) => samples[Math.round((i * (samples.length - 1)) / 11)]);
+  const still = new Uint8Array(samples[0].px.length);
+  for (const frame of reference) {
+    for (let i = 0; i < still.length; i++) if (frame.px[i] < 70) still[i]++;
+  }
+  const foreground = samples.map((frame) => ({
+    ...frame,
+    px: frame.px.map((v, i) => (still[i] >= 11 ? 144 : v)),
+  }));
+  return stackSeeds(foreground, 3, 0, 8).map((seed) => ({ ...seed, from: "moving_stack" }));
 }
 
 /**
@@ -968,22 +994,26 @@ export function candidatesDisagree(tried: Pick<EstimateTry, "accepted" | "range"
 export function estimateRead(frames: Frame[], opts: EstimateOptions): EstimateResult {
   const tried: EstimateTry[] = [];
   if (frames.length < 10) return { ok: false, why: "no_candidates", tried, best: null };
+  const offsets = cameraTranslation(frames, !!opts.cameraMoved);
+  if (offsets === "unresolved") return { ok: false, why: "camera_moved", tried, best: null };
   const samples = everyNth(frames, 6);
   // dark blobs, then the same with thin uprights taken out (a stack that passes a rack), then circles
   const wide = samples.length ? stackSeeds(samples, 2, Math.max(4, Math.round(0.055 * samples[0].w))) : [];
   const seeds = [...stackSeeds(samples, 3), ...wide, ...(opts.extraSeeds ?? [])];
   // the same place twice is one candidate
   const uniq: BoxSeed[] = [];
-  for (const s of seeds)
-    if (!uniq.some((u) => Math.abs(u.t - s.t) < 0.3 && Math.hypot(u.x - s.x, u.y - s.y) < 0.5 * Math.min(u.hh, s.hh)))
-      uniq.push(s);
+  const addSeed = (s: BoxSeed) => {
+    if (uniq.some((u) => Math.abs(u.t - s.t) < 0.3 && Math.hypot(u.x - s.x, u.y - s.y) < 0.5 * Math.min(u.hh, s.hh))) return false;
+    uniq.push(s);
+    return true;
+  };
+  seeds.forEach(addSeed);
   const cands = uniq.slice(0, opts.maxCandidates ?? 8);
-  if (!cands.length) return { ok: false, why: "no_candidates", tried, best: null };
   const plate = opts.plate ?? { ...DEFAULT_PLATE, confirmed: false };
   let best: { a: LiftAnalysis; score: number } | null = null;
   let bestAny: { a: LiftAnalysis; score: number } | null = null;
-  cands.forEach((seed, ci) => {
-    opts.onCandidate?.(ci, cands.length);
+  const readCandidate = (seed: BoxSeed, ci: number, total: number) => {
+    opts.onCandidate?.(ci, total);
     const points = followBox(frames, seed);
     const found = points.filter((p) => p.found).length / Math.max(1, points.length);
     if (found < 0.4) {
@@ -992,29 +1022,58 @@ export function estimateRead(frames: Frame[], opts: EstimateOptions): EstimateRe
     }
     // the plate's height from what moves with it (any background); its width, and the height when that
     // can't be read, from its edges
-    const motion = measureByMotion(frames, points, seed);
+    const motion = measureByMotion(frames, points, seed, offsets ?? undefined);
     const prof = measureExtent(frames, points, seed, opts.hiRes);
     const { ext, blend } = plateSize(motion, prof, seed);
     // edge-on: a stack front-on is clearly narrower than it is tall (a plate's face turned that far isn't read)
-    const edgeOn = !!ext && (seed.from === "stack" || seed.from === "wide" ? ext.a / ext.b < 0.75 : ext.a / ext.b < 0.62);
-    const pts = ext ? points.map((p) => (p.found ? { ...p, a: ext.a, b: ext.b, r: Math.sqrt(ext.a * ext.b) } : p)) : points;
+    const stack = seed.from === "stack" || seed.from === "wide" || seed.from === "moving_stack";
+    const edgeOn = !!ext && ext.a / ext.b < (stack ? 0.75 : 0.62);
+    const pts = points.map((p, i) => {
+      if (!p.found) return p;
+      const shift = offsets?.[i];
+      return {
+        ...p,
+        ...(ext ? { a: ext.a, b: ext.b, r: Math.sqrt(ext.a * ext.b) } : {}),
+        x: p.x - (shift?.dx ?? 0),
+        y: p.y - (shift?.dy ?? 0),
+      };
+    });
+    // The background registration bounds residual displacement to about two working pixels.
+    const size = ext && { ...ext, relB: offsets ? Math.hypot(ext.relB, 1 / ext.b) : ext.relB, edgeOn };
     const a = analyzeTrack(pts, {
       plate,
       source: "auto",
       seed: { x: seed.x, y: seed.y, r: seed.hh, t: seed.t },
       frame: { w: frames[0].w, h: frames[0].h },
       dirHint: opts.dirHint,
-      size: ext ? { ...ext, edgeOn } : null,
+      size,
+      keepRaw: !offsets,
       movement: opts.movement,
       keys: [{ t: seed.t, x: seed.x, y: seed.y, a: seed.hw, b: seed.hh, source: "auto" }],
     });
+    if (offsets) {
+      a.quality.notes.push("camera_stabilized");
+      // Kinematics use the background reference. Draw the track over the original video.
+      const original = (v: number, offset: number, extent: number) =>
+        Math.round((v + offset / extent) * 10000) / 10000;
+      a.series.x = a.series.x.map((x, i) => original(x, offsets[i].dx, frames[0].w));
+      a.series.y = a.series.y.map((y, i) => original(y, offsets[i].dy, frames[0].h));
+      for (const rep of a.reps) {
+        for (const field of ["mcv", "peak", "mpv", "rom", "eccSpeed", "xShift", "xDev"] as const) {
+          if (rep[field].tier === "measured") rep[field].tier = "estimated";
+        }
+      }
+      for (const field of ["meanMcv", "velocityLoss", "depthSpread", "pathSpread", "romMean"] as const) {
+        if (a.set[field].tier === "measured") a.set[field].tier = "estimated";
+      }
+    }
     a.engine = ESTIMATE_ENGINE;
     a.movement = opts.movement;
     const why = plainlyTheSet(a, opts.movement, opts.expectedReps);
     const complete = a.reps.filter((r) => r.complete).length;
     const ok = !why.length;
     // speed ∝ 1 / plate height: undo the blend for the comparison between candidates
-    const v = ok ? a.velocity.value : null;
+    const v = ok ? estimateSetMean(a, opts.movement)?.value ?? null : null;
     const range =
       v != null ? (blend && motion && prof ? { lo: (v * ext!.b) / prof.b, hi: (v * ext!.b) / motion.b } : { lo: v, hi: v }) : null;
     tried.push({ from: seed.from, reps: a.reps.length, complete, tracked: a.quality.tracked, accepted: ok, value: v, range, why });
@@ -1022,7 +1081,14 @@ export function estimateRead(frames: Frame[], opts: EstimateOptions): EstimateRe
     const score = (ok ? 10 : 0) + exact * 2 + a.quality.tracked + (a.units === "mm" ? Math.max(0, 1 - a.calibration.relErr * 5) : 0);
     if (ok && (!best || score > best.score)) best = { a, score };
     if (!bestAny || score > bestAny.score) bestAny = { a, score };
-  });
+  };
+  cands.forEach((seed, i) => readCandidate(seed, i, cands.length));
+  const remaining = (opts.maxCandidates ?? 11) - cands.length;
+  if (!best && !offsets && samples.length >= 5 && remaining > 0) {
+    const extra = movingStackSeeds(samples).filter(addSeed).slice(0, remaining);
+    extra.forEach((seed, i) => readCandidate(seed, cands.length + i, cands.length + extra.length));
+  }
+  if (!tried.length) return { ok: false, why: "no_candidates", tried, best: null };
   const chosen = best as { a: LiftAnalysis; score: number } | null;
   if (!chosen) return { ok: false, why: "no_read", tried, best: (bestAny as { a: LiftAnalysis } | null)?.a ?? null };
   // two candidates that each read the set must agree, or neither is trusted (a scale off on one of them)

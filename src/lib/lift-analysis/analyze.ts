@@ -64,6 +64,7 @@ export type QualityNote =
   | "camera_turned"
   | "camera_tilted"
   | "camera_moved"
+  | "camera_stabilized"
   | "plate_small"
   | "plate_hidden"
   | "no_reps"

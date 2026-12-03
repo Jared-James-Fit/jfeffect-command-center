@@ -100,6 +100,10 @@ const NOTE: Record<QualityNote, { title: string; tip: string }> = {
     title: "The camera moved",
     tip: "A held phone moves the picture with it, so speeds are estimates. Prop the phone up for measured numbers.",
   },
+  camera_stabilized: {
+    title: "Camera movement corrected",
+    tip: "The stationary background was used to correct camera movement. Speeds are estimates.",
+  },
   plate_small: {
     title: "The plate is small in the picture",
     tip: "Film a little closer (2–3 m away) so the plate is bigger in the frame.",
@@ -156,6 +160,7 @@ export function shownNotes(a: LiftAnalysis): QualityNote[] {
     "implausible_scale",
     "not_calibrated",
     "camera_moved",
+    "camera_stabilized",
     "tracking_gaps",
     "plate_hidden",
     "plate_edge_faint",

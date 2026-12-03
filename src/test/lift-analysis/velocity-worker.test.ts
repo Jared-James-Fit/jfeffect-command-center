@@ -97,6 +97,8 @@ describe("velocity worker: what goes on the set", () => {
   it("needs the reps to match the logged reps within one", () => {
     expect(wouldLog(read(), { ...job, reps: 4 })).toBe(true);
     expect(wouldLog(read(), { ...job, reps: 5 })).toBe(false);
+    expect(wouldLog(read(), { ...job, reps: null })).toBe(false);
+    expect(wouldLog(read(), { ...job, reps: 0 })).toBe(false);
   });
   it("needs a reason to trust the plate's size", () => {
     const unsure = read({ velocity: { accepted: true, value: 0.45 } });
@@ -108,6 +110,9 @@ describe("velocity worker: what goes on the set", () => {
     const fb = fallbackOf({ analysis: null, why: "no_plate" }, { analysis: read({ velocity: { accepted: false } }), why: ["reps_differ"] });
     expect(fb.outcome.outcome).toBe("no_reading");
     expect(fb.outcome.message).toMatch(/reps/);
+    const disagreement = fallbackOf({ analysis: null, why: "no_plate" }, { analysis: read(), why: ["disagree"] });
+    expect(disagreement.result).toMatchObject({ velocity: { accepted: false } });
+    expect(disagreement.outcome.message).toMatch(/different speeds/);
     const none = fallbackOf({ analysis: null, why: "unreadable" }, { analysis: null, why: [] });
     expect((none.result as any).status).toBe("failed");
     expect(reasonWords([])).toMatch(/No reliable bar speed/);
