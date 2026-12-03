@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { useFeedPaging } from "@/lib/feed-paging";
 import { useClientNavBadges, markNavSeen } from "@/hooks/use-client-nav-badges";
 import { useKeyboardOpen } from "@/hooks/use-keyboard-open";
+import { useVisualViewportBox } from "@/hooks/use-touch-viewport";
 import { watchIosBottomGap } from "@/lib/ios-edge";
 import { UserAvatar } from "@/components/user-avatar";
 import { SettingsMenu } from "@/components/settings-menu";
@@ -2154,22 +2155,27 @@ function MobileNavDrawer({
 
   const close = () => onOpenChange(false);
   const searchRef = useRef<HTMLInputElement | null>(null);
+  const view = useVisualViewportBox(open);
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
         <SheetContent
           side="bottom"
           hideCloseButton
-          className="h-[100dvh] max-h-[100dvh] w-full overflow-hidden p-0 md:hidden"
+          className="flex h-[100dvh] max-h-[100dvh] w-full flex-col gap-0 overflow-hidden p-0 md:hidden data-[state=open]:animate-none data-[state=closed]:animate-none transition-none"
+          // Pin both edges to the visible screen, including iOS's focus-induced pan.
+          // Inline overflow/maxHeight also beat the phone-column landscape defaults.
+          style={{ top: view?.top ?? 0, bottom: "auto", height: view?.height ?? "100dvh", maxHeight: "none", overflow: "hidden" }}
           onOpenAutoFocus={(e) => {
             if (!focusSearch || !searchRef.current) return;
             e.preventDefault();
-            searchRef.current.focus();
+            // This drawer opens in place: focus never lands on a sliding input.
+            searchRef.current.focus({ preventScroll: true });
           }}
         >
           <SheetHeader
-            className="border-b border-border px-4 pb-3"
-            style={{ paddingTop: "calc(env(safe-area-inset-top) + 0.75rem)" }}
+            className="shrink-0 border-b border-border px-4 pb-3"
+            style={{ paddingTop: `calc(max(0px, env(safe-area-inset-top) - ${view?.top ?? 0}px) + 0.75rem)` }}
           >
             <div className="flex items-center gap-2">
               {submenu ? (
@@ -2200,7 +2206,7 @@ function MobileNavDrawer({
           </SheetHeader>
 
         {!submenu && (
-          <div className="border-b border-border px-3 py-2">
+          <div className="shrink-0 border-b border-border px-3 py-2">
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -2208,7 +2214,8 @@ function MobileNavDrawer({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search pages…"
-                className="h-10 pl-8"
+                className="h-10 pl-8 text-base"
+                aria-label="Search pages"
                 data-more-search
               />
             </div>
@@ -2216,12 +2223,9 @@ function MobileNavDrawer({
         )}
 
         <div
-          className="flex-1 overflow-y-auto px-2 py-2"
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2"
           style={{
-            height: submenu
-              ? "calc(100dvh - env(safe-area-inset-top) - 4rem)"
-              : "calc(100dvh - env(safe-area-inset-top) - 8rem)",
-            paddingBottom: "calc(env(safe-area-inset-bottom) + 1.5rem)",
+            paddingBottom: view?.keyboard ? "1.5rem" : "calc(env(safe-area-inset-bottom) + 1.5rem)",
           }}
         >
           {submenu ? (

@@ -43,7 +43,7 @@ describe("the tab bar: TikTok's / Instagram's", () => {
     expect(shell).not.toContain("<ThemeToggle");
     expect(shell).toContain("if (isStaffRole) return setPaletteOpen(true);");
     expect(shell).toContain("focusSearch={moreSearch}");
-    expect(shell).toContain("searchRef.current.focus();");
+    expect(shell).toContain("searchRef.current.focus({ preventScroll: true });");
     expect(shell).toContain("{!simpleHeader && (");
     expect(shell).not.toContain('<span className="text-[15px] font-semibold">Appearance</span>');
     expect(shell).toContain("Photo, email, sign out");
