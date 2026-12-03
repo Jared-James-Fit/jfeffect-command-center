@@ -25,8 +25,9 @@ async function newLogin(name?: string | null): Promise<{ userId: string; fullNam
   let first = "";
   let last = "";
   if (name?.trim()) {
-    [first, ...last] = name.trim().split(/\s+/) as any;
-    last = (last as unknown as string[]).join(" ");
+    const parts = name.trim().split(/\s+/);
+    first = parts[0];
+    last = parts.slice(1).join(" ");
   } else {
     const { data } = await db.rpc("virtual_name_generate", { _count: 1, _gender: null, _exclude: null });
     const row = Array.isArray(data) ? data[0] : null;

@@ -74,6 +74,7 @@ import { Route as AuthenticatedAdminBillingSourcesRouteImport } from './routes/_
 import { Route as AuthenticatedAdminBookingLinksRouteImport } from './routes/_authenticated/admin/booking-links'
 import { Route as AuthenticatedAdminBroadcastsRouteImport } from './routes/_authenticated/admin/broadcasts'
 import { Route as AuthenticatedAdminBusinessSystemsRouteImport } from './routes/_authenticated/admin/business-systems'
+import { Route as AuthenticatedAdminBusinessesRouteImport } from './routes/_authenticated/admin/businesses'
 import { Route as AuthenticatedAdminCalendarRouteImport } from './routes/_authenticated/admin/calendar'
 import { Route as AuthenticatedAdminCallAccessRouteImport } from './routes/_authenticated/admin/call-access'
 import { Route as AuthenticatedAdminCardioTargetsRouteImport } from './routes/_authenticated/admin/cardio-targets'
@@ -109,6 +110,7 @@ import { Route as AuthenticatedAdminMediaArchivesRouteImport } from './routes/_a
 import { Route as AuthenticatedAdminMembershipRouteImport } from './routes/_authenticated/admin/membership'
 import { Route as AuthenticatedAdminMembershipLibraryRouteImport } from './routes/_authenticated/admin/membership-library'
 import { Route as AuthenticatedAdminMessagesRouteImport } from './routes/_authenticated/admin/messages'
+import { Route as AuthenticatedAdminMyBusinessRouteImport } from './routes/_authenticated/admin/my-business'
 import { Route as AuthenticatedAdminNativeFormsRouteImport } from './routes/_authenticated/admin/native-forms'
 import { Route as AuthenticatedAdminNutritionDashboardRouteImport } from './routes/_authenticated/admin/nutrition-dashboard'
 import { Route as AuthenticatedAdminNutritionTargetsRouteImport } from './routes/_authenticated/admin/nutrition-targets'
@@ -135,6 +137,7 @@ import { Route as AuthenticatedAdminStaffRouteImport } from './routes/_authentic
 import { Route as AuthenticatedAdminSupportAlertsRouteImport } from './routes/_authenticated/admin/support-alerts'
 import { Route as AuthenticatedAdminTasksRouteImport } from './routes/_authenticated/admin/tasks'
 import { Route as AuthenticatedAdminTeamRouteImport } from './routes/_authenticated/admin/team'
+import { Route as AuthenticatedAdminTestAccountsRouteImport } from './routes/_authenticated/admin/test-accounts'
 import { Route as AuthenticatedAdminTestimonialsRouteImport } from './routes/_authenticated/admin/testimonials'
 import { Route as AuthenticatedAdminTrainingIntelligenceRouteImport } from './routes/_authenticated/admin/training-intelligence'
 import { Route as AuthenticatedAdminTrainingPhasesRouteImport } from './routes/_authenticated/admin/training-phases'
@@ -143,6 +146,7 @@ import { Route as AuthenticatedAdminUsageRouteImport } from './routes/_authentic
 import { Route as AuthenticatedAdminVirtualAccountsRouteImport } from './routes/_authenticated/admin/virtual-accounts'
 import { Route as AuthenticatedAdminVoiceRouteImport } from './routes/_authenticated/admin/voice'
 import { Route as AuthenticatedAdminWarmupProtocolsRouteImport } from './routes/_authenticated/admin/warmup-protocols'
+import { Route as AuthenticatedAdminWelcomeRouteImport } from './routes/_authenticated/admin/welcome'
 import { Route as AuthenticatedCoachProgramsRouteImport } from './routes/_authenticated/coach/programs'
 import { Route as AuthenticatedMIndexRouteImport } from './routes/_authenticated/m/index'
 import { Route as AuthenticatedMSplatRouteImport } from './routes/_authenticated/m/$'
@@ -246,6 +250,7 @@ import { Route as AuthenticatedAdminSalesMembershipRouteImport } from './routes/
 import { Route as AuthenticatedAdminSettingsAiRouteImport } from './routes/_authenticated/admin/settings_.ai'
 import { Route as AuthenticatedAdminSettingsChatRouteImport } from './routes/_authenticated/admin/settings_.chat'
 import { Route as AuthenticatedAdminSettingsCleoRouteImport } from './routes/_authenticated/admin/settings_.cleo'
+import { Route as AuthenticatedAdminSettingsFeaturesRouteImport } from './routes/_authenticated/admin/settings_.features'
 import { Route as AuthenticatedAdminSettingsNutritionAutomationRouteImport } from './routes/_authenticated/admin/settings_.nutrition-automation'
 import { Route as AuthenticatedAdminSettingsSmsRouteImport } from './routes/_authenticated/admin/settings_.sms'
 import { Route as AuthenticatedAdminSettingsVelocityRouteImport } from './routes/_authenticated/admin/settings_.velocity'
@@ -696,6 +701,12 @@ const AuthenticatedAdminBusinessSystemsRoute =
     path: '/business-systems',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
+const AuthenticatedAdminBusinessesRoute =
+  AuthenticatedAdminBusinessesRouteImport.update({
+    id: '/businesses',
+    path: '/businesses',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
 const AuthenticatedAdminCalendarRoute =
   AuthenticatedAdminCalendarRouteImport.update({
     id: '/calendar',
@@ -902,6 +913,12 @@ const AuthenticatedAdminMessagesRoute =
     path: '/messages',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
+const AuthenticatedAdminMyBusinessRoute =
+  AuthenticatedAdminMyBusinessRouteImport.update({
+    id: '/my-business',
+    path: '/my-business',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
 const AuthenticatedAdminNativeFormsRoute =
   AuthenticatedAdminNativeFormsRouteImport.update({
     id: '/native-forms',
@@ -1053,6 +1070,12 @@ const AuthenticatedAdminTeamRoute = AuthenticatedAdminTeamRouteImport.update({
   path: '/team',
   getParentRoute: () => AuthenticatedAdminRouteRoute,
 } as any)
+const AuthenticatedAdminTestAccountsRoute =
+  AuthenticatedAdminTestAccountsRouteImport.update({
+    id: '/test-accounts',
+    path: '/test-accounts',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
 const AuthenticatedAdminTestimonialsRoute =
   AuthenticatedAdminTestimonialsRouteImport.update({
     id: '/testimonials',
@@ -1097,6 +1120,12 @@ const AuthenticatedAdminWarmupProtocolsRoute =
   AuthenticatedAdminWarmupProtocolsRouteImport.update({
     id: '/warmup-protocols',
     path: '/warmup-protocols',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
+const AuthenticatedAdminWelcomeRoute =
+  AuthenticatedAdminWelcomeRouteImport.update({
+    id: '/welcome',
+    path: '/welcome',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
 const AuthenticatedCoachProgramsRoute =
@@ -1703,6 +1732,12 @@ const AuthenticatedAdminSettingsCleoRoute =
   AuthenticatedAdminSettingsCleoRouteImport.update({
     id: '/settings_/cleo',
     path: '/settings/cleo',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
+const AuthenticatedAdminSettingsFeaturesRoute =
+  AuthenticatedAdminSettingsFeaturesRouteImport.update({
+    id: '/settings_/features',
+    path: '/settings/features',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
 const AuthenticatedAdminSettingsNutritionAutomationRoute =
@@ -2432,6 +2467,7 @@ export interface FileRoutesByFullPath {
   '/admin/booking-links': typeof AuthenticatedAdminBookingLinksRoute
   '/admin/broadcasts': typeof AuthenticatedAdminBroadcastsRouteWithChildren
   '/admin/business-systems': typeof AuthenticatedAdminBusinessSystemsRoute
+  '/admin/businesses': typeof AuthenticatedAdminBusinessesRoute
   '/admin/calendar': typeof AuthenticatedAdminCalendarRoute
   '/admin/call-access': typeof AuthenticatedAdminCallAccessRoute
   '/admin/cardio-targets': typeof AuthenticatedAdminCardioTargetsRoute
@@ -2467,6 +2503,7 @@ export interface FileRoutesByFullPath {
   '/admin/membership': typeof AuthenticatedAdminMembershipRouteWithChildren
   '/admin/membership-library': typeof AuthenticatedAdminMembershipLibraryRoute
   '/admin/messages': typeof AuthenticatedAdminMessagesRoute
+  '/admin/my-business': typeof AuthenticatedAdminMyBusinessRoute
   '/admin/native-forms': typeof AuthenticatedAdminNativeFormsRoute
   '/admin/nutrition-dashboard': typeof AuthenticatedAdminNutritionDashboardRouteWithChildren
   '/admin/nutrition-targets': typeof AuthenticatedAdminNutritionTargetsRoute
@@ -2493,6 +2530,7 @@ export interface FileRoutesByFullPath {
   '/admin/support-alerts': typeof AuthenticatedAdminSupportAlertsRoute
   '/admin/tasks': typeof AuthenticatedAdminTasksRoute
   '/admin/team': typeof AuthenticatedAdminTeamRoute
+  '/admin/test-accounts': typeof AuthenticatedAdminTestAccountsRoute
   '/admin/testimonials': typeof AuthenticatedAdminTestimonialsRoute
   '/admin/training-intelligence': typeof AuthenticatedAdminTrainingIntelligenceRoute
   '/admin/training-phases': typeof AuthenticatedAdminTrainingPhasesRoute
@@ -2501,6 +2539,7 @@ export interface FileRoutesByFullPath {
   '/admin/virtual-accounts': typeof AuthenticatedAdminVirtualAccountsRoute
   '/admin/voice': typeof AuthenticatedAdminVoiceRoute
   '/admin/warmup-protocols': typeof AuthenticatedAdminWarmupProtocolsRoute
+  '/admin/welcome': typeof AuthenticatedAdminWelcomeRoute
   '/coach/programs': typeof AuthenticatedCoachProgramsRoute
   '/m/$': typeof AuthenticatedMSplatRoute
   '/portal/account': typeof AuthenticatedPortalAccountRoute
@@ -2592,6 +2631,7 @@ export interface FileRoutesByFullPath {
   '/admin/settings/ai': typeof AuthenticatedAdminSettingsAiRoute
   '/admin/settings/chat': typeof AuthenticatedAdminSettingsChatRoute
   '/admin/settings/cleo': typeof AuthenticatedAdminSettingsCleoRoute
+  '/admin/settings/features': typeof AuthenticatedAdminSettingsFeaturesRoute
   '/admin/settings/nutrition-automation': typeof AuthenticatedAdminSettingsNutritionAutomationRoute
   '/admin/settings/sms': typeof AuthenticatedAdminSettingsSmsRoute
   '/admin/settings/velocity': typeof AuthenticatedAdminSettingsVelocityRoute
@@ -2778,6 +2818,7 @@ export interface FileRoutesByTo {
   '/admin/booking-links': typeof AuthenticatedAdminBookingLinksRoute
   '/admin/broadcasts': typeof AuthenticatedAdminBroadcastsRouteWithChildren
   '/admin/business-systems': typeof AuthenticatedAdminBusinessSystemsRoute
+  '/admin/businesses': typeof AuthenticatedAdminBusinessesRoute
   '/admin/calendar': typeof AuthenticatedAdminCalendarRoute
   '/admin/call-access': typeof AuthenticatedAdminCallAccessRoute
   '/admin/cardio-targets': typeof AuthenticatedAdminCardioTargetsRoute
@@ -2812,6 +2853,7 @@ export interface FileRoutesByTo {
   '/admin/media-archives': typeof AuthenticatedAdminMediaArchivesRoute
   '/admin/membership-library': typeof AuthenticatedAdminMembershipLibraryRoute
   '/admin/messages': typeof AuthenticatedAdminMessagesRoute
+  '/admin/my-business': typeof AuthenticatedAdminMyBusinessRoute
   '/admin/native-forms': typeof AuthenticatedAdminNativeFormsRoute
   '/admin/nutrition-dashboard': typeof AuthenticatedAdminNutritionDashboardRouteWithChildren
   '/admin/nutrition-targets': typeof AuthenticatedAdminNutritionTargetsRoute
@@ -2838,6 +2880,7 @@ export interface FileRoutesByTo {
   '/admin/support-alerts': typeof AuthenticatedAdminSupportAlertsRoute
   '/admin/tasks': typeof AuthenticatedAdminTasksRoute
   '/admin/team': typeof AuthenticatedAdminTeamRoute
+  '/admin/test-accounts': typeof AuthenticatedAdminTestAccountsRoute
   '/admin/testimonials': typeof AuthenticatedAdminTestimonialsRoute
   '/admin/training-intelligence': typeof AuthenticatedAdminTrainingIntelligenceRoute
   '/admin/training-phases': typeof AuthenticatedAdminTrainingPhasesRoute
@@ -2846,6 +2889,7 @@ export interface FileRoutesByTo {
   '/admin/virtual-accounts': typeof AuthenticatedAdminVirtualAccountsRoute
   '/admin/voice': typeof AuthenticatedAdminVoiceRoute
   '/admin/warmup-protocols': typeof AuthenticatedAdminWarmupProtocolsRoute
+  '/admin/welcome': typeof AuthenticatedAdminWelcomeRoute
   '/coach/programs': typeof AuthenticatedCoachProgramsRoute
   '/m/$': typeof AuthenticatedMSplatRoute
   '/portal/account': typeof AuthenticatedPortalAccountRoute
@@ -2937,6 +2981,7 @@ export interface FileRoutesByTo {
   '/admin/settings/ai': typeof AuthenticatedAdminSettingsAiRoute
   '/admin/settings/chat': typeof AuthenticatedAdminSettingsChatRoute
   '/admin/settings/cleo': typeof AuthenticatedAdminSettingsCleoRoute
+  '/admin/settings/features': typeof AuthenticatedAdminSettingsFeaturesRoute
   '/admin/settings/nutrition-automation': typeof AuthenticatedAdminSettingsNutritionAutomationRoute
   '/admin/settings/sms': typeof AuthenticatedAdminSettingsSmsRoute
   '/admin/settings/velocity': typeof AuthenticatedAdminSettingsVelocityRoute
@@ -3128,6 +3173,7 @@ export interface FileRoutesById {
   '/_authenticated/admin/booking-links': typeof AuthenticatedAdminBookingLinksRoute
   '/_authenticated/admin/broadcasts': typeof AuthenticatedAdminBroadcastsRouteWithChildren
   '/_authenticated/admin/business-systems': typeof AuthenticatedAdminBusinessSystemsRoute
+  '/_authenticated/admin/businesses': typeof AuthenticatedAdminBusinessesRoute
   '/_authenticated/admin/calendar': typeof AuthenticatedAdminCalendarRoute
   '/_authenticated/admin/call-access': typeof AuthenticatedAdminCallAccessRoute
   '/_authenticated/admin/cardio-targets': typeof AuthenticatedAdminCardioTargetsRoute
@@ -3163,6 +3209,7 @@ export interface FileRoutesById {
   '/_authenticated/admin/membership': typeof AuthenticatedAdminMembershipRouteWithChildren
   '/_authenticated/admin/membership-library': typeof AuthenticatedAdminMembershipLibraryRoute
   '/_authenticated/admin/messages': typeof AuthenticatedAdminMessagesRoute
+  '/_authenticated/admin/my-business': typeof AuthenticatedAdminMyBusinessRoute
   '/_authenticated/admin/native-forms': typeof AuthenticatedAdminNativeFormsRoute
   '/_authenticated/admin/nutrition-dashboard': typeof AuthenticatedAdminNutritionDashboardRouteWithChildren
   '/_authenticated/admin/nutrition-targets': typeof AuthenticatedAdminNutritionTargetsRoute
@@ -3189,6 +3236,7 @@ export interface FileRoutesById {
   '/_authenticated/admin/support-alerts': typeof AuthenticatedAdminSupportAlertsRoute
   '/_authenticated/admin/tasks': typeof AuthenticatedAdminTasksRoute
   '/_authenticated/admin/team': typeof AuthenticatedAdminTeamRoute
+  '/_authenticated/admin/test-accounts': typeof AuthenticatedAdminTestAccountsRoute
   '/_authenticated/admin/testimonials': typeof AuthenticatedAdminTestimonialsRoute
   '/_authenticated/admin/training-intelligence': typeof AuthenticatedAdminTrainingIntelligenceRoute
   '/_authenticated/admin/training-phases': typeof AuthenticatedAdminTrainingPhasesRoute
@@ -3197,6 +3245,7 @@ export interface FileRoutesById {
   '/_authenticated/admin/virtual-accounts': typeof AuthenticatedAdminVirtualAccountsRoute
   '/_authenticated/admin/voice': typeof AuthenticatedAdminVoiceRoute
   '/_authenticated/admin/warmup-protocols': typeof AuthenticatedAdminWarmupProtocolsRoute
+  '/_authenticated/admin/welcome': typeof AuthenticatedAdminWelcomeRoute
   '/_authenticated/coach/programs': typeof AuthenticatedCoachProgramsRoute
   '/_authenticated/m/$': typeof AuthenticatedMSplatRoute
   '/_authenticated/portal/account': typeof AuthenticatedPortalAccountRoute
@@ -3288,6 +3337,7 @@ export interface FileRoutesById {
   '/_authenticated/admin/settings_/ai': typeof AuthenticatedAdminSettingsAiRoute
   '/_authenticated/admin/settings_/chat': typeof AuthenticatedAdminSettingsChatRoute
   '/_authenticated/admin/settings_/cleo': typeof AuthenticatedAdminSettingsCleoRoute
+  '/_authenticated/admin/settings_/features': typeof AuthenticatedAdminSettingsFeaturesRoute
   '/_authenticated/admin/settings_/nutrition-automation': typeof AuthenticatedAdminSettingsNutritionAutomationRoute
   '/_authenticated/admin/settings_/sms': typeof AuthenticatedAdminSettingsSmsRoute
   '/_authenticated/admin/settings_/velocity': typeof AuthenticatedAdminSettingsVelocityRoute
@@ -3479,6 +3529,7 @@ export interface FileRouteTypes {
     | '/admin/booking-links'
     | '/admin/broadcasts'
     | '/admin/business-systems'
+    | '/admin/businesses'
     | '/admin/calendar'
     | '/admin/call-access'
     | '/admin/cardio-targets'
@@ -3514,6 +3565,7 @@ export interface FileRouteTypes {
     | '/admin/membership'
     | '/admin/membership-library'
     | '/admin/messages'
+    | '/admin/my-business'
     | '/admin/native-forms'
     | '/admin/nutrition-dashboard'
     | '/admin/nutrition-targets'
@@ -3540,6 +3592,7 @@ export interface FileRouteTypes {
     | '/admin/support-alerts'
     | '/admin/tasks'
     | '/admin/team'
+    | '/admin/test-accounts'
     | '/admin/testimonials'
     | '/admin/training-intelligence'
     | '/admin/training-phases'
@@ -3548,6 +3601,7 @@ export interface FileRouteTypes {
     | '/admin/virtual-accounts'
     | '/admin/voice'
     | '/admin/warmup-protocols'
+    | '/admin/welcome'
     | '/coach/programs'
     | '/m/$'
     | '/portal/account'
@@ -3639,6 +3693,7 @@ export interface FileRouteTypes {
     | '/admin/settings/ai'
     | '/admin/settings/chat'
     | '/admin/settings/cleo'
+    | '/admin/settings/features'
     | '/admin/settings/nutrition-automation'
     | '/admin/settings/sms'
     | '/admin/settings/velocity'
@@ -3825,6 +3880,7 @@ export interface FileRouteTypes {
     | '/admin/booking-links'
     | '/admin/broadcasts'
     | '/admin/business-systems'
+    | '/admin/businesses'
     | '/admin/calendar'
     | '/admin/call-access'
     | '/admin/cardio-targets'
@@ -3859,6 +3915,7 @@ export interface FileRouteTypes {
     | '/admin/media-archives'
     | '/admin/membership-library'
     | '/admin/messages'
+    | '/admin/my-business'
     | '/admin/native-forms'
     | '/admin/nutrition-dashboard'
     | '/admin/nutrition-targets'
@@ -3885,6 +3942,7 @@ export interface FileRouteTypes {
     | '/admin/support-alerts'
     | '/admin/tasks'
     | '/admin/team'
+    | '/admin/test-accounts'
     | '/admin/testimonials'
     | '/admin/training-intelligence'
     | '/admin/training-phases'
@@ -3893,6 +3951,7 @@ export interface FileRouteTypes {
     | '/admin/virtual-accounts'
     | '/admin/voice'
     | '/admin/warmup-protocols'
+    | '/admin/welcome'
     | '/coach/programs'
     | '/m/$'
     | '/portal/account'
@@ -3984,6 +4043,7 @@ export interface FileRouteTypes {
     | '/admin/settings/ai'
     | '/admin/settings/chat'
     | '/admin/settings/cleo'
+    | '/admin/settings/features'
     | '/admin/settings/nutrition-automation'
     | '/admin/settings/sms'
     | '/admin/settings/velocity'
@@ -4174,6 +4234,7 @@ export interface FileRouteTypes {
     | '/_authenticated/admin/booking-links'
     | '/_authenticated/admin/broadcasts'
     | '/_authenticated/admin/business-systems'
+    | '/_authenticated/admin/businesses'
     | '/_authenticated/admin/calendar'
     | '/_authenticated/admin/call-access'
     | '/_authenticated/admin/cardio-targets'
@@ -4209,6 +4270,7 @@ export interface FileRouteTypes {
     | '/_authenticated/admin/membership'
     | '/_authenticated/admin/membership-library'
     | '/_authenticated/admin/messages'
+    | '/_authenticated/admin/my-business'
     | '/_authenticated/admin/native-forms'
     | '/_authenticated/admin/nutrition-dashboard'
     | '/_authenticated/admin/nutrition-targets'
@@ -4235,6 +4297,7 @@ export interface FileRouteTypes {
     | '/_authenticated/admin/support-alerts'
     | '/_authenticated/admin/tasks'
     | '/_authenticated/admin/team'
+    | '/_authenticated/admin/test-accounts'
     | '/_authenticated/admin/testimonials'
     | '/_authenticated/admin/training-intelligence'
     | '/_authenticated/admin/training-phases'
@@ -4243,6 +4306,7 @@ export interface FileRouteTypes {
     | '/_authenticated/admin/virtual-accounts'
     | '/_authenticated/admin/voice'
     | '/_authenticated/admin/warmup-protocols'
+    | '/_authenticated/admin/welcome'
     | '/_authenticated/coach/programs'
     | '/_authenticated/m/$'
     | '/_authenticated/portal/account'
@@ -4334,6 +4398,7 @@ export interface FileRouteTypes {
     | '/_authenticated/admin/settings_/ai'
     | '/_authenticated/admin/settings_/chat'
     | '/_authenticated/admin/settings_/cleo'
+    | '/_authenticated/admin/settings_/features'
     | '/_authenticated/admin/settings_/nutrition-automation'
     | '/_authenticated/admin/settings_/sms'
     | '/_authenticated/admin/settings_/velocity'
@@ -5044,6 +5109,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminBusinessSystemsRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
+    '/_authenticated/admin/businesses': {
+      id: '/_authenticated/admin/businesses'
+      path: '/businesses'
+      fullPath: '/admin/businesses'
+      preLoaderRoute: typeof AuthenticatedAdminBusinessesRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
     '/_authenticated/admin/calendar': {
       id: '/_authenticated/admin/calendar'
       path: '/calendar'
@@ -5289,6 +5361,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminMessagesRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
+    '/_authenticated/admin/my-business': {
+      id: '/_authenticated/admin/my-business'
+      path: '/my-business'
+      fullPath: '/admin/my-business'
+      preLoaderRoute: typeof AuthenticatedAdminMyBusinessRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
     '/_authenticated/admin/native-forms': {
       id: '/_authenticated/admin/native-forms'
       path: '/native-forms'
@@ -5471,6 +5550,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminTeamRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
+    '/_authenticated/admin/test-accounts': {
+      id: '/_authenticated/admin/test-accounts'
+      path: '/test-accounts'
+      fullPath: '/admin/test-accounts'
+      preLoaderRoute: typeof AuthenticatedAdminTestAccountsRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
     '/_authenticated/admin/testimonials': {
       id: '/_authenticated/admin/testimonials'
       path: '/testimonials'
@@ -5525,6 +5611,13 @@ declare module '@tanstack/react-router' {
       path: '/warmup-protocols'
       fullPath: '/admin/warmup-protocols'
       preLoaderRoute: typeof AuthenticatedAdminWarmupProtocolsRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/welcome': {
+      id: '/_authenticated/admin/welcome'
+      path: '/welcome'
+      fullPath: '/admin/welcome'
+      preLoaderRoute: typeof AuthenticatedAdminWelcomeRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
     '/_authenticated/coach/programs': {
@@ -6246,6 +6339,13 @@ declare module '@tanstack/react-router' {
       path: '/settings/cleo'
       fullPath: '/admin/settings/cleo'
       preLoaderRoute: typeof AuthenticatedAdminSettingsCleoRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
+    '/_authenticated/admin/settings_/features': {
+      id: '/_authenticated/admin/settings_/features'
+      path: '/settings/features'
+      fullPath: '/admin/settings/features'
+      preLoaderRoute: typeof AuthenticatedAdminSettingsFeaturesRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
     '/_authenticated/admin/settings_/nutrition-automation': {
@@ -7199,6 +7299,7 @@ interface AuthenticatedAdminRouteRouteChildren {
   AuthenticatedAdminBookingLinksRoute: typeof AuthenticatedAdminBookingLinksRoute
   AuthenticatedAdminBroadcastsRoute: typeof AuthenticatedAdminBroadcastsRouteWithChildren
   AuthenticatedAdminBusinessSystemsRoute: typeof AuthenticatedAdminBusinessSystemsRoute
+  AuthenticatedAdminBusinessesRoute: typeof AuthenticatedAdminBusinessesRoute
   AuthenticatedAdminCalendarRoute: typeof AuthenticatedAdminCalendarRoute
   AuthenticatedAdminCallAccessRoute: typeof AuthenticatedAdminCallAccessRoute
   AuthenticatedAdminCardioTargetsRoute: typeof AuthenticatedAdminCardioTargetsRoute
@@ -7234,6 +7335,7 @@ interface AuthenticatedAdminRouteRouteChildren {
   AuthenticatedAdminMembershipRoute: typeof AuthenticatedAdminMembershipRouteWithChildren
   AuthenticatedAdminMembershipLibraryRoute: typeof AuthenticatedAdminMembershipLibraryRoute
   AuthenticatedAdminMessagesRoute: typeof AuthenticatedAdminMessagesRoute
+  AuthenticatedAdminMyBusinessRoute: typeof AuthenticatedAdminMyBusinessRoute
   AuthenticatedAdminNativeFormsRoute: typeof AuthenticatedAdminNativeFormsRoute
   AuthenticatedAdminNutritionDashboardRoute: typeof AuthenticatedAdminNutritionDashboardRouteWithChildren
   AuthenticatedAdminNutritionTargetsRoute: typeof AuthenticatedAdminNutritionTargetsRoute
@@ -7260,6 +7362,7 @@ interface AuthenticatedAdminRouteRouteChildren {
   AuthenticatedAdminSupportAlertsRoute: typeof AuthenticatedAdminSupportAlertsRoute
   AuthenticatedAdminTasksRoute: typeof AuthenticatedAdminTasksRoute
   AuthenticatedAdminTeamRoute: typeof AuthenticatedAdminTeamRoute
+  AuthenticatedAdminTestAccountsRoute: typeof AuthenticatedAdminTestAccountsRoute
   AuthenticatedAdminTestimonialsRoute: typeof AuthenticatedAdminTestimonialsRoute
   AuthenticatedAdminTrainingIntelligenceRoute: typeof AuthenticatedAdminTrainingIntelligenceRoute
   AuthenticatedAdminTrainingPhasesRoute: typeof AuthenticatedAdminTrainingPhasesRoute
@@ -7268,6 +7371,7 @@ interface AuthenticatedAdminRouteRouteChildren {
   AuthenticatedAdminVirtualAccountsRoute: typeof AuthenticatedAdminVirtualAccountsRoute
   AuthenticatedAdminVoiceRoute: typeof AuthenticatedAdminVoiceRoute
   AuthenticatedAdminWarmupProtocolsRoute: typeof AuthenticatedAdminWarmupProtocolsRoute
+  AuthenticatedAdminWelcomeRoute: typeof AuthenticatedAdminWelcomeRoute
   AuthenticatedAdminIndexRoute: typeof AuthenticatedAdminIndexRoute
   AuthenticatedAdminAgreementsNativePackageIdRoute: typeof AuthenticatedAdminAgreementsNativePackageIdRoute
   AuthenticatedAdminAgreementsNativeNewRoute: typeof AuthenticatedAdminAgreementsNativeNewRoute
@@ -7294,6 +7398,7 @@ interface AuthenticatedAdminRouteRouteChildren {
   AuthenticatedAdminSettingsAiRoute: typeof AuthenticatedAdminSettingsAiRoute
   AuthenticatedAdminSettingsChatRoute: typeof AuthenticatedAdminSettingsChatRoute
   AuthenticatedAdminSettingsCleoRoute: typeof AuthenticatedAdminSettingsCleoRoute
+  AuthenticatedAdminSettingsFeaturesRoute: typeof AuthenticatedAdminSettingsFeaturesRoute
   AuthenticatedAdminSettingsNutritionAutomationRoute: typeof AuthenticatedAdminSettingsNutritionAutomationRoute
   AuthenticatedAdminSettingsSmsRoute: typeof AuthenticatedAdminSettingsSmsRoute
   AuthenticatedAdminSettingsVelocityRoute: typeof AuthenticatedAdminSettingsVelocityRoute
@@ -7343,6 +7448,7 @@ const AuthenticatedAdminRouteRouteChildren: AuthenticatedAdminRouteRouteChildren
       AuthenticatedAdminBroadcastsRouteWithChildren,
     AuthenticatedAdminBusinessSystemsRoute:
       AuthenticatedAdminBusinessSystemsRoute,
+    AuthenticatedAdminBusinessesRoute: AuthenticatedAdminBusinessesRoute,
     AuthenticatedAdminCalendarRoute: AuthenticatedAdminCalendarRoute,
     AuthenticatedAdminCallAccessRoute: AuthenticatedAdminCallAccessRoute,
     AuthenticatedAdminCardioTargetsRoute: AuthenticatedAdminCardioTargetsRoute,
@@ -7386,6 +7492,7 @@ const AuthenticatedAdminRouteRouteChildren: AuthenticatedAdminRouteRouteChildren
     AuthenticatedAdminMembershipLibraryRoute:
       AuthenticatedAdminMembershipLibraryRoute,
     AuthenticatedAdminMessagesRoute: AuthenticatedAdminMessagesRoute,
+    AuthenticatedAdminMyBusinessRoute: AuthenticatedAdminMyBusinessRoute,
     AuthenticatedAdminNativeFormsRoute: AuthenticatedAdminNativeFormsRoute,
     AuthenticatedAdminNutritionDashboardRoute:
       AuthenticatedAdminNutritionDashboardRouteWithChildren,
@@ -7418,6 +7525,7 @@ const AuthenticatedAdminRouteRouteChildren: AuthenticatedAdminRouteRouteChildren
     AuthenticatedAdminSupportAlertsRoute: AuthenticatedAdminSupportAlertsRoute,
     AuthenticatedAdminTasksRoute: AuthenticatedAdminTasksRoute,
     AuthenticatedAdminTeamRoute: AuthenticatedAdminTeamRoute,
+    AuthenticatedAdminTestAccountsRoute: AuthenticatedAdminTestAccountsRoute,
     AuthenticatedAdminTestimonialsRoute: AuthenticatedAdminTestimonialsRoute,
     AuthenticatedAdminTrainingIntelligenceRoute:
       AuthenticatedAdminTrainingIntelligenceRoute,
@@ -7430,6 +7538,7 @@ const AuthenticatedAdminRouteRouteChildren: AuthenticatedAdminRouteRouteChildren
     AuthenticatedAdminVoiceRoute: AuthenticatedAdminVoiceRoute,
     AuthenticatedAdminWarmupProtocolsRoute:
       AuthenticatedAdminWarmupProtocolsRoute,
+    AuthenticatedAdminWelcomeRoute: AuthenticatedAdminWelcomeRoute,
     AuthenticatedAdminIndexRoute: AuthenticatedAdminIndexRoute,
     AuthenticatedAdminAgreementsNativePackageIdRoute:
       AuthenticatedAdminAgreementsNativePackageIdRoute,
@@ -7471,6 +7580,8 @@ const AuthenticatedAdminRouteRouteChildren: AuthenticatedAdminRouteRouteChildren
     AuthenticatedAdminSettingsAiRoute: AuthenticatedAdminSettingsAiRoute,
     AuthenticatedAdminSettingsChatRoute: AuthenticatedAdminSettingsChatRoute,
     AuthenticatedAdminSettingsCleoRoute: AuthenticatedAdminSettingsCleoRoute,
+    AuthenticatedAdminSettingsFeaturesRoute:
+      AuthenticatedAdminSettingsFeaturesRoute,
     AuthenticatedAdminSettingsNutritionAutomationRoute:
       AuthenticatedAdminSettingsNutritionAutomationRoute,
     AuthenticatedAdminSettingsSmsRoute: AuthenticatedAdminSettingsSmsRoute,

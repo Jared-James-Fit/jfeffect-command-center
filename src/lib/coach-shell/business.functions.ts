@@ -17,11 +17,11 @@ export const listBusinessTeamFn = createServerFn({ method: "POST" })
   .handler(async ({ context }) => {
     const { supabase } = context;
     const b = await businessWith(supabase, "clients.manage").catch(async () => businessWith(supabase, "members.manage"));
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const sa: any = (await import("@/integrations/supabase/client.server")).supabaseAdmin;
     const [{ data: coaches }, { data: members }, { data: clients }] = await Promise.all([
-      supabaseAdmin.from("coaches").select("id, user_id, full_name, email, status, archived").eq("org_id", b.org_id),
-      supabaseAdmin.from("organization_members").select("user_id, role, status, permissions").eq("org_id", b.org_id),
-      supabaseAdmin.from("clients").select("id, full_name, assigned_coach_id").eq("org_id", b.org_id).eq("archived", false).order("full_name"),
+      sa.from("coaches").select("id, user_id, full_name, email, status, archived").eq("org_id", b.org_id),
+      sa.from("organization_members").select("user_id, role, status, permissions").eq("org_id", b.org_id),
+      sa.from("clients").select("id, full_name, assigned_coach_id").eq("org_id", b.org_id).eq("archived", false).order("full_name"),
     ]);
     return { orgId: b.org_id, coaches: coaches ?? [], members: members ?? [], clients: clients ?? [] };
   });
