@@ -137,7 +137,9 @@ describe("the Chats list", () => {
     const pane = read("src/components/group-chats-pane.tsx");
     // the coach first (a coaching client's), then JF Effect Support, for everyone
     expect(page).toContain("<GroupChatsPane pinned={pins} />");
-    expect(page).toContain("isSelfServe ? [supportPin] : [pinned, supportPin]");
+    expect(page).toContain("const hasCoachChat = !isSelfServe || !!coachLast;");
+    expect(page).toContain("hasCoachChat ? [pinned, supportPin] : [supportPin]");
+    expect(page).toContain("tierLoading || coachChatLoading ? []");
     expect(page).not.toContain("Coach Chat");
     // the fixed chats are always the first rows, pinned
     expect(pane).toContain("{showPinned && !selectMode && pinRows}");

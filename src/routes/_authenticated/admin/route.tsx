@@ -15,6 +15,7 @@ import { useBarLayout, resolveLayout, withBarActionItems, mergeNavSources } from
 import { FullPageLoader } from "@/components/full-page-loader";
 import { ViewOnlyStrip } from "@/components/view-only-strip";
 import { TeamPreviewBanner } from "@/components/team-preview-banner";
+import { TeamRequirementGate } from "@/components/requirements/team-requirements";
 
 /**
  * Crew draws its own phone top bar (+ · Manage · JF Effect · heart · you), the
@@ -97,16 +98,20 @@ function AdminLayout() {
   }
 
   return (
-    <AppShell items={nav} bottomItems={bottomItems} title={title} moreInHeader ownTopBarOn={viewOnly ? undefined : CREW_OWN_BAR} cleo={cleoOn}>
-      <AdminTopBar />
-      <TeamPreviewBanner />
-      {viewOnly && !preview && <ViewOnlyStrip />}
-      <Outlet />
-      {!viewOnly && !sharedWindow && <TaskPopupGate />}
-      {!sharedWindow && <ReturnToDashboardPill />}
-      {!sharedWindow && <>{cleoOn && <SummerAssistant />}</>}
-      {/* "View as": why, and confirm-it's-you before edits in a member's account */}
-      <PovStartHost />
-    </AppShell>
+    // A team agreement marked "Required to continue" (src/lib/requirements): signed before the
+    // admin app opens. It fails open (loading, an error, View as, a team preview, the owner).
+    <TeamRequirementGate>
+      <AppShell items={nav} bottomItems={bottomItems} title={title} moreInHeader ownTopBarOn={viewOnly ? undefined : CREW_OWN_BAR} cleo={cleoOn}>
+        <AdminTopBar />
+        <TeamPreviewBanner />
+        {viewOnly && !preview && <ViewOnlyStrip />}
+        <Outlet />
+        {!viewOnly && !sharedWindow && <TaskPopupGate />}
+        {!sharedWindow && <ReturnToDashboardPill />}
+        {!sharedWindow && <>{cleoOn && <SummerAssistant />}</>}
+        {/* "View as": why, and confirm-it's-you before edits in a member's account */}
+        <PovStartHost />
+      </AppShell>
+    </TeamRequirementGate>
   );
 }

@@ -34,6 +34,7 @@ import {
   searchInviteRecipients, type TeamInvite, type TeamMember,
 } from "@/lib/staff-invites.functions";
 import { ClientLinkDialog } from "@/components/tasks/client-link-dialog";
+import { TeamMemberAgreements, TeamMemberAgreementsSummary } from "@/components/requirements/team-requirements";
 import {
   INVITE_TTL_DAYS, STAFF_ROLE_INFO, STAFF_ROLE_ORDER, inviteExpiryLabel, staffInviteMessage, staffRoleLabel,
   type InvitableRole, type InviteDelivery, type StaffRoleKey,
@@ -254,6 +255,7 @@ export function TeamAccountWorkspace({ userId, onClose }: { userId: string; onCl
   const team = useQuery({ queryKey: TEAM_KEY, queryFn: () => list() });
   const details = useQuery({ queryKey: ["team-account-details", userId], queryFn: () => read({ data: { userId } }), retry: false });
   const [tab, setTab] = useState("summary");
+  const { role, viewOnly } = useAuth();
   const m = team.data?.members.find(item => item.user_id === userId);
   const refresh = () => { void qc.invalidateQueries({ queryKey: TEAM_KEY }); void qc.invalidateQueries({ queryKey: ["team-account-details", userId] }); };
   if (team.isError || details.isError) return <div className="p-6 space-y-3"><p>Couldn't load this team account.</p><Button onClick={refresh}>Retry</Button></div>;
@@ -263,6 +265,9 @@ export function TeamAccountWorkspace({ userId, onClose }: { userId: string; onCl
   const steps = teamSetupSteps(d);
   const completed = steps.filter(s => s.state === "Completed").length;
   const fmt = (value: string | null) => value ? new Date(value).toLocaleString() : "Not recorded";
+  // Team agreements and engagement are the admin's to see and set (never the view-only login's); the owner signs nothing to himself.
+  const showAgreements = role === "admin" && !viewOnly && !m.owner;
+  const tabs: [string, string][] = [["summary", "Summary"], ["account", "Account details"], ["access", "Roles & access"], ...(showAgreements ? [["agreements", "Agreements"] as [string, string]] : [])];
   const fields = [["Team login", m.email || "Not recorded"], ["Name", m.name || "Not recorded"], ["Phone", d.phone || "Not recorded"], ["Created", fmt(d.createdAt)], ["Last sign-in", fmt(d.lastSignInAt)], ["Email verification", d.emailConfirmed ? "Confirmed" : "Not confirmed"], ["Two-step sign-in", d.twoStepEnrolled == null ? "Check status" : d.twoStepEnrolled ? "Configured" : "Not configured"]];
   return <>
     <WorkspaceIdentityHeader identity={{ name: m.name || m.email || "Team member", badges: m.roles.map(r => ({ label: m.owner && r === "admin" ? "Owner" : staffRoleLabel(r) })), meta: [m.email] }} onClose={onClose} />
@@ -271,7 +276,7 @@ export function TeamAccountWorkspace({ userId, onClose }: { userId: string; onCl
         <div className="mb-4 bg-background" data-team-workspace-tabs>
           <div className="pb-1 text-xs font-medium text-muted-foreground">Workspace</div>
           <nav aria-label="Team account workspace" className="flex gap-1 overflow-x-auto border-b border-border">
-            {([["summary","Summary"],["account","Account details"],["access","Roles & access"]] as const).map(([id,label]) => <button key={id} type="button" onClick={() => setTab(id)} aria-current={tab === id ? "page" : undefined} className={cn("h-11 shrink-0 border-b-2 px-3 text-[15px]", tab === id ? "border-foreground font-semibold text-foreground" : "border-transparent text-muted-foreground")}>{label}</button>)}
+            {tabs.map(([id,label]) => <button key={id} type="button" onClick={() => setTab(id)} aria-current={tab === id ? "page" : undefined} className={cn("h-11 shrink-0 border-b-2 px-3 text-[15px]", tab === id ? "border-foreground font-semibold text-foreground" : "border-transparent text-muted-foreground")}>{label}</button>)}
           </nav>
         </div>
         <TabsContent value="summary" className="space-y-4">
@@ -279,6 +284,7 @@ export function TeamAccountWorkspace({ userId, onClose }: { userId: string; onCl
             <div><h3 className="text-sm font-semibold">Account setup <span className="font-normal text-muted-foreground">{completed}/{steps.length}</span></h3><p className="text-xs text-muted-foreground">Saved staff account requirements.</p></div>
             <ul className="divide-y divide-border">{steps.map(step => <li key={step.label}><button type="button" onClick={() => setTab(step.tab)} className="flex min-h-10 w-full items-center justify-between gap-3 py-2 text-left text-sm"><span className={cn(step.state === "Completed" && "line-through text-muted-foreground")}>{step.label}</span><span className={cn("shrink-0 text-xs",step.state === "Completed" ? "text-emerald-500" : "text-muted-foreground")}>{step.state === "Completed" ? "✓ Completed" : step.state + " ›"}</span></button></li>)}</ul>
           </Card>
+          {showAgreements && <TeamMemberAgreementsSummary userId={m.user_id} name={m.name || m.email || "Team member"} onOpen={() => setTab("agreements")} />}
           <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
             <div><p className="text-xs text-muted-foreground">Linked client account</p><p className="text-sm font-semibold">{m.client?.name || "Not linked"}</p><p className="text-xs text-muted-foreground">Separate login and athlete history.</p></div>
             {m.client ? <Button asChild size="sm" variant="outline"><ClientNameLink clientId={m.client.id}>Open client</ClientNameLink></Button> : <Button size="sm" variant="outline" onClick={() => setTab("account")}>Manage link</Button>}
@@ -292,6 +298,11 @@ export function TeamAccountWorkspace({ userId, onClose }: { userId: string; onCl
           {m.roles.map(r => <Card key={r} className="space-y-2 p-4"><RoleBadge role={r} owner={m.owner}/><p className="text-sm text-muted-foreground">{STAFF_ROLE_INFO[r as StaffRoleKey]?.summary}</p><ul className="space-y-1 text-sm">{STAFF_ROLE_INFO[r as StaffRoleKey]?.can.map(item => <li key={item}>✓ {item}</li>)}</ul></Card>)}
           <TeamAccountControls m={m} onChanged={refresh} />
         </TabsContent>
+        {showAgreements && (
+          <TabsContent value="agreements" className="space-y-4">
+            <TeamMemberAgreements userId={m.user_id} name={m.name || m.email || "Team member"} clientId={m.client?.id ?? null} />
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   </>;
