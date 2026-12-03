@@ -1,14 +1,8 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { PageHeader } from "@/components/app-shell";
-import { VirtualAccountsPage } from "@/components/admin/virtual-accounts/virtual-accounts-page";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
-/** Disclosed virtual Crew accounts (Crew → Virtual Accounts; also Settings → Developer tools). Admins only. */
+/** The virtual Crew accounts became test accounts (Team → Test accounts). */
 export const Route = createFileRoute("/_authenticated/admin/virtual-accounts")({
-  head: () => ({ meta: [{ title: "Virtual Crew accounts · JF Effect" }] }),
-  component: () => (
-    <>
-      <PageHeader title="Virtual Crew accounts" backTo="/admin/community" />
-      <VirtualAccountsPage />
-    </>
-  ),
+  beforeLoad: () => {
+    throw redirect({ to: "/admin/test-accounts" });
+  },
 });

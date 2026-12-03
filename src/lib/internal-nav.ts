@@ -118,8 +118,8 @@ const REGISTRY: Entry[] = [
     visibleTo: ["admin", "coach"], keywords: ["rankings", "leaderboard", "powerlifting", "dots", "gl points", "squat", "bench", "deadlift", "records", "competition level", "meet results", "athlete profiles"] },
   { to: "/admin/challenges", label: "Challenges", icon: Swords, group: "Crew",
     visibleTo: ["admin"], keywords: ["challenge", "competition", "event", "bench 225", "winnipeg 225", "leaderboard", "judge", "registration", "prizes", "sponsors", "live event"] },
-  { to: "/admin/virtual-accounts", label: "Virtual Accounts", icon: Heart, group: "Crew",
-    visibleTo: ["admin"], keywords: ["virtual", "virtual accounts", "virtual crew accounts", "bots", "simulated", "crew accounts", "automated likes", "rollout"] },
+  { to: "/admin/test-accounts", label: "Test accounts", icon: Heart, group: "Team", searchOnly: true,
+    visibleTo: ["admin"], keywords: ["test accounts", "virtual accounts", "ai accounts", "operate as", "pov", "test clients", "test coaches", "test team"] },
 
   // ── CALENDAR ─────────────────────────────────────────────────────────
   // One Calendar page with tabs; the old paths redirect into it.
