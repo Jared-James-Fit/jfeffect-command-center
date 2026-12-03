@@ -127,7 +127,7 @@ export default function RecoveryLogSheet({
           ctx
             ? (place) =>
                 followUpFor(ctx.entries, place.region, place.side, {
-                  today: draft.day,
+                  today: date,
                   site: place.site,
                   symptom: place.symptom,
                 })
@@ -567,7 +567,7 @@ export default function RecoveryLogSheet({
                         ctx
                           ? {
                               ...ctx,
-                              today: draft.day,
+                              today: date,
                               entries: ctx.entries.filter(
                                 (entry) =>
                                   !draft.expected ||

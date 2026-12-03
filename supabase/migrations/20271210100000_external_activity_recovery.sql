@@ -118,8 +118,6 @@ BEGIN
     ELSE
       IF EXISTS (SELECT 1 FROM public.pain_reports WHERE client_id = _client_id AND standalone_id = row_id
         AND source = 'standalone' AND coalesce(activity_id, standalone_id) = row_id) THEN CONTINUE; END IF;
-      report_date := today;
-      moment := now();
     END IF;
     IF jsonb_typeof(entry->'reports') IS DISTINCT FROM 'array' OR jsonb_array_length(entry->'reports') > 16
        OR (NOT activity AND jsonb_array_length(entry->'reports') = 0) THEN
@@ -133,7 +131,7 @@ BEGIN
           WHERE p.id = (report->>'continuesId')::uuid AND p.client_id = _client_id
             AND p.region = report->>'region' AND (p.side IS NULL OR report->>'side' IS NULL OR p.side = report->>'side')
             AND p.symptom IS NOT DISTINCT FROM report->>'symptom'
-            AND p.activity_id IS DISTINCT FROM row_id AND p.reported_at < moment;
+            AND p.activity_id IS DISTINCT FROM row_id AND p.reported_at < now();
       END IF;
       rating := (report->>'score')::smallint;
       INSERT INTO public.pain_reports (
@@ -141,7 +139,7 @@ BEGIN
         severity, score, timing, trigger, exercise_name, feel, impact, same_issue, change, continues_id, note, created_by
       ) VALUES (
         _client_id, CASE WHEN activity THEN row_id END, CASE WHEN NOT activity THEN row_id END,
-        CASE WHEN activity THEN 'activity' ELSE 'standalone' END, report_date, moment,
+        CASE WHEN activity THEN 'activity' ELSE 'standalone' END, today, now(),
         report->>'region', report->>'side', report->>'site', report->>'symptom',
         CASE WHEN rating >= 7 THEN 'severe' WHEN rating >= 4 THEN 'moderate' WHEN rating IS NOT NULL THEN 'mild' ELSE report->>'severity' END,
         rating, ARRAY(SELECT jsonb_array_elements_text(coalesce(report->'timing','[]'))), report->>'trigger',
@@ -151,7 +149,6 @@ BEGIN
       )
       ON CONFLICT (client_id, (coalesce(activity_id, standalone_id)), region, (coalesce(side,'')), (coalesce(site,'')), (coalesce(symptom,'')))
         WHERE source IN ('activity', 'standalone') DO UPDATE SET
-        reported_on = excluded.reported_on, reported_at = excluded.reported_at,
         severity = excluded.severity, score = excluded.score, timing = excluded.timing, trigger = excluded.trigger,
         exercise_name = excluded.exercise_name, feel = excluded.feel, impact = excluded.impact, same_issue = excluded.same_issue,
         change = excluded.change, continues_id = excluded.continues_id, note = excluded.note, updated_at = now()
