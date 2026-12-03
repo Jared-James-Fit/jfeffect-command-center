@@ -37,6 +37,12 @@ describe("a subscription's next charge (the webhook, the daily sync and Reconcil
     expect(subscriptionNextCharge(marcSub("2026-11-13", "2026-11-27", { status: "past_due" }), "2026-11-13")).toBeNull();
   });
 
+  it("shows renewals only while they fall before an explicit cancellation timestamp", () => {
+    expect(subscriptionNextCharge(marcSub("2026-11-13", "2026-11-27", { cancel_at: unix("2026-11-27") }))).toBeNull();
+    expect(subscriptionNextCharge(marcSub("2026-11-13", "2026-11-27", { cancel_at: unix("2026-11-20") }))).toBeNull();
+    expect(subscriptionNextCharge(marcSub("2026-11-13", "2026-11-27", { cancel_at: unix("2026-12-11") }))).toBe("2026-11-27");
+  });
+
   it("every writer of next_billing_date uses it", () => {
     for (const f of [
       "src/routes/api/public/stripe-webhook.ts",
