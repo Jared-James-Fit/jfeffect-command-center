@@ -144,7 +144,7 @@ export function summarizeProgram(report: IntelReport, rec: IntelRecords, label: 
     blockIds: rec.blocks.map((b) => b.id),
     label,
     start: c.firstDate ?? rec.blocks.map((b) => b.start_date).filter(Boolean).sort()[0] ?? null,
-    end: c.lastDate ?? rec.blocks.map((b) => b.end_date).filter(Boolean).sort().slice(-1)[0] ?? null,
+    end: [c.lastDate, ...rec.blocks.map((b) => b.end_date)].filter((d): d is string => !!d).sort().at(-1) ?? null,
     weeks: weeks.length,
     plannedDaysPerWeek: planned,
     trainedDaysPerWeek: trainedPerWeek,

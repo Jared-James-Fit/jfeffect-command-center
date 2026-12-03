@@ -1,3 +1,4 @@
+import { plannedStart } from "@/lib/program-intel/horizon";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { builtBlockSchema, strategySchema, type BuiltProgram } from "@/lib/program-intel/generator-schemas";
@@ -335,5 +336,20 @@ describe("bounded optional quality checks",()=>{
     expect(pipeline.indexOf("if (answer.issues.length)")).toBeLessThan(pipeline.indexOf("result.blocks[bi] = loaded.block"));
     expect(pipeline).toContain('result.qualityDeferred');
     expect(pipeline).toContain('repaired: []');
+  });
+});
+
+
+describe("continuous next-cycle scheduling", () => {
+  it("starts immediately on the new week when the preceding program ended Sunday", () => {
+    expect(plannedStart("2026-11-30", null, "2026-11-29").date).toBe("2026-11-30");
+    expect(plannedStart("2026-11-27", "2026-11-29").date).toBe("2026-11-30");
+    expect(plannedStart("2026-11-30", null, "2026-11-15").date).toBe("2026-11-30");
+    const dates = draftBlockDates("2026-11-30", [4,4,4]);
+    expect(dates.map(d=>[d.start,d.end])).toEqual([["2026-11-30","2026-12-27"],["2026-12-28","2027-01-24"],["2027-01-25","2027-02-21"]]);
+  });
+  it("honors future program ends and avoids backdating", () => {
+    expect(plannedStart("2026-11-30", "2026-12-09", "2026-11-29").date).toBe("2026-12-10");
+    expect(plannedStart("2026-12-02", null, "2026-11-29").date).toBe("2026-12-07");
   });
 });

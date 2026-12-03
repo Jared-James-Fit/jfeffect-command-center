@@ -182,7 +182,7 @@ export function deadlinesOf(ctx: AthleteContext): Deadline[] {
 
 /** The horizon for a mode (and the coach's own number of weeks), from when the next program starts. */
 export function horizonFor(ctx: AthleteContext, mode: DurationMode, customWeeks?: number | null, startDate?: string | null): Horizon {
-  const start = startDate ? { date: startDate, why: "the start you set" } : plannedStart(ctx.today, ctx.schedule.currentEnd ?? null);
+  const start = startDate ? { date: startDate, why: "the start you set" } : plannedStart(ctx.today, ctx.schedule.currentEnd ?? null, ctx.previous?.end ?? null);
   return planHorizon({ mode, customWeeks, start: start.date, startWhy: start.why, deadlines: deadlinesOf(ctx) });
 }
 

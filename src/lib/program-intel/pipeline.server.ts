@@ -813,8 +813,8 @@ export async function runPipelineStage(admin: Db, job: any): Promise<"next" | "d
 
 /** A draft block's name: "Block 2 — Strength" in a program of several, never "Block 2 — Block 2 — Strength" when the model numbered it already. */
 export function draftBlockName(name: string, index: number, count: number): string {
-  const own = name.replace(/^\s*block\s*\d+\s*[—–:.\-]\s*/i, "").trim() || name.trim();
-  return `${count > 1 ? `Block ${index + 1} — ` : ""}${own}`.slice(0, 120);
+  const own = name.replace(/^\s*block\s*\d+(?:\s*[—–:.\-]\s*|\s*$)/i, "").trim();
+  return (own ? `${count > 1 ? `Block ${index + 1} — ` : ""}${own}` : `Block ${index + 1}`).slice(0, 120);
 }
 
 /**

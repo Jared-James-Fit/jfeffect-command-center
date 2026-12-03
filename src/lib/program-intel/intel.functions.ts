@@ -139,11 +139,12 @@ export const assignIntelDraftFn = createServerFn({ method: "POST" })
     const blockIds: string[] = (job.result?.blockIds ?? []).filter(Boolean);
     const { data: blocks } = await sb.from("pl_blocks").select("id, weeks, client_id, client_visible, prep_id, coach_notes").in("id", blockIds);
     const ordered = blockIds.map((id) => (blocks ?? []).find((b: any) => b.id === id)).filter(Boolean) as any[];
-    if (!ordered.length) throw new Error("The draft's blocks were deleted. Generate a new program.");
+    if (!ordered.length || ordered.length !== blockIds.length) throw new Error("One or more draft blocks were deleted. Restore the full program before scheduling.");
     if (ordered.some((b) => b.client_id !== job.client_id)) throw new Error("That draft belongs to another client.");
     // Each block's real week count (the coach may have added or removed weeks while editing).
     const weekRows = await Promise.all(ordered.map((b) => sb.from("pl_weeks").select("id, week_index").eq("block_id", b.id).eq("archived", false).is("deleted_at", null).order("week_index")));
-    const counts = weekRows.map((r: any) => (r.data ?? []).length || 1);
+    if (weekRows.some((r: any) => r.error || !r.data?.length)) throw new Error("All blocks need a complete week schedule before assigning.");
+    const counts = weekRows.map((r: any) => r.data.length);
     const dates = draftBlockDates(data.startDate, counts);
     // never two programs on the same days by accident: a start inside a program that's still running needs the coach's say-so
     if (!data.allowOverlap) {

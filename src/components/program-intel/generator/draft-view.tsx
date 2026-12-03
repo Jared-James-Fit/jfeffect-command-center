@@ -6,6 +6,7 @@
  * nothing reaches the client until Assign.
  */
 import { useMemo, useState } from "react";
+import { draftBlockDates } from "@/lib/program-intel/next-program";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, CalendarCheck, FileSearch, Loader2, Pencil, RotateCcw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -95,7 +96,8 @@ export function Scorecard({ audit, restrictionReview = false }: { audit: any; re
         <span className={cn("rounded-full px-2.5 py-1 text-[12px] font-semibold", cls)} data-testid="gen-overall">{label}</span>
         <span className="text-[11px] text-muted-foreground">{counts("passed")} passed · {counts("review")} to review · {counts("failed")} failed · {counts("skipped")} not checked</span>
       </div>
-      <ul className="divide-y divide-border/50 rounded-xl border border-border/60">
+      <details className="rounded-xl border border-border/60" data-audit-details><summary className="cursor-pointer p-3 text-sm font-medium">{counts("failed") ? "Review failed checks" : "Quality check details"}</summary>
+      <ul className="divide-y divide-border/50 border-t border-border/60">
         {rows.map((r) => (
           <li key={r.criterion}>
             <details className="px-2.5 py-1.5" open={r.status === "failed"}>
@@ -108,8 +110,8 @@ export function Scorecard({ audit, restrictionReview = false }: { audit: any; re
             </details>
           </li>
         ))}
-      </ul>
-      {audit.overall !== "passed" && <p className="text-[11px] text-muted-foreground">Not called fully validated: {restrictionReview ? "the internal engine cannot interpret free-text restrictions; review every prescription before assignment" : audit.overall === "failed" ? "a check failed even after automatic repair" : partly ? "some checks couldn't run automatically" : "some checks need your eye or couldn't run automatically"}. Each reason says where.</p>}
+      </ul></details>
+      {audit.overall !== "passed" && <p className="text-[11px] text-muted-foreground">Not called fully validated: {restrictionReview ? "the internal engine cannot interpret free-text restrictions; review every prescription before assignment" : audit.overall === "failed" ? "a check needs correction before scheduling" : partly ? "some checks couldn't run automatically" : "some checks need your eye or couldn't run automatically"}. Each reason says where.</p>}
     </div>
   );
 }
@@ -150,11 +152,10 @@ export function ProgramWeeks({ program, sessions, unmatched }: { program: BuiltP
         {block.days.map((d, di) => {
           const est = sessions?.find((s) => s.block === bi && s.week === week && s.day === di)?.minutes;
           return (
-            <div key={di} className="rounded-xl bg-secondary/40 p-2.5" data-testid="gen-day">
-              <div className="flex items-baseline justify-between gap-2">
-                <div className="text-[13px] font-bold">Day {di + 1}: {d.title}</div>
-                {est ? <div className="shrink-0 text-[11px] text-muted-foreground">~{est} min</div> : null}
-              </div>
+            <details key={`${bi}-${week}-${di}`} className="rounded-xl bg-secondary/40 p-2.5" data-testid="gen-day">
+              <summary className="cursor-pointer text-[13px] font-semibold"><span>{/^day\s*\d+\b/i.test(d.title) ? d.title : `Day ${di + 1} — ${d.title}`}</span> <span className="text-xs font-normal text-muted-foreground">· {d.exercises.length} exercises</span>
+              <span className="float-right text-xs font-normal text-muted-foreground">
+                {est ? `~${est} min` : null}</span></summary>
               {d.focus ? <div className="text-[11px] text-muted-foreground">{d.focus}</div> : null}
               <ol className="mt-1.5 space-y-1.5">
                 {d.exercises.map((e, ei) => {
@@ -180,7 +181,7 @@ export function ProgramWeeks({ program, sessions, unmatched }: { program: BuiltP
                   );
                 })}
               </ol>
-            </div>
+            </details>
           );
         })}
       </div>
@@ -252,7 +253,10 @@ export function DraftView({
   // the start it was written for (after the program running now), else the planned one, else next Monday
   const written: string | null = job.result?.setup?.startDate ?? null;
   const fallbackStart = plan?.start ?? mondayOnOrAfter(addDays(today, 1));
-  const [start, setStart] = useState(written && written > today ? written : fallbackStart);
+  const [pickedStart, setPickedStart] = useState<string | null>(null);
+  const explicitStart = Array.isArray(job.options?.edited) && job.options.edited.includes("startDate");
+  const start = pickedStart ?? (explicitStart && written && written >= today ? written : fallbackStart);
+  const setStart = setPickedStart;
   const [confirming, setConfirming] = useState(false);
   const [ack, setAck] = useState(false);
   const [overlapOk, setOverlapOk] = useState(false);
@@ -272,6 +276,8 @@ export function DraftView({
   const endsAtDeadline = !!deadline && job.result?.setup?.durationMode === "goal" && weekOf(written ?? start, deadline.date) === (job.result?.setup?.weeks ?? weeks);
   const checks = assignChecks({ start, weeks, currentEnd: plan?.currentEnd ?? null, deadline, endsAtDeadline });
   const overlap = checks.some((c) => c.id === "overlap");
+  const timeline = start ? draftBlockDates(start, program.blocks.map(b=>b.weeks)) : [];
+  const formatDate = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-CA", {month:"short",day:"numeric",timeZone:"UTC"});
   return (
     <Card className="space-y-3 p-3.5" data-testid="gen-draft" data-status={job.status}>
       <div className="flex items-start justify-between gap-2">
@@ -300,6 +306,8 @@ export function DraftView({
         </div>
         {onInspect && <Button size="sm" variant="ghost" className="h-8 shrink-0 px-2 text-[11px]" onClick={onInspect} data-testid="gen-inspect"><FileSearch className="mr-1 h-3.5 w-3.5" /> Context</Button>}
       </div>
+      <div className="grid grid-cols-3 gap-2 rounded-xl bg-secondary/40 p-3 text-center" data-draft-summary><div><b className="block text-lg">{weeks}</b><span className="text-xs text-muted-foreground">Weeks</span></div><div><b className="block text-lg">{program.blocks.length}</b><span className="text-xs text-muted-foreground">Blocks</span></div><div><b className="block text-lg">{program.blocks[0]?.days.length ?? 0}</b><span className="text-xs text-muted-foreground">Days/week</span></div></div>
+      {job.status === "ready" && <div className="space-y-2 rounded-xl border border-border p-3" data-draft-timeline><div className="flex items-center justify-between gap-2"><b className="text-sm">Automatic schedule</b><span className="text-xs text-muted-foreground">{timeline.length ? `${formatDate(timeline[0].start)} – ${formatDate(timeline[timeline.length-1].end)}` : "Choose start"}</span></div>{timeline.map((d,i)=><div key={i} className="flex items-center justify-between gap-2 text-xs"><span>Block {i+1} · {program.blocks[i].weeks}w</span><span className="text-muted-foreground">{formatDate(d.start)} – {formatDate(d.end)}</span></div>)}<p className="text-xs text-muted-foreground">All blocks follow one another. Review once, schedule the entire program.</p></div>}
       {job.status !== "assigned" && audit && !editedDraft && <Scorecard audit={audit} restrictionReview={job.result?.restrictionReview === true} />}
       {job.status !== "assigned" && editedDraft && <p className="rounded-lg border border-amber-500/40 p-3 text-xs text-muted-foreground">This program was edited after generation. The original scorecard and week-by-week snapshot are no longer current. Open the saved blocks to review the revised prescriptions before assigning.</p>}
       {job.status !== "assigned" && !editedDraft && unmatched.length > 0 && (
@@ -318,20 +326,17 @@ export function DraftView({
           </div>
         </details>
       )}
-      {job.status === "assigned" ? <div className="space-y-2"><SectionTitle hint="current saved prescriptions">Assigned program</SectionTitle>{records ? <SavedProgramWeeks records={records} blockIds={blockIds} /> : <p className="text-xs text-muted-foreground">Open the saved program for the latest prescriptions.</p>}</div> : !editedDraft && <div>
-        <SectionTitle hint="every week, every workout">The program</SectionTitle>
-        <div className="mt-2"><ProgramWeeks program={program} sessions={audit?.sessions} unmatched={unmatched} /></div>
-      </div>}
+      {job.status === "assigned" ? <div className="space-y-2"><SectionTitle hint="current saved prescriptions">Assigned program</SectionTitle>{records ? <SavedProgramWeeks records={records} blockIds={blockIds} /> : <p className="text-xs text-muted-foreground">Open the saved program for the latest prescriptions.</p>}</div> : !editedDraft && <details className="rounded-xl border border-border p-3" data-draft-preview><summary className="cursor-pointer text-sm font-semibold">Preview workouts · all blocks</summary><div className="mt-3"><ProgramWeeks program={program} sessions={audit?.sessions} unmatched={unmatched} /></div></details>}
       {job.status === "ready" && (
         <div className="space-y-2 border-t border-border/60 pt-3">
           {onImproveDraft && blockIds[0] && <Button type="button" variant="outline" className="min-h-11 w-full" disabled={busy} onClick={()=>onImproveDraft(blockIds[0],program.program_name)} data-testid="gen-improve-draft"><Pencil className="mr-1.5 h-4 w-4"/> Improve this draft</Button>}
-          <div className="flex flex-wrap gap-1.5">
+          <details className="rounded-xl border border-border p-3"><summary className="cursor-pointer text-sm font-medium">Edit individual blocks</summary><div className="mt-2 flex flex-wrap gap-1.5">
             {blockIds.map((id, i) => (
               <Button key={id} asChild size="sm" variant="outline" className="h-9">
                 <Link to="/admin/blocks/$blockId" params={{ blockId: id }}><Pencil className="mr-1.5 h-3.5 w-3.5" /> Preview & edit{blockIds.length > 1 ? ` block ${i + 1}` : ""}</Link>
               </Button>
             ))}
-          </div>
+          </div></details>
           {confirming ? (
             <div className="space-y-2 rounded-xl bg-secondary/50 p-2.5">
               <Label className="text-xs">Start date</Label>
@@ -362,14 +367,14 @@ export function DraftView({
               <p className="text-[11px] text-muted-foreground">Assigning makes it visible to the client and places the workouts on their training days. Earlier programs and logged workouts aren't touched.</p>
               <div className="flex gap-1.5">
                 <Button size="sm" className="h-10 flex-1" disabled={busy || !start || (failed && !ack) || (overlap && !overlapOk)} onClick={() => onAssign(start, ack, overlap && overlapOk)} data-testid="gen-assign-confirm">
-                  {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <CalendarCheck className="mr-1.5 h-4 w-4" />} Assign from {start}
+                  {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <CalendarCheck className="mr-1.5 h-4 w-4" />} Schedule all {program.blocks.length} blocks
                 </Button>
                 <Button size="sm" variant="ghost" className="h-10" onClick={() => setConfirming(false)}>Cancel</Button>
               </div>
             </div>
           ) : (
             <div className="flex gap-1.5">
-              <Button size="sm" className="h-10 flex-1" onClick={() => setConfirming(true)} data-testid="gen-assign"><CalendarCheck className="mr-1.5 h-4 w-4" /> Assign to client…</Button>
+              <Button size="sm" className="h-10 flex-1" onClick={() => setConfirming(true)} data-testid="gen-assign"><CalendarCheck className="mr-1.5 h-4 w-4" /> Review & schedule program</Button>
               <Button size="sm" variant="ghost" className="h-10 text-destructive" disabled={busy} onClick={onDiscard}><Trash2 className="mr-1.5 h-4 w-4" /> Discard</Button>
             </div>
           )}

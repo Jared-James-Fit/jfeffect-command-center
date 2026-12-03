@@ -585,13 +585,14 @@ export function bestNextStart(
 ): { date: string; why: string; after: ScheduleBlock | null } {
   const last =
     blocks
-      .filter((b) => !exclude.has(b.id) && b.client_visible !== false && b.status_derived !== "Archived" && !b.archived && b.effective_end && b.effective_end >= today)
-      .sort((a, b) => String(b.effective_end).localeCompare(String(a.effective_end)))[0] ?? null;
-  const p = plannedStart(today, last?.effective_end ?? null);
-  const afterLast = !!last && p.date > (last.effective_end as string);
+      .filter((b) => !exclude.has(b.id) && b.client_visible !== false && b.status_derived !== "Archived" && !b.archived && b.status_derived !== "Draft" && blockCoverEnd(b))
+      .sort((a, b) => String(blockCoverEnd(b)).localeCompare(String(blockCoverEnd(a))))[0] ?? null;
+  const end = blockCoverEnd(last);
+  const p = plannedStart(today, end && end >= today ? end : null, end);
+  const afterLast = !!last && !!end && p.date > end;
   return {
     date: p.date,
-    why: afterLast ? `the Monday after ${last!.name ?? "the last block"} ends` : "next Monday, with nothing else running",
+    why: afterLast && end && p.date === addDaysISO(end, 1) ? `after ${last!.name ?? "the last block"} ends` : p.why,
     after: afterLast ? last : null,
   };
 }

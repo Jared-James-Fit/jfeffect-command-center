@@ -911,17 +911,19 @@ export function AddNextBlockDialog({
     queryKey: ["intel-ready-drafts", clientId],
     enabled: open,
     queryFn: async () => {
-      const { data } = await (supabase as any)
+      const { data, error } = await (supabase as any)
         .from("program_intel_jobs")
-        .select("id, result")
+        .select("id, result, options")
         .eq("client_id", clientId)
         .eq("kind", "generate")
         .eq("status", "ready");
-      return ((data ?? []) as Array<{ id: string; result: any }>).map((j) => ({
+      if (error) throw new Error(error.message);
+      return ((data ?? []) as Array<{ id: string; result: any; options: any }>).map((j) => ({
         id: j.id,
         blockIds: ((j.result?.blockIds ?? []) as string[]).filter(Boolean),
         failed: j.result?.audit?.overall === "failed" || j.result?.draftEdited === true,
         programName: typeof j.result?.program?.program_name === "string" ? j.result.program.program_name : null,
+        explicitStart: Array.isArray(j.options?.edited) && j.options.edited.includes("startDate") ? j.result?.setup?.startDate ?? null : null,
       }));
     },
   });
@@ -930,9 +932,14 @@ export function AddNextBlockDialog({
   const exclude = useMemo(() => new Set(draft ? draft.blockIds : [blockId]), [draft, blockId]);
   const best = useMemo(() => bestNextStart(blocks, todayISO(), exclude), [blocks, exclude]);
   const [picked, setPicked] = useState<string | null>(null);
-  const chosenStart = draft ? draftBlocks[0]?.start_date ?? null : blocks.find((b) => b.id === blockId)?.start_date ?? null;
+  const chosenStart = draft ? draft.explicitStart : blocks.find((b) => b.id === blockId)?.start_date ?? null;
   const start = picked ?? defaultStartFor(chosenStart, best.date);
   const [ack, setAck] = useState(false);
+  const [overlapAck, setOverlapAck] = useState(false);
+  const changeStart = (date: string) => {
+    setPicked(date || null);
+    setOverlapAck(false);
+  };
   const [busy, setBusy] = useState(false);
 
   const chosen = candidates.find((b) => b.id === blockId) ?? null;
@@ -941,13 +948,15 @@ export function AddNextBlockDialog({
   const expectedEnd = totalWeeks ? addDaysISO(start, totalWeeks * dur - 1) : null;
   const before = best.after;
   const gap = blockGap(blockCoverEnd(before), start, trainingDays).days;
-  const overlaps = !!before?.effective_end && start <= before.effective_end;
+  const coveredEnd = blockCoverEnd(before);
+  const overlaps = !!coveredEnd && start <= coveredEnd;
 
   const run = async () => {
+    if (!drafts.data || drafts.isError || (overlaps && !overlapAck)) return;
     setBusy(true);
     try {
       if (draft) {
-        const r: any = await assignDraft({ data: { jobId: draft.id, startDate: start, acknowledgeAudit: ack, allowOverlap: overlaps } });
+        const r: any = await assignDraft({ data: { jobId: draft.id, startDate: start, acknowledgeAudit: ack, allowOverlap: overlaps && overlapAck } });
         toast.success(`Program starts ${pretty(start)}`, { description: r?.placedOnTrainingDays ? "Its workouts are on their training days." : undefined });
       } else {
         const r: any = await setSchedule({ data: { blockId, startDate: start, start: true } });
@@ -984,7 +993,7 @@ export function AddNextBlockDialog({
           <div className="space-y-3">
             <div>
               <Label>Block</Label>
-              <Select value={blockId} onValueChange={(v) => { setBlockId(v); setPicked(null); }}>
+              <Select value={blockId} onValueChange={(v) => { setBlockId(v); setPicked(null); setAck(false); setOverlapAck(false); }}>
                 <SelectTrigger className="min-h-[44px]"><SelectValue placeholder="Choose block" /></SelectTrigger>
                 <SelectContent>
                   {candidates.map((b) => (
@@ -996,18 +1005,18 @@ export function AddNextBlockDialog({
               </Select>
               {draft && draftBlocks.length > 1 && (
                 <p className="mt-1 text-[12px] text-muted-foreground" data-generated-draft>
-                  Written with Generate Next Program: its {draftBlocks.length} blocks ({totalWeeks} weeks) start together, back to back.
+                  All {draftBlocks.length} blocks ({totalWeeks} weeks) will be scheduled consecutively with this one action.
                 </p>
               )}
             </div>
             <div>
               <Label htmlFor="next-block-start">Start date</Label>
-              <Input id="next-block-start" type="date" className="min-h-[44px]" value={start} onChange={(e) => setPicked(e.target.value || null)} />
-              {open && blockId && <AssignmentTrainingCalendar clientId={clientId} start={start} onStartChange={setPicked} blockIds={draft ? draft.blockIds : [blockId]} programName={draft?.programName} generated={!!draft} />}
+              <Input id="next-block-start" type="date" className="min-h-[44px]" value={start} onChange={(e) => changeStart(e.target.value)} />
+              {open && blockId && <AssignmentTrainingCalendar clientId={clientId} start={start} onStartChange={changeStart} blockIds={draft ? draft.blockIds : [blockId]} programName={draft?.programName} generated={!!draft} />}
               <div className="mt-1 flex items-center justify-between gap-2 text-[12px] text-muted-foreground" data-best-start>
                 <span>Best start: {pretty(best.date)}, {best.why}{before?.effective_end ? ` (${pretty(before.effective_end)})` : ""}.</span>
                 {start !== best.date && (
-                  <Button size="sm" variant="ghost" className="h-8 shrink-0 px-2 text-[12px]" onClick={() => setPicked(best.date)}>
+                  <Button size="sm" variant="ghost" className="h-8 shrink-0 px-2 text-[12px]" onClick={() => changeStart(best.date)}>
                     Use it
                   </Button>
                 )}
@@ -1023,8 +1032,11 @@ export function AddNextBlockDialog({
                   Overlaps {before?.name ?? "the last block"} ({formatRange(before?.effective_start, before?.effective_end)}).
                 </div>
               )}
-              <div className="mt-1 text-muted-foreground">They'll see it, with its workouts on their training days.</div>
+              {draft && draftBlocks.length > 1 && <div className="mt-2 space-y-1 border-t border-border pt-2">{draftBlocks.map((b,i)=>{const offset=draftBlocks.slice(0,i).reduce((n,x)=>n+(Number(x.weeks)||0)*7,0);return <div key={b.id} className="flex justify-between gap-2"><span>Block {i+1}</span><span>{pretty(addDaysISO(start,offset))} – {pretty(addDaysISO(start,offset+(Number(b.weeks)||1)*7-1))}</span></div>;})}</div>}
+              <div className="mt-1 text-muted-foreground">They\'ll see it, with its workouts on their training days.</div>
             </div>
+            {drafts.isError && <p className="text-xs text-destructive">Could not load the full program. <button type="button" className="underline" onClick={()=>void drafts.refetch()}>Retry</button></p>}
+            {overlaps && <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={overlapAck} onChange={e=>setOverlapAck(e.target.checked)} /><span>I have reviewed the overlapping dates.</span></label>}
             {draft?.failed && (
               <label className="flex items-start gap-2 text-[12px]">
                 <input type="checkbox" className="mt-0.5 h-4 w-4" checked={ack} onChange={(e) => setAck(e.target.checked)} />
@@ -1040,8 +1052,8 @@ export function AddNextBlockDialog({
         <DialogFooter className="gap-2">
           <Button variant="outline" className="min-h-[44px]" onClick={() => onOpenChange(false)}>Cancel</Button>
           {candidates.length > 0 && (
-            <Button className="min-h-[44px]" disabled={busy || !blockId || !start || (!!draft?.failed && !ack)} onClick={run}>
-              {busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" />} {draft && draftBlocks.length > 1 ? "Start program" : "Start block"}
+            <Button className="min-h-[44px]" disabled={busy || !drafts.data || drafts.isError || !blockId || !start || (!!draft?.failed && !ack) || (overlaps && !overlapAck)} onClick={run}>
+              {busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" />} {draft && draftBlocks.length > 1 ? "Schedule all blocks" : "Start block"}
             </Button>
           )}
         </DialogFooter>
