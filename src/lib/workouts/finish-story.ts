@@ -165,7 +165,7 @@ export function finishSlides({
 /** Choose a musical arrangement from actual session context, not a score. */
 export function workoutRecapSound(input: FinishStoryInput): { style: RecapMusicStyle; bpm: number; volume: number } {
   if (input.record?.exceptional) return { style: "celebration", bpm: 108, volume: 0.25 };
-  const recovery = /\\b(?:recovery|deload|mobility|rest day|easy cardio|light cardio)\\b/i.test(input.title ?? "");
+  const recovery = /\b(?:recovery|deload|mobility|rest day|easy cardio|light cardio)\b/i.test(input.title ?? "");
   const cardioOnly = input.summary.totalLifted === 0 && input.summary.totalReps === 0;
   if (recovery || cardioOnly) return { style: "recovery", bpm: 76, volume: 0.16 };
   return { style: "strength", bpm: 120, volume: 0.22 };
