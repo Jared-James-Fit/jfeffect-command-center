@@ -217,7 +217,7 @@ export class FakeStripe {
   prices: Record<string, Row> = {};
   subs: Record<string, Row> = {};
   invoices: Record<string, Row> = {};
-  sessions: Record<string, Row> = {};
+  sessions: Record<string, Row & { id: string; mode: string; status: string }> = {};
   schedules: Record<string, Row> = {};
   setups: Record<string, Row> = {};
 
