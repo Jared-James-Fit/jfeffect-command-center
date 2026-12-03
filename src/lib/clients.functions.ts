@@ -484,7 +484,9 @@ export const archiveClient = createServerFn({ method: "POST" })
         archived: data.archived,
         status: data.archived ? "Archived" : "Active",
       })
-      .eq("id", data.clientId);
+      .eq("id", data.clientId)
+      .select("id")
+      .single();
     if (error) throw new Error(error.message);
     return { ok: true };
   });

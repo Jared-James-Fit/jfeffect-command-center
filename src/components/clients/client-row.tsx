@@ -15,7 +15,6 @@ import { adminRemindAgreement } from "@/lib/coaching-agreement.functions";
 import type { DirectoryRow } from "@/lib/clients-directory.functions";
 import { format, parseISO, differenceInDays } from "date-fns";
 import { ClientMoreMenu } from "./quick-actions";
-import { ChangeServiceSheet } from "./change-service-sheet";
 import { ClientQuickSheet, type QuickPanelKind } from "./client-quick-sheet";
 import { AssignProgramDialog } from "./assign-program-dialog";
 import { useAuth } from "@/lib/auth";
@@ -167,15 +166,14 @@ function IconTip({ label, children }: { label: string; children: ReactElement })
 /**
  * One client in the Clients list: photo and name with the coach's star, one plain line of facts,
  * at most one status chip (the most important thing waiting on the coach, "+N" for the rest), the
- * program's dates and progress, then Open client, Client view (their app as they see it), the
+ * program's dates and progress, then Open profile, View as (their app as they see it), the
  * dumbbell (the workout quick view, a drawer over the list: their workout and a profile summary,
  * read-only, never leaving the page) and ⋯ (every other action, grouped).
  */
 export function ClientRow({
-  r, onArchive, showCoach = false, onQuickView, onQuickViewIntent, starred = false, onToggleStar, memberAccount,
+  r, showCoach = false, onQuickView, onQuickViewIntent, starred = false, onToggleStar, memberAccount,
 }: {
   r: DirectoryRow;
-  onArchive?: (r: DirectoryRow) => void;
   showCoach?: boolean;
   /** Opens the workout quick view on this client; without it the dumbbell opens client view on today's workout. */
   onQuickView?: (r: DirectoryRow) => void;
@@ -185,7 +183,7 @@ export function ClientRow({
   starred?: boolean;
   /** Star / unstar (absent: this login can't star). */
   onToggleStar?: () => void;
-  memberAccount?: { accountClass: string; nameAdornment?: ReactNode; statusAdornment?: ReactNode; menuItems?: ReactNode; canView: boolean; readOnly: boolean; metaSuffix?: string };
+  memberAccount?: { accountClass: string; nameAdornment?: ReactNode; statusAdornment?: ReactNode; menuItems?: ReactNode; canMessage: boolean; canView: boolean; readOnly: boolean; metaSuffix?: string };
 }) {
   const { primary, more } = rowStatusSummary(r);
   const meta = [rowMetaLine(r, { showCoach, primary }), memberAccount?.metaSuffix].filter(Boolean).join(" · ");
@@ -202,7 +200,6 @@ export function ClientRow({
   const who = r.full_name ?? "the client";
   const [sheet, setSheet] = useState<QuickPanelKind | null>(null);
   const [assignOpen, setAssignOpen] = useState(false);
-  const [planOpen, setPlanOpen] = useState(false);
   const openAssign = () => setAssignOpen(true);
 
   return (
@@ -263,11 +260,10 @@ export function ClientRow({
       {/* Program: what's running, its dates and how far through */}
       <ProgramSummary r={r} onSchedule={() => setSheet("program-view")} onAssign={openAssign} readOnly={readOnly} />
 
-      {/* Open client is the way in; Client view shows their app as they see it; the dumbbell is the
-          workout quick view (today's session, a drawer over the list); everything else is in ⋯ */}
+      {/* Universal account entry points; keep the workout quick view one tap away. */}
       <div className="flex items-center justify-end gap-1.5 max-xl:w-full" data-row-actions>
         <Button asChild variant="secondary" size="sm" className="h-10 min-w-0 flex-1 px-2.5 font-semibold sm:min-w-[7rem] xl:flex-none">
-          <ClientNameLink clientId={r.id}>Open client</ClientNameLink>
+          <ClientNameLink clientId={r.id}>Open profile</ClientNameLink>
         </Button>
         {canView && (
           <Button
@@ -281,7 +277,7 @@ export function ClientRow({
             data-member-view-as={memberAccount ? "" : undefined}
           >
             {pov.busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
-            Client view
+            View as
           </Button>
         )}
         {canOpenWorkout && (
@@ -304,14 +300,11 @@ export function ClientRow({
         )}
         {!readOnly && <ClientMoreMenu
           r={r}
-          onArchive={onArchive}
           onAssignProgram={openAssign}
-          onOpenPanel={setSheet}
-          onChangePlan={isAdmin && !viewOnly ? () => setPlanOpen(true) : undefined}
-          memberAccount={!!memberAccount}
+          showMessage={!viewOnly && (memberAccount?.canMessage ?? !["Archived", "Deactivated", "Deleted"].includes(r.client_status ?? ""))}
           extraItems={memberAccount?.menuItems}
           trigger={
-            <Button variant="ghost" size="icon" className="h-10 w-10 shrink-0" aria-label="More client actions">
+            <Button variant="ghost" size="icon" className="h-10 w-10 shrink-0" aria-label="More account actions">
               <MoreHorizontal className="h-4 w-4" />
             </Button>
           }
@@ -320,7 +313,7 @@ export function ClientRow({
 
       {!readOnly && <><ClientQuickSheet kind={sheet} clientId={r.id} clientName={r.full_name} onClose={() => setSheet(null)} />
       <AssignProgramDialog open={assignOpen} onOpenChange={setAssignOpen} clientId={r.id} clientName={r.full_name} />
-      {isAdmin && !viewOnly && planOpen && <ChangeServiceSheet clientId={r.id} clientName={r.full_name} open={planOpen} onOpenChange={setPlanOpen} />}</>}
+      </>}
     </li>
   );
 }
