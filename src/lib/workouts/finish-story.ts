@@ -1,7 +1,7 @@
 import type { WorkoutSummary } from "@/lib/workout-summary";
 import type { WorkoutPoints } from "@/lib/training-records";
 import type { CardioTakeawayInput } from "@/lib/workout-takeaways";
-import type { RecapSfx } from "@/lib/recap-music";
+import type { RecapMusicStyle, RecapSfx } from "@/lib/recap-music";
 import { formatLeaguePoints } from "@/lib/league-points";
 import { rankedRows, standingOf, type StandingRow } from "@/lib/league-standing";
 
@@ -160,6 +160,22 @@ export function finishSlides({
     duration: 0,
   });
   return slides;
+}
+
+/** Choose a musical arrangement from actual session context, not a score. */
+export function workoutRecapSound(input: FinishStoryInput): { style: RecapMusicStyle; bpm: number; volume: number } {
+  if (input.record?.exceptional) return { style: "celebration", bpm: 108, volume: 0.25 };
+  const recovery = /\\b(?:recovery|deload|mobility|rest day|easy cardio|light cardio)\\b/i.test(input.title ?? "");
+  const cardioOnly = input.summary.totalLifted === 0 && input.summary.totalReps === 0;
+  if (recovery || cardioOnly) return { style: "recovery", bpm: 76, volume: 0.16 };
+  return { style: "strength", bpm: 120, volume: 0.22 };
+}
+
+/** A deliberate downward drag wins over a tap; small jitter never dismisses. */
+export function finishStoryGesture(dx: number, dy: number, elapsedMs: number, canDismiss: boolean): "dismiss" | "tap" | "none" {
+  if (canDismiss && dy > Math.abs(dx) * 1.35 && (dy >= 110 || (dy >= 55 && elapsedMs <= 180))) return "dismiss";
+  if (elapsedMs < 220 && Math.hypot(dx, dy) <= 14) return "tap";
+  return "none";
 }
 
 export function nearbyLeagueRows<T extends StandingRow>(rows: T[]) {
