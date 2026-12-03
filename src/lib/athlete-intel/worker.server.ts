@@ -28,6 +28,7 @@
 import { needsAiRead, notesFromNarrative, readSource, type ReadResult } from "./read-log";
 import { detectPurposes } from "./classify";
 import { summarize } from "./findings";
+import { photoFormatProblem, visionMime } from "./upload-mime";
 import {
   afterChange,
   applySourceAnswers,
@@ -253,6 +254,14 @@ async function readClaimed(sb: Db, row: any): Promise<TickResult> {
     }
   }
 
+  // a photo the model can't read (HEIC, GIF… stored before the phone converted them) fails with why at once,
+  // without a model call or an attempt: Read again would only fail the same way
+  if (row.kind === "image" && !visionMime(row.mime, row.file_name)) {
+    await done({ status: "failed", error: `${photoFormatProblem(row.file_name, row.mime)}.`, summary: summarize([], "none"), method: "none", progress: null, retry_at: null });
+    await logIntel(sb, { clientId: row.client_id, competitionId: row.competition_id, sourceId: row.id, actor: "system", action: "source_failed", detail: { error: "photo_format", mime: row.mime ?? null } });
+    return { status: "failed", id: row.id };
+  }
+
   const ctx = await unitContext(sb, row.client_id);
   const text: string = row.source_text ?? "";
   const fileKind = row.kind === "pdf" || row.kind === "image";
@@ -435,7 +444,9 @@ async function aiRead(sb: Db, row: any, o: { today: string; read: ReadResult; te
         const { data, error } = await sb.storage.from(INTEL_BUCKET).download(row.file_path);
         if (error || !data) throw new Error("The uploaded file is gone. Upload it again.");
         const pdf = row.kind === "pdf";
-        return [{ kind: (pdf ? "pdf" : "image") as "pdf" | "image", name: String(row.file_name ?? "upload"), mime: String(pdf ? "application/pdf" : row.mime || data.type || "image/jpeg"), base64: toBase64(new Uint8Array(await data.arrayBuffer())) }];
+        // a photo goes as a type the model takes (checked before any call: see the HEIC refusal above)
+        const mime = pdf ? "application/pdf" : visionMime(row.mime || data.type, row.file_name) ?? "image/jpeg";
+        return [{ kind: (pdf ? "pdf" : "image") as "pdf" | "image", name: String(row.file_name ?? "upload"), mime, base64: toBase64(new Uint8Array(await data.arrayBuffer())) }];
       }
     : undefined;
   // text sources: the whole text (it's checked against), told what's already read

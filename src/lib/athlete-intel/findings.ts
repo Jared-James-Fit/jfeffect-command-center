@@ -297,6 +297,9 @@ export function summarize(facts: Array<Pick<Fact, "kind" | "data">>, method: Sou
   let completed = 0;
   let prescribed = 0;
   let unknown = 0;
+  // notes are two things: a meet's schedule and rules read from its files (each one to confirm), and plain notes
+  let meetDetails = 0;
+  let plainNotes = 0;
   for (const f of facts) {
     counts[f.kind] = (counts[f.kind] ?? 0) + 1;
     if (f.kind === "training") {
@@ -305,8 +308,13 @@ export function summarize(facts: Array<Pick<Fact, "kind" | "data">>, method: Sou
       else if (d.completion === "prescribed") prescribed += d.sets;
       else unknown += d.sets;
     }
+    if (f.kind === "note") {
+      if ((f.data as { meetLogistics?: unknown })?.meetLogistics) meetDetails++;
+      else plainNotes++;
+    }
   }
   const parts: string[] = [];
+  if (meetDetails) parts.push(`${meetDetails} meet detail${meetDetails === 1 ? "" : "s"}`);
   if (completed) parts.push(`${completed} completed set${completed === 1 ? "" : "s"}`);
   if (prescribed) parts.push(`${prescribed} prescribed`);
   if (unknown) parts.push(`${unknown} not marked done or planned`);
@@ -314,8 +322,10 @@ export function summarize(facts: Array<Pick<Fact, "kind" | "data">>, method: Sou
     const n = counts[k];
     if (n) parts.push(`${n} ${n === 1 ? one : many}`);
   }
+  // notes kept word for word with nothing else read ("none") stay "Kept for reference"
+  if (plainNotes && method !== "none") parts.push(`${plainNotes} note${plainNotes === 1 ? "" : "s"}`);
   const line = parts.length ? `Read ${parts.join(", ")}` : method === "none" ? "Kept for reference" : "Nothing new for the meet in it";
-  return { line, counts, completedSets: completed, prescribedSets: prescribed, unknownSets: unknown, method, notes };
+  return { line, counts, completedSets: completed, prescribedSets: prescribed, unknownSets: unknown, method, notes, ...(meetDetails ? { meetDetails } : {}) };
 }
 
 /* ------------------------------------------------------------------ */

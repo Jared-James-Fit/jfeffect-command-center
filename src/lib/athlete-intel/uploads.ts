@@ -12,8 +12,10 @@ export const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
 export const RIGHTS_TEXT =
   "I have the right to share this, and the athlete agreed to it being used for their coaching and competition preparation in JF Effect.";
 
+// HEIC / HEIF aren't named: an iPhone then hands over a JPEG (it converts only when the page doesn't ask for HEIC);
+// one that still arrives (a Mac, the Files app) is drawn as a JPEG on the phone (upload-mime.ts)
 export const ACCEPT =
-  ".xlsx,.xlsm,.csv,.tsv,.docx,.pdf,.txt,.md,.jpg,.jpeg,.png,.webp,.heic,.heif,.mp4,.mov,.m4v,.webm,application/pdf,image/*,video/*,text/*";
+  ".xlsx,.xlsm,.csv,.tsv,.docx,.pdf,.txt,.md,.jpg,.jpeg,.png,.webp,.mp4,.mov,.m4v,.webm,application/pdf,image/*,video/*,text/*";
 
 /** What a file is, by its name and type. */
 export function fileKindOf(name: string, type: string): SourceKind | "xls" | "unsupported" {
