@@ -100,6 +100,10 @@ export const FILTER_LABEL: Record<MemberFilter, string> = {
 
 const CLOSED: AccountLifecycle[] = ["archived", "deactivated", "pending_deletion"];
 
+export function canMessageAccount(r: AccountRow): boolean {
+  return !!r.user_id && r.confirmed && r.account_class !== "virtual" && !CLOSED.includes(r.lifecycle);
+}
+
 /** Real people only: what "how many members" means. */
 export function isRealAccount(r: AccountRow): boolean {
   return r.account_class === "real";

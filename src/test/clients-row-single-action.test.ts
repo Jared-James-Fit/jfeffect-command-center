@@ -12,9 +12,10 @@ describe("Clients list row: one consistent primary action", () => {
     const menu = fs.readFileSync("src/components/clients/quick-actions.tsx", "utf8");
     const members = fs.readFileSync("src/components/members/members-directory.tsx", "utf8");
     expect(menu).toContain("data-menu-message");
-    expect(menu.indexOf("data-menu-message")).toBeLessThan(menu.indexOf("Mark check-in reviewed"));
+    expect(menu.indexOf("{showMessage && <AccountMessageMenuItem")).toBeLessThan(menu.indexOf("Mark check-in reviewed"));
     expect(members).not.toContain("data-row-message");
-    expect(members).toContain("data-menu-message");
+    expect(members.indexOf("{canMessageAccount(r) && <AccountMessageMenuItem")).toBeGreaterThan(-1);
+    expect(members.indexOf("{canMessageAccount(r) && <AccountMessageMenuItem")).toBeLessThan(members.indexOf("<MemberMenuItems r={r} onDetails={onDetails}"));
     expect(row).not.toContain("View Profile");
     expect(row).not.toContain("Set Up Payment");
     expect(row).not.toContain('"payment"');

@@ -4,14 +4,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import {
-  Archive,
-  ArchiveRestore,
   Eye,
   FlaskConical,
   Loader2,
-  MessageCircle,
   MoreHorizontal,
-  Repeat,
   Search,
   Star,
   UserCheck,
@@ -33,13 +29,12 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { UserAvatar } from "@/components/user-avatar";
 import { AccountClassMarks } from "@/components/admin/account-marks";
 import { ClientNameLink } from "@/components/clients/client-name-link";
-import { ChangeServiceSheet } from "@/components/clients/change-service-sheet";
+import { AccountMessageMenuItem } from "@/components/clients/quick-actions";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { useClientStars } from "@/lib/client-stars";
 import { useOpenMemberProfile } from "@/lib/open-member-profile";
 import { useEnterClientPov } from "@/components/clients/use-enter-client-pov";
-import { archiveClient } from "@/lib/clients.functions";
 import {
   ago,
   FILTER_LABEL,
@@ -52,6 +47,7 @@ import {
   SORT_LABEL,
   statusChip,
   accountKey,
+  canMessageAccount,
   type AccountRow,
   type MemberFilter,
   type MemberSort,
@@ -288,7 +284,6 @@ function MemberRow({
   const openMember = useOpenMemberProfile();
   const pov = useEnterClientPov();
   const [details, setDetails] = useState(false);
-  const [planOpen, setPlanOpen] = useState(false);
   const chip = statusChip(r);
   const lastSeen = r.last_seen_at ? `Last seen ${formatDistanceToNow(new Date(r.last_seen_at), { addSuffix: true })}` : r.last_sign_in_at ? `Signed in ${formatDistanceToNow(new Date(r.last_sign_in_at), { addSuffix: true })}` : "Never signed in";
   const meta = [planWords(r), lastSeen, r.username ? `@${r.username}` : null, r.created_at ? `Joined ${ago(r.created_at)}` : null]
@@ -321,7 +316,8 @@ function MemberRow({
             accountClass: r.account_class,
             nameAdornment: <AccountClassMarks badge={r.badge} virtual={false} />,
             statusAdornment: chip && !r.billing_issue ? <span className={cn("inline-flex h-7 max-w-full items-center truncate rounded-full border px-2.5 text-xs font-medium", CHIP_TONE[chip.tone])}>{chip.label}</span> : undefined,
-            menuItems: isAdmin ? <MemberMenuItems r={r} onPlan={() => setPlanOpen(true)} onDetails={() => setDetails(true)} shared /> : undefined,
+            menuItems: isAdmin ? <MemberMenuItems r={r} onDetails={() => setDetails(true)} /> : undefined,
+            canMessage: canMessageAccount(r),
             canView: !!r.user_id,
             readOnly: !isAdmin,
             metaSuffix: r.workouts_30d > 0 ? String(r.workouts_30d) + " workouts in 30d" : undefined,
@@ -416,43 +412,35 @@ function MemberRow({
             View as
           </Button>
         )}
-        {isAdmin && <MemberMenu r={r} onPlan={() => setPlanOpen(true)} onDetails={() => setDetails(true)} />}
+        {isAdmin && <MemberMenu r={r} onDetails={() => setDetails(true)} />}
       </div>
 
       {details && <AccountDetails r={r} isAdmin={isAdmin} onClose={() => setDetails(false)} />}
-      {planOpen && r.client_id && <ChangeServiceSheet clientId={r.client_id} clientName={r.name} open={planOpen} onOpenChange={setPlanOpen} />}
     </li>
   );
 }
 
-function MemberMenu({ r, onPlan, onDetails }: { r: AccountRow; onPlan: () => void; onDetails: () => void }) {
+function MemberMenu({ r, onDetails }: { r: AccountRow; onDetails: () => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" className="h-10 w-10 shrink-0" aria-label={`More for ${r.name}`}>
+        <Button variant="ghost" size="icon" className="h-10 w-10 shrink-0" aria-label="More account actions">
           <MoreHorizontal className="h-4 w-4" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-60">
-        <MemberMenuItems r={r} onPlan={onPlan} onDetails={onDetails} />
+        {canMessageAccount(r) && <AccountMessageMenuItem clientId={r.client_id ?? undefined} userId={r.user_id ?? undefined} />}
+        <MemberMenuItems r={r} onDetails={onDetails} />
+        {!r.client_id && !r.member_id && !r.user_id && <DropdownMenuItem disabled>No account actions</DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
-function MemberMenuItems({ r, onPlan, onDetails, shared = false }: { r: AccountRow; onPlan: () => void; onDetails: () => void; shared?: boolean }) {
+function MemberMenuItems({ r, onDetails }: { r: AccountRow; onDetails: () => void }) {
   const qc = useQueryClient();
-  const archiveFn = useServerFn(archiveClient);
   const classFn = useServerFn(setAccountClassFn);
   const refresh = () => qc.invalidateQueries({ queryKey: ACCOUNT_DIRECTORY_KEY });
-  const archive = useMutation({
-    mutationFn: (archived: boolean) => archiveFn({ data: { clientId: r.client_id!, archived } }),
-    onSuccess: (_d, archived) => {
-      toast.success(archived ? `${r.name} archived` : `${r.name} restored`);
-      void refresh();
-    },
-    onError: (e: any) => toast.error(e?.message ?? "Couldn't change that"),
-  });
   const mark = useMutation({
     mutationFn: (accountClass: "real" | "test" | "demo" | "auto") => classFn({ data: { userId: r.user_id!, accountClass } }),
     onSuccess: () => {
@@ -461,28 +449,11 @@ function MemberMenuItems({ r, onPlan, onDetails, shared = false }: { r: AccountR
     },
     onError: (e: any) => toast.error(e?.message ?? "Couldn't change that"),
   });
-  const archived = r.lifecycle === "archived";
   return (
     <>
-        {!shared && r.client_id && r.user_id && r.account_class !== "virtual" && (
-          <DropdownMenuItem asChild data-menu-message>
-            <Link to="/admin/messages" search={{ client: r.client_id } as any}>
-              <MessageCircle className="mr-2 h-4 w-4" /> Message
-            </Link>
-          </DropdownMenuItem>
-        )}
-        <DropdownMenuItem onSelect={onDetails}>
-          <UserCheck className="mr-2 h-4 w-4" /> Account details
-        </DropdownMenuItem>
-        {!shared && r.client_id && r.account_class !== "virtual" && (
-          <DropdownMenuItem onSelect={onPlan}>
-            <Repeat className="mr-2 h-4 w-4" /> Manage membership &amp; services
-          </DropdownMenuItem>
-        )}
-        {r.client_id && r.account_class !== "virtual" && (
-          <DropdownMenuItem disabled={archive.isPending} onSelect={() => archive.mutate(!archived)}>
-            {archived ? <ArchiveRestore className="mr-2 h-4 w-4" /> : <Archive className="mr-2 h-4 w-4" />}
-            {archived ? "Restore" : "Archive"}
+        {(r.client_id || r.member_id) && (
+          <DropdownMenuItem onSelect={onDetails}>
+            <UserCheck className="mr-2 h-4 w-4" /> Account details
           </DropdownMenuItem>
         )}
         {r.user_id && r.account_class !== "virtual" && r.account_class !== "sandbox" && (
