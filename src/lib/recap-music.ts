@@ -10,6 +10,7 @@
  */
 
 import { holdBackgroundMusic } from "@/lib/music-hold";
+import { RANKINGS_TRACK, fileTimeOf, loadRankingsTrack } from "@/lib/rankings-music";
 
 // MIDI note numbers.
 const CHORDS: number[][] = [
@@ -36,6 +37,8 @@ export type RecapMusic = {
   /** One-shot sound effect layered over the music (silent when muted). */
   sfx: (name: RecapSfx, opts?: { pitch?: number; gain?: number; dur?: number }) => void;
   setMuted: (m: boolean) => void;
+  /** Next musical beat after the minimum reveal delay. */
+  beatDelay?: (minimumMs: number) => number | undefined;
   duck: (on: boolean) => void;
   stop: (immediate?: boolean) => void;
 };
@@ -43,6 +46,7 @@ export type RecapMusic = {
 export type RecapMusicStyle = "lofi" | "strength" | "celebration" | "recovery";
 
 export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle = "lofi"): RecapMusic | null {
+  const workout = style !== "lofi";
   const athletic = style === "strength" || style === "celebration";
   const epic = style === "celebration";
   const BEAT = 60 / bpm;
@@ -57,12 +61,17 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
   let bus: GainNode | null = null;
   let timer: number | null = null;
   let nextBar = 0;
+  let beatZero: number | null = null;
   let barIndex = 0;
   let muted = false;
   let ducked = false;
   let stopped = false;
   let crackle: AudioBufferSourceNode | null = null;
   let releaseHold: (() => void) | null = null;
+  let track: AudioBufferSourceNode | null = null;
+  let trackLoad: Promise<AudioBuffer | null> | null = null;
+  let trackUnavailable = false;
+  const fxLevel = workout ? Math.min(0.55, volume * 1.8) : 0.55;
 
   const target = () => (muted ? 0 : ducked ? volume * 0.45 : volume);
 
@@ -73,7 +82,7 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
     // Tape-ish tone: gentle low-pass + soft compression.
     const lp = ctx.createBiquadFilter();
     lp.type = "lowpass";
-    lp.frequency.value = athletic ? 5500 : 2600;
+    lp.frequency.value = epic ? 16000 : athletic ? 5500 : workout ? 4400 : 2600;
     lp.Q.value = 0.5;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -20;
@@ -83,7 +92,7 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
     bus.connect(lp).connect(comp).connect(master).connect(ctx.destination);
     // Effects skip the tape filter so they stay crisp, and don't duck.
     fx = ctx.createGain();
-    fx.gain.value = muted ? 0 : 0.55;
+    fx.gain.value = muted ? 0 : fxLevel;
     fx.connect(ctx.destination);
 
     if (style !== "lofi") return;
@@ -268,7 +277,10 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
 
   function pump() {
     if (!ctx || stopped || muted) return;
-    if (nextBar < ctx.currentTime) nextBar = ctx.currentTime + 0.05;
+    if (nextBar < ctx.currentTime) {
+      nextBar = ctx.currentTime + 0.05;
+      if (workout) beatZero = nextBar;
+    }
     while (nextBar < ctx.currentTime + 1.2) {
       scheduleBar(nextBar, barIndex++);
       nextBar += BAR;
@@ -325,6 +337,18 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
     const t = ctx.currentTime + 0.01;
     const v = o.gain ?? 1;
     const p = o.pitch ?? 1;
+    if (workout && (name === "fanfare" || name === "chime" || name === "thud")) {
+      const impact = name === "fanfare" ? 1 : name === "thud" ? 0.65 : 0.5;
+      if (athletic) {
+        tone(t, 145, 0.3, 0.42 * v * impact, "sine", 48);
+        noise(t, 0.14, 0.13 * v * impact, "lowpass", 1600);
+      }
+      // The recorded track is in C minor; the strength synth is in D minor.
+      const root = epic ? 261.63 : 293.66;
+      tone(t, root, 0.3, 0.12 * v * impact, "triangle");
+      tone(t + 0.025, root * 1.5, 0.4, 0.08 * v * impact, "sine");
+      return;
+    }
     switch (name) {
       case "whoosh": noise(t, 0.45, 0.35 * v, "bandpass", 400, 3200, 0.9); break;
       case "swish": noise(t, 0.28, 0.22 * v, "bandpass", 2400, 900, 1.2); break;
@@ -356,19 +380,43 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
 
   return {
     sfx: playSfx,
+    beatDelay(minimumMs) {
+      if (!workout || !ctx || beatZero === null || stopped) return undefined;
+      const minTime = ctx.currentTime + minimumMs / 1000;
+      const beat = Math.ceil((minTime - beatZero) / BEAT);
+      return Math.max(minimumMs, Math.round((beatZero + beat * BEAT - ctx.currentTime) * 1000));
+    },
     async start() {
       if (stopped) return false;
       try {
         if (!ctx) setup();
         if (ctx!.state !== "running") await ctx!.resume();
         if (stopped || ctx!.state !== "running") return false;
+        if (workout && muted) { void ctx!.suspend().catch(() => {}); return false; }
         if (!muted) releaseHold ??= holdBackgroundMusic();
-        if (timer == null) {
-          nextBar = ctx!.currentTime + 0.1;
+        if (epic && !track && !trackUnavailable) {
+          trackLoad ??= loadRankingsTrack(ctx!);
+          const decoded = await trackLoad;
+          if (stopped || muted || ctx!.state !== "running") return false;
+          if (decoded && !track) {
+            const source = ctx!.createBufferSource();
+            source.buffer = decoded;
+            source.loop = true;
+            source.loopStart = RANKINGS_TRACK.loopStart;
+            source.loopEnd = Math.min(RANKINGS_TRACK.loopEnd, decoded.duration);
+            source.connect(bus!);
+            beatZero = ctx!.currentTime + 0.025;
+            source.start(beatZero, fileTimeOf(0));
+            track = source;
+          } else if (!decoded) trackUnavailable = true;
+        }
+        if (!track && timer == null) {
+          nextBar = ctx!.currentTime + 0.035;
+          beatZero = nextBar;
           pump();
           timer = window.setInterval(pump, 250);
-          ramp(target(), style === "lofi" ? 2.5 : 0.18);
-        }
+          ramp(target(), workout ? 0.18 : 2.5);
+        } else if (workout) ramp(target(), 0.18);
         return true;
       } catch {
         return false;
@@ -376,17 +424,36 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
     },
     setMuted(m) {
       muted = m;
+      if (workout) {
+        if (m && ctx) {
+          if (master) {
+            master.gain.cancelScheduledValues(ctx.currentTime);
+            master.gain.setValueAtTime(0, ctx.currentTime);
+          }
+          if (fx) fx.gain.setValueAtTime(0, ctx.currentTime);
+          void ctx.suspend().catch(() => {});
+        } else if (!m && fx && ctx) {
+          fx.gain.setValueAtTime(fxLevel, ctx.currentTime);
+        }
+        return;
+      }
       if (m) {
         releaseHold?.();
         releaseHold = null;
       } else if (timer != null) releaseHold ??= holdBackgroundMusic();
       ramp(target(), 0.12);
-      if (fx && ctx) fx.gain.setTargetAtTime(m ? 0 : 0.55, ctx.currentTime, 0.05);
+      if (fx && ctx) fx.gain.setTargetAtTime(m ? 0 : fxLevel, ctx.currentTime, 0.05);
     },
     duck(on) { ducked = on; ramp(target(), 0.5); },
     stop(immediate = false) {
       if (stopped) return;
       stopped = true;
+      if (workout && ctx) {
+        if (master) { master.gain.cancelScheduledValues(ctx.currentTime); master.gain.setValueAtTime(0, ctx.currentTime); }
+        if (fx) fx.gain.setValueAtTime(0, ctx.currentTime);
+        try { track?.stop(); } catch { /* already stopped */ }
+        track = null;
+      }
       releaseHold?.();
       releaseHold = null;
       if (timer != null) window.clearInterval(timer);

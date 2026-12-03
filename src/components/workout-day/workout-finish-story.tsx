@@ -226,42 +226,52 @@ export function WorkoutFinishStory({
   const music = useRef<RecapMusic | null>(null);
   const elapsed = useRef(0);
   const activeClock = useRef("");
-  const press = useRef<{ id: number; time: number; x: number; y: number; canDismiss: boolean; navigate: boolean } | null>(null);
-  const slideArea = useRef<HTMLDivElement>(null);
-  const [canScroll, setCanScroll] = useState(false);
+  const press = useRef<{
+    id: number; time: number; x: number; y: number; lastY: number; lastT: number;
+    velocity: number; drag: boolean; moved: boolean; navigate: boolean; canDismiss: boolean;
+  } | null>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const [scrollable, setScrollable] = useState(false);
   const [dragY, setDragY] = useState(0);
-  const musicStyle = useRef<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const exitTimer = useRef<number | null>(null);
+  const closing = useRef(false);
   const slide = slides[index];
   const last = slide.id === "finish";
   const exceptional = slides.some((step) => step.cue === "fanfare");
   const still = prefs.still || systemStill;
-  const paused = held || userPaused || !!sheet || hidden;
+  const paused = held || userPaused || !!sheet || hidden || leaving;
   const playbackKey = `${slide.id}:${replay}`;
-  const cueAt = slide.cue ? 320 : null;
-  const sound = workoutRecapSound({ ...input, record: exceptional ? record : null });
-  // Keep real scrolling available for text-heavy slides / large system fonts.
-  useLayoutEffect(() => {
-    const area = slideArea.current;
-    if (!area) return;
-    const measure = () => setCanScroll(area.scrollHeight > area.clientHeight + 2);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(area);
-    if (area.firstElementChild) observer.observe(area.firstElementChild);
-    return () => observer.disconnect();
-  }, [playbackKey]);
+  const sound = workoutRecapSound({ ...input, record: exceptional ? record : null, volumeRecord: slides.some((step) => step.id === "volume") ? volumeRecord : null });
+  const soundProfile = useRef<typeof sound | null>(null);
+  // Allow late records on the opening chapter to select the PR soundtrack,
+  // then retain the chosen arrangement for the rest of the sequence.
+  const arrangement = sequence ? soundProfile.current ?? sound : sound;
+  const revealAt = useMemo(
+    () => music.current?.beatDelay?.(280) ?? Math.round(60_000 / arrangement.bpm),
+    [playbackKey, arrangement.style, arrangement.bpm],
+  );
+  const beatMs = 60_000 / arrangement.bpm;
+  const duration = last ? 0 : Math.round(Math.max(1, Math.round(slide.duration / beatMs)) * beatMs);
+  const cue = slide.cue ?? (slide.value && !last ? "thud" : undefined);
+  const cueAt = cue ? (slide.value ? revealAt : 85) : null;
+  const dragProgress = Math.min(dragY, 320) / 320;
 
   // The first chapter can pick up freshly settled reads. Navigation then locks
   // the order, so late records can't move the chapter under the athlete.
   const go = useCallback(
     (offset: number) => {
+      if (closing.current) return;
       setSequence((current) => current ?? candidates);
       setIndex((current) => Math.max(0, Math.min(current + offset, slides.length - 1)));
     },
     [candidates, slides.length],
   );
   const restart = () => {
+    music.current?.stop(true);
+    music.current = null;
+    soundProfile.current = null;
     setSequence(candidates);
     setIndex(0);
     setReplay((n) => n + 1);
@@ -275,13 +285,14 @@ export function WorkoutFinishStory({
   const soundsOn = useSyncExternalStore(subscribeAppSounds, appSoundsEnabled, () => true);
   const audioEligible = soundsOn && !prefs.muted && !paused && !last;
   const startMusic = (allowed = audioEligible) => {
-    if (!allowed) return;
-    if (musicStyle.current !== sound.style) {
+    if (!allowed || closing.current) return;
+    if (soundProfile.current && (soundProfile.current.style !== arrangement.style || soundProfile.current.bpm !== arrangement.bpm)) {
       music.current?.stop(true);
       music.current = null;
-      musicStyle.current = sound.style;
     }
-    music.current ??= createRecapMusic(sound.volume * appSoundVolume(), sound.bpm, sound.style);
+    soundProfile.current = arrangement;
+    const profile = arrangement;
+    music.current ??= createRecapMusic(profile.volume * appSoundVolume(), profile.bpm, profile.style);
     music.current?.setMuted(false);
     void music.current?.start();
   };
@@ -295,16 +306,29 @@ export function WorkoutFinishStory({
     return () => {
       media.removeEventListener("change", motion);
       document.removeEventListener("visibilitychange", visibility);
+      if (exitTimer.current !== null) window.clearTimeout(exitTimer.current);
       music.current?.stop(true);
       music.current = null;
     };
   }, []);
+  // Keep native scrolling when the chapter does not fit the viewport.
+  useLayoutEffect(() => {
+    const el = stage.current;
+    if (!el) return;
+    const measure = () => setScrollable(el.scrollHeight > el.clientHeight + 2);
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(el);
+    if (el.firstElementChild) observer?.observe(el.firstElementChild);
+    window.addEventListener("resize", measure);
+    return () => { observer?.disconnect(); window.removeEventListener("resize", measure); };
+  }, [playbackKey]);
   useEffect(() => {
     if (!audioEligible) music.current?.setMuted(true);
     else startMusic();
     // Restarts only when playback can make sound again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [audioEligible, sound.style]);
+  }, [audioEligible, replay, arrangement.style, arrangement.bpm]);
   useEffect(() => {
     if (activeClock.current !== playbackKey) {
       activeClock.current = playbackKey;
@@ -313,58 +337,93 @@ export function WorkoutFinishStory({
     if (last || paused || still) return;
     const stop = resumeSlideClock(
       elapsed.current,
-      slide.duration,
+      duration,
       cueAt,
       () => {
-        if (slide.cue) music.current?.sfx(slide.cue, {
-          gain: exceptional ? 0.45 : 0.27,
-          pitch: sound.style === "recovery" ? 1 : Math.pow(2, 2 / 12),
-        });
+        if (cue && !closing.current) music.current?.sfx(cue, { gain: arrangement.style === "celebration" ? 0.7 : 0.42 });
       },
       () => go(1),
     );
     return () => {
       elapsed.current = stop();
     };
-  }, [playbackKey, last, paused, still, slide.duration, slide.cue, cueAt, exceptional, sound.style, go]);
+  }, [playbackKey, last, paused, still, duration, cue, cueAt, arrangement.style, go]);
 
-  const beginPress = (event: PointerEvent<HTMLElement>, navigate: boolean, canDismiss: boolean) => {
-    if (sheet || !event.isPrimary || event.button !== 0 ||
-        (event.target instanceof Element && event.target.closest("button,a,input,select,textarea,[role=button]"))) return;
+  const closeNow = () => {
+    if (closing.current) return;
+    closing.current = true;
+    music.current?.stop(true);
+    music.current = null;
+    onClose();
+  };
+  const startPress = (event: PointerEvent<HTMLDivElement>) => {
+    if (!event.isPrimary || event.button !== 0 || sheet || closing.current) return;
+    if (!(event.target instanceof Element)) return;
+    const target = event.target;
+    if (!event.currentTarget.contains(target) ||
+        target.closest("button, a, input, select, textarea, label, [role='button'], [contenteditable]")) return;
+    const navigate = !!stage.current?.contains(target);
+    const nativeScroll = navigate && (scrollable || !!(stage.current && stage.current.scrollHeight > stage.current.clientHeight + 2));
+    const canDismiss = !still && !nativeScroll;
+    const now = performance.now();
     press.current = {
-      id: event.pointerId, time: performance.now(), x: event.clientX, y: event.clientY,
-      navigate, canDismiss,
+      id: event.pointerId, time: now, x: event.clientX, y: event.clientY,
+      lastY: event.clientY, lastT: now, velocity: 0, drag: false, moved: false, navigate, canDismiss,
     };
-    event.currentTarget.setPointerCapture(event.pointerId);
+    if (!nativeScroll) {
+      try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* pointer ended */ }
+    }
     startMusic();
     setHeld(true);
   };
-  const movePress = (event: PointerEvent<HTMLElement>) => {
+  const movePress = (event: PointerEvent<HTMLDivElement>) => {
     const start = press.current;
-    if (!start || start.id !== event.pointerId || !start.canDismiss || still) return;
-    const dy = event.clientY - start.y;
+    if (!start || start.id !== event.pointerId || closing.current) return;
     const dx = event.clientX - start.x;
-    setDragY(dy > Math.abs(dx) * 1.35 && dy > 12 ? Math.min(dy, window.innerHeight) : 0);
+    const dy = event.clientY - start.y;
+    if (!start.drag) {
+      if (start.moved) return;
+      if (start.canDismiss && dy > 12 && dy > Math.abs(dx) * 1.2) {
+        start.drag = true;
+        setDragging(true);
+      } else {
+        if (Math.hypot(dx, dy) > 14) start.moved = true;
+        return;
+      }
+    }
+    const now = performance.now();
+    start.velocity = (event.clientY - start.lastY) / Math.max(1, now - start.lastT);
+    start.lastY = event.clientY;
+    start.lastT = now;
+    setDragY(Math.max(0, dy));
   };
-  const endPress = (event: PointerEvent<HTMLElement>, completed: boolean) => {
+  const endPress = (event: PointerEvent<HTMLDivElement>, tap: boolean) => {
     const start = press.current;
     if (!start || start.id !== event.pointerId) return;
     press.current = null;
-    setDragY(0);
-    setHeld(false);
-    if (!completed) return;
-    const gesture = finishStoryGesture(
-      event.clientX - start.x, event.clientY - start.y,
-      performance.now() - start.time, start.canDismiss,
-    );
-    if (gesture === "dismiss") {
-      music.current?.stop(true);
-      onClose();
-      return;
+    if (start.drag) {
+      setDragging(false);
+      const distance = Math.max(0, event.clientY - start.y);
+      const velocity = performance.now() - start.lastT < 100 ? start.velocity : 0;
+      if (tap && finishStoryGesture(event.clientX - start.x, distance, performance.now() - start.time, start.canDismiss, velocity) === "dismiss") {
+        closing.current = true;
+        setLeaving(true);
+        music.current?.stop(true);
+        music.current = null;
+        setDragY(window.innerHeight);
+        exitTimer.current = window.setTimeout(onClose, 190);
+        return;
+      }
+      setDragY(0);
     }
-    if (gesture !== "tap" || !start.navigate) return;
-    const box = event.currentTarget.getBoundingClientRect();
-    go(event.clientX - box.left < box.width / 2 ? -1 : 1);
+    setHeld(false);
+    if (!tap || start.drag || start.moved || !start.navigate ||
+        performance.now() - start.time >= 220 ||
+        Math.hypot(start.x - event.clientX, start.y - event.clientY) > 14) return;
+    const box = stage.current?.getBoundingClientRect();
+    if (!box) return;
+    const back = event.clientX - box.left < box.width / 2;
+    if (back || !last) go(back ? -1 : 1);
   };
   const warm = slide.id === "record" || slide.id === "volume";
   const cool = slide.id === "league" || slide.id === "cardio";
@@ -375,21 +434,28 @@ export function WorkoutFinishStory({
     <Dialog.Root
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open) closeNow();
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[95] bg-black" />
+        <Dialog.Overlay className="fixed inset-0 z-[95] bg-black" style={{ opacity: 1 - dragProgress * 0.85, transition: dragging ? "none" : "opacity 190ms ease" }} />
         <Dialog.Content
           data-workout-finish-story
           aria-describedby={undefined}
           className={`fixed inset-0 z-[96] flex flex-col overflow-hidden bg-gradient-to-b ${tone} via-[#15141c] to-[#0d0d12] text-white outline-none selection:bg-white/20`}
-          style={still ? undefined : {
-            transform: dragY > 0 ? `translate3d(0, ${dragY}px, 0)` : undefined,
-            transition: held ? "none" : "transform 180ms ease-out",
+          style={{
+            transform: dragY > 0 ? `translate3d(0, ${dragY}px, 0) scale(${1 - dragProgress * 0.08})` : undefined,
+            borderRadius: dragY > 0 ? Math.min(28, dragY / 4) : undefined,
+            transition: dragging || still ? "none" : "transform 190ms ease, border-radius 190ms ease",
+            pointerEvents: leaving ? "none" : undefined,
           }}
+          onPointerDown={startPress}
+          onPointerMove={movePress}
+          onPointerUp={(event) => endPress(event, true)}
+          onPointerCancel={(event) => endPress(event, false)}
+          onLostPointerCapture={(event) => endPress(event, false)}
           onKeyDown={(event) => {
-            if (sheet || !event.currentTarget.contains(event.target as Node)) return;
+            if (sheet || closing.current || !event.currentTarget.contains(event.target as Node)) return;
             if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
               event.preventDefault();
               go(event.key === "ArrowLeft" ? -1 : 1);
@@ -397,14 +463,7 @@ export function WorkoutFinishStory({
           }}
         >
           <Dialog.Title className="sr-only">Workout recap</Dialog.Title>
-          <header
-            className="mx-auto w-full max-w-xl touch-none px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)] sm:px-6"
-            onPointerDown={(event) => beginPress(event, false, true)}
-            onPointerMove={movePress}
-            onPointerUp={(event) => endPress(event, true)}
-            onPointerCancel={(event) => endPress(event, false)}
-            onLostPointerCapture={(event) => endPress(event, false)}
-          >
+          <header className="mx-auto w-full max-w-xl touch-none px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)] sm:px-6">
             <div className="flex gap-1.5" aria-label={`Slide ${index + 1} of ${slides.length}`}>
               {slides.map((step, i) => (
                 <div key={step.id} className="h-1 flex-1 overflow-hidden rounded-full bg-white/25">
@@ -415,7 +474,7 @@ export function WorkoutFinishStory({
                       style={
                         i === index && !last && !still
                           ? {
-                              animationDuration: `${slide.duration}ms`,
+                              animationDuration: `${duration}ms`,
                               animationTimingFunction: "linear",
                               animationPlayState: paused ? "paused" : "running",
                             }
@@ -485,13 +544,8 @@ export function WorkoutFinishStory({
           </header>
 
           <div
-            ref={slideArea}
-            className={`relative flex min-h-0 flex-1 ${canScroll ? "touch-pan-y" : "touch-none"} select-none items-center justify-center overflow-y-auto px-6 py-4 sm:px-12`}
-            onPointerDown={(event) => beginPress(event, true, !canScroll)}
-            onPointerMove={movePress}
-            onPointerUp={(event) => endPress(event, true)}
-            onPointerCancel={(event) => endPress(event, false)}
-            onLostPointerCapture={(event) => endPress(event, false)}
+            ref={stage}
+            className={`relative flex min-h-0 flex-1 select-none items-center justify-center overflow-y-auto overscroll-contain px-6 py-4 sm:px-12 ${scrollable || still ? "touch-pan-y" : "touch-none"}`}
             onContextMenu={(event) => event.preventDefault()}
           >
             <div
@@ -516,7 +570,7 @@ export function WorkoutFinishStory({
               {slide.value && (
                 <p
                   className={`${exceptional && warm && !still ? "jf-rc-pop" : animation} mt-3 break-words text-[clamp(2rem,11vw,5.25rem)] font-black leading-none tracking-tight tabular-nums`}
-                  style={{ animationDelay: "320ms", animationPlayState: "var(--recap-play)" }}
+                  style={{ animationDelay: `${revealAt}ms`, animationPlayState: "var(--recap-play)" }}
                 >
                   {slide.value}
                 </p>
@@ -524,7 +578,7 @@ export function WorkoutFinishStory({
               {slide.detail && (
                 <p
                   className={`${animation} mx-auto mt-4 max-w-sm break-words text-sm leading-relaxed text-white/80 sm:text-base`}
-                  style={{ animationDelay: "420ms", animationPlayState: "var(--recap-play)" }}
+                  style={{ animationDelay: `${revealAt + 100}ms`, animationPlayState: "var(--recap-play)" }}
                 >
                   {slide.detail}
                 </p>
@@ -532,7 +586,7 @@ export function WorkoutFinishStory({
             </div>
           </div>
 
-          <footer className="mx-auto w-full max-w-xl space-y-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6">
+          <footer className="mx-auto w-full max-w-xl touch-none space-y-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6">
             <div className="flex items-center justify-center gap-2">
               <button
                 type="button"
