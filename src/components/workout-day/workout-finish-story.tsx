@@ -24,27 +24,15 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import {
-  appSoundsEnabled,
-  appSoundVolume,
-  subscribeAppSounds,
-  subscribeAppSoundVolume,
-} from "@/lib/app-sounds";
 import { createRecapMusic, type RecapMusic } from "@/lib/recap-music";
-import {
-  backgroundMusicHeld,
-  holdBackgroundMusic,
-  installMediaMusicHold,
-  onBackgroundMusicHold,
-} from "@/lib/music-hold";
-import { setRankingsMusic } from "@/lib/rankings-music";
+import { appSoundsEnabled, appSoundVolume, subscribeAppSounds } from "@/lib/app-sounds";
 import {
   finishSlides,
   finishStoryGesture,
+  workoutRecapSound,
   nearbyLeagueRows,
   readFinishStoryPreferences,
   saveFinishStoryPreferences,
-  workoutRecapSound,
   type FinishStoryInput,
   type RecapPreferences,
 } from "@/lib/workouts/finish-story";
@@ -78,21 +66,6 @@ const iconButton =
   "grid size-11 shrink-0 place-items-center rounded-full bg-white/10 text-white hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2";
 const secondaryButton =
   "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-white/10 px-3 text-sm font-semibold hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2";
-
-const DISMISS_MS = 190;
-const IGNORED_TARGET =
-  "button, a, input, select, textarea, [contenteditable], [role='button'], [role='slider']";
-type StoryPress = {
-  id: number;
-  time: number;
-  x: number;
-  y: number;
-  lastY: number;
-  lastTime: number;
-  velocity: number;
-  intent: "pending" | "dismiss" | "move";
-  canPull: boolean;
-};
 
 function QuickView({
   title,
@@ -238,15 +211,8 @@ export function WorkoutFinishStory({
       }),
     [summary, title, athlete, minutes, record, trend, volumeRecord, cardio, points, offline],
   );
-  const candidateSound = useMemo(
-    () => workoutRecapSound({ summary, title, record }),
-    [summary, title, record],
-  );
-  const [sequence, setSequence] = useState<{
-    slides: typeof candidates;
-    sound: typeof candidateSound;
-  } | null>(null);
-  const slides = sequence?.slides ?? candidates;
+  const [sequence, setSequence] = useState<typeof candidates | null>(null);
+  const slides = sequence ?? candidates;
   const [index, setIndex] = useState(0);
   const [replay, setReplay] = useState(0);
   const [prefs, setPrefs] = useState(() => readFinishStoryPreferences(viewer));
@@ -257,42 +223,56 @@ export function WorkoutFinishStory({
   const [held, setHeld] = useState(false);
   const [userPaused, setUserPaused] = useState(false);
   const [sheet, setSheet] = useState<"league" | "settings" | null>(null);
-  const [leaving, setLeaving] = useState(false);
-  const [otherMedia, setOtherMedia] = useState(false);
-  const [scrollable, setScrollable] = useState(false);
-  const panel = useRef<HTMLDivElement>(null);
-  const overlay = useRef<HTMLDivElement>(null);
-  const [stage, setStage] = useState<HTMLDivElement | null>(null);
-  const activeBar = useRef<HTMLDivElement>(null);
-  const leaveTimer = useRef<number | undefined>(undefined);
   const music = useRef<RecapMusic | null>(null);
-  const musicStyle = useRef<string | undefined>(undefined);
   const elapsed = useRef(0);
   const activeClock = useRef("");
-  const press = useRef<StoryPress | null>(null);
+  const press = useRef<{
+    id: number; time: number; x: number; y: number; lastY: number; lastT: number;
+    velocity: number; drag: boolean; moved: boolean; navigate: boolean; canDismiss: boolean;
+  } | null>(null);
+  const [stage, setStage] = useState<HTMLDivElement | null>(null);
+  const [scrollable, setScrollable] = useState(true);
+  const [dragY, setDragY] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const exitTimer = useRef<number | null>(null);
+  const closing = useRef(false);
   const slide = slides[index];
   const last = slide.id === "finish";
+  const exceptional = slides.some((step) => step.cue === "fanfare");
   const still = prefs.still || systemStill;
   const paused = held || userPaused || !!sheet || hidden || leaving;
   const playbackKey = `${slide.id}:${replay}`;
-  const { style: scoreStyle, volume: scoreVolume, bpm } = sequence?.sound ?? candidateSound;
-  const accent = slide.cue === "fanfare";
-  const [revealAt, setRevealAt] = useState(320);
+  const sound = workoutRecapSound({ ...input, record: exceptional ? record : null, volumeRecord: slides.some((step) => step.id === "volume") ? volumeRecord : null });
+  const soundProfile = useRef<typeof sound | null>(null);
+  // Allow late records on the opening chapter to select the PR soundtrack,
+  // then retain the chosen arrangement for the rest of the sequence.
+  const arrangement = sequence ? soundProfile.current ?? sound : sound;
+  const revealAt = useMemo(
+    () => music.current?.beatDelay?.(280) ?? Math.round(60_000 / arrangement.bpm),
+    [playbackKey, arrangement.style, arrangement.bpm],
+  );
+  const beatMs = 60_000 / arrangement.bpm;
+  const duration = last ? 0 : Math.round(Math.max(1, Math.round(slide.duration / beatMs)) * beatMs);
+  const cue = slide.cue ?? (slide.value && !last ? "thud" : undefined);
+  const cueAt = cue ? (slide.value ? revealAt : 85) : null;
+  const dragProgress = Math.min(dragY, 320) / 320;
 
   // The first chapter can pick up freshly settled reads. Navigation then locks
   // the order, so late records can't move the chapter under the athlete.
   const go = useCallback(
     (offset: number) => {
-      setSequence((current) => current ?? { slides: candidates, sound: candidateSound });
+      if (closing.current) return;
+      setSequence((current) => current ?? candidates);
       setIndex((current) => Math.max(0, Math.min(current + offset, slides.length - 1)));
-      setUserPaused(false);
     },
-    [candidates, candidateSound, slides.length],
+    [candidates, slides.length],
   );
   const restart = () => {
-    stopMusic();
-    if (soundsOn && audibleVolume && !prefs.muted && !hidden && !otherMedia) startMusic();
-    setSequence({ slides: candidates, sound: candidateSound });
+    music.current?.stop(true);
+    music.current = null;
+    soundProfile.current = null;
+    setSequence(candidates);
     setIndex(0);
     setReplay((n) => n + 1);
     setUserPaused(false);
@@ -303,301 +283,207 @@ export function WorkoutFinishStory({
     saveFinishStoryPreferences(viewer, next);
   };
   const soundsOn = useSyncExternalStore(subscribeAppSounds, appSoundsEnabled, () => true);
-  const audibleVolume = useSyncExternalStore(
-    subscribeAppSoundVolume,
-    () => appSoundVolume() > 0,
-    () => true,
-  );
-  const audioOn =
-    soundsOn && audibleVolume && !prefs.muted && !hidden && !last && !leaving && !otherMedia;
-
-  const stopMusic = () => {
-    music.current?.stop(true);
-    music.current = null;
-  };
-  const startMusic = useCallback(() => {
-    if (musicStyle.current !== scoreStyle) {
+  const audioEligible = soundsOn && !prefs.muted && !paused && !last;
+  const startMusic = (allowed = audioEligible) => {
+    if (!allowed || closing.current) return;
+    if (soundProfile.current && (soundProfile.current.style !== arrangement.style || soundProfile.current.bpm !== arrangement.bpm)) {
       music.current?.stop(true);
       music.current = null;
-      musicStyle.current = scoreStyle;
     }
-    music.current ??= createRecapMusic(scoreVolume * appSoundVolume(), bpm, scoreStyle, {
-      backgroundHeld: true,
-    });
+    soundProfile.current = arrangement;
+    const profile = arrangement;
+    music.current ??= createRecapMusic(profile.volume * appSoundVolume(), profile.bpm, profile.style);
+    music.current?.setMuted(false);
     void music.current?.start();
-  }, [scoreStyle, scoreVolume, bpm]);
-
-  const close = () => {
-    window.clearTimeout(leaveTimer.current);
-    stopMusic();
-    onClose();
   };
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-reduced-motion: reduce)");
     const motion = () => setSystemStill(media.matches);
-    const away = () => {
-      music.current?.pause();
-      setHidden(true);
-    };
-    const visibility = () => {
-      if (document.hidden) away();
-      else setHidden(false);
-    };
+    const visibility = () => setHidden(document.hidden);
     media.addEventListener("change", motion);
     document.addEventListener("visibilitychange", visibility);
-    window.addEventListener("pagehide", away);
-    window.addEventListener("pageshow", visibility);
     return () => {
       media.removeEventListener("change", motion);
       document.removeEventListener("visibilitychange", visibility);
-      window.removeEventListener("pagehide", away);
-      window.removeEventListener("pageshow", visibility);
-      window.clearTimeout(leaveTimer.current);
+      if (exitTimer.current !== null) window.clearTimeout(exitTimer.current);
       music.current?.stop(true);
       music.current = null;
     };
   }, []);
-
+  // The dialog portal attaches after its parent renders. Measure once the
+  // stage exists, including an oversized first chapter.
   useLayoutEffect(() => {
-    // The screen owns playback even when its own score is muted or paused.
-    installMediaMusicHold();
-    const release = holdBackgroundMusic();
-    setRankingsMusic(false, 0);
-    const sync = () => setOtherMedia(backgroundMusicHeld(true));
-    sync();
-    const unsubscribe = onBackgroundMusicHold(sync);
-    return () => {
-      unsubscribe();
-      release();
-    };
-  }, []);
-
-  useLayoutEffect(() => {
-    if (audioOn && !paused) startMusic();
-    else music.current?.pause();
-  }, [audioOn, paused, startMusic]);
-
-  useLayoutEffect(() => {
-    if (!stage) return;
+    const el = stage;
+    if (!el) return;
+    const measure = () => setScrollable(el.scrollHeight > el.clientHeight + 2);
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(el);
+    if (el.firstElementChild) observer?.observe(el.firstElementChild);
+    window.addEventListener("resize", measure);
+    return () => { observer?.disconnect(); window.removeEventListener("resize", measure); };
+  }, [stage, playbackKey]);
+  useEffect(() => {
+    if (!audioEligible) music.current?.setMuted(true);
+    else startMusic();
+    // Restarts only when playback can make sound again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [audioEligible, replay, arrangement.style, arrangement.bpm]);
+  useEffect(() => {
     if (activeClock.current !== playbackKey) {
       activeClock.current = playbackKey;
       elapsed.current = 0;
-      music.current?.clearSfx();
-      // Leave the title time to set up a personal best before the accent hits.
-      const lead = accent ? 560 : 240;
-      setRevealAt(audioOn ? (music.current?.timeToBeat(lead) ?? lead) : lead);
     }
-  }, [stage, playbackKey, accent, audioOn]);
-
-  useLayoutEffect(() => {
-    if (!stage || last) return;
-    const from = Math.min(elapsed.current, slide.duration);
-    const startScale = still ? 1 : from / slide.duration;
-    const bar = activeBar.current;
-    if (bar) bar.style.transform = `scaleX(${startScale})`;
-    if (paused || still) return;
-    const progress = bar?.animate?.(
-      [{ transform: `scaleX(${startScale})` }, { transform: "scaleX(1)" }],
-      { duration: slide.duration - from, fill: "forwards" },
-    );
+    if (last || paused || still) return;
     const stop = resumeSlideClock(
-      from,
-      slide.duration,
-      slide.cue ? revealAt : null,
+      elapsed.current,
+      duration,
+      cueAt,
       () => {
-        if (audioOn && slide.cue) music.current?.sfx(slide.cue, { gain: accent ? 0.45 : 0.27 });
+        if (cue && !closing.current) music.current?.sfx(cue, { gain: arrangement.style === "celebration" ? 0.7 : 0.42 });
       },
       () => go(1),
     );
     return () => {
       elapsed.current = stop();
-      progress?.cancel();
     };
-  }, [
-    stage,
-    playbackKey,
-    last,
-    paused,
-    still,
-    slide.duration,
-    slide.cue,
-    revealAt,
-    accent,
-    audioOn,
-    go,
-  ]);
+  }, [playbackKey, last, paused, still, duration, cue, cueAt, arrangement.style, go]);
 
-  useLayoutEffect(() => {
-    const area = stage;
-    if (!area) return;
-    const measure = () => setScrollable(area.scrollHeight > area.clientHeight + 1);
-    measure();
-    const observer =
-      typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
-    observer?.observe(area);
-    if (area.firstElementChild) observer?.observe(area.firstElementChild);
-    window.addEventListener("resize", measure);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener("resize", measure);
-    };
-  }, [stage, playbackKey]);
-
-  const drawPull = (distance: number, tracking: boolean) => {
-    const fraction = Math.min(1, distance / 320);
-    panel.current?.toggleAttribute("data-dragging", tracking);
-    overlay.current?.toggleAttribute("data-dragging", tracking);
-    panel.current?.style.setProperty("--recap-offset", `${distance}px`);
-    panel.current?.style.setProperty("--recap-scale", String(1 - fraction * 0.08));
-    panel.current?.style.setProperty("--recap-radius", `${Math.min(28, distance / 4)}px`);
-    overlay.current?.style.setProperty("--recap-opacity", String(1 - fraction * 0.85));
+  const closeNow = () => {
+    if (closing.current) return;
+    closing.current = true;
+    music.current?.stop(true);
+    music.current = null;
+    onClose();
   };
-  const beginPress = (event: PointerEvent<HTMLDivElement>) => {
-    if (!event.isPrimary || event.button !== 0 || leaving || sheet || press.current) return;
+  const startPress = (event: PointerEvent<HTMLDivElement>) => {
+    if (!event.isPrimary || event.button !== 0 || sheet || closing.current || press.current) return;
+    if (!(event.target instanceof Element)) return;
     const target = event.target;
-    if (!(target instanceof Element) || target.closest(IGNORED_TARGET)) return;
-    const surface = target.closest<HTMLElement>("[data-recap-swipe]");
-    if (!surface || !event.currentTarget.contains(surface)) return;
-    const time = performance.now();
+    if (!event.currentTarget.contains(target) ||
+        target.closest("button, a, input, select, textarea, label, [role='button'], [contenteditable]")) return;
+    const navigate = !!stage?.contains(target);
+    const nativeScroll = navigate && (scrollable || !!(stage && stage.scrollHeight > stage.clientHeight + 2));
+    const canDismiss = !still && !nativeScroll;
+    const now = performance.now();
     press.current = {
-      id: event.pointerId,
-      time,
-      x: event.clientX,
-      y: event.clientY,
-      lastY: event.clientY,
-      lastTime: time,
-      velocity: 0,
-      intent: "pending",
-      canPull: surface.scrollHeight <= surface.clientHeight + 1,
+      id: event.pointerId, time: now, x: event.clientX, y: event.clientY,
+      lastY: event.clientY, lastT: now, velocity: 0, drag: false, moved: false, navigate, canDismiss,
     };
+    // Touch already captures on the original target. Keep that capture so
+    // moving it to the panel can't cancel a drag via lostpointercapture.
+    if (!nativeScroll && event.pointerType !== "touch") {
+      try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* pointer ended */ }
+    }
+    startMusic();
     setHeld(true);
   };
   const movePress = (event: PointerEvent<HTMLDivElement>) => {
     const start = press.current;
-    if (!start || start.id !== event.pointerId || start.intent === "move") return;
+    if (!start || start.id !== event.pointerId || closing.current) return;
     const dx = event.clientX - start.x;
     const dy = event.clientY - start.y;
-    if (start.intent === "pending") {
-      if (start.canPull && dy > 12 && dy > Math.abs(dx) * 1.2) {
-        start.intent = "dismiss";
-        try {
-          event.currentTarget.setPointerCapture(event.pointerId);
-        } catch {
-          /* pointer ended */
-        }
+    if (!start.drag) {
+      if (start.moved) return;
+      if (start.canDismiss && dy > 12 && dy > Math.abs(dx) * 1.2) {
+        start.drag = true;
+        setDragging(true);
       } else {
-        if (Math.hypot(dx, dy) > 14) start.intent = "move";
+        if (Math.hypot(dx, dy) > 14) start.moved = true;
         return;
       }
     }
     const now = performance.now();
-    start.velocity = (event.clientY - start.lastY) / Math.max(1, now - start.lastTime);
+    start.velocity = (event.clientY - start.lastY) / Math.max(1, now - start.lastT);
     start.lastY = event.clientY;
-    start.lastTime = now;
-    if (!still) drawPull(Math.max(0, dy), true);
+    start.lastT = now;
+    setDragY(Math.max(0, dy));
   };
-  const endPress = (event: PointerEvent<HTMLDivElement>, released: boolean) => {
+  const endPress = (event: PointerEvent<HTMLDivElement>, tap: boolean) => {
     const start = press.current;
     if (!start || start.id !== event.pointerId) return;
     press.current = null;
-    if (start.intent === "dismiss") {
-      const velocity = performance.now() - start.lastTime < 90 ? start.velocity : 0;
-      const dy = event.clientY - start.y;
-      if (released && (dy > 120 || (dy > 40 && velocity > 0.5))) {
-        stopMusic();
-        if (still) return close();
+    if (start.drag) {
+      setDragging(false);
+      const distance = Math.max(0, event.clientY - start.y);
+      const velocity = performance.now() - start.lastT < 100 ? start.velocity : 0;
+      if (tap && finishStoryGesture(event.clientX - start.x, distance, performance.now() - start.time, start.canDismiss, velocity) === "dismiss") {
+        closing.current = true;
         setLeaving(true);
-        drawPull(window.innerHeight, false);
-        leaveTimer.current = window.setTimeout(close, DISMISS_MS);
+        music.current?.stop(true);
+        music.current = null;
+        setDragY(window.innerHeight);
+        exitTimer.current = window.setTimeout(onClose, 190);
         return;
       }
-      drawPull(0, false);
+      setDragY(0);
     }
     setHeld(false);
-    if (released && audioOn && !userPaused) startMusic();
-    const gesture = finishStoryGesture(
-      event.clientX - start.x,
-      event.clientY - start.y,
-      performance.now() - start.time,
-      false,
-    );
-    if (!released || start.intent !== "pending" || gesture !== "tap") return;
-    if (!stage?.contains(event.target as Node)) return;
-    const box = event.currentTarget.getBoundingClientRect();
-    if (event.clientX - box.left < box.width * 0.33) {
-      if (index > 0) go(-1);
-    } else if (!last) go(1);
+    if (!tap || start.drag || start.moved || !start.navigate ||
+        performance.now() - start.time >= 220 ||
+        Math.hypot(start.x - event.clientX, start.y - event.clientY) > 14) return;
+    const box = stage?.getBoundingClientRect();
+    if (!box) return;
+    const back = event.clientX - box.left < box.width / 2;
+    if (back || !last) go(back ? -1 : 1);
   };
   const warm = slide.id === "record" || slide.id === "volume";
   const cool = slide.id === "league" || slide.id === "cardio";
   const animation = still ? "" : "jf-rc-rise";
-  const tone = warm ? "#3b271d" : cool ? "#172c3e" : "#341b28";
+  const tone = warm ? "from-[#3b271d]" : cool ? "from-[#172c3e]" : "from-[#341b28]";
 
   return (
     <Dialog.Root
       open
       onOpenChange={(open) => {
-        if (!open) close();
+        if (!open) closeNow();
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay
-          ref={overlay}
-          className="jf-workout-recap-overlay fixed inset-0 z-[95] bg-black"
-        />
+        <Dialog.Overlay className="fixed inset-0 z-[95] bg-black" style={{ opacity: 1 - dragProgress * 0.85, transition: dragging ? "none" : "opacity 190ms ease" }} />
         <Dialog.Content
-          ref={panel}
           data-workout-finish-story
           aria-describedby={undefined}
-          className="jf-workout-recap-panel fixed inset-0 z-[96] flex flex-col overflow-hidden bg-[#0d0d12] text-white outline-none selection:bg-white/20"
-          onPointerDown={beginPress}
+          className={`fixed inset-0 z-[96] flex flex-col overflow-hidden bg-gradient-to-b ${tone} via-[#15141c] to-[#0d0d12] text-white outline-none selection:bg-white/20`}
+          style={{
+            transform: dragY > 0 ? `translate3d(0, ${dragY}px, 0) scale(${1 - dragProgress * 0.08})` : undefined,
+            borderRadius: dragY > 0 ? Math.min(28, dragY / 4) : undefined,
+            transition: dragging || still ? "none" : "transform 190ms ease, border-radius 190ms ease",
+            pointerEvents: leaving ? "none" : undefined,
+          }}
+          onPointerDown={startPress}
           onPointerMove={movePress}
           onPointerUp={(event) => endPress(event, true)}
           onPointerCancel={(event) => endPress(event, false)}
           onLostPointerCapture={(event) => {
-            // A touch starts captured by the element under the finger. When
-            // the panel takes over a drag, that child's loss is expected.
             if (event.target === event.currentTarget) endPress(event, false);
           }}
-          onPointerLeave={(event) => {
-            if (event.pointerType === "mouse" && press.current?.intent !== "dismiss")
-              endPress(event, false);
-          }}
           onKeyDown={(event) => {
-            if (sheet || leaving || !event.currentTarget.contains(event.target as Node)) return;
+            if (sheet || closing.current || !event.currentTarget.contains(event.target as Node)) return;
             if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
               event.preventDefault();
-              if (event.key === "ArrowLeft" ? index > 0 : !last)
-                go(event.key === "ArrowLeft" ? -1 : 1);
+              go(event.key === "ArrowLeft" ? -1 : 1);
             }
           }}
         >
-          <div
-            aria-hidden
-            className={`pointer-events-none absolute inset-0 bg-gradient-to-b from-transparent via-[#15141c] to-[#0d0d12] ${still ? "" : "transition-colors duration-300"}`}
-            style={{ backgroundColor: tone }}
-          />
           <Dialog.Title className="sr-only">Workout recap</Dialog.Title>
-          <header
-            data-recap-swipe
-            className="relative mx-auto w-full max-w-xl shrink-0 px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)] sm:px-6"
-            style={{ touchAction: "pinch-zoom" }}
-          >
-            <div
-              className="flex gap-1.5"
-              role="group"
-              aria-label={`Slide ${index + 1} of ${slides.length}`}
-            >
+          <header className="mx-auto w-full max-w-xl touch-none px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)] sm:px-6">
+            <div className="flex gap-1.5" aria-label={`Slide ${index + 1} of ${slides.length}`}>
               {slides.map((step, i) => (
                 <div key={step.id} className="h-1 flex-1 overflow-hidden rounded-full bg-white/25">
                   {i <= index && (
                     <div
                       key={i === index ? playbackKey : step.id}
-                      ref={i === index ? activeBar : undefined}
-                      className={`h-full origin-left rounded-full ${i === index ? "bg-white" : "bg-white/75"}`}
+                      className={`h-full bg-white ${i === index && !last && !still ? "jf-rc-bar" : ""}`}
                       style={
-                        i === index && !last && !still ? { transform: "scaleX(0)" } : undefined
+                        i === index && !last && !still
+                          ? {
+                              animationDuration: `${duration}ms`,
+                              animationTimingFunction: "linear",
+                              animationPlayState: paused ? "paused" : "running",
+                            }
+                          : undefined
                       }
                     />
                   )}
@@ -617,10 +503,7 @@ export function WorkoutFinishStory({
                   <button
                     type="button"
                     className={iconButton}
-                    onClick={() => {
-                      if (userPaused && audioOn) startMusic();
-                      setUserPaused(!userPaused);
-                    }}
+                    onClick={() => setUserPaused(!userPaused)}
                     aria-label={userPaused ? "Resume recap" : "Pause recap"}
                   >
                     {userPaused ? <Play size={18} /> : <Pause size={18} />}
@@ -630,9 +513,7 @@ export function WorkoutFinishStory({
                   type="button"
                   className={iconButton}
                   onClick={() => {
-                    if (prefs.muted && soundsOn && audibleVolume && !paused && !last && !otherMedia)
-                      startMusic();
-                    else music.current?.pause();
+                    if (soundsOn && prefs.muted && !paused && !last) startMusic(true);
                     update({ muted: !prefs.muted });
                   }}
                   disabled={!soundsOn}
@@ -656,10 +537,7 @@ export function WorkoutFinishStory({
                   type="button"
                   className={iconButton}
                   aria-label="Recap settings"
-                  onClick={() => {
-                    music.current?.pause();
-                    setSheet("settings");
-                  }}
+                  onClick={() => setSheet("settings")}
                 >
                   <Settings2 size={18} />
                 </button>
@@ -672,9 +550,7 @@ export function WorkoutFinishStory({
 
           <div
             ref={setStage}
-            data-recap-swipe
-            className="relative flex min-h-0 flex-1 select-none overflow-y-auto overscroll-contain px-6 py-4 sm:px-12"
-            style={{ touchAction: scrollable ? "pan-y pinch-zoom" : "pinch-zoom" }}
+            className={`relative flex min-h-0 flex-1 select-none justify-center overflow-y-auto overscroll-contain px-6 py-4 sm:px-12 ${scrollable || still ? "touch-pan-y" : "touch-none"}`}
             onContextMenu={(event) => event.preventDefault()}
           >
             <div
@@ -686,27 +562,20 @@ export function WorkoutFinishStory({
             >
               <p
                 className={`${animation} text-xs font-bold uppercase tracking-[.22em] ${warm ? "text-amber-200" : cool ? "text-sky-200" : "text-rose-200"}`}
-                style={{ animationDuration: "320ms", animationPlayState: "var(--recap-play)" }}
+                style={{ animationPlayState: "var(--recap-play)" }}
               >
                 {slide.label}
               </p>
               <h2
                 className={`${animation} mt-4 break-words text-[clamp(1.75rem,7.5vw,3.65rem)] font-black leading-[1.05] tracking-tight`}
-                style={{
-                  animationDelay: slide.value ? "90ms" : `${revealAt}ms`,
-                  animationDuration: "380ms",
-                  animationPlayState: "var(--recap-play)",
-                }}
+                style={{ animationDelay: "85ms", animationPlayState: "var(--recap-play)" }}
               >
                 {slide.title}
               </h2>
               {slide.value && (
                 <p
-                  className={`${accent && !still ? "jf-rc-pop" : animation} mt-3 break-words text-[clamp(2rem,11vw,5.25rem)] font-black leading-none tracking-tight tabular-nums`}
-                  style={{
-                    animationDelay: last ? "180ms" : `${revealAt}ms`,
-                    animationPlayState: "var(--recap-play)",
-                  }}
+                  className={`${exceptional && warm && !still ? "jf-rc-pop" : animation} mt-3 break-words text-[clamp(2rem,11vw,5.25rem)] font-black leading-none tracking-tight tabular-nums`}
+                  style={{ animationDelay: `${revealAt}ms`, animationPlayState: "var(--recap-play)" }}
                 >
                   {slide.value}
                 </p>
@@ -714,10 +583,7 @@ export function WorkoutFinishStory({
               {slide.detail && (
                 <p
                   className={`${animation} mx-auto mt-4 max-w-sm break-words text-sm leading-relaxed text-white/80 sm:text-base`}
-                  style={{
-                    animationDelay: last ? "270ms" : `${revealAt + 140}ms`,
-                    animationPlayState: "var(--recap-play)",
-                  }}
+                  style={{ animationDelay: `${revealAt + 100}ms`, animationPlayState: "var(--recap-play)" }}
                 >
                   {slide.detail}
                 </p>
@@ -725,7 +591,7 @@ export function WorkoutFinishStory({
             </div>
           </div>
 
-          <footer className="relative mx-auto w-full max-w-xl shrink-0 space-y-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6">
+          <footer className="mx-auto w-full max-w-xl touch-none space-y-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6">
             <div className="flex items-center justify-center gap-2">
               <button
                 type="button"
@@ -759,7 +625,10 @@ export function WorkoutFinishStory({
                 <button
                   type="button"
                   className={iconButton}
-                  onClick={() => go(1)}
+                  onClick={() => {
+                    startMusic();
+                    go(1);
+                  }}
                   aria-label="Next slide"
                 >
                   <ArrowRight size={18} />
