@@ -74,7 +74,9 @@ export function decode(
       "-vsync",
       "passthrough",
       "-vf",
-      `scale=${w}:${h}:flags=area,format=gray`,
+      // bitexact: swscale's SIMD paths differ by CPU, so without it the same video read on
+      // two machines (a phone-test laptop, the server's runner) gives different frames
+      `scale=${w}:${h}:flags=area+bitexact+accurate_rnd,format=gray`,
       "-f",
       "rawvideo",
       "-",

@@ -6,12 +6,14 @@ import { clientNav, clientBottomNav, selfServeNav, selfServeBottomNav } from "@/
 import { isCoachingOnlyPath, isLapsedMemberPath, useServiceTier } from "@/lib/service-tier";
 import { useGoalsServiceScope } from "@/lib/client-goals/use-goals-service-scope";
 import { useMemberAccess } from "@/lib/member-access";
+import { SetupChecklistBanner } from "@/components/portal/setup-checklist-banner";
 import { MemberSetupGate } from "@/components/member/member-setup-gate";
 import { MemberAgreementGate } from "@/components/member/member-agreement";
 import { SubscriptionRestrictedBanner } from "@/components/subscription-restricted-banner";
 import { ClientPovBanner, PovFrame } from "@/components/client-pov-banner";
 import { useActivityHeartbeat } from "@/hooks/use-activity-heartbeat";
 import { ClientBirthdayCard } from "@/components/client-birthday-card";
+import { VerifiedHomeScreenTracker } from "@/components/verified-home-screen-tracker";
 import { HomeScreenSetupGate } from "@/components/home-screen-setup-gate";
 import { FormPopupGate } from "@/components/form-popup-gate";
 import { LegalAcceptanceGate } from "@/components/legal/legal-acceptance-gate";
@@ -64,7 +66,7 @@ function PortalContent() {
   if (noAccount) return <MembershipPendingGate />;
   return (
     <>
-      {!isImpersonating && <><PovFrame /><ClientPovBanner /></>}
+      <VerifiedHomeScreenTracker userId={portalUserId} preview={isImpersonating} />
       {/* Crew draws its own top bar (+ · JF Effect · heart · you), for a coach viewing as a client too (under the banner) */}
       <AppShell items={navForShell(isSelfServe ? memberItems : clientNav, native)} bottomItems={bottomNav} title="JF Effect" moreInHeader simpleHeader ownTopBarOn={CREW_OWN_BAR}>
         {isSelfServe && <MemberGates hasHandling={hasHandling} scopeReady={serviceScope.ready} />}
@@ -73,8 +75,9 @@ function PortalContent() {
             page — they must never lock the portal. See
             <SetupChecklistBanner /> in /portal/index.tsx. */}
         <Outlet />
-        {/* Popup gates run off the signed-in session, so in coach "View as
-            client" they'd show the coach's own popups/legal status — skip. */}
+        {/* The setup reminder uses the target account and existing read-only POV steps.
+            Keep session-owned popup gates below excluded from client previews. */}
+        {clientId && portalUserId && !tierLoading && <SetupChecklistBanner key={`${isImpersonating ? "pov" : "self"}:${clientId}:${portalUserId}`} clientId={clientId} userId={portalUserId} reminderOnly />}
         {!isImpersonating && (
           <>
             <FormPopupGate />
@@ -123,7 +126,7 @@ function MemberGates({ hasHandling, scopeReady }: { hasHandling: boolean; scopeR
           <SubscriptionRestrictedBanner status={status} subscriptionStatus={subscriptionStatus} />
         </div>
       )}
-      {!isImpersonating && <MemberSetupGate />}
+      {!isImpersonating && <MemberSetupGate autoPrompt={false} />}
     </>
   );
 }

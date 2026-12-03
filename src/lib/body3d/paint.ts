@@ -27,8 +27,8 @@ export type BodyMark = {
 };
 
 export const MARK_COLORS: Record<"light" | "dark", Record<BodyMark["tone"], string>> = {
-  light: { limit: "#e11d48", general: "#2563eb", reported: "#111317" },
-  dark: { limit: "#fb7185", general: "#60a5fa", reported: "#ffffff" },
+  light: { limit: "#00758a", general: "#2563eb", reported: "#111317" },
+  dark: { limit: "#64eaff", general: "#9dbaff", reported: "#ffffff" },
 };
 
 /** Does a part show this mark? The spot (or a spot its group covers), else the whole region; a side only where the view has sides. */
@@ -55,7 +55,7 @@ function hatch(g: CanvasRenderingContext2D, color: string, dotted: boolean): Can
     c.arc(4, 4, 1.1, 0, Math.PI * 2);
     c.fill();
   } else {
-    c.globalAlpha = 0.85;
+    c.globalAlpha = 0.65;
     c.lineWidth = 2.2;
     c.beginPath();
     c.moveTo(-2, 10);
@@ -85,6 +85,7 @@ export function paintView(
   canvas?: HTMLCanvasElement,
   marks: BodyMark[] = [],
   dark = false,
+  emphasizeMarks = false,
 ): HTMLCanvasElement {
   const v: AtlasView = atlasView(key, "R");
   const c = canvas ?? document.createElement("canvas");
@@ -127,12 +128,12 @@ export function paintView(
       g.stroke(new Path2D(p.d));
     }
   }
-  if (marks.length) paintMarks(g, v, marks, dark);
+  if (marks.length) paintMarks(g, v, marks, dark, emphasizeMarks);
   return c;
 }
 
 /** Reported symptoms over the colours: a hatch and an edge on each spot (the side view shows either side). */
-export function paintMarks(g: CanvasRenderingContext2D, v: AtlasView, marks: BodyMark[], dark: boolean) {
+export function paintMarks(g: CanvasRenderingContext2D, v: AtlasView, marks: BodyMark[], dark: boolean, emphasize = false) {
   const palette = MARK_COLORS[dark ? "dark" : "light"];
   // the most pressing look last, so it's on top
   const order: BodyMark["tone"][] = ["reported", "general", "limit"];
@@ -145,17 +146,70 @@ export function paintMarks(g: CanvasRenderingContext2D, v: AtlasView, marks: Bod
       if (p.deep && !ms.some((m) => m.site === p.site)) continue;
       if (!ms.some((m) => partShowsMark(p, m, v.key !== "side"))) continue;
       const path = new Path2D(p.d);
+      if (emphasize) {
+        g.save();
+        g.fillStyle = palette[tone];
+        g.globalAlpha = tone === "reported" ? 0.18 : 0.35;
+        g.fill(path);
+        g.restore();
+      }
       if (fill) {
         g.fillStyle = fill;
         g.fill(path);
       }
-      g.lineWidth = tone === "reported" ? 1.6 : 2;
+      g.lineWidth = emphasize ? (tone === "reported" ? 3 : 4) : (tone === "reported" ? 1.6 : 2);
       g.setLineDash(tone === "reported" ? [3, 2.5] : []);
       g.strokeStyle = palette[tone];
       g.stroke(path);
       g.setLineDash([]);
     }
   }
+}
+
+/** A single, anatomically anchored cue. Prefer a drawable pain mark in the current
+ * front/back view; never animate several areas or invent a location. */
+export function pulseMarkFor(marks: readonly BodyMark[], key: ViewKey = "front"): BodyMark | null {
+  const candidates = marks.filter(m => m.tone === "limit");
+  const drawn = (m: BodyMark, k: ViewKey) => atlasView(k,"R").parts.some(p => (!p.deep || p.site === m.site) && partShowsMark(p,m,k!=="side"));
+  return candidates.find(m=>drawn(m,key)) ?? candidates.find(m=>["front","back","side"].some(k=>drawn(m,k as ViewKey))) ?? null;
+}
+
+/** Three monochrome masks, uploaded only when the chosen location changes.
+ * The shader animates their opacity, so no per-frame canvas repaint/upload. */
+export function paintPulseMask(key: ViewKey, mark: BodyMark | null): HTMLCanvasElement {
+  const c=document.createElement("canvas");
+  c.width=400; c.height=920;
+  const g=c.getContext("2d")!;
+  g.fillStyle="#000"; g.fillRect(0,0,400,920);
+  if(!mark)return c;
+  const v=atlasView(key,"R");
+  for(const p of v.parts){
+    if(p.deep&&p.site!==mark.site)continue;
+    if(!partShowsMark(p,mark,key!=="side"))continue;
+    const path=new Path2D(p.d);
+    g.fillStyle="#b0b0b0";g.fill(path);
+    g.strokeStyle="#fff";g.lineWidth=7;g.lineJoin="round";g.stroke(path);
+  }
+  return c;
+}
+
+/** Hit only a reported mark actually covering the tapped anatomical part. */
+export function marksAt(key: ViewKey,x:number,y:number,marks:BodyMark[], tolerance = 0):BodyMark[] {
+  const parts=atlasView(key,"R").parts;
+  const point: [number,number]=[x,y];
+  const matches=(p: AtlasPart,m: BodyMark)=>(!p.deep||m.site===p.site)&&partShowsMark(p,m,key!=="side");
+  const exact=marks.filter(m=>parts.some(p=>matches(p,m)&&inside(point,p.poly)));
+  if(exact.length||tolerance<=0)return exact;
+  // Only enlarge existing reported locations; exact hits always win. Keep
+  // nearby ties so the existing report selector can disambiguate.
+  const distances=marks.map(m=>({m,d:parts.reduce((best,p)=>{
+    if(!matches(p,m))return best;
+    const {x:bx,y:by,w,h}=p.box;
+    if(x<bx-tolerance||x>bx+w+tolerance||y<by-tolerance||y>by+h+tolerance)return best;
+    return Math.min(best,edge(point,p.poly));
+  },Infinity)}));
+  const nearest=Math.min(...distances.map(v=>v.d));
+  return nearest<=tolerance?distances.filter(v=>v.d<=Math.min(tolerance,nearest+2)).map(v=>v.m):[];
 }
 
 /** The muscle under a point of one view (drawing coordinates), else the nearest within a few units. */

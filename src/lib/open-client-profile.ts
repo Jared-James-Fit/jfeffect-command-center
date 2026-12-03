@@ -1,5 +1,6 @@
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useCallback, type MouseEvent } from "react";
+import { captureClientDirectoryPlace } from "@/lib/client-directory-place";
 
 export type ClientProfileTab =
   | "summary"
@@ -26,6 +27,7 @@ export function useOpenClientProfile() {
       // Honor modifier keys / middle click for "open in new tab" on real anchors.
       if (ev && (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button === 1)) return;
       ev?.preventDefault();
+      captureClientDirectoryPlace();
       navigate({
         to: ".",
         search: (prev: Record<string, unknown>) => ({
@@ -37,6 +39,7 @@ export function useOpenClientProfile() {
           clientTab: opts?.tab,
         }),
         replace: false,
+        resetScroll: false,
       } as any);
     },
     [navigate],
@@ -53,6 +56,7 @@ export function useOpenTeamProfile() {
         ...prev, clientId: undefined, clientTab: undefined, memberId: undefined, memberTab: undefined, teamUserId,
       }),
       replace: false,
+      resetScroll: false,
     } as any);
   }, [navigate]);
 }
@@ -67,6 +71,7 @@ export function useCloseClientProfile() {
         return rest;
       },
       replace: false,
+      resetScroll: false,
     } as any);
   }, [navigate]);
 }
@@ -80,6 +85,7 @@ export function useSetOverlayClientTab() {
         to: ".",
         search: (prev: Record<string, unknown>) => ({ ...prev, clientTab: tab }),
         replace: true,
+        resetScroll: false,
       } as any);
     },
     [navigate],

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
-const { inRecapWindow, monthName, nextMonthName, ordinal, outroLine, previousLeagueMonth, rankChange, recapSeenKey, rivalLine } =
+const { inRecapWindow, monthName, nextMonthName, ordinal, outroLine, previousLeagueMonth, rankChange, recapRankingsSeenKey, recapSeenKey, rivalLine } =
   await import("@/lib/league-recap");
 
 const base: any = {
@@ -26,6 +26,41 @@ describe("monthly league recap", () => {
   });
   it("is seen once per month (server-side key)", () => {
     expect(recapSeenKey("2026-09-01")).toBe("league_recap:2026-09");
+    expect(recapRankingsSeenKey("2026-09-01")).toBe("league_recap_rankings:2026-09");
+    expect(recapRankingsSeenKey(previousLeagueMonth("2027-01-01"))).toBe("league_recap_rankings:2026-12");
+    expect(recapRankingsSeenKey("2026-09-01")).not.toBe(recapSeenKey("2026-09-01"));
+  });
+  it("keeps the Rankings reminder separate from the autoplay dismissal, and acknowledges only a real Rankings visit", () => {
+    const reminder = readFileSync("src/lib/use-league-recap-reminder.ts", "utf8");
+    const header = readFileSync("src/components/community/crew-header.tsx", "utf8");
+    const feed = readFileSync("src/components/community/community-screen.tsx", "utf8");
+    const hub = readFileSync("src/components/community/league-hub.tsx", "utf8");
+    const story = readFileSync("src/components/portal/league-recap.tsx", "utf8");
+    expect(story).toContain("const key = recapSeenKey(month)");
+    expect(story).not.toContain("recapRankingsSeenKey");
+    expect(reminder).toContain("const key = recapRankingsSeenKey(month)");
+    expect(reminder).not.toContain("inRecapWindow");
+    expect(reminder).toContain("seen === false && recap?.month_start === month");
+    expect(reminder).toContain("if (!rankingsOpen || !pending || !userId) return");
+    expect(reminder).toContain("if (saved) qc.setQueryData");
+    expect(feed).toContain("useLeagueRecapReminder(!previewOnly && !viewerIsStaff ? portalUserId : undefined)");
+    expect(feed).toContain("pendingRecap={pendingRecap}");
+    expect(hub).toContain("useLeagueRecapReminder(!preview && !spectator ? userId : undefined, true)");
+    expect(header).toContain('k === "rankings" && pendingRecap && !on');
+    expect(header).toContain("data-recap-pending");
+  });
+  it("keeps the tappable callout visible across visits until the account reminder clears", () => {
+    const header = readFileSync("src/components/community/crew-header.tsx", "utf8");
+    const feed = readFileSync("src/components/community/community-screen.tsx", "utf8");
+    expect(header).toContain("View your monthly results");
+    expect(header).toContain("data-recap-rankings-callout");
+    expect(header).toContain('onOpen={() => onPick("rankings")}');
+    const callout = header.slice(header.indexOf("function RankingsRecapCallout"));
+    expect(callout).not.toMatch(/localStorage|sessionStorage|setTimeout|setInterval|shownRecapCallouts|RECAP_CALLOUT_MS|recapNudgeKey|markFeatureSeen/);
+    expect(header).toContain('pendingRecap && tab !== "rankings" && (');
+    expect(feed).not.toContain("jf:rankings-recap-nudge");
+    expect(feed).toContain("pendingRecap={pendingRecap}");
+    expect(feed).toContain('allowCenterOverflow={pendingRecap && scope.kind === "feed"}');
   });
   it("names months and ranks", () => {
     expect(monthName("2026-09-01")).toBe("September");

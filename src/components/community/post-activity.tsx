@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { BadgeCheck, Eye, Heart, Repeat2, Send, Trash2, X } from "lucide-react";
+import { VerifiedBadge } from "@/components/verified-badge";
+import { Eye, Heart, Repeat2, Send, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -247,7 +248,7 @@ function PersonRow({ p, onOpen, follow = false }: { p: ActivityPerson; onOpen?: 
         <span className="min-w-0">
           <span className="flex min-w-0 items-center gap-1 text-[14px] font-semibold">
             <span className="truncate">{p.name}</span>
-            {p.is_coach && <BadgeCheck className="h-4 w-4 shrink-0 fill-primary text-primary-foreground" aria-label="Coach" />}
+            {p.is_coach && <VerifiedBadge />}
           </span>
           {/* Instagram's second line: what they did with it, else their @username */}
           {(note || p.username) && <span className="block truncate text-[13px] text-muted-foreground">{note ?? `@${p.username}`}</span>}

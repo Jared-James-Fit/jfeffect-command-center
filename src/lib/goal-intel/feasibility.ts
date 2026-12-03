@@ -113,7 +113,7 @@ export type GoalSpec = Pick<
   | "approved_approach"
   | "client_text"
   | "approved_text"
-> & { baselineKg?: number | null; direction?: "up" | "down" | null };
+> & { baselineKg?: number | null; direction?: "up" | "down" | null; profile_type?: GoalRow["profile_type"]; approved_value?: number | null; approved_value_max?: number | null };
 
 /* ------------------------------------------------------------------ */
 
@@ -265,20 +265,44 @@ export function trainingProjection(
   return { range: { lowKg: r1(low), expectedKg: r1(expected), highKg: r1(high) }, confidence: conf, basis, demonstratedPct: demonstrated != null ? r2(demonstrated) : null };
 }
 
+const NINE = "(?:9 ?\\/ ?9|9 for 9|nine for nine)";
+/** They said they want to make every attempt / not take risks ("play it safe", "go 9 for 9", "conservative"). */
+/** "not 9/9", "over 9/9", "don't care about going 9/9": the 9/9 itself set aside. */
+const NINE_SET_ASIDE = new RegExp(`(don.?t care (?:about )?|rather than |\\bnot (?:about )?|\\bover |instead of |more than )(?:going |making |getting |go |make |get |hitting |hit |a )?${NINE}`);
+export function prefersSafe(p: string): boolean {
+  const t = p.toLowerCase();
+  if (/\b(play(?:ing)? it safe|conservative|not (?:too |be )?aggressive|no (?:big )?risks?|careful|safely|not (?:looking to|chasing|going for) (?:a )?prs?|no prs?)\b/.test(t)) return true;
+  if (new RegExp(NINE).test(t) && !NINE_SET_ASIDE.test(t)) return true;
+  return false;
+}
+/** They said they want the top end ("top end over 9/9", "send it", "go for a PR"). */
+export function wantsTopEnd(p: string): boolean {
+  if (prefersSafe(p)) return false;
+  // a PR they say they're not after isn't one they want
+  const t = p.toLowerCase().replace(/\b(?:not|no|never)\s+(?:\w+\s+){0,2}(?:a\s+)?(?:prs?|personal bests?)\b/g, " ");
+  return (
+    /\b(top end|top-end|maxim[iu][sz]e|max out|aggressive|send it|pr|prs|personal best|go(?:ing)? for (?:it|broke|the top|a pr|prs|the top end))\b/.test(t) ||
+    new RegExp(`(don.?t care|rather than|\\bover\\b)[^.]{0,30}${NINE}`).test(t)
+  );
+}
+
 /** The approach that fits this athlete now, and why (short). */
 export function recommendApproach(x: {
   confidence: Confidence;
   concerns: GoalContext["concerns"];
-  lift: Lift | null;
+  /** the lifts the goal loads (a total: all three; bodyweight: none, so only general concerns) */
+  lifts: Lift[];
   adherencePct: number | null;
   preferences: string[];
   meetSoon: boolean;
-}): { key: ApproachKey; why: string; evidence?: string } {
-  const mine = x.concerns.filter((c) => (c.lift === x.lift || c.lift == null) && c.severity !== "watch");
-  if (mine.length) return { key: "conservative", why: mine[0].text.replace(/\.$/, "") + ": that comes first" };
+}): { key: ApproachKey; why: string; /** picked because of pain or recovery (Protect), not a preference or thin data */ fromConcern?: boolean; /** the client's own recorded words behind a preference-led pick */ evidence?: string } {
+  const mine = x.concerns.filter((c) => (c.lift == null || x.lifts.includes(c.lift)) && c.severity !== "watch");
+  if (mine.length) return { key: "conservative", why: mine[0].text.replace(/\.$/, "") + ": that comes first", fromConcern: true };
   if (x.confidence === "low") return { key: "conservative", why: "Low confidence: more recent training data is needed" };
   if (x.adherencePct != null && x.adherencePct < 70) return { key: "conservative", why: `About ${Math.round(x.adherencePct)}% of planned training done lately` };
-  const topPreference = x.preferences.find((p) => /\b(top end|top-end|go for|max(imi[sz]e)?|aggressive|pr|personal best|send it|9 ?\/ ?9.*(don|not)|don.?t care.*9)/i.test(p));
+  const safePreference = x.preferences.find(prefersSafe);
+  if (safePreference) return { key: "conservative", why: "A recorded meet preference favors playing it safe", evidence: safePreference };
+  const topPreference = x.preferences.find(wantsTopEnd);
   if (topPreference && x.meetSoon) return { key: "high", why: "A recorded meet preference favors the top end. This selects the upper forecast, not a guaranteed lift.", evidence: topPreference };
   return { key: "moderate", why: "Their projection's middle: what training supports now" };
 }
@@ -340,6 +364,15 @@ export function assessGoal(goal: GoalSpec, ctx: GoalContext): Feasibility {
   const target = goal.approved_kg ?? goal.client_kg_max ?? goal.client_kg ?? null;
   const judged: Feasibility["judged"] = goal.approved_kg != null ? "approved" : target != null ? "client" : null;
 
+  // its date has passed: nothing to plan any more, only the result to record
+  if (goal.deadline && goal.deadline < ctx.today) {
+    return {
+      ...none(goal.kind === "bodyweight" ? "Date passed: waiting for the weigh-ins around it." : goal.competition_id ? "The meet has passed: waiting for the results." : "Date passed: waiting for the result.", "none"),
+      targetKg: target,
+      judged,
+    };
+  }
+
   /* -------------------- bodyweight -------------------- */
   if (goal.kind === "bodyweight") {
     const bw = ctx.bodyweight;
@@ -352,9 +385,25 @@ export function assessGoal(goal: GoalSpec, ctx: GoalContext): Feasibility {
     base.targetKg = target;
     base.judged = judged;
     if (target == null) return none("No number yet.", "none");
-    const direction: "up" | "down" = target >= bw.currentKg ? "up" : "down";
+    const holding = goal.profile_type === "maintain";
+    // a maintain range's bottom and top, kg (the approved range, else the client's own)
+    const bottom = holding ? (goal.approved_kg ?? goal.client_kg ?? target) : target;
+    const ratioTop =
+      goal.approved_kg != null && goal.approved_value != null && goal.approved_value_max != null && goal.approved_value > 0
+        ? (goal.approved_kg * goal.approved_value_max) / goal.approved_value
+        : goal.approved_kg == null && goal.client_kg_max != null
+          ? goal.client_kg_max
+          : null;
+    const top = holding ? Math.max(bottom, ratioTop ?? bottom) : target;
+    // a maintain goal moves toward the side of the range they're off; a cut stays a cut even once they're under it
+    const direction: "up" | "down" = holding
+      ? bw.currentKg < bottom ? "up" : "down"
+      : goal.direction ?? (goal.profile_type === "gain" ? "up" : goal.profile_type === "lose" || goal.profile_type === "performance_cut" ? "down" : target >= bw.currentKg ? "up" : "down");
+    // the edge they're heading to
+    const aim = holding ? (direction === "up" ? bottom : top) : target;
     const weeks = goal.deadline ? daysBetween(ctx.today, goal.deadline) / 7 : null;
-    const ctxKind: WeightGoalContext = ctx.weightContext ?? (direction === "up" ? "gain" : "fat_loss");
+    const ctxKind: WeightGoalContext =
+      goal.competition_id || goal.profile_type === "performance_cut" ? "powerlifting_class" : holding ? "maintain" : ctx.weightContext ?? (direction === "up" ? "gain" : "fat_loss");
     const rates =
       direction === "up"
         ? GAIN_RATES[ctx.level ?? "intermediate"]
@@ -368,9 +417,19 @@ export function assessGoal(goal: GoalSpec, ctx: GoalContext): Feasibility {
       base.progress = { pct: Math.round(pct), line: `${fmtWeight(start, unit)} → ${fmtWeight(bw.currentKg, unit)} of ${fmtWeight(target, unit)}` };
     };
     progressOf();
+    const tol = Math.max(0.3, target * 0.005);
+    const reached = holding ? bw.currentKg >= bottom - tol && bw.currentKg <= top + tol : direction === "up" ? bw.currentKg >= target - tol : bw.currentKg <= target + tol;
+    if (reached) {
+      return { ...base, confidence: conf, headline: holding ? "In the range: hold it." : "At the goal: hold it.", action: rec(goal.status === "proposed" ? "approve" : "maintain", goal.status === "proposed" ? "Review: they're already there." : "Hold the weight there.", null, null) };
+    }
     if (weeks == null || weeks <= 0) {
-      const reached = direction === "up" ? bw.currentKg >= target : bw.currentKg <= target;
-      return { ...base, confidence: conf, headline: reached ? "At the goal: hold it." : "No date: judged once a date is set.", action: rec(reached ? "maintain" : "none", reached ? "Hold the weight there." : "Add a date to judge the pace.", null, null) };
+      const today = goal.deadline != null;
+      return {
+        ...base,
+        confidence: conf,
+        headline: today ? "It's the day: judged on the weigh-ins around it." : "No date: judged once a date is set.",
+        action: rec(goal.status === "proposed" ? "approve" : "none", goal.status === "proposed" ? "Review: keep it as a goal, or let it go." : today ? "Judged on the weigh-ins around today." : "Add a date to judge the pace.", null, null),
+      };
     }
     // the pace each approach takes, % of bodyweight a week
     const paces: Record<ApproachKey, number> = {
@@ -382,12 +441,17 @@ export function assessGoal(goal: GoalSpec, ctx: GoalContext): Feasibility {
       extreme: rates.limit * 1.4,
     };
     const s = direction === "up" ? 1 : -1;
-    const anchors = Object.fromEntries(
-      APPROACHES.map((a) => {
-        return [a.key, r1(bw.currentKg * (1 + (s * paces[a.key] * weeks) / 100))];
-      }),
-    ) as Record<ApproachKey, number>;
-    const requiredPct = ((target - bw.currentKg) / bw.currentKg / weeks) * 100;
+    // each approach's weight, capped at what's sane over any time (never a weight that isn't a person's), kept in order
+    const capPct = direction === "up" ? 15 : 20;
+    const anchors = {} as Record<ApproachKey, number>;
+    let prev: number | null = null;
+    for (const a of APPROACHES) {
+      let kg = r1(bw.currentKg * (1 + (s * Math.min(paces[a.key] * weeks, capPct)) / 100));
+      if (prev != null && kg * s <= prev * s) kg = r1(prev + s * 0.1);
+      anchors[a.key] = kg;
+      prev = kg;
+    }
+    const requiredPct = ((aim - bw.currentKg) / bw.currentKg / weeks) * 100;
     base.pace = { requiredPctPerWeek: r2(requiredPct), demonstratedPctPerWeek: bw.trendKgPerWeek != null && bw.trendClear ? r2((bw.trendKgPerWeek / bw.currentKg) * 100) : null, usualPctPerWeek: [r2(rates.comfortable), r2(rates.limit)] };
     if (bw.trendKgPerWeek != null && bw.trendClear) {
       const exp = bw.currentKg + bw.trendKgPerWeek * weeks;
@@ -396,17 +460,19 @@ export function assessGoal(goal: GoalSpec, ctx: GoalContext): Feasibility {
     } else {
       reasons.push("No clear trend yet: the pace is judged against the safe rates for the goal");
     }
-    const { score, band } = scoreAgainst(target, anchors, direction);
+    // the score is the pace it takes against the safe paces (the weights above are what each pace reaches)
+    const paceOf = (kg: number) => Math.abs(((kg - bw.currentKg) / bw.currentKg / weeks) * 100);
+    const { score, band } = scoreAgainst(paceOf(aim), paces, "up");
     base.score = score;
     base.band = band;
     base.approaches = APPROACHES.map((a) => ({ key: a.key, label: a.label, targetKg: anchors[a.key], score: ANCHOR_SCORE[a.key], line: `${r2(paces[a.key])}% of bodyweight a week` }));
-    if (goal.approved_kg != null && goal.client_kg != null) base.clientScore = scoreAgainst(goal.client_kg_max ?? goal.client_kg, anchors, direction).score;
-    const recd = recommendApproach({ confidence: conf, concerns: ctx.concerns, lift: null, adherencePct: ctx.adherencePct, preferences: [], meetSoon: false });
+    if (goal.approved_kg != null && goal.client_kg != null && !holding) base.clientScore = scoreAgainst(paceOf(goal.client_kg_max ?? goal.client_kg), paces, "up").score;
+    const recd = recommendApproach({ confidence: conf, concerns: ctx.concerns, lifts: [], adherencePct: ctx.adherencePct, preferences: [], meetSoon: false });
     // bodyweight: a powerlifter's class cut never goes past the comfortable pace on its own
     base.recommended = recd.key === "moderate" && direction === "down" && ctxKind === "powerlifting_class" ? "conservative" : recd.key;
     base.recommendedWhy = recd.key === base.recommended ? recd.why : "A class cut keeps strength best at a steady pace";
     reasons.push(`Needs ${Math.abs(r2(requiredPct))}% of bodyweight a week (comfortable up to ${rates.comfortable}%, limit ${rates.limit}%)`);
-    const action = decideAction({ goal, score, band, conf, anchors, recommended: base.recommended, weeks, direction, unit, projection: base.projection });
+    const action = decideBodyweightAction({ goal, score, band, conf, anchors, recommended: base.recommended, requiredPct, rates, unit });
     return { ...base, confidence: conf, headline: `${score}/100 feasibility: ${bwLine(score, requiredPct, rates)}`, action };
   }
 
@@ -468,7 +534,7 @@ export function assessGoal(goal: GoalSpec, ctx: GoalContext): Feasibility {
   const recd = recommendApproach({
     confidence: conf,
     concerns,
-    lift: goal.kind === "lift" ? goal.lift : null,
+    lifts,
     adherencePct: ctx.adherencePct,
     preferences: goal.competition_id ? ctx.preferences[goal.competition_id] ?? [] : [],
     meetSoon: !!meet && weeks != null && weeks <= 3,
@@ -492,7 +558,7 @@ export function assessGoal(goal: GoalSpec, ctx: GoalContext): Feasibility {
   if (base.pace.requiredPctPerWeek != null && base.pace.usualPctPerWeek && !meet)
     reasons.push(`Needs about ${base.pace.requiredPctPerWeek}% a week${demonstrated != null ? `; they've shown ${demonstrated}%` : ""} (usual for their level ${base.pace.usualPctPerWeek[0]}–${base.pace.usualPctPerWeek[1]}%)`);
   if (concerns.some((c) => c.severity !== "watch" && (c.lift == null || lifts.includes(c.lift as Lift)))) reasons.push(concerns.filter((c) => c.severity !== "watch").map((c) => c.text).join("; "));
-  const action = decideAction({ goal, score, band, conf, anchors, recommended: recd.key, weeks, direction: "up", unit, projection: base.projection, concerned: recd.key === "conservative" && !/Low confidence/.test(recd.why) && !/planned training/.test(recd.why), meet: !!meet });
+  const action = decideAction({ goal, score, band, conf, anchors, recommended: recd.key, weeks, direction: "up", unit, projection: base.projection, concerned: !!recd.fromConcern, meet: !!meet });
   const headline = conf === "low" && score >= 50 ? `${score}/100 feasibility (low confidence): more recent training data is needed.` : `${score}/100 feasibility: ${scoreLine(score)}`;
   return { ...base, confidence: conf, headline, action };
 }
@@ -508,6 +574,36 @@ function bwLine(score: number, requiredPct: number, rates: { comfortable: number
   if (a <= rates.comfortable) return "A pace that keeps strength and muscle.";
   if (a <= rates.limit) return "Doable, but no room to fall behind.";
   return score < 30 ? "Very high risk: past the safe pace for this goal." : "High risk: faster than the safe pace.";
+}
+
+/**
+ * A bodyweight goal's advice: a pace past the safe limit changes the target
+ * or the date, never the training (and never "faster"); a pace inside it keeps
+ * the plan. A bodyweight target is never raised: under-reaching a weight is
+ * not a goal to push.
+ */
+export function decideBodyweightAction(x: {
+  goal: GoalSpec;
+  score: number;
+  band: ApproachKey;
+  conf: Confidence;
+  anchors: Record<ApproachKey, number>;
+  recommended: ApproachKey;
+  requiredPct: number;
+  rates: { comfortable: number; limit: number };
+  unit: Unit;
+}): Recommendation {
+  const w = (kg: number) => fmtWeight(kg, x.unit);
+  const pace = Math.abs(x.requiredPct);
+  const safe = x.recommended === "moderate" ? "moderate" : x.recommended;
+  if (x.goal.status === "proposed") {
+    if (pace <= x.rates.limit) return rec("approve", `Review: their target fits a safe pace (${x.score}/100).`, null, null);
+    return rec("approve", `Review: their target needs ${r2(pace)}% a week, past the safe ${x.rates.limit}%. ${APPROACH_LABEL[safe]} is ${w(x.anchors[safe])}.`, x.anchors[safe], safe);
+  }
+  if (x.conf === "low") return rec("collect_data", "Low confidence: a few more weigh-ins are needed before changing anything.", null, null);
+  if (pace > x.rates.limit) return rec("adjust_target", `Adjust target: at a safe pace it's ${w(x.anchors[safe])} by then, or give it more time.`, x.anchors[safe], safe);
+  if (pace > x.rates.comfortable) return rec("maintain", "Maintain plan: doable at this pace, with no room to fall behind.", null, null);
+  return rec("maintain", "Maintain plan: the pace fits.", null, null);
 }
 
 /** What to do now, from the score, the band and the evidence. */
@@ -532,7 +628,12 @@ export function decideAction(x: {
     if (x.score >= 50) return rec("approve", `Review: their target fits (${x.score}/100).${x.recommended !== x.band && x.score >= 75 && x.recommended !== "conservative" ? ` ${APPROACH_LABEL[x.recommended]} would be ${w(sugg)}.` : ""}`, null, null);
     return rec("approve", `Review: their target is a stretch (${x.score}/100). ${APPROACH_LABEL[x.recommended]} is ${w(sugg)}.`, sugg, x.recommended);
   }
-  if (x.concerned) return rec("protect", `Protect: ${APPROACH_LABEL.conservative} (${w(x.anchors.conservative)}) until pain or recovery settles.`, x.anchors.conservative, "conservative");
+  if (x.concerned) {
+    // never a heavier number than the one approved
+    const target = x.goal.approved_kg ?? null;
+    if (target != null && target <= x.anchors.conservative) return rec("protect", "Protect: the target already leaves room while pain or recovery settles. Keep it there.", null, null);
+    return rec("protect", `Protect: ${APPROACH_LABEL.conservative} (${w(x.anchors.conservative)}) until pain or recovery settles.`, x.anchors.conservative, "conservative");
+  }
   if (x.conf === "low") return rec("collect_data", "Low confidence: more recent training data is needed before changing anything.", null, null);
   if (x.score >= 70) {
     // comfortably under what they're on track for, with a real read: room to aim higher

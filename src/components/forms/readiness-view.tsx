@@ -206,8 +206,8 @@ export function ReadinessSummary({ data, compact = false }: { data: FormReadines
   );
 }
 
-/** Every checklist item as the athlete marked it, a section at a time (folded). */
-export function ChecklistAnswers({ data }: { data: FormReadinessData }) {
+/** Every checklist item as the athlete marked it, a section at a time. Full response views show it inline. */
+export function ChecklistAnswers({ data, inline = false }: { data: FormReadinessData; inline?: boolean }) {
   const [open, setOpen] = useState(false);
   const sections = useMemo(
     () =>
@@ -227,19 +227,23 @@ export function ChecklistAnswers({ data }: { data: FormReadinessData }) {
   if (!sections.length) return null;
   return (
     <div>
-      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex min-h-10 w-full items-center justify-between text-[13px] font-semibold">
-        Every item
-        <ChevronDown className={cn("h-4 w-4 transition-transform", open && "rotate-180")} />
-      </button>
-      {open && (
+      {inline ? (
+        <h3 className="mb-2 border-t border-border pt-3 text-[15px] font-semibold">Checklist responses</h3>
+      ) : (
+        <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex min-h-10 w-full items-center justify-between text-[13px] font-semibold">
+          Every item
+          <ChevronDown className={cn("h-4 w-4 transition-transform", open && "rotate-180")} />
+        </button>
+      )}
+      {(inline || open) && (
         <div className="space-y-3 pt-1">
           {sections.map((s) => (
             <div key={s.id}>
               <p className="text-[12px] font-semibold text-muted-foreground">{s.label}</p>
               <ul className="mt-1 space-y-0.5 text-[13px]">
                 {s.rows.map((r) => (
-                  <li key={r.label} className="flex items-center justify-between gap-2">
-                    <span className={cn(r.state === "na" && "text-muted-foreground line-through")}>{r.label}</span>
+                  <li key={r.label} className="flex items-start justify-between gap-3">
+                    <span className={cn("min-w-0 break-words", r.state === "na" && "text-muted-foreground line-through")}>{r.label}</span>
                     <span className={cn("shrink-0", r.state === "ready" ? "text-success" : r.state === "need" ? "font-semibold text-warning" : "text-muted-foreground")}>{r.word}</span>
                   </li>
                 ))}

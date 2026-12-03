@@ -132,7 +132,9 @@ describe("Cleo access: the screens follow it", () => {
     const page = read("routes/_authenticated/admin/settings_.ai.tsx");
     expect(page).toContain("<CleoAccessCard />");
     expect(page).toContain('if (accountRole !== "admin")');
-    expect(page).toContain("Clients and members: no Cleo.");
+    // the card itself lives beside the Control Center (cleo/control/cleo-access-card.tsx), which shows it too
+    expect(read("components/cleo/control/cleo-access-card.tsx")).toContain("Clients and members: no Cleo.");
+    expect(read("components/cleo/control/control-center.tsx")).toContain("<CleoAccessCard />");
   });
 
   it("Cleo says what it is, with a face of its own (no sparkle, gradient or glow)", () => {

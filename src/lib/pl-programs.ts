@@ -95,6 +95,8 @@ export const PERCENTAGE_BASES: { value: PercentageBasis; label: string }[] = [
 
 // ---------- Duration estimator ----------
 export interface RowForEstimate {
+  /** A separately prescribed cardio-plan row, not part of workout duration. */
+  cardio_target_id?: string | null;
   sets?: number | null;
   rest_seconds?: number | null;
   time_profile?: TimeProfile | null;
@@ -167,6 +169,12 @@ export function estimateDayMinutes(rows: RowForEstimate[]): number {
   const general = rows.length > 0 && rows.every((r) => r.measurement_type === "time") ? 0 : 600;
   const total = general + rows.reduce((s, r) => s + estimateRowSeconds(r), 0);
   return Math.max(5, Math.round(total / 60 / 5) * 5);
+}
+
+/** Workout-only minutes; keep workout-specific warm-ups, timed work and conditioning. */
+export function estimateWorkoutMinutes(rows: RowForEstimate[]): number {
+  const workout = rows.filter((r) => !r.cardio_target_id);
+  return workout.length ? estimateDayMinutes(workout) : 0;
 }
 
 /** Display range ±10%. */
@@ -946,7 +954,7 @@ export { resultLoadLb };
 /** Pull all completed sets for a client, joined with exercise + muscle group. */
 export async function getClientResults(
   clientId: string,
-  opts: { blockId?: string } = {},
+  opts: { blockId?: string; durationOnly?: boolean } = {},
 ) {
   // When blockId is provided, restrict results to rows whose day belongs to
   // the block. This is the authoritative boundary for exact-block analytics.
@@ -962,15 +970,16 @@ export async function getClientResults(
   }
   // Paged past the 1,000-row response cap: a single read silently returned a
   // long-term client's OLDEST 1,000 sets, so this month, PRs and charts stalled.
-  const data = await fetchAllPages((from, to) => sb
-    .from("pl_row_results")
-    .select("id, set_index, actual_load, actual_load_unit, entered_value, entered_unit, normalized_lb, normalized_kg, actual_reps, actual_rpe, actual_rir, mean_concentric_velocity_mps, velocity_excluded, velocity_quality, velocity_uncertainty, is_bodyweight, load_type, notes, completed_at, completed_duration_seconds, row_id, pl_exercise_rows(exercise_id, exercise_name_override, day_id, sort_order, purpose_label, movement_family, percentage_basis, tempo, notes, exercises(name, muscle_group, primary_muscle_group, muscle_groups, secondary_muscle_groups, counts_toward_volume, category, competition_lift_type, is_competition_lift, movement_family, primary_movement_pattern))")
-    .eq("client_id", clientId)
-    .not("actual_reps", "is", null)
+  const data = await fetchAllPages((from, to) => {
+    const query = sb.from("pl_row_results")
+    .select("id, set_index, actual_load, actual_load_unit, entered_value, entered_unit, normalized_lb, normalized_kg, actual_reps, actual_rpe, actual_rir, mean_concentric_velocity_mps, velocity_excluded, velocity_quality, velocity_uncertainty, is_bodyweight, load_type, notes, completed_at, completed_duration_seconds, row_id, pl_exercise_rows(exercise_id, exercise_name_override, day_id, sort_order, purpose_label, movement_family, percentage_basis, tempo, notes, measurement_type, exercises(name, muscle_group, primary_muscle_group, muscle_groups, secondary_muscle_groups, counts_toward_volume, category, competition_lift_type, is_competition_lift, movement_family, primary_movement_pattern))")
+    .eq("client_id", clientId);
+    return (opts.durationOnly ? query.is("actual_reps", null).gt("completed_duration_seconds", 0) : query.not("actual_reps", "is", null))
     .not("completed_at", "is", null)
     .order("completed_at", { ascending: true })
     .order("id", { ascending: true })
-    .range(from, to));
+    .range(from, to);
+  });
   const mapped = (data ?? [])
     .filter((r: any) => {
       if (!allowedDayIds) return true;
@@ -1014,6 +1023,7 @@ export async function getClientResults(
         velocity_uncertainty: r.velocity_uncertainty ?? null,
         exercise_note: r.notes ?? null,
         duration_seconds: r.completed_duration_seconds ?? null,
+        measurement_type: r.pl_exercise_rows?.measurement_type ?? null,
         row_id: r.row_id,
         day_id: r.pl_exercise_rows?.day_id ?? null,
         /** The row's place in its workout: with set_index, the order sets were done. */

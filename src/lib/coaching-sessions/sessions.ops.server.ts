@@ -7,6 +7,7 @@
  * the client is a staff member's own linked account).
  */
 import { admin, assertReach, hasCleo } from "./sessions.server";
+import { sharedMeetingTitle } from "./suggestions";
 
 export type Caller = { supabase: any; userId: string; trusted?: boolean; cleo?: boolean };
 
@@ -112,13 +113,92 @@ export async function getSessionsHome(c: Caller, data: any) {
   };
 }
 
+/**
+ * The row a prepared meeting starts as: prepareSession's, and a suggested
+ * meeting's pre-built one (suggestions.server.ts), so a meeting Cleo builds
+ * ahead is exactly the one the coach would have prepared.
+ */
+export function preparedSessionRow(x: {
+  clientId: string;
+  coachUserId: string | null;
+  createdBy: string | null;
+  event: any | null;
+  format: "call" | "touch_base" | "retrospective";
+  status: "ready" | "done";
+  scheduledAt: string | null;
+  ptSessionId: string | null;
+  prepared: { prep: any; agenda: any };
+  prepHash: string;
+  now: string;
+  coachNotes?: string | null;
+  priorities?: string[];
+  live?: Record<string, unknown>;
+  writeUp: "queued" | "none";
+  purpose?: string | null;
+  suggestionId?: string | null;
+  autoPrepared?: boolean;
+  /** the coach looked at it when they made it (a pre-built one hasn't been looked at yet) */
+  reviewed?: boolean;
+}) {
+  return {
+    client_id: x.clientId,
+    coach_user_id: x.coachUserId,
+    pt_session_id: x.ptSessionId,
+    competition_id: x.event?.competitionId ?? null,
+    event: x.event ?? {},
+    format: x.format,
+    status: x.status,
+    scheduled_at: x.scheduledAt,
+    minutes: x.prepared.agenda.minutes,
+    coach_notes: x.coachNotes ?? null,
+    coach_priorities: x.priorities ?? [],
+    prep: x.prepared.prep,
+    agenda: x.prepared.agenda,
+    prep_hash: x.prepHash,
+    prep_refreshed_at: x.now,
+    coach_reviewed_at: x.reviewed === false ? null : x.now,
+    live: x.live ?? {},
+    write_up_status: x.writeUp,
+    purpose: x.purpose?.trim() ? x.purpose.trim().slice(0, 200) : null,
+    suggestion_id: x.suggestionId ?? null,
+    auto_prepared: !!x.autoPrepared,
+    created_by: x.createdBy,
+  };
+}
+
+/**
+ * A suggestion the coach acted on: prepared (its meeting made or reused), from
+ * the coach's own tap. The suggestion points at this meeting; any other one
+ * built ahead for it (the hourly pre-build racing this tap, or the one a past
+ * call's log stepped past) goes while nobody has touched it, so one
+ * suggestion never leaves two meetings.
+ */
+async function markSuggestionPrepared(sb: any, suggestionId: string, sessionId: string, userId: string) {
+  const { data: marked } = await sb
+    .from("meeting_suggestions")
+    .update({ status: "prepared", session_id: sessionId, decided_by: userId, decided_at: new Date().toISOString() })
+    .eq("id", suggestionId)
+    .in("status", ["open", "snoozed", "expired"])
+    .select("id");
+  if (!marked?.length) return;
+  const { data: others } = await sb
+    .from("coaching_sessions")
+    .select("id")
+    .eq("suggestion_id", suggestionId)
+    .eq("auto_prepared", true)
+    .neq("id", sessionId)
+    .neq("status", "cancelled");
+  if (!others?.length) return;
+  const { cancelIfUntouched } = await import("./suggestions.server");
+  for (const o of others as any[]) await cancelIfUntouched(sb, o.id);
+}
+
 export async function prepareSession(c: Caller, data: any) {
   const { supabase, userId } = c;
-  const { assertReach, admin, loadSessionContext, prepareFor, pickEvent, logSessionEvent, hasCleo } = await import(
-    "./sessions.server"
-  );
+  const { admin, loadSessionContext, prepareFor, pickEvent, logSessionEvent } = await import("./sessions.server");
   await reachClient(c, data.clientId);
   const sb = await admin();
+  const retro = data.format === "retrospective";
   if (data.key) {
     const { data: same } = await sb
       .from("coaching_sessions")
@@ -130,17 +210,91 @@ export async function prepareSession(c: Caller, data: any) {
       .limit(1);
     if (same?.length) return { id: same[0].id as string, existing: true };
   }
-  const ctx = await loadSessionContext(supabase, data.clientId, c.trusted ? { includeTests: true } : {});
-  const event = pickEvent(ctx, data.eventKey, data.customTitle);
+  // the suggestion it comes from: this client's own, and its pre-built meeting reused (never a second one)
+  let suggestion: { id: string; session_id: string | null; kind?: string | null; level?: string | null; purpose?: string | null } | null = null;
+  if (data.suggestionId) {
+    const { data: s } = await sb.from("meeting_suggestions").select("id, client_id, session_id, status, kind, level, purpose").eq("id", data.suggestionId).maybeSingle();
+    if (!s || (s as any).client_id !== data.clientId) throw new Error("That suggestion isn't this client's.");
+    suggestion = s as any;
+    if (!retro && (s as any).session_id) {
+      const { data: pre } = await sb.from("coaching_sessions").select("id, status, write_up_status").eq("id", (s as any).session_id).maybeSingle();
+      if (pre && (pre as any).status !== "cancelled") {
+        await markSuggestionPrepared(sb, (s as any).id, (pre as any).id, userId);
+        // built ahead without a model; Cleo's brief is asked for only now the coach has taken it on
+        if ((pre as any).status === "ready" && (pre as any).write_up_status === "none" && (await cleoFor(c)))
+          await sb.from("coaching_sessions").update({ write_up_status: "queued", attempts: 0 }).eq("id", (pre as any).id).eq("write_up_status", "none");
+        return { id: (pre as any).id as string, existing: true };
+      }
+    }
+  }
   let topics: string | null = null;
+  let booking: any = null;
   if (data.ptSessionId) {
     // only this client's own booking, read with the coach's login (RLS), can be linked
-    const { data: booking } = await supabase.from("pt_sessions").select("id, client_id").eq("id", data.ptSessionId).maybeSingle();
-    if (!booking || (booking as any).client_id !== data.clientId) throw new Error("That booking isn't this client's.");
+    const { data: b } = await supabase.from("pt_sessions").select("id, client_id, starts_at, status, session_type").eq("id", data.ptSessionId).maybeSingle();
+    if (!b || (b as any).client_id !== data.clientId) throw new Error("That booking isn't this client's.");
+    booking = b;
     const { data: t } = await supabase.from("coaching_call_topics").select("topics").eq("pt_session_id", data.ptSessionId).maybeSingle();
     topics = (t as any)?.topics ?? null;
   }
   const now = new Date().toISOString();
+  // a past meeting: when it happened (said, else its booking's time), never in the future
+  const at: string | null = data.scheduledAt ?? (retro ? booking?.starts_at ?? null : null);
+  if (retro && at && Date.parse(at) > Date.now() + 60 * 60_000) throw new Error("A past meeting can't be in the future.");
+  const live: Record<string, unknown> = {
+    ...(data.key ? { key: data.key } : {}),
+    ...(data.method ? { method: data.method } : {}),
+  };
+  if (retro && booking) {
+    // a past booking that already has its meeting (prepared when it was booked): that one is
+    // marked done with what the coach adds, never a second meeting for the same call
+    const { data: rows } = await sb
+      .from("coaching_sessions")
+      .select("*")
+      .eq("pt_session_id", booking.id)
+      .neq("status", "cancelled")
+      .order("created_at", { ascending: false })
+      .limit(1);
+    const row = (rows ?? [])[0] as any;
+    if (row) {
+      const { writeFresh } = await import("./fresh-write.server");
+      await writeFresh(
+        sb,
+        row.id,
+        (r) => {
+          const patch: Record<string, unknown> = {};
+          if (r.status !== "done") patch.status = "done";
+          if (!r.scheduled_at && at) patch.scheduled_at = at;
+          if (data.minutes && data.minutes !== r.minutes) patch.minutes = data.minutes;
+          if (data.coachNotes?.trim() && !r.coach_notes) patch.coach_notes = data.coachNotes;
+          if (data.purpose?.trim() && !r.purpose) patch.purpose = String(data.purpose).trim().slice(0, 200);
+          if (data.suggestionId && !r.suggestion_id) patch.suggestion_id = data.suggestionId;
+          const was = r.live ?? {};
+          const nextLive = { ...was, ...(data.method && !was.method ? { method: data.method } : {}) };
+          if (r.status === "live" && !was.ended_at) nextLive.ended_at = now;
+          if (JSON.stringify(nextLive) !== JSON.stringify(was)) patch.live = nextLive;
+          return patch;
+        },
+        { first: row },
+      );
+      await logSessionEvent(sb, {
+        sessionId: row.id,
+        clientId: data.clientId,
+        actorId: userId,
+        actor: "coach",
+        action: "added_after",
+        detail: { format: "retrospective", pt_session_id: booking.id, existing: true },
+      });
+      if (suggestion) await markSuggestionPrepared(sb, suggestion.id, row.id, userId);
+      return { id: row.id as string, existing: true };
+    }
+  }
+  const ctx = await loadSessionContext(supabase, data.clientId, c.trusted ? { includeTests: true } : {});
+  // a suggestion's purpose is the coach's (a follow-up's carries Cleo's private read): passed on as the
+  // title (Cleo's card), the shared screen gets the suggestion's neutral words instead
+  const sameWords = (a: unknown, b: unknown) => typeof a === "string" && typeof b === "string" && a.trim().toLowerCase() === b.trim().toLowerCase();
+  const customTitle = suggestion && sameWords(data.customTitle, suggestion.purpose) ? sharedMeetingTitle(suggestion.kind, suggestion.level) : data.customTitle;
+  const event = pickEvent(ctx, data.eventKey, customTitle);
   const prepared = await prepareFor(supabase, ctx, {
     event,
     coachNotes: data.coachNotes,
@@ -149,31 +303,32 @@ export async function prepareSession(c: Caller, data: any) {
     topics,
     format: data.format,
     now,
+    ...(retro && at ? { before: at.slice(0, 10) } : {}),
   });
   const { prepHash } = await import("./sessions.server");
   const { data: row, error } = await sb
     .from("coaching_sessions")
-    .insert({
-      client_id: data.clientId,
-      coach_user_id: userId,
-      pt_session_id: data.ptSessionId ?? null,
-      competition_id: event?.competitionId ?? null,
-      event: event ?? {},
-      format: data.format,
-      status: data.format === "retrospective" ? "done" : "ready",
-      scheduled_at: data.scheduledAt ?? null,
-      minutes: prepared.agenda.minutes,
-      coach_notes: data.coachNotes ?? null,
-      coach_priorities: data.priorities,
-      prep: prepared.prep,
-      agenda: prepared.agenda,
-      prep_hash: prepHash(prepared.prep),
-      prep_refreshed_at: now,
-      coach_reviewed_at: now,
-      live: data.key ? { key: data.key } : {},
-      write_up_status: data.format !== "retrospective" && (await cleoFor(c)) ? "queued" : "none",
-      created_by: userId,
-    })
+    .insert(
+      preparedSessionRow({
+        clientId: data.clientId,
+        coachUserId: userId,
+        createdBy: userId,
+        event,
+        format: data.format,
+        status: retro ? "done" : "ready",
+        scheduledAt: at,
+        ptSessionId: data.ptSessionId ?? null,
+        prepared,
+        prepHash: prepHash(prepared.prep),
+        now,
+        coachNotes: data.coachNotes ?? null,
+        priorities: data.priorities,
+        live,
+        writeUp: !retro && (await cleoFor(c)) ? "queued" : "none",
+        purpose: data.purpose ?? null,
+        suggestionId: suggestion?.id ?? null,
+      }),
+    )
     .select("id")
     .single();
   if (error) {
@@ -185,9 +340,10 @@ export async function prepareSession(c: Caller, data: any) {
     clientId: data.clientId,
     actorId: userId,
     actor: "coach",
-    action: data.format === "retrospective" ? "added_after" : "prepared",
-    detail: { event: event?.key ?? null, format: data.format },
+    action: retro ? "added_after" : "prepared",
+    detail: { event: event?.key ?? null, format: data.format, ...(suggestion ? { suggestion_id: suggestion.id } : {}) },
   });
+  if (suggestion) await markSuggestionPrepared(sb, suggestion.id, row.id, userId);
   return { id: row.id as string, existing: false };
 }
 
@@ -221,15 +377,54 @@ export async function getSession(c: Caller, data: any) {
   if (data.review) {
     await sb.from("coaching_sessions").update({ coach_reviewed_at: new Date().toISOString() }).eq("id", s.id);
   }
-  const [{ data: commitments }, { data: recs }, { data: client }, { data: intel }, { data: audio }, appointment] = await Promise.all([
+  const done = s.status === "done";
+  const meetingAt: string = s.scheduled_at ?? s.created_at;
+  // compared in PostgREST's or(): a plain UTC instant (never "+00:00", which a query string reads as a space)
+  const meetingAtUtc = Number.isNaN(Date.parse(meetingAt)) ? new Date(0).toISOString() : new Date(meetingAt).toISOString();
+  const [{ data: commitments }, { data: recs }, { data: client }, { data: intel }, { data: audio }, appointment, forms, later, followUp] = await Promise.all([
     supabase.from("coaching_session_commitments").select("*").eq("client_id", s.client_id).or(`and(status.eq.open,confirmed.eq.true),session_id.eq.${s.id}`).order("created_at"),
     supabase.from("coaching_session_recommendations").select("*").eq("session_id", s.id).order("created_at"),
     supabase.from("clients").select("first_name, preferred_name, full_name, user_id, preferred_weight_unit").eq("id", s.client_id).maybeSingle(),
     supabase.from("client_intelligence").select("*").eq("client_id", s.client_id).neq("status", "archived").order("updated_at", { ascending: false }).limit(120),
     supabase.from("coaching_session_audio").select("id, seq, status, offset_ms, duration_ms, transcript, model, error, created_at").eq("session_id", s.id).order("seq"),
     appointmentFor(sb, s.pt_session_id ?? null),
+    // the forms linked to it (what was asked; answers that came in after the plan was made); null when they couldn't be read
+    sessionFormsFor(sb, s),
+    // after the meeting: the one that comes next, and the follow-up the sweep made from this one's analysis
+    done && s.analysis?.followUp
+      ? supabase
+          .from("coaching_sessions")
+          .select("id, status, scheduled_at, created_at, pt_session_id, auto_prepared, suggestion_id, coach_reviewed_at")
+          .eq("client_id", s.client_id)
+          .neq("id", s.id)
+          .neq("status", "cancelled")
+          .or(`scheduled_at.gt.${meetingAtUtc},and(scheduled_at.is.null,created_at.gt.${meetingAtUtc})`)
+          .order("created_at", { ascending: false })
+          .limit(10)
+          .then((r: any) => (r.error ? [] : ((r.data ?? []) as any[])), () => [] as any[])
+      : Promise.resolve([] as any[]),
+    done && s.analysis?.followUp
+      ? sb
+          .from("meeting_suggestions")
+          .select("id, status, session_id, form_id")
+          .eq("dedupe_key", `${s.client_id}:followup:${s.id}`.slice(0, 200))
+          .in("status", ["open", "snoozed", "prepared", "booked"])
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .then((r: any) => ((r.data ?? [])[0] as any) ?? null, () => null)
+      : Promise.resolve(null),
   ]);
   const agenda = normalizeAgenda(s.agenda);
+  const { deckSummaryOf, laterMeetingOf, meetingAccess, nextConversation } = await import("./connect");
+  const { normalizeDeck, deckOf } = await import("./deck");
+  const firstName: string | null = (client as any)?.preferred_name || (client as any)?.first_name || null;
+  // the presentation in a few numbers: the one on file, else the one the plan makes now (with its forms)
+  const storedDeck = normalizeDeck(s.deck);
+  const deck = deckSummaryOf(
+    storedDeck ?? deckOf({ ...s, agenda: agenda ?? s.agenda }, { firstName, forms, now: s.updated_at ?? s.created_at }),
+    !!storedDeck,
+  );
+  const access = meetingAccess(appointment);
   const newSince = (at: string | undefined) => !!at && !!reviewedBefore && at > reviewedBefore;
   const changesSinceReview = ((s.changes ?? []) as any[]).filter((x) => newSince(x.at));
   const q = s.questionnaire;
@@ -241,16 +436,18 @@ export async function getSession(c: Caller, data: any) {
     changesSinceReview: changesSinceReview.length,
     questions: q?.submitted_at ? "answered" : q?.sent_at ? "sent" : questions && questions.useful ? "not_sent" : "not_needed",
     clarify: (agenda?.clarify ?? []).filter((x) => (x.status ?? "open") === "open").length,
-    access: appointment?.meetLink
+    access: access?.joinUrl
       ? { kind: "video", label: "Video link" }
-      : appointment?.location && !/^(video|phone) call/i.test(appointment.location)
-        ? { kind: "place", label: appointment.location.split(",")[0] ?? null }
-        : { kind: s.format === "retrospective" ? "place" : "none", label: null },
+      : access?.method === "phone"
+        ? { kind: "place", label: "Phone call" }
+        : appointment?.location && !/^(video|phone) call/i.test(appointment.location)
+          ? { kind: "place", label: appointment.location.split(",")[0] ?? null }
+          : { kind: s.format === "retrospective" ? "place" : "none", label: null },
     format: s.format,
   });
   return {
     session: { ...s, agenda: agenda ?? s.agenda },
-    firstName: (client as any)?.preferred_name || (client as any)?.first_name || null,
+    firstName,
     clientName: (client as any)?.full_name ?? null,
     hasApp: !!(client as any)?.user_id,
     unit: ((client as any)?.preferred_weight_unit === "kg" ? "kg" : "lb") as "kg" | "lb",
@@ -265,7 +462,46 @@ export async function getSession(c: Caller, data: any) {
     recommendations: (recs ?? []) as any[],
     intelligence: ((intel ?? []) as any[]).filter((i) => i.source_session_id === s.id),
     memories: (intel ?? []) as any[],
+    // how they meet (Join · Call · Copy), from the booking
+    access,
+    // the forms linked to it (null: they couldn't be read just now)
+    forms,
+    // the presentation in a few numbers (the editor and the shared screen read the deck itself)
+    deck,
+    // after: the next conversation the analysis agreed on, and where it stands
+    nextConversation: done
+      ? nextConversation({
+          followUp: s.analysis?.followUp ?? null,
+          meetingOn: meetingAt ? String(meetingAt).slice(0, 10) : null,
+          later: laterMeetingOf(later as any[]),
+          suggestion: followUp
+            ? {
+                id: followUp.id,
+                status: followUp.status,
+                sessionId: followUp.session_id ?? null,
+                at: ((later as any[]).find((r) => r.id === followUp.session_id)?.scheduled_at as string | undefined) ?? null,
+                formId: followUp.form_id ?? null,
+              }
+            : null,
+        })
+      : null,
   };
+}
+
+/**
+ * The meeting's linked forms as its screens read them (forms.ops.server.ts
+ * syncMeetingForms: each link's own answer, the stored rows settled), or null
+ * when they couldn't be read: the meeting never fails for its forms.
+ */
+async function sessionFormsFor(sb: any, s: any) {
+  try {
+    const [{ syncMeetingForms }, { sessionFormsOf }] = await Promise.all([import("./forms.ops.server"), import("./connect")]);
+    const { links } = await syncMeetingForms(sb, s);
+    return sessionFormsOf(links);
+  } catch (e) {
+    console.warn("[meetings] forms", s.id, e);
+    return null;
+  }
 }
 
 export async function updateSession(c: Caller, data: any) {
@@ -380,17 +616,18 @@ export async function sendSessionSummary(c: Caller, data: any) {
 }
 
 export async function getPresentation(c: Caller, data: any) {
-  const { session, supabase } = await reachSession(c, data.sessionId);
+  const { session, supabase, sb } = await reachSession(c, data.sessionId);
   const { athleteView, SECTION_PROMPTS } = await import("./presentation");
   const { normalizeAgenda } = await import("./prepare");
   const plan = normalizeAgenda(session.agenda);
-  const { data: client } = await supabase
-    .from("clients")
-    .select("first_name, preferred_name")
-    .eq("id", session.client_id)
-    .maybeSingle();
+  const [{ data: client }, slides] = await Promise.all([
+    supabase.from("clients").select("first_name, preferred_name").eq("id", session.client_id).maybeSingle(),
+    // the coach's presentation when there's one on file: only what its slides show (athleteDeck), never the deck
+    import("./deck.ops.server").then((m) => m.presentationSlides(supabase, sb, session)),
+  ]);
   const e = session.event ?? {};
   return {
+    slides,
     firstName: (client as any)?.preferred_name || (client as any)?.first_name || null,
     event: e.title
       ? { title: String(e.title), date: e.date ?? null, daysOut: e.daysOut ?? null, phase: e.phase ?? null, kind: e.kind ?? "general" }
@@ -582,7 +819,14 @@ export async function sendSessionQuestions(c: Caller, data: any) {
     } catch (e) {
       console.warn("[sessions] questions push failed", e);
     }
-    await writeFresh(sb, s.id, () => ({ questionnaire: { sent_at: now, keys: q.keys, minutes: q.minutes, reasons: q.reasons, message_id: msg.id, answers: {} } }));
+    await writeFresh(sb, s.id, () => ({ questionnaire: { sent_at: now, keys: q.keys, labels: (q as any).labels ?? {}, minutes: q.minutes, reasons: q.reasons, message_id: msg.id, answers: {} } }));
+    // the meeting follows this form like any other it links (status from this send, reminders, new answers)
+    try {
+      const { ensurePreCallLink } = await import("./forms.ops.server");
+      await ensurePreCallLink(sb, s, { sentAt: now, messageId: msg.id, sentBy: userId, note: data.note?.trim() || null, refresh: true });
+    } catch (e) {
+      console.warn("[sessions] pre-call link", e);
+    }
     await logSessionEvent(sb, { sessionId: s.id, clientId: s.client_id, actorId: userId, actor: "coach", action: "questions_sent", detail: { keys: q.keys, message_id: msg.id } });
     return { already: false, keys: q.keys as string[] };
   } catch (e) {
@@ -1086,15 +1330,27 @@ export async function nextMeeting(c: Caller, data: { clientId: string }) {
   const { appointmentState, SELF_BOOKED_VIA } = await import("./lifecycle");
   const calls = await upcomingMeetings(supabase, data.clientId);
   const call = calls[0] ?? null;
-  const { data: live } = await supabase
-    .from("coaching_sessions")
-    .select("id, status, scheduled_at, event, pt_session_id, coach_reviewed_at, changes, write_up_status, format")
-    .eq("client_id", data.clientId)
-    .in("status", ["ready", "live", "preparing"])
-    .order("scheduled_at", { ascending: true, nullsFirst: false })
-    .limit(5);
+  const [{ data: live }, { data: how }] = await Promise.all([
+    supabase
+      .from("coaching_sessions")
+      .select("id, status, scheduled_at, created_at, event, purpose, pt_session_id, coach_reviewed_at, changes, write_up_status, format, auto_prepared, suggestion_id")
+      .eq("client_id", data.clientId)
+      .in("status", ["ready", "live", "preparing"])
+      .order("scheduled_at", { ascending: true, nullsFirst: false })
+      .limit(8),
+    // how the call happens (a custom link joins like a Meet; a phone call has no link)
+    call ? supabase.from("pt_sessions").select("join_url, meeting_method").eq("id", call.id).maybeSingle() : Promise.resolve({ data: null }),
+  ]);
   const sessions = (live ?? []) as any[];
-  const meeting = call ? sessions.find((s) => s.pt_session_id === call.id) ?? null : sessions.find((s) => s.status === "live") ?? null;
+  // with nothing booked: the one under way, else a meeting made for them and not booked yet (never a suggestion nobody opened)
+  const unbooked = sessions
+    .filter((s) => !s.pt_session_id && !s.scheduled_at && s.status !== "live" && !(s.auto_prepared && s.suggestion_id && !s.coach_reviewed_at))
+    .filter((s) => Date.parse(s.created_at) > Date.now() - 30 * 86_400_000)
+    .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
+  const meeting = call
+    ? sessions.find((s) => s.pt_session_id === call.id) ?? null
+    : sessions.find((s) => s.status === "live") ?? unbooked ?? null;
+  const joinUrl = (call?.meet_link as string | null) || ((how as any)?.join_url as string | null) || null;
   const { data: after } = await supabase
     .from("coaching_session_recommendations")
     .select("id, status, applied_at")
@@ -1111,7 +1367,8 @@ export async function nextMeeting(c: Caller, data: { clientId: string }) {
           endsAt: call.ends_at,
           timezone: call.timezone,
           location: call.location,
-          meetLink: call.meet_link,
+          meetLink: joinUrl,
+          method: ((how as any)?.meeting_method as string | null) ?? (call.meet_link ? "meet" : null),
           sessionDate: call.session_date,
           startTime: call.start_time,
           endTime: call.end_time,
@@ -1123,7 +1380,8 @@ export async function nextMeeting(c: Caller, data: { clientId: string }) {
       ? {
           id: meeting.id,
           status: meeting.status,
-          title: meeting.event?.title ?? null,
+          title: meeting.event?.title ?? meeting.purpose ?? null,
+          booked: !!meeting.pt_session_id,
           changes: ((meeting.changes ?? []) as any[]).filter((x) => !meeting.coach_reviewed_at || x.at > meeting.coach_reviewed_at).length,
           briefStatus: meeting.write_up_status,
         }
@@ -1190,7 +1448,7 @@ export async function meetingsBoard(c: Caller) {
     : [{ data: [] }, { data: [] }];
   const ptIds = ((upcoming ?? []) as any[]).map((u) => u.pt_session_id).filter(Boolean);
   const { data: pts } = ptIds.length
-    ? await supabase.from("pt_sessions").select("id, status, starts_at, meet_link, booked_via, client_confirmed_at, confirmation_requested_at").in("id", ptIds)
+    ? await supabase.from("pt_sessions").select("id, status, starts_at, meet_link, join_url, booked_via, client_confirmed_at, confirmation_requested_at").in("id", ptIds)
     : { data: [] };
   const ptBy = new Map(((pts ?? []) as any[]).map((p) => [p.id, p]));
   const { appointmentState, SELF_BOOKED_VIA } = await import("./lifecycle");
@@ -1205,7 +1463,8 @@ export async function meetingsBoard(c: Caller) {
         title: u.event?.title ?? null,
         at: u.scheduled_at,
         status: u.status,
-        meetLink: pt?.meet_link ?? null,
+        // the link to join: its Meet, else the coach's own link
+        meetLink: pt?.meet_link || pt?.join_url || null,
         state: pt ? appointmentState({ status: pt.status, startsAt: pt.starts_at, clientConfirmedAt: pt.client_confirmed_at, confirmationRequestedAt: pt.confirmation_requested_at, bookedByClient: SELF_BOOKED_VIA.has(String(pt.booked_via ?? "")) }) : null,
         changes: ((u.changes ?? []) as any[]).filter((x) => !u.coach_reviewed_at || x.at > u.coach_reviewed_at).length,
         reviewed: !!u.coach_reviewed_at,

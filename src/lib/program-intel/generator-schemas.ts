@@ -8,6 +8,7 @@
 import { z } from "zod";
 import { BRAINS, type Brain } from "./types";
 import { EQUIPMENT_ITEMS } from "./equipment";
+import { MAX_PROGRAM_DIRECTION_CHARS } from "@/lib/program-intel/direction-limits";
 
 import { MAX_PROGRAM_WEEKS } from "./horizon";
 export { MAX_PROGRAM_WEEKS };
@@ -89,7 +90,7 @@ export const setupSchema = z.object({
   excluded: z.array(ref).max(30).default([]),
   recovery: z.string().trim().max(1000).default(""),
   preferences: z.string().trim().max(1000).default(""),
-  coachNotes: z.string().trim().max(2000).default(""),
+  coachNotes: z.string().trim().max(MAX_PROGRAM_DIRECTION_CHARS).default(""),
   newCircumstances: z.string().trim().max(2000).default(""),
   /** The cardio plan the program is built around (never written into the workouts; see cardio.ts). */
   cardio: cardioPlanSchema.nullable().default(null),

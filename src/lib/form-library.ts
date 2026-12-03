@@ -35,9 +35,14 @@ export type LibraryForm = {
   is_template?: boolean | null;
   form_type?: string | null;
   allow_updates?: boolean | null;
+  settings?: Record<string,unknown> | null;
   created_at: string;
   updated_at?: string | null;
 };
+
+export function isSetupSystemForm(f: Pick<LibraryForm, "form_type">): boolean {
+  return f.form_type === "setup_goals" || f.form_type === "setup_competition";
+}
 
 export function categoryOf(f: Pick<LibraryForm, "category">): string {
   const c = f.category?.trim();
@@ -89,7 +94,7 @@ export function pickerList(
   forms: LibraryForm[],
   opts: { tab: PickerTab; query?: string; favorites: Set<string>; recent: RecentSend[]; suggested?: string[] },
 ): LibraryForm[] {
-  const live = forms.filter((f) => !f.archived);
+  const live = forms.filter((f) => !f.archived && !isSetupSystemForm(f));
   const byTitle = (a: LibraryForm, b: LibraryForm) => a.title.localeCompare(b.title);
   const q = opts.query?.trim() ?? "";
   if (q) {
@@ -152,7 +157,7 @@ function daysBetween(a: string, b: string): number {
  * from the last year; an onboarding form for a new lead.
  */
 export function formSuggestions(i: SuggestionInput): Suggestion[] {
-  const live = i.forms.filter((f) => !f.archived);
+  const live = i.forms.filter((f) => !f.archived && !isSetupSystemForm(f));
   const out: Suggestion[] = [];
   const meetForm = live.find((f) => f.form_type === "meet_checklist");
   if (meetForm && i.nextMeetDate && /^\d{4}-\d{2}-\d{2}$/.test(i.nextMeetDate)) {
@@ -169,4 +174,26 @@ export function formSuggestions(i: SuggestionInput): Suggestion[] {
     if (onboarding) out.push({ formId: onboarding.id, reason: "New lead" });
   }
   return out;
+}
+
+/** Purpose and delivery are separate. These labels never assign a form or change its schedule. */
+type DeliveryForm = { form_type?: string | null; settings?: Record<string, unknown> | null; recurrence?: string | null; auto_assign_new_clients?: boolean | null; popup_enabled?: boolean | null; visibility?: string | null; active?: boolean | null };
+export function formPurpose(f: DeliveryForm): "core" | "service" | "other" {
+  if (f.form_type === "setup_goals") return "core";
+  if (f.form_type === "setup_competition") return "service";
+  return "other";
+}
+export function formDeliveryLabel(f: DeliveryForm): string {
+  if (f.settings?.system_setup === true || isSetupSystemForm(f)) return "Account setup";
+  const labels: string[] = [];
+  if (f.recurrence && f.recurrence !== "none") labels.push("Scheduled · " + f.recurrence);
+  if (f.popup_enabled) labels.push("Scheduled popup");
+  if (f.auto_assign_new_clients) labels.push("Auto-share with new clients");
+  if (f.visibility === "all_active_clients") labels.push("Available to active clients");
+  return labels.length ? labels.join(" · ") : "Manual";
+}
+export function formDeliveryMatches(f: DeliveryForm, filter: "manual" | "automatic"): boolean {
+  const system = f.settings?.system_setup === true || isSetupSystemForm(f);
+  if (filter === "manual") return !system; // native library forms can also be sent by hand
+  return system || !!(f.recurrence && f.recurrence !== "none") || !!f.popup_enabled || !!f.auto_assign_new_clients;
 }

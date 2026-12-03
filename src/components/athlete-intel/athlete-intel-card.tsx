@@ -6,7 +6,7 @@
  * each opening to what was read from it (correct, dismiss, restore, replace,
  * delete). While anything is being read it says so and refreshes itself.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
@@ -22,6 +22,7 @@ import {
   applyMeetFileFactsFn,
   factActionFn,
   getIntelFn,
+  getSourceFactsFn,
   requestAnswerFn,
   sourceActionFn,
   sourceFileFn,
@@ -29,7 +30,12 @@ import {
 import { MEET_LOGISTICS_LABELS } from "@/lib/competition/attachment-intake";
 import { defaultMeetFileSelection, validMeetFileValue, type MeetFileProposal } from "@/lib/athlete-intel/meet-files";
 import { factLine } from "@/lib/athlete-intel/findings";
+import { canReadAgain, inFlight, pollEvery } from "@/lib/athlete-intel/source-status";
+import { canFix, fixPatch, fixStart, type FixValues } from "@/lib/athlete-intel/fact-edit";
+import { ListSkeleton, QueryState } from "@/components/loading";
 import { PROVIDERS, PROVIDER_LABEL, PURPOSE_LABEL, type Provider, type Fact, type FactKind } from "@/lib/athlete-intel/types";
+import { PROVIDER_PICK_LABEL } from "@/lib/athlete-intel/attribution";
+import { latestLine } from "@/lib/athlete-intel/latest-line";
 import { AddInfoSheet } from "./add-info-sheet";
 
 export const intelKey = (clientId: string, competitionId: string | null) => ["athlete-intel", clientId, competitionId] as const;
@@ -46,6 +52,9 @@ const STATUS_WORD: Record<string, string> = {
   replaced: "Older version",
   deleted: "Deleted",
 };
+/** An upload nobody finished says so (it's removed, or read if it landed, in a few hours). */
+const statusWord = (s: { status: string; created_at?: string | null; updated_at?: string | null }) =>
+  s.status === "uploading" && !inFlight(s) ? "Didn't finish uploading" : STATUS_WORD[s.status] ?? s.status;
 const KIND_ICON: Record<string, any> = { xlsx: FileSpreadsheet, csv: FileSpreadsheet, docx: FileText, pdf: FileText, image: ImageIcon, video: FileVideo, text: NotebookPen, manual: NotebookPen };
 const FACT_GROUP: Array<[FactKind[], string]> = [
   [["attempt_plan", "warmup"], "Attempts and warm-ups"],
@@ -83,7 +92,8 @@ export function AthleteIntelCard({
     queryKey: intelKey(clientId, competitionId),
     queryFn: () => read({ data: { clientId, competitionId } }),
     staleTime: 15_000,
-    refetchInterval: (query) => ((query.state.data as any)?.pending ? 4_000 : false),
+    // quickly while something's moving, slowly while only waiting on AI, never for an upload nobody finished
+    refetchInterval: (query) => pollEvery((query.state.data as any)?.sources ?? []),
   });
   const data = q.data as any;
   // when reading finishes, the competition read (forecast, gameplan draft) moves with it
@@ -110,11 +120,19 @@ export function AthleteIntelCard({
       </section>
     );
   const sources: any[] = data?.sources ?? [];
+  // files added on another meet (or older) whose long-term facts drive this one: named and openable here
+  const earlier: any[] = data?.earlier ?? [];
+  const known = [...sources, ...earlier];
+  const attribution = (ids: string[]) => {
+    const names = [...new Set(ids.map((id) => known.find((s) => s.id === id)).filter(Boolean).map((s: any) => s.file_name ?? "a typed note"))];
+    return names.length ? names.join(", ") : ids.length ? "an earlier file" : "uploaded information";
+  };
   const findings: any[] = data?.findings ?? [];
   const recs: any[] = data?.recommendations ?? [];
   const question = data?.questions?.now?.[0] ?? null;
-  const reading = sources.filter((s) => ["uploading", "queued", "reading", "waiting_ai"].includes(s.status));
-  const latest = sources.find((s) => s.status === "ready" || s.status === "waiting_consent" || s.status === "stored");
+  const reading = sources.filter((s) => inFlight(s));
+  // the newest file that's finished being read, said for what happened to it (failed and partly read included)
+  const latest = latestLine(sources, { now: Date.now(), athleteFirst, meetDetailsToConfirm: !!competitionId && (data?.meetLogistics?.length ?? 0) > 0 });
   const shownFindings = showAll ? findings : findings.slice(0, 3);
 
   return (
@@ -138,16 +156,12 @@ export function AthleteIntelCard({
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
           {reading.some((s) => s.status === "waiting_ai") ? "Waiting for AI to read the rest: it carries on by itself" : `Reading ${reading.length} item${reading.length === 1 ? "" : "s"}…`}
         </p>
-      ) : latest && latest.summary?.line && Date.now() - Date.parse(latest.analyzed_at ?? latest.updated_at) < 6 * 3600_000 ? (
-        <p className="mt-3 text-[13px]" data-intel-latest>
-          <span className="text-muted-foreground">{latest.file_name ?? "Your note"}: </span>
-          {latest.summary.line}.
-          {latest.summary.impact?.before && latest.summary.impact?.after ? (
-            <span className="text-muted-foreground"> Expected total {latest.summary.impact.before} → {latest.summary.impact.after} kg.</span>
-          ) : (
-            <span className="text-muted-foreground"> Read and organized; meet changes require confirmation.</span>
-          )}
-        </p>
+      ) : latest ? (
+        <button type="button" className="mt-3 block w-full text-left text-[13px]" onClick={() => setOpenSource(latest.sourceId)} data-intel-latest={latest.tone}>
+          <span className="text-muted-foreground">{latest.name}: </span>
+          <span className={cn(latest.tone === "failed" && "text-destructive", latest.tone === "partial" && "text-warning")}>{latest.text}</span>
+          {latest.tail ? <span className="text-muted-foreground"> {latest.tail}</span> : null}
+        </button>
       ) : null}
 
       {competitionId && data?.meetLogistics?.length ? (
@@ -166,9 +180,7 @@ export function AthleteIntelCard({
                     {f.text}
                   </summary>
                   {f.detail ? <p className="mt-0.5 text-[12.5px] text-muted-foreground">{f.detail}</p> : null}
-                  <p className="mt-0.5 text-[11.5px] text-muted-foreground">
-                    From {f.sourceIds.map((id: string) => sources.find((s) => s.id === id)?.file_name ?? "a note").join(", ") || "uploaded information"}
-                  </p>
+                  <p className="mt-0.5 text-[11.5px] text-muted-foreground">From {attribution(f.sourceIds)}</p>
                 </details>
               </li>
             ))}
@@ -183,32 +195,24 @@ export function AthleteIntelCard({
 
       {recs.length && competitionId ? <Recommendations recs={recs} competitionId={competitionId} onDone={refresh} /> : null}
 
-      {sources.length || (data?.deleted ?? []).length ? (
+      {sources.length || earlier.length || (data?.deleted ?? []).length ? (
         <details className="mt-3 border-t border-border pt-2" data-intel-files>
           <summary className="cursor-pointer text-[13px] text-muted-foreground">Files and notes ({sources.length})</summary>
           <ul className="mt-1 divide-y divide-border">
-            {sources.map((s) => {
-              const Icon = KIND_ICON[s.kind] ?? FileText;
-              return (
-                <li key={s.id}>
-                  <button type="button" className="flex w-full items-center gap-2 py-2 text-left" onClick={() => setOpenSource(s.id)} data-intel-source={s.status}>
-                    <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[13.5px]">{s.file_name ?? "Typed note"}</span>
-                      <span className="block truncate text-[11.5px] text-muted-foreground">
-                        {s.provider_name || PROVIDER_LABEL[s.provider as keyof typeof PROVIDER_LABEL]} · {day(s.created_at)}
-                        {s.summary?.line ? ` · ${s.summary.line}` : ""}
-                      </span>
-                    </span>
-                    <span className={cn("shrink-0 text-[11.5px]", s.status === "failed" ? "text-destructive" : s.status === "waiting_consent" ? "text-warning" : "text-muted-foreground")}>
-                      {STATUS_WORD[s.status] ?? s.status}
-                    </span>
-                    <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
-                  </button>
-                </li>
-              );
-            })}
+            {sources.map((s) => (
+              <SourceRow key={s.id} s={s} onOpen={() => setOpenSource(s.id)} />
+            ))}
           </ul>
+          {earlier.length ? (
+            <div className="mt-2 border-t border-border pt-2" data-intel-earlier>
+              <p className="text-[11.5px] text-muted-foreground">From earlier meets (used here too)</p>
+              <ul className="divide-y divide-border">
+                {earlier.map((s) => (
+                  <SourceRow key={s.id} s={s} meet={s.meet_name ?? "Athlete file"} onOpen={() => setOpenSource(s.id)} />
+                ))}
+              </ul>
+            </div>
+          ) : null}
           {(data?.deleted ?? []).length ? <DeletedList rows={data.deleted} onDone={refresh} /> : null}
         </details>
       ) : null}
@@ -226,8 +230,10 @@ export function AthleteIntelCard({
         onSent={refresh}
       />
       <SourceSheet
-        source={sources.find((s) => s.id === openSource) ?? null}
-        facts={(data?.facts ?? []) as Fact[]}
+        key={openSource ?? "none"}
+        source={known.find((s) => s.id === openSource) ?? null}
+        clientId={clientId}
+        competitionId={competitionId}
         onClose={() => setOpenSource(null)}
         onReplace={(s) => {
           setOpenSource(null);
@@ -533,9 +539,58 @@ function DeletedList({ rows, onDone }: { rows: any[]; onDone: () => void }) {
 
 /* ------------------------------------------------------------------ */
 
-function SourceSheet({ source, facts, onClose, onReplace, onDone }: { source: any | null; facts: Fact[]; onClose: () => void; onReplace: (s: any) => void; onDone: () => void }) {
+function SourceRow({ s, meet, onOpen }: { s: any; meet?: string; onOpen: () => void }) {
+  const Icon = KIND_ICON[s.kind] ?? FileText;
+  return (
+    <li>
+      <button type="button" className="flex w-full items-center gap-2 py-2 text-left" onClick={onOpen} data-intel-source={s.status}>
+        <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13.5px]">{s.file_name ?? "Typed note"}</span>
+          <span className="block truncate text-[11.5px] text-muted-foreground">
+            {meet ? `${meet} · ` : ""}
+            {s.provider_name || PROVIDER_LABEL[s.provider as keyof typeof PROVIDER_LABEL]} · {day(s.created_at)}
+            {s.summary?.line ? ` · ${s.summary.line}` : ""}
+          </span>
+        </span>
+        <span className={cn("shrink-0 text-[11.5px]", s.status === "failed" ? "text-destructive" : s.status === "waiting_consent" ? "text-warning" : "text-muted-foreground")}>
+          {STATUS_WORD[s.status] ?? s.status}
+        </span>
+        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+      </button>
+    </li>
+  );
+}
+
+/** How many of a group's facts show before "Show all". */
+const GROUP_FIRST = 80;
+
+function SourceSheet({
+  source,
+  clientId,
+  competitionId,
+  onClose,
+  onReplace,
+  onDone,
+}: {
+  source: any | null;
+  clientId: string;
+  competitionId: string | null;
+  onClose: () => void;
+  onReplace: (s: any) => void;
+  onDone: () => void;
+}) {
   const act = useServerFn(sourceActionFn);
   const file = useServerFn(sourceFileFn);
+  const readFacts = useServerFn(getSourceFactsFn);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  // everything read from this file, loaded when its sheet opens (never cut by the athlete's other files)
+  const factsQ = useQuery({
+    queryKey: ["athlete-intel", clientId, "source-facts", source?.id ?? null],
+    queryFn: () => readFacts({ data: { sourceId: source!.id } }),
+    enabled: !!source,
+    staleTime: 10_000,
+  });
   const run = useMutation({
     mutationFn: (action: "retry" | "delete" | "restore_version") => act({ data: { sourceId: source.id, action } }),
     onSuccess: (_r, action) => {
@@ -545,7 +600,6 @@ function SourceSheet({ source, facts, onClose, onReplace, onDone }: { source: an
     },
     onError: (e: any) => toast.error(e?.message ?? "Couldn't do that"),
   });
-  const mine = useMemo(() => (source ? facts.filter((f) => f.source_id === source.id) : []), [facts, source]);
   if (!source) return null;
   return (
     <Sheet open={!!source} onOpenChange={(o) => !o && onClose()}>
@@ -561,7 +615,7 @@ function SourceSheet({ source, facts, onClose, onReplace, onDone }: { source: an
         </SheetHeader>
         <div className="mt-3 space-y-3 text-[13.5px]">
           <p>
-            <span className="font-medium">{STATUS_WORD[source.status] ?? source.status}</span>
+            <span className="font-medium">{statusWord(source)}</span>
             {source.summary?.line ? ` · ${source.summary.line}` : ""}
           </p>
           {source.error ? <p className={cn("text-[13px]", source.status === "failed" ? "text-destructive" : "text-muted-foreground")}>{source.error}</p> : null}
@@ -576,7 +630,7 @@ function SourceSheet({ source, facts, onClose, onReplace, onDone }: { source: an
                 Open original
               </Button>
             ) : null}
-            {["failed", "waiting_ai", "waiting_consent", "ready"].includes(source.status) ? (
+            {canReadAgain(source) && source.status !== "stored" ? (
               <Button size="sm" variant="outline" loading={run.isPending} onClick={() => run.mutate("retry")}>
                 Read again
               </Button>
@@ -594,26 +648,47 @@ function SourceSheet({ source, facts, onClose, onReplace, onDone }: { source: an
               Delete
             </Button>
           </div>
-          {["ready", "waiting_consent", "failed", "stored"].includes(source.status) ? <SourceMetadataEditor key={source.id} source={source} onDone={onDone} /> : null}
-          {mine.length ? (
-            <div className="space-y-3 border-t border-border pt-3">
-              <p className="text-[12px] text-muted-foreground">What Cleo read from it ({mine.filter((f) => f.status === "active").length} in use)</p>
-              {FACT_GROUP.map(([kinds, label]) => {
-                const list = mine.filter((f) => kinds.includes(f.kind));
-                if (!list.length) return null;
+          {["ready", "waiting_consent", "failed", "stored", "waiting_ai"].includes(source.status) ? <SourceMetadataEditor key={source.id} source={source} onDone={onDone} /> : null}
+          <div className="border-t border-border pt-3" data-intel-source-facts>
+            <QueryState query={factsQ} what="what was read from it" skeleton={<ListSkeleton rows={3} avatar={false} />} errorSize="inline">
+              {(r: any) => {
+                const mine = (r?.facts ?? []) as Fact[];
+                if (!mine.length) return null;
                 return (
-                  <div key={label}>
-                    <p className="text-[12px] font-medium">{label}</p>
-                    <ul className="mt-0.5 space-y-1">
-                      {list.slice(0, 80).map((f) => (
-                        <FactRow key={f.id} f={f} onDone={onDone} />
-                      ))}
-                    </ul>
+                  <div className="space-y-3">
+                    <p className="text-[12px] text-muted-foreground">What Cleo read from it ({r.inUse ?? mine.filter((f) => f.status === "active").length} in use)</p>
+                    {FACT_GROUP.map(([kinds, label]) => {
+                      const list = mine.filter((f) => kinds.includes(f.kind));
+                      if (!list.length) return null;
+                      const all = expanded.has(label);
+                      return (
+                        <div key={label} data-intel-fact-group={label}>
+                          <p className="text-[12px] font-medium">
+                            {label} <span className="font-normal text-muted-foreground">({list.length})</span>
+                          </p>
+                          <ul className="mt-0.5 space-y-1">
+                            {(all ? list : list.slice(0, GROUP_FIRST)).map((f) => (
+                              <FactRow key={f.id} f={f} competitionId={competitionId} onDone={onDone} />
+                            ))}
+                          </ul>
+                          {list.length > GROUP_FIRST ? (
+                            <button
+                              type="button"
+                              className="mt-1 text-[12.5px] text-muted-foreground underline-offset-2 hover:underline"
+                              onClick={() => setExpanded((s) => (s.has(label) ? new Set([...s].filter((x) => x !== label)) : new Set([...s, label])))}
+                              data-intel-show-all
+                            >
+                              {all ? "Show fewer" : `Show all ${list.length}`}
+                            </button>
+                          ) : null}
+                        </div>
+                      );
+                    })}
                   </div>
                 );
-              })}
-            </div>
-          ) : null}
+              }}
+            </QueryState>
+          </div>
         </div>
       </SheetContent>
     </Sheet>
@@ -640,12 +715,17 @@ function SourceMetadataEditor({ source, onDone }: { source: any; onDone: () => v
       {open ? <div className="mt-2 space-y-2">
         <label className="block text-[12px] font-medium">Provided by
           <select className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 text-[13px]" disabled={run.isPending} value={provider} onChange={e => {setProvider(e.target.value as Provider);setName("");}}>
-            {PROVIDERS.map(p => <option key={p} value={p}>{PROVIDER_LABEL[p]}</option>)}
+            {/* a handler's file keeps its handler's name; picking "Me (handler)" for another file makes it yours */}
+            {PROVIDERS.map(p => <option key={p} value={p}>{p === "handler" && source.provider === "handler" ? (source.provider_name || PROVIDER_LABEL.handler) : PROVIDER_PICK_LABEL[p]}</option>)}
           </select>
         </label>
-        <label className="block text-[12px] font-medium">Source name (optional)
-          <Input className="mt-1 h-9 text-[13px]" value={name} maxLength={120} disabled={run.isPending} onChange={e => setName(e.target.value)} />
-        </label>
+        {provider === "handler" ? (
+          source.provider === "handler" ? null : <p className="text-[11.5px] text-muted-foreground">Saved under your own name.</p>
+        ) : (
+          <label className="block text-[12px] font-medium">Source name (optional)
+            <Input className="mt-1 h-9 text-[13px]" value={name} maxLength={120} disabled={run.isPending} onChange={e => setName(e.target.value)} />
+          </label>
+        )}
         <label className="block text-[12px] font-medium">Context / notes (optional)
           <textarea className="mt-1 min-h-16 w-full rounded-md border border-border bg-background p-2 text-[13px]" value={context} maxLength={1000} disabled={run.isPending} onChange={e => setContext(e.target.value)} />
         </label>
@@ -658,21 +738,29 @@ function SourceMetadataEditor({ source, onDone }: { source: any; onDone: () => v
   );
 }
 
-function FactRow({ f, onDone }: { f: Fact; onDone: () => void }) {
+function FactRow({ f, competitionId, onDone }: { f: Fact; competitionId: string | null; onDone: () => void }) {
   const act = useServerFn(factActionFn);
   const [editing, setEditing] = useState(false);
-  const d: any = f.data;
-  const [load, setLoad] = useState(String(d.loadKg ?? ""));
-  const [reps, setReps] = useState(String(d.reps ?? ""));
+  const start = useMemo(() => fixStart(f), [f]);
+  const [vals, setVals] = useState<FixValues>(start);
+  const set = (k: string, v: string) => setVals((x) => ({ ...x, [k]: v }));
   const run = useMutation({
-    mutationFn: (o: { action: "dismiss" | "restore" | "correct"; data?: Record<string, unknown> }) => act({ data: { factId: f.id, ...o } }),
-    onSuccess: () => {
+    mutationFn: (o: { action: "dismiss" | "restore" | "correct"; data?: Record<string, unknown>; lift?: "squat" | "bench" | "deadlift" }) => act({ data: { factId: f.id, ...o } }),
+    onSuccess: (r: any, o) => {
       setEditing(false);
+      if (o.action === "correct") toast.success(r?.unchanged ? "Nothing changed" : "Corrected: the original is kept");
       onDone();
     },
     onError: (e: any) => toast.error(e?.message ?? "Couldn't save that"),
   });
+  const save = (extra: Record<string, unknown> = {}) => {
+    const p = fixPatch(f, start, vals, extra);
+    if (!p) return setEditing(false);
+    if ("problem" in p) return void toast.error(p.problem);
+    run.mutate({ action: "correct", data: p.data, ...(p.lift ? { lift: p.lift } : {}) });
+  };
   const off = f.status !== "active";
+  const otherMeet = !!f.competition_id && f.competition_id !== competitionId;
   return (
     <li className={cn("text-[13px]", off && "text-muted-foreground")} data-intel-fact={f.kind}>
       <div className="flex items-start gap-2">
@@ -680,6 +768,7 @@ function FactRow({ f, onDone }: { f: Fact; onDone: () => void }) {
           {f.date ? <span className="text-muted-foreground">{day(f.date)} · </span> : null}
           {factLine(f)}
           {f.basis !== "source" ? <span className="text-muted-foreground"> · {f.basis === "coach" ? "corrected" : "answered"}</span> : null}
+          {otherMeet ? <span className="text-muted-foreground"> · for another meet</span> : null}
           {off ? <span> · {f.status === "superseded" ? "replaced by a newer one" : "dismissed"}</span> : null}
           {f.location || f.quote ? (
             <span className="block truncate text-[11.5px] text-muted-foreground" title={f.quote ?? undefined}>
@@ -689,8 +778,16 @@ function FactRow({ f, onDone }: { f: Fact; onDone: () => void }) {
           ) : null}
         </span>
         <span className="flex shrink-0 gap-2 text-[11.5px]">
-          {f.kind === "training" && !off ? (
-            <button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => setEditing((x) => !x)}>
+          {canFix(f) ? (
+            <button
+              type="button"
+              className="text-muted-foreground hover:text-foreground"
+              onClick={() => {
+                setVals(start);
+                setEditing((x) => !x);
+              }}
+              data-intel-fix
+            >
               Fix
             </button>
           ) : null}
@@ -699,17 +796,140 @@ function FactRow({ f, onDone }: { f: Fact; onDone: () => void }) {
           </button>
         </span>
       </div>
-      {editing ? (
-        <div className="mt-1 flex flex-wrap items-center gap-1.5">
-          <Input inputMode="decimal" value={load} onChange={(e) => setLoad(e.target.value)} className="h-8 w-20 text-[13px]" aria-label="kg" placeholder="kg" />
-          <Input inputMode="numeric" value={reps} onChange={(e) => setReps(e.target.value)} className="h-8 w-16 text-[13px]" aria-label="reps" placeholder="reps" />
+      {editing ? <FixForm f={f} vals={vals} set={set} pending={run.isPending} onSave={save} onCancel={() => setEditing(false)} /> : null}
+    </li>
+  );
+}
+
+const LIFT_CHOICES = ["squat", "bench", "deadlift"] as const;
+
+/** The boxes a fact's kind needs; Save sends only what changed (training's Done / Prescribed save with it). */
+function FixForm({ f, vals, set, pending, onSave, onCancel }: { f: Fact; vals: FixValues; set: (k: string, v: string) => void; pending: boolean; onSave: (extra?: Record<string, unknown>) => void; onCancel: () => void }) {
+  const box = (k: string, label: string, o: { w?: string; mode?: "decimal" | "numeric" | "text"; placeholder?: string } = {}) => (
+    <Input
+      key={k}
+      inputMode={o.mode ?? "decimal"}
+      value={vals[k] ?? ""}
+      onChange={(e) => set(k, e.target.value)}
+      className={cn("h-8 text-[13px]", o.w ?? "w-20")}
+      aria-label={label}
+      placeholder={o.placeholder ?? label}
+    />
+  );
+  const chips = (k: string, options: ReadonlyArray<{ value: string; label: string }>) => (
+    <span className="inline-flex gap-1">
+      {options.map((o) => (
+        <Button key={o.value} type="button" size="sm" variant={vals[k] === o.value ? "default" : "outline"} className="h-8 px-2" onClick={() => set(k, o.value)}>
+          {o.label}
+        </Button>
+      ))}
+    </span>
+  );
+  const saveBtn = (
+    <Button size="sm" loading={pending} onClick={() => onSave()}>
+      Save
+    </Button>
+  );
+  const cancel = (
+    <Button size="sm" variant="ghost" onClick={onCancel}>
+      Cancel
+    </Button>
+  );
+  const d: any = f.data;
+  let body: ReactNode;
+  switch (f.kind) {
+    case "training":
+      body = (
+        <>
+          {box("load", "weight")}
+          {chips("unit", [
+            { value: "kg", label: "kg" },
+            { value: "lb", label: "lb" },
+          ])}
+          {box("reps", "reps", { w: "w-16", mode: "numeric" })}
+          {box("rpe", "RPE", { w: "w-16" })}
           {(["completed", "prescribed"] as const).map((c) => (
-            <Button key={c} size="sm" variant={d.completion === c ? "default" : "outline"} onClick={() => run.mutate({ action: "correct", data: { completion: c, loadKg: load ? Number(load) : null, reps: Number(reps) } })}>
+            <Button key={c} size="sm" variant={d.completion === c ? "default" : "outline"} loading={pending} onClick={() => onSave(d.completion === c ? {} : { completion: c })}>
               {c === "completed" ? "Done" : "Prescribed"}
             </Button>
           ))}
-        </div>
-      ) : null}
-    </li>
+          {saveBtn}
+        </>
+      );
+      break;
+    case "attempt_plan":
+      body = (
+        <>
+          {chips("lift", LIFT_CHOICES.map((l) => ({ value: l, label: l[0].toUpperCase() + l.slice(1) })))}
+          {box("opener", "opener kg")}
+          {box("second", "2nd kg")}
+          {box("third", "3rd kg")}
+          {saveBtn}
+        </>
+      );
+      break;
+    case "warmup":
+      body = (
+        <>
+          {chips("lift", LIFT_CHOICES.map((l) => ({ value: l, label: l[0].toUpperCase() + l.slice(1) })))}
+          {box("rows", "warm-ups (kg×reps)", { w: "w-full sm:w-72", mode: "text", placeholder: "20×5, 60×3, 80%×1" })}
+          {saveBtn}
+        </>
+      );
+      break;
+    case "meet":
+      body = (
+        <>
+          {box("squat", "squat kg")}
+          {box("bench", "bench kg")}
+          {box("deadlift", "deadlift kg")}
+          {box("bodyweightKg", "bodyweight kg", { w: "w-24" })}
+          {saveBtn}
+        </>
+      );
+      break;
+    case "bodyweight":
+      body = (
+        <>
+          {box("kg", "kg")}
+          {saveBtn}
+        </>
+      );
+      break;
+    case "equipment":
+      body = (
+        <>
+          {box("rackHeight", "rack height", { w: "w-24", mode: "text" })}
+          {box("safety", "safeties", { w: "w-24", mode: "text" })}
+          {box("footBlocks", "foot blocks", { w: "w-24", mode: "text" })}
+          {saveBtn}
+        </>
+      );
+      break;
+    case "risk":
+      body = (
+        <>
+          {chips("status", [
+            { value: "current", label: "Current" },
+            { value: "resolved", label: "Resolved" },
+          ])}
+          {box("text", "what it is", { w: "w-full", mode: "text" })}
+          {saveBtn}
+        </>
+      );
+      break;
+    default:
+      body = (
+        <>
+          <textarea className="min-h-[60px] w-full resize-y rounded-md border border-border bg-background p-2 text-[13px]" value={vals.text ?? ""} maxLength={400} onChange={(e) => set("text", e.target.value)} aria-label="what it should read" />
+          {saveBtn}
+        </>
+      );
+  }
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1.5" data-intel-fix-form={f.kind}>
+      {body}
+      {cancel}
+    </div>
   );
 }

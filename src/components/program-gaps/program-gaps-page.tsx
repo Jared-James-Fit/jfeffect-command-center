@@ -3,7 +3,8 @@
  * upcoming workouts are missing something they need to follow them, the
  * soonest first, each gap with its fix: Open (the block editor on that week),
  * Fill in with AI (Edit with AI with the list, reviewed before it applies),
- * Add maxes / Set days (Athlete setup) and Place them (the Training tab).
+ * Add maxes / Set days (Athlete setup), Add RPE caps (a % of their strength
+ * read that shows nothing yet) and Place them (the Training tab).
  * `?client=` scrolls to one client (the Brief, the Training tab).
  */
 import { fetchStrengthReadInputs, strengthDayFor, strengthRefsAsOf } from "@/lib/workouts/card-suggestion-reads";
@@ -22,7 +23,7 @@ import { EditWithAiSheet } from "@/components/program-ai/edit-with-ai";
 import { cn } from "@/lib/utils";
 import { focusBlockEditorWeek } from "@/lib/block-editor-focus";
 import {
-  estimatedMaxPlan, fillInstruction, gapDateLabel, MAX_BASIS_LABEL, problemsLabel, whenLabel,
+  estimatedMaxPlan, fillInstruction, gapDateLabel, MAX_BASIS_LABEL, problemsLabel, READ_BASIS_LABEL, rpeCapPlan, whenLabel,
   type ClientProgramGaps,
 } from "@/lib/program-gaps";
 import { invalidateScheduleQueries } from "@/lib/schedule-invalidate";
@@ -90,6 +91,24 @@ function ClientGapsCard({ g, focused, onAi }: { g: ClientProgramGaps; focused: b
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [usingEstimate, setUsingEstimate] = useState(false);
+  const [capping, setCapping] = useState(false);
+  // Sets that read their strength read, which has no number yet, and have no
+  // RPE either: each keeps its % and gets an RPE cap (program_gaps_add_rpe_cap).
+  const addRpeCaps = async () => {
+    setCapping(true);
+    try {
+      const { data, error } = await (supabase as any).rpc("program_gaps_add_rpe_cap", { _client: g.clientId, _rows: rpeCapPlan(g.noWeight) });
+      if (error) throw error;
+      toast.success(`${Number(data ?? 0)} set${Number(data) === 1 ? "" : "s"} now have an RPE cap`, {
+        description: `They keep their %. ${g.firstName} goes by the RPE until their logged sets give a number.`,
+      });
+      invalidateScheduleQueries(qc, { clientId: g.clientId });
+    } catch (e: any) {
+      toast.error(e?.message ?? "Couldn't change those sets");
+    } finally {
+      setCapping(false);
+    }
+  };
   // Every set that reads a max nobody entered reads their estimated max (from
   // their logged sets) instead, with an RPE cap: program_gaps_use_estimated_max.
   const applyEstimatedMax = async () => {
@@ -227,6 +246,30 @@ function ClientGapsCard({ g, focused, onAi }: { g: ClientProgramGaps; focused: b
           <Button size="sm" variant="secondary" className="mt-2 h-9" disabled={usingEstimate} onClick={() => void applyEstimatedMax()} data-program-gaps-estimate>
             {usingEstimate ? "Changing…" : "Use estimated max"}
           </Button>
+        </GapSection>
+      )}
+
+      {g.noWeight.length > 0 && (
+        <GapSection
+          icon={<Gauge className="h-4 w-4" />}
+          title="No weight and no RPE"
+          action={
+            <Button size="sm" variant="outline" className="h-9" disabled={capping} onClick={() => void addRpeCaps()} data-program-gaps-rpe-cap>
+              {capping ? "Adding…" : "Add RPE caps"}
+            </Button>
+          }
+        >
+          <ul className="space-y-2">
+            {g.noWeight.map((m) => (
+              <li key={`${m.basis}:${m.lift}`} className="text-[13px]" data-program-gaps-read>
+                <p className="text-[14px] font-medium">{m.lift} · % of {READ_BASIS_LABEL[m.basis] ?? "estimate"}</p>
+                <p className="text-muted-foreground">
+                  {m.rows} set{m.rows === 1 ? "" : "s"} from {gapDateLabel(m.firstDate)}: {m.why}
+                </p>
+                {m.exercises.length > 1 && <p className="truncate text-[12px] text-muted-foreground">{m.exercises.join(", ")}</p>}
+              </li>
+            ))}
+          </ul>
         </GapSection>
       )}
 

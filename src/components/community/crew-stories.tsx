@@ -20,6 +20,7 @@ import { LessonStoryFrame } from "@/components/community/lesson-card";
 import { StorySticker } from "@/components/community/story-sticker";
 import { InlineFollow } from "@/components/community/follow-button";
 import { STORY_DEVICE_INSETS, stickerSpot, storyFrameLayout } from "@/lib/lessons";
+import { STORY_STATIC_DURATION_MS } from "@/lib/story-playback";
 import { PostStickerEditor } from "@/components/community/sticker-editor";
 import { openStoryReply, openStoryShare, useStoryShareReady } from "@/lib/story-reply";
 import { useClientImpersonation, usePortalUserId } from "@/lib/client-impersonation";
@@ -39,8 +40,6 @@ import { StoryHostContext, StoryRing, type StoryHost } from "@/components/commun
 import { groupRing, storyGroupFor, storyRings } from "@/lib/story-ring";
 import { markStorySeen, useSeenStories, useStoryClock } from "@/lib/story-seen";
 
-/** How long one moment shows before the next. */
-const FRAME_MS = 5000;
 /** One turn of the cube from one person's story to the next. */
 const TURN_MS = 320;
 
@@ -525,7 +524,7 @@ function StoryViewer({
     const tick = (t: number) => {
       const dt = t - last;
       last = t;
-      if (!document.hidden) setProgress((p) => Math.min(1, p + dt / FRAME_MS));
+      if (!document.hidden) setProgress((p) => Math.min(1, p + dt / STORY_STATIC_DURATION_MS));
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -1637,7 +1636,7 @@ function momentLine(post: CommunityPost): string {
   if (words) return words;
   if (post.locked_in_at) return "Locked in";
   if (post.media_type) return post.media_type === "video" ? "A clip" : "A photo";
-  return post.gif_url ? (post.gif_url.endsWith("#sticker") ? "A sticker" : "A GIF") : post.audio ? "A voice memo" : post.poll ? "A poll" : "A post";
+  return post.gif_url ? "A GIF" : post.audio ? "A voice memo" : post.poll ? "A poll" : "A post";
 }
 
 /**

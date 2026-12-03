@@ -8,6 +8,7 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { readClientFor, rpcRead } from "@/lib/permissions.server";
 import { STARTER_PERSONAS } from "@/lib/virtual-accounts/personas";
+import { BIO_POOL, pickBio } from "@/lib/virtual-accounts/bios";
 
 export type VirtualAccount = {
   user_id: string;
@@ -275,16 +276,19 @@ export const renameVirtualAccountFn = createServerFn({ method: "POST" })
     return { ok: true as const };
   });
 
-/** Add one virtual account with a generated (or typed) name. Words only: no bio, photo or media. */
+/** Add one virtual account with a generated (or typed) name and a natural bio. Words only: no photo or media. */
 export const addVirtualAccountFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((i: unknown) => nameInput.extend({ username: z.string().trim().toLowerCase().min(3).max(24) }).parse(i))
   .handler(async ({ data, context }) => {
-    const { data: id, error } = await (context.supabase as any).rpc("admin_virtual_account_create", {
+    const sb = context.supabase as any;
+    const { data: existing } = await sb.rpc("admin_virtual_accounts");
+    const bio = pickBio(((existing ?? []) as VirtualAccount[]).map((a) => a.bio), Math.floor(Math.random() * BIO_POOL.length));
+    const { data: id, error } = await sb.rpc("admin_virtual_account_create", {
       _slug: data.username,
       _first: data.first,
       _last: data.last,
-      _bio: "",
+      _bio: bio,
       _background: null,
       _disciplines: [],
       _name_source: data.source,

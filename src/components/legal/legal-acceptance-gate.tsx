@@ -9,9 +9,11 @@ import { MEMBERSHIP_AGREEMENT_SLUG } from "@/lib/membership-agreement/acks";
 import { AgreementAccessScreen } from "./agreement-access-screen";
 import type { ReactNode } from "react";
 
-/** Required account terms and explicitly enforced documents are a prerequisite,
- * not a dialog over a live portal. The member-specific signature uses its own flow.
- * Optional consent, emergency-disabled and workflow-only documents are not forced. */
+/** Required account terms, explicitly enforced documents and documents a
+ * requirement gates on (listMyLegalStatus `requirement_blocking`) are a
+ * prerequisite, not a dialog over a live portal. The member-specific signature
+ * uses its own flow. Optional consent, emergency-disabled and workflow-only
+ * documents are not forced. */
 export function LegalAcceptanceGate({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const fn = useServerFn(listMyLegalStatus);
@@ -30,7 +32,9 @@ export function LegalAcceptanceGate({ children }: { children: ReactNode }) {
     !d.accepted_at && !d.satisfied_by_prior_version && !d.emergency_disabled && !d.is_optional_consent &&
     d.slug !== MEMBERSHIP_AGREEMENT_SLUG &&
     ((SIGNUP_LEGAL_SLUGS as readonly string[]).includes(d.slug) ||
-      (d.is_required && d.effective_enforcement === "full_portal_gate")),
+      (d.is_required && d.effective_enforcement === "full_portal_gate") ||
+      // a requirement (Forms → Agreements) asks for it before the app opens, and it's due now
+      d.requirement_blocking === true),
   );
   if (blocking.length) return (
     <AgreementAccessScreen title="Review your terms" description="Accept the required documents below to continue setting up your account.">

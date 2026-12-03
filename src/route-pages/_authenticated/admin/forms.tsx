@@ -1,6 +1,6 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
 import { PageHeader } from "@/components/app-shell";
 import { cn } from "@/lib/utils";
 import { AdminNativeForms } from "@/route-pages/_authenticated/admin/native-forms";
@@ -31,14 +31,21 @@ import { TABS, LAST_TAB_KEY, isAdminOnlyTab, isMoreTab, type TabKey } from "@/ro
 import { useAuth } from "@/lib/auth";
 import { SubmissionsInbox } from "@/components/forms/submissions-inbox";
 import { AdminCoachingSchedules } from "@/components/admin/coaching-schedules";
+import { CardSkeleton } from "@/components/loading";
+import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { getRouteApi as __getRouteApi } from "@tanstack/react-router";
 const Route = __getRouteApi("/_authenticated/admin/forms");
+
+// Agreements is a tab's body: loaded when it's opened (AGENTS.md, what a screen loads).
+const RequirementsWorkspace = lazyWithRetry(() =>
+  import("@/components/requirements/requirements-workspace").then((m) => ({ default: m.RequirementsWorkspace })),
+);
 
 
 
 
 export function FormsWorkspacePage() {
-  const { tab, sub, kind, status } = Route.useSearch();
+  const { tab, sub, kind, status, view } = Route.useSearch();
   const navigate = useNavigate();
 
   // Persist last tab so direct /admin/forms hits remember the choice, while
@@ -111,6 +118,11 @@ export function FormsWorkspacePage() {
         {tab === "fillout" && <FilloutSubmissionsPage embedded />}
         {tab === "requests" && <RequestsTab key={kind ?? "all"} initialKind={kind === "progress" ? undefined : kind} />}
         {tab === "builder" && <BuilderRouter sub={sub} />}
+        {tab === "requirements" && (
+          <Suspense fallback={<CardSkeleton className="m-4 md:m-6" lines={4} label="Loading agreements" />}>
+            <RequirementsWorkspace initialView={view} />
+          </Suspense>
+        )}
         {tab === "applications" && <ApplicationsInbox embedded />}
         {tab === "agreements" && <AgreementsAdminPage embedded />}
         {tab === "integrations" && <IntegrationsPanel />}
@@ -196,7 +208,7 @@ function IntegrationsPanel() {
           href="/admin/forms?tab=agreements"
           className="text-xs font-semibold text-primary hover:underline"
         >
-          Open Agreements →
+          Open external agreements →
         </a>
       </Card>
     </div>

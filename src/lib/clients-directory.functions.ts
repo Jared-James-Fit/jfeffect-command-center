@@ -33,6 +33,8 @@ export type DirectoryNextAction = {
 export type DirectoryRow = {
   id: string;
   service_kind?: "nutrition";
+  /** What they receive, from their purchases and access (entitlements.ts): "Complete Online Coaching", "Personal training · 6 left". */
+  service_label?: string | null;
   full_name: string | null;
   email: string | null;
   profile_picture_url: string | null;
@@ -132,6 +134,7 @@ export const listClientsDirectoryFn = createServerFn({ method: "POST" })
     // A view-only login (finance) reads the admin's list: a read-only call, so
     // the admin view applies (admin_clients_directory is STABLE).
     const { db, viewOnly } = await readClientFor(context as any);
+    const { withServiceLabels } = await import("@/lib/entitlements/directory-labels.server");
     const call = (fn: string, args: Record<string, unknown>) =>
       viewOnly ? rpcRead(db, fn, args) : context.supabase.rpc(fn as any, args as any);
     // Only the exact active Nutrition Coaching enrollment changes scope. Read
@@ -157,7 +160,7 @@ export const listClientsDirectoryFn = createServerFn({ method: "POST" })
       });
       // Do not silently publish a partial list if the existing directory cap is reached.
       if (all.rows.length === all.total && all.rows.some((r) => nutritionIds.has(r.id))) {
-        return organizeDirectoryServices(all.rows, nutritionIds, data);
+        return withServiceLabels(db, organizeDirectoryServices(all.rows, nutritionIds, data));
       }
     }
 
@@ -177,10 +180,11 @@ export const listClientsDirectoryFn = createServerFn({ method: "POST" })
     );
     if (error) throw new Error(error.message);
     const payload = (rpc ?? {}) as any;
-    return {
+    return withServiceLabels(db, {
       rows: (payload.rows ?? []) as DirectoryRow[],
       total: Number(payload.total ?? 0),
       // Fill every key, so a database that predates a filter shows 0 rather than blank.
       counts: { ...emptyCounts(), ...((payload.counts ?? {}) as Partial<DirectoryCounts>) },
-    };
+    });
   });
+

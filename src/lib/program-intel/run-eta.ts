@@ -43,8 +43,8 @@ const HANDOVER_MS = 6_000;
 export const HEDGE_AFTER_MS: Partial<Record<EtaStep, number>> = {
   strategy: 15 * 60_000,
   construct: 6 * 60_000,
-  repair: 6 * 60_000,
-  review: 5 * 60_000,
+  repair: 90_000,
+  review: 90_000,
 };
 
 /**
@@ -88,6 +88,7 @@ export type RunJob = {
   kind: string;
   stage?: string | null;
   created_at: string;
+  updated_at?: string | null;
   progress?: RunProgress | null;
   result?: any;
 };
@@ -108,6 +109,10 @@ export type RunEta = {
   backup: { model: string; elapsedMs: number } | null;
   /** OpenAI hasn't started the call yet (it's waiting in their queue), and for how long. */
   queuedMs: number | null;
+  /** The worker has not updated this run within its expected recovery window. */
+  workerDelayed?: boolean;
+  /** A model stage has not yet submitted a response. */
+  preparingModel?: boolean;
   /** A backup will start once the step has been going this long (ms), when the route has one. */
   backupAtMs: number | null;
 };
@@ -204,6 +209,9 @@ export function runEta(job: RunJob, now: number): RunEta | null {
   const pend = Object.values((job.result?.pending ?? {}) as Record<string, { id?: string; model?: string; at?: number; phase?: string; startedAt?: number; failed?: string[]; hedge?: { model: string; at: number; startedAt?: number } }>).find((x) => x?.id && x.model);
   const currentStep = stepOf(currentKey);
   const model = pend?.model ?? modelFor(currentStep, p);
+  const lastUpdate = job.updated_at ? Date.parse(job.updated_at) : NaN;
+  const workerDelayed = Number.isFinite(lastUpdate) && now - lastUpdate > (model ? 135_000 : 315_000);
+  const preparingModel = !!model && !pend && !!job.updated_at;
   const stepTypical = current ? (pend?.model ? typicalMs(currentStep, pend.model, p) : est(current)) : 0;
   // the model's own time runs from when OpenAI started it (time waiting in their queue isn't thinking)
   const queued = pend?.phase === "queued" && pend.at ? now - pend.at : null;
@@ -236,6 +244,8 @@ export function runEta(job: RunJob, now: number): RunEta | null {
     stepLeft = Math.max(0, bTypical - backup.elapsedMs);
     stepDone = stepTypical * 0.95 * Math.min(1, 0.6 + (0.4 * backup.elapsedMs) / bTypical);
   }
+  if (preparingModel) stepDone = 0;
+  if (workerDelayed) stepDone = 0;
   const pct = total ? Math.round((100 * (behind + stepDone)) / total) : 1;
   // a backup can only start while the route has another model that hasn't failed on this call
   const route = (DEFAULT_ROUTES as Record<string, { models: string[] }>)[currentStep]?.models ?? [];
@@ -244,7 +254,7 @@ export function runEta(job: RunJob, now: number): RunEta | null {
   return {
     pct: Math.min(99, Math.max(1, pct)),
     // a call OpenAI hasn't started after a minute: no honest number until it does
-    remainingMs: slow || (queued != null && queued > 60_000 && !backup) ? null : Math.round(stepLeft + ahead),
+    remainingMs: workerDelayed || preparingModel || slow || (queued != null && queued > 60_000 && !backup) ? null : Math.round(stepLeft + ahead),
     slow,
     stepElapsedMs: stepElapsed,
     stepTypicalMs: stepTypical,
@@ -252,6 +262,8 @@ export function runEta(job: RunJob, now: number): RunEta | null {
     backup,
     backupAtMs: !backup && hedge != null && pend?.model ? hedge : null,
     queuedMs: queued,
+    workerDelayed,
+    preparingModel,
   };
 }
 

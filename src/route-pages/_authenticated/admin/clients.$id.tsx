@@ -111,6 +111,8 @@ const ClientDocumentsPanel = lazyDefault(() => import("@/components/documents/do
 const HealthCard = lazyDefault(() => import("@/components/health/HealthCard"), "HealthCard");
 const AccountHeadshotPanel = lazyDefault(() => import("@/components/headshots/headshot-admin"), "AccountHeadshotPanel");
 const HeadshotSheet = lazyDefault(() => import("@/components/headshots/headshot-admin"), "HeadshotSheet");
+// The account's activity history, from the ⋯ (mounted on first open).
+const ActivityHistorySheet = lazyDefault(() => import("@/components/activity/activity-sheet"), "ActivityHistorySheet");
 const AgreementStatusPanel = lazyDefault(() => import("@/components/agreement-status-panel"), "AgreementStatusPanel");
 const ClientAgreementPanel = lazyDefault(() => import("@/components/coaching-agreement/client-agreement-panel"), "ClientAgreementPanel");
 const ClientSalesTable = lazyDefault(() => import("@/components/admin/client-sales-table"), "ClientSalesTable");
@@ -118,7 +120,7 @@ const PriceCardPickerDialog = lazyDefault(() => import("@/components/price-card-
 const AgreementsPanel = lazyDefault(() => import("@/components/agreements-panel"), "AgreementsPanel");
 const ClientBillingPanel = lazyDefault(() => import("@/components/admin/client-billing-panel"), "ClientBillingPanel");
 const ClientPackageSnapshot = lazyDefault(() => import("@/components/billing/package-snapshot"), "ClientPackageSnapshot");
-const ClientPackageCard = lazyDefault(() => import("@/components/admin/coaching-sales/enrollments-sheet"), "ClientPackageCard");
+const ClientServicesCard = lazyDefault(() => import("@/components/clients/client-services-card"), "ClientServicesCard");
 const PersonalContextCard = lazyDefault(() => import("@/components/client-context/personal-context"), "PersonalContextCard");
 const GoalsSetupPanel = lazyDefault(() => import("@/components/clients/goals-setup-panel"), "GoalsSetupPanel");
 const ClientTrainingTab = lazyDefault(() => import("@/components/clients/client-training-tab"), "ClientTrainingTab");
@@ -288,6 +290,9 @@ export function ClientProfileWorkspace({
   };
 
   const [accessLogOpen, setAccessLogOpen] = useState(false);
+  // Every change to the account (Cleo's, the team's, the client's), for the admin and their coach.
+  const [activityOpen, setActivityOpen] = useState(false);
+  const [activityMounted, setActivityMounted] = useState(false);
   // The account headshot, one tap from the header's ⋯ (mounted on first open).
   const [headshotOpen, setHeadshotOpen] = useState(false);
   const [headshotMounted, setHeadshotMounted] = useState(false);
@@ -582,6 +587,11 @@ export function ClientProfileWorkspace({
         ) : (
           <DropdownMenuItem onSelect={() => setDeactivateOpen(true)}><PauseCircle className="mr-2 h-4 w-4" />Deactivate</DropdownMenuItem>
         )}
+        {(isAdminLogin || loginRole === "coach") && (
+          <DropdownMenuItem onSelect={() => { setActivityMounted(true); setActivityOpen(true); }} data-header-activity>
+            <History className="mr-2 h-4 w-4" />Activity history
+          </DropdownMenuItem>
+        )}
         {isAdminLogin && (
           <DropdownMenuItem onSelect={() => setAccessLogOpen(true)}><History className="mr-2 h-4 w-4" />Account access log</DropdownMenuItem>
         )}
@@ -595,6 +605,11 @@ export function ClientProfileWorkspace({
   const accessLog = (
     <>
       {isAdminLogin && <PovAccessLogDialog clientId={id} name={form.full_name} open={accessLogOpen} onOpenChange={setAccessLogOpen} />}
+      {activityMounted && (
+        <Suspense fallback={null}>
+          <ActivityHistorySheet clientId={id} name={form.full_name} open={activityOpen} onOpenChange={setActivityOpen} />
+        </Suspense>
+      )}
       {headshotMounted && (
         <Suspense fallback={null}>
           <HeadshotSheet open={headshotOpen} onOpenChange={setHeadshotOpen} clientId={id} clientName={form.full_name} />
@@ -919,13 +934,14 @@ export function ClientProfileWorkspace({
               {/* A check-in response is written from Check-in conversations, just below. */}
               <Button asChild variant="outline" size="sm"><Link to="/admin/forms" search={{ tab: "builder" } as any}>Form library</Link></Button>
             </div>
-            <ClientFormsOverview clientId={id} firstName={(form as any).preferred_name || (form as any).first_name || String((form as any).full_name ?? "").split(" ")[0] || null} />
+            <ClientFormsOverview clientId={id} onOpenSetup={key=>setTab(key==="setup_goals"?"goals-setup":"competition")} firstName={(form as any).preferred_name || (form as any).first_name || String((form as any).full_name ?? "").split(" ")[0] || null} />
             <details className="rounded-xl border border-border px-3 py-2">
               <summary className="cursor-pointer text-[13px] font-semibold">Which forms they can open</summary>
               <div className="pt-2">
                 <ClientNativeFormsAssignment clientId={id} />
               </div>
             </details>
+            <details className="rounded-xl border border-border px-3 py-2"><summary className="cursor-pointer text-[13px] font-semibold">Check-in settings</summary><div className="space-y-2 pt-2">
             <div className="grid gap-3 md:grid-cols-2">
               <div>
                 <Label>Check-in due day</Label>
@@ -955,6 +971,7 @@ export function ClientProfileWorkspace({
               </div>
             </div>
             <p className="text-[11px] text-muted-foreground">Use the Save button at the top of the page to apply changes.</p>
+            </div></details>
           </Card>
 
           <ClientCheckInConversations clientId={id} onCompose={() => setCheckInResponseOpen(true)} />
@@ -962,7 +979,7 @@ export function ClientProfileWorkspace({
           {/* The in-app Coaching Agreement first; SignNow and the hand-set record fold away under it. */}
           <div className="md:col-span-3">
             <Suspense fallback={<TabFallback />}>
-              <ClientAgreementPanel clientId={id} clientName={form?.full_name} />
+              <ClientAgreementPanel clientId={id} clientName={form?.full_name} historicalOnly={form.service_tier === "self_serve"} />
             </Suspense>
           </div>
           <OlderAgreements clientId={id} client={form} />
@@ -2122,12 +2139,11 @@ function ClientOverviewSnapshot({
           onOpenBilling={() => onGoToTab("purchases")}
         />
       </Suspense>
-      {/* Which coaching package they're on (coaching_package_enrollments): what they pay, their included calls. */}
-      {form.service_tier !== "self_serve" && (
-        <Suspense fallback={null}>
-          <ClientPackageCard clientId={clientId} />
-        </Suspense>
-      )}
+      {/* What they get and what you owe them (entitlements.ts): their package and other services, access and
+          billing said apart, the admin's access override, and Change service (the one way to switch package). */}
+      <Suspense fallback={<div className="h-28 rounded-2xl bg-muted" />}>
+        <ClientServicesCard clientId={clientId} clientName={form.full_name ?? null} />
+      </Suspense>
       {/* What they're working toward (the goal ledger): their target, Cleo's projection, the approved target, feasibility, time left, Cleo's action. */}
       {form.service_tier !== "self_serve" && (
         <Suspense fallback={<div className="h-24 rounded-2xl bg-muted" />}>

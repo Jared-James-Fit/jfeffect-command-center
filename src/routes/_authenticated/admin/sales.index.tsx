@@ -16,8 +16,9 @@ import { useIsBusinessOwner } from "@/lib/business-owner";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
 
 const CoachingSalesToolkit = lazyWithRetry(() => import("@/components/admin/coaching-sales/coaching-sales-toolkit"));
+const PlansWorkspace = lazyWithRetry(() => import("@/components/admin/plans/plans-workspace").then((m) => ({ default: m.PlansWorkspace })));
 import {
-  Activity, BarChart3, FileText, Landmark, LayoutTemplate, ListOrdered, Package, Settings2, Tags, Ticket,
+  Activity, BarChart3, FileText, Landmark, Layers, LayoutTemplate, ListOrdered, Package, Settings2, Tags, Ticket,
 } from "lucide-react";
 
 /**
@@ -29,6 +30,7 @@ import {
  */
 type SectionKey =
   | MoneyView
+  | "plans"
   | "coaching"
   | "products"
   | "discount-codes"
@@ -51,6 +53,7 @@ const SECTIONS: {
   { value: "transactions", label: "Transactions", icon: ListOrdered, roles: ["admin"], books: true, group: "money" },
   { value: "taxes", label: "Taxes", icon: Landmark, roles: ["admin"], books: true, group: "money" },
   { value: "reports", label: "Reports", icon: FileText, roles: ["admin"], books: true, group: "money" },
+  { value: "plans", label: "Plans & access", icon: Layers, roles: ["admin"], group: "selling" },
   { value: "coaching", label: "Coaching packages", icon: Tags, roles: ["admin"], group: "selling" },
   { value: "products", label: "Products", icon: Package, roles: ["admin"], group: "selling" },
   { value: "discount-codes", label: "Discount codes", icon: Ticket, roles: ["admin"], group: "selling" },
@@ -71,6 +74,7 @@ function normalizeSection(tab: unknown, sub: unknown): SectionKey | "redirect:cr
   if (t === "books") return "overview";
   if (t === "tax") return "taxes";
   if (t === "packages" || t === "pricing") return "coaching";
+  if (t === "subscriptions" || t === "access") return "plans";
   if (t === "products-payments") {
     if (s === "overview") return "overview";
     if (s === "transactions" || s === "payments" || s === "purchases") return "transactions";
@@ -200,6 +204,7 @@ function SalesWorkspace() {
               }
             />
           )}
+          {active === "plans" && <PlansWorkspace embedded />}
           {active === "coaching" && <CoachingSalesToolkit />}
           {active === "products" && <PaymentLinksPage embedded />}
           {active === "stripe" && <AdminTransactionsPage embedded />}

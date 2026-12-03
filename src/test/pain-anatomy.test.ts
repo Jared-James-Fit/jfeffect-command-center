@@ -60,7 +60,7 @@ describe("the drawing", () => {
     const drawn = new Set<string>();
     for (const v of VIEWS) for (const s of sitesOnView(atlasView(v.key, v.facing))) drawn.add(s);
     // a group ("Fingers", "Bottom of foot") is drawn through the spots it covers
-    expect(PAIN_SITES.filter((s) => !drawn.has(s.key) && !(s.covers ?? []).some((c) => drawn.has(c))).map((s) => s.key)).toEqual([]);
+    expect(PAIN_SITES.filter((s) => !s.listOnly && !drawn.has(s.key) && !(s.covers ?? []).some((c) => drawn.has(c))).map((s) => s.key)).toEqual([]);
     expect([...drawn].filter((k) => !SITE_KEYS.has(k))).toEqual([]);
   });
 

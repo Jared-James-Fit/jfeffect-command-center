@@ -21,6 +21,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
+import { invalidateProgramEditQueries } from "@/lib/schedule-invalidate";
 import {
   applyProgramAiFn,
   askProgramAiFn,
@@ -39,6 +40,8 @@ import { dayNames } from "@/lib/program-ai/engine";
 import type { DayDiff, ResolvedChange } from "@/lib/program-ai/types";
 import { durationWords, editEta } from "@/lib/program-intel/run-eta";
 import { useCoachVoice, VoiceButton, VoiceStatus } from "./coach-voice";
+import { programIntelAiAccessFn } from "@/lib/program-intel/intel.functions";
+import { isCoachConsentMessage } from "@/lib/ai-consent/consent";
 
 /** What the coach was looking at, sent ahead of their words ("this day" means it). */
 const CONTEXT_PREFIX = /^\[Looking at: ([^\]\n]{1,200})\]\n/;
@@ -192,7 +195,7 @@ function AthleteGaps({ clientId }: { clientId: string }) {
 // ---------------------------------------------------------------------------
 // The conversation
 
-export function ChatPanel({ target, onApplied, initialText, context, beforeSend, quickActions, seed }: {
+export function ChatPanel({ target, onApplied, initialText, context, beforeSend, quickActions, seed, onSeedConsumed, onFlowActive }: {
   target: ProgramAiTarget;
   onApplied?: () => void | Promise<void>;
   initialText?: string;
@@ -203,10 +206,25 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
   quickActions?: string[];
   /** Words put in the box from elsewhere (Program Check's "Ask Cleo"): a new nonce puts them in again; `send` sends them (Optimize's Draft). */
   seed?: { text: string; nonce: number; send?: boolean } | null;
+  onSeedConsumed?: (nonce: number) => void;
+  onFlowActive?: (active: boolean) => void;
 
 }) {
   const qc = useQueryClient();
   const ask = useServerFn(askProgramAiFn);
+  const checkAccess = useServerFn(programIntelAiAccessFn);
+  const aboutClient = target.kind === "client" ? target.clientId : target.personalizeClientId ?? null;
+  const accessKey = ["cleo-program-ai-access", aboutClient] as const;
+  const access = useQuery({
+    queryKey: accessKey,
+    enabled: !!aboutClient,
+    queryFn: () => checkAccess({ data: { clientId: aboutClient! } }),
+    staleTime: 15_000,
+    refetchOnWindowFocus: true,
+  });
+  const externalAllowed = !aboutClient || (access.isSuccess && access.data.allowed && !access.isError);
+  const useInternal = !!aboutClient && !externalAllowed;
+  const canSend = true;
   const getThread = useServerFn(programAiThreadFn);
   const latest = useServerFn(latestProgramAiThreadFn);
   const apply = useServerFn(applyProgramAiFn);
@@ -224,7 +242,10 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
     hadCtx.current = !!context;
   }, [context]);
   useEffect(() => {
-    if (seed?.text) setText(seed.text.slice(0, 4000));
+    if (seed?.text && !seed.send) {
+      setText(seed.text.slice(0, 4000));
+      onSeedConsumed?.(seed.nonce);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seed?.nonce]);
   // spoken words land in the box (after anything typed) to read and change before sending
@@ -234,11 +255,13 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
   const [newName, setNewName] = useState("");
   const [savedRules, setSavedRules] = useState<Set<string>>(new Set());
   const endRef = useRef<HTMLDivElement | null>(null);
-  const key = target.kind === "client" ? target.clientId : target.templateId;
+  const key = target.kind === "client" ? `${target.clientId}:${target.focusBlockId ?? "assigned"}` : target.templateId;
 
   // pick up a recent unfinished conversation about this program
   useEffect(() => {
     let live = true;
+    setThreadId(null);
+    setResumed(false);
     latest({ data: { target } })
       .then((r) => live && r.threadId && setThreadId(r.threadId))
       .catch(() => undefined)
@@ -280,26 +303,35 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
     mutationFn: async (instruction: string) => {
       await beforeSend?.();
       const rejected = last?.status === "ready" ? proposal.filter((c) => !picked.has(c.id)).map((c) => c.id) : [];
-      return ask({ data: { target, instruction: withContext(instruction, withCtx ? context : null).slice(0, 4000), threadId: last && last.status !== "applied" ? threadId : null, rejected } });
+      return ask({ data: { target, instruction: withContext(instruction, withCtx ? context : null).slice(0, 4000), threadId: last && last.status !== "applied" ? threadId : null, rejected, internal: useInternal } });
     },
     onSuccess: (r) => {
       setText("");
       setThreadId(r.threadId);
       void qc.invalidateQueries({ queryKey: ["program-ai-thread", r.threadId] });
+      if (target.kind === "client") void qc.invalidateQueries({ queryKey: ["program-quality", target.clientId] });
     },
-    onError: (e: any) => toast.error(e?.message ?? "Couldn't send that."),
+    onError: (e: any) => {
+      if (aboutClient && isCoachConsentMessage(e?.message)) {
+        qc.setQueryData(accessKey, { allowed: false });
+        void qc.invalidateQueries({ queryKey: accessKey });
+        return;
+      }
+      toast.error(e?.message ?? "Couldn't send that.");
+    },
   });
 
   const applyNow = useMutation({
     mutationFn: async () =>
       apply({ data: { editId: last.id, changeIds: [...picked], newTemplateName: target.kind === "template" && asNew ? newName.trim() || null : null } }),
     onSuccess: async (r: any) => {
-      toast.success(r.verified?.ok ? "Applied and checked" : "Applied", { description: r.verified?.ok ? undefined : r.verified?.problems?.[0] });
-      if (r.schedule?.error) toast.error(r.schedule.error);
+      setApplied((m) => ({ ...m, [last.id]: r }));
       await qc.invalidateQueries({ queryKey: ["program-ai-thread", threadId] });
       await qc.invalidateQueries({ queryKey: ["program-ai-history"] });
-      setApplied((m) => ({ ...m, [last.id]: r }));
+      if (target.kind === "client") await invalidateProgramEditQueries(qc, target.clientId);
       await onApplied?.();
+      if (r.verified?.ok) toast.success("Applied and verified", { description: `${r.verified.checked} saved records checked.` });
+      else toast.warning("Saved · verification incomplete", { description: r.verified?.problems?.[0] ?? "Check the program before continuing." });
     },
     onError: (e: any) => toast.error(e?.message ?? "Couldn't apply it."),
   });
@@ -310,6 +342,7 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
     onSuccess: async (r: any) => {
       toast.success(r.note ?? "Undone", { description: r.scheduleNote ?? undefined });
       await qc.invalidateQueries({ queryKey: ["program-ai-history"] });
+      if (target.kind === "client") await invalidateProgramEditQueries(qc, target.clientId);
       await onApplied?.();
     },
     onError: (e: any) => toast.error(e?.message ?? "Couldn't undo it."),
@@ -319,6 +352,8 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
     mutationFn: async () => discard({ data: { editId: last.id } }),
     onSuccess: () => {
       setThreadId(null);
+      void qc.invalidateQueries({ queryKey: ["program-ai-thread", threadId] });
+      if (target.kind === "client") void qc.invalidateQueries({ queryKey: ["program-quality", target.clientId] });
       toast("Proposal discarded. Nothing changed.");
     },
   });
@@ -334,21 +369,34 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
     }
   };
 
+  const flowActive = working || send.isPending || applyNow.isPending || discardNow.isPending || (!!threadId && thread.isFetching && !last) || proposal.some(c => c.ok);
+  useEffect(() => {
+    onFlowActive?.(flowActive);
+  }, [flowActive, onFlowActive]);
   // Optimize's Draft: sent once the conversation it belongs to is known and nothing is running
   const sentSeed = useRef<number | null>(null);
   useEffect(() => {
-    if (!seed?.send || !seed.text || sentSeed.current === seed.nonce || !resumed || working || send.isPending) return;
+    if (!seed?.send || !seed.text || sentSeed.current === seed.nonce || !resumed || (threadId && !last && thread.isFetching)) return;
+    if (!canSend) {
+      if (access.isSuccess && !access.data.allowed) sentSeed.current = seed.nonce;
+      return;
+    }
     sentSeed.current = seed.nonce;
-    setText("");
+    onSeedConsumed?.(seed.nonce);
+    if (working || send.isPending || applyNow.isPending || discardNow.isPending || proposal.some(c => c.ok)) {
+      toast("A proposal is already in progress. Review it here first.");
+      return;
+    }
+    setText(seed.text.slice(0, 4000));
     send.mutate(seed.text.slice(0, 4000));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [seed?.nonce, resumed, working, send.isPending]);
+  }, [seed?.nonce, resumed, threadId, last?.id, thread.isFetching, working, send.isPending, applyNow.isPending, discardNow.isPending, canSend, access.isSuccess, access.data?.allowed]);
 
   const okCount = proposal.filter((c) => c.ok && picked.has(c.id)).length;
   const starters = quickActions?.length ? quickActions : target.kind === "client" ? CLIENT_STARTERS : TEMPLATE_STARTERS;
   const submit = () => {
     const v = text.trim();
-    if (!v || send.isPending || working) return;
+    if (!v || send.isPending || working || !canSend) return;
     send.mutate(v);
   };
 
@@ -450,6 +498,13 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
             </button>
           </div>
         )}
+        {useInternal && (
+          <div className="mb-2 rounded-lg border border-border bg-muted/30 p-3 text-xs" role="status" data-cleo-ai-access>
+            <div className="flex items-center gap-2 font-medium"><ShieldCheck className="h-4 w-4 shrink-0" />{access.isPending ? "Checking AI availability" : "Internal editing available"}</div>
+            {!access.isPending && <p className="mt-1 text-muted-foreground">You can send supported editing requests, including adding quick accessories or reviewing the program. Internal edits stay in JF Effect and require your approval. Other edits remain available in the program builder. External AI is unavailable until the client allows it.</p>}
+            {!access.isPending && <Button type="button" variant="outline" size="sm" className="mt-2" disabled={access.isFetching} onClick={() => void access.refetch()}>Refresh AI availability</Button>}
+          </div>
+        )}
         <div className="flex items-end gap-2">
           <AutoGrowTextarea
             value={text}
@@ -469,8 +524,8 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
             aria-label="Message"
             data-testid="edit-with-ai-input"
           />
-          <VoiceButton voice={voice} disabled={send.isPending} />
-          <Button type="button" size="icon" className="h-11 w-11 shrink-0" disabled={!text.trim() || send.isPending || working || voice.recording} onClick={submit} aria-label="Send">
+          <VoiceButton voice={voice} disabled={send.isPending || useInternal} />
+          <Button type="button" size="icon" className="h-11 w-11 shrink-0" disabled={!canSend || !text.trim() || send.isPending || working || voice.recording} onClick={submit} aria-label="Send">
             {send.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
           </Button>
         </div>
@@ -565,7 +620,7 @@ export function TurnView({ turn, latest, picked, onToggle, appliedResult, onUndo
             </div>
           )}
           {turn.status === "applied" && (
-            <AppliedLine turn={turn} result={appliedResult} onUndo={onUndo} undoing={undoing} />
+            <AppliedLine turn={turn} result={appliedResult ?? r.applyReceipt} onUndo={onUndo} undoing={undoing} />
           )}
           {latest && r.remember?.length > 0 && (
             <div className="space-y-2 rounded-lg border border-border p-3">
@@ -592,12 +647,13 @@ export function TurnView({ turn, latest, picked, onToggle, appliedResult, onUndo
 
 function AppliedLine({ turn, result, onUndo, undoing }: { turn: any; result?: any; onUndo: (v: string) => void; undoing: boolean }) {
   const s = result?.schedule;
+  const review = result?.qualityReview;
   return (
     <div className="space-y-1 rounded-lg border border-border p-3 text-sm">
       <div className="flex items-center justify-between gap-3">
         <span className="flex items-center gap-2 font-medium">
-          <ShieldCheck className="h-4 w-4 text-success" />
-          {result ? (result.verified?.ok ? "Applied and checked" : "Applied") : "Applied"}
+          <ShieldCheck className={result?.verified?.ok ? "h-4 w-4 text-success" : "h-4 w-4 text-muted-foreground"} />
+          {result?.verified?.ok ? "Applied and verified" : result ? "Saved · verification incomplete" : "Saved · verification not retained"}
         </span>
         {turn.version_id && (
           <Button size="sm" variant="outline" disabled={undoing} onClick={() => onUndo(turn.version_id)}>
@@ -605,6 +661,7 @@ function AppliedLine({ turn, result, onUndo, undoing }: { turn: any; result?: an
           </Button>
         )}
       </div>
+      {result?.verified?.ok && <p className="text-xs text-muted-foreground">{result.verified.checked} saved record(s) checked{result.counts?.rows_updated != null ? ` · ${result.counts.rows_updated} exercises updated, ${result.counts.rows_added ?? 0} added, ${result.counts.rows_removed ?? 0} removed` : ""}.</p>}
       {result?.verified && !result.verified.ok && <p className="text-xs text-warning">{result.verified.problems.join(" ")}</p>}
       {s && !s.error && (s.trainingDays || s.moved > 0) && (
         <p className="text-xs text-muted-foreground">
@@ -615,6 +672,17 @@ function AppliedLine({ turn, result, onUndo, undoing }: { turn: any; result?: an
         </p>
       )}
       {s?.error && <p className="text-xs text-warning">{s.error}</p>}
+      {review && <div className="mt-2 space-y-1 border-t border-border pt-2 text-xs" data-apply-quality-review>
+        <p className="font-medium">{review.checked ? `Design score: ${review.before} → ${review.after}${review.before === review.after ? " (unchanged)" : ""}` : "Quality recheck incomplete"}</p>
+        {review.checked ? <>
+          {review.noLongerFlagged.map((c: {key: string; text: string}) => <p key={c.key} className="text-muted-foreground">No longer flagged: {c.text}</p>)}
+          {review.remaining.map((c: {key: string; text: string}) => <p key={c.key} className="text-warning">Still flagged: {c.text}</p>)}
+          {review.monitoring?.map((c: {key: string; text: string}) => <p key={c.key} className="text-muted-foreground">Monitoring: {c.text}</p>)}
+          {review.newFlags.map((c: {key: string; text: string}) => <p key={c.key} className="text-warning">New flag: {c.text}</p>)}
+          {review.before === review.after && <p className="text-muted-foreground">Saved changes do not guarantee a higher design score. The weighted checks may be unchanged; clinical recovery and results require new evidence.</p>}
+          <p className="text-muted-foreground">This is the check immediately after applying, not a live symptom assessment.</p>
+        </> : <p className="text-muted-foreground">The save and design review are separate. Recheck the current program before drafting another change.</p>}
+      </div>}
       {result?.newTemplate && result.templateId && (
         <Link to="/admin/program-library/$templateId" params={{ templateId: result.templateId }} className="text-xs underline">
           Open the new template
@@ -906,6 +974,7 @@ export function HistoryPanel({ target, onChanged }: { target: ProgramAiTarget; o
     onSuccess: async (r: any) => {
       toast.success(r.note ?? "Undone", { description: r.scheduleNote ?? undefined });
       await qc.invalidateQueries({ queryKey: ["program-ai-history"] });
+      if (target.kind === "client") await invalidateProgramEditQueries(qc, target.clientId);
       await onChanged?.();
     },
     onError: (e: any) => toast.error(e?.message ?? "Couldn't undo it."),

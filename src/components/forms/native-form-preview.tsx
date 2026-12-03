@@ -14,6 +14,7 @@ import { Eye, Monitor, Smartphone, Upload } from "lucide-react";
 import { QuestionReferenceImage, getQuestionReferenceImage } from "@/components/forms/question-reference-image";
 import { GroupedChoice, MeetsInput, RankingInput } from "@/components/forms/form-field-inputs";
 import { meetItems } from "@/lib/form-fields";
+import { AcknowledgementInput, ExerciseInput, SetsInput, SignatureInput, SliderInput, TimeInput } from "@/components/forms/extra-field-inputs";
 import {
   shouldShowQuestion,
   type NfForm,
@@ -72,8 +73,10 @@ export function NativeFormPreviewDialog({
       if (!q.required) continue;
       if (!shouldShowQuestion(q, answersMap)) continue;
       const v = values[q.id];
-      if (q.question_type === "file" || q.question_type === "video") {
+      if (q.question_type === "file" || q.question_type === "video" || q.question_type === "image") {
         if (!(fakeFiles[q.id]?.length)) m.push(q.label);
+      } else if (q.question_type === "signature" ? !v?.name : q.question_type === "acknowledgement" ? !v?.agreed : false) {
+        m.push(q.label);
       } else if (Array.isArray(v) ? v.length === 0 : v === undefined || v === null || v === "") {
         m.push(q.label);
       }
@@ -220,6 +223,13 @@ function PreviewInput({
   if ((q.question_type === "single_choice" || q.question_type === "dropdown") && Array.isArray(v.group_prefixes) && v.group_prefixes.length) {
     return <GroupedChoice options={opts} prefixes={v.group_prefixes} value={value ?? ""} sex={null} readOnly={false} onChange={onChange} />;
   }
+  // the newer types draw with the client's own inputs (extra-field-inputs.tsx)
+  if (q.question_type === "time") return <TimeInput value={value} readOnly={false} onChange={onChange} />;
+  if (q.question_type === "slider") return <SliderInput validation={v} value={value} readOnly={false} label={q.label} onChange={onChange} />;
+  if (q.question_type === "acknowledgement") return <AcknowledgementInput value={value} readOnly={false} label={q.label} onChange={onChange} />;
+  if (q.question_type === "signature") return <SignatureInput value={value} readOnly={false} onChange={onChange} />;
+  if (q.question_type === "exercise") return <ExerciseInput value={value} readOnly={false} onChange={onChange} />;
+  if (q.question_type === "sets") return <SetsInput validation={v} value={value} readOnly={false} unit={Array.isArray(v.units) && v.units[0] === "lb" ? "lb" : "kg"} onChange={onChange} />;
   if (q.question_type === "short_text") return <Input value={value ?? ""} onChange={(e) => onChange(e.target.value)} />;
   if (q.question_type === "long_text") return <Textarea rows={4} value={value ?? ""} onChange={(e) => onChange(e.target.value)} />;
   if (q.question_type === "number" && Array.isArray(v.units) && v.units.length) {
@@ -282,7 +292,7 @@ function PreviewInput({
       </div>
     );
   }
-  if (q.question_type === "file" || q.question_type === "video") {
+  if (q.question_type === "file" || q.question_type === "video" || q.question_type === "image") {
     return (
       <div className="space-y-2">
         {files.length > 0 && (
@@ -294,7 +304,7 @@ function PreviewInput({
         )}
         <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-dashed border-border bg-muted/20 px-3 py-2 text-sm">
           <Upload className="h-4 w-4" />
-          <span>Choose {q.question_type === "video" ? "video" : "file"} (preview)</span>
+          <span>Choose {q.question_type === "video" ? "video" : q.question_type === "image" ? "photos" : "file"} (preview)</span>
           <input
             type="file"
             className="hidden"

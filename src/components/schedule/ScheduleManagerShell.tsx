@@ -64,6 +64,7 @@ export function ScheduleManagerShell({ clientId, mode }: ScheduleManagerShellPro
   const [historyOpen, setHistoryOpen] = useState(false);
   const [weeklyWeekId, setWeeklyWeekId] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  const [addDate, setAddDate] = useState<Date | null>(null);
   // The athlete's own page keeps Calendar / Schedule Manager.
   const [view, setView] = useState<"calendar" | "list">("calendar");
   // The coach's: Week (this week, the default) · Month · Program (every
@@ -165,7 +166,7 @@ export function ScheduleManagerShell({ clientId, mode }: ScheduleManagerShellPro
                 ))}
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
-                <Button size="sm" variant="outline" className="h-10 gap-1 px-3" onClick={() => setAddOpen(true)} aria-label="Add a workout">
+                <Button size="sm" variant="outline" className="h-10 gap-1 px-3" onClick={() => { setAddDate(null); setAddOpen(true); }} aria-label="Add a workout">
                   <Plus className="h-4 w-4" /> <span className="hidden sm:inline">Add workout</span>
                 </Button>
                 <DropdownMenu>
@@ -238,6 +239,7 @@ export function ScheduleManagerShell({ clientId, mode }: ScheduleManagerShellPro
               onMoveDay={handleMove}
               onSelectDay={handleSelectDay}
               onReorder={handleReorder}
+              onAddWorkout={coach ? date => { setAddDate(date); setAddOpen(true); } : undefined}
             />
           ) : (
             <ScheduleManagerList
@@ -306,7 +308,7 @@ export function ScheduleManagerShell({ clientId, mode }: ScheduleManagerShellPro
       />
       <ScheduleHistoryDrawer clientId={clientId} open={historyOpen} onOpenChange={setHistoryOpen} />
       {coach && (
-        <ScheduleWorkoutSheet open={addOpen} onOpenChange={setAddOpen} clientId={clientId} clientName={client?.full_name ?? null} />
+        <ScheduleWorkoutSheet open={addOpen} onOpenChange={v => { setAddOpen(v); if (!v) setAddDate(null); }} initialDate={addDate} clientId={clientId} clientName={client?.full_name ?? null} />
       )}
     </div>
   );
