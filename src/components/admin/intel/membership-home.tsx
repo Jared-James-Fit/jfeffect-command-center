@@ -30,7 +30,7 @@ import { countChange } from "@/lib/admin-intel/usage-model";
 import { MembersDirectory } from "@/components/members/members-directory";
 import { useEnterClientPov } from "@/components/clients/use-enter-client-pov";
 import { Funnel, IntelSection, Kpi, PeriodSwitch } from "./intel-ui";
-import { ChangePlanSheet } from "./change-plan-sheet";
+import { ChangeServiceSheet } from "@/components/clients/change-service-sheet";
 
 const PERIODS = [
   { value: 30, label: "30 days" },
@@ -152,7 +152,7 @@ export function MembershipHome() {
           </IntelSection>
         </>
       )}
-      <ChangePlanSheet clientId={planFor} open={!!planFor} onOpenChange={(o2) => !o2 && setPlanFor(null)} />
+      {planFor && <ChangeServiceSheet clientId={planFor} clientName={null} open onOpenChange={(o2) => !o2 && setPlanFor(null)} />}
     </div>
   );
 }

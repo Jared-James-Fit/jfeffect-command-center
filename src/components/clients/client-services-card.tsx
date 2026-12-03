@@ -100,7 +100,7 @@ export function ClientServicesCard({ clientId, clientName }: { clientId: string;
           <h3 className="text-[16px] font-semibold">Services</h3>
         </div>
         {v.canManage && e.tier === "coaching" && !e.inactive && (
-          <Button size="sm" variant="outline" className="h-9" onClick={() => setChangeOpen(true)}>Change service</Button>
+          <Button size="sm" variant="outline" className="h-9" onClick={() => setChangeOpen(true)}>Manage services</Button>
         )}
       </div>
 

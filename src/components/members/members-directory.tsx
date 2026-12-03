@@ -33,7 +33,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { UserAvatar } from "@/components/user-avatar";
 import { AccountClassMarks } from "@/components/admin/account-marks";
 import { ClientNameLink } from "@/components/clients/client-name-link";
-import { ChangePlanSheet } from "@/components/admin/intel/change-plan-sheet";
+import { ChangeServiceSheet } from "@/components/clients/change-service-sheet";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { useClientStars } from "@/lib/client-stars";
@@ -363,7 +363,7 @@ function MemberRow({
       </div>
 
       {details && <AccountDetails r={r} isAdmin={isAdmin} onClose={() => setDetails(false)} />}
-      {planOpen && r.client_id && <ChangePlanSheet clientId={r.client_id} open={planOpen} onOpenChange={setPlanOpen} />}
+      {planOpen && r.client_id && <ChangeServiceSheet clientId={r.client_id} clientName={r.name} open={planOpen} onOpenChange={setPlanOpen} />}
     </li>
   );
 }
@@ -410,7 +410,7 @@ function MemberMenu({ r, onPlan, onDetails }: { r: AccountRow; onPlan: () => voi
         )}
         {r.client_id && r.account_class !== "virtual" && (
           <DropdownMenuItem onSelect={onPlan}>
-            <Repeat className="mr-2 h-4 w-4" /> Change plan
+            <Repeat className="mr-2 h-4 w-4" /> Manage membership &amp; services
           </DropdownMenuItem>
         )}
         {r.client_id && r.account_class !== "virtual" && (
