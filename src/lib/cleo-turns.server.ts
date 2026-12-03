@@ -316,21 +316,29 @@ async function clientBrief(own: Db, userId: string, clientId: string, section: C
   const key = `${userId}:${clientId}:${focus}`;
   const { staffCanReachClient } = await import("@/lib/staff-client-access.server");
   if (!(await staffCanReachClient(own, userId, clientId))) return null;
+  const deadline = new Promise<null>((resolve) => setTimeout(() => resolve(null), 8_000));
+  const forms = Promise.race([
+    import("@/lib/client-intel/form-context.server").then((m) => m.completedFormContextText(own, clientId, { focus })).catch(() => null),
+    deadline,
+  ]);
   const hit = briefCache.get(key);
-  if (hit && Date.now() - hit.at < BRIEF_TTL_MS) return hit.text;
+  if (hit && Date.now() - hit.at < BRIEF_TTL_MS) return [hit.text, await forms].filter(Boolean).join("\n\n");
   const sb = await admin();
   const work = (async () => {
     const [{ loadWeightManagement }, { clientIntelText }] = await Promise.all([import("@/lib/weight-management/load.server"), import("@/lib/client-intel/brief.server")]);
     const loaded = await loadWeightManagement(sb, clientId);
     // the coach's own conversation (Cleo drafts in his voice here): the relationship as tone-only context
-    return clientIntelText(sb, { clientId, loaded, relationship: true }, focus);
+    return clientIntelText(sb, { clientId, loaded, relationship: true, includeForms: false }, focus);
   })();
-  const text = await Promise.race([work, new Promise<null>((r) => setTimeout(() => r(null), 8_000))]).catch(() => null);
+  const [text, formText] = await Promise.all([
+    Promise.race([work, deadline]).catch(() => null),
+    forms,
+  ]);
   if (text) {
     briefCache.set(key, { at: Date.now(), text });
     if (briefCache.size > 200) briefCache.delete(briefCache.keys().next().value as string);
   }
-  return text;
+  return [text, formText].filter(Boolean).join("\n\n") || null;
 }
 
 type ChatRow = {

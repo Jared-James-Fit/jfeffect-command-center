@@ -48,6 +48,7 @@ type IntakeRow = {
 export type IntakeAnswersDialogProps = {
   clientId: string;
   clientName?: string | null;
+  completedOnly?: boolean;
   trigger: ReactNode;
 };
 
@@ -60,38 +61,41 @@ export type IntakeAnswersDialogProps = {
 export function IntakeAnswersDialog({
   clientId,
   clientName,
+  completedOnly = false,
   trigger,
 }: IntakeAnswersDialogProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
 
-  const { data: fillout = [], isLoading: filloutLoading } = useQuery({
-    queryKey: ["intake-fillout", clientId],
+  const { data: fillout = [], isLoading: filloutLoading, isError: filloutError } = useQuery({
+    queryKey: ["intake-fillout", clientId, completedOnly],
     enabled: open && !!clientId,
     queryFn: async () => {
-      const { data, error } = await (supabase as any)
+      let query = (supabase as any)
         .from("fillout_submissions")
         .select(
           "id, form_name, form_type, response_json, submitted_at, created_at",
         )
-        .eq("client_id", clientId)
-        .order("submitted_at", { ascending: false, nullsFirst: false });
+        .eq("client_id", clientId);
+      if (completedOnly) query = query.eq("unmatched", false);
+      const { data, error } = await query.order("submitted_at", { ascending: false, nullsFirst: false });
       if (error) throw error;
       return (data ?? []) as any[];
     },
   });
 
-  const { data: native = [], isLoading: nativeLoading } = useQuery({
-    queryKey: ["intake-native", clientId],
+  const { data: native = [], isLoading: nativeLoading, isError: nativeError } = useQuery({
+    queryKey: ["intake-native", clientId, completedOnly],
     enabled: open && !!clientId,
     queryFn: async () => {
-      const { data, error } = await (supabase as any)
+      let query = (supabase as any)
         .from("nf_submissions")
         .select(
           "id, status, submitted_at, created_at, form_id, form:form_id(id,title,form_type)",
         )
-        .eq("client_id", clientId)
-        .order("submitted_at", { ascending: false, nullsFirst: false });
+        .eq("client_id", clientId);
+      if (completedOnly) query = query.not("submitted_at", "is", null).neq("status", "in_progress");
+      const { data, error } = await query.order("submitted_at", { ascending: false, nullsFirst: false });
       if (error) throw error;
       return (data ?? []) as any[];
     },
@@ -154,14 +158,13 @@ export function IntakeAnswersDialog({
             </div>
             <div className="min-w-0">
               <DialogTitle className="text-lg">
-                Intake & Form Answers
+                {completedOnly ? "Completed form responses" : "Intake & Form Answers"}
                 {clientName ? (
                   <span className="text-muted-foreground"> · {clientName}</span>
                 ) : null}
               </DialogTitle>
               <DialogDescription className="text-xs">
-                Every questionnaire response in one place — intake forms from
-                sign-up plus any in-app form you’ve completed.
+                {completedOnly ? "Submitted intake and in-app questionnaires on this client’s record." : "Intake forms from sign-up and in-app questionnaire answers."}
               </DialogDescription>
             </div>
           </div>
@@ -178,11 +181,14 @@ export function IntakeAnswersDialog({
             />
           </div>
 
+          {(filloutError || nativeError) && (
+            <p role="alert" className="text-sm text-destructive">Some form responses couldn’t be loaded.</p>
+          )}
           {loading ? (
             <Card className="p-8 text-center text-sm text-muted-foreground">
               Loading answers…
             </Card>
-          ) : filtered.length === 0 ? (
+          ) : filtered.length === 0 ? !filloutError && !nativeError && (
             <Card className="flex flex-col items-center gap-2 p-10 text-center text-sm text-muted-foreground">
               <Inbox className="h-8 w-8 opacity-40" />
               <div className="font-medium">No form answers yet</div>
@@ -210,7 +216,7 @@ export function IntakeAnswersDialog({
                           <Badge variant="outline" className="text-[10px]">
                             {r.source === "fillout" ? "Intake" : "In-app"}
                           </Badge>
-                          {r.status === "submitted" || r.status === "reviewed" ? (
+                          {r.status === "submitted" || r.status === "reviewed" || r.status === "pending_review" ? (
                             <Badge className="gap-1 text-[10px]">
                               <CheckCircle2 className="h-3 w-3" />
                               {r.status === "reviewed" ? "Reviewed" : "Submitted"}
@@ -526,11 +532,13 @@ function formatValue(v: any): string {
 export function IntakeAnswersBigButton({
   clientId,
   clientName,
+  completedOnly,
   subtitle = "All your intake & questionnaire answers in one place",
   label = "View Intake & Form Answers",
 }: {
   clientId: string;
   clientName?: string | null;
+  completedOnly?: boolean;
   subtitle?: string;
   label?: string;
 }) {
@@ -538,6 +546,7 @@ export function IntakeAnswersBigButton({
     <IntakeAnswersDialog
       clientId={clientId}
       clientName={clientName}
+      completedOnly={completedOnly}
       trigger={
         <Button
           variant="outline"

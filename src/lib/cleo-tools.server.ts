@@ -326,14 +326,16 @@ export function cleoReadTools(ctx: ToolCtx) {
 
     client_file: tool({
       description:
-        "A client's file: status, plan, dates, goals, injuries, coach notes, training/nutrition/lifestyle notes, body weight goal, lifting unit, maxes on file and recent pinned notes. Use first when asked about a specific client.",
+        "A client's file: status, plan, dates, goals, injuries, coach notes, training/nutrition/lifestyle notes, body weight goal, lifting unit, maxes on file, recent pinned notes and completed form history. Use coach_forms for exact answers.",
       inputSchema: z.object({ client_id: clientId }),
       execute: safe("the client file", async ({ client_id }) => {
+        if (ctx.scopeClientId && ctx.scopeClientId !== client_id) throw new Error("This conversation is restricted to its selected client.");
         const c = await clientRow(db, client_id);
-        const [maxes, notes, coach] = await Promise.all([
+        const [maxes, notes, coach, forms] = await Promise.all([
           db.from("pl_client_maxes").select("*").eq("client_id", client_id).eq("active", true).limit(20),
           db.from("client_file_notes").select("*").eq("client_id", client_id).is("archived_at", null).order("created_at", { ascending: false }).limit(8),
           c.assigned_coach_id ? db.from("coaches").select("full_name").eq("id", c.assigned_coach_id).maybeSingle() : Promise.resolve({ data: null }),
+          import("@/lib/cleo-forms.server").then(({ readCoachForms }) => readCoachForms(db, "submissions", { limit: 5, completed_only: true }, client_id)).catch(() => null),
         ]);
         const lines = [
           `${clientName(c)} (${c.id})`,
@@ -363,6 +365,7 @@ export function cleoReadTools(ctx: ToolCtx) {
           lines.push("Coach file notes (newest first):");
           for (const n of nt) lines.push(`- ${String(n.created_at).slice(0, 10)}${n.pinned ? " (pinned)" : ""} ${text(n.title) ?? ""}: ${String(n.body ?? "").slice(0, 400)}`);
         }
+        if (forms) lines.push("Completed form history (use coach_forms for exact answers):", forms);
         return lines.join("\n");
       }),
     }),
@@ -702,7 +705,7 @@ export function cleoReadTools(ctx: ToolCtx) {
           return lines.join("\n");
         }
         const { readCoachForms } = await import("@/lib/cleo-forms.server");
-        return readCoachForms(db, mode, options, ctx.scopeClientId);
+        return readCoachForms(db, mode, { ...options, completed_only: !!(ctx.scopeClientId ?? options.client_id) }, ctx.scopeClientId);
       }),
     }),
 
@@ -724,7 +727,7 @@ export function cleoReadTools(ctx: ToolCtx) {
         const c = await clientRow(db, client_id);
         const [weekly, forms, reviews, feedback] = await Promise.all([
           db.from("messenger_checkins").select("*").eq("client_id", client_id).not("submitted_at", "is", null).order("submitted_at", { ascending: false }).limit(limit),
-          db.from("nf_submissions").select("*,form:form_id(title)").eq("client_id", client_id).not("submitted_at", "is", null).order("submitted_at", { ascending: false }).limit(limit),
+          db.from("nf_submissions").select("id,form_id,submitted_at,status,form:form_id(title,settings)").eq("client_id", client_id).not("submitted_at", "is", null).neq("status", "in_progress").order("submitted_at", { ascending: false }).limit(limit),
           db.from("submission_reviews").select("*").eq("client_id", client_id).in("review_status", ["submitted", "processing", "needs_review", "draft_ready", "coach_editing"]).limit(10),
           db.from("pl_workout_feedback").select("*").eq("client_id", client_id).order("created_at", { ascending: false }).limit(10),
         ]);
@@ -735,7 +738,8 @@ export function cleoReadTools(ctx: ToolCtx) {
         }
         const subs = rows<any>(forms as any, "form submissions");
         if (subs.length) {
-          const ans = rows<any>(await db.from("nf_answers").select("*").in("submission_id", subs.map((s) => s.id)).limit(400), "answers");
+          const readable = subs.filter((s) => s.form && s.form.settings?.sensitive !== true);
+          const ans = readable.length ? rows<any>(await db.from("nf_answers").select("*").in("submission_id", readable.map((s) => s.id)).limit(400), "answers") : [];
           const qIds = [...new Set(ans.map((a) => a.question_id).filter(Boolean))];
           const qs = qIds.length ? rows<any>(await db.from("nf_questions").select("id, label").in("id", qIds), "questions") : [];
           const label = new Map(qs.map((q) => [q.id, q.label]));
