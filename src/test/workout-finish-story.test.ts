@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { computeWorkoutSummary, type SummaryResult } from "@/lib/workout-summary";
 import {
   finishSlides,
+  finishStoryGesture,
+  workoutRecapSound,
   nearbyLeagueRows,
   readFinishStoryPreferences,
   saveFinishStoryPreferences,
@@ -192,5 +194,27 @@ describe("playback clock", () => {
     vi.advanceTimersByTime(2_600);
     expect(cue).toHaveBeenCalledTimes(2);
     expect(advance).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("workout story gesture and soundtrack", () => {
+  it("dismisses only a deliberate downward drag or flick", () => {
+    expect(finishStoryGesture(10, 140, 450, true)).toBe("dismiss");
+    expect(finishStoryGesture(4, 70, 120, true)).toBe("dismiss");
+    expect(finishStoryGesture(10, 140, 450, false)).toBe("none");
+    expect(finishStoryGesture(120, 140, 150, true)).toBe("none");
+    expect(finishStoryGesture(0, -150, 150, true)).toBe("none");
+    expect(finishStoryGesture(4, 8, 100, true)).toBe("tap");
+    expect(finishStoryGesture(4, 8, 350, true)).toBe("none");
+  });
+
+  it("uses distinct original arrangements for strength, recovery and PRs", () => {
+    const summary = computeWorkoutSummary(rows, [done("squat", 1)]);
+    expect(workoutRecapSound({ summary, title: "Squat day" }).style).toBe("strength");
+    expect(workoutRecapSound({ summary, title: "Deload lower" }).style).toBe("recovery");
+    expect(workoutRecapSound({ summary, title: "Recovery day", record: {
+      title: "Squat", detail: "Personal best", exceptional: true,
+    } }).style).toBe("celebration");
+    expect(workoutRecapSound({ summary: computeWorkoutSummary(rows, []) }).style).toBe("recovery");
   });
 });
