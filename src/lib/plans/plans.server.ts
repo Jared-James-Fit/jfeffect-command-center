@@ -1823,7 +1823,7 @@ async function postChatConfirmation(db: Db, row: Record<string, any>, notice: Pl
   }
 }
 
-export async function notifyPlanChange(db: Db, row: Record<string, any>, notice: PlanNotice): Promise<void> {
+export async function notifyPlanChange(db: Db, row: Record<string, any>, notice: PlanNotice): Promise<boolean> {
   try {
     const { data: c, error } = await db.from("clients").select("id, user_id, first_name, full_name, email, service_tier, assigned_coach_id").eq("id", row.client_id).maybeSingle();
     if (error) throw new Error(error.message);
