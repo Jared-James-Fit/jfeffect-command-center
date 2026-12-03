@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -27,6 +28,8 @@ import { createRecapMusic, type RecapMusic } from "@/lib/recap-music";
 import { appSoundsEnabled, appSoundVolume, subscribeAppSounds } from "@/lib/app-sounds";
 import {
   finishSlides,
+  finishStoryGesture,
+  workoutRecapSound,
   nearbyLeagueRows,
   readFinishStoryPreferences,
   saveFinishStoryPreferences,
@@ -223,7 +226,11 @@ export function WorkoutFinishStory({
   const music = useRef<RecapMusic | null>(null);
   const elapsed = useRef(0);
   const activeClock = useRef("");
-  const press = useRef<{ id: number; time: number; x: number; y: number } | null>(null);
+  const press = useRef<{ id: number; time: number; x: number; y: number; canDismiss: boolean; navigate: boolean } | null>(null);
+  const slideArea = useRef<HTMLDivElement>(null);
+  const [canScroll, setCanScroll] = useState(false);
+  const [dragY, setDragY] = useState(0);
+  const musicStyle = useRef<string | null>(null);
   const slide = slides[index];
   const last = slide.id === "finish";
   const exceptional = slides.some((step) => step.cue === "fanfare");
@@ -231,6 +238,19 @@ export function WorkoutFinishStory({
   const paused = held || userPaused || !!sheet || hidden;
   const playbackKey = `${slide.id}:${replay}`;
   const cueAt = slide.cue ? 320 : null;
+  const sound = workoutRecapSound({ ...input, record: exceptional ? record : null });
+  // Keep real scrolling available for text-heavy slides / large system fonts.
+  useLayoutEffect(() => {
+    const area = slideArea.current;
+    if (!area) return;
+    const measure = () => setCanScroll(area.scrollHeight > area.clientHeight + 2);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(area);
+    if (area.firstElementChild) observer.observe(area.firstElementChild);
+    return () => observer.disconnect();
+  }, [playbackKey]);
 
   // The first chapter can pick up freshly settled reads. Navigation then locks
   // the order, so late records can't move the chapter under the athlete.
@@ -256,10 +276,12 @@ export function WorkoutFinishStory({
   const audioEligible = soundsOn && !prefs.muted && !paused && !last;
   const startMusic = (allowed = audioEligible) => {
     if (!allowed) return;
-    music.current ??= createRecapMusic(
-      (exceptional ? 0.27 : 0.16) * appSoundVolume(),
-      exceptional ? 96 : cardio?.status === "logged" ? 86 : 74,
-    );
+    if (musicStyle.current !== sound.style) {
+      music.current?.stop(true);
+      music.current = null;
+      musicStyle.current = sound.style;
+    }
+    music.current ??= createRecapMusic(sound.volume * appSoundVolume(), sound.bpm, sound.style);
     music.current?.setMuted(false);
     void music.current?.start();
   };
@@ -282,7 +304,7 @@ export function WorkoutFinishStory({
     else startMusic();
     // Restarts only when playback can make sound again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [audioEligible]);
+  }, [audioEligible, sound.style]);
   useEffect(() => {
     if (activeClock.current !== playbackKey) {
       activeClock.current = playbackKey;
@@ -294,29 +316,55 @@ export function WorkoutFinishStory({
       slide.duration,
       cueAt,
       () => {
-        if (slide.cue) music.current?.sfx(slide.cue, { gain: exceptional ? 0.55 : 0.28 });
+        if (slide.cue) music.current?.sfx(slide.cue, {
+          gain: exceptional ? 0.45 : 0.27,
+          pitch: sound.style === "recovery" ? 1 : Math.pow(2, 2 / 12),
+        });
       },
       () => go(1),
     );
     return () => {
       elapsed.current = stop();
     };
-  }, [playbackKey, last, paused, still, slide.duration, slide.cue, cueAt, exceptional, go]);
+  }, [playbackKey, last, paused, still, slide.duration, slide.cue, cueAt, exceptional, sound.style, go]);
 
-  const endPress = (event: PointerEvent<HTMLDivElement>, tap: boolean) => {
+  const beginPress = (event: PointerEvent<HTMLElement>, navigate: boolean, canDismiss: boolean) => {
+    if (sheet || !event.isPrimary || event.button !== 0 ||
+        (event.target instanceof Element && event.target.closest("button,a,input,select,textarea,[role=button]"))) return;
+    press.current = {
+      id: event.pointerId, time: performance.now(), x: event.clientX, y: event.clientY,
+      navigate, canDismiss,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    startMusic();
+    setHeld(true);
+  };
+  const movePress = (event: PointerEvent<HTMLElement>) => {
+    const start = press.current;
+    if (!start || start.id !== event.pointerId || !start.canDismiss || still) return;
+    const dy = event.clientY - start.y;
+    const dx = event.clientX - start.x;
+    setDragY(dy > Math.abs(dx) * 1.35 && dy > 12 ? Math.min(dy, window.innerHeight) : 0);
+  };
+  const endPress = (event: PointerEvent<HTMLElement>, completed: boolean) => {
     const start = press.current;
     if (!start || start.id !== event.pointerId) return;
     press.current = null;
+    setDragY(0);
     setHeld(false);
-    if (
-      !tap ||
-      performance.now() - start.time >= 220 ||
-      Math.hypot(start.x - event.clientX, start.y - event.clientY) > 14
-    )
+    if (!completed) return;
+    const gesture = finishStoryGesture(
+      event.clientX - start.x, event.clientY - start.y,
+      performance.now() - start.time, start.canDismiss,
+    );
+    if (gesture === "dismiss") {
+      music.current?.stop(true);
+      onClose();
       return;
-    if (still) return;
+    }
+    if (gesture !== "tap" || !start.navigate) return;
     const box = event.currentTarget.getBoundingClientRect();
-    go(event.clientX - box.left < box.width * 0.33 ? -1 : 1);
+    go(event.clientX - box.left < box.width / 2 ? -1 : 1);
   };
   const warm = slide.id === "record" || slide.id === "volume";
   const cool = slide.id === "league" || slide.id === "cardio";
@@ -336,6 +384,10 @@ export function WorkoutFinishStory({
           data-workout-finish-story
           aria-describedby={undefined}
           className={`fixed inset-0 z-[96] flex flex-col overflow-hidden bg-gradient-to-b ${tone} via-[#15141c] to-[#0d0d12] text-white outline-none selection:bg-white/20`}
+          style={still ? undefined : {
+            transform: dragY > 0 ? `translate3d(0, ${dragY}px, 0)` : undefined,
+            transition: held ? "none" : "transform 180ms ease-out",
+          }}
           onKeyDown={(event) => {
             if (sheet || !event.currentTarget.contains(event.target as Node)) return;
             if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
@@ -345,7 +397,14 @@ export function WorkoutFinishStory({
           }}
         >
           <Dialog.Title className="sr-only">Workout recap</Dialog.Title>
-          <header className="mx-auto w-full max-w-xl px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)] sm:px-6">
+          <header
+            className="mx-auto w-full max-w-xl touch-none px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)] sm:px-6"
+            onPointerDown={(event) => beginPress(event, false, true)}
+            onPointerMove={movePress}
+            onPointerUp={(event) => endPress(event, true)}
+            onPointerCancel={(event) => endPress(event, false)}
+            onLostPointerCapture={(event) => endPress(event, false)}
+          >
             <div className="flex gap-1.5" aria-label={`Slide ${index + 1} of ${slides.length}`}>
               {slides.map((step, i) => (
                 <div key={step.id} className="h-1 flex-1 overflow-hidden rounded-full bg-white/25">
@@ -426,19 +485,10 @@ export function WorkoutFinishStory({
           </header>
 
           <div
-            className="relative flex min-h-0 flex-1 touch-pan-y select-none items-center justify-center overflow-y-auto px-6 py-4 sm:px-12"
-            onPointerDown={(event) => {
-              if (!event.isPrimary || event.button !== 0 || still || last) return;
-              press.current = {
-                id: event.pointerId,
-                time: performance.now(),
-                x: event.clientX,
-                y: event.clientY,
-              };
-              event.currentTarget.setPointerCapture(event.pointerId);
-              startMusic();
-              setHeld(true);
-            }}
+            ref={slideArea}
+            className={`relative flex min-h-0 flex-1 ${canScroll ? "touch-pan-y" : "touch-none"} select-none items-center justify-center overflow-y-auto px-6 py-4 sm:px-12`}
+            onPointerDown={(event) => beginPress(event, true, !canScroll)}
+            onPointerMove={movePress}
             onPointerUp={(event) => endPress(event, true)}
             onPointerCancel={(event) => endPress(event, false)}
             onLostPointerCapture={(event) => endPress(event, false)}
