@@ -285,8 +285,9 @@ describe("the Clients page wiring", () => {
   const drawer = read("src/components/clients/workout-quick-view/quick-view.tsx");
   const data = read("src/components/clients/workout-quick-view/data.ts");
 
-  it("the dumbbell is a compact icon with a tooltip and a label, opening the drawer instead of leaving the page", () => {
+  it("the workout shortcut remains a compact row action and opens the drawer instead of leaving the page", () => {
     expect(row).toContain('size="icon"');
+    expect(row.indexOf("data-row-workout")).toBeGreaterThan(row.indexOf("data-row-actions"));
     expect(row).toContain("<Dumbbell");
     expect(row).not.toContain('<span className="hidden xl:inline">Workout</span>');
     expect(row).toContain("aria-label={onQuickView ? `Quick view: ${who}'s workout`");

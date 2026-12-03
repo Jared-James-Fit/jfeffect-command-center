@@ -9,22 +9,11 @@ import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { ChevronRight, ChevronDown, Copy, Plus, Star, Users, Utensils } from "lucide-react";
 import { PackageShareButton } from "@/components/sales/package-share-dialog";
 import { PACKAGES_PAGE_URL } from "@/lib/coaching-packages/packages";
 import { useAuth } from "@/lib/auth";
 import { listClientsDirectoryFn } from "@/lib/clients-directory.functions";
-import { archiveClient } from "@/lib/clients.functions";
 import type { DirectoryRow } from "@/lib/clients-directory.functions";
 import { filtersFromSearch, matchFromSearch, type DirectoryFilterKey } from "@/lib/clients-directory-filters";
 import { STATUS_META } from "@/components/clients/clients-status";
@@ -110,8 +99,6 @@ function ClientsDirectoryPage() {
   const swipe = useSwipeBetween(kinds.indexOf(kind), (i) => goKind(kinds[i]), kinds.length);
   const qc = useQueryClient();
   const listFn = useServerFn(listClientsDirectoryFn);
-  const archiveFn = useServerFn(archiveClient);
-  const [archiveTarget, setArchiveTarget] = useState<DirectoryRow | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [nutritionOpen, setNutritionOpen] = useState(true);
   useEffect(() => {
@@ -119,7 +106,6 @@ function ClientsDirectoryPage() {
   }, []);
 
   const lifecycle = search.lifecycle ?? "active";
-  const isActiveLifecycle = lifecycle === "active";
   const flags = useMemo(
     () => filtersFromSearch({ status: search.status, flags: search.flags }),
     [search.status, search.flags],
@@ -165,7 +151,7 @@ function ClientsDirectoryPage() {
   // list underneath (search, filters, page, scroll) never reloads.
   const router = useRouter();
   const rawSearch = useRouterState({ select: (st) => st.location.search as Record<string, unknown> });
-  const peekId = kind === "clients" && typeof rawSearch?.peek === "string" ? (rawSearch.peek as string) : null;
+  const peekId = kind !== "team" && typeof rawSearch?.peek === "string" ? (rawSearch.peek as string) : null;
   const pushedPeek = useRef(false);
   const goPeek = useCallback(
     (id: string | null, how: "push" | "replace") =>
@@ -210,12 +196,13 @@ function ClientsDirectoryPage() {
     if (!peekId) return null;
     const row = data?.rows.find((r) => r.id === peekId);
     const star = stars.list.find((s) => s.id === peekId);
+    const member = accounts?.rows.find((r) => r.client_id === peekId);
     return {
       id: peekId,
-      full_name: row?.full_name ?? star?.full_name ?? null,
-      profile_picture_url: row?.profile_picture_url ?? star?.profile_picture_url ?? null,
+      full_name: row?.full_name ?? member?.name ?? star?.full_name ?? null,
+      profile_picture_url: row?.profile_picture_url ?? member?.avatar_url ?? star?.profile_picture_url ?? null,
     };
-  }, [peekId, data?.rows, stars.list]);
+  }, [peekId, data?.rows, stars.list, accounts?.rows]);
   // Loaded once it's wanted, and kept mounted after, so closing slides out and reopening is instant.
   const [quickViewMounted, setQuickViewMounted] = useState(false);
   useEffect(() => {
@@ -265,7 +252,6 @@ function ClientsDirectoryPage() {
                 key={r.id}
                 r={r}
                 showCoach={showCoach}
-                onArchive={isAdmin && isActiveLifecycle ? setArchiveTarget : undefined}
                 onQuickView={openPeek}
                 onQuickViewIntent={() => void WorkoutQuickView.preload().catch(() => {})}
                 starred={stars.isStarred(r.id)}
@@ -311,7 +297,7 @@ function ClientsDirectoryPage() {
       <div {...swipe} data-no-swipe-back={kind === "clients" ? undefined : ""} className="min-h-[60vh]">
       {kind === "members" ? (
         <div className="space-y-3 p-3 sm:p-4 md:p-6">
-          <MembersDirectory />
+          <MembersDirectory onQuickView={openPeek} onQuickViewIntent={() => void WorkoutQuickView.preload().catch(() => {})} />
           {/* accounts waiting out their 30 days, with Restore */}
           <RecentlyDeletedRow />
         </div>
@@ -429,36 +415,6 @@ function ClientsDirectoryPage() {
         onCreated={() => qc.invalidateQueries({ queryKey: ["clients-directory"] })}
       />
 
-      <AlertDialog open={!!archiveTarget} onOpenChange={(o) => !o && setArchiveTarget(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Archive {archiveTarget?.full_name}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              The client will be hidden from the directory. You can restore them later from the Archive Manager.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              onClick={async () => {
-                if (!archiveTarget) return;
-                const t = toast.loading("Archiving…");
-                try {
-                  await archiveFn({ data: { clientId: archiveTarget.id, archived: true } });
-                  toast.success("Client archived", { id: t });
-                  setArchiveTarget(null);
-                  qc.invalidateQueries({ queryKey: ["clients-directory"] });
-                } catch (e: any) {
-                  toast.error(e?.message ?? "Failed to archive", { id: t });
-                }
-              }}
-            >
-              Archive
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </>
   );
 }

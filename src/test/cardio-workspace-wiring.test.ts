@@ -36,10 +36,9 @@ describe("Cardio is its own tab", () => {
     expect(read("src/components/program-ai/cleo-dock.tsx")).toMatch(/<CleoDockFrame dock=\{dock\}/);
   });
 
-  it("the Clients list's quick sheet shows cardio and sends edits to the tab (never edited live from a list)", () => {
-    const sheet = read("src/components/clients/client-quick-sheet.tsx");
-    expect(sheet).toMatch(/CardioQuickView/);
-    expect(sheet).not.toMatch(/CardioTargetsPanel/);
+  it("the account profile is the entry for cardio", () => {
+    expect(read("src/components/clients/quick-actions.tsx")).not.toContain("Assign Cardio");
+    expect(read("src/route-pages/_authenticated/admin/clients.$id.tsx")).toContain("<CardioWorkspace clientId={id} />");
   });
 });
 

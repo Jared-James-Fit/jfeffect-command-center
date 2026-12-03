@@ -242,7 +242,7 @@ describe("one way in", () => {
 
   it("every Download Training Report opens the picker, and the old one-request loader is gone", () => {
     expect(existsSync("src/lib/workouts/download-full-training-report.ts")).toBe(false);
-    for (const f of ["src/components/clients/quick-actions.tsx", "src/components/clients/client-training-tab.tsx", "src/components/workouts/WorkoutsExperience.tsx"]) {
+    for (const f of ["src/components/clients/client-training-tab.tsx", "src/components/workouts/WorkoutsExperience.tsx"]) {
       expect(readFileSync(f, "utf8")).toContain("<TrainingReportSheet");
     }
   });

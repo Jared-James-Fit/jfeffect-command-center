@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useState, type ReactElement } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { UserAvatar } from "@/components/user-avatar";
@@ -15,7 +15,6 @@ import { adminRemindAgreement } from "@/lib/coaching-agreement.functions";
 import type { DirectoryRow } from "@/lib/clients-directory.functions";
 import { format, parseISO, differenceInDays } from "date-fns";
 import { ClientMoreMenu } from "./quick-actions";
-import { ChangeServiceSheet } from "./change-service-sheet";
 import { ClientQuickSheet, type QuickPanelKind } from "./client-quick-sheet";
 import { AssignProgramDialog } from "./assign-program-dialog";
 import { useAuth } from "@/lib/auth";
@@ -167,15 +166,14 @@ function IconTip({ label, children }: { label: string; children: ReactElement })
 /**
  * One client in the Clients list: photo and name with the coach's star, one plain line of facts,
  * at most one status chip (the most important thing waiting on the coach, "+N" for the rest), the
- * program's dates and progress, then Open client, Client view (their app as they see it), the
+ * program's dates and progress, then Open profile, View as (their app as they see it), the
  * dumbbell (the workout quick view, a drawer over the list: their workout and a profile summary,
  * read-only, never leaving the page) and ⋯ (every other action, grouped).
  */
 export function ClientRow({
-  r, onArchive, showCoach = false, onQuickView, onQuickViewIntent, starred = false, onToggleStar,
+  r, showCoach = false, onQuickView, onQuickViewIntent, starred = false, onToggleStar, memberAccount,
 }: {
   r: DirectoryRow;
-  onArchive?: (r: DirectoryRow) => void;
   showCoach?: boolean;
   /** Opens the workout quick view on this client; without it the dumbbell opens client view on today's workout. */
   onQuickView?: (r: DirectoryRow) => void;
@@ -185,21 +183,23 @@ export function ClientRow({
   starred?: boolean;
   /** Star / unstar (absent: this login can't star). */
   onToggleStar?: () => void;
+  memberAccount?: { accountClass: string; nameAdornment?: ReactNode; statusAdornment?: ReactNode; menuItems?: ReactNode; canMessage: boolean; canView: boolean; readOnly: boolean; metaSuffix?: string };
 }) {
   const { primary, more } = rowStatusSummary(r);
-  const meta = rowMetaLine(r, { showCoach, primary });
+  const meta = [rowMetaLine(r, { showCoach, primary }), memberAccount?.metaSuffix].filter(Boolean).join(" · ");
   const { role, viewOnly } = useAuth();
   const isAdmin = role === "admin";
   const pov = useEnterClientPov();
+  const canView = pov.canPov && (memberAccount?.canView ?? true);
+  const readOnly = !!memberAccount?.readOnly;
   const enterPov = () => pov.enter(r.id, { fallbackName: r.full_name });
   // The workout quick view (a drawer over the list), or without one client view straight onto
   // today's workout as the client sees it. Only with a program to open.
-  const canOpenWorkout = r.service_kind !== "nutrition" && pov.canPov && !!(r.block_id || r.next_block_id);
-  const openWorkout = () => (onQuickView ? onQuickView(r) : pov.enter(r.id, { to: clientWorkoutHref(), fallbackName: r.full_name }));
+  const canOpenWorkout = r.service_kind !== "nutrition" && canView && !!(r.block_id || r.next_block_id);
+  const openWorkout = () => (onQuickView ? onQuickView(r) : pov.enter(r.id, { to: clientWorkoutHref(), fallbackName: r.full_name, ...(memberAccount ? { mode: "view" as const } : {}) }));
   const who = r.full_name ?? "the client";
   const [sheet, setSheet] = useState<QuickPanelKind | null>(null);
   const [assignOpen, setAssignOpen] = useState(false);
-  const [planOpen, setPlanOpen] = useState(false);
   const openAssign = () => setAssignOpen(true);
 
   return (
@@ -211,15 +211,19 @@ export function ClientRow({
         // tablets keep the stacked layout so nothing overlaps.
         "xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1.3fr)_auto] xl:items-center",
       )}
+      data-member-row={memberAccount?.accountClass}
     >
       {/* Identity: photo, name, one plain line of facts, and the coach's own star */}
       <div className="flex min-w-0 items-center gap-3">
         <UserAvatar src={r.profile_picture_url} name={r.full_name ?? "Client"} size={40} className="shrink-0" />
         <div className="min-w-0 flex-1">
-          <ClientNameLink clientId={r.id} className="block truncate text-[15px] font-semibold leading-snug hover:underline">
-            {r.full_name || "(no name)"}
-          </ClientNameLink>
-          {meta && <div className="truncate text-xs text-muted-foreground" data-row-meta>{meta}</div>}
+          <div className="flex min-w-0 items-center gap-1.5">
+            <ClientNameLink clientId={r.id} className="block min-w-0 truncate text-[15px] font-semibold leading-snug hover:underline">
+              {r.full_name || "(no name)"}
+            </ClientNameLink>
+            {memberAccount?.nameAdornment}
+          </div>
+          {meta && <div className="truncate text-xs text-muted-foreground" data-row-meta data-member-meta={memberAccount ? "" : undefined}>{meta}</div>}
         </div>
         {onToggleStar ? (
           <button
@@ -244,23 +248,24 @@ export function ClientRow({
       {/* The one status that needs the coach most, then "+N" for the rest */}
       {primary || more.length ? (
         <div className="-my-1.5 flex min-w-0 items-center gap-1.5" data-row-status>
-          {primary && <StatusChip r={r} s={primary} isAdmin={isAdmin} onAssign={openAssign} />}
-          {more.length > 0 && <MoreStatuses r={r} statuses={more} />}
+          {primary && (readOnly ? <span className={cn(CHIP, CHIP_TONE[primary.tone])}>{primary.label}</span> : <StatusChip r={r} s={primary} isAdmin={isAdmin} onAssign={openAssign} />)}
+          {more.length > 0 && !readOnly && <MoreStatuses r={r} statuses={more} />}
         </div>
+      ) : memberAccount?.statusAdornment ? (
+        <div className="-my-1 flex min-w-0 items-center gap-1.5" data-member-status>{memberAccount.statusAdornment}</div>
       ) : (
         <div className="hidden xl:block" aria-hidden />
       )}
 
       {/* Program: what's running, its dates and how far through */}
-      <ProgramSummary r={r} onSchedule={() => setSheet("program-view")} onAssign={openAssign} />
+      <ProgramSummary r={r} onSchedule={() => setSheet("program-view")} onAssign={openAssign} readOnly={readOnly} />
 
-      {/* Open client is the way in; Client view shows their app as they see it; the dumbbell is the
-          workout quick view (today's session, a drawer over the list); everything else is in ⋯ */}
+      {/* Universal account entry points; keep the workout quick view one tap away. */}
       <div className="flex items-center justify-end gap-1.5 max-xl:w-full" data-row-actions>
         <Button asChild variant="secondary" size="sm" className="h-10 min-w-0 flex-1 px-2.5 font-semibold sm:min-w-[7rem] xl:flex-none">
-          <ClientNameLink clientId={r.id}>Open client</ClientNameLink>
+          <ClientNameLink clientId={r.id}>Open profile</ClientNameLink>
         </Button>
-        {pov.canPov && (
+        {canView && (
           <Button
             variant="outline"
             size="sm"
@@ -269,9 +274,10 @@ export function ClientRow({
             onClick={enterPov}
             aria-label={`See ${r.full_name ?? "the client"}'s app as they see it`}
             data-client-view
+            data-member-view-as={memberAccount ? "" : undefined}
           >
             {pov.busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
-            Client view
+            View as
           </Button>
         )}
         {canOpenWorkout && (
@@ -292,23 +298,22 @@ export function ClientRow({
             </Button>
           </IconTip>
         )}
-        <ClientMoreMenu
+        {!readOnly && <ClientMoreMenu
           r={r}
-          onArchive={onArchive}
           onAssignProgram={openAssign}
-          onOpenPanel={setSheet}
-          onChangePlan={isAdmin && !viewOnly ? () => setPlanOpen(true) : undefined}
+          showMessage={!viewOnly && (memberAccount?.canMessage ?? !["Archived", "Deactivated", "Deleted"].includes(r.client_status ?? ""))}
+          extraItems={memberAccount?.menuItems}
           trigger={
-            <Button variant="ghost" size="icon" className="h-10 w-10 shrink-0" aria-label="More client actions">
+            <Button variant="ghost" size="icon" className="h-10 w-10 shrink-0" aria-label="More account actions">
               <MoreHorizontal className="h-4 w-4" />
             </Button>
           }
-        />
+        />}
       </div>
 
-      <ClientQuickSheet kind={sheet} clientId={r.id} clientName={r.full_name} onClose={() => setSheet(null)} />
+      {!readOnly && <><ClientQuickSheet kind={sheet} clientId={r.id} clientName={r.full_name} onClose={() => setSheet(null)} />
       <AssignProgramDialog open={assignOpen} onOpenChange={setAssignOpen} clientId={r.id} clientName={r.full_name} />
-      {isAdmin && !viewOnly && planOpen && <ChangeServiceSheet clientId={r.id} clientName={r.full_name} open={planOpen} onOpenChange={setPlanOpen} />}
+      </>}
     </li>
   );
 }
@@ -370,7 +375,7 @@ function MoreStatuses({ r, statuses }: { r: DirectoryRow; statuses: RowStatus[] 
 
 /* ---------- Program ---------- */
 
-function ProgramSummary({ r, onSchedule, onAssign }: { r: DirectoryRow; onSchedule: () => void; onAssign: () => void }) {
+function ProgramSummary({ r, onSchedule, onAssign, readOnly = false }: { r: DirectoryRow; onSchedule: () => void; onAssign: () => void; readOnly?: boolean }) {
   const hasProgram = !!r.block_id;
   const prog = blockProgress(r.block_start, r.block_end);
   const range = fmtRange(r.block_start, r.block_end);
@@ -386,7 +391,8 @@ function ProgramSummary({ r, onSchedule, onAssign }: { r: DirectoryRow; onSchedu
           <button
             type="button"
             onClick={onSchedule}
-            className="block w-full truncate text-left text-[13px] font-medium hover:underline"
+            disabled={readOnly}
+            className={cn("block w-full truncate text-left text-[13px] font-medium", !readOnly && "hover:underline")}
             aria-label={`Open ${r.full_name ?? "the client"}'s training schedule`}
           >
             {r.block_name ?? "Program"}
@@ -395,7 +401,7 @@ function ProgramSummary({ r, onSchedule, onAssign }: { r: DirectoryRow; onSchedu
           {(range || end) && (
             <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
               <span className="min-w-0 truncate">{range}</span>
-              {end?.needsNext ? (
+              {end?.needsNext && !readOnly ? (
                 // Ending (or ended) with nothing after it: said where the dates are, with the fix one tap away.
                 <button
                   type="button"

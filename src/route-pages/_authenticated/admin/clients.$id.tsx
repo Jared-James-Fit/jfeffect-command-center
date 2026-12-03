@@ -28,7 +28,7 @@ import { ClientScheduleSheet } from "@/components/messages/booking-invite";
 import { PtSessionDialog } from "@/components/pt-session-dialog";
 import { toast } from "sonner";
 import { useServerFn } from "@tanstack/react-start";
-import { inviteClient, deleteClient, getSetupLink, getPasswordResetLink, sendPasswordReset, setNeedsAdminHelp, setClientPassword } from "@/lib/clients.functions";
+import { archiveClient, inviteClient, deleteClient, getSetupLink, getPasswordResetLink, sendPasswordReset, setNeedsAdminHelp, setClientPassword } from "@/lib/clients.functions";
 import { sendAuthLinkBySms } from "@/lib/sms-links.functions";
 import { ClientLifecycleBanner, ClientLifecycleSheet } from "@/components/account/account-lifecycle";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -232,6 +232,8 @@ export function ClientProfileWorkspace({
   // The server row the form's untouched fields came from (client-profile-form.ts).
   const baseRef = useRef<any>(null);
   const [base, setBase] = useState<any>(null);
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [archiving, setArchiving] = useState(false);
   const [deleteStep, setDeleteStep] = useState<0 | 1 | 2>(0);
   const [priceCardOpen, setPriceCardOpen] = useState(false);
   const [bookingLinkOpen, setBookingLinkOpen] = useState(false);
@@ -239,6 +241,7 @@ export function ClientProfileWorkspace({
   // Schedule's "Pick the time yourself": the booking dialog on the type (and length) picked there.
   const [quickBookCard, setQuickBookCard] = useState<any>(null);
   const [checkInResponseOpen, setCheckInResponseOpen] = useState(false);
+  const archiveFn = useServerFn(archiveClient);
   const inviteFn = useServerFn(inviteClient);
   const deleteFn = useServerFn(deleteClient);
   const getSetupLinkFn = useServerFn(getSetupLink);
@@ -367,10 +370,28 @@ export function ClientProfileWorkspace({
   };
 
   const archive = async () => {
-    const { error } = await supabase.from("clients").update({ archived: !form.archived, status: !form.archived ? "Archived" : "Active" }).eq("id", id);
-    if (error) return toast.error(error.message);
-    toast.success(form.archived ? "Restored" : "Archived");
-    if (embedded) onClose?.(); else navigate({ to: "/admin/clients" });
+    if (archiving) return;
+    setArchiving(true);
+    try {
+      if (isAdminLogin) {
+        await archiveFn({ data: { clientId: id, archived: !form.archived } });
+      } else {
+        const { error } = await supabase.from("clients")
+          .update({ archived: !form.archived, status: !form.archived ? "Archived" : "Active" })
+          .eq("id", id).select("id").single();
+        if (error) throw error;
+      }
+      toast.success(form.archived ? "Restored" : "Archived");
+      setArchiveOpen(false);
+      void qc.invalidateQueries({ queryKey: ["client", id] });
+      void qc.invalidateQueries({ queryKey: ["clients-directory"] });
+      void qc.invalidateQueries({ queryKey: ["admin-account-directory"] });
+      if (embedded) onClose?.(); else navigate({ to: "/admin/clients" });
+    } catch (error: any) {
+      toast.error(error.message ?? "Could not update the account");
+    } finally {
+      setArchiving(false);
+    }
   };
 
   // Each handler throws after its toast, so the button shows it failed instead of
@@ -594,7 +615,7 @@ export function ClientProfileWorkspace({
         {isAdminLogin && (
           <DropdownMenuItem onSelect={() => setAccessLogOpen(true)}><History className="mr-2 h-4 w-4" />Account access log</DropdownMenuItem>
         )}
-        <DropdownMenuItem onSelect={archive}><Archive className="mr-2 h-4 w-4" />{form.archived ? "Restore" : "Archive"}</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => setArchiveOpen(true)}><Archive className="mr-2 h-4 w-4" />{form.archived ? "Restore" : "Archive"}</DropdownMenuItem>
         <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setDeleteStep(1)}>
           <Trash2 className="mr-2 h-4 w-4" />Delete client
         </DropdownMenuItem>
@@ -766,9 +787,8 @@ export function ClientProfileWorkspace({
                 </Select>
                 <p className="mt-1 text-xs text-muted-foreground">{clientAccountLabel(form).hint}</p>
               </div>
-              {/* What a client owes comes from their sales (Billing); the only
-                  thing set here is that they don't pay at all, the same switch
-                  as the Clients list's ⋯ "No payment needed". */}
+              {/* What a client owes comes from their sales in Billing. This
+                  switch marks the account as complimentary. */}
               <div>
                 <Label>Payment</Label>
                 <label htmlFor="payment-exempt" className="flex min-h-[44px] cursor-pointer items-center justify-between gap-3 rounded-lg border border-border px-3">
@@ -1339,6 +1359,23 @@ export function ClientProfileWorkspace({
           </div>
         </div>
       )}
+
+      <AlertDialog open={archiveOpen} onOpenChange={(open) => !archiving && setArchiveOpen(open)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{form.archived ? "Restore" : "Archive"} {form.full_name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {form.archived ? "This account will return to the active directory." : "This account will move to the archive. You can restore it later."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={archiving}>Cancel</AlertDialogCancel>
+            <AlertDialogAction disabled={archiving} onClick={(event) => { event.preventDefault(); void archive(); }}>
+              {form.archived ? "Restore" : "Archive"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={deleteStep > 0} onOpenChange={(o) => !o && setDeleteStep(0)}>
         <AlertDialogContent>

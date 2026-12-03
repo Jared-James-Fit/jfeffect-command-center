@@ -9,14 +9,7 @@ import { AssignProgramDialog } from "./assign-program-dialog";
 const AssignedProgramsCard = lazyWithRetry(() =>
   import("@/components/assigned-programs-card").then((m) => ({ default: m.AssignedProgramsCard })),
 );
-const NutritionTargetsPanel = lazyWithRetry(() =>
-  import("@/components/nutrition-targets-panel").then((m) => ({ default: m.NutritionTargetsPanel })),
-);
-const CardioQuickView = lazyWithRetry(() =>
-  import("@/components/cardio/cardio-workspace").then((m) => ({ default: m.CardioQuickView })),
-);
-
-export type QuickPanelKind = "program-view" | "nutrition" | "cardio";
+export type QuickPanelKind = "program-view";
 
 type Props = {
   kind: QuickPanelKind | null;
@@ -25,28 +18,16 @@ type Props = {
   onClose: () => void;
 };
 
-// The title says what it is; the line under it is just whose it is.
-const TITLES: Record<QuickPanelKind, { title: string; description: string }> = {
-  "program-view": { title: "Training schedule", description: "What's live and what's next." },
-  nutrition: { title: "Nutrition", description: "Their nutrition targets." },
-  cardio: { title: "Cardio", description: "Their cardio plan." },
-};
-
 export function ClientQuickSheet({ kind, clientId, clientName, onClose }: Props) {
   const open = !!kind;
-  const meta = kind ? TITLES[kind] : null;
 
   return (
     <Sheet open={open} onOpenChange={(v) => { if (!v) onClose(); }}>
       <SheetContent side="right" className="w-full sm:max-w-2xl overflow-y-auto">
-        {meta && (
-          <SheetHeader>
-            <SheetTitle>{meta.title}</SheetTitle>
-            <SheetDescription>
-              {clientName ?? meta.description}
-            </SheetDescription>
-          </SheetHeader>
-        )}
+        <SheetHeader>
+          <SheetTitle>Training schedule</SheetTitle>
+          <SheetDescription>{clientName ?? "What's live and what's next."}</SheetDescription>
+        </SheetHeader>
         <div className="mt-4">
           <Suspense
             fallback={
@@ -56,8 +37,6 @@ export function ClientQuickSheet({ kind, clientId, clientName, onClose }: Props)
             }
           >
             {kind === "program-view" && <AssignedProgramsCard clientId={clientId} mode="admin" />}
-            {kind === "nutrition" && <NutritionTargetsPanel clientId={clientId} />}
-            {kind === "cardio" && <CardioQuickView clientId={clientId} />}
           </Suspense>
         </div>
       </SheetContent>
