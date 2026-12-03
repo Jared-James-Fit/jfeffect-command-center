@@ -262,30 +262,9 @@ export function ClientRow({
       )}
 
       {/* Program: what's running, its dates and how far through */}
-      <div className="min-w-0 space-y-1.5">
-        <ProgramSummary r={r} onSchedule={() => setSheet("program-view")} onAssign={openAssign} readOnly={readOnly} />
-        {canOpenWorkout && (
-          <IconTip label={onQuickView ? "Workout quick view" : "Today's workout, as they see it"}>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 w-fit justify-start gap-1.5 px-2 text-xs"
-              disabled={!onQuickView && pov.busy}
-              onClick={openWorkout}
-              onPointerEnter={onQuickViewIntent}
-              onFocus={onQuickViewIntent}
-              aria-label={onQuickView ? `Quick view: ${who}'s workout` : `Open ${who}'s workout for today, as they see it`}
-              aria-haspopup={onQuickView ? "dialog" : undefined}
-              data-row-workout
-            >
-              <Dumbbell className="h-4 w-4" aria-hidden />
-              Today’s workout
-            </Button>
-          </IconTip>
-        )}
-      </div>
+      <ProgramSummary r={r} onSchedule={() => setSheet("program-view")} onAssign={openAssign} readOnly={readOnly} />
 
-      {/* Universal account entry points; workout quick view belongs with the program. */}
+      {/* Universal account entry points; keep the workout quick view one tap away. */}
       <div className="flex items-center justify-end gap-1.5 max-xl:w-full" data-row-actions>
         <Button asChild variant="secondary" size="sm" className="h-10 min-w-0 flex-1 px-2.5 font-semibold sm:min-w-[7rem] xl:flex-none">
           <ClientNameLink clientId={r.id}>Open profile</ClientNameLink>
@@ -304,6 +283,24 @@ export function ClientRow({
             {pov.busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
             View as
           </Button>
+        )}
+        {canOpenWorkout && (
+          <IconTip label={onQuickView ? "Workout quick view" : "Today's workout, as they see it"}>
+            <Button
+              variant="outline"
+              size="icon"
+              className="h-10 w-10 shrink-0"
+              disabled={!onQuickView && pov.busy}
+              onClick={openWorkout}
+              onPointerEnter={onQuickViewIntent}
+              onFocus={onQuickViewIntent}
+              aria-label={onQuickView ? `Quick view: ${who}'s workout` : `Open ${who}'s workout for today, as they see it`}
+              aria-haspopup={onQuickView ? "dialog" : undefined}
+              data-row-workout
+            >
+              <Dumbbell className="h-4 w-4" aria-hidden />
+            </Button>
+          </IconTip>
         )}
         {canMessage && (
           <IconTip label="Message">
