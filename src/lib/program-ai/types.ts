@@ -86,6 +86,9 @@ export type BlockSnap = {
   raw?: Record<string, unknown>;
   /** "Block type: Hypertrophy; purpose: …" (block-types.ts), read from its metadata. */
   typeLine?: string | null;
+  trainingFocus?: string | null;
+  blockType?: string | null;
+  updatedAt?: string | null;
 };
 
 export type ProgramSnapshot = {
@@ -150,6 +153,7 @@ export type ResolvedChange = {
   issues: Issue[];
   /** Workouts it changes, in program order. */
   days: DayDiff[];
+  blockChanges?: Array<{ref:string; before:{name:string;focus:string|null;type:string|null}; after:{name:string;focus:string|null;type:string|null}}>;
   schedule?: { before: string[]; after: string[] | null; redate: boolean } | null;
   /** Can it be applied (no errors and something to change)? */
   ok: boolean;

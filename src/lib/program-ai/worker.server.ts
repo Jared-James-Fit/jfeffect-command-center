@@ -394,16 +394,19 @@ export async function runProgramAiEdit(admin: Db, editId: string | null): Promis
     const refs: Record<string, string> = {};
     const index = refIndex(snap);
     for (const c of merged.changes)
-      for (const op of c.ops as any[]) for (const ref of [...(op.rows ?? []), ...(op.days ?? []), ...(op.weeks ?? [])]) {
+      for (const op of c.ops as any[]) for (const ref of [...(op.rows ?? []), ...(op.days ?? []), ...(op.weeks ?? []), ...(op.blocks ?? [])]) {
         const hit = index.get(String(ref));
         if (hit) refs[String(ref)] = hit.id;
       }
     const bases: Record<string, unknown> = {};
-    for (const b of buildPlan(snap, merged.changes, ctx).plan.day_bases) bases[b.id] = b;
+    const plan = buildPlan(snap, merged.changes, ctx).plan;
+    for (const b of plan.day_bases) bases[b.id] = b;
+    const blockBases = Object.fromEntries(snap.blocks.map(b=>[b.id,{name:b.name,focus:b.trainingFocus??null,type:b.blockType??null}]));
     const result = {
       version: 1,
       refs,
       bases,
+      blockBases,
       prompt_version: EDIT_PROMPT_VERSION,
       intent: reply.intent,
       answer: reply.answer,

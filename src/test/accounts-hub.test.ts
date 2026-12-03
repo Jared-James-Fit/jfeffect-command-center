@@ -107,7 +107,7 @@ describe("Clients page: every account in one place", () => {
     expect(page).toContain('kind:          fallback(z.enum(["clients","members","team"]),');
     expect(page).toContain('const kind: AccountKind = isAdmin ? search.kind ?? "clients" : "clients";');
     expect(page).toContain("<AccountsSwitcher");
-    expect(page).toContain("<MembersDirectory />");
+    expect(page).toContain("<MembersDirectory onQuickView={openPeek}");
     expect(page).toContain("<StaffPage embedded />");
   });
 
@@ -172,5 +172,21 @@ describe("Clients page: every account in one place", () => {
     const toggle = read("src/components/pov-quick-toggle.tsx");
     expect(toggle).toContain("`Viewing as ${povLabel(pov.persona)}`");
     expect(toggle).toContain('const back = splitHref(getPovFlag().returnTo ?? "/admin");');
+  });
+});
+
+describe("member directory reuses the client row", () => {
+  it("reads actual training records in batches and reuses the existing row, menus and quick view", () => {
+    const dir = read("src/components/members/members-directory.tsx");
+    expect(dir).toContain("listMemberTrainingFn");
+    expect(dir).toContain("<ClientRow");
+    expect(dir).toContain("memberDirectoryRow(r, training)");
+    expect(dir).toContain("onQuickView={onQuickView}");
+    expect(dir).toContain("<MemberMenuItems");
+    const fn = read("src/lib/accounts/account-directory.functions.ts");
+    expect(fn).toContain("assertAdminView(context as any)");
+    expect(fn).toContain('db.from("pl_blocks")');
+    expect(fn).toContain('db.from("submission_reviews")');
+    expect(read("src/components/clients/quick-actions.tsx")).toContain('!memberAccount && (r.payment_state');
   });
 });

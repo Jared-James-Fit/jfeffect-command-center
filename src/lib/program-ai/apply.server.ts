@@ -59,7 +59,7 @@ export function refsStillMatch(snap: ProgramSnapshot, changes: EditChange[], saw
   const now = refIndex(snap);
   for (const c of changes)
     for (const op of c.ops as any[])
-      for (const ref of [...(op.rows ?? []), ...(op.days ?? []), ...(op.weeks ?? [])]) {
+      for (const ref of [...(op.rows ?? []), ...(op.days ?? []), ...(op.weeks ?? []), ...(op.blocks ?? [])]) {
         const was = saw[String(ref)];
         if (!was || now.get(String(ref))?.id !== was) return false;
       }
@@ -101,6 +101,9 @@ async function applyClient(actor: Actor, edit: any, accepted: EditChange[]): Pro
   for (const b of built.plan.day_bases) {
     const was = saw[b.id];
     if (!was || was.day !== b.day || was.rows !== b.rows || was.rows_max !== b.rows_max) throw new Error(STALE);
+  }
+  for (const b of built.plan.block_updates ?? []) {
+    if (stable(edit.result?.blockBases?.[b.id]) !== stable(b.before)) throw new Error(STALE);
   }
   if (hiddenDraft && built.schedule) throw new Error("Change committed training days only from the assigned program or client schedule. This draft is not assigned.");
   if (draftJob) {
@@ -225,6 +228,10 @@ export async function verifyClient(sb: Db, plan: ReturnType<typeof buildPlan>["p
       else checked++;
     }
   }
+  await verifyTable("pl_blocks", (plan.block_updates ?? []).map(({ id, after }) => ({
+    id,
+    patch: { name: after.name, training_focus: after.focus, block_type: after.type },
+  })), [], []);
   await verifyTable("pl_exercise_rows", plan.row_updates, plan.row_inserts, plan.row_deletes);
   await verifyTable("pl_days", plan.day_updates, plan.day_inserts, plan.day_deletes);
   return { ok: problems.length === 0 && checked > 0, checked, problems };

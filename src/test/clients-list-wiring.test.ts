@@ -30,8 +30,8 @@ describe("statuses explain themselves on a tap", () => {
   });
 
   it("says the facts (coaching type, coach, last seen) in one plain line, never as chips to tap", () => {
-    expect(row).toContain("const meta = rowMetaLine(r, { showCoach, primary });");
-    expect(row).toContain("data-row-meta>{meta}</div>");
+    expect(row).toContain("rowMetaLine(r, { showCoach, primary })");
+    expect(row).toMatch(/data-row-meta[^>]*>\{meta\}<\/div>/);
     // The old fact pills and their explanations are gone.
     for (const title of ["Coaching type", "Assigned coach", "Calendar sync", "Block dates", "Time left in the block", "Block progress", "Next block queued"]) {
       expect(row).not.toContain(`title="${title}"`);

@@ -721,6 +721,7 @@ export function ChangeCard({ change, checked, disabled, onChange, faded, default
   const groups = useMemo(() => groupDays(change.days), [change.days]);
   const minutes = change.days.filter((d) => d.minutesBefore != null && d.minutesAfter != null && d.minutesBefore !== d.minutesAfter);
   const summary = [
+    change.blockChanges?.length ? `${change.blockChanges.length} block${change.blockChanges.length === 1 ? "" : "s"}` : null,
     change.touched.workouts ? `${change.touched.workouts} workout${change.touched.workouts === 1 ? "" : "s"}` : null,
     change.touched.weeks.length ? (change.touched.weeks.length > 2 ? `${change.touched.weeks[0]}–${change.touched.weeks[change.touched.weeks.length - 1].replace("Week ", "")}` : change.touched.weeks.join(", ")) : null,
     change.schedule ? "Schedule" : null,
@@ -757,16 +758,17 @@ export function ChangeCard({ change, checked, disabled, onChange, faded, default
               <span>{w.text}</span>
             </p>
           ))}
-          {(change.days.length > 0 || change.schedule) && (
+          {(change.days.length > 0 || change.blockChanges?.length || change.schedule) ? (
             <button type="button" onClick={() => setOpen((v) => !v)} className="flex min-h-9 items-center gap-1 text-sm font-medium" aria-expanded={open}>
               <ChevronDown className={cn("h-4 w-4 transition", open && "rotate-180")} /> {open ? "Hide" : "See"} exact changes
               {minutes.length > 0 && !open && <span className="font-normal text-muted-foreground"> · {minuteRange(minutes)}</span>}
             </button>
-          )}
+          ) : null}
         </div>
       </div>
       {open && (
         <div className="space-y-3 border-t border-border px-3 py-3">
+          {change.blockChanges?.map(b => <div key={b.ref} className="space-y-1 text-sm"><p className="font-medium">{b.ref} · Phase metadata</p>{b.before.name !== b.after.name && <p><span className="text-muted-foreground line-through">{b.before.name}</span> → {b.after.name}</p>}{b.before.type !== b.after.type && <p className="text-muted-foreground">Type: {b.before.type?.replaceAll("_"," ") || "not set"} → {b.after.type?.replaceAll("_"," ") || "not set"}</p>}{b.before.focus !== b.after.focus && <p className="text-muted-foreground">Objective: {b.before.focus || "not set"} → {b.after.focus || "not set"}</p>}</div>)}
           {change.schedule && (
             <div className="text-sm">
               <p className="font-medium">Schedule</p>
