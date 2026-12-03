@@ -58,7 +58,8 @@ import { cn } from "@/lib/utils";
 import { PrepOverview } from "./prep/prep-overview";
 import { GameplanSection } from "./prep/gameplan-section";
 import { TimelineSection } from "./prep/timeline-section";
-import { ChecklistSection } from "./prep/checklist-section";
+import { ChecklistSection, applyChecklistChanges } from "./prep/checklist-section";
+import { readinessOf } from "@/lib/competition/prep-checklist";
 import { HandlingOpportunities } from "./prep/handling-opportunities";
 import { HandlingInviteSheet } from "./prep/handling-sheets";
 import { RecapCard } from "./prep/recap-card";
@@ -483,11 +484,28 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
       ) : null}
       {section === "checklist" && sel.prep ? (
         <ChecklistSection
+          key={comp.id}
+          competitionId={comp.id}
           items={sel.prep.checklist}
           readiness={sel.prep.readiness}
           today={sel.prep.today}
           who="coach"
-          onTick={(key, state) => prepRun.mutate(() => tickChecklist({ data: { competitionId: comp.id, key, state } }))}
+          onTick={async (key, state) => {
+            await tickChecklist({ data: { competitionId: comp.id, key, state } });
+            const prefix = ["competition-workspace", clientId];
+            await qc.cancelQueries({ queryKey: prefix });
+            type WorkspaceData = Awaited<ReturnType<typeof read>>;
+            qc.setQueriesData<WorkspaceData>({ queryKey: prefix }, (old: WorkspaceData | undefined) => {
+              if (!old?.selected?.prep || old.selected.competition?.id !== comp.id) return old;
+              const prep = old.selected.prep;
+              const checklist = applyChecklistChanges(prep.checklist, [{ key, state }]);
+              return { ...old, selected: { ...old.selected, prep: { ...prep, checklist, readiness: readinessOf(checklist, prep.today) } } };
+            });
+            // The confirmed cache is already updated; don't block the next tap on a full reload.
+            void qc.invalidateQueries({ queryKey: prefix });
+            void qc.invalidateQueries({ queryKey: planEventsKey(clientId) });
+            void qc.invalidateQueries({ queryKey: ["my-meet", comp.id] });
+          }}
         />
       ) : null}
       {section === "preparation" ? (
