@@ -532,6 +532,9 @@ const CompleteInput = z.intersection(
     sessionRating: z.number().int().min(1).max(5).nullable().optional(),
     notes: z.string().nullable().optional(),
     confirmedMissingLogs: z.boolean().optional(),
+    preserveCompleted: z.boolean().optional(),
+    requireSavedReview: z.boolean().optional(),
+    expectedClientId: z.string().uuid().optional(),
     actualDurationMin: z.number().int().nonnegative().nullable().optional(),
     sessionElapsedSeconds: z.number().int().nonnegative().nullable().optional(),
     sessionWeightTotal: z.number().nullable().optional(),
@@ -558,20 +561,26 @@ export const completeWorkout = createServerFn({ method: "POST" })
     // 3) UPSERT completion with computed fields.
     if (data.kind === "client") {
       const { clientId, usedOverride } = await resolveScopedClientId(supabase, userId, (data as any).actAsClientId);
+      if (data.expectedClientId && data.expectedClientId !== clientId) {
+        throw new Error("Sign in to the original account to finish this workout");
+      }
       const writer = await getWriter(usedOverride, supabase);
       const scheduledWorkoutId = (data as any).scheduledWorkoutId ?? null;
       if (usedOverride) await assertWorkoutOwnedBy(clientId, data.dayId, scheduledWorkoutId);
-      const { data: existing } = await scopeCompletion(
+      const lookup = () => scopeCompletion(
         writer.from("pl_day_completions").select("id, started_at, completed_at, last_activity_at"),
         clientId,
         data.dayId,
         scheduledWorkoutId,
       ).maybeSingle();
+      const { data: existing, error: lookupError } = await lookup();
+      if (lookupError) throw lookupError;
 
       // Already completed → apply edits (notes / rating / duration) in place
       // rather than silently no-op. Stats (elapsed, logged_sets_count, etc.)
       // are preserved from the original completion.
       if (existing?.completed_at) {
+        if (data.preserveCompleted) return { id: existing.id, alreadyCompleted: true };
         const patch: {
           client_notes?: string | null;
           session_rating?: number | null;
@@ -601,6 +610,13 @@ export const completeWorkout = createServerFn({ method: "POST" })
         return { id: existing.id, alreadyCompleted: true, edited: hasEdits };
       }
 
+      if (data.requireSavedReview) {
+        if (!existing) return { waitingForReview: true };
+        const { data: review, error } = await writer.from("pl_workout_feedback")
+          .select("id").eq("completion_id", existing.id).or("review_submitted_at.not.is.null,review_last_edited_at.not.is.null").maybeSingle();
+        if (error) throw error;
+        if (!review) return { waitingForReview: true };
+      }
       const startedAt = existing?.started_at ?? nowIso;
       // Pull saved row results for completeness.
       const rowIds = data.requiredRows.map((r) => r.rowId);
@@ -611,7 +627,7 @@ export const completeWorkout = createServerFn({ method: "POST" })
             let q = writer
               .from("pl_row_results")
               .select(
-                "row_id, set_index, actual_reps, actual_load_lb, actual_load_kg, actual_rpe, actual_rir, completed_duration_seconds, completed_at",
+                "row_id, set_index, actual_reps, actual_load_lb, actual_load_kg, actual_rpe, actual_rir, completed_duration_seconds, completed_at, is_working_set",
               )
               .in("row_id", rowIds);
             if (scheduledWorkoutId) {
@@ -622,7 +638,8 @@ export const completeWorkout = createServerFn({ method: "POST" })
             return q;
           })()
         : null;
-      const { data: setRows } = setsQ ? await setsQ : { data: [] as any[] };
+      const { data: setRows, error: setsError } = setsQ ? await setsQ : { data: [], error: null };
+      if (setsError) throw setsError;
 
       const sets: LoggedSetSpec[] = (setRows ?? []).map((s: any) => ({
         rowId: s.row_id,
@@ -633,6 +650,7 @@ export const completeWorkout = createServerFn({ method: "POST" })
         rpe: s.actual_rpe,
         rir: s.actual_rir,
         completedDurationSeconds: s.completed_duration_seconds,
+        isWorkingSet: s.is_working_set,
       }));
       const required: RequiredRowSpec[] = data.requiredRows;
       const summary = summarizeCompleteness(required, sets);
@@ -691,23 +709,31 @@ export const completeWorkout = createServerFn({ method: "POST" })
           clockSeconds: data.sessionElapsedSeconds ?? null,
           setTimes: (setRows ?? []).map((r: any) => r.completed_at),
         });
-      if (existing?.id) {
+      const finishExisting = async (id: string) => {
         const { data: row, error } = await writer
           .from("pl_day_completions")
           .update(update)
-          .eq("id", existing.id)
+          .eq("id", id)
+          .is("completed_at", null)
           .select("id")
-          .single();
+          .maybeSingle();
         if (error) throw error;
+        if (!row) return { id, alreadyCompleted: true };
         await durationRead(row.id);
         return { id: row.id, summary };
-      }
+      };
+      if (existing?.id) return finishExisting(existing.id);
       if (scheduledWorkoutId) update.scheduled_workout_id = scheduledWorkoutId;
       const { data: row, error } = await writer
         .from("pl_day_completions")
         .insert(update)
         .select("id")
         .single();
+      if (error?.code === "23505") {
+        const winner = await lookup();
+        if (winner.error) throw winner.error;
+        if (winner.data) return finishExisting(winner.data.id);
+      }
       if (error) throw error;
       await durationRead(row.id);
       return { id: row.id, summary };
@@ -715,14 +741,17 @@ export const completeWorkout = createServerFn({ method: "POST" })
 
     // member
     await assertOwnsEnrollment(supabase, data.enrollmentId);
-    const { data: existing } = await supabase
+    const lookup = () => supabase
       .from("member_workout_completions")
       .select("id, started_at, completed_at, last_activity_at")
       .eq("enrollment_id", data.enrollmentId)
       .eq("week_index", data.weekIndex)
       .eq("day_index", data.dayIndex)
       .maybeSingle();
+    const { data: existing, error: lookupError } = await lookup();
+    if (lookupError) throw lookupError;
     if (existing?.completed_at) {
+      if (data.preserveCompleted) return { id: existing.id, alreadyCompleted: true };
       const patch: {
         client_notes?: string | null;
         notes?: string | null;
@@ -743,21 +772,29 @@ export const completeWorkout = createServerFn({ method: "POST" })
       }
       return { id: existing.id, alreadyCompleted: true, edited: hasEdits };
     }
+    if (data.requireSavedReview) {
+      const { data: review, error } = await supabase.from("member_workout_reviews")
+        .select("id").eq("enrollment_id", data.enrollmentId).eq("week_index", data.weekIndex)
+        .eq("day_index", data.dayIndex).or("review_submitted_at.not.is.null,review_last_edited_at.not.is.null").maybeSingle();
+      if (error) throw error;
+      if (!review) return { waitingForReview: true };
+    }
     const startedAt = existing?.started_at ?? nowIso;
 
     // Required rows use rowId === exerciseIndex stringified for member kind.
     const exerciseIndexes = data.requiredRows
       .map((r) => Number(r.rowId))
       .filter((n) => Number.isFinite(n));
-    const { data: setRows } = exerciseIndexes.length
+    const { data: setRows, error: setsError } = exerciseIndexes.length
       ? await supabase
           .from("member_set_logs")
-          .select("exercise_index, set_index, reps, load_lb, load_kg, rpe, rir, completed_duration_seconds")
+          .select("exercise_index, set_index, reps, load_lb, load_kg, rpe, rir, completed_duration_seconds, is_working_set")
           .eq("enrollment_id", data.enrollmentId)
           .eq("week_index", data.weekIndex)
           .eq("day_index", data.dayIndex)
           .in("exercise_index", exerciseIndexes)
-      : { data: [] as any[] };
+      : { data: [], error: null };
+    if (setsError) throw setsError;
 
     const sets: LoggedSetSpec[] = (setRows ?? []).map((s: any) => ({
       rowId: String(s.exercise_index),
@@ -768,6 +805,7 @@ export const completeWorkout = createServerFn({ method: "POST" })
       rpe: s.rpe,
       rir: s.rir,
       completedDurationSeconds: s.completed_duration_seconds,
+      isWorkingSet: s.is_working_set,
     }));
     const summary = summarizeCompleteness(data.requiredRows, sets);
 
@@ -781,7 +819,7 @@ export const completeWorkout = createServerFn({ method: "POST" })
         : computeElapsedSeconds(startedAt, nowIso);
     const active = computeActiveSeconds(startedAt, nowIso, data.activityTimestamps ?? []);
 
-    const update: Record<string, any> = {
+    const update = {
       enrollment_id: data.enrollmentId,
       week_index: data.weekIndex,
       day_index: data.dayIndex,
@@ -805,11 +843,28 @@ export const completeWorkout = createServerFn({ method: "POST" })
       logging_quality: summary.loggingQuality,
       completed_with_missing_logs: summary.completedWithMissingLogs,
     };
+    const finishExisting = async (id: string) => {
+      const { data: row, error } = await supabase
+        .from("member_workout_completions")
+        .update(update)
+        .eq("id", id)
+        .is("completed_at", null)
+        .select("id")
+        .maybeSingle();
+      if (error) throw error;
+      return row ? { id: row.id, summary } : { id, alreadyCompleted: true };
+    };
+    if (existing?.id) return finishExisting(existing.id);
     const { data: row, error } = await supabase
       .from("member_workout_completions")
-      .upsert(update, { onConflict: "enrollment_id,week_index,day_index" })
+      .insert(update)
       .select("id")
       .single();
+    if (error?.code === "23505") {
+      const winner = await lookup();
+      if (winner.error) throw winner.error;
+      if (winner.data) return finishExisting(winner.data.id);
+    }
     if (error) throw error;
     return { id: row.id, summary };
   });
@@ -891,7 +946,7 @@ export const syncFinishedWorkout = createServerFn({ method: "POST" })
 
       const { data: rows, error: rowsErr } = await writer
         .from("pl_exercise_rows")
-        .select("id, sets, tracking_type, measurement_type, duration_seconds, reps_text, cardio_target_id, exercises(default_measurement_type)")
+        .select("id, sets, tracking_type, measurement_type, duration_seconds, reps_text, cardio_target_id, is_optional, exercises(default_measurement_type)")
         .eq("day_id", w.dayId);
       if (rowsErr) throw rowsErr;
       const rowIds = ((rows ?? []) as any[]).map((r) => r.id as string);
@@ -899,7 +954,7 @@ export const syncFinishedWorkout = createServerFn({ method: "POST" })
       if (rowIds.length) {
         let sq = writer
           .from("pl_row_results")
-          .select("id, row_id, set_index, actual_reps, actual_load_lb, actual_load_kg, actual_rpe, actual_rir, completed_duration_seconds, actual_load, actual_load_unit, entered_value, entered_unit, actual_rpe_num, load_type, normalized_kg")
+          .select("id, row_id, set_index, actual_reps, actual_load_lb, actual_load_kg, actual_rpe, actual_rir, completed_duration_seconds, actual_load, actual_load_unit, entered_value, entered_unit, actual_rpe_num, load_type, normalized_kg, is_working_set")
           .eq("client_id", clientId)
           .in("row_id", rowIds);
         sq = w.scheduledWorkoutId ? sq.eq("scheduled_workout_id", w.scheduledWorkoutId) : sq.is("scheduled_workout_id", null);
@@ -918,6 +973,7 @@ export const syncFinishedWorkout = createServerFn({ method: "POST" })
           rpe: s.actual_rpe,
           rir: s.actual_rir,
           completedDurationSeconds: s.completed_duration_seconds,
+          isWorkingSet: s.is_working_set,
         })),
       );
       const patch: Record<string, unknown> = { ...completenessPatch(comp as any, summary) };

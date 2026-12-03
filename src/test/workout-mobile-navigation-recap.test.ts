@@ -26,7 +26,7 @@ describe("workout mobile navigation and recap UX", () => {
 
   it("keeps the workout recap compact and scannable on mobile", () => {
     // one bounded sheet (the redesign of Sep 25-27 2026 replaced the 88svh card)
-    expect(recap).toContain('style={{ height: "min(96dvh, 820px)", maxHeight: "96dvh" }}');
+    expect(recap).toContain('style={{ maxHeight: "min(820px, calc(100dvh - max(env(safe-area-inset-top), 1rem)))" }}');
     // the score ring up top (tap for how it's scored), then one compact row of the stats this workout has (Nov 25 2026)
     expect(recap).toContain('<span className="text-[34px] font-bold leading-none text-foreground">{displayScore}</span>');
     expect(recap).toContain("data-score-help");

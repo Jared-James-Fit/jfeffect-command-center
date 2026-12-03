@@ -19,6 +19,7 @@ export function WorkoutShareStudio({
   workoutTitle,
   unit,
   draftCaption,
+  initialRecapLook,
 }: {
   open: boolean;
   onClose: () => void;
@@ -28,9 +29,10 @@ export function WorkoutShareStudio({
   unit: "kg" | "lb";
   /** A caption they already started (the recap's caption box), for a new post. */
   draftCaption?: string;
+  initialRecapLook?: boolean;
 }) {
   const target = useMemo<StudioWorkout>(() => ({ completion_id: completionId, title: workoutTitle || "Workout", athlete_name: athleteName ?? null }), [completionId, workoutTitle, athleteName]);
-  const w = useWorkoutStudio(target, unit, open, draftCaption);
+  const w = useWorkoutStudio(target, unit, open, draftCaption, initialRecapLook);
   const [video, setVideo] = useState<File | null>(null);
   return (
     <>

@@ -22,6 +22,8 @@ type QueueItem = {
   lastError: string | null;
   enqueuedAt: number;
   lastTriedAt: number | null;
+  notBefore?: number;
+  background?: boolean;
 };
 
 const STORE_KEY = "lov:wo-queue:v1";
@@ -29,6 +31,7 @@ const STUCK_AFTER = 3;
 
 type Handler = (payload: any) => Promise<void>;
 const handlers = new Map<string, Handler>();
+const backgroundInFlight = new Set<string>();
 let stuckListener: ((item: QueueItem) => void) | null = null;
 
 let items: QueueItem[] = load();
@@ -52,8 +55,8 @@ function getAggregateSnapshot(): AggregateSnapshot {
   cachedRunning = running;
   cachedSnapshot = {
     status: getAggregateStatus(),
-    pending: items.length,
-    stuck: items.filter((i) => i.attempts >= STUCK_AFTER),
+    pending: items.filter((item) => !item.background).length,
+    stuck: items.filter((i) => !i.background && i.attempts >= STUCK_AFTER),
   };
   return cachedSnapshot;
 }
@@ -71,11 +74,12 @@ function load(): QueueItem[] {
 }
 
 function persist() {
-  if (typeof window === "undefined") return;
+  if (typeof window === "undefined") return false;
   try {
     window.localStorage.setItem(STORE_KEY, JSON.stringify(items));
+    return true;
   } catch {
-    /* quota — best effort */
+    return false;
   }
 }
 
@@ -98,6 +102,8 @@ export function enqueueOfflineWrite(args: {
   label: string;
   handlerKey: string;
   payload: any;
+  notBefore?: number;
+  background?: boolean;
 }) {
   const existing = items.findIndex((i) => i.id === args.id);
   const item: QueueItem = {
@@ -109,52 +115,77 @@ export function enqueueOfflineWrite(args: {
     lastError: null,
     enqueuedAt: existing >= 0 ? items[existing].enqueuedAt : Date.now(),
     lastTriedAt: null,
+    notBefore: args.notBefore,
+    background: args.background,
   };
   if (existing >= 0) items[existing] = item;
   else items.push(item);
-  persist();
+  const stored = persist();
   notify();
   void runQueue();
+  return stored;
+}
+
+function schedulePending() {
+  const pending = items.filter((item) => !backgroundInFlight.has(item.id));
+  if (pending.length === 0) return;
+  const earliest = Math.min(...pending.map((item) => item.notBefore ?? 0));
+  scheduleRetry(Math.max(10_000, earliest - Date.now()));
+}
+
+async function runItem(item: QueueItem, handler: Handler) {
+  item.attempts += 1;
+  item.lastTriedAt = Date.now();
+  persist();
+  notify();
+  try {
+    await handler(item.payload);
+    items = items.filter((candidate) => candidate !== item);
+    persist();
+    notify();
+  } catch (e: any) {
+    item.lastError = (e?.message ?? String(e)).slice(0, 500);
+    if (item.background) item.notBefore = Date.now() + 60_000;
+    persist();
+    notify();
+    if (!item.background && item.attempts >= STUCK_AFTER) {
+      try { stuckListener?.(item); } catch { /* the write still retries */ }
+    }
+  }
 }
 
 export async function runQueue() {
-  if (running) return;
+  if (running || items.length === 0) return;
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
     scheduleRetry(8000);
+    return;
+  }
+  const now = Date.now();
+  const due = items.filter((item) => (item.notBefore ?? 0) <= now && !backgroundInFlight.has(item.id));
+  if (due.length === 0) {
+    schedulePending();
     return;
   }
   running = true;
   notify();
   try {
-    for (const item of [...items]) {
+    for (const item of due) {
       const handler = handlers.get(item.handlerKey);
-      if (!handler) continue; // handler not registered yet (e.g. before mount)
-      item.attempts += 1;
-      item.lastTriedAt = Date.now();
-      persist();
-      notify();
-      try {
-        await handler(item.payload);
-        items = items.filter((i) => i.id !== item.id);
-        persist();
-        notify();
-      } catch (e: any) {
-        item.lastError = (e?.message ?? String(e)).slice(0, 500);
-        persist();
-        notify();
-        if (item.attempts >= STUCK_AFTER) {
-          try {
-            stuckListener?.(item);
-          } catch {
-            /* swallow */
-          }
-        }
+      if (!handler || !items.includes(item)) continue;
+      if (item.background) {
+        backgroundInFlight.add(item.id);
+        void runItem(item, handler).finally(() => {
+          backgroundInFlight.delete(item.id);
+          schedulePending();
+        });
+      } else {
+        await runItem(item, handler);
       }
     }
   } finally {
     running = false;
     notify();
-    if (items.length > 0) scheduleRetry(10_000);
+    schedulePending();
   }
 }
 
@@ -188,10 +219,11 @@ export function getQueueSnapshot() {
 }
 
 export function getAggregateStatus(): QueueStatus {
-  if (items.length === 0) return "synced";
+  const visible = items.filter((item) => !item.background);
+  if (visible.length === 0) return "synced";
   if (running) return "syncing";
-  if (items.some((i) => i.attempts >= STUCK_AFTER)) return "stuck";
-  if (items.some((i) => i.attempts > 0)) return "failed";
+  if (visible.some((i) => i.attempts >= STUCK_AFTER)) return "stuck";
+  if (visible.some((i) => i.attempts > 0)) return "failed";
   return "idle";
 }
 

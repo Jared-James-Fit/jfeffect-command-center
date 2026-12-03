@@ -45,6 +45,7 @@ export interface LoggedSetSpec {
   rir?: number | string | null;
   completedDurationSeconds?: number | null;
   distance?: number | null;
+  isWorkingSet?: boolean | null;
 }
 
 export interface CompletenessSummary {
@@ -94,16 +95,23 @@ export function countLoggedSets(
   rows: RequiredRowSpec[],
   sets: LoggedSetSpec[],
 ): number {
-  if (!sets.length) return 0;
-  const kindByRow = new Map(rows.map((r) => [r.rowId, r.metricKind] as const));
-  const skipped = new Set(rows.filter((r) => r.skipped).map((r) => r.rowId));
-  let n = 0;
-  for (const s of sets) {
-    if (skipped.has(s.rowId)) continue;
-    const kind = kindByRow.get(s.rowId) ?? "load_reps";
-    if (isSetMeaningfullyLogged(s, kind)) n++;
+  const required = new Map(rows.filter((row) => !row.skipped).map((row) => [row.rowId, row]));
+  const logged = new Map<string, Set<number>>();
+  for (const set of sets) {
+    const row = required.get(set.rowId);
+    if (!row || set.isWorkingSet === false || !isSetMeaningfullyLogged(set, row.metricKind)) continue;
+    let indices = logged.get(set.rowId);
+    if (!indices) {
+      indices = new Set<number>();
+      logged.set(set.rowId, indices);
+    }
+    indices.add(set.setIndex);
   }
-  return n;
+  let count = 0;
+  for (const [id, row] of required) {
+    count += Math.min(Math.max(1, Number(row.prescribedSets) || 1), logged.get(id)?.size ?? 0);
+  }
+  return count;
 }
 
 export function countSkippedExercises(rows: RequiredRowSpec[]): number {
@@ -153,6 +161,7 @@ export type CompletenessExerciseRow = {
   /** The plan's cardio row (workout-cardio.ts isPlanCardioRow): done any time that day, never a missed log. */
   cardio_target_id?: string | null;
   skipped?: boolean | null;
+  is_optional?: boolean | null;
   exercises?: { default_measurement_type?: string | null } | null;
 };
 
@@ -163,7 +172,7 @@ export type CompletenessExerciseRow = {
  */
 export function requiredRowsFromExerciseRows(rows: readonly CompletenessExerciseRow[]): RequiredRowSpec[] {
   return rows
-    .filter((r) => !r?.cardio_target_id)
+    .filter((r) => !r?.cardio_target_id && !r.is_optional)
     .map((r) => ({
       rowId: String(r.id),
       prescribedSets: Math.max(1, Number(r.sets) || 1),

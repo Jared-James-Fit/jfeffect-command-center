@@ -53,12 +53,15 @@ export function normalizeLeagueRow(r: any): PerformanceLeagueRow {
  * One cache for Home's Rankings card, the Monthly board and its sheets, and
  * the key every bodyweight / workout / post save already refreshes.
  */
-export function usePerformanceLeague(view: "current" | "previous" = "current", audience: RankingsAudience = "community") {
+export function usePerformanceLeague(view: "current" | "previous" = "current", audience: RankingsAudience = "community", enabled = true, freshOnOpen = false) {
   const viewerId = usePortalUserId() ?? null;
   // never someone blocked either way (their row leaves; everyone keeps the rank the database gave)
-  const blocked = useBlockedClientIds().data;
+  const blockedQuery = useBlockedClientIds();
+  const blocked = blockedQuery.data;
   const hideBlocked = useCallback((rows: PerformanceLeagueRow[]) => withoutBlocked(rows, blocked), [blocked]);
   return useQuery({
+    enabled,
+    refetchOnMount: freshOnOpen ? "always" : true,
     select: blocked?.length ? hideBlocked : undefined,
     queryKey: ["athlete-rankings-monthly-view", view, viewerId, audience],
     staleTime: 60_000,

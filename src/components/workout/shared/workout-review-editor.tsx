@@ -100,6 +100,7 @@ type Props = {
   hasCoach?: boolean;
   initial?: ReviewInitial | null;
   onSaved?: () => Promise<void> | void;
+  onBeforeSubmit?: () => void;
   /**
    * Opens the workout recap. Called only after this sheet has fully closed,
    * so two overlays never animate at once (that left the page frozen), and
@@ -164,6 +165,7 @@ export function WorkoutReviewEditor({
   hasCoach,
   initial,
   onSaved,
+  onBeforeSubmit,
   onViewScore,
   scoreAfterEdit,
   actAsClientId,
@@ -312,6 +314,7 @@ export function WorkoutReviewEditor({
         sessionRpe: effort,
         recoveryToday,
       });
+      onBeforeSubmit?.();
       const res = await submit({
         data: {
           ...ctx,

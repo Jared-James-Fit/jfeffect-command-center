@@ -26,7 +26,7 @@ export function postedToast(visibility: CommunityVisibility, lockIn: boolean, up
  * and posting to it (editing the post if there already is one). Shared by
  * Community "+ Share" and the workout recap's Share, so both feel the same.
  */
-export function useWorkoutStudio(target: StudioWorkout | null, unit: "kg" | "lb", enabled: boolean, draftCaption?: string) {
+export function useWorkoutStudio(target: StudioWorkout | null, unit: "kg" | "lb", enabled: boolean, draftCaption?: string, initialRecapLook = false) {
   const { user } = useAuth();
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -50,8 +50,11 @@ export function useWorkoutStudio(target: StudioWorkout | null, unit: "kg" | "lb"
     };
     return { data, looks: cameraLooks(data) };
   }, [stats, target, unit]);
-  const current = built ? (look && built.looks.includes(look) ? look : built.looks[0]) : null;
-  const card: CameraCard | null = built && current ? { data: built.data, looks: built.looks, look: current, onLook: setLook } : null;
+  const looks: ShareTemplate[] = built
+    ? initialRecapLook ? ["recap", ...built.looks] : [...built.looks.slice(0, -1), "recap", "plain"]
+    : [];
+  const current = look && looks.includes(look) ? look : looks[0];
+  const card: CameraCard | null = built && current ? { data: built.data, looks, look: current, onLook: setLook } : null;
 
   // Not until we know whether it's already posted (posting blind would
   // overwrite that post's caption and drop its other photos), and not before
