@@ -12,9 +12,9 @@
  * approve), and nothing contacts anyone by itself.
  */
 import { buildFindings, buildRecommendations, type Recommendation } from "./findings";
-import { correctedFrom, dedupeKey, resolveFacts } from "./facts";
+import { compatible, correctedFrom, dedupeKey, resolveFacts, slotKey } from "./facts";
 import { gameplanIntel } from "./engine-input";
-import { decideQuestions, questionsToShow, requestMessage, type Question } from "./questions";
+import { answerProblem, decideQuestions, meetScopedKey, questionsToShow, requestMessage } from "./questions";
 import type { Fact, FactData, Lift, Provider, RawFact, SourceRow, TrainingData } from "./types";
 import { toKg } from "./types";
 import { fileKindOf, MAX_FILE_BYTES, MAX_VIDEO_BYTES, RIGHTS_TEXT, safeName } from "./uploads";
@@ -261,7 +261,16 @@ async function questionInputBase(sb: Db, clientId: string, today: string) {
   const app: Partial<Record<Lift, { nowKg: number | null; hardSessions6w: number }>> = {};
   for (const lift of ["squat", "bench", "deadlift"] as const)
     if (appEvidence?.[lift]) app[lift] = { nowKg: appEvidence[lift].nowKg, hardSessions6w: appEvidence[lift].hardSessions6w };
-  return { facts, srcs: (srcs ?? []) as any[], settled: (settled ?? []) as any[], meetBestKg, app, client };
+  // the athlete's own word on pain in the app (reports, pain-flagged reviews, check-ins), best effort:
+  // a report on the place since an uploaded note answers the pain question already
+  const appPain = await (async () => {
+    const { loadPainEntries } = await import("@/lib/pain/load");
+    const byClient = await loadPainEntries(sb, [clientId], { days: 35 });
+    return (byClient.get(clientId) ?? [])
+      .filter((e) => !e.symptom && e.region && e.region !== "general" && e.region !== "other")
+      .map((e) => ({ region: e.region, side: e.side ?? null, date: e.date }));
+  })().catch(() => [] as Array<{ region: string; side: "L" | "R" | null; date: string }>);
+  return { facts, srcs: (srcs ?? []) as any[], settled: (settled ?? []) as any[], meetBestKg, app, client, appPain };
 }
 
 /**
@@ -282,9 +291,15 @@ export async function syncQuestions(sb: Db, clientId: string, o: { today?: strin
   const { readRules } = await import("@/lib/competition/rules");
   const { readAthleteInfo } = await import("@/lib/competition/athlete-info");
   const res = resolveFacts(base.facts);
-  const { data: open } = await sb.from("athlete_intel_questions").select("id, key, competition_id, fingerprint").eq("client_id", clientId).eq("status", "open");
+  // every question row (whatever its status): a closed one raised again is reopened, never silently ignored
+  const { data: existing } = await sb
+    .from("athlete_intel_questions")
+    .select("id, key, competition_id, fingerprint, status, visible_from, priority, text")
+    .eq("client_id", clientId)
+    .limit(2000);
+  const rows = (existing ?? []) as any[];
+  const open = rows.filter((r) => r.status === "open");
   const raised = new Set<string>();
-  const fresh: Array<{ q: Question; competitionId: string; meetDate: string }> = [];
   for (const c of (comps ?? []) as any[]) {
     const info = readAthleteInfo(c.athlete_info);
     const { data: h } = await sb.from("competition_handling").select("share_with_coach, status").eq("competition_id", c.id).maybeSingle();
@@ -309,11 +324,13 @@ export async function syncQuestions(sb: Db, clientId: string, o: { today?: strin
       attemptsSetBy,
       coachContactOk: !h || h.status === "cancelled" ? false : h.share_with_coach === "yes",
       athleteReachable: !!base.client?.user_id,
-      settled: base.settled.filter((s) => s.competition_id === c.id).map((s) => ({ key: s.key, fingerprint: s.fingerprint, status: s.status })),
+      // a question that isn't about one meet is the athlete's: settled on any meet, settled on all of them
+      settled: base.settled.filter((s) => s.competition_id === c.id || !meetScopedKey(s.key)).map((s) => ({ key: s.key, fingerprint: s.fingerprint, status: s.status })),
+      appPain: base.appPain,
     });
     for (const q of qs) {
       raised.add(`${c.id}|${q.key}`);
-      const row = (open ?? []).find((x: any) => x.key === q.key && x.competition_id === c.id);
+      const row = rows.find((x: any) => x.key === q.key && x.competition_id === c.id);
       const fields = {
         fingerprint: q.fingerprint,
         area: q.area,
@@ -327,36 +344,140 @@ export async function syncQuestions(sb: Db, clientId: string, o: { today?: strin
         fact_ids: q.factIds,
         lift: q.lift,
       };
-      if (row) {
-        if (row.fingerprint !== q.fingerprint) await sb.from("athlete_intel_questions").update(fields).eq("id", row.id);
+      const now = new Date().toISOString();
+      if (row?.status === "open") {
+        // the same question with what prompted it, its window (a moved meet), its priority or wording changed
+        if (row.fingerprint !== q.fingerprint || row.visible_from !== q.visibleFrom || row.priority !== q.priority || row.text !== fields.text)
+          await sb.from("athlete_intel_questions").update({ ...fields, updated_at: now }).eq("id", row.id).eq("status", "open");
+      } else if (row) {
+        // asked before and closed (skipped, resolved by something since, or an answered conflict whose plans
+        // are now different ones): decideQuestions has ruled it's worth asking again, so it's reopened as new;
+        // the earlier answer stays in the events
+        const { data: re } = await sb
+          .from("athlete_intel_questions")
+          .update({
+            ...fields,
+            status: "open",
+            answer: null,
+            answered_by: null,
+            answered_role: null,
+            answered_at: null,
+            resolved_at: null,
+            asked_via: null,
+            asked_at: null,
+            notified_at: null,
+            raised_at: now,
+            updated_at: now,
+          })
+          .eq("id", row.id)
+          .eq("status", row.status)
+          .select("id")
+          .maybeSingle();
+        if (re?.id)
+          await logIntel(sb, { clientId, competitionId: c.id, questionId: re.id, actor: "cleo", action: "question_raised", detail: { key: q.key, area: q.area, reopened: true, previous: row.status } });
       } else {
         const { data: ins } = await sb
           .from("athlete_intel_questions")
           .upsert({ client_id: clientId, competition_id: c.id, key: q.key, status: "open", ...fields }, { onConflict: "client_id,competition_id,key", ignoreDuplicates: true })
           .select("id")
           .maybeSingle();
-        if (ins?.id) {
-          fresh.push({ q, competitionId: c.id, meetDate: String(c.meet_date).slice(0, 10) });
-          await logIntel(sb, { clientId, competitionId: c.id, questionId: ins.id, actor: "cleo", action: "question_raised", detail: { key: q.key, area: q.area } });
-        }
+        if (ins?.id) await logIntel(sb, { clientId, competitionId: c.id, questionId: ins.id, actor: "cleo", action: "question_raised", detail: { key: q.key, area: q.area } });
       }
     }
   }
-  // what nothing raises any more was settled by new information
-  for (const r of (open ?? []) as any[]) {
+  // what nothing raises any more was settled by new information (or its meet moved on: finished, cancelled)
+  for (const r of open) {
     if (raised.has(`${r.competition_id}|${r.key}`)) continue;
     await sb.from("athlete_intel_questions").update({ status: "resolved", resolved_at: new Date().toISOString() }).eq("id", r.id).eq("status", "open");
     await logIntel(sb, { clientId, competitionId: r.competition_id, questionId: r.id, actor: "system", action: "question_resolved", detail: { key: r.key, by: "new_information" } });
   }
   // only a time-sensitive one interrupts anyone
-  if (o.notify !== false)
-    for (const f of fresh) {
-      const days = Math.round((Date.parse(`${f.meetDate}T12:00:00Z`) - Date.parse(`${today}T12:00:00Z`)) / 86_400_000);
-      if (days > 7 || f.q.visibleFrom > today) continue;
-      const to = await staffFor(sb, clientId, f.competitionId);
-      await push(sb, to, { title: "One thing to confirm before the meet", body: f.q.text.slice(0, 160), url: intelUrl(clientId, f.competitionId), tag: `intel-q-${clientId}` }, `intel_q:${clientId}:${f.q.key}`, days <= 2);
-    }
+  if (o.notify !== false) await notifyDue(sb, clientId, today, (comps ?? []) as any[]);
   return { raised: raised.size };
+}
+
+/**
+ * The meet-week interruption: for each upcoming meet within a week, the one
+ * question the handler would see first (open, its window open), told once.
+ * Whenever it was raised (five weeks out, or today), it's pushed once when the
+ * meet gets close; a question reopened because what prompted it changed can be
+ * pushed once more. One per meet at a time: the next waits for this one.
+ */
+async function notifyDue(sb: Db, clientId: string, today: string, comps: Array<{ id: string; meet_date: string }>) {
+  for (const c of comps) {
+    const meetDate = String(c.meet_date).slice(0, 10);
+    const days = Math.round((Date.parse(`${meetDate}T12:00:00Z`) - Date.parse(`${today}T12:00:00Z`)) / 86_400_000);
+    if (days < 0 || days > 7) continue;
+    const { data: qs } = await sb
+      .from("athlete_intel_questions")
+      .select("id, key, fingerprint, text, visible_from, notified_at, priority")
+      .eq("client_id", clientId)
+      .eq("competition_id", c.id)
+      .eq("status", "open")
+      .order("priority", { ascending: false })
+      .limit(20);
+    const top = ((qs ?? []) as any[]).find((x) => !x.visible_from || x.visible_from <= today);
+    if (!top || top.notified_at) continue;
+    const to = await staffFor(sb, clientId, c.id);
+    if (!to) continue;
+    // claimed before it's sent, so two runs never push it twice
+    const { data: claimed } = await sb
+      .from("athlete_intel_questions")
+      .update({ notified_at: new Date().toISOString() })
+      .eq("id", top.id)
+      .is("notified_at", null)
+      .eq("status", "open")
+      .select("id")
+      .maybeSingle();
+    if (!claimed?.id) continue;
+    await push(
+      sb,
+      to,
+      { title: "One thing to confirm before the meet", body: String(top.text).slice(0, 160), url: intelUrl(clientId, c.id), tag: `intel-q-${clientId}` },
+      `intel_q:${clientId}:${top.key}:${top.fingerprint}`,
+      days <= 2,
+    );
+  }
+}
+
+/**
+ * The daily look at questions (the competition worker's daily scan): every
+ * athlete with an open question or an upcoming meet and something uploaded is
+ * re-decided, so a question whose reason aged out (old pain, a meet that
+ * moved, finished or was cancelled, attempts the athlete set since) closes by
+ * itself, a moved meet moves its window, and a question that's been open for
+ * weeks pushes the handler once its meet is within a week.
+ */
+export async function dailyQuestions(sb: Db, o: { today?: string; budgetMs?: number } = {}): Promise<{ synced: number; clients: number }> {
+  const t0 = Date.now();
+  const today = o.today ?? todayWinnipeg();
+  const budget = o.budgetMs ?? 30_000;
+  const order: string[] = [];
+  const add = (id: string | null | undefined) => {
+    if (id && !order.includes(id)) order.push(id);
+  };
+  // soonest meets first, then anyone with a question left open (a meet that's gone, say)
+  const { data: comps } = await sb.from("competitions").select("client_id, meet_date").eq("status", "upcoming").order("meet_date").limit(1000);
+  const upcoming = [...new Set(((comps ?? []) as any[]).map((c) => c.client_id as string))];
+  const withInfo = new Set<string>();
+  for (let i = 0; i < upcoming.length; i += 150) {
+    const { data: srcs } = await sb.from("athlete_intel_sources").select("client_id").in("client_id", upcoming.slice(i, i + 150)).neq("status", "deleted").limit(5000);
+    for (const s of (srcs ?? []) as any[]) withInfo.add(s.client_id);
+  }
+  for (const id of upcoming) if (withInfo.has(id)) add(id);
+  const { data: openQs } = await sb.from("athlete_intel_questions").select("client_id").eq("status", "open").limit(2000);
+  for (const r of (openQs ?? []) as any[]) add(r.client_id);
+  let synced = 0;
+  for (const id of order) {
+    if (Date.now() - t0 > budget) break;
+    try {
+      await syncQuestions(sb, id, { today });
+      synced++;
+    } catch (e) {
+      console.warn("[athlete-intel] daily questions failed", id, (e as Error)?.message);
+    }
+  }
+  return { synced, clients: order.length };
 }
 
 /* ------------------------------------------------------------------ */
@@ -364,65 +485,110 @@ export async function syncQuestions(sb: Db, clientId: string, o: { today?: strin
 
 export type AnswerInput = { value: string; number?: number | null; date?: string | null; note?: string | null };
 
-/** An answer applied as facts, so whatever raised the question is settled; the question never comes back. */
+/**
+ * An answer applied as facts, so whatever raised the question is settled. An
+ * answer is final; a skip holds until what prompted it changes, and an
+ * answered conflict comes back only when the plans that disagree are
+ * different ones. The answer is checked against the question as it is now
+ * first (nothing it didn't offer settles it), claimed once (a double tap
+ * never applies it twice), and a question that isn't about one meet is
+ * settled on the athlete's other meets with it.
+ */
 export async function answerQuestion(sb: Db, q: any, a: AnswerInput, by: { userId: string | null; role: "handler" | "athlete" | "primary_coach" | "other_coach" }) {
-  const now = new Date().toISOString();
   const key = String(q.key);
+  const problem = answerProblem(q.answer_spec, a, { key, factIds: q.fact_ids });
+  if (problem) throw new Error(problem);
+  const now = new Date().toISOString();
   const provider: Provider = by.role === "handler" ? "handler" : by.role;
   const dismissedStatus = a.value === "unknown";
-  if (key.startsWith("conflict:attempts:") || key.startsWith("conflict:rack:")) {
-    if (!dismissedStatus) {
-      const others = ((q.fact_ids ?? []) as string[]).filter((id) => id !== a.value);
-      if (others.length)
-        await sb.from("athlete_intel_facts").update({ status: "dismissed", status_reason: "Not current (answered)" }).in("id", others).eq("client_id", q.client_id);
-    }
-  } else if (key.startsWith("conflict:onboarding:")) {
-    if (!dismissedStatus) {
-      const { data: coachFact } = await sb.from("athlete_intel_facts").select("*").eq("id", q.fact_ids?.[0]).maybeSingle();
-      if (coachFact) {
-        const f = rowToFact(coachFact);
-        const { data: comp } = await sb.from("competitions").select("athlete_info").eq("id", q.competition_id).maybeSingle();
-        const own = (comp?.athlete_info?.attempts ?? {})[f.lift as string] as Array<number | null> | undefined;
-        const data: FactData =
-          a.value === "coach" ? f.data : { opener: own?.[0] ?? null, second: own?.[1] ?? null, third: own?.[2] ?? null };
-        await insertAnswerFact(sb, { ...f, provider: a.value === "coach" ? f.provider : "athlete" }, data, by.userId);
+  const settle = { status: dismissedStatus ? "dismissed" : "answered", answer: a, answered_by: by.userId, answered_role: by.role, answered_at: now, updated_at: now };
+  const { data: claimed } = await sb.from("athlete_intel_questions").update(settle).eq("id", q.id).eq("status", "open").select("id").maybeSingle();
+  if (!claimed?.id) return { already: true };
+  // an answer's facts keep the answerer's word as theirs: the original's name only when it's the same person
+  const asAnswerer = (f: Fact): Fact => ({ ...f, provider, provider_name: provider === f.provider ? f.provider_name : null });
+  try {
+    if (key.startsWith("conflict:attempts:") || key.startsWith("conflict:rack:")) {
+      if (!dismissedStatus) {
+        // the one picked is current: everything in its slot that disagrees with it isn't (a part that
+        // agrees with it, like the safeties beside a disputed rack height, stays)
+        const others = new Set(((q.fact_ids ?? []) as string[]).filter((id) => id !== a.value));
+        const { data: pickedRow } = await sb.from("athlete_intel_facts").select("*").eq("id", a.value).eq("client_id", q.client_id).maybeSingle();
+        if (pickedRow) {
+          const picked = rowToFact(pickedRow);
+          const slot = slotKey(picked);
+          const { data: same } = await sb.from("athlete_intel_facts").select("*").eq("client_id", q.client_id).eq("kind", picked.kind).eq("status", "active").limit(500);
+          for (const f of ((same ?? []) as any[]).map(rowToFact))
+            if (slot && f.id !== picked.id && slotKey(f) === slot && !compatible(f, picked)) others.add(f.id);
+        }
+        if (others.size)
+          await sb.from("athlete_intel_facts").update({ status: "dismissed", status_reason: "Not current (answered)" }).in("id", [...others]).eq("client_id", q.client_id);
+      }
+    } else if (key.startsWith("conflict:onboarding:")) {
+      if (!dismissedStatus) {
+        const { data: coachFact } = await sb.from("athlete_intel_facts").select("*").eq("id", q.fact_ids?.[0]).maybeSingle();
+        if (coachFact) {
+          const f = rowToFact(coachFact);
+          const { data: comp } = await sb.from("competitions").select("athlete_info").eq("id", q.competition_id).maybeSingle();
+          const own = (comp?.athlete_info?.attempts ?? {})[f.lift as string] as Array<number | null> | undefined;
+          const data: FactData =
+            a.value === "coach" ? f.data : { opener: own?.[0] ?? null, second: own?.[1] ?? null, third: own?.[2] ?? null };
+          // the athlete's own attempts are the athlete's, never under their coach's name
+          await insertAnswerFact(sb, a.value === "coach" ? f : { ...f, provider: "athlete", provider_name: null }, data, by.userId);
+        }
+      }
+    } else if (key.startsWith("risk:")) {
+      const { data: rf } = await sb.from("athlete_intel_facts").select("*").eq("id", q.fact_ids?.[0]).maybeSingle();
+      if (rf && !dismissedStatus) {
+        const f = rowToFact(rf);
+        const label = a.value === "resolved" ? "No longer an issue" : a.value === "limiting" ? "Still limiting" : "Still there, manageable";
+        await insertAnswerFact(
+          sb,
+          { ...asAnswerer(f), date: todayWinnipeg() },
+          { text: `${label}${a.note ? `: ${a.note.slice(0, 200)}` : ""}`, place: (f.data as any).place ?? null, status: a.value === "resolved" ? "resolved" : "current" },
+          by.userId,
+        );
+      }
+    } else if (key.startsWith("completion:") || key.startsWith("unit:") || key.startsWith("start_date:")) {
+      const sourceId = key.split(":")[1];
+      const patch: Record<string, unknown> = {};
+      if (key.startsWith("completion:") && (a.value === "completed" || a.value === "prescribed")) patch.completion_answer = a.value;
+      if (key.startsWith("unit:") && (a.value === "kg" || a.value === "lb")) patch.unit_answer = a.value;
+      if (key.startsWith("start_date:") && a.date && /^\d{4}-\d{2}-\d{2}$/.test(a.date)) patch.start_date = a.date;
+      if (Object.keys(patch).length) {
+        await sb.from("athlete_intel_sources").update(patch).eq("id", sourceId).eq("client_id", q.client_id);
+        await reapplySourceAnswers(sb, sourceId, q.client_id);
+      }
+    } else if (key.startsWith("single:")) {
+      const { data: sf } = await sb.from("athlete_intel_facts").select("*").eq("id", q.fact_ids?.[0]).maybeSingle();
+      if (sf && (a.value === "yes" || (a.value === "other" && a.number && a.number > 0))) {
+        const f = rowToFact(sf);
+        const t = f.data as TrainingData;
+        const kg = a.value === "other" ? a.number! : t.loadKg!;
+        await insertAnswerFact(sb, asAnswerer(f), { ...t, load: kg, unit: "kg", loadKg: kg, rpe: null, completion: "completed" }, by.userId);
       }
     }
-  } else if (key.startsWith("risk:")) {
-    const { data: rf } = await sb.from("athlete_intel_facts").select("*").eq("id", q.fact_ids?.[0]).maybeSingle();
-    if (rf && !dismissedStatus) {
-      const f = rowToFact(rf);
-      const label = a.value === "resolved" ? "No longer an issue" : a.value === "limiting" ? "Still limiting" : "Still there, manageable";
-      await insertAnswerFact(
-        sb,
-        { ...f, date: todayWinnipeg(), provider },
-        { text: `${label}${a.note ? `: ${a.note.slice(0, 200)}` : ""}`, place: (f.data as any).place ?? null, status: a.value === "resolved" ? "resolved" : "current" },
-        by.userId,
-      );
-    }
-  } else if (key.startsWith("completion:") || key.startsWith("unit:") || key.startsWith("start_date:")) {
-    const sourceId = key.split(":")[1];
-    const patch: Record<string, unknown> = {};
-    if (key.startsWith("completion:") && (a.value === "completed" || a.value === "prescribed")) patch.completion_answer = a.value;
-    if (key.startsWith("unit:") && (a.value === "kg" || a.value === "lb")) patch.unit_answer = a.value;
-    if (key.startsWith("start_date:") && a.date && /^\d{4}-\d{2}-\d{2}$/.test(a.date)) patch.start_date = a.date;
-    if (Object.keys(patch).length) {
-      await sb.from("athlete_intel_sources").update(patch).eq("id", sourceId).eq("client_id", q.client_id);
-      await reapplySourceAnswers(sb, sourceId, q.client_id);
-    }
-  } else if (key.startsWith("single:")) {
-    const { data: sf } = await sb.from("athlete_intel_facts").select("*").eq("id", q.fact_ids?.[0]).maybeSingle();
-    if (sf && (a.value === "yes" || (a.value === "other" && a.number && a.number > 0))) {
-      const f = rowToFact(sf);
-      const t = f.data as TrainingData;
-      const kg = a.value === "other" ? a.number! : t.loadKg!;
-      await insertAnswerFact(sb, { ...f, provider }, { ...t, load: kg, unit: "kg", loadKg: kg, rpe: null, completion: "completed" }, by.userId);
-    }
+  } catch (e) {
+    // nothing applied: the question is open again to answer
+    await sb
+      .from("athlete_intel_questions")
+      .update({ status: "open", answer: null, answered_by: null, answered_role: null, answered_at: null })
+      .eq("id", q.id)
+      .eq("answered_at", now);
+    throw e;
   }
-  await sb
-    .from("athlete_intel_questions")
-    .update({ status: dismissedStatus ? "dismissed" : "answered", answer: a, answered_by: by.userId, answered_role: by.role, answered_at: now })
-    .eq("id", q.id);
+  // the same question on the athlete's other upcoming meets is settled with it (it isn't about one meet)
+  let siblings = 0;
+  if (!meetScopedKey(key)) {
+    const { data: sib } = await sb
+      .from("athlete_intel_questions")
+      .update(settle)
+      .eq("client_id", q.client_id)
+      .eq("key", key)
+      .eq("status", "open")
+      .neq("id", q.id)
+      .select("id");
+    siblings = (sib ?? []).length;
+  }
   await logIntel(sb, {
     clientId: q.client_id,
     competitionId: q.competition_id,
@@ -430,9 +596,10 @@ export async function answerQuestion(sb: Db, q: any, a: AnswerInput, by: { userI
     actorId: by.userId,
     actor: by.role === "handler" ? "coach" : by.role === "athlete" ? "athlete" : "contributor",
     action: dismissedStatus ? "question_skipped" : "question_answered",
-    detail: { key, value: a.value },
+    detail: { key, value: a.value, ...(siblings ? { siblings } : {}) },
   });
   await afterChange(sb, q.client_id);
+  return { already: false };
 }
 
 async function insertAnswerFact(sb: Db, f: Fact, data: FactData, userId: string | null) {

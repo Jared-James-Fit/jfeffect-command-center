@@ -494,6 +494,11 @@ export const answerShareFn = createServerFn({ method: "POST" })
     if (state !== "ok" || !row) throw new Error("This link doesn't work any more");
     const { data: q } = await sb.from("athlete_intel_questions").select("*").eq("id", data.questionId).eq("client_id", row.client_id).maybeSingle();
     if (!q || q.status !== "open" || !(q.ask_who ?? []).includes(row.role)) throw new Error("That question has already been settled");
+    // only what the link shows: its meet (when it names one) and a question whose window is open
+    if ((row.competition_id && q.competition_id !== row.competition_id) || (q.visible_from && q.visible_from > s.todayWinnipeg()))
+      throw new Error("That question has already been settled");
+    // the page offers answers, never a skip: a contributor can't set a question aside for the handler
+    if (data.value === "unknown") throw new Error("Pick one of the answers");
     await s.answerQuestion(sb, q, data, { userId: null, role: row.role });
     return { ok: true };
   });
