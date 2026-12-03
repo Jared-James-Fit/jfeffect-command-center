@@ -457,23 +457,8 @@ REVOKE ALL ON public.coach_meeting_settings FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.coach_meeting_settings TO authenticated;
 GRANT ALL ON public.coach_meeting_settings TO service_role;
 
--- 9. Suggestions and form reminders: an hourly sweep (:23, off the busy minutes) --
-DO $$
-BEGIN
-  PERFORM cron.unschedule(jobid) FROM cron.job WHERE jobname = 'meeting-suggestions-tick';
-  PERFORM cron.schedule(
-    'meeting-suggestions-tick',
-    '23 * * * *',
-    $cmd$
-    SELECT net.http_post(
-      url := 'https://project--5f1f340c-5afa-4262-90c8-1f9406568c6c.lovable.app/api/public/hooks/meeting-suggestions-tick',
-      headers := jsonb_build_object('Content-Type', 'application/json', 'x-hook-secret', (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_hook_secret')),
-      body := '{}'::jsonb,
-      timeout_milliseconds := 120000
-    ) WHERE EXISTS (SELECT 1 FROM public.clients WHERE service_tier = 'coaching' AND coalesce(archived, false) = false);
-    $cmd$
-  );
-END $$;
+-- The protected scheduled job is a separate migration (20271210103100).
+-- Keep Calls & Meetings disabled until both migrations are installed and verified.
 
 -- Release the new relations and columns to the API on commit.
 NOTIFY pgrst, 'reload schema';
