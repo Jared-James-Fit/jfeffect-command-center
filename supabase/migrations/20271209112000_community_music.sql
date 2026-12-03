@@ -210,8 +210,9 @@ $$;
 CREATE FUNCTION public.community_music_set_preferences(_enabled boolean DEFAULT NULL, _auto_attach boolean DEFAULT NULL,
   _muted boolean DEFAULT NULL, _genres text[] DEFAULT NULL, _moods text[] DEFAULT NULL)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, public AS $$
-DECLARE v_me uuid := public.community_main_account(auth.uid());
-DECLARE p public.community_music_preferences%ROWTYPE;
+DECLARE
+  v_me uuid := public.community_main_account(auth.uid());
+  p public.community_music_preferences%ROWTYPE;
 BEGIN
   IF auth.uid() IS NULL OR NOT public.can_view_community() THEN RAISE EXCEPTION 'Not allowed' USING ERRCODE = '42501'; END IF;
   INSERT INTO public.community_music_preferences(user_id,enabled,auto_attach,muted,genres,moods)
