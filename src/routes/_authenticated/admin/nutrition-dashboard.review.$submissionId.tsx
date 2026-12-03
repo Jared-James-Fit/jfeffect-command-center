@@ -1,4 +1,4 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
-import { ArrowLeft, Minus, Plus, TrendingUp } from "lucide-react";
+import { Minus, Plus, TrendingUp } from "lucide-react";
 import { toast } from "sonner";
 import { getSubmissionDetailFn, publishNutritionReviewFn } from "@/lib/nutrition-updates.functions";
 
@@ -86,7 +86,7 @@ function ReviewPage() {
       <PageHeader
         title={`Review · ${client?.full_name ?? "Client"}`}
         subtitle={`Submitted ${new Date(sub.submitted_at).toLocaleString()}`}
-        actions={<Button variant="outline" size="sm" asChild><Link to="/admin/nutrition-dashboard"><ArrowLeft className="h-4 w-4 mr-1" />Back</Link></Button>}
+        backTo="/admin/nutrition-dashboard"
       />
       <div className="p-4 md:p-6 grid grid-cols-1 lg:grid-cols-3 gap-4 pb-24">
 

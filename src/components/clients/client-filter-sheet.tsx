@@ -92,8 +92,7 @@ export function ClientFilterSheet({
           isMobile ? "max-h-[88dvh] rounded-t-3xl" : "w-full sm:max-w-md",
         )}
       >
-        {/* Keeps the sheet header's left space for the Back pill, like every other sheet in the app. */}
-        <SheetHeader className="shrink-0 pb-3 pl-28 pr-5 pt-4">
+        <SheetHeader className="shrink-0 px-5 pb-3 pt-4">
           <SheetTitle>Filters</SheetTitle>
           <SheetDescription>
             Pick what you want to find. With more than one, Any shows clients with at least one of them and All only clients with every one.

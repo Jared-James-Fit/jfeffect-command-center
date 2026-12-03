@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { ChevronLeft, Repeat2 } from "lucide-react";
+import { Repeat2 } from "lucide-react";
+import { HeaderAction } from "@/components/ui/header-action";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { UserAvatar } from "@/components/user-avatar";
@@ -134,12 +135,10 @@ export function RepostNoteEditor({ post, onClose, preview }: { post: CommunityPo
           </div>
 
           <div className="relative flex h-full w-full flex-col sm:mx-auto sm:max-w-[480px]" style={{ paddingTop: "max(env(safe-area-inset-top), 0.75rem)" }}>
-            <div className="relative flex h-11 shrink-0 items-center justify-center px-2">
-              <button type="button" onClick={requestClose} className="absolute left-1 grid h-11 w-11 place-items-center rounded-full active:bg-white/10" aria-label="Back" data-repost-editor-back>
-                <ChevronLeft className="h-7 w-7" strokeWidth={2.2} />
-              </button>
-              <DialogPrimitive.Title className="text-[17px] font-bold text-white/90">Reposted</DialogPrimitive.Title>
-            </div>
+            <header className="grid min-h-11 shrink-0 grid-cols-[2.75rem_minmax(0,1fr)_2.75rem] items-center gap-2 px-2">
+              <HeaderAction iconOnly onClick={requestClose} className="border-transparent bg-transparent hover:bg-white/10" data-repost-editor-back />
+              <DialogPrimitive.Title className="truncate text-center text-[17px] font-bold text-white/90">Reposted</DialogPrimitive.Title>
+            </header>
 
             {/* tap anywhere around the note: the keyboard goes down */}
             <div

@@ -4,8 +4,9 @@ import { Link, useRouterState, useNavigate, useRouter } from "@tanstack/react-ro
 import { useAuth } from "@/lib/auth";
 import { useClientImpersonation, usePortalUserId } from "@/lib/client-impersonation";
 import { Button } from "@/components/ui/button";
+import { HeaderAction } from "@/components/ui/header-action";
 import {
-  ChevronLeft, ChevronRight, ChevronDown, Search, Settings as SettingsIcon, ArrowLeft, MoreHorizontal, Menu,
+  ChevronLeft, ChevronRight, ChevronDown, Search, Settings as SettingsIcon, MoreHorizontal, Menu,
   ChevronsDownUp, ChevronsUpDown, BookOpen, Users, UserCog, IdCard, Pin, PinOff,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -2055,37 +2056,27 @@ export function PageHeader({
     );
   }
   return (
-    <div className="flex flex-col gap-1.5 border-b border-border/60 bg-background px-4 py-2 md:flex-row md:flex-wrap md:items-center md:justify-between md:gap-3 md:px-5 md:py-2 xl:px-6 xl:py-3">
-      <div className="order-2 min-w-0 w-full md:order-1 md:flex-1">
-        {showBack && (
-          <div className="mb-1 hidden items-center gap-2 md:flex">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="-ml-2 h-8 gap-1.5 px-2 text-muted-foreground hover:text-foreground"
-              onClick={handleBack}
-              aria-label={backLabel || "Back"}
-            >
-              <ArrowLeft className="h-4 w-4" />
-              <span className="text-xs font-medium">{backLabel || "Back"}</span>
-            </Button>
-            {breadcrumbs && breadcrumbs.length > 0 && (
-              <nav aria-label="Breadcrumb" className="hidden min-w-0 items-center gap-1 text-xs text-muted-foreground md:flex">
-                {breadcrumbs.map((c, i) => (
-                  <span key={i} className="flex min-w-0 items-center gap-1">
-                    {i > 0 && <span className="text-muted-foreground/60">/</span>}
-                    {c.to ? (
-                      <Link to={c.to} className="truncate hover:text-foreground">{c.label}</Link>
-                    ) : (
-                      <span className="truncate">{c.label}</span>
-                    )}
-                  </span>
-                ))}
-              </nav>
-            )}
-          </div>
-        )}
+    <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5 border-b border-border/60 bg-background px-4 py-2 md:grid-cols-[minmax(0,1fr)_minmax(0,auto)] md:gap-x-3 md:px-5 xl:px-6 xl:py-3">
+      {showBack && (
+        <div className="col-start-1 row-start-1 flex min-w-0 items-center gap-2">
+          <HeaderAction className="max-w-[48vw] [&>span]:truncate" label={backLabel} onClick={handleBack} />
+          {breadcrumbs && breadcrumbs.length > 0 && (
+            <nav aria-label="Breadcrumb" className="hidden min-w-0 items-center gap-1 text-xs text-muted-foreground md:flex">
+              {breadcrumbs.map((c, i) => (
+                <span key={i} className="flex min-w-0 items-center gap-1">
+                  {i > 0 && <span className="text-muted-foreground/60">/</span>}
+                  {c.to ? (
+                    <Link to={c.to} className="truncate hover:text-foreground">{c.label}</Link>
+                  ) : (
+                    <span className="truncate">{c.label}</span>
+                  )}
+                </span>
+              ))}
+            </nav>
+          )}
+        </div>
+      )}
+      <div className={cn("col-span-2 min-w-0 md:col-span-1 md:col-start-1", (showBack || actions) ? "row-start-2" : "row-start-1", !showBack && "md:row-start-1")}>
         <h1 className="flex flex-wrap items-center gap-x-3 gap-y-1 text-lg font-bold leading-tight tracking-tight md:text-xl xl:text-2xl break-words">{title}</h1>
         {subtitle ? <p className="mt-0.5 text-xs text-muted-foreground xl:text-sm break-words">{subtitle}</p> : null}
       </div>
@@ -2093,23 +2084,11 @@ export function PageHeader({
           notifications bell: what it listed lives where it belongs now (coach
           chats and workout notes in Messages, likes/comments/follows in Crew
           Activity). */}
-      <div className="order-1 flex items-center justify-between gap-2 md:order-2 md:w-auto md:justify-end">
-        {showBack ? (
-          <button
-            type="button"
-            onClick={handleBack}
-            aria-label={backLabel || "Back"}
-            className="inline-flex h-10 min-w-[44px] shrink-0 items-center gap-1.5 rounded-full border border-border bg-muted/50 px-3 text-sm font-semibold text-foreground transition hover:bg-muted active:scale-[0.98] md:hidden"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            <span>{backLabel || "Back"}</span>
-          </button>
-        ) : <span className="md:hidden" />}
-        {/* No Crew "N new" pill here: Crew's count is on its own menu row and bar tab. */}
-        <div className="flex flex-wrap items-center justify-end gap-2">
+      {actions && (
+        <div className={cn("col-start-2 row-start-1 flex min-w-0 flex-wrap items-center justify-end gap-2", showBack && "md:row-span-2")}>
           {actions}
         </div>
-      </div>
+      )}
     </div>
   );
 }
@@ -2178,27 +2157,10 @@ function MobileNavDrawer({
             style={{ paddingTop: `calc(max(0px, env(safe-area-inset-top) - ${view?.top ?? 0}px) + 0.75rem)` }}
           >
             <div className="flex items-center gap-2">
-              {submenu ? (
-                <button
-                  type="button"
-                  onClick={() => setSubmenu(null)}
-                  className="inline-flex h-10 min-w-[72px] items-center justify-center gap-1 rounded-full border border-border bg-background/90 px-3 text-sm font-semibold text-foreground shadow-sm ring-offset-background backdrop-blur transition hover:bg-secondary active:bg-secondary/80"
-                  aria-label="Back"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                  <span>Back</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => onOpenChange(false)}
-                  className="inline-flex h-10 min-w-[72px] items-center justify-center gap-1 rounded-full border border-border bg-background/90 px-3 text-sm font-semibold text-foreground shadow-sm ring-offset-background backdrop-blur transition hover:bg-secondary active:bg-secondary/80"
-                  aria-label="Back"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                  <span>Back</span>
-                </button>
-              )}
+              <HeaderAction
+                action={submenu ? "back" : "close"}
+                onClick={submenu ? () => setSubmenu(null) : close}
+              />
               <SheetTitle className="flex-1 truncate text-left text-base font-bold tracking-tight">
                 {submenu ? submenu.label : title}
               </SheetTitle>

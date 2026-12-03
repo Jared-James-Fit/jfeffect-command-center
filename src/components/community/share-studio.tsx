@@ -1959,13 +1959,14 @@ export function ShareStudio({
   return (
     <Dialog open={open} onOpenChange={(o) => !o && requestLeave()}>
       <DialogContent
+        showBackButton={false}
         ref={setScreenEl}
         style={motion}
         // on a phone the camera is the whole screen; its dim would only darken the feed it pushes aside
         overlayStyle={phone ? { opacity: 0 } : leaving ? { opacity: 0, transition: `opacity ${LEAVE_MS}ms ease-out` } : undefined}
         data-share-studio={kind}
         data-camera-handoff={phase !== "shoot" || (measured && box.w > 0 && box.h > 0) ? (phase !== "shoot" || status !== "starting" ? "ready" : "layout") : undefined}
-        className="fixed inset-0 left-0 top-0 flex h-[100dvh] max-h-none w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-black p-0 text-white dark:bg-black sm:left-1/2 sm:top-1/2 sm:h-[min(96dvh,920px)] sm:max-w-[480px] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-[28px] outline-none [&>button]:hidden"
+        className="fixed inset-0 left-0 top-0 flex h-[100dvh] max-h-none w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-black p-0 text-white dark:bg-black sm:left-1/2 sm:top-1/2 sm:h-[min(96dvh,920px)] sm:max-w-[480px] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-[28px] outline-none"
         onOpenAutoFocus={(e) => e.preventDefault()}
       >
         <DialogTitle className="sr-only">Share</DialogTitle>

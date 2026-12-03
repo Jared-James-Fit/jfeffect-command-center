@@ -40,7 +40,7 @@ describe("membership UX organization", () => {
 
   it("keeps mobile nutrition and support controls unobstructed", () => {
     expect(macroCalc).toContain('safeTopClose className="h-[95dvh]');
-    expect(macroCalc).toContain('SheetHeader className="py-4 pr-4 pl-28"');
+    expect(macroCalc).toContain('<SheetHeader className="px-4 py-4">');
     // anchored to the visible screen like the coach chat: the box sits right above the keyboard
     expect(support).toContain('top: "calc(var(--vv-top, 0px) + var(--app-top-chrome, 0px))"');
     expect(support).toContain('var(--bottom-nav-clearance, 0px)');

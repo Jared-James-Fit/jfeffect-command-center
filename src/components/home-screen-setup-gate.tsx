@@ -180,7 +180,7 @@ export function HomeScreenSetupGate() {
 
       {current.video_embed_url && (
         <Dialog open={showVideo} onOpenChange={setShowVideo}>
-          <DialogContent className="max-w-2xl p-0 overflow-hidden">
+          <DialogContent showBackButton={false} className="max-w-2xl p-0 overflow-hidden">
             <DialogHeader className="sr-only"><DialogTitle>{current.title} video</DialogTitle></DialogHeader>
             <button
               onClick={() => setShowVideo(false)}

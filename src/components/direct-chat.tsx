@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Bell, BellOff, ChevronLeft, MoreHorizontal, ShieldOff, Flag, Inbox, EyeOff } from "lucide-react";
+import { Bell, BellOff, MoreHorizontal, ShieldOff, Flag, Inbox, EyeOff } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { HeaderAction } from "@/components/ui/header-action";
 import { UserAvatar } from "@/components/user-avatar";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -77,9 +78,7 @@ export function DirectChatView({ thread, onBack, staffClientId, senderLabel }: {
   return (
     <>
       <header className="flex items-center gap-2 border-b border-border bg-card/80 px-3 py-2 backdrop-blur md:px-4">
-        <Button variant="ghost" size="icon" className="h-8 w-8 md:hidden" onClick={onBack} aria-label="Back">
-          <ChevronLeft className="h-5 w-5" />
-        </Button>
+        <HeaderAction iconOnly onClick={onBack} className="md:hidden" />
         <UserAvatar src={thread.other.avatar_url} name={name} size={36} expandable={false} />
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-bold">{name}</div>
@@ -282,9 +281,7 @@ export function RequestsList({
   return (
     <>
       <header className="flex items-center gap-1 border-b border-border px-2 py-1.5">
-        <Button variant="ghost" size="icon" className="h-8 w-8" onClick={onBack} aria-label="Back to chats">
-          <ChevronLeft className="h-5 w-5" />
-        </Button>
+        <HeaderAction iconOnly onClick={onBack} label="Back to chats" />
         <div className="text-sm font-bold tracking-tight">Requests</div>
       </header>
       <div className="space-y-1 border-b border-border/60 bg-secondary/30 px-4 py-3 text-[12px] text-muted-foreground">
