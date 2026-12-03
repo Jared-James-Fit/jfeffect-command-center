@@ -1,5 +1,12 @@
 # Roadmap
 
+## Production release maintenance — synchronized main 455d293506ab8c3319192115480b73df0fe8e933
+- [x] Inspect the exact release SQL, live prerequisites, grants/RLS and migration history without replaying history.
+- [x] Apply and verify `20271210100000_external_activity_recovery.sql` byte-for-byte through the supported migration tool.
+- [x] Verify `20270216110000_program_ai_block_metadata.sql` already matches both live function bodies; do not replay it.
+- [ ] Apply `20271210103000_calls_and_meetings.sql`; blocked because its explicit BEGIN/COMMIT cannot be submitted byte-for-byte to the supported tool, which requires SQL without transaction-control statements.
+- [x] Record schema and ledger verification in `docs/release-maintenance-2026-12-03.md`; no publish or unmerged Stripe change.
+
 ## Build memory failure (current request)
 - [x] Diagnose the exit-134 failure from the build diagnostics and V8 heap report.
 - [x] Align the preview build's heap allowance with the existing production build.

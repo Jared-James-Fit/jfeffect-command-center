@@ -16870,6 +16870,67 @@ export type Database = {
           },
         ]
       }
+      external_activities: {
+        Row: {
+          activity: string
+          activity_type: string
+          areas: string[] | null
+          client_id: string
+          deleted_at: string | null
+          id: string
+          intensity: string | null
+          minutes: number
+          perceived_fatigue: string | null
+          performed_at: string
+          performed_on: string
+          revision: string
+        }
+        ComputedFields: never
+        Insert: {
+          activity: string
+          activity_type: string
+          areas?: string[] | null
+          client_id: string
+          deleted_at?: string | null
+          id: string
+          intensity?: string | null
+          minutes: number
+          perceived_fatigue?: string | null
+          performed_at: string
+          performed_on: string
+          revision: string
+        }
+        Update: {
+          activity?: string
+          activity_type?: string
+          areas?: string[] | null
+          client_id?: string
+          deleted_at?: string | null
+          id?: string
+          intensity?: string | null
+          minutes?: number
+          perceived_fatigue?: string | null
+          performed_at?: string
+          performed_on?: string
+          revision?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "external_activities_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "external_activities_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "coaching_agreement_client_status"
+            referencedColumns: ["client_id"]
+          },
+        ]
+      }
       feature_announcement_views: {
         Row: {
           feature_key: string
@@ -27319,6 +27380,7 @@ export type Database = {
       }
       pain_reports: {
         Row: {
+          activity_id: string | null
           change: string | null
           checkin_id: string | null
           client_id: string
@@ -27343,6 +27405,7 @@ export type Database = {
           side: string | null
           site: string | null
           source: string
+          standalone_id: string | null
           symptom: string | null
           timing: string[]
           trigger: string | null
@@ -27350,6 +27413,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          activity_id?: string | null
           change?: string | null
           checkin_id?: string | null
           client_id: string
@@ -27374,12 +27438,14 @@ export type Database = {
           side?: string | null
           site?: string | null
           source: string
+          standalone_id?: string | null
           symptom?: string | null
           timing?: string[]
           trigger?: string | null
           updated_at?: string
         }
         Update: {
+          activity_id?: string | null
           change?: string | null
           checkin_id?: string | null
           client_id?: string
@@ -27404,12 +27470,20 @@ export type Database = {
           side?: string | null
           site?: string | null
           source?: string
+          standalone_id?: string | null
           symptom?: string | null
           timing?: string[]
           trigger?: string | null
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "pain_reports_activity_owner"
+            columns: ["client_id", "activity_id"]
+            isOneToOne: false
+            referencedRelation: "external_activities"
+            referencedColumns: ["client_id", "id"]
+          },
           {
             foreignKeyName: "pain_reports_checkin_id_fkey"
             columns: ["checkin_id"]
@@ -42864,6 +42938,10 @@ export type Database = {
       local_to_instant: {
         Args: { _local: string; _tz: string }
         Returns: string
+      }
+      log_external_activity_or_symptom: {
+        Args: { _client_id: string; _entries: Json }
+        Returns: undefined
       }
       manage_scheduled_nutrition: {
         Args: {
