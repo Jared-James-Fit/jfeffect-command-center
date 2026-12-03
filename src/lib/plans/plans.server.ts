@@ -16,6 +16,7 @@
  * Every function here takes the service-role client; callers check who's asking.
  */
 import { stripeFetch, formEncode, getStripeKeyForMode, detectStripeKeyMode, type StripeMode } from "@/lib/stripe.server";
+import { reconcileScheduledPlan, undoScheduledPlan } from "./scheduled-plan.server";
 import { compareVersions as compareVersion } from "@/lib/coaching-agreement/version";
 import {
   agreementNeeded,
@@ -68,7 +69,7 @@ const SALE_COLUMNS =
   "id, client_id, offer_id, offer_name, stripe_subscription_id, stripe_subscription_status, payment_status, next_billing_date, cancel_at_period_end, full_payable_amount, contract_value_cents, stripe_price_id, stripe_product_id, stripe_mode, is_fixed_term_commitment, sessions_purchased, archived_at, is_recurring, payment_structure, payment_frequency, created_at";
 
 export const CHANGE_COLUMNS =
-  "id, client_id, kind, status, source, from_package_id, to_package_id, from_family, to_family, from_label, to_label, from_price_cents, to_price_cents, effective_at, sale_id, stripe_subscription_id, stripe_checkout_session_id, stripe_invoice_id, stripe_from_price_id, stripe_to_price_id, proration_date, amount_due_now_cents, next_amount_cents, previous_coach_id, warnings, note, error, requested_by, attempts, created_at, updated_at, applied_at, cancelled_at, offer_timing, offer_expires_at, consented_at, consent_text, decided_by, decided_at, decision_note, agreement_version";
+  "id, client_id, kind, status, source, from_package_id, to_package_id, from_family, to_family, from_label, to_label, from_price_cents, to_price_cents, effective_at, sale_id, stripe_subscription_id, stripe_checkout_session_id, stripe_invoice_id, stripe_from_price_id, stripe_to_price_id, proration_date, amount_due_now_cents, next_amount_cents, previous_coach_id, warnings, note, error, requested_by, attempts, created_at, updated_at, applied_at, cancelled_at, offer_timing, offer_expires_at, consented_at, consent_text, decided_by, decided_at, decision_note, agreement_version, billing_schedule, billing_notice";
 
 /** How long a coach's yes to coaching lasts, and how long an offer stays open. */
 export const APPROVAL_DAYS = 30;
@@ -438,7 +439,7 @@ export async function previewChange(db: Db, state: PlanState, targetSlug: string
 /* ───────────────────────── doing it ───────────────────────── */
 
 
-async function insertChange(db: Db, row: Record<string, any>): Promise<Record<string, any>> {
+export async function insertChange(db: Db, row: Record<string, any>): Promise<Record<string, any>> {
   const { data, error } = await db.from("plan_changes").insert(row).select(CHANGE_COLUMNS).single();
   if (error) {
     if (error.code === "23505") throw new PlanError("A plan change is already going through. Refresh and try again.");
@@ -447,15 +448,16 @@ async function insertChange(db: Db, row: Record<string, any>): Promise<Record<st
   return data;
 }
 
-async function patchChange(db: Db, id: string, patch: Record<string, any>, onlyIfStatus?: string[]): Promise<Record<string, any> | null> {
+export async function patchChange(db: Db, id: string, patch: Record<string, any>, onlyIfStatus?: string[], revision?: string): Promise<Record<string, any> | null> {
   let q = db.from("plan_changes").update(patch).eq("id", id);
   if (onlyIfStatus?.length) q = q.in("status", onlyIfStatus);
+  if (revision) q = q.eq("billing_schedule->>revision", revision);
   const { data, error } = await q.select(CHANGE_COLUMNS).maybeSingle();
   if (error) throw new Error(error.message);
   return data ?? null;
 }
 
-function baseRow(state: PlanState, target: PlanOption, tr: Transition, actorUserId: string | null, source: "client" | "admin", extra: Record<string, any> = {}) {
+export function baseRow(state: PlanState, target: PlanOption, tr: Pick<Transition, "kind"> & Partial<Transition>, actorUserId: string | null, source: "client" | "admin", extra: Record<string, any> = {}) {
   return {
     ...extra,
     client_id: state.client.id,
@@ -1092,6 +1094,7 @@ export async function acceptOffer(db: Db, state: PlanState, changeId: string, op
 export async function undoChange(db: Db, state: PlanState, changeId: string, actorUserId: string | null): Promise<{ ok: true }> {
   const row = state.open;
   if (!row || row.id !== changeId) throw new PlanError("There's nothing to undo.");
+  if (row.billing_schedule) { await undoScheduledPlan(db, row); return { ok: true }; }
   if (row.status === "checkout") {
     await abandonCheckout(db, row, "Cancelled before paying");
     return { ok: true };
@@ -1205,7 +1208,7 @@ export async function applyChange(db: Db, changeId: string): Promise<{ applied: 
   }
   // Same package, new price (an accepted offer moving a special price to the advertised one): they pay the advertised price now.
   if (alreadyThere && (change.kind === "upgrade" || change.kind === "downgrade") && change.to_price_cents != null) {
-    await db.from("coaching_package_enrollments").update({ contracted_price_cents: null }).eq("id", active.id).eq("status", "active");
+    await db.from("coaching_package_enrollments").update({ contracted_price_cents: change.billing_schedule?.input.priceCents != null ? change.to_price_cents : null }).eq("id", active.id).eq("status", "active");
   }
   if (goingToPackage && !alreadyThere) {
     const { data: sale } = change.sale_id ? await db.from("purchase_records").select("next_billing_date, purchased_at").eq("id", change.sale_id).maybeSingle() : { data: null };
@@ -1216,7 +1219,7 @@ export async function applyChange(db: Db, changeId: string): Promise<{ applied: 
       sale_id: change.sale_id ?? null,
       // the billing month (included calls) runs from the day it started, until the sale's own dates take over
       period_anchor: change.kind === "start" ? day : sale?.next_billing_date ?? day,
-      contracted_price_cents: null,
+      contracted_price_cents: change.billing_schedule?.input.priceCents != null ? change.to_price_cents : null,
       note: `Plan change: ${change.from_label ?? "Free"} → ${change.to_label ?? ""}`.slice(0, 500),
       created_by: change.requested_by ?? null,
     });
@@ -1233,10 +1236,10 @@ export async function applyChange(db: Db, changeId: string): Promise<{ applied: 
       await db.from("purchase_records").update({
         offer_id: prod.id,
         offer_name: prod.name ?? pkg.name,
-        stripe_price_id: prod.stripe_price_id,
+        stripe_price_id: change.billing_schedule ? change.stripe_to_price_id : prod.stripe_price_id,
         stripe_product_id: prod.stripe_product_id ?? null,
-        full_payable_amount: (pkg.price_cents ?? 0) / 100,
-        ...(sale?.contract_value_cents ? { contract_value_cents: pkg.price_cents } : {}),
+        full_payable_amount: (change.billing_schedule ? change.to_price_cents : pkg.price_cents ?? 0) / 100,
+        ...(sale?.contract_value_cents ? { contract_value_cents: change.billing_schedule ? change.to_price_cents : pkg.price_cents } : {}),
         last_payment_update_source: "plan_change",
         last_payment_update_at: new Date().toISOString(),
       }).eq("id", change.sale_id);
@@ -1249,7 +1252,13 @@ export async function applyChange(db: Db, changeId: string): Promise<{ applied: 
   const tierNow = client?.service_tier === "self_serve" ? "self_serve" : "coaching";
   const wantTier = toFamily === "coaching" ? "coaching" : toFamily ? "self_serve" : null;
   const familyMoves = toFamily && (toFamily !== fromFamily || (wantTier && wantTier !== tierNow));
-  if (familyMoves && change.source !== "stripe") {
+  const independentAccess = change.billing_schedule && toFamily !== "coaching" && tierNow === "coaching"
+    && await (await import("@/lib/entitlements/auto-free.server")).hasIndependentCoaching(db, change.client_id, change.sale_id);
+  if (independentAccess) {
+    change.note = "Other services keep coaching access active.";
+    await patchChange(db, change.id, { note: change.note });
+  }
+  if (familyMoves && change.source !== "stripe" && !independentAccess) {
     const coach = toFamily === "coaching" ? await coachFor(db, change) : null;
     const { data: res, error } = await db.rpc("plan_apply_tier", { _client_id: change.client_id, _family: toFamily, _coach_id: coach });
     if (error) throw new Error(error.message);
@@ -1268,12 +1277,14 @@ export async function applyChange(db: Db, changeId: string): Promise<{ applied: 
       .is("revoked_at", null);
   }
 
-  // 5. Done: only the run that flips it sends the notices
-  const done = await patchChange(db, change.id, { status: "applied", error: null }, ["checkout", "processing", "awaiting_payment", "scheduled"]);
+  // 5. Done: only the run that flips it sends the notices.
+  const notice: PlanNotice = change.source === "stripe" ? "ended_in_stripe" : change.kind === "start" || change.kind === "upgrade" ? "started" : "applied";
+  const done = await patchChange(db, change.id, {
+    status: "applied", error: null, ...(change.billing_schedule ? { billing_notice: notice } : {}),
+  }, ["checkout", "processing", "awaiting_payment", "scheduled"], change.billing_schedule?.revision);
   if (done) {
-    // an end Stripe did on its own didn't move their tier: the coach is told it ended, nothing more
-    const notice: PlanNotice = done.source === "stripe" ? "ended_in_stripe" : done.kind === "start" || done.kind === "upgrade" ? "started" : "applied";
-    await notifyPlanChange(db, done, notice);
+    if (done.billing_schedule) await deliverScheduledNotice(db, done);
+    else await notifyPlanChange(db, done, notice);
     if (done.kind === "start") await checkDuplicatePlans(db, done);
     // someone new to coaching: their account, their record as a client, their welcome (once, here)
     if (done.to_family === "coaching" && done.from_family !== "coaching") {
@@ -1331,11 +1342,15 @@ export async function onPlanCheckoutCompleted(db: Db, session: any): Promise<{ h
 }
 
 /** customer.subscription.updated / invoice.paid: an upgrade's charge went through, or a schedule changed in Stripe. */
-export async function onPlanSubscriptionUpdated(db: Db, sub: any): Promise<void> {
+export async function onPlanSubscriptionUpdated(db: Db, sub: any, mode?: StripeMode): Promise<void> {
   const s = subState(sub);
   if (!s.id) return;
   const { data: rows } = await db.from("plan_changes").select(CHANGE_COLUMNS).eq("stripe_subscription_id", s.id).in("status", ["processing", "awaiting_payment", "scheduled"]);
   for (const row of rows ?? []) {
+    if (row.billing_schedule) {
+      if (mode === row.billing_schedule.mode && row.status === "scheduled") await reconcileScheduledPlan(db, row);
+      continue;
+    }
     if ((row.status === "awaiting_payment" || row.status === "processing") && row.kind === "upgrade") {
       if (!s.pendingUpdate && s.priceId === row.stripe_to_price_id) await applyChange(db, row.id);
       continue;
@@ -1390,12 +1405,19 @@ export async function onPlanSubscriptionUpdated(db: Db, sub: any): Promise<void>
 }
 
 /** customer.subscription.deleted: a plan's subscription is over. */
-export async function onPlanSubscriptionDeleted(db: Db, sub: any): Promise<void> {
+export async function onPlanSubscriptionDeleted(db: Db, sub: any, mode?: StripeMode): Promise<void> {
   const s = subState(sub);
   if (!s.id) return;
   const { data: rows } = await db.from("plan_changes").select(CHANGE_COLUMNS).eq("stripe_subscription_id", s.id).in("status", ["processing", "awaiting_payment", "scheduled"]);
   let handled = false;
   for (const row of rows ?? []) {
+    if (row.billing_schedule) {
+      if (mode === row.billing_schedule.mode) {
+        await reconcileScheduledPlan(db, row, sub);
+        handled = true;
+      }
+      continue;
+    }
     if (row.kind === "cancel") {
       await applyChange(db, row.id);
       handled = true;
@@ -1483,11 +1505,27 @@ export async function runPlanChangesTick(db: Db): Promise<Record<string, number>
     .from("plan_changes")
     .select(CHANGE_COLUMNS)
     .in("status", ["checkout", "processing", "awaiting_payment", "scheduled"])
+    .is("billing_schedule", null)
     .order("created_at", { ascending: true })
     .limit(50);
-  const now = Date.now();
-  for (const row of rows ?? []) {
+  const timed = () => db.from("plan_changes").select(CHANGE_COLUMNS).not("billing_schedule", "is", null);
+  const date = new Date();
+  const jobs = await Promise.all([
+    timed().eq("status", "processing").lte("updated_at", new Date(date.getTime() - 60_000).toISOString())
+      .order("updated_at", { ascending: true }).limit(50),
+    timed().in("status", ["awaiting_payment", "scheduled"]).lte("effective_at", date.toISOString())
+      .order("updated_at", { ascending: true }).limit(50),
+    timed().eq("status", "awaiting_payment").not("stripe_checkout_session_id", "is", null).gt("effective_at", date.toISOString())
+      .order("updated_at", { ascending: true }).limit(50),
+  ]);
+  for (const job of jobs) if (job.error) throw new Error(job.error.message);
+  const now = date.getTime();
+  for (const row of [...jobs.flatMap((job) => job.data ?? []), ...(rows ?? [])]) {
     try {
+      if (row.billing_schedule) {
+        await reconcileScheduledPlan(db, row);
+        continue;
+      }
       const age = now - Date.parse(row.updated_at ?? row.created_at);
       if (row.status === "checkout") {
         if (age < 30 * 60_000) continue;
@@ -1588,6 +1626,10 @@ export async function runPlanChangesTick(db: Db): Promise<Record<string, number>
       await db.from("plan_changes").update({ attempts: (row.attempts ?? 0) + 1, error: String((e as any)?.message ?? e).slice(0, 500) }).eq("id", row.id);
     }
   }
+  const { data: notices, error: noticesError } = await db.from("plan_changes").select(CHANGE_COLUMNS)
+    .not("billing_notice", "is", null).order("updated_at", { ascending: true }).limit(50);
+  if (noticesError) throw new Error(noticesError.message);
+  for (const notice of notices ?? []) await deliverScheduledNotice(db, notice);
   return out;
 }
 
@@ -1595,6 +1637,7 @@ export async function runPlanChangesTick(db: Db): Promise<Record<string, number>
 
 export type PlanNotice =
   | "started"
+  | "authorize"
   | "applied"
   | "scheduled"
   | "undone"
@@ -1626,21 +1669,28 @@ export function noticeCopy(row: Record<string, any>, notice: PlanNotice, firstNa
     if (expiry && notice === "scheduled") return null;
     if (expiry && notice === "applied") return { title: "You're on the free app now", body: "Your paid coaching has ended. Everything you logged is still here. Come back to coaching any time." };
     switch (notice) {
+      case "authorize":
+        return { title: `Payment authorization needed for ${to}`, body: chatConfirmation(row, notice) ?? "Open Your Plan to continue securely." };
       case "started":
         return row.kind === "start"
           ? { title: `Welcome to ${to}`, body: "Your plan is active. Tap to see what's included." }
           : { title: `You're on ${to}`, body: "Your new plan is active now." };
       case "applied":
+        if (row.billing_schedule && row.note === "Other services keep coaching access active.") {
+          return { title: `${from} ended`, body: "Your other services keep coaching access active." };
+        }
         return toFree
           ? { title: "You're on the free app now", body: "Everything you logged is still here. Come back to coaching any time." }
           : { title: `You're on ${to} now`, body: "Your plan changed today, as scheduled." };
       case "scheduled":
+        if (row.billing_schedule) return { title: `Plan change on ${when}`, body: chatConfirmation(row, notice) ?? "Open Your Plan for details." };
         return toFree
           ? { title: `${from} ends ${when ?? "at the end of your paid month"}`, body: "Nothing changes until then. You can keep your plan any time before." }
           : { title: `Moving to ${to} on ${when ?? "your next billing date"}`, body: "Nothing changes until then. You can undo it any time before." };
       case "undone":
         return { title: `You're keeping ${from}`, body: "Nothing changes. Your plan carries on as it was." };
       case "failed":
+        if (row.billing_schedule) return { title: `Update about ${to}`, body: "Open Your Plan for the current billing and access status." };
         return { title: "Your plan didn't change", body: "The payment didn't go through, so nothing was charged. Tap to try again." };
       case "offered":
         return { title: `An offer from your coach: ${to}`, body: `Open your plan to see the price and when it would start. Nothing changes unless you accept.` };
@@ -1653,13 +1703,14 @@ export function noticeCopy(row: Record<string, any>, notice: PlanNotice, firstNa
     }
   })();
   const verb: Record<PlanNotice, string> = {
+    authorize: `needs to authorize billing for ${to}`,
     started: row.kind === "start" ? `started ${to}` : `upgraded to ${to}`,
     applied: toFree ? `moved to the free app (from ${from})` : `moved to ${to}`,
     scheduled: expiry
       ? `moves to the free app on ${when ?? "soon"}: paid access ended`
       : toFree ? `cancelled ${from} (ends ${when ?? "at period end"})` : `is moving to ${to} on ${when ?? "their next billing date"}`,
     undone: `is keeping ${from}`,
-    failed: `tried to change to ${to}, but the payment didn't go through`,
+    failed: row.billing_schedule ? `has a plan change that Stripe could not confirm` : `tried to change to ${to}, but the payment didn't go through`,
     requested: `asked to change from ${from} to ${to}`,
     ended_in_stripe: `'s ${from} subscription ended in Stripe`,
     comeback_requested: `asked to come back to coaching${row.to_label ? ` (${row.to_label})` : ""}`,
@@ -1688,7 +1739,24 @@ export function chatConfirmation(row: Record<string, any>, notice: PlanNotice): 
   const from = row.from_label ?? "your plan";
   const when = fmtDay(row.effective_at);
   const toFree = row.to_family === "free";
-  const price = row.to_price_cents != null && row.to_family !== "free" ? ` It's ${money(row.to_price_cents)} a month plus tax.` : "";
+  const price = row.to_price_cents != null && row.to_family !== "free" ? ` It's ${money(row.to_price_cents, row.billing_schedule?.currency)} a month plus tax.` : "";
+  if (row.billing_schedule) {
+    const firstBill = row.billing_schedule.bill ? fmtDay(new Date(row.billing_schedule.bill * 1000).toISOString()) : null;
+    const billing = firstBill ? `${price} First payment: ${firstBill}.` : "";
+    if (notice === "authorize") {
+      const fallback = row.billing_schedule.input.action === "cancel"
+        ? ` Your current plan ends on ${when}. If you skip authorization, you'll move to free membership.`
+        : " Your current plan continues if you skip authorization.";
+      return `Move to ${to} on ${when}.${billing} Please authorize payment in Account → Your plan. There's no charge today.${fallback}`;
+    }
+    if (notice === "scheduled") return toFree
+      ? `Confirmed: ${from} ends on ${when} and your account moves to ${to}. Your account history stays available.`
+      : `Confirmed: you move to ${to} on ${when}.${billing}`;
+    if (notice === "applied" && row.note === "Other services keep coaching access active.") {
+      return `${from} ended as scheduled. Your other services keep coaching access active.`;
+    }
+    if (notice === "failed") return `I couldn't confirm your move to ${to}. Open Account → Your plan to see your current plan.`;
+  }
   if (row.source === "system" && row.kind === "end") {
     return notice === "applied"
       ? "Your paid coaching has ended, so your account is on the free app now. Everything you logged is still here, and you can come back to coaching any time."
@@ -1719,12 +1787,13 @@ async function postChatConfirmation(db: Db, row: Record<string, any>, notice: Pl
   const coaching = client.service_tier === "coaching" || row.from_family === "coaching" || row.to_family === "coaching";
   if (!coaching) return;
   try {
-    const key = `${row.id}:${notice}`;
+    const key = row.billing_schedule ? `scheduled-plan:${row.id}:${row.billing_schedule.revision}:${notice}` : `${row.id}:${notice}`;
     const { data: earlier } = await db.from("messages").select("id").eq("client_id", row.client_id).contains("attachments", JSON.stringify([{ kind: "plan_change", key }])).limit(1);
     if (earlier?.length) return;
     let sender: string | null = null;
-    if (client.assigned_coach_id) {
-      const { data: coach } = await db.from("coaches").select("user_id").eq("id", client.assigned_coach_id).maybeSingle();
+    const coachId = client.assigned_coach_id ?? row.previous_coach_id;
+    if (coachId) {
+      const { data: coach } = await db.from("coaches").select("user_id").eq("id", coachId).maybeSingle();
       sender = coach?.user_id ?? null;
     }
     if (!sender) {
@@ -1733,7 +1802,7 @@ async function postChatConfirmation(db: Db, row: Record<string, any>, notice: Pl
     }
     if (!sender) return;
     const at = new Date().toISOString();
-    await db.from("messages").insert({
+    const { error } = await db.from("messages").insert({
       client_id: row.client_id,
       sender_id: sender,
       sender_role: "admin",
@@ -1747,27 +1816,30 @@ async function postChatConfirmation(db: Db, row: Record<string, any>, notice: Pl
       sent_at: at,
       read_by_admin_at: at,
     });
+    if (error && error.code !== "23505") throw new Error(error.message);
   } catch (e) {
+    if (row.billing_schedule) throw e;
     console.warn("[plans] chat confirmation failed", notice, e);
   }
 }
 
 export async function notifyPlanChange(db: Db, row: Record<string, any>, notice: PlanNotice): Promise<void> {
   try {
-    const { data: c } = await db.from("clients").select("id, user_id, first_name, full_name, email, service_tier, assigned_coach_id").eq("id", row.client_id).maybeSingle();
-    if (!c) return;
+    const { data: c, error } = await db.from("clients").select("id, user_id, first_name, full_name, email, service_tier, assigned_coach_id").eq("id", row.client_id).maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!c) return true;
     if (row.source !== "stripe") await postChatConfirmation(db, row, notice, c);
     const name = (c.full_name || c.first_name || "A client").trim();
     const copy = noticeCopy(row, notice, name);
     const { sendWebPushToUser } = await import("@/lib/push/push.server");
-    const key = `plan:${row.id}:${notice}`;
+    const key = row.billing_schedule ? `plan:${row.id}:${row.billing_schedule.revision}:${notice}` : `plan:${row.id}:${notice}`;
 
     // the client (never for a request they sent, or an end Stripe did on its own)
-    if (copy.client && c.user_id && (row.source !== "stripe" || notice === "approved")) {
-      await sendWebPushToUser(db, c.user_id, { title: copy.client.title, body: copy.client.body, url: "/portal/plan", tag: `plan:${row.client_id}`, data: { kind: "plan_change", changeId: row.id } }, { category: "billing", eventKey: `${key}:${c.user_id}`, priority: "normal" });
+    if (copy.client && (c.user_id || (row.billing_schedule && c.email)) && (row.source !== "stripe" || notice === "approved")) {
+      if (c.user_id) await sendWebPushToUser(db, c.user_id, { title: copy.client.title, body: copy.client.body, url: "/portal/plan", tag: `plan:${row.client_id}`, data: { kind: "plan_change", changeId: row.id } }, { category: "billing", eventKey: `${key}:${c.user_id}`, priority: "normal" });
       if (c.email) {
         const { sendTemplateEmail } = await import("@/lib/transactional-email.server");
-        await sendTemplateEmail(db, {
+        const mail = await sendTemplateEmail(db, {
           template: "plan-change",
           to: c.email,
           idempotencyKey: key,
@@ -1779,6 +1851,7 @@ export async function notifyPlanChange(db: Db, row: Record<string, any>, notice:
             url: "https://jfeffect.com/portal/plan",
           },
         });
+        if (row.billing_schedule && !mail.sent && mail.reason === "failed") throw new Error(mail.error);
       }
     }
 
@@ -1805,8 +1878,21 @@ export async function notifyPlanChange(db: Db, row: Record<string, any>, notice:
         .filter((l) => l !== null)
         .join("\n"),
     });
+    return true;
   } catch (e) {
     console.warn("[plans] notify failed", notice, e);
+    return false;
+  }
+}
+
+export async function deliverScheduledNotice(db: Db, row: Record<string, any>) {
+  // A later revision can supersede a pending notice. Deduplication keys include the revision.
+  const { data: latest, error } = await db.from("plan_changes").select("billing_schedule, billing_notice")
+    .eq("id", row.id).maybeSingle();
+  if (error || latest?.billing_schedule?.revision !== row.billing_schedule?.revision || latest?.billing_notice !== row.billing_notice) return;
+  if (row.billing_notice && await notifyPlanChange(db, row, row.billing_notice)) {
+    await db.from("plan_changes").update({ billing_notice: null }).eq("id", row.id)
+      .eq("billing_notice", row.billing_notice).eq("billing_schedule->>revision", row.billing_schedule.revision);
   }
 }
 
@@ -1815,7 +1901,10 @@ function planEmailRows(row: Record<string, any>, notice: PlanNotice): Array<[str
   out.push(["From", row.from_label ?? "Free app"]);
   out.push(["To", row.to_label ?? "Free app"]);
   const when = fmtDay(row.effective_at);
-  if (notice === "scheduled" && when) out.push(["Takes effect", when]);
+  if (["scheduled", "authorize"].includes(notice) && when) out.push(["Takes effect", when]);
+  if (row.billing_schedule?.bill && row.to_family !== "free") {
+    out.push(["First new payment", fmtDay(new Date(row.billing_schedule.bill * 1000).toISOString()) ?? ""]);
+  }
   if ((notice === "started" || notice === "applied") && row.applied_at) out.push(["Took effect", fmtDay(row.applied_at) ?? ""]);
   if (row.amount_due_now_cents != null && notice === "started" && row.amount_due_now_cents > 0) out.push(["Charged today", `${money(row.amount_due_now_cents)} (incl. tax)`]);
   if (row.to_price_cents != null && row.to_family !== "free") out.push(["Going forward", `${money(row.to_price_cents)} a month + tax`]);

@@ -107,3 +107,12 @@ export async function runAccessExpiryScan(db: Db): Promise<Record<string, number
   return out;
 }
 
+
+
+/** A billing change ends its own grant. Separately purchased services and access overrides still count. */
+export async function hasIndependentCoaching(db: Db, clientId: string, endedSaleId: string) {
+  const ent = await loadEntitlements(db, clientId);
+  return !!ent && (ent.override?.active || ent.grants.some((grant) =>
+    grant.kind !== "package" && grant.saleId !== endedSaleId,
+  ));
+}

@@ -568,6 +568,11 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
             // handling, same idempotency guard.
             case "checkout.session.async_payment_succeeded":
             case "checkout.session.completed": {
+              if (obj.mode === "setup" && obj.metadata?.kind === "scheduled_plan_setup") {
+                const { onScheduledPlanSetup } = await import("@/lib/plans/scheduled-plan.server");
+                await onScheduledPlanSetup(supabase, obj, eventMode);
+                break;
+              }
               // An AI credit pack is its own sale (ai_credit_purchases), never
               // a payment on a coaching sale: add its credits once and stop.
               if (isAiCreditsObject(obj)) {
@@ -968,7 +973,7 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
               // scheduled change kept or changed in Stripe, a plan set to end in the portal).
               {
                 const { onPlanSubscriptionUpdated } = await import("@/lib/plans/plans.server");
-                await onPlanSubscriptionUpdated(supabase, obj);
+                await onPlanSubscriptionUpdated(supabase, obj, eventMode);
               }
               break;
             }
@@ -1015,7 +1020,7 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
               // nobody scheduled here ends the package and tells the coach (plans.server.ts).
               {
                 const { onPlanSubscriptionDeleted } = await import("@/lib/plans/plans.server");
-                await onPlanSubscriptionDeleted(supabase, obj);
+                await onPlanSubscriptionDeleted(supabase, obj, eventMode);
               }
               // Admin notification for subscription cancellation — best-effort
               try {
@@ -1079,6 +1084,7 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
                 invPiId ??= refs.paymentIntent;
                 invChargeId ??= refs.charge;
               }
+              let paidSubscription: any;
               if (invSubId) {
                 let sub: any;
                 try {
@@ -1094,6 +1100,7 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
                   });
                   throw err;
                 }
+                paidSubscription = sub;
                 if (await isJfMembershipSubscription(supabase, sub)) {
                   const member = await findJfMemberBySub(supabase, sub);
                   if (member) {
@@ -1343,6 +1350,10 @@ export const Route = createFileRoute("/api/public/stripe-webhook")({
                     }),
                   });
                 } catch { /* best-effort */ }
+              }
+              if (paidSubscription) {
+                const { reconcilePaidPlanInvoice } = await import("@/lib/plans/scheduled-plan.server");
+                await reconcilePaidPlanInvoice(supabase, paidSubscription, eventMode);
               }
               break;
             }

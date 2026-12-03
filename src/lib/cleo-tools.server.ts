@@ -810,13 +810,22 @@ export function cleoReadTools(ctx: ToolCtx) {
     }),
 
     purchases: tool({
-      description: "A client's purchases: what they bought, payment status, paid, outstanding (before tax), next billing date, with each purchase's id (needed to record a payment or send a payment link), and what they owe in total including sessions trained beyond what they bought.",
+      description: "A client's purchases: what they bought, payment status, paid, outstanding (before tax), next billing date, any upcoming plan change and its authorization status, with each purchase's id (needed to record a payment or send a payment link), and what they owe in total including sessions trained beyond what they bought.",
       inputSchema: z.object({ client_id: clientId }),
       execute: safe("purchases", async ({ client_id }) => {
         const c = await clientRow(db, client_id);
         const res = await db.from("purchase_records").select("*").eq("client_id", client_id).is("archived_at", null).order("purchased_at", { ascending: false, nullsFirst: false }).limit(20);
         const list = rows<any>(res as any, "purchases");
-        if (!list.length) return `${clientName(c)} has no purchases.`;
+        const { data: next } = await db.from("plan_changes")
+          .select("status, to_label, effective_at, to_price_cents, billing_schedule")
+          .eq("client_id", client_id).in("status", ["processing", "awaiting_payment", "scheduled"])
+          .order("created_at", { ascending: false }).limit(1).maybeSingle();
+        const bill = next?.billing_schedule?.bill;
+        const recurring = typeof bill === "number" && next.to_price_cents != null
+          ? ` • ${money(next.to_price_cents / 100)}/month before tax • first new bill ${dayIn(new Date(bill * 1000).toISOString(), tz)}`
+          : "";
+        const upcoming = next ? `Upcoming plan: ${next.to_label ?? "plan change"}${next.effective_at ? ` • ${dayIn(next.effective_at, tz)}` : ""} • ${next.status === "awaiting_payment" ? "awaiting Stripe authorization" : next.status === "scheduled" ? "confirmed" : "confirming with Stripe"}${recurring}` : null;
+        if (!list.length) return upcoming ?? `${clientName(c)} has no purchases.`;
         // Sessions trained beyond what was bought (held bookings count as spoken for).
         const ev = rows<any>(await db.from("session_ledger_events").select("event_type, session_count, purchase_id").eq("client_id", client_id) as any, "session events");
         const net = ev.reduce((sum, e) => sum + Number(e.session_count ?? 0), 0);
@@ -830,6 +839,7 @@ export function cleoReadTools(ctx: ToolCtx) {
         const withTax = rate != null && owed.totalCents > 0 ? `${dollars(Math.round(owed.totalCents * (1 + rate)))} with tax, ` : "";
         return [
           `${clientName(c)} purchases (prices and "outstanding" are before tax; "paid" includes tax):`,
+          ...(upcoming ? [upcoming] : []),
           ...list.map((p) => {
             const left = p.amount_outstanding_cents != null ? dollars(Number(p.amount_outstanding_cents)) : "?";
             return `- ${p.offer_name ?? "Purchase"} (purchase id ${p.id}) | ${p.payment_status ?? "?"} | total ${money(p.full_payable_amount)} | paid ${p.amount_paid_cents != null ? dollars(Number(p.amount_paid_cents)) : money(p.amount_paid)} | outstanding ${left} | bought ${String(p.purchased_at ?? "?").slice(0, 10)}${p.next_billing_date ? ` | next billing ${p.next_billing_date}` : ""}`;

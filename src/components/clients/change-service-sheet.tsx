@@ -6,6 +6,8 @@ import { ArrowRight, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { ScheduledPlanActions } from "@/components/plans/scheduled-plan-actions";
+import { adminGetClientPlan } from "@/lib/plans/plans.functions";
 import { ChangePlanSheet } from "@/components/admin/intel/change-plan-sheet";
 import { HandlingInviteSheet } from "@/components/competition/prep/handling-sheets";
 import { getPlanChangeReviewFn } from "@/lib/admin-intel/membership.functions";
@@ -20,6 +22,9 @@ export function ChangeServiceSheet({ clientId, clientName, open, onOpenChange }:
   clientId: string; clientName: string | null; open: boolean; onOpenChange: (value: boolean) => void;
 }) {
   const qc = useQueryClient();
+  const getClientPlan = useServerFn(adminGetClientPlan);
+  const plan = useQuery({ queryKey: ["client-plan", clientId], enabled: open, queryFn: () => getClientPlan({ data: { clientId } }) });
+  const managedBilling = plan.data?.canSchedule;
   const getReview = useServerFn(getPlanChangeReviewFn);
   const listPackages = useServerFn(listCoachingPackages);
   const listClientEnrollments = useServerFn(listEnrollments);
@@ -81,7 +86,15 @@ export function ChangeServiceSheet({ clientId, clientName, open, onOpenChange }:
             ["Billing", review.data.liveCharges.length ? review.data.liveCharges.map(c => c.name).join(", ") : review.data.owedCents > 0 ? "Balance owed" : "No active subscription"],
           ] as const).map(([k, v]) => <div key={k} className="flex items-start justify-between gap-3 px-3 py-2"><dt className="text-muted-foreground">{k}</dt><dd className="text-right font-medium">{v}</dd></div>)}
         </dl>
-        {review.data.tier === "coaching" && <div className="space-y-2">
+        {managedBilling && plan.data?.canChange && <ScheduledPlanActions view={plan.data} onChanged={() => {
+          void qc.invalidateQueries({ queryKey: ["client-plan", clientId] });
+          void qc.invalidateQueries({ queryKey: ["client-billing", clientId] });
+          void qc.invalidateQueries({ queryKey: ["client-purchases", clientId] });
+          void qc.invalidateQueries({ queryKey: ["plan-change-review", clientId] });
+        }} />}
+        <details className="rounded-xl border px-3 py-2" open={managedBilling ? undefined : true}>
+        <summary className="cursor-pointer text-sm font-medium">Advanced Options</summary>
+        {!managedBilling && plan.isSuccess && review.data.tier === "coaching" && <div className="space-y-2">
           <label htmlFor="next-service" className="text-sm font-medium">Move to</label>
           <select id="next-service" className="w-full h-11 rounded-lg border bg-background px-3 text-sm" value={selected} onChange={e => setSelected(e.target.value)} disabled={busy}>
             <option value="">Choose a coaching service</option>
@@ -98,12 +111,13 @@ export function ChangeServiceSheet({ clientId, clientName, open, onOpenChange }:
             <Link to="/admin/clients/$id" params={{ id: clientId }} search={{ tab: "competition" } as any} onClick={() => onOpenChange(false)}>Manage existing handling <ArrowRight className="h-4 w-4" /></Link>
           </Button>
           <p className="text-xs text-muted-foreground">Handling follows the actual meet service. Existing meet records stay on this account.</p>
-          <Button variant="outline" className="w-full justify-between" onClick={() => setTierOpen(true)} disabled={busy}>
+          {!managedBilling && plan.isSuccess && <Button variant="outline" className="w-full justify-between" onClick={() => setTierOpen(true)} disabled={busy}>
             {review.data.tier === "coaching" ? "Move to free app (keeps handling & history)" : "Move to coaching"} <ArrowRight className="h-4 w-4" />
-          </Button>
+          </Button>}
           {!review.data.hasLogin && <p className="text-xs text-muted-foreground">Have the athlete activate or claim their invitation before moving them to coaching. This protects their existing account and meet history.</p>}
-          <p className="text-xs text-muted-foreground">Account access changes are reviewed separately. Billing and active meet services are not cancelled automatically.</p>
+          {plan.isError && <Button variant="ghost" onClick={() => plan.refetch()}>Retry plan controls</Button>}
         </div>
+        </details>
       </div>}
     </SheetContent>
   </Sheet>;
