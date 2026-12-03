@@ -1,0 +1,56 @@
+name: Social music contract checks
+on:
+  push:
+    branches: [codex/social-music-integration]
+    paths:
+      - 'supabase/migrations/*community_music.sql'
+      - 'supabase/tests/community-music/**'
+      - 'src/lib/community-music.ts'
+      - 'src/test/community-music.test.ts'
+      - '.github/workflows/social-music-contract-checks.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: music_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: music_test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test migration and permissions
+        run: |
+          command -v psql >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y postgresql-client)
+          psql -v ON_ERROR_STOP=1 -f supabase/tests/crew-private-accounts/supabase-stand-ins.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/tests/community-music/schema.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/20271209112000_community_music.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/tests/community-music/scenario.sql
+  selection:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+      - run: |
+          sed -i -E 's#https://europe-west[0-9]-npm\.pkg\.dev/lovable-core-prod/[a-z0-9-]+/#https://registry.npmjs.org/#g' bun.lock
+          bun install --frozen-lockfile --ignore-scripts
+      - run: npm test -- src/test/community-music.test.ts
