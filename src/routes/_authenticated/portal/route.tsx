@@ -109,16 +109,17 @@ function MemberGates({ hasHandling, scopeReady }: { hasHandling: boolean; scopeR
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const { isImpersonating } = useClientImpersonation();
-  const { loading, hasAccess, accountType, status, subscriptionStatus } = useMemberAccess();
+  const { loading, hasAccess, accountType, status, subscriptionStatus, member } = useMemberAccess();
   const lapsed = !loading && accountType === "jf_member" && !hasAccess("app_membership");
+  const canOpenWithoutGrant = isLapsedMemberPath(pathname, member);
   useEffect(() => {
     if (isCoachingOnlyPath(pathname) && !(pathname === "/portal/goals-setup" && hasHandling)) {
       if (pathname !== "/portal/goals-setup" || scopeReady) navigate({ to: "/portal", replace: true });
     }
     // the iPhone app opens no billing page: a lapsed member lands on Account there (native-purchases.ts)
-    else if (scopeReady && lapsed && !isImpersonating && !isLapsedMemberPath(pathname) && !(hasHandling && (pathname === "/portal" || pathname === "/portal/competition" || pathname === "/portal/goals-setup")))
+    else if (scopeReady && lapsed && !isImpersonating && !canOpenWithoutGrant && !(hasHandling && (pathname === "/portal" || pathname === "/portal/competition" || pathname === "/portal/goals-setup")))
       navigate({ to: (isNative() ? "/portal/account" : "/portal/membership") as any, replace: true });
-  }, [pathname, lapsed, isImpersonating, navigate, hasHandling, scopeReady]);
+  }, [pathname, lapsed, isImpersonating, navigate, hasHandling, scopeReady, canOpenWithoutGrant]);
   return (
     <>
       {lapsed && (

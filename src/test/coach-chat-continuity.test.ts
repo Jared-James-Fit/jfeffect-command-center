@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { hasCoachChat } from "@/lib/coach-chat-access";
+import { isLapsedMemberPath } from "@/lib/service-tier";
+
+vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
 
 describe("coach chat continuity", () => {
   const none = new Map<string, unknown>();
@@ -13,5 +16,27 @@ describe("coach chat continuity", () => {
   });
   it("coaching accounts always have one, whatever happens to the assignment", () => {
     expect(hasCoachChat({ id: "c", service_tier: "coaching" }, none, none)).toBe(true);
+  });
+});
+
+describe("Messages without an app membership grant", () => {
+  const free = { status: "Active", subscription_status: "Free", stripe_subscription_id: null };
+
+  it("lets an active Free account open its inbox and keeps other app paths gated", () => {
+    expect(isLapsedMemberPath("/portal/messages", free)).toBe(true);
+    expect(isLapsedMemberPath("/portal/messages/", free)).toBe(true);
+    expect(isLapsedMemberPath("/portal/workouts", free)).toBe(false);
+    expect(isLapsedMemberPath("/portal/membership", free)).toBe(true);
+  });
+
+  it.each([
+    null,
+    { ...free, manual_access_disabled: true },
+    { ...free, status: "Expired" },
+    { ...free, access_end_date: "2000-01-01" },
+    { ...free, subscription_status: "Hold Plan" },
+    { ...free, subscription_status: "Active", stripe_subscription_id: "sub_paid" },
+  ])("preserves the membership restriction for %j", (member) => {
+    expect(isLapsedMemberPath("/portal/messages", member)).toBe(false);
   });
 });

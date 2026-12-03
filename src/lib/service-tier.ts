@@ -5,6 +5,8 @@ import { useClientImpersonation, usePortalUserId } from "@/lib/client-impersonat
 import { useAuth } from "@/lib/auth";
 import { readServiceTierHint, writeServiceTierHint } from "@/lib/service-tier-hint";
 import { SHELL_STAFF_ROLES, digitalPaidAllowed, useNativeShell } from "@/lib/native-purchases";
+import { isMemberAccessActive, type MemberAccessInput } from "@/lib/memberAccess";
+import { isFreeAccount, type SetupMember } from "@/lib/member-setup-steps";
 
 /**
  * One athlete record, two service layers. Everyone in the portal has a
@@ -59,7 +61,15 @@ export const LAPSED_MEMBER_PATHS = ["/portal/membership", "/portal/account", "/p
 export function isCoachingOnlyPath(pathname: string): boolean {
   return COACHING_ONLY_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`) || pathname.startsWith(`${p}.`));
 }
-export function isLapsedMemberPath(pathname: string): boolean {
+export function isLapsedMemberPath(
+  pathname: string,
+  member?: (MemberAccessInput & Pick<SetupMember, "stripe_subscription_id">) | null,
+): boolean {
+  // An active Free account can use Messages, including any existing coach
+  // conversation, even when it has no separate app_membership grant.
+  if (/^\/portal\/messages\/?$/.test(pathname) && isFreeAccount(member) && isMemberAccessActive(member)) {
+    return true;
+  }
   return LAPSED_MEMBER_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 }
 
