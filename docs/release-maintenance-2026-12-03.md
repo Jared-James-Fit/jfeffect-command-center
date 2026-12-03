@@ -79,3 +79,40 @@ There is no reason to overwrite those installed functions or insert a historical
 ## Validation scope
 
 Validation was release-specific and read-only: catalog/constraint/privilege checks, data compatibility counts, exact SQL comparison and ledger fingerprints. No application flow or production recording was exercised, and no runtime feature completion is claimed. The release remains partial until Calls & Meetings is safely applied.
+
+## Calls & Meetings synchronized retry — 2026-12-03 UTC
+
+Source revision: `30eef9098d02579c4ff2b4cd2204a9d011b908bc` (PR #1483 merged). The local file was checked byte-for-byte against that revision and against the earlier file with only the two outer transaction statements removed. The earlier transaction-wrapper blocker above is resolved; no source edit was made in this retry.
+
+Exact source: `supabase/migrations/20271210103000_calls_and_meetings.sql`, 25,256 bytes, SHA-256 `4f94c1891314c78c0fe54bb600331526908bd06d1f0fc8b7c5ebeee3c0a85386`.
+
+The exact SQL was submitted once to `lov_database--migration` as `calls_and_meetings`. The tool refused with the exact result:
+
+```text
+Agent access to secrets is not allowed.
+```
+
+The submitted SQL includes the existing scheduled hook's lookup of `cron_hook_secret`. No secret value was fetched, no approval was requested, and no bypass or modified SQL was attempted. No successful migration was recorded or fabricated. The framework-migration lifecycle tool is not this database migration's completion ledger.
+
+### Read-only verification after refusal
+
+- All three requested new relations remain absent: `meeting_suggestions`, `coaching_session_forms`, `coach_meeting_settings`. Thus their grants and RLS policies were not installed.
+- All 11 requested nullable columns remain absent across `coaching_sessions`, `pt_sessions` and `pt_session_gcal_deletes`.
+- All seven new named triggers remain absent; `meeting-suggestions-tick` remains absent.
+- Drizzle ledger remains **20** records, maximum id **20**, maximum timestamp **1796335593659**, with identical before/after fingerprint `ca3d7ab095be11ad4f377481cd51fa30` (id, hash, timestamp).
+- Legacy ledger remains **424** records, with identical before/after whole-row fingerprint `2280c52f1a6625bfced5f0db90cea77a`.
+- All **54** existing files under `drizzle/migrations` retain their exact bytes; no generated migration, snapshot or journal append exists. The source SQL retains its exact bytes too.
+- Existing data was preserved, verified by counts and ordered whole-row MD5 fingerprints, not counts alone:
+
+| Relation | Rows before → after | Unchanged content fingerprint |
+| --- | --- | --- |
+| `clients` | 30 → 30 | `9ac25921d6fea4f46fcf6cb639f9cb74` |
+| `coaches` | 2 → 2 | `3e0c917f6002fe3ea9ab12675d9445f7` |
+| `nf_forms` | 24 → 24 | `653533b1b81d138c2364f6587a8f8149` |
+| `nf_submissions` | 54 → 54 | `a0e18c11c090b76c4c04cd504abbf056` |
+| `messenger_checkins` | 174 → 174 | `c8738d97d9ee0bcf2ea26a9de7f8a553` |
+| `coaching_sessions` | 3 → 3 | `1fcf6d589e529b9158753cc0ce676cf5` |
+| `pt_sessions` | 276 → 276 | `a22bedfacd4e56765932ee5755a07603` |
+| `pt_session_gcal_deletes` | 0 → 0 | Empty before and after |
+
+Only this maintenance record and the roadmap were edited. No billing changes, historical migration replay, feature rebuild, redundant tests or publication occurred. Calls & Meetings remains unapplied pending a supported authorized path that accepts this exact SQL and records it atomically without violating the secret-access restriction.

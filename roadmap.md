@@ -4,7 +4,8 @@
 - [x] Inspect the exact release SQL, live prerequisites, grants/RLS and migration history without replaying history.
 - [x] Apply and verify `20271210100000_external_activity_recovery.sql` byte-for-byte through the supported migration tool.
 - [x] Verify `20270216110000_program_ai_block_metadata.sql` already matches both live function bodies; do not replay it.
-- [ ] Apply `20271210103000_calls_and_meetings.sql`; blocked because its explicit BEGIN/COMMIT cannot be submitted byte-for-byte to the supported tool, which requires SQL without transaction-control statements.
+- [ ] Apply synchronized PR #1483's exact `20271210103000_calls_and_meetings.sql` from main `30eef9098d02579c4ff2b4cd2204a9d011b908bc`; supported tool refused with `Agent access to secrets is not allowed.` because the exact SQL includes the scheduled hook's secret lookup. No approval was requested; no schema, job or ledger entry was added. Requires a supported authorized exact-file application path; do not alter the source or bypass the refusal.
+- [x] Record the Calls & Meetings refusal and verify all eight prerequisite tables' row counts/content fingerprints and both migration ledgers unchanged; source and existing tracked migration files byte-unchanged. No publish.
 - [x] Record schema and ledger verification in `docs/release-maintenance-2026-12-03.md`; no publish or unmerged Stripe change.
 
 ## Build memory failure (current request)
