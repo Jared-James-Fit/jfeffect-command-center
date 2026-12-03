@@ -46,6 +46,12 @@ describe("one verification mark", () => {
     }
   });
 
+  it("a coach's check carries the small Coach word, and only theirs", () => {
+    const s = read("src/components/name-marks.tsx");
+    expect(s).toContain("data-coach-tag");
+    expect(s).toContain("showCoach");
+  });
+
   it("only admin screens draw account classes", () => {
     for (const f of walk("src/components").filter((p) => !p.includes("/admin/") && !p.includes("/members/"))) {
       expect(read(f), f).not.toContain("AccountClassMarks");
