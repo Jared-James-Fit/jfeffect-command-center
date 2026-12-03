@@ -1,4 +1,3 @@
-import { AiConsentOnce } from "@/components/ai-consent/ai-consent";
 import { CompetitionPlanSummary } from "@/components/forms/competition-plan-summary";
 import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -42,10 +41,13 @@ import {
 } from "@/lib/messenger-checkins.functions";
 import { generateNutritionPlanFn } from "@/lib/nutrition-ai-plans.functions";
 import { planMissing, requestCardSubmission, updatingCardSubmission } from "@/lib/form-request-state";
+import { finalPrepView } from "@/lib/lift-request-template";
+import type { NfQuestion } from "@/lib/native-forms";
 import { meetSummary, useFormReadiness } from "@/components/forms/readiness-view";
 import { readinessLine } from "@/lib/form-checklist";
 import { MEET_CHECKLIST_FORM_TYPE, type MeetFacts } from "@/lib/meet-checklist";
 import { answeredQuestions, type FormAnswerRow, type FormQuestionRow } from "@/lib/form-answer-text";
+import { FormMediaStrip, formFileItems } from "@/components/forms/form-media";
 import { DIGESTION_SYMPTOMS, DIGESTION_TIMINGS } from "@/lib/weight-management/digestion";
 import type { CheckinExtra, CheckinPlan } from "@/lib/checkin-coordination/plan";
 import { addPlanSteps } from "@/lib/checkin-coordination/steps";
@@ -715,9 +717,6 @@ function CheckinWizard({
               )}
             </div>
 
-            {/* someone who has never answered about AI processing is asked once, here, in place; Send never waits on it */}
-            {isLast && <AiConsentOnce use="helps your coach prepare their reply from your check-in" className="mt-4" />}
-
             {isLast && nutritionWaiting && (
               <button
                 type="button"
@@ -1360,6 +1359,9 @@ export function CheckinAnswersSheet({
  */
 export function FormRequestChatCard({
   formId,
+  competitionId,
+  competitionName,
+  competitionDate,
   title,
   note,
   clientId,
@@ -1367,6 +1369,9 @@ export function FormRequestChatCard({
   sentAt,
 }: {
   formId: string;
+  competitionId?: string|null;
+  competitionName?: string|null;
+  competitionDate?: string|null;
   title?: string | null;
   note?: string | null;
   clientId: string;
@@ -1376,39 +1381,53 @@ export function FormRequestChatCard({
   const [open, setOpen] = useState(false);
   const qc = useQueryClient();
   const { data: status, isLoading } = useQuery({
-    queryKey: ["chat-form-request-status", formId, clientId, sentAt ?? null],
+    queryKey: ["chat-form-request-status", formId, clientId, sentAt ?? null,competitionId===undefined?"default":competitionId],
     staleTime: 15_000,
     refetchOnWindowFocus: true,
     queryFn: async () => {
       const { supabase } = await import("@/integrations/supabase/client");
       const db = supabase as any;
+      let subsQuery=db.from("nf_submissions").select("id, status, submitted_at, reviewed_at, created_at, answers_updated_at").eq("form_id",formId).eq("client_id",clientId);
+      if(competitionId!==undefined)subsQuery=competitionId?subsQuery.eq("competition_id",competitionId):subsQuery.is("competition_id",null);
       const [{ data }, { data: form }, { data: asg }] = await Promise.all([
-        db
-          .from("nf_submissions")
-          .select("id, status, submitted_at, reviewed_at, created_at, answers_updated_at")
-          .eq("form_id", formId)
-          .eq("client_id", clientId)
-          .order("created_at", { ascending: false })
-          .limit(12),
-        db.from("nf_forms").select("form_type, allow_updates").eq("id", formId).maybeSingle(),
+        subsQuery.order("created_at",{ascending:false}).limit(12),
+        db.from("nf_forms").select("form_type, allow_updates, settings, title, description").eq("id", formId).maybeSingle(),
         db.from("nf_assignments").select("settings").eq("form_id", formId).eq("client_id", clientId).maybeSingle(),
       ]);
       const subs = (data ?? []) as Array<{ id: string; status: string; submitted_at: string | null; reviewed_at: string | null; created_at: string; answers_updated_at: string | null }>;
       const keepsUpdating = !!form?.allow_updates;
+      const sub=keepsUpdating ? updatingCardSubmission(subs) : requestCardSubmission(subs, sentAt);
+      const liftRequest=form?.settings?.lift_request===true;
+      const prepForm=liftRequest||form?.settings?.competition_cue_profile===true;
+      let liftProgress:{done:number;total:number;expandable:boolean}|null=null;
+      if(liftRequest){
+        const {data:questions}=await db.from("nf_questions").select("id,validation,question_type,required,help_text,conditional_logic").eq("form_id",formId).is("archived_at",null);
+        const prepView=finalPrepView(form,(questions??[]) as NfQuestion[]);
+        const map=new Map<string,string>((questions??[]).filter((q:any)=>q.validation?.lift_request?.item_id&&q.question_type!=="info"&&!prepView?.hidden.has(q.id)).map((q:any)=>[q.id,q.validation.lift_request.item_id]));
+        const total=new Set(map.values()).size;
+        const provided=new Set<string>();
+        if(sub&&(role==="client"||sub.status!=="in_progress")){
+          const [a,v]=await Promise.all([db.from("nf_answers").select("question_id,value_text,value_number").eq("submission_id",sub.id),db.from("nf_files").select("question_id").eq("submission_id",sub.id)]);
+          for(const answer of a.data??[]){if(answer.value_number!==null||String(answer.value_text??"").trim()){const item=map.get(answer.question_id);if(item)provided.add(item);}}
+          for(const file of v.data??[]){const item=map.get(file.question_id);if(item)provided.add(item);}
+        }
+        if(total)liftProgress={done:provided.size,total,expandable:!!prepView};
+      }
       return {
+        prepForm,liftRequest,liftProgress,
         // The answer to THIS request is one sent after it, whenever its draft
         // was started (requestCardSubmission); else a draft being filled in. A
         // form they keep updating is one copy across nudges.
-        sub: keepsUpdating ? updatingCardSubmission(subs) : requestCardSubmission(subs, sentAt),
+        sub,
         keepsUpdating,
         isMeet: form?.form_type === MEET_CHECKLIST_FORM_TYPE,
-        sentMeet: ((asg?.settings as any)?.meet ?? null) as { name?: string | null; date?: string | null } | null,
+        sentMeet: (competitionId!==undefined ? (competitionId?{name:competitionName??null,date:competitionDate??null}:null) : (asg?.settings as any)?.meet ?? null) as { name?: string | null; date?: string | null } | null,
       };
     },
   });
   const sub = status?.sub ?? null;
   const keepsUpdating = !!status?.keepsUpdating;
-  const { data: ready } = useFormReadiness(sub?.id, formId, { enabled: keepsUpdating || !!status?.isMeet });
+  const { data: ready } = useFormReadiness(sub?.id, formId, { enabled: !status?.prepForm && (keepsUpdating || !!status?.isMeet) });
   const done = !!sub && sub.status !== "in_progress";
   const started = !!sub && sub.status === "in_progress";
   const isNutrition = formId === NUTRITION_FORM_ID;
@@ -1450,7 +1469,7 @@ export function FormRequestChatCard({
               )}
             </div>
             <div className={cn("mt-0.5 text-[13px]", FORM_MUTED)}>
-              {role === "admin"
+              {status?.liftProgress && (role==="client"||done) ? (status.liftProgress.expandable ? `${status.liftProgress.done} ${status.liftProgress.done===1?"lift":"lifts"} added` : `${status.liftProgress.done} of ${status.liftProgress.total} lifts provided`) : role === "admin"
                 ? ready && (done || started)
                   ? readinessLine(ready.readiness)
                   : coachLine
@@ -1490,7 +1509,7 @@ export function FormRequestChatCard({
             onClick={() => setViewing(true)}
             data-view-full-response
           >
-            View full response <ChevronRight className="ml-1 h-4 w-4" />
+            {status?.liftRequest ? "Review lifts & videos" : "View full response"} <ChevronRight className="ml-1 h-4 w-4" />
           </Button>
         )}
         {done && role === "client" && !keepsUpdating && (
@@ -1504,7 +1523,7 @@ export function FormRequestChatCard({
             onClick={() => setOpen(true)}
             data-card-update
           >
-            {ready && ready.readiness.issues.some((i) => i.kind === "need") ? "Update checklist · still to sort" : "Update checklist"} <ChevronRight className="ml-1 h-4 w-4" />
+            {status?.prepForm ? (status.liftRequest?"Update lifts":"Update cue profile") : ready && ready.readiness.issues.some((i) => i.kind === "need") ? "Update checklist · still to sort" : "Update checklist"} <ChevronRight className="ml-1 h-4 w-4" />
           </Button>
         )}
       </div>
@@ -1526,6 +1545,8 @@ export function FormRequestChatCard({
       {role === "client" && open && (
         <ClientFormSheet
           formId={formId}
+          clientId={clientId}
+          competitionId={competitionId}
           title={heading}
           open={open}
           onOpenChange={(v) => {
@@ -1608,7 +1629,11 @@ function SubmittedFormGlance({
       ]);
       if (q.error) throw q.error;
       if (a.error) throw a.error;
+      // its photos and videos, playable right in the card (form-media.tsx)
+      const files = await db.from("nf_files").select("id, question_id, storage_path, original_name, mime_type, created_at").eq("submission_id", submissionId);
+      const labels = new Map(((q.data ?? []) as FormQuestionRow[]).map((x) => [x.id, x.label]));
       return {
+        media: formFileItems((files.data ?? []) as any[], (id) => labels.get(id) ?? "Upload"),
         rows: answeredQuestions((q.data ?? []) as FormQuestionRow[], (a.data ?? []) as FormAnswerRow[]),
         plan: (p.data ?? null) as ChatPlan,
         competition: f.data?.form_type === "competition_strategy",
@@ -1678,7 +1703,7 @@ function SubmittedFormGlance({
           {planLine.tone !== "busy" && <ChevronRight className="h-4 w-4 shrink-0" />}
         </a>
       ) : rows.length === 0 ? (
-        <div className={cn("text-[13px]", FORM_MUTED)}>No answers were filled in.</div>
+        data?.media?.length ? null : <div className={cn("text-[13px]", FORM_MUTED)}>No answers were filled in.</div>
       ) : (
         <dl className="divide-y divide-blue-200/70 border-t border-blue-200/70 dark:divide-blue-400/15 dark:border-blue-400/15" data-card-answers>
           {rows.slice(0, ANSWERS_PREVIEW).map((r) => (
@@ -1692,6 +1717,7 @@ function SubmittedFormGlance({
           )}
         </dl>
       )}
+      {!data?.competition && !planLine && (data?.media?.length ?? 0) > 0 && <FormMediaStrip items={data?.media ?? []} compact />}
     </div>
   );
 }

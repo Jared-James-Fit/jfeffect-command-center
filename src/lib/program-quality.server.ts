@@ -14,9 +14,10 @@ import { filterPrimaryProgramBlocks } from "@/lib/at-home-backup";
 import { todayInTimeZone } from "@/lib/committed-schedule-realign";
 import { all, blockTypesFor, inChunks } from "@/lib/program-ai/load.server";
 import { scoreProgram, type ProgramQualityContext } from "@/lib/program-quality";
-import { buildMaxIndex, computeRowLoad } from "@/lib/pl-maxes";
+import { buildMaxIndex } from "@/lib/pl-maxes";
+import { pctReferenceReadable } from "@/lib/strength-intel/reference-readable";
 import type { CheckExercise, CheckInput } from "@/lib/program-check";
-import { barriersFromCheckins, type QualityScore } from "@/lib/plan-quality";
+import { barriersFromCheckins, type QualityScore, type QualityApplyReview } from "@/lib/plan-quality";
 import { changeRead, programEditChanges, trainingFingerprint, type PlanChange } from "@/lib/plan-changes";
 
 const addDays = (iso: string, n: number) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
@@ -79,7 +80,8 @@ export async function programQualityFor(sb: any, clientId: string): Promise<{ qu
     await all(() => sb.from("pl_blocks").select("id, name, status, client_visible, start_date, end_date, archived, source_template_block_key, created_at, prep_id").eq("client_id", clientId).eq("archived", false).order("id"), "blocks"),
   ).filter((b: any) => b.status !== "Archived" && (!b.end_date || b.end_date >= since));
   blocks.sort((a: any, b: any) => (a.start_date ?? "9999").localeCompare(b.start_date ?? "9999") || String(a.created_at).localeCompare(String(b.created_at)));
-  const liveBlocks = blocks.filter((b: any) => !b.end_date || b.end_date >= today);
+  // Score the assigned program, not unpublished generator drafts.
+  const liveBlocks = blocks.filter((b: any) => b.client_visible !== false && !!b.start_date && (!b.end_date || b.end_date >= today));
 
   const weeks = (await inChunks(blocks.map((b: any) => b.id), "weeks", (c) => sb.from("pl_weeks").select("id, block_id, week_index, phase, notes, archived, deleted_at").in("block_id", c).order("id"))).filter((w) => !w.archived && !w.deleted_at);
   const days = (
@@ -224,15 +226,9 @@ export async function programQualityFor(sb: any, clientId: string): Promise<{ qu
       equipment: athlete?.equipment ?? null,
       pain: athlete?.pain ?? [],
       needsDates: false,
-      hasMax: (name, family, basis) => {
-        const fam = (family as "squat" | "bench" | "deadlift" | null) ?? null;
-        const loggedE1rmKg = fam ? (strengthRefs?.e1rm?.[fam]?.kg ?? null) : null;
-        const compPrKg = fam ? (strengthRefs?.compPr?.[fam]?.kg ?? null) : null;
-        // with no strength read, a % of an estimate or PR isn't judged here (never a false flag)
-        if (!strengthRefs && (basis === "est_1rm" || basis === "comp_pr")) return true;
-        const out = computeRowLoad({ exerciseName: name, basis: basis as any, percentage: 100, manualLoadKg: null, manualLoadLb: null, unit: "kg", maxesIndex: index, family: family as any, ownCompetition: !!family && /competition/i.test(name), loggedE1rmKg, compPrKg });
-        return out.status !== "no-max";
-      },
+      // with no strength read, a % of it isn't judged here (never a false flag)
+      hasMax: (name, family, basis, exerciseId) =>
+        pctReferenceReadable({ basis, exerciseName: name, exerciseId, family: (family as any) ?? null, ownCompetition: !!family && /competition/i.test(name), maxesIndex: index, refs: strengthRefs ?? null }) !== false,
     },
     locked: (at) => {
       const d = structure[at.block]?.weeks?.[at.week]?.days?.[at.day];
@@ -269,14 +265,15 @@ export async function programQualityFor(sb: any, clientId: string): Promise<{ qu
   const meet = wm?.input.meet ?? null;
   // when the program last changed: the current block's start, or the latest Adjust program change applied to it
   const currentStart = (liveBlocks as Array<{ start_date: string | null }>).filter((b) => !!b.start_date && b.start_date <= today).map((b) => b.start_date as string).sort().pop() ?? null;
-  const lastEdit = await best(
+  const latestEdit = await best(
     async () => {
-      const { data, error } = await sb.from("program_ai_edits").select("applied_at").eq("client_id", clientId).eq("status", "applied").not("applied_at", "is", null).order("applied_at", { ascending: false }).limit(1);
+      const { data, error } = await sb.from("program_ai_edits").select("applied_at, result").eq("client_id", clientId).eq("status", "applied").not("applied_at", "is", null).order("applied_at", { ascending: false }).limit(1);
       if (error) throw new Error(error.message);
-      return ((data ?? [])[0]?.applied_at as string | undefined)?.slice(0, 10) ?? null;
+      return (data ?? [])[0] as { applied_at: string; result?: { applyReceipt?: { qualityReview?: QualityApplyReview } } } | undefined ?? null;
     },
     null,
   );
+  const lastEdit = latestEdit?.applied_at?.slice(0, 10) ?? null;
   const changedOn = [currentStart, lastEdit].filter((d): d is string => !!d && d <= today).sort().pop() ?? null;
 
   // ── the change log: what changed, how big, and when each change can be judged ──
@@ -347,5 +344,8 @@ export async function programQualityFor(sb: any, clientId: string): Promise<{ qu
     barriers: wm ? barriersFromCheckins(wm.input.checkins.slice().sort((a: any, b: any) => String(b.date).localeCompare(String(a.date)))) : [],
     firstName: String(client.full_name ?? "").trim().split(/\s+/)[0] || null,
   };
-  return { quality: scoreProgram(input, ctx), blockId: firstLive, pending: await pendingProgramProposal(sb, clientId) };
+  const quality = scoreProgram(input, ctx);
+  // Historical review of the most recent saved edit, never a substitute for the live score.
+  quality.recentApply = latestEdit?.result?.applyReceipt?.qualityReview ?? null;
+  return { quality, blockId: firstLive, pending: await pendingProgramProposal(sb, clientId) };
 }

@@ -11,7 +11,27 @@ const LABEL: Record<LocalTopic, string> = {
   setup: "Account setup", attempts: "Attempt selection", competition: "Competition records",
   profile: "Client file", strength: "Strength", training: "Training history", program: "Training program",
   records: "Personal records", weight: "Bodyweight", nutrition: "Nutrition", cardio: "Cardio",
-  checkins: "Check-ins", goals: "Goals", meetings: "Meetings", messages: "Coach-client messages", purchases: "Billing",
+  forms: "Forms", checkins: "Check-ins", goals: "Goals", meetings: "Meetings", messages: "Coach-client messages", purchases: "Billing",
+};
+
+const SOURCE: Record<LocalTopic, string> = {
+  setup: "Account setup → client profile, service enrollments, membership setup, goals and handling intake",
+  attempts: "Competition → gameplan versions, recorded attempt sources, and competition forecast for an unsaved draft",
+  competition: "Competition → recorded meets and results",
+  profile: "Client file → profile, maxes on file and coach notes",
+  strength: "Strength intelligence → logged performance and maxes on file",
+  training: "Training log → completed set entries and session feedback",
+  program: "Training program → dated workouts and blocks (prescribed, not necessarily performed)",
+  records: "Personal records → finished workout records",
+  weight: "Progress → portal weigh-ins and coach-entered bodyweight metrics",
+  nutrition: "Nutrition → saved nutrition targets, day types and weight-management records",
+  cardio: "Cardio → active prescribed targets; weekly total is duration × frequency",
+  forms: "Coaching → Forms and client profile → Forms; saved native and Fillout submissions",
+  checkins: "Check-ins → submissions, form answers and workout feedback",
+  goals: "Goals → saved goal ledger, versions and statuses",
+  meetings: "Meetings → completed session analysis, recorded decisions and follow-ups",
+  messages: "Messages → coach-client thread and authorized staff notes",
+  purchases: "Billing → purchase records and session credits",
 };
 
 const MENU = ["Client overview", "Explain attempt selection", "Review account setup", "Training progress", "Current nutrition", "Goals and check-ins"];
@@ -116,6 +136,14 @@ export async function localClientReply(ctx: Context): Promise<Reply> {
   if (intent.action) return { text: "I haven't made any changes. This conversation is in internal read-only mode; I can show the relevant existing records, but can't generate or execute that change here. " + MENU_TEXT, choices: MENU.slice(0, 4) };
   const topics = intent.topics.filter(t => !(coach && t === "purchases"));
   if (!topics.length) {
+    if (!coach && !intent.topics.length) {
+      const { readAdminEvidence } = await import("@/lib/cleo-admin-evidence.server");
+      try {
+        const evidence = await readAdminEvidence(db, requester, clientId, ctx.question);
+        if (evidence) return { text: "Here are the matching records for this client. These are stored values, not a new AI recommendation.\n\n" + evidence };
+      } catch { /* catalog unavailable; don't invent records */ }
+      return { text: "I couldn't identify a reliable client record for that question. Which detail are you looking for? I'll check the relevant records without guessing." };
+    }
     return { text: intent.topics.includes("purchases") ? "Billing is available to authorized admins, not coaches." : "I can work with the existing records here, but I can't provide unrestricted free-form analysis in internal mode. " + MENU_TEXT, choices: MENU.slice(0, 4) };
   }
   const tz = "America/Winnipeg";
@@ -129,7 +157,11 @@ export async function localClientReply(ctx: Context): Promise<Reply> {
   };
   const read = async (topic: LocalTopic): Promise<string> => {
     switch (topic) {
-      case "setup": return setupAnswer(db, admin, clientId);
+      case "setup": {
+        const setup = await setupAnswer(db, admin, clientId);
+        try { return setup + "\n\n" + await run("coach_forms", {mode:"requirements",limit:50}); }
+        catch { return setup + "\nCurrent form and agreement requirements could not be verified."; }
+      }
       case "attempts": return localAttemptAnswer(admin, requester, clientId);
       case "competition": return competitionAnswer(db, clientId);
       case "profile": return run("client_file");
@@ -140,6 +172,10 @@ export async function localClientReply(ctx: Context): Promise<Reply> {
       case "weight": return run("body_weight", { days: Math.max(7, intent.days ?? 90) });
       case "nutrition": return run("nutrition");
       case "cardio": return cardioAnswer(db, clientId, today);
+      case "forms": {
+        const { readLocalClientForms } = await import("@/lib/cleo-forms.server");
+        return readLocalClientForms(db, clientId, ctx.question);
+      }
       case "checkins": return run("check_ins", { limit: 3 });
       case "goals": return run("goals", { details: true });
       case "meetings": return run("meetings", { limit: 5 });
@@ -148,11 +184,18 @@ export async function localClientReply(ctx: Context): Promise<Reply> {
     }
   };
   // Keep the response focused. A broad request can continue with another topic.
-  const selected = topics.slice(0, 3);
+  const selected = topics.slice(0, coach ? 3 : 6);
   const results = await Promise.all(selected.map(async t => {
-    try { return "**" + LABEL[t] + "**\n\n" + (await read(t)).slice(0, 8000); }
+    try {
+      const answer = await read(t);
+      const clipped = answer.length > 8000 ? answer.slice(0, 8000) + "\n… (additional records omitted; ask for a narrower range)" : answer;
+      return "**" + LABEL[t] + "**\n\n" + clipped + "\n\nSource checked: " + SOURCE[t] + ".";
+    }
     catch { return "**" + LABEL[t] + "**\n\nCouldn't verify this section from the current records. Try again or open the corresponding client tab."; }
   }));
   const tail = topics.length > selected.length ? "\n\nAlso available: " + topics.slice(selected.length).map(t => LABEL[t]).join(", ") + "." : "";
-  return { text: results.join("\n\n") + tail + "\n\n_Read from this client's existing JF Effect records. No external AI processing or changes made._" };
+  const followup = intent.followup
+    ? "Here is the recorded basis for the " + selected.map(t => LABEL[t].toLowerCase()).join(" and ") + " we were discussing. This is a fresh read of the records; if they have changed, it may not reproduce the exact earlier figures.\n\n"
+    : "";
+  return { text: followup + results.join("\n\n") + tail + "\n\n_Read from this client's existing JF Effect records. No external AI processing or changes made._" };
 }

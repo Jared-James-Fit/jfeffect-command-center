@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
-import { ChevronDown, Grid3x3, Images, RefreshCcw, Ruler, Timer, X, Zap, ZapOff } from "lucide-react";
+import { ChevronDown, Grid3x3, Images, Mic, MicOff, RefreshCcw, Ruler, Settings, Timer, TriangleAlert, X, Zap, ZapOff } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
+import { useAuth } from "@/lib/auth";
+import { WorkoutCameraLevel } from "./workout-camera-level";
+import { motionPermissionRequest, requestWorkoutLevelPermission, watchWorkoutLevelGesture } from "@/lib/camera/workout-level-permission";
+import { readWorkoutCameraPreferences, saveWorkoutCameraPreferences, saveCameraTools, type WorkoutCameraPreferences } from "@/lib/camera/workout-camera-preferences";
 import { cn } from "@/lib/utils";
 import { baseMediaType } from "@/lib/community";
 import { askForMicAgain, micRefused, noteClipMic, openVideoMic } from "@/lib/video-mic";
@@ -70,6 +74,7 @@ import {
   type Size,
 } from "@/lib/media/capture";
 import { slideLocks } from "@/lib/camera/camera-zoom";
+import { containCameraPinch } from "@/lib/camera/camera-pinch";
 
 /** A photo from the capture camera: the camera's whole picture (kept as it is), and what the guide showed of it. */
 export type CaptureShot = { file: File; picture: Size; crop: Rect; ratio: CaptureRatio };
@@ -125,17 +130,58 @@ export function FilmCamera({
 }) {
   const purpose = capture?.purpose ?? null;
   const pd = purpose ? PURPOSES[purpose] : null;
+  const socialCamera = purpose === "post" || purpose === "story";
+  const framingTools = !purpose || socialCamera;
+  const { user } = useAuth();
+  const [workoutAccount] = useState(() => user?.id);
+  const [initialWorkout] = useState(() => readWorkoutCameraPreferences(workoutAccount));
+  const workoutPrefs = useRef(initialWorkout);
+  const saveWorkoutPatch = useCallback((patch: Partial<WorkoutCameraPreferences>) => {
+    if (purpose) return;
+    workoutPrefs.current = { ...workoutPrefs.current, ...patch };
+    saveWorkoutCameraPreferences(workoutAccount, workoutPrefs.current);
+  }, [purpose, workoutAccount]);
+  useEffect(() => { if (!purpose) saveWorkoutPatch({}); }, [purpose, saveWorkoutPatch]);
+  const [workoutLevel, setWorkoutLevel] = useState(initialWorkout.level);
+  const [guidePanel, setGuidePanel] = useState(false);
+  const [motionSeen, setMotionSeen] = useState(false);
+  const onMotionReading = useCallback(() => setMotionSeen(true), []);
+  const requestWorkoutMotion = () => {
+    if (motionSeen) return;
+    void requestWorkoutLevelPermission(true)?.then((result) => {
+      if (result !== "granted") toast.message("Motion access is unavailable. You can still record.");
+    });
+  };
+  const toggleWorkoutLevel = (value: boolean) => {
+    setWorkoutLevel(value);
+    if (socialCamera) saveCameraTools(workoutAccount, { level: value });
+    else saveWorkoutPatch({ level: value });
+    if (value) requestWorkoutMotion();
+  };
+  useEffect(() => {
+    if (!guidePanel) return;
+    const close = (event: PointerEvent) => {
+      if (!(event.target instanceof Element) || !event.target.closest("[data-workout-camera-settings], [data-workout-camera-menu]")) setGuidePanel(false);
+    };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") setGuidePanel(false); };
+    document.addEventListener("pointerdown", close, true);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", close, true);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [guidePanel]);
   // the capture camera's own settings (mode, ratio, timer, level), remembered apart from the set camera's
   const [cs, setCs] = useState<CaptureSettings>(() => readCaptureSettings());
   const [settings, setSettings] = useState<FilmSettings>(() => {
     const film = readFilmSettings();
-    if (!purpose) return film;
+    if (!purpose) return initialWorkout.settings;
     const c = readCaptureSettings();
     const st = purposeStart(purpose, c);
-    return { ...film, quality: c.quality ?? (c.mode === "max" ? "4k" : "1080p"), fps: c.fps, grid: st.grid, facing: st.facing };
+    return { ...film, quality: c.quality ?? (c.mode === "max" ? "4k" : "1080p"), fps: c.fps, grid: socialCamera ? initialWorkout.settings.grid : st.grid, sound: socialCamera ? initialWorkout.settings.sound : film.sound, facing: st.facing };
   });
   const [ratio, setRatio] = useState<CaptureRatio>(() => (purpose ? purposeStart(purpose, readCaptureSettings()).ratio : "screen"));
-  const [lensId, setLensId] = useState<string | null>(null);
+  const [lensId, setLensId] = useState<string | null>(() => purpose ? null : initialWorkout.lensId);
   const [status, setStatus] = useState<Status>("starting");
   const [caps, setCaps] = useState<CameraCaps | null>(null);
   const [actual, setActual] = useState<{ width?: number; height?: number; frameRate?: number } | null>(null);
@@ -147,8 +193,32 @@ export function FilmCamera({
   const [panel, setPanel] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [micBlocked, setMicBlocked] = useState(() => micRefused());
+  const [audioHint, setAudioHint] = useState(false);
+  const [audioIssue, setAudioIssue] = useState<string | null>(null);
+  const [micLive, setMicLive] = useState(false);
+  const audioHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const audioHintOpened = useRef(false);
 
+  const cameraRootRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const [box, setBox] = useState<Size>({ w: 0, h: 0 });
+  const [previewSize, setPreviewSize] = useState<Size | null>(null);
+  // WebKit can retain a stale object-fit surface after backgrounding. Measure the
+  // real video and its container separately, then lay out the workout picture explicitly.
+  const syncPreview = useCallback(() => {
+    const v = videoRef.current;
+    const el = v?.parentElement;
+    if (el && el.clientWidth > 0 && el.clientHeight > 0) {
+      const w = el.clientWidth, h = el.clientHeight;
+      setBox((prev) => prev.w === w && prev.h === h ? prev : { w, h });
+    }
+    if (v && v.videoWidth > 0 && v.videoHeight > 0) {
+      const w = v.videoWidth, h = v.videoHeight;
+      setPreviewSize((prev) => prev?.w === w && prev.h === h ? prev : { w, h });
+    }
+  }, []);
+  const statusRef = useRef(status);
+  statusRef.current = status;
   const streamRef = useRef<MediaStream | null>(null);
   const recRef = useRef<Rec | null>(null);
   const startingRef = useRef(false);
@@ -160,6 +230,38 @@ export function FilmCamera({
   settingsRef.current = settings;
 
   const recording = recordingAt != null;
+  useEffect(() => {
+    if (!framingTools || !workoutLevel || motionSeen || status !== "live" || recording) return;
+    const root = videoRef.current?.closest<HTMLElement>("[data-film-camera]");
+    if (root) return watchWorkoutLevelGesture(root);
+  }, [framingTools, workoutLevel, motionSeen, status, recording]);
+  const hideAudioHint = useCallback(() => {
+    if (audioHintTimer.current) clearTimeout(audioHintTimer.current);
+    audioHintTimer.current = null;
+    setAudioHint(false);
+  }, []);
+  const showAudioHint = useCallback((duration = 8000) => {
+    if (audioHintTimer.current) clearTimeout(audioHintTimer.current);
+    setAudioHint(true);
+    audioHintTimer.current = setTimeout(() => {
+      audioHintTimer.current = null;
+      setAudioHint(false);
+    }, duration);
+  }, []);
+  useEffect(() => {
+    if (status !== "live" || (purpose && !pd?.video) || audioHintOpened.current) return;
+    audioHintOpened.current = true;
+    // First visit gets longer to read; switching lenses is not another visit.
+    let duration = 12000;
+    try {
+      if (localStorage.getItem("jf-film-audio-hint-seen-v1")) duration = 8000;
+      localStorage.setItem("jf-film-audio-hint-seen-v1", "1");
+    } catch { /* camera still works with storage disabled */ }
+    showAudioHint(duration);
+  }, [status, purpose, pd?.video, showAudioHint]);
+  useEffect(() => () => {
+    if (audioHintTimer.current) clearTimeout(audioHintTimer.current);
+  }, []);
   // the capture camera's hold let go before filming had started
   const releasedEarly = useRef(false);
   const track = () => streamRef.current?.getVideoTracks()[0] ?? null;
@@ -187,18 +289,26 @@ export function FilmCamera({
       return next;
     });
   const update = (next: Partial<FilmSettings>) => {
+    if ("sound" in next) {
+      if (startingRef.current || recRef.current) return;
+      setAudioIssue(null);
+      if (panel) hideAudioHint();
+      else showAudioHint();
+    }
     setSettings((prev) => {
       const s = { ...prev, ...next };
-      if (!purpose) saveFilmSettings(s);
-      else if ("sound" in next) saveFilmSettings({ ...readFilmSettings(), sound: s.sound });
+      if (!purpose) { saveFilmSettings(s); saveWorkoutPatch({ settings: s }); }
+      else if (socialCamera) {
+        if ("sound" in next || "grid" in next) saveCameraTools(workoutAccount, { sound: next.sound, grid: next.grid });
+      } else if ("sound" in next) saveFilmSettings({ ...readFilmSettings(), sound: s.sound });
       return s;
     });
-    if (purpose && ("quality" in next || "fps" in next || "grid" in next || "facing" in next))
+    if (purpose && ("quality" in next || "fps" in next || (!socialCamera && "grid" in next) || "facing" in next))
       saveCs((c) => ({
         ...c,
         ...(next.quality ? { quality: next.quality } : {}),
         ...(next.fps ? { fps: next.fps } : {}),
-        ...(typeof next.grid === "boolean" ? { grid: next.grid } : {}),
+        ...(!socialCamera && typeof next.grid === "boolean" ? { grid: next.grid } : {}),
         ...(next.facing ? { facing: { ...c.facing, [purpose]: next.facing } } : {}),
       }));
   };
@@ -225,6 +335,8 @@ export function FilmCamera({
     }
     // one camera at a time: a phone won't open a second while the first is held
     stopStream();
+    setPreviewSize(null);
+    statusRef.current = "starting";
     setStatus("starting");
     setTorch(false);
     setZoom(null);
@@ -311,6 +423,11 @@ export function FilmCamera({
         if (stream) show(stream);
       }
       if (!stream) {
+        if (!purpose && lensId && !refused()) {
+          saveWorkoutPatch({ lensId: null, zoom: null });
+          setLensId(null);
+          return;
+        }
         setStatus(refused() ? "denied" : "unavailable");
         return;
       }
@@ -330,11 +447,31 @@ export function FilmCamera({
       }
       if (videoRef.current?.srcObject !== stream) show(stream);
       setStatus("live");
+      // Restore only supported, explicit device preferences after the preview is live.
+      if (!purpose && t) {
+        const saved = workoutPrefs.current;
+        if (c?.zoom && saved.zoom != null) {
+          void t.applyConstraints({ advanced: [{ zoom: clampZoom(saved.zoom, c.zoom) } as MediaTrackConstraintSet] }).then(() => {
+            if (streamRef.current !== stream) return;
+            const applied = (t.getSettings?.() as { zoom?: number } | undefined)?.zoom;
+            if (typeof applied === "number") setZoom(applied);
+          }, () => undefined);
+        }
+        if (c?.torch && saved.torch) {
+          void t.applyConstraints({ advanced: [{ torch: true } as MediaTrackConstraintSet] }).then(() => {
+            if (streamRef.current === stream) setTorch(true);
+          }, () => undefined);
+        }
+      }
       // the system ended it (another app took the camera, the phone locked): what's filmed is kept
       t?.addEventListener("ended", () => {
         if (streamRef.current !== stream) return;
         if (recRef.current) stopRecording(true);
-        if (document.visibilityState === "visible") setAttempt((n) => n + 1);
+        if (document.visibilityState === "visible") {
+          if (!purpose && statusRef.current === "starting") return;
+          if (!purpose) statusRef.current = "starting";
+          setAttempt((n) => n + 1);
+        }
       });
       // the lenses have names once the camera's allowed
       try {
@@ -350,17 +487,62 @@ export function FilmCamera({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings.quality, settings.fps, facing, lensId, attempt]);
 
-  // Back from another app: a camera the system stopped starts again.
+  // Back from another app: recover the preview without replacing a live recorder's stream.
   useEffect(() => {
+    let frame = 0;
+    let settle = 0;
+    const cancelRefresh = () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(settle);
+      frame = 0;
+      settle = 0;
+    };
+    const refresh = () => {
+      if (document.visibilityState !== "visible") return;
+      syncPreview();
+      const v = videoRef.current;
+      const stream = streamRef.current;
+      if (v && stream?.getVideoTracks().some((t) => t.readyState === "live")) {
+        if (v.srcObject !== stream) v.srcObject = stream;
+        if (v.paused) void v.play().catch(() => undefined);
+      }
+    };
     const wake = () => {
+      cancelRefresh();
       if (document.visibilityState !== "visible") return;
       const t = track();
-      if (!t || t.readyState === "ended") setAttempt((n) => n + 1);
-      else if (videoRef.current?.paused) void videoRef.current.play().catch(() => undefined);
+      if (purpose) {
+        // Leave the photo/Crew camera's existing recovery behavior unchanged.
+        if (!t || t.readyState === "ended") setAttempt((n) => n + 1);
+        else if (videoRef.current?.paused) void videoRef.current.play().catch(() => undefined);
+        return;
+      }
+      if (!t || t.readyState === "ended") {
+        // Startup and the existing ended handler own stream acquisition. Do not
+        // interrupt an active recorder or launch a duplicate camera request.
+        if (!recRef.current && !startingRef.current && statusRef.current !== "starting") {
+          statusRef.current = "starting";
+          setAttempt((n) => n + 1);
+        }
+      }
+      {
+        refresh();
+        // iOS may restore the viewport and video metadata on separate frames.
+        frame = requestAnimationFrame(() => {
+          refresh();
+          frame = requestAnimationFrame(refresh);
+        });
+        settle = window.setTimeout(refresh, 250);
+      }
     };
     document.addEventListener("visibilitychange", wake);
-    return () => document.removeEventListener("visibilitychange", wake);
-  }, []);
+    if (!purpose) window.addEventListener("pageshow", wake);
+    return () => {
+      cancelRefresh();
+      document.removeEventListener("visibilitychange", wake);
+      if (!purpose) window.removeEventListener("pageshow", wake);
+    };
+  }, [purpose, syncPreview]);
 
   // Closing: everything off (a recording still going is thrown away).
   useEffect(
@@ -421,7 +603,11 @@ export function FilmCamera({
     const t = stream?.getVideoTracks()[0];
     if (!stream || !t) return;
     startingRef.current = true;
+    setAudioIssue(null);
+    setMicLive(false);
+    hideAudioHint();
     setPanel(false);
+    setGuidePanel(false);
     const s = t.getSettings?.() ?? {};
     const w = s.width ?? dims.w;
     const h = s.height ?? dims.h;
@@ -441,7 +627,27 @@ export function FilmCamera({
         mic = got.stream;
         restore = got.restore;
         micNote = got.note;
+        // A successful permission request can still return no usable audio track.
+        if (!mic.getAudioTracks().some((a) => a.readyState === "live" && a.enabled)) {
+          mic.getTracks().forEach((a) => a.stop());
+          restore();
+          mic = null;
+          restore = null;
+          const retry = await openVideoMic();
+          mic = retry.stream;
+          restore = retry.restore;
+          micNote = retry.note;
+          if (!mic.getAudioTracks().some((a) => a.readyState === "live" && a.enabled)) {
+            mic.getTracks().forEach((a) => a.stop());
+            restore();
+            mic = null;
+            restore = null;
+            throw new Error("No live microphone track");
+          }
+        }
       } catch {
+        micNote = micRefused() ? "permission-denied" : "unavailable";
+        setAudioIssue(micRefused() ? "Microphone blocked · No audio" : "Microphone unavailable · No audio");
         setMicBlocked(micRefused());
         toast.message("Filming without sound", {
           description: micRefused()
@@ -449,6 +655,9 @@ export function FilmCamera({
             : "The microphone isn't available to JF Effect.",
         });
       }
+    } else if (settingsRef.current.sound) {
+      micNote = "permission-denied";
+      setAudioIssue("Microphone blocked · No audio");
     }
     startingRef.current = false;
     if (streamRef.current !== stream) {
@@ -470,6 +679,19 @@ export function FilmCamera({
         return;
       }
     }
+    const audioTracks = mic?.getAudioTracks() ?? [];
+    let interrupted = false;
+    const syncMic = () => {
+      const live = audioTracks.some((a) => a.readyState === "live" && a.enabled && !a.muted);
+      setMicLive(live);
+      if (audioTracks.length && !live) {
+        interrupted = true;
+        setAudioIssue("Microphone interrupted · Audio may be missing");
+      }
+    };
+    const detachMic = () => {
+      for (const a of audioTracks) for (const event of ["mute", "unmute", "ended"]) a.removeEventListener(event, syncMic);
+    };
     const chunks: Blob[] = [];
     const t0 = performance.now();
     const entry: Rec = { recorder, mic, restore, startedAt: t0, keep: true };
@@ -479,6 +701,8 @@ export function FilmCamera({
     recorder.onstop = () => {
       if (recRef.current !== entry) return;
       recRef.current = null;
+      detachMic();
+      setMicLive(false);
       mic?.getTracks().forEach((x) => x.stop());
       restore?.();
       releaseWake();
@@ -487,6 +711,7 @@ export function FilmCamera({
       if (!entry.keep || took < MIN_RECORDING_MS || !chunks.length) return;
       const mime = baseMediaType(recorder.mimeType || type || "video/mp4") || "video/mp4";
       const file = new File([new Blob(chunks, { type: mime })], filmFileName(mime), { type: mime });
+      if (interrupted) micNote += " interrupted";
       noteClipMic(file.name, micNote);
       onClipRef.current(file);
     };
@@ -499,6 +724,8 @@ export function FilmCamera({
       return;
     }
     recRef.current = entry;
+    for (const a of audioTracks) for (const event of ["mute", "unmute", "ended"]) a.addEventListener(event, syncMic);
+    syncMic();
     setRecordingAt(t0);
     // the finger lifted while the mic was still opening: it stops as soon as it's started (too short is dropped)
     if (releasedEarly.current) {
@@ -525,7 +752,9 @@ export function FilmCamera({
     const next = !torch;
     try {
       await t.applyConstraints({ advanced: [{ torch: next } as MediaTrackConstraintSet] });
+      if (track() !== t) return;
       setTorch(next);
+      saveWorkoutPatch({ torch: next });
     } catch {
       toast.message("The light isn't available on this camera.");
     }
@@ -535,6 +764,17 @@ export function FilmCamera({
   const pinch = useRef<{ d: number; z: number } | null>(null);
   const pendingZoom = useRef<number | null>(null);
   const zoomFrame = useRef(0);
+  useEffect(() => {
+    const root = cameraRootRef.current;
+    const release = root ? containCameraPinch(root) : undefined;
+    return () => {
+      release?.();
+      pinch.current = null;
+      pendingZoom.current = null;
+      cancelAnimationFrame(zoomFrame.current);
+      zoomFrame.current = 0;
+    };
+  }, []);
   const applyZoom = (z: number) => {
     pendingZoom.current = z;
     if (zoomFrame.current) return;
@@ -543,7 +783,11 @@ export function FilmCamera({
       const value = pendingZoom.current;
       const t = track();
       if (value == null || !t) return;
-      void t.applyConstraints({ advanced: [{ zoom: value } as MediaTrackConstraintSet] }).then(() => setZoom(value), () => undefined);
+      void t.applyConstraints({ advanced: [{ zoom: value } as MediaTrackConstraintSet] }).then(() => {
+        if (track() !== t) return;
+        const applied = (t.getSettings?.() as { zoom?: number } | undefined)?.zoom;
+        if (typeof applied === "number") { setZoom(applied); saveWorkoutPatch({ zoom: applied }); }
+      }, () => undefined);
     });
   };
   const onTouchStart = (e: React.TouchEvent) => {
@@ -563,17 +807,26 @@ export function FilmCamera({
   };
 
   /* ---- the capture camera: photos, hold to film, focus, the guide, the level, the timer ---- */
-  const [box, setBox] = useState<Size>({ w: 0, h: 0 });
   useEffect(() => {
     const el = videoRef.current?.parentElement;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(([e]) => setBox({ w: e.contentRect.width, h: e.contentRect.height }));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+    if (!el) return;
+    syncPreview();
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(syncPreview);
+    ro?.observe(el);
+    window.addEventListener("resize", syncPreview);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", syncPreview);
+    };
+  }, [syncPreview]);
   const picture: Size | null = actual?.width && actual?.height ? { w: actual.width, h: actual.height } : null;
   const guideAspect = purpose && ratio !== "screen" && ratio !== "original" ? ratioValue(ratio, { screen: box, picture }) : null;
   const guide = guideRect(box, guideAspect);
+  // Keep the whole uncropped frame and use the same bounds for the preview and guides.
+  const vw = previewSize?.w || picture?.w || 0;
+  const vh = previewSize?.h || picture?.h || 0;
+  const workoutGuide = guideRect(box, vw && vh ? vw / vh : null);
+  const explicitWorkoutPreview = !purpose && previewSize != null && workoutGuide.w > 0 && workoutGuide.h > 0;
   const [flash, setFlash] = useState(false);
   const [whiteout, setWhiteout] = useState(false);
   const [count, setCount] = useState<number | null>(null);
@@ -586,7 +839,7 @@ export function FilmCamera({
 
   // the level: gravity across the screen while it's on (iOS asks for motion inside the tap that turns it on)
   useEffect(() => {
-    if (!purpose || !cs.level) {
+    if (framingTools || !cs.level) {
       setTilt(null);
       return;
     }
@@ -607,7 +860,7 @@ export function FilmCamera({
       window.removeEventListener("devicemotion", on);
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [purpose, cs.level]);
+  }, [framingTools, cs.level]);
   const toggleLevel = (v: boolean) => {
     const DM = (typeof DeviceMotionEvent !== "undefined" ? DeviceMotionEvent : null) as unknown as { requestPermission?: () => Promise<string> } | null;
     if (v && DM?.requestPermission) {
@@ -811,6 +1064,8 @@ export function FilmCamera({
     <div
       // pointer-events-auto: opened over a modal (a progress video's dialog), whose lock leaves the rest of the page untappable
       className="pointer-events-auto fixed inset-0 z-[70] select-none overflow-hidden bg-black text-white"
+      ref={cameraRootRef}
+      style={{ touchAction: "pan-x pan-y" }}
       data-film-camera
       role="dialog"
       aria-modal="true"
@@ -820,14 +1075,18 @@ export function FilmCamera({
       onTouchStart={onTouchStart}
       onTouchMove={onTouchMove}
       onTouchEnd={onTouchEnd}
+      onTouchCancel={() => { pinch.current = null; }}
     >
       <video
         ref={videoRef}
-        className={cn("absolute inset-0 h-full w-full object-cover", facing === "user" && "-scale-x-100")}
+        className={cn("absolute", explicitWorkoutPreview ? "object-fill" : "inset-0 h-full w-full", !explicitWorkoutPreview && (purpose ? "object-cover" : "object-contain"), purpose && facing === "user" && "-scale-x-100")}
+        style={explicitWorkoutPreview ? { left: workoutGuide.x, top: workoutGuide.y, width: workoutGuide.w, height: workoutGuide.h, transform: "translateZ(0)" } : undefined}
+        data-film-preview={purpose ? "cover" : "whole"}
         muted
         playsInline
         autoPlay
-        onResize={() => setActual(track()?.getSettings?.() ?? null)}
+        onLoadedMetadata={syncPreview}
+        onResize={() => { syncPreview(); setActual(track()?.getSettings?.() ?? null); }}
       />
       {/* the capture ratio's guide: what's outside it is dimmed (Full screen and Original: nothing) */}
       {purpose && status === "live" && guideAspect != null && (guide.y > 1 || guide.x > 1) && (
@@ -847,7 +1106,7 @@ export function FilmCamera({
           data-capture-focus
         />
       )}
-      {purpose && cs.level && tilt != null && status === "live" && (
+      {purpose && !socialCamera && cs.level && tilt != null && status === "live" && (
         <div className="pointer-events-none absolute left-1/2 top-1/2 h-0.5 w-40 -translate-x-1/2 -translate-y-1/2" aria-hidden data-capture-level>
           <div className={cn("h-full w-full rounded-full", Math.abs(tilt) <= LEVEL_TOLERANCE ? "bg-yellow-300" : "bg-white/80")} style={{ transform: `rotate(${-tilt}deg)` }} />
         </div>
@@ -858,12 +1117,27 @@ export function FilmCamera({
         </div>
       )}
       {whiteout && <div className="pointer-events-none absolute inset-0 z-[5] bg-white" aria-hidden />}
-      {settings.grid && status === "live" && (
+      {purpose && !socialCamera && settings.grid && status === "live" && (
         <div className="pointer-events-none absolute inset-0" aria-hidden data-film-grid>
           <div className="absolute inset-y-0 left-1/3 w-px bg-white/35" />
           <div className="absolute inset-y-0 left-2/3 w-px bg-white/35" />
           <div className="absolute inset-x-0 top-1/3 h-px bg-white/35" />
           <div className="absolute inset-x-0 top-2/3 h-px bg-white/35" />
+        </div>
+      )}
+
+      {framingTools && status === "live" && (socialCamera ? guide.w > 0 && guide.h > 0 : workoutGuide.w > 0 && workoutGuide.h > 0) && (
+        <div className="pointer-events-none absolute" aria-hidden data-workout-camera-guides
+          style={socialCamera ? { left: guide.x, top: guide.y, width: guide.w, height: guide.h } : { left: workoutGuide.x, top: workoutGuide.y, width: workoutGuide.w, height: workoutGuide.h }}>
+          {settings.grid && (
+            <div className="pointer-events-none absolute inset-0" data-film-grid>
+              <div className="absolute inset-y-0 left-1/3 w-px bg-white/25" />
+              <div className="absolute inset-y-0 left-2/3 w-px bg-white/25" />
+              <div className="absolute inset-x-0 top-1/3 h-px bg-white/25" />
+              <div className="absolute inset-x-0 top-2/3 h-px bg-white/25" />
+            </div>
+          )}
+          {workoutLevel && !recording && <WorkoutCameraLevel onReading={onMotionReading} />}
         </div>
       )}
 
@@ -915,19 +1189,57 @@ export function FilmCamera({
           ) : (
             <button
               type="button"
-              onClick={() => setPanel((o) => !o)}
-              className="inline-flex h-9 items-center rounded-full bg-black/40 px-3 text-[13px] font-semibold tabular-nums active:scale-95"
+              onClick={() => { if (!panel) hideAudioHint(); setGuidePanel(false); setPanel((o) => !o); }}
+              className={cn("inline-flex h-9 items-center rounded-full bg-black/40 px-3 text-[13px] font-semibold tabular-nums active:scale-95", socialCamera && "min-w-0 px-2")}
               aria-label={`Camera settings: ${purpose ? `${CAPTURE_RATIO_LABEL[ratio]}, ` : ""}${label || FILM_QUALITIES[shown.quality].label}`}
               aria-expanded={panel}
               data-film-quality
             >
-              {purpose && <span className="mr-1.5">{CAPTURE_RATIO_LABEL[ratio]} ·</span>}
+              {purpose && <span className={cn("mr-1.5", socialCamera && "hidden min-[420px]:inline truncate")}>{CAPTURE_RATIO_LABEL[ratio]} ·</span>}
               {cs.timer > 0 && purpose && <Timer className="mr-1 h-3.5 w-3.5" aria-hidden />}
               {label || `${FILM_QUALITIES[shown.quality].label} · ${shown.fps}`}
               <ChevronDown className={cn("ml-1 h-3.5 w-3.5 transition-transform", panel && "rotate-180")} aria-hidden />
             </button>
           )}
-          <div className="flex w-10 items-center justify-end">
+          <div className="flex shrink-0 items-center justify-end gap-1">
+            {canVideo && status === "live" && (
+              <div className="relative shrink-0">
+              <button
+                type="button"
+                disabled={recording}
+                aria-label={recording ? (micLive ? "Recording sound" : "Not recording sound") : settings.sound ? "Sound on — tap to turn off" : "Sound off — tap to turn on"}
+                aria-pressed={recording ? micLive : settings.sound}
+                data-film-mic={recording ? (micLive ? "recording" : "silent") : settings.sound ? "on" : "off"}
+                onClick={() => { if (!startingRef.current) update({ sound: !settingsRef.current.sound }); }}
+                className="grid h-10 w-10 place-items-center rounded-full bg-black/40 active:scale-95"
+              >
+                {(recording ? micLive : settings.sound) ? <Mic className="h-5 w-5" /> : <MicOff className="h-5 w-5 text-white/75" />}
+              </button>
+              {!recording && !startingRef.current && !panel && !audioIssue && !guidePanel && !(settings.sound && micBlocked) && (
+                <div
+                  role="status"
+                  aria-hidden={!audioHint}
+                  data-film-audio-hint={audioHint ? "visible" : "hidden"}
+                  className={cn(
+                    "pointer-events-none absolute right-0 top-full z-10 mt-2 w-[232px] max-w-[calc(100vw-6rem)] rounded-xl bg-black/85 p-2.5 text-left text-white shadow-lg backdrop-blur-sm transition-opacity duration-[250ms] motion-reduce:transition-none",
+                    audioHint ? "opacity-100" : "opacity-0",
+                  )}
+                >
+                  <span aria-hidden className="absolute -top-2 right-3 h-0 w-0 border-x-8 border-b-8 border-x-transparent border-b-black/85" />
+                  <div className="flex items-center gap-1.5 text-[13px] font-semibold leading-tight">
+                    {settings.sound ? <Mic className="h-4 w-4 shrink-0" aria-hidden /> : <TriangleAlert className="h-4 w-4 shrink-0 text-amber-400" aria-hidden />}
+                    {settings.sound ? "Audio recording ON" : "Audio recording OFF"}
+                  </div>
+                  <p className="mt-1 text-[12px] leading-snug">
+                    {settings.sound ? "Video captures sound, but your music may stop playing." : "Music keeps playing, but your video will have no sound."}
+                  </p>
+                  <p className="mt-1 text-[11px] leading-snug text-white/75">
+                    {settings.sound ? "Tap the mic to keep music playing." : "Tap the mic to record sound."}
+                  </p>
+                </div>
+              )}
+              </div>
+            )}
             {purpose ? (
               // the flash: the back camera's light for a moment (on while it films), the screen for a selfie; never where it can't fire
               (facing === "user" || caps?.torch) && !recording && (
@@ -952,8 +1264,20 @@ export function FilmCamera({
                 </button>
               )
             )}
+            {framingTools && !recording && (
+              <button type="button" data-workout-camera-settings aria-label="Framing settings" aria-expanded={guidePanel}
+                onClick={() => { hideAudioHint(); setPanel(false); setGuidePanel((value) => !value); }}
+                className={cn("grid h-10 w-10 shrink-0 place-items-center rounded-full bg-black/40 active:scale-95", guidePanel && "bg-white/20")}>
+                <Settings className="h-5 w-5" />
+              </button>
+            )}
           </div>
         </div>
+        {canVideo && (audioIssue || (!recording && settings.sound && micBlocked)) && (
+          <p role="status" data-film-audio-issue className="mt-1 text-center text-[11px] leading-tight text-white/85">
+            {audioIssue ?? "Microphone blocked · Open settings to allow"}
+          </p>
+        )}
         {title && !recording && <p className="mt-1 truncate text-center text-[13px] font-medium text-white/80">{title}</p>}
         {detail && (
           <p
@@ -969,6 +1293,23 @@ export function FilmCamera({
           </p>
         )}
       </div>
+
+      {framingTools && guidePanel && !recording && (
+        <div data-workout-camera-menu className="absolute right-3 top-[calc(max(calc(env(safe-area-inset-top)_+_var(--ios-edge-room,0px)),12px)+3.25rem)] z-20 w-48 max-w-[calc(100vw-1.5rem)] space-y-3 rounded-xl bg-black/85 p-3 shadow-lg backdrop-blur-sm">
+          <p className="text-xs font-medium text-white/70">Camera settings</p>
+          <label className="flex items-center justify-between gap-2 text-sm font-medium">
+            <span className="inline-flex items-center gap-2"><Grid3x3 className="h-4 w-4" aria-hidden /> Grid</span>
+            <Switch checked={settings.grid} onCheckedChange={(value) => update({ grid: value })} aria-label="Grid" />
+          </label>
+          <label className="flex items-center justify-between gap-2 text-sm font-medium">
+            <span className="inline-flex items-center gap-2"><Ruler className="h-4 w-4" aria-hidden /> Level</span>
+            <Switch checked={workoutLevel} onCheckedChange={toggleWorkoutLevel} aria-label="Level" />
+          </label>
+          {workoutLevel && !motionSeen && motionPermissionRequest() && (
+            <button type="button" onClick={requestWorkoutMotion} className="w-full rounded-lg bg-white/10 px-2 py-2 text-xs text-white/90">Enable motion access</button>
+          )}
+        </div>
+      )}
 
       {/* settings: what to film at, all remembered on this phone */}
       {panel && !recording && (
@@ -1011,12 +1352,12 @@ export function FilmCamera({
                   </div>
                 </>
               )}
-              <label className="mt-3 flex items-center justify-between gap-3 text-sm font-medium">
+              {!socialCamera && <label className="mt-3 flex items-center justify-between gap-3 text-sm font-medium">
                 <span className="inline-flex items-center gap-2">
                   <Ruler className="h-4 w-4" aria-hidden /> Level
                 </span>
                 <Switch checked={cs.level} onCheckedChange={toggleLevel} aria-label="Level" />
-              </label>
+              </label>}
               {canVideo && <p className="mt-4 text-[13px] font-semibold text-white/70">Video</p>}
             </>
           )}
@@ -1076,12 +1417,12 @@ export function FilmCamera({
             </div>
           )}
           </>}
-          <label className="mt-3 flex items-center justify-between gap-3 text-sm font-medium">
+          {purpose && !socialCamera && <label className="mt-3 flex items-center justify-between gap-3 text-sm font-medium">
             <span className="inline-flex items-center gap-2">
               <Grid3x3 className="h-4 w-4" aria-hidden /> Grid
             </span>
             <Switch checked={settings.grid} onCheckedChange={(v) => update({ grid: v })} aria-label="Grid" />
-          </label>
+          </label>}
           <button type="button" onClick={() => setPanel(false)} className="mt-4 h-10 w-full rounded-full bg-white text-sm font-semibold text-black active:scale-[0.98]">
             Done
           </button>
@@ -1097,7 +1438,7 @@ export function FilmCamera({
                 key={l.deviceId}
                 type="button"
                 disabled={recording}
-                onClick={() => setLensId(l.deviceId)}
+                onClick={() => { if (lensId !== l.deviceId) { saveWorkoutPatch({ lensId: l.deviceId, zoom: null }); setLensId(l.deviceId); } }}
                 aria-pressed={activeLens === l.deviceId}
                 className={cn(
                   "grid h-9 min-w-9 place-items-center rounded-full px-2 text-[12px] font-bold tabular-nums transition active:scale-95 disabled:opacity-50",
@@ -1173,6 +1514,7 @@ export function FilmCamera({
               <button
                 type="button"
                 onClick={() => {
+                  saveWorkoutPatch({ lensId: null, zoom: null });
                   setLensId(null);
                   update({ facing: facing === "user" ? "environment" : "user" });
                 }}

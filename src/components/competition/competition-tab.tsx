@@ -9,6 +9,7 @@
  * (`?assessment=`).
  */
 import { useState } from "react";
+import { CompetitionPrepLifts } from "@/components/forms/prep-lift-review";
 import { PlanEventTimeline, planEventsKey } from "@/components/clients/plan-event-timeline";
 import { handOffToCleo } from "@/lib/cleo-handoff";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -157,9 +158,11 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
     queryFn: () => read({ data: { clientId, competitionId } }),
     staleTime: 30_000,
   });
+  // a competition's target and date are also the goal ledger's (sync triggers): the Goals card reads again
   const invalidate = () => {
     void qc.invalidateQueries({ queryKey: ["competition-workspace", clientId] });
     void qc.invalidateQueries({ queryKey: planEventsKey(clientId) });
+    void qc.invalidateQueries({ queryKey: ["client-goals", clientId] });
   };
   const saveSchedule = useServerFn(saveScheduleFn);
   const tickChecklist = useServerFn(tickChecklistFn);
@@ -399,6 +402,8 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
             />
             {/* the targets at this meet (the goal ledger): theirs, the projection, the approved one */}
             <GoalSummary clientId={clientId} competitionId={comp.id} compact hideWhenEmpty />
+            {/* their Final Prep Lift Review, read from the response itself (prep-lift-review.tsx) */}
+            <CompetitionPrepLifts clientId={clientId} competitionId={comp.id} />
             <RecapCard prep={sel.prep} onChanged={invalidate} />
             <HandlingOpportunities clientId={clientId} />
             {!sel.prep.handling ? (
@@ -422,6 +427,7 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
           <>
             <Overview clientId={clientId} sel={sel} rewrite={rewrite} onOpen={setAssessmentId} onSection={setSection} />
             <GoalSummary clientId={clientId} competitionId={comp.id} compact hideWhenEmpty />
+            <CompetitionPrepLifts clientId={clientId} competitionId={comp.id} />
           </>
         )
       ) : null}

@@ -12,6 +12,7 @@ import { lowValueReason } from "./exercise-standard";
 import { isTimedCardio } from "@/lib/timed-cardio";
 import type { BuiltBlock, BuiltExercise, BuiltProgram, Strategy } from "./generator-schemas";
 import { rxForWeek } from "./program-view";
+import { repeatedBlockIssues } from "./periodization";
 import type { Baseline, GenerationSetup } from "./recommend";
 import { estimateDay, type TimedExercise } from "./session-time";
 import { musclesOf } from "./core";
@@ -275,30 +276,42 @@ export function auditProgram(x: AuditInput): AuditResult {
    * group by its words ("Rear delts: direct isolation" is shoulder work, "Trunk" is core). A target
    * none of those can read is null: it can't be counted, so it's never "0×" or a failure (`uncountable`).
    */
+  // A qualifier describes how the named target is trained, not a different target:
+  // "Hamstrings, including secondary deadlift contribution" is hamstring frequency.
+  const targetHead = (target: string) => target.split(/[,;:(]|\s+(?:including|via|through|from|with|for)\s+/i)[0].trim();
+  const muscleTarget = (target: string) => normalizeMuscle(targetHead(target)) ?? (/\btrunk\b/i.test(targetHead(target)) ? "Core" : null);
+  const liftTarget = (target: string): Lift | undefined => {
+    const head = targetHead(target);
+    if (muscleTarget(target) || targetPattern(head)) return undefined;
+    const t = norm(head).split(" ");
+    return LIFTS.find((l) => t.includes(l));
+  };
   const targetIn = (wk: AuditResult["weekly"][number] | undefined, target: string): { sets: number; days: number } | null => {
-    const t = norm(target);
-    const pat = targetPattern(target);
+    const head = targetHead(target);
+    const t = norm(head);
+    const pat = targetPattern(head);
     if (pat) return wk?.patterns?.[pat] ?? (wk ? { sets: 0, days: 0 } : null);
-    for (const l of LIFTS) if (t.includes(l)) return wk ? wk.lifts[l] : null;
+    const lift = liftTarget(target);
+    if (lift) return wk ? wk.lifts[lift] : null;
     if (!wk) return null;
     const key = Object.keys(wk.muscles).find((m) => norm(m) === t || norm(m).includes(t) || t.includes(norm(m)));
     if (key) return wk.muscles[key];
-    const group = normalizeMuscle(target) ?? (/\btrunk\b/i.test(target) ? "Core" : null);
+    const group = muscleTarget(target);
     if (!group) return null;
     const gk = Object.keys(wk.muscles).find((m) => normalizeMuscle(m) === group);
     return gk ? wk.muscles[gk] : { sets: 0, days: 0 };
   };
   const uncountable = new Set<string>();
   const findTarget = (target: string) => targetIn(w1, target);
-  const isLiftTarget = (target: string) => LIFTS.some((l) => norm(target).includes(l));
+  const isLiftTarget = (target: string) => !!liftTarget(target);
   /** Sets and days aimed at a target (a lift's own sets for squat / bench / deadlift). */
   const directIn = (wk: AuditResult["weekly"][number] | undefined, target: string): { sets: number; days: number } | null => {
     if (!wk) return null;
-    if (isLiftTarget(target) || targetPattern(target)) return targetIn(wk, target);
-    const t = norm(target);
+    if (isLiftTarget(target) || targetPattern(targetHead(target))) return targetIn(wk, target);
+    const t = norm(targetHead(target));
     const key = Object.keys(wk.direct ?? {}).find((m) => norm(m) === t || norm(m).includes(t) || t.includes(norm(m)));
     if (key) return wk.direct![key];
-    const group = normalizeMuscle(target) ?? (/\btrunk\b/i.test(target) ? "Core" : null);
+    const group = muscleTarget(target);
     const gk = group ? Object.keys(wk.direct ?? {}).find((m) => normalizeMuscle(m) === group) : null;
     return gk ? wk.direct![gk] : { sets: 0, days: 0 };
   };
@@ -309,7 +322,9 @@ export function auditProgram(x: AuditInput): AuditResult {
     const got = findTarget(p);
     if (!got) continue;
     const vt = strategy.volume_targets.find((v) => norm(v.target) === norm(p));
-    const base = LIFTS.find((l) => norm(p).includes(l)) ? baseline.liftSets[LIFTS.find((l) => norm(p).includes(l)) as Lift] : baseline.muscleSets.find((m) => norm(m.muscle) === norm(p))?.sets ?? null;
+    const lift = liftTarget(p);
+    const group = muscleTarget(p);
+    const base = lift ? baseline.liftSets[lift] : baseline.muscleSets.find((m) => (group && normalizeMuscle(m.muscle) === group) || norm(m.muscle) === norm(targetHead(p)))?.sets ?? null;
     const want = vt?.sets_per_week ?? base;
     if (want != null && got.sets + 0.5 < want * 0.9) add("goal", "review", `Priority ${p}: ${got.sets} sets in week 1, below ${vt ? "the strategy's target" : "the last program's"} ${want}.`);
   }
@@ -464,6 +479,7 @@ export function auditProgram(x: AuditInput): AuditResult {
   if (setup.restrictions.length) add("selection", "skipped", `Restrictions can't be checked automatically against exercise choice: check ${setup.restrictions.slice(0, 3).join("; ")}.`);
 
   // 10. Progression structure.
+  for(const issue of repeatedBlockIssues(program.blocks,brain)) add("progression",issue.severe?"failed":"review",issue.text,issue.block,issue.severe);
   program.blocks.forEach((b, bi) => {
     if (b.weeks < 2) return;
     b.days.forEach((d) => d.exercises.forEach((e, ei) => {
@@ -481,11 +497,10 @@ export function auditProgram(x: AuditInput): AuditResult {
   // 11. Session practicality.
   const max = setup.maxSessionMinutes ?? null;
   const target = setup.sessionMinutes ?? null;
-  // the cardio plan's training-day session follows every workout, so it counts toward the maximum
-  const cardioAfter = setup.cardio?.trainingDay?.minutes ?? 0;
-  const long = sessions.filter((s) => max != null && s.minutes + cardioAfter > max + 5);
+  // The workout limit excludes additional cardio from the independent cardio plan.
+  const long = sessions.filter((s) => max != null && s.minutes > max + 5);
   const firstWeeks = sessions.filter((s) => s.week === 1);
-  for (const s of long.filter((q, i, arr) => arr.findIndex((y) => y.block === q.block && y.day === q.day) === i).slice(0, 6)) add("practicality", "failed", `${s.title} (block ${s.block + 1}) runs about ${s.minutes} min${cardioAfter ? ` + ${cardioAfter} min cardio` : ""}, over the ${max}-min maximum.`, s.block, true);
+  for (const s of long.filter((q, i, arr) => arr.findIndex((y) => y.block === q.block && y.day === q.day) === i).slice(0, 6)) add("practicality", "failed", `${s.title} (block ${s.block + 1}) runs about ${s.minutes} min, over the ${max}-min maximum.`, s.block, true);
   if (!long.length && target != null) for (const s of firstWeeks.filter((q) => q.minutes > target + 10)) add("practicality", "review", `${s.title} (block ${s.block + 1}) runs about ${s.minutes} min vs the ${target}-min target.`, s.block);
   for (const { b, bi } of program.blocks.map((b, bi) => ({ b, bi }))) for (const d of b.days) if (d.exercises.length > 10) add("practicality", "review", `${d.title} (block ${bi + 1}) has ${d.exercises.length} exercises.`, bi);
   for (const n of (x.flowNotes ?? []).slice(0, 6)) add("practicality", "passed", `Grouped by station: ${n}`);

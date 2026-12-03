@@ -99,7 +99,7 @@ export function CrewList({ onOpen, onOpenMe }: { onOpen: (a: CommunityAuthor) =>
 
 function CrewRow({ m, today, onOpen }: { m: CommunityMember; today: number; onOpen: (a: CommunityAuthor) => void }) {
   const activity = m.live ? null : trainedLabel(m.trained_at);
-  const about = m.bio || (m.author.is_coach ? m.author.title || "Coach · JF Effect" : null) || trainingSinceLabel(m.training_since) || "In the JF crew";
+  const about = m.bio || trainingSinceLabel(m.training_since) || "In the JF crew";
   const days = m.week_days ?? [];
   return (
     <div data-crew-row className="flex w-full items-center gap-2 pr-3">

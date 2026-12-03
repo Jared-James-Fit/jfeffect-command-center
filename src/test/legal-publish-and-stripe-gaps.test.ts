@@ -5,8 +5,23 @@ vi.mock("@supabase/supabase-js", () => ({ createClient: () => ({}) }));
 import { refundEndsSale } from "@/routes/api/public/stripe-webhook";
 import { customerIdempotencyKey, fnv1a } from "@/lib/stripe-idempotency";
 
-describe("Admin → Legal: Publish works the way it reads", () => {
-  const page = readFileSync("src/routes/_authenticated/admin/legal.tsx", "utf8");
+describe("Forms → Agreements → Documents: Publish works the way it reads", () => {
+  // The editor moved out of Admin → Legal (Dec 2 2026); /admin/legal only redirects to it.
+  // Whitespace collapsed, so formatting never decides a check.
+  const flat = (f: string) => readFileSync(f, "utf8").replace(/\s+/g, " ");
+  const page = flat("src/route-pages/_authenticated/admin/legal-documents.tsx");
+
+  it("the old address only redirects to the Documents view of Forms → Agreements", () => {
+    const route = flat("src/routes/_authenticated/admin/legal.tsx");
+    expect(route).toContain('createFileRoute("/_authenticated/admin/legal")');
+    expect(route).not.toContain("component:");
+    expect(route).toContain('throw redirect({ to: "/admin/forms", search: { tab: "requirements", view: "documents" }');
+    expect(route).toContain("replace: true");
+    expect(page).toContain("export function LegalDocumentsPanel()");
+    expect(page).not.toContain("SettingsTabs");
+    expect(page).not.toContain("PageHeader");
+    expect(page).not.toMatch(/uppercase tracking-wide/);
+  });
 
   it("Publish is there for every draft, never greyed out by a switch that had to be saved first", () => {
     expect(page).not.toContain("Turn off 'Still needs professional legal review'");
@@ -18,13 +33,38 @@ describe("Admin → Legal: Publish works the way it reads", () => {
   it("the review is confirmed in the dialog with an unticked box, and unsaved edits are saved first", () => {
     expect(page).toContain("const [reviewed, setReviewed] = useState(false);");
     expect(page).toContain("setReviewed(false);");
-    expect(page).toContain('disabled={confirmBusy || (confirmState?.kind === "publish" && !reviewed)}');
+    expect(page).toContain('disabled={confirmState?.kind === "publish" && !reviewed}');
     expect(page).toContain("if (!reviewed) return;");
-    expect(page).toContain("await saveFn({ data: { ...draftPayload(), needs_legal_review: false } });");
+    expect(page).toContain("data: { ...draftPayload(), requires_reacceptance: askAgain, needs_legal_review: false }");
+    expect(page).toContain("await publishFn({ data: { versionId: confirmState.versionId, confirmLegalReview: true } });");
+  });
+
+  it("whether everyone accepts again is an explicit choice made when it's published", () => {
+    expect(page).toContain("Ask everyone to accept this version");
+    expect(page).toContain("Publish as an update: earlier acceptances still count");
+    expect(page).toContain("data-legal-reaccept");
+  });
+
+  it("a draft still waiting on its review says so, team documents are called Team, and each says what asks for it", () => {
+    expect(page).toContain('const REVIEW_BADGE = "Needs professional review before it can be published";');
+    expect(page).toContain("border-warning/40");
+    expect(page).toContain('staff: "Team",');
+    expect(page).toContain('const TEAM_NOTE = "Team documents are asked in admin and never shown to athletes.";');
+    expect(page).toContain('queryKey: ["requirement-people", user?.id],');
+    expect(page).toContain("enabled: isAdmin && !!user?.id,");
+    expect(page).toContain("`Asked by: ${on.map((r) => r.title).join(\", \")}`");
+    expect(page).toContain('"Not asked by any requirement (shown in Legal & safety for reading)"');
   });
 
   it("an older draft can be archived from the history", () => {
     expect(page).toContain('(v.status === "published" || (v.status === "draft" && v.id !== editing?.id))');
+  });
+
+  it("Settings, the menu's search and the palette all open the Documents view", () => {
+    const target = "/admin/forms?tab=requirements&view=documents";
+    expect(readFileSync("src/lib/internal-nav.ts", "utf8")).toContain(`to: "${target}", label: "Legal documents"`);
+    expect(readFileSync("src/lib/admin-route-registry.ts", "utf8")).toContain(`to: "${target}"`);
+    expect(readFileSync("src/components/settings/settings-tabs.tsx", "utf8")).toContain('label: "Legal documents", roles: ["admin"], search: { tab: "requirements", view: "documents" } },');
   });
 });
 

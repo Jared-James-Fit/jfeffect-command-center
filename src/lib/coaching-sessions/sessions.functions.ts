@@ -47,7 +47,14 @@ const prepareInput = z.object({
   coachNotes: z.string().max(4000).nullable().optional(),
   priorities: z.array(z.string().trim().min(1).max(300)).max(12).default([]),
   ptSessionId: uuid.nullable().optional(),
-  scheduledAt: z.string().max(40).nullable().optional(),
+  /** when it's planned for, or (a past meeting) when it happened */
+  scheduledAt: z.string().datetime({ offset: true }).nullable().optional(),
+  /** what the meeting is for (a meeting-forms purpose key or the coach's words) */
+  purpose: z.string().trim().max(200).nullable().optional(),
+  /** the suggested meeting it comes from (its pre-built meeting is reused) */
+  suggestionId: uuid.nullable().optional(),
+  /** how a past meeting happened, when it had no booking */
+  method: z.enum(["meet", "phone", "in_person", "custom"]).nullable().optional(),
   /** a key from the app, so a double tap prepares one session */
   key: z.string().max(80).nullable().optional(),
 });

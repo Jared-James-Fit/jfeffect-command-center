@@ -76,6 +76,11 @@ export function recapSeenKey(monthStart: string) {
   return `league_recap:${monthStart.slice(0, 7)}`;
 }
 
+/** Separate from dismissing the autoplay story: the member has opened Rankings. */
+export function recapRankingsSeenKey(monthStart: string) {
+  return `league_recap_rankings:${monthStart.slice(0, 7)}`;
+}
+
 export function monthName(monthStart: string, opts: Intl.DateTimeFormatOptions = { month: "long" }) {
   return new Date(`${monthStart}T12:00:00Z`).toLocaleDateString("en-US", { ...opts, timeZone: "UTC" });
 }

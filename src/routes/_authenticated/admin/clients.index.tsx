@@ -32,6 +32,7 @@ import { ClientToolbar } from "@/components/clients/client-toolbar";
 import { RecentlyDeletedRow } from "@/components/account/recently-deleted";
 import { HandlingDirectory } from "@/components/competition/prep/handling-directory";
 import { ClientRow, ClientRowSkeleton } from "@/components/clients/client-row";
+import { captureClientDirectoryPlace } from "@/lib/client-directory-place";
 import { Pager } from "@/components/clients/pager";
 import { AddClientDialog } from "@/components/clients/add-client-dialog";
 import { listTeam } from "@/lib/staff-invites.functions";
@@ -178,6 +179,7 @@ function ClientsDirectoryPage() {
   );
   const openPeek = useCallback(
     (r: DirectoryRow) => {
+      captureClientDirectoryPlace();
       pushedPeek.current = true;
       void goPeek(r.id, "push");
     },

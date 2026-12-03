@@ -2,6 +2,21 @@
 // video uploads. Chat bubbles show this instead of loading video data, so
 // opening a chat doesn't download a piece of every video just to draw a thumbnail.
 
+/** A frame inside the actual selection; prefer the detected lift when it overlaps it.
+ * Without a clear lift, a frame 40% through the selection avoids most setup frames.
+ * No extra video decode or network request is required.
+ */
+export function workoutPosterTime(duration: number, trim?: { start: number; end: number } | null, lift?: readonly [number, number] | null): number {
+  if (!Number.isFinite(duration) || duration <= 0) return 0;
+  const clamp = (n: number) => Math.max(0, Math.min(duration, n));
+  const start = trim && Number.isFinite(trim.start) ? clamp(trim.start) : 0;
+  const end = trim && Number.isFinite(trim.end) ? Math.max(start, clamp(trim.end)) : duration;
+  const lo = lift && Number.isFinite(lift[0]) ? Math.max(start, lift[0]) : start;
+  const hi = lift && Number.isFinite(lift[1]) ? Math.min(end, lift[1]) : end;
+  const time = hi > lo ? lo + (hi - lo) * 0.4 : start + (end - start) * 0.4;
+  return Math.max(start, Math.min(time, Math.max(start, end - 0.05)));
+}
+
 export type VideoPoster = { blob: Blob; width: number; height: number; duration: number };
 
 /** Fit (w,h) inside max×max keeping aspect ratio; never upscales. */
@@ -22,7 +37,7 @@ export function fitWithin(w: number, h: number, max: number): { width: number; h
  * explicitly, the frame is grabbed once one is actually presented, and if a
  * seek never lands it plays muted for a moment to force a frame out.
  */
-export function captureVideoPoster(file: File, opts: { maxDimension?: number; timeoutMs?: number; at?: number | null } = {}): Promise<VideoPoster | null> {
+export function captureVideoPoster(file: File, opts: { maxDimension?: number; timeoutMs?: number; at?: number | null; exact?: boolean } = {}): Promise<VideoPoster | null> {
   if (typeof document === "undefined" || typeof URL.createObjectURL !== "function") return Promise.resolve(null);
   const { maxDimension = 720, timeoutMs = 10_000 } = opts;
 
@@ -31,6 +46,7 @@ export function captureVideoPoster(file: File, opts: { maxDimension?: number; ti
     const v = document.createElement("video");
     let settled = false;
     let grabbing = false;
+    let target: number | null = null;
     const finish = (res: VideoPoster | null) => {
       if (settled) return;
       settled = true;
@@ -46,7 +62,7 @@ export function captureVideoPoster(file: File, opts: { maxDimension?: number; ti
     const timer = setTimeout(() => finish(null), timeoutMs);
 
     const draw = () => {
-      if (settled || grabbing) return;
+      if (settled || grabbing || v.seeking || (opts.exact && (target === null || Math.abs(v.currentTime - target) > 0.35))) return;
       // No frame decoded yet: wait for one.
       if (v.readyState < 2 || !v.videoWidth || !v.videoHeight) {
         v.addEventListener("loadeddata", draw, { once: true });
@@ -100,13 +116,14 @@ export function captureVideoPoster(file: File, opts: { maxDimension?: number; ti
       // A hair in, so we skip a black first frame without waiting on a long seek
       // (or a hair into the part that was trimmed to).
       const d = Number.isFinite(v.duration) ? v.duration : 0;
-      const t = opts.at != null && opts.at > 0 ? Math.min(opts.at + 0.1, Math.max(0, d - 0.05)) : Math.min(0.15, d / 2);
+      const t = opts.exact && opts.at != null && Number.isFinite(opts.at) ? Math.max(0, Math.min(opts.at, Math.max(0, d - 0.05))) : opts.at != null && opts.at > 0 ? Math.min(opts.at + 0.1, Math.max(0, d - 0.05)) : Math.min(0.15, d / 2);
+      target = t;
       try { v.currentTime = t; } catch { whenFramePresented(); }
     };
     v.onseeked = () => whenFramePresented();
     // If no seek has landed after a couple of seconds, play (muted) to force a frame.
     const kick = setTimeout(() => {
-      if (settled || grabbing) return;
+      if (settled || grabbing || (opts.exact && (v.seeking || target === null || Math.abs(v.currentTime - target) > 0.35))) return;
       const started = v.play();
       if (started && typeof started.then === "function") {
         started.then(() => whenFramePresented(), () => { /* the timeout resolves null */ });

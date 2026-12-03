@@ -271,6 +271,8 @@ function Workspace({ view, refetch }: { view: CardioWorkspaceView; refetch: () =
         firstName={view.firstName}
         draft={history.plan}
         seed={dock.seed}
+        onSeedConsumed={dock.consumeSeed}
+        onFlowActive={dock.setFlowActive}
         history={view.proposals}
         onApply={(plan) => {
           setPlan(plan, "cleo");

@@ -498,11 +498,11 @@ export function ProgramSheet({
       </div>
 
       <div className="overflow-x-auto rounded-xl border border-border">
-        <table className="w-full border-collapse text-sm" data-sheet-table>
+        <table className={cn("w-full border-collapse text-sm", mode === "week" && "lg:table-fixed lg:min-w-[66rem]")} data-sheet-table>
           <thead>
             <tr className="border-b border-border bg-muted/50 text-left text-xs font-medium text-muted-foreground">
               <th className="sticky left-0 z-10 w-9 bg-muted/90 px-2 py-2 font-medium">#</th>
-              <th className="sticky left-9 z-10 min-w-[13rem] bg-muted/90 px-2 py-2 font-medium">Exercise</th>
+              <th className={cn("sticky left-9 z-10 min-w-[13rem] bg-muted/90 px-2 py-2 font-medium", mode === "week" && "lg:w-64")}>Exercise</th>
               {mode === "week"
                 ? SHEET_COLUMNS.map((c) => (
                     <th key={c.key} className={cn("px-1.5 py-2 font-medium", c.width)} title={c.hint}>{c.label}</th>

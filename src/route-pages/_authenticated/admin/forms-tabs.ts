@@ -1,15 +1,17 @@
 // Tab model for the admin Forms workspace. Kept out of the page module so the route file
 // (which needs it for validateSearch) stays tiny and the page can load on demand.
 //
-// Five tabs the coach uses: Submissions (everything clients send in, the default),
-// Requests (what was sent and who hasn't filled it), Forms (the forms themselves),
-// Applications and Agreements. The rest sit under "More".
+// Forms is the primary library. Operational inboxes and management screens remain
+// reachable through More and existing deep links.
 export const TABS = [
-  { value: "submissions",            label: "Submissions" },
-  { value: "requests",               label: "Requests" },
+  { value: "submissions",            label: "All submissions",     more: true },
+  { value: "requests",               label: "Requests",            more: true },
   { value: "builder",                label: "Forms" },
-  { value: "applications",           label: "Applications" },
-  { value: "agreements",             label: "Agreements" },
+  // Who has to accept or complete what (src/lib/requirements): people, the
+  // catalogue of requirements and (the admin's) the documents themselves.
+  { value: "requirements",           label: "Agreements" },
+  { value: "applications",           label: "Applications",        more: true },
+  { value: "agreements",             label: "External agreements", more: true },
   { value: "reviews",                label: "Reply drafts",         more: true },
   { value: "fillout",                label: "Fillout inbox",        more: true },
   { value: "schedules",              label: "Check-in schedules",   more: true },
@@ -26,9 +28,9 @@ export const TABS = [
 ] as const;
 export type TabKey = typeof TABS[number]["value"];
 
-export const DEFAULT_TAB: TabKey = "submissions";
+export const DEFAULT_TAB: TabKey = "builder";
 // v2: everyone lands on the new Submissions once (the old default, Reviews, is under More now).
-export const LAST_TAB_KEY = "jf-admin-forms-last-tab-v2";
+export const LAST_TAB_KEY = "jf-admin-forms-last-tab-v3";
 
 // Legacy tab keys → canonical tabs. Keeps old bookmarks and redirect stubs
 // working when the user lands here directly.
@@ -54,3 +56,14 @@ export function isTab(v: unknown): v is TabKey {
 export const isAdminOnlyTab = (t: TabKey) => TABS.some((x) => x.value === t && "adminOnly" in x && x.adminOnly);
 
 export const isMoreTab = (t: TabKey) => TABS.some((x) => x.value === t && "more" in x && x.more);
+
+/**
+ * Forms → Agreements opens on one view (`?view=`): who needs something, the
+ * catalogue of requirements, or (the admin's) the legal documents.
+ */
+export const REQUIREMENT_VIEWS = ["people", "rules", "documents"] as const;
+export type RequirementView = (typeof REQUIREMENT_VIEWS)[number];
+
+export function isRequirementView(v: unknown): v is RequirementView {
+  return typeof v === "string" && (REQUIREMENT_VIEWS as readonly string[]).includes(v);
+}

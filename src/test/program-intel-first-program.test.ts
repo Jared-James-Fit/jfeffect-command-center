@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { buildBrief } from "@/lib/program-intel/brief";
-import { experienceLevel, goalBrain, setupNotes, startingDose } from "@/lib/program-intel/first-program";
+import { dataMaturity, maturityGuidance, experienceLevel, goalBrain, setupNotes, startingDose } from "@/lib/program-intel/first-program";
 import { constructSystemPrompt, FIRST_PROGRAM_RULES, PIPELINE_PROMPT_VERSION, strategySystemPrompt, strategyUserPrompt } from "@/lib/program-intel/generator-prompts";
 import { buildGeneratorIntel } from "@/lib/program-intel/intelligence";
-import { findConflicts, redistribution } from "@/lib/program-intel/recommend";
+import { blockStructure, findConflicts, redistribution } from "@/lib/program-intel/recommend";
 import type { IntelRecords, RawGoals } from "@/lib/program-intel/types";
-import { buildRecords, HOME_EXERCISES, homeGym } from "./program-intel-scenarios";
+import { buildRecords, HOME_EXERCISES, homeGym, sparse } from "./program-intel-scenarios";
 
 // A client who just joined: no programs, no logged sets, only what they told you at setup.
 const COMMERCIAL_GYM = ["Barbell", "Squat rack", "Bench", "Dumbbells", "Machines", "Cable station", "Leg press", "Leg extension", "Leg curl", "Lat pulldown", "Seated row"];
@@ -167,7 +167,7 @@ describe("what the AI is told for a first program", () => {
   });
 
   it("the prompts: first-program rules only for a first program; the coach's notes are followed either way", () => {
-    expect(PIPELINE_PROMPT_VERSION).toBe(13);
+    expect(PIPELINE_PROMPT_VERSION).toBe(15);
     const first = strategySystemPrompt("bodybuilding", { first: true });
     expect(first).toContain(FIRST_PROGRAM_RULES);
     expect(first).toContain('"previous_program" is { "intent": "None: first program", "outcome": "None" }');
@@ -200,8 +200,10 @@ describe("the screens", () => {
     // Nov 23 2026: the instructions are the page's first section (typed or spoken to Cleo), never folded away
     const ws = readFileSync("src/components/program-intel/generator/workstation.tsx", "utf8");
     expect(ws).toContain('onChange={(v) => change("coachNotes", v)}');
-    expect(ws.indexOf("<CoachDirectionCard")).toBeLessThan(ws.indexOf("<SetupSummary"));
-    expect(ws).toContain('{intel.firstProgram ? "Generate their first program" : "Generate the next program"}');
+    expect(ws.indexOf("<SetupSummary")).toBeLessThan(ws.indexOf("<CoachDirectionCard"));
+    expect(ws.indexOf("<CoachDirectionCard")).toBeLessThan(ws.indexOf("<InsightList"));
+    expect(ws.indexOf("<CoachDirectionCard")).toBeLessThan(ws.indexOf("data-workflow-section=\"generate\""));
+    expect(ws).toContain('label: useHistory ? "Generate internal draft" : intel.firstProgram ? "Generate first program" : "Generate next program"');
     expect(readFileSync("src/components/program-intel/workflow/coach-direction.tsx", "utf8")).toContain('data-testid="gen-notes"');
   });
 
@@ -218,5 +220,139 @@ describe("the screens", () => {
     const d = startingDose({ brain: "powerlifting", level: "advanced", days: 4, liftingMinutes: 90, priorities: [], maxesOnFile: false });
     expect(d.frequency.find((f) => f.target === "Bench")?.perWeek).toBe(3);
     expect(d.volume.some((v) => v.target === "Chest")).toBe(false);
+  });
+});
+
+describe("default block structure", () => {
+  it("uses three four-week blocks for a normal 12-week program", () => {
+    for (const brain of ["bodybuilding", "powerlifting", "powerbuilding", "general_strength", "general_fitness", "hybrid", "other"] as const) {
+      expect(blockStructure(brain, 12, null).map(b => b.weeks)).toEqual([4, 4, 4]);
+    }
+    const intel = buildGeneratorIntel(newClient({}));
+    expect(intel.recommendation.setup.weeks).toBe(12);
+    expect(intel.recommendation.setup.blocks.map(b => b.weeks)).toEqual([4, 4, 4]);
+  });
+  it("fits custom durations and preserves the meet-specific taper", () => {
+    expect(blockStructure("bodybuilding", 10, null).map(b => b.weeks)).toEqual([4, 4, 2]);
+    expect(blockStructure("bodybuilding", 24, null).map(b => b.weeks)).toEqual([4, 4, 4, 4, 4, 4]);
+    const prep = blockStructure("powerlifting", 12, 12);
+    expect(prep.reduce((n, b) => n + b.weeks, 0)).toBe(12);
+    expect(prep.at(-1)?.name).toContain("taper");
+  });
+});
+
+describe("mobile-first program intelligence", () => {
+  it("keeps mobile generation accessible without bypassing access or setup checks", () => {
+    const ws = readFileSync("src/components/program-intel/generator/workstation.tsx", "utf8");
+    expect(ws).toContain('data-program-mobile-action');
+    expect(ws).toContain('var(--mobile-bar-top)');
+    expect(ws).toContain('!actionVisible && !typing && !setupOpen && !equipmentOpen');
+    expect(ws).toContain('(!recordAccessReady && !useHistory) || busy || blockers.length > 0 || busyRun || !jobs.data');
+    expect(ws).toMatch(/stage !== "setup" && <Card[^>]*data-testid="gen-actions"[^>]*>[\s\S]*?<ol[^>]*data-generate-steps/);
+    expect(ws).toContain('primary={stage === "setup" ?');
+    expect(ws).not.toContain('data-testid="gen-fast"');
+  });
+  it("keeps block lengths and actual training days visible, with details available", () => {
+    const ui = readFileSync("src/components/program-intel/workflow/setup-summary.tsx", "utf8");
+    expect(ui).toContain('data-setup-block-timeline');
+    expect(ui).toContain('data-setup-weekdays');
+    expect(ui).toContain('setup.trainingDays.map');
+    expect(ui).toContain('total !== setup.weeks');
+    expect(ui).toContain('data-setup-details');
+    const notes = readFileSync("src/components/program-intel/workflow/coach-direction.tsx", "utf8");
+    expect(notes).not.toContain('data-direction-ideas');
+    expect(notes).toContain('Optional coaching instructions.');
+  });
+});
+
+import { starterPrescription, repeatedBlockIssues } from "@/lib/program-intel/periodization";
+import { builtBlockSchema, builtExerciseSchema } from "@/lib/program-intel/generator-schemas";
+describe("cross-block programming",()=>{
+ const e=builtExerciseSchema.parse({exercise_id:"squat",exercise_name:"Squat",role:"Primary",sets:3,reps:"5",rpe:"6",percentage:null,rest_seconds:180,tempo:null,progression:"Add load when all reps meet effort target"});
+ const block=(name:string,exercise= e)=>builtBlockSchema.parse({name,weeks:4,days:[{title:"Lower",exercises:[exercise]}]});
+ it("plans meaningful first-program progression without inventing loads",()=>{
+  const a=starterPrescription(e,{brain:"powerlifting",level:"intermediate",offset:0,weeks:4,blockIndex:0,blockCount:3,restricted:false});
+  const b=starterPrescription(e,{brain:"powerlifting",level:"intermediate",offset:8,weeks:4,blockIndex:2,blockCount:3,restricted:false});
+  expect(a.reps).toBe("5-8");expect(b.reps).toBe("3-5");expect(Number(b.rpe)).toBeGreaterThan(Number(a.rpe));expect(b.percentage).toBeNull();
+ });
+ it("identifies cosmetic block changes but permits intentional stable double progression",()=>{
+  expect(repeatedBlockIssues([block("Accumulation"),block("Intensification")],"powerlifting")[0].severe).toBe(true);
+  expect(repeatedBlockIssues([block("A"),block("B")],"bodybuilding")[0].severe).toBe(false);
+  expect(repeatedBlockIssues([block("A"),block("B",{...e,progression:null})],"bodybuilding")[0].severe).toBe(true);
+ });
+ it("does not advance a restricted prescription",()=>expect(starterPrescription(e,{brain:"powerlifting",level:"advanced",offset:8,weeks:4,blockIndex:2,blockCount:3,restricted:true}).rpe).toBe("6"));
+ it("uses distinct default objectives for multi-block strength development",()=>expect(new Set(blockStructure("powerlifting",12,null).map(b=>b.objective)).size).toBe(3));
+});
+
+
+import { firstInternalDraft } from "@/lib/program-intel/first-internal-draft";
+import { rxForWeek } from "@/lib/program-intel/program-view";
+import { estimateDay } from "@/lib/program-intel/session-time";
+import type { CatalogExercise } from "@/lib/program-intel/next-program";
+
+describe("internal first-program construction",()=>{
+  const catalog:CatalogExercise[] = [
+    ["squat","Competition Squat","barbell"],["bench","Competition Bench","barbell"],["deadlift","Competition Deadlift","barbell"],
+    ["dbs","Goblet Squat","dumbbell"],["dbb","Dumbbell Bench Press","dumbbell"],["rdl","Dumbbell Romanian Deadlift","dumbbell"],
+    ["row","Dumbbell Row","dumbbell"],["lat","Lat Pulldown","machine"],["curl","Dumbbell Curl","dumbbell"],
+    ["raise","Dumbbell Lateral Raise","dumbbell"],["tri","Cable Tricep Pushdown","cable"],["glute","Bodyweight Glute Bridge","bodyweight"],
+    ["bw","Bodyweight Squat","bodyweight"],["push","Push Up","bodyweight"],["core","Plank","bodyweight"]
+  ].map(([id,name,equipment])=>({id,name,equipment,family:null,muscle:null}));
+  it("honors lift frequency and starting volume without requiring historical sets or inventing loads",()=>{
+    const intel=buildGeneratorIntel(newClient({main_goal:"Powerlifting",training_experience:"More than 5 years",training_styles:["Powerlifting"],workout_length_minutes:90},{},["Monday","Tuesday","Thursday","Saturday"]));
+    const setup={...intel.recommendation.setup,daysPerWeek:4,sessionMinutes:90,maxSessionMinutes:90,cardio:null};
+    const {program,strategy}=firstInternalDraft(intel,setup,catalog);
+    const first=program.blocks[0];
+    const count=(id:string)=>first.days.filter(d=>d.exercises.some(e=>e.exercise_id===id&&e.role==="Primary")).length;
+    expect(count("bench")).toBe(3);
+    expect(count("deadlift")).toBe(2);
+    expect(first.days.flatMap(d=>d.exercises).filter(e=>e.exercise_id==="bench"&&e.role==="Primary").reduce((n,e)=>n+e.sets,0)).toBeGreaterThanOrEqual(9);
+    expect(strategy.frequency_targets.find(t=>t.target==="Bench")?.per_week).toBe(3);
+    expect(program.blocks.every(b=>b.days.every(d=>d.exercises.every(e=>e.percentage==null)))).toBe(true);
+    const e=first.days.flatMap(d=>d.exercises).find(e=>e.exercise_id==="bench")!;
+    expect(rxForWeek(e,4).sets).toBeLessThan(e.sets);
+  });
+  it("schedules explicit muscle priorities and keeps sessions within the selected time",()=>{
+    const intel=buildGeneratorIntel(newClient({training_experience:"3–5 years",workout_length_minutes:60}));
+    const setup={...intel.recommendation.setup,sessionMinutes:60,maxSessionMinutes:60,cardio:null,priorities:["Biceps","Shoulders"],frequency:[{target:"Biceps",perWeek:2},{target:"Shoulders",perWeek:2}],volume:[{target:"Biceps",setsPerWeek:6},{target:"Shoulders",setsPerWeek:6}]};
+    const {program}=firstInternalDraft(intel,setup,catalog);
+    const first=program.blocks[0];
+    for(const id of ["curl","raise"])expect(first.days.filter(d=>d.exercises.some(e=>e.exercise_id===id)).length).toBe(2);
+    for(const day of first.days)expect(estimateDay(day.exercises.map(e=>({name:e.exercise_name,equipment:catalog.find(c=>c.id===e.exercise_id)?.equipment,sets:e.sets,reps:e.reps,restSeconds:e.rest_seconds??null}))).minutes).toBeLessThanOrEqual(60);
+  });
+  it("never prescribes equipment not on file for a deliberate bodyweight-only setup",()=>{
+    const intel=buildGeneratorIntel(newClient({equipment:["Bodyweight only"],training_location:"Home gym"}));
+    const setup={...intel.recommendation.setup,cardio:null};
+    const {program}=firstInternalDraft(intel,setup,catalog);
+    expect(program.blocks.flatMap(b=>b.days.flatMap(d=>d.exercises)).every(e=>catalog.find(c=>c.id===e.exercise_id)?.equipment==="bodyweight")).toBe(true);
+  });
+});
+
+
+describe("training evidence maturity", () => {
+  const report = (workingSets: number, sessions: number, trainedWeeks: number) => {
+    const base = buildGeneratorIntel(newClient({})).history;
+    return { ...base, coverage: { ...base.coverage, workingSets, loggedSets: workingSets + 5, completedDays: sessions, partialDays: 0 }, weeks: Array.from({length:trainedWeeks}, () => ({workingSetsLogged:1})) as typeof base.weeks };
+  };
+  it("distinguishes warmups and sparse records from repeatable working-set history", () => {
+    expect(dataMaturity(report(0,0,0)).stage).toBe("cold_start");
+    expect(dataMaturity(report(1,1,1)).stage).toBe("calibrating");
+    expect(dataMaturity(report(20,4,2)).stage).toBe("developing");
+    expect(dataMaturity(report(40,8,4)).stage).toBe("established");
+    expect(dataMaturity(report(100,20,8), report(0,0,0)).stage).toBe("calibrating");
+  });
+  it("recommends onboarding-derived doses for sparse training, not a misleading average", () => {
+    const rec = sparse();
+    rec.goals = goals({training_experience:"More than 5 years"});
+    const intel = buildGeneratorIntel(rec);
+    expect(intel.firstProgram).toBe(false);
+    expect(dataMaturity(intel.history,intel.prev).stage).toBe("calibrating");
+    expect(intel.recommendation.why.volume?.source).toBe("Early calibration");
+    const brief = buildBrief(intel,{setup:intel.recommendation.setup,edited:[],conflicts:[],redistribution:null});
+    expect(brief.text).toContain("Evidence maturity: calibrating");
+    expect(brief.text).toContain("Do not increase weekly sets from sparse data.");
+  });
+  it("does not equate evidence maturity with athlete experience", () => {
+    expect(maturityGuidance(dataMaturity(report(1,1,1)))).toContain("not the athlete's training age");
   });
 });

@@ -26,6 +26,14 @@ export type ScriptSlide = {
   transition: string | null;
   /** the talking points behind it, for marking addressed */
   pointIds?: string[];
+  /** a presentation's slide (deck.ts deckScript): its id, which the windows follow each other by */
+  id?: string;
+  /** the coach's speaker notes for a presentation's slide (shown instead of say / ask) */
+  notes?: string | null;
+  /** the slide's stage ("title", a plan stage, "closing"), when it has one */
+  stage?: string | null;
+  /** how many of the slide's points aren't on the shared screen */
+  hiddenBullets?: number;
 };
 
 export type ScriptInput = {
@@ -151,9 +159,45 @@ export function slideText(s: ScriptSlide): string {
   return parts.join("\n\n");
 }
 
-/** The channel the shared screen and the coach's windows talk on (same browser, same origin). */
+/**
+ * The channel the shared screen and the coach's windows talk on (same browser,
+ * same origin). Only where the slides are crosses it, never their words: the
+ * shared screen says which slide is up (its id, its stage and its index), the
+ * coach's windows ask it to go to one (by id, else by stage, else by index),
+ * and the deck editor says the deck changed (the screen reads it again at once).
+ */
 export const presentChannel = (sessionId: string) => `jf-present-${sessionId}`;
-export type PresentMessage = { type: "slide"; index: number } | { type: "go"; index: number } | { type: "hello" };
+export type PresentMessage =
+  | { type: "slide"; index: number; id?: string | null; stage?: string | null }
+  | { type: "go"; index?: number; id?: string | null; stage?: string | null }
+  | { type: "hello" }
+  | { type: "deck" };
+
+/**
+ * Which of `slides` a message points at: its id when one matches, else the
+ * first slide of its stage, else (an older message with neither) its index,
+ * clamped. Null when nothing fits: the window stays where it is.
+ */
+export function slideIndexFor(
+  slides: Array<{ id?: string | null; key?: string | null; stage?: string | null }>,
+  m: { id?: string | null; stage?: string | null; index?: number },
+): number | null {
+  if (!slides.length) return null;
+  if (m.id) {
+    const i = slides.findIndex((s) => s.id === m.id);
+    if (i >= 0) return i;
+  }
+  if (m.stage) {
+    // a deck's slide says its stage itself (null for one of the coach's own); the plan's script by its key
+    const stageOf = (s: { key?: string | null; stage?: string | null }) => (s.stage !== undefined ? s.stage : s.key);
+    const i = slides.findIndex((s) => stageOf(s) === m.stage || (m.stage === "closing" && stageOf(s) === "align"));
+    if (i >= 0) return i;
+  }
+  // a slide this script doesn't have (one of the coach's own, their forms): stay where it is
+  if (m.id || m.stage) return null;
+  if (typeof m.index === "number" && Number.isFinite(m.index)) return Math.min(slides.length - 1, Math.max(0, Math.round(m.index)));
+  return null;
+}
 
 /**
  * The coach's script in a window of its own, so only the slides window is

@@ -18,8 +18,8 @@ import { Star, Search, Play, Pause, Volume2, X, Loader2, Clock, TrendingUp } fro
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import { MediaView } from "@/components/media/media-view";
-import { MEDIA_CATEGORIES, pushHistory, suggestFor, type MediaItem, type MediaKind } from "@/lib/media/media";
-import { splitSaved, useMediaBrowse, useSavedMedia, useSavedMediaActions } from "@/lib/media/use-media";
+import { isKlipyRow, MEDIA_CATEGORIES, pushHistory, suggestFor, type MediaItem, type MediaKind } from "@/lib/media/media";
+import { categoryQuery, splitSaved, useKlipyBrowse, useLibraryItems, useMediaConfig, useMediaLibrary, useSavedMedia, useSavedMediaActions } from "@/lib/media/use-media";
 import {
   listSounds, listFavorites as listSoundFavs, listRecent as listSoundRecent,
   toggleFavorite as toggleSoundFav, markRecent as markSoundRecent,
@@ -30,8 +30,9 @@ import { playSound, subscribeSound, stopSound } from "@/lib/sound-player";
 
 export type { MediaItem } from "@/lib/media/media";
 
-type Mode = MediaKind | "sounds";
-type Shelf = "trending" | "recent" | "favorites" | string; // string = a category label
+type Mode = MediaKind | "library" | "sounds";
+/** trending (KLIPY) / all (library) / recent / favorites / picks (coach's KLIPY picks), or a category label */
+type Shelf = string;
 
 const HISTORY_KEY = "jf-media-search-history";
 const readHistory = (): string[] => {
@@ -88,13 +89,14 @@ export function GifPicker({
       sounds={showSounds && !!onPickSound}
       onPick={(m) => { onPick(m); setOpen(false); }}
       onPickSound={(s) => { onPickSound?.(s); setOpen(false); }}
+      onClose={asDialog ? () => setOpen(false) : undefined}
     />
   ) : null;
 
   if (asDialog) {
     return (
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="flex h-[85dvh] max-h-[85dvh] max-w-lg flex-col gap-0 overflow-hidden p-0 sm:h-[72vh]">
+        <DialogContent showBackButton={false} className="flex h-[85dvh] max-h-[85dvh] max-w-lg flex-col gap-0 overflow-hidden p-0 sm:h-[72vh]">
           <DialogHeader className="sr-only">
             <DialogTitle>GIFs and stickers</DialogTitle>
           </DialogHeader>
@@ -129,36 +131,64 @@ export function GifPicker({
 }
 
 function PickerBody({
-  kinds, sounds, onPick, onPickSound,
+  kinds, sounds, onPick, onPickSound, onClose,
 }: {
   kinds: MediaKind[];
   sounds: boolean;
   onPick: (m: MediaItem) => void;
   onPickSound: (s: ChatSound) => void;
+  /** As a dialog: a close button in the tab row (the dialog's floating Back would cover the tabs). */
+  onClose?: () => void;
 }) {
   const { user } = useAuth();
+  const config = useMediaConfig(true);
+  const connected = !!config.data?.klipyKey;
   const [mode, setMode] = useState<Mode>(kinds[0] ?? "gif");
   const [text, setText] = useState("");
   const [focused, setFocused] = useState(false);
   const [shelf, setShelf] = useState<Shelf>("trending");
   const [history, setHistory] = useState<string[]>(() => (typeof window === "undefined" ? [] : readHistory()));
   const q = useDebounced(text.trim(), 250);
+  // the JF Effect tab (when KLIPY is on) shows the team's own GIFs and stickers together
+  const isLibraryTab = mode === "library";
   const kind: MediaKind = mode === "sticker" ? "sticker" : "gif";
   const isMedia = mode !== "sounds";
-  const category = !q && shelf !== "trending" && shelf !== "recent" && shelf !== "favorites" ? shelf : null;
-  const browsing = isMedia && (!!q || shelf === "trending" || !!category);
+  // KLIPY tabs are KLIPY's results; without KLIPY the GIF / Sticker tabs are the library's
+  const live = connected && !isLibraryTab;
+  const category = !q && shelf !== "trending" && shelf !== "recent" && shelf !== "favorites" && shelf !== "picks" ? shelf : null;
+  const onSaved = shelf === "recent" || shelf === "favorites";
 
-  const browse = useMediaBrowse(kind, q, category, browsing);
+  // KLIPY: a category is a KLIPY search, shown exactly as returned
+  const liveQuery = q || categoryQuery(category);
+  const klipy = useKlipyBrowse(kind, liveQuery, user?.id, isMedia && live && !onSaved && shelf !== "picks");
+  const picks = useLibraryItems(kind, q, null, "klipy", isMedia && live);
+  const libGifs = useLibraryItems("gif", q, category, "library", isMedia && !live);
+  const libStickers = useLibraryItems("sticker", q, category, "library", isMedia && !live);
   const saved = useSavedMedia(user?.id, isMedia);
   const { recent, favorites, favoriteRefs } = useMemo(() => splitSaved(saved.data, kind), [saved.data, kind]);
+  const allSaved = useMemo(() => {
+    if (!isLibraryTab) return null;
+    const g = splitSaved(saved.data, "gif");
+    const st = splitSaved(saved.data, "sticker");
+    return { recent: [...g.recent, ...st.recent], favorites: [...g.favorites, ...st.favorites], refs: new Set([...g.favoriteRefs, ...st.favoriteRefs]) };
+  }, [saved.data, isLibraryTab]);
   const actions = useSavedMediaActions(user?.id);
   const scroller = useRef<HTMLDivElement | null>(null);
 
-  const items: MediaItem[] = q || shelf === "trending" || category ? browse.items : shelf === "recent" ? recent : favorites;
-  const suggestions = useMemo(() => (focused ? suggestFor(text, history) : []), [focused, text, history]);
+  const library = isLibraryTab ? [...libGifs.items, ...libStickers.items] : kind === "sticker" ? libStickers.items : libGifs.items;
+  const items: MediaItem[] = onSaved
+    ? (allSaved ? (shelf === "recent" ? allSaved.recent : allSaved.favorites) : shelf === "recent" ? recent : favorites).filter((m) => !q || m.title.toLowerCase().includes(q.toLowerCase()))
+    : live
+      ? (shelf === "picks" && !q ? picks.items : klipy.items)
+      : library;
+  const loading = onSaved ? saved.isLoading : live ? (shelf === "picks" && !q ? picks.loading : klipy.loading) : libGifs.loading || libStickers.loading;
+  const refs = allSaved?.refs ?? favoriteRefs;
+  const suggestions = useMemo(() => (focused && live ? suggestFor(text, history) : []), [focused, live, text, history]);
 
   // new list: back to the top
   useEffect(() => { scroller.current?.scrollTo({ top: 0 }); }, [mode, q, shelf]);
+  // KLIPY isn't connected: the library tab is the GIF tab, so don't strand someone on it
+  useEffect(() => { if (!connected && mode === "library") setMode(kinds[0] ?? "gif"); }, [connected, mode, kinds]);
 
   const pick = (m: MediaItem) => {
     if (q) {
@@ -166,32 +196,49 @@ function PickerBody({
       setHistory(h);
       writeHistory(h);
     }
-    void actions.markUsed(m, q || (category ?? ""));
+    // KLIPY wants the search that led to a share, and none for Trending / shelves
+    void actions.markUsed(m, live && !onSaved && shelf !== "picks" ? liveQuery : "");
     onPick(m);
   };
 
   const onScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
-    if (el.scrollTop + el.clientHeight > el.scrollHeight - 600) browse.loadMore();
+    if (live && el.scrollTop + el.clientHeight > el.scrollHeight - 600) klipy.loadMore();
   };
+
+  // without KLIPY, a Stickers tab only appears once the library has stickers (no empty tab)
+  const libraryRows = useMediaLibrary(isMedia).data;
+  const hasLibraryStickers = useMemo(() => (libraryRows ?? []).some((r) => r.kind === "sticker" && !isKlipyRow(r)), [libraryRows]);
+  const stickersAvailable = connected || hasLibraryStickers;
+  useEffect(() => { if (mode === "sticker" && !stickersAvailable && libraryRows) setMode(kinds.includes("gif") ? "gif" : mode); }, [mode, stickersAvailable, libraryRows, kinds]);
 
   const tabs: { v: Mode; label: string }[] = [
     ...(kinds.includes("gif") ? [{ v: "gif" as const, label: "GIFs" }] : []),
-    ...(kinds.includes("sticker") ? [{ v: "sticker" as const, label: "Stickers" }] : []),
+    ...(kinds.includes("sticker") && stickersAvailable ? [{ v: "sticker" as const, label: "Stickers" }] : []),
+    ...(connected ? [{ v: "library" as const, label: "JF Effect" }] : []),
     ...(sounds ? [{ v: "sounds" as const, label: "Sounds" }] : []),
   ];
 
+  const placeholder = live ? "Search KLIPY" : isLibraryTab ? "Search JF Effect" : kind === "sticker" ? "Search stickers" : "Search GIFs";
+  const empty =
+    shelf === "recent" && !q ? "Nothing sent yet. What you send shows up here."
+      : shelf === "favorites" && !q ? "Tap the star on anything to keep it here."
+      : shelf === "picks" && !q ? "No coach picks yet."
+      : live && klipy.error === "rate_limited" ? "GIF search is busy. Try again in a minute, or use the JF Effect tab."
+      : live && klipy.error ? "Couldn't reach GIF search. Check your connection."
+      : q ? `Nothing for "${q}". Try another word.` : "Nothing here yet.";
+
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-popover text-popover-foreground">
-      {tabs.length > 1 && (
-        <div className="flex shrink-0 gap-1 px-2 pt-2" role="tablist">
+      {(tabs.length > 1 || onClose) && (
+        <div className="flex shrink-0 items-center gap-1 px-2 pt-2" role="tablist">
           {tabs.map((t) => (
             <button
               key={t.v}
               type="button"
               role="tab"
               aria-selected={mode === t.v}
-              onClick={() => { setMode(t.v); setText(""); setShelf("trending"); }}
+              onClick={() => { setMode(t.v); setText(""); setShelf(t.v === "library" ? "all" : "trending"); }}
               className={cn(
                 "flex-1 rounded-full py-1.5 text-[13px] font-semibold transition-colors",
                 mode === t.v ? "bg-foreground text-background" : "text-muted-foreground hover:bg-secondary",
@@ -200,6 +247,11 @@ function PickerBody({
               {t.label}
             </button>
           ))}
+          {onClose && (
+            <button type="button" onClick={onClose} className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-secondary" aria-label="Close">
+              <X className="h-4 w-4" />
+            </button>
+          )}
         </div>
       )}
 
@@ -213,10 +265,11 @@ function PickerBody({
               onFocus={() => setFocused(true)}
               onBlur={() => setTimeout(() => setFocused(false), 150)}
               onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
-              placeholder={kind === "sticker" ? "Search stickers" : "Search GIFs"}
+              placeholder={placeholder}
               enterKeyHint="search"
               className="h-10 rounded-full bg-secondary/60 pl-9 pr-9 text-[16px] md:text-sm"
-              aria-label={kind === "sticker" ? "Search stickers" : "Search GIFs"}
+              aria-label={placeholder}
+              data-media-search
             />
             {text && (
               <button type="button" onClick={() => setText("")} className="absolute right-4 top-1/2 mt-1 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-full text-muted-foreground" aria-label="Clear search">
@@ -241,9 +294,16 @@ function PickerBody({
             </div>
           ) : !q ? (
             <div className="flex shrink-0 gap-1.5 overflow-x-auto px-2 pb-1 pt-2 [scrollbar-width:none]" role="tablist" aria-label="Categories">
-              <Chip on={shelf === "trending"} onClick={() => setShelf("trending")}><TrendingUp className="h-3.5 w-3.5" />Trending</Chip>
+              {live ? (
+                <Chip on={shelf === "trending"} onClick={() => setShelf("trending")}><TrendingUp className="h-3.5 w-3.5" />Trending</Chip>
+              ) : (
+                <Chip on={shelf === "trending" || shelf === "all"} onClick={() => setShelf("all")}>All</Chip>
+              )}
               <Chip on={shelf === "recent"} onClick={() => setShelf("recent")}><Clock className="h-3.5 w-3.5" />Recent</Chip>
               <Chip on={shelf === "favorites"} onClick={() => setShelf("favorites")}><Star className="h-3.5 w-3.5" />Favourites</Chip>
+              {live && picks.items.length > 0 && (
+                <Chip on={shelf === "picks"} onClick={() => setShelf("picks")}>Coach picks</Chip>
+              )}
               {MEDIA_CATEGORIES.map((c) => (
                 <Chip key={c.label} on={shelf === c.label} onClick={() => setShelf(c.label)}>{c.label}</Chip>
               ))}
@@ -254,24 +314,19 @@ function PickerBody({
             <MediaGrid
               items={items}
               kind={kind}
-              loading={(q || shelf === "trending" || !!category) ? browse.loading : saved.isLoading}
-              favoriteRefs={favoriteRefs}
+              loading={loading}
+              favoriteRefs={refs}
               onPick={pick}
-              onStar={(m) => actions.toggleFavorite(m, !favoriteRefs.has(m.ref))}
-              empty={
-                shelf === "recent" && !q ? "Nothing sent yet. What you send shows up here."
-                  : shelf === "favorites" && !q ? "Tap the star on anything to keep it here."
-                  : browse.error ? "Couldn't load. Check your connection."
-                  : q ? `Nothing for "${q}". Try another word.` : "Nothing here yet."
-              }
+              onStar={(m) => actions.toggleFavorite(m, !refs.has(m.ref))}
+              empty={empty}
             />
-            {browse.loadingMore && (
+            {live && klipy.loadingMore && (
               <div className="grid place-items-center py-3 text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /></div>
             )}
           </div>
           <div className="flex shrink-0 items-center justify-between border-t border-border px-3 py-1.5 text-[10px] text-muted-foreground">
-            <span>{browse.available ? "Tap to send · star to save" : "Showing the JF Effect library"}</span>
-            {browse.available && <span className="font-semibold tracking-wide">Powered by KLIPY</span>}
+            <span>Tap to send · star to save</span>
+            {live ? <span className="font-semibold tracking-wide" data-klipy-attribution>Powered by KLIPY</span> : <span>JF Effect library</span>}
           </div>
         </>
       ) : (
@@ -319,15 +374,16 @@ function MediaGrid({
   if (items.length === 0) return <div className="py-10 text-center text-xs text-muted-foreground">{empty}</div>;
   return (
     <div className="grid grid-cols-3 gap-1.5">
-      {items.map((m) => (
+      {items.map((m, i) => (
         <div
-          key={m.ref}
+          // KLIPY's results are shown as returned, so an item can repeat across pages
+          key={`${m.ref}-${i}`}
           // offscreen tiles skip layout and paint entirely (cheap windowing)
           style={{ contentVisibility: "auto", containIntrinsicSize: "auto 120px" } as React.CSSProperties}
-          className={cn("group relative aspect-square overflow-hidden rounded-lg", kind === "gif" ? "bg-muted" : "bg-secondary/30")}
+          className={cn("group relative aspect-square overflow-hidden rounded-lg", m.kind === "gif" ? "bg-muted" : "bg-secondary/30")}
         >
           <button type="button" onClick={() => onPick(m)} className="block h-full w-full active:scale-[0.97] transition-transform" aria-label={m.title} title={m.title}>
-            <MediaView kind={m.kind} src={m.url} preview={m.preview} still={m.still} title={m.title} category={m.category} blur={m.blur} fill small className={kind === "sticker" ? "p-1.5" : undefined} />
+            <MediaView kind={m.kind} src={m.url} preview={m.preview} still={m.still} title={m.title} category={m.category} blur={m.blur} fill small className={m.kind === "sticker" ? "p-1.5" : undefined} />
           </button>
           <button
             type="button"

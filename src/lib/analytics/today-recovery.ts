@@ -122,6 +122,8 @@ export type CheckoutInput = {
 };
 
 export type PainReportInput = {
+  reportId?: string | null;
+  reportedAt?: string | null;
   /** yyyy-mm-dd */
   day: string;
   region: string;
@@ -187,6 +189,8 @@ export type RecoveryFactor = {
 };
 
 export type PainFlag = {
+  reportId?: string | null;
+  reportedAt?: string | null;
   day: string;
   label: string;
   score: number | null;
@@ -424,7 +428,7 @@ export function buildTodayRecovery(input: TodayRecoveryInput): TodayRecovery {
     if (age < 0 || age > PAIN_ACTIVE_DAYS) continue;
     const key = `${p.region}:${sideOf(p.side) ?? ""}:${p.site ?? ""}:${p.symptom ?? ""}`;
     const prev = latestByPlace.get(key);
-    if (!prev || p.day > prev.day) latestByPlace.set(key, p);
+    if (!prev || p.day > prev.day || (p.day === prev.day && (p.reportedAt ?? "") > (prev.reportedAt ?? ""))) latestByPlace.set(key, p);
   }
   for (const p of latestByPlace.values()) {
     const cls = symptomClass({ region: p.region, site: p.site, feel: p.feel ?? [], score: p.score, severity: p.severity, timing: p.timing ?? [], symptom: p.symptom });
@@ -435,6 +439,7 @@ export function buildTodayRecovery(input: TodayRecoveryInput): TodayRecovery {
     const muscles = nonTraining ? [] : site ? [site] : REGION_MUSCLES[p.region] ?? [];
     const severe = (p.score ?? 0) >= 7 || p.severity === "severe";
     const flag: PainFlag = {
+      reportId: p.reportId ?? null, reportedAt: p.reportedAt ?? null,
       day: p.day,
       label: painPlace(p),
       score: p.score,

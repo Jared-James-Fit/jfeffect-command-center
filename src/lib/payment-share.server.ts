@@ -68,7 +68,11 @@ export async function resolveShareLinkForPurchase(
   // credit is held on this exact sale) gets its own checkout, so the payment
   // lands on this sale and is for its amount.
   let productPaymentLinkUrl: string | null = null;
-  let clientSpecific = (purchase as any).offer_snapshot?.source === "booking";
+  const snapshot = (purchase as any).offer_snapshot;
+  if (snapshot?.source === "session_package_sale" && snapshot.channel !== "stripe") {
+    return { kind: "none", url: null, needsFreshCheckout: false, label: purchase.offer_name, reason: "This session package is collected manually. Record cash or e-transfer in Billing." };
+  }
+  let clientSpecific = snapshot?.source === "booking" || snapshot?.source === "session_package_sale";
   if (purchase.offer_id) {
     const { data: product } = await supabase
       .from("coaching_products")

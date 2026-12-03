@@ -151,11 +151,9 @@ describe("the reveal reads as two products, never a discount", () => {
     expect(src).not.toMatch(/function useStage|useState</);
   });
 
-  it("sits between the coaching demo and the plans, with no dashes and in Jared's words", () => {
+  it("is kept for reuse but no longer on the home page (Dec 2 2026), with no dashes and in Jared's words", () => {
     const page = read("src/components/landing/landing-page.tsx");
-    const at = page.indexOf("<PriceRevealSection");
-    expect(at).toBeGreaterThan(page.indexOf("data-landing-coaching"));
-    expect(at).toBeLessThan(page.indexOf('id="pricing"'));
+    expect(page).not.toContain("<PriceRevealSection");
     expect(words).not.toContain("—");
     expect(words).not.toMatch(/\breal(ly)?\b|\bactually\b/i);
   });
@@ -290,12 +288,13 @@ describe("what higher-priced online coaching costs: examples, never an average, 
     expect(sql).toContain("'free_reveal_views', (SELECT count(DISTINCT visitor_id) FROM ev WHERE event = 'free_reveal_view')");
   });
 
-  it("opens the page's price story, before the app, the $0 and the coaching prices", () => {
+  it("puts the trainer comparison as one line above the plans, counted when seen (Dec 2 2026)", () => {
     const page = read("src/components/landing/landing-page.tsx");
-    const order = ["data-landing-proof", "<CostAnchorsSection", "data-landing-app", "<FreeReveal />", "<PriceRevealSection", 'id="pricing"'];
+    const order = ["data-landing-proof", "data-landing-app", "<FreeBand />", "<CostAnchorLine", "<CoachingPackagesGrid"];
     const at = order.map((m) => page.indexOf(m));
     expect(at.every((i) => i > -1)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(read("src/components/landing/cost-anchors.tsx")).toContain("export function CostAnchorLine");
   });
 });
 
@@ -335,13 +334,12 @@ describe("every plan in one selection", () => {
 
 describe("the free app's $0", () => {
   const page = visibleOf(read("src/components/landing/landing-page.tsx"));
-  it("is its own moment, from the same formatter as every price, on the page from the first paint", () => {
-    const free = page.slice(page.indexOf("function FreeReveal"), page.indexOf("function Chapter"));
+  it("is a compact band after the app, from the same formatter as every price, on the page from the first paint", () => {
+    const free = page.slice(page.indexOf("function FreeBand"), page.indexOf("function MeetJared"));
     expect(free).toContain("{REVEAL.price}");
     expect(free).toContain("motion(phase, FREE_SETTLE)");
-    // the page's biggest number: bigger than the coaching price's moment
-    expect(free).toContain("md:text-[240px]");
-    expect(read("src/components/landing/price-reveal.tsx")).toContain("md:text-[176px]");
+    // the largest price on the page: the staged coaching price moment is gone
+    expect(free).toContain("md:text-[132px]");
     // it says plainly that a coach isn't in it
     expect(free).toContain("{REVEAL.without}");
     expect(free).toContain('useSeen(ref, "free_reveal_view", "home"');

@@ -22,7 +22,7 @@ describe("one staff app, laid out like the client app", () => {
     expect(read("src/routes/_authenticated/portal/route.tsx")).toContain('title="JF Effect" moreInHeader simpleHeader ownTopBarOn=');
     // on Crew (its own bar) More is your profile's ☰
     expect(read("src/components/community/community-screen.tsx")).toContain("onClick={openAppMore} data-crew-more");
-    expect(read("src/routes/_authenticated/portal/route.tsx")).toContain("items={navForShell(isSelfServe ? selfServeNav : clientNav, native)}");
+    expect(read("src/routes/_authenticated/portal/route.tsx")).toContain("items={navForShell(isSelfServe ? memberItems : clientNav, native)}");
     expect(read("src/components/app-shell.tsx")).toContain('className="h-10 w-10 shrink-0 rounded-full px-0">');
   });
 
@@ -76,7 +76,11 @@ describe("one menu row per page", () => {
     const admin = buildInternalNavCollapsed("admin");
     const row = (label: string) => admin.find((i) => i.label === label)!;
     // tabs of one page are that page's row, not entries of their own
-    for (const label of ["Messages", "Calendar", "Team"]) expect(listed(row(label))).toEqual([]);
+    for (const label of ["Messages", "Team"]) expect(listed(row(label))).toEqual([]);
+    // Calendar is the calendar and Calls & Meetings (every client conversation), for admins and coaches
+    expect(listed(row("Calendar")).map((c) => [c.to, c.label])).toEqual([["/admin/calendar", "Schedule"], ["/admin/meetings", "Calls & Meetings"]]);
+    const coachCalendar = buildInternalNavCollapsed("coach").find((i) => i.label === "Calendar")!;
+    expect(listed(coachCalendar).map((c) => c.to)).toEqual(["/admin/calendar", "/admin/meetings"]);
     expect(listed(row("Crew")).map((c) => c.to)).toEqual(["/admin/community", "/admin/league", "/admin/athlete-records", "/admin/challenges", "/admin/virtual-accounts"]);
     expect(listed(row("Coaching")).map((c) => c.to)).toEqual(["/admin/forms", "/admin/programming"]);
     // Athlete Records sits under the League, not at the top
@@ -112,7 +116,7 @@ describe("one menu row per page", () => {
       "/admin/agreements",
       "/admin/programming", "/admin/program-library", "/admin/exercises", "/admin/cardio-targets", "/admin/warmup-protocols",
       "/admin/recipes", "/admin/native-forms", "/admin/forms", "/admin/fillout-submissions", "/admin/calendar",
-      "/admin/pt-calendar", "/admin/google-calendar", "/admin/sales/coaching-applications",
+      "/admin/pt-calendar", "/admin/google-calendar", "/admin/meetings", "/admin/sales/coaching-applications",
       "/admin/settings", "/admin/account", "/admin/faqs", "/admin/automations", "/admin/floating-bar", "/admin/voice",
     ]) {
       expect(reachable.has(to), to).toBe(true);

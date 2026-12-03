@@ -3,6 +3,8 @@ import { toast } from "sonner";
 import { importWithRetry } from "@/lib/chunk-import";
 import { canFilmInApp } from "@/lib/camera/film-settings";
 import { primeCamera } from "@/lib/camera/camera-prime";
+import { primeWorkoutLevel } from "@/lib/camera/workout-level-permission";
+import { useAuth } from "@/lib/auth";
 import type { CaptureShot } from "@/components/camera/film-camera";
 import { PURPOSES, type MediaPurpose } from "@/lib/media/capture";
 import { shotFile } from "@/lib/media/capture-file";
@@ -38,6 +40,7 @@ export function useFilmCamera({ maxSeconds, title, onClip, onLibrary, purpose, o
   purpose?: MediaPurpose;
   onShot?: (shot: CaptureShot) => void;
 }): { start: () => boolean; element: ReactNode } {
+  const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const [Cam, setCam] = useState<CameraComponent | null>(() => FilmCam);
   const clip = useRef(onClip);
@@ -50,6 +53,7 @@ export function useFilmCamera({ maxSeconds, title, onClip, onLibrary, purpose, o
     if (!canFilmInApp()) return false;
     // the camera asked for in this tap, so a camera already allowed opens without asking again (camera-prime.ts)
     // (a selfie camera, a profile photo's, isn't primed: the back camera would open first)
+    if (!purpose || purpose === "post" || purpose === "story") primeWorkoutLevel(user?.id);
     if (!purpose || PURPOSES[purpose].facing === "environment") primeCamera();
     if (Cam) {
       setOpen(true);

@@ -21,6 +21,13 @@ export const NF_QUESTION_TYPES = [
   "ranking",
   "checklist",
   "info",
+  "time",
+  "slider",
+  "image",
+  "exercise",
+  "sets",
+  "signature",
+  "acknowledgement",
 ] as const;
 export type NfQuestionType = (typeof NF_QUESTION_TYPES)[number];
 
@@ -39,10 +46,17 @@ export const NF_QUESTION_TYPE_LABEL: Record<NfQuestionType, string> = {
   ranking: "Ranking (put in order)",
   checklist: "Checklist (Ready · Still need · N/A)",
   info: "Heading / info text",
+  time: "Time",
+  slider: "Slider (scale)",
+  image: "Photos (camera or library)",
+  exercise: "Exercise (from the library)",
+  sets: "Sets table (weight · reps · RPE)",
+  signature: "Signature",
+  acknowledgement: "Acknowledgement (I agree)",
 };
 
 /** Answered with a list (value_json), not words or a number. */
-export const NF_JSON_TYPES: ReadonlySet<NfQuestionType> = new Set(["multi_choice", "competitions", "ranking", "checklist"]);
+export const NF_JSON_TYPES: ReadonlySet<NfQuestionType> = new Set(["multi_choice", "competitions", "ranking", "checklist", "sets", "signature", "acknowledgement"]);
 
 export type NfRecurrence = "none" | "weekly" | "biweekly" | "monthly";
 export type NfSubmissionStatus = "in_progress" | "submitted" | "pending_review" | "reviewed";
@@ -195,6 +209,27 @@ export async function upsertForm(input: Partial<NfForm> & { id?: string }) {
   const { data, error } = await db.from("nf_forms").insert(input).select("id").single();
   if (error) throw error;
   return data.id as string;
+}
+
+/** Materialize a customized lift request only after the coach finishes the builder. */
+export async function createLiftRequestDraft(draft: import("@/lib/lift-request-template").LiftRequestDraft) {
+  const { liftRequestQuestions, LIFT_REQUEST_CATEGORY, isExpandableFinalPrepDraft, materializeExpandableFinalPrep } = await import("@/lib/lift-request-template");
+  const expandable = isExpandableFinalPrepDraft(draft);
+  const questions = liftRequestQuestions(materializeExpandableFinalPrep(draft));
+  const id = await upsertForm({
+    title: draft.title.trim(),
+    description: draft.instructions.trim() || null,
+    form_type: "check_in", recurrence: "none", active: false, kind: "native", open_style: "embed",
+    visibility: "selected", category: LIFT_REQUEST_CATEGORY, allow_updates: true,
+    button_label: "Submit available lifts", requires_client_identity: true, settings: { lift_request: true, ...(expandable ? { dynamic_final_prep: true } : {}) },
+  });
+  const { error } = await db.from("nf_questions").insert(questions.map(q=>({...q,form_id:id})));
+  if (error) {
+    // Never activate or send an incomplete draft.
+    await db.from("nf_forms").delete().eq("id",id);
+    throw error;
+  }
+  return id;
 }
 
 export async function duplicateForm(formId: string) {
@@ -466,21 +501,41 @@ function dayToNum(day: string): number {
   return map[day] ?? 1;
 }
 
-export async function getOrCreateCurrentSubmission(form: NfForm, clientId: string) {
+export function getOrCreateCurrentSubmission(form: NfForm, clientId: string): Promise<NfSubmission>;
+export function getOrCreateCurrentSubmission(form: NfForm, clientId: string, previewOnly: boolean, requestedCompetitionId?: string | null): Promise<NfSubmission | null>;
+export async function getOrCreateCurrentSubmission(form: NfForm, clientId: string, previewOnly = false, requestedCompetitionId?: string | null): Promise<NfSubmission | null> {
   const period = form.recurrence === "none" ? null : currentPeriodStart(form.recurrence, form.recurrence_day);
+  const prepForm = form.settings?.lift_request === true || form.settings?.competition_cue_profile === true;
+  let competitionId: string | null = null;
+  if (prepForm) {
+    const { data: assignment, error } = await db.from("nf_assignments").select("settings").eq("form_id", form.id).eq("client_id", clientId).maybeSingle();
+    if (error) throw error;
+    const settings = assignment?.settings ?? {};
+    const current = settings.competition_id ?? null;
+    if (requestedCompetitionId !== undefined && requestedCompetitionId !== current && !Object.prototype.hasOwnProperty.call(settings.prep_competitions ?? {}, requestedCompetitionId ?? "general")) throw new Error("This request was not assigned for that competition.");
+    competitionId = requestedCompetitionId === undefined ? current : requestedCompetitionId;
+    if (competitionId) {
+      const { data: existing, error: readError } = await db.from("nf_submissions").select("*").eq("form_id", form.id).eq("client_id", clientId).eq("competition_id", competitionId).maybeSingle();
+      if (readError) throw readError;
+      if (existing) return existing as NfSubmission;
+    }
+  }
   // A one-off form they were asked for (the Nutrition Update Request): once
   // it's sent it stays sent, shown as submitted, until it's asked for again.
   // A blank copy right after Submit read as "it didn't go through", so people
   // filled it in twice.
-  if (!period) {
-    const [{ data: lastRows }, { data: asked }] = await Promise.all([
-      db.from("nf_submissions").select("*").eq("form_id", form.id).eq("client_id", clientId).order("created_at", { ascending: false }).limit(1),
+  if (!period && !competitionId) {
+    const [{ data: lastRows, error:lastErr }, { data: asked,error:askedErr }] = await Promise.all([
+      (prepForm ? db.from("nf_submissions").select("*").eq("form_id", form.id).eq("client_id", clientId).is("competition_id",null) : db.from("nf_submissions").select("*").eq("form_id", form.id).eq("client_id", clientId)).order("created_at", { ascending: false }).limit(1),
       db.from("nf_assignments").select("created_at, updated_at, settings").eq("form_id", form.id).eq("client_id", clientId).maybeSingle(),
     ]);
+    if(lastErr)throw lastErr;
+    if(askedErr)throw askedErr;
     const last = lastRows?.[0];
     if (last && last.status !== "in_progress") {
       // A form they keep updating (a meet checklist) stays the same copy when it's sent again
       // (a nudge), until the coach sends it for something new (another meet: settings.new_copy_since).
+      if (prepForm) return last as NfSubmission;
       if (form.allow_updates) {
         const fresh = (asked as any)?.settings?.new_copy_since;
         if (!fresh || String(last.created_at) >= String(fresh)) return last as NfSubmission;
@@ -490,9 +545,13 @@ export async function getOrCreateCurrentSubmission(form: NfForm, clientId: strin
   let q = db.from("nf_submissions").select("*").eq("form_id", form.id).eq("client_id", clientId);
   if (period) q = q.eq("period_start", period);
   else q = q.in("status", ["in_progress"]);
-  const { data: existing } = await q.order("created_at", { ascending: false }).limit(1);
+  if (prepForm) q = competitionId ? q.eq("competition_id", competitionId) : q.is("competition_id", null);
+  const { data: existing,error:existingErr } = await q.order("created_at", { ascending: false }).limit(1);
+  if(existingErr)throw existingErr;
   const found = existing?.[0];
   if (found && (found.status === "in_progress" || form.recurrence !== "none")) return found as NfSubmission;
+
+  if (previewOnly) return null;
 
   // Stamp current published form version (if any) onto the submission.
   let formVersionId: string | null = null;
@@ -517,9 +576,15 @@ export async function getOrCreateCurrentSubmission(form: NfForm, clientId: strin
       status: "in_progress",
       form_version_id: formVersionId,
       form_version_number: formVersionNumber,
+      ...(competitionId ? {competition_id:competitionId} : {}),
     })
     .select("*")
     .single();
+  if (error?.code === "23505" && competitionId) {
+    const {data: winner, error: retryError} = await db.from("nf_submissions").select("*").eq("form_id", form.id).eq("client_id",clientId).eq("competition_id",competitionId).single();
+    if (retryError) throw retryError;
+    return winner as NfSubmission;
+  }
   if (error) throw error;
   return created as NfSubmission;
 }

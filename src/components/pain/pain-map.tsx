@@ -52,13 +52,13 @@ export { viewForPlace, partForPlace };
 
 // ── the list ────────────────────────────────────────────────────────────
 
-function PlaceSearch({ onPick }: { onPick: (place: { region: string; side: PainSide | null; site: string | null; symptom?: GeneralSymptom | null }) => void }) {
+function PlaceSearch({ onPick, symptomsOnly = false }: { symptomsOnly?: boolean; onPick: (place: { region: string; side: PainSide | null; site: string | null; symptom?: GeneralSymptom | null }) => void }) {
   const [q, setQ] = useState("");
   const results = useMemo(() => searchSites(q), [q]);
   const byRegion = useMemo(() => {
-    if (q.trim()) return null;
+    if (q.trim() || symptomsOnly) return null;
     return PAIN_REGIONS.filter((r) => r.key !== "other" && r.key !== "general").map((r) => ({ region: r, sites: PAIN_SITES.filter((s) => s.region === r.key) }));
-  }, [q]);
+  }, [q, symptomsOnly]);
   // a symptom that isn't one place (a headache, dizziness, nausea…): found by name, or listed first
   const symptoms = useMemo(() => {
     const t = q.trim().toLowerCase();
@@ -110,7 +110,7 @@ function PlaceSearch({ onPick }: { onPick: (place: { region: string; side: PainS
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Search: knee, thumb, headache…"
+            placeholder={symptomsOnly ? "Search: headache, dizziness…" : "Search: under foot, thumb, headache…"}
             aria-label="Search the body"
             {...noAutofill("pain-search")}
             autoCapitalize="off"
@@ -128,11 +128,11 @@ function PlaceSearch({ onPick }: { onPick: (place: { region: string; side: PainS
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6">
         {symptoms.length > 0 && (
           <section className="pt-1" data-pain-list-symptoms>
-            <p className="pb-1 text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">Not in one place</p>
+            <p className="pb-1 text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">General symptoms</p>
             {symptoms.map(symptomRow)}
           </section>
         )}
-        {byRegion
+        {!symptomsOnly && (byRegion
           ? byRegion.map(({ region: r, sites }) => (
               <section key={r.key} className="pt-3">
                 <div className="flex min-h-12 items-center gap-3 border-b border-white/[0.06] pb-2">
@@ -147,14 +147,10 @@ function PlaceSearch({ onPick }: { onPick: (place: { region: string; side: PainS
             ))
           : results.length || symptoms.length
             ? results.map(row)
-            : (
-              <div className="space-y-3 py-8 text-center text-[14px] text-muted-foreground">
-                <p>Nothing called that. Try another word, or pick the closest area.</p>
-                <button type="button" onClick={() => onPick({ region: "other", side: null, site: null })} className="inline-flex h-10 items-center rounded-lg bg-muted px-4 font-semibold text-foreground">
-                  Somewhere else: describe it
-                </button>
-              </div>
-            )}
+            : <p className="py-4 text-center text-[14px] text-muted-foreground">No matching area. Try another word.</p>)}
+        <button type="button" onClick={() => onPick({ region: "other", side: null, site: null })} className="my-3 flex min-h-12 w-full items-center justify-center rounded-lg border border-white/15 px-4 text-[14px] font-semibold" data-pain-custom-place>
+          {symptomsOnly ? "Something else — describe it" : "Somewhere else — describe it"}
+        </button>
       </div>
     </div>
   );
@@ -188,6 +184,7 @@ export function PainMap({
   picks,
   ctx,
   focusUid,
+  initialMode = "map",
   onPick,
 }: {
   open: boolean;
@@ -197,13 +194,14 @@ export function PainMap({
   ctx: PainMapContext | null;
   /** Open on this place ("Change spot"): the pick moves it. */
   focusUid?: string | null;
+  initialMode?: "map" | "symptoms";
   /** A spot, a whole area or a general symptom (from the list) was picked: the map closes. */
   onPick: (place: { region: string; side: PainSide | null; site: string | null; symptom?: GeneralSymptom | null }) => void;
 }) {
   const [viewKey, setViewKey] = useState<ViewKey>("front");
   const [facing, setFacing] = useState<SideFacing>("R");
   const [deep, setDeep] = useState(false);
-  const [mode, setMode] = useState<"map" | "list">("map");
+  const [mode, setMode] = useState<"map" | "list" | "symptoms">("map");
   const [xf, setXf] = useState<Xf>(IDENTITY);
   const [animate, setAnimate] = useState(false);
   const [gesturing, setGesturing] = useState(false);
@@ -287,10 +285,14 @@ export function PainMap({
   const wasOpen = useRef(false);
   useEffect(() => {
     if (open && !wasOpen.current) {
-      setMode("map");
+      setMode(initialMode);
       setPressed(null);
       const p = focusUid ? latest.current.picks.find((x) => x.uid === focusUid) : null;
-      if (p && p.region !== "other") {
+      if (p?.symptom && p.region === "general") {
+        setMode("symptoms");
+        setFocus(null);
+        setDeep(false);
+      } else if (p && p.region !== "other") {
         const where = viewForPlace(p.site, p.region, p.side ?? null);
         setViewKey(where.view);
         setFacing(where.facing);
@@ -304,7 +306,7 @@ export function PainMap({
       setAnimate(false);
     }
     wasOpen.current = open;
-  }, [open, focusUid]);
+  }, [open, focusUid, initialMode]);
 
   // frame the focused area (after a view switch, a layer switch or the stage settling)
   const framedFor = useRef<string>("");
@@ -458,12 +460,20 @@ export function PainMap({
     return keep.map((a, i) => ({ ...a, n: i + 1, sideTag: (count.get(a.part.site!) ?? 0) > 1 ? a.part.side : null }));
   }, [detail, mode, layer, size, panelH, fit, xf, focus]);
 
+  // The visible markers are intentionally capped; the selectable region is not.
+  // Include group sites and every off-view/deeper site without requiring a rotation.
+  const additionalSites = useMemo(() => {
+    if (!focus) return [];
+    const visible = new Set(inView.filter((c) => c.part.side == null || c.part.side === focus.side).map((c) => c.part.site));
+    return PAIN_SITES.filter((s) => s.region === focus.region && !visible.has(s.key));
+  }, [focus, inView]);
   const focusLabel = focus ? areaLabel(focus.region, focus.side) : null;
   const deepHere = focus ? hasDeep(view, focus.region) : false;
   const focusRegionDef = focus ? regionOf(focus.region) : null;
 
   const close = () => onOpenChange(false);
   const back = () => {
+    if (mode === "symptoms" && initialMode === "symptoms") return close();
     if (mode !== "map") return setMode("map");
     if (focus || xf.s > 1.01) return reset();
     close();
@@ -518,13 +528,13 @@ export function PainMap({
           <DialogPrimitive.Title className="sr-only">Where does it hurt?</DialogPrimitive.Title>
           {/* top bar */}
           <div className="flex h-14 shrink-0 items-center gap-1 px-2">
-            <button type="button" onClick={back} className="inline-flex h-11 w-11 items-center justify-center rounded-full hover:bg-white/10" aria-label={mode !== "map" ? "Back to the body" : focus || xf.s > 1.01 ? "Whole body" : "Back to your report"} data-pain-back>
+            <button type="button" onClick={back} className="inline-flex h-11 w-11 items-center justify-center rounded-full hover:bg-white/10" aria-label={mode === "symptoms" && initialMode === "symptoms" ? "Back to your report" : mode !== "map" ? "Back to the body" : focus || xf.s > 1.01 ? "Whole body" : "Back to your report"} data-pain-back>
               <ChevronLeft className="h-6 w-6" />
             </button>
             <div className="min-w-0 flex-1 text-center">
-              <p className="truncate text-[17px] font-semibold leading-tight" data-pain-title>{mode === "list" ? "Find it by name" : focusLabel ?? (focusUid ? "Move it to" : "Where does it hurt?")}</p>
+              <p className="truncate text-[17px] font-semibold leading-tight" data-pain-title>{mode === "symptoms" ? "General symptoms" : mode === "list" ? "Find it by name" : focusLabel ?? (focusUid ? "Move it to" : "Where does it hurt?")}</p>
               <p className="truncate text-[12px] text-muted-foreground">
-                {mode === "list" ? "Plain names, with the anatomy beside them" : detail ? "Tap the exact spot, or pick it below" : "Tap the area to zoom in"}
+                {mode === "symptoms" ? "Pick what you felt" : mode === "list" ? "Plain names, with the anatomy beside them" : detail ? "Tap the exact spot, or pick it below" : "Tap the area to zoom in"}
               </p>
             </div>
             <button
@@ -562,8 +572,8 @@ export function PainMap({
           )}
 
           <div className="relative min-h-0 flex-1">
-            {mode === "list" ? (
-              <PlaceSearch
+            {mode !== "map" ? (
+              <PlaceSearch key={mode} symptomsOnly={mode === "symptoms"}
                 onPick={(place) => {
                   feedback("tap");
                   onPick(place);
@@ -695,6 +705,19 @@ export function PainMap({
                       </button>
                     </li>
                   )}
+                  {focus && (focus.region === "head" || focus.region === "face" || focus.region === "jaw") && (
+                    <li><button type="button" onClick={() => onPick({ region: "head", side: null, site: null, symptom: "headache" })} className="flex min-h-12 w-full items-center gap-3 rounded-lg px-2 text-left font-medium hover:bg-white/[0.06]" data-pain-headache-shortcut>Headache</button></li>
+                  )}
+                  {focus?.region === "ankle_foot" && (
+                    <li className="px-2 pb-1 pt-1" data-pain-sole-shortcuts>
+                      <p className="mb-1 text-[12px] font-semibold text-muted-foreground">Underside of foot</p>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {["foot_sole", "arch", "ball_of_foot", "heel_sole"].map((key) => (
+                          <button key={key} type="button" onClick={() => openPlace({ region: "ankle_foot", side: focus.side, site: key })} className="min-h-11 rounded-lg bg-white/[0.08] px-2 text-[13px] font-medium text-left" data-pain-sole-site={key}>{siteOf(key)?.label}</button>
+                        ))}
+                      </div>
+                    </li>
+                  )}
                   {inView.map((c) => {
                     const k = placeKey(c.part.site!, c.part.side);
                     const on = picked.has(k);
@@ -736,6 +759,18 @@ export function PainMap({
                       </li>
                     );
                   })}
+                  {additionalSites.length > 0 && focus && (
+                    <li className="px-2 pt-2">
+                      <p className="text-[12px] font-semibold text-muted-foreground">More in this area</p>
+                      {additionalSites.map((s) => (
+                        <button key={s.key} type="button" onClick={() => openPlace({ region: s.region, side: s.midline ? null : focus.side, site: s.key })} className="flex min-h-11 w-full items-center justify-between gap-2 rounded-lg py-1 text-left hover:bg-white/[0.06]" data-pain-additional-site={s.key}>
+                          <span className="text-[14px] font-medium">{s.label}</span>
+                          {picked.has(placeKey(s.key, s.midline ? null : focus.side)) && <Check className="h-4 w-4 shrink-0 text-primary" aria-label="Picked" />}
+                        </button>
+                      ))}
+                    </li>
+                  )}
+                  {focus && <li><button type="button" onClick={() => setMode("list")} className="min-h-11 w-full rounded-lg px-2 text-left text-[13px] font-medium text-muted-foreground">Find another area by name</button></li>}
                   {!inView.length && !focus && <li className="px-2 py-3 text-[13px] text-muted-foreground">Move the body to see the spots here.</li>}
                 </ul>
               </div>

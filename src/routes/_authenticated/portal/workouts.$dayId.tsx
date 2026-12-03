@@ -33,7 +33,7 @@ export const Route = createFileRoute("/_authenticated/portal/workouts/$dayId")({
   // Capture render/load errors on this route so the page degrades gracefully
   // on mobile instead of showing a hard crash screen, and surface the stack
   // to the console so we can diagnose the cause from the next session.
-  errorComponent: WorkoutDayErrorFallback,
+  errorComponent: WorkoutDayErrorFallback as unknown as import("@tanstack/react-router").ErrorRouteComponent,
 });
 
 function WorkoutDayErrorFallback({ error, reset }: { error: Error; reset: () => void }) {

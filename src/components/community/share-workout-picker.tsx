@@ -24,6 +24,7 @@ import { useCardioStory } from "@/components/community/use-cardio-story";
 import { TemplateChip, TemplateTextSheet, useTemplateFavorites, useTemplateText } from "@/components/community/template-tools";
 import { storyFilter } from "@/lib/story-filters";
 import { primeCamera, refreshPtzAsk, studioCameraAsk } from "@/lib/camera/camera-prime";
+import { primeWorkoutLevel } from "@/lib/camera/workout-level-permission";
 
 type Mode = "post" | "meal" | "lockin" | "workout" | "fx";
 /** A plain post (any photo or video, no workout on it): one per person at a time while it's being made. */
@@ -214,6 +215,7 @@ export function ShareWorkoutButton({
   const beginStory = (how: "tap" | "post" | "swipe" = "tap") => {
     if (previewOnly) return void toast.message(PREVIEW_ONLY_MESSAGE);
     // the studio's camera asked for in this tap, so a camera already allowed opens without asking again
+    primeWorkoutLevel(user?.id);
     primeCamera(studioCameraAsk("environment"));
     preloadStudio();
     setCamVia(how === "post" ? { entry: "fade", from: "post" } : { entry: how === "swipe" ? "none" : "slide", from: null });

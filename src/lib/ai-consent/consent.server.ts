@@ -26,11 +26,11 @@ export async function userAllowsAi(userId: string): Promise<boolean> {
   return data === true;
 }
 
-export async function clientAllowsAi(clientId: string): Promise<{ ok: boolean; name: string | null }> {
+export async function clientAllowsAi(clientId: string): Promise<{ ok: boolean; name: string | null; unavailable?: boolean }> {
   const { data, error } = await (supabaseAdmin as any).rpc("ai_consent_ok_for_client", { _client: clientId, _version: AI_CONSENT_VERSION });
   if (error) {
     console.error("[ai-consent] client check failed", { message: error.message });
-    return { ok: false, name: null };
+    return { ok: false, name: null, unavailable: true };
   }
   return { ok: data?.ok === true, name: (data?.name as string | null) ?? null };
 }

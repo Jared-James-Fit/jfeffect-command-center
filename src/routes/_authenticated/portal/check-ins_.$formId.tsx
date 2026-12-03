@@ -9,14 +9,17 @@ import { ClientFormRenderer } from "@/components/forms/client-form-renderer";
 // which only redirects to Messages, where check-ins are sent and answered).
 
 export const Route = createFileRoute("/_authenticated/portal/check-ins_/$formId")({
+  validateSearch: (search:Record<string,unknown>): {competition?:string} => typeof search.competition==="string"?{competition:search.competition}:{},
   component: FormRoutePage,
-  errorComponent: FormRouteError,
+  errorComponent: FormRouteError as unknown as import("@tanstack/react-router").ErrorRouteComponent,
   notFoundComponent: FormRouteNotFound,
 });
 
 function FormRoutePage() {
   const { formId } = Route.useParams();
-  return <ClientFormRenderer formId={formId} />;
+  const {competition}=Route.useSearch();
+  const competitionId=competition==="general"?null:competition;
+  return <ClientFormRenderer key={formId+":"+(competition??"default")} formId={formId} competitionId={competitionId} />;
 }
 
 function FormRouteError({ error, reset }: { error: Error; reset: () => void }) {

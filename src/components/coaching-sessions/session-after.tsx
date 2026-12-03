@@ -9,12 +9,30 @@
  * name, lines to correct, deletion). Nothing is sent or changed on its own:
  * approving a training, nutrition or cardio change puts it in that plan's own
  * Cleo box to review and apply there.
+ *
+ * Calls & Meetings (Dec 2 2026): what the meeting asked (its forms and their
+ * answers), showed (the presentation's slides as the client saw them) and
+ * decided, in one record at the top; the next conversation the analysis
+ * agreed on, with Book; and the recap drafted from what the slides showed.
  */
-import { useMemo, useRef, useState } from "react";
+import { Suspense, useMemo, useRef, useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { useMutation } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { Check, ChevronDown, FileText, Plus, Quote, Send, Trash2, Upload } from "lucide-react";
+import {
+  CalendarClock,
+  CalendarPlus,
+  Check,
+  ChevronDown,
+  FileText,
+  Plus,
+  Presentation,
+  Quote,
+  Send,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
@@ -47,17 +65,26 @@ import {
   clock,
   type SpeakerRole,
 } from "@/lib/coaching-sessions/recording";
+import { gamePlanMessage, type GamePlan } from "@/lib/coaching-sessions/presentation";
 import {
-  draftGamePlan,
-  gamePlanMessage,
-  type GamePlan,
-} from "@/lib/coaching-sessions/presentation";
+  recapDraft,
+  type DeckSummary,
+  type NextConversation as NextConversationRead,
+  type SessionForm,
+} from "@/lib/coaching-sessions/connect";
+import { LINK_STATUS_WORDS } from "@/lib/coaching-sessions/meeting-forms";
+import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { handOffToCleo } from "@/lib/cleo-handoff";
 import { queueComposerInsert } from "@/lib/composer-insert";
 import { isCoachConsentMessage } from "@/lib/ai-consent/consent";
 import { billingDay } from "@/lib/date-range";
 import { CleoAvatar } from "@/components/summer/cleo-avatar";
 import { MemoryPanel } from "./memory-panel";
+
+// booking is its own sheet (client picker, slots, forms): loaded when it opens
+const BookMeetingSheet = lazyWithRetry(() =>
+  import("./book-meeting-sheet").then((m) => ({ default: m.BookMeetingSheet })),
+);
 
 const AREA_WORDS: Record<string, string> = {
   training: "Training",
@@ -98,8 +125,15 @@ export function SessionAfter({
   refresh: () => void;
 }) {
   const s = data.session;
-  const analysis: (MeetingAnalysis & { source?: string }) | null = s.analysis ?? null;
+  const analysis: (MeetingAnalysis & { source?: string; model?: string }) | null = s.analysis ?? null;
   const working = s.analysis_status === "queued" || s.analysis_status === "running";
+  const privateReview = analysis?.model === "private-extractive";
+  const retryPrivate = useServerFn(analyseNotesFn);
+  const retryReview = useMutation({
+    mutationFn: () => retryPrivate({ data: { sessionId: s.id } }),
+    onSuccess: refresh,
+    onError: (e: any) => toast.error(e?.message ?? "Could not start review"),
+  });
   const decisions: string[] = useMemo(() => s.live?.decisions ?? [], [s.live?.decisions]);
   const outcome = useMemo(
     () =>
@@ -154,7 +188,11 @@ export function SessionAfter({
             ) : (
               <p className="text-[13px] text-success">Nothing waiting on you.</p>
             )}
+            {privateReview ? <p className="text-[12px] text-muted-foreground">Private review · sourced observations and suggested follow-ups, not full AI analysis.</p> : null}
             {analysis?.summary ? <Summary text={analysis.summary} /> : null}
+            {data.cleo && !working && analysis && s.transcript_path && !s.transcript_deleted_at ? (
+              <Button size="sm" variant="ghost" className="h-7 px-1 text-xs" loading={retryReview.isPending} onClick={() => retryReview.mutate()}>Review again</Button>
+            ) : null}
           </div>
         </section>
       ) : null}
@@ -185,7 +223,13 @@ export function SessionAfter({
       ) : !analysis && s.recording?.consent && !s.recording?.transcript_ready ? (
         <RecordingProgress parts={(data.audio ?? []) as any[]} />
       ) : null}
-      {s.analysis_status === "failed" ? (
+      {s.analysis_status === "failed" && isCoachConsentMessage(s.analysis_error) ? (
+        data.cleo && (s.transcript_path || `${s.live?.notes ?? ""} ${(s.live?.decisions ?? []).join(" ")}`.trim().length >= 40) ? (
+          <Button size="sm" variant="outline" loading={retryReview.isPending} onClick={() => retryReview.mutate()}>
+            Review saved meeting
+          </Button>
+        ) : null
+      ) : s.analysis_status === "failed" ? (
         <p
           className={cn(
             "text-[13px]",
@@ -207,14 +251,12 @@ export function SessionAfter({
         <Speakers data={data} list={spk} refresh={refresh} />
       ) : null}
 
-      <OutcomeGroups outcome={outcome} />
-
-      <HandlingOpportunities sessionId={s.id} />
+      <MeetingRecord data={data} decisions={decisions} />
 
       {(data.recommendations as any[]).length ? (
         <section className="rounded-2xl border border-border" data-recommendations>
           <header className="px-3 py-2.5">
-            <h3 className="text-[15px] font-semibold">What could change</h3>
+            <h3 className="text-[15px] font-semibold">Suggested next steps</h3>
           </header>
           <ul className="divide-y divide-border border-t border-border">
             {(data.recommendations as any[]).map((r) => (
@@ -230,11 +272,31 @@ export function SessionAfter({
             ))}
           </ul>
         </section>
-      ) : analysis ? (
-        <p className="text-[13px] text-muted-foreground">
-          No changes came out of this conversation. That's often the right answer.
-        </p>
       ) : null}
+
+      {(data.intelligence as any[]).length ? (
+        <MemoryPanel
+          clientId={clientId}
+          rows={data.intelligence}
+          today={today}
+          onChange={refresh}
+          title="Client intelligence"
+          compact
+        />
+      ) : null}
+
+      <OutcomeGroups outcome={outcome} />
+
+      {data.nextConversation ? (
+        <NextConversation
+          next={data.nextConversation as NextConversationRead}
+          clientId={clientId}
+          clientName={data.clientName ?? data.firstName ?? null}
+          refresh={refresh}
+        />
+      ) : null}
+
+      <HandlingOpportunities sessionId={s.id} />
 
       <Commitments
         sessionId={s.id}
@@ -244,16 +306,7 @@ export function SessionAfter({
         refresh={refresh}
       />
 
-      {(data.intelligence as any[]).length ? (
-        <MemoryPanel
-          clientId={clientId}
-          rows={data.intelligence}
-          today={today}
-          onChange={refresh}
-          title="From this meeting"
-          compact
-        />
-      ) : null}
+
 
       <Recap data={data} decisions={decisions} refresh={refresh} />
 
@@ -381,6 +434,244 @@ function QuoteLine({ q }: { q?: string | null }) {
     <p className="flex gap-1.5 pl-1 text-[12px] italic text-muted-foreground">
       <Quote className="mt-0.5 h-3 w-3 shrink-0" />“{q}”
     </p>
+  );
+}
+
+/**
+ * The meeting's record, in one place: what it asked (its forms, each with the
+ * answers that came back), what it showed (the presentation's slides, as the
+ * client saw them) and what was decided (counted here; the outcome under it
+ * carries them). Coach only: nothing here is sent.
+ */
+function MeetingRecord({ data, decisions }: { data: any; decisions: string[] }) {
+  const s = data.session;
+  const retro = s.format === "retrospective";
+  const forms = ((data.forms ?? []) as SessionForm[]).filter((f) => f.kind === "prior" || !!f.sentAt);
+  // pre-call answers from before forms were linked to meetings: the meeting kept them itself
+  const q = s.questionnaire;
+  const legacyQuestions =
+    !forms.some((f) => f.isPreCall) && q?.submitted_at
+      ? Object.entries((q.answers ?? {}) as Record<string, { label: string; text: string }>).map(
+          ([k, v]) => ({ id: k, label: v?.label ?? k, value: v?.text ?? "" }),
+        )
+      : [];
+  const deck = (data.deck ?? null) as DeckSummary | null;
+  // slides only for a meeting that had them: one that went live, or a presentation the coach made
+  const slides = !retro && deck && deck.shown > 0 && (deck.stored || !!s.live?.started_at) ? deck : null;
+  const commitments = ((data.commitments ?? []) as any[]).filter(
+    (c) => c.session_id === s.id && c.confirmed !== false,
+  ).length;
+  if (!forms.length && !legacyQuestions.length && !slides && !decisions.length && !commitments)
+    return null;
+  const answered = forms.filter((f) => f.status === "submitted" || f.status === "reviewed").length;
+  return (
+    <section className="rounded-2xl border border-border" data-meeting-record>
+      <header className="px-3 py-2.5">
+        <h3 className="text-[15px] font-semibold">What was asked, shown and decided</h3>
+      </header>
+      <div className="border-t border-border">
+        {forms.length || legacyQuestions.length ? (
+          <Fold
+            title="Asked"
+            count={forms.length + (legacyQuestions.length ? 1 : 0)}
+            defaultOpen={false}
+          >
+            {forms.length ? (
+              <p className="text-[12.5px] text-muted-foreground">
+                {answered} of {forms.length} answered
+              </p>
+            ) : null}
+            <ul className="space-y-2" data-record-forms>
+              {legacyQuestions.length ? (
+                <RecordForm title="Questions before the call" status="Answered" answers={legacyQuestions} />
+              ) : null}
+              {forms.map((f) => (
+                <RecordForm
+                  key={f.linkId}
+                  title={f.title}
+                  status={LINK_STATUS_WORDS[f.status]}
+                  answers={f.answers}
+                  unanswered={f.status === "submitted" || f.status === "reviewed" ? [] : f.unanswered}
+                />
+              ))}
+            </ul>
+          </Fold>
+        ) : null}
+        {slides ? (
+          <Fold title="Shown" count={slides.shown}>
+            <ol className="list-decimal space-y-0.5 pl-5 text-[14px]" data-record-slides>
+              {slides.shownTitles.map((t, i) => (
+                <li key={`${i}-${t}`}>{t}</li>
+              ))}
+            </ol>
+            <Button asChild variant="ghost" size="sm" className="h-10 px-2">
+              <Link to="/admin/meetings/$sessionId/deck" params={{ sessionId: s.id }}>
+                <Presentation className="mr-1.5 h-4 w-4" /> Open the slides
+              </Link>
+            </Button>
+          </Fold>
+        ) : null}
+        {decisions.length || commitments ? (
+          <div className="flex items-center gap-2 px-3 py-2" data-record-decided>
+            <Check className="h-4 w-4 text-success" />
+            <span className="text-[14px] font-medium">Decided</span>
+            <span className="text-[12.5px] text-muted-foreground">
+              {[
+                decisions.length ? `${decisions.length} decision${decisions.length === 1 ? "" : "s"}` : null,
+                commitments ? `${commitments} commitment${commitments === 1 ? "" : "s"}` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+            <button
+              type="button"
+              className="ml-auto min-h-10 text-[12.5px] text-muted-foreground hover:text-foreground"
+              onClick={() =>
+                document
+                  .querySelector(decisions.length ? "[data-outcome]" : "[data-commitments]")
+                  ?.scrollIntoView({ behavior: "smooth", block: "start" })
+              }
+            >
+              See them
+            </button>
+          </div>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+function RecordForm({
+  title,
+  status,
+  answers,
+  unanswered = [],
+}: {
+  title: string;
+  status: string;
+  answers: Array<{ id: string; label: string; value: string }>;
+  unanswered?: string[];
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex min-h-10 w-full items-center gap-2 text-left"
+        aria-expanded={open}
+      >
+        <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 truncate text-[14px]">{title}</span>
+        <span className="shrink-0 text-[12px] text-muted-foreground">{status}</span>
+        <ChevronDown
+          className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform", !open && "-rotate-90")}
+        />
+      </button>
+      {open ? (
+        <div className="space-y-1.5 pb-1 pl-6">
+          {answers.length ? (
+            <dl className="space-y-1.5">
+              {answers.map((a) => (
+                <div key={a.id}>
+                  <dt className="text-[12px] text-muted-foreground">{a.label}</dt>
+                  <dd className="whitespace-pre-wrap break-words text-[14px] leading-snug">{a.value}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : (
+            <p className="text-[13px] text-muted-foreground">No answers came back.</p>
+          )}
+          {unanswered.length ? (
+            <p className="text-[12.5px] text-muted-foreground">Not answered: {unanswered.join(", ")}</p>
+          ) : null}
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+const dayWords = (iso: string) => {
+  const d = new Date(iso.length > 10 ? iso : `${iso}T12:00:00`);
+  return Number.isNaN(d.getTime())
+    ? ""
+    : d.toLocaleDateString("en-CA", { weekday: "short", month: "short", day: "numeric" });
+};
+
+/**
+ * The next conversation the meeting agreed on: a touch-base or a call, when
+ * and why, and where it stands (booked, a meeting ready to book, or nothing
+ * yet: Book, which marks the sweep's follow-up suggestion booked and attaches
+ * a meeting already made for it).
+ */
+function NextConversation({
+  next,
+  clientId,
+  clientName,
+  refresh,
+}: {
+  next: NextConversationRead;
+  clientId: string;
+  clientName: string | null;
+  refresh: () => void;
+}) {
+  const [booking, setBooking] = useState(false);
+  const line = [next.when, next.aroundDate && next.state === "open" ? `around ${dayWords(next.aroundDate)}` : null]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <section className="rounded-2xl border border-border px-3 py-2.5" data-next-conversation={next.state}>
+      <div className="flex items-start gap-2">
+        {next.state === "booked" ? (
+          <CalendarClock className="mt-0.5 h-4 w-4 shrink-0 text-success" />
+        ) : (
+          <CalendarPlus className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+        )}
+        <div className="min-w-0 flex-1">
+          <p className="text-[12px] font-medium text-muted-foreground">Next conversation</p>
+          <p className="text-[14.5px] font-medium leading-snug">
+            {next.levelWords}
+            {line ? <span className="font-normal text-muted-foreground"> · {line}</span> : null}
+          </p>
+          {next.why ? <p className="text-[13.5px] leading-snug">{next.why}</p> : null}
+          <p className="mt-0.5 text-[12.5px] text-muted-foreground">
+            {next.state === "booked"
+              ? `Booked${next.meetingAt ? ` for ${dayWords(next.meetingAt)}` : ""}.`
+              : next.state === "prepared"
+                ? "A meeting is ready for it, not booked yet."
+                : "Not booked yet."}
+          </p>
+        </div>
+      </div>
+      <div className="mt-2 flex flex-wrap gap-2 pl-6">
+        {next.state !== "booked" ? (
+          <Button variant="outline" className="h-10" onClick={() => setBooking(true)} data-book-next>
+            <CalendarPlus className="mr-1.5 h-4 w-4" /> Book
+          </Button>
+        ) : null}
+        {next.meetingId ? (
+          <Button asChild variant="ghost" className="h-10">
+            <Link to="/admin/meetings/$sessionId" params={{ sessionId: next.meetingId }}>
+              Open it
+            </Link>
+          </Button>
+        ) : null}
+      </div>
+      {booking ? (
+        <Suspense fallback={null}>
+          <BookMeetingSheet
+            open={booking}
+            onOpenChange={setBooking}
+            clientId={clientId}
+            clientName={clientName}
+            sessionId={next.attachSessionId}
+            suggestionId={next.suggestionId}
+            defaults={{ minutes: next.minutes, purpose: next.purpose, formId: next.formId }}
+            onBooked={() => refresh()}
+          />
+        </Suspense>
+      ) : null}
+    </section>
   );
 }
 
@@ -851,9 +1142,12 @@ function Recap({
   const s = data.session;
   const send = useServerFn(sendSessionSummaryFn);
   const draft = useMemo<GamePlan>(
-    () => (s.game_plan as GamePlan) ?? draftGamePlan(s.agenda, decisions, data.commitments),
+    // from what the client was shown (the presentation's slides when it has them, else the plan)
+    () =>
+      (s.game_plan as GamePlan) ??
+      recapDraft({ agenda: s.agenda, deck: s.deck, decisions, commitments: data.commitments }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [s.id, decisions.join("|"), data.commitments.length],
+    [s.id, decisions.join("|"), data.commitments.length, s.deck_updated_at],
   );
   const [text, setText] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -1145,7 +1439,7 @@ function Import({ data, refresh }: { data: any; refresh: () => void }) {
     <section className="space-y-2 rounded-2xl border border-border p-3" data-transcript-import>
       <div className="flex flex-wrap items-center gap-2">
         <p className="mr-auto text-[14px] font-medium">Add what happened in the meeting</p>
-        {hasNotes ? (
+        {hasNotes || s.transcript_path ? (
           <Button
             size="sm"
             variant="outline"
@@ -1153,7 +1447,7 @@ function Import({ data, refresh }: { data: any; refresh: () => void }) {
             onClick={() => notesGo.mutate()}
             loading={notesGo.isPending}
           >
-            <FileText className="mr-1.5 h-3.5 w-3.5" /> Read my notes
+            <FileText className="mr-1.5 h-3.5 w-3.5" /> {s.transcript_path ? "Read saved transcript" : "Read my notes"}
           </Button>
         ) : null}
         <input

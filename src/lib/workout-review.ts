@@ -1,7 +1,7 @@
 /**
  * Quick post-workout review — the signals that actually predict recovery,
  * in as few taps as possible:
- *   • Effort  — session RPE (Foster sRPE), the one required tap
+ *   • Effort  — session RPE (Foster sRPE), required
  *   • Pain    — no/yes; yes asks where + how bad
  *   • Sleep   — hours the night before: <5h / 5–6h / 6–7h / 7–8h / 8h+
  *   • Energy  — how recovered they felt going in (recovery_today, 1–5)
@@ -9,9 +9,8 @@
  * Nothing is pre-selected. Effort used to be pre-filled from logged set RPEs,
  * but recovery-score trusts a v2 session RPE *over* the set average because
  * it is the athlete's own read of the whole session; a pre-fill they just
- * accept is the set average wearing that label. Skipped sleep/energy stay
- * null (neutral in readiness); skipped pain is stored as false ("none
- * reported") because pl_workout_feedback.pain is NOT NULL.
+ * accept is the set average wearing that label. All four answers are required for new saves; older incomplete rows remain
+ * readable without inventing missing recovery data.
  *
  * v1 asked "Feeling Good / Minor Issue / Need Attention" and wrote fake session
  * RPEs (5/7/8) from that choice; 75% of ratings were 5/5, so it carried almost
@@ -228,9 +227,8 @@ export function initialEffort(
   return null;
 }
 
-/** Primary button label: says what's missing, and how many optional answers a quick finish skips. */
 /** What the review's button points at when something's still needed (the sheet scrolls there and lights it). */
-export type CheckoutMissing = "effort" | "pain-where" | "pain-side" | "pain-score";
+export type CheckoutMissing = "effort" | "pain" | "pain-where" | "pain-side" | "pain-score" | "sleep" | "energy";
 
 export function checkoutCta(input: {
   isEdit: boolean;
@@ -247,17 +245,17 @@ export function checkoutCta(input: {
   painNoSide?: boolean;
 }): { label: string; enabled: boolean; missing?: CheckoutMissing } {
   if (input.effort == null) return { label: "Pick how hard it was", enabled: false, missing: "effort" };
+  if (input.pain == null) return { label: "Answer if anything hurt", enabled: false, missing: "pain" };
   if (input.pain === true && !input.painArea) return { label: "Say where it hurts", enabled: false, missing: "pain-where" };
   if (input.pain === true && input.painUnnamed) return { label: "Say where it hurts", enabled: false, missing: "pain-where" };
   if (input.pain === true && input.painNoSide) return { label: "Pick which side", enabled: false, missing: "pain-side" };
   if (input.pain === true && input.painUnrated) return { label: "Rate how bad it is", enabled: false, missing: "pain-score" };
+  if (!input.sleepBucket || input.sleepBucket === "gte7") return { label: "Pick how long you slept", enabled: false, missing: "sleep" };
+  if (input.recoveryToday == null) return { label: "Pick your energy", enabled: false, missing: "energy" };
   if (input.isEdit) return { label: "Save changes", enabled: true };
   // a pain report is checked on the sheet and confirmed with the finish (nothing comes after it)
   if (input.pain === true) return { label: "Confirm & finish", enabled: true };
-  const skipped = [input.sleepBucket, input.recoveryToday, input.pain].filter(
-    (v) => v == null,
-  ).length;
-  return { label: skipped ? `Skip ${skipped} & finish` : "Done", enabled: true };
+  return { label: "Done", enabled: true };
 }
 
 /** Whether the stored session_rpe is a real self-report (v2) or a legacy mapping. */

@@ -57,14 +57,15 @@ export const sendNutritionRequestFn = createServerFn({ method: "POST" })
     const { data: form } = await sb.from("nf_forms").select("id, title").eq("id", formId).maybeSingle();
     if (!form) throw new Error("Nutrition Update Request form is missing");
 
-    await sb.from("nf_assignments").upsert(
+    const { error: assignmentError } = await sb.from("nf_assignments").upsert(
       { form_id: formId, client_id: data.clientId, recurrence: "none", assigned_by: context.userId, settings: { phase: data.phase ?? null, workout_meals: data.workoutMeals ?? "auto" } },
       { onConflict: "form_id,client_id" },
     );
+    if (assignmentError) throw new Error(assignmentError.message);
 
     const note = data.note?.trim();
     const body = note || "Time to update your nutrition 🍽️ Fill this out and I'll build your new targets and meal plan.";
-    const { error } = await sb.from("messages").insert({
+    const { data: requestMessage, error } = await sb.from("messages").insert({
       client_id: data.clientId,
       sender_id: context.userId,
       sender_role: "admin",
@@ -83,8 +84,8 @@ export const sendNutritionRequestFn = createServerFn({ method: "POST" })
       delivery_status: "sent",
       sent_at: new Date().toISOString(),
       read_by_admin_at: new Date().toISOString(),
-    });
-    if (error) throw new Error(error.message);
+    }).select("id").single();
+    if (error || !requestMessage) throw new Error(error?.message ?? "Request message not created");
     const { notifyAppEvent } = await import("@/lib/push/app-events.server");
     await notifyAppEvent(sb, "nutrition_requested", {
       clientId: data.clientId,
@@ -92,7 +93,7 @@ export const sendNutritionRequestFn = createServerFn({ method: "POST" })
       sourceId: `${formId}:${data.clientId}:${new Date().toISOString().slice(0, 10)}`,
       actorUserId: context.userId,
     });
-    return { ok: true };
+    return { ok: true, messageId: requestMessage.id };
   });
 
 /**
@@ -207,9 +208,27 @@ export const listNutritionRequestsFn = createServerFn({ method: "POST" })
       .eq("form_id", NUTRITION_REQUEST_FORM_ID)
       .eq("client_id", data.clientId)
       .maybeSingle();
+    // A plan being written says where it is (nutrition-run-progress.ts), from its own run record
+    // and measured past calls; the run record itself (prompts, answers) never leaves the server.
+    const { nutritionRun, NUTRITION_CALL_KEYS } = await import("@/lib/nutrition-run-progress");
+    const writing = (plans ?? []).some((p: any) => p.status === "pending" || p.status === "generating");
+    const samples: Record<string, number[]> = {};
+    if (writing) {
+      const { data: calls } = await sb
+        .from("ai_call_log")
+        .select("feature, ms")
+        .in("task", ["nutrition", "nutrition_write"])
+        .in("feature", [...NUTRITION_CALL_KEYS])
+        .eq("ok", true)
+        .gte("at", new Date(Date.now() - 60 * 86_400_000).toISOString())
+        .order("at", { ascending: false })
+        .limit(400);
+      for (const c of (calls ?? []) as any[]) if (c.feature && c.ms > 0) (samples[c.feature] ??= []).push(Number(c.ms));
+    }
     const out = [];
     for (const s of subs ?? []) {
-      const plan = (plans ?? []).find((p: any) => p.submission_id === s.id) ?? null;
+      const row = (plans ?? []).find((p: any) => p.submission_id === s.id) ?? null;
+      const plan = row ? (({ progress, ...rest }: any) => ({ ...rest, run: nutritionRun(rest.status, progress, samples, !!rest.revise_instructions) }))(row) : null;
       const qas = s.status === "in_progress" ? [] : (await loadQAs(sb, s.id)).qas;
       out.push({ ...s, plan, answers: qas });
     }

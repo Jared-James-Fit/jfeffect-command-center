@@ -5,32 +5,32 @@
  * prepared, presented, followed up. Coach only; nothing here reaches the client
  * except a summary the coach sends from a meeting.
  */
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { CalendarClock, ChevronDown, ChevronRight, History, Info, Plus } from "lucide-react";
+import { CalendarClock, CalendarPlus, ChevronDown, ChevronRight, History, Info, Presentation } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Textarea } from "@/components/ui/textarea";
 import { ErrorState } from "@/components/loading";
 import { CleoAvatar } from "@/components/summer/cleo-avatar";
 import { cn } from "@/lib/utils";
 import { dualRange, inputKg } from "@/lib/dual-weight";
-import {
-  commitmentFn,
-  getSessionsHomeFn,
-  prepareSessionFn,
-} from "@/lib/coaching-sessions/sessions.functions";
+import { commitmentFn, getSessionsHomeFn } from "@/lib/coaching-sessions/sessions.functions";
 import { LEVEL_WORDS, type InterventionLevel } from "@/lib/coaching-sessions/prepare";
 import type { SessionEvent } from "@/lib/coaching-sessions/events";
 import { MemoryPanel } from "./memory-panel";
+import { formCountWords, SlidesLink, useMeetingFormCounts } from "./meeting-links";
 import { STATE_WORDS, type AppointmentState } from "@/lib/coaching-sessions/lifecycle";
 import { meetingsKey } from "./keys";
+import { useCleoAccess } from "@/hooks/use-cleo-access";
+import { BookMeetingSheet } from "./book-meeting-sheet";
+import { CreatePresentationSheet, useMeetingOptions } from "./create-presentation-sheet";
+import { LogMeetingSheet } from "./log-meeting-sheet";
+import { SendFormSheet, SuggestionRow, useDecideSuggestion, type SuggestedItem } from "./calls-meetings-workspace";
 import { extractMeetingGoalsFn } from "@/lib/goal-intel/goal-intel.functions";
 
 function MeetingHelp({ label, text }: { label: string; text: string }) {
@@ -94,13 +94,20 @@ export function MeetingsWorkspace({
     queryKey: meetingsKey(clientId),
     queryFn: () => read({ data: { clientId } }),
   });
-  const [prepare, setPrepare] = useState<null | {
-    format: "call" | "touch_base" | "retrospective";
-  }>(null);
+  const [sheet, setSheet] = useState<null | "create" | "log" | "book">(null);
+  const [bookFor, setBookFor] = useState<SuggestedItem | null>(null);
+  const [sendForm, setSendForm] = useState<SuggestedItem | null>(null);
+  // the open suggestion for this client (the sweep's), and its meeting built ahead
+  const options = useMeetingOptions(clientId);
+  const suggestion = options.data?.suggestion ?? null;
+  const act = useDecideSuggestion();
+  const cleo = useCleoAccess();
   const [why, setWhy] = useState(false);
   const [showPast, setShowPast] = useState(false);
-  const open = (id: string) =>
-    navigate({ to: "/admin/meetings/$sessionId", params: { sessionId: id } });
+  const open = (id: string, hash?: string) =>
+    navigate({ to: "/admin/meetings/$sessionId", params: { sessionId: id }, hash });
+  // each meeting's forms (linked, answered, new answers): its slides and forms a tap from its row
+  const formCounts = useMeetingFormCounts(clientId);
 
   if (q.isLoading)
     return (
@@ -173,24 +180,28 @@ export function MeetingsWorkspace({
           </div>
         ) : null}
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            className="h-9"
-            onClick={() => setPrepare({ format: level === "touch_base" ? "touch_base" : "call" })}
-          >
-            <Plus className="mr-1 h-4 w-4" /> New meeting
+          <Button size="sm" className="h-10 sm:h-9" onClick={() => setSheet("book")} data-meetings-book>
+            <CalendarPlus className="mr-1 h-4 w-4" /> Book
           </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-9"
-            onClick={() => setPrepare({ format: "retrospective" })}
-          >
-            <History className="mr-1 h-4 w-4" /> Log meeting
+          <Button size="sm" variant="outline" className="h-10 sm:h-9" onClick={() => setSheet("create")} data-meetings-create>
+            <Presentation className="mr-1 h-4 w-4" /> Create presentation
           </Button>
-          <MeetingHelp label="About meeting actions" text="New meeting creates an agenda for an upcoming conversation. Log meeting records a completed conversation using notes or a transcript." />
+          <Button size="sm" variant="outline" className="h-10 sm:h-9" onClick={() => setSheet("log")} data-meetings-log>
+            <History className="mr-1 h-4 w-4" /> Log past meeting
+          </Button>
+          <MeetingHelp label="About meeting actions" text="Book puts a call in the calendar with its plan. Create presentation builds the plan and slides before you book. Log past meeting records a conversation you've already had, from notes or a transcript." />
         </div>
       </section>
+
+      {/* The sweep's suggestion for this client, when there is one */}
+      {suggestion && suggestion.status === "open" ? (
+        <section className="rounded-2xl border border-border bg-card" data-meetings-suggestion>
+          <p className="px-4 pt-3 text-[13px] font-medium text-muted-foreground">Suggested</p>
+          <ul>
+            <SuggestionRow s={suggestion} cleo={cleo} act={act} onBook={setBookFor} onSendForm={setSendForm} showName={false} />
+          </ul>
+        </section>
+      ) : null}
 
       {/* Meetings: coming up first (each opens its command centre), then the last few */}
       <section className="rounded-2xl border border-border bg-card" data-meetings-list>
@@ -202,12 +213,16 @@ export function MeetingsWorkspace({
           </p>
         ) : (
           <ul className="mt-1 divide-y divide-border">
-            {[...upcoming, ...shownPast].map((s: any) => (
+            {[...upcoming, ...shownPast].map((s: any) => {
+              const forms = formCounts.data?.get(s.id) ?? null;
+              const isOpen = s.status !== "done";
+              return (
               <li key={s.id}>
+                <div className="flex items-center pr-2">
                 <button
                   type="button"
-                  onClick={() => open(s.id)}
-                  className="flex w-full items-center gap-3 px-4 py-2.5 text-left"
+                  onClick={() => open(s.id, isOpen && forms?.updates ? "forms" : undefined)}
+                  className="flex min-w-0 flex-1 items-center gap-3 px-4 py-2.5 text-left"
                   data-meeting-row={s.id}
                 >
                   <CalendarClock className="h-4 w-4 shrink-0 text-muted-foreground" />
@@ -226,9 +241,15 @@ export function MeetingsWorkspace({
                           ? `${s.changedSinceReview} new in the plan`
                           : null,
                         s.openRecommendations ? `${s.openRecommendations} follow-ups` : null,
+                        isOpen && !forms?.updates ? formCountWords(forms) : null,
                       ]
                         .filter(Boolean)
                         .join(" · ")}
+                      {isOpen && forms?.updates ? (
+                        <span className="text-warning" data-meeting-row-new-answers>
+                          {" · "}New answers
+                        </span>
+                      ) : null}
                     </p>
                   </div>
                   <span
@@ -239,10 +260,12 @@ export function MeetingsWorkspace({
                         : "bg-secondary text-foreground",
                     )}
                   >
-                    {STATUS_WORDS[s.status] ?? s.status}
+                    {suggestion?.sessionId === s.id && s.status === "ready" ? "Suggested" : STATUS_WORDS[s.status] ?? s.status}
                   </span>
                   <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
                 </button>
+                {isOpen ? <SlidesLink sessionId={s.id} /> : null}
+                </div>
                 {s.status === "done" && (
                   <div className="space-y-1.5 px-4 pb-3 pl-11 text-xs">
                     {s.summary ? <p className="whitespace-pre-wrap text-muted-foreground">{s.summary}</p> : null}
@@ -280,7 +303,8 @@ export function MeetingsWorkspace({
                   </div>
                 )}
               </li>
-            ))}
+              );
+            })}
           </ul>
         )}
         {past.length > 4 ? (
@@ -301,6 +325,7 @@ export function MeetingsWorkspace({
       <MemoryPanel
         clientId={clientId}
         title="Client memory"
+        onOpenSource={open}
         rows={(d.intelligence as any[]).filter((i) => i.status !== "archived")}
         today={d.today}
         onChange={() => qc.invalidateQueries({ queryKey: meetingsKey(clientId) })}
@@ -340,19 +365,27 @@ export function MeetingsWorkspace({
         </section>
       ) : null}
 
-      {prepare ? (
-        <PrepareSheet
-          clientId={clientId}
-          events={d.events}
-          initialFormat={prepare.format}
-          suggestedMinutes={d.intervention.minutes}
-          onClose={() => setPrepare(null)}
-          onPrepared={(id) => {
-            setPrepare(null);
-            open(id);
-          }}
-        />
-      ) : null}
+      <CreatePresentationSheet open={sheet === "create"} onOpenChange={(o) => setSheet(o ? "create" : null)} clientId={clientId} clientName={d.firstName} />
+      <LogMeetingSheet open={sheet === "log"} onOpenChange={(o) => setSheet(o ? "log" : null)} clientId={clientId} clientName={d.firstName} />
+      <BookMeetingSheet
+        open={sheet === "book" || !!bookFor}
+        onOpenChange={(o: boolean) => {
+          if (!o) {
+            setSheet(null);
+            setBookFor(null);
+          }
+        }}
+        clientId={clientId}
+        sessionId={bookFor?.sessionId ?? undefined}
+        suggestionId={bookFor?.id}
+        defaults={bookFor ? { minutes: bookFor.minutes ?? undefined, purpose: bookFor.purpose, formId: bookFor.formId } : undefined}
+        onBooked={() => {
+          void qc.invalidateQueries({ queryKey: meetingsKey(clientId) });
+          void qc.invalidateQueries({ queryKey: ["meeting-options", clientId] });
+          void qc.invalidateQueries({ queryKey: ["meetings-workspace"] });
+        }}
+      />
+      <SendFormSheet suggestion={sendForm} onClose={() => setSendForm(null)} />
     </div>
   );
 }
@@ -402,191 +435,5 @@ function Commitments({ clientId, items }: { clientId: string; items: any[] }) {
       {list("Theirs", theirs)}
       {list("Yours", yours)}
     </section>
-  );
-}
-
-function PrepareSheet({
-  clientId,
-  events,
-  initialFormat,
-  suggestedMinutes,
-  onClose,
-  onPrepared,
-}: {
-  clientId: string;
-  events: SessionEvent[];
-  initialFormat: "call" | "touch_base" | "retrospective";
-  suggestedMinutes: number | null;
-  onClose: () => void;
-  onPrepared: (id: string) => void;
-}) {
-  const prep = useServerFn(prepareSessionFn);
-  const qc = useQueryClient();
-  const firstAhead = events.find((e) => e.daysOut == null || e.daysOut >= 0);
-  const [eventKey, setEventKey] = useState<string>(firstAhead?.key ?? "general");
-  const [custom, setCustom] = useState("");
-  const [format, setFormat] = useState(initialFormat);
-  const [minutes, setMinutes] = useState<number>(
-    initialFormat === "touch_base" ? 10 : (suggestedMinutes ?? 20),
-  );
-  const [notes, setNotes] = useState("");
-  const [priorities, setPriorities] = useState("");
-  const key = useMemo(
-    () =>
-      typeof crypto !== "undefined" && "randomUUID" in crypto
-        ? crypto.randomUUID()
-        : String(Date.now()),
-    [],
-  );
-  const go = useMutation({
-    mutationFn: () =>
-      prep({
-        data: {
-          clientId,
-          eventKey: eventKey === "general" || eventKey === "custom" ? null : eventKey,
-          customTitle:
-            eventKey === "custom" ? custom : eventKey === "general" ? "General meeting" : null,
-          format,
-          minutes: format === "retrospective" ? null : minutes,
-          coachNotes: notes.trim() || null,
-          priorities: priorities
-            .split("\n")
-            .map((p) => p.trim())
-            .filter(Boolean),
-          key,
-        },
-      }),
-    onSuccess: (r) => {
-      qc.invalidateQueries({ queryKey: meetingsKey(clientId) });
-      onPrepared(r.id);
-    },
-    onError: (e: any) => toast.error(e?.message ?? "Couldn't prepare it"),
-  });
-  const choice = (k: string, title: string, sub?: string) => (
-    <button
-      type="button"
-      key={k}
-      onClick={() => setEventKey(k)}
-      className={cn(
-        "w-full rounded-xl border px-3 py-2.5 text-left",
-        eventKey === k ? "border-foreground bg-secondary" : "border-border",
-      )}
-    >
-      <p className="text-[15px] font-medium">{title}</p>
-      {sub ? <p className="text-[13px] text-muted-foreground">{sub}</p> : null}
-    </button>
-  );
-  return (
-    <Sheet open onOpenChange={(o) => (!o ? onClose() : null)}>
-      <SheetContent
-        side="bottom"
-        swipeToClose
-        className="max-h-[92svh] overflow-y-auto rounded-t-2xl sm:mx-auto sm:max-w-xl"
-      >
-        <SheetHeader>
-          <SheetTitle>
-            {format === "retrospective" ? "Log meeting" : "New meeting"}
-          </SheetTitle>
-        </SheetHeader>
-        <div className="mt-3 space-y-5 pb-4" data-prepare-sheet>
-          <div className="space-y-2">
-            <p className="text-[13px] font-medium text-muted-foreground">What it's about</p>
-            {events
-              .filter((e) => e.daysOut == null || e.daysOut >= 0)
-              .map((e) =>
-                choice(
-                  e.key,
-                  e.title,
-                  [day(e.date), e.phase, e.daysOut != null ? `${e.daysOut} days` : null]
-                    .filter(Boolean)
-                    .join(" · "),
-                ),
-              )}
-            {choice("general", "General meeting", "A progress review or check-in, no event")}
-            {choice("custom", "Something else")}
-            {eventKey === "custom" ? (
-              <input
-                autoFocus
-                value={custom}
-                onChange={(e) => setCustom(e.target.value)}
-                placeholder="What it's about"
-                className="h-11 w-full rounded-lg border border-input bg-background px-3 text-[16px]"
-              />
-            ) : null}
-          </div>
-          <div className="space-y-2">
-            <p className="text-[13px] font-medium text-muted-foreground">Kind</p>
-            <div className="grid grid-cols-3 gap-2">
-              {(["call", "touch_base", "retrospective"] as const).map((f) => (
-                <button
-                  key={f}
-                  type="button"
-                  onClick={() => {
-                    setFormat(f);
-                    if (f === "touch_base") setMinutes(10);
-                  }}
-                  className={cn(
-                    "h-11 rounded-lg border text-[14px]",
-                    format === f ? "border-foreground bg-secondary font-medium" : "border-border",
-                  )}
-                >
-                  {FORMAT_WORDS[f]}
-                </button>
-              ))}
-            </div>
-          </div>
-          {format !== "retrospective" ? (
-            <div className="space-y-2">
-              <p className="text-[13px] font-medium text-muted-foreground">Length</p>
-              <div className="flex gap-2">
-                {(format === "touch_base" ? [5, 10] : [15, 20, 30]).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => setMinutes(m)}
-                    className={cn(
-                      "h-10 flex-1 rounded-lg border text-[14px] tabular-nums",
-                      minutes === m
-                        ? "border-foreground bg-secondary font-medium"
-                        : "border-border",
-                    )}
-                  >
-                    {m} min
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
-          <div className="space-y-2">
-            <p className="text-[13px] font-medium text-muted-foreground">Your notes (private)</p>
-            <Textarea
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Concerns, context, anything Cleo should know"
-              rows={3}
-            />
-          </div>
-          <div className="space-y-2">
-            <p className="text-[13px] font-medium text-muted-foreground">
-              What you want to decide (one per line, optional)
-            </p>
-            <Textarea
-              value={priorities}
-              onChange={(e) => setPriorities(e.target.value)}
-              placeholder={"Settle the openers\nAgree the taper"}
-              rows={2}
-            />
-          </div>
-          <Button
-            className="h-12 w-full"
-            disabled={go.isPending || (eventKey === "custom" && !custom.trim())}
-            loading={go.isPending}
-            onClick={() => go.mutate()}
-          >
-            {format === "retrospective" ? "Log meeting" : "Create agenda"}
-          </Button>
-        </div>
-      </SheetContent>
-    </Sheet>
   );
 }
