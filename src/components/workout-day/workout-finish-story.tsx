@@ -242,8 +242,15 @@ export function WorkoutFinishStory({
   const playbackKey = `${slide.id}:${replay}`;
   const sound = workoutStorySound({ summary, title, record, volumeRecord, cardio });
   const soundProfile = useRef<typeof sound | null>(null);
-  const arrangement = soundProfile.current ?? sound;
-  const revealAt = arrangement.revealAt;
+  // Allow late records on the opening chapter to select the PR soundtrack,
+  // then retain the chosen arrangement for the rest of the sequence.
+  const arrangement = sequence ? soundProfile.current ?? sound : sound;
+  const revealAt = useMemo(
+    () => music.current?.beatDelay?.(280) ?? arrangement.revealAt,
+    [playbackKey, arrangement.kind, arrangement.bpm, arrangement.revealAt],
+  );
+  const beatMs = 60_000 / arrangement.bpm;
+  const duration = last ? 0 : Math.round(Math.max(1, Math.round(slide.duration / beatMs)) * beatMs);
   const cue = slide.cue ?? (slide.value && !last ? "thud" : undefined);
   const cueAt = cue ? (slide.value ? revealAt : 85) : null;
   const dragProgress = Math.min(dragY, 320) / 320;
@@ -276,8 +283,12 @@ export function WorkoutFinishStory({
   const audioEligible = soundsOn && !prefs.muted && !paused && !last && !still;
   const startMusic = (allowed = audioEligible) => {
     if (!allowed || closing.current) return;
-    soundProfile.current ??= sound;
-    const profile = soundProfile.current;
+    if (soundProfile.current && (soundProfile.current.kind !== arrangement.kind || soundProfile.current.bpm !== arrangement.bpm)) {
+      music.current?.stop(true);
+      music.current = null;
+    }
+    soundProfile.current = arrangement;
+    const profile = arrangement;
     music.current ??= createRecapMusic(profile.gain * appSoundVolume(), profile.bpm, profile.kind);
     music.current?.setMuted(false);
     void music.current?.start();
@@ -314,7 +325,7 @@ export function WorkoutFinishStory({
     else startMusic();
     // Restarts only when playback can make sound again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [audioEligible, replay]);
+  }, [audioEligible, replay, arrangement.kind, arrangement.bpm]);
   useEffect(() => {
     if (activeClock.current !== playbackKey) {
       activeClock.current = playbackKey;
@@ -323,7 +334,7 @@ export function WorkoutFinishStory({
     if (last || paused || still) return;
     const stop = resumeSlideClock(
       elapsed.current,
-      slide.duration,
+      duration,
       cueAt,
       () => {
         if (cue && !closing.current) music.current?.sfx(cue, { gain: arrangement.kind === "pr" ? 0.7 : 0.42 });
@@ -333,7 +344,7 @@ export function WorkoutFinishStory({
     return () => {
       elapsed.current = stop();
     };
-  }, [playbackKey, last, paused, still, slide.duration, cue, cueAt, arrangement.kind, go]);
+  }, [playbackKey, last, paused, still, duration, cue, cueAt, arrangement.kind, go]);
 
   const closeNow = () => {
     if (closing.current) return;
@@ -348,7 +359,7 @@ export function WorkoutFinishStory({
     if (!event.currentTarget.contains(target) ||
         target.closest("button, a, input, select, textarea, label, [role='button'], [contenteditable]")) return;
     const navigate = !!stage.current?.contains(target);
-    if (navigate && scrollable) return;
+    if (navigate && (scrollable || (stage.current && stage.current.scrollHeight > stage.current.clientHeight + 2))) return;
     const now = performance.now();
     press.current = {
       id: event.pointerId, time: now, x: event.clientX, y: event.clientY,
@@ -456,7 +467,7 @@ export function WorkoutFinishStory({
                       style={
                         i === index && !last && !still
                           ? {
-                              animationDuration: `${slide.duration}ms`,
+                              animationDuration: `${duration}ms`,
                               animationTimingFunction: "linear",
                               animationPlayState: paused ? "paused" : "running",
                             }
