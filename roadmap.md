@@ -1,5 +1,10 @@
 # Roadmap
 
+## Partial production release — Dec 3 2026
+- [x] Inspect missing Calls & Meetings runtime dependencies and deploy migration behavior; PR #1468, billing and migration files unchanged.
+- [x] Add reversible guards only for deferred extensions; preserve legacy meeting preparation, presentation, confirmations and calendar bookings.
+- [x] Verify 48 focused compatibility/billing tests and automatic build OK; signed-in browser verification stopped at two-step sign-in (no bypass or text). Release safeguards recorded in docs/partial-release-2026-12-03.md; no publish.
+
 ## Production release maintenance — synchronized main 455d293506ab8c3319192115480b73df0fe8e933
 - [x] Inspect the exact release SQL, live prerequisites, grants/RLS and migration history without replaying history.
 - [x] Apply and verify `20271210100000_external_activity_recovery.sql` byte-for-byte through the supported migration tool.

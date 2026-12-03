@@ -8,6 +8,7 @@
  */
 import { admin, assertReach, hasCleo } from "./sessions.server";
 import { sharedMeetingTitle } from "./suggestions";
+import { CALLS_MEETINGS_RELEASED, meetingProjection, requireMeetingRelease } from "./release";
 
 export type Caller = { supabase: any; userId: string; trusted?: boolean; cleo?: boolean };
 
@@ -159,8 +160,10 @@ export function preparedSessionRow(x: {
     coach_reviewed_at: x.reviewed === false ? null : x.now,
     live: x.live ?? {},
     write_up_status: x.writeUp,
-    purpose: x.purpose?.trim() ? x.purpose.trim().slice(0, 200) : null,
-    suggestion_id: x.suggestionId ?? null,
+    ...(CALLS_MEETINGS_RELEASED ? {
+      purpose: x.purpose?.trim() ? x.purpose.trim().slice(0, 200) : null,
+      suggestion_id: x.suggestionId ?? null,
+    } : {}),
     auto_prepared: !!x.autoPrepared,
     created_by: x.createdBy,
   };
@@ -194,6 +197,7 @@ async function markSuggestionPrepared(sb: any, suggestionId: string, sessionId: 
 }
 
 export async function prepareSession(c: Caller, data: any) {
+  if (data.suggestionId || data.purpose?.trim()) requireMeetingRelease();
   const { supabase, userId } = c;
   const { admin, loadSessionContext, prepareFor, pickEvent, logSessionEvent } = await import("./sessions.server");
   await reachClient(c, data.clientId);
@@ -392,7 +396,7 @@ export async function getSession(c: Caller, data: any) {
     // the forms linked to it (what was asked; answers that came in after the plan was made); null when they couldn't be read
     sessionFormsFor(sb, s),
     // after the meeting: the one that comes next, and the follow-up the sweep made from this one's analysis
-    done && s.analysis?.followUp
+    CALLS_MEETINGS_RELEASED && done && s.analysis?.followUp
       ? supabase
           .from("coaching_sessions")
           .select("id, status, scheduled_at, created_at, pt_session_id, auto_prepared, suggestion_id, coach_reviewed_at")
@@ -404,7 +408,7 @@ export async function getSession(c: Caller, data: any) {
           .limit(10)
           .then((r: any) => (r.error ? [] : ((r.data ?? []) as any[])), () => [] as any[])
       : Promise.resolve([] as any[]),
-    done && s.analysis?.followUp
+    CALLS_MEETINGS_RELEASED && done && s.analysis?.followUp
       ? sb
           .from("meeting_suggestions")
           .select("id, status, session_id, form_id")
@@ -495,6 +499,7 @@ export async function getSession(c: Caller, data: any) {
  * when they couldn't be read: the meeting never fails for its forms.
  */
 async function sessionFormsFor(sb: any, s: any) {
+  if (!CALLS_MEETINGS_RELEASED) return null;
   try {
     const [{ syncMeetingForms }, { sessionFormsOf }] = await Promise.all([import("./forms.ops.server"), import("./connect")]);
     const { links } = await syncMeetingForms(sb, s);
@@ -1342,13 +1347,13 @@ export async function nextMeeting(c: Caller, data: { clientId: string }) {
   const [{ data: live }, { data: how }] = await Promise.all([
     supabase
       .from("coaching_sessions")
-      .select("id, status, scheduled_at, created_at, event, purpose, pt_session_id, coach_reviewed_at, changes, write_up_status, format, auto_prepared, suggestion_id")
+      .select(meetingProjection("id, status, scheduled_at, created_at, event, purpose, pt_session_id, coach_reviewed_at, changes, write_up_status, format, auto_prepared, suggestion_id"))
       .eq("client_id", data.clientId)
       .in("status", ["ready", "live", "preparing"])
       .order("scheduled_at", { ascending: true, nullsFirst: false })
       .limit(8),
     // how the call happens (a custom link joins like a Meet; a phone call has no link)
-    call ? supabase.from("pt_sessions").select("join_url, meeting_method").eq("id", call.id).maybeSingle() : Promise.resolve({ data: null }),
+    call && CALLS_MEETINGS_RELEASED ? supabase.from("pt_sessions").select("join_url, meeting_method").eq("id", call.id).maybeSingle() : Promise.resolve({ data: null }),
   ]);
   const sessions = (live ?? []) as any[];
   // with nothing booked: the one under way, else a meeting made for them and not booked yet (never a suggestion nobody opened)
@@ -1457,7 +1462,7 @@ export async function meetingsBoard(c: Caller) {
     : [{ data: [] }, { data: [] }];
   const ptIds = ((upcoming ?? []) as any[]).map((u) => u.pt_session_id).filter(Boolean);
   const { data: pts } = ptIds.length
-    ? await supabase.from("pt_sessions").select("id, status, starts_at, meet_link, join_url, booked_via, client_confirmed_at, confirmation_requested_at").in("id", ptIds)
+    ? await supabase.from("pt_sessions").select(meetingProjection("id, status, starts_at, meet_link, join_url, booked_via, client_confirmed_at, confirmation_requested_at")).in("id", ptIds)
     : { data: [] };
   const ptBy = new Map(((pts ?? []) as any[]).map((p) => [p.id, p]));
   const { appointmentState, SELF_BOOKED_VIA } = await import("./lifecycle");
@@ -1499,6 +1504,7 @@ export async function createMeeting(c: Caller, data: {
   direction: string;
   overrides?: import("zod").z.infer<typeof import("./meeting-draft").meetingOverrides>;
 }) {
+  requireMeetingRelease();
   const { supabase, userId } = c;
   await reachClient(c, data.clientId);
   const sb = await admin();

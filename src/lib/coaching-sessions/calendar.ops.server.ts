@@ -17,6 +17,7 @@
  */
 import { workspaceCalendarConfigured } from "@/lib/google-cal.server";
 import { assertReach, logSessionEvent } from "./sessions.server";
+import { requireMeetingRelease } from "./release";
 import { callConfidence, minutesBetween, type Busy, type CallConfidence, type HostConnection } from "./methods";
 
 type Db = any;
@@ -233,6 +234,7 @@ const CONFIDENCE_RANK: Record<CallConfidence, number> = { high: 0, medium: 1, lo
  * only: the workspace calendar is the owner's account, its titles theirs.
  */
 export async function googleCallCandidates(c: Caller, data: { from?: string | null; to?: string | null }) {
+  requireMeetingRelease();
   await assertCalendarAdmin(c);
   const sb = await admin();
   const { workspaceCalendarConfigured, gcalListCalendars, gcalListEvents } = await import("@/lib/google-cal.server");
@@ -387,6 +389,7 @@ async function readGoogleEvent(calendarId: string, eventId: string) {
  * its meeting prepared. An event already in the app is never brought in twice.
  */
 export async function linkGoogleCall(c: Caller, data: { googleEventId: string; clientId: string; calendarId?: string | null }) {
+  requireMeetingRelease();
   await assertCalendarAdmin(c);
   await assertReach(c.supabase, c.userId, data.clientId);
   const sb = await admin();

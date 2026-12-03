@@ -15,6 +15,7 @@
  */
 import { DEFAULT_TZ, localDateISO, wallTimeToUtc } from "@/lib/schedule-time";
 import type { Caller } from "./sessions.ops.server";
+import { requireMeetingRelease } from "./release";
 import { admin, assertReach, logSessionEvent } from "./sessions.server";
 import {
   bookingLocation,
@@ -46,6 +47,7 @@ const OPEN = new Set(["ready", "preparing"]);
 type Staff = { isAdmin: boolean; coach: { id: string; full_name: string; user_id: string | null; phone: string | null } | null };
 
 async function staffOf(c: Caller): Promise<Staff> {
+  requireMeetingRelease();
   const [{ data: isAdmin }, { data: isCoach }, { data: coach }] = await Promise.all([
     c.supabase.rpc("has_role", { _user_id: c.userId, _role: "admin" }),
     c.supabase.rpc("has_role", { _user_id: c.userId, _role: "coach" }),
@@ -349,6 +351,7 @@ async function linkBookingRow(sb: Db, x: { sessionId: string; pt: any; userId: s
 
 /** Put an existing meeting (a presentation made ahead) on an existing booking of the same client. */
 export async function linkBooking(c: Caller, data: { sessionId: string; ptSessionId: string }) {
+  requireMeetingRelease();
   const { data: s, error } = await c.supabase.from("coaching_sessions").select("id, client_id").eq("id", data.sessionId).maybeSingle();
   if (error) throw new Error(error.message);
   if (!s) throw new Error("You can't see this meeting.");
@@ -454,6 +457,7 @@ async function sameBooking(sb: Db, x: { clientId: string; cardId: string; date: 
 }
 
 export async function bookMeeting(c: Caller, data: BookMeetingInput): Promise<BookMeetingResult> {
+  requireMeetingRelease();
   await assertReach(c.supabase, c.userId, data.clientId);
   const staff = await staffOf(c);
   const sb = await admin();

@@ -15,6 +15,7 @@ import { NOT_TRAINING_FILTER, isTrainingSessionType } from "@/lib/booking-types"
 import { appointmentState, SELF_BOOKED_VIA, type AppointmentState } from "./lifecycle";
 import { sharedMeetingTitle, snoozeUntil as snoozeDate, type Evidence } from "./suggestions";
 import type { Caller } from "./sessions.ops.server";
+import { requireMeetingRelease } from "./release";
 
 const DAY = 86_400_000;
 export const HISTORY_PAGE = 25;
@@ -123,6 +124,7 @@ export function callMethodOf(pt: { meeting_method?: string | null; wants_meet?: 
 }
 
 async function staffOf(c: Caller): Promise<{ isAdmin: boolean; coachId: string | null }> {
+  requireMeetingRelease();
   const [{ data: admin }, { data: coach }, { data: coachId }] = await Promise.all([
     c.supabase.rpc("has_role", { _user_id: c.userId, _role: "admin" }),
     c.supabase.rpc("has_role", { _user_id: c.userId, _role: "coach" }),
@@ -564,6 +566,7 @@ export async function getMeetingsHistory(c: Caller, data: { coachUserId?: string
 /* A suggestion, decided                                               */
 
 async function reachSuggestion(c: Caller, id: string) {
+  requireMeetingRelease();
   const { data: s, error } = await c.supabase.from("meeting_suggestions").select("*").eq("id", id).maybeSingle();
   if (error) throw new Error(error.message);
   if (!s) throw new Error("That suggestion isn't there any more.");
@@ -659,6 +662,7 @@ export async function decideSuggestion(
  * their open suggestion. Light: no meeting prep is built here.
  */
 export async function clientMeetingOptions(c: Caller, data: { clientId: string }) {
+  requireMeetingRelease();
   const { assertReach, todayIn, bodyweightGoalOf } = await import("./sessions.server");
   await assertReach(c.supabase, c.userId, data.clientId);
   const sb = c.supabase;

@@ -19,6 +19,7 @@ import { MEETING_TOPICS } from "@/lib/coaching-sessions/meeting-draft";
 import { MEETING_PURPOSES } from "@/lib/coaching-sessions/meeting-forms";
 import type { SessionEvent } from "@/lib/coaching-sessions/events";
 import { meetingOptionsKey, meetingsKey, meetingsWorkspaceKey } from "./keys";
+import { CALLS_MEETINGS_RELEASED } from "@/lib/coaching-sessions/release";
 
 /* ------------------------------------------------------------------ */
 /* Shared bits                                                         */
@@ -129,7 +130,7 @@ export function useMeetingOptions(clientId: string | null | undefined) {
   const read = useServerFn(clientMeetingOptionsFn);
   return useQuery({
     queryKey: meetingOptionsKey(clientId ?? ""),
-    enabled: !!clientId,
+    enabled: CALLS_MEETINGS_RELEASED && !!clientId,
     staleTime: 60_000,
     queryFn: () => read({ data: { clientId: clientId! } }),
   });

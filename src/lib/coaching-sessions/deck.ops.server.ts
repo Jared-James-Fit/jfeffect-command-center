@@ -12,6 +12,7 @@
  * through athleteDeck and never returns the deck.
  */
 import type { Caller } from "./sessions.ops.server";
+import { CALLS_MEETINGS_RELEASED, requireMeetingRelease } from "./release";
 import { admin, assertReach, hasCleo } from "./sessions.server";
 import {
   applyCleoDraft,
@@ -38,6 +39,7 @@ import { normalizeAgenda } from "./prepare";
 type Db = any;
 
 async function reach(c: Caller, sessionId: string) {
+  requireMeetingRelease();
   const { supabase, userId } = c;
   const { data: s, error } = await supabase.from("coaching_sessions").select("*").eq("id", sessionId).maybeSingle();
   if (error) throw new Error(error.message);
@@ -103,6 +105,7 @@ const answersOf = (forms: MeetingFormSummary[] | null): Record<string, string> =
  * be shown (athleteDeck): never the deck itself.
  */
 export async function presentationSlides(supabase: Db, sb: Db, s: any): Promise<AthleteSlide[] | null> {
+  if (!CALLS_MEETINGS_RELEASED) return null;
   if (!normalizeDeck(s.deck)) return null;
   const inputs = await deckInputs(sb, s);
   const { deck } = deckForRow(s, inputs, new Date().toISOString());

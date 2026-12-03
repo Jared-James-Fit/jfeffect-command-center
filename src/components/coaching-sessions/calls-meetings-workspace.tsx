@@ -45,6 +45,8 @@ import { MeetingFormPicker } from "./meeting-form-picker";
 import { CreateMeetingSheet } from "./create-presentation-sheet";
 import { LogMeetingSheet } from "./log-meeting-sheet";
 import { meetingOptionsKey, meetingsKey, meetingsWorkspaceKey, sessionKey } from "./keys";
+import { CALLS_MEETINGS_RELEASED } from "@/lib/coaching-sessions/release";
+import { DeferredMeetingNotice } from "./deferred-notice";
 
 type Workspace = Awaited<ReturnType<typeof getMeetingsWorkspaceFn>>;
 export type SuggestedItem = Workspace["suggested"][number];
@@ -92,7 +94,20 @@ function useRefreshMeetings() {
 /* ------------------------------------------------------------------ */
 /* The page                                                            */
 
-export function CallsMeetingsWorkspace({
+export function CallsMeetingsWorkspace(props: Parameters<typeof ReleasedCallsMeetingsWorkspace>[0]) {
+  if (!CALLS_MEETINGS_RELEASED) return (
+    <div className="mx-auto max-w-4xl space-y-4 px-4 py-4 md:px-6">
+      <DeferredMeetingNotice />
+      <div className="flex flex-wrap gap-2">
+        <Button asChild variant="outline"><Link to="/admin/calendar">Calendar</Link></Button>
+        <Button asChild variant="outline"><Link to="/admin/clients">Client meetings</Link></Button>
+      </div>
+    </div>
+  );
+  return <ReleasedCallsMeetingsWorkspace {...props} />;
+}
+
+function ReleasedCallsMeetingsWorkspace({
   tab: asked,
   coach,
   onTab,

@@ -11,6 +11,7 @@
  * in src/test/meetings-forms.test.ts); the rest only reads, claims and sends.
  */
 import type { LinkStatus } from "./meeting-forms";
+import { CALLS_MEETINGS_RELEASED } from "./release";
 
 type Db = any;
 
@@ -100,6 +101,7 @@ export function formReminderWords(x: { count: number; partial: boolean; day: str
  */
 export async function runMeetingFormReminders(sb: Db, now: Date = new Date()) {
   const out = { considered: 0, sent: 0, skipped: 0, errors: 0 };
+  if (!CALLS_MEETINGS_RELEASED) return { ...out, deferred: true };
   const from = new Date(now.getTime() + REMIND_FROM_HOURS * 3_600_000).toISOString();
   const to = new Date(now.getTime() + REMIND_TO_HOURS * 3_600_000).toISOString();
   const { data: sessions, error } = await sb

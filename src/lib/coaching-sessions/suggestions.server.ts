@@ -9,6 +9,7 @@
  * file. Nothing here books, sends or asks a model anything: the coach decides.
  */
 import { accountKind } from "@/lib/client-account-label";
+import { CALLS_MEETINGS_RELEASED } from "./release";
 import { NOT_TRAINING_FILTER, isTrainingSessionType } from "@/lib/booking-types";
 import { detectEvents } from "./events";
 import {
@@ -82,6 +83,7 @@ const REASON_WORDS: Record<string, string> = { red_flag: "a warning sign", sever
  * it, then build up to three meetings ahead. Returns what it did.
  */
 export async function refreshMeetingSuggestions(sb: Db, now: Date = new Date()) {
+  if (!CALLS_MEETINGS_RELEASED) return { skipped: "release_deferred" };
   const nowIso = now.toISOString();
 
   // 1. Who: coaching clients, and athletes in competition handling (their meet only)
@@ -548,6 +550,7 @@ function rowOf(s: Suggestion) {
 
 /** A pre-built meeting nobody touched is cancelled with its suggestion; one the coach worked on stays theirs. */
 export async function cancelIfUntouched(sb: Db, sessionId: string): Promise<boolean> {
+  if (!CALLS_MEETINGS_RELEASED) return false;
   const { data: s } = await sb
     .from("coaching_sessions")
     .select("id, client_id, auto_prepared, status, pt_session_id, scheduled_at, coach_reviewed_at, deck_updated_at, coach_notes, live")
@@ -575,6 +578,7 @@ export async function cancelIfUntouched(sb: Db, sessionId: string): Promise<bool
  * it. A suggestion with too little gets a note instead, so it isn't tried again.
  */
 export async function prebuildMeetings(sb: Db, now: Date = new Date()) {
+  if (!CALLS_MEETINGS_RELEASED) return { built: [], thin: [], skipped: "release_deferred" };
   const { data: rows, error } = await sb
     .from("meeting_suggestions")
     .select("id, client_id, coach_user_id, kind, level, purpose, minutes, evidence, priority, created_at, session_id")

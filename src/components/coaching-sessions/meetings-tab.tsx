@@ -32,6 +32,8 @@ import { CreateMeetingSheet, useMeetingOptions } from "./create-presentation-she
 import { LogMeetingSheet } from "./log-meeting-sheet";
 import { SendFormSheet, SuggestionRow, useDecideSuggestion, type SuggestedItem } from "./calls-meetings-workspace";
 import { extractMeetingGoalsFn } from "@/lib/goal-intel/goal-intel.functions";
+import { CALLS_MEETINGS_RELEASED } from "@/lib/coaching-sessions/release";
+import { DeferredMeetingNotice } from "./deferred-notice";
 
 function MeetingHelp({ label, text }: { label: string; text: string }) {
   return (
@@ -179,7 +181,7 @@ export function MeetingsWorkspace({
             ) : null}
           </div>
         ) : null}
-        <div className="mt-3 flex flex-wrap gap-2">
+        {CALLS_MEETINGS_RELEASED ? <div className="mt-3 flex flex-wrap gap-2">
           <Button size="sm" className="h-10 sm:h-9" onClick={() => setSheet("create")} data-meetings-create>
             <Presentation className="mr-1 h-4 w-4" /> Create meeting
           </Button>
@@ -189,7 +191,7 @@ export function MeetingsWorkspace({
           <Button size="sm" variant="ghost" className="h-10 sm:h-9" onClick={() => setSheet("log")} data-meetings-log>
             <History className="mr-1 h-4 w-4" /> Log past meeting
           </Button>
-        </div>
+        </div> : <div className="mt-3"><DeferredMeetingNotice /></div>}
       </section>
 
       {/* The sweep's suggestion for this client, when there is one */}

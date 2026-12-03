@@ -63,6 +63,8 @@ import { isCoachConsentMessage } from "@/lib/ai-consent/consent";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { useSingleFlight } from "@/hooks/use-load-phase";
 import { getDeckFn, updateDeckFn } from "@/lib/coaching-sessions/deck.functions";
+import { CALLS_MEETINGS_RELEASED } from "@/lib/coaching-sessions/release";
+import { DeferredMeetingNotice } from "./deferred-notice";
 import { deckScript, type Deck } from "@/lib/coaching-sessions/deck";
 import { markMeetingFormsSeenFn } from "@/lib/coaching-sessions/forms.functions";
 import {
@@ -512,7 +514,7 @@ function PrepareStage({
         {bookable || s.status === "ready" ? (
           <Button onClick={onStart} loading={starting} data-start-meeting>Start meeting</Button>
         ) : null}
-        {bookable ? (
+        {bookable && CALLS_MEETINGS_RELEASED ? (
           <Button variant="outline" onClick={() => setBooking(true)} data-book-this-meeting>
             <CalendarPlus className="mr-1.5 h-4 w-4" /> Schedule
           </Button>
@@ -521,7 +523,7 @@ function PrepareStage({
       {appt && access ? <MeetingAccessCard access={access} when={when} onManage={() => setManage(true)} /> : null}
       <ChangesSinceReview changes={data.changesSinceReview ?? []} />
       <div id="slides" className="scroll-mt-20">
-        <DeckSummaryCard sessionId={s.id} />
+        {CALLS_MEETINGS_RELEASED ? <DeckSummaryCard sessionId={s.id} /> : <DeferredMeetingNotice />}
       </div>
 
       {agenda ? (
@@ -539,7 +541,7 @@ function PrepareStage({
         {formsOpen ? (
           <div className="mt-3 space-y-2">
             <PreMeetingQuestions data={{ ...data, questions: questions.current ?? questionsQuery.data }} onChange={refresh} />
-            <MeetingFormsCard sessionId={s.id} clientId={s.client_id} purpose={s.live?.draft_topic ?? s.purpose ?? null} />
+            {CALLS_MEETINGS_RELEASED ? <MeetingFormsCard sessionId={s.id} clientId={s.client_id} purpose={s.live?.draft_topic ?? s.purpose ?? null} /> : null}
           </div>
         ) : null}
       </details>
@@ -1329,6 +1331,7 @@ function ConnectStage({
   const readDeck = useServerFn(getDeckFn);
   const dq = useQuery({
     queryKey: deckKey(s.id),
+    enabled: CALLS_MEETINGS_RELEASED,
     queryFn: () => readDeck({ data: { sessionId: s.id } }),
     staleTime: 60_000,
   });
