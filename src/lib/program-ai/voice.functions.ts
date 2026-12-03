@@ -33,7 +33,8 @@ export const transcribeCoachVoiceFn = createServerFn({ method: "POST" })
     z.object({
       audio: z.string().min(16).max(6_000_000),
       mime: z.string().max(80),
-      feature: z.enum(["program_edit", "program_notes", "client_context"]).default("program_edit"),
+      feature: z.enum(["program_edit", "program_notes", "client_context", "meeting"]).default("program_edit"),
+      clientId: z.string().uuid().optional(),
     }).parse(d),
   )
   .handler(async ({ data, context }): Promise<{ ok: true; text: string } | { ok: false; reason: string }> => {
@@ -43,11 +44,22 @@ export const transcribeCoachVoiceFn = createServerFn({ method: "POST" })
       supabase.rpc("has_role", { _user_id: userId, _role: "coach" }),
     ]);
     if (admin !== true && coach !== true) return { ok: false, reason: "Voice instructions are for coaches." };
+    if (data.feature === "meeting") {
+      if (!data.clientId) return { ok: false, reason: "Choose a client before dictating." };
+      const { assertStaffReachesClient } = await import("@/lib/staff-client-access.server");
+      const { requireClientAiConsent } = await import("@/lib/ai-consent/consent.server");
+      try {
+        await assertStaffReachesClient(supabase, userId, data.clientId);
+        await requireClientAiConsent(data.clientId);
+      } catch (err) {
+        return { ok: false, reason: (err as Error).message };
+      }
+    }
     if (await limited(userId)) return { ok: false, reason: "That's a lot of recordings in a few minutes. Type it for now, or try again shortly." };
     const key = process.env.OPENAI_API_KEY;
     if (!key) return { ok: false, reason: "Voice isn't set up. Type it instead." };
     const started = Date.now();
-    const hint = data.feature === "client_context" ? CONTEXT_HINT : COACH_HINT;
+    const hint = data.feature === "meeting" ? "A coach dictating topics for a client meeting." : data.feature === "client_context" ? CONTEXT_HINT : COACH_HINT;
     const { openAiTranscriber, transcribePainAudio } = await import("@/lib/pain/describe.server");
     const { recordAiCall } = await import("@/lib/ai/ai-health.server");
     try {

@@ -1,13 +1,3 @@
-/**
- * Calls & Meetings (Dec 2 2026, docs/COACHING_SESSIONS.md): one workspace for
- * every conversation a coach has with their clients. Three things to start
- * (book a meeting, create a presentation, log one that already happened), and
- * four tabs: Suggested (Cleo's few, well-timed suggestions, each with why,
- * when, how long and a form that would help; review, book, send the form,
- * snooze or dismiss), Upcoming (booked meetings and calls), Presentations
- * (meetings with slides, or not booked yet) and History (what happened, and
- * what still needs logging). Nothing here books or sends by itself.
- */
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -20,6 +10,7 @@ import {
   ChevronRight,
   History,
   MoreHorizontal,
+  Plus,
   Phone,
   Presentation,
   Settings2,
@@ -51,7 +42,7 @@ import { linkMeetingFormFn } from "@/lib/coaching-sessions/forms.functions";
 import { BookMeetingSheet } from "./book-meeting-sheet";
 import { MeetingSettingsSheet } from "./meeting-settings-sheet";
 import { MeetingFormPicker } from "./meeting-form-picker";
-import { CreatePresentationSheet } from "./create-presentation-sheet";
+import { CreateMeetingSheet } from "./create-presentation-sheet";
 import { LogMeetingSheet } from "./log-meeting-sheet";
 import { meetingOptionsKey, meetingsKey, meetingsWorkspaceKey, sessionKey } from "./keys";
 
@@ -63,7 +54,7 @@ type HistoryItem = Workspace["needsLogging"][number];
 
 export type WorkspaceTab = "suggested" | "upcoming" | "presentations" | "history";
 export const WORKSPACE_TABS: WorkspaceTab[] = ["suggested", "upcoming", "presentations", "history"];
-const TAB_WORDS: Record<WorkspaceTab, string> = { suggested: "Suggested", upcoming: "Upcoming", presentations: "Presentations", history: "History" };
+const TAB_WORDS: Record<WorkspaceTab, string> = { suggested: "Suggested", upcoming: "Upcoming", presentations: "Drafts", history: "History" };
 
 const clockOf = (d: Date) => d.toLocaleTimeString("en-CA", { hour: "numeric", minute: "2-digit" });
 const dayOf = (d: Date) => {
@@ -127,21 +118,23 @@ export function CallsMeetingsWorkspace({
   const [sendForm, setSendForm] = useState<SuggestedItem | null>(null);
   const refresh = useRefreshMeetings();
   const d = q.data;
-  const tab: WorkspaceTab = asked ?? (d && !d.counts.suggested && d.counts.upcoming ? "upcoming" : "suggested");
+  const tab: WorkspaceTab = asked ?? (d?.counts.upcoming ? "upcoming" : d?.counts.presentations ? "presentations" : d?.counts.suggested ? "suggested" : "upcoming");
 
   return (
     <div className="mx-auto w-full max-w-4xl space-y-4 px-4 pb-10 pt-3 md:px-6" data-calls-meetings>
-      {/* Start something: book is the screen's one main action */}
       <div className="flex flex-wrap items-center gap-2">
-        <Button className="h-10" onClick={() => setBook({})} data-ws-book>
-          <CalendarPlus className="mr-1.5 h-4 w-4" /> Book meeting
+        <Button className="h-10" onClick={() => setCreate(true)} data-ws-create>
+          <Plus className="mr-1.5 h-4 w-4" /> Create meeting
         </Button>
-        <Button variant="outline" className="h-10" onClick={() => setCreate(true)} data-ws-create>
-          <Presentation className="mr-1.5 h-4 w-4" /> Create presentation
-        </Button>
-        <Button variant="outline" className="h-10" onClick={() => setLog({})} data-ws-log>
-          <History className="mr-1.5 h-4 w-4" /> Log past meeting
-        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" size="icon" aria-label="More meeting actions"><MoreHorizontal className="h-4 w-4" /></Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuItem onSelect={() => setBook({})} data-ws-book><CalendarPlus /> Book directly</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setLog({})} data-ws-log><History /> Log past meeting</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
         <div className="ml-auto flex items-center gap-2">
           {d?.isAdmin && d.coaches.length > 1 ? (
             <Select value={coach ?? "all"} onValueChange={(v) => onCoach(v === "all" ? null : v)}>
@@ -209,9 +202,9 @@ export function CallsMeetingsWorkspace({
               onSendForm={setSendForm}
             />
           ) : tab === "upcoming" ? (
-            <UpcomingTab items={data.upcoming} onBook={() => setBook({})} />
+            <UpcomingTab items={data.upcoming} />
           ) : tab === "presentations" ? (
-            <PresentationsTab items={data.presentations} onCreate={() => setCreate(true)} onBook={(p) => setBook({ clientId: p.clientId, sessionId: p.sessionId })} />
+            <PresentationsTab items={data.presentations} />
           ) : (
             <HistoryTab
               coach={coach}
@@ -237,7 +230,7 @@ export function CallsMeetingsWorkspace({
         }
         onBooked={() => refresh(book?.clientId)}
       />
-      <CreatePresentationSheet open={create} onOpenChange={setCreate} />
+      <CreateMeetingSheet open={create} onOpenChange={setCreate} />
       <LogMeetingSheet
         open={!!log}
         onOpenChange={(o) => (!o ? setLog(null) : null)}
@@ -576,7 +569,7 @@ export function SendFormSheet({ suggestion, onClose }: { suggestion: SuggestedIt
 /* ------------------------------------------------------------------ */
 /* Upcoming                                                            */
 
-function UpcomingTab({ items, onBook }: { items: UpcomingItem[]; onBook: () => void }) {
+function UpcomingTab({ items }: { items: UpcomingItem[] }) {
   const now = new Date();
   if (!items.length)
     return (
@@ -584,11 +577,6 @@ function UpcomingTab({ items, onBook }: { items: UpcomingItem[]; onBook: () => v
         icon={<CalendarClock className="h-5 w-5 text-muted-foreground" />}
         title="Nothing booked"
         detail="Booked calls and meetings show here, each with its plan ready before it starts."
-        action={
-          <Button variant="outline" className="mt-1 h-10" onClick={onBook}>
-            Book meeting
-          </Button>
-        }
       />
     );
   return (
@@ -644,18 +632,13 @@ function UpcomingTab({ items, onBook }: { items: UpcomingItem[]; onBook: () => v
 /* ------------------------------------------------------------------ */
 /* Presentations                                                       */
 
-function PresentationsTab({ items, onCreate, onBook }: { items: PresentationItem[]; onCreate: () => void; onBook: (p: PresentationItem) => void }) {
+function PresentationsTab({ items }: { items: PresentationItem[] }) {
   if (!items.length)
     return (
       <EmptyState
         icon={<Presentation className="h-5 w-5 text-muted-foreground" />}
-        title="No presentations yet"
-        detail="Build the slides for a conversation before you book it, or open a booked meeting and edit its slides."
-        action={
-          <Button variant="outline" className="mt-1 h-10" onClick={onCreate}>
-            Create presentation
-          </Button>
-        }
+        title="No meeting drafts"
+        detail="Unscheduled meetings appear here."
       />
     );
   return (
@@ -670,8 +653,7 @@ function PresentationsTab({ items, onCreate, onBook }: { items: PresentationItem
               </span>
               <span className="block truncate text-[12.5px] text-muted-foreground">
                 {[
-                  p.hasDeck && p.deckEditedAt ? `Slides edited ${shortDay(p.deckEditedAt)}` : "Plan ready",
-                  p.at ? `Booked ${dayOf(new Date(p.at))}` : p.booked ? "Booked" : "Not booked",
+                  p.hasDeck ? "Presentation ready" : "Plan ready",
                   p.forms.linked ? `${p.forms.answered} of ${p.forms.linked} answered` : null,
                 ]
                   .filter(Boolean)
@@ -679,18 +661,7 @@ function PresentationsTab({ items, onCreate, onBook }: { items: PresentationItem
                 {p.forms.updates ? <span className="text-warning"> · new answers</span> : null}
               </span>
             </Link>
-            <div className="flex shrink-0 items-center gap-1.5">
-              {!p.booked ? (
-                <Button size="sm" variant="outline" className="h-10 sm:h-9" onClick={() => onBook(p)}>
-                  Book
-                </Button>
-              ) : null}
-              <Button asChild size="sm" variant="outline" className="h-10 sm:h-9">
-                <Link to="/admin/meetings/$sessionId/deck" params={{ sessionId: p.sessionId }}>
-                  Slides
-                </Link>
-              </Button>
-            </div>
+            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
           </div>
         </li>
       ))}

@@ -1,4 +1,4 @@
--- Minimal stand-ins for what 20271208090000_calls_and_meetings.sql reads and
+-- Minimal stand-ins for what 20271210103000_calls_and_meetings.sql reads and
 -- writes: the auth context, roles, coaches, clients, bookings, forms,
 -- submissions, check-ins, meetings, and the cron / net / vault pieces the
 -- schedule calls. Coach Ana (one client, Sam), coach Ben (client Lee), an admin.
@@ -105,6 +105,7 @@ alter table coaching_sessions enable row level security;
 create policy "Staff read their clients" on coaching_sessions for select to authenticated
   using ((select has_role((select auth.uid()), 'admin')) or client_id in (select coached_client_ids()));
 grant select on coaching_sessions to authenticated;
+grant truncate, references, trigger on coaching_sessions to anon, authenticated;
 grant all on all tables in schema public to service_role;
 grant select, insert, update on pt_sessions, nf_submissions to authenticated;
 
@@ -133,3 +134,6 @@ insert into nf_forms (id, title, allow_updates) values
   ('00000000-0000-0000-0000-00000000f003', 'Meet checklist', true),
   ('00000000-0000-0000-0000-00000000f004', 'Goals refresh', false);
 select 'ok: schema' as result;
+
+insert into coaching_sessions (id, client_id, status) values
+  ('00000000-0000-0000-0000-000000009001', '00000000-0000-0000-0000-0000000000c1', 'done');

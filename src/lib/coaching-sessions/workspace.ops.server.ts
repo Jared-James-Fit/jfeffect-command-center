@@ -177,7 +177,6 @@ export async function getMeetingsWorkspace(c: Caller, data: { coachUserId?: stri
   const sb = c.supabase;
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
-  const sixtyAgo = new Date(now - 60 * DAY).toISOString();
   const thirtyAgo = new Date(now - 30 * DAY).toISOString();
   const in30 = new Date(now + 30 * DAY).toISOString();
   const scoped = <Q,>(q: any, col: "coach_user_id" | "host_coach_id", val: string | null): Q => (scope ? q.or(scopeOr(scope, col, val)) : q);
@@ -197,8 +196,7 @@ export async function getMeetingsWorkspace(c: Caller, data: { coachUserId?: stri
       sb
         .from("coaching_sessions")
         .select("id, client_id, coach_user_id, status, format, scheduled_at, created_at, updated_at, minutes, event, purpose, pt_session_id, deck_updated_at, suggestion_id, auto_prepared, coach_reviewed_at, changes, form_updates_at, clients(full_name, first_name, preferred_name)")
-        .in("status", ["preparing", "ready", "live"])
-        .gte("created_at", new Date(now - 120 * DAY).toISOString()),
+        .in("status", ["preparing", "ready", "live"]),
       "coach_user_id",
       scope?.userId ?? null,
     )
@@ -375,10 +373,9 @@ export async function getMeetingsWorkspace(c: Caller, data: { coachUserId?: stri
   }
   upcoming.sort((a, b) => a.at.localeCompare(b.at));
 
-  // Presentations: meetings with a deck, or not booked yet (the ones still being suggested are Suggested's)
+  // Unscheduled meetings outside Suggested stay discoverable as drafts.
   const presentations: PresentationItem[] = sessions
-    .filter((s) => !builtAhead(s) && s.status !== "live" && (s.deck_updated_at || (!s.scheduled_at && !s.pt_session_id && Date.parse(s.created_at) >= Date.parse(sixtyAgo))))
-    .filter((s) => !(s.scheduled_at && Date.parse(s.scheduled_at) < pastCutoff))
+    .filter((s) => !builtAhead(s) && s.status !== "live" && !s.scheduled_at && !s.pt_session_id)
     .map((s) => ({
       sessionId: s.id,
       clientId: s.client_id,

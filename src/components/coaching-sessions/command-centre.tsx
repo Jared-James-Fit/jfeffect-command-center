@@ -1,27 +1,4 @@
-/**
- * The meeting command centre (coach only; Nov 25 2026): one page per meeting
- * in three stages, Prepare · Connect · Execute.
- *
- *  Prepare: the readiness strip (appointment, the client's prep, the coach's,
- *    what to clarify, how to join), answers that came in after the plan was
- *    made (Review), how they meet (Join · Call · Copy, Reschedule or cancel;
- *    Book this meeting when it isn't on the calendar yet), what changed since
- *    the coach last looked, the objective and the outcome, the presentation
- *    (Edit slides, Present, updates waiting), the forms linked to it (Calls &
- *    Meetings, Dec 2 2026), the plan the coach owns (talking points to edit,
- *    skip, reorder or add; each says what it rests on), Cleo's brief and the
- *    coach's private notes. One main action: Start meeting.
- *  Connect: Join or Call, Present and the script window (the presentation's
- *    own speaker notes when it has one), the timer, the recorder (with
- *    consent), the plan in meeting mode (mark addressed, what sounds
- *    covered), quick notes, decisions and commitments. One main action: End
- *    meeting.
- *  Execute: SessionAfter (what Cleo did, what still needs the coach, the
- *    outcome, recommendations with honest statuses, commitments, memories,
- *    the optional recap and the recording behind it).
- *
- * Everything autosaves; nothing reaches the client unless the coach sends it.
- */
+/** Staff workspace for preparing, leading and following up on one meeting. */
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -32,7 +9,6 @@ import {
   CalendarPlus,
   Check,
   ChevronDown,
-  CircleDot,
   Copy,
   Link2,
   MapPin,
@@ -46,7 +22,6 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { PackageShareButton } from "@/components/sales/package-share-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorState } from "@/components/loading";
@@ -56,6 +31,8 @@ import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import {
   commitmentFn,
+  createMeetingFn,
+  getMeetingQuestionsFn,
   getSessionFn,
   queueBriefFn,
   sendSessionQuestionsFn,
@@ -79,7 +56,6 @@ import {
   soonWords,
   STATE_WORDS,
   type AppointmentState,
-  type ReadinessItem,
 } from "@/lib/coaching-sessions/lifecycle";
 import { coverageRead } from "@/lib/coaching-sessions/coverage";
 import { assembleTranscript } from "@/lib/coaching-sessions/recording";
@@ -109,6 +85,7 @@ import { MeetingFormsCard, meetingFormsKey } from "./meeting-forms-card";
 import { announceDeckChange, deckKey } from "./deck-state";
 import { nextMeetingKey } from "./meeting-strip";
 import { meetingsKey, meetingsWorkspaceKey, sessionKey } from "./keys";
+import { newKey } from "./create-presentation-sheet";
 
 // booking is a sheet of its own (its client picker, slots and form chooser): loaded when it opens
 const BookMeetingSheet = lazyWithRetry(() =>
@@ -118,15 +95,8 @@ const BookMeetingSheet = lazyWithRetry(() =>
 type Stage = "prepare" | "connect" | "execute";
 const STAGE_WORDS: Record<Stage, string> = {
   prepare: "Prepare",
-  connect: "Connect",
-  execute: "Execute",
-};
-
-const TONE: Record<ReadinessItem["tone"], string> = {
-  done: "text-success",
-  waiting: "text-muted-foreground",
-  attention: "text-warning",
-  none: "text-muted-foreground",
+  connect: "Meet",
+  execute: "Follow up",
 };
 
 const today = () => new Date().toLocaleDateString("en-CA");
@@ -195,7 +165,7 @@ export function MeetingCommandCentre({ sessionId }: { sessionId: string }) {
         />
       </div>
     );
-  return <CommandCentre data={q.data} />;
+  return <CommandCentre key={sessionId} data={q.data} />;
 }
 
 function CommandCentre({ data }: { data: any }) {
@@ -240,6 +210,10 @@ function CommandCentre({ data }: { data: any }) {
       setInFlight(pending.current);
       queue.current = queue.current
         .then(() => update({ data: { sessionId: s.id, agendaOps: ops } }))
+        .then(() => {
+          void qc.invalidateQueries({ queryKey: deckKey(s.id) });
+          announceDeckChange(s.id);
+        })
         .catch((e: any) => {
           toast.error(e?.message ?? "Couldn't save that");
           // what's on file wins: the next read puts it back on screen
@@ -294,6 +268,7 @@ function CommandCentre({ data }: { data: any }) {
   const title =
     s.event?.title ||
     appt?.title ||
+    (s.live?.draft_request ? s.deck?.title : s.purpose) ||
     (data.firstName ? `Meeting with ${data.firstName}` : "Meeting");
 
   // the shared screen in its own window, with the slides the coach prepared (stored first when they're
@@ -343,7 +318,6 @@ function CommandCentre({ data }: { data: any }) {
                 .reduce<React.ReactNode[]>((acc, x, i) => (i ? [...acc, " · ", x] : [x]), [])}
             </p>
           </div>
-          <PackageShareButton />
           {appt ? <StateChip state={appt.state} /> : null}
         </div>
         {appt?.pendingChange ? (
@@ -396,8 +370,6 @@ function CommandCentre({ data }: { data: any }) {
           when={when}
           onStart={() => setStatus.mutate("live")}
           starting={setStatus.isPending}
-          onScript={script}
-          onPresent={present}
         />
       ) : null}
       {stage === "connect" && !retro ? (
@@ -417,13 +389,13 @@ function CommandCentre({ data }: { data: any }) {
       ) : null}
       {stage === "execute" || retro ? (
         <>
-          {retro ? (
-            <LiveNotes
-              s={s}
-              label="What was discussed"
-              placeholder="Your notes or the meeting summary (or add the transcript below)"
-            />
-          ) : null}
+          <details className="rounded-xl border border-border px-3 py-2.5">
+            <summary className="cursor-pointer text-sm font-medium">Notes and decisions</summary>
+            <div className="mt-3 space-y-3">
+              <LiveNotes s={s} label="Private notes" placeholder="What was discussed?" />
+              <Decisions s={s} onChange={refresh} />
+            </div>
+          </details>
           <SessionAfter
             data={data}
             clientId={clientId}
@@ -474,8 +446,6 @@ function PrepareStage({
   when,
   onStart,
   starting,
-  onScript,
-  onPresent,
 }: {
   data: any;
   agenda: Agenda | null;
@@ -487,15 +457,23 @@ function PrepareStage({
   when: string | null;
   onStart: () => void;
   starting: boolean;
-  onScript: () => void;
-  onPresent: () => Promise<unknown>;
 }) {
   const s = data.session;
-  const readiness = data.readiness as {
-    ready: boolean;
-    items: ReadinessItem[];
-    headline: string;
-  } | null;
+  const regenerate = useServerFn(createMeetingFn);
+  const [redoId, setRedoId] = useState(newKey);
+  const [redoDirection, setRedoDirection] = useState<string | null>(null);
+  const redo = useMutation({
+    mutationFn: () => regenerate({
+      data: { clientId: s.client_id, requestId: redoId, regenerateId: s.id, direction: redoDirection ?? s.coach_notes ?? "" },
+    }),
+    onSuccess: () => {
+      setRedoId(newKey());
+      setRedoDirection(null);
+      refresh();
+      toast.success("Meeting updated");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
   const [manage, setManage] = useState(false);
   const [booking, setBooking] = useState(false);
   const fresh = newAnswersNotice(data.forms as SessionForm[] | null, data.firstName, s.status);
@@ -503,10 +481,18 @@ function PrepareStage({
   const [reviewing, setReviewing] = useState<NewAnswers | null>(null);
   const notice = reviewing ?? fresh;
   const bookable = !appt && (s.status === "ready" || s.status === "preparing");
-  useHashTarget({ book: bookable ? () => setBooking(true) : undefined });
+  const [formsOpen, setFormsOpen] = useState(false);
+  useHashTarget({ book: bookable ? () => setBooking(true) : undefined, forms: () => setFormsOpen(true) });
   // the questions' preview comes with the first read only (a poll after it doesn't work it out again)
   const questions = useRef(data.questions);
   if (data.questions) questions.current = data.questions;
+  const readQuestions = useServerFn(getMeetingQuestionsFn);
+  const questionsQuery = useQuery({
+    queryKey: ["meeting-questions", s.id],
+    queryFn: () => readQuestions({ data: { sessionId: s.id } }),
+    enabled: formsOpen && !questions.current && !s.questionnaire?.sent_at && !!s.live?.draft_request,
+    staleTime: 60_000,
+  });
   return (
     <div className="space-y-4">
       {notice ? (
@@ -522,91 +508,57 @@ function PrepareStage({
         />
       ) : null}
 
-      {readiness ? (
-        <section className="rounded-2xl border border-border px-3 py-2.5" data-readiness>
-          <div className="flex items-center gap-2">
-            <CircleDot
-              className={cn("h-4 w-4", readiness.ready ? "text-success" : "text-muted-foreground")}
-            />
-            <p className="text-[14px] font-medium">{readiness.headline}</p>
-          </div>
-          <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 sm:grid-cols-3">
-            {readiness.items.map((i) => (
-              <div key={i.key} className="min-w-0" data-readiness-item={i.key}>
-                <dt className="text-[11.5px] text-muted-foreground">{i.label}</dt>
-                <dd className={cn("truncate text-[13px] font-medium", TONE[i.tone])}>{i.value}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-      ) : null}
-
       <div className="flex flex-wrap gap-2">
-        <Button onClick={onStart} loading={starting} data-start-meeting>
-          Start meeting
-        </Button>
-        {agenda ? (
-          <Button variant="outline" onClick={onScript} data-open-script>
-            <ScrollText className="mr-1.5 h-4 w-4" /> Script
+        {bookable || s.status === "ready" ? (
+          <Button onClick={onStart} loading={starting} data-start-meeting>Start meeting</Button>
+        ) : null}
+        {bookable ? (
+          <Button variant="outline" onClick={() => setBooking(true)} data-book-this-meeting>
+            <CalendarPlus className="mr-1.5 h-4 w-4" /> Schedule
           </Button>
         ) : null}
       </div>
-
-      {appt && access ? (
-        <MeetingAccessCard access={access} when={when} onManage={() => setManage(true)} />
-      ) : bookable ? (
-        <section
-          className="flex flex-wrap items-center gap-3 rounded-2xl border border-border px-3 py-2.5"
-          data-meeting-access="unbooked"
-        >
-          <CalendarPlus className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <div className="min-w-0 flex-1">
-            <p className="text-[14px] font-medium">Not booked yet</p>
-            <p className="text-[12.5px] text-muted-foreground">
-              Book a time and the call keeps this plan, its slides and its forms.
-            </p>
-          </div>
-          <Button variant="outline" className="h-10" onClick={() => setBooking(true)} data-book-this-meeting>
-            Book this meeting
-          </Button>
-        </section>
-      ) : null}
-
+      {appt && access ? <MeetingAccessCard access={access} when={when} onManage={() => setManage(true)} /> : null}
       <ChangesSinceReview changes={data.changesSinceReview ?? []} />
-
-      {/* what they're working toward (the goal ledger): the targets this meeting can confirm or move */}
-      <GoalSummary clientId={s.client_id} competitionId={s.competition_id ?? null} compact hideWhenEmpty />
-
-      {agenda ? <Objective agenda={agenda} onOps={onOps} /> : null}
-      {agenda ? <Clarify agenda={agenda} onOps={onOps} /> : null}
-
-      {/* what goes on the shared screen: its slides, edited in their own editor */}
       <div id="slides" className="scroll-mt-20">
-        <DeckSummaryCard sessionId={s.id} onPresent={onPresent} />
-      </div>
-
-      {/* what they're asked before the call: the meeting's own questions, then any form linked to it */}
-      <div id="forms" className="scroll-mt-20 space-y-2">
-        <PreMeetingQuestions data={{ ...data, questions: questions.current }} onChange={refresh} />
-        <MeetingFormsCard sessionId={s.id} clientId={s.client_id} purpose={s.purpose ?? null} />
+        <DeckSummaryCard sessionId={s.id} />
       </div>
 
       {agenda ? (
-        <PlanEditor
-          agenda={agenda}
-          mode="prepare"
-          reviewedBefore={data.reviewedBefore ?? null}
-          onOps={onOps}
-          busy={busy}
-        />
-      ) : (
-        <p className="rounded-xl bg-muted px-3 py-3 text-[14px] text-muted-foreground">
-          Preparing the plan…
-        </p>
-      )}
-
-      {data.cleo ? <CleoBrief data={data} onChange={refresh} /> : null}
-      <PrivateNotes s={s} />
+        <details className="rounded-xl border border-border px-3 py-2.5">
+          <summary className="cursor-pointer text-sm font-medium">Agenda and objective</summary>
+          <div className="mt-3 space-y-3">
+            <Objective agenda={agenda} onOps={onOps} />
+            <Clarify agenda={agenda} onOps={onOps} />
+            <PlanEditor agenda={agenda} mode="prepare" reviewedBefore={data.reviewedBefore ?? null} onOps={onOps} busy={busy} />
+          </div>
+        </details>
+      ) : null}
+      <details id="forms" open={formsOpen} onToggle={(e) => setFormsOpen(e.currentTarget.open)} className="scroll-mt-20 rounded-xl border border-border px-3 py-2.5">
+        <summary className="cursor-pointer text-sm font-medium">Forms and pre-meeting questions</summary>
+        {formsOpen ? (
+          <div className="mt-3 space-y-2">
+            <PreMeetingQuestions data={{ ...data, questions: questions.current ?? questionsQuery.data }} onChange={refresh} />
+            <MeetingFormsCard sessionId={s.id} clientId={s.client_id} purpose={s.live?.draft_topic ?? s.purpose ?? null} />
+          </div>
+        ) : null}
+      </details>
+      <details className="rounded-xl border border-border px-3 py-2.5">
+        <summary className="cursor-pointer text-sm font-medium">Preparation tools</summary>
+        <div className="mt-3 space-y-3">
+          <GoalSummary clientId={s.client_id} competitionId={s.competition_id ?? null} compact hideWhenEmpty />
+          {!s.live?.draft_request && data.cleo ? <CleoBrief data={data} onChange={refresh} /> : null}
+          {s.live?.draft_request && s.status === "ready" ? (
+            <div className="space-y-2">
+              <label htmlFor="meeting-redo" className="text-sm font-medium">What do you want to cover?</label>
+              <Textarea id="meeting-redo" rows={2} maxLength={4000} value={redoDirection ?? s.coach_notes ?? ""} onChange={(e) => setRedoDirection(e.target.value)} />
+              <Button variant="outline" size="sm" loading={redo.isPending} disabled={busy || (redoDirection ?? s.coach_notes ?? "").trim().length < 2} onClick={() => redo.mutate()}>
+                Regenerate draft
+              </Button>
+            </div>
+          ) : <PrivateNotes s={s} />}
+        </div>
+      </details>
 
       {appt ? (
         <ManageAppointment
@@ -645,7 +597,7 @@ function PrepareStage({
  * their card (the client's Meetings tab and the meeting strip link to them),
  * #book opens booking when there's nothing booked yet.
  */
-function useHashTarget(actions: { book?: () => void }) {
+function useHashTarget(actions: { book?: () => void; forms: () => void }) {
   const done = useRef(false);
   useEffect(() => {
     if (done.current || typeof window === "undefined") return;
@@ -657,6 +609,7 @@ function useHashTarget(actions: { book?: () => void }) {
       return;
     }
     if (target !== "slides" && target !== "forms") return;
+    if (target === "forms") actions.forms();
     // after the cards have laid out (their data loads on its own)
     const t = setTimeout(
       () => document.getElementById(target)?.scrollIntoView({ behavior: "smooth", block: "start" }),
@@ -1448,11 +1401,6 @@ function ConnectStage({
             <ScrollText className="mr-1.5 h-4 w-4" /> Script
           </Button>
         ) : null}
-        <Button asChild variant="ghost" className="h-10">
-          <Link to="/admin/meetings/$sessionId/deck" params={{ sessionId: s.id }} data-edit-slides>
-            Slides
-          </Link>
-        </Button>
         <span className="ml-auto tabular-nums text-[14px] text-muted-foreground" data-meeting-timer>
           {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, "0")}
           {agenda?.minutes ? ` / ${agenda.minutes} min` : ""}
@@ -1461,8 +1409,6 @@ function ConnectStage({
       {access ? (
         <MeetingAccessCard access={{ ...access, joinable }} primaryJoin compact />
       ) : null}
-
-      <MeetingRecorder data={data} onChange={refresh} />
 
       {cover.overlooked.length ? (
         <section className="rounded-xl border border-border px-3 py-2" data-overlooked>
@@ -1493,27 +1439,26 @@ function ConnectStage({
         />
       ) : null}
 
+      <details className="rounded-xl border border-border px-3 py-2.5">
+        <summary className="cursor-pointer text-sm font-medium">Notes, decisions and recording</summary>
+        <div className="mt-3 space-y-3">
+          <LiveNotes s={s} label="Private notes" placeholder="Quick notes as you talk" />
+          <Decisions s={s} onChange={refresh} />
+          <QuickCommitments sessionId={s.id} items={(data.commitments as any[]).filter(
+            (c) => c.session_id === s.id && c.confirmed !== false,
+          )} onChange={refresh} />
+          <MeetingRecorder data={data} onChange={refresh} />
+        </div>
+      </details>
       {agenda ? (
-        <PlanEditor
-          agenda={agenda}
-          mode="meeting"
-          reviewedBefore={data.reviewedBefore ?? null}
-          onOps={onOps}
-          busy={busy}
-          current={current}
-          covered={covered}
-        />
+        <details className="rounded-xl border border-border px-3 py-2.5">
+          <summary className="cursor-pointer text-sm font-medium">Agenda checklist</summary>
+          <div className="mt-3">
+            <PlanEditor agenda={agenda} mode="meeting" reviewedBefore={data.reviewedBefore ?? null}
+              onOps={onOps} busy={busy} current={current} covered={covered} />
+          </div>
+        </details>
       ) : null}
-
-      <LiveNotes s={s} label="Notes" placeholder="Quick notes as you talk" />
-      <Decisions s={s} onChange={refresh} />
-      <QuickCommitments
-        sessionId={s.id}
-        items={(data.commitments as any[]).filter(
-          (c) => c.session_id === s.id && c.confirmed !== false,
-        )}
-        onChange={refresh}
-      />
 
       <Button
         variant="outline"

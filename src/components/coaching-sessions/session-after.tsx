@@ -251,64 +251,46 @@ export function SessionAfter({
         <Speakers data={data} list={spk} refresh={refresh} />
       ) : null}
 
-      <MeetingRecord data={data} decisions={decisions} />
+      <OutcomeGroups outcome={outcome} />
+
+      <Commitments
+        sessionId={s.id}
+        items={(data.commitments as any[]).filter((c) => c.session_id === s.id)}
+        refresh={refresh}
+      />
+      <Recap data={data} decisions={decisions} refresh={refresh} />
 
       {(data.recommendations as any[]).length ? (
         <section className="rounded-2xl border border-border" data-recommendations>
           <header className="px-3 py-2.5">
-            <h3 className="text-[15px] font-semibold">Suggested next steps</h3>
+            <h3 className="text-[15px] font-semibold">Coaching recommendations</h3>
           </header>
           <ul className="divide-y divide-border border-t border-border">
             {(data.recommendations as any[]).map((r) => (
-              <RecRow
-                key={r.id}
-                r={r}
-                clientId={clientId}
-                sessionId={s.id}
-                firstName={data.firstName}
-                onOpenTab={onOpenTab}
-                refresh={refresh}
-              />
+              <RecRow key={r.id} r={r} clientId={clientId} sessionId={s.id} firstName={data.firstName}
+                onOpenTab={onOpenTab} refresh={refresh} />
             ))}
           </ul>
         </section>
       ) : null}
 
-      {(data.intelligence as any[]).length ? (
-        <MemoryPanel
-          clientId={clientId}
-          rows={data.intelligence}
-          today={today}
-          onChange={refresh}
-          title="Client intelligence"
-          compact
-        />
+      {data.deck?.stored || data.forms?.length || data.intelligence?.length || data.nextConversation || s.competition_id ? (
+        <details className="rounded-xl border border-border px-3 py-2.5">
+          <summary className="cursor-pointer text-sm font-medium">Meeting record and related actions</summary>
+          <div className="mt-3 space-y-3">
+            <MeetingRecord data={data} decisions={decisions} />
+            {data.intelligence?.length ? (
+              <MemoryPanel clientId={clientId} rows={data.intelligence} today={today}
+                onChange={refresh} title="Client intelligence" compact />
+            ) : null}
+            {data.nextConversation ? (
+              <NextConversation next={data.nextConversation as NextConversationRead} clientId={clientId}
+                clientName={data.clientName ?? data.firstName ?? null} refresh={refresh} />
+            ) : null}
+            {s.competition_id ? <HandlingOpportunities sessionId={s.id} /> : null}
+          </div>
+        </details>
       ) : null}
-
-      <OutcomeGroups outcome={outcome} />
-
-      {data.nextConversation ? (
-        <NextConversation
-          next={data.nextConversation as NextConversationRead}
-          clientId={clientId}
-          clientName={data.clientName ?? data.firstName ?? null}
-          refresh={refresh}
-        />
-      ) : null}
-
-      <HandlingOpportunities sessionId={s.id} />
-
-      <Commitments
-        sessionId={s.id}
-        items={(data.commitments as any[]).filter(
-          (c) => c.session_id === s.id || c.confirmed !== false,
-        )}
-        refresh={refresh}
-      />
-
-
-
-      <Recap data={data} decisions={decisions} refresh={refresh} />
 
       {parts.some((p) => p.status === "done") ? (
         <TranscriptView data={data} refresh={refresh} />

@@ -1,5 +1,27 @@
--- 20271208090000_calls_and_meetings.sql: what the triggers do, who reads what.
+-- 20271210103000_calls_and_meetings.sql: what the triggers do, who reads what.
 \set ON_ERROR_STOP 1
+
+-- Existing history remains in place, and saves round-trip through the new schema.
+do $$
+begin
+  assert (select count(*) from public.coaching_sessions where id = '00000000-0000-0000-0000-000000009001'
+    and status = 'done' and purpose is null and deck is null) = 1, 'the migration preserves pre-existing meetings';
+  assert not has_table_privilege('anon', 'public.coaching_sessions', 'SELECT'), 'anonymous cannot read meetings';
+  assert not has_table_privilege('authenticated', 'public.coaching_sessions', 'TRUNCATE'), 'RLS cannot be bypassed with truncate';
+  assert not has_table_privilege('authenticated', 'public.coaching_sessions', 'UPDATE'), 'writes are server-only';
+  assert has_table_privilege('service_role', 'public.coaching_sessions', 'UPDATE'), 'server can persist meetings';
+end $$;
+set role service_role;
+update public.coaching_sessions
+  set purpose = 'Review training', deck = '{"v":1,"slides":[]}'::jsonb
+  where id = '00000000-0000-0000-0000-000000009001';
+reset role;
+do $$
+begin
+  assert exists(select 1 from public.coaching_sessions where id = '00000000-0000-0000-0000-000000009001'
+    and purpose = 'Review training' and deck->'slides' = '[]'::jsonb), 'purpose and deck persist';
+end $$;
+select 'ok: existing meeting, permissions and round-trip' as result;
 
 -- A booking's host defaults to the client's coach; a named host is kept.
 insert into pt_sessions (id, client_id, session_date, start_time, end_time) values

@@ -481,6 +481,7 @@ export function deckInputsHash(x: { agenda: unknown; forms?: MeetingFormSummary[
           o: a.objectivePrivate ? null : a.objective,
           n: a.nextObjective,
           m: a.minutes,
+          ...(a.guide ? { guide: a.guide } : {}),
           s: a.sections.map((s) => ({ k: s.key, m: s.minutes, i: s.items.map((i) => [i.id, i.text, i.kind, i.share, i.status, i.source, i.custom ?? false, i.cleoSay ?? null, i.say ?? null, i.edited ?? false]) })),
         }
       : null,
@@ -520,6 +521,11 @@ export function buildDeck(raw: Agenda | null | undefined | unknown, opts: BuildD
     ? buildPresenterScript({ agenda, firstName: first, eventTitle: event?.title ?? null, daysOut: daysOut ?? null, phase: event?.phase ?? null })
     : [];
   const notesFor = (key: ScriptSlide["key"]) => {
+    if (key !== "title" && agenda?.guide?.[key]) {
+      const privatePoints = agenda.sections.find((s) => s.key === key)?.items
+        .filter((p) => !p.share && p.status !== "skipped").map((p) => p.text) ?? [];
+      return multiLine([agenda.guide[key], ...privatePoints].join("\n\n"), DECK_LIMITS.notes);
+    }
     const s = script.find((x) => x.key === key);
     return s ? multiLine(slideText(s), DECK_LIMITS.notes) : "";
   };
@@ -532,7 +538,7 @@ export function buildDeck(raw: Agenda | null | undefined | unknown, opts: BuildD
     ? first
       ? `${first}, ${lowerFirst(objective)}`
       : objective
-    : openingLine(minutes);
+    : agenda?.guide ? [first, minutes ? `${minutes} min` : null].filter(Boolean).join(" · ") : openingLine(minutes);
   slides.push(
     emptySlide({
       id: "title",
@@ -546,29 +552,47 @@ export function buildDeck(raw: Agenda | null | undefined | unknown, opts: BuildD
     }),
   );
 
-  for (const st of spec.stages) {
+  const stages = agenda?.guide && template !== "blank"
+    ? agenda.sections.map(({ key, title }): StageSpec =>
+        spec.stages.find((s) => s.stage === key)
+        ?? { stage: key, title: key === "align" ? "Next steps" : title, layout: "points", prompt: "" },
+      )
+    : spec.stages;
+  for (const st of stages) {
     const sec = agenda?.sections.find((s) => s.key === st.stage);
     const items = (sec?.items ?? []).filter((i) => i.status !== "skipped" && i.text.trim());
-    if (!items.length) continue;
+    if (!items.length && !agenda?.guide?.[st.stage]) continue;
     const id = `s-${st.stage}`;
     const blocks: DeckBlock[] = [];
-    for (const v of st.visuals ?? []) {
-      // weigh-ins only where they're the point: a class to make, or a nutrition review
-      if (v === "bodyweight" && !(event?.weightClass || template === "nutrition_review")) continue;
+    const slots = items.filter((p) => p.share && p.source === "record").map((p) => p.slot ?? "");
+    const visuals: VisualKind[] = agenda?.guide ? [
+      ...(slots.some((slot) => /^pr[:\-]/.test(slot)) ? ["records" as const] : []),
+      ...(slots.some((slot) => /^(training|program)/.test(slot)) ? ["training" as const] : []),
+      ...(slots.some((slot) => /^(bw-|comp-class)/.test(slot)) ? ["bodyweight" as const] : []),
+    ] : st.visuals ?? [];
+    for (const v of visuals) {
+      if (!agenda?.guide && v === "bodyweight" && !(event?.weightClass || template === "nutrition_review")) continue;
       blocks.push(visualBlock(id, v));
     }
-    if (st.decisions) blocks.push({ id: `g:${id}:decisions`, kind: "decisions", share: true });
-    if (st.commitments) blocks.push({ id: `g:${id}:commitments:athlete`, kind: "commitments", owner: "athlete", share: true });
+    if (st.decisions && !agenda?.guide) blocks.push({ id: `g:${id}:decisions`, kind: "decisions", share: true });
+    if (st.commitments && !agenda?.guide) blocks.push({ id: `g:${id}:commitments:athlete`, kind: "commitments", owner: "athlete", share: true });
+    const notes = notesFor(st.stage);
+    if (agenda?.guide && st.stage !== "align" && !items.some((p) => p.share) && blocks.length === 0) {
+      const previous = slides[slides.length - 1]!;
+      previous.notes = multiLine([previous.notes, notes].filter(Boolean).join("\n\n"), DECK_LIMITS.notes);
+      previous.minutes = (previous.minutes ?? 0) + (sec?.minutes ?? 0);
+      continue;
+    }
     slides.push(
       emptySlide({
         id,
         layout: st.layout,
         stage: st.stage,
         title: st.title,
-        subtitle: st.prompt,
+        subtitle: agenda?.guide ? st.stage === "align" ? "What will you do next, and when?" : null : st.prompt,
         bullets: items.slice(0, GENERATED_BULLETS).map(bulletOf),
         blocks,
-        notes: notesFor(st.stage),
+        notes,
         minutes: sec?.minutes ?? null,
       }),
     );
@@ -623,7 +647,7 @@ export function buildDeck(raw: Agenda | null | undefined | unknown, opts: BuildD
   }
 
   // the close: where they're headed (only when the plan says something)
-  if (spec.closing) {
+  if (spec.closing && !agenda?.guide) {
     const align = agenda?.sections.find((s) => s.key === "align");
     const items = (align?.items ?? []).filter((i) => i.status !== "skipped" && i.text.trim());
     const next = agenda?.nextObjective?.trim() || null;

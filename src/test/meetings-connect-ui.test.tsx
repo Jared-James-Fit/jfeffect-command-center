@@ -157,7 +157,7 @@ function render(el: any, seed?: (qc: QueryClient) => void) {
 }
 
 describe("the command centre's Prepare stage", () => {
-  it("pins new answers with Review, offers Book this meeting when it isn't booked, and carries the slides and forms", () => {
+  it("pins new answers with Review, offers Schedule when it isn't booked, and keeps forms collapsed", () => {
     const html = render(createElement(MeetingCommandCentre, { sessionId: "m1" }), (qc) =>
       qc.setQueryData(sessionKey("m1"), base({}, { forms: [answered] })),
     );
@@ -165,12 +165,12 @@ describe("the command centre's Prepare stage", () => {
     expect(html).toContain("New answers from Marc");
     expect(html).toContain("Training check");
     expect(html).toContain("data-review-new-answers");
-    expect(html).toContain('data-meeting-access="unbooked"');
-    expect(html).toContain("Book this meeting");
+    expect(html).toContain("data-book-this-meeting");
+    expect(html).toContain("Schedule");
     expect(html).toContain('id="slides"');
     expect(html).toContain("data-deck-summary");
     expect(html).toContain('id="forms"');
-    expect(html).toContain("data-meeting-forms");
+    expect(html).not.toContain("data-meeting-forms");
     expect(html).toContain("data-start-meeting");
   });
 

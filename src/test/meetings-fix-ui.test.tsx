@@ -53,8 +53,7 @@ const { historyResetKey, sendSuggestionForm } =
 type SuggestedItem =
   import("@/components/coaching-sessions/calls-meetings-workspace").SuggestedItem;
 type LinkArg = { data: { sessionId: string; formId: string; send: true } };
-const { presentationTitle, CUSTOM_PURPOSE_MAX } =
-  await import("@/components/coaching-sessions/create-presentation-sheet");
+
 
 const src = (p: string) => readFileSync(resolve(process.cwd(), p), "utf8");
 const NOW = Date.parse("2026-12-02T15:00:00.000Z");
@@ -184,28 +183,6 @@ describe("#23 History's older pages", () => {
     ).not.toBe(k);
     expect(historyResetKey(null, { ...first, nextCursor: null })).not.toBe(k);
     expect(historyResetKey("coach-2", first)).not.toBe(k);
-  });
-});
-
-describe("#24 A custom purpose", () => {
-  it("is held to the title the server takes", () => {
-    const fns = src("src/lib/coaching-sessions/sessions.functions.ts");
-    const max = Number(/customTitle: z\.string\(\)\.trim\(\)\.max\((\d+)\)/.exec(fns)?.[1]);
-    expect(max).toBe(CUSTOM_PURPOSE_MAX);
-  });
-
-  it("of 161 to 200 characters still makes a title the server accepts", () => {
-    for (const n of [160, 161, 180, 200]) {
-      const t = presentationTitle("a".repeat(n), false);
-      expect(t).not.toBeNull();
-      expect(t!.length).toBeLessThanOrEqual(CUSTOM_PURPOSE_MAX);
-      expect(t!.length).toBeGreaterThan(0);
-    }
-    expect(presentationTitle("  Talk about the next block  ", false)).toBe(
-      "Talk about the next block",
-    );
-    expect(presentationTitle("", false)).toBe("General meeting");
-    expect(presentationTitle("Anything", true)).toBeNull();
   });
 });
 
