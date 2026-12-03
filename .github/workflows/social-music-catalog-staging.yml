@@ -1,0 +1,77 @@
+name: Social music catalog staging
+on:
+  push:
+    branches: [codex/social-music-integration]
+    paths:
+      - 'scripts/audio-library/**'
+      - '.github/workflows/social-music-catalog-staging.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install audio tools
+        run: |
+          python -m pip install numpy scipy soundfile
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+      - name: Download and verify pinned sample archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/jf-samples"
+          mkdir -p "$work"
+          for n in 1 2; do
+            curl --fail --silent --show-error --location --retry 2 "https://registry.npmjs.org/@minicut/music-samples-$n/-/music-samples-$n-1.0.0.tgz" -o "$work/s$n.tgz"
+          done
+          cd "$work"
+          printf '%s\n' 'd678cd066a21fb17ba2481d1a87397b2417c5b24  s1.tgz' '61d449f0d46e672384564530895998a6fcae5ace  s2.tgz' | sha1sum -c -
+          for n in 1 2; do
+            mkdir "s$n"
+            tar -xzf "s$n.tgz" -C "s$n"
+          done
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          for n in (1, 2):
+              package = Path(f"s{n}/package")
+              metadata = json.loads((package / "package.json").read_text())
+              assert metadata["name"] == f"@minicut/music-samples-{n}"
+              assert metadata["version"] == "1.0.0"
+              assert metadata["license"] == "CC0-1.0"
+          PY
+          find s1 s2 -type f -iname 'license*' -print
+          test -n "$(find s1 s2 -type f -iname 'license*' -print -quit)"
+      - name: Render and validate all tracks
+        run: |
+          JF_SAMPLES="$RUNNER_TEMP/jf-samples" python scripts/audio-library/build_catalog.py --out "$RUNNER_TEMP/jf-catalog"
+          python - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"]) / "jf-catalog"
+          manifest = json.loads((root / "manifest.json").read_text())
+          assert len(manifest) == 12
+          for track in manifest:
+              asset = root / track["asset"]
+              assert asset.is_file()
+              assert asset.stat().st_size == track["bytes"]
+              assert hashlib.sha256(asset.read_bytes()).hexdigest() == track["sha256"]
+              assert 55 <= track["duration"] <= 111
+          PY
+          mkdir -p "$RUNNER_TEMP/jf-catalog/provenance"
+          cd "$RUNNER_TEMP/jf-samples"
+          find s1 s2 -type f -iname 'license*' -exec cp --parents {} "$RUNNER_TEMP/jf-catalog/provenance/" \;
+      - name: Upload private staging artifact (not production)
+        uses: actions/upload-artifact@v4
+        with:
+          name: jf-original-music-catalog
+          path: ${{ runner.temp }}/jf-catalog
+          if-no-files-found: error
+          retention-days: 7
