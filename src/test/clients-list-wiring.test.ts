@@ -48,17 +48,13 @@ describe("statuses explain themselves on a tap", () => {
     expect(row).toContain('title="Also needs you"');
     // "No program" is itself the way to assign one.
     expect(row).toMatch(/s\.id === "no_program"[\s\S]{0,120}onClick=\{onAssign\}/);
-    // The Assign Program / Nutrition / Cardio pills are gone from the row; they live in ⋯.
+    // Keep the status badges and the contextual shortcut for an ending block.
     expect(row).not.toContain("function StatusPill");
     expect(row).not.toMatch(/Assign (Nutrition|Cardio)/);
     const menu = read("src/components/clients/quick-actions.tsx");
-    expect(menu).toContain('"Assign Nutrition"');
-    expect(menu).toContain('"Assign Cardio"');
-    expect(menu).toContain("Assign Program");
     expect(menu).toContain("Assign Next Block");
-    // Client view is the row's own labelled button, so the menu only offers it where a caller has none
-    expect(menu).toContain("View as client");
-    expect(row).toContain("Client view");
+    expect(menu).not.toContain("View as client");
+    expect(row).toContain("View as");
     // nothing the row already does is repeated in ⋯
     expect(menu).not.toContain("View Profile");
     expect(menu).not.toContain("View Schedule");
@@ -151,10 +147,10 @@ describe("shared client card across categories", () => {
   });
 });
 
-describe("service transfer on the shared client card", () => {
+describe("service transfer in the account profile", () => {
   it("uses one Change service action and retains the real service and account workflows", () => {
-    expect(row).toContain("<ChangeServiceSheet");
-    expect(read("src/components/clients/quick-actions.tsx")).toContain("Manage membership");
+    expect(read("src/components/clients/client-services-card.tsx")).toContain("<ChangeServiceSheet");
+    expect(read("src/route-pages/_authenticated/admin/clients.$id.tsx")).toContain("<ClientServicesCard");
     const sheet = read("src/components/clients/change-service-sheet.tsx");
     expect(sheet).toContain("switchClientServicePackageFn");
     expect(sheet).toContain("<ChangePlanSheet");
