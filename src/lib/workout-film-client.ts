@@ -24,7 +24,11 @@ export { useFilmAutoPost, useSetFilmAutoPost } from "@/lib/workout-film-pref";
 const autoTried = new Set<string>();
 const inFlight = new Map<string, Promise<FilmPostResult>>();
 
-export function requestWorkoutFilm(completionId: string, auto: boolean, request = postWorkoutFilmFn) {
+export function requestWorkoutFilm(
+  completionId: string,
+  auto: boolean,
+  request: (options: { data: { completionId: string; auto: boolean } }) => Promise<FilmPostResult> = postWorkoutFilmFn,
+) {
   const key = `${completionId}:${auto ? "auto" : "now"}`;
   const active = inFlight.get(key);
   if (active) return active;

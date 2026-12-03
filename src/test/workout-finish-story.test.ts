@@ -20,8 +20,14 @@ const done = (row: string, index: number, working = true): SummaryResult => ({
   is_working_set: working,
 });
 const rows = [
-  { id: "squat", sets: 2, rpe: 5, reps_text: "5", exercises: { name: "Squat" } },
-  { id: "row", sets: 1, exercises: { name: "Row" } },
+  {
+    id: "squat",
+    sets: 2,
+    rpe: 5,
+    reps_text: "5",
+    exercises: { name: "Squat", default_measurement_type: null },
+  },
+  { id: "row", sets: 1, exercises: { name: "Row", default_measurement_type: null } },
   { id: "optional", sets: 2, is_optional: true },
   { id: "cardio", sets: 1, cardio_target_id: "target" },
 ];
