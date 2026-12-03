@@ -230,8 +230,8 @@ export function WorkoutFinishStory({
     id: number; time: number; x: number; y: number; lastY: number; lastT: number;
     velocity: number; drag: boolean; moved: boolean; navigate: boolean; canDismiss: boolean;
   } | null>(null);
-  const stage = useRef<HTMLDivElement>(null);
-  const [scrollable, setScrollable] = useState(false);
+  const [stage, setStage] = useState<HTMLDivElement | null>(null);
+  const [scrollable, setScrollable] = useState(true);
   const [dragY, setDragY] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -311,9 +311,10 @@ export function WorkoutFinishStory({
       music.current = null;
     };
   }, []);
-  // Keep native scrolling when the chapter does not fit the viewport.
+  // The dialog portal attaches after its parent renders. Measure once the
+  // stage exists, including an oversized first chapter.
   useLayoutEffect(() => {
-    const el = stage.current;
+    const el = stage;
     if (!el) return;
     const measure = () => setScrollable(el.scrollHeight > el.clientHeight + 2);
     measure();
@@ -322,7 +323,7 @@ export function WorkoutFinishStory({
     if (el.firstElementChild) observer?.observe(el.firstElementChild);
     window.addEventListener("resize", measure);
     return () => { observer?.disconnect(); window.removeEventListener("resize", measure); };
-  }, [playbackKey]);
+  }, [stage, playbackKey]);
   useEffect(() => {
     if (!audioEligible) music.current?.setMuted(true);
     else startMusic();
@@ -357,20 +358,22 @@ export function WorkoutFinishStory({
     onClose();
   };
   const startPress = (event: PointerEvent<HTMLDivElement>) => {
-    if (!event.isPrimary || event.button !== 0 || sheet || closing.current) return;
+    if (!event.isPrimary || event.button !== 0 || sheet || closing.current || press.current) return;
     if (!(event.target instanceof Element)) return;
     const target = event.target;
     if (!event.currentTarget.contains(target) ||
         target.closest("button, a, input, select, textarea, label, [role='button'], [contenteditable]")) return;
-    const navigate = !!stage.current?.contains(target);
-    const nativeScroll = navigate && (scrollable || !!(stage.current && stage.current.scrollHeight > stage.current.clientHeight + 2));
+    const navigate = !!stage?.contains(target);
+    const nativeScroll = navigate && (scrollable || !!(stage && stage.scrollHeight > stage.clientHeight + 2));
     const canDismiss = !still && !nativeScroll;
     const now = performance.now();
     press.current = {
       id: event.pointerId, time: now, x: event.clientX, y: event.clientY,
       lastY: event.clientY, lastT: now, velocity: 0, drag: false, moved: false, navigate, canDismiss,
     };
-    if (!nativeScroll) {
+    // Touch already captures on the original target. Keep that capture so
+    // moving it to the panel can't cancel a drag via lostpointercapture.
+    if (!nativeScroll && event.pointerType !== "touch") {
       try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* pointer ended */ }
     }
     startMusic();
@@ -420,7 +423,7 @@ export function WorkoutFinishStory({
     if (!tap || start.drag || start.moved || !start.navigate ||
         performance.now() - start.time >= 220 ||
         Math.hypot(start.x - event.clientX, start.y - event.clientY) > 14) return;
-    const box = stage.current?.getBoundingClientRect();
+    const box = stage?.getBoundingClientRect();
     if (!box) return;
     const back = event.clientX - box.left < box.width / 2;
     if (back || !last) go(back ? -1 : 1);
@@ -447,13 +450,15 @@ export function WorkoutFinishStory({
             transform: dragY > 0 ? `translate3d(0, ${dragY}px, 0) scale(${1 - dragProgress * 0.08})` : undefined,
             borderRadius: dragY > 0 ? Math.min(28, dragY / 4) : undefined,
             transition: dragging || still ? "none" : "transform 190ms ease, border-radius 190ms ease",
-            pointerEvents: leaving ? "none" : undefined,
+            ...(leaving ? { pointerEvents: "none" as const } : {}),
           }}
           onPointerDown={startPress}
           onPointerMove={movePress}
           onPointerUp={(event) => endPress(event, true)}
           onPointerCancel={(event) => endPress(event, false)}
-          onLostPointerCapture={(event) => endPress(event, false)}
+          onLostPointerCapture={(event) => {
+            if (event.target === event.currentTarget) endPress(event, false);
+          }}
           onKeyDown={(event) => {
             if (sheet || closing.current || !event.currentTarget.contains(event.target as Node)) return;
             if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
@@ -544,8 +549,8 @@ export function WorkoutFinishStory({
           </header>
 
           <div
-            ref={stage}
-            className={`relative flex min-h-0 flex-1 select-none items-center justify-center overflow-y-auto overscroll-contain px-6 py-4 sm:px-12 ${scrollable || still ? "touch-pan-y" : "touch-none"}`}
+            ref={setStage}
+            className={`relative flex min-h-0 flex-1 select-none justify-center overflow-y-auto overscroll-contain px-6 py-4 sm:px-12 ${scrollable || still ? "touch-pan-y" : "touch-none"}`}
             onContextMenu={(event) => event.preventDefault()}
           >
             <div
