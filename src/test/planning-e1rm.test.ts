@@ -4,6 +4,7 @@ import { meetsFromRows } from "@/lib/analytics/competition-strength";
 import { e1rmSourceLine, planningE1rmByFamily, referenceLines } from "@/lib/workouts/planning-e1rm";
 import { buildMaxIndex, computeRowLoad } from "@/lib/pl-maxes";
 import { plannedLoadView } from "@/lib/workouts/planned-load";
+import { strengthRefsAsOf } from "@/lib/strength-intel/refs-as-of";
 
 const LB = 2.2046226218;
 type Set = { day: string; kg?: number; lb?: number; reps: number; rpe?: number | null };
@@ -67,6 +68,23 @@ describe("the estimated max a % of Est. 1RM reads", () => {
   it("never reads a meet's attempts typed in days later at their rated RPE as more than the meet", () => {
     const withMeet = planningE1rmByFamily(jared, meet("2026-09-18", 270), ["deadlift"], "2026-11-26");
     expect(withMeet.deadlift!.kg).toBeLessThanOrEqual(270);
+  });
+
+  it("keeps an eligible paused deadlift percentage available before any sets on December 2", () => {
+    const refs = strengthRefsAsOf({ results: jared, meets: meet("2026-09-18", 270), phases: [], pains: [] }, "2026-12-02");
+    const load = computeRowLoad({
+      exerciseName: "Paused Deadlift",
+      basis: "est_1rm",
+      percentage: 60,
+      manualLoadKg: null,
+      manualLoadLb: null,
+      unit: "lb",
+      maxesIndex: buildMaxIndex([]),
+      family: "deadlift",
+      loggedE1rmKg: refs?.e1rm.deadlift?.kg,
+    });
+    expect(load).toMatchObject({ status: "ok", label: "60% Comp Deadlift e1RM", fromTraining: true });
+    expect(load.load).toBeGreaterThan(0);
   });
 
   it("one set on its own never becomes the max a program reads (a unit slip)", () => {
@@ -146,7 +164,13 @@ describe("the logger and the coach's quick view read it", () => {
   const guides = readFileSync("src/components/clients/workout-quick-view/load-guides.ts", "utf8");
   it("from the one strength read, never a narrower read of its own", () => {
     expect(reads).toContain("return fetchStrengthInputs(sb, clientId);");
-    expect(reads).toContain("planningRefs(strengthIntelFrom(inputs, before))");
+    expect(reads).toContain('export { strengthRefsAsOf } from "@/lib/strength-intel/refs-as-of"');
+  });
+  it("waits for the viewer's session before loading weight references for cached workouts", () => {
+    expect(wdv).toContain("enabled: authReady && readsStrength,");
+    expect(wdv).toContain("enabled: authReady && secondaryHydrationReady && !!historyOwnerId && previousLiftIdentities.length > 0,");
+    expect(wdv).toContain("readsStrength && !authReady && !strengthInputs");
+    expect(wdv).toContain("e1rmPending={e1rmPending}");
   });
   it("waits for it before the % says there's nothing on file, and reads a finished workout on its own day", () => {
     expect(wdv).toContain("const maxesPending = maxesLoading || (isStrengthBasis(row.percentage_basis) && e1rmPending);");
