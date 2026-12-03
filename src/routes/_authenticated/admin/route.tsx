@@ -2,6 +2,8 @@ import { createFileRoute, Outlet, useNavigate, useRouterState } from "@tanstack/
 import { CLIENT_VIEW_HOME } from "@/lib/launch-home";
 import { useEffect, useMemo } from "react";
 import { useAuth } from "@/lib/auth";
+import { useMyBusiness } from "@/lib/coach-shell/use-my-business";
+import { coachMayOpen } from "@/lib/coach-shell/coach-routes";
 import { AppShell } from "@/components/app-shell";
 import { FINANCE_BAR, STAFF_BAR, buildFinanceNav, buildInternalNav, buildInternalNavCollapsed, resolveStaffRoleTag } from "@/lib/internal-nav";
 import { AdminTopBar } from "@/components/admin-top-bar";
@@ -49,6 +51,15 @@ function AdminLayout() {
   }, [role, loading, navigate]);
 
   const isCoach = role === "coach";
+  const coachPath = useRouterState({ select: (st) => st.location.pathname });
+  // JF Effect's own coaches keep their menus; a coach of another business never sees administration.
+  const biz = useMyBusiness(isCoach);
+  const outsideCoach = isCoach && !!biz.data && biz.data.kind !== "jf_effect";
+  useEffect(() => {
+    if (loading || !outsideCoach) return;
+    if (!coachMayOpen(coachPath)) navigate({ to: "/admin", replace: true });
+    else if (biz.data && biz.data.coach_id && !biz.data.onboarded_at && coachPath !== "/admin/welcome") navigate({ to: "/admin/welcome" as any, replace: true });
+  }, [loading, outsideCoach, coachPath, navigate, biz.data]);
   // One menu for every staff role, from the shared role-aware internal-nav
   // registry (this layout only renders for admins and coaches).
   // Membership is a section of this one menu; there is no separate mode.

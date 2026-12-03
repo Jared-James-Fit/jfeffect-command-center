@@ -121,6 +121,11 @@ const REGISTRY: Entry[] = [
   { to: "/admin/test-accounts", label: "Test accounts", icon: Heart, group: "Team", searchOnly: true,
     visibleTo: ["admin"], keywords: ["test accounts", "virtual accounts", "ai accounts", "operate as", "pov", "test clients", "test coaches", "test team"] },
 
+  { to: "/admin/businesses", label: "Businesses", icon: Heart, group: "Team", searchOnly: true,
+    visibleTo: ["admin"], keywords: ["businesses", "coaching teams", "organizations", "owners"] },
+  { to: "/admin/my-business", label: "My business", icon: Heart, group: "Team", searchOnly: true,
+    visibleTo: ["coach"], keywords: ["business", "team", "coaches", "transfer clients", "permissions"] },
+
   // ── CALENDAR ─────────────────────────────────────────────────────────
   // One Calendar page with tabs; the old paths redirect into it.
   { to: "/admin/calendar", label: "Calendar", icon: Calendar, group: "Calendar",
