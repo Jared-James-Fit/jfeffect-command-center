@@ -73,11 +73,29 @@ function orFilter(expr: string): Filter {
 export class FakeDb {
   tables = new Map<string, Row[]>();
   unique = new Map<string, string[][]>();
+  /** Stored objects by path (empty unless a test puts one there): `list` and `download` see them. */
+  files = new Map<string, string>();
+  /** Foreign keys that act on a delete (opt-in; none by default): ON DELETE CASCADE or SET NULL. */
+  cascades: Array<{ parent: string; child: string; col: string; mode: "delete" | "null" }> = [];
   storage = {
     from: (_b: string) => ({
-      remove: async (_p: string[]) => ({ error: null }),
-      download: async (_p: string) => ({ data: null, error: { message: "no file" } }),
+      remove: async (p: string[]) => {
+        for (const x of p) this.files.delete(x);
+        return { error: null };
+      },
+      download: async (p: string) =>
+        this.files.has(p)
+          ? { data: { type: "application/octet-stream", arrayBuffer: async () => new TextEncoder().encode(this.files.get(p)!).buffer }, error: null }
+          : { data: null, error: { message: "no file" } },
+      list: async (folder: string, o: { search?: string } = {}) => ({
+        data: [...this.files.keys()]
+          .filter((k) => k.split("/").slice(0, -1).join("/") === folder)
+          .map((k) => ({ name: k.split("/").pop()! }))
+          .filter((f) => !o.search || f.name.includes(o.search)),
+        error: null,
+      }),
       createSignedUrl: async () => ({ data: { signedUrl: "https://example.test/file" }, error: null }),
+      createSignedUploadUrl: async (p: string) => ({ data: { token: `upload-${p}`, signedUrl: `https://example.test/upload/${p}`, path: p }, error: null }),
     }),
   };
 
@@ -285,6 +303,18 @@ class Query {
         const kept = table.filter((r) => !hits.has(r));
         table.length = 0;
         table.push(...kept);
+        const gone = new Set([...hits].map((r) => String(r.id)));
+        for (const c of this.db.cascades) {
+          if (c.parent !== this.t || !gone.size) continue;
+          const rows = this.db.rows(c.child);
+          if (c.mode === "null") {
+            for (const r of rows) if (r[c.col] != null && gone.has(String(r[c.col]))) r[c.col] = null;
+          } else {
+            const left = rows.filter((r) => !(r[c.col] != null && gone.has(String(r[c.col]))));
+            rows.length = 0;
+            rows.push(...left);
+          }
+        }
         return this.returning ? this.shape([...hits]) : { data: null, error: null };
       }
     }

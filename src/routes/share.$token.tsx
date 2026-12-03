@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { answerShareFn, finishShareUploadFn, getShareFn, shareNoteFn, startShareUploadFn } from "@/lib/athlete-intel/intel.functions";
 import { ACCEPT } from "@/lib/athlete-intel/uploads";
-import { sendFiles, type Picked, type Progress } from "@/components/athlete-intel/upload";
+import { batchOutcome, sendFiles, type Picked, type Progress, type SendResult } from "@/components/athlete-intel/upload";
 import { shareMeta } from "@/lib/share-meta";
 import { cn } from "@/lib/utils";
 
@@ -71,31 +71,43 @@ function SharePage() {
 
   const send = async () => {
     setBusy(true);
+    let r: SendResult = { sent: 0, duplicates: 0, problems: [], doneKeys: [], failed: [] };
+    let noteAdded = false;
+    let noteFailed: string | null = null;
     try {
-      let n = 0;
       if (picked.length) {
-        const r = await sendFiles(
-          picked,
-          (files) => start({ data: { token, files, rightsConfirmed: true, name: name.trim() || null } }) as any,
-          (sourceId, extracted, fail) => finish({ data: { token, sourceId, extracted, failed: fail } }),
-          setProgress,
-        );
-        n += r.sent;
-        if (r.problems.length) toast.error(r.problems[0]);
+        try {
+          r = await sendFiles(
+            picked,
+            (files) => start({ data: { token, files, rightsConfirmed: true, name: name.trim() || null } }) as any,
+            (sourceId, extracted, fail) => finish({ data: { token, sourceId, extracted, failed: fail } }),
+            setProgress,
+          );
+        } catch (e: any) {
+          // the batch couldn't start: every file stays listed, with why, to try again
+          const reason = e?.message ?? "Couldn't send it";
+          r = { ...r, failed: picked.map((p) => ({ key: p.key, name: p.file.name, reason })) };
+          setProgress(Object.fromEntries(picked.map((p) => [p.key, { percent: 0, state: "failed" as const, note: reason }])));
+        }
       }
       if (text.trim().length >= 2) {
-        await note({ data: { token, text: text.trim(), name: name.trim() || null } });
-        n++;
+        try {
+          await note({ data: { token, text: text.trim(), name: name.trim() || null } });
+          noteAdded = true;
+          setText("");
+        } catch (e: any) {
+          noteFailed = e?.message ?? "Couldn't send it";
+        }
       }
-      if (n) {
-        setSent((x) => x + n);
-        setPicked([]);
-        setText("");
-        setProgress({});
-        toast.success("Sent. Thank you!");
-      }
-    } catch (e: any) {
-      toast.error(e?.message ?? "Couldn't send it");
+      // what went leaves the list; what didn't stays, with why, to send again or remove
+      const done = new Set(r.doneKeys);
+      setPicked((p) => p.filter((x) => !done.has(x.key)));
+      const n = r.sent + (noteAdded ? 1 : 0);
+      if (n) setSent((x) => x + n);
+      const out = batchOutcome(r, { noteAdded, noteFailed, sentTitle: () => "Sent. Thank you!" });
+      if (out.tone === "error") toast.error(out.title, out.description ? { description: out.description } : undefined);
+      else if (out.tone === "success") toast.success(out.title);
+      else if (out.tone === "message") toast.message(out.title);
     } finally {
       setBusy(false);
     }
@@ -167,18 +179,29 @@ function SharePage() {
         <input ref={input} type="file" multiple accept={ACCEPT} className="hidden" onChange={(e) => (add(e.target.files), (e.target.value = ""))} />
         {picked.length ? (
           <ul className="space-y-1">
-            {picked.map((p) => (
-              <li key={p.key} className="flex items-center gap-2 rounded-lg bg-muted/50 px-3 py-2 text-[13px]">
-                <span className="min-w-0 flex-1 truncate">{p.file.name}</span>
-                {progress[p.key] ? (
-                  <span className="text-muted-foreground">{progress[p.key].state === "uploading" ? `${progress[p.key].percent}%` : progress[p.key].state === "done" ? "Sent" : progress[p.key].state === "failed" ? "Didn't go" : "…"}</span>
-                ) : (
-                  <button type="button" aria-label="Remove" onClick={() => setPicked((x) => x.filter((y) => y.key !== p.key))}>
-                    <X className="h-3.5 w-3.5 text-muted-foreground" />
-                  </button>
-                )}
-              </li>
-            ))}
+            {picked.map((p) => {
+              const pr = progress[p.key];
+              // a file that didn't go stays listed with its own reason, to send again or remove
+              const failedRow = pr?.state === "failed";
+              return (
+                <li key={p.key} className="rounded-lg bg-muted/50 px-3 py-2 text-[13px]" data-share-picked-row={pr?.state ?? "picked"}>
+                  <div className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate">{p.file.name}</span>
+                    {pr && !failedRow ? (
+                      <span className="text-muted-foreground">{pr.state === "uploading" ? `${pr.percent}%` : pr.state === "done" ? "Sent" : pr.state === "duplicate" ? "Already sent" : "…"}</span>
+                    ) : (
+                      <>
+                        {failedRow ? <span className="text-destructive">Didn't go</span> : null}
+                        <button type="button" aria-label="Remove" disabled={busy} onClick={() => setPicked((x) => x.filter((y) => y.key !== p.key))}>
+                          <X className="h-3.5 w-3.5 text-muted-foreground" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  {failedRow && pr.note ? <p className="mt-0.5 text-[12px] text-destructive">{pr.note}</p> : null}
+                </li>
+              );
+            })}
           </ul>
         ) : null}
         <Textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={forCoach ? `Or type notes: openers, warm-ups, cues, how training's gone…` : "Or type notes: recent lifts, openers, rack heights…"} className="min-h-[90px] text-[14px]" />

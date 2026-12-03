@@ -169,12 +169,15 @@ export async function loadSessionContext(supabase: any, clientId: string, opts: 
     safe(async () => (await supabase.from("coaching_session_commitments").select("id, session_id, owner, text, due_on, status, created_at, coaching_sessions(scheduled_at, created_at)").eq("client_id", clientId).eq("status", "open").eq("confirmed", true).order("created_at", { ascending: false }).limit(30)).data ?? [], [] as any[]),
     safe(async () => (await supabase.from("client_intelligence").select("id, kind, text, status, permanence, expires_on, source_quote, source_session_id").eq("client_id", clientId).neq("status", "archived").order("updated_at", { ascending: false }).limit(60)).data ?? [], [] as any[]),
     safe(async () => {
+      // a booked call, never a training session (an in-person client always has one of those booked)
+      const { NOT_TRAINING_FILTER } = await import("@/lib/booking-types");
       const { data } = await supabase
         .from("pt_sessions")
-        .select("session_date, status")
+        .select("session_date, status, session_type")
         .eq("client_id", clientId)
         .eq("status", "Scheduled")
         .gte("session_date", today)
+        .or(NOT_TRAINING_FILTER)
         .order("session_date")
         .limit(1);
       return (data?.[0] as any)?.session_date ?? null;
@@ -525,23 +528,51 @@ export async function cleoForUser(sb: any, userId: string | null): Promise<boole
 
 /**
  * Their answers, once they've sent them: the newest submission of the pre-call
- * form since it was sent for this session, read by session key. Returns the
- * questionnaire with the answers added, or null when nothing new came in.
+ * form that belongs to this meeting's send, read by session key. An answer
+ * belongs to the newest send at or before it came in (meeting-forms.ts
+ * ownerOf), so when two meetings asked, each gets its own and never the
+ * other's. Returns the questionnaire with the answers added, or null when
+ * nothing new came in.
  */
 export async function syncQuestionnaire(sb: any, s: any): Promise<Record<string, unknown> | null> {
   const q = s.questionnaire;
   if (!q?.sent_at || q.submitted_at) return null;
   const { PRE_CALL_FORM_ID, answersByKey } = await import("./questionnaire");
-  const { data: sub } = await sb
-    .from("nf_submissions")
-    .select("id, submitted_at, status")
-    .eq("form_id", PRE_CALL_FORM_ID)
-    .eq("client_id", s.client_id)
-    .neq("status", "in_progress")
-    .gte("submitted_at", q.sent_at)
-    .order("submitted_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+  const { ownerOf, LINK_GRACE_MS } = await import("./meeting-forms");
+  const from = new Date(Date.parse(q.sent_at) - LINK_GRACE_MS).toISOString();
+  const [{ data: subs }, { data: links }, { data: others }] = await Promise.all([
+    sb
+      .from("nf_submissions")
+      .select("id, submitted_at, status")
+      .eq("form_id", PRE_CALL_FORM_ID)
+      .eq("client_id", s.client_id)
+      .neq("status", "in_progress")
+      .gte("submitted_at", from)
+      .order("submitted_at", { ascending: false })
+      .limit(10),
+    // every send of it to this client: a meeting's link, or a meeting's own send from before links
+    sb
+      .from("coaching_session_forms")
+      .select("id, session_id, sent_at, submission_id")
+      .eq("client_id", s.client_id)
+      .eq("form_id", PRE_CALL_FORM_ID)
+      .eq("source", "native")
+      .eq("kind", "sent")
+      .neq("status", "cancelled"),
+    sb.from("coaching_sessions").select("id, questionnaire").eq("client_id", s.client_id).neq("id", s.id).not("questionnaire", "is", null),
+  ]);
+  const linkRows = ((links ?? []) as any[]).filter((l) => l.sent_at);
+  const mine = linkRows.find((l) => l.session_id === s.id) ?? null;
+  const mineKey = mine?.id ?? `q:${s.id}`;
+  const sends = linkRows.map((l) => ({ key: l.id as string, sentAt: l.sent_at as string }));
+  if (!mine) sends.push({ key: mineKey, sentAt: q.sent_at });
+  const linked = new Set(linkRows.map((l) => l.session_id));
+  for (const o of (others ?? []) as any[]) {
+    if (o.questionnaire?.sent_at && !linked.has(o.id)) sends.push({ key: `q:${o.id}`, sentAt: o.questionnaire.sent_at });
+  }
+  const owned = ((subs ?? []) as any[]).filter((x) => ownerOf(x.submitted_at, sends) === mineKey);
+  // the answer tied to this meeting's link first (the trigger stamps it), else the newest it owns
+  const sub = owned.find((x) => x.id === mine?.submission_id) ?? owned[0] ?? null;
   if (!sub) return null;
   const [{ data: qs }, { data: answers }] = await Promise.all([
     sb.from("nf_questions").select("id, label, validation").eq("form_id", PRE_CALL_FORM_ID),

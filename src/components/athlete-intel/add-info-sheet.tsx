@@ -5,8 +5,9 @@
  * never misattributes, and Cleo reads who wrote it from the file when it
  * says), what it's for (Cleo detects it), a line of context. Files go up
  * with real progress and are read in the background, so the sheet can close
- * as soon as they're up. A link lets their coach or the athlete add it
- * themselves.
+ * as soon as they're up; a file that didn't go keeps the sheet open, listed
+ * with its own reason to try again or remove, and one message says it all.
+ * A link lets their coach or the athlete add it themselves.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
@@ -20,8 +21,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { addNoteFn, createLinkFn, finishUploadFn, startUploadFn } from "@/lib/athlete-intel/intel.functions";
 import { ACCEPT, RIGHTS_TEXT } from "@/lib/athlete-intel/uploads";
-import { PROVIDER_LABEL, PURPOSE_LABEL, PURPOSES, type Provider, type Purpose } from "@/lib/athlete-intel/types";
-import { sendFiles, type Picked, type Progress } from "./upload";
+import { PURPOSE_LABEL, PURPOSES, type Provider, type Purpose } from "@/lib/athlete-intel/types";
+import { nameForProvider, PROVIDER_PICK_LABEL, rememberEntry, takesName } from "@/lib/athlete-intel/attribution";
+import { batchOutcome, sendFiles, type Picked, type Progress, type SendResult } from "./upload";
 
 const PROVIDER_CHOICES: Provider[] = ["primary_coach", "athlete", "handler", "other_coach", "other", "unknown"];
 const remembered = (clientId: string): { provider: Provider; name: string } | null => {
@@ -91,7 +93,8 @@ export function AddInfoSheet({
     if (!open) return;
     const r = remembered(clientId);
     setProvider(r?.provider ?? "unknown");
-    setName(r?.name || (r?.provider === "primary_coach" ? coachName ?? "" : ""));
+    // a remembered name only with the role it was typed for
+    setName(nameForProvider(r?.provider ?? "unknown", { remembered: r, coachName }));
     setPicked((initialFiles ?? []).map((file) => ({ file, key: `f${++keySeq}` })));
     setText("");
     setPurposes([]);
@@ -118,7 +121,7 @@ export function AddInfoSheet({
     }
   };
 
-  const needsName = provider === "primary_coach" || provider === "other_coach" || provider === "other";
+  const needsName = takesName(provider);
   const canSend = (picked.length > 0 && rights) || (!picked.length && text.trim().length >= 2);
   const pendingSummary = useMemo(() => {
     const vals = Object.values(progress);
@@ -137,31 +140,46 @@ export function AddInfoSheet({
       purposes,
       context: context.trim() || null,
     };
+    // a name is remembered only with the role it was typed for
+    remember(clientId, rememberEntry(provider, name));
+    let r: SendResult = { sent: 0, duplicates: 0, problems: [], doneKeys: [], failed: [] };
+    let noteAdded = false;
+    let noteFailed: string | null = null;
     try {
-      remember(clientId, { provider, name: name.trim() });
-      let sent = 0;
       if (picked.length) {
-        const r = await sendFiles(
-          picked,
-          (files) => start({ data: { ...base, files, rightsConfirmed: true, replacesId: replaces?.id ?? null } }) as any,
-          (sourceId, extracted, failed) => finish({ data: { sourceId, extracted, failed } }),
-          setProgress,
-        );
-        sent += r.sent;
-        if (r.duplicates) toast.message(`${r.duplicates} already added: not read twice`);
-        if (r.problems.length) toast.error(r.problems[0]);
+        try {
+          r = await sendFiles(
+            picked,
+            (files) => start({ data: { ...base, files, rightsConfirmed: true, replacesId: replaces?.id ?? null } }) as any,
+            (sourceId, extracted, failed) => finish({ data: { sourceId, extracted, failed } }),
+            setProgress,
+          );
+        } catch (e: any) {
+          // the batch couldn't start: every file stays listed, with why, to try again
+          const reason = e?.message ?? "Couldn't add it";
+          r = { ...r, failed: picked.map((p) => ({ key: p.key, name: p.file.name, reason })) };
+          setProgress(Object.fromEntries(picked.map((p) => [p.key, { percent: 0, state: "failed" as const, note: reason }])));
+        }
       }
       if (text.trim().length >= 2) {
-        await addNote({ data: { ...base, text: text.trim() } });
-        sent++;
+        try {
+          await addNote({ data: { ...base, text: text.trim() } });
+          noteAdded = true;
+          // added once: a retry never adds it twice
+          setText("");
+        } catch (e: any) {
+          noteFailed = e?.message ?? "Couldn't add it";
+        }
       }
-      if (sent) {
-        toast.success(sent === 1 ? "Added: Cleo is reading it" : `${sent} added: Cleo is reading them`);
-        onSent();
-        onOpenChange(false);
-      }
-    } catch (e: any) {
-      toast.error(e?.message ?? "Couldn't add it");
+      // what went (or was already on file) leaves the list; what didn't stays, with why
+      const done = new Set(r.doneKeys);
+      setPicked((p) => p.filter((x) => !done.has(x.key)));
+      const out = batchOutcome(r, { noteAdded, noteFailed });
+      if (out.tone === "error") toast.error(out.title, out.description ? { description: out.description } : undefined);
+      else if (out.tone === "success") toast.success(out.title);
+      else if (out.tone === "message") toast.message(out.title);
+      if (r.sent || noteAdded) onSent();
+      if (out.close) onOpenChange(false);
     } finally {
       setBusy(false);
     }
@@ -226,18 +244,26 @@ export function AddInfoSheet({
             <ul className="space-y-1" data-intel-picked>
               {picked.map((p) => {
                 const pr = progress[p.key];
+                // a file that didn't go stays listed with its own reason, to try again or remove
+                const failedRow = pr?.state === "failed";
                 return (
-                  <li key={p.key} className="flex items-center gap-2 rounded-lg bg-muted/50 px-3 py-2 text-[13px]">
-                    <span className="min-w-0 flex-1 truncate">{p.file.name}</span>
-                    {pr ? (
-                      <span className={cn("shrink-0 tabular-nums", pr.state === "failed" ? "text-destructive" : "text-muted-foreground")}>
-                        {pr.state === "uploading" ? `${pr.percent}%` : pr.state === "hashing" ? "…" : pr.state === "reading" ? "Up" : pr.state === "done" ? "Up" : pr.state === "duplicate" ? "Already added" : "Didn't go"}
-                      </span>
-                    ) : (
-                      <button type="button" aria-label={`Remove ${p.file.name}`} className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground" onClick={() => setPicked((x) => x.filter((y) => y.key !== p.key))}>
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    )}
+                  <li key={p.key} className="rounded-lg bg-muted/50 px-3 py-2 text-[13px]" data-intel-picked-row={pr?.state ?? "picked"}>
+                    <div className="flex items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate">{p.file.name}</span>
+                      {pr && !failedRow ? (
+                        <span className="shrink-0 tabular-nums text-muted-foreground">
+                          {pr.state === "uploading" ? `${pr.percent}%` : pr.state === "hashing" ? "…" : pr.state === "reading" ? "Up" : pr.state === "done" ? "Up" : "Already added"}
+                        </span>
+                      ) : (
+                        <>
+                          {failedRow ? <span className="shrink-0 text-destructive">Didn't go</span> : null}
+                          <button type="button" aria-label={`Remove ${p.file.name}`} disabled={busy} className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground" onClick={() => setPicked((x) => x.filter((y) => y.key !== p.key))}>
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                    {failedRow && pr.note ? <p className="mt-0.5 text-[12px] text-destructive" data-intel-failed-reason>{pr.note}</p> : null}
                   </li>
                 );
               })}
@@ -264,12 +290,13 @@ export function AddInfoSheet({
                   role="radio"
                   aria-checked={provider === p}
                   onClick={() => {
+                    // another role starts from its own name (never the last role's); a re-tap keeps what's typed
+                    if (p !== provider) setName(nameForProvider(p, { remembered: remembered(clientId), coachName }));
                     setProvider(p);
-                    if (p === "primary_coach" && !name && coachName) setName(coachName);
                   }}
                   className={cn("h-8 rounded-full border px-3 text-[12.5px]", provider === p ? "border-foreground bg-foreground text-background" : "border-border text-muted-foreground")}
                 >
-                  {p === "primary_coach" && coachName ? coachName : PROVIDER_LABEL[p]}
+                  {p === "primary_coach" && coachName ? coachName : PROVIDER_PICK_LABEL[p]}
                 </button>
               ))}
             </div>
@@ -277,6 +304,7 @@ export function AddInfoSheet({
               <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Their name (optional)" className="h-9 text-[14px]" />
             ) : null}
             {provider === "unknown" ? <p className="text-[11.5px] text-muted-foreground">Cleo reads who wrote it from the file when it says.</p> : null}
+            {provider === "handler" ? <p className="text-[11.5px] text-muted-foreground">Saved under your own name, so everyone reading it knows it's from you.</p> : null}
           </div>
 
           <button type="button" aria-expanded={more} className="text-[12.5px] font-medium underline-offset-2 hover:underline" onClick={() => setMore((m) => !m)}>

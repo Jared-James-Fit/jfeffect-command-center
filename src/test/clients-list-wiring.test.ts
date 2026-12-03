@@ -154,7 +154,7 @@ describe("shared client card across categories", () => {
 describe("service transfer on the shared client card", () => {
   it("uses one Change service action and retains the real service and account workflows", () => {
     expect(row).toContain("<ChangeServiceSheet");
-    expect(read("src/components/clients/quick-actions.tsx")).toContain("Change service");
+    expect(read("src/components/clients/quick-actions.tsx")).toContain("Manage membership");
     const sheet = read("src/components/clients/change-service-sheet.tsx");
     expect(sheet).toContain("switchClientServicePackageFn");
     expect(sheet).toContain("<ChangePlanSheet");

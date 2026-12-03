@@ -34,6 +34,7 @@ import {
   type CatalogTable, type ReadRequest,
 } from "@/lib/cleo-data-access";
 import { coachingAgreementDoc, readDocuments, textSections, type CleoDoc } from "@/lib/cleo-documents";
+import type { MeetingsReadArgs } from "@/lib/cleo-meetings.server";
 
 const MAX_OUT = 14_000;
 const DAY = 86_400_000;
@@ -509,22 +510,20 @@ export function cleoReadTools(ctx: ToolCtx) {
     }),
 
     meetings: tool({
-      description: "Read a client's completed coaching meetings, discussion notes, recorded decisions and follow-ups, including the source date and whether an item was tentative or an AI interpretation. Use before answering what was discussed or agreed, including attempt selections. This is coach-only; never invent missing discussion or treat a proposal as approved.",
-      inputSchema: z.object({ client_id: clientId, limit: z.number().int().min(1).max(12).default(5) }),
-      execute: safe("meeting notes", async ({ client_id, limit }) => {
-        const { assertStaffReachesClient } = await import("@/lib/staff-client-access.server");
-        await assertStaffReachesClient(db, ctx.caller, client_id);
-        const c = await clientRow(db, client_id);
-        const res = await db.from("coaching_sessions").select("id, event, scheduled_at, created_at, analysis, analysis_status").eq("client_id", client_id).eq("status", "done").order("created_at", { ascending: false }).limit(limit);
-        const sessions = rows<any>(res, "meetings");
-        if (!sessions.length) return `${clientName(c)} has no completed meetings on file.`;
-        const recs = rows<any>(await db.from("coaching_session_recommendations").select("session_id, title, status, decision_note, applied_at").eq("client_id", client_id).in("session_id", sessions.map(s => s.id)), "meeting follow-ups");
-        return sessions.map(s => {
-          const a = s.analysis ?? {};
-          const items = (Array.isArray(a.items) ? a.items : []).slice(0, 30).map((i: any) => `- ${i.kind} (${i.basis}, ${i.speaker}): ${String(i.text ?? "").slice(0, 400)}${i.quote ? ` | source: ${String(i.quote).slice(0, 220)}` : ""}`);
-          const followups = recs.filter(r => r.session_id === s.id).map(r => `- Follow-up: ${r.title} (${r.status}${r.applied_at ? ", applied" : ""})${r.decision_note ? ` — ${r.decision_note}` : ""}`);
-          return [`${s.event?.title ?? "Meeting"} · ${String(s.scheduled_at ?? s.created_at).slice(0, 10)} · session ID ${s.id}`, s.analysis_status === "ready" ? String(a.summary ?? "No summary on file") : "Meeting analysis not ready", ...items, ...followups].join("\n");
-        }).join("\n\n");
+      description:
+        "A client's coaching meetings and calls (Calls & Meetings). mode done (the default): finished meetings, what was discussed, decisions and follow-ups, each item with its source, the speaker and whether it was tentative or an interpretation. upcoming: calls booked ahead (when, how they happen, the host, whether they confirmed, booking id) with each one's meeting, meetings prepared but not booked (meeting id), and the events a meeting can be about (event keys). suggested: meetings the app suggests and why (suggestion id). detail: one meeting (session_id): its plan with each point shared or private, its presentation's slides, linked forms and where each stands, the booking, the host and how to join, and readiness. booking: who can host a call for this client, whether Google Meet is available for each host, their open times and the prepared meetings with no booking yet. Read it before proposing any meeting card. Coach-only. Never invent a discussion, a time, a link or a host, and never treat a proposal as approved.",
+      inputSchema: z.object({
+        mode: z.enum(["done", "upcoming", "suggested", "detail", "booking"]).default("done"),
+        client_id: clientId.optional().describe("The client. Leave out for upcoming or suggested across everyone you coach."),
+        session_id: z.string().uuid().optional().describe("For detail: the meeting id."),
+        host_coach_id: z.string().uuid().optional().describe("For booking: a host's coach id, to see that host's open times."),
+        minutes: z.number().int().min(5).max(120).optional().describe("For booking: the call's length."),
+        limit: z.number().int().min(1).max(12).default(5).describe("For done: how many meetings."),
+      }),
+      execute: safe("meetings", async (args: MeetingsReadArgs) => {
+        // the caller's own login reads (RLS); a client's conversation reads only that client
+        const { readMeetings } = await import("@/lib/cleo-meetings.server");
+        return readMeetings({ db, caller: ctx.caller, scopeClientId: ctx.scopeClientId }, args);
       }),
     }),
 
@@ -550,6 +549,26 @@ export function cleoReadTools(ctx: ToolCtx) {
           }
         }
         return lines.join("\n");
+      }),
+    }),
+
+    client_activity: tool({
+      description:
+        "What was changed on a client's account before, newest first: Cleo's actions (with whether reading them back confirmed they saved), program and nutrition edits and undos, cardio versions, schedule moves, profile, goal and account changes, coach notes and Autopilot updates, each with who did it and when. This is HISTORY, not the current state: use the live readers for how things are now. Use it to see what was already tried or decided, and to avoid asking the coach to repeat it.",
+      inputSchema: z.object({
+        client_id: clientId,
+        search: z.string().trim().max(80).optional().describe("Words to look for (an exercise, 'calories', 'moved')."),
+        area: z.enum(["training", "nutrition", "cardio", "schedule", "goals", "profile", "account", "notes", "messages", "billing", "competition"]).optional(),
+        limit: z.number().int().min(1).max(60).optional(),
+      }),
+      execute: safe("client_activity", async ({ client_id, search, area, limit }) => {
+        // a client's conversation reads only that client's history
+        if (ctx.scopeClientId && ctx.scopeClientId !== client_id) throw new Error("This conversation is restricted to its selected client.");
+        const c = await clientRow(db, client_id);
+        const { data, error } = await db.rpc("activity_feed", { _client: client_id, _q: search ?? null, _areas: area ? [area] : null, _via: null, _before: null, _limit: limit ?? 25 });
+        if (error) throw new Error(error.message);
+        const { activityText } = await import("@/lib/activity/activity");
+        return `${clientName(c)}: recorded changes (history, newest first)\n${activityText((data ?? []) as any[], tz)}`;
       }),
     }),
 

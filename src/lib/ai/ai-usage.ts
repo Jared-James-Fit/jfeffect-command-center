@@ -70,6 +70,7 @@ const FEATURE_NAMES: Record<string, string> = {
   athlete_intel: "Cleo · reading uploaded athlete information",
   session_brief: "Cleo · meeting prep briefs",
   session_analysis: "Cleo · meeting notes and transcripts",
+  session_slide: "Cleo · presentation slide rewrites",
   support_answer: "Cleo · JF Effect Support answers",
   "coach_write:support": "JF Effect Support · reply drafts (on request)",
   "recovery_write:pain": "Coaching queue · pain replies and follow-ups",
