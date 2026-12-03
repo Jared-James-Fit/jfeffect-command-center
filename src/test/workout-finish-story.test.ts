@@ -201,6 +201,9 @@ describe("workout story gesture and soundtrack", () => {
   it("dismisses only a deliberate downward drag or flick", () => {
     expect(finishStoryGesture(10, 140, 450, true)).toBe("dismiss");
     expect(finishStoryGesture(4, 70, 120, true)).toBe("dismiss");
+    expect(finishStoryGesture(0, 41, 300, true, 0.51)).toBe("dismiss");
+    expect(finishStoryGesture(0, 100, 300, true, 0.2)).toBe("none");
+    expect(finishStoryGesture(0, 40, 100, true, 2)).toBe("none");
     expect(finishStoryGesture(10, 140, 450, false)).toBe("none");
     expect(finishStoryGesture(120, 140, 150, true)).toBe("none");
     expect(finishStoryGesture(0, -150, 150, true)).toBe("none");
@@ -211,6 +214,8 @@ describe("workout story gesture and soundtrack", () => {
   it("uses distinct original arrangements for strength, recovery and PRs", () => {
     const summary = computeWorkoutSummary(rows, [done("squat", 1)]);
     expect(workoutRecapSound({ summary, title: "Squat day" }).style).toBe("strength");
+    expect(workoutRecapSound({ summary, title: "Hypertrophy" })).toMatchObject({ style: "strength", bpm: 132 });
+    expect(workoutRecapSound({ summary, volumeRecord: "500 kg" })).toMatchObject({ style: "celebration", bpm: 144 });
     expect(workoutRecapSound({ summary, title: "Deload lower" }).style).toBe("recovery");
     expect(workoutRecapSound({ summary, title: "Recovery day", record: {
       title: "Squat", detail: "Personal best", exceptional: true,
