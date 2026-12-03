@@ -44,6 +44,8 @@ export function ClientMoreMenu({
   onAssignProgram,
   onOpenPanel,
   onChangePlan,
+  memberAccount = false,
+  extraItems,
 }: {
   r: DirectoryRow;
   trigger: React.ReactNode;
@@ -59,6 +61,9 @@ export function ClientMoreMenu({
   onOpenPanel?: (kind: QuickPanelKind) => void;
   /** Change assigned services or account tier (admins). */
   onChangePlan?: () => void;
+  /** Members use membership billing, not coaching payment exemption. */
+  memberAccount?: boolean;
+  extraItems?: React.ReactNode;
 }) {
   const qc = useQueryClient();
   const isExempt = r.payment_state === "exempt";
@@ -147,10 +152,10 @@ export function ClientMoreMenu({
         {onOpenPanel ? (
           <>
             <DropdownMenuItem onSelect={(e) => { e.preventDefault(); onOpenPanel("nutrition"); }}>
-              <Apple className="h-4 w-4" /> {!r.f_missing_nutrition ? "Update Nutrition" : "Assign Nutrition"}
+              <Apple className="h-4 w-4" /> {memberAccount ? "Nutrition" : !r.f_missing_nutrition ? "Update Nutrition" : "Assign Nutrition"}
             </DropdownMenuItem>
             {r.service_kind !== "nutrition" && <DropdownMenuItem onSelect={(e) => { e.preventDefault(); onOpenPanel("cardio"); }}>
-              <HeartPulse className="h-4 w-4" /> {!r.f_missing_cardio ? "Update Cardio" : "Assign Cardio"}
+              <HeartPulse className="h-4 w-4" /> {memberAccount ? "Cardio" : !r.f_missing_cardio ? "Update Cardio" : "Assign Cardio"}
             </DropdownMenuItem>}
           </>
         ) : (
@@ -180,7 +185,7 @@ export function ClientMoreMenu({
             <CreditCard className="h-4 w-4" /> Billing & packages
           </ClientNameLink>
         </DropdownMenuItem>
-        {(r.payment_state === "not_set_up" || r.payment_state === "pending" || isExempt) && (
+        {!memberAccount && (r.payment_state === "not_set_up" || r.payment_state === "pending" || isExempt) && (
           <DropdownMenuItem onSelect={() => void setPaymentExempt(!isExempt)}>
             <CreditCard className="h-4 w-4" />
             {isExempt ? "Require payment again" : "Mark: no payment needed"}
@@ -201,6 +206,7 @@ export function ClientMoreMenu({
             <ArrowRightLeft className="h-4 w-4" /> Manage membership &amp; services
           </DropdownMenuItem>
         )}
+        {extraItems}
         {onArchive && (
           <>
             <DropdownMenuSeparator />
