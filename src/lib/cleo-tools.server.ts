@@ -1,3 +1,4 @@
+import { consentedExternalRecoveryContext } from "@/lib/activity/context.server";
 /**
  * Cleo's lookups: the tools Cleo calls mid-answer to read a client's file,
  * training log, body weight, records, program, check-ins, nutrition, coach
@@ -401,7 +402,7 @@ export function cleoReadTools(ctx: ToolCtx) {
 
     training_log: tool({
       description:
-        "What a client actually lifted: logged sets (load as entered, reps, RPE/RIR, bar speed in m/s when a device or the set's video measured it (≈ = estimate), warm-ups marked) grouped by training day, with the top set's estimated 1RM. Pass `exercise` (e.g. 'high bar squat') to see only that lift, over a longer range for progress questions.",
+        "What a client actually lifted: logged sets (load as entered, reps, RPE/RIR, bar speed in m/s when a device or the set's video measured it (≈ = estimate), warm-ups marked) grouped by training day, with the top set's estimated 1RM. Pass `exercise` (e.g. 'high bar squat') to see only that lift, over a longer range for progress questions. Includes recent activity and symptom context for interpreting performance.",
       inputSchema: z.object({
         client_id: clientId,
         days: z.number().int().min(1).max(365).default(21).describe("How far back. Use 60-180 for progress on one lift."),
@@ -410,7 +411,7 @@ export function cleoReadTools(ctx: ToolCtx) {
       execute: safe("the training log", async ({ client_id, days, exercise }) => {
         const c = await clientRow(db, client_id);
         const since = new Date(Date.now() - days * DAY).toISOString();
-        const [res, comps] = await Promise.all([
+        const [res, comps, recoveryContext] = await Promise.all([
           db
             .from("pl_row_results")
             .select("*, pl_exercise_rows!inner(day_id, sort_order, exercise_name_override, exercises(name))")
@@ -420,6 +421,7 @@ export function cleoReadTools(ctx: ToolCtx) {
             .order("completed_at", { ascending: false })
             .limit(2000),
           db.from("pl_day_completions").select("*").eq("client_id", client_id).gte("completed_at", since).order("completed_at", { ascending: false }).limit(60),
+          consentedExternalRecoveryContext(db, client_id, dayIn(new Date().toISOString(), c.timezone ?? tz), Math.min(days, 42)).catch(() => ""),
         ]);
         const raw = rows<any>(res as any, "logged sets");
         const named = raw.map((r) => ({ r, name: text(r.pl_exercise_rows?.exercises?.name) ?? text(r.pl_exercise_rows?.exercise_name_override) ?? "Exercise" }));
@@ -455,7 +457,7 @@ export function cleoReadTools(ctx: ToolCtx) {
         if (!sets.length) {
           const what = exercise ? `no logged sets matching "${exercise}"` : "no logged sets";
           const names = [...new Set(named.map((x) => x.name))].slice(0, 30);
-          return `${clientName(c)} has ${what} in the last ${days} days.${exercise && names.length ? ` Exercises they did log: ${names.join(", ")}.` : ""}`;
+          return `${clientName(c)} has ${what} in the last ${days} days.${exercise && names.length ? ` Exercises they did log: ${names.join(", ")}.` : ""}${recoveryContext ? "\n" + recoveryContext : ""}`;
         }
         const sessions = groupSessions(sets, tz).slice(0, exercise ? 40 : 14);
         const notes = rows<any>(comps as any, "sessions")
@@ -466,6 +468,7 @@ export function cleoReadTools(ctx: ToolCtx) {
           `${clientName(c)} | loads as they entered them; e1RM in ${liftUnit(c)} from hard sets only (RPE 7+, 10 reps or fewer; "at least" is a lighter set's floor, never a max; the strength lookup is the athlete's estimate) | last ${days} days${exercise ? ` | matching "${exercise}"` : ""}`,
           formatSessions(sessions, liftUnit(c)),
           ...(notes.length ? ["Session ratings and notes:", ...notes] : []),
+          ...(recoveryContext ? [recoveryContext] : []),
         ].join("\n");
       }),
     }),
@@ -639,14 +642,16 @@ export function cleoReadTools(ctx: ToolCtx) {
         const c = await clientRow(db, client_id);
         const from = new Date(Date.parse(`${today}T00:00:00Z`) - 7 * DAY).toISOString().slice(0, 10);
         const to = new Date(Date.parse(`${today}T00:00:00Z`) + 14 * DAY).toISOString().slice(0, 10);
-        const [blocksRes, sched] = await Promise.all([
+        const [blocksRes, sched, recoveryContext] = await Promise.all([
           db.from("pl_blocks").select("*").eq("client_id", client_id).order("start_date", { ascending: false }).limit(30),
           // The schedule the app shows: schedule entries, and workouts dated on the program itself (most of them).
           loadDatedWorkouts(db, { clientIds: [client_id], from: date && date < from ? date : from, to: date && date > to ? date : to }),
+          consentedExternalRecoveryContext(db, client_id, dayIn(new Date().toISOString(), c.timezone ?? tz)).catch(() => ""),
         ]);
         const blocks = filterPrimaryProgramBlocks(rows<any>(blocksRes as any, "blocks")).filter((b) => !b.archived);
         const current = blocks.find((b) => b.status === "Active" && (!b.start_date || b.start_date <= today) && (!b.end_date || b.end_date >= today)) ?? blocks.find((b) => b.status === "Active");
         const lines = [`${clientName(c)} program:`];
+        if (recoveryContext) lines.push(recoveryContext);
         if (!blocks.length) lines.push("- no program blocks");
         for (const b of [current, ...blocks.filter((b) => b !== current)].filter(Boolean).slice(0, 8)) {
           lines.push(`- ${b === current ? "CURRENT " : ""}${b.name ?? "Block"} | block id ${b.id} | ${b.status ?? "?"} | ${b.client_visible ? "published" : "HIDDEN from client"} | ${b.start_date ?? "?"} to ${b.end_date ?? "?"} | ${b.weeks ?? "?"} weeks`);
@@ -721,17 +726,19 @@ export function cleoReadTools(ctx: ToolCtx) {
       })
     }),
     check_ins: tool({
-      description: "A client's recent weekly check-ins and form submissions with their answers, workout feedback with pain flags, and what's still waiting for review.",
+      description: "A client's recent weekly check-ins and form submissions with their answers, workout feedback with pain flags, external activity and standalone symptom reports, and what's still waiting for review.",
       inputSchema: z.object({ client_id: clientId, limit: z.number().int().min(1).max(8).default(3) }),
       execute: safe("check-ins", async ({ client_id, limit }) => {
         const c = await clientRow(db, client_id);
-        const [weekly, forms, reviews, feedback] = await Promise.all([
+        const [weekly, forms, reviews, feedback, recoveryContext] = await Promise.all([
           db.from("messenger_checkins").select("*").eq("client_id", client_id).not("submitted_at", "is", null).order("submitted_at", { ascending: false }).limit(limit),
           db.from("nf_submissions").select("id,form_id,submitted_at,status,form:form_id(title,settings)").eq("client_id", client_id).not("submitted_at", "is", null).neq("status", "in_progress").order("submitted_at", { ascending: false }).limit(limit),
           db.from("submission_reviews").select("*").eq("client_id", client_id).in("review_status", ["submitted", "processing", "needs_review", "draft_ready", "coach_editing"]).limit(10),
           db.from("pl_workout_feedback").select("*").eq("client_id", client_id).order("created_at", { ascending: false }).limit(10),
+          consentedExternalRecoveryContext(db, client_id, dayIn(new Date().toISOString(), c.timezone ?? tz)).catch(() => ""),
         ]);
         const lines = [`${clientName(c)} check-ins:`];
+        if (recoveryContext) lines.push(recoveryContext);
         for (const w of rows<any>(weekly as any, "weekly check-ins")) {
           lines.push(`Weekly check-in ${dayIn(w.submitted_at, tz)}${w.reviewed_at ? " (reviewed)" : " (NOT reviewed)"}:`);
           for (const [k, v] of Object.entries(w.answers ?? {})) lines.push(`  ${k.replace(/_/g, " ")}: ${answerText(v)}`);

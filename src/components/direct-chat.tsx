@@ -34,7 +34,7 @@ export const REQUEST_CAP = 3;
  *     whether they haven't opened it or quietly deleted it.
  *   - a chat: like any other, with Hide Alerts / Block / Report in the menu.
  */
-export function DirectChatView({ thread, onBack, staffClientId }: { thread: DirectThread; onBack: () => void; staffClientId?: string }) {
+export function DirectChatView({ thread, onBack, staffClientId, senderLabel }: { thread: DirectThread; onBack: () => void; staffClientId?: string; senderLabel?: string }) {
   const { user } = useAuth();
   const respond = useRespondToChat();
   const [confirm, setConfirm] = useState<RequestAction | null>(null);
@@ -83,6 +83,7 @@ export function DirectChatView({ thread, onBack, staffClientId }: { thread: Dire
         <UserAvatar src={thread.other.avatar_url} name={name} size={36} expandable={false} />
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-bold">{name}</div>
+          {senderLabel && <div className="truncate text-[11px] text-muted-foreground" title={senderLabel}>{senderLabel}</div>}
           {!active && (
             <div className="truncate text-[11px] text-muted-foreground">{thread.incoming ? "Message request" : "Request sent"}</div>
           )}

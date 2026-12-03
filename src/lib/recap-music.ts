@@ -11,10 +11,6 @@
 
 import { holdBackgroundMusic } from "@/lib/music-hold";
 
-const BPM = 78;
-const BEAT = 60 / BPM;
-const BAR = BEAT * 4;
-
 // MIDI note numbers.
 const CHORDS: number[][] = [
   [53, 57, 60, 64, 67], // Fmaj9
@@ -41,10 +37,12 @@ export type RecapMusic = {
   sfx: (name: RecapSfx, opts?: { pitch?: number; gain?: number; dur?: number }) => void;
   setMuted: (m: boolean) => void;
   duck: (on: boolean) => void;
-  stop: () => void;
+  stop: (immediate?: boolean) => void;
 };
 
-export function createRecapMusic(volume = 0.32): RecapMusic | null {
+export function createRecapMusic(volume = 0.32, bpm = 78): RecapMusic | null {
+  const BEAT = 60 / bpm;
+  const BAR = BEAT * 4;
   if (typeof window === "undefined") return null;
   const Ctx = (window as any).AudioContext || (window as any).webkitAudioContext;
   if (!Ctx) return null;
@@ -215,7 +213,8 @@ export function createRecapMusic(volume = 0.32): RecapMusic | null {
   }
 
   function pump() {
-    if (!ctx || stopped) return;
+    if (!ctx || stopped || muted) return;
+    if (nextBar < ctx.currentTime) nextBar = ctx.currentTime + 0.05;
     while (nextBar < ctx.currentTime + 1.2) {
       scheduleBar(nextBar, barIndex++);
       nextBar += BAR;
@@ -308,10 +307,9 @@ export function createRecapMusic(volume = 0.32): RecapMusic | null {
       try {
         if (!ctx) setup();
         if (ctx!.state !== "running") await ctx!.resume();
-        if (ctx!.state !== "running") return false;
+        if (stopped || ctx!.state !== "running") return false;
+        if (!muted) releaseHold ??= holdBackgroundMusic();
         if (timer == null) {
-          // the Rankings theme steps aside while the recap plays its own
-          releaseHold ??= holdBackgroundMusic();
           nextBar = ctx!.currentTime + 0.1;
           pump();
           timer = window.setInterval(pump, 250);
@@ -324,11 +322,16 @@ export function createRecapMusic(volume = 0.32): RecapMusic | null {
     },
     setMuted(m) {
       muted = m;
-      ramp(target(), 0.4);
+      if (m) {
+        releaseHold?.();
+        releaseHold = null;
+      } else if (timer != null) releaseHold ??= holdBackgroundMusic();
+      ramp(target(), 0.12);
       if (fx && ctx) fx.gain.setTargetAtTime(m ? 0 : 0.55, ctx.currentTime, 0.05);
     },
     duck(on) { ducked = on; ramp(target(), 0.5); },
-    stop() {
+    stop(immediate = false) {
+      if (stopped) return;
       stopped = true;
       releaseHold?.();
       releaseHold = null;
@@ -336,8 +339,15 @@ export function createRecapMusic(volume = 0.32): RecapMusic | null {
       timer = null;
       const c = ctx;
       if (!c) return;
-      ramp(0, 0.8);
-      window.setTimeout(() => { try { crackle?.stop(); } catch {} void c.close().catch(() => {}); }, 900);
+      const close = () => {
+        try { crackle?.stop(); } catch {}
+        void c.close().catch(() => {});
+      };
+      if (immediate) close();
+      else {
+        ramp(0, 0.8);
+        window.setTimeout(close, 900);
+      }
     },
   };
 }

@@ -114,7 +114,7 @@ describe("cardio is done when it suits them: before, during, after or later that
     expect(day).toContain(".filter((r: any) => !r?.skipped && !isPlanCardioRow(r))");
     // Finish's required sets leave the plan's cardio out (the shared reading the re-sync uses too)
     expect(day).toContain("requiredRowsFromExerciseRows(rows as any[])");
-    expect(readFileSync("src/lib/workout-completeness.ts", "utf8")).toContain(".filter((r) => !r?.cardio_target_id)");
+    expect(readFileSync("src/lib/workout-completeness.ts", "utf8")).toContain(".filter((r) => !r?.cardio_target_id && !r.is_optional)");
   });
 
   it("shows one optional cardio reminder beside Done, only on the immediate completion recap", () => {

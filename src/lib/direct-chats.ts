@@ -139,10 +139,12 @@ export function useRespondToChat() {
 export function useStartDirect() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ userId, body, staffClientId }: { userId: string; body: string; staffClientId?: string }) => {
-      const { data, error } = staffClientId
-        ? await db.rpc("chat_staff_direct_start", { _client_id: staffClientId, _body: body })
-        : await db.rpc("chat_direct_start", { _user_id: userId, _body: body });
+    mutationFn: async ({ userId, body, staffClientId, adminRecipient }: { userId: string; body: string; staffClientId?: string; adminRecipient?: boolean }) => {
+      const { data, error } = adminRecipient
+        ? await db.rpc("chat_staff_direct_start", { _client_id: null, _body: body, _user_id: userId })
+        : staffClientId
+          ? await db.rpc("chat_staff_direct_start", { _client_id: staffClientId, _body: body })
+          : await db.rpc("chat_direct_start", { _user_id: userId, _body: body });
       if (error) throw new Error(friendlyError(error.message));
       return data as { group_id: string; message_id: string; status: "request" | "active" };
     },

@@ -44,7 +44,7 @@ import { SCREEN_ZONES } from "@/lib/photo-frame";
  */
 export type ShareFormat = "feed" | "story" | "full";
 export type ShareTemplate =
-  | "pr" | "photo" | "stats" | "sticker" | "volume" | "receipt" | "streak" | "progress"
+  | "pr" | "photo" | "stats" | "recap" | "sticker" | "volume" | "receipt" | "streak" | "progress"
   | "lockin" | "lockclock" | "lockplan"
   | "mealprep" | "onplan" | "fuel" | "highday" | "cheat"
   | "plain";
@@ -69,6 +69,7 @@ export const TEMPLATE_LABEL: Record<ShareTemplate, string> = {
   pr: "PR",
   photo: "Photo",
   stats: "Stats",
+  recap: "Workout recap",
   sticker: "Sticker",
   volume: "Volume",
   receipt: "Receipt",
@@ -397,6 +398,7 @@ export function paintShareCard(canvas: HTMLCanvasElement, d: ShareCardData, logo
   if (d.template === "pr") drawPr(ctx, d, logo, L);
   else if (d.template === "photo") drawPhoto(ctx, d, logo, L);
   else if (d.template === "stats") drawStats(ctx, d, logo, L);
+  else if (d.template === "recap") drawStats(ctx, { ...d, exercises: d.exercises.slice(0, 2) }, logo, L);
   else if (d.template === "lockin") drawLockIn(ctx, d, logo, L);
   else if (d.template === "lockclock") drawLockClock(ctx, d, logo, L);
   else if (d.template === "lockplan") drawLockPlan(ctx, d, logo, L);

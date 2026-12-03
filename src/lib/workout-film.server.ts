@@ -27,6 +27,7 @@ export type FilmPostResult = {
   clips: number;
   /** Clips left out (too long or too big for a workout post, or past ten). */
   skipped: number;
+  pendingCopies?: boolean;
 };
 
 const SRC_BUCKET = "message-attachments";
@@ -137,7 +138,7 @@ export async function buildWorkoutFilm(
         waiting.map((v) => admin.rpc("set_video_feed_job_queue", { _id: v.id, _force: !data.auto }).then(() => undefined, () => undefined)),
       );
     }
-    if (!picked.length) return { status: "no_clips", clips: 0, skipped };
+    if (!picked.length) return { status: "no_clips", clips: 0, skipped, pendingCopies: waiting.length > 0 };
 
     // The session's post as it is now (never its lock-in).
     const { data: post } = await admin
@@ -153,7 +154,7 @@ export async function buildWorkoutFilm(
     }
     const wanted = picked.map((v) => filmPaths(userId, comp.id, v.id, v.src).path);
     if (post && !post.auto_shared && !post.archived_at && crewVisible(post.visibility) && filmUpToDate(post.film, wanted)) {
-      return { status: "up_to_date", postId: post.id, clips: wanted.length, skipped };
+      return { status: "up_to_date", postId: post.id, clips: wanted.length, skipped, pendingCopies: waiting.length > 0 };
     }
 
     // Copy each clip (and its poster) into their community folder, recorded as checked.
@@ -273,5 +274,5 @@ export async function buildWorkoutFilm(
       if (error) throw new Error(error.message || "Couldn't post your film. Try again.");
       postId = made.id;
     }
-    return { status: "posted", postId, clips: filmOnPost.length, skipped: skipped + (film.length - filmOnPost.length) };
+    return { status: "posted", postId, clips: filmOnPost.length, skipped: skipped + (film.length - filmOnPost.length), pendingCopies: waiting.length > 0 };
 }

@@ -9,11 +9,15 @@
  * muscle counts (half a set by default) is a small settings menu, remembered
  * on the device.
  */
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, RotateCcw, SlidersHorizontal, X, History, Maximize2, Minimize2, PersonStanding, Rotate3D, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { RECOVERY_COLORS, RECOVERY_STATES, RECOVERY_WORDS, WORKLOAD_LEVELS } from "@/lib/analytics/body-palette";
-import { InjuryDetail, InjuryArchive } from "@/components/analytics/injury-detail";
+import { lazyWithRetry } from "@/lib/lazy-chunk";
+import { MuscleActivityContributions } from "@/components/analytics/muscle-activity-contributions";
+
+const InjuryDetail = lazyWithRetry(() => import("@/components/analytics/injury-detail").then((m) => ({ default: m.InjuryDetail })));
+const InjuryArchive = lazyWithRetry(() => import("@/components/analytics/injury-detail").then((m) => ({ default: m.InjuryArchive })));
 import type { TodayRecovery, PainFlag } from "@/lib/analytics/today-recovery";
 import { classLabel } from "@/lib/pain/symptoms";
 import type { FineMuscle, LoadSet } from "@/lib/analytics/training-load";
@@ -292,7 +296,7 @@ export function MuscleMap({
         </SheetContent></Sheet>
         <Sheet open={historyOpen} onOpenChange={setHistoryOpen}><SheetContent side="bottom" swipeToClose className="max-h-[85dvh] overflow-y-auto rounded-t-2xl p-5" data-analytics-recovery-reports>
           <SheetTitle>Body report history</SheetTitle><SheetDescription>Past reports are not confirmation of current symptoms.</SheetDescription>
-          {regionalClientId&&<InjuryArchive clientId={regionalClientId} inline onPick={r=>{setHistoryOpen(false);setSymptomsOnly(true);recoveryMap.onToggle(true);openReport([r]);}}/>}
+          {regionalClientId&&historyOpen&&<Suspense fallback={<p role="status">Loading history…</p>}><InjuryArchive clientId={regionalClientId} inline onPick={r=>{setHistoryOpen(false);setSymptomsOnly(true);recoveryMap.onToggle(true);openReport([r]);}}/></Suspense>}
         </SheetContent></Sheet>
       </>}
       {!recoveryMap && recoverySummary}
@@ -363,12 +367,12 @@ export function MuscleMap({
           <SheetTitle className="sr-only">{picked??"Reported symptoms"}</SheetTitle><SheetDescription className="sr-only">{recovering?"Recent recovery and reported symptoms":"Training details for the selected muscle"}</SheetDescription>
           {recovering?<div className="space-y-3 p-5" data-analytics-recovery-muscle>
             <div className="flex items-center justify-between"><h3 className="text-lg font-semibold">{selectedReports.length?"Report details":picked??"Reported symptoms"}</h3><button type="button" className="h-11 w-11" aria-label="Close recovery detail" onClick={()=>setSheetOpen(false)}><X className="mx-auto h-4 w-4"/></button></div>
-            {symptomMode&&!selectedReports.length&&!reports.some(r=>picked&&r.muscles.includes(picked))&&<p className="text-sm text-muted-foreground">No recent symptom report linked to this region.</p>}{recoveryMap?.loading?<p>Loading recovery…</p>:recoveryMuscle&&<><p className="text-sm font-medium">{RECOVERY_LABEL[recoveryMuscle.state]}</p><div className="grid grid-cols-2 gap-3"><Stat label="Last trained" value={recoveryMuscle.lastTrained??"No recent log"}/><Stat label="Sets in last 3 days" value={fmtSets(recoveryMuscle.sets72h)}/></div>{recoveryMuscle.mainExercise&&<p className="text-sm text-muted-foreground">Main contributing exercise: {recoveryMuscle.mainExercise}</p>}</>}
+            {symptomMode&&!selectedReports.length&&!reports.some(r=>picked&&r.muscles.includes(picked))&&<p className="text-sm text-muted-foreground">No recent symptom report linked to this region.</p>}{recoveryMap?.loading?<p>Loading recovery…</p>:recoveryMuscle&&<><p className="text-sm font-medium">{RECOVERY_LABEL[recoveryMuscle.state]}</p><div className="grid grid-cols-2 gap-3"><Stat label="Last trained" value={recoveryMuscle.lastTrained??"No recent log"}/><Stat label="Sets in last 3 days" value={fmtSets(recoveryMuscle.sets72h)}/></div>{recoveryMuscle.mainExercise&&<p className="text-sm text-muted-foreground">Main contributing exercise: {recoveryMuscle.mainExercise}</p>}<MuscleActivityContributions muscle={recoveryMuscle}/></>}
             {selectedReports.length>0?<>
               {selectedReports.length>1&&<label className="block text-xs text-muted-foreground">Reported area<select className="mt-1 block min-h-11 w-full rounded-lg border bg-background px-2 text-sm text-foreground" value={selectedReportIndex} onChange={e=>setSelectedReportIndex(Number(e.target.value))}>{selectedReports.map((r,i)=><option key={r.reportId??i} value={i}>{r.label}</option>)}</select></label>}
-              <InjuryDetail key={selectedReports[selectedReportIndex]?.reportId??selectedReportIndex} report={selectedReports[selectedReportIndex]??selectedReports[0]} clientId={regionalClientId}/>
+              <Suspense fallback={<p role="status">Loading report…</p>}><InjuryDetail key={selectedReports[selectedReportIndex]?.reportId??selectedReportIndex} report={selectedReports[selectedReportIndex]??selectedReports[0]} clientId={regionalClientId}/></Suspense>
             </>:reports.filter(r=>picked&&r.muscles.includes(picked)).map((r,i)=><button type="button" key={r.label+r.day+i} onClick={()=>openReport([r])} className="flex min-h-12 w-full items-center justify-between border-t py-2 text-left"><span><span className="block font-medium">{r.label}</span><span className="text-sm text-muted-foreground">{classLabel(r.cls)} · {r.day}</span></span><span>›</span></button>)}
-            <p className="text-xs text-muted-foreground">{!symptomMode&&"Today’s fatigue is estimated from recent training. "}Past symptoms are reports, not confirmation of current pain or a diagnosis.</p>
+            <p className="text-xs text-muted-foreground">{!symptomMode&&"Today’s fatigue is estimated from recent training and activity. "}Past symptoms are reports, not confirmation of current pain or a diagnosis.</p>
           </div>:compact&&pickedRow?<div className="space-y-3 p-5"><div className="flex items-center justify-between"><h3 className="text-lg font-semibold">{pickedRow.muscle}</h3><button type="button" className="h-11 w-11" aria-label="Close muscle detail" onClick={()=>setSheetOpen(false)}><X className="mx-auto h-4 w-4"/></button></div><p className="text-xs text-muted-foreground">Last 7 days · logged working sets</p><div className="grid grid-cols-2 gap-3"><Stat label="Credited sets" value={fmtSets(pickedRow.period.total)}/><Stat label="Days trained" value={String(pickedRow.period.days)}/></div><div className="grid grid-cols-2 gap-3"><Stat label="Direct sets" value={pickedRow.period.direct}/><Stat label="Supporting sets" value={pickedRow.period.supporting}/>{pickedRow.averageRpe!=null&&<Stat label="Average RPE" value={pickedRow.averageRpe.toFixed(1)}/>}</div>{pickedRow.period.before&&<p className="text-sm text-muted-foreground">{periodChangeWords(pickedRow.period,shortRange(pickedRow.period.before.start,pickedRow.period.before.end))}</p>}{pickedRow.exercises.length>0&&<details><summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">Exercises</summary>{pickedRow.exercises.map(e=><p className="py-1 text-sm" key={e.name}>{e.name}</p>)}</details>}</div>:pickedRow&&<MuscleDetail row={pickedRow} mode={mode} coached={coached} credit={credit} enough={read.enoughData} onExercise={onExercise?(name)=>{setSheetOpen(false);onExercise(name)}:undefined} onClear={()=>setSheetOpen(false)} bare/>}
         </SheetContent>
       </Sheet>

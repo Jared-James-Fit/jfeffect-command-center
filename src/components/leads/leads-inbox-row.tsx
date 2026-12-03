@@ -13,7 +13,7 @@ export function LeadsInboxRow() {
   const navigate = useNavigate();
   const { leads, waiting, enabled } = useLeads();
   if (!enabled || leads.length === 0) return null;
-  const latest = waiting[0] ?? leads[0];
+  const latest = waiting.find((lead) => leadNeeds(lead.app) === "follow_up") ?? waiting[0] ?? leads[0];
   const needs = leadNeeds(latest.app);
   const preview =
     needs === "follow_up"
@@ -22,6 +22,8 @@ export function LeadsInboxRow() {
   return (
     <ChatListRow
       data-leads-row
+      data-workspace-row
+      data-workspace-urgent={needs === "follow_up" || undefined}
       avatar={
         <span className="flex shrink-0 items-center justify-center rounded-full bg-muted text-foreground" style={{ width: CHAT_ROW_AVATAR, height: CHAT_ROW_AVATAR }}>
           <UserPlus className="h-6 w-6" />

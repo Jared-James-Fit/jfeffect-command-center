@@ -187,6 +187,7 @@ describe("member directory reuses the client row", () => {
     expect(fn).toContain("assertAdminView(context as any)");
     expect(fn).toContain('db.from("pl_blocks")');
     expect(fn).toContain('db.from("submission_reviews")');
-    expect(read("src/components/clients/quick-actions.tsx")).toContain('!memberAccount && (r.payment_state');
+    expect(read("src/components/clients/quick-actions.tsx")).not.toContain("No payment needed");
+    expect(read("src/route-pages/_authenticated/admin/clients.$id.tsx")).toContain("No payment needed");
   });
 });

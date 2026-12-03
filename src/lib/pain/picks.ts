@@ -167,11 +167,11 @@ export function firstGap(picks: PainPick[]): { uid: string; gap: PickGap } | nul
 }
 
 /** Editing a review: its saved places. */
-export function picksFromEntries(entries: PainEntry[], feedbackId: string): PainPick[] {
+export function picksFromEntries(entries: PainEntry[], feedbackId?: string): PainPick[] {
   return entries
-    .filter((e) => e.stored && e.feedbackId === feedbackId)
+    .filter((e) => e.stored && (feedbackId === undefined || e.feedbackId === feedbackId))
     .map((e) => ({
-      uid: uid(),
+      uid: feedbackId === undefined ? e.id : uid(),
       region: e.region,
       side: e.side,
       site: e.site,

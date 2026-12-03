@@ -105,7 +105,7 @@ export function buildWorkoutTakeaways(
   else if (prs.length > 1) out.push(`🏆 ${prs.length} new ATPRs today — led by ${formatPR(prs[0])}.`);
 
   if (summary.completionPct >= 100 && summary.prescribedSets > 0) {
-    out.push(`✅ Every prescribed set completed (${summary.completedSets}/${summary.prescribedSets}).`);
+    out.push(`✅ Every prescribed set completed (${summary.creditedSets ?? summary.completedSets}/${summary.prescribedSets}).`);
   } else if (summary.completionPct >= 80) {
     out.push(`✅ ${summary.completionPct}% of the plan completed — the important work got done.`);
   }

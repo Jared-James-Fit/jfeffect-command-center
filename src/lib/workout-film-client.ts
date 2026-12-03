@@ -23,6 +23,19 @@ export { useFilmAutoPost, useSetFilmAutoPost } from "@/lib/workout-film-pref";
 /** Posts already asked for in this app open (one automatic try per film state, whichever screen asks). */
 const autoTried = new Set<string>();
 const inFlight = new Map<string, Promise<FilmPostResult>>();
+
+export function requestWorkoutFilm(
+  completionId: string,
+  auto: boolean,
+  request: (options: { data: { completionId: string; auto: boolean } }) => Promise<FilmPostResult> = postWorkoutFilmFn,
+) {
+  const key = `${completionId}:${auto ? "auto" : "now"}`;
+  const active = inFlight.get(key);
+  if (active) return active;
+  const pending = request({ data: { completionId, auto } }).finally(() => inFlight.delete(key));
+  inFlight.set(key, pending);
+  return pending;
+}
 /** Films that already asked the phone for their missing copies in this app open. */
 const copyAsked = new Set<string>();
 /** While a clip waits on its copy, how often the film reads its clips again (on screen only). */
@@ -121,16 +134,10 @@ export function useWorkoutFilm(completionId: string | null | undefined, dayId: s
   const post_ = useCallback(
     async (auto: boolean): Promise<FilmPostResult | null> => {
       if (!on || !completionId) return null;
-      const key = `${completionId}:${auto ? "auto" : "now"}`;
-      let p = inFlight.get(key);
-      if (!p) {
-        p = post$({ data: { completionId, auto } });
-        inFlight.set(key, p);
-      }
       setPosting(true);
       setError(null);
       try {
-        const res = await p;
+        const res = await requestWorkoutFilm(completionId, auto, post$);
         if (res.status === "posted") {
           invalidateCommunity(qc);
           await qc.invalidateQueries({ queryKey: ["community-my-post", completionId] });
@@ -140,7 +147,6 @@ export function useWorkoutFilm(completionId: string | null | undefined, dayId: s
         setError(e?.message ?? "Couldn't post your film. Try again.");
         return null;
       } finally {
-        inFlight.delete(key);
         setPosting(false);
       }
     },

@@ -30,6 +30,9 @@ export type FilmSlide = {
 /** Slides on a post at most (Instagram's ten). */
 export const FILM_MAX_SLIDES = 10;
 /** A workout post's clip can run 90 s (VIDEO_LIMITS.workout) and weigh 50 MB (the database's guard). */
+/** Give the athlete time to choose their audience in the workout review. */
+export const FILM_REVIEW_WAIT_MS = 15 * 60_000;
+
 export const FILM_CLIP_MAX_S = 90;
 export const FILM_CLIP_MAX_BYTES = 50 * 1024 * 1024;
 /** Seconds a clip may run over (container rounding), as the server's check allows. */

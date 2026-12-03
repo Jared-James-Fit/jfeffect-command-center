@@ -12,6 +12,7 @@ import { feedback } from "@/lib/feedback";
 const ICON: Record<ShareTemplate, LucideIcon> = {
   pr: Trophy,
   photo: ImageIcon,
+  recap: ReceiptText,
   stats: BarChart3,
   sticker: Sticker,
   volume: Dumbbell,

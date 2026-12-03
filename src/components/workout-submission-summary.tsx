@@ -1,9 +1,11 @@
 import { NewAchievementReveal } from "@/components/portal/new-achievement-reveal";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { importWithRetry } from "@/lib/chunk-import";
+import type { LeagueBefore, WorkoutFinishStory as FinishStory } from "@/components/workout-day/workout-finish-story";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Trophy, CheckCircle2, ChevronDown, ChevronLeft, Heart, X, CircleX, Medal, Share2, Download, Info, Pencil } from "lucide-react";
+import { Trophy, CheckCircle2, ChevronDown, ChevronLeft, Heart, X, CircleX, Medal, Share2, Download, Info, Pencil, Play } from "lucide-react";
 import { toast } from "sonner";
 import { StudioShell } from "@/components/community/studio-chunks";
 import { explainWorkoutScore, type WorkoutSummary } from "@/lib/workout-summary";
@@ -23,7 +25,7 @@ import { dualTotal, recordedLoad } from "@/lib/dual-weight";
 import { SCOPE_LABEL, repRecordLabel, tonnageRecordLabel, topScope, weightRecordLabel } from "@/lib/training-records";
 import { drawWorkoutStory, type StoryRecord } from "@/lib/workout-story-card";
 import { NewRecordsSection } from "@/components/records/training-records";
-import { headlineFromRecords } from "@/lib/community";
+import { headlineFromRecords, progressVsLast } from "@/lib/community";
 import { RecapFilmLine, RecapShare, RecapShareStatus, useRecapShare } from "@/components/community/recap-post";
 import { SaveVideosInline, useEligibleSetVideoSaves } from "@/components/workout-day/set-video-phone-copy";
 import { useWorkoutFilm, type WorkoutFilm } from "@/lib/workout-film-client";
@@ -89,9 +91,26 @@ type Props = {
    * finish is celebrated once, never replayed from history.
    */
   celebrate?: boolean;
+  storyViewer?: string | null;
+  storyOpen?: boolean;
+  onStoryChange?: (open: boolean) => void;
+  leagueBefore?: LeagueBefore | null;
+  offline?: boolean;
+  onAskCleo?: () => void;
 };
 
-export function WorkoutSubmissionSummary({ open, onOpenChange, summary, workoutTitle, durationMin, workoutDate, sessionRating, sessionRpe, pain, prs, records, points, athleteName, displayUnit = "lb", setUnit, cardio, onLogCardio, completionId, dayId, onClose, onEdit, celebrate = false }: Props) {
+export function WorkoutSubmissionSummary({ open: recapOpen, onOpenChange, summary, workoutTitle, durationMin, workoutDate, sessionRating, sessionRpe, pain, prs, records, points, athleteName, displayUnit = "lb", setUnit, cardio, onLogCardio, completionId, dayId, onClose, onEdit, celebrate = false, storyViewer, storyOpen = false, onStoryChange, leagueBefore, offline, onAskCleo }: Props) {
+  const open = recapOpen && !storyOpen;
+  const showingStory = recapOpen && storyOpen && !!storyViewer;
+  const [Story, setStory] = useState<ComponentType<React.ComponentProps<typeof FinishStory>> | null>(null);
+  useEffect(() => {
+    if (!showingStory || Story) return;
+    let current = true;
+    void importWithRetry(() => import("@/components/workout-day/workout-finish-story"))
+      .then(({ WorkoutFinishStory }) => { if (current) setStory(() => WorkoutFinishStory); })
+      .catch(() => { if (current) onStoryChange?.(false); });
+    return () => { current = false; };
+  }, [showingStory, Story, onStoryChange]);
   // Client workouts use the scope-aware server records; the legacy session PR
   // list only remains for surfaces without them (memberships).
   const usesRecords = records !== undefined;
@@ -100,7 +119,7 @@ export function WorkoutSubmissionSummary({ open, onOpenChange, summary, workoutT
   // The PR this workout leads with (headlinePr: an all-time PR at 10 reps or fewer on the session's
   // main lift, or on a barbell squat / bench / deadlift). Only it gets the trophy, the PR headline and
   // the full sting; every other record is still listed under New records, just not shouted.
-  const { data: shareStats } = useCompletionPreview(completionId ?? null, open && !!completionId);
+  const { data: shareStats } = useCompletionPreview(completionId ?? null, recapOpen && !!completionId);
   const lead = usesRecords ? headlineFromRecords(records, shareStats?.top_lift?.exercise_name ?? null) : null;
   const bigMoment = usesRecords ? !!lead : prList.length > 0;
   const [revealStage, setRevealStage] = useState(0);
@@ -108,6 +127,7 @@ export function WorkoutSubmissionSummary({ open, onOpenChange, summary, workoutT
   const [sharing, setSharing] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [shareMounted, setShareMounted] = useState(false);
+  const [shareRecapLook, setShareRecapLook] = useState(false);
   // fetched while this build is still the live one (a session can outlast a publish), so Share opens
   useEffect(() => {
     if (!open) return;
@@ -249,7 +269,7 @@ export function WorkoutSubmissionSummary({ open, onOpenChange, summary, workoutT
     const ton = records && records.tonnage_kg > 0 ? dualTotal(records.tonnage_kg, displayUnit) : null;
     const tonnage = ton ? ton.primary : summary.totalLifted > 0 ? summary.totalLiftedFmt : null;
     const stats = [
-      { label: "Sets", value: `${summary.completedSets}/${summary.prescribedSets}` },
+      { label: "Sets", value: summary.prescribedSets > 0 ? `${summary.creditedSets ?? summary.completedSets}/${summary.prescribedSets}` : String(summary.completedSets) },
       ...(tonnage ? [{ label: "Tonnage", value: tonnage, sub: ton?.secondary ?? null }] : []),
       ...(durationMin && durationMin > 0 ? [{ label: "Minutes", value: String(Math.round(durationMin)) }] : []),
     ];
@@ -277,10 +297,10 @@ export function WorkoutSubmissionSummary({ open, onOpenChange, summary, workoutT
   };
 
   // ---- the screen's words and numbers (completion-screen.ts): achievement, then performance ----
-  const film = useWorkoutFilm(completionId ?? null, dayId ?? null);
+  const film = useWorkoutFilm(completionId ?? null, dayId ?? null, { auto: false });
   const message = completionMessage({
     headlinePr: bigMoment,
-    completedSets: summary.completedSets,
+    completedSets: summary.creditedSets ?? summary.completedSets,
     prescribedSets: summary.prescribedSets,
     score: summary.score,
     planLines: summary.plan?.lines ?? null,
@@ -294,7 +314,7 @@ export function WorkoutSubmissionSummary({ open, onOpenChange, summary, workoutT
   const volume = records && records.tonnage_kg > 0 ? dualTotal(records.tonnage_kg, displayUnit).primary : summary.totalLifted > 0 ? summary.totalLiftedFmt : null;
   const stats = completionStats({
     durationMin,
-    completedSets: summary.completedSets,
+    completedSets: summary.prescribedSets > 0 ? summary.creditedSets ?? summary.completedSets : summary.completedSets,
     prescribedSets: summary.prescribedSets,
     filmed: completionId ? film.clips + film.uploading : 0,
     volume,
@@ -304,7 +324,25 @@ export function WorkoutSubmissionSummary({ open, onOpenChange, summary, workoutT
   const [recordsOpen, setRecordsOpen] = useState(false);
   useEffect(() => { if (!open) setRecordsOpen(false); }, [open]);
   const ring = ringDash(displayScore, 42);
-  const close = () => { onOpenChange(false); onClose?.(); };
+  const close = () => { onStoryChange?.(false); onOpenChange(false); onClose?.(); };
+  const openStudio = (caption: string, recapLook = false) => {
+    setDraftCaption(caption);
+    setShareRecapLook(recapLook);
+    setShareMounted(true);
+    setShareOpen(true);
+  };
+  const highlight = showingStory ? storyRecords()[0] : undefined;
+  const trend = useMemo(() => showingStory && shareStats ? progressVsLast(shareStats, displayUnit) : null, [showingStory, shareStats, displayUnit]);
+  const storyRecord = useMemo(() => highlight ? {
+    title: highlight.title,
+    value: highlight.detail || undefined,
+    detail: highlight.title === "Workout Tonnage"
+      ? "Total weight moved across your loaded working sets."
+      : highlight.tier === "atpr" ? "A new best in your training history."
+      : highlight.tier === "program_pr" ? "Your best in this program."
+      : "Your best in this training block.",
+    exceptional: highlight.tier === "atpr" && (bigMoment || highlight.title === "Workout Tonnage"),
+  } : null, [highlight?.title, highlight?.label, highlight?.detail, highlight?.tier, bigMoment]);
   const filmRetry = async () => {
     const res = await film.postNow();
     if (res?.status === "posted") toast.success("Your film is in the feed");
@@ -312,7 +350,43 @@ export function WorkoutSubmissionSummary({ open, onOpenChange, summary, workoutT
 
   return (
     <>
-    <Dialog open={open} onOpenChange={(v) => { onOpenChange(v); if (!v) onClose?.(); }}>
+    {showingStory && Story && storyViewer && <Story
+      viewer={storyViewer}
+      league={!!completionId}
+      leagueBefore={leagueBefore}
+      summary={summary}
+      title={workoutTitle}
+      athlete={athleteName}
+      minutes={durationMin}
+      record={storyRecord}
+      trend={trend}
+      volumeRecord={records?.tonnage?.atpr && records.tonnage_kg > 0 ? dualTotal(records.tonnage_kg, displayUnit).primary : null}
+      cardio={cardio}
+      points={points}
+      offline={offline}
+      onClose={close}
+      onDetails={() => onStoryChange?.(false)}
+      onShare={() => {
+        if (completionId) {
+          openStudio("", true);
+          onStoryChange?.(false);
+        } else {
+          onStoryChange?.(false);
+          void shareWorkout();
+        }
+      }}
+      onEdit={onEdit}
+      onLogCardio={onLogCardio}
+      onAskCleo={onAskCleo}
+    />}
+    {showingStory && !Story && <Dialog open onOpenChange={(v) => { if (!v) close(); }}>
+      <DialogContent className="max-w-sm rounded-2xl">
+        <DialogHeader><DialogTitle>Workout complete</DialogTitle></DialogHeader>
+        <Button type="button" onClick={() => onStoryChange?.(false)}>Workout details</Button>
+        <Button type="button" variant="ghost" onClick={close}>Exit recap</Button>
+      </DialogContent>
+    </Dialog>}
+    <Dialog open={open} onOpenChange={(v) => { if (!v) close(); }}>
       <DialogContent
         showBackButton={false}
         className="bottom-0 top-auto flex w-full max-w-none translate-x-[-50%] translate-y-0 flex-col gap-0 overflow-hidden rounded-b-none rounded-t-[24px] border-border/80 bg-background p-0 shadow-2xl sm:bottom-auto sm:top-1/2 sm:max-w-[520px] sm:-translate-y-1/2 sm:rounded-[24px]"
@@ -346,7 +420,7 @@ export function WorkoutSubmissionSummary({ open, onOpenChange, summary, workoutT
           </header>
 
           <div className={`mt-2 flex flex-col items-center text-center transition-all duration-500 ${revealStage >= 1 ? "opacity-100" : "opacity-0"}`}>
-            {/* the score: one tap on it for how it's scored; the formula is unchanged */}
+            {/* the score: one tap on it for how it's scored */}
             <Popover>
               <PopoverTrigger asChild>
                 <button type="button" className="flex flex-col items-center rounded-2xl px-2 pt-0.5 active:bg-muted/60" aria-label={`Workout score ${summary.score} out of 100. How it's scored`} data-score-help>
@@ -474,7 +548,7 @@ export function WorkoutSubmissionSummary({ open, onOpenChange, summary, workoutT
                 dayId={dayId ?? null}
                 film={film}
                 onFilmRetry={() => void filmRetry()}
-                onStudio={(caption) => { setDraftCaption(caption); setShareMounted(true); setShareOpen(true); }}
+                onStudio={openStudio}
               />
             ) : (
               <div className="grid w-full grid-cols-2 gap-2">
@@ -499,6 +573,7 @@ export function WorkoutSubmissionSummary({ open, onOpenChange, summary, workoutT
               <Button type="button" variant="outline" size="sm" className="shrink-0" onClick={onLogCardio}>Log cardio</Button>
             </div>
           )}
+          {storyViewer && onStoryChange && <Button type="button" variant="ghost" className="min-h-11 w-full gap-2" onClick={() => onStoryChange(true)}><Play className="size-4" /> Play workout recap</Button>}
           <Button className="h-12 w-full rounded-xl text-[15px] font-semibold" onClick={close} data-recap-done>
             {completionId ? "Done" : <><ChevronLeft className="mr-1.5 h-4 w-4" />Back to workout</>}
           </Button>
@@ -515,6 +590,7 @@ export function WorkoutSubmissionSummary({ open, onOpenChange, summary, workoutT
           workoutTitle={workoutTitle}
           unit={displayUnit}
           draftCaption={draftCaption}
+          initialRecapLook={shareRecapLook}
         />
       </StudioShell>
     )}
