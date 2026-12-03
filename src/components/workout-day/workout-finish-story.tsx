@@ -29,28 +29,26 @@ import {
   appSoundVolume,
   subscribeAppSounds,
   subscribeAppSoundVolume,
-  wakeAppAudio,
 } from "@/lib/app-sounds";
-import { holdBackgroundMusic, installMediaMusicHold } from "@/lib/music-hold";
+import { createRecapMusic, type RecapMusic } from "@/lib/recap-music";
+import {
+  backgroundMusicHeld,
+  holdBackgroundMusic,
+  installMediaMusicHold,
+  onBackgroundMusicHold,
+} from "@/lib/music-hold";
 import { setRankingsMusic } from "@/lib/rankings-music";
 import {
   finishSlides,
+  finishStoryGesture,
   nearbyLeagueRows,
   readFinishStoryPreferences,
   saveFinishStoryPreferences,
+  workoutRecapSound,
   type FinishStoryInput,
   type RecapPreferences,
 } from "@/lib/workouts/finish-story";
-import {
-  isRecapPull,
-  resumeSlideClock,
-  shouldDismissRecap,
-} from "@/lib/workouts/finish-story-clock";
-import {
-  finishStoryMood,
-  finishStoryTiming,
-  playFinishStoryAudio,
-} from "@/lib/workouts/finish-story-audio";
+import { resumeSlideClock } from "@/lib/workouts/finish-story-clock";
 import { usePerformanceLeague } from "@/lib/use-performance-league";
 import { useRankingsAudience } from "@/lib/use-rankings-audience";
 import { leagueToday } from "@/lib/league-boost";
@@ -240,10 +238,14 @@ export function WorkoutFinishStory({
       }),
     [summary, title, athlete, minutes, record, trend, volumeRecord, cardio, points, offline],
   );
-  const mood = finishStoryMood(input);
-  const [sequence, setSequence] = useState<{ slides: typeof candidates; mood: typeof mood } | null>(
-    null,
+  const candidateSound = useMemo(
+    () => workoutRecapSound({ summary, title, record }),
+    [summary, title, record],
   );
+  const [sequence, setSequence] = useState<{
+    slides: typeof candidates;
+    sound: typeof candidateSound;
+  } | null>(null);
   const slides = sequence?.slides ?? candidates;
   const [index, setIndex] = useState(0);
   const [replay, setReplay] = useState(0);
@@ -256,13 +258,15 @@ export function WorkoutFinishStory({
   const [userPaused, setUserPaused] = useState(false);
   const [sheet, setSheet] = useState<"league" | "settings" | null>(null);
   const [leaving, setLeaving] = useState(false);
+  const [otherMedia, setOtherMedia] = useState(false);
   const [scrollable, setScrollable] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
-  const stage = useRef<HTMLDivElement>(null);
+  const [stage, setStage] = useState<HTMLDivElement | null>(null);
   const activeBar = useRef<HTMLDivElement>(null);
   const leaveTimer = useRef<number | undefined>(undefined);
-  const stopAudio = useRef<(() => void) | undefined>(undefined);
+  const music = useRef<RecapMusic | null>(null);
+  const musicStyle = useRef<string | undefined>(undefined);
   const elapsed = useRef(0);
   const activeClock = useRef("");
   const press = useRef<StoryPress | null>(null);
@@ -271,22 +275,24 @@ export function WorkoutFinishStory({
   const still = prefs.still || systemStill;
   const paused = held || userPaused || !!sheet || hidden || leaving;
   const playbackKey = `${slide.id}:${replay}`;
-  const scoreMood = sequence?.mood ?? mood;
-  const timing = useMemo(() => finishStoryTiming(slide, scoreMood), [slide, scoreMood]);
+  const { style: scoreStyle, volume: scoreVolume, bpm } = sequence?.sound ?? candidateSound;
+  const accent = slide.cue === "fanfare";
+  const [revealAt, setRevealAt] = useState(320);
 
   // The first chapter can pick up freshly settled reads. Navigation then locks
   // the order, so late records can't move the chapter under the athlete.
   const go = useCallback(
     (offset: number) => {
-      setSequence((current) => current ?? { slides: candidates, mood });
+      setSequence((current) => current ?? { slides: candidates, sound: candidateSound });
       setIndex((current) => Math.max(0, Math.min(current + offset, slides.length - 1)));
       setUserPaused(false);
     },
-    [candidates, mood, slides.length],
+    [candidates, candidateSound, slides.length],
   );
   const restart = () => {
-    wakeAppAudio();
-    setSequence({ slides: candidates, mood });
+    stopMusic();
+    if (soundsOn && audibleVolume && !prefs.muted && !hidden && !otherMedia) startMusic();
+    setSequence({ slides: candidates, sound: candidateSound });
     setIndex(0);
     setReplay((n) => n + 1);
     setUserPaused(false);
@@ -302,11 +308,28 @@ export function WorkoutFinishStory({
     () => appSoundVolume() > 0,
     () => true,
   );
-  const audioOn = soundsOn && audibleVolume && !prefs.muted && !hidden && !last && !leaving;
+  const audioOn =
+    soundsOn && audibleVolume && !prefs.muted && !hidden && !last && !leaving && !otherMedia;
+
+  const stopMusic = () => {
+    music.current?.stop(true);
+    music.current = null;
+  };
+  const startMusic = useCallback(() => {
+    if (musicStyle.current !== scoreStyle) {
+      music.current?.stop(true);
+      music.current = null;
+      musicStyle.current = scoreStyle;
+    }
+    music.current ??= createRecapMusic(scoreVolume * appSoundVolume(), bpm, scoreStyle, {
+      backgroundHeld: true,
+    });
+    void music.current?.start();
+  }, [scoreStyle, scoreVolume, bpm]);
 
   const close = () => {
     window.clearTimeout(leaveTimer.current);
-    stopAudio.current?.();
+    stopMusic();
     onClose();
   };
 
@@ -314,7 +337,7 @@ export function WorkoutFinishStory({
     const media = window.matchMedia("(prefers-reduced-motion: reduce)");
     const motion = () => setSystemStill(media.matches);
     const away = () => {
-      stopAudio.current?.();
+      music.current?.pause();
       setHidden(true);
     };
     const visibility = () => {
@@ -331,6 +354,8 @@ export function WorkoutFinishStory({
       window.removeEventListener("pagehide", away);
       window.removeEventListener("pageshow", visibility);
       window.clearTimeout(leaveTimer.current);
+      music.current?.stop(true);
+      music.current = null;
     };
   }, []);
 
@@ -339,50 +364,72 @@ export function WorkoutFinishStory({
     installMediaMusicHold();
     const release = holdBackgroundMusic();
     setRankingsMusic(false, 0);
-    return release;
+    const sync = () => setOtherMedia(backgroundMusicHeld(true));
+    sync();
+    const unsubscribe = onBackgroundMusicHold(sync);
+    return () => {
+      unsubscribe();
+      release();
+    };
   }, []);
 
   useLayoutEffect(() => {
+    if (audioOn && !paused) startMusic();
+    else music.current?.pause();
+  }, [audioOn, paused, startMusic]);
+
+  useLayoutEffect(() => {
+    if (!stage) return;
     if (activeClock.current !== playbackKey) {
       activeClock.current = playbackKey;
       elapsed.current = 0;
+      music.current?.clearSfx();
+      // Leave the title time to set up a personal best before the accent hits.
+      const lead = accent ? 560 : 240;
+      setRevealAt(audioOn ? (music.current?.timeToBeat(lead) ?? lead) : lead);
     }
-    if (last) return;
-    const from = Math.min(elapsed.current, timing.duration);
-    const startScale = still ? 1 : from / timing.duration;
-    const bar = activeBar.current;
-    if (bar) bar.style.transform = `scaleX(${startScale})`;
-    if (paused) return;
-    const started = performance.now();
-    const progress = still
-      ? undefined
-      : bar?.animate?.([{ transform: `scaleX(${startScale})` }, { transform: "scaleX(1)" }], {
-          duration: timing.duration - from,
-          fill: "forwards",
-        });
-    const stop = still
-      ? undefined
-      : resumeSlideClock(
-          from,
-          timing.duration,
-          null,
-          () => {},
-          () => go(1),
-        );
-    const audio = audioOn
-      ? playFinishStoryAudio(timing, () => from + performance.now() - started)
-      : undefined;
-    stopAudio.current = audio;
-    return () => {
-      elapsed.current = stop?.() ?? Math.min(timing.duration, from + performance.now() - started);
-      progress?.cancel();
-      audio?.();
-      stopAudio.current = undefined;
-    };
-  }, [playbackKey, last, paused, still, timing, audioOn, go]);
+  }, [stage, playbackKey, accent, audioOn]);
 
   useLayoutEffect(() => {
-    const area = stage.current;
+    if (!stage || last) return;
+    const from = Math.min(elapsed.current, slide.duration);
+    const startScale = still ? 1 : from / slide.duration;
+    const bar = activeBar.current;
+    if (bar) bar.style.transform = `scaleX(${startScale})`;
+    if (paused || still) return;
+    const progress = bar?.animate?.(
+      [{ transform: `scaleX(${startScale})` }, { transform: "scaleX(1)" }],
+      { duration: slide.duration - from, fill: "forwards" },
+    );
+    const stop = resumeSlideClock(
+      from,
+      slide.duration,
+      slide.cue ? revealAt : null,
+      () => {
+        if (audioOn && slide.cue) music.current?.sfx(slide.cue, { gain: accent ? 0.45 : 0.27 });
+      },
+      () => go(1),
+    );
+    return () => {
+      elapsed.current = stop();
+      progress?.cancel();
+    };
+  }, [
+    stage,
+    playbackKey,
+    last,
+    paused,
+    still,
+    slide.duration,
+    slide.cue,
+    revealAt,
+    accent,
+    audioOn,
+    go,
+  ]);
+
+  useLayoutEffect(() => {
+    const area = stage;
     if (!area) return;
     const measure = () => setScrollable(area.scrollHeight > area.clientHeight + 1);
     measure();
@@ -395,7 +442,7 @@ export function WorkoutFinishStory({
       observer?.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [playbackKey]);
+  }, [stage, playbackKey]);
 
   const drawPull = (distance: number, tracking: boolean) => {
     const fraction = Math.min(1, distance / 320);
@@ -432,7 +479,7 @@ export function WorkoutFinishStory({
     const dx = event.clientX - start.x;
     const dy = event.clientY - start.y;
     if (start.intent === "pending") {
-      if (start.canPull && isRecapPull(dx, dy)) {
+      if (start.canPull && dy > 12 && dy > Math.abs(dx) * 1.2) {
         start.intent = "dismiss";
         try {
           event.currentTarget.setPointerCapture(event.pointerId);
@@ -456,8 +503,9 @@ export function WorkoutFinishStory({
     press.current = null;
     if (start.intent === "dismiss") {
       const velocity = performance.now() - start.lastTime < 90 ? start.velocity : 0;
-      if (released && shouldDismissRecap(event.clientY - start.y, velocity)) {
-        stopAudio.current?.();
+      const dy = event.clientY - start.y;
+      if (released && (dy > 120 || (dy > 40 && velocity > 0.5))) {
+        stopMusic();
         if (still) return close();
         setLeaving(true);
         drawPull(window.innerHeight, false);
@@ -467,14 +515,15 @@ export function WorkoutFinishStory({
       drawPull(0, false);
     }
     setHeld(false);
-    if (
-      !released ||
-      start.intent !== "pending" ||
-      performance.now() - start.time >= 220 ||
-      Math.hypot(start.x - event.clientX, start.y - event.clientY) > 14
-    )
-      return;
-    if (!stage.current?.contains(event.target as Node)) return;
+    if (released && audioOn && !userPaused) startMusic();
+    const gesture = finishStoryGesture(
+      event.clientX - start.x,
+      event.clientY - start.y,
+      performance.now() - start.time,
+      false,
+    );
+    if (!released || start.intent !== "pending" || gesture !== "tap") return;
+    if (!stage?.contains(event.target as Node)) return;
     const box = event.currentTarget.getBoundingClientRect();
     if (event.clientX - box.left < box.width * 0.33) {
       if (index > 0) go(-1);
@@ -569,7 +618,7 @@ export function WorkoutFinishStory({
                     type="button"
                     className={iconButton}
                     onClick={() => {
-                      if (userPaused && audioOn) wakeAppAudio();
+                      if (userPaused && audioOn) startMusic();
                       setUserPaused(!userPaused);
                     }}
                     aria-label={userPaused ? "Resume recap" : "Pause recap"}
@@ -581,8 +630,9 @@ export function WorkoutFinishStory({
                   type="button"
                   className={iconButton}
                   onClick={() => {
-                    if (soundsOn && prefs.muted) wakeAppAudio();
-                    else stopAudio.current?.();
+                    if (prefs.muted && soundsOn && audibleVolume && !paused && !last && !otherMedia)
+                      startMusic();
+                    else music.current?.pause();
                     update({ muted: !prefs.muted });
                   }}
                   disabled={!soundsOn}
@@ -607,7 +657,7 @@ export function WorkoutFinishStory({
                   className={iconButton}
                   aria-label="Recap settings"
                   onClick={() => {
-                    stopAudio.current?.();
+                    music.current?.pause();
                     setSheet("settings");
                   }}
                 >
@@ -621,7 +671,7 @@ export function WorkoutFinishStory({
           </header>
 
           <div
-            ref={stage}
+            ref={setStage}
             data-recap-swipe
             className="relative flex min-h-0 flex-1 select-none overflow-y-auto overscroll-contain px-6 py-4 sm:px-12"
             style={{ touchAction: scrollable ? "pan-y pinch-zoom" : "pinch-zoom" }}
@@ -643,7 +693,7 @@ export function WorkoutFinishStory({
               <h2
                 className={`${animation} mt-4 break-words text-[clamp(1.75rem,7.5vw,3.65rem)] font-black leading-[1.05] tracking-tight`}
                 style={{
-                  animationDelay: slide.value ? "90ms" : `${timing.revealAt}ms`,
+                  animationDelay: slide.value ? "90ms" : `${revealAt}ms`,
                   animationDuration: "380ms",
                   animationPlayState: "var(--recap-play)",
                 }}
@@ -652,9 +702,9 @@ export function WorkoutFinishStory({
               </h2>
               {slide.value && (
                 <p
-                  className={`${timing.drop && !still ? "jf-rc-pop" : animation} mt-3 break-words text-[clamp(2rem,11vw,5.25rem)] font-black leading-none tracking-tight tabular-nums`}
+                  className={`${accent && !still ? "jf-rc-pop" : animation} mt-3 break-words text-[clamp(2rem,11vw,5.25rem)] font-black leading-none tracking-tight tabular-nums`}
                   style={{
-                    animationDelay: last ? "180ms" : `${timing.revealAt}ms`,
+                    animationDelay: last ? "180ms" : `${revealAt}ms`,
                     animationPlayState: "var(--recap-play)",
                   }}
                 >
@@ -665,7 +715,7 @@ export function WorkoutFinishStory({
                 <p
                   className={`${animation} mx-auto mt-4 max-w-sm break-words text-sm leading-relaxed text-white/80 sm:text-base`}
                   style={{
-                    animationDelay: last ? "270ms" : `${timing.revealAt + 140}ms`,
+                    animationDelay: last ? "270ms" : `${revealAt + 140}ms`,
                     animationPlayState: "var(--recap-play)",
                   }}
                 >

@@ -16,11 +16,3 @@ export function resumeSlideClock(
     return Math.min(duration, elapsed + performance.now() - started);
   };
 }
-
-export function isRecapPull(dx: number, dy: number) {
-  return dy > 12 && dy > Math.abs(dx) * 1.2;
-}
-
-export function shouldDismissRecap(distance: number, velocity: number) {
-  return distance > 120 || (distance > 40 && velocity > 0.5);
-}

@@ -33,6 +33,11 @@ export type RecapSfx = "whoosh" | "tick" | "pop" | "chime" | "sparkle" | "thud" 
 
 export type RecapMusic = {
   start: () => Promise<boolean>;
+  /** Freeze the workout score at its current beat. */
+  pause: () => void;
+  /** Time from now to a beat with room for the on-screen entrance. */
+  timeToBeat: (leadMs: number) => number;
+  clearSfx: () => void;
   /** One-shot sound effect layered over the music (silent when muted). */
   sfx: (name: RecapSfx, opts?: { pitch?: number; gain?: number; dur?: number }) => void;
   setMuted: (m: boolean) => void;
@@ -40,7 +45,11 @@ export type RecapMusic = {
   stop: (immediate?: boolean) => void;
 };
 
-export function createRecapMusic(volume = 0.32, bpm = 78): RecapMusic | null {
+export type RecapMusicStyle = "lofi" | "strength" | "celebration" | "recovery";
+
+export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle = "lofi", options?: { backgroundHeld?: boolean }): RecapMusic | null {
+  const athletic = style === "strength" || style === "celebration";
+  const epic = style === "celebration";
   const BEAT = 60 / bpm;
   const BAR = BEAT * 4;
   if (typeof window === "undefined") return null;
@@ -53,6 +62,8 @@ export function createRecapMusic(volume = 0.32, bpm = 78): RecapMusic | null {
   let bus: GainNode | null = null;
   let timer: number | null = null;
   let nextBar = 0;
+  let firstBeat: number | null = null;
+  let playing = false;
   let barIndex = 0;
   let muted = false;
   let ducked = false;
@@ -69,7 +80,7 @@ export function createRecapMusic(volume = 0.32, bpm = 78): RecapMusic | null {
     // Tape-ish tone: gentle low-pass + soft compression.
     const lp = ctx.createBiquadFilter();
     lp.type = "lowpass";
-    lp.frequency.value = 2600;
+    lp.frequency.value = athletic ? 5500 : 2600;
     lp.Q.value = 0.5;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -20;
@@ -81,6 +92,8 @@ export function createRecapMusic(volume = 0.32, bpm = 78): RecapMusic | null {
     fx = ctx.createGain();
     fx.gain.value = muted ? 0 : 0.55;
     fx.connect(ctx.destination);
+
+    if (style !== "lofi") return;
 
     // Wow/flutter on the filter for that warm, slightly wobbly feel.
     const lfo = ctx.createOscillator();
@@ -193,8 +206,56 @@ export function createRecapMusic(volume = 0.32, bpm = 78): RecapMusic | null {
     o.stop(t + 1.5); o2.stop(t + 1.5);
   }
 
+  // Original workout arrangements, using the same local audio graph and
+  // effects as the League recap. Start the groove immediately: these stories
+  // can finish in just a few seconds, before a long musical intro would land.
+  function athleticNote(t: number, midi: number, dur: number, vel: number) {
+    const c = ctx!;
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vel, t + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    const o = c.createOscillator();
+    o.type = epic ? "sawtooth" : "triangle";
+    o.frequency.value = hz(midi);
+    const f = c.createBiquadFilter();
+    f.type = "lowpass";
+    f.frequency.value = epic ? 1800 : 1250;
+    o.connect(f).connect(g).connect(bus!);
+    o.start(t);
+    o.stop(t + dur + 0.04);
+  }
+
+  function scheduleAthleticBar(t: number, bar: number) {
+    // D minor: a driving pulse or wider cinematic chords over the same key.
+    const root = [38, 34, 41, 36][bar % 4]!;
+    const chord = [root + 12, root + 19, root + (bar % 4 === 0 ? 15 : 16) + 12];
+    for (const beat of epic ? [0, 2, 3.5] : [0, 1, 2, 3]) kick(t + beat * BEAT);
+    for (const beat of [1, 3]) noiseHit(t + beat * BEAT, epic ? 0.22 : 0.14, 0.17, 2100);
+    for (let h = 0; h < 8; h++) {
+      noiseHit(t + h * BEAT / 2, 0.045, h % 2 ? 0.024 : 0.045, 7600);
+    }
+    for (const beat of epic ? [0, 2.5] : [0, 1.5, 2, 3.5]) {
+      bass(t + beat * BEAT, root, BEAT * 0.65);
+    }
+    if (epic) {
+      chord.forEach((m) => athleticNote(t, m, BAR * 0.85, 0.055));
+      [0, 1.5, 3].forEach((beat, i) => athleticNote(t + beat * BEAT, root + [24, 31, 24][i]!, BEAT * 0.72, 0.09));
+    } else {
+      [0, 0.75, 1.5, 2.5, 3.5].forEach((beat, i) =>
+        athleticNote(t + beat * BEAT, root + (i % 3 === 1 ? 19 : 12), BEAT * 0.42, 0.105));
+    }
+  }
+
   function scheduleBar(t: number, bar: number) {
+    if (athletic) { scheduleAthleticBar(t, bar); return; }
     const ci = bar % 4;
+    if (style === "recovery") {
+      CHORDS[ci].slice(0, 4).forEach((m, k) => keys(t + k * 0.06, m, BAR * 0.88, 0.055));
+      bass(t, BASS[ci], BEAT * 2.5);
+      bell(t + BEAT * 1.5, CHORDS[ci][2]! + 12);
+      return;
+    }
     const swing = BEAT * 0.08;
     // Chords: strum on 1, re-hit softly on the "and" of 3.
     CHORDS[ci].forEach((m, k) => keys(t + k * 0.018, m, BAR * 0.9, 0.07));
@@ -214,7 +275,7 @@ export function createRecapMusic(volume = 0.32, bpm = 78): RecapMusic | null {
 
   function pump() {
     if (!ctx || stopped || muted) return;
-    if (nextBar < ctx.currentTime) nextBar = ctx.currentTime + 0.05;
+    if (nextBar < ctx.currentTime) firstBeat = nextBar = ctx.currentTime + 0.05;
     while (nextBar < ctx.currentTime + 1.2) {
       scheduleBar(nextBar, barIndex++);
       nextBar += BAR;
@@ -287,7 +348,7 @@ export function createRecapMusic(volume = 0.32, bpm = 78): RecapMusic | null {
         break;
       }
       case "fanfare": {
-        const notes = [0, 4, 7, 12];
+        const notes = athletic ? [0, 3, 7, 12] : [0, 4, 7, 12];
         notes.forEach((st, i) => {
           const f = 523.25 * p * Math.pow(2, st / 12);
           tone(t + i * 0.09, f, i === 3 ? 1.4 : 0.3, 0.13 * v, "sawtooth");
@@ -304,28 +365,51 @@ export function createRecapMusic(volume = 0.32, bpm = 78): RecapMusic | null {
     sfx: playSfx,
     async start() {
       if (stopped) return false;
+      playing = true;
       try {
         if (!ctx) setup();
         if (ctx!.state !== "running") await ctx!.resume();
-        if (stopped || ctx!.state !== "running") return false;
-        if (!muted) releaseHold ??= holdBackgroundMusic();
+        if (stopped || !playing || ctx!.state !== "running") return false;
+        if (!muted && !options?.backgroundHeld) releaseHold ??= holdBackgroundMusic();
         if (timer == null) {
-          nextBar = ctx!.currentTime + 0.1;
+          if (firstBeat === null) firstBeat = nextBar = ctx!.currentTime + 0.1;
           pump();
           timer = window.setInterval(pump, 250);
-          ramp(target(), 2.5);
+          ramp(target(), style === "lofi" ? 2.5 : 0.18);
         }
         return true;
       } catch {
         return false;
       }
     },
+    pause() {
+      if (!playing || stopped) return;
+      playing = false;
+      if (timer != null) window.clearInterval(timer);
+      timer = null;
+      void ctx?.suspend().catch(() => {});
+    },
+    timeToBeat(leadMs) {
+      if (!ctx || firstBeat === null) return leadMs;
+      const now = ctx.currentTime;
+      const fromFirstBeat = now + leadMs / 1000 - firstBeat;
+      const beats = Math.max(0, Math.ceil(fromFirstBeat / BEAT));
+      return Math.round((firstBeat + beats * BEAT - now) * 1000);
+    },
+    clearSfx() {
+      if (!ctx || !fx || stopped) return;
+      // A manually skipped chapter cannot leave its fanfare on the next one.
+      fx.disconnect();
+      fx = ctx.createGain();
+      fx.gain.value = muted ? 0 : 0.55;
+      fx.connect(ctx.destination);
+    },
     setMuted(m) {
       muted = m;
       if (m) {
         releaseHold?.();
         releaseHold = null;
-      } else if (timer != null) releaseHold ??= holdBackgroundMusic();
+      } else if (timer != null && !options?.backgroundHeld) releaseHold ??= holdBackgroundMusic();
       ramp(target(), 0.12);
       if (fx && ctx) fx.gain.setTargetAtTime(m ? 0 : 0.55, ctx.currentTime, 0.05);
     },
@@ -333,6 +417,7 @@ export function createRecapMusic(volume = 0.32, bpm = 78): RecapMusic | null {
     stop(immediate = false) {
       if (stopped) return;
       stopped = true;
+      playing = false;
       releaseHold?.();
       releaseHold = null;
       if (timer != null) window.clearInterval(timer);

@@ -2,16 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { computeWorkoutSummary, type SummaryResult } from "@/lib/workout-summary";
 import {
   finishSlides,
+  finishStoryGesture,
+  workoutRecapSound,
   nearbyLeagueRows,
   readFinishStoryPreferences,
   saveFinishStoryPreferences,
 } from "@/lib/workouts/finish-story";
-import {
-  isRecapPull,
-  resumeSlideClock,
-  shouldDismissRecap,
-} from "@/lib/workouts/finish-story-clock";
-import { finishStoryMood, finishStoryTiming } from "@/lib/workouts/finish-story-audio";
+import { resumeSlideClock } from "@/lib/workouts/finish-story-clock";
 import { requiredRowsFromExerciseRows, summarizeCompleteness } from "@/lib/workout-completeness";
 
 const done = (row: string, index: number, working = true): SummaryResult => ({
@@ -200,35 +197,24 @@ describe("playback clock", () => {
   });
 });
 
-describe("workout story playback", () => {
-  it("commits a downward pull or flick and ignores sideways movement and short drags", () => {
-    expect(isRecapPull(8, 24)).toBe(true);
-    expect(isRecapPull(40, 24)).toBe(false);
-    expect(isRecapPull(8, -40)).toBe(false);
-    expect(shouldDismissRecap(121, 0)).toBe(true);
-    expect(shouldDismissRecap(55, 0.8)).toBe(true);
-    expect(shouldDismissRecap(55, 0)).toBe(false);
+describe("workout story gesture and soundtrack", () => {
+  it("dismisses only a deliberate downward drag or flick", () => {
+    expect(finishStoryGesture(10, 140, 450, true)).toBe("dismiss");
+    expect(finishStoryGesture(4, 70, 120, true)).toBe("dismiss");
+    expect(finishStoryGesture(10, 140, 450, false)).toBe("none");
+    expect(finishStoryGesture(120, 140, 150, true)).toBe("none");
+    expect(finishStoryGesture(0, -150, 150, true)).toBe("none");
+    expect(finishStoryGesture(4, 8, 100, true)).toBe("tap");
+    expect(finishStoryGesture(4, 8, 350, true)).toBe("none");
   });
 
-  it("scores resistance and recovery differently and lands the PR stat on Main Event's drop", () => {
+  it("uses distinct original arrangements for strength, recovery and PRs", () => {
     const summary = computeWorkoutSummary(rows, [done("squat", 1)]);
-    const training = { summary, title: "Upper hypertrophy" };
-    const recovery = { ...training, title: "Deload and mobility" };
-    const pr = {
-      ...recovery,
-      record: { title: "Squat", value: "170 kg", detail: "New best", exceptional: true },
-    };
-    expect(finishStoryMood(training)).toBe("training");
-    expect(finishStoryMood(recovery)).toBe("recovery");
-    expect(finishStoryMood(pr)).toBe("pr");
-    const trainingScore = finishStoryTiming(finishSlides(training)[0], "training");
-    const recoveryScore = finishStoryTiming(finishSlides(recovery)[0], "recovery");
-    expect(recoveryScore.playbackRate).toBeLessThan(trainingScore.playbackRate);
-    expect(recoveryScore.level).toBeLessThan(trainingScore.level);
-    expect(recoveryScore.musicTime).toBeGreaterThan(trainingScore.musicTime);
-    const score = finishStoryTiming(finishSlides(pr).find(({ id }) => id === "record")!, "pr");
-    expect(score.drop).toBe(true);
-    expect(score.musicTime + score.revealAt / 1000).toBeCloseTo(40, 2);
-    expect(score.duration).toBeGreaterThan(score.revealAt);
+    expect(workoutRecapSound({ summary, title: "Squat day" }).style).toBe("strength");
+    expect(workoutRecapSound({ summary, title: "Deload lower" }).style).toBe("recovery");
+    expect(workoutRecapSound({ summary, title: "Recovery day", record: {
+      title: "Squat", detail: "Personal best", exceptional: true,
+    } }).style).toBe("celebration");
+    expect(workoutRecapSound({ summary: computeWorkoutSummary(rows, []) }).style).toBe("recovery");
   });
 });
