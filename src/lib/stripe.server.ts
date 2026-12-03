@@ -62,10 +62,28 @@ export function formEncode(
   return usp.toString();
 }
 
+/**
+ * Test accounts never reach live billing (docs/COACHING_PLATFORM_BUILD.md): a
+ * customer, checkout or payment link carrying a reserved test address (every
+ * test account's: .invalid, .test, .example, .localhost) is refused before
+ * Stripe is called. Pure, tested.
+ */
+export function testBillingRefusal(path: string, method: string | undefined, body: string | undefined): string | null {
+  if ((method ?? "GET").toUpperCase() !== "POST" || !body) return null;
+  if (!/^\/(customers|checkout\/sessions|payment_links|subscriptions|billing_portal\/sessions|invoices)(\/|$)/.test(path)) return null;
+  const params = new URLSearchParams(body);
+  for (const [k, v] of params) {
+    if (/email/i.test(k) && /\.(invalid|test|example|localhost)$/i.test(v.trim())) return "Test accounts can't use live billing.";
+  }
+  return null;
+}
+
 export async function stripeFetch(
   path: string,
   init: { method?: string; body?: string; idempotencyKey?: string; apiKey?: string } = {},
 ): Promise<any> {
+  const refusal = testBillingRefusal(path, init.method, init.body);
+  if (refusal) throw new Error(refusal);
   const apiKey = init.apiKey ?? key();
   const headers: Record<string, string> = {
     Authorization: `Bearer ${apiKey}`,
