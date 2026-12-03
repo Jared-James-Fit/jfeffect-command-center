@@ -28,7 +28,7 @@ import { STATE_WORDS, type AppointmentState } from "@/lib/coaching-sessions/life
 import { meetingsKey } from "./keys";
 import { useCleoAccess } from "@/hooks/use-cleo-access";
 import { BookMeetingSheet } from "./book-meeting-sheet";
-import { CreatePresentationSheet, useMeetingOptions } from "./create-presentation-sheet";
+import { CreateMeetingSheet, useMeetingOptions } from "./create-presentation-sheet";
 import { LogMeetingSheet } from "./log-meeting-sheet";
 import { SendFormSheet, SuggestionRow, useDecideSuggestion, type SuggestedItem } from "./calls-meetings-workspace";
 import { extractMeetingGoalsFn } from "@/lib/goal-intel/goal-intel.functions";
@@ -180,16 +180,15 @@ export function MeetingsWorkspace({
           </div>
         ) : null}
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button size="sm" className="h-10 sm:h-9" onClick={() => setSheet("book")} data-meetings-book>
-            <CalendarPlus className="mr-1 h-4 w-4" /> Book
+          <Button size="sm" className="h-10 sm:h-9" onClick={() => setSheet("create")} data-meetings-create>
+            <Presentation className="mr-1 h-4 w-4" /> Create meeting
           </Button>
-          <Button size="sm" variant="outline" className="h-10 sm:h-9" onClick={() => setSheet("create")} data-meetings-create>
-            <Presentation className="mr-1 h-4 w-4" /> Create presentation
+          <Button size="sm" variant="ghost" className="h-10 sm:h-9" onClick={() => setSheet("book")} data-meetings-book>
+            <CalendarPlus className="mr-1 h-4 w-4" /> Book directly
           </Button>
-          <Button size="sm" variant="outline" className="h-10 sm:h-9" onClick={() => setSheet("log")} data-meetings-log>
+          <Button size="sm" variant="ghost" className="h-10 sm:h-9" onClick={() => setSheet("log")} data-meetings-log>
             <History className="mr-1 h-4 w-4" /> Log past meeting
           </Button>
-          <MeetingHelp label="About meeting actions" text="Book puts a call in the calendar with its plan. Create presentation builds the plan and slides before you book. Log past meeting records a conversation you've already had, from notes or a transcript." />
         </div>
       </section>
 
@@ -365,7 +364,7 @@ export function MeetingsWorkspace({
         </section>
       ) : null}
 
-      <CreatePresentationSheet open={sheet === "create"} onOpenChange={(o) => setSheet(o ? "create" : null)} clientId={clientId} clientName={d.firstName} />
+      <CreateMeetingSheet open={sheet === "create"} onOpenChange={(o) => setSheet(o ? "create" : null)} clientId={clientId} clientName={d.firstName} />
       <LogMeetingSheet open={sheet === "log"} onOpenChange={(o) => setSheet(o ? "log" : null)} clientId={clientId} clientName={d.firstName} />
       <BookMeetingSheet
         open={sheet === "book" || !!bookFor}

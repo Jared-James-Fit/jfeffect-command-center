@@ -10,6 +10,7 @@
  */
 import { isTrainingSessionType } from "@/lib/booking-types";
 import { agendaChanges, mergeAgenda, normalizeAgenda } from "./prepare";
+import { refreshFocusedAgenda } from "./meeting-draft";
 import { appointmentState, SELF_BOOKED_VIA, type AppointmentState } from "./lifecycle";
 import { methodOf, type MeetingMethod, type PhoneDirection } from "./methods";
 
@@ -240,7 +241,7 @@ export async function refreshMeeting(
       }
       if (!same) {
         const prev = normalizeAgenda(row.agenda);
-        const merged = mergeAgenda(prev, prepared.agenda, now);
+        const merged = prev?.guide ? refreshFocusedAgenda(prev, prepared.agenda) : mergeAgenda(prev, prepared.agenda, now);
         changed = agendaChanges(prev, merged);
         patch.prep = prepared.prep;
         patch.agenda = merged;
@@ -258,6 +259,7 @@ export async function refreshMeeting(
           );
           if (
             meaningful &&
+            !row.live?.draft_request &&
             row.write_up_status !== "running" &&
             row.write_up_status !== "queued" &&
             Date.now() - last > 12 * 3_600_000 &&

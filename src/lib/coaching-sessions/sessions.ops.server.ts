@@ -356,7 +356,8 @@ export async function getSession(c: Caller, data: any) {
   let s = session;
   const cleo = await cleoFor(c);
   let questions: Awaited<ReturnType<typeof questionsFor>> | null = null;
-  if (data.refresh && (s.status === "ready" || s.status === "preparing")) {
+  const freshlyCreated = s.live?.draft_request && !s.coach_reviewed_at && !s.form_updates_at;
+  if (data.refresh && !freshlyCreated && (s.status === "ready" || s.status === "preparing")) {
     const r = await refreshMeeting(supabase, sb, s, { includeTests: !!c.trusted });
     s = r.session;
     if (!s.questionnaire?.sent_at) {
@@ -502,6 +503,14 @@ async function sessionFormsFor(sb: any, s: any) {
     console.warn("[meetings] forms", s.id, e);
     return null;
   }
+}
+
+export async function getMeetingQuestions(c: Caller, data: { sessionId: string }) {
+  const { session, supabase } = await reachSession(c, data.sessionId);
+  if (session.questionnaire?.sent_at || !["ready", "preparing"].includes(session.status)) return null;
+  const { loadSessionContext, questionsFor } = await import("./sessions.server");
+  const ctx = await loadSessionContext(supabase, session.client_id);
+  return questionsFor(ctx, session.event?.title ? session.event : null, false);
 }
 
 export async function updateSession(c: Caller, data: any) {
@@ -1481,4 +1490,140 @@ export async function meetingsBoard(c: Caller) {
       })
       .filter((r) => r.decide + r.apply + r.memories + r.speakers > 0 || r.reading),
   };
+}
+
+export async function createMeeting(c: Caller, data: {
+  clientId: string;
+  requestId: string;
+  regenerateId?: string;
+  direction: string;
+  overrides?: import("zod").z.infer<typeof import("./meeting-draft").meetingOverrides>;
+}) {
+  const { supabase, userId } = c;
+  await reachClient(c, data.clientId);
+  const sb = await admin();
+  const existing = async () => {
+    // Explicit projection checks the production schema before spending an AI request.
+    const { data: row, error } = await sb.from("coaching_sessions")
+      .select("id, client_id, created_by, purpose, deck")
+      .eq("id", data.requestId).maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!row) return null;
+    if (row.client_id !== data.clientId || row.created_by !== userId) {
+      throw new Error("This meeting request is already in use.");
+    }
+    return { id: row.id as string, existing: true };
+  };
+  const previous = data.regenerateId ? (await reachSession(c, data.regenerateId)).session : null;
+  const { normalizeAgenda } = await import("./prepare");
+  const { contentTouched, normalizeDeck, stableJson } = await import("./deck");
+  const canRegenerate = (row: any) => {
+    const agenda = normalizeAgenda(row.agenda);
+    const deck = normalizeDeck(row.deck);
+    return row.client_id === data.clientId && row.status === "ready" && row.live?.draft_request
+      && !agenda?.objectiveEdited && !agenda?.sections.some((s) => s.items.some((i) => i.custom || i.edited || i.status !== "open"))
+      && !deck?.titleEdited && !deck?.slides.some((s) => s.hidden || s.source !== "generated" || contentTouched(s) || s.edited.length || s.dropped?.length || s.cleo);
+  };
+  if (previous) {
+    if (previous.live?.draft_request === data.requestId) return { id: previous.id as string, existing: true };
+    if (!canRegenerate(previous)) throw new Error("This meeting has edits or has already started. Edit its agenda or regenerate individual slides.");
+  } else {
+    const replay = await existing();
+    if (replay) return replay;
+  }
+
+  const overrides = data.overrides ?? previous?.live?.draft_overrides ?? {};
+  const { requireClientAiConsent } = await import("@/lib/ai-consent/consent.server");
+  if (!overrides.manual) {
+    if (!(await cleoFor(c))) throw new Error("Cleo is off for your account. Choose Create without Cleo under Customize.");
+    await requireClientAiConsent(data.clientId);
+  }
+  const { loadSessionContext, prepareFor, prepHash, logSessionEvent } = await import("./sessions.server");
+  const { buildDeck, deckEventOf } = await import("./deck");
+  const { prepLines } = await import("./brief");
+  const { focusMeetingAgenda, MEETING_DRAFT_SYSTEM, readMeetingDraft } = await import("./meeting-draft");
+  const [ctx, deckInputs] = await Promise.all([
+    loadSessionContext(supabase, data.clientId, c.trusted ? { includeTests: true } : {}),
+    previous ? import("./deck.ops.server").then((m) => m.deckInputs(sb, previous)) : null,
+  ]);
+  if (previous && !deckInputs?.forms) throw new Error("Couldn't load the linked forms. Try regeneration again.");
+  const eventFor = (key: string | null | undefined) => ctx.events.find((event) => event.key === key) ?? null;
+  if (overrides.eventKey && !eventFor(overrides.eventKey)) throw new Error("That event is no longer on file. Choose another event or use Auto.");
+  const now = new Date().toISOString();
+  const overriddenEvent = eventFor(overrides.eventKey);
+  const basis = await prepareFor(supabase, ctx, { event: overriddenEvent, coachNotes: data.direction, now });
+  const source = prepLines(basis.agenda, basis.prep).slice(0, 40);
+  let draft: ReturnType<typeof readMeetingDraft> = null;
+  if (!overrides.manual) {
+    const { askRoute } = await import("@/lib/ai/route-call.server");
+    try {
+      const reply = await askRoute("session_brief", {
+        system: MEETING_DRAFT_SYSTEM,
+        prompt: JSON.stringify({
+          direction: data.direction, today: ctx.today, overrides,
+          events: ctx.events.slice(0, 25).map(({ key, title, kind, date, daysOut, phase }) => ({ key, title, kind, date, daysOut, phase })),
+          records: source.map(({ id, source, section, text, basis }) => ({ id, source, section, text: text.slice(0, 600), basis })),
+          previousMeeting: basis.prep.observations.find((p) => p.slot === "last-meeting")?.text?.slice(0, 600),
+          commitments: ctx.commitments.slice(0, 5).map(({ owner, text, dueOn }) => ({ owner, text, dueOn })),
+        }),
+        timeoutMs: 45_000,
+        tag: "meeting_create",
+      }, { sb, openaiOnly: true });
+      draft = readMeetingDraft(reply.text);
+    } catch {
+      throw new Error("Cleo couldn't prepare this meeting. Retry or choose Create without Cleo under Customize.");
+    }
+    if (!draft) throw new Error("Cleo returned an incomplete plan. Try creating the meeting again.");
+  }
+  const event = overrides.eventKey === undefined ? eventFor(draft?.eventKey) : overriddenEvent;
+  const minutes = (previous?.pt_session_id ? previous.minutes : null) ?? overrides.minutes ?? draft?.minutes ?? basis.agenda.minutes;
+  const format = minutes <= 10 ? "touch_base" : "call";
+  const purpose = draft?.purpose ?? data.direction;
+  const topic = overrides.topic ?? draft?.topic ?? (event?.kind === "competition" ? "competition_prep" : "general");
+  const prepared = event?.key !== overriddenEvent?.key || minutes !== basis.agenda.minutes || format !== "call"
+    ? await prepareFor(supabase, ctx, { event, coachNotes: data.direction, minutes, format, now })
+    : basis;
+  const agenda = draft ? focusMeetingAgenda(prepared.agenda, source, draft, data.direction) : prepared.agenda;
+  const deck = buildDeck(agenda, { purpose: topic, event: deckEventOf(event), firstName: ctx.firstName, forms: deckInputs?.forms ?? [], now });
+  const payload = preparedSessionRow({
+    clientId: data.clientId, coachUserId: userId, createdBy: userId,
+    event, format, status: "ready", scheduledAt: null, ptSessionId: null,
+    prepared: { ...prepared, agenda }, prepHash: prepHash(prepared.prep), now,
+    coachNotes: data.direction, writeUp: "none", purpose: draft ? agenda.objective : purpose,
+    reviewed: false,
+  });
+  const draftState = { draft_request: data.requestId, draft_overrides: overrides, draft_topic: topic };
+  if (previous) {
+    const { writeFresh } = await import("./fresh-write.server");
+    const result = await writeFresh(sb, previous.id, (row) => {
+      if (row.live?.draft_request === data.requestId) return null;
+      if (!canRegenerate(row) || row.live?.draft_request !== previous.live.draft_request
+          || row.deck_updated_at !== previous.deck_updated_at || stableJson(row.agenda) !== stableJson(previous.agenda)) {
+        throw new Error("This meeting changed while Cleo was working. Your saved version is still available.");
+      }
+      return {
+        deck, deck_updated_at: now, event: payload.event, competition_id: payload.competition_id,
+        format: row.pt_session_id ? row.format : format, minutes: agenda.minutes, purpose: payload.purpose,
+        coach_notes: data.direction, agenda, prep: prepared.prep, prep_hash: payload.prep_hash,
+        prep_refreshed_at: now, live: { ...row.live, ...draftState },
+      };
+    }, { first: previous });
+    if (!result) throw new Error("Couldn't find this meeting.");
+    return { id: previous.id as string, existing: !result.wrote };
+  }
+  const { data: row, error } = await sb.from("coaching_sessions")
+    .insert({ ...payload, id: data.requestId, live: draftState, deck, deck_updated_at: now })
+    .select("id, deck_updated_at").single();
+  if (error) {
+    if (error.code === "23505") {
+      const winner = await existing();
+      if (winner) return winner;
+    }
+    throw new Error(error.message);
+  }
+  await logSessionEvent(sb, {
+    sessionId: row.id, clientId: data.clientId, actorId: userId, actor: "coach",
+    action: "prepared", detail: { event: event?.key ?? null, format, cleo: !!draft },
+  });
+  return { id: row.id as string, existing: false };
 }

@@ -1,11 +1,3 @@
-/**
- * Create a presentation (Calls & Meetings, Dec 2 2026): a meeting made ahead
- * of booking it, with its plan and its slides, for one client. Who, what it's
- * for (one of their events, a purpose, or the coach's words), which slides it
- * starts from, how long, and the coach's private notes; then it opens in the
- * deck editor. Nothing is booked or sent: Book it later from the workspace.
- * The client picker is shared with Log past meeting.
- */
 import { useMemo, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -20,11 +12,11 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Textarea } from "@/components/ui/textarea";
 import { useSingleFlight } from "@/hooks/use-load-phase";
 import { cn } from "@/lib/utils";
-import { prepareSessionFn } from "@/lib/coaching-sessions/sessions.functions";
+import { createMeetingFn } from "@/lib/coaching-sessions/sessions.functions";
 import { clientMeetingOptionsFn } from "@/lib/coaching-sessions/workspace.functions";
-import { updateDeckFn } from "@/lib/coaching-sessions/deck.functions";
-import { DECK_TEMPLATES, DECK_TEMPLATE_KEYS, templateForPurpose, type DeckTemplateKey } from "@/lib/coaching-sessions/deck";
-import { MEETING_PURPOSES, type MeetingPurpose } from "@/lib/coaching-sessions/meeting-forms";
+import { VoiceButton, VoiceStatus, useCoachVoice } from "@/components/program-ai/coach-voice";
+import { MEETING_TOPICS } from "@/lib/coaching-sessions/meeting-draft";
+import { MEETING_PURPOSES } from "@/lib/coaching-sessions/meeting-forms";
 import type { SessionEvent } from "@/lib/coaching-sessions/events";
 import { meetingOptionsKey, meetingsKey, meetingsWorkspaceKey } from "./keys";
 
@@ -37,8 +29,14 @@ export const chipClass = (on: boolean) =>
     on ? "border-foreground bg-foreground text-background" : "border-border bg-background text-foreground hover:bg-muted",
   );
 
-export const newKey = () =>
-  typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+export function newKey() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+}
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
@@ -146,48 +144,23 @@ export function eventLine(e: SessionEvent) {
     .join(" · ");
 }
 
-const LENGTHS = [10, 15, 20, 30, 45, 60] as const;
-
-/** The longest title a meeting takes (prepareSession's customTitle); "Something else" is held to it. */
-export const CUSTOM_PURPOSE_MAX = 160;
-
-/** The title a presentation is made with: its event's (none here), else what it's for, always one the server takes. */
-export function presentationTitle(purposeLabel: string, hasEvent: boolean): string | null {
-  if (hasEvent) return null;
-  return purposeLabel.trim().slice(0, CUSTOM_PURPOSE_MAX).trim() || "General meeting";
-}
-
-/* ------------------------------------------------------------------ */
-
-export function CreatePresentationSheet({
-  open,
-  onOpenChange,
-  clientId,
-  clientName,
-  defaults,
-  onCreated,
+export function CreateMeetingSheet({
+  open, onOpenChange, clientId, clientName,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** a client already chosen (their Meetings tab) */
   clientId?: string | null;
   clientName?: string | null;
-  defaults?: { purpose?: MeetingPurpose | null; minutes?: number | null; eventKey?: string | null };
-  /** instead of opening the deck editor */
-  onCreated?: (sessionId: string) => void;
 }) {
+  const [busy, setBusy] = useState(false);
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="bottom" swipeToClose className="max-h-[92svh] overflow-y-auto rounded-t-2xl sm:mx-auto sm:max-w-xl">
+    <Sheet open={open} onOpenChange={(next) => { if (!busy) onOpenChange(next); }}>
+      <SheetContent side="bottom" swipeToClose={!busy} className="max-h-[92svh] overflow-y-auto rounded-t-2xl sm:mx-auto sm:max-w-xl">
         {open ? (
           <CreateBody
             fixedClient={clientId ? { id: clientId, name: clientName?.trim() || "This client", tier: null } : null}
-            defaults={defaults}
-            onDone={(id) => {
-              onOpenChange(false);
-              onCreated?.(id);
-            }}
-            navigateAfter={!onCreated}
+            onPending={setBusy}
+            onDone={() => onOpenChange(false)}
           />
         ) : null}
       </SheetContent>
@@ -195,158 +168,126 @@ export function CreatePresentationSheet({
   );
 }
 
-function CreateBody({
-  fixedClient,
-  defaults,
-  onDone,
-  navigateAfter,
-}: {
+function CreateBody({ fixedClient, onPending, onDone }: {
   fixedClient: StaffClient | null;
-  defaults?: { purpose?: MeetingPurpose | null; minutes?: number | null; eventKey?: string | null };
-  onDone: (id: string) => void;
-  navigateAfter: boolean;
+  onPending: (busy: boolean) => void;
+  onDone: () => void;
 }) {
-  const prepare = useServerFn(prepareSessionFn);
-  const updateDeck = useServerFn(updateDeckFn);
+  const createMeeting = useServerFn(createMeetingFn);
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [client, setClient] = useState<StaffClient | null>(fixedClient);
-  const options = useMeetingOptions(client?.id);
-  const ahead = (options.data?.events ?? []).filter((e) => e.daysOut == null || e.daysOut >= 0);
-  const [eventKey, setEventKey] = useState<string | null>(defaults?.eventKey ?? null);
-  const event = ahead.find((e) => e.key === eventKey) ?? null;
-  const [purpose, setPurpose] = useState<MeetingPurpose | "custom">(defaults?.purpose ?? "progress_review");
-  const [custom, setCustom] = useState("");
-  const [template, setTemplate] = useState<DeckTemplateKey | null>(null);
-  const [minutes, setMinutes] = useState<number>(defaults?.minutes ?? 20);
-  const [notes, setNotes] = useState("");
-  const key = useMemo(newKey, []);
-
-  const purposeLabel = purpose === "custom" ? custom.trim() : MEETING_PURPOSES.find((p) => p.key === purpose)?.label ?? "General";
-  const autoTemplate = templateForPurpose(purpose === "custom" ? custom : purpose, event?.kind ?? null);
-  const chosenTemplate = template ?? autoTemplate;
-  const ready = !!client && (purpose !== "custom" || custom.trim().length >= 2);
-
+  const [customize, setCustomize] = useState(false);
+  const [direction, setDirection] = useState("");
+  const [topic, setTopic] = useState<(typeof MEETING_TOPICS)[number]>();
+  const [eventKey, setEventKey] = useState<string>();
+  const [minutes, setMinutes] = useState("");
+  const [manual, setManual] = useState(false);
+  const [error, setError] = useState("");
+  const [requestId, setRequestId] = useState(newKey);
+  const options = useMeetingOptions(customize ? client?.id : null);
+  const voice = useCoachVoice(
+    (text) => setDirection((prev) => [prev.trim(), text].filter(Boolean).join("\n").slice(0, 4000)),
+    "meeting",
+    client?.id,
+  );
+  const validMinutes = !minutes || (Number.isInteger(Number(minutes)) && Number(minutes) >= 5 && Number(minutes) <= 120);
+  const ready = !!client && direction.trim().length >= 2 && validMinutes && !voice.recording && !voice.hearing;
   const create = useSingleFlight(async () => {
     if (!client || !ready) return;
+    onPending(true);
+    setError("");
     try {
-      const r = await prepare({
-        data: {
-          clientId: client.id,
-          eventKey: event?.key ?? null,
-          customTitle: presentationTitle(purposeLabel, !!event),
-          format: minutes <= 10 ? "touch_base" : "call",
-          minutes,
-          coachNotes: notes.trim() || null,
-          priorities: [],
-          purpose: purposeLabel || null,
-          key,
+      const r = await createMeeting({ data: {
+        clientId: client.id, requestId, direction,
+        overrides: {
+          topic, eventKey: eventKey === "none" ? null : eventKey,
+          minutes: minutes ? Number(minutes) : undefined, manual,
         },
-      });
-      // the slides follow what it's for unless the coach picked others
-      if (!r.existing && chosenTemplate !== templateForPurpose(purposeLabel, event?.kind ?? null)) {
-        await updateDeck({ data: { sessionId: r.id, ops: [{ op: "template", key: chosenTemplate }] } }).catch(() => null);
-      }
+      } });
       void qc.invalidateQueries({ queryKey: meetingsWorkspaceKey });
       void qc.invalidateQueries({ queryKey: meetingsKey(client.id) });
       void qc.invalidateQueries({ queryKey: ["meetings-board"] });
-      toast.success("Presentation ready");
-      if (navigateAfter) void navigate({ to: "/admin/meetings/$sessionId/deck", params: { sessionId: r.id } });
-      onDone(r.id);
-    } catch (e: any) {
-      toast.error(e?.message ?? "Couldn't create it");
+      toast.success("Meeting ready");
+      void navigate({ to: "/admin/meetings/$sessionId", params: { sessionId: r.id } });
+      onDone();
+    } catch (e) {
+      setError((e as Error)?.message || "Couldn't create the meeting. Try again.");
+    } finally {
+      onPending(false);
     }
   });
-
   return (
     <>
       <SheetHeader>
-        <SheetTitle>Create presentation</SheetTitle>
-        <SheetDescription>A meeting plan with slides, ready before you book it.</SheetDescription>
+        <SheetTitle>Create meeting</SheetTitle>
+        <SheetDescription className="sr-only">Prepare a meeting with Cleo</SheetDescription>
       </SheetHeader>
-      <div className="mt-4 space-y-5 pb-4" data-create-presentation>
-        {fixedClient ? null : (
-          <Field label="Client">
-            <ClientPicker value={client} onChange={(c) => { setClient(c); setEventKey(null); }} />
-          </Field>
-        )}
-        {client ? (
-          <>
-            {options.isLoading ? (
-              <Skeleton className="h-10 rounded-full" />
-            ) : ahead.length ? (
-              <Field label="About an event" hint="Optional: pick one of theirs to plan around it">
-                <div className="flex flex-wrap gap-2">
-                  {ahead.map((e) => (
-                    <button
-                      key={e.key}
-                      type="button"
-                      className={chipClass(eventKey === e.key)}
-                      onClick={() => {
-                        const on = eventKey !== e.key;
-                        setEventKey(on ? e.key : null);
-                        if (on && e.kind === "competition") setPurpose((e.daysOut ?? 99) <= 7 ? "gameday" : "competition_prep");
-                      }}
-                      title={eventLine(e)}
-                    >
-                      <span className="truncate">{e.title}</span>
-                      {e.daysOut != null ? <span className={cn("text-[12px]", eventKey === e.key ? "text-background/70" : "text-muted-foreground")}>{e.daysOut}d</span> : null}
-                    </button>
-                  ))}
-                </div>
-              </Field>
-            ) : null}
-            <Field label="What it's for">
-              <div className="flex flex-wrap gap-2">
-                {MEETING_PURPOSES.map((p) => (
-                  <button key={p.key} type="button" className={chipClass(purpose === p.key)} onClick={() => setPurpose(p.key)}>
-                    {p.label}
-                  </button>
-                ))}
-                <button type="button" className={chipClass(purpose === "custom")} onClick={() => setPurpose("custom")}>
-                  Something else
-                </button>
-              </div>
-              {purpose === "custom" ? (
-                <Input
-                  autoFocus
-                  value={custom}
-                  maxLength={CUSTOM_PURPOSE_MAX}
-                  onChange={(e) => setCustom(e.target.value.slice(0, CUSTOM_PURPOSE_MAX))}
-                  placeholder="What the meeting is for"
-                  className="h-11 text-[16px]"
-                />
+      <form className="mt-4 space-y-4 pb-4" onSubmit={(e) => { e.preventDefault(); void create.run(); }} data-create-meeting>
+        <fieldset disabled={create.pending} className="space-y-4">
+          {fixedClient ? null : (
+            <Field label="Client">
+              <ClientPicker value={client} onChange={(value) => {
+                setClient(value);
+                setEventKey(undefined);
+                setRequestId(newKey());
+                setError("");
+              }} />
+            </Field>
+          )}
+          <div className="space-y-2">
+            <label htmlFor="meeting-direction" className="text-sm font-medium">What do you want to cover?</label>
+            <div className="relative">
+              <Textarea id="meeting-direction" value={direction} onChange={(e) => setDirection(e.target.value)}
+                maxLength={4000} rows={4} className="resize-y pr-12 text-base" />
+              {client && !manual ? (
+                <VoiceButton voice={voice} className="absolute bottom-2 right-2" disabled={create.pending} />
               ) : null}
-            </Field>
-            <Field label="Slides" hint={template ? undefined : "Follows what it's for. Pick another to start from it."}>
-              <div className="flex flex-wrap gap-2">
-                {DECK_TEMPLATE_KEYS.map((k) => (
-                  <button key={k} type="button" className={chipClass(chosenTemplate === k)} onClick={() => setTemplate(k === autoTemplate ? null : k)} title={DECK_TEMPLATES[k].description}>
-                    {DECK_TEMPLATES[k].title}
-                  </button>
-                ))}
+            </div>
+            <VoiceStatus voice={voice} />
+          </div>
+          <details onToggle={(e) => setCustomize(e.currentTarget.open)} className="rounded-xl border border-border px-3 py-2.5">
+            <summary className="cursor-pointer text-sm font-medium">Customize</summary>
+            {customize ? (
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <label className="space-y-1 text-sm">
+                  <span>Purpose</span>
+                  <select className="h-10 w-full rounded-md border bg-background px-2" value={topic ?? ""} onChange={(e) => {
+                    setTopic(MEETING_TOPICS.find((key) => key === e.target.value));
+                  }}>
+                    <option value="">Auto</option>
+                    {MEETING_PURPOSES.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+                  </select>
+                </label>
+                <label className="space-y-1 text-sm">
+                  <span>Duration in minutes</span>
+                  <Input type="number" min={5} max={120} value={minutes} placeholder="Auto" onChange={(e) => setMinutes(e.target.value)} />
+                </label>
+                {client ? (
+                  <label className="space-y-1 text-sm sm:col-span-2">
+                    <span>Event</span>
+                    <select className="h-10 w-full rounded-md border bg-background px-2" value={eventKey ?? ""} onChange={(e) => setEventKey(e.target.value || undefined)}>
+                      <option value="">{options.isLoading ? "Auto · loading events…" : "Auto"}</option>
+                      <option value="none">No event</option>
+                      {options.data?.events.map((event) => <option key={event.key} value={event.key}>
+                        {[event.title, eventLine(event)].filter(Boolean).join(" · ")}
+                      </option>)}
+                    </select>
+                  </label>
+                ) : null}
+                <label className="flex items-center gap-2 text-sm sm:col-span-2">
+                  <input type="checkbox" checked={manual} onChange={(e) => setManual(e.target.checked)} disabled={voice.recording || voice.hearing} />
+                  Create without Cleo
+                </label>
               </div>
-              <p className="text-[12.5px] text-muted-foreground">{DECK_TEMPLATES[chosenTemplate].description}</p>
-            </Field>
-            <Field label="Length">
-              <div className="flex flex-wrap gap-2">
-                {LENGTHS.map((m) => (
-                  <button key={m} type="button" className={cn(chipClass(minutes === m), "tabular-nums")} onClick={() => setMinutes(m)}>
-                    {m} min
-                  </button>
-                ))}
-              </div>
-            </Field>
-            <Field label="Your notes" hint="Private: never on the shared screen">
-              <Textarea value={notes} onChange={(e) => setNotes(e.target.value.slice(0, 4000))} placeholder="Context, concerns, what you want to get to" rows={3} />
-            </Field>
-          </>
-        ) : null}
-        <Button className="h-12 w-full" disabled={!ready} loading={create.pending} onClick={() => void create.run()} data-create-presentation-go>
-          Create and edit slides
+            ) : null}
+          </details>
+        </fieldset>
+        {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+        <Button type="submit" className="h-12 w-full" disabled={!ready} loading={create.pending} data-create-meeting-go>
+          {create.pending ? "Preparing meeting…" : "Create meeting"}
         </Button>
-        {!client ? <p className="text-center text-[12.5px] text-muted-foreground">Pick a client first</p> : null}
-      </div>
+      </form>
     </>
   );
 }

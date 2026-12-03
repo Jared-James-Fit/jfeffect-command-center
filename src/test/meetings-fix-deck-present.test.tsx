@@ -61,11 +61,11 @@ function hooks(qc: QueryClient) {
   return out as Required<typeof out>;
 }
 
-let win: { opener: unknown; location: { replace: ReturnType<typeof vi.fn> } } | null;
+let win: { close: ReturnType<typeof vi.fn>; opener: unknown; location: { replace: ReturnType<typeof vi.fn> } } | null;
 const saved = (globalThis as any).window;
 beforeEach(() => {
   spies.events = [];
-  win = { opener: {}, location: { replace: vi.fn((u: string) => spies.events.push(`load ${u}`)) } };
+  win = { close: vi.fn(() => spies.events.push("closed")), opener: {}, location: { replace: vi.fn((u: string) => spies.events.push(`load ${u}`)) } };
   spies.updateDeck = vi.fn(async ({ data }: any) => {
     spies.events.push(`store ${JSON.stringify(data.ops)}`);
     return { deck: STORED, updatedAt: STORED.updatedAt };
@@ -89,12 +89,12 @@ describe("presenting stores the deck first (#20)", () => {
     const { present } = hooks(qc);
     const p = present({ onOpen: () => spies.events.push("meeting started") });
     // the window is open before anything is awaited (a pop-up blocker lets a tap through, not a promise)
-    expect(spies.events).toEqual([`open "" jf-present-m1`, "meeting started"]);
+    expect(spies.events).toEqual([`open "" jf-present-m1`]);
     expect(await p).toBe(true);
     expect(spies.events).toEqual([
       `open "" jf-present-m1`,
-      "meeting started",
       `store [{"op":"meta"}]`,
+      "meeting started",
       "load /admin/meetings/m1/present",
     ]);
     expect(win!.opener).toBeNull();
@@ -136,14 +136,14 @@ describe("presenting stores the deck first (#20)", () => {
     expect(spies.events).toEqual([`store [{"op":"meta"}]`, "tab /admin/meetings/m1/present"]);
   });
 
-  it("a deck that couldn't be saved still opens the screen (the meeting goes ahead), and says it wasn't stored (Preview stays shut)", async () => {
+  it("closes the empty share window if saving fails", async () => {
     spies.updateDeck = vi.fn(async () => {
       throw new Error("offline");
     });
     const qc = new QueryClient();
     const { present, ensure } = hooks(qc);
     expect(await ensure()).toBe(false);
-    expect(await present()).toBe(true);
-    expect(spies.events).toEqual([`open "" jf-present-m1`, "load /admin/meetings/m1/present"]);
+    expect(await present()).toBe(false);
+    expect(spies.events).toEqual([`open "" jf-present-m1`, "closed"]);
   });
 });
