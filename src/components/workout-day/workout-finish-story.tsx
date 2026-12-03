@@ -450,7 +450,7 @@ export function WorkoutFinishStory({
             transform: dragY > 0 ? `translate3d(0, ${dragY}px, 0) scale(${1 - dragProgress * 0.08})` : undefined,
             borderRadius: dragY > 0 ? Math.min(28, dragY / 4) : undefined,
             transition: dragging || still ? "none" : "transform 190ms ease, border-radius 190ms ease",
-            pointerEvents: leaving ? "none" : undefined,
+            ...(leaving ? { pointerEvents: "none" as const } : {}),
           }}
           onPointerDown={startPress}
           onPointerMove={movePress}
