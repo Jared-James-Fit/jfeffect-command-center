@@ -10,7 +10,7 @@ import { movementOf } from "@/lib/lift-analysis/exercise";
 import type { Frame } from "@/lib/lift-analysis/image";
 import { interp, squatSet, trajectory, type Scene } from "./synthetic";
 
-function frontOnSquat(reps: number, seed = 3) {
+function frontOnSquat(reps: number, seed = 3, camera?: "handheld" | "rotation", rails = false) {
   const W = 270;
   const H = 480;
   const plateMm = 450;
@@ -35,7 +35,12 @@ function frontOnSquat(reps: number, seed = 3) {
   for (let k = 0; k / scene.fps < end - 0.02; k++) {
     const t = k / scene.fps;
     const px = new Uint8Array(W * H);
-    for (let i = 0; i < px.length; i++) px[i] = 150 + Math.round((rand() - 0.5) * 8);
+    for (let i = 0; i < px.length; i++) {
+      const x = i % W;
+      const y = Math.floor(i / W);
+      const wall = camera ? 20 * Math.sin(x / 8 + y / 19) + 18 * Math.cos(x / 19 - y / 7) : 0;
+      px[i] = 150 + Math.round(wall + (rand() - 0.5) * 8);
+    }
     // a floor line and a rack upright: edges that never move
     for (let x = 0; x < W; x++) for (let y = 420; y < 424; y++) px[y * W + x] = 90;
     for (let y = 40; y < 420; y++) for (let x = 6; x < 12; x++) px[y * W + x] = 110;
@@ -45,9 +50,31 @@ function frontOnSquat(reps: number, seed = 3) {
       for (let y = Math.round(cy - platePx / 2); y < cy + platePx / 2; y++)
         for (let x = cx - 9; x <= cx + 9; x++)
           if (y >= 0 && y < H && x >= 0 && x < W) px[y * W + x] = 28 + Math.round(rand() * 6);
+      if (rails) {
+        for (let y = 45; y < 403; y++) {
+          // A dark upright meets the stack, plus a crosspiece partly covering its edge.
+          for (let x = cx - 23; x <= cx - 6; x++) px[y * W + x] = 42;
+          if (y >= 198 && y <= 205) for (let x = cx - 5; x <= cx - 1; x++) px[y * W + x] = 42;
+        }
+      }
     }
     for (let y = Math.round(cy - 2); y <= cy + 2; y++) for (let x = 70; x < 200; x++) if (y >= 0 && y < H) px[y * W + x] = 70;
-    frames.push({ w: W, h: H, px, t });
+    if (!camera) {
+      frames.push({ w: W, h: H, px, t });
+      continue;
+    }
+    const shifted = new Uint8Array(px.length);
+    const dx = Math.round(5 * Math.sin(5 * t));
+    const dy = Math.round(7 * Math.sin(8 * t));
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const sourceX = Math.min(W - 1, Math.max(0, x - dx));
+        const shift = camera === "rotation" && x >= W / 2 ? -dy : dy;
+        const sourceY = Math.min(H - 1, Math.max(0, y - shift));
+        shifted[y * W + x] = px[sourceY * W + sourceX];
+      }
+    }
+    frames.push({ w: W, h: H, px: shifted, t });
   }
   return { frames, truth };
 }
@@ -78,6 +105,38 @@ describe("estimate: front-on plates (edge-on stacks)", { timeout: 90_000 }, () =
     const { frames } = frontOnSquat(2, 5);
     const res = estimateRead(frames, { movement: movementOf("Mystery lift"), expectedReps: 2 });
     expect(res.ok).toBe(false);
+  });
+
+  it("corrects a translating handheld view and keeps the path aligned to the clip", () => {
+    const { frames, truth } = frontOnSquat(3, 3, "handheld");
+    const res = estimateRead(frames, { movement: movementOf("Competition Squat"), expectedReps: 3, dirHint: "lower_first", cameraMoved: true });
+    expect(res.ok, JSON.stringify(res.tried)).toBe(true);
+    if (!res.ok) return;
+    const { analysis } = res;
+    expect(analysis.quality.notes).toContain("camera_stabilized");
+    expect(analysis.velocity.tier).toBe("estimated");
+    const truthMcv = truth.reps.reduce((sum, r) => sum + r.mcv, 0) / truth.reps.length / 1000;
+    expect(Math.abs(analysis.velocity.value! - truthMcv)).toBeLessThan(0.055);
+    expect(Math.abs(analysis.velocity.value! - truthMcv)).toBeLessThan(analysis.velocity.uncertainty!);
+    const key = analysis.track!.keys[0];
+    const i = analysis.series.t.findIndex((t) => Math.abs(t - key.t) < 0.002);
+    expect(Math.abs(analysis.series.y[i]! * analysis.frame.h - key.y)).toBeLessThan(5);
+  });
+
+  it("refuses to log when the image cannot be registered as one translation", () => {
+    const { frames } = frontOnSquat(2, 3, "rotation");
+    const res = estimateRead(frames, { movement: movementOf("Competition Squat"), expectedReps: 2, cameraMoved: true });
+    expect(res).toMatchObject({ ok: false, why: "camera_moved" });
+  });
+
+  it("reads a Smith squat when dark uprights join and partly cover the moving plates", () => {
+    const { frames, truth } = frontOnSquat(3, 7, undefined, true);
+    const res = estimateRead(frames, { movement: movementOf("Smith Machine Squat"), expectedReps: 3, dirHint: "lower_first" });
+    expect(res.ok, JSON.stringify(res.tried)).toBe(true);
+    if (!res.ok) return;
+    expect(res.tried.some((candidate) => candidate.from === "moving_stack" && candidate.accepted)).toBe(true);
+    const truthMcv = truth.reps.reduce((sum, r) => sum + r.mcv, 0) / truth.reps.length / 1000;
+    expect(Math.abs(res.analysis.velocity.value! - truthMcv)).toBeLessThan(0.055);
   });
 });
 
