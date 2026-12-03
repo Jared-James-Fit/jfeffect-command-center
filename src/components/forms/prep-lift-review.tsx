@@ -4,7 +4,8 @@ import { Button } from "@/components/ui/button";
 import { FormMediaStrip } from "@/components/forms/form-media";
 import { setLine, type MediaItem } from "@/lib/form-media";
 import { supabase } from "@/integrations/supabase/client";
-import { listAnswers, listFiles, getFileSignedUrl, type NfQuestion, type NfAnswer, type NfFile } from "@/lib/native-forms";
+import { listAnswers, listFiles, type NfQuestion, type NfAnswer, type NfFile } from "@/lib/native-forms";
+import { isLinkedLiftVideo, resolveLinkedLiftVideo } from "@/lib/form-lift-video";
 import { groupLiftQuestions, liftQuestionMeta, finalPrepView } from "@/lib/lift-request-template";
 
 type FormMeta = { id: string; title: string; description?: string | null; settings?: Record<string, unknown> | null };
@@ -29,7 +30,7 @@ export function prepReviewGroups(form: FormMeta, questions: NfQuestion[], answer
       const videoId = field("video")?.id;
       const clips: Clip[] = files.filter(f => f.question_id === videoId).map(f => ({ id: f.id, path: f.storage_path }));
       const ref = string("video");
-      if (/^(set|lift):[0-9a-f-]{36}$/i.test(ref)) clips.push({ id: ref, ref });
+      if (isLinkedLiftVideo(ref)) clips.push({ id: ref, ref });
       const lift: Lift = { id: item.id, title: view?.titles.get(item.id) ?? item.title, weight: number("weight"), unit: answer("weight")?.value_json?.unit ?? "", reps: number("reps"), rpe: number("rpe"), date: string("date"), notes: string("notes"), clips };
       // Historical warm-ups and archived rows with evidence must remain accessible.
       return lift.weight !== null || lift.reps !== null || lift.rpe !== null || lift.date || lift.notes || clips.length ? [lift] : [];
@@ -39,21 +40,6 @@ export function prepReviewGroups(form: FormMeta, questions: NfQuestion[], answer
     return { exercise: group.exercise, lifts };
   });
   return groups;
-}
-
-async function openClip(clip: Clip, clientId: string) {
-  if (clip.path) return getFileSignedUrl(clip.path);
-  const ref = clip.ref ?? "";
-  const set = ref.startsWith("set:");
-  if (!set && !ref.startsWith("lift:")) throw new Error("Video unavailable");
-  const column = set ? "storage_path" : "video_storage_path";
-  let query = db.from(set ? "pl_set_videos" : "lift_videos").select(column).eq("id", ref.split(":")[1]).eq("client_id", clientId);
-  query = set ? query.is("deleted_at", null) : query.neq("status", "Archived");
-  const { data, error } = await query.maybeSingle();
-  if (error || !data?.[column]) throw new Error("Video unavailable");
-  const result = await supabase.storage.from(set ? "message-attachments" : "lift-videos").createSignedUrl(data[column], 60 * 60);
-  if (result.error || !result.data?.signedUrl) throw new Error("Could not open video");
-  return result.data.signedUrl;
 }
 
 /** A lift's clips as media items: the set's numbers, date and notes ride on each as its caption. */
@@ -66,7 +52,7 @@ function liftMedia(lift: Lift, exercise: string, clientId: string): MediaItem[] 
     name: `${exercise} video ${i + 1}`,
     source: clip.path
       ? { bucket: "form-uploads", path: clip.path }
-      : { cacheKey: `${clientId}:${clip.ref}`, resolve: () => openClip(clip, clientId) },
+      : { cacheKey: `${clientId}:${clip.ref}`, resolve: () => resolveLinkedLiftVideo(clip.ref ?? "", clientId) },
     caption: { title: exercise, lines },
   }));
 }

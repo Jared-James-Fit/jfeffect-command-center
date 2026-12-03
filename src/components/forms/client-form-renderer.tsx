@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { groupLiftQuestions, liftQuestionMeta, liftRequestHint, liftRequestInstructions, finalPrepView, visibleFinalPrepItems } from "@/lib/lift-request-template";
 import { ExistingLiftPicker } from "./existing-lift-picker";
+import { isLinkedLiftVideo, resolveLinkedLiftVideo } from "@/lib/form-lift-video";
 import { readOriginalRecordingDate } from "@/lib/video-edit/recorded-date";
 import { useVideoTrimmer } from "@/components/video-trimmer";
 import { looksLikeVideo, pickVideo } from "@/lib/video-edit/pick";
@@ -741,6 +742,8 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
             const cur:UnitValue=weight&&isUnitValue(local[weight.id])?local[weight.id]:{value:weight&&local[weight.id]!=null?String(local[weight.id]):"",unit:preferredUnit};
             const weightIssue=weight?numberIssue(weight,local[weight.id]):null;
             const rpeIssue=rpe?numberIssue(rpe,local[rpe.id]):null;
+            const linkedVideo = video ? local[video.id] : null;
+            const liftClientId = client?.id;
             const videoAdded=!!video&&(answeredNow(video)||!!local[video.id]);
             const otherFields=fields.filter(q=>!primaryFields.includes(liftQuestionMeta(q)?.field??""));
             const detailAdded=otherFields.some(answeredNow);
@@ -760,6 +763,18 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
               {(weightIssue||rpeIssue||repsIssue)&&<p className="text-xs text-destructive">{weightIssue||rpeIssue||repsIssue}</p>}
               {heading?.help_text&&<p className="px-1 text-xs text-muted-foreground whitespace-pre-wrap">{heading.help_text}</p>}
               {mediaOpen&&video&&<div className="space-y-2 rounded-lg bg-muted/30 p-2">
+                {liftClientId && isLinkedLiftVideo(linkedVideo) && (
+                  <FormMediaStrip items={[{
+                    key: linkedVideo,
+                    kind: "video",
+                    name: `${group.exercise} video`,
+                    caption: { title: group.exercise, lines: [item.title] },
+                    source: {
+                      cacheKey: `${liftClientId}:${linkedVideo}`,
+                      resolve: () => resolveLinkedLiftVideo(linkedVideo, liftClientId),
+                    },
+                  }]} />
+                )}
                 {questionInput(video)}
                 {client?.id&&<ExistingLiftPicker clientId={client.id} value={typeof local[video.id]==="string"?local[video.id]:""} disabled={!!readOnly||!!busyQ[video.id]} onPick={clip=>{
                   if(clip&&liftGroups.some(g=>g.items.some(i=>i.id!==item.id&&i.questions.some(q=>liftQuestionMeta(q)?.field==="video"&&local[q.id]===clip.ref)))){toast.error("This lift is already added. Choose another lift.");return;}
