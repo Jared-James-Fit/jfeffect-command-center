@@ -49,7 +49,15 @@ const text = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v
 export function cleanCorrection(kind: FactKind, prev: any, patch: Record<string, unknown>): Record<string, unknown> | null {
   const d = { ...(prev ?? {}) };
   if (kind === "training") {
-    if ("loadKg" in patch) {
+    if ("load" in patch && patch.load != null && (patch.unit === "kg" || patch.unit === "lb")) {
+      // a weight as written, with the unit the coach says it was (a set whose unit couldn't be told)
+      const v = num(patch.load, 1, 1400);
+      const kg = v == null ? null : patch.unit === "lb" ? Math.round(v * 0.45359237 * 100) / 100 : v;
+      if (kg == null || kg < 10 || kg > 600) return null;
+      d.load = v;
+      d.unit = patch.unit;
+      d.loadKg = kg;
+    } else if ("loadKg" in patch) {
       const v = patch.loadKg == null ? null : num(patch.loadKg, 10, 600);
       if (patch.loadKg != null && v == null) return null;
       d.loadKg = v;
@@ -66,7 +74,14 @@ export function cleanCorrection(kind: FactKind, prev: any, patch: Record<string,
       if (v == null) return null;
       d.sets = Math.round(v);
     }
-    if ("rpe" in patch) d.rpe = patch.rpe == null ? null : num(patch.rpe, 5, 10);
+    if ("rpe" in patch) {
+      if (patch.rpe == null || patch.rpe === "") d.rpe = null;
+      else {
+        const v = num(patch.rpe, 5, 10);
+        if (v == null) return null;
+        d.rpe = v;
+      }
+    }
     if ("completion" in patch) {
       if (!["completed", "prescribed", "unknown"].includes(String(patch.completion))) return null;
       d.completion = patch.completion;
@@ -78,7 +93,15 @@ export function cleanCorrection(kind: FactKind, prev: any, patch: Record<string,
     return d;
   }
   if (kind === "attempt_plan") {
-    for (const k of ["opener", "second", "third"]) if (k in patch) d[k] = patch[k] == null ? null : num(patch[k], 20, 600);
+    for (const k of ["opener", "second", "third"]) {
+      if (!(k in patch)) continue;
+      if (patch[k] == null || patch[k] === "") d[k] = null;
+      else {
+        const v = num(patch[k], 20, 600);
+        if (v == null) return null;
+        d[k] = v;
+      }
+    }
     if (d.opener == null) return null;
     return d;
   }
@@ -93,6 +116,47 @@ export function cleanCorrection(kind: FactKind, prev: any, patch: Record<string,
   }
   if (kind === "equipment") {
     for (const k of ["rackHeight", "safety", "footBlocks"]) if (k in patch) d[k] = text(patch[k], 10);
+    return d;
+  }
+  if (kind === "warmup") {
+    if (!("rows" in patch)) return d;
+    if (!Array.isArray(patch.rows) || !patch.rows.length || patch.rows.length > 12) return null;
+    const rows: Array<{ kg: number | null; pct: number | null; reps: number }> = [];
+    for (const r of patch.rows as any[]) {
+      const reps = num(r?.reps, 1, 20);
+      const kg = r?.kg == null || r.kg === "" ? null : num(r.kg, 15, 600);
+      const pct = r?.pct == null || r.pct === "" ? null : num(r.pct, 20, 100);
+      // each row is a weight or a percentage, never both, never neither
+      if (reps == null || (kg == null) === (pct == null) || (r?.kg != null && r.kg !== "" && kg == null) || (r?.pct != null && r.pct !== "" && pct == null)) return null;
+      rows.push({ kg, pct, reps: Math.round(reps) });
+    }
+    return { ...d, rows };
+  }
+  if (kind === "meet") {
+    for (const k of ["squat", "bench", "deadlift"]) {
+      if (!(k in patch)) continue;
+      if (patch[k] == null || patch[k] === "") d[k] = null;
+      else {
+        const v = num(patch[k], 20, 600);
+        if (v == null) return null;
+        d[k] = v;
+      }
+    }
+    if ("bodyweightKg" in patch) {
+      if (patch.bodyweightKg == null || patch.bodyweightKg === "") d.bodyweightKg = null;
+      else {
+        const v = num(patch.bodyweightKg, 30, 300);
+        if (v == null) return null;
+        d.bodyweightKg = v;
+      }
+    }
+    // the total is what the three lifts add up to (never a number typed beside them)
+    if (d.squat != null && d.bench != null && d.deadlift != null) d.total = Math.round((Number(d.squat) + Number(d.bench) + Number(d.deadlift)) * 10) / 10;
+    else if ("total" in patch) {
+      const v = patch.total == null || patch.total === "" ? null : num(patch.total, 60, 1500);
+      if (patch.total != null && patch.total !== "" && v == null) return null;
+      d.total = v;
+    }
     return d;
   }
   if ("text" in patch) {

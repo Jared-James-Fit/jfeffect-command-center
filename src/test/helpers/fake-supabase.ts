@@ -73,11 +73,14 @@ function orFilter(expr: string): Filter {
 export class FakeDb {
   tables = new Map<string, Row[]>();
   unique = new Map<string, string[][]>();
+  /** Foreign keys that act on a delete (opt-in; none by default): ON DELETE CASCADE or SET NULL. */
+  cascades: Array<{ parent: string; child: string; col: string; mode: "delete" | "null" }> = [];
   storage = {
     from: (_b: string) => ({
       remove: async (_p: string[]) => ({ error: null }),
       download: async (_p: string) => ({ data: null, error: { message: "no file" } }),
       createSignedUrl: async () => ({ data: { signedUrl: "https://example.test/file" }, error: null }),
+      createSignedUploadUrl: async (_p: string) => ({ data: { token: "upload-token", signedUrl: "https://example.test/upload" }, error: null }),
     }),
   };
 
@@ -285,6 +288,18 @@ class Query {
         const kept = table.filter((r) => !hits.has(r));
         table.length = 0;
         table.push(...kept);
+        const gone = new Set([...hits].map((r) => String(r.id)));
+        for (const c of this.db.cascades) {
+          if (c.parent !== this.t || !gone.size) continue;
+          const rows = this.db.rows(c.child);
+          if (c.mode === "null") {
+            for (const r of rows) if (r[c.col] != null && gone.has(String(r[c.col]))) r[c.col] = null;
+          } else {
+            const left = rows.filter((r) => !(r[c.col] != null && gone.has(String(r[c.col]))));
+            rows.length = 0;
+            rows.push(...left);
+          }
+        }
         return this.returning ? this.shape([...hits]) : { data: null, error: null };
       }
     }

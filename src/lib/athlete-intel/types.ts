@@ -161,6 +161,10 @@ export type Fact = RawFact & {
   dedupe_key: string;
   /** the upload order (the source's created_at), for "the newer one wins" */
   received_at: string;
+  /** other uploads that said exactly the same thing (they keep it counting when its own source goes) */
+  also_sources?: string[];
+  /** the fact a correction or an answer replaced */
+  corrects_id?: string | null;
 };
 
 export type SourceRow = {

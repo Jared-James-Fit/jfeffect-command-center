@@ -31,6 +31,8 @@ import {
   INTEL_BUCKET,
   intelUrl,
   logIntel,
+  makeCurrentVersion,
+  rehomeBeforePurge,
   staffFor,
   storeFacts,
   todayWinnipeg,
@@ -171,7 +173,7 @@ export async function runIntelTick(sb: Db, sourceId: string | null): Promise<Tic
   // what no AI read looked at stays as the source's own words (an AI read covers it when it runs)
   const kept = aiFacts.length || method !== "parsed" ? [] : notesFromNarrative(read.narrative);
   const raws = applySourceAnswers([...read.facts, ...aiFacts, ...kept], row);
-  await clearSourceFacts(sb, row.id, row.client_id);
+  // stored as a diff against what it said before: reading it again never undoes a dismissal, a correction or an answer
   const stored = await storeFacts(sb, row, raws, null);
   const summary: SourceSummary = {
     ...summarize(raws, read.facts.length || aiFacts.length ? method : "none", notes),
@@ -222,10 +224,10 @@ export async function runIntelTick(sb: Db, sourceId: string | null): Promise<Tic
   return { status: "ready", id: row.id };
 }
 
-/** A new version that's read: the one it replaces stops counting (kept as history, restorable). */
+/** A new version that's read: every other version of the file stops counting (kept as history, restorable). */
 async function finishReplace(sb: Db, row: any) {
   if (!row.replaces_id) return;
-  await sb.from("athlete_intel_sources").update({ status: "replaced", replaced_by: row.id }).eq("id", row.replaces_id).eq("client_id", row.client_id).neq("status", "deleted");
+  await makeCurrentVersion(sb, row.client_id, row.id);
   await afterChange(sb, row.client_id).catch(() => undefined);
 }
 
@@ -295,8 +297,10 @@ async function aiRead(sb: Db, row: any, o: { today: string; read: ReadResult; te
 export async function cleanUp(sb: Db): Promise<number> {
   let n = 0;
   const cutoff = new Date(Date.now() - DELETED_DAYS * 86_400_000).toISOString();
-  const { data: old } = await sb.from("athlete_intel_sources").select("id").eq("status", "deleted").lt("deleted_at", cutoff).limit(50);
+  const { data: old } = await sb.from("athlete_intel_sources").select("id, client_id").eq("status", "deleted").lt("deleted_at", cutoff).limit(50);
   for (const r of (old ?? []) as any[]) {
+    // what another upload also said moves to it first; a source that couldn't be re-homed waits for the next run
+    if (!(await rehomeBeforePurge(sb, r.id, r.client_id))) continue;
     await sb.from("athlete_intel_sources").delete().eq("id", r.id).eq("status", "deleted");
     n++;
   }

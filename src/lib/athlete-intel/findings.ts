@@ -8,7 +8,8 @@
  * summary per file. Nothing is said for the sake of it: no findings is a
  * valid answer.
  */
-import { setE1rm, strengthSet, type GameplanIntel } from "./engine-input";
+import { currentRisks, gameplanIntel, setE1rm, strengthSet, type GameplanIntel } from "./engine-input";
+import { resolveFacts } from "./facts";
 import type { Fact, Lift, SourceSummary, TrainingData, MeetData, FactKind, RiskData } from "./types";
 import { PROVIDER_LABEL } from "./types";
 
@@ -35,11 +36,12 @@ export type Finding = {
 
 const t = (f: Fact) => f.data as TrainingData;
 
-export function buildFindings(facts: Fact[], today: string, opts: { meetDate?: string | null } = {}): Finding[] {
+export function buildFindings(facts: Fact[], today: string, opts: { meetDate?: string | null; competitionId?: string | null } = {}): Finding[] {
   const out: Finding[] = [];
   const six = addDays(today, -42);
   const four = addDays(today, -28);
-  const src = (fs: Fact[]) => [...new Set(fs.map((f) => f.source_id).filter(Boolean) as string[])];
+  // every upload that says it (its own and any that said the same thing), so it's never attributed to a file that's gone
+  const src = (fs: Fact[]) => [...new Set(fs.flatMap((f) => [f.source_id, ...(f.also_sources ?? [])]).filter(Boolean) as string[])];
 
   for (const lift of LIFTS) {
     const done = facts.filter((f) => f.lift === lift && strengthSet(f) && f.date! >= six && f.date! <= today);
@@ -169,14 +171,21 @@ export function buildFindings(facts: Fact[], today: string, opts: { meetDate?: s
     });
   }
 
-  // their coach's plan for the meet
-  const plans = facts.filter((f) => f.kind === "attempt_plan" && f.lift);
-  if (plans.length) {
-    const by = plans[0];
-    const parts = LIFTS.map((l) => plans.find((p) => p.lift === l)).filter(Boolean) as Fact[];
+  // the attempt plan for the meet: the one the gameplan reads (this meet's own first), each lift by who gave it;
+  // a lift with two plans nothing tells apart is left out (a question asks which is current)
+  const g = gameplanIntel(facts, opts.competitionId ?? null).attempts;
+  const conflicted = new Set(resolveFacts(facts).conflicts.flatMap((c) => c.facts.map((f) => f.id)));
+  const byId = new Map(facts.map((f) => [f.id, f]));
+  const parts = LIFTS.filter((l) => g[l] && !conflicted.has(g[l]!.factId) && byId.has(g[l]!.factId)).map((l) => byId.get(g[l]!.factId)!);
+  if (parts.length) {
+    const names = [...new Set(parts.map(who))];
+    const cap = (s: string) => `${s[0].toUpperCase()}${s.slice(1)}`;
     out.push({
       key: "attempt_plan",
-      text: `${who(by)[0].toUpperCase()}${who(by).slice(1)}'s openers: ${parts.map((p) => `${p.lift} ${(p.data as any).opener ?? "–"}`).join(", ")} kg`,
+      text:
+        names.length === 1
+          ? `${cap(names[0])}'s openers: ${parts.map((p) => `${p.lift} ${(p.data as any).opener ?? "–"}`).join(", ")} kg`
+          : `Openers: ${parts.map((p) => `${p.lift} ${(p.data as any).opener ?? "–"} kg (${who(p)})`).join(", ")}`,
       detail: parts.map((p) => `${p.lift}: ${[(p.data as any).opener, (p.data as any).second, (p.data as any).third].map((x: any) => x ?? "–").join(" / ")}`).join(" · "),
       importance: 75,
       lift: null,
@@ -185,14 +194,14 @@ export function buildFindings(facts: Fact[], today: string, opts: { meetDate?: s
     });
   }
 
-  // pain
-  for (const f of facts.filter((x) => x.kind === "risk" && (x.data as RiskData).status !== "resolved")) {
-    const r = f.data as RiskData;
-    const when = f.date ?? f.received_at.slice(0, 10);
-    if (when < six) continue;
+  // pain: the latest word on each place (a later "no longer an issue" settles it), in the last 6 weeks
+  for (const r of currentRisks(facts, today)) {
+    const f = byId.get(r.factId);
+    if (!f) continue;
+    const place = (f.data as RiskData).place;
     out.push({
       key: `risk:${f.id}`,
-      text: `${r.place ? `${r.place[0].toUpperCase()}${r.place.slice(1)}` : "Pain"} noted${f.date ? ` ${fmtDay(f.date)}` : ""}${f.lift ? ` (affects the ${f.lift})` : ""}`,
+      text: `${place ? `${place[0].toUpperCase()}${place.slice(1)}` : "Pain"} noted${f.date ? ` ${fmtDay(f.date)}` : ""}${f.lift ? ` (affects the ${f.lift})` : ""}`,
       detail: r.text,
       importance: 72,
       lift: f.lift,
@@ -321,15 +330,27 @@ export function summarize(facts: Array<Pick<Fact, "kind" | "data">>, method: Sou
 /* ------------------------------------------------------------------ */
 /* For Cleo across coaching                                           */
 
-/** What uploaded information says about the athlete, attributed, for any Cleo workflow (facts, never instructions). */
-export function intelText(facts: Fact[], today: string): string | null {
-  const active = facts.filter((f) => f.status === "active");
+export type UpcomingMeet = { id: string; name?: string | null; date?: string | null; primary?: boolean | null };
+
+/**
+ * What uploaded information says about the athlete, attributed, for any Cleo
+ * workflow (facts, never instructions). Long-term facts always; what's about
+ * a meet only for the meets still ahead (a past meet's attempt plan or its
+ * meet-day notes are history, never current), each said with its meet.
+ */
+export function intelText(facts: Fact[], today: string, upcoming: UpcomingMeet[] = []): string | null {
+  const ahead = new Map(upcoming.map((m) => [m.id, m]));
+  const active = facts.filter((f) => f.status === "active" && (f.competition_id == null || ahead.has(f.competition_id)));
   if (!active.length) return null;
+  // the meet the findings read the attempt plan for: the primary one, else the nearest
+  const next = [...upcoming].sort((a, b) => (b.primary ? 1 : 0) - (a.primary ? 1 : 0) || String(a.date ?? "9999").localeCompare(String(b.date ?? "9999")))[0];
   const lines: string[] = [];
-  for (const f of buildFindings(active, today).slice(0, 6)) lines.push(`- ${f.text}`);
+  for (const f of buildFindings(active, today, { competitionId: next?.id ?? null, meetDate: next?.date ?? null }).slice(0, 6)) lines.push(`- ${f.text}`);
   const by = (k: FactKind) => active.filter((f) => f.kind === k);
-  for (const f of [...by("instruction"), ...by("preference"), ...by("technique"), ...by("cue")].slice(0, 10))
-    lines.push(`- ${f.kind} from ${who(f)}${f.lift ? ` (${f.lift})` : ""}: ${(f.data as { text: string }).text}`);
+  for (const f of [...by("instruction"), ...by("preference"), ...by("technique"), ...by("cue")].slice(0, 10)) {
+    const meet = f.competition_id ? ` (for ${ahead.get(f.competition_id)?.name ?? "their next meet"})` : "";
+    lines.push(`- ${f.kind} from ${who(f)}${f.lift ? ` (${f.lift})` : ""}${meet}: ${(f.data as { text: string }).text}`);
+  }
   return lines.length ? lines.join("\n") : null;
 }
 
