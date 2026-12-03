@@ -172,6 +172,8 @@ export function RecoveryInboxRow() {
     <>
       <ChatListRow
         data-recovery-row
+        data-workspace-row
+        data-workspace-urgent={urgent || undefined}
         avatar={
           <span className={cn("flex shrink-0 items-center justify-center rounded-full", urgent ? "bg-warning/15 text-warning" : "bg-muted text-foreground")} style={{ width: CHAT_ROW_AVATAR, height: CHAT_ROW_AVATAR }}>
             <Inbox className="h-6 w-6" />
