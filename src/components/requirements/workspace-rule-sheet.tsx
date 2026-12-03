@@ -369,7 +369,7 @@ function RuleForm({
 
   return (
     <>
-      <SheetHeader className="shrink-0 pb-3 pl-28 pr-5 pt-4">
+      <SheetHeader className="shrink-0 px-5 pb-3 pt-4">
         <SheetTitle>{isNew ? "New requirement" : "Requirement"}</SheetTitle>
         <SheetDescription>
           {isNew

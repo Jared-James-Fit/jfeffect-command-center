@@ -86,7 +86,7 @@ function MemberAgreementSheet({
     <Sheet open={open} onOpenChange={required ? () => {} : onOpenChange}>
       <SheetContent side="bottom" safeTopClose hideCloseButton={required} onEscapeKeyDown={required ? (e) => e.preventDefault() : undefined} onPointerDownOutside={required ? (e) => e.preventDefault() : undefined} className="h-[95dvh] overflow-hidden p-0">
         <div className="flex h-full flex-col">
-          <SheetHeader className={`shrink-0 border-b py-4 pr-4 text-left ${required ? "pl-4" : "pl-28"}`}>
+          <SheetHeader className="shrink-0 border-b px-4 py-4 text-left">
             {required && <p className="text-xs font-semibold uppercase tracking-wider text-primary">Account setup · Required</p>}
             <SheetTitle className="flex items-center gap-2">
               <FileSignature className="h-5 w-5 text-primary" /> {v.title}

@@ -5,8 +5,8 @@ import { Button } from "@/components/ui/button";
 
 /**
  * A quick read that opens from a tap on the client's Nutrition page (food-
- * weighing rules, the nutrition disclaimer): a bottom sheet with the sheet's
- * own Back pill at the top and Done at the bottom, in reach of a thumb.
+ * weighing rules, the nutrition disclaimer): a bottom sheet with Done
+ * below the reading, in reach of a thumb.
  */
 export function NutritionInfoSheet({
   open,
@@ -23,9 +23,8 @@ export function NutritionInfoSheet({
 }) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="bottom" className="max-h-[85dvh] overflow-y-auto rounded-t-3xl p-0">
+      <SheetContent side="bottom" hideCloseButton className="max-h-[85dvh] overflow-y-auto rounded-t-3xl p-0">
         <div className="mx-auto max-w-lg px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3">
-          {/* the app's sheet header: the title beside the sheet's own Back pill */}
           <SheetHeader className="space-y-0">
             <SheetTitle className="flex items-center gap-2 text-lg font-bold">
               <Icon className="h-5 w-5 text-primary" aria-hidden />

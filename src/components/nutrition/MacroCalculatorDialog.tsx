@@ -231,7 +231,7 @@ export function MacroCalculatorDialog({
       <SheetContent side="bottom" safeTopClose className="h-[95dvh] overflow-hidden p-0">
         <div className="flex h-full flex-col">
           <div className="shrink-0 border-b bg-background">
-            <SheetHeader className="py-4 pr-4 pl-28">
+            <SheetHeader className="px-4 py-4">
               <SheetTitle className="flex items-center gap-2">
                 <Calculator className="h-5 w-5 text-primary" /> {viewer === "member" ? "Your daily targets" : "Macro Calculator"}
               </SheetTitle>

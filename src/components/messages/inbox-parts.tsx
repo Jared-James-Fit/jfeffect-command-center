@@ -10,11 +10,12 @@
  */
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  Bell, BellOff, ChevronLeft, Loader2, Mail, MailOpen, Pin, PinOff, Search, Send, ShieldOff, Trash2, Users, X,
+  Bell, BellOff, Loader2, Mail, MailOpen, Pin, PinOff, Search, Send, ShieldOff, Trash2, Users, X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { HeaderAction } from "@/components/ui/header-action";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -366,9 +367,7 @@ export function NewRequestView({
   return (
     <>
       <header className="flex items-center gap-2 border-b border-border bg-card/80 px-3 py-2 backdrop-blur md:px-4">
-        <Button variant="ghost" size="icon" className="h-8 w-8 md:hidden" onClick={onBack} aria-label="Back">
-          <ChevronLeft className="h-5 w-5" />
-        </Button>
+        <HeaderAction iconOnly onClick={onBack} className="md:hidden" />
         <UserAvatar src={to.avatar_url} name={to.name} size={36} expandable={false} />
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-bold">{to.name}</div>

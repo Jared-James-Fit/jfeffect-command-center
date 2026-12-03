@@ -346,7 +346,7 @@ function DocRow({ doc, gate }: { doc: LegalDoc; gate?: boolean }) {
           side="right"
           className="flex w-full flex-col gap-0 overflow-hidden border-l-0 p-0 sm:max-w-xl"
         >
-          <SheetHeader className="shrink-0 border-b border-border/60 pb-3 pr-5 pl-28 pt-[calc(env(safe-area-inset-top,0px)+1rem)]">
+          <SheetHeader className="shrink-0 border-b border-border/60 px-5 pb-3 pt-4">
             <SheetTitle className="text-lg leading-tight tracking-tight">{doc.title}</SheetTitle>
             <p className="text-xs text-muted-foreground">
               Version {doc.version?.version_number}

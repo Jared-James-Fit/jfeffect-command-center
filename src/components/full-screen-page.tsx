@@ -18,7 +18,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useRouter, useRouterState } from "@tanstack/react-router";
-import { ArrowLeft } from "lucide-react";
+import { HeaderAction } from "@/components/ui/header-action";
 import { cn } from "@/lib/utils";
 import { SwipeBack } from "@/components/swipe-back";
 
@@ -146,17 +146,12 @@ export function FullScreenPage({
       >
         <header className="shrink-0 border-b border-border/60 bg-background px-4 pb-2 pt-[calc(env(safe-area-inset-top)+0.5rem)] md:px-6">
           <div className="mx-auto flex min-h-10 max-w-3xl items-center gap-2">
-            <button
+            <HeaderAction
               ref={backBtn}
-              type="button"
               onClick={() => back.current()}
-              aria-label={backLabel}
-              className="inline-flex h-10 min-w-[44px] shrink-0 items-center gap-1.5 rounded-full border border-border bg-muted/50 px-3 text-sm font-semibold text-foreground transition hover:bg-muted active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              label={backLabel}
               data-full-screen-back
-            >
-              <ArrowLeft className="h-4 w-4" aria-hidden />
-              <span className="max-[359px]:sr-only">{backLabel}</span>
-            </button>
+            />
             <div className="min-w-0 flex-1">
               <h1 className="truncate text-[17px] font-bold leading-tight tracking-tight">{title}</h1>
               {subtitle ? <p className="truncate text-[12.5px] text-muted-foreground">{subtitle}</p> : null}

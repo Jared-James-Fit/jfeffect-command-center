@@ -7,10 +7,11 @@ import {
 } from "@/components/ui/sheet";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { HeaderAction } from "@/components/ui/header-action";
 import { Input } from "@/components/ui/input";
 import { ProgramStatusBadge } from "@/components/programs/program-status-badge";
 import { ProgramAssignmentPlanner } from "@/components/program-planner/ProgramAssignmentPlanner";
-import { ChevronLeft, Loader2, Search } from "lucide-react";
+import { Loader2, Search } from "lucide-react";
 
 type Props = {
   open: boolean;
@@ -49,15 +50,10 @@ export function AssignProgramDialog({ open, onOpenChange, clientId, clientName }
   return (
     <Sheet open={open} onOpenChange={handleOpenChange}>
       <SheetContent side="right" className="w-full sm:max-w-2xl overflow-y-auto">
-        <SheetHeader>
-          <SheetTitle className="flex items-center gap-2">
-            {templateId && (
-              <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => setTemplateId(null)} aria-label="Back to library">
-                <ChevronLeft className="h-4 w-4" />
-              </Button>
-            )}
-            {templateId ? "Configure Assignment" : "Assign Program"}
-          </SheetTitle>
+        <SheetHeader navigation={templateId ? (
+          <HeaderAction iconOnly label="Back to library" onClick={() => setTemplateId(null)} />
+        ) : undefined}>
+          <SheetTitle>{templateId ? "Configure Assignment" : "Assign Program"}</SheetTitle>
           <SheetDescription>
             {templateId
               ? `Set how this template applies to ${clientName ?? "this client"}.`

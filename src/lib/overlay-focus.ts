@@ -17,6 +17,16 @@ export function focusOverlayOnOpen(e: Event, userHandler?: (e: Event) => void) {
   const container = e.target as HTMLElement | null;
   if (!container || typeof container.querySelector !== "function") return;
   const first = container.querySelector<HTMLElement>(FOCUSABLE);
+  // The dialog's default dismiss action used to follow the content. Keep
+  // autofocus on a leading field even when that action sits in the header.
+  if (first?.hasAttribute?.("data-dialog-dismiss")) {
+    const selector = FOCUSABLE.replace("button:not([disabled])", "button:not([disabled], [data-dialog-dismiss])");
+    const next = container.querySelector<HTMLElement>(selector);
+    e.preventDefault();
+    if (next && /^(INPUT|TEXTAREA|SELECT)$/.test(next.tagName)) next.focus({ preventScroll: true });
+    else container.focus({ preventScroll: true });
+    return;
+  }
   if (first && /^(INPUT|TEXTAREA|SELECT)$/.test(first.tagName)) return;
   e.preventDefault();
   container.focus({ preventScroll: true });

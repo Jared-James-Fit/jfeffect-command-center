@@ -4,10 +4,11 @@
  * isn't there is added from its label in the same sheet.
  */
 import { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, Plus, Search } from "lucide-react";
+import { Plus, Search } from "lucide-react";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { HeaderAction } from "@/components/ui/header-action";
 import { cn } from "@/lib/utils";
 import { searchFoods } from "@/lib/nutrition-studio/search";
 import type { StudioFood } from "@/lib/nutrition-studio/foods";
@@ -78,13 +79,10 @@ export function FoodPicker({
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="bottom" swipeToClose className="flex max-h-[88svh] flex-col gap-0 rounded-t-2xl p-0">
-        <SheetHeader className="border-b border-border px-4 pb-3 pt-4 text-left">
-          <SheetTitle className="flex items-center gap-2 text-base">
-            {(chosen || adding) && (
-              <button type="button" aria-label="Back" className="-ml-1 grid h-9 w-9 place-items-center rounded-lg hover:bg-muted" onClick={() => (adding ? setAdding(false) : setChosen(null))}>
-                <ChevronLeft className="h-5 w-5" />
-              </button>
-            )}
+        <SheetHeader className="border-b border-border px-4 pb-3 pt-4 text-left" navigation={chosen || adding ? (
+          <HeaderAction onClick={() => (adding ? setAdding(false) : setChosen(null))} />
+        ) : undefined}>
+          <SheetTitle className="text-base">
             {adding ? "Add your own food" : chosen ? chosen.name : title}
           </SheetTitle>
         </SheetHeader>

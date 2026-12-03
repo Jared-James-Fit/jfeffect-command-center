@@ -148,7 +148,7 @@ export function MembershipListingSheet({
   return (
     <Sheet open={open} onOpenChange={(v) => { if (!busy) onOpenChange(v); }}>
       <SheetContent side="right" className="flex w-full flex-col gap-0 overflow-y-auto p-0 sm:max-w-lg" data-membership-sheet>
-        <SheetHeader className="border-b border-border px-4 py-3 pl-24">
+        <SheetHeader className="border-b border-border px-4 py-3">
           <SheetTitle className="text-base font-semibold">Membership app</SheetTitle>
           <SheetDescription className="line-clamp-1 text-[13px]">{template.name}</SheetDescription>
         </SheetHeader>

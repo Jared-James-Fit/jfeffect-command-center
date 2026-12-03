@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Bell, BellOff, Check, ChevronLeft, Flag, Loader2, LogOut, MoreHorizontal, Pencil, Search, UserPlus, Users, X } from "lucide-react";
+import { Bell, BellOff, Check, Flag, Loader2, LogOut, MoreHorizontal, Pencil, Search, UserPlus, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { markGroupRead } from "@/lib/group-chats";
 import { Button } from "@/components/ui/button";
+import { HeaderAction } from "@/components/ui/header-action";
 import { Input } from "@/components/ui/input";
 import { UserAvatar } from "@/components/user-avatar";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -380,9 +381,7 @@ export function CrewChatView({ thread, onBack }: { thread: CrewThread; onBack: (
   return (
     <>
       <header className="flex items-center gap-2 border-b border-border bg-card/80 px-3 py-2 backdrop-blur md:px-4">
-        <Button variant="ghost" size="icon" className="h-8 w-8 md:hidden" onClick={onBack} aria-label="Back">
-          <ChevronLeft className="h-5 w-5" />
-        </Button>
+        <HeaderAction iconOnly onClick={onBack} className="md:hidden" />
         <button type="button" onClick={() => setPeopleOpen(true)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
           <CrewFaces faces={thread.faces} total={crewOthers(thread)} size={40} />
           <span className="min-w-0 flex-1">

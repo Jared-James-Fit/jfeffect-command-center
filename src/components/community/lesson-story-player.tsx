@@ -352,7 +352,8 @@ export function LessonStoryPlayer({ rows, startId, data, onClose }: { rows: Less
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent
-        className="fixed inset-0 left-0 top-0 flex h-[100dvh] max-h-none w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-zinc-950 p-0 text-white shadow-none sm:left-1/2 sm:top-1/2 sm:h-[min(96dvh,980px)] sm:max-w-[480px] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-[28px] outline-none [&>button]:hidden"
+        showBackButton={false}
+        className="fixed inset-0 left-0 top-0 flex h-[100dvh] max-h-none w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-zinc-950 p-0 text-white shadow-none sm:left-1/2 sm:top-1/2 sm:h-[min(96dvh,980px)] sm:max-w-[480px] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-[28px] outline-none"
         onOpenAutoFocus={(e) => e.preventDefault()}
         data-lesson-player
       >

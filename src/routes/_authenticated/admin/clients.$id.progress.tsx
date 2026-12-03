@@ -1,10 +1,8 @@
-import { createFileRoute, Link, useParams } from "@tanstack/react-router";
+import { createFileRoute, useParams } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/app-shell";
 import { Card } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { ChevronLeft } from "lucide-react";
 import { ProgressSection, type ProgressInitialAction } from "@/components/progress/progress-section";
 import { CheckInScheduleCard } from "@/components/progress/check-in-schedule-card";
 import { useAuth } from "@/lib/auth";
@@ -38,7 +36,7 @@ function AdminClientProgress() {
   if (!client) {
     return (
       <>
-        <PageHeader title="Client Progress" />
+        <PageHeader title="Client Progress" backTo={`/admin/clients/${id}`} />
         <div className="p-6"><Card className="p-6 text-center text-sm text-muted-foreground">Loading…</Card></div>
       </>
     );
@@ -46,12 +44,12 @@ function AdminClientProgress() {
 
   return (
     <>
-      <PageHeader title={`${client.full_name ?? "Client"} — Progress`} subtitle="Photos, videos, weight, measurements." />
-      <div className="px-3 md:px-6 pt-3">
-        <Button asChild variant="ghost" size="sm">
-          <Link to="/admin/clients/$id" params={{ id }}><ChevronLeft className="h-4 w-4" />Back to client</Link>
-        </Button>
-      </div>
+      <PageHeader
+        title={`${client.full_name ?? "Client"} — Progress`}
+        subtitle="Photos, videos, weight, measurements."
+        backTo={`/admin/clients/${id}`}
+        backLabel="Back to client"
+      />
       <ProgressSection
         initialAction={action}
         ctx={{
