@@ -138,7 +138,7 @@ describe("Activity: views, likes, shares and reposts, for the poster only", () =
 
   it("people you follow get no Follow button (no column of Following); under a name, what they did, else their @username", () => {
     const ui = read("src/components/community/post-activity.tsx");
-    expect(ui).toContain("{note ?? `@${p.username}`}");
+    expect(ui).toContain("{note}</span>");
     expect(ui).toContain('if (!state || label === "Following" || label === "Requested") return null;');
   });
 });

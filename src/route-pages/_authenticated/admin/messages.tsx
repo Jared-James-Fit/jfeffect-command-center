@@ -907,7 +907,7 @@ export function MessagesInbox({
     if (showPersonal && filter === "Inbox") {
       const term = search.trim().toLowerCase();
       for (const t of personalThreads) {
-        if (!term || `${t.other?.name ?? ""} ${t.last?.body ?? ""}`.toLowerCase().includes(term)) merged.push({ kind: "personal", item: t });
+        if (!term || `${t.other?.name ?? ""} ${t.other?.username ? `@${t.other.username}` : ""} ${t.last?.body ?? ""}`.toLowerCase().includes(term)) merged.push({ kind: "personal", item: t });
       }
       // Searching for a member starts a personal chat on the first send, without creating empty Support tickets.
       if (term && personalQ.isSuccess) {

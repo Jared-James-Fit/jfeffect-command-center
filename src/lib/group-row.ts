@@ -53,7 +53,7 @@ export type GroupLastMessage = {
 } | null | undefined;
 
 /**
- * The row's second line: "You: …", "Marc: …", or an update on its own
+ * The row's second line: "You: …", "Marc Asugui: …", or an update on its own
  * ("Devin joined"), with "📷 Photo", "🎥 Video", "🎤 Voice memo" or
  * "📄 File" when there are no words.
  */
@@ -63,6 +63,6 @@ export function groupPreview(last: GroupLastMessage, me: string | null | undefin
   const text = messagePreviewText(last.body, last.attachments) || "Message";
   if (last.sender_role === "system" || !last.sender_id) return text;
   if (last.sender_id === me) return `You: ${text}`;
-  const who = firstName(last.sender_name ?? nameOf?.(last.sender_id) ?? "");
+  const who = (last.sender_name ?? nameOf?.(last.sender_id) ?? "").trim();
   return who ? `${who}: ${text}` : text;
 }

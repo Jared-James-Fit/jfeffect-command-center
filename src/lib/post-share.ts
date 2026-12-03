@@ -204,7 +204,7 @@ export function shareOutcome(results: ShareResult[], targets: Pick<ShareTarget, 
 
 /** Faces matching what's typed, while the server's search catches up (name or @username, word starts first). */
 export function filterTargets<T extends Pick<ShareTarget, "name" | "username">>(list: readonly T[], query: string): T[] {
-  const q = query.trim().replace(/^@+/, "").toLowerCase();
+  const q = query.trim().replace(/^@+/, "").trim().replace(/\s+/g, " ").toLowerCase();
   if (!q) return [...list];
   const rank = (t: T) => {
     const name = (t.name ?? "").toLowerCase();
