@@ -19,7 +19,7 @@ import type { Fact, FactData, Lift, Provider, RawFact, SourceRow, TrainingData }
 import { toKg } from "./types";
 import { fileKindOf, MAX_FILE_BYTES, MAX_VIDEO_BYTES, RIGHTS_TEXT, safeName } from "./uploads";
 import { uploadMimeFor, uploadProblem } from "./upload-mime";
-import { loadFacts, rowToFact } from "./fact-store.server";
+import { DEAD_SOURCE, loadFacts, rowToFact } from "./fact-store.server";
 import { inFlight } from "./source-status";
 
 type Db = any;
@@ -99,8 +99,100 @@ export function applySourceAnswers(raws: RawFact[], src: { unit_answer?: string 
   });
 }
 
-/** What was read from a source, stored: duplicates of a fact already on file are merged into it, never stored twice. */
-export async function storeFacts(sb: Db, src: any, raws: RawFact[], actorId: string | null): Promise<{ added: number; merged: number }> {
+const FACT_COLS = "id, dedupe_key, source_id, also_sources, basis, status, status_reason, corrects_id, provider, provider_name, kind, data, date, quote, location, confidence";
+/** Why a fact the file no longer says is kept (a correction or an answer still points at it): it comes back by itself if the file says it again. */
+const NOT_IN_FILE = "Not in the file any more";
+
+type SourceInfo = { id: string; status: string; provider: Provider; provider_name: string | null; created_at: string };
+
+async function sourceInfo(sb: Db, clientId: string): Promise<Map<string, SourceInfo>> {
+  const out = new Map<string, SourceInfo>();
+  for (let from = 0; from < 8000; from += 1000) {
+    const { data, error } = await sb
+      .from("athlete_intel_sources")
+      .select("id, status, provider, provider_name, created_at")
+      .eq("client_id", clientId)
+      .order("created_at")
+      .range(from, from + 999);
+    if (error) throw new Error(error.message);
+    for (const s of (data ?? []) as any[]) out.set(s.id, s);
+    if (!data || data.length < 1000) break;
+  }
+  return out;
+}
+const isLive = (info: Map<string, SourceInfo>, id: string | null | undefined) => !!id && !!info.get(id) && !DEAD_SOURCE.has(info.get(id)!.status);
+
+/** Rows by id (chunked), or matching an `or(...)` filter, for one athlete. */
+async function factRows(sb: Db, clientId: string, o: { or?: string; ids?: string[]; keys?: string[] }): Promise<any[]> {
+  const out: any[] = [];
+  if (o.or) {
+    for (let from = 0; from < 20000; from += 1000) {
+      const { data, error } = await sb.from("athlete_intel_facts").select(FACT_COLS).eq("client_id", clientId).or(o.or).order("created_at").range(from, from + 999);
+      if (error) throw new Error(error.message);
+      out.push(...(data ?? []));
+      if (!data || data.length < 1000) break;
+    }
+    return out;
+  }
+  const col = o.ids ? "id" : "dedupe_key";
+  const list = o.ids ?? o.keys ?? [];
+  for (let i = 0; i < list.length; i += 150) {
+    const { data, error } = await sb.from("athlete_intel_facts").select(FACT_COLS).eq("client_id", clientId).in(col, list.slice(i, i + 150));
+    if (error) throw new Error(error.message);
+    out.push(...(data ?? []));
+  }
+  return out;
+}
+
+/** Deep equality that ignores key order (the database hands jsonb back with its keys reordered). */
+function sameValue(a: unknown, b: unknown): boolean {
+  const norm = (v: any): any =>
+    v == null ? null : Array.isArray(v) ? v.map(norm) : typeof v === "object" ? Object.fromEntries(Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => [k, norm(v[k])])) : v;
+  return JSON.stringify(norm(a)) === JSON.stringify(norm(b));
+}
+
+/** The fields a fact takes from the source it stands on (who it's from, and when that file arrived). */
+function ownerFields(s: SourceInfo | undefined) {
+  return s ? { provider: s.provider, provider_name: s.provider_name ?? null, received_at: s.created_at } : {};
+}
+
+/**
+ * A new version keeps what was settled on the one it replaces: the old
+ * version's completion answer goes only to rows the old version also had
+ * (matched apart from completion), never to a week that's new in this file,
+ * so a written set is still never assumed done.
+ */
+async function carryReplacedCompletion(sb: Db, src: any, raws: RawFact[]): Promise<RawFact[]> {
+  if (!src.replaces_id || !raws.some((f) => f.kind === "training" && (f.data as TrainingData).completion === "unknown")) return raws;
+  const { data: old } = await sb.from("athlete_intel_sources").select("id, completion_answer").eq("id", src.replaces_id).eq("client_id", src.client_id).maybeSingle();
+  const answer = old?.completion_answer as TrainingData["completion"] | null | undefined;
+  if (answer !== "completed" && answer !== "prescribed") return raws;
+  const rows = (await factRows(sb, src.client_id, { or: `source_id.eq.${old.id},also_sources.cs.{${old.id}}` })).filter((r) => r.kind === "training" && r.basis === "source");
+  const shape = (f: { lift: any; date: any; data: any; scope?: any }, comp: string | null) =>
+    dedupeKey({ kind: "training", lift: f.lift, date: f.date, data: { ...f.data, completion: "unknown" }, scope: f.scope ?? "athlete" }, comp);
+  const had = new Set(rows.map((r) => shape({ ...r, data: r.data }, null)));
+  return raws.map((f) => {
+    if (f.kind !== "training") return f;
+    const t = f.data as TrainingData;
+    if (t.completion !== "unknown" || !had.has(shape(f, null))) return f;
+    return { ...f, data: { ...t, completion: answer } };
+  });
+}
+
+/**
+ * What was read from a source, stored as a diff against what it said before
+ * (so reading it again never undoes anything): a fact it says again is kept
+ * as it is (its id, and its status: a dismissed or corrected one stays
+ * dismissed), with what was read refreshed; a fact another upload already
+ * said is credited to this one too (`also_sources`), never stored twice, and
+ * taken over when that upload is gone; a fact it no longer says comes off it
+ * (to another upload that still says it, else removed, or kept dismissed when
+ * a correction points at it). Inserts that lose a race with another upload
+ * reading at the same moment are merged like any duplicate. Last, every
+ * correction or answer of a fact this upload says stands on it too.
+ */
+export async function storeFacts(sb: Db, src: any, rawsIn: RawFact[], actorId: string | null): Promise<{ added: number; merged: number; kept: number }> {
+  const raws = await carryReplacedCompletion(sb, src, rawsIn);
   const byKey = new Map<string, any>();
   for (const raw of raws) {
     // a hint read from the file names who wrote a note; it never makes an attempt plan or warm-ups "their coach's"
@@ -110,7 +202,8 @@ export async function storeFacts(sb: Db, src: any, raws: RawFact[], actorId: str
     const scope = raw.scope ?? "athlete";
     if ((raw.data as any)?.meetLogistics && !src.competition_id) continue;
     const competition_id = scope === "meet" ? src.competition_id ?? null : null;
-    const key = dedupeKey({ kind: raw.kind, lift: raw.lift, date: raw.date, data: raw.data, scope }, competition_id);
+    // stored as it's looked up: one length everywhere
+    const key = dedupeKey({ kind: raw.kind, lift: raw.lift, date: raw.date, data: raw.data, scope }, competition_id).slice(0, 600);
     if (byKey.has(key)) continue;
     byKey.set(key, {
       client_id: src.client_id,
@@ -128,54 +221,274 @@ export async function storeFacts(sb: Db, src: any, raws: RawFact[], actorId: str
       provider_name: provider === src.provider ? src.provider_name ?? null : null,
       basis: "source",
       status: "active",
-      dedupe_key: key.slice(0, 600),
+      dedupe_key: key,
       received_at: src.created_at,
       created_by: actorId,
     });
   }
+  const info = await sourceInfo(sb, src.client_id);
   const keys = [...byKey.keys()];
   const existing = new Map<string, any>();
-  for (let i = 0; i < keys.length; i += 150) {
-    const { data } = await sb
-      .from("athlete_intel_facts")
-      .select("id, dedupe_key, source_id, also_sources")
-      .eq("client_id", src.client_id)
-      .in("dedupe_key", keys.slice(i, i + 150));
-    for (const r of data ?? []) existing.set(r.dedupe_key, r);
-  }
-  const fresh = keys.filter((k) => !existing.has(k)).map((k) => byKey.get(k));
-  for (let i = 0; i < fresh.length; i += 200) {
-    const { error } = await sb.from("athlete_intel_facts").upsert(fresh.slice(i, i + 200), { onConflict: "client_id,dedupe_key", ignoreDuplicates: true });
-    if (error) throw new Error(error.message);
-  }
+  for (const r of await factRows(sb, src.client_id, { keys })) existing.set(r.dedupe_key, r);
+  // what this source backed before this read
+  const before = await factRows(sb, src.client_id, { or: `source_id.eq.${src.id},also_sources.cs.{${src.id}}` });
+
+  const backed = new Set<string>();
   let merged = 0;
-  for (const [, r] of existing) {
-    if (r.source_id === src.id || (r.also_sources ?? []).includes(src.id)) continue;
-    await sb.from("athlete_intel_facts").update({ also_sources: [...(r.also_sources ?? []), src.id] }).eq("id", r.id);
+  let kept = 0;
+  /** A fact another upload holds, now said by this one too (or taken over when that upload is gone). */
+  const credit = async (r: any, row: any) => {
+    const others = ((r.also_sources ?? []) as string[]).filter((x) => x !== src.id);
+    backed.add(r.id);
+    const patch: Record<string, unknown> = {};
+    if (r.source_id && !isLive(info, r.source_id)) {
+      // its upload is deleted or replaced: this one says it now, so it stands on (and is attributed to) this one
+      Object.assign(patch, { source_id: src.id, also_sources: [...new Set([r.source_id, ...others])].filter((x) => info.has(x)) });
+      if (r.basis === "source" && r.provider === info.get(r.source_id)?.provider) Object.assign(patch, { provider: row.provider, provider_name: row.provider_name, received_at: row.received_at });
+    } else if (!((r.also_sources ?? []) as string[]).includes(src.id)) {
+      patch.also_sources = [...others, src.id];
+    }
+    // a fact that had left its file counts again once a live upload says it (a dismissal by the coach stays)
+    if (r.status === "dismissed" && r.status_reason === NOT_IN_FILE) Object.assign(patch, { status: "active", status_reason: null });
+    if (Object.keys(patch).length) {
+      const { error } = await sb.from("athlete_intel_facts").update(patch).eq("id", r.id);
+      if (error) throw new Error(error.message);
+    }
     merged++;
+  };
+
+  for (const [key, row] of byKey) {
+    const r = existing.get(key);
+    if (!r) continue;
+    if (r.source_id === src.id) {
+      // the same thing read again: kept as it is (its id and its status), what was read refreshed
+      backed.add(r.id);
+      kept++;
+      const patch: Record<string, unknown> = {};
+      for (const c of ["data", "quote", "location", "confidence", "provider", "provider_name"] as const) if (!sameValue(r[c], row[c])) patch[c] = row[c];
+      // a fact that left the file and came back counts again (a dismissal by the coach stays)
+      if (r.status === "dismissed" && r.status_reason === NOT_IN_FILE) Object.assign(patch, { status: "active", status_reason: null });
+      if (Object.keys(patch).length) {
+        const { error } = await sb.from("athlete_intel_facts").update(patch).eq("id", r.id);
+        if (error) throw new Error(error.message);
+      }
+      continue;
+    }
+    await credit(r, row);
   }
-  return { added: fresh.length, merged };
+
+  // new facts; one another upload stored in the same moment is merged instead of dropped
+  const fresh = keys.filter((k) => !existing.has(k)).map((k) => byKey.get(k));
+  const inserted = new Set<string>();
+  for (let i = 0; i < fresh.length; i += 200) {
+    const { data, error } = await sb
+      .from("athlete_intel_facts")
+      .upsert(fresh.slice(i, i + 200), { onConflict: "client_id,dedupe_key", ignoreDuplicates: true })
+      .select("id, dedupe_key");
+    if (error) throw new Error(error.message);
+    for (const r of (data ?? []) as any[]) {
+      inserted.add(r.dedupe_key);
+      backed.add(r.id);
+    }
+  }
+  const lost = fresh.map((r) => r.dedupe_key as string).filter((k) => !inserted.has(k));
+  if (lost.length) for (const r of await factRows(sb, src.client_id, { keys: lost })) if (r.source_id !== src.id) await credit(r, byKey.get(r.dedupe_key));
+
+  // what this source no longer says comes off it
+  const stillSaid = new Set(keys);
+  const pointedAt = new Set<string>();
+  {
+    const ids = before.filter((r) => r.source_id === src.id && r.basis === "source" && !stillSaid.has(r.dedupe_key)).map((r) => r.id);
+    for (let i = 0; i < ids.length; i += 150) {
+      const { data } = await sb.from("athlete_intel_facts").select("corrects_id").eq("client_id", src.client_id).in("corrects_id", ids.slice(i, i + 150));
+      for (const x of (data ?? []) as any[]) if (x.corrects_id) pointedAt.add(x.corrects_id);
+    }
+  }
+  for (const r of before) {
+    if (r.basis !== "source" || stillSaid.has(r.dedupe_key)) continue;
+    const others = ((r.also_sources ?? []) as string[]).filter((x) => x !== src.id && info.has(x));
+    if (r.source_id !== src.id) {
+      await sb.from("athlete_intel_facts").update({ also_sources: others }).eq("id", r.id);
+    } else if (r.status === "dismissed") {
+      continue; // a dismissal is the coach's (or a correction's): kept, restorable
+    } else if (others.length) {
+      const next = others.find((x) => isLive(info, x)) ?? others[0];
+      const patch: Record<string, unknown> = { source_id: next, also_sources: others.filter((x) => x !== next) };
+      if (r.provider === src.provider) Object.assign(patch, ownerFields(info.get(next)));
+      await sb.from("athlete_intel_facts").update(patch).eq("id", r.id);
+    } else if (pointedAt.has(r.id)) {
+      // a correction or an answer points at it: kept (not counting) so undoing that still has something to go back to
+      await sb.from("athlete_intel_facts").update({ status: "dismissed", status_reason: NOT_IN_FILE }).eq("id", r.id).neq("status", "dismissed");
+    } else {
+      await sb.from("athlete_intel_facts").delete().eq("id", r.id).eq("basis", "source").neq("status", "dismissed");
+    }
+  }
+
+  await carryCorrections(sb, src, backed, new Set(keys));
+  return { added: inserted.size, merged, kept };
 }
 
-/** A source's own read facts taken off (before it's read again); facts others also said move to them. */
+/**
+ * A coach's correction or an answer stands on every upload that says what it
+ * corrected (so it keeps counting when the first file is replaced or deleted,
+ * and a newer version that still says the same row keeps it), unless this
+ * upload itself already says the corrected value (that would count it twice).
+ * An upload that no longer says the original no longer backs the correction.
+ */
+async function carryCorrections(sb: Db, src: any, backed: Set<string>, saysKeys: Set<string>) {
+  const own = await factRows(sb, src.client_id, { or: "basis.eq.coach,basis.eq.answer" });
+  if (!own.length) return;
+  const byId = new Map(own.map((r) => [r.id, r]));
+  /** the source fact a chain of corrections starts from */
+  const root = (r: any): string | null => {
+    let cur = r;
+    for (let i = 0; i < 12 && cur?.corrects_id; i++) {
+      const next = byId.get(cur.corrects_id);
+      if (!next) return cur.corrects_id;
+      cur = next;
+    }
+    return null;
+  };
+  for (const r of own) {
+    if (r.source_id === src.id || r.status === "dismissed") continue;
+    const also = (r.also_sources ?? []) as string[];
+    const has = also.includes(src.id);
+    const origin = root(r);
+    const base = String(r.dedupe_key).replace(/\|(coach|answer)$/, "");
+    const want = !!origin && backed.has(origin) && !saysKeys.has(base);
+    if (want && !has) await sb.from("athlete_intel_facts").update({ also_sources: [...also, src.id] }).eq("id", r.id);
+    else if (!want && has) await sb.from("athlete_intel_facts").update({ also_sources: also.filter((x) => x !== src.id) }).eq("id", r.id);
+  }
+}
+
+/**
+ * A source's own facts taken off (a video, or anything else with nothing to
+ * read): facts others also said move to them; a dismissed fact (the coach's
+ * dismissal, a corrected original) and one a correction points at are never
+ * deleted, so nothing the coach did is undone.
+ */
 export async function clearSourceFacts(sb: Db, sourceId: string, clientId: string) {
   const { data } = await sb
     .from("athlete_intel_facts")
-    .select("id, source_id, also_sources, basis")
+    .select("id, source_id, also_sources, basis, status")
     .eq("client_id", clientId)
     .or(`source_id.eq.${sourceId},also_sources.cs.{${sourceId}}`);
-  for (const r of (data ?? []) as any[]) {
+  const rows = (data ?? []) as any[];
+  const pointedAt = new Set<string>();
+  const ids = rows.filter((r) => r.source_id === sourceId && r.basis === "source").map((r) => r.id);
+  for (let i = 0; i < ids.length; i += 150) {
+    const { data: refs } = await sb.from("athlete_intel_facts").select("corrects_id").eq("client_id", clientId).in("corrects_id", ids.slice(i, i + 150));
+    for (const x of (refs ?? []) as any[]) if (x.corrects_id) pointedAt.add(x.corrects_id);
+  }
+  for (const r of rows) {
     const others = ((r.also_sources ?? []) as string[]).filter((x) => x !== sourceId);
     if (r.source_id !== sourceId) {
       await sb.from("athlete_intel_facts").update({ also_sources: others }).eq("id", r.id);
-    } else if (r.basis !== "source") {
-      continue; // the coach's own corrections and answers stay
+    } else if (r.basis !== "source" || r.status === "dismissed" || pointedAt.has(r.id)) {
+      continue; // the coach's own corrections and answers, a dismissal and what a correction points at stay
     } else if (others.length) {
       await sb.from("athlete_intel_facts").update({ source_id: others[0], also_sources: others.slice(1) }).eq("id", r.id);
     } else {
-      await sb.from("athlete_intel_facts").delete().eq("id", r.id).eq("basis", "source");
+      await sb.from("athlete_intel_facts").delete().eq("id", r.id).eq("basis", "source").neq("status", "dismissed");
     }
   }
+}
+
+/** A source's provider renamed (same provider, so how it's read doesn't change): what was read from it takes the new name, no new read. */
+export async function renameSourceProvider(sb: Db, clientId: string, sourceId: string, provider: Provider, from: string | null, to: string | null) {
+  const { data } = await sb.from("athlete_intel_facts").select("id, provider, provider_name").eq("client_id", clientId).eq("source_id", sourceId).eq("provider", provider).limit(20000);
+  const ids = ((data ?? []) as any[]).filter((r) => (r.provider_name ?? null) === from).map((r) => r.id);
+  for (let i = 0; i < ids.length; i += 150) await sb.from("athlete_intel_facts").update({ provider_name: to }).in("id", ids.slice(i, i + 150));
+  return ids.length;
+}
+
+/**
+ * Before a source is purged for good (30 days in Recently deleted), every
+ * fact it holds that another upload also said moves to that upload (a live
+ * one first), whatever it is (read, a correction, an answer); a correction
+ * whose original survives goes with it; the purged id comes off every other
+ * fact. Only what nothing else backs is left to go with it. False when a
+ * write failed: the source is then left for the next run, never purged with
+ * facts another file still holds.
+ */
+export async function rehomeBeforePurge(sb: Db, sourceId: string, clientId: string): Promise<boolean> {
+  try {
+    const info = await sourceInfo(sb, clientId);
+    const gone = info.get(sourceId);
+    const rows = await factRows(sb, clientId, { or: `source_id.eq.${sourceId},also_sources.cs.{${sourceId}}` });
+    const owner = new Map<string, string | null>();
+    const write = async (id: string, patch: Record<string, unknown>) => {
+      const { error } = await sb.from("athlete_intel_facts").update(patch).eq("id", id);
+      if (error) throw new Error(error.message);
+    };
+    // read facts first (corrections follow their original)
+    for (const r of [...rows].sort((a, b) => (a.basis === "source" ? 0 : 1) - (b.basis === "source" ? 0 : 1))) {
+      let others = ((r.also_sources ?? []) as string[]).filter((x) => x !== sourceId && info.has(x));
+      if (r.source_id !== sourceId) {
+        owner.set(r.id, r.source_id);
+        if (others.length !== (r.also_sources ?? []).length) await write(r.id, { also_sources: others });
+        continue;
+      }
+      if (r.basis !== "source" && !others.length && r.corrects_id) {
+        let next = owner.get(r.corrects_id);
+        if (next === undefined) {
+          const { data: o } = await sb.from("athlete_intel_facts").select("source_id").eq("id", r.corrects_id).maybeSingle();
+          next = o?.source_id ?? null;
+        }
+        if (next && next !== sourceId && info.has(next)) others = [next];
+      }
+      if (!others.length) {
+        owner.set(r.id, null);
+        continue; // nothing else says it: it goes with the file
+      }
+      const next = others.find((x) => isLive(info, x)) ?? others[0];
+      const patch: Record<string, unknown> = { source_id: next, also_sources: others.filter((x) => x !== next) };
+      if (r.basis === "source" && gone && r.provider === gone.provider) Object.assign(patch, ownerFields(info.get(next)));
+      await write(r.id, patch);
+      owner.set(r.id, next);
+    }
+    return true;
+  } catch (e: any) {
+    console.warn("[athlete-intel] re-homing before purge failed", sourceId, e?.message);
+    return false;
+  }
+}
+
+/**
+ * One file, one current version: every version of it (the chain of
+ * replacements, both ways, siblings included) other than this one that has
+ * been read steps aside as an older version (kept, restorable). A version
+ * still being read is left alone: when it's read it becomes the current one.
+ */
+export async function makeCurrentVersion(sb: Db, clientId: string, currentId: string): Promise<number> {
+  const { data } = await sb.from("athlete_intel_sources").select("id, status, replaces_id").eq("client_id", clientId).limit(2000);
+  const rows = (data ?? []) as Array<{ id: string; status: string; replaces_id: string | null }>;
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const cur = byId.get(currentId);
+  if (!cur || cur.status === "deleted" || cur.status === "replaced") return 0;
+  const chain = new Set<string>([currentId]);
+  for (let at: any = cur, i = 0; at?.replaces_id && i < 50; i++) {
+    if (chain.has(at.replaces_id)) break;
+    chain.add(at.replaces_id);
+    at = byId.get(at.replaces_id);
+  }
+  for (let grew = true, i = 0; grew && i < 50; i++) {
+    grew = false;
+    for (const r of rows)
+      if (r.replaces_id && chain.has(r.replaces_id) && !chain.has(r.id)) {
+        chain.add(r.id);
+        grew = true;
+      }
+  }
+  let n = 0;
+  for (const id of chain) {
+    if (id === currentId) continue;
+    const r = byId.get(id)!;
+    if (!["ready", "stored", "waiting_consent", "failed"].includes(r.status)) continue;
+    await sb.from("athlete_intel_sources").update({ status: "replaced", replaced_by: currentId }).eq("id", id).eq("client_id", clientId).eq("status", r.status);
+    n++;
+  }
+  return n;
 }
 
 /* ------------------------------------------------------------------ */
@@ -605,14 +918,16 @@ export async function answerQuestion(sb: Db, q: any, a: AnswerInput, by: { userI
 async function insertAnswerFact(sb: Db, f: Fact, data: FactData, userId: string | null) {
   const row = correctedFrom(f, data);
   const { id: _id, ...rest } = { ...row, id: undefined } as any;
-  // an answer given by someone else (the handler, the athlete) never keeps the original provider's name
-  const { data: orig } = await sb.from("athlete_intel_facts").select("provider").eq("id", f.id).maybeSingle();
-  if (!orig || orig.provider !== rest.provider) rest.provider_name = null;
+  // the answer stands on every upload that says what it answers; and it's attributed to whoever answered
+  // (a name read for their coach never labels the athlete's own choice)
+  const { data: orig } = await sb.from("athlete_intel_facts").select("provider, provider_name, also_sources").eq("id", f.id).maybeSingle();
+  const providerName = orig && orig.provider !== rest.provider ? null : rest.provider_name;
   await sb.from("athlete_intel_facts").upsert(
     {
       client_id: rest.client_id,
       competition_id: rest.competition_id,
       source_id: rest.source_id,
+      also_sources: ((orig?.also_sources ?? []) as string[]).filter((x) => x !== rest.source_id),
       kind: rest.kind,
       lift: rest.lift,
       date: rest.date,
@@ -622,7 +937,7 @@ async function insertAnswerFact(sb: Db, f: Fact, data: FactData, userId: string 
       confidence: "high",
       scope: rest.scope,
       provider: rest.provider,
-      provider_name: rest.provider_name,
+      provider_name: providerName ?? null,
       basis: "answer",
       status: "active",
       dedupe_key: `${rest.dedupe_key}|answer`.slice(0, 600),
@@ -674,6 +989,8 @@ export async function correctFact(sb: Db, factId: string, data: FactData, patch:
       client_id: f.client_id,
       competition_id: f.competition_id,
       source_id: f.source_id,
+      // it stands on every upload that said the original, so it keeps counting while any of them does
+      also_sources: (f.also_sources ?? []).filter((x) => x !== f.source_id),
       kind: f.kind,
       lift: row.lift,
       date: row.date,
@@ -759,6 +1076,35 @@ export async function applyRecommendations(sb: Db, competitionId: string, keys: 
 /* ------------------------------------------------------------------ */
 /* The read for the screens                                           */
 
+/**
+ * The live files behind facts shown here that this view's own list leaves
+ * out (added on another meet, or older than the list), each with the meet it
+ * was added on, so a finding is never attributed to "a note" and the file
+ * driving it can be opened, corrected or replaced from here.
+ */
+async function earlierSources(sb: Db, clientId: string, active: Fact[], sources: any[], srcRows: any[]): Promise<any[]> {
+  const shown = new Set(sources.map((s) => s.id));
+  const ids = new Set<string>();
+  for (const f of active) for (const id of [f.source_id, ...(f.also_sources ?? [])]) if (id && !shown.has(id)) ids.add(id);
+  if (!ids.size) return [];
+  const have = new Map(srcRows.filter((s) => ids.has(s.id)).map((s) => [s.id, s]));
+  const missing = [...ids].filter((id) => !have.has(id));
+  for (let i = 0; i < missing.length; i += 150) {
+    const { data } = await sb.from("athlete_intel_sources").select(SOURCE_COLS).eq("client_id", clientId).in("id", missing.slice(i, i + 150));
+    for (const s of (data ?? []) as any[]) have.set(s.id, s);
+  }
+  const list = [...have.values()].filter((s) => !DEAD_SOURCE.has(s.status));
+  const comps = [...new Set(list.map((s) => s.competition_id).filter(Boolean))] as string[];
+  const names = new Map<string, string>();
+  if (comps.length) {
+    const { data } = await sb.from("competitions").select("id, name").eq("client_id", clientId).in("id", comps);
+    for (const c of (data ?? []) as any[]) names.set(c.id, c.name);
+  }
+  return list
+    .map((s) => ({ ...s, meet_name: s.competition_id ? names.get(s.competition_id) ?? "Another meet" : null }))
+    .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+}
+
 export async function loadIntel(sb: Db, clientId: string, competitionId: string | null, o: { staffView?: boolean } = {}) {
   const today = todayWinnipeg();
   const [{ data: srcRows }, facts, { data: qRows }, { data: links }, comp] = await Promise.all([
@@ -771,7 +1117,14 @@ export async function loadIntel(sb: Db, clientId: string, competitionId: string 
   const active = facts.filter((f) => f.status === "active" && (f.competition_id == null || f.competition_id === competitionId));
   const sources = ((srcRows ?? []) as any[]).filter((s) => s.status !== "deleted" && (!competitionId || !s.competition_id || s.competition_id === competitionId));
   const deleted = ((srcRows ?? []) as any[]).filter((s) => s.status === "deleted" && (!competitionId || !s.competition_id || s.competition_id === competitionId));
-  const findings = buildFindings(active, today, { meetDate: comp?.status === "upcoming" ? String(comp.meet_date).slice(0, 10) : null });
+  // long-term facts read from a file added on another meet (or an older one) drive this view too: that file is listed and named here
+  const earlier = await earlierSources(sb, clientId, active, sources, (srcRows ?? []) as any[]);
+  const liveIds = new Set([...sources, ...earlier].filter((s) => !DEAD_SOURCE.has(s.status)).map((s) => s.id));
+  const findings = buildFindings(active, today, { meetDate: comp?.status === "upcoming" ? String(comp.meet_date).slice(0, 10) : null, competitionId }).map((f) => {
+    // a finding names the files that still back it (a deleted or replaced one only when nothing else does)
+    const live = f.sourceIds.filter((id) => liveIds.has(id));
+    return live.length ? { ...f, sourceIds: live } : f;
+  });
   let recommendations: Recommendation[] = [];
   if (competitionId) {
     try {
@@ -797,6 +1150,7 @@ export async function loadIntel(sb: Db, clientId: string, competitionId: string 
   return {
     today,
     sources,
+    earlier,
     deleted,
     facts: facts.filter((f) => f.competition_id == null || f.competition_id === competitionId).slice(-600),
     findings,
@@ -905,6 +1259,15 @@ export async function startUploads(
   },
 ) {
   const out: Array<{ name: string; sourceId: string | null; path: string | null; token: string | null; signedUrl?: string | null; duplicateOf: string | null; problem: string | null; kind: string | null }> = [];
+  // a new version is this athlete's file's: it stays with the meet the old one was added on (so its meet details
+  // never move to another meet), and keeps the answers that settle how the old one was read (its unit, when week 1
+  // started), so they aren't asked again. Whether its sets were done is carried only to rows the old one had.
+  let replaced: { competition_id: string | null; unit_answer: string | null; start_date: string | null } | null = null;
+  if (o.replacesId) {
+    const { data: old } = await sb.from("athlete_intel_sources").select("id, competition_id, unit_answer, start_date").eq("id", o.replacesId).eq("client_id", o.clientId).maybeSingle();
+    if (!old) throw new Error("The file being replaced isn't this athlete's");
+    replaced = old;
+  }
   for (const f of o.files) {
     const kind = fileKindOf(f.name, f.type);
     if (kind === "xls") {
@@ -950,7 +1313,8 @@ export async function startUploads(
     const { error } = await sb.from("athlete_intel_sources").insert({
       id,
       client_id: o.clientId,
-      competition_id: o.competitionId,
+      competition_id: replaced ? replaced.competition_id : o.competitionId,
+      ...(replaced ? { unit_answer: replaced.unit_answer ?? null, start_date: replaced.start_date ?? null } : {}),
       kind,
       file_name: f.name.slice(0, 200),
       file_path: path,
