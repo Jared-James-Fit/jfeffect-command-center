@@ -38,7 +38,7 @@ export function wouldLog(a: LiftAnalysis, job: Pick<WorkerJob, "reps" | "load_kg
   if (a.units !== "mm" || !a.calibration.ok) return false;
   const n = a.reps.length;
   if (!n || a.reps.some((r) => !r.complete)) return false;
-  if (job.reps != null && Math.abs(job.reps - n) > 1) return false;
+  if (job.reps == null || job.reps < 1 || Math.abs(job.reps - n) > 1) return false;
   const scaleOk =
     a.plate.confirmed ||
     (!job.bodyweight && loadMeansFullPlates(job.load_kg)) ||
@@ -85,8 +85,14 @@ export function fallbackOf(
 ): { result: unknown; outcome: Outcome } {
   const reasons = [...(estimate.why ?? []), ...(phone.why ? [phone.why] : [])];
   const message = reasonWords(reasons);
-  if (phone.analysis) return { result: phone.analysis, outcome: { outcome: "no_reading", message } };
-  if (estimate.analysis) return { result: estimate.analysis, outcome: { outcome: "no_reading", message } };
+  // Keep the track available for review without submitting a rejected speed for writeback.
+  const diagnostic = phone.analysis ?? estimate.analysis;
+  if (diagnostic) {
+    return {
+      result: { ...diagnostic, velocity: { ...diagnostic.velocity, accepted: false } },
+      outcome: { outcome: "no_reading", message },
+    };
+  }
   const status = phone.why === "unreadable" || phone.why === "too_short" ? "failed" : "needs_tap";
   return {
     result: { engine: "bar-path/server", status, why: phone.why ?? "no_plate", suggestions: [] },

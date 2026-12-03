@@ -314,6 +314,7 @@ async function processJob(job: WorkerJob, reader: BrowserReader, dir: string) {
       dirHint,
       movement,
       expectedReps: job.reps,
+      cameraMoved: phone.ok && phone.analysis.quality.notes.includes("camera_moved"),
       extraSeeds: circleSeeds(everyNth(d.frames, 4).slice(0, 40)),
     });
     if (est.ok && wouldLog(est.analysis, job)) {
@@ -327,7 +328,7 @@ async function processJob(job: WorkerJob, reader: BrowserReader, dir: string) {
         analysis: est.ok ? est.analysis : est.best,
         why: est.ok
           ? ["reps_differ"]
-          : est.tried.flatMap((t) => t.why).concat(est.why === "disagree" ? ["disagree"] : []),
+          : [est.why, ...est.tried.flatMap((t) => t.why)],
       },
     );
     return await finish(job, fb.result, fb.outcome.outcome, fb.outcome.message, t0);
