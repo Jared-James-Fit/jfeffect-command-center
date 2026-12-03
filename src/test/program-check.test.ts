@@ -208,7 +208,7 @@ describe("a % of their estimated max or competition PR", () => {
     const maxes = none.items.find((i) => i.key === "maxes")!;
     expect(maxes.gaps.map((g) => g.text)).toEqual([
       "Competition Deadlift: no estimated max to plan from yet, and no RPE to go by, so the athlete sees no weight",
-      "Competition Bench: no competition result on file, so the athlete sees no weight",
+      "Competition Bench: no competition result on file, and no RPE to go by, so the athlete sees no weight",
     ]);
     // the squat at 70% Est. 1RM @ RPE 6 goes by its RPE until there's an estimate: no flag
     const ready = programCompleteness(withRows(rows, () => true));

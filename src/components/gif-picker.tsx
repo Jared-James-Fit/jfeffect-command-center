@@ -18,8 +18,8 @@ import { Star, Search, Play, Pause, Volume2, X, Loader2, Clock, TrendingUp } fro
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import { MediaView } from "@/components/media/media-view";
-import { MEDIA_CATEGORIES, pushHistory, suggestFor, type MediaItem, type MediaKind } from "@/lib/media/media";
-import { categoryQuery, splitSaved, useKlipyBrowse, useLibraryItems, useMediaConfig, useSavedMedia, useSavedMediaActions } from "@/lib/media/use-media";
+import { isKlipyRow, MEDIA_CATEGORIES, pushHistory, suggestFor, type MediaItem, type MediaKind } from "@/lib/media/media";
+import { categoryQuery, splitSaved, useKlipyBrowse, useLibraryItems, useMediaConfig, useMediaLibrary, useSavedMedia, useSavedMediaActions } from "@/lib/media/use-media";
 import {
   listSounds, listFavorites as listSoundFavs, listRecent as listSoundRecent,
   toggleFavorite as toggleSoundFav, markRecent as markSoundRecent,
@@ -89,13 +89,14 @@ export function GifPicker({
       sounds={showSounds && !!onPickSound}
       onPick={(m) => { onPick(m); setOpen(false); }}
       onPickSound={(s) => { onPickSound?.(s); setOpen(false); }}
+      onClose={asDialog ? () => setOpen(false) : undefined}
     />
   ) : null;
 
   if (asDialog) {
     return (
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="flex h-[85dvh] max-h-[85dvh] max-w-lg flex-col gap-0 overflow-hidden p-0 sm:h-[72vh]">
+        <DialogContent showBackButton={false} className="flex h-[85dvh] max-h-[85dvh] max-w-lg flex-col gap-0 overflow-hidden p-0 sm:h-[72vh]">
           <DialogHeader className="sr-only">
             <DialogTitle>GIFs and stickers</DialogTitle>
           </DialogHeader>
@@ -130,12 +131,14 @@ export function GifPicker({
 }
 
 function PickerBody({
-  kinds, sounds, onPick, onPickSound,
+  kinds, sounds, onPick, onPickSound, onClose,
 }: {
   kinds: MediaKind[];
   sounds: boolean;
   onPick: (m: MediaItem) => void;
   onPickSound: (s: ChatSound) => void;
+  /** As a dialog: a close button in the tab row (the dialog's floating Back would cover the tabs). */
+  onClose?: () => void;
 }) {
   const { user } = useAuth();
   const config = useMediaConfig(true);
@@ -203,9 +206,15 @@ function PickerBody({
     if (live && el.scrollTop + el.clientHeight > el.scrollHeight - 600) klipy.loadMore();
   };
 
+  // without KLIPY, a Stickers tab only appears once the library has stickers (no empty tab)
+  const libraryRows = useMediaLibrary(isMedia).data;
+  const hasLibraryStickers = useMemo(() => (libraryRows ?? []).some((r) => r.kind === "sticker" && !isKlipyRow(r)), [libraryRows]);
+  const stickersAvailable = connected || hasLibraryStickers;
+  useEffect(() => { if (mode === "sticker" && !stickersAvailable && libraryRows) setMode(kinds.includes("gif") ? "gif" : mode); }, [mode, stickersAvailable, libraryRows, kinds]);
+
   const tabs: { v: Mode; label: string }[] = [
     ...(kinds.includes("gif") ? [{ v: "gif" as const, label: "GIFs" }] : []),
-    ...(kinds.includes("sticker") ? [{ v: "sticker" as const, label: "Stickers" }] : []),
+    ...(kinds.includes("sticker") && stickersAvailable ? [{ v: "sticker" as const, label: "Stickers" }] : []),
     ...(connected ? [{ v: "library" as const, label: "JF Effect" }] : []),
     ...(sounds ? [{ v: "sounds" as const, label: "Sounds" }] : []),
   ];
@@ -221,8 +230,8 @@ function PickerBody({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-popover text-popover-foreground">
-      {tabs.length > 1 && (
-        <div className="flex shrink-0 gap-1 px-2 pt-2" role="tablist">
+      {(tabs.length > 1 || onClose) && (
+        <div className="flex shrink-0 items-center gap-1 px-2 pt-2" role="tablist">
           {tabs.map((t) => (
             <button
               key={t.v}
@@ -238,6 +247,11 @@ function PickerBody({
               {t.label}
             </button>
           ))}
+          {onClose && (
+            <button type="button" onClick={onClose} className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-secondary" aria-label="Close">
+              <X className="h-4 w-4" />
+            </button>
+          )}
         </div>
       )}
 

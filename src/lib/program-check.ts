@@ -35,6 +35,8 @@ import { overLimit, type SessionLimit } from "@/lib/program-intel/session-limit"
 import type { EquipmentItem } from "@/lib/program-intel/types";
 import { cleanGeneratedNote, isGeneratedNote } from "@/lib/workouts/coach-notes";
 import { blockTypeFamily, resolveBlockType, type BlockMeta, type BlockTypeDef } from "@/lib/block-types";
+import { MAX_FILE_BASES, noEffortTarget, pctShowsNothingWhy } from "@/lib/strength-intel/reference-readable";
+import { STRENGTH_BASES } from "@/lib/strength-intel/planning";
 
 export type Loc = { block: number; week: number; day: number; row?: number };
 
@@ -66,8 +68,13 @@ export type CheckAthlete = {
   sessionLimit?: SessionLimit | null;
   equipment?: { items: EquipmentItem[]; confidence: "confirmed" | "inferred" | "stated" | "unknown" } | null;
   pain?: PainPlace[];
-  /** A % shows a weight only when what it reads is there: a max on file (1RM, TM), or the strength read's estimate or competition PR (est_1rm, comp_pr). */
-  hasMax?: (exerciseName: string, family: string | null, basis: string) => boolean;
+  /**
+   * A % shows a weight only when what it reads is there: a max on file (1RM,
+   * TM), or the strength read's estimate, competition PR or the variation's
+   * own estimate (est_1rm, comp_pr, var_e1rm; `pctReferenceReadable`, true
+   * while that read isn't in, so nothing is flagged as it loads).
+   */
+  hasMax?: (exerciseName: string, family: string | null, basis: string, exerciseId?: string | null) => boolean;
   /** A live client program: its workouts need dates. */
   needsDates?: boolean;
 };
@@ -113,19 +120,19 @@ function competitionFamily(r: any, ex: Map<string, CheckExercise>): "squat" | "b
   return hit ? (hit[1].toLowerCase() as any) : null;
 }
 
-const MAX_BASES = new Set(["training_max", "1rm"]);
-/** A % of their estimated max or competition PR: a weight only when the strength read has one; with an RPE the set falls back to it. */
-const READ_BASES = new Set(["est_1rm", "comp_pr"]);
-const blankEffort = (r: any) => (r?.rpe == null || String(r.rpe).trim() === "") && (r?.rir == null || String(r.rir).trim() === "");
-/** A % set that shows the athlete no weight and has nothing else to go by. */
-function pctShowsNothing(r: any, hasMax: (n: string, f: string | null, b: string) => boolean, name: string, family: string | null): string | null {
+const MAX_BASES = MAX_FILE_BASES;
+/** A % of the strength read: a weight only when it has one; with an RPE the set falls back to it. */
+const READ_BASES = new Set<string>(STRENGTH_BASES);
+/**
+ * A % set that shows the athlete no weight and has nothing else to go by:
+ * the same words Missing program data says (`pctShowsNothingWhy`).
+ */
+function pctShowsNothing(r: any, hasMax: NonNullable<CheckAthlete["hasMax"]>, name: string, family: string | null): string | null {
   const basis = String(r?.percentage_basis ?? "");
   if (r?.percentage == null || r.percentage === "") return null;
-  if (MAX_BASES.has(basis)) return hasMax(name, family, basis) ? null : `no ${basis === "1rm" ? "1RM" : "training max"} on file`;
-  if (READ_BASES.has(basis) && blankEffort(r) && !hasMax(name, family, basis)) {
-    return basis === "comp_pr" ? "no competition result on file" : "no estimated max to plan from yet, and no RPE to go by";
-  }
-  return null;
+  if (!MAX_BASES.has(basis) && !READ_BASES.has(basis)) return null;
+  if (READ_BASES.has(basis) && !noEffortTarget(r)) return null;
+  return pctShowsNothingWhy(basis, hasMax(name, family, basis, r?.exercise_id ?? null), r);
 }
 
 /** Live weeks: those with at least one workout not already trained. */
