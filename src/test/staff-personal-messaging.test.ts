@@ -25,11 +25,11 @@ describe("staff personal messaging", () => {
   });
   it("offers admins a recipient picker that reuses the normal conversation route", () => {
     const admin = read("src/route-pages/_authenticated/admin/messages.tsx");
-    expect(admin).toContain('const canCompose = role === "admin" && !clientPov.isImpersonating');
+    expect(admin).toContain('const canCompose = accountRole === "admin" && !viewOnly && !clientPov.isImpersonating');
     expect(admin).toContain('aria-label="New message"');
-    expect(admin).toContain('title="New message" sub="Choose someone to message directly."');
+    expect(admin).toContain('title="New message" sub={inbox === "Work"');
     expect(admin).toContain('selectClient(c.id);');
-    expect(admin).toContain('c.user_id !== user?.id && !c.archived');
+    expect(admin).toContain('c.user_id === user?.id || c.archived');
     expect(admin).toContain('staffClientId={selected.id}');
   });
   it("routes personal notifications to the recipient's actual inbox", () => {
