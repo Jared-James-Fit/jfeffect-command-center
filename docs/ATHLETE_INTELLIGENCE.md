@@ -97,3 +97,14 @@ week pushes the handler.
   database (`src/test/helpers/fake-supabase.ts`): a log read, duplicates merged,
   a conflict asked once and answered, a material single asked once, notes kept,
   AI permission waiting, deletion.
+
+## Hardening pass (Dec 2026)
+
+From an audit against the brief; four groups of the confirmed findings are in, the rest follow.
+
+- **Pipeline:** a read never sits stuck (`source-status.ts`): stale uploads stop counting after 30 minutes and are swept after 6 hours, a stale "reading" counts as an attempt (three, then failed), provider and consent waits don't use attempts and are rechecked by the tick, and a quiet path while OpenAI is down.
+- **Uploader:** canonical upload types, HEIC converted on the phone, failed files kept with why, honest attribution (an answer never carries another provider's name) and a post-upload summary that says what happened.
+- **Questions:** asked once, reopened only when what prompted them changes; answers are checked against the question as it is now and claimed once.
+- **Living facts:** a read is stored as a diff (corrections, dismissals and ids survive a re-read), a restored version takes over again, fixes exist for every kind of fact (`fact-edit.ts`), and a source's sheet loads everything it said.
+
+Not yet implemented: the reading, downstream, comms and meet-file groups from the audit.
