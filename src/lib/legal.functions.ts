@@ -6,6 +6,7 @@ import { legalDocApplies, type LegalViewer } from "@/lib/legal-applies";
 import { IN_APP_SIGNING_FROM_VERSION } from "@/lib/membership-agreement.functions";
 import { MEMBERSHIP_AGREEMENT_SLUG, CLICK_ACCEPTANCE_VERSION_ID, isMemberAppAcceptance } from "@/lib/membership-agreement/acks";
 import { SIGNUP_LEGAL_SLUGS } from "@/lib/legal-signup";
+import { acceptanceWords, CONSENT_KEY_RE } from "@/lib/legal-acceptance-words";
 
 // ============================================================================
 // Legal & Safety — server functions
@@ -86,6 +87,16 @@ export const listVersions = createServerFn({ method: "GET" })
  * Resolves the set of currently-published documents (and their pending
  * acceptance status) for the calling user. Used by the client Legal & Safety
  * panel and by the onboarding gate.
+ *
+ * Which documents apply: a document a requirement rule asks for (Forms →
+ * Agreements) follows that rule (src/lib/requirements); the documents the
+ * app's own gates ask for (Terms, Privacy, the Membership Agreement) and
+ * documents no rule names keep their rule here (legal-applies.ts). Team
+ * documents are never an athlete's. If the requirements can't be read, the
+ * older rule applies to everything, so the portal never locks for it.
+ *
+ * An earlier acceptance counts for a version published without asking again
+ * only at or above the newest version that did ask (reacceptFloorOf).
  */
 export const listMyLegalStatus = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
@@ -105,13 +116,39 @@ export const listMyLegalStatus = createServerFn({ method: "GET" })
       tier: (me as any)?.service_tier === "self_serve" ? "self_serve" : (me as any)?.service_tier ? "coaching" : null,
       paidMembership: !!(membership as any)?.stripe_subscription_id,
     };
-    const published = (docs ?? []).filter(
-      (d: any) =>
-        d.current_version &&
-        d.current_version.status === "published" &&
-        !d.current_version.needs_legal_review &&
-        legalDocApplies({ slug: d.slug, version_number: d.current_version.version_number }, viewer, IN_APP_SIGNING_FROM_VERSION),
-    );
+
+    // The requirements decide documents a rule of their own asks for.
+    type RuleView = { applies: boolean; blocking: boolean; carry: boolean; managed: boolean; team: boolean };
+    let byDoc: Map<string, RuleView> | null = new Map();
+    try {
+      const { resolveMine } = await import("@/lib/requirements/requirements.server");
+      const { ruleKind } = await import("@/lib/requirements/model");
+      const { items, catalog } = await resolveMine(context.userId);
+      for (const r of catalog.rules) {
+        if (!r.active || !r.legalDocumentId) continue;
+        byDoc.set(r.legalDocumentId, { applies: false, blocking: false, carry: !!r.options.carryForward, managed: !!r.managedBy, team: ruleKind(r) === "team" });
+      }
+      for (const it of items) {
+        if (it.source !== "legal_document" || !it.sourceId) continue;
+        const e = byDoc.get(it.sourceId);
+        if (!e) continue;
+        e.applies = it.kind === "client";
+        e.blocking = it.kind === "client" && !it.managed && it.blocking;
+      }
+    } catch (err) {
+      console.warn("[legal] requirements unavailable, using the document rules", err);
+      byDoc = null;
+    }
+
+    const published = (docs ?? []).filter((d: any) => {
+      if (!d.current_version || d.current_version.status !== "published" || d.current_version.needs_legal_review) return false;
+      // Team documents are the team's (asked in admin), never an athlete's.
+      if (d.audience === "staff") return false;
+      const rule = byDoc?.get(d.id);
+      if (rule && rule.team) return false;
+      if (rule && !rule.managed) return rule.applies;
+      return legalDocApplies({ slug: d.slug, version_number: d.current_version.version_number }, viewer, IN_APP_SIGNING_FROM_VERSION);
+    });
 
     const versionIds = published.map((d: any) => d.current_version.id);
     let acceptances: any[] = [];
@@ -126,19 +163,37 @@ export const listMyLegalStatus = createServerFn({ method: "GET" })
     }
 
     // Respect the owner's non-reacceptance updates without inventing a signature
-    // on the new version: prior valid evidence is kept separate.
-    const noResignIds = published.filter((d: any) =>
-      (SIGNUP_LEGAL_SLUGS as readonly string[]).includes(d.slug) &&
-      d.current_version.requires_reacceptance === false,
-    ).map((d: any) => d.id);
-    let priorAcceptances: any[] = [];
-    if (noResignIds.length) {
-      const { data: prior, error: priorError } = await context.supabase
-        .from("legal_acceptances").select("document_id, accepted_at, revoked_at")
-        .eq("user_id", context.userId).in("document_id", noResignIds)
-        .is("revoked_at", null).order("accepted_at", { ascending: false });
-      if (priorError) throw new Error(priorError.message);
-      priorAcceptances = prior ?? [];
+    // on the new version: prior valid evidence is kept separate, and only at or
+    // above the newest version that asked everyone to accept again.
+    const carries = published.filter((d: any) =>
+      d.current_version.requires_reacceptance === false &&
+      d.slug !== MEMBERSHIP_AGREEMENT_SLUG &&
+      ((SIGNUP_LEGAL_SLUGS as readonly string[]).includes(d.slug) || !!byDoc?.get(d.id)?.carry),
+    );
+    const priorOk = new Set<string>();
+    if (carries.length) {
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      const [{ data: versions, error: versionsError }, { data: prior, error: priorError }] = await Promise.all([
+        (supabaseAdmin as any).from("legal_document_versions")
+          .select("document_id, version_number, published_at, requires_reacceptance")
+          .in("document_id", carries.map((d: any) => d.id)),
+        context.supabase.from("legal_acceptances")
+          .select("document_id, revoked_at, version:legal_document_versions(version_number)")
+          .eq("user_id", context.userId).in("document_id", carries.map((d: any) => d.id))
+          .is("revoked_at", null),
+      ]);
+      if (versionsError || priorError) throw new Error(versionsError?.message ?? priorError?.message ?? "Could not read earlier acceptances.");
+      const { reacceptFloorOf } = await import("@/lib/requirements/engine");
+      for (const d of carries as any[]) {
+        const mine = ((versions ?? []) as any[]).filter((v) => v.document_id === d.id)
+          .map((v) => ({ versionNumber: Number(v.version_number), publishedAt: v.published_at ?? null, requiresReacceptance: !!v.requires_reacceptance }));
+        const floor = reacceptFloorOf(mine, d.current_version.version_number) ?? 1;
+        const ok = ((prior ?? []) as any[]).some((a) => {
+          const n = Array.isArray(a.version) ? a.version[0]?.version_number : a.version?.version_number;
+          return a.document_id === d.id && typeof n === "number" && n >= floor && n < d.current_version.version_number;
+        });
+        if (ok) priorOk.add(d.id);
+      }
     }
 
     // The method-only membership revision keeps the actual prior v6 evidence,
@@ -172,6 +227,7 @@ export const listMyLegalStatus = createServerFn({ method: "GET" })
     return published.map((d: any) => {
       const accepted = acceptances.find((a) => a.version_id === d.current_version.id && !a.revoked_at && (d.slug !== MEMBERSHIP_AGREEMENT_SLUG || isMemberAppAcceptance(a)));
       const eff = effective.find((e) => e.id === d.id)?.effective ?? "inactive";
+      const rule = byDoc?.get(d.id);
       return {
         document_id: d.id,
         doc_type: d.doc_type,
@@ -187,7 +243,11 @@ export const listMyLegalStatus = createServerFn({ method: "GET" })
         version: d.current_version,
         accepted_at: accepted?.accepted_at ?? null,
         acceptance_id: accepted?.id ?? null,
-        satisfied_by_prior_version: !accepted && ((noResignIds.includes(d.id) && priorAcceptances.some(a => a.document_id === d.id)) || (d.id === clickVersion?.id && priorMembershipAccepted)),
+        satisfied_by_prior_version: !accepted && (priorOk.has(d.id) || (d.id === clickVersion?.id && priorMembershipAccepted)),
+        /** A requirement asks for it before the app opens, and it's due now (Forms → Agreements). */
+        requirement_blocking: !accepted && !priorOk.has(d.id) && !!rule?.blocking,
+        /** A requirement asks for it (true), or it's only here to read (false). */
+        requirement_asks: rule ? rule.applies : null,
       };
     });
   });
@@ -208,7 +268,14 @@ export const listAcceptancesForVersion = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: { versionId: string }) => d)
   .handler(async ({ data, context }) => {
-    const { db } = await assertAdminView(context as any);
+    const { db, viewOnly } = await assertAdminView(context as any);
+    if (viewOnly) {
+      // A team document's acceptances are the admin's to see, not the view-only login's.
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      const { data: v } = await (supabaseAdmin as any).from("legal_document_versions").select("document:legal_documents(audience)").eq("id", data.versionId).maybeSingle();
+      const doc = Array.isArray(v?.document) ? v?.document[0] : v?.document;
+      if (doc?.audience === "staff") throw new Error("Forbidden: admin only");
+    }
     const { data: rows, error } = await db
       .from("legal_acceptances")
       .select("id, user_id, client_id, context, signature_method, typed_name, accepted_at, ip_address, user_agent, revoked_at, client:clients(full_name, email)")
@@ -230,12 +297,31 @@ export const upsertLegalDocument = createServerFn({ method: "POST" })
     await assertAdmin(context);
     const payload: any = { ...data };
     if (!payload.id) delete payload.id;
+    let before: { archived: boolean; slug: string } | null = null;
+    if (payload.id) {
+      const { data: prev } = await context.supabase.from("legal_documents").select("archived, slug").eq("id", payload.id).maybeSingle();
+      before = prev ?? null;
+      // The documents the app's own gates ask for can't be archived (or renamed) from here.
+      const gated = [...(SIGNUP_LEGAL_SLUGS as readonly string[]), MEMBERSHIP_AGREEMENT_SLUG];
+      if (prev && gated.includes(prev.slug)) {
+        if (payload.archived === true) throw new Error("This document is asked for before the app opens, so it can't be archived. Publish a new version instead.");
+        if (payload.slug && payload.slug !== prev.slug) throw new Error("This document's link can't change.");
+      }
+    }
     const { data: row, error } = await context.supabase
       .from("legal_documents")
       .upsert({ ...payload, created_by: context.userId })
       .select()
       .single();
     if (error) throw new Error(error.message);
+    if (before && typeof payload.archived === "boolean" && payload.archived !== before.archived) {
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      await (supabaseAdmin as any).from("requirement_events").insert({
+        actor_user_id: context.userId,
+        kind: payload.archived ? "document_archived" : "document_restored",
+        details: { document_id: row.id, slug: row.slug },
+      });
+    }
     return row;
   });
 
@@ -313,9 +399,18 @@ export const publishVersion = createServerFn({ method: "POST" })
       .from("legal_document_versions")
       .update({ status: "published", needs_legal_review: false })
       .eq("id", data.versionId)
+      .eq("status", "draft")
       .select()
-      .single();
+      .maybeSingle();
     if (error) throw new Error(error.message);
+    if (!row) throw new Error("Only a draft can be published.");
+    // Who confirmed the professional review, and when (the version's own row can't say).
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    await (supabaseAdmin as any).from("requirement_events").insert({
+      actor_user_id: context.userId,
+      kind: "document_published",
+      details: { document_id: row.document_id, version_id: row.id, version_number: row.version_number, requires_reacceptance: row.requires_reacceptance, review_confirmed: true },
+    });
     return row;
   });
 
@@ -339,54 +434,74 @@ const AcceptSchema = z.object({
   document_id: z.string().uuid(),
   version_id: z.string().uuid(),
   context: z.enum(["onboarding","account_centre","form_submission","agreement","upload","reaccept_prompt","public_form","signup","custom"]),
-  context_ref: z.string().nullable().optional(),
+  context_ref: z.string().max(120).nullable().optional(),
   signature_method: z.enum(["checkbox","typed_name","signature","link_only"]),
   checkbox_checked: z.boolean(),
-  typed_name: z.string().nullable().optional(),
-  acknowledgement_text: z.string().min(1),
-  user_agent: z.string().nullable().optional(),
+  typed_name: z.string().max(200).nullable().optional(),
+  /** Ignored: the server records the words the screen shows (acceptanceWords). */
+  acknowledgement_text: z.string().max(4000).optional(),
+  /** Ignored: the request's own header is recorded. */
+  user_agent: z.string().max(1000).nullable().optional(),
 });
+
+/** The connecting address as Cloudflare saw it, else the first forwarded one. */
+async function requestEvidence(): Promise<{ ip: string | null; userAgent: string | null; pov: boolean }> {
+  try {
+    const { getRequestHeader } = await import("@tanstack/react-start/server");
+    const cf = getRequestHeader("cf-connecting-ip")?.trim();
+    const xff = getRequestHeader("x-forwarded-for")?.split(",")[0]?.trim();
+    const ip = cf || xff || null;
+    const ua = getRequestHeader("user-agent")?.slice(0, 1000) ?? null;
+    const { POV_SESSION_HEADER } = await import("@/lib/pov/pov-rules");
+    return { ip: ip && /^[0-9a-fA-F:.]{3,64}$/.test(ip) ? ip : null, userAgent: ua, pov: !!getRequestHeader(POV_SESSION_HEADER) };
+  } catch {
+    return { ip: null, userAgent: null, pov: false };
+  }
+}
 
 export const recordAcceptance = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => AcceptSchema.parse(d))
   .handler(async ({ data, context }) => {
+    const evidence = await requestEvidence();
+    // Viewing someone's account never accepts anything for them, or for yourself from inside it.
+    if (evidence.pov) throw new Error("You're viewing someone else's account. Accept documents from your own.");
     // Confirm this is the actual published document, not an arbitrary version or signature method.
-    const { data: doc, error: docError } = await context.supabase.from("legal_documents").select("slug, current_version_id, archived, emergency_disabled").eq("id", data.document_id).single();
+    const { data: doc, error: docError } = await context.supabase.from("legal_documents").select("slug, title, audience, current_version_id, archived, emergency_disabled").eq("id", data.document_id).single();
     if (docError || !doc || doc.archived || doc.emergency_disabled || doc.current_version_id !== data.version_id) throw new Error("This document was updated or is unavailable. Review the current version.");
     if (doc.slug === MEMBERSHIP_AGREEMENT_SLUG) throw new Error("Sign the Membership Agreement through its required signing form.");
-    // Look up the version body to snapshot it as immutable evidence.
+    // A team document is for the team.
+    if (doc.audience === "staff") {
+      const { data: roles } = await context.supabase.from("user_roles").select("role").eq("user_id", context.userId);
+      const team = (roles ?? []).some((r: any) => ["admin", "coach", "finance", "media_manager", "specialist"].includes(String(r.role)));
+      if (!team) throw new Error("This document isn't one of yours to accept.");
+    }
     const { data: ver, error: vErr } = await context.supabase
       .from("legal_document_versions")
-      .select("body, status, signature_method")
+      .select("status, signature_method, needs_legal_review")
       .eq("id", data.version_id)
       .single();
     if (vErr) throw new Error(vErr.message);
-    if (ver.status !== "published") {
+    if (ver.status !== "published" || ver.needs_legal_review) {
       throw new Error("Cannot accept a non-published version.");
     }
-    if ((SIGNUP_LEGAL_SLUGS as readonly string[]).includes(doc.slug) && data.signature_method !== ver.signature_method) throw new Error("Use the required acceptance method.");
+    // Accepted the way the version asks (a box, or the person's name), never another way.
+    if (data.signature_method !== ver.signature_method) throw new Error("Use the required acceptance method.");
     if (data.signature_method === "checkbox" && !data.checkbox_checked) {
       throw new Error("Acknowledgement checkbox is required.");
     }
-    if (data.signature_method === "typed_name" && !data.typed_name?.trim()) {
-      throw new Error("Typed name is required.");
+    const typedName = data.typed_name?.trim() || null;
+    if (data.signature_method === "typed_name" && (!typedName || typedName.length < 2)) {
+      throw new Error("Type your full name to accept.");
     }
 
     // Resolve this user's client_id (if any) so coach/admin scoping works.
     const { data: clientRow } = await context.supabase
-      .from("clients").select("id").eq("user_id", context.userId).maybeSingle();
+      .from("clients").select("id").eq("user_id", context.userId).order("created_at", { ascending: false }).limit(1).maybeSingle();
 
-    // Best-effort IP capture (forwarded header).
-    let ipAddress: string | null = null;
-    try {
-      const { getRequestHeader } = await import("@tanstack/react-start/server");
-      const xff = getRequestHeader("x-forwarded-for");
-      if (xff) ipAddress = xff.split(",")[0]?.trim() || null;
-    } catch { /* ignore — not available in some runtimes */ }
-
-    // Only the server writes acceptance records (the database stamps the time
-    // and the published text; 20270423090000_security_hardening.sql).
+    // Only the server writes acceptance records (the database stamps the time,
+    // the published text and who it was; 20270423090000_security_hardening.sql,
+    // 20271206090000_unified_requirements.sql).
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: row, error } = await (supabaseAdmin as any)
       .from("legal_acceptances")
@@ -398,12 +513,11 @@ export const recordAcceptance = createServerFn({ method: "POST" })
         context: data.context,
         context_ref: data.context_ref ?? null,
         signature_method: data.signature_method,
-        checkbox_checked: data.checkbox_checked,
-        typed_name: data.typed_name ?? null,
-        acknowledgement_text: data.acknowledgement_text,
-        rendered_snapshot: ver.body,
-        ip_address: ipAddress,
-        user_agent: data.user_agent ?? null,
+        checkbox_checked: data.signature_method === "checkbox" ? true : data.checkbox_checked,
+        typed_name: data.signature_method === "typed_name" ? typedName : null,
+        acknowledgement_text: acceptanceWords(doc.title, ver.signature_method),
+        ip_address: evidence.ip,
+        user_agent: evidence.userAgent,
       })
       .select()
       .single();
@@ -432,7 +546,7 @@ export const recordAcceptance = createServerFn({ method: "POST" })
 // ----------------------------------------------------------------------------
 export const setConsentPreference = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { consent_key: string; granted: boolean }) => d)
+  .inputValidator((d: unknown) => z.object({ consent_key: z.string().regex(CONSENT_KEY_RE), granted: z.boolean() }).parse(d))
   .handler(async ({ data, context }) => {
     const { data: clientRow } = await context.supabase
       .from("clients").select("id").eq("user_id", context.userId).maybeSingle();

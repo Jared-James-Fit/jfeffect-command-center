@@ -90,6 +90,23 @@ function plusDays(iso: string, days: number): string {
 }
 
 /**
+ * The newest version, at or below the current one, that was published asking
+ * everyone to accept again: no acceptance below it counts for the current
+ * version (null: no version is current).
+ */
+export function reacceptFloorOf(
+  versions: readonly { versionNumber: number; publishedAt: string | null; requiresReacceptance: boolean }[],
+  currentNumber: number | null,
+): number | null {
+  if (currentNumber == null) return null;
+  let floor: number | null = null;
+  for (const v of versions) {
+    if (v.publishedAt && v.requiresReacceptance && v.versionNumber <= currentNumber) floor = Math.max(floor ?? 0, v.versionNumber);
+  }
+  return floor;
+}
+
+/**
  * When a gate starts blocking one person: from the moment they joined if they
  * joined after it went live, else when it went live plus its grace.
  */

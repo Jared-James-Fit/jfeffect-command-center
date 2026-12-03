@@ -673,11 +673,12 @@ export function cleoReadTools(ctx: ToolCtx) {
         if (mode === "requirements") {
           if (ctx.scopeClientId && options.client_id && options.client_id !== ctx.scopeClientId) throw new Error("This conversation is restricted to its selected client.");
           const { readStaffFormRequirements } = await import("@/lib/staff-form-requirements.server");
+          const { STATUS_WORD } = await import("@/lib/requirements/engine");
           const requirements = await readStaffFormRequirements({supabase:db,userId:ctx.caller},{clientId:ctx.scopeClientId ?? options.client_id});
           const matching = requirements.filter(r=>!options.search || r.title.toLowerCase().includes(options.search.toLowerCase()));
           const missing = matching.filter(r=>!r.complete);
           const start = options.offset ?? 0, limit = options.limit ?? 20;
-          const lines = [`Source: Forms → applicable account setup and agreement requirements. ${missing.length} outstanding requirements across ${new Set(missing.map(r=>r.clientId)).size} accounts; ${matching.length-missing.length} completed.`, ...[...missing,...matching.filter(r=>r.complete)].slice(start,start+limit).map(r=>`${r.name} | ${r.title}${r.occurrence ? " · "+r.occurrence : ""} | ${r.complete?"Completed":"Outstanding"}`)];
+          const lines = [`Source: Forms → applicable account setup and agreement requirements. ${missing.length} outstanding requirements across ${new Set(missing.map(r=>r.clientId)).size} accounts; ${matching.length-missing.length} completed.`, ...[...missing,...matching.filter(r=>r.complete)].slice(start,start+limit).map(r=>`${r.name} | ${r.title}${r.occurrence ? " · "+r.occurrence : ""} | ${r.status ? STATUS_WORD[r.status] : r.complete?"Completed":"Outstanding"}`)];
           if(start+limit<matching.length) lines.push("More requirements: increase offset.");
           return lines.join("\n");
         }

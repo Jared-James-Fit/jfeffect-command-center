@@ -308,3 +308,41 @@ describe("exemptions lapse and team rules stay with the team", () => {
     expect(resolveRequirements([termsRule, team], sources, dual, NOW, { scope: "client" }).map((r) => r.key)).toEqual(["terms"]);
   });
 });
+
+describe("re-acceptance floor", () => {
+  const v = (versionNumber: number, requiresReacceptance: boolean, published = true) => ({
+    versionNumber,
+    requiresReacceptance,
+    publishedAt: published ? "2026-06-14T00:00:00Z" : null,
+  });
+  it("is the newest published version at or below the current one that asked again", async () => {
+    const { reacceptFloorOf } = await import("@/lib/requirements/engine");
+    // production's Terms: v1, v2, v3 asked; v4, v5 never published; v6, v9 didn't ask
+    const terms = [v(1, true), v(2, true), v(3, true), v(4, true, false), v(5, false, false), v(6, false), v(9, false)];
+    expect(reacceptFloorOf(terms, 9)).toBe(3);
+    // a never-published draft that asked doesn't raise the floor
+    expect(reacceptFloorOf([v(1, true), v(2, true, false), v(3, false)], 3)).toBe(1);
+    // versions above the current one don't count
+    expect(reacceptFloorOf([v(1, true), v(4, true)], 3)).toBe(1);
+    expect(reacceptFloorOf(terms, null)).toBe(null);
+  });
+});
+
+describe("acceptance words and rule audiences", () => {
+  it("records the same words the screen shows", async () => {
+    const { acceptanceWords, CONSENT_KEY_RE } = await import("@/lib/legal-acceptance-words");
+    expect(acceptanceWords("Terms of Service", "checkbox")).toBe("I have read and accept Terms of Service.");
+    expect(acceptanceWords("JF Effect Team Agreement", "typed_name")).toBe("By typing my full legal name, I sign and accept JF Effect Team Agreement.");
+    expect(CONSENT_KEY_RE.test("marketing_email")).toBe(true);
+    expect(CONSENT_KEY_RE.test("Marketing Email")).toBe(false);
+    expect(CONSENT_KEY_RE.test("x; drop table")).toBe(false);
+  });
+  it("never mixes team and client audiences in one requirement", async () => {
+    const { audienceProblem } = await import("@/lib/requirements/requirements.server");
+    expect(audienceProblem([], [])).toMatch(/who it's for/);
+    expect(audienceProblem(["team_coach", "athlete"], [])).toMatch(/not both/);
+    expect(audienceProblem(["team"], ["team"])).toMatch(/included and left out/);
+    expect(audienceProblem(["team", "assigned"], ["owner"])).toBeNull();
+    expect(audienceProblem(["in_person"], ["minor"])).toBeNull();
+  });
+});

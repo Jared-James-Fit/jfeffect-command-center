@@ -151,6 +151,11 @@ const REGISTRY: Entry[] = [
     visibleTo: ["admin", "coach"] },
   { to: "/admin/agreements", label: "SignNow Agreements (old)", icon: FileSignature, group: "Coaching", searchOnly: true,
     visibleTo: ["admin", "coach"] },
+  // Legal documents are a view of Forms → Agreements (Dec 2 2026); the old Settings → Legal
+  // (/admin/legal) only redirects there.
+  { to: "/admin/forms?tab=requirements&view=documents", label: "Legal documents", icon: FileSignature, group: "Coaching", searchOnly: true,
+    visibleTo: ["admin"],
+    keywords: ["legal", "terms", "privacy", "policy", "disclaimers", "waiver", "team agreement", "contractor agreement", "publish", "versions", "acceptances"] },
   // A coach finds applications under Forms → Applications; admins also have them under Sales.
   { to: "/admin/sales/coaching-applications", label: "Coaching Applications", icon: ClipboardList, group: "Coaching", searchOnly: true,
     visibleTo: ["coach"] },
@@ -319,8 +324,6 @@ const REGISTRY: Entry[] = [
     visibleTo: ["admin"], section: "Messaging", keywords: ["add-ons", "texts"] },
   { to: "/admin/popups", label: "Popups", icon: LayoutGrid, group: "Settings", searchOnly: true,
     visibleTo: ["admin"], section: "Messaging", keywords: ["popup", "modal", "birthday cards", "task popup", "load screen"] },
-  { to: "/admin/legal", label: "Legal", icon: FileSignature, group: "Settings",
-    visibleTo: ["admin"], section: "Business", keywords: ["terms", "privacy", "policy", "disclaimers"] },
   { to: "/admin/settings/notifications/coaching-applications", label: "Application Alerts", icon: AlertCircle, group: "Settings",
     visibleTo: ["admin"], section: "Business" },
   // Set-once and technical pages: out of the menu (not touched since setup),
