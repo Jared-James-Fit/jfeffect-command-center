@@ -1,7 +1,7 @@
 import { formAnswerText } from "@/lib/form-answer-text";
 
 type Db = any;
-type Options = { client_id?: string; form_id?: string; submission_id?: string; source?: "native" | "fillout"; search?: string; offset?: number; limit?: number; question_offset?: number };
+type Options = { client_id?: string; form_id?: string; submission_id?: string; source?: "native" | "fillout"; search?: string; offset?: number; limit?: number; question_offset?: number; completed_only?: boolean };
 function checked(r: any, label: string): any[] {
   if (r.error) throw new Error(label + ": " + r.error.message);
   return r.data ?? [];
@@ -43,6 +43,7 @@ export async function readCoachForms(db: Db, mode: "library" | "submissions" | "
     if (o.source === "fillout") {
       let q = db.from("fillout_submissions").select("id,client_id,form_name,submitted_at,created_at,response_json").eq("id",o.submission_id);
       if (client) q=q.eq("client_id",client);
+      if (o.completed_only) q=q.eq("unmatched",false);
       const list=checked(await q.limit(1),"Fillout response");
       if (!list.length) return "No visible matching Fillout response.";
       const r=list[0];
@@ -53,6 +54,7 @@ export async function readCoachForms(db: Db, mode: "library" | "submissions" | "
     const list=checked(await q.limit(1),"submission");
     if(!list.length) return "No visible matching submission.";
     const s=list[0];
+    if (o.completed_only && (!s.submitted_at || s.status === "in_progress")) return "No visible completed submission matches.";
     // Health screening and other sensitive forms are read by the coach in Forms, never sent to a model.
     if ((s.form as any)?.settings?.sensitive === true) return "Source: Forms → " + (s.form?.title ?? s.form_id) + " → submission " + s.id + " | " + (s.submitted_at ?? s.created_at) + " | " + s.status + "\nThis form holds health information, so its answers aren't read here. Open it in Forms to read them.";
     const start=Math.max(0,o.question_offset ?? 0);
@@ -73,6 +75,7 @@ export async function readCoachForms(db: Db, mode: "library" | "submissions" | "
   if(o.source!=="fillout" && (!ids || ids.length)) {
     let q=db.from("nf_submissions").select("id,client_id,form_id,status,submitted_at,created_at,form:form_id(title),client:client_id(full_name)",{count:"exact"});
     if(client)q=q.eq("client_id",client);
+    if(o.completed_only)q=q.not("submitted_at","is",null).neq("status","in_progress");
     if(o.form_id)q=q.eq("form_id",o.form_id);
     else if(ids)q=q.in("form_id",ids);
     const res=await q.order("submitted_at",{ascending:false,nullsFirst:false}).order("id").range(offset,offset+limit-1);
@@ -84,6 +87,7 @@ export async function readCoachForms(db: Db, mode: "library" | "submissions" | "
   if(o.source!=="native"&&!o.form_id) {
     let q=db.from("fillout_submissions").select("id,client_id,form_name,submitted_at,created_at",{count:"exact"});
     if(client)q=q.eq("client_id",client);
+    if(o.completed_only)q=q.eq("unmatched",false);
     if(filters)q=q.ilike("form_name","%"+filters+"%");
     const res=await q.order("submitted_at",{ascending:false,nullsFirst:false}).order("id").range(offset,offset+limit-1);
     if(res.error)lines.push("Fillout intake records could not be verified: "+res.error.message);
@@ -104,11 +108,11 @@ export async function readLocalClientForms(db: Db, clientId: string, question: s
   const normalized = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   const requested = normalized(question);
   const search = /cue profile|coaching cues/i.test(question) ? "Competition Cue Profile" : /competition (?:setup|intake)/i.test(question) ? "Competition Setup" : /goals\s*(?:&|and)\s*(?:intake|setup)/i.test(question) ? "Goals & Intake" : undefined;
-  const list = await readCoachForms(db, "submissions", { client_id: clientId, search, limit: 20 }, clientId);
-  const native = checked(await db.from("nf_submissions").select("id,form_id,submitted_at,created_at,form:form_id(title)").eq("client_id",clientId).not("submitted_at","is",null).order("submitted_at",{ascending:false}).limit(200),"client forms");
+  const list = await readCoachForms(db, "submissions", { client_id: clientId, search, limit: 20, completed_only: true }, clientId);
+  const native = checked(await db.from("nf_submissions").select("id,form_id,submitted_at,created_at,form:form_id(title)").eq("client_id",clientId).not("submitted_at","is",null).neq("status","in_progress").order("submitted_at",{ascending:false}).limit(200),"client forms");
   const matched = native.filter(s => explicitId ? s.id === explicitId : search ? normalized(s.form?.title ?? "") === normalized(search) : s.form?.title && requested.includes(normalized(s.form.title)));
   if (!matched.length) {
-    const f = await db.from("fillout_submissions").select("id,form_name,submitted_at,created_at").eq("client_id",clientId).order("submitted_at",{ascending:false,nullsFirst:false}).limit(200);
+    const f = await db.from("fillout_submissions").select("id,form_name,submitted_at,created_at").eq("client_id",clientId).eq("unmatched",false).order("submitted_at",{ascending:false,nullsFirst:false}).limit(200);
     if (f.error) return list;
     const matches = (f.data ?? []).filter((s: any) => explicitId ? s.id === explicitId : s.form_name && requested.includes(normalized(s.form_name)));
     if (matches.length === 1) return list + "\n\n" + await readCoachForms(db,"answers",{client_id:clientId,submission_id:matches[0].id,source:"fillout"},clientId);

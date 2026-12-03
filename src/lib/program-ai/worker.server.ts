@@ -272,7 +272,7 @@ export async function runProgramAiEdit(admin: Db, editId: string | null): Promis
     if (edit.target_kind === "client" && athleteId) {
       try {
         const { otherPlansForTraining } = await import("@/lib/client-intel/brief.server");
-        otherPlans = await otherPlansForTraining(admin, athleteId);
+        otherPlans = await otherPlansForTraining(admin, athleteId, !internal);
       } catch {
         otherPlans = null;
       }
