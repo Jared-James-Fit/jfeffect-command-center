@@ -1,3 +1,7 @@
+import { activityDayBefore, activityFromRow } from "@/lib/activity/external";
+import { ACTIVITY_COLUMNS } from "@/lib/activity/queries";
+import { latestPainProgress } from "@/lib/pain/progress";
+import { localDay as dayIn } from "@/lib/pain/history";
 /**
  * Recovery & Performance: the Workouts page's one section for "how recovered
  * am I" and "am I progressing" (it replaced the readiness row and the
@@ -34,6 +38,7 @@ import { buildTrainingLoad } from "@/lib/analytics/training-load";
 import { resultsToLoadSets } from "@/lib/analytics/training-load.queries";
 import { buildMuscleRead } from "@/lib/analytics/muscle-read";
 import { InfoTip } from "@/components/analytics/info-tip";
+import { MuscleActivityContributions } from "@/components/analytics/muscle-activity-contributions";
 import { BodyView, MuscleMap, useDark, useSupportCredit } from "@/components/analytics/muscle-map";
 import { MARK_COLORS, type BodyMark } from "@/lib/body3d/paint";
 import { classLabel } from "@/lib/pain/symptoms";
@@ -80,8 +85,8 @@ let lastPicked: FineMuscle | null = null;
 const localDay = (iso: string) => format(new Date(iso), "yyyy-MM-dd");
 
 /** Everything today's recovery reads, from the queries the app already makes (the logged sets are analytics' own cache). */
-export function useTodayRecovery(clientId: string, dayIds: string[], enabled = true) {
-  const today = format(new Date(), "yyyy-MM-dd");
+export function useTodayRecovery(clientId: string, dayIds: string[], enabled = true, timezone?: string | null) {
+  const today = timezone ? dayIn(new Date().toISOString(), timezone) : format(new Date(), "yyyy-MM-dd");
   const results = useQuery({
     queryKey: ["pl-results", clientId, null],
     enabled: enabled && !!clientId,
@@ -123,14 +128,19 @@ export function useTodayRecovery(clientId: string, dayIds: string[], enabled = t
           return [];
         }
       };
-      const [checkouts, pain, cardio, sleep, energy] = await Promise.all([
+      const [checkouts, pain, cardio, sleep, energy, activities] = await Promise.all([
         safe<any>(sb.from("pl_workout_feedback")
           .select("created_at, sleep_bucket, recovery_today, fatigue_feel, session_rpe, pain, pain_area, pain_level")
           .eq("client_id", clientId).gte("created_at", since(14).toISOString())),
         // every column there is (the symptom column arrives with 20270603090000; older databases still read)
-        safe<any>(sb.from("pain_reports")
-          .select("*")
-          .eq("client_id", clientId).gte("reported_on", iso(since(21)))),
+        (async () => {
+          const query = (columns: string) => sb.from("pain_reports").select(columns)
+            .eq("client_id", clientId).gte("reported_on", activityDayBefore(today, 21));
+          const result = await query("*, pain_report_updates(created_at,status,score)");
+          if (result.error?.code === "PGRST200" || result.error?.code === "42703") return safe<any>(query("*"));
+          if (result.error) return [];
+          return result.data ?? [];
+        })(),
         safe<any>(sb.from("cardio_completions")
           .select("completed_date, duration_minutes, rpe, completed, skipped")
           .eq("client_id", clientId).gte("completed_date", iso(since(3)))),
@@ -140,6 +150,9 @@ export function useTodayRecovery(clientId: string, dayIds: string[], enabled = t
         safe<any>(sb.from("nutrition_update_submissions")
           .select("submitted_at, energy_rating")
           .eq("client_id", clientId).gte("submitted_at", since(14).toISOString())),
+        safe<any>(sb.from("external_activities").select(ACTIVITY_COLUMNS)
+          .eq("client_id", clientId).is("deleted_at", null).gte("performed_on", activityDayBefore(today, 42))
+          .order("performed_on", { ascending: false }).limit(400)),
       ]);
       return {
         checkouts: checkouts.map((c) => ({
@@ -152,18 +165,23 @@ export function useTodayRecovery(clientId: string, dayIds: string[], enabled = t
           painArea: c.pain_area ?? null,
           painLevel: c.pain_level != null ? Number(c.pain_level) : null,
         })),
-        pain: pain.map((p) => ({
+        activities: activities.map(activityFromRow),
+        pain: pain.map((p: any) => {
+          const progress = latestPainProgress(p.pain_report_updates);
+          return ({
           day: String(p.reported_on).slice(0, 10),
           reportId: p.id ?? null, reportedAt: p.reported_at ?? null,
           region: p.region,
           side: p.side ?? null,
           site: p.site ?? null,
-          score: p.score != null ? Number(p.score) : null,
-          severity: p.severity ?? null,
+          resolved: progress?.status === "resolved",
+          score: progress?.score ?? (p.score != null ? Number(p.score) : null),
+          severity: progress?.score != null ? (progress.score >= 7 ? "severe" : progress.score >= 4 ? "moderate" : "mild") : p.severity ?? null,
           feel: Array.isArray(p.feel) ? p.feel : [],
           timing: Array.isArray(p.timing) ? p.timing : [],
           symptom: p.symptom ?? null,
-        })),
+          });
+        }),
         cardio: cardio.filter((c) => c.completed && !c.skipped).map((c) => ({ day: String(c.completed_date).slice(0, 10), minutes: c.duration_minutes != null ? Number(c.duration_minutes) : null, rpe: c.rpe != null ? Number(c.rpe) : null })),
         sleep: sleep.map((s) => ({ day: String(s.entry_date).slice(0, 10), hours: Number(s.sleep_hours) || 0 })),
         energy: energy.filter((e) => e.energy_rating != null).map((e) => ({ day: localDay(e.submitted_at), rating: Number(e.energy_rating) })),
@@ -250,7 +268,7 @@ function scoreWords(r: TodayRecovery): { big: ReactNode; status: string } {
   return { big: r.score, status: r.status };
 }
 
-/** "Measured: your check-out and training" vs "Estimated from your training". */
+/** Readiness is estimated even when some inputs were logged or measured. */
 function basisWords(r: TodayRecovery): string {
   if (r.score == null) return r.reason === "break" ? "Nothing to recover from" : "Log a few workouts and check-outs";
   return "Estimated from your logs";
@@ -260,6 +278,8 @@ export function RecoveryPerformanceSection({
   clientId,
   dayIds,
   onOpenRecovery,
+  onReportSymptom,
+  timezone,
   analyticsTo = "/portal/workouts/analytics",
 }: {
   clientId: string;
@@ -269,9 +289,11 @@ export function RecoveryPerformanceSection({
   /** this week's (Mon–Sun) planned workouts and how many are done */
   week: { planned: number; done: number } | null;
   onOpenRecovery: () => void;
+  onReportSymptom?: () => void;
+  timezone?: string | null;
   analyticsTo?: string;
 }) {
-  const { recovery, loading, results } = useTodayRecovery(clientId, dayIds);
+  const { recovery, loading, results } = useTodayRecovery(clientId, dayIds, true, timezone);
   const { colorOf, marks } = useRecoveryColor(recovery);
   const [recovering, setRecovering] = useState(true);
   const [credit] = useSupportCredit();
@@ -291,6 +313,7 @@ export function RecoveryPerformanceSection({
     <section className="rounded-2xl border border-border bg-card p-3 sm:p-4" aria-labelledby="recovery-performance-title" data-recovery-performance>
       <div className="mb-2 flex items-center justify-between gap-2">
         <h2 id="recovery-performance-title" className="text-[15px] font-semibold">Body analytics</h2>
+        {onReportSymptom && <button type="button" onClick={onReportSymptom} className="ml-auto min-h-11 text-left text-xs font-medium text-muted-foreground">+ Report symptom</button>}
         <Link to={analyticsTo as any} className="inline-flex min-h-11 shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground" data-view-analytics>
           Full analytics <ChevronRight className="h-3.5 w-3.5" aria-hidden />
         </Link>
@@ -320,14 +343,18 @@ export function RecoveryDetail({
   clientId,
   dayIds,
   workoutTitle,
+  onReportSymptom,
+  timezone,
   analyticsTo = "/portal/workouts/analytics",
 }: {
   clientId: string;
   dayIds: string[];
   workoutTitle: string | null;
+  onReportSymptom?: () => void;
+  timezone?: string | null;
   analyticsTo?: string;
 }) {
-  const { recovery, loading } = useTodayRecovery(clientId, dayIds);
+  const { recovery, loading } = useTodayRecovery(clientId, dayIds, true, timezone);
   const { colorOf, dark, marks } = useRecoveryColor(recovery);
   // the muscle picked stays picked for the visit (closing and reopening the page keeps it)
   const [picked, setPicked] = useState<FineMuscle | null>(() => lastPicked);
@@ -356,10 +383,12 @@ export function RecoveryDetail({
           </p>
         </div>
         <InfoTip label="How recovery is worked out" title="How recovery is worked out">
-          <p>Each muscle's fatigue comes from the sets you logged in the last week (how hard and how long ago), measured against your own usual workout for that muscle. The score weighs the muscles today's workout uses, then what you logged: sleep, how recovered you felt, cardio, energy and pain.</p>
+          <p>Muscle fatigue is estimated from your recent sets and external activities, based on effort and time since the activity. Sets are compared with your usual workload for that muscle. The score weighs the muscles today's workout uses, then what you logged: sleep, how recovered you felt, cardio, energy and pain.</p>
           <p className="mt-2">It's an estimate from your logs, never a measurement of your body, and it never changes your program. Pain, joint discomfort or numbness on a muscle today's workout uses always shows and keeps the score down. Soreness or tightness you report confirms the fatigue already counted (never twice). A headache, dizziness or nausea is listed apart and isn't counted as muscle fatigue.</p>
         </InfoTip>
       </div>
+
+      {onReportSymptom && <button type="button" onClick={onReportSymptom} className="min-h-11 text-sm font-medium text-muted-foreground">+ Report symptom</button>}
 
       {[...recovery.pain, ...recovery.general, ...recovery.reported].length > 0 && (
         <details className="border-t border-border/60">
@@ -445,6 +474,10 @@ export function RecoveryDetail({
             <Fact label="Today's workout" value={pm.todayShare ? `${Math.round(pm.todayShare * 100)}% of its work` : "Doesn't use it"} />
             {pm.mainExercise && <Fact label="Most from" value={pm.mainExercise} />}
           </dl>
+          <MuscleActivityContributions muscle={pm} />
+          {[...recovery.pain, ...recovery.reported].filter((report) => report.muscles.includes(pm.muscle)).map((report, index) => (
+            <p className="mt-2 text-xs text-muted-foreground" key={report.reportId ?? index}>{report.label} · {classLabel(report.cls)} · {whenWords(report.day, today)}</p>
+          ))}
         </div>
       ) : (
         <p className="text-[13px] text-muted-foreground">Tap a muscle to see how recovered it is.</p>

@@ -59,7 +59,13 @@ export const VOICE_EXAMPLE = "“My left knee hurt during squats, about a 4. My 
 
 const MAX_VOICE_MS = 60_000;
 
-export function PainReporter({ picks, onChange, ctx }: { picks: PainPick[]; onChange: (next: PainPick[]) => void; ctx: PainContext | null }) {
+export function PainReporter({ picks, onChange, ctx, draftText, onDraftText }: {
+  picks: PainPick[];
+  onChange: (next: PainPick[]) => void;
+  ctx: PainContext | null;
+  draftText?: string;
+  onDraftText?: (value: string) => void;
+}) {
   // always the latest places: voice and the server answer after the screen moved on
   const picksRef = useRef(picks);
   picksRef.current = picks;
@@ -72,8 +78,10 @@ export function PainReporter({ picks, onChange, ctx }: { picks: PainPick[]; onCh
   );
 
   // voice first, every time this opens (a fresh mount per "Yes")
-  const [mode, setMode] = useState<"voice" | "type">("voice");
-  const [text, setText] = useState("");
+  const [mode, setMode] = useState<"voice" | "type">(draftText ? "type" : "voice");
+  const [localText, setLocalText] = useState("");
+  const text = draftText ?? localText;
+  const setText = onDraftText ?? setLocalText;
   const [heard, setHeard] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
   const [note, setNote] = useState<string | null>(null);

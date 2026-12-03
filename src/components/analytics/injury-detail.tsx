@@ -1,3 +1,4 @@
+import { invalidateRecoveryLogs } from "@/lib/activity/queries";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -109,7 +110,7 @@ export function InjuryDetail({report,clientId}:{report:PainFlag;clientId?:string
     if(!note.trim()&&score===""&&status==="unsure")throw Error("Add a note, rating or progress status.");
     const {error}=await sb.from("pain_report_updates").insert({client_id:clientId,report_id:original.id,status,score:score===""?null:Number(score),note:note.trim()||null});
     if(error)throw error;
-  },onSuccess:()=>{setEditing(false);setNote("");setScore("");setStatus("unsure");setError("");void qc.invalidateQueries({queryKey:["injury-updates",clientId]});},onError:()=>setError("Update could not be saved. Your note is still here; try again.")});
+  },onSuccess:()=>{setEditing(false);setNote("");setScore("");setStatus("unsure");setError("");if(clientId)invalidateRecoveryLogs(qc,clientId);},onError:()=>setError("Update could not be saved. Your note is still here; try again.")});
   const safety=report.severe||report.cls==="nerve"||!!original&&needsSafetyNotice([{region:original.region,side:original.side,score:original.score,severity:original.severity,feel:original.feel,trigger:original.trigger,timing:original.timing,symptom:original.symptom} as SafetyPick]);
   return <article className="space-y-4" data-injury-detail>
     <div><h3 className="text-xl font-semibold">{report.label}</h3><p className="text-xs text-muted-foreground">{classLabel(report.cls)} · {report.reportedAt?stamp(report.reportedAt):report.day}</p></div>
@@ -117,7 +118,7 @@ export function InjuryDetail({report,clientId}:{report:PainFlag;clientId?:string
     <div className="grid grid-cols-2 gap-3 rounded-xl bg-muted/40 p-3"><div><p className="text-xs text-muted-foreground">Last reported rating</p><p className="text-xl font-semibold">{rating!=null?rating+"/10":"Not rated"}</p></div><div><p className="text-xs text-muted-foreground">Reported progress</p><p className="font-medium">{latest?STATUS[latest.status]:"Not reassessed"}</p>{latest&&<p className="text-xs text-muted-foreground">{stamp(latest.created_at)}</p>}</div></div>
     <div><h4 className="text-sm font-semibold">Anatomical function</h4>{siteOf(report.site)?.anat&&<p className="mt-1 text-sm font-medium">{siteOf(report.site)?.anat}</p>}<p className="mt-1 text-sm text-muted-foreground">{FUNCTION[report.region]??"The reported area identifies a location, not a confirmed injured structure."}</p></div>
     <div className="space-y-2 border-t pt-3"><h4 className="text-sm font-semibold">Recovery guidance</h4>
-      {safety||latest?.status==="worse"?<p className="text-sm">Get this assessed by a qualified clinician before loading the area hard again. Do not push through worsening symptoms.</p>:NON_MUSCLE.has(report.region)||report.cls==="general"?<p className="text-sm">Do not assume these symptoms are muscle fatigue. If they recur, worsen or interfere with training, speak with a healthcare professional.</p>:<p className="text-sm">Avoid movements that aggravate symptoms. Consider temporarily reducing load or range and keeping comfortable movement. Increase training gradually only if symptoms tolerate it; seek assessment if symptoms persist or limit function.</p>}
+      {latest?.status==="resolved"?<p className="text-sm">You reported that this symptom resolved.</p>:safety||latest?.status==="worse"?<p className="text-sm">Get this assessed by a qualified clinician before loading the area hard again. Do not push through worsening symptoms.</p>:NON_MUSCLE.has(report.region)||report.cls==="general"?<p className="text-sm">Do not assume these symptoms are muscle fatigue. If they recur, worsen or interfere with training, speak with a healthcare professional.</p>:<p className="text-sm">Avoid movements that aggravate symptoms. Consider temporarily reducing load or range and keeping comfortable movement. Increase training gradually only if symptoms tolerate it; seek assessment if symptoms persist or limit function.</p>}
       <details open={safety||undefined} className="text-xs text-muted-foreground"><summary className="min-h-11 cursor-pointer py-3 font-medium">When to seek urgent help</summary><p>Seek urgent medical help if there is {URGENT_SIGNS.join("; ")}.</p></details>
       <p className="text-xs text-muted-foreground">General education, not a diagnosis, rehabilitation prescription or clearance to train.</p>
     </div>

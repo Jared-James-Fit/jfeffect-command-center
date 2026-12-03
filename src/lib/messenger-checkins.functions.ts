@@ -1110,13 +1110,15 @@ export async function recapCheckin(sb: any, row: any): Promise<{ status: "ready"
       const { painHistoryForAi } = await import("@/lib/pain/ai");
       const { data: c } = await sb.from("clients").select("timezone").eq("id", row.client_id).maybeSingle();
       const tz = c?.timezone ?? null;
-      const [byClient, sessions, given] = await Promise.all([
+      const { externalRecoveryContext } = await import("@/lib/activity/context.server");
+      const [byClient, sessions, given, activityText] = await Promise.all([
         loadPainEntries(sb, [row.client_id], { tz: new Map([[row.client_id, tz]]) }),
         loadPainSessions(sb, row.client_id, tz).catch(() => []),
         loadGivenSuggestions(sb, row.client_id),
+        externalRecoveryContext(sb, row.client_id, todayIn(tz)).catch(() => ""),
       ]);
       const history = buildPainHistory(byClient.get(row.client_id) ?? [], todayIn(tz));
-      painText = painHistoryForAi(history, { sessions, suggestions: recoverySuggestions(history, sessions, given.given) }) ?? "";
+      painText = [painHistoryForAi(history, { sessions, suggestions: recoverySuggestions(history, sessions, given.given) }), activityText].filter(Boolean).join("\n");
     } catch (e: any) {
       console.error("[checkin] pain history unavailable", e?.message);
     }
