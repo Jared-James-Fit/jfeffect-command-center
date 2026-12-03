@@ -5,7 +5,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { UserAvatar } from "@/components/user-avatar";
 import { ClientNameLink } from "@/components/clients/client-name-link";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { MoreHorizontal, CheckCircle2, Plus, Bell, Loader2, AlertTriangle, ListChecks, Dumbbell, Eye, Star } from "lucide-react";
+import { MoreHorizontal, CheckCircle2, Plus, Bell, Loader2, AlertTriangle, ListChecks, Dumbbell, Eye, Star, MessageSquare } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { blockEnd } from "./clients-status";
@@ -194,6 +194,7 @@ export function ClientRow({
   const pov = useEnterClientPov();
   const canView = pov.canPov && (memberAccount?.canView ?? true);
   const readOnly = !!memberAccount?.readOnly;
+  const canMessage = !readOnly && !viewOnly && (role === "admin" || role === "coach");
   const enterPov = () => pov.enter(r.id, { fallbackName: r.full_name });
   // The workout quick view (a drawer over the list), or without one client view straight onto
   // today's workout as the client sees it. Only with a program to open.
@@ -261,13 +262,33 @@ export function ClientRow({
       )}
 
       {/* Program: what's running, its dates and how far through */}
-      <ProgramSummary r={r} onSchedule={() => setSheet("program-view")} onAssign={openAssign} readOnly={readOnly} />
+      <div className="min-w-0 space-y-1.5">
+        <ProgramSummary r={r} onSchedule={() => setSheet("program-view")} onAssign={openAssign} readOnly={readOnly} />
+        {canOpenWorkout && (
+          <IconTip label={onQuickView ? "Workout quick view" : "Today's workout, as they see it"}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 w-fit justify-start gap-1.5 px-2 text-xs"
+              disabled={!onQuickView && pov.busy}
+              onClick={openWorkout}
+              onPointerEnter={onQuickViewIntent}
+              onFocus={onQuickViewIntent}
+              aria-label={onQuickView ? `Quick view: ${who}'s workout` : `Open ${who}'s workout for today, as they see it`}
+              aria-haspopup={onQuickView ? "dialog" : undefined}
+              data-row-workout
+            >
+              <Dumbbell className="h-4 w-4" aria-hidden />
+              Today’s workout
+            </Button>
+          </IconTip>
+        )}
+      </div>
 
-      {/* Open client is the way in; Client view shows their app as they see it; the dumbbell is the
-          workout quick view (today's session, a drawer over the list); everything else is in ⋯ */}
+      {/* Universal account entry points; workout quick view belongs with the program. */}
       <div className="flex items-center justify-end gap-1.5 max-xl:w-full" data-row-actions>
         <Button asChild variant="secondary" size="sm" className="h-10 min-w-0 flex-1 px-2.5 font-semibold sm:min-w-[7rem] xl:flex-none">
-          <ClientNameLink clientId={r.id}>Open client</ClientNameLink>
+          <ClientNameLink clientId={r.id}>Open profile</ClientNameLink>
         </Button>
         {canView && (
           <Button
@@ -281,24 +302,15 @@ export function ClientRow({
             data-member-view-as={memberAccount ? "" : undefined}
           >
             {pov.busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
-            Client view
+            View as
           </Button>
         )}
-        {canOpenWorkout && (
-          <IconTip label={onQuickView ? "Workout quick view" : "Today's workout, as they see it"}>
-            <Button
-              variant="outline"
-              size="icon"
-              className="h-10 w-10 shrink-0"
-              disabled={!onQuickView && pov.busy}
-              onClick={openWorkout}
-              onPointerEnter={onQuickViewIntent}
-              onFocus={onQuickViewIntent}
-              aria-label={onQuickView ? `Quick view: ${who}'s workout` : `Open ${who}'s workout for today, as they see it`}
-              aria-haspopup={onQuickView ? "dialog" : undefined}
-              data-row-workout
-            >
-              <Dumbbell className="h-4 w-4" aria-hidden />
+        {canMessage && (
+          <IconTip label="Message">
+            <Button asChild variant="outline" size="icon" className="h-10 w-10 shrink-0">
+              <Link to="/admin/messages" search={{ client: r.id }} aria-label={`Message ${who}`} data-row-message>
+                <MessageSquare className="h-4 w-4" aria-hidden />
+              </Link>
             </Button>
           </IconTip>
         )}
@@ -309,9 +321,10 @@ export function ClientRow({
           onOpenPanel={setSheet}
           onChangePlan={isAdmin && !viewOnly ? () => setPlanOpen(true) : undefined}
           memberAccount={!!memberAccount}
+          hideMessage={canMessage}
           extraItems={memberAccount?.menuItems}
           trigger={
-            <Button variant="ghost" size="icon" className="h-10 w-10 shrink-0" aria-label="More client actions">
+            <Button variant="ghost" size="icon" className="h-10 w-10 shrink-0" aria-label="More account actions">
               <MoreHorizontal className="h-4 w-4" />
             </Button>
           }

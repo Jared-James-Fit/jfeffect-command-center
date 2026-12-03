@@ -400,7 +400,7 @@ function MemberRow({
 
       <div className="flex items-center justify-end gap-1.5 max-xl:w-full">
         <Button variant="secondary" size="sm" className="h-10 min-w-0 flex-1 px-2.5 font-semibold sm:min-w-[7rem] xl:flex-none" onClick={(e) => (r.client_id ? undefined : open(e))} asChild={!!(r.client_id)}>
-          {r.client_id ? <ClientNameLink clientId={r.client_id}>Open client</ClientNameLink> : <span>Open client</span>}
+          {r.client_id ? <ClientNameLink clientId={r.client_id}>Open profile</ClientNameLink> : <span>Open profile</span>}
         </Button>
         {canView && (
           <Button
@@ -413,7 +413,14 @@ function MemberRow({
             data-member-view-as
           >
             {pov.busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
-            Client view
+            View as
+          </Button>
+        )}
+        {isAdmin && r.client_id && r.user_id && r.account_class !== "virtual" && (
+          <Button asChild variant="outline" size="icon" className="h-10 w-10 shrink-0">
+            <Link to="/admin/messages" search={{ client: r.client_id } as any} aria-label={`Message ${r.name}`} title="Message" data-row-message>
+              <MessageCircle className="h-4 w-4" aria-hidden />
+            </Link>
           </Button>
         )}
         {isAdmin && <MemberMenu r={r} onPlan={() => setPlanOpen(true)} onDetails={() => setDetails(true)} />}
@@ -467,13 +474,6 @@ function MemberMenuItems({ r, onPlan, onDetails, shared = false }: { r: AccountR
         <DropdownMenuItem onSelect={onDetails}>
           <UserCheck className="mr-2 h-4 w-4" /> Account details
         </DropdownMenuItem>
-        {!shared && r.client_id && (
-          <DropdownMenuItem asChild>
-            <Link to="/admin/messages" search={{ client: r.client_id } as any}>
-              <MessageCircle className="mr-2 h-4 w-4" /> Message
-            </Link>
-          </DropdownMenuItem>
-        )}
         {!shared && r.client_id && r.account_class !== "virtual" && (
           <DropdownMenuItem onSelect={onPlan}>
             <Repeat className="mr-2 h-4 w-4" /> Manage membership &amp; services
