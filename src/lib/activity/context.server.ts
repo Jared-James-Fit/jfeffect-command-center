@@ -70,3 +70,15 @@ export async function externalRecoveryContext(db: any, clientId: string, today: 
     }),
   ].join("\n");
 }
+
+/** Staff Cleo tools may read accounts whose athletes have opted out of external AI. */
+export async function consentedExternalRecoveryContext(
+  db: Parameters<typeof externalRecoveryContext>[0],
+  clientId: string,
+  today: string,
+  days?: number,
+) {
+  const { clientAllowsAi } = await import("@/lib/ai-consent/consent.server");
+  const consent = await clientAllowsAi(clientId);
+  return consent.ok ? externalRecoveryContext(db, clientId, today, days) : "";
+}
