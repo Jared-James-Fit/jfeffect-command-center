@@ -56,6 +56,7 @@ type Db = any;
  */
 const MAX_REPAIR_ROUNDS = 2;
 const QUALITY_BUDGET_MS = 6 * 60_000;
+const QUALITY_HEDGE_MS = 90_000;
 /**
  * How long one request polls a background call before handing over to the next request, and how
  * often. Kept short: the database sends these requests through pg_net, which waits for a whole
@@ -132,7 +133,7 @@ async function ask(admin: Db, job: any, result: any, task: AiTask, key: string, 
       backgroundLimitMs: BACKGROUND_LIMIT_MS,
       finalLimitMs: FINAL_LIMIT_MS,
       // a benchmark times one model on purpose: no backup racing it
-      hedgeAfterMs: job.options?.bench ? undefined : HEDGE_AFTER_MS[stepOf(key)],
+      hedgeAfterMs: job.options?.bench ? undefined : task === "repair" || task === "review" ? QUALITY_HEDGE_MS : HEDGE_AFTER_MS[stepOf(key)],
       syncTimeoutMs: SYNC_TIMEOUT_MS,
     });
   } catch (e) {
