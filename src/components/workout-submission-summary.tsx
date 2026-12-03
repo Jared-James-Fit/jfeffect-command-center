@@ -302,6 +302,7 @@ export function WorkoutSubmissionSummary({ open, onOpenChange, summary, workoutT
     leaguePoints: points?.league.total ?? 0,
   });
   const [recordsOpen, setRecordsOpen] = useState(false);
+  useEffect(() => { if (!open) setRecordsOpen(false); }, [open]);
   const ring = ringDash(displayScore, 42);
   const close = () => { onOpenChange(false); onClose?.(); };
   const filmRetry = async () => {
@@ -313,11 +314,12 @@ export function WorkoutSubmissionSummary({ open, onOpenChange, summary, workoutT
     <>
     <Dialog open={open} onOpenChange={(v) => { onOpenChange(v); if (!v) onClose?.(); }}>
       <DialogContent
-        className="bottom-0 top-auto flex w-full max-w-none translate-x-[-50%] translate-y-0 flex-col overflow-hidden rounded-b-none rounded-t-[24px] border-border/80 bg-background p-0 shadow-2xl sm:bottom-auto sm:top-1/2 sm:max-w-[520px] sm:-translate-y-1/2 sm:rounded-[24px] [&>button]:hidden"
-        style={{ height: "min(96dvh, 820px)", maxHeight: "96dvh" }}
+        showBackButton={false}
+        className="bottom-0 top-auto flex w-full max-w-none translate-x-[-50%] translate-y-0 flex-col gap-0 overflow-hidden rounded-b-none rounded-t-[24px] border-border/80 bg-background p-0 shadow-2xl sm:bottom-auto sm:top-1/2 sm:max-w-[520px] sm:-translate-y-1/2 sm:rounded-[24px]"
+        style={{ maxHeight: "min(820px, calc(100dvh - max(env(safe-area-inset-top), 1rem)))" }}
       >
         {/* the only scroll on the screen: everything but Done (no box scrolls inside it) */}
-        <div className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6 pt-3 [scrollbar-width:none] sm:px-5 [&::-webkit-scrollbar]:hidden" data-recap-body>
+        <div className="relative min-h-0 flex-auto overflow-y-auto overscroll-contain px-4 pb-4 pt-3 [scrollbar-width:none] sm:px-5 [&::-webkit-scrollbar]:hidden" data-recap-body>
           <div className="mx-auto mb-1 h-1 w-9 rounded-full bg-muted-foreground/20 sm:hidden" />
           <Button
             type="button"
@@ -332,18 +334,18 @@ export function WorkoutSubmissionSummary({ open, onOpenChange, summary, workoutT
           <SoundToggleButton className="absolute left-3 top-3 z-10" onMute={() => stopStingRef.current()} />
 
           {/* 1. Achievement: done, the workout, the score, one honest line */}
-          <header className={`mx-auto flex w-full max-w-[calc(100%-4.5rem)] flex-col items-center text-center transition-all duration-500 ${revealStage >= 1 ? "translate-y-0 opacity-100" : "translate-y-2 opacity-0"}`} data-recap-header>
+          <header className={`mx-auto flex w-full max-w-[calc(100%_-_5rem)] flex-col items-center text-center transition-all duration-500 ${revealStage >= 1 ? "translate-y-0 opacity-100" : "translate-y-2 opacity-0"}`} data-recap-header>
             <div className="mt-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground" data-recap-moment={bigMoment ? "pr" : "done"}>
               {bigMoment ? <Trophy className="h-4 w-4 text-amber-500 animate-in zoom-in duration-500" aria-hidden /> : <CheckCircle2 className="h-4 w-4 text-success" aria-hidden />}
               Workout complete
             </div>
             <DialogHeader className="mx-auto mt-1 flex min-h-0 w-full flex-col items-center space-y-0 !pl-0 text-center sm:text-center">
-              <DialogTitle className="block w-full text-center text-xl font-bold leading-tight tracking-tight">{workoutTitle ?? "Workout"}</DialogTitle>
+              <DialogTitle className="block w-full text-center break-words text-lg font-bold leading-tight tracking-tight">{workoutTitle ?? "Workout"}</DialogTitle>
               {dateLabel && <DialogDescription className="mt-0.5 text-[12px]">{dateLabel}</DialogDescription>}
             </DialogHeader>
           </header>
 
-          <div className={`mt-3 flex flex-col items-center transition-all duration-500 ${revealStage >= 1 ? "opacity-100" : "opacity-0"}`}>
+          <div className={`mt-2 flex flex-col items-center text-center transition-all duration-500 ${revealStage >= 1 ? "opacity-100" : "opacity-0"}`}>
             {/* the score: one tap on it for how it's scored; the formula is unchanged */}
             <Popover>
               <PopoverTrigger asChild>
@@ -370,7 +372,7 @@ export function WorkoutSubmissionSummary({ open, onOpenChange, summary, workoutT
                 ))}
               </PopoverContent>
             </Popover>
-            <p className="mt-1.5 text-[15px] font-semibold text-foreground" data-recap-message>{message}</p>
+            <p className="mt-1 text-[15px] font-semibold leading-snug text-foreground" data-recap-message>{message}</p>
             <div className="flex flex-wrap items-center justify-center gap-1">
               {onEdit && (
                 <button
@@ -389,10 +391,14 @@ export function WorkoutSubmissionSummary({ open, onOpenChange, summary, workoutT
           {/* 2. Performance: the numbers this workout has, records, then anything worth a look */}
           <div className={`mt-3 space-y-2.5 transition-all duration-500 ${revealStage >= 2 ? "translate-y-0 opacity-100" : "translate-y-3 opacity-0"}`}>
             {stats.length > 0 && (
-              <section className="flex divide-x divide-border/70 rounded-2xl border border-border/80 bg-card py-2.5" data-recap-stats={stats.map((x) => x.key).join(" ")}>
-                {stats.map((x) => (
-                  <div key={x.key} className="flex min-w-0 flex-1 flex-col items-center px-1 text-center" data-recap-stat={x.key}>
-                    <span className="w-full truncate text-[16px] font-bold leading-tight tabular-nums text-foreground">{x.value}</span>
+              <section className={cn("grid overflow-hidden rounded-2xl border border-border/80 bg-card", stats.length === 1 ? "grid-cols-1" : stats.length === 2 || stats.length === 4 ? "grid-cols-2" : "grid-cols-6")} data-recap-stats={stats.map((x) => x.key).join(" ")}>
+                {stats.map((x, i) => (
+                  <div key={x.key} className={cn("flex min-w-0 flex-col items-center justify-center px-2 py-2.5 text-center",
+                    stats.length === 3 || (stats.length === 5 && i < 3) ? "col-span-2" : stats.length === 5 ? "col-span-3" : "",
+                    (stats.length === 5 && i >= 3) || (stats.length === 4 && i >= 2) ? "border-t border-border/70" : "",
+                    i > 0 && !(stats.length === 5 && i === 3) && !(stats.length === 4 && i === 2) ? "border-l border-border/70" : "",
+                  )} data-recap-stat={x.key}>
+                    <span className="w-full whitespace-normal break-words text-[15px] font-bold leading-tight tabular-nums text-foreground">{x.value}</span>
                     <span className="mt-0.5 text-[11px] font-medium text-muted-foreground">{x.label}</span>
                   </div>
                 ))}
@@ -403,7 +409,7 @@ export function WorkoutSubmissionSummary({ open, onOpenChange, summary, workoutT
               <section className={cn("overflow-hidden rounded-2xl border", bigMoment ? "border-amber-500/40 bg-amber-500/[0.07]" : "border-border/80 bg-card")} data-recap-records={bigMoment ? "headline" : "quiet"}>
                 <button type="button" onClick={() => setRecordsOpen((v) => !v)} className="flex min-h-12 w-full items-center gap-2.5 px-3 text-left" aria-expanded={recordsOpen}>
                   <Medal className={cn("h-4 w-4 shrink-0", bigMoment ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground")} aria-hidden />
-                  <span className={cn("min-w-0 flex-1 text-[13px] font-semibold leading-snug", bigMoment ? "text-amber-800 dark:text-amber-200" : "text-foreground")}>{recordsText(recLine)}</span>
+                  <span className={cn("min-w-0 flex-1 text-[13px] font-semibold leading-snug", bigMoment ? "text-amber-800 dark:text-amber-200" : "text-foreground")}>{recordsText({ ...recLine, names: [] })}</span>
                   <ChevronDown className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform", recordsOpen && "rotate-180")} aria-hidden />
                 </button>
                 {recordsOpen && (
@@ -471,9 +477,9 @@ export function WorkoutSubmissionSummary({ open, onOpenChange, summary, workoutT
                 onStudio={(caption) => { setDraftCaption(caption); setShareMounted(true); setShareOpen(true); }}
               />
             ) : (
-              <div className="grid w-full grid-cols-2 gap-2 pt-1">
-                <Button type="button" variant="outline" className="h-11 rounded-xl text-[13px] font-semibold" disabled={sharing} onClick={()=>void shareWorkout()}><Share2 className="mr-1.5 h-4 w-4"/>Share</Button>
-                <Button type="button" variant="outline" className="h-11 rounded-xl text-[13px] font-semibold" onClick={()=>void saveWorkoutImage()}><Download className="mr-1.5 h-4 w-4"/>Save photo</Button>
+              <div className="grid w-full grid-cols-2 gap-2">
+                <Button type="button" variant="outline" className="h-11 min-w-0 gap-2 rounded-xl px-2 text-[13px] font-semibold" disabled={sharing} onClick={()=>void shareWorkout()}><Share2 className="h-4 w-4 shrink-0"/>Share</Button>
+                <Button type="button" variant="outline" className="h-11 min-w-0 gap-2 rounded-xl px-2 text-[13px] font-semibold" onClick={()=>void saveWorkoutImage()}><Download className="h-4 w-4 shrink-0"/>Save photo</Button>
               </div>
             )}
           </div>

@@ -5,7 +5,7 @@ import { ChevronDown, Grid3x3, Images, Mic, MicOff, RefreshCcw, Ruler, Settings,
 import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/lib/auth";
 import { WorkoutCameraLevel } from "./workout-camera-level";
-import { motionPermissionRequest, requestWorkoutLevelPermission } from "@/lib/camera/workout-level-permission";
+import { motionPermissionRequest, requestWorkoutLevelPermission, watchWorkoutLevelGesture } from "@/lib/camera/workout-level-permission";
 import { readWorkoutCameraPreferences, saveWorkoutCameraPreferences, saveCameraTools, type WorkoutCameraPreferences } from "@/lib/camera/workout-camera-preferences";
 import { cn } from "@/lib/utils";
 import { baseMediaType } from "@/lib/community";
@@ -74,6 +74,7 @@ import {
   type Size,
 } from "@/lib/media/capture";
 import { slideLocks } from "@/lib/camera/camera-zoom";
+import { containCameraPinch } from "@/lib/camera/camera-pinch";
 
 /** A photo from the capture camera: the camera's whole picture (kept as it is), and what the guide showed of it. */
 export type CaptureShot = { file: File; picture: Size; crop: Rect; ratio: CaptureRatio };
@@ -198,6 +199,7 @@ export function FilmCamera({
   const audioHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const audioHintOpened = useRef(false);
 
+  const cameraRootRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [box, setBox] = useState<Size>({ w: 0, h: 0 });
   const [previewSize, setPreviewSize] = useState<Size | null>(null);
@@ -228,6 +230,11 @@ export function FilmCamera({
   settingsRef.current = settings;
 
   const recording = recordingAt != null;
+  useEffect(() => {
+    if (!framingTools || !workoutLevel || motionSeen || status !== "live" || recording) return;
+    const root = videoRef.current?.closest<HTMLElement>("[data-film-camera]");
+    if (root) return watchWorkoutLevelGesture(root);
+  }, [framingTools, workoutLevel, motionSeen, status, recording]);
   const hideAudioHint = useCallback(() => {
     if (audioHintTimer.current) clearTimeout(audioHintTimer.current);
     audioHintTimer.current = null;
@@ -757,6 +764,17 @@ export function FilmCamera({
   const pinch = useRef<{ d: number; z: number } | null>(null);
   const pendingZoom = useRef<number | null>(null);
   const zoomFrame = useRef(0);
+  useEffect(() => {
+    const root = cameraRootRef.current;
+    const release = root ? containCameraPinch(root) : undefined;
+    return () => {
+      release?.();
+      pinch.current = null;
+      pendingZoom.current = null;
+      cancelAnimationFrame(zoomFrame.current);
+      zoomFrame.current = 0;
+    };
+  }, []);
   const applyZoom = (z: number) => {
     pendingZoom.current = z;
     if (zoomFrame.current) return;
@@ -1046,6 +1064,8 @@ export function FilmCamera({
     <div
       // pointer-events-auto: opened over a modal (a progress video's dialog), whose lock leaves the rest of the page untappable
       className="pointer-events-auto fixed inset-0 z-[70] select-none overflow-hidden bg-black text-white"
+      ref={cameraRootRef}
+      style={{ touchAction: "pan-x pan-y" }}
       data-film-camera
       role="dialog"
       aria-modal="true"
@@ -1055,6 +1075,7 @@ export function FilmCamera({
       onTouchStart={onTouchStart}
       onTouchMove={onTouchMove}
       onTouchEnd={onTouchEnd}
+      onTouchCancel={() => { pinch.current = null; }}
     >
       <video
         ref={videoRef}

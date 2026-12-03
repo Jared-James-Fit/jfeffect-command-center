@@ -31,11 +31,13 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { supabase } from "@/integrations/supabase/client";
 import {
   listCoachingProducts,
+  listCoachingProductAssignments,
   createCoachingProduct,
   updateCoachingProduct,
   duplicateCoachingProduct,
   deleteCoachingProduct,
   generatePaymentLinkForProduct,
+  activateStandardPtProducts,
 } from "@/lib/coaching-products.functions";
 import { createPreviewCheckoutSession } from "@/lib/stripe-checkout.functions";
 import { ProductAccessGrantDialog } from "@/components/product-access-grant-dialog";
@@ -71,6 +73,9 @@ const STATUSES = ["Active", "Draft", "Archived"] as const;
 
 type Product = {
   id: string;
+  offer_id?: string | null;
+  is_one_off?: boolean;
+  stripe_price_id?: string | null;
   name: string;
   description: string | null;
   details: string | null;
@@ -111,6 +116,8 @@ function termLabel(p: Product) {
 
 function productToOfferLike(p: Product) {
   // Shape for AssignOfferDialog + snapshotOfferForPurchase
+  const count = Number(p.payment_structure?.match(/(?:[—–-]\s*)?(\d+)\s+payments?\b/i)?.[1] ?? 0);
+  const recurring = (p as any).mode === "subscription";
   return {
     id: p.id,
     name: p.name,
@@ -119,7 +126,16 @@ function productToOfferLike(p: Product) {
     description: p.details,
     currency: p.currency.toUpperCase(),
     price: p.price_cents / 100,
-    full_payable_amount: p.price_cents / 100,
+    full_payable_amount: p.price_cents / 100 * Math.max(count, 1),
+    number_of_payments: count > 1 ? count : null,
+    installment_amount: count > 1 ? p.price_cents / 100 : null,
+    is_fixed_term_commitment: count > 1,
+    is_recurring: recurring,
+    sessions_included: (p as any).sessions_included ?? 0,
+    session_fulfillment: (p as any).session_fulfillment ?? "first_payment",
+    session_length_minutes: (p as any).session_length_minutes ?? null,
+    service_start_mode: (p as any).service_start_mode ?? "immediate",
+    service_start_date: (p as any).service_start_date ?? null,
     payment_structure: p.payment_structure,
     payment_frequency: p.payment_structure,
     term_duration: p.term_length,
@@ -198,12 +214,14 @@ function productToForm(p: Product): FormState {
 export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = {}) {
   const qc = useQueryClient();
   const listFn = useServerFn(listCoachingProducts);
+  const assignmentsFn = useServerFn(listCoachingProductAssignments);
   const createFn = useServerFn(createCoachingProduct);
   const updateFn = useServerFn(updateCoachingProduct);
   const duplicateFn = useServerFn(duplicateCoachingProduct);
   const deleteFn = useServerFn(deleteCoachingProduct);
   const previewCheckoutFn = useServerFn(createPreviewCheckoutSession);
   const generateLinkFn = useServerFn(generatePaymentLinkForProduct);
+  const activatePtFn = useServerFn(activateStandardPtProducts);
   const [previewingCheckout, setPreviewingCheckout] = useState<string | null>(null);
   const [generatingLink, setGeneratingLink] = useState<string | null>(null);
   const [sharing, setSharing] = useState<Product | null>(null);
@@ -326,8 +344,13 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
   const [assigning, setAssigning] = useState<any | null>(null);
   const [previewing, setPreviewing] = useState<Product | null>(null);
   const [pendingDelete, setPendingDelete] = useState<Product | null>(null);
+  const [reactivate, setReactivate] = useState<Product | null>(null);
   const [grantFor, setGrantFor] = useState<Product | null>(null);
-  const [manageMode, setManageMode] = useState(false);
+  const manageMode = true;
+  const [viewClients, setViewClients] = useState<Product | null>(null);
+  const [clientSearch, setClientSearch] = useState("");
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const assignmentsQ = useQuery({ queryKey: ["coaching-product-assignments"], queryFn: () => assignmentsFn(), staleTime: 0, refetchOnMount: "always" });
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
 
@@ -357,21 +380,56 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
     onError: (e: any) => toast.error(e?.message ?? "Failed to update"),
   });
 
-  // One-off custom sales created from a client profile never belong in the
-  // reusable product catalogue.
-  const items = ((data?.items ?? []) as Product[]).filter((p: any) => !p.is_one_off);
+  // Include client-specific sales in history, never as reusable offers.
+  const items = (data?.items ?? []) as Product[];
 
+  const ptSetupPending = items.some(p => p.status === "Draft" && ["1b4d0792-70f7-4a7f-86c3-f7009dfddbf9", "c0c88ad9-74b6-4b58-810d-245429f789df", "eecd0231-f3c8-4cf5-9dd8-2494f1e2c6e5", "f2ea0707-2ab3-4500-bcc3-ded01b403d8f"].includes(p.id));
+  const setupPt = useMutation({
+    mutationFn: () => activatePtFn(),
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ["coaching-products"] });
+      if (res.activated) toast.success(`${res.activated} personal training products activated`);
+      if (res.errors.length) toast.error(res.errors.join(" · "));
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Stripe setup failed"),
+  });
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | "Active" | "Draft" | "Archived">("all");
+  const [statusFilter, setStatusFilter] = useState<"current" | "all" | "Active" | "Draft" | "Archived">("current");
     const [typeFilter, setTypeFilter] = useState<string>("all");
   const [deliveryFilter, setDeliveryFilter] = useState<string>("all");
   const [structureFilter, setStructureFilter] = useState<string>("all");
+  const [assignmentFilter, setAssignmentFilter] = useState("all");
+  const [sortBy, setSortBy] = useState("name");
+  const assignmentRows = assignmentsQ.data?.rows ?? [];
+  const assignmentsByProduct = useMemo(() => {
+    const map = new Map<string, any[]>();
+    for (const p of items) {
+      map.set(p.id, assignmentRows.filter((r: any) => r.offer_id === p.id || (!!p.offer_id && r.offer_id === p.offer_id) || (!!p.stripe_price_id && r.stripe_price_id === p.stripe_price_id)));
+    }
+    return map;
+  }, [items, assignmentRows]);
+  const peopleFor = (p: Product) => {
+    const grouped = new Map<string, any[]>();
+    for (const row of assignmentsByProduct.get(p.id) ?? []) {
+      if (!row.client_id) continue;
+      const rows = grouped.get(row.client_id) ?? [];
+      rows.push(row); grouped.set(row.client_id, rows);
+    }
+    return [...grouped.values()].map(rows => ({
+      id: rows[0].client_id as string,
+      name: rows[0].clients?.full_name ?? "Unknown client",
+      email: rows[0].clients?.email ?? "",
+      rows: [...rows].sort((a,b) => String(b.assigned_at ?? "").localeCompare(String(a.assigned_at ?? ""))),
+      active: rows.some(r => !r.archived_at && !["voided", "refunded", "cancelled", "canceled"].includes(String(r.payment_status || "").toLowerCase()) && ["active", "ending soon"].includes(String(r.service_status || r.status || "").toLowerCase())),
+    })).sort((a,b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name));
+  };
+  const canDelete = (p: Product) => assignmentsQ.isSuccess && !(assignmentsByProduct.get(p.id)?.length) && !p.stripe_product_id && !p.stripe_price_id && !p.payment_link_url && !(p as any).stripe_payment_link_id && !p.offer_id;
 
   // Map legacy product_type values to new simplified categories
   const normalizeProductType = (t: string | null): string => {
     if (!t) return "Custom";
     const lower = t.toLowerCase();
-    if (lower.includes("personal training") || lower.includes("session package")) return "Personal Training";
+    if (lower.includes("personal training") || lower.includes("in-person training") || lower.includes("session package")) return "Personal Training";
     if (lower.includes("coaching") || lower.includes("powerlifting")) return "Coaching";
     if (lower.includes("program") || lower.includes("custom training")) return "Training Programs";
     if (lower.includes("nutrition")) return "Nutrition";
@@ -412,41 +470,54 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
         p.name.toLowerCase().includes(q) ||
         (p.description ?? "").toLowerCase().includes(q) ||
         (p.product_type ?? "").toLowerCase().includes(q) ||
-        (p.payment_structure ?? "").toLowerCase().includes(q);
-      const matchesStatus = statusFilter === "all" || s === statusFilter;
+        (p.payment_structure ?? "").toLowerCase().includes(q) || peopleFor(p).some(person => (person.name + " " + person.email).toLowerCase().includes(q));
+      const hasClients = peopleFor(p).length > 0;
+      const matchesStatus = statusFilter === "current" ? ((!p.is_one_off && s === "Active") || hasClients) : statusFilter === "all" || s === statusFilter;
       const matchesType = typeFilter === "all" || normalizeProductType(p.product_type) === typeFilter;
       const matchesDelivery = deliveryFilter === "all" || inferDelivery(p.product_type) === deliveryFilter;
       const matchesStructure = structureFilter === "all" || normalizePaymentStructure(p.payment_structure) === structureFilter;
-      return matchesSearch && matchesStatus && matchesType && matchesDelivery && matchesStructure;
-    });
-  }, [items, searchQuery, statusFilter, typeFilter, deliveryFilter, structureFilter]);
+      const count = peopleFor(p).length;
+      const matchesAssignments = assignmentFilter === "all" || (assignmentsQ.isSuccess && (assignmentFilter === "assigned" ? count > 0 : count === 0));
+      return matchesSearch && matchesStatus && matchesType && matchesDelivery && matchesStructure && matchesAssignments;
+    }).sort((a,b) => sortBy === "assigned" ? peopleFor(b).length - peopleFor(a).length || a.name.localeCompare(b.name) : a.name.localeCompare(b.name) || a.price_cents - b.price_cents);
+  }, [items, searchQuery, statusFilter, typeFilter, deliveryFilter, structureFilter, assignmentFilter, sortBy, assignmentsByProduct, assignmentsQ.isSuccess]);
   const visible = filteredItems;
-  const hasFilters = searchQuery || statusFilter !== "all" || typeFilter !== "all" || deliveryFilter !== "all" || structureFilter !== "all";
+  const hasFilters = searchQuery || statusFilter !== "current" || typeFilter !== "all" || deliveryFilter !== "all" || structureFilter !== "all" || assignmentFilter !== "all";
 
   const toggleSelected = (id: string) =>
     setSelected((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const allSelected = visible.length > 0 && visible.every((p) => selected.has(p.id));
-  const toggleSelectAll = () => setSelected(allSelected ? new Set() : new Set(visible.map((p) => p.id)));
-  const exitManage = () => { setManageMode(false); setSelected(new Set()); };
+  const toggleSelectAll = () => setSelected(prev => { const n = new Set(prev); for (const p of visible) allSelected ? n.delete(p.id) : n.add(p.id); return n; });
+  const visibleSelected = visible.filter(p => selected.has(p.id));
+  const exitManage = () => { setSelected(new Set()); };
+  useEffect(() => { setSelected(new Set()); }, [searchQuery, statusFilter, typeFilter, deliveryFilter, structureFilter, assignmentFilter]);
 
-  const bulkArchive = async () => {
-    const ids = [...selected];
+  const bulkAction = async (action: "Archived" | "Draft" | "delete") => {
+    if (bulkBusy) return;
+    const targets = visibleSelected.filter(p => action !== "delete" || canDelete(p));
+    if (!targets.length) return;
+    setBulkBusy(true);
+    const failed: string[] = [];
+    let done = 0;
     try {
-      await Promise.all(ids.map((id) => updateFn({ data: { id, status: "Archived" as const } })));
-      toast.success(`Archived ${ids.length} product${ids.length !== 1 ? "s" : ""}`);
+      for (const p of targets) {
+        try {
+          if (action === "delete") await deleteFn({ data: { id: p.id } });
+          else await updateFn({ data: { id: p.id, status: action } });
+          done++;
+        } catch (error: any) { failed.push(p.name + ": " + (error?.message ?? "Failed")); }
+      }
+      if (done) toast.success(`${done} product${done === 1 ? "" : "s"} ${action === "delete" ? "deleted" : action === "Draft" ? "moved to draft" : "archived"}`);
+      if (failed.length) toast.error(`${failed.length} failed: ${failed.join("; ")}`);
       exitManage();
-      qc.invalidateQueries({ queryKey: ["coaching-products"] });
-    } catch (e: any) { toast.error(e?.message ?? "Failed to archive"); }
+    } finally {
+      await qc.invalidateQueries({ queryKey: ["coaching-products"] });
+      await qc.invalidateQueries({ queryKey: ["coaching-product-assignments"] });
+      setBulkBusy(false);
+    }
   };
-  const bulkDelete = async () => {
-    const ids = [...selected];
-    try {
-      await Promise.all(ids.map((id) => deleteFn({ data: { id } })));
-      toast.success(`Deleted ${ids.length} product${ids.length !== 1 ? "s" : ""}`);
-      exitManage();
-      qc.invalidateQueries({ queryKey: ["coaching-products"] });
-    } catch (e: any) { toast.error(e?.message ?? "Failed to delete"); }
-  };
+  const bulkArchive = () => bulkAction("Archived");
+  const bulkDelete = () => bulkAction("delete");
 
   function readiness(p: Product): { ready: boolean; missing: string[] } {
     const missing: string[] = [];
@@ -466,49 +537,35 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
         subtitle="Create coaching products, connect Stripe checkout, assign products to clients, and track purchases."
         actions={
           <div className="flex gap-2">
-            {!manageMode ? (
-              <>
-                <Button variant="outline" onClick={() => setManageMode(true)}>
-                  <ListChecks className="mr-2 h-4 w-4" /> Manage products
-                </Button>
-                <Button className="bg-primary font-semibold" onClick={() => setNewProductOpen(true)}>
-                  <Plus className="mr-2 h-4 w-4" /> New product
-                </Button>
-              </>
-            ) : (
-              <Button variant="outline" onClick={exitManage}>Cancel</Button>
-            )}
+            <Button className="bg-primary font-semibold" onClick={() => setNewProductOpen(true)}>
+              <Plus className="mr-2 h-4 w-4" /> New product
+            </Button>
           </div>
         }
       />}
       {embedded && (
         <div className="flex justify-end gap-2 px-4 pt-4 md:px-8">
-          {!manageMode ? (
-            <>
-              <Button variant="outline" onClick={() => setManageMode(true)}>
-                <ListChecks className="mr-2 h-4 w-4" /> Manage products
-              </Button>
-              <Button className="bg-primary font-semibold" onClick={() => setNewProductOpen(true)}>
-                <Plus className="mr-2 h-4 w-4" /> New product
-              </Button>
-            </>
-          ) : (
-            <Button variant="outline" onClick={exitManage}>Cancel</Button>
-          )}
+          <Button className="bg-primary font-semibold" onClick={() => setNewProductOpen(true)}>
+            <Plus className="mr-2 h-4 w-4" /> New product
+          </Button>
         </div>
       )}
       <div className="p-4 md:p-8 space-y-6">
+        {ptSetupPending && <Card className="p-3 flex flex-wrap items-center gap-3"><div className="flex-1 min-w-0"><div className="text-sm font-semibold">$40 personal training products</div><div className="text-xs text-muted-foreground">Connect Stripe and activate the single session and 16-session options. No client charges.</div></div><Button size="sm" disabled={setupPt.isPending} onClick={() => setupPt.mutate()}>{setupPt.isPending ? "Setting up…" : "Connect Stripe & activate"}</Button></Card>}
         {manageMode && (
           <Card className="border-primary/30 bg-primary/5 p-3 flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2">
-              <Checkbox checked={allSelected} onCheckedChange={toggleSelectAll} />
-              <span className="text-sm font-semibold">{selected.size} selected</span>
+              <Checkbox aria-label="Select all visible products" checked={allSelected ? true : visibleSelected.length > 0 ? "indeterminate" : false} onCheckedChange={toggleSelectAll} disabled={bulkBusy || !visible.length} />
+              <span className="text-sm font-semibold">{visibleSelected.length ? `${visibleSelected.length} selected` : "Select products"}</span>
             </div>
             <div className="ml-auto flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" disabled={selected.size === 0} onClick={bulkArchive}>
+              <Button size="sm" variant="outline" disabled={bulkBusy || !visibleSelected.length || statusFilter === "Archived"} onClick={bulkArchive}>
                 <Archive className="mr-1 h-3.5 w-3.5" /> Archive selected
               </Button>
-              <Button size="sm" variant="destructive" disabled={selected.size === 0} onClick={() => setBulkDeleteOpen(true)}>
+              <Button size="sm" variant="outline" disabled={bulkBusy || !visibleSelected.length} onClick={() => bulkAction("Draft")}>
+                <ArchiveRestore className="mr-1 h-3.5 w-3.5" /> Move to draft
+              </Button>
+              <Button size="sm" variant="destructive" disabled={bulkBusy || !visibleSelected.length || !visibleSelected.every(canDelete)} onClick={() => setBulkDeleteOpen(true)}>
                 <Trash2 className="mr-1 h-3.5 w-3.5" /> Delete selected
               </Button>
             </div>
@@ -518,7 +575,7 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
-              placeholder="Search products by name, description, type…"
+              placeholder="Search products or assigned clients…"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="pl-9"
@@ -530,12 +587,13 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <Badge variant={statusFilter === "current" ? "default" : "outline"} className="cursor-pointer" onClick={() => setStatusFilter("current")}>Current &amp; previously sold</Badge>
             <Badge variant={statusFilter === "all" ? "default" : "outline"} className="cursor-pointer" onClick={() => setStatusFilter("all")}>All statuses</Badge>
             <Badge variant={statusFilter === "Active" ? "default" : "outline"} className="cursor-pointer" onClick={() => setStatusFilter("Active")}>Active</Badge>
             <Badge variant={statusFilter === "Draft" ? "default" : "outline"} className="cursor-pointer" onClick={() => setStatusFilter("Draft")}>Draft</Badge>
             <Badge variant={statusFilter === "Archived" ? "default" : "outline"} className="cursor-pointer" onClick={() => setStatusFilter("Archived")}>Archived</Badge>
             {hasFilters && (
-              <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => { setSearchQuery(""); setStatusFilter("all"); setTypeFilter("all"); setDeliveryFilter("all"); setStructureFilter("all"); }}>
+              <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => { setSearchQuery(""); setStatusFilter("current"); setTypeFilter("all"); setDeliveryFilter("all"); setStructureFilter("all"); setAssignmentFilter("all"); }}>
                 <X className="h-3 w-3 mr-1" /> Clear filters
               </Button>
             )}
@@ -562,9 +620,18 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
                 {PAYMENT_STRUCTURES.map((s) => (<SelectItem key={s} value={s}>{s}</SelectItem>))}
               </SelectContent>
             </Select>
+            <Select value={assignmentFilter} onValueChange={setAssignmentFilter}>
+              <SelectTrigger className="w-auto h-8 text-xs"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value="all">All assignments</SelectItem><SelectItem value="assigned">Has clients</SelectItem><SelectItem value="unused">No matched clients</SelectItem></SelectContent>
+            </Select>
+            <Select value={sortBy} onValueChange={setSortBy}>
+              <SelectTrigger className="w-auto h-8 text-xs"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value="name">Name A–Z</SelectItem><SelectItem value="assigned">Most clients</SelectItem></SelectContent>
+            </Select>
             <span className="text-xs text-muted-foreground ml-auto">{visible.length} product{visible.length !== 1 ? "s" : ""}</span>
           </div>
         </div>
+        {assignmentsQ.isError && <div className="flex items-center gap-2 text-sm text-destructive">Could not load client assignments. <Button size="sm" variant="outline" onClick={() => assignmentsQ.refetch()}>Retry</Button></div>}
         {isLoading ? (
           <Card className="border-border bg-card p-4">
             <ListSkeleton rows={5} avatar={false} label="Loading products" />
@@ -581,9 +648,9 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
         ) : (
           <Card className="overflow-hidden border-border bg-card">
             {/* Desktop column headings */}
-            <div className="hidden grid-cols-[minmax(0,2.2fr)_1fr_0.9fr_1fr_1fr_0.7fr_auto] items-center gap-3 border-b border-border px-4 py-2 text-[10px] font-bold uppercase tracking-widest text-muted-foreground lg:grid">
+            <div className="hidden grid-cols-[minmax(0,2fr)_1fr_0.8fr_1fr_0.7fr_0.8fr_0.7fr_auto] items-center gap-3 border-b border-border px-4 py-2 text-[10px] font-bold uppercase tracking-widest text-muted-foreground lg:grid">
               <span>Product</span><span>Type</span><span>Price</span><span>Billing</span>
-              <span>Duration</span><span>Status</span><span className="sr-only">Actions</span>
+              <span>Duration</span><span>Clients</span><span>Status</span><span className="sr-only">Actions</span>
             </div>
             <ul className="divide-y divide-border">
               {visible.map((p) => {
@@ -592,6 +659,21 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
                 const hasPriceId = !!(p as any).stripe_price_id;
                 const hasLink = !!p.payment_link_url;
                 const status = p.status ?? (p.active ? "Active" : "Draft");
+                const people = peopleFor(p);
+                const clientSpecific = !!p.is_one_off;
+                const sellable = !clientSpecific && !archived && status === "Active" && hasPriceId;
+                const installmentCount = Number(p.payment_structure?.match(/(\d+)\s+payments?\b/i)?.[1] ?? 0);
+                const priceDisplay = <div><span>{formatPrice(p.price_cents, p.currency)}<PlusTax className="text-xs" /></span>{installmentCount > 1 && <div className="text-[11px] font-normal text-muted-foreground">{installmentCount} payments · {formatPrice(p.price_cents * installmentCount, p.currency)} total</div>}</div>;
+                const clientButton = (
+                  <button type="button" className="min-w-0 max-w-full rounded-md px-1.5 py-1 text-left text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" onClick={() => { setClientSearch(""); setViewClients(p); }} aria-label={`View assigned clients for ${p.name}`}>
+                    {assignmentsQ.isSuccess ? <>
+                      <div className="font-semibold">{people.length} assigned · {people.filter(person => person.active).length} active</div>
+                      {people.slice(0, 2).map(person => <div key={person.id} className="truncate text-muted-foreground" title={person.name}>{person.name}</div>)}
+                      {people.length > 2 && <div className="font-medium text-primary">+{people.length - 2} more</div>}
+                      {!people.length && <div className="text-muted-foreground">No clients</div>}
+                    </> : <span className="text-muted-foreground">{assignmentsQ.isError ? "Unable to load clients" : "Loading clients…"}</span>}
+                  </button>
+                );
                 const menu = (
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
@@ -603,12 +685,13 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
                       <DropdownMenuItem onClick={() => setEditing({ open: true, product: p })}>
                         <Pencil className="mr-2 h-3.5 w-3.5" /> Edit product
                       </DropdownMenuItem>
-                      {!archived && (
+                      {sellable && (
                         <DropdownMenuItem onClick={() => setAssigning(productToOfferLike(p))}>
                           <ListChecks className="mr-2 h-3.5 w-3.5" /> Assign to client
                         </DropdownMenuItem>
                       )}
-                      {hasLink && (
+                      <DropdownMenuItem onClick={() => { setClientSearch(""); setViewClients(p); }}>View assigned clients</DropdownMenuItem>
+                      {sellable && hasLink && (
                         <>
                           <DropdownMenuItem onClick={() => copyLink(p.payment_link_url!)}>
                             <Copy className="mr-2 h-3.5 w-3.5" /> Copy payment link
@@ -618,15 +701,15 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
                           </DropdownMenuItem>
                         </>
                       )}
-                      {!hasLink && hasPriceId && r.ready && (
+                      {sellable && !hasLink && r.ready && (
                         <DropdownMenuItem onClick={() => handleGenerateLink(p)} disabled={generatingLink === p.id}>
                           <Link2 className="mr-2 h-3.5 w-3.5" /> Generate payment link
                         </DropdownMenuItem>
                       )}
-                      <DropdownMenuItem onClick={() => setPreviewing(p)}>
+                      {sellable && <DropdownMenuItem onClick={() => setPreviewing(p)}>
                         <Eye className="mr-2 h-3.5 w-3.5" /> Preview checkout
-                      </DropdownMenuItem>
-                      {hasPriceId && (
+                      </DropdownMenuItem>}
+                      {sellable && (
                         <DropdownMenuItem onClick={() => handleStripePreview(p)} disabled={previewingCheckout === p.id}>
                           <CreditCard className="mr-2 h-3.5 w-3.5" /> Open in Stripe
                         </DropdownMenuItem>
@@ -634,9 +717,9 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
                       <DropdownMenuItem onClick={() => setGrantFor(p)}>
                         <LockIcon className="mr-2 h-3.5 w-3.5" /> Access granted
                       </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => duplicateMutation.mutate(p.id)}>
+                      {!clientSpecific && <DropdownMenuItem onClick={() => duplicateMutation.mutate(p.id)}>
                         <Copy className="mr-2 h-3.5 w-3.5" /> Duplicate product
-                      </DropdownMenuItem>
+                      </DropdownMenuItem>}
                       <DropdownMenuSeparator />
                       {archived ? (
                         <DropdownMenuItem onClick={() => setStatusMutation.mutate({ id: p.id, status: "Draft" })}>
@@ -647,7 +730,7 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
                           <Archive className="mr-2 h-3.5 w-3.5" /> Archive product
                         </DropdownMenuItem>
                       )}
-                      <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setPendingDelete(p)}>
+                      <DropdownMenuItem disabled={!canDelete(p)} className="text-destructive focus:text-destructive" onClick={() => setPendingDelete(p)}>
                         <Trash2 className="mr-2 h-3.5 w-3.5" /> Permanent delete
                       </DropdownMenuItem>
                     </DropdownMenuContent>
@@ -658,12 +741,14 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
                     variant={status === "Active" ? "default" : "outline"}
                     className={status === "Active" ? "bg-primary" : ""}
                   >
-                    {status}
+                    {clientSpecific ? "Client-specific" : archived && people.length ? "Previously sold" : status}
                   </Badge>
                 );
-                const primary = archived ? (
-                  <Button size="sm" variant="outline" onClick={() => setStatusMutation.mutate({ id: p.id, status: "Draft" })}>
-                    <ArchiveRestore className="mr-1 h-3.5 w-3.5" /> Restore
+                const primary = clientSpecific ? (
+                  <Button size="sm" variant="outline" onClick={() => { setClientSearch(""); setViewClients(p); }}>View clients</Button>
+                ) : (archived || status === "Draft") && hasPriceId ? (
+                  <Button size="sm" variant="outline" disabled={setStatusMutation.isPending} onClick={() => setReactivate(p)}>
+                    <ArchiveRestore className="mr-1 h-3.5 w-3.5" /> Make sellable
                   </Button>
                 ) : !hasPriceId ? (
                   <Button
@@ -675,7 +760,7 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
                     <AlertTriangle className="mr-1 h-3.5 w-3.5" /> Finish setup
                   </Button>
                 ) : (
-                  <Button size="sm" className="bg-primary font-semibold" onClick={() => setAssigning(productToOfferLike(p))}>
+                  <Button size="sm" className="bg-primary font-semibold" disabled={status !== "Active"} onClick={() => setAssigning(productToOfferLike(p))}>
                     Assign
                   </Button>
                 );
@@ -686,9 +771,9 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
                     className={`px-4 py-3 ${selected.has(p.id) ? "bg-primary/5" : ""}`}
                   >
                     {/* Desktop compact row */}
-                    <div className="hidden grid-cols-[minmax(0,2.2fr)_1fr_0.9fr_1fr_1fr_0.7fr_auto] items-center gap-3 lg:grid">
+                    <div className="hidden grid-cols-[minmax(0,2fr)_1fr_0.8fr_1fr_0.7fr_0.8fr_0.7fr_auto] items-center gap-3 lg:grid">
                       <div className="flex min-w-0 items-center gap-3">
-                        {manageMode && <Checkbox checked={selected.has(p.id)} onCheckedChange={() => toggleSelected(p.id)} />}
+                        {manageMode && <Checkbox aria-label={`Select ${p.name}`} disabled={bulkBusy} checked={selected.has(p.id)} onCheckedChange={() => toggleSelected(p.id)} />}
                         <div className="h-9 w-9 shrink-0 overflow-hidden rounded bg-muted">
                           {p.image_signed_url && <img loading="lazy" src={p.image_signed_url} alt="" className="h-full w-full object-cover" />}
                         </div>
@@ -700,18 +785,19 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
                         </div>
                       </div>
                       <div className="truncate text-xs text-muted-foreground">{normalizeProductType(p.product_type)}</div>
-                      <div className="text-sm font-bold">{formatPrice(p.price_cents, p.currency)}<PlusTax className="text-xs" /></div>
+                      <div className="text-sm font-bold">{priceDisplay}</div>
                       <div className="truncate text-xs text-muted-foreground">
                         {p.payment_structure ? normalizePaymentStructure(p.payment_structure) : "One-time payment"}
                       </div>
                       <div className="truncate text-xs text-muted-foreground">{termLabel(p) ?? "—"}</div>
+                      <div>{clientButton}</div>
                       <div>{statusBadge}</div>
                       <div className="flex items-center justify-end gap-1">{primary}{menu}</div>
                     </div>
 
                     {/* Mobile / tablet card */}
                     <div className="flex items-start gap-3 lg:hidden">
-                      {manageMode && <Checkbox className="mt-1" checked={selected.has(p.id)} onCheckedChange={() => toggleSelected(p.id)} />}
+                      {manageMode && <Checkbox className="mt-1" aria-label={`Select ${p.name}`} disabled={bulkBusy} checked={selected.has(p.id)} onCheckedChange={() => toggleSelected(p.id)} />}
                       <div className="h-12 w-12 shrink-0 overflow-hidden rounded bg-muted">
                         {p.image_signed_url && <img loading="lazy" src={p.image_signed_url} alt="" className="h-full w-full object-cover" />}
                       </div>
@@ -728,10 +814,10 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
                           {menu}
                         </div>
                         <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-bold">{formatPrice(p.price_cents, p.currency)}<PlusTax className="text-xs" /></span>
+                          <div className="text-sm font-bold">{priceDisplay}</div>
                           {statusBadge}
                         </div>
-                        <div className="mt-2">{primary}</div>
+                        <div className="mt-2 flex flex-wrap items-center gap-2">{primary}{clientButton}</div>
                       </div>
                     </div>
                   </li>
@@ -760,7 +846,34 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
         </Suspense>
       )}
 
-      <AssignOfferDialog offer={assigning} onClose={() => setAssigning(null)} />
+      <AssignOfferDialog offer={assigning} onClose={() => { setAssigning(null); qc.invalidateQueries({ queryKey: ["coaching-product-assignments"] }); }} />
+
+      <Dialog open={!!reactivate} onOpenChange={open => { if (!open) setReactivate(null); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader><DialogTitle>Make this product available again?</DialogTitle></DialogHeader>
+          <p className="text-sm text-muted-foreground">{reactivate?.name} will be available for new sales at its existing price ({reactivate && formatPrice(reactivate.price_cents, reactivate.currency)} before tax). Existing client billing will not change.</p>
+          <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setReactivate(null)}>Cancel</Button><Button disabled={setStatusMutation.isPending} onClick={() => { if (reactivate) setStatusMutation.mutate({ id: reactivate.id, status: "Active" }, { onSuccess: () => { setReactivate(null); toast.success("Product available for new sales"); } }); }}>Make sellable</Button></div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!viewClients} onOpenChange={open => { if (!open) setViewClients(null); }}>
+        <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
+          <DialogHeader><DialogTitle>{viewClients?.name} — clients</DialogTitle></DialogHeader>
+          {viewClients && (assignmentsQ.isSuccess ? <>
+            <div className="text-sm text-muted-foreground">{peopleFor(viewClients).length} unique assigned · {peopleFor(viewClients).filter(p => p.active).length} active</div>
+            <Input value={clientSearch} onChange={e => setClientSearch(e.target.value)} placeholder="Search clients" />
+            <div className="divide-y">
+              {peopleFor(viewClients).filter(p => (p.name + " " + p.email).toLowerCase().includes(clientSearch.toLowerCase())).map(person => (
+                <div key={person.id} className="py-3">
+                  <div className="flex justify-between gap-2"><div className="min-w-0"><div className="font-medium truncate">{person.name}</div><div className="text-xs text-muted-foreground truncate">{person.email}</div></div><Badge variant={person.active ? "default" : "outline"}>{person.active ? "Active" : "History / other"}</Badge></div>
+                  {person.rows.map(row => <div key={row.id} className="mt-1 text-xs text-muted-foreground">{row.archived_at ? "Archived record" : row.service_status || row.status || "Unknown status"} · {row.payment_status || "Payment unknown"}{row.assigned_at ? " · " + new Date(row.assigned_at).toLocaleDateString() : ""}</div>)}
+                </div>
+              ))}
+              {!peopleFor(viewClients).length && <p className="py-4 text-sm text-muted-foreground">No matching client purchase records.</p>}
+            </div>
+          </> : <div className="text-sm text-muted-foreground">{assignmentsQ.isError ? "Unable to load assignments." : "Loading assignments…"}</div>)}
+        </DialogContent>
+      </Dialog>
 
       <ProductAccessGrantDialog
         productId={grantFor?.id ?? null}
@@ -773,7 +886,7 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
       <OfferDetailDialog
         offer={previewing ? productToOfferLike(previewing) : null}
         onClose={() => setPreviewing(null)}
-        onAssign={(o) => { setPreviewing(null); setAssigning(o); }}
+        onAssign={(o) => { if (previewing?.status === "Active" && !previewing.is_one_off) setAssigning(o); setPreviewing(null); }}
         onEdit={() => {
           const p = previewing;
           setPreviewing(null);
@@ -785,7 +898,7 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
         open={!!pendingDelete}
         onOpenChange={(o) => { if (!o) setPendingDelete(null); }}
         title={`Delete "${pendingDelete?.name}"?`}
-        message="This removes the product and deactivates its Stripe link. Past Stripe payments are untouched. Existing client purchase records are preserved."
+        message="Only unused local products without Stripe or offer links can be deleted. Products with purchase history must be archived."
         confirmLabel="Delete Product"
         onConfirm={() => { if (pendingDelete) deleteMutation.mutate(pendingDelete.id); }}
       />
@@ -795,7 +908,7 @@ export function PaymentLinksPage({ embedded = false }: { embedded?: boolean } = 
         onOpenChange={setBulkDeleteOpen}
         count={selected.size}
         title={`Delete ${selected.size} selected product${selected.size !== 1 ? "s" : ""}?`}
-        message={`You selected ${selected.size} product${selected.size !== 1 ? "s" : ""}. This removes them from your product library. Past purchase records are preserved.`}
+        message={`You selected ${selected.size} product${selected.size !== 1 ? "s" : ""}. Only unused local products without Stripe or offer links can be deleted. Archive products with history instead.`}
         confirmLabel="Delete Selected Products"
         onConfirm={bulkDelete}
       />

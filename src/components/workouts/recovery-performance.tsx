@@ -25,15 +25,16 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { format, startOfWeek } from "date-fns";
-import { AlertTriangle, ChevronRight, Info } from "lucide-react";
+import { format, startOfWeek, subDays } from "date-fns";
+import { ChevronRight, Info } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import { getClientResults } from "@/lib/pl-programs";
-import { useAnalyticsUnit } from "@/lib/analytics/use-analytics-unit";
-import { formatWeightLifted } from "@/lib/weight-lifted";
+import { buildTrainingLoad } from "@/lib/analytics/training-load";
+import { resultsToLoadSets } from "@/lib/analytics/training-load.queries";
+import { buildMuscleRead } from "@/lib/analytics/muscle-read";
 import { InfoTip } from "@/components/analytics/info-tip";
-import { BodyView, useDark } from "@/components/analytics/muscle-map";
+import { BodyView, MuscleMap, useDark, useSupportCredit } from "@/components/analytics/muscle-map";
 import { MARK_COLORS, type BodyMark } from "@/lib/body3d/paint";
 import { classLabel } from "@/lib/pain/symptoms";
 import type { FineMuscle } from "@/lib/analytics/training-load";
@@ -58,12 +59,10 @@ type Unit = "lb" | "kg";
  * Estimated fatigue: green recovered, yellow moderate, orange elevated, grey no data. Concrete
  * colours for the 3D body. Red is never fatigue: a reported symptom is drawn over it (paint.ts).
  */
-export const RECOVERY_COLORS: Record<"light" | "dark", Record<RecoveryState | "pain", string>> = {
-  light: { recovered: "#2fae74", moderate: "#e2b23a", elevated: "#e07a2e", pain: "#e11d48", none: "#c4c8cf" },
-  dark: { recovered: "#239a66", moderate: "#cfa12f", elevated: "#d36f27", pain: "#fb7185", none: "#4a4f58" },
-};
+import { RECOVERY_COLORS } from "@/lib/analytics/body-palette";
+export { RECOVERY_COLORS } from "@/lib/analytics/body-palette";
 export const STATE_WORD: Record<RecoveryState, string> = {
-  recovered: "Recovered",
+  recovered: "Lower estimated fatigue",
   moderate: "Moderate fatigue",
   elevated: "Elevated fatigue",
   none: "No data",
@@ -81,18 +80,18 @@ let lastPicked: FineMuscle | null = null;
 const localDay = (iso: string) => format(new Date(iso), "yyyy-MM-dd");
 
 /** Everything today's recovery reads, from the queries the app already makes (the logged sets are analytics' own cache). */
-export function useTodayRecovery(clientId: string, dayIds: string[]) {
+export function useTodayRecovery(clientId: string, dayIds: string[], enabled = true) {
   const today = format(new Date(), "yyyy-MM-dd");
   const results = useQuery({
     queryKey: ["pl-results", clientId, null],
-    enabled: !!clientId,
+    enabled: enabled && !!clientId,
     staleTime: 30_000,
     queryFn: () => getClientResults(clientId),
   });
   const ids = useMemo(() => [...new Set(dayIds)].sort(), [dayIds]);
   const planned = useQuery({
     queryKey: ["today-planned-muscles", ids.join(",")],
-    enabled: ids.length > 0,
+    enabled: enabled && ids.length > 0,
     staleTime: 60_000,
     queryFn: async () => {
       const { data } = await sb
@@ -110,7 +109,7 @@ export function useTodayRecovery(clientId: string, dayIds: string[]) {
   });
   const signals = useQuery({
     queryKey: ["recovery-signals", clientId, today],
-    enabled: !!clientId,
+    enabled: enabled && !!clientId,
     staleTime: 60_000,
     queryFn: async () => {
       const since = (days: number) => new Date(Date.now() - days * DAY);
@@ -155,6 +154,7 @@ export function useTodayRecovery(clientId: string, dayIds: string[]) {
         })),
         pain: pain.map((p) => ({
           day: String(p.reported_on).slice(0, 10),
+          reportId: p.id ?? null, reportedAt: p.reported_at ?? null,
           region: p.region,
           side: p.side ?? null,
           site: p.site ?? null,
@@ -208,6 +208,7 @@ export function useTodayRecovery(clientId: string, dayIds: string[]) {
 
   return {
     ...read,
+    results: results.data,
     loading: results.isLoading || (ids.length > 0 && planned.isLoading) || signals.isLoading,
   };
 }
@@ -243,7 +244,7 @@ function scoreWords(r: TodayRecovery): { big: ReactNode; status: string } {
   if (r.score == null) {
     return {
       big: <span className="text-muted-foreground">–</span>,
-      status: r.reason === "break" ? "Rested: no training in 2+ weeks" : "Not enough data yet",
+      status: r.reason === "break" ? "No recent training" : "Not enough data yet",
     };
   }
   return { big: r.score, status: r.status };
@@ -252,14 +253,12 @@ function scoreWords(r: TodayRecovery): { big: ReactNode; status: string } {
 /** "Measured: your check-out and training" vs "Estimated from your training". */
 function basisWords(r: TodayRecovery): string {
   if (r.score == null) return r.reason === "break" ? "Nothing to recover from" : "Log a few workouts and check-outs";
-  return r.basis === "measured" ? "From your check-out and training" : "Estimated from your training";
+  return "Estimated from your logs";
 }
 
 export function RecoveryPerformanceSection({
   clientId,
-  accountUnit,
   dayIds,
-  week,
   onOpenRecovery,
   analyticsTo = "/portal/workouts/analytics",
 }: {
@@ -272,91 +271,46 @@ export function RecoveryPerformanceSection({
   onOpenRecovery: () => void;
   analyticsTo?: string;
 }) {
-  // lb / kg: the one remembered choice the analytics page uses too
-  const [unit] = useAnalyticsUnit(accountUnit);
-  const { recovery, weekKg, everLogged, loading } = useTodayRecovery(clientId, dayIds);
-  const { colorOf, dark, marks } = useRecoveryColor(recovery);
+  const { recovery, loading, results } = useTodayRecovery(clientId, dayIds);
+  const { colorOf, marks } = useRecoveryColor(recovery);
+  const [recovering, setRecovering] = useState(true);
+  const [credit] = useSupportCredit();
+  const today = format(new Date(), "yyyy-MM-dd");
+  const start = format(subDays(new Date(), 6), "yyyy-MM-dd");
+  const read = useMemo(() => {
+    const sets = resultsToLoadSets((results ?? []) as any[]).filter(s => s.day >= start && s.day <= today);
+    const load = buildTrainingLoad({ sets, plan: [], today, range: { start, end: today } });
+    return buildMuscleRead({ muscles: load.muscles, sets, weeks: 1, partial: false, profile: "general", start, end: today, today, coached: false, supportCredit: credit });
+  }, [results, start, today, credit]);
 
-  if (loading) return <div className="h-[208px] rounded-2xl bg-muted/30 jf-skeleton" aria-hidden data-recovery-performance="loading" />;
-  // nothing logged and nothing flagged: nothing to say yet (no "unlock it" card)
-  if (!everLogged && !recovery.pain.length && !recovery.general.length) return null;
-  // the card says at most two reported things: what limits training first, then a general symptom
-  const chips = [...recovery.pain.slice(0, 1), ...recovery.general.slice(0, recovery.pain.length ? 1 : 2)].slice(0, 2);
-  const more = recovery.pain.length + recovery.general.length - chips.length;
+  if (loading) return <div className="h-[320px] rounded-2xl bg-muted/30 jf-skeleton" aria-hidden data-recovery-performance="loading" />;
+  // Keep the body map reachable for clients with duration-only regional training.
   const { big, status } = scoreWords(recovery);
-  const band = recovery.band;
-  const lifted = formatWeightLifted(weekKg * LB_PER_KG, unit);
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-border bg-card" aria-labelledby="recovery-performance-title" data-recovery-performance>
-      <h2 id="recovery-performance-title" className="px-4 pt-3 text-[13px] font-semibold text-muted-foreground">
-        Recovery &amp; performance
-      </h2>
-      <button
-        type="button"
-        onClick={onOpenRecovery}
-        className="flex w-full items-center gap-3 px-3 pb-3 pt-1 text-left transition active:bg-muted/40"
-        aria-label={`Recovery ${recovery.score != null ? `${recovery.score} out of 100, ${status}` : status}. Open your recovery`}
-        data-recovery-open
-      >
-        {/* the page mounts this section only near the screen (DeferRender) and the body builds after idle */}
-        <div className="h-[150px] w-[104px] shrink-0" aria-hidden>
-          <BodyView colorOf={colorOf} picked={null} onPick={() => {}} dark={dark} preview heightClass="h-[150px]" ariaLabel="Your muscles coloured by recovery, with what you reported marked on them" marks={marks} />
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-baseline gap-1 tabular-nums" data-recovery-score>
-            <span className="text-[34px] font-bold leading-none tracking-tight">{big}</span>
-            <span className="text-[13px] font-medium text-muted-foreground">/100</span>
-          </div>
-          <div className={cn("mt-1 text-[15px] font-semibold leading-snug", band ? BAND_TEXT[band] : "text-foreground")} data-recovery-status>
-            {status}
-          </div>
-          <div className="text-[12px] text-muted-foreground" data-recovery-basis>{basisWords(recovery)}</div>
-          {/* what they reported is always said, whatever the score: pain in rose, a general symptom in blue */}
-          {chips.length > 0 && (
-            <div className="mt-1.5 flex max-w-full flex-wrap gap-1" data-recovery-symptoms>
-              {chips.map((f, i) => (
-                <span
-                  key={`${f.label}:${f.day}`}
-                  className={cn(
-                    "inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-[12px] font-medium",
-                    f.cls === "general" ? "bg-blue-500/10 text-blue-700 dark:text-blue-300" : "bg-rose-500/10 text-rose-700 dark:text-rose-300",
-                  )}
-                  data-recovery-pain={f.cls === "general" ? undefined : ""}
-                  data-recovery-general={f.cls === "general" ? "" : undefined}
-                >
-                  {f.cls === "general" ? <Info className="h-3 w-3 shrink-0" aria-hidden /> : <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden />}
-                  <span className="truncate">{f.label}{i === chips.length - 1 && more > 0 ? ` +${more}` : ""}</span>
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-      </button>
-      <div className="border-t border-border/60 px-4 py-2.5 text-[13.5px]" data-performance-week>
-        <div className="flex flex-wrap items-baseline gap-x-1.5 tabular-nums">
-          <span className="font-semibold">{lifted}</span>
-          <span className="text-muted-foreground">lifted this week</span>
-          {week && week.planned > 0 && (
-            <>
-              <span className="text-muted-foreground" aria-hidden>·</span>
-              <span className="text-muted-foreground"><span className="font-semibold text-foreground">{week.done} of {week.planned}</span> workouts</span>
-            </>
-          )}
-        </div>
-        {recovery.observation && !(recovery.pain[0] && recovery.observation.startsWith(recovery.pain[0].label)) && (
-          <p className="mt-1 text-[13px] leading-snug text-muted-foreground" data-recovery-observation>{recovery.observation}</p>
-        )}
+    <section className="rounded-2xl border border-border bg-card p-3 sm:p-4" aria-labelledby="recovery-performance-title" data-recovery-performance>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h2 id="recovery-performance-title" className="text-[15px] font-semibold">Body analytics</h2>
+        <Link to={analyticsTo as any} className="inline-flex min-h-11 shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground" data-view-analytics>
+          Full analytics <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+        </Link>
       </div>
-      <Link
-        to={analyticsTo as any}
-        className="flex min-h-11 items-center justify-between gap-2 border-t border-border/60 px-4 py-2.5 text-[14px] font-medium transition hover:bg-muted/40"
-        data-view-analytics
-      >
-        View all analytics
-        <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden />
-      </Link>
+      <MuscleMap
+        compact read={read} coached={false} credit={credit}
+        regionalResults={results ?? []} regionalClientId={clientId} start={start} end={today}
+        recoveryMap={{ active: recovering, onToggle: setRecovering, data: recovery, loading, colorOf, marks }}
+        recoverySummary={
+          <button type="button" onClick={onOpenRecovery} className="mx-auto flex min-h-11 flex-col items-center gap-0.5 py-1" data-recovery-open aria-label="Estimated recovery details">
+            <span className="text-xs text-muted-foreground">Estimated readiness <Info className="inline h-3 w-3" aria-hidden /></span>
+            <span className="flex items-baseline gap-1 tabular-nums" data-recovery-score>
+              <span className="text-3xl font-bold tracking-tight">{big}</span>
+              {recovery.score != null && <span className="text-xs text-muted-foreground">/100</span>}
+            </span>
+            <span className={cn("text-sm font-medium", recovery.band ? BAND_TEXT[recovery.band] : "text-muted-foreground")} data-recovery-status>{status}</span>
+            {recovery.score != null && recovery.confidence === "low" && <span className="text-xs text-muted-foreground">Limited data</span>}
+          </button>
+        }
+      />
     </section>
   );
 }
@@ -407,33 +361,21 @@ export function RecoveryDetail({
         </InfoTip>
       </div>
 
-      {recovery.pain.length > 0 && (
-        <ul className="space-y-1.5" data-recovery-pain-list>
-          {recovery.pain.map((p) => (
-            <li key={`${p.label}:${p.day}`} className="flex items-start gap-2 rounded-xl bg-rose-500/10 px-3 py-2 text-[13.5px] text-rose-800 dark:text-rose-200" data-recovery-flag={p.cls}>
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-              <span>
-                <span className="font-semibold">{p.label}</span> · {classLabel(p.cls).toLowerCase()} · flagged {whenWords(p.day, today)}
-                {p.score != null ? ` (${p.score}/10)` : ""}
-                {p.relevant ? " · counted in today's score" : ""}
-              </span>
-            </li>
-          ))}
-        </ul>
+      {[...recovery.pain, ...recovery.general, ...recovery.reported].length > 0 && (
+        <details className="border-t border-border/60">
+          <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">Pain &amp; discomfort · {recovery.pain.length + recovery.general.length + recovery.reported.length} recent reports</summary>
+          <ul className="divide-y divide-border/60" data-recovery-pain-list>
+            {[...recovery.pain, ...recovery.general, ...recovery.reported].sort((a,b)=>Number(b.severe)-Number(a.severe)||b.day.localeCompare(a.day)).map((p,i)=>(
+              <li key={p.label+p.day+i} className="flex items-center justify-between gap-3 py-2 text-sm" data-recovery-flag={p.cls}>
+                <span><span className="block font-medium">{p.label}</span><span className="text-xs text-muted-foreground">{classLabel(p.cls)} · {whenWords(p.day,today)}</span></span>
+                <span className="shrink-0 text-xs tabular-nums">{p.score!=null?p.score+"/10":"Not rated"}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="text-xs text-muted-foreground">Past reports are not confirmation of current symptoms.</p>
+        </details>
       )}
-      {recovery.general.length > 0 && (
-        <ul className="space-y-1.5" data-recovery-general-list>
-          {recovery.general.map((p) => (
-            <li key={`${p.label}:${p.day}`} className="flex items-start gap-2 rounded-xl bg-blue-500/10 px-3 py-2 text-[13.5px] text-blue-900 dark:text-blue-200">
-              <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-              <span>
-                <span className="font-semibold">{p.label}</span> reported {whenWords(p.day, today)}
-                {p.score != null ? ` (${p.score}/10)` : ""} · not counted as muscle fatigue
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
+      {recovery.pain.some(p=>p.severe)&&<p className="text-xs text-rose-600 dark:text-rose-300">A severe symptom was recently reported.</p>}
 
       <div>
         <BodyView
@@ -441,12 +383,12 @@ export function RecoveryDetail({
           picked={picked}
           onPick={pick}
           dark={dark}
-          heightClass="h-[380px] md:h-[460px]"
+          heightClass="h-[clamp(260px,40dvh,340px)] md:h-[420px]"
           ariaLabel="Your muscles coloured by estimated fatigue, with what you reported marked on the spot. Drag to turn, pinch to zoom, tap a muscle for its recovery."
           marks={marks}
-          focusAreas
+          focusAreas compactControls
         />
-        <div className="mt-3 space-y-1.5 text-[12px] text-muted-foreground" data-recovery-legend>
+        <details className="mt-2 space-y-1.5 text-[12px] text-muted-foreground" data-recovery-legend><summary className="mx-auto w-fit cursor-pointer py-2">Colour key</summary>
           <p className="font-medium text-foreground/80">Estimated fatigue</p>
           <ul className="flex flex-wrap gap-x-3 gap-y-1" aria-label="Estimated fatigue colours">
             {(["recovered", "moderate", "elevated", "none"] as const).map((s) => (
@@ -484,7 +426,7 @@ export function RecoveryDetail({
               </ul>
             </>
           )}
-        </div>
+        </details>
       </div>
 
       {pm ? (
@@ -509,8 +451,8 @@ export function RecoveryDetail({
       )}
 
       {recovery.relevant.length > 0 && (
-        <section>
-          <h3 className="mb-1 text-[13px] font-semibold text-muted-foreground">{recovery.scope === "workout" ? "Today's muscles" : "Your muscles"}</h3>
+        <details>
+          <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">Muscle list</summary>
           <ul className="divide-y divide-border/60">
             {recovery.relevant.slice(0, 8).map((m) => {
               const r = recovery.muscles[m];
@@ -525,7 +467,7 @@ export function RecoveryDetail({
               );
             })}
           </ul>
-        </section>
+        </details>
       )}
 
       {recovery.score != null && (recovery.confidence !== "high" || recovery.missing.length > 0) && (
@@ -536,8 +478,8 @@ export function RecoveryDetail({
       )}
 
       {recovery.factors.length > 0 && (
-        <section data-recovery-factors>
-          <h3 className="mb-1 text-[13px] font-semibold text-muted-foreground">What went into it</h3>
+        <details data-recovery-factors>
+          <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">Recovery factors</summary>
           <ul className="divide-y divide-border/60">
             {recovery.factors.map((f) => (
               <li key={f.key} className="flex items-start gap-2 py-2 text-[14px]">
@@ -552,18 +494,8 @@ export function RecoveryDetail({
               </li>
             ))}
           </ul>
-        </section>
+        </details>
       )}
-
-      {/* recovery, workload and development are three different reads: the other two are analytics' muscle map */}
-      <section className="rounded-2xl bg-muted/40 p-4 text-[13.5px]">
-        <p className="text-muted-foreground">
-          This is recovery: how fresh each muscle is today. How much each muscle has been trained (workload) and where it's progressing (development) are the muscle training map in analytics.
-        </p>
-        <Link to={analyticsTo as any} search={{ view: "training" } as any} className="mt-2 inline-flex min-h-10 items-center gap-1 font-semibold" data-recovery-muscle-map>
-          Open the muscle training map <ChevronRight className="h-4 w-4" aria-hidden />
-        </Link>
-      </section>
 
       <Link
         to={analyticsTo as any}

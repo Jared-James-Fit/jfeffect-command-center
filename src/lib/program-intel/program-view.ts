@@ -5,6 +5,7 @@
  * draft's preview and the rows written to the program. Pure.
  */
 import type { BuiltBlock, BuiltExercise } from "./generator-schemas";
+import type { IntelRecords } from "./types";
 import { supersetGroup } from "./session-time";
 import { withoutFixedLoads } from "./loading";
 import { cleanGeneratedNote } from "@/lib/workouts/coach-notes";
@@ -87,4 +88,38 @@ export function fmtRx(rx: WeekRx): string {
 
 export function blockWeeks(b: BuiltBlock): number[] {
   return Array.from({ length: b.weeks }, (_, i) => i + 1);
+}
+
+/** Assigned programs use saved workouts rather than a generation-time snapshot. */
+export function savedProgramBlocks(records: IntelRecords, blockIds: string[]) {
+  const names = new Map(records.exercises.map(e => [e.id, e.name]));
+  const completed = new Set(records.completions.filter(c => c.completed_at).map(c => c.day_id));
+  const rowsByDay = new Map<string, IntelRecords["rows"]>();
+  for (const r of records.rows) {
+    const rows = rowsByDay.get(r.day_id) ?? [];
+    rows.push(r);
+    rowsByDay.set(r.day_id, rows);
+  }
+  const setBlocksByRow = new Map<string, IntelRecords["setBlocks"]>();
+  for (const b of records.setBlocks) {
+    const sets = setBlocksByRow.get(b.row_id) ?? [];
+    sets.push(b);
+    setBlocksByRow.set(b.row_id, sets);
+  }
+  return blockIds.flatMap(id => {
+    const block = records.blocks.find(b => b.id === id && !b.archived);
+    if (!block) return [];
+    const weeksSaved = records.weeks.filter(w => w.block_id === id).sort((a,b) => a.week_index-b.week_index).map(week => {
+      const daysSaved = records.days.filter(d => d.week_id === week.id).sort((a,b) => a.day_index-b.day_index).map(day => {
+        const rowsSaved = [...(rowsByDay.get(day.id) ?? [])].sort((a,b) => (a.sort_order??0)-(b.sort_order??0)).map(row => ({
+          ...row,
+          name: row.exercise_name_override || (row.exercise_id ? names.get(row.exercise_id) : null) || "Exercise",
+          setBlocks: [...(setBlocksByRow.get(row.id) ?? [])].sort((a,b) => (a.sort_order??0)-(b.sort_order??0)),
+        }));
+        return { ...day, completed: completed.has(day.id), rowsSaved };
+      });
+      return { ...week, daysSaved };
+    });
+    return [{ ...block, weeksSaved }];
+  });
 }

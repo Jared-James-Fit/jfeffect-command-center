@@ -30,7 +30,7 @@
  * never as something to fix. Adherence and results sit beside the score.
  */
 import { classifyExercise, type MovementPattern, type MuscleKey } from "@/lib/exercise-classifier";
-import { estimateDayMinutes } from "@/lib/pl-programs";
+import { estimateWorkoutMinutes, rowsWithNames } from "@/lib/pl-programs";
 import { mainLiftProgression, programCheck, type CheckFinding, type CheckInput, type ProgramStyle } from "@/lib/program-check";
 import { MUSCLE_DOSE, LIFT_DOSE, type ExperienceLevel } from "@/lib/program-intel/first-program";
 import { blockTypeFamily, resolveBlockType } from "@/lib/block-types";
@@ -252,6 +252,44 @@ function executionOf(ctx: ProgramQualityContext, phase: TrainingPhase, harder: b
   };
 }
 
+/**
+ * A documented response to symptoms, not proof of tolerance. Require a region-specific
+ * conditional adjustment on the actual row, a conservative explicit effort target,
+ * and no contradictory fixed load. Generic "pain-free" wording alone is insufficient.
+ */
+export function hasPainManagementPrescription(row: any, region: string): boolean {
+  const notes = String(row?.notes ?? "").toLowerCase();
+  const regionWords: Record<string, RegExp> = {
+    shoulder: /\bshoulders?\b/, chest: /\b(chest|pecs?)\b/, elbow: /\belbows?\b/,
+    wrist_hand: /\b(wrists?|hands?)\b/, upper_arm: /\b(upper arm|biceps?|triceps?)\b/,
+    low_back: /\b(low(?:er)? back|lumbar)\b/, mid_back: /\b(mid(?:dle)? back|thoracic)\b/,
+    hip_groin: /\b(hips?|groin|adductors?)\b/, glute: /\bglutes?\b/,
+    knee: /\bknees?\b/, hamstring: /\bhamstrings?\b/, quad: /\bquads?\b/,
+    calf: /\b(calves|calf)\b/, ankle_foot: /\b(ankles?|feet|foot)\b/,
+    neck: /\bneck\b/, upper_back: /\bupper back\b/, shoulder_blade: /\b(shoulder blades?|scapula)\b/, ribs: /\bribs?\b/,
+  };
+  const regionRe = regionWords[region];
+  if (!regionRe || !regionRe.test(notes)) return false;
+  // Only credit an explicit if/only-if guard tied to symptoms and an action or a
+  // symptom-dependent progression rule. Do not treat generic technique cues as management.
+  const guarded = notes.split(/(?:[.!?](?:\s|$)|[;·])/).some(line => {
+    if (!regionRe.test(line)) return false;
+    const conditional = /\b(if|only when|only after|only between|only if)\b/.test(line);
+    const adverse = /\b(pain|flare|flares|worse|sharper|aggravat\w*|increase\w*|controlled|tolerat\w*)\b/.test(line);
+    const response = /\b(stop|reduce|hold|skip|limit|swap|cap)\w*\b/.test(line) && !/\b(?:don't|do not|never)\s+(?:stop|reduce|hold|skip|limit|swap|cap)\b/.test(line);
+    const gatedProgress = /\b(add|progress|benchmark)\w*\b/.test(line) &&
+      /\b(no (?:shoulder |joint )?(?:pain|flare)|without aggravating|stays? calm|stays? quiet)\b/.test(line);
+    return conditional && ((adverse && response) || gatedProgress);
+  });
+  if (!guarded) return false;
+  const effort = String(row?.rpe ?? "").trim();
+  if (!/^\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?$/.test(effort)) return false;
+  const values = effort.match(/\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+  if (!values.length || Math.max(...values) > 8 || Math.min(...values) < 1) return false;
+  if (row.load_kg != null || row.load_lb != null || (row.percentage != null && !["top_set", "prev_set"].includes(String(row.percentage_basis ?? "")))) return false;
+  return true;
+}
+
 export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): QualityScore {
   const live = liveWeekOf(input);
   const phase = phaseOf(input, live);
@@ -284,6 +322,7 @@ export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): Qua
   const findings = programCheck(input, "deep");
   const level: ExperienceLevel = ctx.level ?? "intermediate";
   const cats: QualityCategory[] = [];
+  const monitoring: NonNullable<QualityScore["monitoring"]> = [];
   const style = ctx.style;
   const compLift = (l: Lift) => week.lifts[l];
   const connections: QualityConnection[] = [];
@@ -293,6 +332,10 @@ export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): Qua
   // the change log decides when there is one (a minor edit never restarts the read); else the last change
   const settling = ctx.changeLog ? ctx.changeLog.settling : settlingOf("training", ctx.changedOn ?? null, ctx.today);
   const lightWeek = phase === "deload" || phase === "taper" || phase === "peak";
+  // Generic minimums are not a reason to push an athlete during an active
+  // load-tolerance or recovery concern. Keep explicit safety warnings visible.
+  const recoveryLimited = byId(findings, "warning:pain").length > 0 || harder || ctx.recoveryFlags >= 2;
+  const deferGenericIncreases = lightWeek || recoveryLimited;
 
   // ── Goal alignment ──
   const goalConcerns: CategoryConcern[] = [];
@@ -351,16 +394,27 @@ export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): Qua
     const concerns: CategoryConcern[] = [];
     const pain = byId(findings, "warning:pain");
     for (const f of pain) {
-      s -= 15;
       const place = f.title.split(":")[0];
-      notes.push(`${place}: pain on file, and the program loads it`);
       const worst = Number(/worst (\d+)\/10/.exec(f.title)?.[1] ?? 0);
-      concerns.push({ text: `${place}: pain ${/getting worse/.test(f.title) ? "getting worse" : "on file"}, and the program still loads it`, severity: /getting worse/.test(f.title) || worst >= 7 ? "urgent" : "significant", reason: "safety" });
+      const urgent = /getting worse/.test(f.title) || worst >= 7;
+      const region = f.id.slice("warning:pain:".length);
+      const guarded = f.at.filter(at => at.row != null && hasPainManagementPrescription(input.blocks[at.block]?.weeks[at.week]?.days?.[at.day]?.rows?.[at.row], region)).length;
+      if (!urgent && f.at.length > 0 && guarded === f.at.length) {
+        s -= 5;
+        const detail = `${guarded} upcoming prescription${guarded === 1 ? "" : "s"} include a symptom-dependent adjustment and bounded effort. Pain remains on file; reassess tolerance after relevant sessions, and review any worsening promptly.`;
+        notes.push(`${place}: pain-management instructions on file; monitor tolerance`);
+        monitoring.push({ key: f.id, text: `${place}: loading modified or guarded; monitor tolerance`, detail });
+        continue;
+      }
+      s -= 15;
+      notes.push(`${place}: pain on file, and the program loads it`);
+      concerns.push({ id: f.id, text: `${place}: pain ${/getting worse/.test(f.title) ? "getting worse" : "on file"}, and the program still loads it`, detail: guarded ? `${f.detail} ${guarded}/${f.at.length} affected prescriptions have documented symptom-dependent adjustments; review the remaining coverage${urgent ? " and the urgent symptom history" : ""}.` : f.detail, ask: f.ask, severity: urgent ? "urgent" : "significant", reason: "safety" });
     }
     const equip = findings.find((f) => f.id === "warning:equipment");
     if (equip) {
       s -= equip.level === "warning" ? 15 : 8;
       notes.push(equip.title);
+      concerns.push({ id: equip.id, text: equip.title, detail: equip.detail, ask: equip.ask, severity: "significant", reason: "weak_spot" });
     }
     const weak = findings.find((f) => f.id === "decision:selection");
     if (weak) {
@@ -386,7 +440,7 @@ export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): Qua
       notes.push(cues.title);
     }
     if (!notes.length) notes.push("Stable, loadable exercises that suit their equipment and what's on file");
-    cats.push({ key: "selection", label: "Exercise selection", score: clampScore(s), weight: 0.12, notes, critical: pain.length ? "pain on file" : null, concerns });
+    cats.push({ key: "selection", label: "Exercise selection", score: clampScore(s), weight: 0.12, notes, critical: pain.some(f => !monitoring.some(m => m.key === f.id)) ? "pain on file" : null, concerns });
   }
 
   // ── Volume, intensity and frequency (against their level) ──
@@ -407,7 +461,7 @@ export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): Qua
         else if (sets > Math.max(24, target * 2)) high.push(`${group} ${sets}`);
         if (g && week.days >= 3 && g.days.size < 2 && style !== "powerlifting") rare.push(group);
       }
-      if (low.length && !lightWeek) {
+      if (low.length && !deferGenericIncreases) {
         s -= Math.min(30, low.length * 8);
         notes.push(`Low weekly sets for ${level === "beginner" ? "a beginner" : `an ${level} lifter`}: ${low.join(", ")}`);
       }
@@ -415,7 +469,7 @@ export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): Qua
         s -= Math.min(30, high.length * 10);
         notes.push(`More weekly sets than most recover from: ${high.join(", ")}`);
       }
-      if (rare.length && level !== "beginner") {
+      if (rare.length && level !== "beginner" && !deferGenericIncreases) {
         s -= Math.min(15, rare.length * 5);
         notes.push(`Trained once a week: ${rare.join(", ")} (twice usually grows more)`);
       }
@@ -426,11 +480,11 @@ export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): Qua
       for (const l of ["squat", "bench", "deadlift"] as Lift[]) {
         const x = compLift(l);
         const want = Math.max(2, Math.round(dose[(l.charAt(0).toUpperCase() + l.slice(1)) as "Squat" | "Bench" | "Deadlift"] * lshare));
-        if (x.sets && x.sets < want * 0.5 && !lightWeek) {
+        if (x.sets && x.sets < want * 0.5 && !deferGenericIncreases) {
           s -= 6;
           notes.push(`${l.charAt(0).toUpperCase() + l.slice(1)} ${x.sets} sets a week (about ${want} for their level)`);
         }
-        if (l !== "deadlift" && x.sets && x.days.size < 2 && week.days >= 3 && style === "powerlifting") {
+        if (l !== "deadlift" && x.sets && x.days.size < 2 && week.days >= 3 && style === "powerlifting" && !deferGenericIncreases) {
           s -= 6;
           notes.push(`${l.charAt(0).toUpperCase() + l.slice(1)} once a week (twice builds the skill faster)`);
         }
@@ -442,6 +496,7 @@ export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): Qua
       s -= Math.min(20, n * 2);
       notes.push(effortless.title);
     }
+    if (recoveryLimited && !lightWeek) notes.push("Generic minimum volume and frequency targets deferred while load tolerance or recovery needs review; keep tolerated productive work and reassess.");
     if (!notes.length)
       notes.push(lightWeek ? `A lighter ${phase === "deload" ? "deload" : phase} week by design (${week.sets} working sets)` : `${week.sets} working sets a week, spread to suit ${level === "beginner" ? "a beginner" : `an ${level} lifter`}`);
     cats.push({ key: "dose", label: "Volume, intensity and frequency", score: clampScore(s), weight: 0.14, notes });
@@ -524,7 +579,7 @@ export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): Qua
       notes.push(`${prog.missing.length} main lift${prog.missing.length === 1 ? " stays" : "s stay"} the same every week with no note on how to progress`);
     }
     const easier = ctx.easier ?? 0;
-    if (ctx.effort && ctx.effort.rated >= 6 && easier / ctx.effort.rated >= 0.4 && !lightWeek) {
+    if (ctx.effort && ctx.effort.rated >= 6 && easier / ctx.effort.rated >= 0.4 && !deferGenericIncreases) {
       s -= 12;
       notes.push(`${easier} of ${ctx.effort.rated} sets at the loads you set ran 2+ RPE under target lately: room to progress the loads faster`);
     }
@@ -626,7 +681,7 @@ export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): Qua
       s -= Math.min(15, near.at.length * 4);
       notes.push(near.title);
     }
-    const mins = (input.blocks[live!.bi].weeks[live!.wi].days ?? []).filter((d) => rows(d).length).map((d) => estimateDayMinutes(rows(d) as any));
+    const mins = (input.blocks[live!.bi].weeks[live!.wi].days ?? []).filter((d) => rows(d).length).map((d) => estimateWorkoutMinutes(rowsWithNames(rows(d), (id) => input.exercises.get(id)?.name) as any)).filter((m) => m > 0);
     const longest = mins.length ? Math.max(...mins) : 0;
     if (!input.athlete?.sessionLimit?.minutes && longest > 120) {
       s -= 10;
@@ -637,7 +692,7 @@ export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): Qua
       notes.push(`Only ${adh}% of workouts done lately, which fits sessions running long`);
     }
     if (!notes.length) notes.push(mins.length ? `About ${Math.min(...mins)}–${longest} min a session${input.athlete?.sessionLimit?.minutes ? `, inside ${input.athlete.sessionLimit.short}` : ""}` : "Sessions are a sensible length");
-    cats.push({ key: "duration", label: "Session length", score: clampScore(s), weight: 0.1, notes, critical: pt ? "a booked PT session" : adh != null && adh < FOLLOW_LOW ? "they're missing workouts" : null, concerns });
+    cats.push({ key: "duration", label: "Workout duration", score: clampScore(s), weight: 0.1, notes, critical: pt ? "a booked PT session" : adh != null && adh < FOLLOW_LOW ? "they're missing workouts" : null, concerns });
   }
 
   // ── Competition timeline (only with a meet) ──
@@ -668,5 +723,7 @@ export function scoreProgram(input: CheckInput, ctx: ProgramQualityContext): Qua
     cats.push({ key: "timeline", label: "Competition timeline", score: clampScore(s), weight: 0.08, notes, critical: ctx.meet.weeksOut <= 12 ? `a meet in ${Math.round(ctx.meet.weeksOut)} weeks` : null, concerns });
   }
 
-  return finishQuality(cats, { what: "training program", points, missing, execution, connections, recovery, settling, changes: ctx.changeLog?.changes, domain: "training", firstName: ctx.firstName });
+  const quality = finishQuality(cats, { what: "training program", points, missing, execution, connections, recovery, settling, changes: ctx.changeLog?.changes, domain: "training", firstName: ctx.firstName });
+  quality.monitoring = monitoring;
+  return quality;
 }

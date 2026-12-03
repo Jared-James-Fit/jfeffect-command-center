@@ -483,7 +483,7 @@ const BLOCK_CHOICES = [1, 2, 3, 4];
 
 function NewProgramDialog({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (v: boolean) => void; onCreated: () => void }) {
   const navigate = useNavigate();
-  const blank = { name: "", training_style: "bodybuilding" as TrainingStyle, days: 4, blocks: 1, weeks: "12", description: "" };
+  const blank = { name: "", training_style: "bodybuilding" as TrainingStyle, days: 4, blocks: 3, weeks: "4", description: "" };
   const [form, setForm] = useState(blank);
   const [busy, setBusy] = useState(false);
   useEffect(() => { if (open) setForm(blank); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -573,7 +573,7 @@ function NewProgramDialog({ open, onOpenChange, onCreated }: { open: boolean; on
                 <button key={b} type="button" className={pill(form.blocks === b)} aria-pressed={form.blocks === b} onClick={() => setForm({ ...form, blocks: b })}>{b}</button>
               ))}
             </div>
-            <p className="text-[13px] text-muted-foreground">One block for a single phase. More to split it into phases, like 3 blocks of 4 weeks.</p>
+            <p className="text-[13px] text-muted-foreground">Default: three four-week blocks. Customize either value.</p>
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="np-weeks">{multi ? "Weeks in each block" : "Weeks"}</Label>
@@ -586,7 +586,7 @@ function NewProgramDialog({ open, onOpenChange, onCreated }: { open: boolean; on
                 className="h-11 w-24 text-base"
               />
               {multi && Number.parseInt(form.weeks, 10) > 0 && (
-                <span className="text-sm text-muted-foreground">{weeks * form.blocks} weeks in all</span>
+                <span className="text-sm text-muted-foreground">{weeks * form.blocks} weeks total</span>
               )}
             </div>
           </div>

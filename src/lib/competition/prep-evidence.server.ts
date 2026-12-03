@@ -52,6 +52,22 @@ export async function readPrepEvidence(db:any, clientId:string, competitionId:st
       lifts.push(item);
     }
   }
+  // Sort standard final-prep working sets, within their original exercise/submission.
+  // Keep historical, custom, and pinned evidence in its original ordering.
+  const weightKg=(value:unknown):number=>{
+    const m=String(value??"").trim().match(/^(\d+(?:\.\d+)?)\s*(kg|lb)$/i);
+    return m?Number(m[1])*(m[2].toLowerCase()==="lb"?0.45359237:1):-Infinity;
+  };
+  const slots=new Map<string,number[]>();
+  lifts.forEach((l,index)=>{
+    if(l.request!=="Final Prep Lift Review"||!/^Lift (?:[1-9]|1[0-2])$/.test(l.title) && !/^(?:Heaviest lift|[23](?:nd|rd) heaviest lift|[123](?:st|nd|rd) heaviest of prep)$/.test(l.title))return;
+    const key=JSON.stringify([l.submissionId,l.exercise]);
+    slots.set(key,[...(slots.get(key)??[]),index]);
+  });
+  for(const indexes of slots.values()){
+    const ordered=indexes.map(i=>lifts[i]).sort((a,b)=>weightKg(b.fields.weight)-weightKg(a.fields.weight));
+    indexes.forEach((index,i)=>{lifts[index]=ordered[i];});
+  }
   lifts.sort((a,b)=>Number(b.pinned)-Number(a.pinned));
   return {lifts,cues};
 }

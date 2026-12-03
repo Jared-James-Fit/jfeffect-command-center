@@ -151,7 +151,7 @@ export function NutritionCleoDock({ clientId }: { clientId: string }) {
           ))}
         </div>
         {plan ? (
-          <PlanAiChange clientId={clientId} plan={plan as any} firstName={firstName} seed={dock.seed} />
+          <PlanAiChange clientId={clientId} plan={plan as any} firstName={firstName} seed={dock.seed} onSeedConsumed={dock.consumeSeed} onFlowActive={dock.setFlowActive} />
         ) : (
           <p className="rounded-xl border border-border px-3 py-3 text-[13px] text-muted-foreground">No nutrition plan yet. Build one or send the Nutrition Update first; then I can change it with you.</p>
         )}

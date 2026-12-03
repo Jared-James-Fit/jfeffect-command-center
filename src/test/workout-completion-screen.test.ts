@@ -166,6 +166,20 @@ describe("the screen itself", () => {
     expect(share).toContain("Shared to Crew");
   });
 
+  it("recap fits its content and gives long stats room without truncation", () => {
+    expect(screen).toContain("showBackButton={false}");
+    expect(screen).toContain("gap-0 overflow-hidden");
+    expect(screen).not.toContain('height: "min(96dvh, 820px)"');
+    expect(screen).toContain("env(safe-area-inset-top)");
+    expect(screen).toContain("flex-auto overflow-y-auto");
+    expect(screen).toContain('stats.length === 2 || stats.length === 4 ? "grid-cols-2"');
+    expect(screen).toContain('stats.length === 5 ? "col-span-3"');
+    expect(screen).toContain("whitespace-normal break-words text-[15px]");
+    expect(screen).not.toContain("w-full truncate text-[16px]");
+    expect(screen).toContain("recordsText({ ...recLine, names: [] })");
+    expect(screen).toContain("if (!open) setRecordsOpen(false)");
+  });
+
   it("records are one subtle line, expandable, gone when there are none", () => {
     expect(screen).toContain("{recLine && (");
     expect(screen).toContain("aria-expanded={recordsOpen}");

@@ -93,7 +93,10 @@ describe("Tell Cleo: wiring", () => {
   });
 
   it("the workstation hands the card what Send does", () => {
-    expect(ws).toMatch(/send=\{sendInfo\}/);
+    expect(ws).toMatch(/send=\{stage === "setup" \?/);
+    expect(ws).toContain("onClick: buildNext");
+    expect(card).toContain('data-testid="gen-fast"');
+    expect(card).toContain("if (primary) { if (!primary.disabled) primary.onClick(); return; }");
     expect(ws).toMatch(/onSend=\{\(\) => void sendDirection\(\)\}/);
   });
 
@@ -105,7 +108,50 @@ describe("Tell Cleo: wiring", () => {
 
   it("keeps the typed instructions on the phone when a run was started from older ones", () => {
     expect(ws).toMatch(
-      /if \(sameInstructions\(runSetup\.coachNotes, setup\?\.coachNotes\)\) clearDirectionDraft\(clientId\)/,
+      /if \(!extra\.engine && sameInstructions\(runSetup\.coachNotes, setup\?\.coachNotes\)\) clearDirectionDraft\(clientId\)/,
     );
+  });
+});
+
+
+describe("targeted program editing", () => {
+  it("offers current-program editing even with an empty instruction and offers draft editing separately", () => {
+    const card = readFileSync("src/components/program-intel/workflow/coach-direction.tsx", "utf8");
+    const ws = readFileSync("src/components/program-intel/generator/workstation.tsx", "utf8");
+    const draft = readFileSync("src/components/program-intel/generator/draft-view.tsx", "utf8");
+    expect(card).toContain("{onAdjustCurrent && <Button");
+    expect(card).toContain("Edit current program");
+    expect(ws).toContain("onImproveDraft={(blockId,title)=>setDraftAdjust({blockId,title})}");
+    expect(ws).toContain("focusBlockId: adjust.blockId");
+    expect(ws).toContain("focusBlockId:draftAdjust.blockId");
+    expect(draft).toContain("Improve this draft");
+    expect(draft).toContain("!editedDraft && <Scorecard");
+  });
+
+  it("separates draft and assigned blocks and refuses missing targets", async () => {
+    const {scopedProgramBlocks} = await import("@/lib/program-ai/load.server");
+    const blocks = [
+      {id:"a1",prep_id:"p1",client_visible:true,start_date:"2026-11-01",end_date:"2026-12-20"},
+      {id:"a2",prep_id:"p1",client_visible:true,start_date:"2026-12-21",end_date:"2027-01-20"},
+      {id:"other",prep_id:"p2",client_visible:true,start_date:"2026-12-01",end_date:"2027-01-01"},
+      {id:"d1",client_visible:false,start_date:null,end_date:null},
+      {id:"d2",client_visible:false,start_date:null,end_date:null},
+      {id:"d3",client_visible:false,start_date:null,end_date:null},
+    ];
+    const ids=(focus?:string,group?:string[])=>scopedProgramBlocks(blocks,"2026-12-01",focus,group).map(b=>b.id);
+    expect(ids()).toEqual(["a1","a2","other"]);
+    expect(ids("a1")).toEqual(["a1","a2"]);
+    expect(ids("d1",["d1","d2","other"])).toEqual(["d1","d2"]);
+    expect(ids("d1")).toEqual(["d1"]);
+    expect(()=>ids("missing")).toThrow(/no longer available/);
+  });
+
+  it("checks the scope again at Apply and requires review of the revised draft", () => {
+    const apply = readFileSync("src/lib/program-ai/apply.server.ts", "utf8");
+    const fns = readFileSync("src/lib/program-intel/intel.functions.ts", "utf8");
+    expect(apply).toContain("edit.result.scopeSignature !== programScopeSignature(snap)");
+    expect(apply).toContain("if (!hiddenDraft && (built.schedule || structural))");
+    expect(apply).toContain("draftEdited:true");
+    expect(fns).toContain('job.result?.draftEdited === true) && !data.acknowledgeAudit');
   });
 });

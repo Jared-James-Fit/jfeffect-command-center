@@ -33,6 +33,12 @@ in vec3 vVN;
 uniform sampler2D uFront;
 uniform sampler2D uBack;
 uniform sampler2D uSide;
+uniform sampler2D uPulseFront;
+uniform sampler2D uPulseBack;
+uniform sampler2D uPulseSide;
+uniform float uPulse;
+uniform float uPulseSideSign;
+uniform vec3 uPulseColor;
 uniform vec3 uRim;
 uniform float uAmb;
 out vec4 o;
@@ -53,6 +59,13 @@ void main() {
   float d = max(dot(vn, key), 0.0) * 0.62 + max(dot(vn, fill), 0.0) * 0.16;
   float rim = pow(1.0 - max(vn.z, 0.0), 3.0);
   vec3 col = c * (uAmb + d) + uRim * rim * 0.22;
+  if (uPulse > 0.001) {
+    float sideOK = uPulseSideSign == 0.0 || dx * uPulseSideSign > 0.0 ? 1.0 : 0.0;
+    float mask = (texture(uPulseFront, vec2(vAtlas.x / 400.0, vAtlas.y / 920.0)).r * fw
+      + texture(uPulseBack, vec2((400.0 - vAtlas.x) / 400.0, vAtlas.y / 920.0)).r * bw
+      + texture(uPulseSide, vec2((vAtlas.z + ${SIDE_CENTER.toFixed(1)}) / 400.0, vAtlas.y / 920.0)).r * sw * sideOK) / s;
+    col = mix(col, uPulseColor, clamp(mask * uPulse * 0.88, 0.0, 0.88));
+  }
   o = vec4(col, 1.0);
 }`;
 
@@ -111,7 +124,8 @@ function viewMatrix(
   return { m, r };
 }
 
-export type CameraState = { yaw: number; pitch: number; zoom: number; panY: number };
+import { BODY_FOV, cameraDistance, type CameraState } from "./camera";
+export type { CameraState } from "./camera";
 
 export class BodyRenderer {
   private gl: WebGL2RenderingContext;
@@ -120,9 +134,11 @@ export class BodyRenderer {
   private count: number;
   private tex: WebGLTexture[] = [];
   private uni: Record<string, WebGLUniformLocation | null> = {};
-  cam: CameraState = { yaw: 0, pitch: 0, zoom: 1, panY: 0 };
-  readonly fov = (26 * Math.PI) / 180;
+  cam: CameraState = { yaw: 0, pitch: 0, zoom: 1, panX: 0, panY: 0 };
+  readonly fov = BODY_FOV;
   private dark = false;
+  private pulse = 0;
+  private pulseSideSign = 0;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -143,7 +159,7 @@ export class BodyRenderer {
     if (!gl.getProgramParameter(p, gl.LINK_STATUS))
       throw new Error(gl.getProgramInfoLog(p) ?? "link");
     this.prog = p;
-    for (const n of ["uProj", "uView", "uFront", "uBack", "uSide", "uRim", "uAmb"])
+    for (const n of ["uProj", "uView", "uFront", "uBack", "uSide", "uPulseFront", "uPulseBack", "uPulseSide", "uPulse", "uPulseSideSign", "uPulseColor", "uRim", "uAmb"])
       this.uni[n] = gl.getUniformLocation(p, n);
     this.vao = gl.createVertexArray()!;
     gl.bindVertexArray(this.vao);
@@ -161,7 +177,13 @@ export class BodyRenderer {
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
     this.count = mesh.indices.length;
     gl.bindVertexArray(null);
-    for (let i = 0; i < 3; i++) this.tex.push(gl.createTexture()!);
+    for (let i = 0; i < 6; i++) this.tex.push(gl.createTexture()!);
+    // Complete even when no symptom mask has been supplied.
+    for(let i=3;i<6;i++){
+      gl.bindTexture(gl.TEXTURE_2D,this.tex[i]);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([0,0,0,255]));
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+    }
   }
 
   setTheme(dark: boolean) {
@@ -182,14 +204,29 @@ export class BodyRenderer {
     });
   }
 
+  setPulseMasks(views: [TexImageSource, TexImageSource, TexImageSource], side: "L" | "R" | null) {
+    const gl=this.gl;
+    this.pulseSideSign=side==="R"?-1:side==="L"?1:0;
+    views.forEach((img,i)=>{
+      gl.bindTexture(gl.TEXTURE_2D,this.tex[i+3]);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,img);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    });
+  }
+
+  setPulse(value: number) { this.pulse=value; }
+
   private matrices() {
     const w = this.canvas.width;
     const h = this.canvas.height;
-    const aspect = w / Math.max(1, h);
-    const fit = Math.max(1.08 / Math.tan(this.fov / 2), 0.55 / (Math.tan(this.fov / 2) * aspect));
-    const dist = fit / this.cam.zoom;
+    const aspect = Math.max(0.001, w / Math.max(1, h));
+    const dist = cameraDistance(this.cam.zoom, aspect, this.fov);
     const proj = perspective(this.fov, aspect, 0.1, 50);
-    const { m, r } = viewMatrix(this.cam.yaw, this.cam.pitch, 0, -this.cam.panY, -dist);
+    const { m, r } = viewMatrix(this.cam.yaw, this.cam.pitch, -this.cam.panX, -this.cam.panY, -dist);
     return { proj, view: m, r, dist, aspect };
   }
 
@@ -209,7 +246,10 @@ export class BodyRenderer {
     gl.uniformMatrix4fv(this.uni.uView, false, view);
     gl.uniform3f(this.uni.uRim, this.dark ? 0.75 : 1, this.dark ? 0.78 : 1, this.dark ? 0.85 : 1);
     gl.uniform1f(this.uni.uAmb, this.dark ? 0.46 : 0.5);
-    ["uFront", "uBack", "uSide"].forEach((n, i) => {
+    gl.uniform1f(this.uni.uPulse,this.pulse);
+    gl.uniform1f(this.uni.uPulseSideSign,this.pulseSideSign);
+    gl.uniform3f(this.uni.uPulseColor,this.dark?0.98:0.03,this.dark?1:0.46,this.dark?1:0.57);
+    ["uFront", "uBack", "uSide", "uPulseFront", "uPulseBack", "uPulseSide"].forEach((n, i) => {
       gl.activeTexture(gl.TEXTURE0 + i);
       gl.bindTexture(gl.TEXTURE_2D, this.tex[i]);
       gl.uniform1i(this.uni[n], i);
@@ -230,7 +270,7 @@ export class BodyRenderer {
     const t = Math.tan(this.fov / 2);
     const dv = [ndcX * t * aspect, ndcY * t, -1];
     // view = R*w + T  →  w = Rᵀ(view − T)
-    const T = [0, -this.cam.panY, -dist];
+    const T = [-this.cam.panX, -this.cam.panY, -dist];
     const RT = (v: number[]) => [
       r[0] * v[0] + r[1] * v[1] + r[2] * v[2],
       r[3] * v[0] + r[4] * v[1] + r[5] * v[2],

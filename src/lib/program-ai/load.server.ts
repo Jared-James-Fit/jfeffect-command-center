@@ -119,8 +119,23 @@ export async function blockTypesFor(db: Db, ids: string[]): Promise<{ rows: Map<
   return { rows, library };
 }
 
-/** A client's current and upcoming primary blocks, every workout with its lock. */
-export async function loadClientSnapshot(db: Db, clientId: string, opts: { focusBlockId?: string | null } = {}): Promise<{ snap: ProgramSnapshot; meta: Map<string, ExerciseMetaRow>; client: any }> {
+/** Scope an edit to the selected program. Never mix unassigned drafts with live workouts. */
+export function scopedProgramBlocks<T extends {id:string; prep_id?:string|null; client_visible?:boolean|null; start_date?:string|null; end_date?:string|null}>(blocks:T[], today:string, focusBlockId?:string|null, jobBlockIds?:string[]):T[] {
+  const assigned = (b:T) => b.client_visible !== false && !!b.start_date;
+  if (!focusBlockId) return blocks.filter(b=>assigned(b) && (!b.end_date || b.end_date>=today));
+  const focus=blocks.find(b=>b.id===focusBlockId);
+  if (!focus) throw new Error("This program is no longer available. Reopen the editor from the program.");
+  const visible=assigned(focus);
+  const candidates=blocks.filter(b=>visible ? assigned(b) : b.client_visible===false && !b.start_date);
+  const ids=jobBlockIds?.includes(focus.id) ? new Set(jobBlockIds) : null;
+  return candidates.filter(b=>ids ? ids.has(b.id) : focus.prep_id && visible ? b.prep_id===focus.prep_id : b.id===focus.id);
+}
+export function programScopeSignature(snap:ProgramSnapshot):string {
+  return snap.blocks.map(b=>b.id+":"+(b.visible?"assigned":"draft")).sort().join("|");
+}
+type DraftEditJob={id:string;result:any};
+/** A client's scoped primary blocks, every workout with its lock. */
+export async function loadClientSnapshot(db: Db, clientId: string, opts: { focusBlockId?: string | null } = {}): Promise<{ snap: ProgramSnapshot; meta: Map<string, ExerciseMetaRow>; client: any; draftJob: DraftEditJob|null }> {
   const { data: client, error: ce } = await db
     .from("clients")
     .select("id, full_name, preferred_name, first_name, last_name, committed_training_days, preferred_weight_unit, timezone")
@@ -129,10 +144,24 @@ export async function loadClientSnapshot(db: Db, clientId: string, opts: { focus
   if (ce) throw new Error(`client: ${ce.message}`);
   if (!client) throw new Error("That client wasn't found.");
   const today = todayInTimeZone(client.timezone ?? "America/Winnipeg");
-  const blocks = filterPrimaryProgramBlocks(
-    await all(() => db.from("pl_blocks").select("id, name, status, client_visible, start_date, end_date, archived, source_template_block_key, created_at").eq("client_id", clientId).eq("archived", false).order("id"), "blocks"),
-  ).filter((b: any) => b.status !== "Archived" && (!b.end_date || b.end_date >= today || b.id === opts.focusBlockId));
-  blocks.sort((a: any, b: any) => (a.start_date ?? "9999") .localeCompare(b.start_date ?? "9999") || String(a.created_at).localeCompare(String(b.created_at)));
+  const allBlocks = filterPrimaryProgramBlocks(
+    await all(() => db.from("pl_blocks").select("id, prep_id, name, status, client_visible, start_date, end_date, archived, source_template_block_key, created_at, updated_at").eq("client_id", clientId).eq("archived", false).order("id"), "blocks"),
+  ).filter((b: any) => b.status !== "Archived");
+  const focus = allBlocks.find((b:any)=>b.id===opts.focusBlockId);
+  let draftJob:DraftEditJob|null=null;
+  let jobBlockIds:string[]|undefined;
+  if (focus) {
+    const hidden=focus.client_visible===false && !focus.start_date;
+    const {data:job,error}=await db.from("program_intel_jobs").select("id,result").eq("client_id",clientId).eq("kind","generate").eq("status",hidden?"ready":"assigned").contains("result",{blockIds:[focus.id]}).order("created_at",{ascending:false}).limit(1).maybeSingle();
+    if(error) throw new Error("Couldn't verify the selected program: "+error.message);
+    if(job && Array.isArray(job.result?.blockIds)) {
+      jobBlockIds=job.result.blockIds;
+      if(hidden) draftJob=job;
+    }
+  }
+  const blocks = scopedProgramBlocks(allBlocks,today,opts.focusBlockId,jobBlockIds);
+  if(opts.focusBlockId && !blocks.length) throw new Error("No editable blocks are available in this program.");
+  blocks.sort((a: any, b: any) => jobBlockIds ? jobBlockIds.indexOf(a.id)-jobBlockIds.indexOf(b.id) : (a.start_date ?? "9999").localeCompare(b.start_date ?? "9999") || String(a.created_at).localeCompare(String(b.created_at)));
 
   const weeks = await inChunks(blocks.map((b: any) => b.id), "weeks", (c) => db.from("pl_weeks").select("id, block_id, week_index, start_date, end_date, phase, archived, deleted_at").in("block_id", c).order("id"));
   const liveWeeks = weeks.filter((w) => !w.archived && !w.deleted_at);
@@ -206,11 +235,14 @@ export async function loadClientSnapshot(db: Db, clientId: string, opts: { focus
       ref: bref,
       name: b.name,
       status: b.status,
-      visible: !!b.client_visible,
+      visible: b.client_visible !== false,
       start: b.start_date ?? null,
       end: b.end_date ?? null,
       current: !!b.start_date && b.start_date <= today,
       weeks: weekSnaps,
+      trainingFocus: typed.rows.get(b.id)?.training_focus ?? null,
+      blockType: typed.rows.get(b.id)?.block_type ?? null,
+      updatedAt: b.updated_at ?? null,
       typeLine: blockTypeLine(resolveBlockType({ ...(typed.rows.get(b.id) ?? {}), name: b.name }, typed.library), { start: b.start_date, end: b.end_date }),
     });
   });
@@ -228,7 +260,7 @@ export async function loadClientSnapshot(db: Db, clientId: string, opts: { focus
     omittedNote: null,
   };
   if (totalRows > MAX_ROWS_IN_TEXT) snap.omittedNote = `(A long program: ${totalRows} exercise rows. Trained weeks are one line per workout; their logs are in the athlete section.)`;
-  return { snap, meta, client };
+  return { snap, meta, client, draftJob };
 }
 
 /** A library template as the editor sees it (its active blocks), from its v2 payload. */

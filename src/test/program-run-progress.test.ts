@@ -162,7 +162,12 @@ describe("routes never reach the Lovable gateway outside a benchmark", () => {
   it("the generator and the interpret job ask for it", () => {
     const pipeline = readFileSync("src/lib/program-intel/pipeline.server.ts", "utf8");
     expect(pipeline).toContain("openaiOnly: !job.options?.bench");
-    expect(pipeline).toContain("hedgeAfterMs: job.options?.bench ? undefined : HEDGE_AFTER_MS[stepOf(key)]");
+    expect(pipeline).toContain("hedgeAfterMs: job.options?.bench ? undefined :");
+    expect(pipeline).toContain("HEDGE_AFTER_MS[stepOf(key)]");
+    if (pipeline.includes("QUALITY_HEDGE_MS")) expect(pipeline).toContain('task === "repair" || task === "review" ? QUALITY_HEDGE_MS : HEDGE_AFTER_MS[stepOf(key)]');
+    expect(pipeline).toContain("const QUALITY_HEDGE_MS = 90_000;");
+    expect(HEDGE_AFTER_MS.repair).toBe(90_000);
+    expect(HEDGE_AFTER_MS.review).toBe(90_000);
     const jobs = readFileSync("src/lib/program-intel/jobs.server.ts", "utf8");
     expect(jobs).toContain('resolveRoute("interpret", override, { openaiOnly: true })');
   });
@@ -442,5 +447,25 @@ describe("when a call started thinking", () => {
     const state: any = { pending: { strategy: { id: "r", model: "openai:gpt-5.5", at, failed: [] } } };
     await expect(stagedCall(opts(state))).rejects.toBeInstanceOf(WaitingForModel);
     expect(state.pending.strategy.startedAt).toBeGreaterThan(at + 25_000);
+  });
+});
+
+
+describe("background worker freshness", () => {
+  it("withholds an ETA when the worker stops updating and resumes estimating after a fresh update", () => {
+    const at = T0 + 4000;
+    const now = at + 4 * min;
+    const job = strategyJob({ pendingAt: at, updated_at: new Date(at).toISOString() });
+    const stale = runEta(job, now)!;
+    expect(stale.workerDelayed).toBe(true);
+    expect(stale.remainingMs).toBeNull();
+    const fresh = runEta({ ...job, updated_at: new Date(now).toISOString() }, now)!;
+    expect(fresh.workerDelayed).toBe(false);
+    expect(fresh.remainingMs).not.toBeNull();
+  });
+  it("does not claim the model is thinking before a request is submitted", () => {
+    const eta = runEta(strategyJob({ updated_at: new Date(T0 + 4000).toISOString() }), T0 + 5000)!;
+    expect(eta.preparingModel).toBe(true);
+    expect(eta.remainingMs).toBeNull();
   });
 });

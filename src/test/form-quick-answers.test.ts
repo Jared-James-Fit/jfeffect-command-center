@@ -55,8 +55,18 @@ describe("numbers: a tap or the keypad, and a check before it's sent", () => {
     expect(numberIssue(rpe,"10.5")).toContain("10 or less");
     const form=read("src/components/forms/client-form-renderer.tsx");
     expect(form).toContain("data-lift-primary-field");
-    expect(form).toContain("options={RPE_FULL_OPTIONS}");
-    expect(form).toContain("saveAnswer(q,v)");
+    const rpeInput=form.split("\n").find(line=>line.includes('data-lift-primary-field="rpe"')) ?? "";
+    expect(rpeInput).toContain("<input");
+    expect(rpeInput).toContain('inputMode="decimal"');
+    expect(rpeInput).toContain("saveAnswer(rpe,e.target.value");
+    expect(rpeInput).toContain("{defer:true}");
+    expect(rpeInput).toContain("flushSaves(rpe.id)");
+    expect(rpeInput).toContain("aria-invalid={!!rpeIssue}");
+    expect(rpeInput).not.toContain("QuickValueSelect");
+    expect(form).toContain("data-lift-request-row");
+    expect(form).toContain('data-lift-primary-field="weight"');
+    expect(form).toContain('data-lift-primary-field="rpe"');
+    expect(form).not.toContain("Tap to add video or details");
   });
 
   it("labels big quick numbers the way they're read", () => {
@@ -99,7 +109,12 @@ describe("choices are buttons a thumb can't miss", () => {
     expect(form).toContain("onChange={(v, typed) => saveAnswer(q, v, { defer: typed })}");
     expect(form).toContain("await flushSaves();\n    await submitSubmission(submission.id);");
     // follow-up questions follow what's on screen
-    expect(form).toContain("const shownQuestions = questions.filter((q) => shouldShowQuestion(q, liveAnswers));");
+    expect(form).toContain("const shownQuestions = questions.filter((q) => !legacyView?.hidden.has(q.id) && shouldShowQuestion(q, liveAnswers));");
+    expect(form).toContain("const visible = questions.filter((q) => !legacyView?.hidden.has(q.id) && shouldShowQuestion(q, liveAnswers));");
+    expect(form).toContain("legacyView?.titles.get(item.id) ?? item.title");
+    expect(form).toContain("visibleFinalPrepItems(group.items,revealedLiftIds,rowHasData)");
+    expect(form).toContain("data-add-prep-lift");
+    expect(form).toContain('data-lift-primary-field="reps"');
   });
 
   it("the coach sets quick answers and a number's range in the form builder", () => {

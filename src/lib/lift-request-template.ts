@@ -2,10 +2,14 @@ import type { NfQuestion, NfQuestionType } from "@/lib/native-forms";
 
 export const LIFT_REQUEST_CATEGORY = "Powerlifting & Competitions";
 export const LIFT_REQUEST_GUIDANCE = "Include the video, weight and RPE for each.\n\nTry to fill out as much as you can. You can submit an incomplete form and come back to finish it anytime.";
-export const FINAL_PREP_INSTRUCTIONS = "Please share your 3 heaviest completed lifts from this prep and your last warm-up before your heaviest lift.\n\n" + LIFT_REQUEST_GUIDANCE;
+const PREVIOUS_FINAL_PREP_INSTRUCTIONS = "Please share your 3 heaviest completed lifts from this prep and your last warm-up before your heaviest lift.\n\n" + LIFT_REQUEST_GUIDANCE;
+const NINE_LIFT_INSTRUCTIONS = "Share your 3 heaviest completed lifts for each exercise from this prep, in any order. Add weight, RPE and video where possible. Fill in as much as you can.";
+const PREVIOUS_HEAVY_SET_INSTRUCTIONS = "Share at least one recent heavy set for each lift if possible. Singles and rep sets are welcome. Add more if you think they’ll give me a better idea of how you lift. Include weight, reps, RPE and video where possible.";
+export const FINAL_PREP_INSTRUCTIONS = "Share at least one recent heavy set for each lift from your current prep, if possible. Singles and rep sets are welcome. Add more if you think they’ll give me a better idea of how you’re lifting. Include weight, reps, RPE and video where possible.";
+export const FINAL_PREP_MAX_PER_EXERCISE = 12;
 const LEGACY_FINAL_PREP_INSTRUCTIONS = "Share your three heaviest successfully completed lifts from this competition prep, ranked by weight (not RPE), for each exercise. Choose three separate lifts and include the final warm-up before your heaviest lift. This helps your coach review technique, strength and potential competition attempts.";
 export const LIFT_REQUEST_TEMPLATES = {
-  final: { title: "Final Prep Lift Review", instructions: FINAL_PREP_INSTRUCTIONS, items: ["Heaviest lift", "2nd heaviest lift", "3rd heaviest lift", "Final warm-up before heaviest lift"] },
+  final: { title: "Final Prep Lift Review", instructions: FINAL_PREP_INSTRUCTIONS, items: ["Lift 1"] },
   attempts: { title: "Attempt Selection", instructions: "Share recent heavy singles and warm-up footage to help your coach plan your competition attempts. Use lifts you have already performed; do not attempt new weights just for this request.", items: ["Final warm-up before heavy single", "Most recent heavy single", "Heaviest successful single", "Opener practice"] },
   technique: { title: "Technique Review", instructions: "Share footage of the requested sets so your coach can review your technique. Use the sets you have already performed.", items: ["Heavy lift", "Working set", "Back-off set"] },
   post: { title: "Post-Meet Lift Review", instructions: "Share your actual competition attempts and final warm-up for each lift. Include missed attempts and note whether each attempt was successful.", items: ["Final warm-up before first attempt", "First attempt", "Second attempt", "Third attempt"] },
@@ -15,7 +19,10 @@ export type LiftRequestTemplate = keyof typeof LIFT_REQUEST_TEMPLATES;
 /** Preserve custom coach instructions; replace only the exact legacy default. */
 export function liftRequestInstructions(description?:string|null):string {
   const text=description?.trim()??"";
-  if(text===LEGACY_FINAL_PREP_INSTRUCTIONS)return FINAL_PREP_INSTRUCTIONS;
+  if(text===LEGACY_FINAL_PREP_INSTRUCTIONS)return PREVIOUS_FINAL_PREP_INSTRUCTIONS;
+  if(text==="Add your recent heavy sets from this prep for each exercise. Singles and rep sets are welcome. Include weight, reps, RPE and video where possible. Add as many as you can.")return FINAL_PREP_INSTRUCTIONS;
+  if(text===PREVIOUS_HEAVY_SET_INSTRUCTIONS)return FINAL_PREP_INSTRUCTIONS;
+  if(text===FINAL_PREP_INSTRUCTIONS||text===NINE_LIFT_INSTRUCTIONS)return text;
   if(text.includes(LIFT_REQUEST_GUIDANCE))return text;
   return [text,LIFT_REQUEST_GUIDANCE].filter(Boolean).join("\n\n");
 }
@@ -60,6 +67,7 @@ export function makeLiftDraft(template: LiftRequestTemplate, id: () => string = 
 /** A request can also be shared with an athlete who trains elsewhere. No account or private link is included in this text. */
 export function liftRequestShareText(draft:LiftRequestDraft):string {
   const error=validateLiftDraft(draft);if(error)throw new Error(error);
+  if(isExpandableFinalPrepDraft(draft)) return [draft.title.trim(),draft.instructions.trim(),"Squat · Bench Press · Deadlift","You can add up to 12 sets per exercise. Footage from another coach or training app is fine. Send what you have now and add more later. No need to record or perform new lifts."].join("\n\n");
   return [draft.title.trim(),draft.instructions.trim(),...draft.groups.filter(g=>g.items.length).map(g=>g.exercise.trim()+":\n"+g.items.map(i=>"- "+i.title.trim()+[liftRequestHint(i.title),i.instructions.trim()].filter(Boolean).map(h=>"\n  "+h).join("")).join("\n")),"For each lift, send me the video if available, weight (kg or lb), reps, RPE if known, date and any useful notes. Footage from any training app, your camera roll or another coach is fine. Send whatever you have now and add the rest later. No need to record or perform new lifts."].filter(Boolean).join("\n\n");
 }
 export function liftRequestCount(draft: LiftRequestDraft): number {
@@ -74,6 +82,23 @@ export function validateLiftDraft(draft: LiftRequestDraft): string | null {
   const ids = draft.groups.flatMap(g => g.items.map(i => i.id));
   if (new Set(ids).size !== ids.length) return "Each lift must have its own identity.";
   return null;
+}
+/** Only the untouched default is expandable. Explicit coach customization stays fixed. */
+export function isExpandableFinalPrepDraft(draft: LiftRequestDraft): boolean {
+  return draft.title.trim() === LIFT_REQUEST_TEMPLATES.final.title &&
+    draft.instructions.trim() === FINAL_PREP_INSTRUCTIONS &&
+    draft.groups.length === 3 &&
+    ["Squat","Bench Press","Deadlift"].every(exercise => draft.groups.some(g =>
+      g.exercise.trim() === exercise && g.items.length === 1 &&
+      g.items[0].title.trim() === "Lift 1" && !g.items[0].instructions.trim()));
+}
+/** Allocate private native-form slots once, when the coach creates the form.
+ * The athlete reveals rows locally; no permission to edit shared form definitions is needed. */
+export function materializeExpandableFinalPrep(draft: LiftRequestDraft, id: () => string = newId): LiftRequestDraft {
+  if (!isExpandableFinalPrepDraft(draft)) return draft;
+  return { ...draft, groups: draft.groups.map(g=>({ ...g, items: [
+    ...g.items, ...Array.from({length: FINAL_PREP_MAX_PER_EXERCISE-1},(_,i)=>({id:id(),title:"Lift "+(i+2),instructions:""})),
+  ] })) };
 }
 type QuestionDraft = Omit<NfQuestion, "id" | "form_id" | "archived_at">;
 /** Stable grouping metadata; all fields optional. Use the existing native form records and private media pipeline. */
@@ -115,4 +140,47 @@ export function groupLiftQuestions(questions:NfQuestion[]) {
     i.questions.push(q);
   }
   return [...groups.values()];
+}
+
+/** Standard final-prep presentation. Preserve every original question, answer and media
+ * identity. Existing fixed templates remain readable even before spare slots are provisioned. */
+export function finalPrepView(
+  form: { title: string; description?: string | null; settings?: Record<string, unknown> | null },
+  questions: NfQuestion[],
+) {
+  if (form.settings?.lift_request !== true || form.title !== LIFT_REQUEST_TEMPLATES.final.title) return null;
+  const description = form.description?.trim();
+  const expandable = form.settings?.dynamic_final_prep === true;
+  if (!expandable && description !== PREVIOUS_FINAL_PREP_INSTRUCTIONS && description !== LEGACY_FINAL_PREP_INSTRUCTIONS && description !== NINE_LIFT_INSTRUCTIONS) return null;
+  const groups = groupLiftQuestions(questions);
+  const exercises = ["Squat", "Bench Press", "Deadlift"];
+  const current = ["Heaviest lift", "2nd heaviest lift", "3rd heaviest lift", "Final warm-up before heaviest lift"];
+  const older = ["1st heaviest of prep", "2nd heaviest of prep", "3rd heaviest of prep", "Last warm-up"];
+  if (groups.length !== exercises.length || questions.some(q => !liftQuestionMeta(q) || q.required ||
+      (q.question_type === "info" && q.help_text?.trim()) ||
+      q.conditional_logic?.show_if?.length || q.conditional_logic?.hide_if?.length)) return null;
+  const hidden = new Set<string>();
+  const titles = new Map<string, string>();
+  for (const exercise of exercises) {
+    const group = groups.find(g => g.exercise === exercise);
+    if (!group) return null;
+    const schema = [current, older].find(set => set.every(title => group.items.some(i => i.title === title)));
+    const numbers: number[] = [];
+    for (const item of group.items) {
+      const index = schema?.indexOf(item.title) ?? -1;
+      if (index === 3) { item.questions.forEach(q => hidden.add(q.id)); continue; }
+      const number = index >= 0 ? index+1 : Number(/^Lift (\d+)$/.exec(item.title)?.[1]);
+      if (!Number.isInteger(number) || number < 1 || number > FINAL_PREP_MAX_PER_EXERCISE || numbers.includes(number)) return null;
+      numbers.push(number);
+      titles.set(item.id, "Lift " + number);
+    }
+    const expected = expandable ? FINAL_PREP_MAX_PER_EXERCISE : 3;
+    if (numbers.length !== expected || numbers.some(n=>n>expected)) return null;
+  }
+  return { hidden, titles, instructions: FINAL_PREP_INSTRUCTIONS };
+}
+
+/** Show the first slot, user-requested slots, and any saved/in-progress slots (even with gaps). */
+export function visibleFinalPrepItems<T extends { id: string }>(items: T[], revealed: ReadonlySet<string>, hasData: (item: T) => boolean): T[] {
+  return items.filter((item,index)=>index===0 || revealed.has(item.id) || hasData(item));
 }

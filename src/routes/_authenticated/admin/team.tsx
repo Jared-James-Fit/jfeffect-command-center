@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useMemo, Suspense } from "react";
+import { useCallback, useMemo, Suspense } from "react";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { PageHeader } from "@/components/app-shell";
 import { cn } from "@/lib/utils";
@@ -24,9 +24,9 @@ const LAST_TAB_KEY = "jf-admin-team-last-tab";
 const isTab = (v: unknown): v is TabKey => typeof v === "string" && TABS.some((t) => t.value === v);
 
 export const Route = createFileRoute("/_authenticated/admin/team")({
-  validateSearch: (raw: Record<string, unknown>): { tab: TabKey } => {
+  validateSearch: (raw: Record<string, unknown>): { tab: TabKey; addCoach?: boolean } => {
     const t = raw?.tab;
-    if (isTab(t)) return { tab: t };
+    if (isTab(t)) return { tab: t, ...(t === "people" && raw.addCoach === true ? { addCoach: true } : {}) };
     if (typeof t === "undefined" && typeof window !== "undefined") {
       try { const s = window.localStorage.getItem(LAST_TAB_KEY); if (isTab(s)) return { tab: s }; } catch {}
     }
@@ -36,10 +36,11 @@ export const Route = createFileRoute("/_authenticated/admin/team")({
 });
 
 function TeamWorkspace() {
-  const { tab } = Route.useSearch();
+  const { tab, addCoach } = Route.useSearch();
   const navigate = useNavigate();
   useMemo(() => { try { window.localStorage.setItem(LAST_TAB_KEY, tab); } catch {} }, [tab]);
-  const setTab = (n: TabKey) => navigate({ to: "/admin/team", search: { tab: n } as any });
+  const setTab = (n: TabKey) => navigate({ to: "/admin/team", search: { tab: n } });
+  const clearAddCoach = useCallback(() => { void navigate({ to: "/admin/team", search: { tab: "people" }, replace: true }); }, [navigate]);
   return (
     <>
       <PageHeader title="Team" subtitle="Coaches and staff access." />
@@ -57,7 +58,7 @@ function TeamWorkspace() {
       </div>
       <div>
         <Suspense fallback={<TabFallback />}>
-          {tab === "people" && <CoachesPage embedded />}
+          {tab === "people" && <CoachesPage embedded openAddCoach={addCoach} onAddCoachHandled={clearAddCoach} />}
           {tab === "staff-media" && <StaffPage embedded />}
         </Suspense>
       </div>

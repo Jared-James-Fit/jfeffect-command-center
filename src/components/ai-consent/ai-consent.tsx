@@ -416,6 +416,27 @@ export function AiConsentOnce({ use, className }: { use: string; className?: str
   return <AiConsentInline use={use} className={className} onAllowed={() => setAnswered(true)} onNo={() => setAnswered(false)} />;
 }
 
+/* ---------- Home: catch existing accounts before coach-side AI is needed ---------- */
+
+/** A non-blocking, account-owned decision on Home for clients who have never
+ * answered (or whose permission needs updating). Unlike the one-time check-in
+ * hint, an unanswered choice remains available until explicitly answered.
+ * Existing yes/no decisions and staff/preview sessions never see this card.
+ */
+export function AiConsentHomeCard() {
+  const { unanswered } = useMyAiConsent();
+  if (!unanswered) return null;
+  return (
+    <section className="space-y-2 rounded-xl border border-border bg-card p-3" data-ai-consent-home aria-label="Optional AI processing">
+      <p className="text-sm font-semibold text-foreground">AI features · optional</p>
+      <p className="text-[13px] leading-snug text-muted-foreground">
+        Allow AI to help with coaching drafts, training, nutrition, imports and voice notes. This can include your training logs, check-ins and health notes. Your app and coaching still work if you don't allow it.
+      </p>
+      <AiConsentInline use="supports these features" via="OpenAI and Google (Gemini)" />
+    </section>
+  );
+}
+
 /* ---------- Account → Privacy & data ---------- */
 
 export function AiConsentPanel() {

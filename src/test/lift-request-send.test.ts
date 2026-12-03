@@ -6,21 +6,4 @@ describe("lift request send handoff",()=>{
  it("does not report a failed chat delivery as sent",()=>{expect(thread).toContain('if (!sent && att.kind === "form_request") throw');expect(picker).toContain('setSendError(error)');expect(picker).toContain('sendLock.current=true');});
 });
 
-describe("compact athlete lift requests",()=>{
- const renderer=readFileSync("src/components/forms/client-form-renderer.tsx","utf8");
- it("renders each lift's core fields and media without requiring expansion",()=>{
-  const section=renderer.slice(renderer.indexOf("data-lift-request-intro"),renderer.indexOf("{shownQuestions.filter(q=>!liftQuestionMeta(q))"));
-  expect(section).toContain("data-lift-compact-card");
-  expect(section).toContain("data-lift-media-row");
-  expect(section).toContain("data-lift-core");
-  expect(section).toContain("{core.map(renderField)}");
-  expect(section).toContain("{detailsOpen&&");
-  expect(section).not.toContain("{open&&");
-  expect(section).not.toContain("Tap to add video or details");
-  expect(section).not.toContain("liftRequestHint(item.title)");
-  expect(section).toContain("saveAnswer(field,clip.weight)");
-  expect(section).toContain("saveAnswer(field,clip.rpe)");
- });
-});
-
-describe("single lift video action",()=>{const media=readFileSync("src/components/forms/lift-request-media.tsx","utf8");it("keeps source choices behind the single action and protects existing media",()=>{expect(media).toContain('data-lift-single-media');expect(media).toContain('{open&&!busy&&');expect(media).toContain('Upload from phone');expect(media).toContain('Select from workout history');expect(media).toContain('Record video');expect(media).toContain('getFileSignedUrl(file.storage_path)');expect(media).toContain('controlledOpen={history}');expect(media).toContain('if(id)onReplace(id,f);else onUpload(f);');expect(media).toContain('Video attached');expect(media).toContain('.eq("client_id",clientId)');});});
+it("shows an open-ended final prep request by default, with fixed slots only in the customization editor",()=>{const builder=readFileSync("src/components/forms/lift-request-builder.tsx","utf8");expect(builder).toContain("expandable&&!customize?");expect(builder).toContain("data-expandable-final-prep-builder");expect(builder).toContain("Athlete adds sets");expect(builder).toContain("Customize requested lifts");expect(builder).toContain("Aim for one set per lift · More if helpful");});

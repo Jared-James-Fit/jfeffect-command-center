@@ -21,6 +21,13 @@ export const NF_QUESTION_TYPES = [
   "ranking",
   "checklist",
   "info",
+  "time",
+  "slider",
+  "image",
+  "exercise",
+  "sets",
+  "signature",
+  "acknowledgement",
 ] as const;
 export type NfQuestionType = (typeof NF_QUESTION_TYPES)[number];
 
@@ -39,10 +46,17 @@ export const NF_QUESTION_TYPE_LABEL: Record<NfQuestionType, string> = {
   ranking: "Ranking (put in order)",
   checklist: "Checklist (Ready · Still need · N/A)",
   info: "Heading / info text",
+  time: "Time",
+  slider: "Slider (scale)",
+  image: "Photos (camera or library)",
+  exercise: "Exercise (from the library)",
+  sets: "Sets table (weight · reps · RPE)",
+  signature: "Signature",
+  acknowledgement: "Acknowledgement (I agree)",
 };
 
 /** Answered with a list (value_json), not words or a number. */
-export const NF_JSON_TYPES: ReadonlySet<NfQuestionType> = new Set(["multi_choice", "competitions", "ranking", "checklist"]);
+export const NF_JSON_TYPES: ReadonlySet<NfQuestionType> = new Set(["multi_choice", "competitions", "ranking", "checklist", "sets", "signature", "acknowledgement"]);
 
 export type NfRecurrence = "none" | "weekly" | "biweekly" | "monthly";
 export type NfSubmissionStatus = "in_progress" | "submitted" | "pending_review" | "reviewed";
@@ -199,14 +213,15 @@ export async function upsertForm(input: Partial<NfForm> & { id?: string }) {
 
 /** Materialize a customized lift request only after the coach finishes the builder. */
 export async function createLiftRequestDraft(draft: import("@/lib/lift-request-template").LiftRequestDraft) {
-  const { liftRequestQuestions, LIFT_REQUEST_CATEGORY } = await import("@/lib/lift-request-template");
-  const questions = liftRequestQuestions(draft);
+  const { liftRequestQuestions, LIFT_REQUEST_CATEGORY, isExpandableFinalPrepDraft, materializeExpandableFinalPrep } = await import("@/lib/lift-request-template");
+  const expandable = isExpandableFinalPrepDraft(draft);
+  const questions = liftRequestQuestions(materializeExpandableFinalPrep(draft));
   const id = await upsertForm({
     title: draft.title.trim(),
     description: draft.instructions.trim() || null,
     form_type: "check_in", recurrence: "none", active: false, kind: "native", open_style: "embed",
     visibility: "selected", category: LIFT_REQUEST_CATEGORY, allow_updates: true,
-    button_label: "Submit available lifts", requires_client_identity: true, settings: { lift_request: true },
+    button_label: "Submit available lifts", requires_client_identity: true, settings: { lift_request: true, ...(expandable ? { dynamic_final_prep: true } : {}) },
   });
   const { error } = await db.from("nf_questions").insert(questions.map(q=>({...q,form_id:id})));
   if (error) {

@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Switch } from "@/components/ui/switch";
 import { WorkoutCameraLevel } from "@/components/camera/workout-camera-level";
 import { readCameraTools, saveCameraTools, type CameraToolPreferences } from "@/lib/camera/workout-camera-preferences";
-import { motionPermissionRequest, requestWorkoutLevelPermission } from "@/lib/camera/workout-level-permission";
+import { motionPermissionRequest, requestWorkoutLevelPermission, watchWorkoutLevelGesture } from "@/lib/camera/workout-level-permission";
 import { micRefused } from "@/lib/video-mic";
 import { cn } from "@/lib/utils";
 import { pickerAudience, type CommunityAuthor, type CommunityVisibility } from "@/lib/community";
@@ -1335,6 +1335,10 @@ export function ShareStudio({
   useEffect(() => {
     if (!shooting || recorder.recording || count != null || status !== "live") setCameraSettingsOpen(false);
   }, [shooting, recorder.recording, count, status]);
+  useEffect(() => {
+    if (!screenEl || !shooting || status !== "live" || recorder.recording || count != null || !cameraTools.level || motionSeen) return;
+    return watchWorkoutLevelGesture(screenEl);
+  }, [screenEl, shooting, status, recorder.recording, count, cameraTools.level, motionSeen]);
   // how to film, the first time (until the first clip); its line is kept on a short screen, where the controls sit
   // under the camera, so a filter coming on (no filming on a card) never moves the picture
   const holdUnseen = !!hints.data && !hints.data.includes("hold_to_film");

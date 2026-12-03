@@ -38,6 +38,7 @@ export function mergeProposal(current: EditChange[], reply: Pick<EditReply, "cha
 /** A fingerprint of the program as read: any edit, log or new lock since changes it. */
 export function snapshotFingerprint(snap: ProgramSnapshot): string {
   const parts: string[] = [snap.kind, String(snap.revision ?? ""), snap.trainingDays.join(",")];
+  for (const b of snap.blocks) parts.push(JSON.stringify([b.id,b.name,b.trainingFocus??null,b.blockType??null]));
   for (const b of snap.blocks)
     for (const w of b.weeks)
       for (const d of w.days) {

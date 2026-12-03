@@ -28,7 +28,7 @@ import {
 export const Route = createFileRoute("/_authenticated/admin/archives")({
   component: ArchivesPage,
   errorComponent: ({ error }) => (
-    <div className="p-8 text-sm text-destructive">Couldn't load archives: {error.message}</div>
+    <div className="p-8 text-sm text-destructive">Couldn't load archives: {error instanceof Error ? error.message : String(error)}</div>
   ),
   notFoundComponent: () => <div className="p-8">Not found.</div>,
 });

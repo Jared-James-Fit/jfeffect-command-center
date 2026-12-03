@@ -49,7 +49,7 @@ import { videoBudget, videoLimit } from "@/lib/video-edit/limits";
 import { videoErrorMessage } from "@/lib/video-edit/pipeline";
 import { measuredUplink, uploadLiftFileToStorage } from "@/lib/lift-video-storage-upload";
 import { verifyVideoUploadFn } from "@/lib/video-verify.functions";
-import { captureVideoPoster } from "@/lib/video-poster";
+import { captureVideoPoster, workoutPosterTime } from "@/lib/video-poster";
 import { chatUrlCache } from "@/hooks/use-chat-signed-urls";
 import { keepChatVideo } from "@/lib/chat-video-store";
 import { setTitle, setVideoFileKey, setVideoStem, setWord } from "@/lib/set-videos/label";
@@ -80,7 +80,7 @@ import {
 } from "@/lib/set-videos/jobs";
 import { linkFilmed } from "@/lib/set-videos/phone-copy";
 import { clipMicNote } from "@/lib/video-mic";
-import { liftTransferNote } from "@/lib/video-edit/lift-note";
+import { liftNoteFor, liftTransferNote } from "@/lib/video-edit/lift-note";
 import {
   outboxDelete,
   outboxForUser,
@@ -656,11 +656,11 @@ async function prepareClip(id: string): Promise<Prepared | null> {
     const plan = planVideo(picked.info, picked.trim, CONTEXT, { canEncode: picked.canEncode });
     if (plan.mode === "reject") throw new SetVideoRefused(plan.reason);
     const weight = plan.mode === "transcode" ? 0.45 : plan.mode === "copy" ? 0.08 : 0.02;
-    // the poster (the first moment of what goes) is made and sent alongside, never waited on long
+    // The poster is made inside the selected lift (or the middle of the clip), alongside the upload.
     const posterPath = `${setVideoStem(job.clientId, id)}-poster.jpg`;
     posterSends.set(
       id,
-      captureVideoPoster(picked.file, { at: picked.trim?.start ?? null }).then(
+      captureVideoPoster(picked.file, { at: workoutPosterTime(picked.info.duration, picked.trim, liftNoteFor(picked.file)?.win), exact: true }).then(
         async (poster) => {
           if (!poster) return;
           chatUrlCache.seed(posterPath, URL.createObjectURL(poster.blob));

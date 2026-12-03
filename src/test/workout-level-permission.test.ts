@@ -34,6 +34,19 @@ describe("automatic workout camera level", () => {
     expect(await requestWorkoutLevelPermission(true)).toBe("granted");
   });
 
+  it("does not cache a missing gesture as a denial, and recovers on the next activation", async () => {
+    const requestPermission = vi.fn().mockResolvedValue("granted");
+    vi.stubGlobal("DeviceMotionEvent", { requestPermission });
+    const activation = { isActive: false };
+    vi.stubGlobal("navigator", { userActivation: activation });
+    const { requestWorkoutLevelPermission } = await import("@/lib/camera/workout-level-permission");
+    expect(await requestWorkoutLevelPermission()).toBe("unavailable");
+    expect(requestPermission).not.toHaveBeenCalled();
+    activation.isActive = true;
+    expect(await requestWorkoutLevelPermission()).toBe("granted");
+    expect(requestPermission).toHaveBeenCalledTimes(1);
+  });
+
   it("does not require motion permission on unsupported browsers", async () => {
     vi.stubGlobal("DeviceMotionEvent", undefined);
     const { requestWorkoutLevelPermission } = await import("@/lib/camera/workout-level-permission");
@@ -42,7 +55,7 @@ describe("automatic workout camera level", () => {
 
   it("primes motion before lazy camera loading", () => {
     const cell = readFileSync("src/components/workout-day/set-video-cell.tsx", "utf8");
-    expect(cell).toContain("primeCamera();\n    primeWorkoutLevel(user?.id);");
+    expect(cell).toContain("primeWorkoutLevel(user?.id);\n    primeCamera();");
     const level = readFileSync("src/components/camera/workout-camera-level.tsx", "utf8");
     expect(level).toContain("if (!reading) return null;");
   });

@@ -19,6 +19,7 @@ import { EQUIPMENT_ITEMS, EQUIPMENT_LABEL } from "@/lib/program-intel/equipment"
 import type { GeneratorIntel } from "@/lib/program-intel/intelligence";
 import { blockStructure, horizonFor, setupHorizon, type Conflict, type ExerciseRef, type GenerationSetup, type Redistribution, type SetupField, type Why } from "@/lib/program-intel/recommend";
 import { DEFAULT_PROGRAM_WEEKS, MAX_PROGRAM_WEEKS, type DurationMode } from "@/lib/program-intel/horizon";
+import { MAX_PROGRAM_DIRECTION_CHARS } from "@/lib/program-intel/direction-limits";
 import { BRAIN_LABEL, BRAINS, HYPERTROPHY_BRAINS, STRENGTH_BRAINS, type Brain, type EquipmentItem, type EquipmentProfile } from "@/lib/program-intel/types";
 import { SectionTitle } from "./overview";
 
@@ -138,7 +139,7 @@ function CardioRow({ setup, recommended, why, edited, onChange }: { setup: Gener
     <Row label="Cardio" value={value} why={why} edited={edited} testId="gen-cardio">
       {recommended?.source === "plan" ? (
         <p className="text-[12px] text-muted-foreground">
-          This is their cardio plan: the app adds the after-lifting session to every workout and the program leaves time for it. Change it in their cardio targets or nutrition plan.
+          This is their cardio plan: the app adds the after-lifting session separately; it does not count toward workout duration. Change it in their cardio targets or nutrition plan.
         </p>
       ) : recommended?.source === "proposed" ? (
         <div className="space-y-2">
@@ -218,7 +219,7 @@ export function SetupCard({
         </div>
       )}
       <DurationRow intel={intel} setup={setup} edited={edited} onChange={onChange} onSaveGoal={onSaveGoal} />
-      <Row label="Session length" value={`${setup.sessionMinutes ?? "—"} min${setup.maxSessionMinutes ? ` (max ${setup.maxSessionMinutes})` : ""}`} why={why.sessionMinutes} edited={edited.has("sessionMinutes") || edited.has("maxSessionMinutes")}>
+      <Row label="Workout duration" value={`${setup.sessionMinutes ?? "—"} min${setup.maxSessionMinutes ? ` (max ${setup.maxSessionMinutes})` : ""}`} why={why.sessionMinutes} edited={edited.has("sessionMinutes") || edited.has("maxSessionMinutes")}>
         <div className="grid grid-cols-2 gap-2">
           <div>
             <Label className="text-[11px]">Target minutes</Label>
@@ -238,7 +239,8 @@ export function SetupCard({
         <Chips values={setup.priorities} onChange={(v) => onChange("priorities", v)} placeholder="A lift or muscle" suggestions={liftsAndMuscles} />
       </Row>
       <Row label="Equipment" value={setup.equipment.location ?? (setup.equipment.items.length ? "On file" : "Not on file")} why={why.equipment} edited={edited.has("equipment")}>
-        <p className="text-[12px]">{setup.equipment.items.map((i) => EQUIPMENT_LABEL[i]).join(", ") || "Nothing on file: nothing is ruled out."}</p>
+        <p className="text-[12px]">{setup.equipment.items.map((i) => EQUIPMENT_LABEL[i]).join(", ") || (setup.equipment.confidence === "unknown" ? "Nothing on file: confirm available equipment." : "Bodyweight / no shared equipment.")}</p>
+        {intel.ctx.equipment.evidence.length > 0 && intel.ctx.equipment.location === "Multiple locations" && <ul className="mt-1 list-disc pl-4 text-[11px] text-muted-foreground">{intel.ctx.equipment.evidence.map((line) => <li key={line}>{line}</li>)}</ul>}
         {intel.ctx.equipment.constraints.length > 0 && <ul className="mt-1 list-disc pl-4 text-[11px] text-muted-foreground">{intel.ctx.equipment.constraints.map((c) => <li key={c}>{c}</li>)}</ul>}
         <Button type="button" size="sm" variant="outline" className="mt-2 h-9" onClick={onEditEquipment}>Edit and confirm equipment</Button>
       </Row>
@@ -305,13 +307,13 @@ export function ProgramNotesCard({ intel, value, edited, onChange }: { intel: Ge
         It follows each note and says how it used it.
       </p>
       {setupSaid && <p className="rounded-lg bg-muted px-2.5 py-1.5 text-[12px]"><span className="font-semibold">They said at setup:</span> "{setupSaid}"</p>}
-      <Textarea value={value} onChange={(e) => onChange(e.target.value)} rows={4} maxLength={2000} className="text-[13px]" placeholder="e.g. Upper / lower with a glute day. She's nervous about barbells: start on machines and teach the squat with a goblet squat." aria-label="Notes & ideas for this program" />
+      <Textarea value={value} onChange={(e) => onChange(e.target.value)} rows={4} maxLength={MAX_PROGRAM_DIRECTION_CHARS} className="text-[13px]" placeholder="e.g. Upper / lower with a glute day. She's nervous about barbells: start on machines and teach the squat with a goblet squat." aria-label="Notes & ideas for this program" />
       <div className="flex flex-wrap gap-1.5">
         {NOTE_IDEAS.filter((idea) => !value.toLowerCase().includes(idea.toLowerCase())).map((idea) => (
           <button key={idea} type="button" onClick={() => add(idea)} className="min-h-8 rounded-full bg-secondary px-2.5 text-[11px] font-semibold text-foreground">+ {idea}</button>
         ))}
       </div>
-      <div className="text-right text-[10px] text-muted-foreground">{value.length} / 2000</div>
+      <div className="text-right text-[10px] text-muted-foreground">{value.length} / {MAX_PROGRAM_DIRECTION_CHARS}</div>
     </Card>
   );
 }

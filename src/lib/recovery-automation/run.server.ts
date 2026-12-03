@@ -359,6 +359,20 @@ async function processReply(admin: any, item: Item, mode: string): Promise<TickR
     .maybeSingle();
   if (!kept) return { id: item.id, outcome: "taken away" };
   await event(admin, item, "drafted", { risk, reasons, model: draft.model });
+  // A meaningful linked report after an applied edit can start a separate,
+  // coach-reviewed program reassessment. Messaging remains independent.
+  if (item.source_id && risk !== "urgent") {
+    try {
+      const { queueRecoveryReassessment } = await import("@/lib/program-ai/recovery-reassessment.server");
+      const editId = await queueRecoveryReassessment(admin, {
+        clientId: client.id, coachId: item.coach_user_id, feedbackId: item.source_id,
+        mode, focus, history: all, today,
+      });
+      if (editId) await event(admin, item, "program_reassessment_queued", { edit_id: editId });
+    } catch (e: any) {
+      console.error("[recovery-automation] program reassessment not queued", e?.message);
+    }
+  }
   if (route === "send") return sendAutomatically(admin, next, draft.message);
   if (route === "draft") {
     if (!(await finish(admin, next, "draft"))) return { id: item.id, outcome: "taken away" };

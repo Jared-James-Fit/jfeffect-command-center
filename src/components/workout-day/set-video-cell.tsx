@@ -396,8 +396,8 @@ export function SetVideoCell(props: SetVideoCellProps) {
     if (!canAdd) return;
     if (!canFilmInApp()) return openPicker();
     // the camera asked for in this tap, so a camera already allowed opens without asking again (camera-prime.ts)
-    primeCamera();
     primeWorkoutLevel(user?.id);
+    primeCamera();
     void loadFlow().catch(() => {});
     void import("@/lib/video-edit/pick").then((m) => m.preloadVideoEngine()).catch(() => {});
     // a sheet over the workout would hold the camera's taps (a modal), so it closes first

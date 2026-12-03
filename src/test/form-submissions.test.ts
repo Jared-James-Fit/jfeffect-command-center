@@ -101,7 +101,7 @@ describe("the Forms page", () => {
   it("opens on Forms, with operational views under More", () => {
     expect(DEFAULT_TAB).toBe("builder");
     const main = TABS.filter((t) => !("hidden" in t) && !("more" in t)).map((t) => t.label);
-    expect(main).toEqual(["Forms"]);
+    expect(main).toEqual(["Forms", "Agreements"]);
     expect(isMoreTab("reviews")).toBe(true);
     expect(isMoreTab("submissions")).toBe(true);
     expect(isMoreTab("agreements")).toBe(true);

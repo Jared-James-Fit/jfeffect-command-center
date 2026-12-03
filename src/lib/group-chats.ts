@@ -35,7 +35,7 @@ export type GroupAttachment = {
   storage_path?: string;
   duration?: number;
   peaks?: number[];
-  kind?: "sound" | "gif" | "sticker" | "payment_request" | "form_request" | "signature_request" | "recipe_share" | "community_post";
+  kind?: "sound" | "gif" | "sticker" | "payment_request" | "form_request" | "signature_request" | "recipe_share" | "community_post" | "checkin_request";
   fallback_emoji?: string;
   post_id?: string;
   reply?: boolean;
@@ -56,6 +56,10 @@ export type GroupAttachment = {
   agreement_client_map?: { client_id: string; agreement_id: string }[];
   request_title?: string;
   request_note?: string;
+  client_id?: string;
+  checkin_submission_id?: string;
+  checkin_task_type?: import("@/lib/messenger-checkins.functions").MessengerCheckinTaskType;
+  source_message_id?: string;
 };
 
 export type GroupMessage = {

@@ -11,7 +11,8 @@
  *   4. nothing on file (unknown: nothing is ruled out, and it's flagged).
  * Conflicts between those sources are named, never silently resolved.
  */
-import type { EquipmentItem, EquipmentProfile, IntelRecords, RawExercise } from "./types";
+import type { EquipmentItem, EquipmentProfile, IntelRecords, RawExercise, RawGoals } from "./types";
+import { REAL_EQUIPMENT_ITEMS } from "@/lib/client-goals/equipment-flow";
 
 export const EQUIPMENT_LABEL: Record<EquipmentItem, string> = {
   barbell: "Barbell",
@@ -71,12 +72,37 @@ const GOALS_MAP: Array<[RegExp, EquipmentItem[]]> = [
 export function itemsFromGoals(list: string[] | null | undefined): { items: EquipmentItem[]; unsure: boolean } {
   const out = new Set<EquipmentItem>();
   let unsure = false;
-  for (const raw of list ?? []) {
+  const values = list?.includes("All of it") ? [...list, ...REAL_EQUIPMENT_ITEMS] : list ?? [];
+  for (const raw of values) {
     const t = String(raw).trim();
     if (/not sure/i.test(t)) unsure = true;
+    if (/^adjustable bench$/i.test(t)) { out.add("adjustable_bench"); out.add("bench"); }
+    if (/^belt squat$/i.test(t)) out.add("belt_squat");
+    if (/^dip station$/i.test(t)) out.add("dip_station");
     for (const [re, items] of GOALS_MAP) if (re.test(t)) items.forEach((i) => out.add(i));
   }
   return { items: [...out], unsure };
+}
+
+/** Read the same equipment fields as the onboarding form. For multiple locations,
+ * use only shared equipment until the coach confirms a specific location.
+ * A deliberately empty bodyweight setup is known, not missing. */
+export function goalsEquipment(goals: RawGoals | null | undefined) {
+  const parse = (values: string[]) => {
+    const parsed = itemsFromGoals(values);
+    return { ...parsed, known: parsed.items.length > 0 || values.some(v => /^(bodyweight only|no equipment)$/i.test(v.trim())) };
+  };
+  const raw = goals?.equipment_by_location;
+  const locations = raw && typeof raw === "object" && !Array.isArray(raw)
+    ? Object.entries(raw).filter((entry): entry is [string, string[]] => Array.isArray(entry[1]) && entry[1].every(v => typeof v === "string"))
+    : [];
+  if (goals?.training_location === "Multiple locations" && locations.length) {
+    const parsed = locations.map(([name, values]) => ({ name, ...parse(values) }));
+    const items = parsed[0].items.filter(item => parsed.every(loc => loc.items.includes(item)));
+    return { items, known: parsed.every(loc => loc.known), unsure: parsed.some(loc => loc.unsure), multi: true,
+      evidence: parsed.map(loc => loc.name + ": " + (loc.items.map(i => EQUIPMENT_LABEL[i]).join(", ") || (loc.known ? "Bodyweight only" : "Equipment not specified"))) };
+  }
+  return { ...parse(goals?.equipment ?? []), multi: false, evidence: [] as string[] };
 }
 
 /**
@@ -176,7 +202,8 @@ export function resolveEquipment(rec: IntelRecords, previousBlockIds: string[], 
   const conflicts: string[] = [];
   const profile: EquipmentProfile | null = rec.profile?.equipment_profile ?? null;
   const goalsLoc = rec.goals?.training_location ?? null;
-  const fromGoals = itemsFromGoals(rec.goals?.equipment);
+  const fromGoals = goalsEquipment(rec.goals);
+  evidence.push(...fromGoals.evidence);
   // Equipment the previous program proved: every exercise trained in it.
   const keep = new Set(previousBlockIds);
   const weekIds = new Set(rec.weeks.filter((w) => keep.has(w.block_id)).map((w) => w.id));
@@ -229,7 +256,19 @@ export function resolveEquipment(rec: IntelRecords, previousBlockIds: string[], 
     location = profile.location ?? goalsLoc;
     const unused = provenList.filter((i) => !items.includes(i));
     if (unused.length) conflicts.push(`The last program trained with ${unused.map((i) => EQUIPMENT_LABEL[i]).join(", ")}, which isn't in the confirmed equipment. Using the confirmed list.`);
-  } else if (provenList.length && (homeSignals.length || HOME_RE.test(goalsLoc ?? ""))) {
+  } else if (fromGoals.multi && fromGoals.known) {
+    source = "goals";
+    confidence = "stated";
+    items = fromGoals.items;
+    location = goalsLoc;
+    conflicts.push("Multiple training locations: only equipment shared by every location is used. Confirm a specific location in Edit to use its full equipment list.");
+  } else if (fromGoals.multi) {
+    source = "goals";
+    confidence = "stated";
+    items = fromGoals.items;
+    location = goalsLoc;
+    conflicts.push("Some locations have unspecified equipment. Only shared equipment is used until you confirm a location.");
+  } else if (provenList.length && (homeSignals.length || HOME_RE.test(goalsLoc ?? "")) && !(fromGoals.known && !fromGoals.items.length)) {
     source = "program";
     confidence = "inferred";
     items = provenList;
@@ -238,10 +277,10 @@ export function resolveEquipment(rec: IntelRecords, previousBlockIds: string[], 
       conflicts.push(`Goals & Setup says "${goalsLoc}"${rec.goals?.updated_at ? ` (updated ${rec.goals.updated_at.slice(0, 10)})` : ""}, but the last program was built for a home setup (${homeSignals.join("; ")}). Using only the equipment that program proved; confirm the equipment to change this.`);
     const extra = fromGoals.items.filter((i) => !items.includes(i));
     if (extra.length && HOME_RE.test(goalsLoc ?? "")) evidence.push(`Goals & Setup also lists: ${extra.map((i) => EQUIPMENT_LABEL[i]).join(", ")} (not used yet)`);
-  } else if (fromGoals.items.length) {
+  } else if (fromGoals.known) {
     source = "goals";
     confidence = "stated";
-    items = [...new Set([...fromGoals.items, ...provenList])];
+    items = fromGoals.items.length ? [...new Set([...fromGoals.items, ...provenList])] : [];
     location = goalsLoc;
     if (fromGoals.unsure) conflicts.push(`Goals & Setup's equipment list includes "Not sure": confirm what they have before relying on it.`);
   } else if (provenList.length) {

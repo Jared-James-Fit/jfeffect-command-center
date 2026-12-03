@@ -65,15 +65,28 @@ export function useCleoDock() {
   const [open, setOpen] = useState(false);
   const [seed, setSeed] = useState<CleoSeed | null>(null);
   const [brief, setBrief] = useState<OptimizeBriefData | null>(null);
+  const flowActive = useRef(false);
+  const serial = useRef(0);
+  const consumeSeed = useCallback((nonce: number) => {
+    setSeed(current => current?.nonce === nonce ? null : current);
+  }, []);
+  const setFlowActive = useCallback((active: boolean) => {
+    flowActive.current = active;
+    if (active) setBrief(null);
+  }, []);
   const ask = useCallback((text?: string, opts?: { send?: boolean }) => {
-    if (text) setSeed({ text, nonce: Date.now(), send: !!opts?.send });
+    // Once an ask has been handed off, the conversation owns the workflow.
+    setBrief(null);
+    if (text) setSeed({ text, nonce: ++serial.current, send: !!opts?.send });
     setOpen(true);
   }, []);
   const optimize = useCallback((b: Omit<OptimizeBriefData, "nonce">) => {
-    setBrief({ ...b, nonce: Date.now() });
+    // Review the current proposal rather than opening another checklist.
+    if (!flowActive.current) setBrief({ ...b, nonce: ++serial.current });
+    else setBrief(null);
     setOpen(true);
   }, []);
-  return { open, setOpen, seed, ask, brief, setBrief, optimize, toggle: () => setOpen((v) => !v) };
+  return { open, setOpen, seed, ask, brief, setBrief, optimize, consumeSeed, setFlowActive, toggle: () => setOpen((v) => !v) };
 }
 
 /** Optimize's brief at the top of a dock: Draft sends the ticked opportunities, Edit puts them in the box. */
@@ -723,7 +736,7 @@ export function CleoDock({
     <CleoDockFrame dock={dock} name={name} subtitle={target.kind === "template" ? `Template · ${title}` : `Training · ${title}`} branded={cleo} header={header} handle={handle} conversationClientId={target.kind === "client" ? target.clientId : null}>
       <div className="flex min-h-0 flex-1 flex-col" hidden={tab !== "chat"}>
         <DockBrief dock={dock} />
-        <ChatPanel target={target} onApplied={onApplied} context={context} beforeSend={beforeSend} quickActions={quick} seed={dock.seed} />
+        <ChatPanel target={target} onApplied={onApplied} context={context} beforeSend={beforeSend} quickActions={quick} seed={dock.seed} onSeedConsumed={dock.consumeSeed} onFlowActive={dock.setFlowActive} />
       </div>
       {tab === "rules" && <RulesPanel clientId={target.kind === "client" ? target.clientId : null} />}
       {tab === "history" && <HistoryPanel target={target} onChanged={onApplied} />}

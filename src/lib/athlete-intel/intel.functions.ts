@@ -21,6 +21,11 @@ async function reach(context: any, clientId: string) {
   const { assertStaffReachesClient } = await import("@/lib/staff-client-access.server");
   await assertStaffReachesClient(context.supabase, context.userId, clientId);
 }
+/** The name stored with what a staff member adds: their own ("Coach Jared") for "Me (handler)", never one typed in; else what was typed. */
+async function providerNameFor(sb: any, provider: string, typed: string | null | undefined, userId: string): Promise<string | null> {
+  const { attributedName, staffDisplayName } = await import("./attribution");
+  return attributedName(provider as any, typed, provider === "handler" ? await staffDisplayName(sb, userId) : null);
+}
 async function sourceClient(sb: any, sourceId: string) {
   const { data } = await sb.from("athlete_intel_sources").select("id, client_id, competition_id, status, file_path, kind, status_before_delete").eq("id", sourceId).maybeSingle();
   if (!data) throw new Error("That file isn't there any more");
@@ -58,13 +63,9 @@ export const getIntelFn = createServerFn({ method: "POST" })
     await reach(context, data.clientId);
     const sb = await admin();
     const s = await import("./intel.server");
-    // a source that waited for AI permission is read once it's given
-    const { data: waiting } = await sb.from("athlete_intel_sources").select("id").eq("client_id", data.clientId).eq("status", "waiting_consent").limit(20);
-    if (waiting?.length) {
-      const { clientAllowsAi } = await import("@/lib/ai-consent/consent.server");
-      if ((await clientAllowsAi(data.clientId)).ok)
-        await sb.from("athlete_intel_sources").update({ status: "queued", error: null }).in("id", waiting.map((w: any) => w.id));
-    }
+    // a source that waited for AI permission is read once it's given (the worker checks every 10 minutes
+    // too; opening the card checks now), queued and touched so the worker takes it
+    await (await import("./worker.server")).recheckConsent(sb, { clientId: data.clientId }).catch(() => 0);
     return s.loadIntel(sb, data.clientId, data.competitionId ?? null, { staffView: true });
   });
 
@@ -98,7 +99,7 @@ export const startUploadFn = createServerFn({ method: "POST" })
       clientId: data.clientId,
       competitionId: data.competitionId ?? null,
       provider: data.provider,
-      providerName: data.providerName ?? null,
+      providerName: await providerNameFor(sb, data.provider, data.providerName, context.userId),
       purposes: data.purposes,
       context: data.context ?? null,
       files: data.files,
@@ -138,7 +139,7 @@ export const addNoteFn = createServerFn({ method: "POST" })
         kind: "manual",
         file_name: null,
         provider: data.provider,
-        provider_name: data.providerName ?? null,
+        provider_name: await providerNameFor(sb, data.provider, data.providerName, context.userId),
         purposes: data.purposes,
         context: data.context ?? null,
         source_text: data.text,
@@ -176,31 +177,61 @@ export const sourceActionFn = createServerFn({ method: "POST" })
     const s = await import("./intel.server");
     const now = new Date().toISOString();
     if (data.action === "retry") {
-      await sb.from("athlete_intel_sources").update({ status: "queued", attempts: 0, error: null, retry_at: null, progress: null }).eq("id", src.id).in("status", ["failed", "waiting_ai", "waiting_consent", "ready", "stored"]);
+      // started over and touched (a stuck read too); see readAgain
+      await (await import("./worker.server")).readAgain(sb, src.id);
     } else if (data.action === "delete") {
       if (src.status === "deleted") return { ok: true };
       await sb.from("athlete_intel_sources").update({ status: "deleted", status_before_delete: src.status, deleted_at: now, deleted_by: context.userId }).eq("id", src.id);
       await s.afterChange(sb, src.client_id);
     } else if (data.action === "restore") {
       if (src.status !== "deleted") return { ok: true };
-      await sb.from("athlete_intel_sources").update({ status: src.status_before_delete ?? "ready", deleted_at: null, deleted_by: null }).eq("id", src.id);
+      // a read the delete cut short is read again; one waiting to be read is touched, so the worker takes it
+      const back = src.status_before_delete === "reading" ? "queued" : src.status_before_delete ?? "ready";
+      await sb
+        .from("athlete_intel_sources")
+        .update({ status: back, deleted_at: null, deleted_by: null, ...(back === "queued" || back === "waiting_ai" ? { updated_at: now } : {}) })
+        .eq("id", src.id);
+      // a version brought back that was the one in use is the one in use again: one version of a file counts at a time
+      if (back !== "replaced") await s.makeCurrentVersion(sb, src.client_id, src.id);
       await s.afterChange(sb, src.client_id);
     } else if (data.action === "restore_version") {
-      // an older version back: the one that replaced it steps aside (kept as history)
+      // an older version back: every other version of the file steps aside (kept as history)
       if (src.status !== "replaced") return { ok: true };
-      const { data: cur } = await sb.from("athlete_intel_sources").select("id").eq("replaces_id", src.id).not("status", "in", "(deleted,replaced)").limit(5);
-      for (const c of (cur ?? []) as any[]) await sb.from("athlete_intel_sources").update({ status: "replaced", replaced_by: src.id }).eq("id", c.id);
-      await sb.from("athlete_intel_sources").update({ status: "ready", replaced_by: null }).eq("id", src.id);
+      const { data: full } = await sb.from("athlete_intel_sources").select("kind, analyzed_at").eq("id", src.id).maybeSingle();
+      // footage is kept, a read version is read; one never read through is read again
+      const status = src.kind === "video" ? "stored" : full?.analyzed_at ? "ready" : "queued";
+      await sb.from("athlete_intel_sources").update({ status, replaced_by: null, ...(status === "queued" ? { attempts: 0, error: null, retry_at: null, progress: null } : {}) }).eq("id", src.id).eq("status", "replaced");
+      await s.makeCurrentVersion(sb, src.client_id, src.id);
       await s.afterChange(sb, src.client_id);
     } else if (data.action === "update") {
+      const { data: cur } = await sb.from("athlete_intel_sources").select("provider, provider_name, purposes, context").eq("id", src.id).maybeSingle();
       const patch: Record<string, unknown> = {};
       if (data.provider) patch.provider = data.provider;
-      if (data.providerName !== undefined) patch.provider_name = data.providerName;
+      if (data.provider === "handler") {
+        // "Me (handler)" is the person choosing it, by their own name; a handler's file keeps its handler's
+        const { data: cur } = await sb.from("athlete_intel_sources").select("provider").eq("id", src.id).maybeSingle();
+        if (cur?.provider !== "handler") patch.provider_name = await providerNameFor(sb, "handler", null, context.userId);
+      } else if (data.providerName !== undefined) patch.provider_name = data.providerName;
       if (data.purposes) patch.purposes = data.purposes;
       if (data.context !== undefined) patch.context = data.context;
-      // who it's from and what it's for change how it's read: read again
-      const { error } = await sb.from("athlete_intel_sources").update({ ...patch, ...(["ready", "waiting_consent", "failed"].includes(src.status) ? { status: "queued", attempts: 0, error: null, retry_at: null, progress: null } : {}) }).eq("id", src.id);
+      // who it's from and what it's for change how it's read: read again. A name alone only relabels what was read (no new read, no AI)
+      const sameSet = (a: string[] | null | undefined, b: string[] | null | undefined) => [...(a ?? [])].sort().join(",") === [...(b ?? [])].sort().join(",");
+      const readChanges =
+        !cur ||
+        (!!data.provider && data.provider !== cur.provider) ||
+        (!!data.purposes && !sameSet(data.purposes, cur.purposes)) ||
+        (data.context !== undefined && (data.context ?? null) !== (cur.context ?? null));
+      const requeue = readChanges && ["ready", "waiting_consent", "failed", "waiting_ai"].includes(src.status);
+      const { data: was } = requeue ? await sb.from("athlete_intel_sources").select("progress").eq("id", src.id).maybeSingle() : { data: null };
+      const { error } = await sb
+        .from("athlete_intel_sources")
+        .update({ ...patch, ...(readChanges && ["ready", "waiting_consent", "failed", "waiting_ai"].includes(src.status) ? { status: "queued", attempts: 0, error: null, retry_at: null, progress: null, updated_at: now } : {}) })
+        .eq("id", src.id);
       if (error) throw new Error(error.message);
+      if (requeue) await (await import("./worker.server")).cancelPending(was?.progress);
+      if (!readChanges && data.providerName !== undefined && (data.providerName ?? null) !== (cur.provider_name ?? null)) {
+        await s.renameSourceProvider(sb, src.client_id, src.id, cur.provider, cur.provider_name ?? null, data.providerName ?? null);
+      }
     }
     await s.logIntel(sb, { clientId: src.client_id, competitionId: src.competition_id, sourceId: src.id, actorId: context.userId, actor: "coach", action: `source_${data.action}` });
     return { ok: true };
@@ -223,6 +254,19 @@ export const sourceFileFn = createServerFn({ method: "POST" })
 /* ------------------------------------------------------------------ */
 /* Facts                                                              */
 
+/** Everything read from one file, for its sheet (paged on the server, never cut by the athlete's other files). */
+export const getSourceFactsFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) => z.object({ sourceId: uuid }).parse(d))
+  .handler(async ({ data, context }) => {
+    const sb = await admin();
+    const src = await sourceClient(sb, data.sourceId);
+    await reach(context, src.client_id);
+    const { loadSourceFacts } = await import("./fact-store.server");
+    const facts = await loadSourceFacts(sb, src.client_id, src.id);
+    return { facts, inUse: facts.filter((f) => f.status === "active").length };
+  });
+
 export const factActionFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) =>
@@ -232,6 +276,8 @@ export const factActionFn = createServerFn({ method: "POST" })
         action: z.enum(["dismiss", "restore", "correct"]),
         data: z.record(z.string(), z.unknown()).optional(),
         date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+        // an attempt plan or warm-ups read under the wrong lift
+        lift: z.enum(["squat", "bench", "deadlift"]).optional(),
       })
       .parse(d),
   )
@@ -245,7 +291,8 @@ export const factActionFn = createServerFn({ method: "POST" })
       const { cleanCorrection } = await import("./uploads");
       const next = cleanCorrection(f.kind, f.data, data.data ?? {});
       if (!next) throw new Error("That correction doesn't read: check the numbers");
-      return s.correctFact(sb, f.id, next, { ...(data.date !== undefined ? { date: data.date } : {}) }, context.userId);
+      const lift = data.lift && (f.kind === "attempt_plan" || f.kind === "warmup") ? { lift: data.lift } : {};
+      return s.correctFact(sb, f.id, next, { ...(data.date !== undefined ? { date: data.date } : {}), ...lift }, context.userId);
     }
     await s.setFactDismissed(sb, f.id, data.action === "dismiss", context.userId);
     return { id: f.id };
@@ -476,6 +523,11 @@ export const answerShareFn = createServerFn({ method: "POST" })
     if (state !== "ok" || !row) throw new Error("This link doesn't work any more");
     const { data: q } = await sb.from("athlete_intel_questions").select("*").eq("id", data.questionId).eq("client_id", row.client_id).maybeSingle();
     if (!q || q.status !== "open" || !(q.ask_who ?? []).includes(row.role)) throw new Error("That question has already been settled");
+    // only what the link shows: its meet (when it names one) and a question whose window is open
+    if ((row.competition_id && q.competition_id !== row.competition_id) || (q.visible_from && q.visible_from > s.todayWinnipeg()))
+      throw new Error("That question has already been settled");
+    // the page offers answers, never a skip: a contributor can't set a question aside for the handler
+    if (data.value === "unknown") throw new Error("Pick one of the answers");
     await s.answerQuestion(sb, q, data, { userId: null, role: row.role });
     return { ok: true };
   });
