@@ -40,11 +40,11 @@ describe("Workouts: the week, today, Recovery & Performance, the program", () =>
     expect(wo).toMatch(/<DeferRender[\s\S]{0,200}<RecoveryPerformanceSection/);
     expect(wo).toContain('onOpenRecovery={() => openLayer("recovery")}');
     const sec = read("src/components/workouts/recovery-performance.tsx");
-    expect(sec).toContain("<BodyView colorOf={colorOf} picked={null} onPick={() => {}} dark={dark} preview");
+    expect(sec).toMatch(/<BodyView\s+colorOf=\{colorOf\}\s+picked=\{picked\}\s+onPick=\{pick\}/);
     expect(sec).toContain("data-recovery-pain");
     expect(sec).toContain("View all analytics");
     // measured vs estimated is said on the page and on each factor
-    expect(sec).toContain('r.basis === "measured" ? "From your check-out and training" : "Estimated from your training"');
+    expect(sec).toContain('return "Estimated from your logs"');
     expect(sec).toContain("data-factor-kind={f.kind}");
   });
   it("Programs (build, import, crew, my programs) are a secondary place: the Training plan's end and ⋯", () => {

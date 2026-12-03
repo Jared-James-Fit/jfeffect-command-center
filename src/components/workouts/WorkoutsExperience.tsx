@@ -1,3 +1,5 @@
+import { useAuth } from "@/lib/auth";
+import { localDay } from "@/lib/pain/history";
 import { useEffect, useMemo, useRef, useState, Suspense } from "react";
 import { ProgramStartOptions } from "@/components/program-import/program-start-options";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
@@ -68,6 +70,7 @@ const RecoveryPerformanceSection = lazyWithRetry(() =>
     default: m.RecoveryPerformanceSection,
   })),
 );
+const RecoveryLogSheet = lazyWithRetry(() => import("./recovery-log-sheet"));
 const RecoveryDetail = lazyWithRetry(() =>
   import("@/components/workouts/recovery-performance").then((m) => ({
     default: m.RecoveryDetail,
@@ -352,6 +355,15 @@ export function WorkoutsExperience({
   // follows them to every device); a coach, or a coach viewing as the client, keeps it to the visit.
   // Either way the picked day's card is right under the week.
   const pov = usePovArgs();
+  const { user } = useAuth();
+  const ownLogs = mode === "self" && !pov.viewAsClientId && !!user && user.id === client?.user_id;
+  const logToday = ownLogs ? localDay(new Date().toISOString(), client?.timezone) : "";
+  const [logOpen, setLogOpen] = useState<"activity" | "symptom" | null>(null);
+  const [mountedLogs, setMountedLogs] = useState({ activity: false, symptom: false });
+  const openLog = (kind: "activity" | "symptom") => {
+    setMountedLogs((current) => ({ ...current, [kind]: true }));
+    setLogOpen(kind);
+  };
   const { prefs: calendarPrefs, setPrefs: setCalendarPrefs } = useCalendarPrefs({
     local: mode === "coach" || !!pov.viewAsClientId,
   });
@@ -613,6 +625,15 @@ export function WorkoutsExperience({
             )}
         </div>
 
+        {ownLogs && (
+          <div className="flex flex-wrap gap-x-2">
+            <button type="button" className="min-h-11 px-2 text-sm font-medium text-muted-foreground" onClick={() => openLog("activity")}>+ Log activity</button>
+            {(noProgram || dayItems.length === 0) && (
+              <button type="button" className="min-h-11 px-2 text-sm font-medium text-muted-foreground" onClick={() => openLog("symptom")}>+ Report symptom</button>
+            )}
+          </div>
+        )}
+
         {/* How recovered for today's workout, and am I progressing: one section (it replaced the
             readiness row and the Performance card), loaded once it's near the screen. */}
         {mode === "self" && !noProgram && !isLoading && dayItems.length > 0 && (
@@ -624,6 +645,8 @@ export function WorkoutsExperience({
                 dayIds={todayDayIds}
                 week={weekProgress}
                 onOpenRecovery={() => openLayer("recovery")}
+                onReportSymptom={ownLogs ? () => openLog("symptom") : undefined}
+                timezone={client?.timezone ?? "America/Winnipeg"}
               />
             </Suspense>
           </DeferRender>
@@ -715,10 +738,16 @@ export function WorkoutsExperience({
       {mode === "self" && (
         <FullScreenPage open={layer === "recovery"} id="workouts-recovery" title="Recovery" subtitle={todayTitle ? `For today: ${todayTitle}` : undefined} onBack={closeLayer}>
           <Suspense fallback={<div className="h-[520px] rounded-2xl bg-muted/30 jf-skeleton" aria-hidden />}>
-            <RecoveryDetail clientId={clientId} dayIds={todayDayIds} workoutTitle={todayTitle} />
+            <RecoveryDetail clientId={clientId} dayIds={todayDayIds} workoutTitle={todayTitle} timezone={client?.timezone ?? "America/Winnipeg"} onReportSymptom={ownLogs ? () => openLog("symptom") : undefined} />
           </Suspense>
         </FullScreenPage>
       )}
+
+      {ownLogs && (["activity", "symptom"] as const).map((kind) => mountedLogs[kind] && (
+        <Suspense key={clientId + kind} fallback={null}>
+          <RecoveryLogSheet clientId={clientId} today={logToday} kind={kind} open={logOpen === kind} onClose={() => setLogOpen(null)} />
+        </Suspense>
+      ))}
 
       <ScheduleHistoryDrawer
         clientId={clientId}

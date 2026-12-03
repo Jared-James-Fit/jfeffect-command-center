@@ -291,7 +291,12 @@ export async function runProgramAiEdit(admin: Db, editId: string | null): Promis
         const { data: athlete } = await admin.from("clients").select("timezone").eq("id", athleteId).maybeSingle();
         const tz = athlete?.timezone ?? null;
         const today = todayIn(tz);
-        const byClient = await loadPainEntries(admin, [athleteId], { tz: new Map([[athleteId, tz]]) });
+        const { externalRecoveryContext } = await import("@/lib/activity/context.server");
+        const [byClient, activityContext] = await Promise.all([
+          loadPainEntries(admin, [athleteId], { tz: new Map([[athleteId, tz]]) }),
+          externalRecoveryContext(admin, athleteId, today).catch(() => ""),
+        ]);
+        if (activityContext) otherPlans = [otherPlans, activityContext].filter(Boolean).join("\n\n");
         const entries = byClient.get(athleteId) ?? [];
         if (entries.length) {
           const [sessions, appliedEdits] = await Promise.all([

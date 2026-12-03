@@ -49,6 +49,9 @@ import { confirmsFatigue, generalLabel, generalOf, generalSymptomsIn, limitsTrai
 import { NON_TRAINING_REGIONS, areaLabel } from "@/lib/pain/regions";
 import { siteLabel } from "@/lib/pain/sites";
 
+import type { ActivityRecord } from "@/lib/activity/external";
+import { activityRecovery, type ActivityContribution } from "@/lib/activity/recovery";
+
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
@@ -123,6 +126,7 @@ export type CheckoutInput = {
 
 export type PainReportInput = {
   reportId?: string | null;
+  resolved?: boolean;
   reportedAt?: string | null;
   /** yyyy-mm-dd */
   day: string;
@@ -153,6 +157,7 @@ export type TodayRecoveryInput = {
   checkouts?: CheckoutInput[];
   pain?: PainReportInput[];
   cardio?: CardioInput[];
+  activities?: ActivityRecord[];
   /** a device's (or a logged) night of sleep, by the day it ended */
   sleep?: SleepInput[];
   /** energy 1–5 (the Nutrition Update's), by the day it was sent */
@@ -171,6 +176,7 @@ export type MuscleRecovery = {
   sets72h: number;
   /** the exercise that put the most fatigue on it, when it carries some */
   mainExercise: string | null;
+  activities?: ActivityContribution[];
   /** a pain flag sits on this muscle (pain, a joint or tendon, numbness: what limits training) */
   pain: boolean;
   /** soreness, tightness or tired muscles they reported on it in the last few days (confirms the estimate) */
@@ -180,7 +186,7 @@ export type MuscleRecovery = {
 };
 
 export type RecoveryFactor = {
-  key: "muscles" | "sleep" | "feel" | "fatigue" | "session" | "cardio" | "energy" | "load" | "rest" | "pain" | "symptoms" | "reported";
+  key: "muscles" | "sleep" | "feel" | "fatigue" | "session" | "cardio" | "energy" | "load" | "rest" | "pain" | "symptoms" | "reported" | "activity";
   label: string;
   detail: string;
   /** points it moved the score (negative = lower); 0 for a cap or a note */
@@ -379,6 +385,7 @@ export function buildTodayRecovery(input: TodayRecoveryInput): TodayRecovery {
   const last = new Map<FineMuscle, number>();
   const sets72 = new Map<FineMuscle, number>();
   const trainingDays = new Set<string>();
+  const activityOverlap = input.activities?.length ? new Map<FineMuscle, { at: number; dose: number }[]>() : null;
   let lastSetMs = -Infinity;
 
   for (const s of sets) {
@@ -391,6 +398,11 @@ export function buildTodayRecovery(input: TodayRecoveryInput): TodayRecovery {
     for (const [m, c] of credits) {
       const byDay = doseByDay.get(m) ?? new Map<string, number>();
       byDay.set(day, (byDay.get(day) ?? 0) + c * w);
+      if (activityOverlap && h <= (FATIGUE_WINDOW_DAYS + 3) * 24) {
+        const samples = activityOverlap.get(m) ?? [];
+        samples.push({ at: s.ms, dose: c * w });
+        activityOverlap.set(m, samples);
+      }
       doseByDay.set(m, byDay);
       last.set(m, Math.max(last.get(m) ?? -Infinity, s.ms));
       if (h <= 72) sets72.set(m, (sets72.get(m) ?? 0) + c);
@@ -431,6 +443,7 @@ export function buildTodayRecovery(input: TodayRecoveryInput): TodayRecovery {
     if (!prev || p.day > prev.day || (p.day === prev.day && (p.reportedAt ?? "") > (prev.reportedAt ?? ""))) latestByPlace.set(key, p);
   }
   for (const p of latestByPlace.values()) {
+    if (p.resolved) continue;
     const cls = symptomClass({ region: p.region, site: p.site, feel: p.feel ?? [], score: p.score, severity: p.severity, timing: p.timing ?? [], symptom: p.symptom });
     const age = daysBetween(p.day, today);
     const side = sideOf(p.side);
@@ -467,7 +480,7 @@ export function buildTodayRecovery(input: TodayRecoveryInput): TodayRecovery {
     (c) => c.pain && now - Date.parse(c.at) <= 7 * DAY,
   );
   const allReported = [...pain, ...reported, ...general];
-  if (recentCheckoutPain && !allReported.some((p) => daysBetween(p.day, localDayOf(Date.parse(recentCheckoutPain.at))) === 0)) {
+  if (recentCheckoutPain && ![...allReported, ...(input.pain ?? []).filter((p) => p.resolved)].some((p) => daysBetween(p.day, localDayOf(Date.parse(recentCheckoutPain.at))) === 0)) {
     const day = localDayOf(Date.parse(recentCheckoutPain.at));
     const level = recentCheckoutPain.painLevel ?? null;
     const area = recentCheckoutPain.painArea?.trim() ?? "";
@@ -502,28 +515,74 @@ export function buildTodayRecovery(input: TodayRecoveryInput): TodayRecovery {
   for (const r of reported) for (const m of r.muscles) if (!reportedOn.has(m)) reportedOn.set(m, r.cls);
 
   // ── each muscle against its own typical session ─────────────────────
+  // Compare like-for-like working sets. Only the effort rating changes here:
+  // reps and load are matched, and two previous workouts are required.
+  const ratedSeries = new Map<string, { at: number; day: string; effort: number }[]>();
+  if (input.activities?.length) {
+    for (const set of sets) {
+      if (!set.exercise || set.rpe == null || set.rpe < 6 || set.rpe > 10 || set.loadKg <= 0) continue;
+      const key = `${set.exercise.trim().toLowerCase()}:${set.reps}:${Math.round(set.loadKg * 10)}`;
+      const entries = ratedSeries.get(key) ?? [];
+      entries.push({ at: set.ms, day: localDayOf(set.ms), effort: set.rpe });
+      ratedSeries.set(key, entries);
+    }
+  }
+  const observedResponse = new Map<number, number | null>();
+  const external = activityRecovery(input.activities ?? [], now, tauHours, (muscle, at) => {
+    return (activityOverlap?.get(muscle) ?? []).reduce((sum, sample) => {
+      const hours = (at - sample.at) / HOUR;
+      return hours > 0 && hours <= 72 ? sum + sample.dose * Math.exp(-hours / tauHours(muscle)) : sum;
+    }, 0);
+  }, (at) => {
+    // Both signals are associations. Prefer the athlete's recovery rating,
+    // falling back to whether comparable lifting felt easier or harder.
+    if (observedResponse.has(at)) return observedResponse.get(at) ?? null;
+    const next = checkouts.find((checkout) => {
+      const elapsed = Date.parse(checkout.at) - at;
+      return elapsed >= 8 * HOUR && elapsed <= 36 * HOUR;
+    });
+    if (next?.recovery != null) {
+      const response = clamp(1 + (3 - next.recovery) * 0.05, 0.9, 1.1);
+      observedResponse.set(at, response);
+      return response;
+    }
+    const compared: number[] = [];
+    for (const entries of ratedSeries.values()) {
+      const post = entries.filter((entry) => entry.at >= at + 8 * HOUR && entry.at <= at + 36 * HOUR);
+      if (!post.length) continue;
+      const baseline = entries.filter((entry) => entry.at < at && entry.at >= at - 28 * DAY);
+      if (new Set(baseline.map((entry) => entry.day)).size < 2) continue;
+      compared.push(median(post.map((entry) => entry.effort)) - median(baseline.map((entry) => entry.effort)));
+    }
+    const response = compared.length ? clamp(1 + median(compared) * 0.05, 0.9, 1.1) : null;
+    observedResponse.set(at, response);
+    return response;
+  }, FATIGUE_WINDOW_DAYS);
   const muscles = {} as Record<FineMuscle, MuscleRecovery>;
   for (const m of FINE_MUSCLES) {
     const doses = [...(doseByDay.get(m)?.values() ?? [])];
     const lastMs = last.get(m);
     const share = planShares.get(m) ?? 0;
     const said = reportedOn.get(m) ?? null;
-    if (!doses.length || lastMs == null) {
+    const activities = external.byMuscle.get(m);
+    const activityRatio = activities?.reduce((sum, event) => sum + event.remaining, 0) ?? 0;
+    if ((!doses.length || lastMs == null) && !activities?.length) {
       // no log for it: what they reported is all there is, and it reads as moderate
       muscles[m] = { muscle: m, state: said ? "moderate" : "none", ratio: said ? REPORTED_RATIO : 0, lastTrained: null, hoursSince: null, sets72h: 0, mainExercise: null, pain: painMuscles.has(m), reported: said, todayShare: share };
       continue;
     }
-    const baseline = Math.max(3, median(doses));
+    const baseline = Math.max(3, doses.length ? median(doses) : 0);
     // soreness they reported is the same fatigue the log estimates: the higher of the two, never both
-    const ratio = Math.max((fatigue.get(m) ?? 0) / baseline, said ? REPORTED_RATIO : 0);
+    const ratio = Math.max((fatigue.get(m) ?? 0) / baseline + activityRatio, said ? REPORTED_RATIO : 0);
     const ex = topExercise.get(m);
     const main = ex && ratio >= RECOVERED_BELOW ? [...ex.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null : null;
     muscles[m] = {
       muscle: m,
       state: stateFor(ratio),
       ratio: r2(ratio),
-      lastTrained: localDayOf(lastMs),
-      hoursSince: Math.round((now - lastMs) / HOUR),
+      lastTrained: lastMs == null ? null : localDayOf(lastMs),
+      hoursSince: lastMs == null ? null : Math.round((now - lastMs) / HOUR),
+      ...(activities ? { activities } : {}),
       sets72h: Math.round((sets72.get(m) ?? 0) * 10) / 10,
       mainExercise: main,
       pain: painMuscles.has(m),
@@ -566,9 +625,14 @@ export function buildTodayRecovery(input: TodayRecoveryInput): TodayRecovery {
   // ── enough to say something? ────────────────────────────────────────
   const freshCheckout = checkouts.find((c) => now - Date.parse(c.at) <= 3 * DAY) ?? null;
   const recentDays = [...trainingDays].filter((d) => daysBetween(d, today) <= 21).length;
-  if (!sets.length) return none("no_training", "Not enough data yet");
-  if (now - lastSetMs > BREAK_DAYS * DAY) return none("break", "Rested");
-  if (recentDays < 2 && !freshCheckout) return none("too_little", "Not enough data yet");
+  const recentActivity = external.recent.length > 0;
+  if (recentActivity) {
+    const names = [...new Set(external.recent.map((activity) => activity.name))].slice(0, 3);
+    factors.push({ key: "activity", label: "External activity", detail: names.join(", ") + " · estimated demand", effect: 0, kind: "estimated" });
+  }
+  if (!sets.length && !recentActivity) return none("no_training", "Not enough data yet");
+  if (!recentActivity && now - lastSetMs > BREAK_DAYS * DAY) return none("break", "Rested");
+  if (!recentActivity && recentDays < 2 && !freshCheckout) return none("too_little", "Not enough data yet");
 
   // the muscles today's workout uses, weighted by how much it uses them
   let wSum = 0;
@@ -583,10 +647,10 @@ export function buildTodayRecovery(input: TodayRecoveryInput): TodayRecovery {
     if (scope === "workout") planCovered += w;
     mSum += w * (100 - Math.min(65, 55 * mr.ratio));
   }
-  if (wSum === 0) return none("no_muscle_data", "Not enough data yet");
+  if (wSum === 0 && !recentActivity) return none("no_muscle_data", "Not enough data yet");
   // how much of today's workout the score can speak for
   const coverage = scope === "workout" ? Math.min(1, planCovered) : 1;
-  const muscleScore = mSum / wSum;
+  const muscleScore = wSum > 0 ? mSum / wSum : 100;
   let score = muscleScore;
   const tired = relevant.filter((m) => muscles[m].state === "elevated");
   factors.push({
@@ -610,6 +674,12 @@ export function buildTodayRecovery(input: TodayRecoveryInput): TodayRecovery {
       effect: 0,
       kind: "logged",
     });
+
+  const activityFactor = factors.find((factor) => factor.key === "activity");
+  if (activityFactor) {
+    activityFactor.effect = -Math.round(external.systemic * 5);
+    score += activityFactor.effect;
+  }
 
   let measured = false;
   // sleep: a device's night first, else the last check-out's (it's the night before that workout)
@@ -699,7 +769,7 @@ export function buildTodayRecovery(input: TodayRecoveryInput): TodayRecovery {
   }
 
   const sinceLast = (now - lastSetMs) / DAY;
-  if (sinceLast >= 4) {
+  if (Number.isFinite(sinceLast) && sinceLast >= 4 && !recentActivity) {
     score += 3;
     factors.push({ key: "rest", label: "Rest", detail: `${Math.floor(sinceLast)} days since your last workout`, effect: 3, kind: "estimated" });
   }
@@ -712,7 +782,7 @@ export function buildTodayRecovery(input: TodayRecoveryInput): TodayRecovery {
   if (!freshCheckout) missing.push("No check-out in the last 3 days");
   if (!factors.some((f) => f.key === "sleep")) missing.push("No sleep logged for last night");
   if (coverage < 1) missing.push(`${Math.round((1 - coverage) * 100)}% of today's workout trains muscles with no recent history`);
-  const confidence: TodayRecovery["confidence"] = coverage < LOW_COVERAGE ? "low" : measured && coverage >= 0.8 ? "high" : "medium";
+  const confidence: TodayRecovery["confidence"] = (recentActivity && recentDays < 2) || coverage < LOW_COVERAGE ? "low" : measured && coverage >= 0.8 ? "high" : "medium";
 
   // pain: always listed, and it caps the score when it touches today's training
   let painCapped = false;
@@ -772,6 +842,10 @@ function observationFor(x: {
   const tired = x.relevant.filter((m) => x.muscles[m].state === "elevated");
   if (tired.length) {
     const m = x.muscles[tired[0]];
+    const activity = m.activities?.reduce((largest, event) => event.remaining > largest.remaining ? event : largest);
+    if (activity && activity.remaining >= 0.2) {
+      return `${activity.name} ${whenWords(activity.day, x.today)} contributed to estimated ${m.muscle.toLowerCase()} fatigue${m.mainExercise ? ` alongside ${m.mainExercise}` : ""}.`;
+    }
     return `${m.muscle} still carr${m.muscle.endsWith("s") ? "y" : "ies"} fatigue from ${whenWords(m.lastTrained ?? x.today, x.today)}${m.mainExercise ? ` (${m.mainExercise})` : ""}.`;
   }
   if (x.scope === "workout") {

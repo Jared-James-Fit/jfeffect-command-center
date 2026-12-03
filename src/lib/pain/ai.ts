@@ -64,7 +64,7 @@ export function areaLines(a: PainArea, sessions: PainSession[] = []): string[] {
 export function painHistoryForAi(h: PainHistory, opts: { sessions?: PainSession[]; suggestions?: RecoverySuggestion[] } = {}): string | null {
   const live = h.areas.filter((a) => a.status !== "quiet");
   if (!h.areas.length) return null;
-  const lines = ["PAIN HISTORY (what they reported after workouts and in check-ins, last 12 weeks. Their reports, not a diagnosis; two reports are the same issue only where it says they said so. Each place says its kind: training soreness, tightness and muscle fatigue are normal responses to training; joint or tendon discomfort, pain and numbness or tingling are what to watch):"];
+  const lines = ["PAIN HISTORY (what they reported independently, around training and in check-ins, last 12 weeks. Their reports, not a diagnosis; two reports are the same issue only where it says they said so. Each place says its kind: training soreness, tightness and muscle fatigue are normal responses to training; joint or tendon discomfort, pain and numbness or tingling are what to watch):"];
   for (const a of live.filter((x) => !x.minor && x.cls !== "general")) lines.push(...areaLines(a, opts.sessions));
   const general = live.filter((x) => x.cls === "general");
   if (general.length) {
