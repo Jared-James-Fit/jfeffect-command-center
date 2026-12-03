@@ -10,6 +10,7 @@
  */
 
 import { holdBackgroundMusic } from "@/lib/music-hold";
+import { RANKINGS_TRACK, fileTimeOf, loadRankingsTrack } from "@/lib/rankings-music";
 
 // MIDI note numbers.
 const CHORDS: number[][] = [
@@ -40,7 +41,9 @@ export type RecapMusic = {
   stop: (immediate?: boolean) => void;
 };
 
-export function createRecapMusic(volume = 0.32, bpm = 78): RecapMusic | null {
+/** Omit the third argument to keep the existing monthly recap arrangement. */
+export type WorkoutRecapSound = "pr" | "training" | "recovery";
+export function createRecapMusic(volume = 0.32, bpm = 78, workout?: WorkoutRecapSound): RecapMusic | null {
   const BEAT = 60 / bpm;
   const BAR = BEAT * 4;
   if (typeof window === "undefined") return null;
@@ -59,6 +62,11 @@ export function createRecapMusic(volume = 0.32, bpm = 78): RecapMusic | null {
   let stopped = false;
   let crackle: AudioBufferSourceNode | null = null;
   let releaseHold: (() => void) | null = null;
+  let track: AudioBufferSourceNode | null = null;
+  let trackLoad: Promise<AudioBuffer | null> | null = null;
+  let trackUnavailable = false;
+  let noiseBuffer: AudioBuffer | null = null;
+  const fxLevel = workout ? Math.min(0.55, volume * 1.8) : 0.55;
 
   const target = () => (muted ? 0 : ducked ? volume * 0.45 : volume);
 
@@ -69,7 +77,7 @@ export function createRecapMusic(volume = 0.32, bpm = 78): RecapMusic | null {
     // Tape-ish tone: gentle low-pass + soft compression.
     const lp = ctx.createBiquadFilter();
     lp.type = "lowpass";
-    lp.frequency.value = 2600;
+    lp.frequency.value = workout === "recovery" ? 4400 : workout ? 16000 : 2600;
     lp.Q.value = 0.5;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -20;
@@ -79,9 +87,11 @@ export function createRecapMusic(volume = 0.32, bpm = 78): RecapMusic | null {
     bus.connect(lp).connect(comp).connect(master).connect(ctx.destination);
     // Effects skip the tape filter so they stay crisp, and don't duck.
     fx = ctx.createGain();
-    fx.gain.value = muted ? 0 : 0.55;
+    fx.gain.value = muted ? 0 : fxLevel;
     fx.connect(ctx.destination);
 
+    // Workout stories are clean, not vinyl/tape. Keep the original monthly sound untouched.
+    if (workout) return;
     // Wow/flutter on the filter for that warm, slightly wobbly feel.
     const lfo = ctx.createOscillator();
     const lfoGain = ctx.createGain();
@@ -109,7 +119,7 @@ export function createRecapMusic(volume = 0.32, bpm = 78): RecapMusic | null {
     const g = c.createGain();
     g.gain.setValueAtTime(0, t);
     g.gain.linearRampToValueAtTime(vel, t + 0.03);
-    g.gain.exponentialRampToValueAtTime(vel * 0.45, t + 0.6);
+    g.gain.exponentialRampToValueAtTime(vel * 0.45, t + Math.min(0.6, dur * 0.65));
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     const f = hz(midi);
     for (const [type, mult, detune, amp] of [["sine", 1, -4, 1], ["triangle", 1, 5, 0.35], ["sine", 2, 0, 0.12]] as const) {
@@ -155,10 +165,18 @@ export function createRecapMusic(volume = 0.32, bpm = 78): RecapMusic | null {
 
   function noiseHit(t: number, dur: number, vel: number, freq: number) {
     const c = ctx!;
+    // Share one noise sample across workout percussion instead of allocating each beat.
+    if (workout && !noiseBuffer) {
+      noiseBuffer = c.createBuffer(1, c.sampleRate, c.sampleRate);
+      const data = noiseBuffer.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    }
     const len = Math.ceil(c.sampleRate * dur);
-    const buf = c.createBuffer(1, len, c.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    const buf = noiseBuffer ?? c.createBuffer(1, len, c.sampleRate);
+    if (!noiseBuffer) {
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    }
     const s = c.createBufferSource();
     s.buffer = buf;
     const hp = c.createBiquadFilter();
@@ -169,7 +187,7 @@ export function createRecapMusic(volume = 0.32, bpm = 78): RecapMusic | null {
     g.gain.setValueAtTime(vel, t);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     s.connect(hp).connect(g).connect(bus!);
-    s.start(t);
+    s.start(t, 0, dur);
   }
 
   function bell(t: number, midi: number) {
@@ -193,7 +211,35 @@ export function createRecapMusic(volume = 0.32, bpm = 78): RecapMusic | null {
     o.stop(t + 1.5); o2.stop(t + 1.5);
   }
 
+  // Original athletic fallback/strength arrangement and a sparse recovery arrangement.
+  // These use the same synth and SFX graph as the established monthly player.
+  function scheduleWorkoutBar(t: number, bar: number) {
+    const root = [36, 32, 39, 34][bar % 4];
+    const minor = bar % 4 === 0;
+    if (workout === "recovery") {
+      [root + 12, root + 12 + (minor ? 3 : 4), root + 19, root + 26].forEach((m, i) =>
+        keys(t + i * 0.055, m, BAR * 0.94, 0.045));
+      bass(t, root, BAR * 0.8);
+      bell(t + BEAT * 2, root + 31);
+      return;
+    }
+    // Half-time punch, syncopated bass, eighth-note hats and a driving minor motif.
+    [root + 12, root + (minor ? 15 : 16), root + 19].forEach((m, i) =>
+      keys(t + i * 0.012, m, BEAT * 1.7, 0.065));
+    for (const beat of [0, 1.5, 2.5, 3.5]) {
+      bass(t + beat * BEAT, root, BEAT * 0.45);
+      keys(t + beat * BEAT, root + 24 + (beat === 2.5 ? 7 : 0), BEAT * 0.38, 0.045);
+    }
+    kick(t);
+    kick(t + BEAT * 1.5);
+    kick(t + BEAT * 3);
+    noiseHit(t + BEAT * 2, 0.16, 0.22, 2100);
+    for (let h = 0; h < 8; h++)
+      noiseHit(t + h * BEAT / 2, 0.055, h % 2 ? 0.035 : 0.065, 7500);
+  }
+
   function scheduleBar(t: number, bar: number) {
+    if (workout) { scheduleWorkoutBar(t, bar); return; }
     const ci = bar % 4;
     const swing = BEAT * 0.08;
     // Chords: strum on 1, re-hit softly on the "and" of 3.
@@ -271,6 +317,17 @@ export function createRecapMusic(volume = 0.32, bpm = 78): RecapMusic | null {
     const t = ctx.currentTime + 0.01;
     const v = o.gain ?? 1;
     const p = o.pitch ?? 1;
+    if (workout && (name === "fanfare" || name === "chime" || name === "thud")) {
+      // A cinematic hit on the stat reveal, rather than a major-key jingle over minor music.
+      const impact = name === "fanfare" ? 1 : name === "thud" ? 0.65 : 0.5;
+      if (workout !== "recovery") {
+        tone(t, 145, 0.3, 0.42 * v * impact, "sine", 48);
+        noise(t, 0.14, 0.13 * v * impact, "lowpass", 1600);
+      }
+      tone(t, 261.63, 0.3, 0.12 * v * impact, "triangle");
+      tone(t + 0.025, 392, 0.4, 0.08 * v * impact, "sine");
+      return;
+    }
     switch (name) {
       case "whoosh": noise(t, 0.45, 0.35 * v, "bandpass", 400, 3200, 0.9); break;
       case "swish": noise(t, 0.28, 0.22 * v, "bandpass", 2400, 900, 1.2); break;
@@ -308,13 +365,29 @@ export function createRecapMusic(volume = 0.32, bpm = 78): RecapMusic | null {
         if (!ctx) setup();
         if (ctx!.state !== "running") await ctx!.resume();
         if (stopped || ctx!.state !== "running") return false;
+        if (workout && muted) { void ctx!.suspend().catch(() => {}); return false; }
         if (!muted) releaseHold ??= holdBackgroundMusic();
-        if (timer == null) {
-          nextBar = ctx!.currentTime + 0.1;
+        if (workout === "pr" && !track && !trackUnavailable) {
+          trackLoad ??= loadRankingsTrack(ctx!);
+          const decoded = await trackLoad;
+          if (stopped || muted || ctx!.state !== "running") return false;
+          if (decoded && !track) {
+            const source = ctx!.createBufferSource();
+            source.buffer = decoded;
+            source.loop = true;
+            source.loopStart = RANKINGS_TRACK.loopStart;
+            source.loopEnd = Math.min(RANKINGS_TRACK.loopEnd, decoded.duration);
+            source.connect(bus!);
+            source.start(ctx!.currentTime + 0.025, fileTimeOf(0));
+            track = source;
+          } else if (!decoded) trackUnavailable = true;
+        }
+        if (!track && timer == null) {
+          nextBar = ctx!.currentTime + 0.035;
           pump();
           timer = window.setInterval(pump, 250);
-          ramp(target(), 2.5);
         }
+        ramp(target(), workout ? 0.18 : 2.5);
         return true;
       } catch {
         return false;
@@ -322,17 +395,37 @@ export function createRecapMusic(volume = 0.32, bpm = 78): RecapMusic | null {
     },
     setMuted(m) {
       muted = m;
+      if (workout) {
+        if (m && ctx) {
+          // Pause the arrangement itself so holding the story also holds the beat.
+          if (master) {
+            master.gain.cancelScheduledValues(ctx.currentTime);
+            master.gain.setValueAtTime(0, ctx.currentTime);
+          }
+          if (fx) fx.gain.setValueAtTime(0, ctx.currentTime);
+          void ctx.suspend().catch(() => {});
+        } else if (!m && fx && ctx) {
+          fx.gain.setValueAtTime(fxLevel, ctx.currentTime);
+        }
+        return;
+      }
       if (m) {
         releaseHold?.();
         releaseHold = null;
       } else if (timer != null) releaseHold ??= holdBackgroundMusic();
       ramp(target(), 0.12);
-      if (fx && ctx) fx.gain.setTargetAtTime(m ? 0 : 0.55, ctx.currentTime, 0.05);
+      if (fx && ctx) fx.gain.setTargetAtTime(m ? 0 : fxLevel, ctx.currentTime, 0.05);
     },
     duck(on) { ducked = on; ramp(target(), 0.5); },
     stop(immediate = false) {
       if (stopped) return;
       stopped = true;
+      if (workout && ctx) {
+        if (master) { master.gain.cancelScheduledValues(ctx.currentTime); master.gain.setValueAtTime(0, ctx.currentTime); }
+        if (fx) fx.gain.setValueAtTime(0, ctx.currentTime);
+        try { track?.stop(); } catch { /* already stopped */ }
+        track = null;
+      }
       releaseHold?.();
       releaseHold = null;
       if (timer != null) window.clearInterval(timer);
