@@ -434,7 +434,7 @@ describe("who information is attributed to", () => {
               received_at: "2026-11-20T00:00:00Z",
             },
           ],
-          athlete_intel_questions: [{ id: "q1", client_id: CLIENT, competition_id: COMP, key: "risk:hip", fact_ids: ["f-risk"], status: "open", ask_who: ["handler"], priority: 80 }],
+          athlete_intel_questions: [{ id: "q1", client_id: CLIENT, competition_id: COMP, key: "risk:hip", fact_ids: ["f-risk"], answer_spec: { kind: "choice", options: [{ value: "manageable" }] }, status: "open", ask_who: ["handler"], priority: 80 }],
         },
         { athlete_intel_facts: [["client_id", "dedupe_key"]], athlete_intel_questions: [["client_id", "competition_id", "key"]] },
       );

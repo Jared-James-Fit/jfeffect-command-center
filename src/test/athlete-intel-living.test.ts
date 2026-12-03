@@ -194,10 +194,10 @@ describe("reading a file again never undoes what the coach did (F02)", () => {
   it("a new name for who it's from relabels what was read, with no new read; a new provider reads it again", async () => {
     source(S1, { kind: "xlsx", file_name: "log.xlsx", sheets: [LOG] });
     await tick(S1);
-    await sourceActionFn({ data: { sourceId: S1, action: "update", provider: "primary_coach", providerName: "Coach Sam", context: null }, context: ctx });
+    await sourceActionFn({ data: { sourceId: S1, action: "update", provider: "primary_coach", providerName: "Coach Sam", context: null }, context: ctx } as any);
     expect(src(S1).status).toBe("ready");
     expect(facts().every((f) => f.provider_name === "Coach Sam")).toBe(true);
-    await sourceActionFn({ data: { sourceId: S1, action: "update", provider: "athlete", providerName: null }, context: ctx });
+    await sourceActionFn({ data: { sourceId: S1, action: "update", provider: "athlete", providerName: null }, context: ctx } as any);
     expect(src(S1).status).toBe("queued");
   });
 });
@@ -256,9 +256,9 @@ describe("one version of a file counts at a time (F41)", () => {
     source(S2, { kind: "xlsx", file_name: "v2.xlsx", sheets: [HEAVY], replaces_id: S1 });
     await tick(S2);
     expect(live()).toEqual([S2]);
-    await sourceActionFn({ data: { sourceId: S1, action: "restore_version" }, context: ctx });
+    await sourceActionFn({ data: { sourceId: S1, action: "restore_version" }, context: ctx } as any);
     expect(live()).toEqual([S1]);
-    await sourceActionFn({ data: { sourceId: S2, action: "restore_version" }, context: ctx });
+    await sourceActionFn({ data: { sourceId: S2, action: "restore_version" }, context: ctx } as any);
     expect(live()).toEqual([S2]);
   });
 
@@ -270,7 +270,7 @@ describe("one version of a file counts at a time (F41)", () => {
     source(S3, { kind: "xlsx", file_name: "v3.xlsx", sheets: [LATER], replaces_id: S2 });
     await tick(S3);
     expect(live()).toEqual([S3]);
-    await sourceActionFn({ data: { sourceId: S1, action: "restore_version" }, context: ctx });
+    await sourceActionFn({ data: { sourceId: S1, action: "restore_version" }, context: ctx } as any);
     expect(live()).toEqual([S1]);
     expect(src(S1).status).toBe("ready");
   });
@@ -290,10 +290,10 @@ describe("one version of a file counts at a time (F41)", () => {
     await tick(S1);
     source(S2, { kind: "xlsx", file_name: "v2.xlsx", sheets: [HEAVY], replaces_id: S1 });
     await tick(S2);
-    await sourceActionFn({ data: { sourceId: S2, action: "delete" }, context: ctx });
-    await sourceActionFn({ data: { sourceId: S1, action: "restore_version" }, context: ctx });
+    await sourceActionFn({ data: { sourceId: S2, action: "delete" }, context: ctx } as any);
+    await sourceActionFn({ data: { sourceId: S1, action: "restore_version" }, context: ctx } as any);
     expect(live()).toEqual([S1]);
-    await sourceActionFn({ data: { sourceId: S2, action: "restore" }, context: ctx });
+    await sourceActionFn({ data: { sourceId: S2, action: "restore" }, context: ctx } as any);
     expect(live()).toEqual([S2]);
   });
 });
@@ -322,7 +322,7 @@ describe("a new version keeps the coach's work on the old one (F42)", () => {
     expect(now.some((f) => f.basis === "source" && (f.data as any).loadKg === 152.5)).toBe(false);
     expect(openQs()).toEqual([]);
 
-    await sourceActionFn({ data: { sourceId: S1, action: "restore_version" }, context: ctx });
+    await sourceActionFn({ data: { sourceId: S1, action: "restore_version" }, context: ctx } as any);
     expect((await loadFacts(db as any, CLIENT)).some((f) => f.basis === "coach")).toBe(true);
   });
 
@@ -397,7 +397,7 @@ describe("a file's sheet (C7)", () => {
     // the athlete's newest 600 facts are someone else's file
     for (let i = 0; i < 650; i++)
       facts().push({ id: `o-${i}`, client_id: CLIENT, source_id: S2, also_sources: [], kind: "note", data: { text: `o${i}` }, status: "active", basis: "source", dedupe_key: `o|${i}`, created_at: "2026-11-20T00:00:00Z" });
-    const r: any = await getSourceFactsFn({ data: { sourceId: S1 }, context: ctx });
+    const r: any = await getSourceFactsFn({ data: { sourceId: S1 }, context: ctx } as any);
     expect(r.facts).toHaveLength(705);
     expect(r.inUse).toBe(704);
   });
@@ -561,7 +561,9 @@ describe("findings and Cleo's brief read only what's current (F40)", () => {
     source(S1, { status: "ready" });
     db.rows("competitions")[0].athlete_info = { attempts: { squat: [137.5, 147.5, 155] } };
     facts().push({ id: "coach-plan", client_id: CLIENT, competition_id: COMP, source_id: S1, also_sources: [], kind: "attempt_plan", lift: "squat", data: { opener: 140, second: 150, third: 157.5 }, provider: "primary_coach", provider_name: "Shaina", basis: "source", status: "active", scope: "meet", dedupe_key: "a|comp|squat|140", received_at: "2026-11-20T15:00:00Z", created_at: "2026-11-20T15:00:00Z" });
-    await answerQuestion(db as any, { id: "q1", client_id: CLIENT, competition_id: COMP, key: `conflict:onboarding:${COMP}:squat`, fact_ids: ["coach-plan"] }, { value: "athlete" }, { userId: "handler-1", role: "handler" });
+    const oq = { id: "q1", client_id: CLIENT, competition_id: COMP, key: `conflict:onboarding:${COMP}:squat`, fact_ids: ["coach-plan"], status: "open", answer_spec: { kind: "choice", options: [{ value: "athlete" }] } };
+    db.rows("athlete_intel_questions").push(oq);
+    await answerQuestion(db as any, oq, { value: "athlete" }, { userId: "handler-1", role: "handler" });
     const ans = facts().find((f) => f.basis === "answer")!;
     expect(ans).toMatchObject({ provider: "athlete", provider_name: null });
   });
