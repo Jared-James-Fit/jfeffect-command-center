@@ -107,7 +107,7 @@ type DayLoc = { day: DaySnap; week: WeekSnap; block: BlockSnap };
 export type Work = {
   blocks: BlockSnap[];
   /** ref → original record id (refs only ever name the program as read). */
-  refs: Map<string, { kind: "row" | "day" | "week"; id: string }>;
+  refs: Map<string, { kind: "row" | "day" | "week" | "block"; id: string }>;
   schedule: { trainingDays: string[] | null; redate: boolean } | null;
   newId: () => string;
 };
@@ -147,6 +147,7 @@ function clone<T>(v: T): T {
 
 export function refIndex(snap: ProgramSnapshot): Work["refs"] {
   const refs: Work["refs"] = new Map();
+  for (const b of snap.blocks) refs.set(b.ref, {kind:"block",id:b.id});
   for (const b of snap.blocks)
     for (const w of b.weeks) {
       refs.set(w.ref, { kind: "week", id: w.id });
@@ -473,6 +474,20 @@ export function applyOp(work: Work, op: EditOp, ctx: EngineCtx, snap: ProgramSna
       }
       return;
     }
+    case "update_block": {
+      if (snap.kind !== "client") return err("Block metadata edits are currently supported on client programs only.");
+      if (op.name === undefined && op.focus === undefined && op.block_type === undefined) return err("Give a block name, objective or type.");
+      for (const ref of op.blocks) {
+        const hit = work.refs.get(ref);
+        const block = hit?.kind === "block" ? work.blocks.find(b => b.id === hit.id) : null;
+        if (!block) { err(ref + " isn't a block in this program."); continue; }
+        if ((block.end && block.end < snap.today) || /^(completed|archived)$/i.test(block.status)) { err(block.name + " is finished; its historical metadata stays unchanged."); continue; }
+        if (op.name !== undefined) block.name = op.name;
+        if (op.focus !== undefined) block.trainingFocus = op.focus;
+        if (op.block_type !== undefined) block.blockType = op.block_type;
+      }
+      return;
+    }
     case "rename_day": {
       if (op.name === undefined && op.focus === undefined) return err("rename_day needs a name or a focus.");
       for (const loc of daysOf(op.days)) {
@@ -788,6 +803,15 @@ function weeksOf(diffs: DayDiff[]): string[] {
   return out;
 }
 
+export function blockMetadata(b:BlockSnap) { return {name:b.name,focus:b.trainingFocus??null,type:b.blockType??null}; }
+export function blockMetadataChanges(snap:ProgramSnapshot,work:Work) {
+  return snap.blocks.flatMap(b=>{
+    const after=work.blocks.find(x=>x.id===b.id);
+    if(!after) return [];
+    const before=blockMetadata(b), next=blockMetadata(after);
+    return JSON.stringify(before)===JSON.stringify(next)?[]:[{ref:b.ref,id:b.id,before,after:next,updatedAt:b.updatedAt??null}];
+  });
+}
 /** Each change on its own against the program as read: what it does, what's wrong with it. */
 export function resolveChanges(snap: ProgramSnapshot, changes: EditChange[], ctx: EngineCtx): ResolvedChange[] {
   const refs = refIndex(snap);
@@ -797,6 +821,7 @@ export function resolveChanges(snap: ProgramSnapshot, changes: EditChange[], ctx
     const out: OpOut = { issues: [], skipped: new Map(), touchedRows: new Set() };
     for (const op of c.ops) applyOp(work, op, ctx, snap, out);
     const days = diffDays(snap, work, ctx);
+    const blockChanges = blockMetadataChanges(snap,work);
     const issues = [...out.issues];
     if (out.skipped.size) {
       const list = [...out.skipped.values()];
@@ -817,7 +842,7 @@ export function resolveChanges(snap: ProgramSnapshot, changes: EditChange[], ctx
       if (perWeek > schedule.after.length) issues.push({ level: "warning", text: `Some weeks still have ${perWeek} workouts for ${schedule.after.length} training days: the extra ones won't get a date.` });
     }
     const hasErrors = issues.some((i) => i.level === "error");
-    if (!days.length && !schedule && !hasErrors) issues.push({ level: "error", text: out.skipped.size ? "Nothing left to change: every workout in it is already trained, started or in the past." : "This change doesn't change anything." });
+    if (!days.length && !blockChanges.length && !schedule && !hasErrors) issues.push({ level: "error", text: out.skipped.size ? "Nothing left to change: every workout in it is already trained, started or in the past." : "This change doesn't change anything." });
     const ok = !issues.some((i) => i.level === "error");
     return {
       id: c.id,
@@ -828,6 +853,7 @@ export function resolveChanges(snap: ProgramSnapshot, changes: EditChange[], ctx
       ops: c.ops,
       issues,
       days,
+      blockChanges,
       schedule,
       ok,
       touched: { workouts: days.length, exercises: days.reduce((n, d) => n + d.rows.length, 0), weeks: weeksOf(days) },
@@ -864,6 +890,7 @@ const ROW_COLUMNS: Array<[keyof RowSnap, string]> = [
 ];
 
 export type ApplyPlan = {
+  block_updates?: Array<{id:string;before:{name:string;focus:string|null;type:string|null};after:{name:string;focus:string|null;type:string|null};updatedAt:string|null}>;
   row_updates: Array<{ id: string; patch: Record<string, unknown> }>;
   row_inserts: Array<Record<string, unknown>>;
   row_deletes: Array<{ id: string }>;
@@ -882,6 +909,7 @@ export function buildPlan(snap: ProgramSnapshot, changes: EditChange[], ctx: Eng
   const out: OpOut = { issues: [], skipped: new Map(), touchedRows: new Set() };
   for (const c of changes) for (const op of c.ops) applyOp(work, op, ctx, snap, out);
   const plan: ApplyPlan = { row_updates: [], row_inserts: [], row_deletes: [], day_updates: [], day_inserts: [], day_deletes: [], day_bases: [], summary: changes.map((c) => c.title).join("; ").slice(0, 1900) };
+  plan.block_updates = blockMetadataChanges(snap,work).map(({id,before,after,updatedAt})=>({id,before,after,updatedAt}));
   const touched = new Set<string>();
   for (const block of snap.blocks)
     for (const week of block.weeks) {
@@ -939,7 +967,7 @@ export function buildPlan(snap: ProgramSnapshot, changes: EditChange[], ctx: Eng
       }
   const issues = [...out.issues];
   if (out.skipped.size) issues.push({ level: "warning", text: `Left as it is: ${[...out.skipped.values()].slice(0, 4).join("; ")}.` });
-  const empty = !plan.row_updates.length && !plan.row_inserts.length && !plan.row_deletes.length && !plan.day_updates.length && !plan.day_inserts.length && !plan.day_deletes.length;
+  const empty = !plan.block_updates?.length && !plan.row_updates.length && !plan.row_inserts.length && !plan.row_deletes.length && !plan.day_updates.length && !plan.day_inserts.length && !plan.day_deletes.length;
   return { plan, schedule: work.schedule, issues, work, empty };
 }
 

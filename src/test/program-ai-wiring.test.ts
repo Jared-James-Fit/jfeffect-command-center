@@ -102,6 +102,29 @@ describe("the AI reasons like the coach asked", () => {
 });
 
 
+describe("transactional block metadata", () => {
+  it("matches the selected block's persisted reference and rejects a stale target", () => {
+    const snap={blocks:[{id:"block-1",ref:"B1",weeks:[]}]} as unknown as ProgramSnapshot;
+    const c=changeSchema.parse({id:"phase",title:"Rename",basis:"requested",ops:[{op:"update_block",blocks:["B1"],name:"Accumulation"}]});
+    expect(refsStillMatch(snap,[c],{B1:"block-1"})).toBe(true);
+    expect(refsStillMatch(snap,[c],{B1:"another-block"})).toBe(false);
+  });
+  it("recompiles approved metadata in SQL and checks ownership, current metadata and history before mutation", () => {
+    const sql=read("supabase/migrations/20270216110000_program_ai_block_metadata.sql");
+    expect(sql).toContain("where value ->> 'id' = any(p_change_ids)");
+    expect(sql).toContain("v_block.client_id is distinct from v_client");
+    expect(sql).toContain("v_edit.result -> 'blockBases'");
+    expect(sql).toContain("Block changes do not match the approved preview");
+    expect(sql).toContain("'block_updates', v_block_updates");
+    expect(sql.indexOf("returning id into v_version")).toBeLessThan(sql.indexOf("update public.pl_blocks set name"));
+    expect(sql).toContain("'block_updates', v_block_redo");
+    expect(sql).toContain("v_block.client_id is distinct from v_ver.client_id");
+    expect(sql).toContain("ww.block_id=v_block.id");
+    expect(sql).toContain("revoke all on function public.program_ai_apply(uuid, text[], jsonb) from public, anon;");
+    expect(EDIT_SYSTEM_PROMPT).toContain("update the block names, objectives and types");
+  });
+});
+
 describe("Cleo verifies the actual saved prescription", () => {
   const plan = {
     row_updates: [{ id: "r1", patch: { sets: 4 } }],

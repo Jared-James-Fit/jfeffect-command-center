@@ -18,6 +18,7 @@ export type Weekday = (typeof WEEKDAYS)[number];
 const upper = (v: unknown) => (typeof v === "string" ? v.trim().toUpperCase() : v);
 const rowRef = z.preprocess(upper, z.string().regex(ROW_REF, "an exercise ref looks like B1W3D2E4"));
 const dayRef = z.preprocess(upper, z.string().regex(DAY_REF, "a workout ref looks like B1W3D2"));
+const blockRef = z.preprocess(upper, z.string().regex(/^B\d+$/, "a block ref looks like B1"));
 const weekRef = z.preprocess(upper, z.string().regex(WEEK_REF, "a week ref looks like B1W3"));
 const weekday = z.preprocess((v) => (typeof v === "string" ? v.trim().toLowerCase().slice(0, 3) : v), z.enum(WEEKDAYS));
 const exerciseRef = z.string().trim().min(2).max(120);
@@ -83,6 +84,7 @@ export const opSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("add"), days: refs(dayRef, 300), exercise: exerciseRef, position: z.coerce.number().int().min(1).max(40).optional(), set: rxPatchSchema }).strict(),
   z.object({ op: z.literal("remove"), rows: refs(rowRef, 500) }).strict(),
   z.object({ op: z.literal("move"), rows: refs(rowRef, 300), position: z.coerce.number().int().min(1).max(40) }).strict(),
+  z.object({ op: z.literal("update_block"), blocks: refs(blockRef, 24), name: text(100).pipe(z.string().min(1)).optional(), focus: text(500).pipe(z.string().min(1)).optional(), block_type: z.enum(["general_prep","hypertrophy","accumulation","strength","intensification","peaking","taper","deload","rehab","custom"]).optional() }).strict(),
   z.object({ op: z.literal("rename_day"), days: refs(dayRef, 300), name: text(80).optional(), focus: text(120).optional() }).strict(),
   z
     .object({
