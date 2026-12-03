@@ -115,6 +115,7 @@ describe("estimate: front-on plates (edge-on stacks)", { timeout: 90_000 }, () =
     const { analysis } = res;
     expect(analysis.quality.notes).toContain("camera_stabilized");
     expect(analysis.velocity.tier).toBe("estimated");
+    expect(analysis.set.firstMcv.tier).toBe("estimated");
     const truthMcv = truth.reps.reduce((sum, r) => sum + r.mcv, 0) / truth.reps.length / 1000;
     expect(Math.abs(analysis.velocity.value! - truthMcv)).toBeLessThan(0.055);
     expect(Math.abs(analysis.velocity.value! - truthMcv)).toBeLessThan(analysis.velocity.uncertainty!);

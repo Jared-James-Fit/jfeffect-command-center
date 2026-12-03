@@ -1060,8 +1060,11 @@ export function estimateRead(frames: Frame[], opts: EstimateOptions): EstimateRe
       a.series.y = a.series.y.map((y, i) => original(y, offsets[i].dy, frames[0].h));
       for (const rep of a.reps) {
         for (const field of ["mcv", "peak", "mpv", "rom", "eccSpeed", "xShift", "xDev"] as const) {
-          if (rep[field].tier === "measured") rep[field] = { ...rep[field], tier: "estimated" };
+          if (rep[field].tier === "measured") rep[field].tier = "estimated";
         }
+      }
+      for (const field of ["meanMcv", "velocityLoss", "depthSpread", "pathSpread", "romMean"] as const) {
+        if (a.set[field].tier === "measured") a.set[field].tier = "estimated";
       }
     }
     a.engine = ESTIMATE_ENGINE;
