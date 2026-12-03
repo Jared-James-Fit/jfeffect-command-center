@@ -77,6 +77,7 @@ const DO_NOT_PERSIST_PREFIXES = [
   "staff-form-requirements",
   "membership-agreement",
   "legal-status",
+  "legal-history",
   // One-time "What's new" popups: seen state must always come fresh from the
   // server, never from a stale on-device snapshot.
   "feature-announcement",

@@ -1,7 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { useClientImpersonation } from "@/lib/client-impersonation";
 import {
   listMyLegalStatus,
+  previewLegalStatus,
   listMyConsents,
   setConsentPreference,
   recordAcceptance,
@@ -70,21 +72,23 @@ export function ClientLegalSafety({
   requiredOnly,
 }: { bare?: boolean; requiredOnly?: string[] } = {}) {
   const { user } = useAuth();
-  // "my" reads are the signed-in session's: in a coach's "View as client" they'd be the coach's own
   const preview = useViewingAsClient();
   const statusFn = useServerFn(listMyLegalStatus);
   const consentsFn = useServerFn(listMyConsents);
   const setConsentFn = useServerFn(setConsentPreference);
   const qc = useQueryClient();
+  const { client, isImpersonating } = useClientImpersonation();
+  const previewStatus = useServerFn(previewLegalStatus);
+  const target = client?.pov?.id;
 
   const statusQ = useQuery({
-    queryKey: ["legal-status", user?.id ?? "anon"],
-    enabled: !!user?.id,
-    queryFn: () => statusFn(),
+    queryKey: isImpersonating ? ["legal-status", "pov", target, client?.id] : ["legal-status", user?.id ?? "anon"],
+    enabled: !!user?.id && (!preview || (isImpersonating && !!target)),
+    queryFn: () => isImpersonating && client ? previewStatus({ data: { clientId: client.id } }) : statusFn(),
   });
   const consentsQ = useQuery({
     queryKey: ["legal-consents"],
-    enabled: !requiredOnly,
+    enabled: !requiredOnly && !preview,
     queryFn: () => consentsFn(),
   });
   const consentFlight = useKeyedSingleFlight();
@@ -148,7 +152,7 @@ export function ClientLegalSafety({
         }}
       </QueryState>
 
-      <div className="space-y-2 border-t border-border/50 pt-4">
+      {!preview && <div className="space-y-2 border-t border-border/50 pt-4">
         <h4 className="text-sm font-semibold">Communication and marketing</h4>
         <p className="text-xs text-muted-foreground">
           Withdrawing marketing or testimonial consent does <strong>not</strong> affect required
@@ -185,7 +189,7 @@ export function ClientLegalSafety({
             </div>
           )}
         </QueryState>
-      </div>
+      </div>}
 
       {!preview && (
         <div className="border-t border-border/50 pt-4">
@@ -260,7 +264,8 @@ function DocRow({ doc, gate }: { doc: LegalDoc; gate?: boolean }) {
   const qc = useQueryClient();
   const state = docState(doc, gate);
   const isAccepted = state === "accepted" || state === "prior";
-  const canAccept = !isAccepted && state !== "info";
+  const preview = useViewingAsClient();
+  const canAccept = !preview && !isAccepted && state !== "info";
   const method: string = doc.version?.signature_method ?? "checkbox";
   const words = acceptanceWords(doc.title ?? "", method);
   const ready =
