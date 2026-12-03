@@ -1022,7 +1022,7 @@ function WorkoutDay({
       adapter?.kind === "member" ? dayId : null,
       previousLiftIdentityKey,
     ],
-    enabled: secondaryHydrationReady && !!historyOwnerId && previousLiftIdentities.length > 0,
+    enabled: authReady && secondaryHydrationReady && !!historyOwnerId && previousLiftIdentities.length > 0,
     staleTime: 2 * 60_000,
     gcTime: 10 * 60_000,
     retry: 1,
@@ -1188,13 +1188,18 @@ function WorkoutDay({
   // a variation's own e1RM: strength-intel) fetches it once, only when this
   // workout has such a row; the references are read on the workout's own day
   // (strengthRefs, below), so a finished workout keeps what it was planned from.
-  const readsStrength = useMemo(() => rowsReadStrength(rows as any[]), [rows]);
+  // Cached exercise rows may render before the session has been restored.
+  const readsStrength = useMemo(
+    () => adapter?.kind !== "member" && !!historyOwnerId && rowsReadStrength(rows as any[]),
+    [adapter?.kind, historyOwnerId, rows],
+  );
   const { data: strengthInputs = null, isLoading: e1rmLoading } = useQuery({
     queryKey: ["logged-e1rm", "v3", historyOwnerId],
-    enabled: adapter?.kind !== "member" && !!historyOwnerId && readsStrength,
+    enabled: authReady && readsStrength,
     staleTime: 5 * 60_000,
     queryFn: () => fetchStrengthReadInputs(historyOwnerId!),
   });
+  const e1rmPending = e1rmLoading || (readsStrength && !authReady && !strengthInputs);
 
   // Per-row history for RPE-based load suggestions — same batch, same matching
   // rules as Last Time, current session excluded.
@@ -3090,7 +3095,7 @@ function WorkoutDay({
                       loadHistory={loadHistoryByRow.get(r.id) ?? null}
                       strengthRefs={strengthRefs}
                       maxesAt={(completion as any)?.completed_at ?? null}
-                      e1rmPending={e1rmLoading}
+                      e1rmPending={e1rmPending}
                       bodyweightKg={bodyweightNowKg}
                       readiness={readiness}
                     assistedBests={assistedBestsByRow.get(r.id) ?? null}
@@ -4070,10 +4075,11 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, setS
 
   // A finished workout reads its maxes as they stood when it was done, so a max
   // changed since never re-prices what was prescribed (maxesAsOf).
+  const { user: authUser, loading: authLoading } = useAuth();
   const { data: maxes = [], isPending: maxesLoading } = useQuery({
     // the open workout's key is the coach's quick view's too (load-guides.ts), so it reads from cache
     queryKey: maxesAt ? ["pl-client-maxes", clientId, blockId ?? null, maxesAt] : ["pl-client-maxes", clientId, blockId ?? null],
-    enabled: !!clientId && !!row.percentage && row.percentage_basis !== "manual",
+    enabled: !authLoading && !!authUser && !!clientId && !!row.percentage && row.percentage_basis !== "manual",
     queryFn: () =>
       maxesAt
         ? listClientMaxesAsOf(clientId as string, blockId ?? null, maxesAt)
