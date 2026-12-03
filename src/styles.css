@@ -1242,6 +1242,20 @@ html[data-keyboard-open="true"] .keyboard-aware-bottom-sheet {
 .jf-rc-eq { height: 2px; animation: jf-rc-eq 700ms ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .jf-rc-eq { animation: none; height: 4px; } }
 
+.jf-workout-recap-panel {
+  transform: translate3d(0, var(--recap-offset, 0px), 0) scale(var(--recap-scale, 1));
+  border-radius: var(--recap-radius, 0px);
+  transition: transform 190ms cubic-bezier(0.2, 0.8, 0.2, 1), border-radius 190ms ease;
+}
+.jf-workout-recap-overlay {
+  opacity: var(--recap-opacity, 1);
+  transition: opacity 190ms ease;
+}
+.jf-workout-recap-panel[data-dragging],
+.jf-workout-recap-overlay[data-dragging] {
+  transition: none;
+}
+
 /* Signed Coaching Agreement: Print / Save as PDF (web only).
    The viewer is a fixed, clipped side sheet, so while printing we hide the rest of the
    page and let the sheet flow across as many pages as it needs. Radix renders the sheet

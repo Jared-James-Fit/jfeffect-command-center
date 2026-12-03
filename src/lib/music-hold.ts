@@ -26,8 +26,8 @@ export function holdBackgroundMusic(): () => void {
   };
 }
 
-export function backgroundMusicHeld(): boolean {
-  return holds > 0;
+export function backgroundMusicHeld(ownsHold = false): boolean {
+  return holds > (ownsHold ? 1 : 0);
 }
 
 /** Called with true while something holds the music, false once nothing does. */

@@ -197,6 +197,13 @@ async function decode(c: Ctx): Promise<AudioBuffer | null> {
   return bufferP;
 }
 
+/** The workout recap scores its own chapters from the same decoded recording. */
+export async function loadRankingsTrack(c: AudioContext): Promise<AudioBuffer | null> {
+  const track = await decode(c);
+  if (!wanted && !voice && track) scheduleDrop();
+  return track;
+}
+
 /**
  * Fetch the track ahead of time (on Crew, in idle time), without decoding it.
  * Skipped on a slow or data-saving connection.
@@ -311,7 +318,10 @@ export function setRankingsMusic(on: boolean, fade = FADE_OUT): void {
   scheduleDrop();
   const v = voice;
   if (!v) return setStatus("off");
-  if (v.stopping) return;
+  if (v.stopping) {
+    if (fade > 0) return;
+    clearTimeout(v.stopping);
+  }
   const now = v.c.currentTime;
   // pick up from where the fade ends, next time
   resumeAt = { offset: loopPosition(v.offset, now - v.startedAt + fade), at: Date.now() };
