@@ -6,7 +6,9 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { readClientFor, rpcRead } from "@/lib/permissions.server";
+import { assertAdminView, readClientFor, rpcRead } from "@/lib/permissions.server";
+import { selectMemberBlocks, type MemberBlock, type MemberTrainingFacts } from "./member-training";
+import { format, parseISO, subDays } from "date-fns";
 import type { AccountRow, SyncIssueRow } from "@/lib/accounts/account-directory";
 
 export type SyncRun = {
@@ -100,4 +102,59 @@ export const setAccountClassFn = createServerFn({ method: "POST" })
     });
     if (error) throw new Error(error.message);
     return { ok: true as const };
+  });
+
+// Bounded, read-only batch for visible members. Reuse existing athlete records.
+export const listMemberTrainingFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((i: unknown) => z.object({ clientIds: z.array(z.string().uuid()).max(30) }).parse(i))
+  .handler(async ({ data, context }): Promise<MemberTrainingFacts[]> => {
+    const { db } = await assertAdminView(context as any);
+    const ids = [...new Set(data.clientIds)];
+    if (!ids.length) return [];
+    const { winnipegToday, loadEntitlementsMany } = await import("@/lib/entitlements/entitlements.server");
+    const today = winnipegToday();
+    const since = (n: number) => format(subDays(parseISO(today), n), "yyyy-MM-dd");
+    async function all<T>(make: () => any, order: string): Promise<T[]> {
+      const result: T[] = [];
+      for (let offset = 0; ; offset += 500) {
+        const { data: rows, error } = await make().order(order).range(offset, offset + 499);
+        if (error) throw new Error(error.message);
+        result.push(...(rows ?? []));
+        if ((rows ?? []).length < 500) return result;
+      }
+    }
+    type Client = Pick<MemberTrainingFacts, "id" | "assigned_coach_id" | "created_at" | "updated_at" |
+      "status" | "account_status" | "last_active_at" | "last_signed_in_at">;
+    const [clients, blocks, reviews, workouts, ents] = await Promise.all([
+      all<Client>(() => db.from("clients").select("id,assigned_coach_id,created_at,updated_at,status,account_status,last_active_at,last_signed_in_at").in("id", ids), "id"),
+      all<MemberBlock>(() => db.from("pl_blocks").select("id,client_id,name,start_date,end_date,status")
+        .in("client_id", ids).eq("archived", false).not("start_date", "is", null)
+        .or("end_date.is.null,end_date.gte." + since(7) + ",start_date.gt." + today), "id"),
+      all<{ client_id: string }>(() => db.from("submission_reviews").select("client_id")
+        .in("client_id", ids).in("review_status", ["pending", "needs_review", "submitted"]), "id"),
+      all<{ id: string; client_id: string }>(() => db.from("pl_scheduled_workouts").select("id,client_id")
+        .in("client_id", ids).gte("scheduled_date", since(14)).lte("scheduled_date", since(1)), "id"),
+      loadEntitlementsMany(db, ids).catch(() => null),
+    ]);
+    const coachIds = [...new Set(clients.flatMap((c) => c.assigned_coach_id ? [c.assigned_coach_id] : []))];
+    const coachRows = coachIds.length ? await all<{ id: string; full_name: string | null }>(
+      () => db.from("coaches").select("id,full_name").in("id", coachIds), "id") : [];
+    const coaches = new Map(coachRows.map((c) => [c.id, c.full_name]));
+    const completed = new Set<string>();
+    for (let i = 0; i < workouts.length; i += 100) {
+      const workoutIds = workouts.slice(i, i + 100).map((w) => w.id);
+      const done = await all<{ scheduled_workout_id: string }>(() => db.from("pl_day_completions")
+        .select("scheduled_workout_id").in("scheduled_workout_id", workoutIds).not("completed_at", "is", null), "scheduled_workout_id");
+      for (const d of done) completed.add(d.scheduled_workout_id);
+    }
+    return clients.map((c) => ({
+      ...c,
+      ...selectMemberBlocks(blocks.filter((b) => b.client_id === c.id), today),
+      coachName: c.assigned_coach_id ? coaches.get(c.assigned_coach_id) ?? null : null,
+      serviceLabel: ents?.get(c.id)?.serviceLabel ?? null,
+      pendingReviews: reviews.filter((r) => r.client_id === c.id).length,
+      missedWorkouts: workouts.filter((w) => w.client_id === c.id && !completed.has(w.id)).length,
+      today,
+    }));
   });
