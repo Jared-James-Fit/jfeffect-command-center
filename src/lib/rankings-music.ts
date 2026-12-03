@@ -197,6 +197,14 @@ async function decode(c: Ctx): Promise<AudioBuffer | null> {
   return bufferP;
 }
 
+/** Reuse the original track and decoded cache for workout PR stories.
+ * A recap owns its own voice; this does not start the Rankings controller. */
+export async function loadRankingsTrack(c: AudioContext): Promise<AudioBuffer | null> {
+  const decoded = await decode(c);
+  if (!wanted && !voice) scheduleDrop();
+  return decoded;
+}
+
 /**
  * Fetch the track ahead of time (on Crew, in idle time), without decoding it.
  * Skipped on a slow or data-saving connection.
