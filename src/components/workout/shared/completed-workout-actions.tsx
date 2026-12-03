@@ -21,6 +21,7 @@ import {
   type ReviewInitial,
 } from "@/components/workout/shared/workout-review-editor";
 import type { WorkoutCompletionCtx } from "@/lib/workout-completion.functions";
+import { FILM_REVIEW_WAIT_MS } from "@/lib/workout-film";
 import { WorkoutFilmRow } from "@/components/workout/shared/workout-film";
 
 type Props = {
@@ -80,9 +81,6 @@ export function finishedEditLine(state: FinishedSyncState | undefined, editing: 
       return editing ? "Change any set, add one or take one out. It saves as you go." : null;
   }
 }
-
-/** How long a film waits for its review (where the athlete's switch is) before it posts by itself. */
-const FILM_REVIEW_WAIT_MS = 15 * 60_000;
 
 export function CompletedWorkoutActions({
   ctx,

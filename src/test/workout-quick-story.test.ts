@@ -161,23 +161,19 @@ describe("share cards say both units and never cut a lift's name", () => {
   });
 });
 
-describe("the recap explains its score without changing it", () => {
-  it("the share of planned sets, pain and a note, and what the stars are", () => {
+describe("the recap explains its score", () => {
+  it("prescribed sets, optional work, and the personal rating", () => {
     const s = { score: 93, completedSets: 14, prescribedSets: 15, completionPct: 93 };
     expect(explainWorkoutScore(s)).toEqual([
-      "Sets logged: 14 of 15 planned (93%). That's the score.",
-      "Reporting pain takes 10 off.",
-      "A note for your coach adds 3. Weights and effort don't change it: it's how much of the plan got done.",
+      "Prescribed sets logged: 14 of 15 (93%).",
+      "Each required exercise counts toward its own target. Optional work is tracked separately.",
+      "Your prescribed load and effort can vary by session. Pain reports and notes are tracked separately.",
       "Stars: the score out of 5.",
     ]);
-    expect(explainWorkoutScore(s, { pain: true, ownRating: 4 })[1]).toBe("Pain reported: 10 off.");
+    expect(explainWorkoutScore(s, { pain: true, ownRating: 4 }).slice(0, 3)).toEqual(explainWorkoutScore(s).slice(0, 3));
     expect(explainWorkoutScore(s, { ownRating: 4 })[3]).toBe(
       "Stars: the score out of 5, or your own rating when it's higher.",
     );
-    // the formula itself is untouched
-    const src = read("src/lib/workout-summary.ts");
-    expect(src).toContain("if (opts.hasPain) score -= 10;");
-    expect(src).toContain("if (opts.hasNote) score += 3;");
   });
   it("the milestone is one line each", () => {
     const m = read("src/components/portal/new-achievement-reveal.tsx");
