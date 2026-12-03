@@ -15,7 +15,7 @@ import { useClientImpersonation } from "@/lib/client-impersonation";
 import { useVisualViewportBox } from "@/hooks/use-touch-viewport";
 import { useSwipeDownToClose } from "@/hooks/use-swipe-down-to-close";
 import { cn } from "@/lib/utils";
-import { COMMENT_MAX, PREVIEW_ONLY_MESSAGE, compactNumber, pinnedFirst, postTimeLabel, threadComments, type CommunityAuthor, type CommunityComment, type CommunityPost } from "@/lib/community";
+import { COMMENT_MAX, PREVIEW_ONLY_MESSAGE, commentReplyLabel, compactNumber, pinnedFirst, postTimeLabel, threadComments, type CommunityAuthor, type CommunityComment, type CommunityPost } from "@/lib/community";
 import { insertAtCursor } from "@/lib/comment-composer";
 import { pickMedia, releasePicked, type PickedMedia } from "@/lib/community-media";
 import type { MediaItem } from "@/lib/media/media";
@@ -36,7 +36,7 @@ import {
 /** Replies shown under a comment before "View N more". */
 const REPLIES_SHOWN = 2;
 
-type ReplyTarget = { id: string; threadId: string; name: string; mine: boolean };
+type ReplyTarget = Pick<CommunityAuthor, "name" | "username"> & { id: string; threadId: string; mine: boolean };
 
 /**
  * Every comment on a story, in a light panel that's part of the story itself
@@ -189,7 +189,7 @@ export function StoryCommentsPanel({
         body: words,
         parentId: to?.id ?? null,
         threadId: to?.threadId ?? null,
-        replyTo: to && !to.mine ? to.name : null,
+        replyTo: to && !to.mine ? { name: to.name, username: to.username } : null,
         media,
         gif: g,
         voice: v,
@@ -232,7 +232,7 @@ export function StoryCommentsPanel({
     inputRef.current?.focus({ preventScroll: true });
   };
   const startReply = (c: CommunityComment) => {
-    setReplyTo({ id: c.id, threadId: c.parent_id ?? c.id, name: c.author.name, mine: !!c.is_mine });
+    setReplyTo({ id: c.id, threadId: c.parent_id ?? c.id, name: c.author.name, username: c.author.username, mine: !!c.is_mine });
     requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
   };
   const addEmoji = (emoji: string) => {
@@ -647,7 +647,7 @@ function StoryCommentRow({
         ) : (
           (c.body || c.reply_to) && (
             <p className="whitespace-pre-line break-words text-[14px] leading-[1.4] text-white/95" data-story-comment-body>
-              {c.reply_to && <span className="font-semibold">@{c.reply_to} </span>}
+              {c.reply_to && <span className="font-semibold">{commentReplyLabel(c)} </span>}
               {c.body}
             </p>
           )

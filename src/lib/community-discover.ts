@@ -126,7 +126,7 @@ export function useSuggestions(context: string | null = null, enabled = true, li
 
 /** The search box's query, trimmed and without a leading @ (what the server matches). */
 export function searchTerm(q: string): string {
-  return q.trim().replace(/^@+/, "").trim().toLowerCase().slice(0, 40);
+  return q.trim().replace(/^@+/, "").trim().replace(/\s+/g, " ").toLowerCase().slice(0, 120);
 }
 
 export function usePeopleSearch(q: string) {

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { FIRST_FEED_PAGE, mentionQuery, splitMentions, suggestMentions, withHandles, type CommunityMention } from "@/lib/community";
+import { FIRST_FEED_PAGE, commentReplyLabel, mentionQuery, splitMentions, suggestMentions, withHandles, type CommunityMention } from "@/lib/community";
 
 const read = (p: string) => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
 const sql = read("supabase/migrations/20261022090000_community_mentions.sql");
@@ -65,9 +65,14 @@ describe("typing @", () => {
     expect(suggestMentions(people, "").length).toBe(3);
   });
   it("finds people by username too, and a pick puts in their @username", () => {
-    const people = [{ name: "Marc", username: "marc.lifts" }, { name: "Jen", username: "iron_jen" }];
-    expect(suggestMentions(people, "iron").map((p) => p.name)).toEqual(["Jen"]);
-    expect(read("src/components/community/mentions.tsx")).toContain("const handle = a.username || a.name;");
+    const people = [{ name: "Marc Smith", username: "marc.lifts" }, { name: "Jennifer Wong", username: "iron_jen" }];
+    expect(suggestMentions(people, "  Jennifer   Wong ")).toEqual([people[1]]);
+    expect(suggestMentions(people, "@iron_jen")).toEqual([people[1]]);
+    expect(read("src/components/community/mentions.tsx")).toContain("const handle = a.username;");
+  });
+  it("labels a reply with the target's handle or their name when a handle is missing", () => {
+    expect(commentReplyLabel({ reply_to: "Dwayne Gordon", reply_to_username: "dwaynegordon" })).toBe("@dwaynegordon");
+    expect(commentReplyLabel({ reply_to: "Shaina Sagar" })).toBe("Shaina Sagar");
   });
 });
 

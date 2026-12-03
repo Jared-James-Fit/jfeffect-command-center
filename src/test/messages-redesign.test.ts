@@ -107,14 +107,14 @@ describe("group chat rows", () => {
   it("preview the latest message with who sent it, and what it was when there are no words", () => {
     const me = "me";
     const names = (id: string) => ({ u1: "Marc Asugui" } as Record<string, string>)[id];
-    expect(groupPreview({ body: "Nice lift", sender_id: "u1" }, me, names)).toBe("Marc: Nice lift");
+    expect(groupPreview({ body: "Nice lift", sender_id: "u1" }, me, names)).toBe("Marc Asugui: Nice lift");
     expect(groupPreview({ body: "On my way", sender_id: me }, me, names)).toBe("You: On my way");
-    expect(groupPreview({ body: "", attachments: [{ type: "image" }], sender_id: "u1" }, me, names)).toBe("Marc: 📷 Photo");
-    expect(groupPreview({ body: "", attachments: [{ type: "video" }], sender_id: "u1" }, me, names)).toBe("Marc: 🎥 Video");
-    expect(groupPreview({ body: "", attachments: [{ type: "audio" }], sender_id: "u1" }, me, names)).toBe("Marc: 🎤 Voice memo");
-    expect(groupPreview({ body: "", attachments: [{ type: "pdf" }], sender_id: "u1" }, me, names)).toBe("Marc: 📄 File");
+    expect(groupPreview({ body: "", attachments: [{ type: "image" }], sender_id: "u1" }, me, names)).toBe("Marc Asugui: 📷 Photo");
+    expect(groupPreview({ body: "", attachments: [{ type: "video" }], sender_id: "u1" }, me, names)).toBe("Marc Asugui: 🎥 Video");
+    expect(groupPreview({ body: "", attachments: [{ type: "audio" }], sender_id: "u1" }, me, names)).toBe("Marc Asugui: 🎤 Voice memo");
+    expect(groupPreview({ body: "", attachments: [{ type: "pdf" }], sender_id: "u1" }, me, names)).toBe("Marc Asugui: 📄 File");
     expect(groupPreview({ body: "Devin joined", sender_role: "system", sender_id: "u1" }, me, names)).toBe("Devin joined");
-    expect(groupPreview({ body: "hi", sender_id: "x", sender_name: "Nicole Smith" }, me)).toBe("Nicole: hi");
+    expect(groupPreview({ body: "hi", sender_id: "x", sender_name: "Nicole Smith" }, me)).toBe("Nicole Smith: hi");
     expect(groupPreview(null, me)).toBe("No messages yet");
   });
 
