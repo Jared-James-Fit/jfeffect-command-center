@@ -335,7 +335,8 @@ describe("the program as the model reads it", () => {
     expect(t).not.toContain("B1W1D1E1");
     expect(t).toContain("E2 [X2] Hack Squat · 3 × 10 @RPE 8 · rest 2:00");
     expect(t).toContain("[cardio plan: not editable] Treadmill Walk");
-    expect(t).toContain("Session limit: 60 min. Maxes on file: squat, deadlift.");
+    expect(t).toContain("Workout duration limit: 60 min");
+    expect(t).toContain("Maxes on file: squat, deadlift.");
   });
 });
 
