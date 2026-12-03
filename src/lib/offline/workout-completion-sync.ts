@@ -65,7 +65,7 @@ export function registerWorkoutCompletionSync() {
       preserveCompleted: true,
       expectedClientId: completion.kind === "client" ? queuedForClient : undefined,
     } });
-    if (result.waitingForReview && queueId && Date.now() - queuedAt < 24 * 60 * 60_000) {
+    if ("waitingForReview" in result && result.waitingForReview && queueId && Date.now() - queuedAt < 24 * 60 * 60_000) {
       enqueueOfflineWrite({
         id: queueId,
         label: "Workout completion",
