@@ -616,7 +616,7 @@ export type NewComment = {
   parentId?: string | null;
   /** The top-level comment it lands under, for the instant row. */
   threadId?: string | null;
-  replyTo?: string | null;
+  replyTo?: Pick<CommunityAuthor, "name" | "username"> | null;
   media?: PickedMedia | null;
   /** A GIF or sticker from the picker instead of a photo (its provider's own link). */
   gif?: { url: string; thumb: string | null; kind?: "gif" | "sticker"; width?: number | null; height?: number | null } | null;
@@ -666,7 +666,8 @@ export function useAddComment(postId: string, viewerIsCoach: boolean, postIsMine
         body: c.body,
         created_at: new Date().toISOString(),
         author: c.me,
-        reply_to: c.replyTo ?? null,
+        reply_to: c.replyTo?.name ?? null,
+        reply_to_username: c.replyTo?.username ?? null,
         media: c.media
           ? { path: "", thumb: null, type: c.media.kind, width: c.media.width, height: c.media.height }
           : c.gif

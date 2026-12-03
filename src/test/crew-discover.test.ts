@@ -55,6 +55,7 @@ describe("usernames and search", () => {
   it("searches without the @, trimmed and lowercase", () => {
     expect(searchTerm("  @Nic ")).toBe("nic");
     expect(searchTerm("@@vicky")).toBe("vicky");
+    expect(searchTerm("  Dwayne   Gordon  ")).toBe("dwayne gordon");
     expect(searchTerm("   ")).toBe("");
   });
 

@@ -226,7 +226,7 @@ export function PostActivitySheet({ postId, start = "all", onClose, onOpenAuthor
   );
 }
 
-/** One person: their photo with what they did on it (❤️ / their reaction, ✈️ shared, 🔁 reposted), the name, and under it a note when they shared it, else their @username. */
+/** One person: their photo with what they did on it (❤️ / their reaction, ✈️ shared, 🔁 reposted), the name, and under it a note when they shared it. */
 function PersonRow({ p, onOpen, follow = false }: { p: ActivityPerson; onOpen?: () => void; follow?: boolean }) {
   const note = activityNote(p);
   const badge = p.shared_at ? (
@@ -250,8 +250,7 @@ function PersonRow({ p, onOpen, follow = false }: { p: ActivityPerson; onOpen?: 
             <span className="truncate">{p.name}</span>
             {p.is_coach && <VerifiedBadge />}
           </span>
-          {/* Instagram's second line: what they did with it, else their @username */}
-          {(note || p.username) && <span className="block truncate text-[13px] text-muted-foreground">{note ?? `@${p.username}`}</span>}
+          {note && <span className="block truncate text-[13px] text-muted-foreground">{note}</span>}
         </span>
       </button>
       {follow && !p.is_me && <FollowIfNot p={p} />}

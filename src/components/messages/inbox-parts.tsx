@@ -24,6 +24,7 @@ import { SwipeableRow, type SwipeAction } from "@/components/ui/swipeable-row";
 import { UserAvatar } from "@/components/user-avatar";
 import { useLongPress } from "@/hooks/use-long-press";
 import { useCommunityMembers } from "@/lib/community.queries";
+import { filterTargets } from "@/lib/post-share";
 import type { CommunityAuthor } from "@/lib/community";
 import { useBlockedPeople, useBlockPerson, useStartDirect, type DirectThread } from "@/lib/direct-chats";
 import { useFollowState } from "@/lib/community-social";
@@ -239,7 +240,7 @@ export function NewMessageSheet({
   }, [directs, crews, me, blocked]);
 
   const term = q.trim().toLowerCase();
-  const shown = term ? everyone.filter((a) => a.name.toLowerCase().includes(term)).slice(0, 40) : suggested;
+  const shown = term ? filterTargets(everyone, term).slice(0, 40) : suggested;
 
   const close = (o: boolean) => {
     if (!o) setQ("");
@@ -277,7 +278,7 @@ export function NewMessageSheet({
             type="search"
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="To: type a name"
+            placeholder="To: name or @username"
             aria-label="Who to message"
             className="h-10 w-full rounded-xl border border-border bg-secondary/40 pl-9 pr-3 text-base outline-none placeholder:text-muted-foreground focus:border-primary/50 focus:bg-background sm:text-sm [&::-webkit-search-cancel-button]:hidden"
           />

@@ -15,7 +15,7 @@ import { useAuth } from "@/lib/auth";
 import { usePovCrewRead } from "@/lib/pov/pov-crew-read";
 import type { CommunityAuthor } from "@/lib/community";
 import { directThreadsKey, friendlyError } from "@/lib/direct-chats";
-import { firstName, groupPreview } from "@/lib/group-row";
+import { groupPreview } from "@/lib/group-row";
 
 const db = supabase as any;
 
@@ -102,7 +102,7 @@ export function crewPreview(t: CrewThread, me: string | null | undefined) {
   if (!l.body?.trim() && l.attachments === undefined) {
     const text = l.card ? "Shared a post" : l.media ? "📎 Attachment" : "Message";
     if (l.sender_id === me) return `You: ${text}`;
-    return l.sender_name ? `${firstName(l.sender_name)}: ${text}` : text;
+    return l.sender_name ? `${l.sender_name}: ${text}` : text;
   }
   return groupPreview(l, me);
 }

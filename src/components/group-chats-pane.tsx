@@ -226,7 +226,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
     for (const t of directChats) {
       add({
         key: t.group_id, at: t.last_at, title: t.other?.name ?? "Member", preview: previewLine(t, me), kind: "direct",
-        search: `${t.other?.name ?? ""} ${t.last?.body ?? ""}`, direct: t, natural: isUnread(t, me),
+        search: `${t.other?.name ?? ""} ${t.other?.username ? `@${t.other.username}` : ""} ${t.last?.body ?? ""}`, direct: t, natural: isUnread(t, me),
       });
     }
     for (const t of crewChats) {

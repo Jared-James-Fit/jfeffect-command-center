@@ -14,7 +14,8 @@ import { readStoredSession } from "@/lib/session-hint";
 // snapshot from an older build (a fresh browser loaded the same pages fine).
 // v8 evicts saved copies holding expired signed photo links (the "?" boxes).
 // v9 evicts saved Maps that came back as `{}` (the Hall of Strength's "T?.get is not a function").
-export const QUERY_PERSIST_BUSTER = "v9";
+// v10 refreshes persisted short names on Crew and Rankings.
+export const QUERY_PERSIST_BUSTER = "v10";
 export const QUERY_PERSIST_KEY = "jfeffect-rq-cache";
 // Whose cache that is (a user id). Kept through sign-out on purpose: queries
 // still running while signing out can save a little of the old account back,
