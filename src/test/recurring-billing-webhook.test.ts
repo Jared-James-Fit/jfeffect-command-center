@@ -159,9 +159,9 @@ async function sign(payload: string, secret: string) {
   return `t=${ts},v1=${sigHex}`;
 }
 
-async function postEvent(event: any) {
+async function postEvent(event: any, secret = process.env.STRIPE_WEBHOOK_SECRET_TEST!) {
   const body = JSON.stringify(event);
-  const header = await sign(body, process.env.STRIPE_WEBHOOK_SECRET_TEST!);
+  const header = await sign(body, secret);
   const handler: any = (Route as any).options.server.handlers.POST;
   const req = new Request("https://example.com/api/public/stripe-webhook", {
     method: "POST",
@@ -377,4 +377,21 @@ describe("Stripe webhook — recurring billing sync", () => {
     expect(await r2.json()).toEqual({ received: true, duplicate: true });
     expect(reclaims).toEqual(["evt_claim_dup"]);
   });
+});
+
+it("accepts a signed plan setup checkout without touching the current purchase or ledger", async () => {
+  const event = {
+    id: "evt_scheduled_plan_setup", type: "checkout.session.completed", livemode: false,
+    data: { object: {
+      id: "cs_new_terms", mode: "setup", status: "complete", customer: "cus_test",
+      metadata: { kind: "scheduled_plan_setup", change_id: "unknown-test-plan" },
+    } },
+  };
+  expect((await postEvent(event, "whsec_wrong")).ok).toBe(false);
+  expect(processedEventIds.size).toBe(0);
+  expect((await postEvent(event)).status).toBe(200);
+  expect((await postEvent(event)).status).toBe(200);
+  expect(lastPurchaseUpdate()).toBeNull();
+  expect(upserts.filter((call) => call.table === "payment_ledger")).toHaveLength(0);
+  expect(processedEventIds.size).toBe(1);
 });

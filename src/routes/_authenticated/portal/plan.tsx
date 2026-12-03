@@ -14,6 +14,7 @@ import { isNative } from "@/platform";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
 import {
   acceptMyOffer,
+  authorizeMyScheduledPlan,
   applyForCoaching,
   declineMyOffer,
   confirmMyPlanChange,
@@ -61,6 +62,7 @@ function PlanPage() {
   const changeFn = useServerFn(getMyPlanChange);
   const applyFn = useServerFn(applyForCoaching);
   const acceptFn = useServerFn(acceptMyOffer);
+  const authorizeFn = useServerFn(authorizeMyScheduledPlan);
   const declineFn = useServerFn(declineMyOffer);
 
   const q = useQuery({
@@ -128,6 +130,7 @@ function PlanPage() {
             acknowledgeForfeit: !!extra.acknowledgeForfeit,
           },
         }),
+      authorize: native ? undefined : (changeId: string, revision: string, savedCard?: string) => authorizeFn({ data: { ...pov, changeId, revision, savedCard, origin: window.location.origin } }),
       undo: (changeId) => undoFn({ data: { ...pov, changeId } }),
       keep: () => keepFn({ data: { ...pov } }),
       updateCard: <UpdateCardButton returnPath="/portal/plan" />,
@@ -149,7 +152,7 @@ function PlanPage() {
           </Suspense>
         ) : null,
     }),
-    [previewFn, confirmFn, undoFn, keepFn, applyFn, acceptFn, declineFn, pov, native, qc, who],
+    [previewFn, confirmFn, authorizeFn, undoFn, keepFn, applyFn, acceptFn, declineFn, pov, native, qc, who],
   );
 
   const refresh = () => {

@@ -33,6 +33,7 @@ export type PlanApi = {
   preview: (toSlug: string) => Promise<PlanPreview>;
   confirm: (toSlug: string, extra: { prorationDate?: number | null; note?: string | null; noCharge?: boolean; acknowledgeForfeit?: boolean }) => Promise<ConfirmResult>;
   undo: (changeId: string) => Promise<unknown>;
+  authorize?: (changeId: string, revision: string, savedCard?: string) => Promise<{ url: string | null }>;
   keep: () => Promise<unknown>;
   /** Stripe's own page for their card (clients only). */
   updateCard?: ReactNode;
@@ -135,13 +136,20 @@ function CurrentPlanCard({ view, api, busy, onKeep, who }: { view: PlanView; api
 
 /* ───────────────────────── a change in flight ───────────────────────── */
 
-function OpenChangeBanner({ view, busy, onUndo }: { view: PlanView; busy: boolean; onUndo: () => void }) {
+function OpenChangeBanner({ view, busy, onUndo, onAuthorize, onAgreement }: {
+  view: PlanView; busy: boolean; onUndo: () => void;
+  onAuthorize?: (savedCard?: string) => void; onAgreement?: () => void;
+}) {
   const o = view.open;
   if (!o) return null;
   const when = day(o.effectiveAt);
   let text: string;
   let undo = "Undo";
-  if (o.status === "scheduled" && o.kind === "cancel") {
+  if (o.schedule && o.status === "awaiting_payment") {
+    text = `Authorize your move to ${o.toLabel} on ${when}. ${isNative() ? "" : "No charge today. "}${o.schedule.input.action === "cancel"
+      ? "Your account moves to free membership if you skip authorization."
+      : "Your current plan continues if you skip authorization."}`;
+  } else if (o.status === "scheduled" && o.kind === "cancel") {
     text = `${o.fromLabel ?? "Your plan"} ends ${when ?? "at the end of your paid month"}. Then you're on ${o.toLabel ?? "the free app"}, with everything you logged. Nothing changes until then.`;
     undo = "Keep my plan";
   } else if (o.status === "scheduled") {
@@ -158,7 +166,26 @@ function OpenChangeBanner({ view, busy, onUndo }: { view: PlanView; busy: boolea
   return (
     <Card className="space-y-3 border-warning/40 p-4" data-plan-open={o.status}>
       <p className="text-[14px] leading-snug">{text}</p>
+      {o.schedule?.firstBillAt && !isNative() && <p className="text-[13px] text-muted-foreground">
+        {money(o.schedule.priceCents, o.schedule.currency)}/month + tax · First bill {day(o.schedule.firstBillAt)}
+      </p>}
       <div className="flex flex-wrap gap-2">
+        {o.schedule && o.status === "awaiting_payment" && view.canChange && onAuthorize && (
+          o.schedule.needsAgreement ? (
+            <Button size="sm" className="h-10" onClick={onAgreement} disabled={busy || !onAgreement}>Sign Coaching Agreement</Button>
+          ) : (
+            <>
+              {o.schedule.savedCard && (
+                <Button size="sm" className="h-10" onClick={() => onAuthorize(o.schedule!.savedCard!)} disabled={busy}>
+                  Authorize {o.schedule.savedCard}
+                </Button>
+              )}
+              <Button size="sm" className="h-10" variant={o.schedule.savedCard ? "outline" : "default"} onClick={() => onAuthorize()} disabled={busy}>
+                {o.schedule.savedCard ? "Use a different card" : "Authorize payment"}
+              </Button>
+            </>
+          )
+        )}
         {o.payUrl && view.canChange && (
           <Button asChild size="sm" className="h-10">
             <a href={o.payUrl}>
@@ -816,6 +843,7 @@ function PlanHistory({ view }: { view: PlanView }) {
 
 export function PlanManager({ view, api, who, onChanged }: { view: PlanView; api: PlanApi; who: "client" | "admin"; onChanged: () => void }) {
   const [picked, setPicked] = useState<PlanCard | null>(null);
+  const [signingScheduled, setSigningScheduled] = useState(false);
   const [applying, setApplying] = useState<PlanCard | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -872,7 +900,25 @@ export function PlanManager({ view, api, who, onChanged }: { view: PlanView; api
   return (
     <div className="space-y-4" data-plan-manager={who}>
       <CurrentPlanCard view={view} api={api} busy={busy} who={who} onKeep={() => run(api.keep, "You're keeping your plan")} />
-      <OpenChangeBanner view={view} busy={busy} onUndo={() => view.open && run(() => api.undo(view.open!.id), "Done. Your plan stays as it was.")} />
+      <OpenChangeBanner view={view} busy={busy} onUndo={() => view.open && run(() => api.undo(view.open!.id), "Upcoming change undone")}
+        onAgreement={api.agreementFlow ? () => setSigningScheduled(true) : undefined}
+        onAuthorize={api.authorize ? async (savedCard) => {
+          if (!view.open?.schedule || busy) return;
+          setBusy(true);
+          try {
+            const { url } = await api.authorize!(view.open.id, view.open.schedule.revision, savedCard);
+            if (url) goToPayment(url);
+            else onChanged();
+          } catch (err: any) {
+            toast.error(err.message ?? "Couldn't open payment authorization");
+          } finally {
+            setBusy(false);
+          }
+        } : undefined} />
+      {api.agreementFlow?.({ open: signingScheduled, onOpenChange: setSigningScheduled, onSigned: () => {
+        setSigningScheduled(false);
+        onChanged();
+      } })}
       <OfferCard view={view} api={api} who={who} onChanged={onChanged} />
       <AccessBanner view={view} who={who} />
       {others.length > 0 && (

@@ -105,7 +105,14 @@ class FakeQuery implements PromiseLike<any> {
     this.op = { kind: "update", rows: [p] };
     return this;
   }
-  eq(c: string, v: any) { this.filters.push((r) => r[c] === v || (r[c] != null && v != null && String(r[c]) === String(v))); return this; }
+  eq(c: string, v: any) {
+    const [column, key] = c.split("->>");
+    this.filters.push((r) => {
+      const value = key ? r[column]?.[key] : r[column];
+      return value === v || (value != null && v != null && String(value) === String(v));
+    });
+    return this;
+  }
   neq(c: string, v: any) { this.filters.push((r) => String(r[c]) !== String(v)); return this; }
   in(c: string, vs: any[]) { const s = new Set(vs.map(String)); this.filters.push((r) => s.has(String(r[c]))); return this; }
   is(c: string, v: any) { this.filters.push((r) => (v === null ? r[c] == null : r[c] === v)); return this; }
@@ -211,6 +218,41 @@ export class FakeStripe {
   subs: Record<string, Row> = {};
   invoices: Record<string, Row> = {};
   sessions: Record<string, Row> = {};
+  schedules: Record<string, Row> = {};
+  setups: Record<string, Row> = {};
+
+  authorizeSetup(sessionId: string) {
+    const session = this.sessions[sessionId];
+    const id = nid("seti");
+    this.setups[id] = { id, status: "succeeded", customer: session.customer, usage: "off_session",
+      payment_method: "pm_authorized", metadata: { change_id: session.metadata.change_id } };
+    return Object.assign(session, { status: "complete", setup_intent: id });
+  }
+
+  advanceScheduled(subId: string, settled: boolean) {
+    const subscription = this.subs[subId];
+    const schedule = this.schedules[subscription.schedule];
+    const at = Math.floor(Date.now() / 1000);
+    const phase = schedule.phases.find((p: any) => p.start_date <= at && p.end_date > at);
+    if (!phase) {
+      subscription.status = "canceled";
+      return subscription;
+    }
+    const item = subscription.items.data[0];
+    item.price = this.prices[phase.items[0].price];
+    item.current_period_start = phase.start_date;
+    item.current_period_end = phase.end_date;
+    subscription.trial_end = phase.trial_end;
+    subscription.status = phase.trial_end > at ? "trialing" : settled ? "active" : "past_due";
+    const invoice = {
+      id: nid("in"), status: settled ? "paid" : "open",
+      lines: { data: [{ pricing: { price_details: { price: item.price.id } },
+        period: { start: phase.start_date, end: phase.end_date } }] },
+    };
+    subscription.latest_invoice = invoice.id;
+    this.invoices[invoice.id] = invoice;
+    return subscription;
+  }
   /** Customers whose card is declined (an upgrade waits on Stripe's invoice page). */
   declines = new Set<string>();
   calls: Array<{ method: string; path: string; params: Record<string, string> }> = [];
@@ -231,12 +273,14 @@ export class FakeStripe {
       object: "subscription",
       status: "active",
       customer,
+      collection_method: "charge_automatically",
+      billing_cycle_anchor: start,
       cancel_at_period_end: false,
       automatic_tax: { enabled: true },
       pending_update: null,
       latest_invoice: null,
       metadata: {},
-      items: { data: [{ id: nid("si"), price: { id: priceId }, current_period_start: start, current_period_end: start + 30 * DAY }] },
+      items: { data: [{ id: nid("si"), price: this.prices[priceId] ?? { id: priceId }, quantity: 1, current_period_start: start, current_period_end: start + 30 * DAY }] },
       ...extra,
     };
     return this.subs[id];
@@ -313,6 +357,16 @@ export class FakeStripe {
   private route(method: string, path: string, p: Record<string, string>): { status: number; body: any } {
     const now = Math.floor(Date.now() / 1000);
     let m: RegExpMatchArray | null;
+    if (path === "/prices" && method === "GET") return ok({ data: [] });
+    if (path === "/prices" && method === "POST") {
+      const id = nid("price");
+      this.price(id, Number(p.unit_amount), p.currency);
+      this.prices[id].product = p.product;
+      return ok(this.prices[id]);
+    }
+    if (path === "/payment_methods/pm_current") {
+      return ok({ id: "pm_current", type: "card", card: { last4: "4242", brand: "visa" }, customer: "cus_dev" });
+    }
     if ((m = path.match(/^\/prices\/([^/]+)$/))) return this.prices[m[1]] ? ok(this.prices[m[1]]) : err(404, "No such price");
     if (path === "/customers/search") return ok({ data: [] });
     if (path === "/customers" && method === "POST") return ok({ id: nid("cus") });
@@ -320,7 +374,11 @@ export class FakeStripe {
       const s = this.subs[m[1]];
       if (!s) return err(404, "No such subscription");
       if (method === "GET") return ok(s);
-      if (p.cancel_at_period_end) s.cancel_at_period_end = p.cancel_at_period_end === "true";
+      if (p.cancel_at_period_end !== undefined) {
+        s.cancel_at_period_end = p.cancel_at_period_end === "true";
+        s.cancel_at = s.cancel_at_period_end ? this.item(s).current_period_end : null;
+      }
+      if (p.cancel_at !== undefined) s.cancel_at = Number(p.cancel_at) || null;
       if (p["items[0][price]"]) {
         const to = p["items[0][price]"];
         if (p.proration_behavior === "always_invoice") {
@@ -338,6 +396,44 @@ export class FakeStripe {
       }
       return ok(s);
     }
+    if (path === "/subscription_schedules" && method === "POST") {
+      const subscription = this.subs[p.from_subscription];
+      if (subscription.schedule) return err(400, "Already scheduled");
+      const item = this.item(subscription);
+      const id = nid("sub_sched");
+      subscription.schedule = id;
+      return ok((this.schedules[id] = {
+        id, subscription: subscription.id, status: "active", end_behavior: "release",
+        current_phase: { start_date: item.current_period_start },
+        phases: [{ start_date: item.current_period_start, end_date: item.current_period_end,
+          collection_method: "charge_automatically", automatic_tax: { enabled: true },
+          items: [{ price: item.price.id, quantity: 1 }] }],
+      }));
+    }
+    if ((m = path.match(/^\/subscription_schedules\/([^/]+)(\/release)?$/))) {
+      const schedule = this.schedules[m[1]];
+      if (!schedule) return err(404, "Unknown schedule");
+      if (method === "GET") return ok(schedule);
+      if (m[2]) {
+        schedule.status = "released";
+        this.subs[schedule.subscription].schedule = null;
+        return ok(schedule);
+      }
+      schedule.phases = [];
+      for (let i = 0; p[`phases[${i}][start_date]`]; i++) {
+        const phase = `phases[${i}]`;
+        schedule.phases.push({
+          start_date: Number(p[`${phase}[start_date]`]),
+          end_date: Number(p[`${phase}[end_date]`]),
+          trial_end: Number(p[`${phase}[trial_end]`]) || null,
+          items: [{ price: p[`${phase}[items][0][price]`], quantity: 1 }],
+        });
+      }
+      schedule.end_behavior = p.end_behavior;
+      schedule.metadata = { jf_plan_change: p["metadata[jf_plan_change]"] };
+      return ok(schedule);
+    }
+    if ((m = path.match(/^\/setup_intents\/([^/]+)$/))) return this.setups[m[1]] ? ok(this.setups[m[1]]) : err(404, "No SetupIntent");
     if (path === "/invoices/create_preview") {
       const s = this.subs[p.subscription];
       const to = p["subscription_details[items][0][price]"];
@@ -365,7 +461,7 @@ export class FakeStripe {
         const b = k.match(/^subscription_data\[metadata\]\[(.+)\]$/);
         if (b) subMeta[b[1]] = v;
       }
-      this.sessions[id] = { id, object: "checkout.session", status: "open", payment_status: "unpaid", mode: p.mode, price: p["line_items[0][price]"], metadata: meta, subMeta, success_url: p.success_url, customer_text: p["custom_text[submit][message]"] ?? null, url: `https://checkout.stripe.com/c/pay/${id}` };
+      this.sessions[id] = { id, object: "checkout.session", status: "open", payment_status: "unpaid", mode: p.mode, customer: p.customer, price: p["line_items[0][price]"], metadata: meta, subMeta, success_url: p.success_url, customer_text: p["custom_text[submit][message]"] ?? null, url: `https://checkout.stripe.com/c/pay/${id}` };
       return ok(this.sessions[id]);
     }
     if ((m = path.match(/^\/checkout\/sessions\/([^/]+)\/expire$/))) {
