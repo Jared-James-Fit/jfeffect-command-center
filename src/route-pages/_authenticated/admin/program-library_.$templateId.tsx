@@ -96,7 +96,8 @@ import { Layers } from "lucide-react";
 import { createContext, useCallback, useContext } from "react";
 import { listClientMaxes, buildMaxIndex, computeRowLoad, type ClientMaxRow } from "@/lib/pl-maxes";
 import { hasRpeCap, isMaxBasis, plannedLoadLabel, referenceFamily } from "@/lib/workouts/load-reference";
-import { strengthKgs, strengthLoadInputs, type StrengthRefs } from "@/lib/strength-intel/planning";
+import { strengthKgs, type StrengthRefs } from "@/lib/strength-intel/planning";
+import { pctReferenceReadable } from "@/lib/strength-intel/reference-readable";
 import { fetchStrengthReadInputs, strengthDayFor, strengthRefsAsOf } from "@/lib/workouts/card-suggestion-reads";
 import { MaxEditorDialog } from "@/components/client-maxes-panel";
 import { BlockMaxesButton, BlockMaxesDialog } from "@/components/block-maxes-panel";
@@ -1325,14 +1326,11 @@ export function StructureCanvas({ type, payload, setP, exercises, appendRowToFir
             equipment: athlete?.equipment ?? null,
             pain: athlete?.pain ?? [],
             needsDates,
-            hasMax: (name, family, basis) => {
-              // the logger's own read: a max on file, or the strength read's estimate / competition PR
-              // (not judged until the strength read is in, so nothing is flagged while it loads)
-              if (!maxesCtx.strengthRefs && (basis === "est_1rm" || basis === "comp_pr")) return true;
-              const { loggedE1rmKg, compPrKg } = strengthLoadInputs(maxesCtx.strengthRefs, basis, (family as any) ?? null, null);
-              const out = computeRowLoad({ exerciseName: name, basis: basis as any, percentage: 100, manualLoadKg: null, manualLoadLb: null, unit: "kg", maxesIndex: maxesCtx.index, family: family as any, ownCompetition: !!family && /competition/i.test(name), loggedE1rmKg, compPrKg });
-              return out.status !== "no-max";
-            },
+            // the logger's own read (pctReferenceReadable): a max on file, or the strength read's
+            // estimate / competition PR / the variation's own estimate; not judged until the
+            // strength read is in, so nothing is flagged while it loads
+            hasMax: (name, family, basis, exerciseId) =>
+              pctReferenceReadable({ basis, exerciseName: name, exerciseId, family: (family as any) ?? null, ownCompetition: !!family && /competition/i.test(name), maxesIndex: maxesCtx.index, refs: maxesCtx.strengthRefs }) !== false,
           }
         : null,
       locked: (at) => {
