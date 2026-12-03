@@ -1451,7 +1451,7 @@ export function MessagesInbox({
             embedded={embedded}
           />
         ) : openDirect ? (
-          <DirectChatView senderLabel={senderLabel} key={openDirect.group_id} thread={openDirect} onBack={clearSelection} staffClientId={directClient?.id} />
+          <DirectChatView key={openDirect.group_id} senderLabel={senderLabel} thread={openDirect} onBack={clearSelection} staffClientId={directClient?.id} />
         ) : directId || selectedIsMember ? (
           personalQ.isError ? <div className="flex flex-1 flex-col items-center justify-center gap-3 p-5"><p>Could not load your direct chats.</p><Button onClick={() => personalQ.refetch()}>Retry</Button><Button variant="ghost" onClick={clearSelection}>Back</Button></div>
           : !personalQ.isSuccess ? <ListSkeleton rows={5} className="p-4" label="Loading conversation" />
