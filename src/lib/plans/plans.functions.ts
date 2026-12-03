@@ -452,6 +452,11 @@ export const adminEndCoaching = createServerFn({ method: "POST" })
     const state = await loadPlanState(db, data.clientId);
     if (state.current.managed === "stripe") throw new Error("They still have a live subscription. Change their plan instead.");
     if (state.client.service_tier !== "coaching") throw new Error("They aren't a coaching client.");
+    // an automatic move to Free waiting on its day steps aside: this is the same move, now
+    if (state.open?.source === "system" && state.open?.kind === "end" && state.open?.status === "scheduled") {
+      await db.from("plan_changes").update({ status: "cancelled", note: "Replaced: the admin moved them to Free now" }).eq("id", state.open.id).eq("status", "scheduled");
+      state.open = null;
+    }
     if (state.open) throw new Error("A plan change is still going through.");
     const { data: res, error } = await db.rpc("plan_apply_tier", { _client_id: data.clientId, _family: "free", _coach_id: null });
     if (error) throw new Error(error.message);
@@ -481,6 +486,8 @@ export const adminEndCoaching = createServerFn({ method: "POST" })
       .select("*")
       .single();
     if (row) await notifyPlanChange(db, row, "applied");
+    const { logAccessEvent } = await import("@/lib/entitlements/entitlements.server");
+    await logAccessEvent(db, data.clientId, "moved_to_free", { change_id: row?.id ?? null }, userId);
     return { ok: true };
   });
 

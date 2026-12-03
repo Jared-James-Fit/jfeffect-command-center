@@ -432,8 +432,8 @@ describe("every way in, side by side on the landing page (Nov 23 2026)", () => {
     // the jump comes before any price: the hero names no number
     const hero = landing.slice(landing.indexOf("data-landing-hero"), landing.indexOf("<HeroDevices />"));
     expect(hero).not.toMatch(/\$\d/);
-    // the bottom repeats the choice compactly
-    expect(landing).toContain("decisionRows(list)");
+    // the bottom is one closing ask (Dec 2 2026), not a second list of the plans
+    expect(landing).toContain("data-landing-close");
   });
 });
 

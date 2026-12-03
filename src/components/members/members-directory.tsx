@@ -33,7 +33,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { UserAvatar } from "@/components/user-avatar";
-import { NameMarks } from "@/components/name-marks";
+import { AccountClassMarks } from "@/components/admin/account-marks";
 import { ClientNameLink } from "@/components/clients/client-name-link";
 import { ChangePlanSheet } from "@/components/admin/intel/change-plan-sheet";
 import { cn } from "@/lib/utils";
@@ -302,7 +302,7 @@ function MemberRow({
                 {r.name}
               </a>
             )}
-            <NameMarks person={{ badge: r.badge, virtual: r.account_class === "virtual" }} size={14} />
+            <AccountClassMarks badge={r.badge} virtual={r.account_class === "virtual"} />
           </span>
           <div className="truncate text-xs text-muted-foreground" data-member-meta>
             {meta}
@@ -479,7 +479,7 @@ function AccountDetails({ r, isAdmin, onClose }: { r: AccountRow; isAdmin: boole
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            {r.name} <NameMarks person={{ badge: r.badge, virtual: r.account_class === "virtual" }} />
+            {r.name} <AccountClassMarks badge={r.badge} virtual={r.account_class === "virtual"} />
           </DialogTitle>
           <DialogDescription>{r.kind === "pending" ? "A login with no athlete record." : "Account details"}</DialogDescription>
         </DialogHeader>

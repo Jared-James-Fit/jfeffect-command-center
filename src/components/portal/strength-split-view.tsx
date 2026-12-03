@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 import { feedback } from "@/lib/feedback";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { UserAvatar } from "@/components/user-avatar";
-import { CoachTag } from "@/components/portal/coach-tag";
+import { VerifiedBadge } from "@/components/verified-badge";
 import type { WeightUnit } from "@/lib/weight-lifted";
 import { formatLoad, formatMultiple, type Sex, type StrengthRow } from "@/lib/strength-board";
 import {
@@ -183,7 +183,7 @@ export function LifterSplitSheet({ rows, personKey, sourceLabel, unit, onClose, 
                 <div className="min-w-0 flex-1">
                   <SheetTitle className="flex items-center gap-1.5 truncate text-[17px] font-semibold">
                     <span className="truncate">{row.is_me ? "You" : row.display_name}</span>
-                    {row.is_coach && <CoachTag />}
+                    {row.is_coach && <VerifiedBadge />}
                   </SheetTitle>
                   <SheetDescription className="text-[12px]">
                     {sourceLabel}{total?.all_rank ? ` · #${total.all_rank} heaviest total` : ""}{row.is_alumni ? " · Alumni" : ""}

@@ -57,13 +57,17 @@ describe("the landing page sells the free app first and online coaching as its o
     expect(hero).toContain("<HeroDevices />");
   });
 
-  it("shows the app before it prices it, then reveals that it's free (Nov 23 2026)", () => {
-    // value first: every capability on its own screen, then the reveal, then coaching, then prices
-    const order = ["data-landing-hero", "<CostAnchorsSection", "data-landing-app", "data-landing-own", "<FreeReveal />", "data-landing-coaching", 'id="pricing"', "Which one is you?"];
+  it("shows who's behind it, then the app, then that it's free, then coaching, proof and prices (Dec 2 2026)", () => {
+    // trust first, value next, the free price as a band, then coaching, proof, prices, one closing ask
+    const order = ["data-landing-hero", "<MeetJared />", "data-landing-app", "<FreeBand />", "data-landing-coaching", 'id="results"', 'id="pricing"', "data-landing-close"];
     const at = order.map((m) => visible.indexOf(m));
     expect(at.every((i) => i > -1)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
     expect(LANDING_COPY.CHAPTERS.map((c) => c.eyebrow)).toEqual(["Programs", "Logging", "Progress", "Nutrition"]);
+    // the three staged price screens and the page-sized $0 are gone: one honest line sits above the plans
+    expect(visible).not.toContain("<CostAnchorsSection");
+    expect(visible).not.toContain("<PriceRevealSection");
+    expect(visible).toContain("<CostAnchorLine");
     expect(LANDING_COPY.REVEAL.title).toBe("The JF Effect app is free.");
     // free never reads as free coaching
     expect(LANDING_COPY.REVEAL.without).toMatch(/^Not in it: a coach\./);
@@ -122,22 +126,45 @@ describe("the landing page sells the free app first and online coaching as its o
     );
   });
 
-  it("closes with one plain decision, read from the packages on the site", () => {
-    expect(visible).toContain("Which one is you?");
-    expect(visible).toContain("decisionRows(list)");
-    expect(visible).toContain("FALLBACK_DECISION");
+  it("closes with one ask, both ways in, and the plans say the rest (Dec 2 2026)", () => {
+    const close = visible.slice(visible.indexOf("data-landing-close"));
+    expect(close).toContain("{JOIN_CTA}");
+    expect(close).toContain("{COACHING_CTA}");
+    expect(close).toContain('to="/auth"');
+    // the plans are said once, by the packages: no second list repeating them
+    expect(visible).not.toContain("DecisionList");
+    expect(visible).not.toContain("Which one is you?");
     // no "Most Popular", only the package marked recommended
     expect(visible).not.toMatch(/most popular/i);
+  });
+
+  it("puts Jared's record on the front page, every line one the About page states (Dec 2 2026)", () => {
+    const about = visibleOf(read("src/routes/about.tsx"));
+    const m = LANDING_COPY.MEET;
+    expect(m.body).toContain("2014");
+    expect(m.body).toContain("2017");
+    expect(m.body).toContain("2021");
+    expect(visible).toContain("<TextLink to=\"/about\">");
+    // each credential is on the About page
+    expect(about).toContain("Top 50");
+    expect(about).toContain("662.5 kg total");
+    expect(about).toContain("9/9 attempts");
+    expect(about).toContain("1st Place · Men's Physique");
+    expect(about).toContain("GLPTI · DTS Level 1 · ISSA CPT");
+    expect(about).toContain("6th Place · IPF World Championships");
+    expect(about).toContain("Central Canadian Champion");
+    expect(m.record.map((r) => r[1]).join(" ")).toMatch(/NAPF North American and Commonwealth/);
+    expect(visible).not.toMatch(/IPF world champion|world champion|Olympi/i);
   });
 
   it("says what the app does: follow, build, upload, track, and bar speed (Nov 21 2026)", () => {
     expect(LANDING_COPY.HERO.body).toContain("Follow my programs, build your own, or upload a plan you already have.");
     expect(LANDING_COPY.OWN.map((o) => o.title)).toEqual(["Build your own", "Upload one you already have"]);
     expect(visible).toContain("data-landing-own");
-    // uploads say they're private and that PDFs and photos take a little longer (never "read with AI": Nov 22 2026)
-    expect(LANDING_COPY.OWN[1].note).toMatch(/PDFs and photos take a little longer/);
-    expect(LANDING_COPY.OWN[1].note).not.toMatch(/\bAI\b/);
-    expect(LANDING_COPY.OWN[1].note).toMatch(/private to you/);
+    // uploads say they're private and that they check every line (never "read with AI": Nov 22 2026)
+    expect(LANDING_COPY.OWN[1].body).toMatch(/check every line/);
+    expect(LANDING_COPY.OWN[1].body).not.toMatch(/\bAI\b/);
+    expect(LANDING_COPY.FAQ.find((f) => f.q === "Can I bring a program I already follow?")?.a).toMatch(/private to you/);
     // bar speed for everyone is typed from a tracker; read from video only in coaching
     expect(LANDING_COPY.FREE.map((f) => f.text)).toContain("Bar speed on any set, if you train with a velocity tracker");
     expect(LANDING_COPY.COACHING.find((c) => c.title === "Technique and questions")?.body).toMatch(/bar path and speed/);

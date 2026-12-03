@@ -193,7 +193,8 @@ describe("Cleo's models", () => {
   it("the answer path reads its context at once and keeps the time with the question, so the prompt caches", () => {
     const server = readFileSync("src/lib/summer.server.ts", "utf8");
     expect(server).not.toContain("createOpenAICompatible");
-    expect(server).toContain("cleoRoute(override, opts.bench ?? null)");
+    // the benchmark's models first, else the Control Center's model and effort ahead of the route's fallbacks
+    expect(server).toContain("cleoRoute(override, opts.bench ?? { models: [cfg.model.primary");
     // the books and the owed read run alongside the rest, not after it
     expect(server).toContain("const [booksPart, app, links, history");
     const system = server.slice(server.indexOf("const system = wellFormed(["), server.indexOf('].join("\\n"));', server.indexOf("const system = wellFormed([")));

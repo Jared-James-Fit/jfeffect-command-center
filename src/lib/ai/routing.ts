@@ -15,7 +15,7 @@
  */
 import type { Effort } from "./model-client.server";
 
-export type AiTask = "strategy" | "review" | "construct" | "repair" | "interpret" | "edit" | "nutrition" | "nutrition_write" | "roadmap" | "meal_estimate" | "form_draft" | "coach_write" | "assistant" | "exercise_identify" | "post_write" | "program_import" | "nutrition_roadmap" | "nutrition_import" | "pain_describe" | "recovery_write" | "cardio_plan" | "competition" | "competition_extract" | "athlete_intel" | "session_brief" | "session_analysis" | "support_answer";
+export type AiTask = "strategy" | "review" | "construct" | "repair" | "interpret" | "edit" | "nutrition" | "nutrition_write" | "roadmap" | "meal_estimate" | "form_draft" | "coach_write" | "assistant" | "exercise_identify" | "post_write" | "program_import" | "nutrition_roadmap" | "nutrition_import" | "pain_describe" | "recovery_write" | "cardio_plan" | "competition" | "competition_extract" | "athlete_intel" | "session_brief" | "session_analysis" | "session_slide" | "support_answer";
 export type Route = {
   /** Tried in order. */
   models: string[];
@@ -190,6 +190,13 @@ export const DEFAULT_ROUTES: Record<AiTask, Route> = {
    */
   session_brief: { models: ["openai:gpt-5.5", "openai:gpt-5-mini"], effort: "low", maxOutputTokens: 8_000, strongOnly: false },
   session_analysis: { models: ["openai:gpt-5.5", "openai:gpt-6-astra"], effort: "medium", maxOutputTokens: 24_000, strongOnly: false },
+  /**
+   * One slide of a meeting's presentation rewritten on the coach's tap (Dec 2 2026, deck.ts): only
+   * what the slide shows, sharper; every number checked against the slide (checkSlideDraft) and
+   * shown to the coach before it's kept unless the slide was untouched. The coach is waiting in the
+   * editor, so answered inside the request: GPT-5.5 at low effort, then GPT-5 mini. OpenAI key only.
+   */
+  session_slide: { models: ["openai:gpt-5.5", "openai:gpt-5-mini"], effort: "low", maxOutputTokens: 3_000, strongOnly: false },
   /**
    * Cleo as JF Effect Support's first line (support-cleo/, Nov 25 2026): a short answer from the
    * support knowledge base (src/content/support-kb.ts) or a hand-off to the team, as JSON that code

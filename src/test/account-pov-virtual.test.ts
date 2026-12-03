@@ -135,11 +135,12 @@ describe("virtual Crew accounts", () => {
     expect(tick).not.toMatch(/INSERT INTO public\.community_(posts|comments|follows)/);
     expect(SQL).toContain('{"automation_enabled":false,');
   });
-  it("are labelled wherever they show, send no notifications and count in no statistics", () => {
+  it("are labelled for admins only, send no notifications and count in no statistics", () => {
     expect(SQL).toContain("'virtual', EXISTS (SELECT 1 FROM public.virtual_accounts va WHERE va.user_id = me.uid)");
     expect(fnBody("community_notify_on_reaction")).toContain("SELECT 1 FROM public.virtual_accounts va");
     expect(SQL).toMatch(/bi_people[\s\S]+virtual_accounts/);
-    expect(readFileSync("src/components/name-marks.tsx", "utf8")).toContain("Virtual");
+    expect(readFileSync("src/components/admin/account-marks.tsx", "utf8")).toContain("Virtual");
+    expect(readFileSync("src/components/name-marks.tsx", "utf8")).not.toContain("Virtual");
   });
   it("is_test_login never sweeps a virtual account into the test bucket", () => {
     expect(fnBody("is_test_login")).toContain("virtual_accounts");

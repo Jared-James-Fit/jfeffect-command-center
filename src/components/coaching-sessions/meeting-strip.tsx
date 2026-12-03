@@ -1,18 +1,22 @@
 /**
  * The next meeting with a client, in one line, where the coach already is
  * (coach only; Nov 25 2026): the top of the client's profile and the top of
- * their chat. Title, when, confirmation state, then Prepare (the command
- * centre), Join (from 15 minutes before) and Manage (move or cancel, the
- * session sheet). With nothing booked it shows only follow-ups still open
- * from the last meeting, and nothing at all when there's neither.
+ * their chat. Title, when, confirmation state, then Join (from 15 minutes
+ * before: a Meet or the coach's own link), Prepare (the command centre),
+ * Slides (its presentation, on the profile) and Manage (move or cancel, the
+ * session sheet). A meeting made for them and not booked yet (a presentation
+ * the coach prepared) shows with Book. With nothing booked it shows only
+ * follow-ups still open from the last meeting, and nothing at all when
+ * there's neither.
  */
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { CalendarClock, MessagesSquare, Video } from "lucide-react";
+import { CalendarClock, MessagesSquare, Presentation, Video } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { supabase } from "@/integrations/supabase/client";
 import { nextMeetingFn } from "@/lib/coaching-sessions/sessions.functions";
 import {
@@ -27,6 +31,11 @@ import {
 } from "@/components/schedule/session-actions-sheet";
 
 export const nextMeetingKey = (clientId: string) => ["next-meeting", clientId] as const;
+
+// booking is its own sheet: loaded only when the coach books from here
+const BookMeetingSheet = lazyWithRetry(() =>
+  import("./book-meeting-sheet").then((m) => ({ default: m.BookMeetingSheet })),
+);
 
 const clockOf = (d: Date) => d.toLocaleTimeString("en-CA", { hour: "numeric", minute: "2-digit" });
 const dayOf = (d: Date) => {
@@ -62,6 +71,7 @@ export function MeetingStrip({
     refetchInterval: 120_000,
   });
   const [manage, setManage] = useState(false);
+  const [booking, setBooking] = useState(false);
   const pt = useQuery({
     queryKey: ["meeting-pt-session", q.data?.call?.id],
     enabled: manage && !!q.data?.call?.id,
@@ -88,6 +98,13 @@ export function MeetingStrip({
       ? { to: "/admin/meetings/by-booking/$ptSessionId" as const, params: { ptSessionId: call.id } }
       : null;
   const compact = variant === "chat";
+  // a meeting made for them that isn't on the calendar yet (a presentation prepared ahead)
+  const unbooked =
+    !call && d.meeting && !d.meeting.booked && d.meeting.status !== "live" ? d.meeting : null;
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: nextMeetingKey(clientId) });
+    void qc.invalidateQueries({ queryKey: ["coaching-meetings", clientId] });
+  };
 
   if (!call && !d.meeting)
     return (
@@ -130,8 +147,10 @@ export function MeetingStrip({
             soonWords(call.startsAt, now, { clock: clockOf, day: dayOf }, call.endsAt)
           ) : d.meeting?.status === "live" ? (
             <span className="text-success">Live</span>
+          ) : unbooked ? (
+            "Not booked yet"
           ) : null}
-          {call?.startsAt || d.meeting?.status === "live" ? (
+          {call?.startsAt || d.meeting?.status === "live" || unbooked ? (
             <span className="font-normal text-muted-foreground">
               {" · "}
               {d.meeting?.title || call?.title || "Meeting"}
@@ -175,6 +194,29 @@ export function MeetingStrip({
           <Link {...prepareTo}>{d.meeting?.status === "live" ? "Open" : "Prepare"}</Link>
         </Button>
       ) : null}
+      {d.meeting && !compact ? (
+        <Button asChild size="sm" variant="ghost" className="h-8 shrink-0 px-2" data-meeting-slides>
+          <Link
+            to="/admin/meetings/$sessionId/deck"
+            params={{ sessionId: d.meeting.id }}
+            aria-label="Slides"
+          >
+            <Presentation className="h-3.5 w-3.5 sm:mr-1" />
+            <span className="hidden sm:inline">Slides</span>
+          </Link>
+        </Button>
+      ) : null}
+      {unbooked && !compact ? (
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-8 shrink-0"
+          onClick={() => setBooking(true)}
+          data-meeting-book
+        >
+          Book
+        </Button>
+      ) : null}
       {call && !compact ? (
         <Button
           size="sm"
@@ -195,6 +237,18 @@ export function MeetingStrip({
             if (!o) qc.invalidateQueries({ queryKey: nextMeetingKey(clientId) });
           }}
         />
+      ) : null}
+      {booking && unbooked ? (
+        <Suspense fallback={null}>
+          <BookMeetingSheet
+            open={booking}
+            onOpenChange={setBooking}
+            clientId={clientId}
+            sessionId={unbooked.id}
+            defaults={{ purpose: unbooked.title ?? undefined }}
+            onBooked={refresh}
+          />
+        </Suspense>
       ) : null}
     </div>
   );

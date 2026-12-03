@@ -365,7 +365,7 @@ function hasBareLoad(v: any): boolean {
  * unit when it already has a fixed load, else the athlete's. The approval card
  * and the save both read the result, so what the coach approves is what's saved.
  */
-async function withUnits(db: Db, kind: ProgramKind, p: any): Promise<any> {
+export async function withUnits(db: Db, kind: ProgramKind, p: any): Promise<any> {
   if (!(kind === "build_program" || kind === "edit_program_day" || kind === "add_workout") || !hasBareLoad(p)) return p;
   let clientId: string | null = p.client_id ?? null;
   if (!clientId && p.day_id) {

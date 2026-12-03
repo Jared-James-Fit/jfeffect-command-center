@@ -29,7 +29,7 @@ import {
   Layers, Briefcase, Archive, UserPlus, UserCog, Settings, AlertCircle,
   FileSignature, ShoppingBag, Tags, Library, KeyRound, BarChart3, RefreshCw,
   Link as LinkIcon, Trophy, ShieldCheck, UsersRound, Contact,
-  ListChecks, FileText, PowerOff, Landmark, Wallet, BadgeCheck, Image as ImageIcon, Swords, Gauge,
+  ListChecks, FileText, PowerOff, Landmark, Wallet, BadgeCheck, Image as ImageIcon, Swords, Gauge, Video, History,
 } from "lucide-react";
 import type { NavItem } from "@/components/app-shell";
 
@@ -126,6 +126,10 @@ const REGISTRY: Entry[] = [
   { to: "/admin/calendar", label: "Calendar", icon: Calendar, group: "Calendar",
     visibleTo: ["admin", "coach", "assistant_coach", "sales", "support", "operations", "media_manager"],
     keywords: ["calendar", "schedule", "appointments", "upcoming", "book", "booking"] },
+  // Calls & Meetings: every client conversation (suggested, upcoming, presentations, history).
+  { to: "/admin/meetings", label: "Calls & Meetings", icon: Video, group: "Calendar",
+    visibleTo: ["admin", "coach"],
+    keywords: ["calls", "meetings", "video call", "presentations", "slides", "suggested meetings", "book a call", "log a meeting", "meeting history", "check-in call"] },
   { to: "/admin/pt-calendar", label: "Sessions", icon: Calendar, group: "Calendar", searchOnly: true,
     visibleTo: ["admin", "coach"], keywords: ["pt", "personal training", "1:1", "sessions", "pt calendar"] },
   { to: "/admin/google-calendar", label: "Calendar Setup", icon: LinkIcon, group: "Calendar", searchOnly: true,
@@ -182,7 +186,7 @@ const REGISTRY: Entry[] = [
     visibleTo: ["admin", "sales"] },
   // Plans and subscriptions: prices, decisions (members applying, requests to
   // come back), grandfathered prices, scheduled changes, failed payments.
-  { to: "/admin/plans", label: "Plans", icon: Layers, group: "Sales",
+  { to: "/admin/sales?tab=plans", label: "Plans & access", icon: Layers, group: "Sales", searchOnly: true,
     visibleTo: ["admin"],
     keywords: ["plans", "subscriptions", "upgrade", "downgrade", "cancel", "grandfathered", "legacy price", "approve coaching", "reactivation", "failed payments", "billing changes", "switch plan"] },
   { to: "/admin/payments", label: "Overview", icon: BarChart3, group: "Sales", searchOnly: true,
@@ -283,6 +287,8 @@ const REGISTRY: Entry[] = [
     visibleTo: ["admin", "operations"] },
   { to: "/admin/access-log", label: "Account access", icon: ShieldCheck, group: "Team", searchOnly: true,
     visibleTo: ["admin"], keywords: ["view as", "pov", "audit", "access log", "security", "who opened"] },
+  { to: "/admin/activity", label: "Activity history", icon: History, group: "Team", searchOnly: true,
+    visibleTo: ["admin"], keywords: ["activity", "history", "audit", "changes", "cleo tasks", "who changed", "undo"] },
 
   // ── SETTINGS ─────────────────────────────────────────────────────────
   // Everything you set once lives here (the old Add-ons and the chat media
@@ -327,6 +333,8 @@ const REGISTRY: Entry[] = [
   // still found by More's search and the ⌘K palette.
   { to: "/admin/onboarding", label: "Onboarding", icon: ClipboardCheck, group: "Settings", searchOnly: true,
     visibleTo: ["admin"], section: "Advanced" },
+  { to: "/admin/settings/cleo", label: "Cleo", icon: ShieldCheck, group: "Settings",
+    visibleTo: ["admin"], section: "Business", keywords: ["cleo", "assistant", "ai", "personality", "knowledge", "memory", "capabilities", "approvals", "model", "activity", "control center"] },
   { to: "/admin/settings/ai", label: "AI & Cleo", icon: ShieldCheck, group: "Settings", searchOnly: true,
     visibleTo: ["admin"], section: "Advanced", keywords: ["ai", "cleo", "assistant", "who has cleo", "cleo access", "credits", "ai credits", "usage limits", "credit packs", "models", "gpt", "claude", "gemini", "program generator", "errors"] },
   { to: "/admin/settings/features", label: "Feature access", icon: ShieldCheck, group: "Settings", searchOnly: true,
@@ -490,6 +498,7 @@ function primaryChildLabel(workspace: WorkspaceKey, rowLabel: string, pageLabel:
     case "Clients": return "All Clients";
     case "Crew": return "Feed";
     case "Sales": return "Sales & payments";
+    case "Calendar": return "Schedule";
     default: return "Overview";
   }
 }
