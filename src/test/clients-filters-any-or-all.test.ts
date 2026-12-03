@@ -79,9 +79,9 @@ describe("where the block stands", () => {
 
 describe("the row: one clear way in", () => {
   const row = read("src/components/clients/client-row.tsx");
-  it("Open client, Client view, Workout and ⋯: no quick-actions menu, no arrow", () => {
-    expect(row).toContain(">Open client</ClientNameLink>");
-    expect(row).toContain("Client view");
+  it("Open profile, View as, Workout and ⋯: no quick-actions menu, no arrow", () => {
+    expect(row).toContain(">Open profile</ClientNameLink>");
+    expect(row).toContain("View as");
     expect(row).not.toContain("QuickActionsMenu");
     expect(row).not.toContain("ChevronRight");
     expect(read("src/components/clients/quick-actions.tsx")).not.toContain("export function QuickActionsMenu");

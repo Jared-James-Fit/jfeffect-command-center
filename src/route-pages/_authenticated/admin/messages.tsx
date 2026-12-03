@@ -43,6 +43,8 @@ import { DirectChatView, DirectRow } from "@/components/direct-chat";
 import { NewRequestView } from "@/components/messages/inbox-parts";
 import { TallSheet } from "@/components/crew-chat";
 import { SquarePen } from "lucide-react";
+import { useAccountDirectory } from "@/components/members/members-directory";
+import { canMessageAccount } from "@/lib/accounts/account-directory";
 import { directThreadsKey, isUnread as directUnread, useDirectThreads, type DirectThread } from "@/lib/direct-chats";
 import { CreateGroupDialog } from "@/components/create-group-dialog";
 import { InboxControls } from "@/components/messages/inbox-chips";
@@ -242,6 +244,7 @@ export function MessagesInbox({
   initialMessage,
   initialSupport,
   initialDirect,
+  initialRecipient,
   embedded = false,
   view,
 }: {
@@ -250,6 +253,7 @@ export function MessagesInbox({
   initialMessage?: string;
   initialSupport?: string;
   initialDirect?: string;
+  initialRecipient?: string;
   embedded?: boolean;
   view?: "chats" | "groups";
 } = {}) {
@@ -267,6 +271,7 @@ export function MessagesInbox({
   // A JF member's Support chat, open in the pane (its thread id).
   const [supportId, setSupportId] = useState<string | null>(initialSupport ?? null);
   const [directId, setDirectId] = useState<string | null>(initialDirect ?? null);
+  const recipientId = initialRecipient;
   const [smsOpen, setSmsOpen] = useState(false);
   // the selected client's workout notes log (pain, review and exercise notes)
   const [notesOpen, setNotesOpen] = useState(false);
@@ -280,7 +285,7 @@ export function MessagesInbox({
   const [newGroupOpen, setNewGroupOpen] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
   const [composeSearch, setComposeSearch] = useState("");
-  const { role, user } = useAuth();
+  const { role, user, viewOnly } = useAuth();
   const { data: badgeCounts } = useAdminNavBadgeCounts();
   const appAlerts = badgeCounts?.supportAlerts ?? 0;
   const cleoOn = useCleoAccess();
@@ -288,6 +293,14 @@ export function MessagesInbox({
   useEffect(() => { if (selectedFromUrl) { setSelectedId(selectedFromUrl); setSupportId(null); setDirectId(null); setGroupId(null); } }, [selectedFromUrl]);
   useEffect(() => { if (initialSupport) { setSupportId(initialSupport); setSelectedId(null); setDirectId(null); setGroupId(null); } }, [initialSupport]);
   useEffect(() => { if (initialDirect) { setDirectId(initialDirect); setSelectedId(null); setSupportId(null); setGroupId(null); } }, [initialDirect]);
+  useEffect(() => {
+    if (initialRecipient) {
+      setSelectedId(null);
+      setSupportId(null);
+      setDirectId(null);
+      setGroupId(null);
+    }
+  }, [initialRecipient]);
 
   const clientsQ = useQuery({
     queryKey: ["clients-min"],
@@ -302,7 +315,11 @@ export function MessagesInbox({
     refetchInterval: 60_000,
   });
   const clients = useMemo(() => clientsQ.data ?? [], [clientsQ.data]);
-  const canCompose = role === "admin" && !clientPov.isImpersonating;
+  const canCompose = role === "admin" && !viewOnly && !clientPov.isImpersonating;
+  const accountsQ = useAccountDirectory(canCompose && (composeOpen || !!recipientId));
+  const unlinked = (accountsQ.data?.rows ?? []).filter((r) => !r.client_id && r.user_id !== user?.id && canMessageAccount(r));
+  const recipient = canCompose && recipientId ? unlinked.find((r) => r.user_id === recipientId) : undefined;
+  const unlinkedMatches = unlinked.filter((r) => `${r.name} ${r.email ?? ""}`.toLowerCase().includes(composeSearch.trim().toLowerCase()));
   const composePeople = useMemo(() => {
     const term = composeSearch.trim().toLowerCase();
     return clients.filter((c) => c.user_id && c.user_id !== user?.id && !c.archived && !["archived", "inactive", "deactivated"].includes((c.status ?? "").toLowerCase()) && (!term || `${c.full_name ?? ""} ${c.email ?? ""}`.toLowerCase().includes(term)));
@@ -897,7 +914,9 @@ export function MessagesInbox({
   const selectedIsMember = !!selected && !hasCoachChat(selected, lastByClient, stateMap);
   const openSupport: SupportChat | null = supportId ? supportChats.find((c) => c.threadId === supportId) ?? null : null;
   const supportOpen = !!supportId;
-  const openDirect = directId ? personalThreads.find((t) => t.group_id === directId) : selectedIsMember ? personalThreads.find((t) => t.other?.user_id === selected?.user_id) : undefined;
+  const directPeerId = recipient?.user_id ?? (selectedIsMember ? selected?.user_id : null);
+  const openDirect = directId ? personalThreads.find((t) => t.group_id === directId)
+    : directPeerId ? personalThreads.find((t) => t.other?.user_id === directPeerId) : undefined;
   // A staff DM can target the actual client account without converting the DM
   // into a managed group or changing the member's service tier.
   const directClient = openDirect && !clientPov.isImpersonating && (role === "admin" || role === "coach")
@@ -905,7 +924,7 @@ export function MessagesInbox({
         !["archived", "inactive", "deactivated"].includes((c.status ?? "").toLowerCase()))
     : undefined;
   const openGroup = groupId ? staffGroups.find((g) => g.id === groupId) ?? null : null;
-  const paneOpen = !!selected || !!supportId || !!openGroup || !!directId;
+  const paneOpen = !!selected || !!supportId || !!openGroup || !!directId || !!recipientId;
   const { peerLive: selectedClientLive } = useChatPresence(selectedId, "admin", !openGroup && !!selected && !selectedIsMember);
 
   // A client is "active in the app" if they've pinged within the last 3 min.
@@ -947,6 +966,17 @@ export function MessagesInbox({
     setGroupId(null);
     setDirectId(id);
     navigate({ to: "/admin/communication", search: { tab: "messages", direct: id } as any, replace: true });
+  };
+  const selectRecipient = (id: string) => {
+    setSelectedId(null);
+    setSupportId(null);
+    setGroupId(null);
+    setDirectId(null);
+    navigate({ to: "/admin/communication", search: { tab: "messages", recipient: id }, replace: true });
+  };
+  const openSentDirect = async (id: string) => {
+    await qc.refetchQueries({ queryKey: directThreadsKey });
+    selectDirect(id);
   };
   const clearSelection = () => {
     setDirectId(null);
@@ -1373,10 +1403,13 @@ export function MessagesInbox({
           />
         ) : openDirect ? (
           <DirectChatView key={openDirect.group_id} thread={openDirect} onBack={clearSelection} staffClientId={directClient?.id} />
-        ) : directId || selectedIsMember ? (
+        ) : recipientId && canCompose && accountsQ.isError ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-5"><p>Could not load this account.</p><Button onClick={() => accountsQ.refetch()}>Retry</Button><Button variant="ghost" onClick={clearSelection}>Back</Button></div>
+        ) : directId || selectedIsMember || recipientId ? (
           personalQ.isError ? <div className="flex flex-1 flex-col items-center justify-center gap-3 p-5"><p>Could not load your direct chats.</p><Button onClick={() => personalQ.refetch()}>Retry</Button><Button variant="ghost" onClick={clearSelection}>Back</Button></div>
-          : !personalQ.isSuccess ? <ListSkeleton rows={5} className="p-4" label="Loading conversation" />
-          : !directId && selected?.user_id ? <NewRequestView key={selected.id} staffClientId={selected.id} to={{ user_id: selected.user_id, name: selected.full_name ?? "Member", avatar_url: selected.profile_picture_url ?? null, is_coach: false }} onBack={clearSelection} onSent={async (id) => { await qc.refetchQueries({ queryKey: directThreadsKey }); selectDirect(id); }} />
+          : (recipientId && canCompose && accountsQ.isPending) || (personalQ.isEnabled && !personalQ.isSuccess) ? <ListSkeleton rows={5} className="p-4" label="Loading conversation" />
+          : recipient?.user_id ? <NewRequestView key={recipient.user_id} adminRecipient to={{ user_id: recipient.user_id, name: recipient.name, avatar_url: recipient.avatar_url, is_coach: false }} onBack={clearSelection} onSent={openSentDirect} />
+          : !directId && selected?.user_id ? <NewRequestView key={selected.id} staffClientId={selected.id} to={{ user_id: selected.user_id, name: selected.full_name ?? "Member", avatar_url: selected.profile_picture_url ?? null, is_coach: false }} onBack={clearSelection} onSent={openSentDirect} />
           : <div className="flex flex-1 flex-col items-center justify-center gap-3 p-5"><p>This conversation is unavailable.</p><Button variant="ghost" onClick={clearSelection}>Back</Button></div>
         ) : selected ? (
           <>
@@ -1559,12 +1592,22 @@ export function MessagesInbox({
           <div className="min-h-0 flex-1 overflow-y-auto px-2" aria-label="Message recipients">
             {clientsQ.isError ? <div className="p-4 text-center"><p className="mb-2 text-sm text-muted-foreground">Could not load recipients.</p><Button onClick={() => clientsQ.refetch()}>Retry</Button></div>
               : clientsQ.isPending ? <ListSkeleton rows={5} className="p-2" label="Loading recipients" />
-              : composePeople.length === 0 ? <p className="p-4 text-center text-sm text-muted-foreground">No matching accounts.</p>
               : composePeople.map((c) => <button key={c.id} type="button" className="flex min-h-14 w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-secondary/60 focus-visible:outline focus-visible:outline-primary" onClick={() => { setComposeOpen(false); setComposeSearch(""); setSearch(""); setFilter("Inbox"); setPrimary("all"); selectClient(c.id); }}>
                 <UserAvatar src={c.profile_picture_url} name={c.full_name ?? "Member"} size={40} expandable={false} />
                 <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{c.full_name ?? c.email ?? "Member"}</span><span className="block truncate text-xs text-muted-foreground">{c.service_tier === "self_serve" ? "Member" : "Client"}</span></span>
                 <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
               </button>)}
+            {accountsQ.isError ? <div className="p-4 text-center"><p className="mb-2 text-sm text-muted-foreground">Could not load additional accounts.</p><Button onClick={() => accountsQ.refetch()}>Retry</Button></div>
+              : accountsQ.isPending ? <ListSkeleton rows={3} className="p-2" label="Loading accounts" />
+              : unlinkedMatches.map((r) => (
+                <button key={r.user_id} type="button" className="flex min-h-14 w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-secondary/60 focus-visible:outline focus-visible:outline-primary" onClick={() => { setComposeOpen(false); setComposeSearch(""); setSearch(""); setFilter("Inbox"); setPrimary("all"); selectRecipient(r.user_id!); }}>
+                  <UserAvatar src={r.avatar_url} name={r.name} size={40} expandable={false} />
+                  <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{r.name}</span><span className="block truncate text-xs text-muted-foreground">Registered account</span></span>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+                </button>
+              ))}
+            {clientsQ.isSuccess && accountsQ.isSuccess && !composePeople.length && !unlinkedMatches.length &&
+              <p className="p-4 text-center text-sm text-muted-foreground">No matching accounts.</p>}
           </div>
         </TallSheet>}
         <MassMessageDialog open={massOpen} onOpenChange={setMassOpen} />
