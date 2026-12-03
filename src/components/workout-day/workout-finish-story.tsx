@@ -506,7 +506,11 @@ export function WorkoutFinishStory({
           onPointerMove={movePress}
           onPointerUp={(event) => endPress(event, true)}
           onPointerCancel={(event) => endPress(event, false)}
-          onLostPointerCapture={(event) => endPress(event, false)}
+          onLostPointerCapture={(event) => {
+            // A touch starts captured by the element under the finger. When
+            // the panel takes over a drag, that child's loss is expected.
+            if (event.target === event.currentTarget) endPress(event, false);
+          }}
           onPointerLeave={(event) => {
             if (event.pointerType === "mouse" && press.current?.intent !== "dismiss")
               endPress(event, false);

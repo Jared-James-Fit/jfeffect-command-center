@@ -155,6 +155,7 @@ export function playFinishStoryAudio(timing: Timing, elapsed: () => number) {
       /* the recap still runs if audio is unavailable */
     });
   return () => {
+    if (cancelled) return;
     cancelled = true;
     stopListening();
     context.removeEventListener("statechange", update);
