@@ -371,9 +371,10 @@ export const ADMIN_ROUTE_REGISTRY: AdminRouteEntry[] = [
     parent: "Admin", roles: ADMIN_COACH, icon: ListTodo },
 
   // ── LEGAL & COMPLIANCE ──────────────────────────────────────────────
-  { id: "legal", label: "Legal Documents", to: "/admin/legal",
-    category: "Legal & Compliance", parent: "Admin → Legal", roles: ADMIN, icon: FileSignature,
-    keywords: ["terms", "privacy", "policy", "tos", "legal"] },
+  // A view of Forms → Agreements since Dec 2 2026 (/admin/legal only redirects there).
+  { id: "legal", label: "Legal documents", to: "/admin/forms?tab=requirements&view=documents",
+    category: "Legal & Compliance", parent: "Admin → Forms → Agreements", roles: ADMIN, icon: FileSignature,
+    keywords: ["terms", "privacy", "policy", "tos", "legal", "disclaimers", "waiver", "team agreement", "contractor agreement", "publish", "versions", "acceptances"] },
 ];
 
 /** Return the entries visible to the given role. */
