@@ -164,16 +164,18 @@ export function finishSlides({
 
 /** Choose a musical arrangement from actual session context, not a score. */
 export function workoutRecapSound(input: FinishStoryInput): { style: RecapMusicStyle; bpm: number; volume: number } {
-  if (input.record?.exceptional) return { style: "celebration", bpm: 108, volume: 0.25 };
-  const recovery = /\b(?:recovery|deload|mobility|rest day|easy cardio|light cardio)\b/i.test(input.title ?? "");
+  if (input.record?.exceptional || input.volumeRecord) return { style: "celebration", bpm: 144, volume: 0.30 };
+  const recovery = /\b(?:recovery|deload|mobility|rehab|rest day|easy cardio|light cardio|stretching)\b/i.test(input.title ?? "");
   const cardioOnly = input.summary.totalLifted === 0 && input.summary.totalReps === 0;
-  if (recovery || cardioOnly) return { style: "recovery", bpm: 76, volume: 0.16 };
-  return { style: "strength", bpm: 120, volume: 0.22 };
+  if (recovery || cardioOnly) return { style: "recovery", bpm: 80, volume: 0.15 };
+  const hypertrophy = /\b(?:hypertrophy|bodybuilding|pump)\b/i.test(input.title ?? "") ||
+    (input.summary.completedSets > 0 && input.summary.totalReps / input.summary.completedSets >= 8);
+  return { style: "strength", bpm: hypertrophy ? 132 : 120, volume: 0.24 };
 }
 
-/** A deliberate downward drag wins over a tap; small jitter never dismisses. */
-export function finishStoryGesture(dx: number, dy: number, elapsedMs: number, canDismiss: boolean): "dismiss" | "tap" | "none" {
-  if (canDismiss && dy > Math.abs(dx) * 1.35 && (dy >= 110 || (dy >= 55 && elapsedMs <= 180))) return "dismiss";
+/** Match the Rankings story's deliberate downward distance/flick thresholds. */
+export function finishStoryGesture(dx: number, dy: number, elapsedMs: number, canDismiss: boolean, velocity = dy / Math.max(1, elapsedMs)): "dismiss" | "tap" | "none" {
+  if (canDismiss && dy > Math.abs(dx) * 1.2 && (dy > 120 || (dy > 40 && velocity > 0.5))) return "dismiss";
   if (elapsedMs < 220 && Math.hypot(dx, dy) <= 14) return "tap";
   return "none";
 }
