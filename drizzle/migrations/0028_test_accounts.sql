@@ -1,6 +1,6 @@
 -- Test accounts (docs/COACHING_PLATFORM_BUILD.md): fully set-up accounts the
 -- platform admin operates (Operate as) to test anything, kept apart from real
--- members (0018's isolation). The 12 AI-created virtual accounts become test
+-- members (0025's isolation). The 12 AI-created virtual accounts become test
 -- accounts; the "AI-created" mark stays only in the admin's Test accounts list.
 SET lock_timeout = '5s';
 

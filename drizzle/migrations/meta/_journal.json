@@ -127,6 +127,34 @@
       "when": 1795627758369,
       "tag": "0017_bind_agreement_versions_and_documents_reads",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796200000000,
+      "tag": "0025_coaching_platform_foundation",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796200001000,
+      "tag": "0026_cleo_feature_gates",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796200002000,
+      "tag": "0027_operate_as",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796200003000,
+      "tag": "0028_test_accounts",
+      "breakpoints": true
     }
   ]
 }

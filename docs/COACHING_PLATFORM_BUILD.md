@@ -132,3 +132,7 @@ Real clients keep today's View as as well.
 
 ## Phase status
 See the bottom of this file (kept current by the build).
+
+## Phase status (Dec 3 2026)
+Built: migrations 0025-0028 (businesses, one client-reach rule, JF-internal surfaces narrowed, platform features, scoring-only Cleo, Operate as, test accounts), Feature access and Test accounts admin pages. Production dry run of 0025's core (rolled back): existing coach reach unchanged, no null org rows.
+Not built yet: coach admin-route guard and onboarding wizard, My business / Businesses pages, coach program import route, per-business custom exercises. Migrations 0026-0028 and the full 0025 are not yet dry-run on production; do that before publishing.
