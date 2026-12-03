@@ -330,7 +330,7 @@ export async function clientIntelText(sb: any, x: ClientIntelInput, focus: Intel
  * reads. Context, never instructions: the program is the coach's. Best effort:
  * anything that can't be read is left out. Server only.
  */
-export async function otherPlansForTraining(sb: any, clientId: string, includeForms: boolean): Promise<string | null> {
+export async function otherPlansForTraining(sb: any, clientId: string, { includeForms }: { includeForms: boolean }): Promise<string | null> {
   const forms = includeForms ? await completedFormContextText(sb, clientId, { focus: "training" }).catch(() => null) : null;
   try {
     const { loadWeightManagement } = await import("@/lib/weight-management/load.server");
