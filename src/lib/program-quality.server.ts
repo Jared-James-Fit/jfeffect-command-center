@@ -14,7 +14,8 @@ import { filterPrimaryProgramBlocks } from "@/lib/at-home-backup";
 import { todayInTimeZone } from "@/lib/committed-schedule-realign";
 import { all, blockTypesFor, inChunks } from "@/lib/program-ai/load.server";
 import { scoreProgram, type ProgramQualityContext } from "@/lib/program-quality";
-import { buildMaxIndex, computeRowLoad } from "@/lib/pl-maxes";
+import { buildMaxIndex } from "@/lib/pl-maxes";
+import { pctReferenceReadable } from "@/lib/strength-intel/reference-readable";
 import type { CheckExercise, CheckInput } from "@/lib/program-check";
 import { barriersFromCheckins, type QualityScore, type QualityApplyReview } from "@/lib/plan-quality";
 import { changeRead, programEditChanges, trainingFingerprint, type PlanChange } from "@/lib/plan-changes";
@@ -225,15 +226,9 @@ export async function programQualityFor(sb: any, clientId: string): Promise<{ qu
       equipment: athlete?.equipment ?? null,
       pain: athlete?.pain ?? [],
       needsDates: false,
-      hasMax: (name, family, basis) => {
-        const fam = (family as "squat" | "bench" | "deadlift" | null) ?? null;
-        const loggedE1rmKg = fam ? (strengthRefs?.e1rm?.[fam]?.kg ?? null) : null;
-        const compPrKg = fam ? (strengthRefs?.compPr?.[fam]?.kg ?? null) : null;
-        // with no strength read, a % of an estimate or PR isn't judged here (never a false flag)
-        if (!strengthRefs && (basis === "est_1rm" || basis === "comp_pr")) return true;
-        const out = computeRowLoad({ exerciseName: name, basis: basis as any, percentage: 100, manualLoadKg: null, manualLoadLb: null, unit: "kg", maxesIndex: index, family: family as any, ownCompetition: !!family && /competition/i.test(name), loggedE1rmKg, compPrKg });
-        return out.status !== "no-max";
-      },
+      // with no strength read, a % of it isn't judged here (never a false flag)
+      hasMax: (name, family, basis, exerciseId) =>
+        pctReferenceReadable({ basis, exerciseName: name, exerciseId, family: (family as any) ?? null, ownCompetition: !!family && /competition/i.test(name), maxesIndex: index, refs: strengthRefs ?? null }) !== false,
     },
     locked: (at) => {
       const d = structure[at.block]?.weeks?.[at.week]?.days?.[at.day];

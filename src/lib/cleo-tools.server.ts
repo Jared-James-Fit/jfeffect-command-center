@@ -459,7 +459,7 @@ export function cleoReadTools(ctx: ToolCtx) {
           .slice(0, 14)
           .map((s) => `- ${dayIn(s.completed_at, tz)}: rating ${s.session_rating ?? "-"}${text(s.client_notes) ? ` | "${String(s.client_notes).slice(0, 200)}"` : ""}`);
         return [
-          `${clientName(c)} | loads as they entered them; e1RM in ${liftUnit(c)} | last ${days} days${exercise ? ` | matching "${exercise}"` : ""}`,
+          `${clientName(c)} | loads as they entered them; e1RM in ${liftUnit(c)} from hard sets only (RPE 7+, 10 reps or fewer; "at least" is a lighter set's floor, never a max; the strength lookup is the athlete's estimate) | last ${days} days${exercise ? ` | matching "${exercise}"` : ""}`,
           formatSessions(sessions, liftUnit(c)),
           ...(notes.length ? ["Session ratings and notes:", ...notes] : []),
         ].join("\n");
