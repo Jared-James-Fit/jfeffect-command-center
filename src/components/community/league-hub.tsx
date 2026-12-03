@@ -9,6 +9,7 @@ import { AthleteLevelCard } from "@/components/portal/athlete-level-card";
 import { StrengthBoardSlide } from "@/components/portal/strength-board";
 import { LeagueRecapButton } from "@/components/portal/league-recap";
 import { inRecapWindow } from "@/lib/league-recap";
+import { useLeagueRecapReminder } from "@/lib/use-league-recap-reminder";
 import { RankingsSpotlight } from "@/components/community/rankings-spotlight";
 import type { SpotlightSlide, StrengthView } from "@/lib/rankings-spotlight";
 import { feedback } from "@/lib/feedback";
@@ -81,6 +82,8 @@ export function RankingsHub() {
   const preview = useViewingAsClient();
   // a coach on their own Crew page (not viewing as a client): the board, no "you"
   const spectator = (role === "admin" || role === "coach") && !preview;
+  // Only an actual visit to Rankings acknowledges its reminder, never a coach POV.
+  useLeagueRecapReminder(!preview && !spectator ? userId : undefined, true);
   const { data: client, isPending } = useQuery({
     queryKey: ["my-client", userId],
     enabled: !!userId,

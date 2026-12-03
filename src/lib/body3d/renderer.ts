@@ -124,7 +124,8 @@ function viewMatrix(
   return { m, r };
 }
 
-export type CameraState = { yaw: number; pitch: number; zoom: number; panY: number };
+import { BODY_FOV, cameraDistance, type CameraState } from "./camera";
+export type { CameraState } from "./camera";
 
 export class BodyRenderer {
   private gl: WebGL2RenderingContext;
@@ -133,8 +134,8 @@ export class BodyRenderer {
   private count: number;
   private tex: WebGLTexture[] = [];
   private uni: Record<string, WebGLUniformLocation | null> = {};
-  cam: CameraState = { yaw: 0, pitch: 0, zoom: 1, panY: 0 };
-  readonly fov = (26 * Math.PI) / 180;
+  cam: CameraState = { yaw: 0, pitch: 0, zoom: 1, panX: 0, panY: 0 };
+  readonly fov = BODY_FOV;
   private dark = false;
   private pulse = 0;
   private pulseSideSign = 0;
@@ -222,11 +223,10 @@ export class BodyRenderer {
   private matrices() {
     const w = this.canvas.width;
     const h = this.canvas.height;
-    const aspect = w / Math.max(1, h);
-    const fit = Math.max(1.08 / Math.tan(this.fov / 2), 0.55 / (Math.tan(this.fov / 2) * aspect));
-    const dist = fit / this.cam.zoom;
+    const aspect = Math.max(0.001, w / Math.max(1, h));
+    const dist = cameraDistance(this.cam.zoom, aspect, this.fov);
     const proj = perspective(this.fov, aspect, 0.1, 50);
-    const { m, r } = viewMatrix(this.cam.yaw, this.cam.pitch, 0, -this.cam.panY, -dist);
+    const { m, r } = viewMatrix(this.cam.yaw, this.cam.pitch, -this.cam.panX, -this.cam.panY, -dist);
     return { proj, view: m, r, dist, aspect };
   }
 
@@ -270,7 +270,7 @@ export class BodyRenderer {
     const t = Math.tan(this.fov / 2);
     const dv = [ndcX * t * aspect, ndcY * t, -1];
     // view = R*w + T  →  w = Rᵀ(view − T)
-    const T = [0, -this.cam.panY, -dist];
+    const T = [-this.cam.panX, -this.cam.panY, -dist];
     const RT = (v: number[]) => [
       r[0] * v[0] + r[1] * v[1] + r[2] * v[2],
       r[3] * v[0] + r[4] * v[1] + r[5] * v[2],

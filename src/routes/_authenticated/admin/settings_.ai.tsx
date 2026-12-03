@@ -1,5 +1,5 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
@@ -7,10 +7,8 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/lib/auth";
-import { getCleoAccessSettingsFn, setCleoAccessFn, type CleoAccessSettings } from "@/lib/cleo-access.functions";
-import { CleoAvatar, CLEO_ROLE_LINE } from "@/components/summer/cleo-avatar";
+import { CleoAccessCard } from "@/components/cleo/control/cleo-access-card";
 import { aiCheckNowFn, aiStatusFn } from "@/lib/ai/ai-status.functions";
 import { AiCreditsAdminCard } from "@/components/ai-credits/ai-credits-admin";
 import { CapabilityLevelsCard } from "@/components/recovery/capability-levels-card";
@@ -50,69 +48,9 @@ const TASK_LABEL: Record<string, string> = {
   athlete_intel: "Athlete information: reading uploaded logs, programs, PDFs, photos and coach notes into checked facts for meet preparation",
   session_brief: "Meeting prep: Cleo's short brief before a client call, organized from what's on file (never a new fact)",
   session_analysis: "Meeting notes and transcripts: what was agreed, floated and committed to, with recommendations you decide on in your own editors",
+  session_slide: "Meeting presentations: one slide rewritten on your tap, from what the slide already shows (never a new number), as a draft you accept",
   support_answer: "JF Effect Support: Cleo's first answer to an app or account question from the help answers, or a hand-off to you (members and clients)",
 };
-
-/** Admin only: who has Cleo. The admin always; the finance login and coaches by switch. Clients and members have no Cleo. */
-function CleoAccessCard() {
-  const qc = useQueryClient();
-  const getFn = useServerFn(getCleoAccessSettingsFn);
-  const setFn = useServerFn(setCleoAccessFn);
-  const q = useQuery({ queryKey: ["cleo-access-settings"], queryFn: () => getFn() });
-  const save = useMutation({
-    mutationFn: (next: CleoAccessSettings) => setFn({ data: next }),
-    onSuccess: (saved) => {
-      qc.setQueryData(["cleo-access-settings"], saved);
-      void qc.invalidateQueries({ queryKey: ["cleo-access"] });
-      toast.success("Saved. It applies right away; their app catches up within a few minutes.");
-    },
-    onError: (e: any) => toast.error(e?.message ?? "Couldn't save who has Cleo"),
-  });
-  const s = q.data;
-  const row = (key: keyof CleoAccessSettings, title: string, hint: string) => (
-    <div className="flex items-center justify-between gap-3 py-2.5">
-      <div className="min-w-0">
-        <div className="text-[15px]">{title}</div>
-        <div className="text-[12px] text-muted-foreground">{hint}</div>
-      </div>
-      <Switch
-        checked={!!s?.[key]}
-        disabled={!s || save.isPending}
-        onCheckedChange={(v) => s && save.mutate({ ...s, [key]: v })}
-        aria-label={`Cleo for ${title.toLowerCase()}`}
-      />
-    </div>
-  );
-  return (
-    <Card className="space-y-1 p-4" data-cleo-access>
-      <div className="flex items-center gap-3">
-        <CleoAvatar />
-        <div className="min-w-0">
-          <h2 className="text-base font-semibold">Who has Cleo</h2>
-          <p className="text-[12px] text-muted-foreground">Cleo is the app's {CLEO_ROLE_LINE.toLowerCase()}, and the only place AI is named to anyone. Switched off, every way in is gone and the server refuses it.</p>
-        </div>
-      </div>
-      {q.isLoading ? (
-        <Loader2 className="h-5 w-5 animate-spin" />
-      ) : q.error ? (
-        <p className="text-[13px] text-destructive">{String((q.error as any)?.message ?? q.error)}</p>
-      ) : (
-        <div className="divide-y divide-border/60">
-          <div className="flex items-center justify-between gap-3 py-2.5">
-            <div className="min-w-0">
-              <div className="text-[15px]">Admins</div>
-              <div className="text-[12px] text-muted-foreground">Always on.</div>
-            </div>
-            <Switch checked disabled aria-label="Cleo for admins" />
-          </div>
-          {row("finance", "Finance login", "Its own Cleo for the books and payments, read-only like the rest of its access.")}
-          {row("coach", "Coaches", "Their own Cleo, limited to what their login sees: their clients, never money. Changes go to you for approval.")}
-        </div>
-      )}
-      <p className="pt-1 text-[12px] text-muted-foreground">Clients and members: no Cleo. A version for them would need its own data limits, safety rules and credits before it could be released.</p>
-    </Card>
-  );
-}
 
 /** Admin only: which models run the coaching AI, whether they're reachable, and how the calls have gone. Nothing here changes a program. */
 function AiSettingsPage() {
@@ -157,6 +95,13 @@ function AiSettingsBody() {
     <div className="mx-auto max-w-3xl space-y-4 p-4">
       <PageHeader title="AI & Cleo" />
       <p className="text-[13px] text-muted-foreground">Who has Cleo, where AI runs in the app and which models answer, and the credits members and clients use. Every default runs on the OpenAI key, never Lovable credits. Coaching decisions only ever go to the top tier; if none answers, the run stops and says so. Nothing here changes a program.</p>
+      <Card className="flex items-center justify-between gap-3 p-4">
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold">Cleo's Control Center</h2>
+          <p className="text-[12px] text-muted-foreground">Personality, knowledge, memory, capabilities, approvals, model and everything Cleo did.</p>
+        </div>
+        <Button asChild size="sm" variant="outline" className="h-9 shrink-0"><Link to="/admin/settings/cleo">Open</Link></Button>
+      </Card>
       <AiHealthCard />
       <AiUsageCard />
       <CleoAccessCard />

@@ -31,9 +31,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { UserAvatar } from "@/components/user-avatar";
-import { NameMarks } from "@/components/name-marks";
+import { AccountClassMarks } from "@/components/admin/account-marks";
 import { ClientNameLink } from "@/components/clients/client-name-link";
-import { ChangePlanSheet } from "@/components/admin/intel/change-plan-sheet";
+import { ChangeServiceSheet } from "@/components/clients/change-service-sheet";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { useClientStars } from "@/lib/client-stars";
@@ -300,7 +300,7 @@ function MemberRow({
                 {r.name}
               </a>
             )}
-            <NameMarks person={{ badge: r.badge, virtual: r.account_class === "virtual" }} size={14} />
+            <AccountClassMarks badge={r.badge} virtual={r.account_class === "virtual"} />
           </span>
           <div className="truncate text-xs text-muted-foreground" data-member-meta>
             {meta}
@@ -363,7 +363,7 @@ function MemberRow({
       </div>
 
       {details && <AccountDetails r={r} isAdmin={isAdmin} onClose={() => setDetails(false)} />}
-      {planOpen && r.client_id && <ChangePlanSheet clientId={r.client_id} open={planOpen} onOpenChange={setPlanOpen} />}
+      {planOpen && r.client_id && <ChangeServiceSheet clientId={r.client_id} clientName={r.name} open={planOpen} onOpenChange={setPlanOpen} />}
     </li>
   );
 }
@@ -410,7 +410,7 @@ function MemberMenu({ r, onPlan, onDetails }: { r: AccountRow; onPlan: () => voi
         )}
         {r.client_id && r.account_class !== "virtual" && (
           <DropdownMenuItem onSelect={onPlan}>
-            <Repeat className="mr-2 h-4 w-4" /> Change plan
+            <Repeat className="mr-2 h-4 w-4" /> Manage membership &amp; services
           </DropdownMenuItem>
         )}
         {r.client_id && r.account_class !== "virtual" && (
@@ -471,7 +471,7 @@ function AccountDetails({ r, isAdmin, onClose }: { r: AccountRow; isAdmin: boole
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            {r.name} <NameMarks person={{ badge: r.badge, virtual: r.account_class === "virtual" }} />
+            {r.name} <AccountClassMarks badge={r.badge} virtual={r.account_class === "virtual"} />
           </DialogTitle>
           <DialogDescription>{r.kind === "pending" ? "A login with no athlete record." : "Account details"}</DialogDescription>
         </DialogHeader>

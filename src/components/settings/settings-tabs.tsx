@@ -8,7 +8,14 @@ import { cn } from "@/lib/utils";
  * Tabs are real routes (not query params) so OAuth callbacks, deep links,
  * and existing settings forms keep working. Visibility is role-aware.
  */
-type Tab = { to: string; label: string; roles: Array<"admin" | "coach">; also?: string[] };
+type Tab = {
+  to: string;
+  label: string;
+  roles: Array<"admin" | "coach">;
+  also?: string[];
+  /** A tab that lives on another page's tab (Legal documents: Forms → Agreements → Documents). */
+  search?: Record<string, string>;
+};
 
 const TABS: Tab[] = [
   { to: "/admin/account",       label: "Account",      roles: ["admin", "coach"] },
@@ -16,7 +23,8 @@ const TABS: Tab[] = [
   { to: "/admin/automations",   label: "Automations",  roles: ["admin", "coach"] },
   { to: "/admin/settings",      label: "Workspace",    roles: ["admin"] },
   { to: "/admin/apps",          label: "Integrations", roles: ["admin"] },
-  { to: "/admin/legal",         label: "Legal & Disclaimers", roles: ["admin"] },
+  // Legal documents are edited in Forms → Agreements → Documents (Dec 2 2026); /admin/legal redirects there.
+  { to: "/admin/forms",         label: "Legal documents", roles: ["admin"], search: { tab: "requirements", view: "documents" } },
   { to: "/admin/floating-bar",  label: "Floating Bar", roles: ["admin", "coach"] },
   { to: "/admin/faqs",          label: "FAQ",          roles: ["admin", "coach"] },
   { to: "/admin/archives",      label: "Archive",      roles: ["admin"] },
@@ -27,17 +35,21 @@ const TABS: Tab[] = [
 export function SettingsTabs() {
   const { role } = useAuth();
   const pathname = useRouterState({ select: (r) => r.location.pathname });
+  const search = useRouterState({ select: (r) => r.location.search as Record<string, unknown> });
   const r = role === "coach" ? "coach" : "admin";
   const visible = TABS.filter((t) => t.roles.includes(r));
   return (
     <div className="border-b border-border bg-card/50">
       <div className="mx-auto max-w-7xl flex items-center gap-1 overflow-x-auto px-4 md:px-6">
         {visible.map((t) => {
-          const active = [t.to, ...(t.also ?? [])].some((p) => pathname === p || pathname.startsWith(p + "/"));
+          const active = t.search
+            ? pathname === t.to && Object.entries(t.search).every(([k, v]) => search?.[k] === v)
+            : [t.to, ...(t.also ?? [])].some((p) => pathname === p || pathname.startsWith(p + "/"));
           return (
             <Link
-              key={t.to}
+              key={t.label}
               to={t.to}
+              search={t.search as any}
               className={cn(
                 "shrink-0 border-b-2 px-3 py-3 text-sm transition-colors",
                 active

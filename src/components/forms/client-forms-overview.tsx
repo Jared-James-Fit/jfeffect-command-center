@@ -12,6 +12,7 @@ import { ChecklistAnswers, ReadinessSummary, relativeTime, useFormReadiness, ver
 import { FormAnswersList, FormResponsesSheet } from "@/components/forms/form-responses";
 import { formPeople, type PersonState } from "@/lib/form-response-status";
 import { AccountFormRequirements } from "@/components/forms/staff-form-requirements";
+import { ErrorState } from "@/components/loading";
 
 const db = supabase as any;
 
@@ -42,7 +43,7 @@ export function ClientFormsOverview({ clientId, firstName, onOpenSetup }: { clie
   const { user } = useAuth();
   const qc = useQueryClient();
   const [picking, setPicking] = useState(false);
-  const { data: items = [], isLoading, isError, refetch } = useQuery({
+  const { data: items = [], isLoading, isError, error, isFetching, refetch } = useQuery({
     queryKey: ["client-forms-overview", clientId],
     staleTime: 30_000,
     queryFn: async (): Promise<Item[]> => {
@@ -108,14 +109,15 @@ export function ClientFormsOverview({ clientId, firstName, onOpenSetup }: { clie
     <div className="space-y-3" data-client-forms>
       <div className="flex items-center justify-between gap-3">
         <p className="text-[13px] text-muted-foreground">
-          {isLoading ? "Loading…" : isError ? "Could not load requests" : `${waiting.length} outstanding requests · ${answered.length} answered`}
+          {isLoading ? "Loading…" : isError ? "Couldn't load their forms" : `${waiting.length} outstanding ${waiting.length === 1 ? "request" : "requests"} · ${answered.length} answered`}
         </p>
         <Button size="sm" onClick={() => setPicking(true)} data-client-forms-send>
           <Send className="mr-1.5 h-4 w-4" /> Send a form
         </Button>
       </div>
+      {/* Agreements and requirements (with the owner's actions) and the account file, from the one requirements engine. */}
       <AccountFormRequirements clientId={clientId} onOpenSetup={onOpenSetup} />
-      {isError && <Button variant="outline" size="sm" onClick={()=>void refetch()}>Retry forms</Button>}
+      {isError && <ErrorState error={error} what="their forms" size="inline" onRetry={() => refetch()} retrying={isFetching} />}
       {waiting.length > 0 && (
         <div><h4 className="mb-1 text-xs font-semibold text-muted-foreground">Outstanding requests</h4><ul className="divide-y divide-border rounded-xl border border-border">
           {waiting.map((i) => <OverviewRow key={i.formId} item={i} clientId={clientId} />)}

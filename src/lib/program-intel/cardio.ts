@@ -187,12 +187,10 @@ export function proposeCardio(x: { goalText: string; trainingDays: readonly stri
   }
 }
 
-/** Lifting time when the plan's cardio follows every workout: the stated session length less the cardio. */
-export function liftingMinutesWith(cardio: Pick<CardioPlan, "trainingDay"> | null | undefined, sessionMinutes: number | null, statedMinutes: number | null): number | null {
-  const c = cardio?.trainingDay?.minutes ?? 0;
-  if (!c || sessionMinutes == null) return sessionMinutes;
-  if (statedMinutes == null) return sessionMinutes;
-  return Math.max(20, Math.min(sessionMinutes, statedMinutes - c));
+/** Workout time is independent of the additional cardio plan. Only the workout cap applies. */
+export function liftingMinutesWith(_cardio: Pick<CardioPlan, "trainingDay"> | null | undefined, sessionMinutes: number | null, statedMinutes: number | null): number | null {
+  if (sessionMinutes == null || statedMinutes == null) return sessionMinutes;
+  return Math.min(sessionMinutes, statedMinutes);
 }
 
 const sessionText = (s: CardioSession) =>
@@ -217,7 +215,7 @@ export function cardioBriefLines(plan: CardioPlan | null | undefined): string[] 
     if (plan.done) out.push(`- Done in the last 4 weeks: ${plan.done.done} of about ${plan.done.planned} planned sessions.`);
   }
   out.push(
-    "Rules: never write walking, treadmill, bike, elliptical, stair, rowing-machine or other steady cardio into the workouts (the cardio plan is the one place for it). Leave the time for it: the lifting must fit the session length on its own. Let it shape the lifting: hard leg work the day before long rest-day cardio is fine, but don't stack extra conditioning or high-rep leg finishers on top of a fat-loss cardio load.",
+    "Rules: never write walking, treadmill, bike, elliptical, stair, rowing-machine or other steady cardio into the workouts (the cardio plan is the one place for it). Additional cardio is outside the workout duration preference; the workout itself must fit that preference. Keep warm-ups and workout-specific conditioning in the workout time. Let it shape the lifting: hard leg work the day before long rest-day cardio is fine, but don't stack extra conditioning or high-rep leg finishers on top of a fat-loss cardio load.",
   );
   return out;
 }

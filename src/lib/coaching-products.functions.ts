@@ -54,6 +54,41 @@ async function assertAdmin(supabase: any, userId: string) {
   if (!roles.includes("admin")) throw new Error("Forbidden: admin only");
 }
 
+// Product-level assignment data must use the exact price or offer identity,
+// not the Stripe product alone (one Stripe product can contain many prices).
+export const listCoachingProductAssignments = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const { db } = await assertAdminView(context as any);
+    const rows: any[] = [];
+    for (let offset = 0; ; offset += 500) {
+      const { data, error } = await db.from("purchase_records")
+        .select("id, client_id, offer_id, stripe_price_id, status, service_status, payment_status, archived_at, assigned_at")
+        .order("id").range(offset, offset + 499);
+      if (error) throw new Error(error.message);
+      rows.push(...(data ?? []));
+      if ((data ?? []).length < 500) break;
+    }
+    // purchase_records.client_id has no foreign-key relationship to clients.
+    // PostgREST cannot embed clients here; resolve the exact IDs separately.
+    const ids = [...new Set<string>(rows.map(r => r.client_id).filter(Boolean))];
+    const clients = new Map<string, any>();
+    for (let offset = 0; offset < ids.length; offset += 200) {
+      const { data, error } = await db.from("clients")
+        .select("id,full_name,first_name,last_name,email")
+        .in("id", ids.slice(offset, offset + 200));
+      if (error) throw new Error(error.message);
+      for (const client of data ?? []) {
+        clients.set(client.id, {
+          id: client.id,
+          full_name: client.full_name?.trim() || [client.first_name, client.last_name].filter(Boolean).join(" ") || client.email || "Unnamed client",
+          email: client.email,
+        });
+      }
+    }
+    return { rows: rows.map(row => ({ ...row, clients: clients.get(row.client_id) ?? null })) };
+  });
+
 export const listCoachingProducts = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
@@ -276,9 +311,26 @@ export const updateCoachingProduct = createServerFn({ method: "POST" })
     if (data.agreementTemplateId !== undefined) patch.agreement_template_id = data.agreementTemplateId ?? null;
     if (data.agreementBeforeService !== undefined) patch.agreement_before_service = !!data.agreementBeforeService;
     if (data.status !== undefined) {
+      // Explicitly returning a retired paid product to sale must not expose a
+      // stale or incorrectly priced Stripe checkout.
+      if (data.status === "Active" && existing.status !== "Active") {
+        if (existing.is_one_off) throw new Error("Client-specific sales cannot be reactivated as reusable products.");
+        if (existing.stripe_price_id && existing.price_cents > 0 && data.priceCents === undefined && data.stripePriceId === undefined) {
+          const price = await stripeFetch(`/prices/${existing.stripe_price_id}`);
+          if (!price.active || price.unit_amount !== existing.price_cents || price.currency !== existing.currency?.toLowerCase()) {
+            throw new Error("The old Stripe price is inactive or no longer matches. Review the product before selling.");
+          }
+          const count = Number(String(existing.payment_structure ?? "").match(/(\d+)\s+payments?\b/i)?.[1] ?? 0);
+          if (count > 1 && (!price.recurring || price.metadata?.plan_type !== "fixed_term" || Number(price.metadata?.payment_count) !== count)) {
+            throw new Error("This legacy installment price needs a verified fixed-term Stripe setup before resale.");
+          }
+        }
+      }
       patch.status = data.status;
       patch.active = data.status === "Active";
       patch.archived = data.status === "Archived";
+      patch.archived_at = data.status === "Archived" ? existing.archived_at ?? new Date().toISOString() : null;
+      if (data.status !== "Archived") patch.archived_by = null;
     }
     if (data.notes !== undefined) patch.notes = data.notes ?? null;
     if (data.pastedPaymentLinkUrl !== undefined) patch.payment_link_url = data.pastedPaymentLinkUrl ?? null;
@@ -407,31 +459,23 @@ export const deleteCoachingProduct = createServerFn({ method: "POST" })
     if (selErr) throw new Error(selErr.message);
     if (!existing) return { ok: true };
 
-    // Best-effort deactivate in Stripe (Stripe doesn't allow hard delete of used products).
-    const warnings: string[] = [];
-    if (existing.stripe_payment_link_id) {
-      try {
-        await stripeFetch(`/payment_links/${existing.stripe_payment_link_id}`, {
-          method: "POST",
-          body: formEncode({ active: false }),
-        });
-      } catch (e: any) { warnings.push(`payment_link: ${e.message}`); }
+    // Never deactivate a shared Stripe product or remove historical purchase
+    // identity. Stripe-linked catalogue entries should be archived instead.
+    if (existing.stripe_product_id || existing.stripe_price_id || existing.stripe_payment_link_id || existing.payment_link_url || existing.offer_id) {
+      throw new Error("This product has external or offer links. Archive it to preserve billing and history.");
     }
-    if (existing.stripe_product_id) {
-      try {
-        await stripeFetch(`/products/${existing.stripe_product_id}`, {
-          method: "POST",
-          body: formEncode({ active: false }),
-        });
-      } catch (e: any) { warnings.push(`product: ${e.message}`); }
-    }
-    if (existing.image_url) {
-      try { await supabase.storage.from("product-images").remove([existing.image_url]); } catch {}
-    }
-
+    const { count, error: historyError } = await supabase.from("purchase_records")
+      .select("id", { count: "exact", head: true }).eq("offer_id", data.id);
+    if (historyError) throw new Error(historyError.message);
+    if (count === null || count > 0) throw new Error("This product has purchase history. Archive it instead.");
+    const { count: packageCount, error: packageError } = await supabase.from("coaching_packages")
+      .select("id", { count: "exact", head: true }).eq("product_id", data.id);
+    if (packageError) throw new Error(packageError.message);
+    if (packageCount === null || packageCount > 0) throw new Error("This product is linked to a coaching package. Unlink it before deleting.");
+    // Delete the catalogue row first; don't remove shared image assets.
     const { error: delErr } = await supabase.from("coaching_products").delete().eq("id", data.id);
     if (delErr) throw new Error(delErr.message);
-    return { ok: true, warnings };
+    return { ok: true };
   });
 
 export const toggleCoachingProductActive = createServerFn({ method: "POST" })
@@ -535,4 +579,63 @@ export const generatePaymentLinkForProduct = createServerFn({ method: "POST" })
     if (upErr) throw new Error(upErr.message);
 
     return { url: link.url as string, id: link.id as string };
+  });
+
+// Provision the four standard PT catalogue drafts through the authenticated
+// admin billing flow. No client subscriptions or charges are created here.
+export const activateStandardPtProducts = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const { supabase, userId } = context as any;
+    await assertAdmin(supabase, userId);
+    const specs = [
+      { id: "1b4d0792-70f7-4a7f-86c3-f7009dfddbf9", cents: 4000, sessions: 1, count: 1, weeks: 0 },
+      { id: "c0c88ad9-74b6-4b58-810d-245429f789df", cents: 64000, sessions: 16, count: 1, weeks: 0 },
+      { id: "eecd0231-f3c8-4cf5-9dd8-2494f1e2c6e5", cents: 32000, sessions: 16, count: 2, weeks: 2 },
+      { id: "f2ea0707-2ab3-4500-bcc3-ded01b403d8f", cents: 16000, sessions: 16, count: 4, weeks: 1 },
+    ];
+    let activated = 0;
+    const errors: string[] = [];
+    for (const spec of specs) {
+      try {
+        const { data: p, error } = await supabase.from("coaching_products").select("*").eq("id", spec.id).single();
+        if (error || !p) throw new Error(error?.message ?? "Draft missing");
+        if (p.status === "Active" && p.stripe_price_id && p.payment_link_url) continue;
+        if (p.status !== "Draft" || p.archived || p.price_cents !== spec.cents || p.sessions_included !== spec.sessions || p.currency !== "cad" || p.mode !== (spec.weeks ? "subscription" : "payment")) throw new Error("Draft configuration changed; review manually.");
+        const base = `standard_pt_v1_${spec.id}`;
+        const save = async (patch: Record<string, any>) => {
+          const { error } = await supabase.from("coaching_products").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", spec.id).eq("status", "Draft");
+          if (error) throw new Error(error.message);
+        };
+        let productId = p.stripe_product_id;
+        if (!productId) {
+          const prod = await stripeFetch("/products", { method: "POST", idempotencyKey: base + "_product", body: formEncode({ name: p.name, description: p.description, "metadata[jfeffect_product_id]": spec.id }) });
+          productId = prod.id;
+          await save({ stripe_product_id: productId });
+        }
+        let priceId = p.stripe_price_id;
+        if (!priceId) {
+          const price = await stripeFetch("/prices", { method: "POST", idempotencyKey: base + "_price", body: formEncode({
+            product: productId, unit_amount: spec.cents, currency: "cad", tax_behavior: "exclusive",
+            ...(spec.weeks ? { "recurring[interval]": "week", "recurring[interval_count]": spec.weeks, "metadata[plan_type]": "fixed_term", "metadata[payment_count]": spec.count } : {}),
+          }) });
+          priceId = price.id;
+          await save({ stripe_price_id: priceId });
+        }
+        const price = await stripeFetch(`/prices/${priceId}`);
+        if (price.unit_amount !== spec.cents || price.currency !== "cad" || price.tax_behavior !== "exclusive" || !price.active || (spec.weeks ? price.recurring?.interval !== "week" || price.recurring?.interval_count !== spec.weeks || Number(price.metadata?.payment_count) !== spec.count || price.metadata?.plan_type !== "fixed_term" : !!price.recurring)) throw new Error("Stripe price verification failed");
+        const link = p.stripe_payment_link_id
+          ? await stripeFetch(`/payment_links/${p.stripe_payment_link_id}`)
+          : await stripeFetch("/payment_links", { method: "POST", idempotencyKey: base + "_link", body: formEncode({
+              "line_items[0][price]": priceId, "line_items[0][quantity]": 1, "automatic_tax[enabled]": true,
+              billing_address_collection: "required", "metadata[product_id]": spec.id,
+            }) });
+        if (!link.active || !link.url) throw new Error("Stripe checkout link unavailable");
+        await save({ stripe_payment_link_id: link.id, payment_link_url: link.url, status: "Active", active: true });
+        activated++;
+      } catch (e: any) {
+        errors.push(`${spec.sessions} session(s), ${spec.count} payment(s): ${e?.message ?? "Setup failed"}`);
+      }
+    }
+    return { activated, errors };
   });

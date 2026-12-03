@@ -332,7 +332,7 @@ describe("the monthly Nutrition Update inside the check-in", () => {
   it("stores answers the way the form does (the same JSON types)", async () => {
     const { toRow } = await import("@/lib/checkin-coordination/nutrition-fold");
     const { NF_JSON_TYPES } = await import("@/lib/native-forms");
-    expect([...NF_JSON_TYPES].sort()).toEqual(["checklist", "competitions", "multi_choice", "ranking"]);
+    expect([...NF_JSON_TYPES].sort()).toEqual(["acknowledgement", "checklist", "competitions", "multi_choice", "ranking", "sets", "signature"]);
     expect(toRow({ id: "q", label: "x", question_type: "multi_choice" }, ["a"])).toMatchObject({ value_json: ["a"] });
     expect(toRow({ id: "q", label: "x", question_type: "number" }, "182.5")).toMatchObject({ value_number: 182.5 });
     expect(toRow({ id: "q", label: "x", question_type: "number" }, { value: "82.5", unit: "kg" })).toMatchObject({ value_number: 82.5, value_json: { unit: "kg" } });

@@ -13,6 +13,11 @@
  *     Edit with AI with `fillInstruction`;
  *   - maxes: a % of a training max or 1RM with no max on file for that lift
  *     (the athlete sees no weight): Athlete setup;
+ *   - noWeight: a % of their estimated max, competition PR or a variation's
+ *     own estimate that the strength read can't give a number for yet, on a
+ *     set with no RPE or RIR either (nothing to go by): Add RPE caps. Decided
+ *     with Program Check's own rule (reference-readable.ts), from the strength
+ *     read the caller passes in `refs` (none passed: not judged, never flagged);
  *   - undated: workouts on a live program with no date: Place them;
  *   - no training days set while a program is live: Athlete setup.
  */
@@ -20,6 +25,8 @@ import { rowProblems, ROW_LABEL, type RowProblem } from "@/lib/pl-template-valid
 import { buildMaxIndex, computeRowLoad, type ClientMaxRow } from "@/lib/pl-maxes";
 import { referenceFamily, type LiftFamily } from "@/lib/workouts/load-reference";
 import { percentOf1RM } from "@/lib/load-suggestion";
+import { isStrengthBasis, type StrengthRefs } from "@/lib/strength-intel/planning";
+import { noEffortTarget, pctReferenceReadable, pctShowsNothingWhy } from "@/lib/strength-intel/reference-readable";
 
 /** A gap this many days out (or sooner) is due soon: amber on the inbox, first on the list. */
 export const SOON_DAYS = 7;
@@ -40,6 +47,12 @@ export type ProgramGapsData = {
   maxes: ClientMaxRow[];
   /** days with a workout from two live programs (absent from older reads) */
   doubled?: Array<{ client_id: string; date: string; block_ids: string[] }>;
+  /**
+   * Each client's strength read (strengthRefsAsOf), added by the caller for
+   * the clients `strengthReadClientIds` names. A client missing here isn't
+   * judged on those sets: nothing is flagged on a read that isn't in.
+   */
+  refs?: Record<string, StrengthRefs | null>;
 };
 
 export const EMPTY_PROGRAM_GAPS: ProgramGapsData = { clients: [], blocks: [], days: [], rows: [], maxes: [], doubled: [] };
@@ -70,6 +83,20 @@ export type MissingMax = {
   /** the sets themselves, for "Use estimated max" (`estimatedMaxPlan`) */
   rowRefs: Array<{ id: string; percentage: number; reps: string | null; hasEffort: boolean }>;
 };
+/** Sets that read the strength read, which has no number for them, and that have no RPE or RIR to go by. */
+export type MissingRead = {
+  /** "est_1rm", "comp_pr" or "var_e1rm" */
+  basis: string;
+  /** the lift ("Squat"), or the exercise for a variation's own estimate */
+  lift: string;
+  /** why, in the coach's words (pctShowsNothingWhy) */
+  why: string;
+  exercises: string[];
+  rows: number;
+  firstDate: string | null;
+  /** the sets, for "Add RPE caps" (`rpeCapPlan`) */
+  rowRefs: Array<{ id: string; percentage: number; reps: string | null }>;
+};
 export type UndatedBlock = { blockId: string; blockName: string; count: number };
 /** Two live programs on the same days: which ones, on how many days, from when. */
 export type DoubledPrograms = { blockNames: string[]; days: number; firstDate: string };
@@ -82,6 +109,7 @@ export type ClientProgramGaps = {
   today: string;
   workouts: GapWorkout[];
   maxes: MissingMax[];
+  noWeight: MissingRead[];
   undated: UndatedBlock[];
   /** a replaced program never ended: two workouts on the same days */
   doubled: DoubledPrograms | null;
@@ -96,6 +124,8 @@ export type ClientProgramGaps = {
 
 const FAMILY_LABEL: Record<LiftFamily, string> = { squat: "Squat", bench: "Bench", deadlift: "Deadlift" };
 export const MAX_BASIS_LABEL: Record<string, string> = { training_max: "Training max", "1rm": "1RM" };
+/** What a strength-read % reads, in the coach's words: "a % of the Squat estimated max". */
+export const READ_BASIS_LABEL: Record<string, string> = { est_1rm: "estimated max", comp_pr: "competition PR", var_e1rm: "own estimate" };
 
 /** Whole days from `a` to `b` (ISO dates). */
 export function daysBetween(a: string, b: string): number {
@@ -111,8 +141,7 @@ const minDate = (a: string | null, b: string | null) => (!a ? b : !b ? a : a < b
 function missingMaxFor(row: ProgramGapsData["rows"][number], blockId: string, clientMaxes: ClientMaxRow[]): { lift: string } | null {
   const basis = String(row.percentage_basis ?? "");
   if ((basis !== "training_max" && basis !== "1rm") || blank(row.percentage)) return null;
-  const family = referenceFamily({ rowFamily: row.movement_family, competitionLiftType: row.competition_lift_type, movementFamily: row.exercise_family });
-  const ownCompetition = !!family && String(row.competition_lift_type ?? "").toLowerCase() === family;
+  const { family, ownCompetition } = rowFamily(row);
   const index = buildMaxIndex(clientMaxes.filter((m) => !m.block_id || m.block_id === blockId));
   const res = computeRowLoad({
     exerciseName: row.exercise,
@@ -129,6 +158,43 @@ function missingMaxFor(row: ProgramGapsData["rows"][number], blockId: string, cl
   return { lift: family ? FAMILY_LABEL[family] : (row.exercise ?? "This exercise") };
 }
 
+/** The family and own-competition flag a % row reads its reference by (the logger's own lookup). */
+function rowFamily(row: ProgramGapsData["rows"][number]): { family: LiftFamily | null; ownCompetition: boolean } {
+  const family = referenceFamily({ rowFamily: row.movement_family, competitionLiftType: row.competition_lift_type, movementFamily: row.exercise_family });
+  return { family, ownCompetition: !!family && String(row.competition_lift_type ?? "").toLowerCase() === family };
+}
+
+/** A % of the strength read with no RPE or RIR: worth judging only once the read is in. */
+const readsStrengthBare = (r: ProgramGapsData["rows"][number]) => !blank(r.percentage) && isStrengthBasis(r.percentage_basis) && noEffortTarget(r);
+
+/** Clients with a set the strength read decides (a % of it with nothing else to go by): fetch their read, pass it in `refs`. */
+export function strengthReadClientIds(data: ProgramGapsData | null | undefined): string[] {
+  const d = data ?? EMPTY_PROGRAM_GAPS;
+  const dayClient = new Map(d.days.map((x) => [x.id, x.client_id]));
+  const out = new Set<string>();
+  for (const r of d.rows) if (readsStrengthBare(r)) { const c = dayClient.get(r.day_id); if (c) out.add(c); }
+  return [...out];
+}
+
+/** Does this % of the strength read show the athlete nothing, with nothing else to go by? Why, or null. */
+function missingReadFor(row: ProgramGapsData["rows"][number], blockId: string, clientMaxes: ClientMaxRow[], refs: StrengthRefs | null | undefined): { lift: string; why: string } | null {
+  if (!readsStrengthBare(row)) return null;
+  const { family, ownCompetition } = rowFamily(row);
+  const readable = pctReferenceReadable({
+    basis: row.percentage_basis,
+    exerciseName: row.exercise,
+    exerciseId: row.exercise_id,
+    family,
+    ownCompetition,
+    maxesIndex: buildMaxIndex(clientMaxes.filter((m) => !m.block_id || m.block_id === blockId)),
+    refs,
+  });
+  const why = pctShowsNothingWhy(row.percentage_basis, readable, row);
+  if (!why) return null;
+  const lift = row.percentage_basis === "var_e1rm" || !family ? (row.exercise ?? "This exercise") : FAMILY_LABEL[family];
+  return { lift, why };
+}
+
 /** Every client with something missing, the most urgent first. */
 export function buildProgramGaps(data: ProgramGapsData | null | undefined): ClientProgramGaps[] {
   const d = data ?? EMPTY_PROGRAM_GAPS;
@@ -141,6 +207,8 @@ export function buildProgramGaps(data: ProgramGapsData | null | undefined): Clie
   for (const c of d.clients) {
     const workouts = new Map<string, GapWorkout>();
     const maxes = new Map<string, MissingMax>();
+    const noWeight = new Map<string, MissingRead>();
+    const clientRefs = d.refs?.[c.id];
     const clientMaxes = maxesByClient.get(c.id) ?? [];
     const rows = d.rows
       .filter((r) => days.get(r.day_id)?.client_id === c.id)
@@ -176,6 +244,17 @@ export function buildProgramGaps(data: ProgramGapsData | null | undefined): Clie
         if (blank(r.rpe) && blank(r.rir)) m.nothingElse += 1;
         maxes.set(key, m);
       }
+      const read = missingReadFor(r, day.block_id, clientMaxes, clientRefs);
+      if (read) {
+        const key = `${r.percentage_basis}:${read.lift}`;
+        const m = noWeight.get(key) ?? { basis: String(r.percentage_basis), lift: read.lift, why: read.why, exercises: [], rows: 0, firstDate: null, rowRefs: [] };
+        m.rows += 1;
+        m.rowRefs.push({ id: r.id, percentage: Number(r.percentage), reps: r.reps_text });
+        const ex = r.exercise ?? "";
+        if (ex && !m.exercises.includes(ex)) m.exercises.push(ex);
+        m.firstDate = minDate(m.firstDate, day.date);
+        noWeight.set(key, m);
+      }
     }
     const undatedMap = new Map<string, UndatedBlock>();
     for (const day of d.days) {
@@ -194,13 +273,15 @@ export function buildProgramGaps(data: ProgramGapsData | null | undefined): Clie
       : null;
     const workoutList = [...workouts.values()].sort(byDate);
     const maxList = [...maxes.values()].sort((a, b) => cmpDate(a.firstDate, b.firstDate) || b.rows - a.rows);
+    const readList = [...noWeight.values()].sort((a, b) => cmpDate(a.firstDate, b.firstDate) || b.rows - a.rows);
     const undated = [...undatedMap.values()];
     const noTrainingDays = !!c.no_training_days;
-    const count = workoutList.length + maxList.length + undated.length + (noTrainingDays ? 1 : 0) + (doubled ? 1 : 0);
+    const count = workoutList.length + maxList.length + readList.length + undated.length + (noTrainingDays ? 1 : 0) + (doubled ? 1 : 0);
     if (!count) continue;
     let firstDate: string | null = null;
     for (const w of workoutList) firstDate = minDate(firstDate, w.date);
     for (const m of maxList) firstDate = minDate(firstDate, m.firstDate);
+    for (const m of readList) firstDate = minDate(firstDate, m.firstDate);
     if (doubled) firstDate = minDate(firstDate, doubled.firstDate);
     const today = String(c.today ?? "").slice(0, 10);
     const dueSoon = noTrainingDays || undated.length > 0 || (!!firstDate && !!today && daysBetween(today, firstDate) <= SOON_DAYS);
@@ -213,6 +294,7 @@ export function buildProgramGaps(data: ProgramGapsData | null | undefined): Clie
       today,
       workouts: workoutList,
       maxes: maxList,
+      noWeight: readList,
       undated,
       doubled,
       noTrainingDays,
@@ -268,6 +350,7 @@ export function gapParts(g: ClientProgramGaps, { schedule = true }: { schedule?:
   const parts: string[] = [];
   if (g.workouts.length) parts.push(`${plural(g.workouts.length, "workout")} missing a prescription`);
   for (const m of g.maxes) parts.push(`${MAX_BASIS_LABEL[m.basis] ?? "Max"} for ${m.lift} not on file`);
+  for (const m of g.noWeight ?? []) parts.push(`${m.lift}: no weight and no RPE`);
   if (!schedule) return parts;
   if (g.doubled) parts.push(`Two programs on ${plural(g.doubled.days, "day")}`);
   const undated = g.undated.reduce((n, u) => n + u.count, 0);
@@ -300,6 +383,7 @@ export function gapBriefLines(g: ClientProgramGaps | null | undefined): string[]
   }
   if (g.workouts.length > 6) lines.push(`Program: ${g.workouts.length - 6} more upcoming workouts are missing a prescription`);
   for (const m of g.maxes) lines.push(`Program: ${m.rows} sets from ${m.firstDate ?? "an undated workout"} are a % of the ${m.lift} ${MAX_BASIS_LABEL[m.basis] ?? "max"}, and none is on file`);
+  for (const m of g.noWeight ?? []) lines.push(`Program: ${m.rows} sets from ${m.firstDate ?? "an undated workout"} are a % of the ${m.lift} ${READ_BASIS_LABEL[m.basis] ?? "estimate"}: ${m.why}`);
   if (g.doubled) lines.push(`Program: two programs (${g.doubled.blockNames.join(" and ")}) both have workouts on ${g.doubled.days} days from ${g.doubled.firstDate}`);
   for (const u of g.undated) lines.push(`Program: ${u.count} workouts in ${u.blockName} have no date`);
   if (g.noTrainingDays) lines.push("Program: no training days set while a program is live");
@@ -320,17 +404,20 @@ export function fillInstruction(g: ClientProgramGaps, blockId?: string | null): 
   const maxes = g.maxes.length
     ? `\nThere's no ${g.maxes.map((m) => `${m.lift} ${MAX_BASIS_LABEL[m.basis] ?? "max"}`).join(" or ")} on file: don't invent one; give those sets an RPE so ${g.firstName} has something to go by.`
     : "";
+  const reads = (g.noWeight ?? []).length
+    ? `\nThe sets that are a % of ${g.noWeight.map((m) => `the ${m.lift} ${READ_BASIS_LABEL[m.basis] ?? "estimate"}`).join(" or ")} show ${g.firstName} no weight yet and have no RPE: keep the %, add an RPE cap so they have something to go by.`
+    : "";
   const tail = `\nUse each exercise's notes and the rest of the program: an RPE for the main lifts and their back-offs, an RIR for accessories, the low end of any range in the notes ("easy" is RIR 4).`;
   // the AI's box takes FILL_MAX characters: list what fits, then say how many more
   const lines: string[] = [];
-  let used = head.length + maxes.length + tail.length + 60;
+  let used = head.length + maxes.length + reads.length + tail.length + 60;
   for (const l of all) {
     if (used + l.length + 1 > FILL_MAX) break;
     lines.push(l);
     used += l.length + 1;
   }
   const more = all.length > lines.length ? `\n…and ${all.length - lines.length} more like these in the same workouts and weeks.` : "";
-  return [head, ...lines].join("\n") + more + maxes + tail;
+  return [head, ...lines].join("\n") + more + maxes + reads + tail;
 }
 
 /** Edit with AI's instruction limit (program-ai.functions.ts). */
@@ -374,4 +461,14 @@ export function rpeCapFor(pct: number, reps: string | null | undefined): string 
  */
 export function estimatedMaxPlan(maxes: MissingMax[]): Array<{ id: string; rpe: string | null }> {
   return maxes.flatMap((m) => m.rowRefs.map((r) => ({ id: r.id, rpe: r.hasEffort ? null : rpeCapFor(r.percentage, r.reps) })));
+}
+
+/**
+ * "Add RPE caps" on sets that read the strength read and show nothing yet:
+ * each keeps its % and basis (the coach's choice) and gets the RPE cap for its
+ * load and reps (`rpeCapFor`), so the logger has something to show until the
+ * read has a number (program_gaps_add_rpe_cap).
+ */
+export function rpeCapPlan(reads: MissingRead[]): Array<{ id: string; rpe: string }> {
+  return reads.flatMap((m) => m.rowRefs.map((r) => ({ id: r.id, rpe: rpeCapFor(r.percentage, r.reps) })));
 }

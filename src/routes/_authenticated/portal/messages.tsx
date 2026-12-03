@@ -294,7 +294,11 @@ function ClientMessages() {
   // a member has no coach chat; wait for the tier rather than flash the coach's row
   // a Premium member's Cleo (weekly recaps) after them; nobody else has it
   const cleoPin = useCleoPin();
-  const basePins: PinnedChat[] = tierLoading ? [] : isSelfServe ? [supportPin] : [pinned, supportPin];
+  // The coach chat belongs to the person: a self-serve account (handling only, downgraded) keeps any
+  // conversation it already has; one with no history has just Support.
+  const coachChatLoading = isSelfServe && !!client?.id && coachLast === undefined;
+  const hasCoachChat = !isSelfServe || !!coachLast;
+  const basePins: PinnedChat[] = tierLoading || coachChatLoading ? [] : hasCoachChat ? [pinned, supportPin] : [supportPin];
   const pins: PinnedChat[] = cleoPin && !tierLoading ? [...basePins, cleoPin] : basePins;
 
   return (

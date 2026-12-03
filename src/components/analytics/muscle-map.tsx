@@ -10,7 +10,7 @@
  * on the device.
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { Check, RotateCcw, SlidersHorizontal, X } from "lucide-react";
+import { Check, RotateCcw, SlidersHorizontal, X, History, Maximize2, Minimize2, PersonStanding, Rotate3D, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { RECOVERY_COLORS, RECOVERY_STATES, RECOVERY_WORDS, WORKLOAD_LEVELS } from "@/lib/analytics/body-palette";
 import { InjuryDetail, InjuryArchive } from "@/components/analytics/injury-detail";
@@ -41,6 +41,7 @@ import { Segmented } from "@/components/analytics/viz";
 import { InfoTip } from "@/components/analytics/info-tip";
 import { claimGesture, heldByOther, isBackEdge, onGestureReset, releaseGesture } from "@/lib/gesture-arena";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { dragCamera, zoomCamera, midpoint, distance, PAN_ZOOM, viewSnap, snapYaw, shortestYaw, type ViewSnap, type CameraState, type DragMode, type Point } from "@/lib/body3d/camera";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 
@@ -236,13 +237,24 @@ export function MuscleMap({
   const [sheetOpen, setSheetOpen] = useState(false);
   const [region, setRegion] = useState<TrainingRegion | null>(null);
   const openRegion = (r: TrainingRegion) => { setSheetOpen(false); setPicked(null); setSelectedReports([]); setRegion(r); };
+  const [symptomsOnly,setSymptomsOnly]=useState(false);
+  const [historyOpen,setHistoryOpen]=useState(false);
+  const [readinessOpen,setReadinessOpen]=useState(false);
   const recovering=!!recoveryMap?.active;
+  const symptomMode=recovering&&symptomsOnly;
+  const recovery=recoveryMap?.data;
+  const priorities=useMemo(()=>{
+    if(!recovery||recovery.score==null)return [];
+    const negative=recovery.factors.filter(f=>f.effect<0).sort((a,b)=>a.effect-b.effect);
+    const pain=recovery.factors.find(f=>f.key==="pain");
+    return [...(pain?[pain]:[]),...negative].slice(0,3);
+  },[recovery]);
   const [selectedReports,setSelectedReports]=useState<PainFlag[]>([]);
   const [selectedReportIndex,setSelectedReportIndex]=useState(0);
   const reports=recoveryMap&&!recoveryMap.loading?[...recoveryMap.data.pain,...recoveryMap.data.reported,...recoveryMap.data.general]:[];
   const sortedReports = [...reports].sort((a,b) => Number(b.severe)-Number(a.severe) || b.day.localeCompare(a.day) || (b.score??-1)-(a.score??-1));
   const severeReport = sortedReports.find(r=>r.severe);
-  const recoveryMuscle=picked?recoveryMap?.data.muscles[picked]:undefined;
+  const recoveryMuscle=picked&&!symptomMode?recoveryMap?.data.muscles[picked]:undefined;
   const hasComparison = read.rows.some(r=>r.period.before!=null);
   const colorOf = useCallback(
     (m: FineMuscle) => muscleColor(rows.get(m), mode, dark),
@@ -253,29 +265,52 @@ export function MuscleMap({
   const pickFromBody = (m: FineMuscle | null) => {
     setSelectedReports([]);
     setPicked(m);
-    if (m && (phone || recovering || compact)) setSheetOpen(true);
+    if (m && (phone || recovering || compact || recoveryMap)) setSheetOpen(true);
   };
 
   const openReport=(items:PainFlag[])=>{setPicked(null);setSelectedReportIndex(0);setSelectedReports(items);setSheetOpen(true);};
-  const switchMode=(active:boolean)=>{setPicked(null);setSelectedReports([]);setSheetOpen(false);setDisplay("body");recoveryMap?.onToggle(active);};
-  const detailOpen=sheetOpen&&(recovering?(!!recoveryMuscle||selectedReports.length>0):!!pickedRow);
+  const switchMode=(v:string)=>{setPicked(null);setSelectedReports([]);setSheetOpen(false);setRegion(null);setDisplay("body");setSymptomsOnly(v==="symptoms");recoveryMap?.onToggle(v!=="training");};
+  const detailOpen=sheetOpen&&(recovering?(!!picked||selectedReports.length>0):!!pickedRow);
   return (
-    <div data-muscle-map data-muscle-mode={recovering?"recovery":mode} className="space-y-2">
-      {recoveryMap&&<Segmented value={recovering?"recovery":"training"} onChange={v=>switchMode(v==="recovery")} options={[{key:"recovery",label:"Recovery"},{key:"training",label:"Workload"}]} label="Body map view" />}
-      {recovering && recoverySummary}
-      {!compact && <div className="flex items-center justify-between gap-2">
+    <div data-muscle-map data-muscle-mode={symptomMode?"symptoms":recovering?"recovery":mode} className="space-y-2">
+      {recoveryMap&&<>
+        <div className="flex items-center gap-2">
+          <button type="button" className="flex min-h-14 flex-1 items-center gap-3 rounded-xl bg-muted/40 px-3 text-left" onClick={()=>symptomMode?setHistoryOpen(true):setReadinessOpen(true)} data-recovery-open>
+            <span className="text-2xl font-semibold tabular-nums">{symptomMode?reports.length:recovering?recovery?.score??"–":read.rows.filter(r=>r.period.total>0).length}{recovering&&!symptomMode&&<span className="text-xs text-muted-foreground"> /100</span>}</span>
+            <span className="min-w-0 flex-1"><span className="block text-sm font-medium">{symptomMode?"Recent body reports":recovering?"Estimated readiness":"Muscles trained"}</span><span className="block truncate text-xs text-muted-foreground">{symptomMode?"Pain, soreness & tightness · 21 days":!recovering?(start&&end?shortRange(start,end):"Selected training period"):recoveryMap.loading?"Loading…":recovery?.score==null?"Insufficient recent data":recovery.status+(priorities.length?" · "+priorities.length+" priorities":"")}</span></span>
+            <ChevronRight className="h-4 w-4 text-muted-foreground"/>
+          </button>
+          {regionalClientId&&<button type="button" className="grid size-11 shrink-0 place-items-center rounded-xl bg-muted/40" aria-label="Report history" onClick={()=>setHistoryOpen(true)}><History className="h-5 w-5"/></button>}
+        </div>
+        <Segmented value={symptomMode?"symptoms":recovering?"recovery":"training"} onChange={switchMode} options={[{key:"recovery",label:"Recovery"},{key:"training",label:"Volume"},{key:"symptoms",label:"Pain"}]} label="Body map view" />
+        <Sheet open={readinessOpen} onOpenChange={setReadinessOpen}><SheetContent side="bottom" swipeToClose className="max-h-[80dvh] overflow-y-auto rounded-t-2xl p-5">
+          <SheetTitle>{recovering?"Recovery priorities":"Training volume"}</SheetTitle><SheetDescription>{recovering?"Estimated readiness from your logs, not a medical assessment.":"Logged muscle exposure in the selected period. Supporting sets use the configured credit."}</SheetDescription>{!recovering?<div className="divide-y divide-border/60">{[...read.rows].filter(r=>r.period.total>0).sort((a,b)=>b.period.total-a.period.total).map(r=><button key={r.muscle} type="button" onClick={()=>{setReadinessOpen(false);pickFromBody(r.muscle);}} className="flex min-h-12 w-full items-center justify-between gap-2 text-left text-sm"><span>{r.muscle}</span><span className="tabular-nums text-muted-foreground">{fmtSets(r.period.total)} credited sets ›</span></button>)}{!read.rows.some(r=>r.period.total>0)&&<p className="text-sm text-muted-foreground">No logged working sets in this period.</p>}</div>:<>
+          <div className="text-3xl font-semibold tabular-nums">{recovery?.score??"–"}<span className="text-sm text-muted-foreground"> /100</span></div>
+          {priorities.length?priorities.map(f=><div key={f.key} className="border-t py-3"><div className="flex items-center justify-between gap-2"><span className="font-medium">{f.label}</span><span className="text-sm tabular-nums text-amber-600 dark:text-amber-300">{f.key==="pain"?"Review":f.effect+" pts"}</span></div><p className="mt-1 text-sm text-muted-foreground">{f.detail}</p><p className="mt-1 text-xs text-muted-foreground">{f.kind==="estimated"?"Estimated":f.kind==="device"?"Measured":"Reported"}{f.key==="pain"?" · Confirm current symptoms":""}</p></div>):<p className="text-sm text-muted-foreground">{recovery?.score==null?"Not enough data to identify readiness priorities.":"No score-limiting factors identified in the available logs."}</p>}
+          {recovery&&recovery.missing.length>0&&<p className="text-xs text-muted-foreground">Missing data: {recovery.missing.join("; ")}.</p>}
+          {recovery?.painCapped&&<p className="text-xs text-muted-foreground">Reported pain can cap readiness. Historical reports do not confirm current symptoms.</p>}</>}
+        </SheetContent></Sheet>
+        <Sheet open={historyOpen} onOpenChange={setHistoryOpen}><SheetContent side="bottom" swipeToClose className="max-h-[85dvh] overflow-y-auto rounded-t-2xl p-5" data-analytics-recovery-reports>
+          <SheetTitle>Body report history</SheetTitle><SheetDescription>Past reports are not confirmation of current symptoms.</SheetDescription>
+          {regionalClientId&&<InjuryArchive clientId={regionalClientId} inline onPick={r=>{setHistoryOpen(false);setSymptomsOnly(true);recoveryMap.onToggle(true);openReport([r]);}}/>}
+        </SheetContent></Sheet>
+      </>}
+      {!recoveryMap && recoverySummary}
+      {!compact && !recoveryMap && <div className="flex items-center justify-between gap-2">
         <p className="text-xs text-muted-foreground">{recovering?"Today's recovery · estimated from logs":"Tap a muscle · selected training period"}</p>
         <button type="button" aria-pressed={display==="list"} onClick={()=>{setDisplay(d=>d==="body"?"list":"body");setPicked(null);setSheetOpen(false);}} className="min-h-11 px-2 text-xs font-medium">{display==="body"?"Muscle list":"Body view"}</button>
       </div>}
-      {compact && <div className="flex items-center justify-between gap-2"><p className="text-xs text-muted-foreground">{recovering?"Estimated fatigue":"Working sets · last 7 days"}</p><button type="button" aria-pressed={display==="list"} className="min-h-11 px-2 text-xs text-muted-foreground" onClick={()=>{setDisplay(d=>d==="body"?"list":"body");setPicked(null);setSheetOpen(false);}}>{display==="body"?"List":"Body"}</button></div>}
+      {compact && !recoveryMap && <div className="flex items-center justify-between gap-2"><p className="text-xs text-muted-foreground">Working sets · last 7 days</p><button type="button" aria-pressed={display==="list"} className="min-h-11 px-2 text-xs text-muted-foreground" onClick={()=>{setDisplay(d=>d==="body"?"list":"body");setPicked(null);setSheetOpen(false);}}>{display==="body"?"List":"Body"}</button></div>}
+      {display==="list"&&recoveryMap&&<button type="button" className="min-h-11 text-sm font-medium" onClick={()=>setDisplay("body")}>Back to body view</button>}
       {display==="body"?<div className="mx-auto w-full max-w-md" data-muscle-workspace>
-        <BodyView colorOf={recovering?(recoveryMap!.loading?()=>null:recoveryMap!.colorOf):colorOf} picked={picked} onPick={pickFromBody} dark={dark}
-          heightClass={compact?"h-[clamp(240px,36dvh,320px)] md:h-[340px]":"h-[clamp(300px,48dvh,400px)] md:h-[400px]"} compactControls focusAreas={recovering} pulsePaused={detailOpen} onRegionPick={!recovering && regionalResults ? openRegion : undefined} marks={recovering&&!recoveryMap!.loading?recoveryMap!.marks:undefined}
-          onMarkPick={recovering?(marks)=>{const matches=reports.filter(r=>marks.some(m=>m.region===r.region&&m.site===r.site&&m.side===r.side));if(matches.length){openReport(matches);return true;}return false;}:undefined}/>
-        <p className="text-center text-xs text-muted-foreground">Drag to rotate · Tap for details</p>
+        {/* One mounted viewer: changing the metric repaints textures, not the camera. */}
+        <BodyView colorOf={symptomMode?()=>null:recovering?(recoveryMap!.loading?()=>null:recoveryMap!.colorOf):colorOf} picked={picked} onPick={pickFromBody} dark={dark}
+          heightClass={compact?"h-[clamp(240px,36dvh,320px)] md:h-[340px]":"h-[clamp(300px,48dvh,400px)] md:h-[400px]"} compactControls focusAreas={!!recoveryMap} pulsePaused={detailOpen} emphasizeMarks={symptomMode} preferMuscles={recovering&&!symptomMode} onRegionPick={regionalResults ? openRegion : undefined} onList={()=>{setDisplay("list");setPicked(null);setSheetOpen(false);}} marks={recovering&&!recoveryMap!.loading?recoveryMap!.marks:undefined}
+          onMarkPick={symptomMode?(marks)=>{const matches=reports.filter(r=>marks.some(m=>m.region===r.region&&m.site===r.site&&m.side===r.side));if(matches.length){openReport(matches);return true;}return false;}:undefined}/>
+        {!recoveryMap&&<p className="text-center text-xs text-muted-foreground">Drag to rotate · Tap for details</p>}
       </div>:recovering?<div className="divide-y divide-border/60">{read.rows.map(r=><button key={r.muscle} type="button" className="flex min-h-11 w-full items-center gap-2 text-left text-sm" onClick={()=>pickFromBody(r.muscle)}><span className="h-2.5 w-2.5 rounded-full" style={{background:recoveryMap!.colorOf(r.muscle)??undefined}}/><span className="flex-1">{r.muscle}</span><span className="text-xs text-muted-foreground">{recoveryMap!.loading?"Loading":RECOVERY_LABEL[recoveryMap!.data.muscles[r.muscle]?.state??"none"]} ›</span></button>)}</div>:<MuscleList read={read} mode={mode} dark={dark} picked={phone?null:picked} onPick={pickFromBody} coached={coached} credit={credit} onExercise={onExercise}/>}
-      {!recovering && regionalResults && start && end && <>
-        <RegionalAnatomyLinks onPick={openRegion}/>
+      {regionalResults && start && end && <>
+        {!recoveryMap&&<RegionalAnatomyLinks onPick={openRegion}/>}
         <Sheet open={region !== null} onOpenChange={open=>{if(!open)setRegion(null);}}>
           <SheetContent side="bottom" swipeToClose className="max-h-[85dvh] overflow-y-auto rounded-t-2xl p-5">
             <SheetTitle>{REGIONS.find(r=>r.key===region)?.label ?? "Anatomy details"}</SheetTitle>
@@ -285,20 +320,15 @@ export function MuscleMap({
         </Sheet>
       </>}
       {recovering?<div className="space-y-2">
-        {recoveryMap!.loading?<p role="status" className="text-xs text-muted-foreground">Loading recovery…</p>:<><details className="text-xs text-muted-foreground"><summary className="mx-auto w-fit min-h-11 cursor-pointer py-3 font-medium">Colour key</summary><div className="flex flex-wrap justify-center items-center gap-x-3 gap-y-1 text-xs text-muted-foreground" aria-label="Estimated fatigue legend">
+        {recoveryMap!.loading?<p role="status" className="text-xs text-muted-foreground">Loading recovery…</p>:<><Popover><PopoverTrigger asChild><button type="button" className="mx-auto flex min-h-11 items-center gap-2 text-xs text-muted-foreground">{symptomMode?"Report key":"Fatigue"}{!symptomMode&&<span className="flex gap-0.5">{RECOVERY_STATES.map(state=><span key={state} className="h-2 w-5 rounded-sm" style={{background:RECOVERY_COLORS[dark?"dark":"light"][state]}}/>)}</span>}<span aria-hidden>ⓘ</span></button></PopoverTrigger><PopoverContent className="w-72 space-y-2 text-xs"><div className="flex flex-wrap justify-center items-center gap-x-3 gap-y-1 text-xs text-muted-foreground" aria-label="Estimated fatigue legend" hidden={symptomMode}>
           {RECOVERY_STATES.map((state,i)=><span key={state} className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm" style={{background:RECOVERY_COLORS[dark?"dark":"light"][state]}}/>{RECOVERY_WORDS[i]}</span>)}
         </div>
         {recoveryMap!.marks.length>0&&<div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">{(["limit","general","reported"] as const).filter(t=>recoveryMap!.marks.some(m=>m.tone===t)).map(t=><span key={t} className="inline-flex items-center gap-1"><span className="h-2.5 w-3 rounded-sm border" style={{borderColor:MARK_COLORS[dark?"dark":"light"][t],background:t==="reported"?"transparent":`repeating-linear-gradient(45deg, ${MARK_COLORS[dark?"dark":"light"][t]} 0 2px, transparent 2px 4px)`}}/>{t==="limit"?"Pain / joint symptoms":t==="general"?"Other symptoms":"Reported soreness / tightness"}</span>)}</div>}
-        <p className="mt-2 text-center text-xs text-muted-foreground">Fatigue is estimated from logs, not a measure of healing.</p></details>
-        {reports.length>0&&<details className="border-t border-border/60" data-analytics-recovery-reports>
-          <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">Pain &amp; discomfort <span className="text-xs font-normal text-muted-foreground">· {reports.length} recent reports</span></summary>
-          <div className="divide-y divide-border/60">{sortedReports.map((r,i)=><button key={r.label+r.day+i} type="button" className="flex min-h-12 w-full items-center justify-between gap-3 py-2 text-left text-sm" onClick={()=>openReport([r])}><span className="min-w-0"><span className="block font-medium">{r.label}</span><span className="block text-xs text-muted-foreground">{classLabel(r.cls)} · {r.day}</span></span><span className="shrink-0 text-xs tabular-nums text-muted-foreground">{r.score!=null?r.score+"/10":"Not rated"} ›</span></button>)}</div>
-          <p className="py-2 text-xs text-muted-foreground">Past reports are not confirmation of current symptoms.</p>
-        </details>}
+        <p className="mt-2 text-center text-xs text-muted-foreground">Fatigue is estimated from logs, not a measure of healing.</p></PopoverContent></Popover>
         </>}
-        {regionalClientId&&<InjuryArchive clientId={regionalClientId} onPick={r=>openReport([r])}/>}
-      </div>:<>
-        {display==="body"&&<details className="text-xs text-muted-foreground"><summary className="mx-auto w-fit min-h-11 cursor-pointer py-3 font-medium">Colour key</summary><ModeLegend mode={mode} dark={dark}/></details>}
+        
+            </div>:<>
+        {display==="body"&&<Popover><PopoverTrigger asChild><button type="button" className="mx-auto flex min-h-11 items-center gap-2 text-xs text-muted-foreground">Volume <span className="flex gap-0.5">{WORKLOAD_LEVELS[dark?"dark":"light"].map((c,i)=><span key={i} className="h-2 w-4 rounded-sm" style={{background:c}}/>)}</span> ⓘ</button></PopoverTrigger><PopoverContent className="w-72"><ModeLegend mode={mode} dark={dark}/></PopoverContent></Popover>}
         {!compact && <details className="border-t border-border/60 text-xs"><summary className="flex min-h-11 cursor-pointer items-center font-medium">Map options</summary>
           <div className="space-y-2 pb-2"><div className="flex items-center gap-2">
             <select aria-label="Muscle heatmap metric" value={mode} onChange={e=>setMode(e.target.value as MuscleMode)} className="min-h-11 min-w-0 flex-1 rounded-lg border border-border bg-background px-2 text-sm" data-muscle-metric-select>
@@ -324,7 +354,7 @@ export function MuscleMap({
 
           </div>
         </details>}
-        {!compact&&!phone&&display==="body"&&pickedRow&&<MuscleDetail row={pickedRow} mode={mode} coached={coached} credit={credit} enough={read.enoughData} onExercise={onExercise} onClear={()=>setPicked(null)}/>}
+        {!recoveryMap&&!compact&&!phone&&display==="body"&&pickedRow&&<MuscleDetail row={pickedRow} mode={mode} coached={coached} credit={credit} enough={read.enoughData} onExercise={onExercise} onClear={()=>setPicked(null)}/>}
       </>}
       {severeReport&&<p className="text-xs text-rose-600 dark:text-rose-300" data-recent-severe-report>Severe symptom reported: {severeReport.label} · {severeReport.day}</p>}
       <Sheet open={detailOpen} onOpenChange={setSheetOpen}>
@@ -332,14 +362,14 @@ export function MuscleMap({
           <span aria-hidden className="mx-auto mt-2.5 block h-1 w-10 rounded-full bg-muted-foreground/30"/>
           <SheetTitle className="sr-only">{picked??"Reported symptoms"}</SheetTitle><SheetDescription className="sr-only">{recovering?"Recent recovery and reported symptoms":"Training details for the selected muscle"}</SheetDescription>
           {recovering?<div className="space-y-3 p-5" data-analytics-recovery-muscle>
-            <div className="flex items-center justify-between"><h3 className="text-lg font-semibold">{selectedReports.length?"Injury details":picked??"Reported symptoms"}</h3><button type="button" className="h-11 w-11" aria-label="Close recovery detail" onClick={()=>setSheetOpen(false)}><X className="mx-auto h-4 w-4"/></button></div>
-            {recoveryMap?.loading?<p>Loading recovery…</p>:recoveryMuscle&&<><p className="text-sm font-medium">{RECOVERY_LABEL[recoveryMuscle.state]}</p><div className="grid grid-cols-2 gap-3"><Stat label="Last trained" value={recoveryMuscle.lastTrained??"No recent log"}/><Stat label="Sets in last 3 days" value={fmtSets(recoveryMuscle.sets72h)}/></div>{recoveryMuscle.mainExercise&&<p className="text-sm text-muted-foreground">Main contributing exercise: {recoveryMuscle.mainExercise}</p>}</>}
+            <div className="flex items-center justify-between"><h3 className="text-lg font-semibold">{selectedReports.length?"Report details":picked??"Reported symptoms"}</h3><button type="button" className="h-11 w-11" aria-label="Close recovery detail" onClick={()=>setSheetOpen(false)}><X className="mx-auto h-4 w-4"/></button></div>
+            {symptomMode&&!selectedReports.length&&!reports.some(r=>picked&&r.muscles.includes(picked))&&<p className="text-sm text-muted-foreground">No recent symptom report linked to this region.</p>}{recoveryMap?.loading?<p>Loading recovery…</p>:recoveryMuscle&&<><p className="text-sm font-medium">{RECOVERY_LABEL[recoveryMuscle.state]}</p><div className="grid grid-cols-2 gap-3"><Stat label="Last trained" value={recoveryMuscle.lastTrained??"No recent log"}/><Stat label="Sets in last 3 days" value={fmtSets(recoveryMuscle.sets72h)}/></div>{recoveryMuscle.mainExercise&&<p className="text-sm text-muted-foreground">Main contributing exercise: {recoveryMuscle.mainExercise}</p>}</>}
             {selectedReports.length>0?<>
               {selectedReports.length>1&&<label className="block text-xs text-muted-foreground">Reported area<select className="mt-1 block min-h-11 w-full rounded-lg border bg-background px-2 text-sm text-foreground" value={selectedReportIndex} onChange={e=>setSelectedReportIndex(Number(e.target.value))}>{selectedReports.map((r,i)=><option key={r.reportId??i} value={i}>{r.label}</option>)}</select></label>}
               <InjuryDetail key={selectedReports[selectedReportIndex]?.reportId??selectedReportIndex} report={selectedReports[selectedReportIndex]??selectedReports[0]} clientId={regionalClientId}/>
             </>:reports.filter(r=>picked&&r.muscles.includes(picked)).map((r,i)=><button type="button" key={r.label+r.day+i} onClick={()=>openReport([r])} className="flex min-h-12 w-full items-center justify-between border-t py-2 text-left"><span><span className="block font-medium">{r.label}</span><span className="text-sm text-muted-foreground">{classLabel(r.cls)} · {r.day}</span></span><span>›</span></button>)}
-            <p className="text-xs text-muted-foreground">Today's fatigue is estimated from recent training. Past symptoms are reports, not confirmation of current pain or a diagnosis.</p>
-          </div>:compact&&pickedRow?<div className="space-y-3 p-5"><div className="flex items-center justify-between"><h3 className="text-lg font-semibold">{pickedRow.muscle}</h3><button type="button" className="h-11 w-11" aria-label="Close muscle detail" onClick={()=>setSheetOpen(false)}><X className="mx-auto h-4 w-4"/></button></div><p className="text-xs text-muted-foreground">Last 7 days · logged working sets</p><div className="grid grid-cols-2 gap-3"><Stat label="Credited sets" value={fmtSets(pickedRow.period.total)}/><Stat label="Days trained" value={String(pickedRow.period.days)}/></div>{pickedRow.exercises.length>0&&<details><summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">Exercises</summary>{pickedRow.exercises.map(e=><p className="py-1 text-sm" key={e.name}>{e.name}</p>)}</details>}</div>:pickedRow&&<MuscleDetail row={pickedRow} mode={mode} coached={coached} credit={credit} enough={read.enoughData} onExercise={onExercise?(name)=>{setSheetOpen(false);onExercise(name)}:undefined} onClear={()=>setSheetOpen(false)} bare/>}
+            <p className="text-xs text-muted-foreground">{!symptomMode&&"Today’s fatigue is estimated from recent training. "}Past symptoms are reports, not confirmation of current pain or a diagnosis.</p>
+          </div>:compact&&pickedRow?<div className="space-y-3 p-5"><div className="flex items-center justify-between"><h3 className="text-lg font-semibold">{pickedRow.muscle}</h3><button type="button" className="h-11 w-11" aria-label="Close muscle detail" onClick={()=>setSheetOpen(false)}><X className="mx-auto h-4 w-4"/></button></div><p className="text-xs text-muted-foreground">Last 7 days · logged working sets</p><div className="grid grid-cols-2 gap-3"><Stat label="Credited sets" value={fmtSets(pickedRow.period.total)}/><Stat label="Days trained" value={String(pickedRow.period.days)}/></div><div className="grid grid-cols-2 gap-3"><Stat label="Direct sets" value={pickedRow.period.direct}/><Stat label="Supporting sets" value={pickedRow.period.supporting}/>{pickedRow.averageRpe!=null&&<Stat label="Average RPE" value={pickedRow.averageRpe.toFixed(1)}/>}</div>{pickedRow.period.before&&<p className="text-sm text-muted-foreground">{periodChangeWords(pickedRow.period,shortRange(pickedRow.period.before.start,pickedRow.period.before.end))}</p>}{pickedRow.exercises.length>0&&<details><summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">Exercises</summary>{pickedRow.exercises.map(e=><p className="py-1 text-sm" key={e.name}>{e.name}</p>)}</details>}</div>:pickedRow&&<MuscleDetail row={pickedRow} mode={mode} coached={coached} credit={credit} enough={read.enoughData} onExercise={onExercise?(name)=>{setSheetOpen(false);onExercise(name)}:undefined} onClear={()=>setSheetOpen(false)} bare/>}
         </SheetContent>
       </Sheet>
     </div>
@@ -505,7 +535,6 @@ function ModeLegend({ mode, dark }: { mode: MuscleMode; dark: boolean }) {
 
 // ── the body ───────────────────────────────────────────────────────────
 
-type ViewSnap = "front" | "side" | "back";
 /** Where the camera goes for each area (the drawing's y mapped into the 3D world, y up). */
 export type BodyFocus = "full" | "head" | "hands" | "feet";
 const FOCUS_CAM: Record<BodyFocus, { zoom: number; panY: number; pitch: number }> = {
@@ -515,9 +544,7 @@ const FOCUS_CAM: Record<BodyFocus, { zoom: number; panY: number; pitch: number }
   feet: { zoom: 2.9, panY: -0.9, pitch: 0.12 },
 };
 const FOCUS_LABEL: Record<BodyFocus, string> = { full: "Body", head: "Head", hands: "Hands", feet: "Feet" };
-const SNAP_YAW: Record<ViewSnap, number> = { front: 0.22, side: Math.PI / 2, back: Math.PI };
-/** Past this zoom a vertical drag moves the body instead of scrolling the page. */
-const PAN_ZOOM = 1.15;
+
 
 /**
  * The 3D body (2D where WebGL2 isn't there), coloured by `colorOf`. Shared by
@@ -533,15 +560,19 @@ export function BodyView({
   onList,
   preview = false,
   heightClass,
-  ariaLabel = "Body coloured by the selected mode. Drag to turn, pinch to zoom, tap a muscle for details.",
+  ariaLabel = "Body coloured by the selected mode. Drag to rotate or pan, pinch to zoom, tap a muscle for details.",
   marks,
   focusAreas = false,
   compactControls = false,
   onMarkPick,
   onRegionPick,
   pulsePaused = false,
+  emphasizeMarks = false,
+  preferMuscles = false,
 }: {
   pulsePaused?: boolean;
+  emphasizeMarks?: boolean;
+  preferMuscles?: boolean;
   onRegionPick?: (region: TrainingRegion)=>void;
   colorOf: (m: FineMuscle) => string | null;
   picked: FineMuscle | null;
@@ -571,13 +602,14 @@ export function BodyView({
   const [pulseView,setPulseView]=useState<ViewKey>("front");
   const markSignature=JSON.stringify(marks??[]);
   const pulseMark=useMemo(()=>pulseMarkFor(JSON.parse(markSignature) as BodyMark[],pulseView),[markSignature,pulseView]);
-  // zoomed in, a drag up or down moves the body (it owns both directions); at full size up and
-  // down scroll the page and only sideways turns it (gesture arena)
+  // The interactive canvas owns both axes; scroll the surrounding page outside it.
+  const [dragMode, setDragMode] = useState<DragMode>("auto");
+  const [expanded,setExpanded]=useState(false);
   const [zoomed, setZoomed] = useState(false);
   const syncZoomed = useCallback(() => {
     const r = rendRef.current;
     setZoomed(!!r && r.cam.zoom > PAN_ZOOM);
-    if(r){const c=Math.cos(r.cam.yaw);setPulseView(c>.5?"front":c<-.5?"back":"side");}
+    if(r){setSnap(viewSnap(r.cam.yaw));const c=Math.cos(r.cam.yaw);setPulseView(c>.5?"front":c<-.5?"back":"side");}
   }, []);
   const arenaId = `body3d:${useId()}`;
 
@@ -596,7 +628,7 @@ export function BodyView({
           const mesh = bodyMesh();
           if (cancelled || !canvasRef.current) return;
           const r = new BodyRenderer(canvasRef.current, mesh);
-          r.cam = { yaw: reduced || preview ? SNAP_YAW.front : -0.7, pitch: 0.04, zoom: 1, panY: 0 };
+          r.cam = { yaw: 0, pitch: 0, zoom: 1, panX: 0, panY: 0 };
           rendRef.current = r;
           setMode3d("3d");
         } catch {
@@ -640,12 +672,12 @@ export function BodyView({
     if (mode3d !== "3d" || !r) return;
     const th = BODY_THEME[dark ? "dark" : "light"];
     const views = (["front", "back", "side"] as ViewKey[]).map((k) =>
-      paintView(k, colorOf, th, picked, undefined, marks ?? [], dark),
+      paintView(k, colorOf, th, picked, undefined, marks ?? [], dark, emphasizeMarks),
     );
     r.setTheme(dark);
     r.setTextures(views as [HTMLCanvasElement, HTMLCanvasElement, HTMLCanvasElement]);
     draw();
-  }, [mode3d, colorOf, picked, dark, draw, marks]);
+  }, [mode3d, colorOf, picked, dark, draw, marks, emphasizeMarks]);
 
   // One visible injury cue, with quiet gaps and no idle GPU loop. The
   // texture is anchored to the body so turning/pinching keeps it on the spot.
@@ -662,7 +694,7 @@ export function BodyView({
       const step=(now:number)=>{
         if(disposed||!visible||document.hidden||media.matches){stop();return;}
         const elapsed=now-start;
-        if(elapsed>=2600){r.setPulse(0);draw();timer=window.setTimeout(run,7600);return;}
+        if(elapsed>=2600){r.setPulse(0);draw();timer=window.setTimeout(run,emphasizeMarks?2400:7600);return;}
         // Two gentle 1.3-second waves, at no more than 30 renders/sec.
         if(now-last>=32){last=now;r.setPulse(Math.pow(Math.sin(Math.PI*elapsed/1300),2)*0.95);draw();}
         frame=requestAnimationFrame(step);
@@ -674,19 +706,18 @@ export function BodyView({
     if(observer)observer.observe(box);else{visible=true;refresh();}
     document.addEventListener("visibilitychange",refresh);media.addEventListener?.("change",refresh);
     return()=>{disposed=true;observer?.disconnect();document.removeEventListener("visibilitychange",refresh);media.removeEventListener?.("change",refresh);stop();};
-  },[mode3d,pulseMark,preview,reduced,pulsePaused,draw]);
+  },[mode3d,pulseMark,preview,reduced,pulsePaused,draw,emphasizeMarks]);
 
-  // a first, gentle turn into the three-quarter view (none with reduced motion)
+  // Explicit view shortcuts animate the same camera as touch gestures.
   const animateTo = useCallback(
-    (target: Partial<{ yaw: number; zoom: number; panY: number; pitch: number }>, ms = 650) => {
+    (target: Partial<CameraState>, ms = 360) => {
       const r = rendRef.current;
       if (!r) return;
-      if (animRef.current) cancelAnimationFrame(animRef.current);
+      if (animRef.current != null) cancelAnimationFrame(animRef.current);
+      animRef.current = null;
       const from = { ...r.cam };
       // the short way round
-      let ty = target.yaw ?? from.yaw;
-      while (ty - from.yaw > Math.PI) ty -= 2 * Math.PI;
-      while (from.yaw - ty > Math.PI) ty += 2 * Math.PI;
+      const ty = shortestYaw(from.yaw, target.yaw ?? from.yaw);
       const to = { ...from, ...target, yaw: ty };
       if (reduced) {
         r.cam = to;
@@ -702,19 +733,18 @@ export function BodyView({
           yaw: from.yaw + (to.yaw - from.yaw) * e,
           pitch: from.pitch + (to.pitch - from.pitch) * e,
           zoom: from.zoom + (to.zoom - from.zoom) * e,
+          panX: from.panX + (to.panX - from.panX) * e,
           panY: from.panY + (to.panY - from.panY) * e,
         };
         draw();
+        syncZoomed();
         if (k < 1) animRef.current = requestAnimationFrame(step);
-        else syncZoomed();
+        else animRef.current = null;
       };
       animRef.current = requestAnimationFrame(step);
     },
     [draw, reduced, syncZoomed],
   );
-  useEffect(() => {
-    if (mode3d === "3d" && !preview) animateTo({ yaw: SNAP_YAW.front }, 1100);
-  }, [mode3d, animateTo, preview]);
   useEffect(() => {
     const box = boxRef.current;
     if (!box || typeof ResizeObserver === "undefined") return;
@@ -723,85 +753,82 @@ export function BodyView({
     return () => ro.disconnect();
   }, [draw, mode3d]);
 
-  // gestures: drag turns, pinch / wheel zooms, a still tap picks a muscle. The body holds the
-  // finger in the gesture arena while it turns, so swipe-back and the other screen gestures stand
-  // down; a touch that starts on the back edge (where the edge is the app's) is the back swipe's.
-  const ptrs = useRef(new Map<number, { x: number; y: number }>());
-  const gesture = useRef<{
-    x: number;
-    y: number;
-    t: number;
-    moved: boolean;
-    dist: number | null;
-    zoom: number;
-  } | null>(null);
-  // the gesture is over without a pick: a cancel, lost capture, someone else took the finger, the app hidden
+  // One pointer owner and one camera, shared by embedded and expanded views.
+  const ptrs = useRef(new Map<number, Point>());
+  const gesture = useRef<{ start: Point; t: number; moved: boolean; forcePan: boolean; pick: boolean } | null>(null);
+  const stopAnimation = () => {
+    if (animRef.current != null) cancelAnimationFrame(animRef.current);
+    animRef.current = null;
+  };
   const endGesture = useCallback(() => {
+    const ids = [...ptrs.current.keys()];
     ptrs.current.clear();
     gesture.current = null;
+    const box = boxRef.current;
+    for (const id of ids) {
+      if (box?.hasPointerCapture?.(id)) box.releasePointerCapture(id);
+    }
     releaseGesture(arenaId);
     syncZoomed();
   }, [arenaId, syncZoomed]);
   useEffect(() => {
     const stop = onGestureReset(endGesture);
-    return () => {
-      stop();
-      releaseGesture(arenaId);
-    };
-  }, [endGesture, arenaId]);
-  const onDown = (e: React.PointerEvent) => {
+    return () => { stop(); endGesture(); };
+  }, [endGesture]);
+  useEffect(() => { endGesture(); }, [expanded, endGesture]);
+  const onDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const r = rendRef.current;
-    if (!r) return;
-    if (e.pointerType !== "mouse" && isBackEdge(e.clientX)) return;
+    if (!r || (e.pointerType === "mouse" && ![0, 1, 2].includes(e.button))) return;
+    if (!ptrs.current.size && e.pointerType !== "mouse" && isBackEdge(e.clientX)) return;
     if (!claimGesture(arenaId)) return;
-    (e.target as Element).setPointerCapture?.(e.pointerId);
-    ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (animRef.current) cancelAnimationFrame(animRef.current);
-    const pts = [...ptrs.current.values()];
-    gesture.current = {
-      x: e.clientX,
-      y: e.clientY,
-      t: performance.now(),
-      moved: pts.length > 1,
-      dist: pts.length === 2 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : null,
-      zoom: r.cam.zoom,
-    };
-  };
-  const onMove = (e: React.PointerEvent) => {
-    const r = rendRef.current;
-    const g = gesture.current;
-    if (!r || !g || !ptrs.current.has(e.pointerId)) return;
-    // the back swipe (or another screen gesture) has the finger: stop turning
-    if (heldByOther(arenaId)) return endGesture();
-    const prev = ptrs.current.get(e.pointerId)!;
-    ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    const pts = [...ptrs.current.values()];
-    if (pts.length === 2 && g.dist) {
-      const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      r.cam.zoom = Math.max(1, Math.min(3.2, (g.zoom * d) / g.dist));
-      g.moved = true;
-      draw();
-      return;
+    const point = { x: e.clientX, y: e.clientY };
+    ptrs.current.set(e.pointerId, point);
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* synthetic or ended pointer */ }
+    stopAnimation();
+    if (e.pointerType === "mouse") e.currentTarget.focus({ preventScroll: true });
+    if (gesture.current) {
+      gesture.current.moved = true;
+      gesture.current.pick = false;
+    } else {
+      gesture.current = { start: point, t: performance.now(), moved: false,
+        forcePan: e.button === 1 || e.button === 2 || e.shiftKey, pick: e.button === 0 && !e.shiftKey };
     }
-    const dx = e.clientX - prev.x;
-    const dy = e.clientY - prev.y;
-    if (Math.hypot(e.clientX - g.x, e.clientY - g.y) > 6) g.moved = true;
-    if (!g.moved) return;
-    r.cam.yaw += dx * 0.012;
-    if (r.cam.zoom > PAN_ZOOM)
-      r.cam.panY = Math.max(-0.95, Math.min(0.95, r.cam.panY - dy * (0.004 / r.cam.zoom)));
-    else r.cam.pitch = Math.max(-0.35, Math.min(0.35, r.cam.pitch + dy * 0.006));
-    draw();
   };
-  const onUp = (e: React.PointerEvent) => {
-    const r = rendRef.current;
-    const g = gesture.current;
-    ptrs.current.delete(e.pointerId);
-    if (!r || !g || ptrs.current.size) return;
-    gesture.current = null;
-    releaseGesture(arenaId);
+  const onMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = rendRef.current, g = gesture.current;
+    const prev = ptrs.current.get(e.pointerId);
+    if (!r || !g || !prev) return;
+    if (heldByOther(arenaId)) return endGesture();
+    const before = [...ptrs.current.values()];
+    const point = { x: e.clientX, y: e.clientY };
+    ptrs.current.set(e.pointerId, point);
+    const after = [...ptrs.current.values()];
+    const rect = e.currentTarget.getBoundingClientRect();
+    const viewport = { width: rect.width, height: rect.height };
+    if (after.length >= 2) {
+      g.moved = true;
+      g.pick = false;
+      if (after.length !== 2) return;
+      const local = (p: Point) => ({ x: p.x - rect.left, y: p.y - rect.top });
+      const oldDistance = distance(before[0], before[1]);
+      const ratio = oldDistance > 2 ? distance(after[0], after[1]) / oldDistance : 1;
+      r.cam = zoomCamera(r.cam, ratio, local(midpoint(before[0], before[1])), local(midpoint(after[0], after[1])), viewport);
+    } else {
+      if (!g.moved && distance(point, g.start) <= 6) return;
+      const origin = g.moved ? prev : g.start;
+      g.moved = true;
+      r.cam = dragCamera(r.cam, point.x - origin.x, point.y - origin.y, viewport, dragMode, g.forcePan || e.shiftKey);
+    }
+    draw();
     syncZoomed();
-    if (!g.moved && performance.now() - g.t < 400) {
+  };
+  const onUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = rendRef.current, g = gesture.current;
+    if (!ptrs.current.has(e.pointerId)) return;
+    ptrs.current.delete(e.pointerId);
+    if (ptrs.current.size) return;
+    endGesture();
+    if (r && g && g.pick && !g.moved && distance(g.start, { x: e.clientX, y: e.clientY }) <= 6 && performance.now() - g.t < 400) {
       const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
       const hit = r.pick(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height);
       if (!hit) return onPick(null);
@@ -814,9 +841,11 @@ export function BodyView({
             : "side";
       const [x, y, z] = hit.p;
       const px=view==="front"?x:view==="back"?400-x:z+205;
-      if(onMarkPick&&marks?.length&&onMarkPick(marksAt(view,px,y,marks)))return;
+      if(onMarkPick&&marks?.length&&onMarkPick(marksAt(view,px,y,marks,18)))return;
+       const muscle=muscleAt(view,px,y);
+       if(preferMuscles&&muscle)return onPick(muscle);
       const region=regionForSite(partAt(atlasView(view,"R").parts.filter(p=>!p.deep),[px,y],4)?.region);
-      if(region && onRegionPick){onRegionPick(region);return;}
+      if(region && onRegionPick){if(focusAreas)focusOn(region);onRegionPick(region);return;}
       const m =
         view === "front"
           ? muscleAt("front", x, y)
@@ -826,47 +855,65 @@ export function BodyView({
       onPick(m);
     }
   };
-  // a cancelled finger (the page started scrolling, the phone took the touch) never picks a muscle
-  const onCancel = (e: React.PointerEvent) => {
-    ptrs.current.delete(e.pointerId);
-    if (!ptrs.current.size) endGesture();
+  // Ignore capture loss for an already lifted pointer; cancellation never selects anatomy.
+  const onCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!ptrs.current.has(e.pointerId)) return;
+    endGesture();
   };
-  // a trackpad pinch (ctrl + wheel) or ⌘ / shift + wheel zooms; a plain wheel scrolls the page
+  // Wheel zoom in fullscreen or a focused desktop viewer, plus trackpad pinch anywhere on the canvas.
+  // Plain scrolling over the unfocused embedded viewer still scrolls the page.
   useEffect(() => {
     const box = boxRef.current;
-    if (!box) return;
+    if (!box || preview) return;
     const onWheel = (e: WheelEvent) => {
       const r = rendRef.current;
-      if (!r || !(e.ctrlKey || e.metaKey || e.shiftKey)) return;
+      if (!r || !(expanded || document.activeElement === box || e.ctrlKey || e.metaKey || e.shiftKey)) return;
+      if (!e.cancelable) return;
       e.preventDefault();
-      r.cam.zoom = Math.max(1, Math.min(3.2, r.cam.zoom * Math.exp(-e.deltaY * 0.0025)));
+      if (animRef.current != null) cancelAnimationFrame(animRef.current);
+      animRef.current = null;
+      const rect = box.getBoundingClientRect();
+      const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? rect.height : 1;
+      const point = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      r.cam = zoomCamera(r.cam, Math.exp(-Math.max(-200, Math.min(200, e.deltaY * scale)) * 0.0025), point, point, { width: rect.width, height: rect.height });
       draw();
       syncZoomed();
     };
     box.addEventListener("wheel", onWheel, { passive: false });
     return () => box.removeEventListener("wheel", onWheel);
-  }, [draw, mode3d, syncZoomed]);
+  }, [draw, mode3d, syncZoomed, expanded, preview]);
   const [focus, setFocus] = useState<BodyFocus>("full");
+  useEffect(()=>{if(!expanded)return;const close=(e:KeyboardEvent)=>{if(e.key==="Escape")setExpanded(false);};document.addEventListener("keydown",close);return()=>document.removeEventListener("keydown",close);},[expanded]);
   const reset = () => {
     setFocus("full");
-    animateTo({ yaw: SNAP_YAW[snap], zoom: 1, panY: 0, pitch: 0.04 });
+    setDragMode("auto");
+    endGesture();
+    animateTo({ yaw: 0, zoom: 1, panX: 0, panY: 0, pitch: 0 });
   };
   const focusOn = (f: BodyFocus) => {
     setFocus(f);
-    animateTo({ ...FOCUS_CAM[f], yaw: SNAP_YAW[snap] });
+    endGesture();
+    animateTo({ ...FOCUS_CAM[f], panX: 0 });
+  };
+
+  const turnTo = (v: ViewSnap) => {
+    const r = rendRef.current;
+    if (!r) return;
+    endGesture();
+    animateTo({ yaw: snapYaw(v, r.cam.yaw), pitch: 0 });
   };
 
   if (mode3d === "2d")
-    return <Body2D colorOf={colorOf} picked={picked} onPick={onPick} dark={dark} still={preview} marks={marks} onMarkPick={onMarkPick} onRegionPick={onRegionPick} pulseMark={!preview&&!pulsePaused&&!reduced?pulseMark:null} />;
+    return <div><Body2D colorOf={colorOf} picked={picked} onPick={onPick} dark={dark} still={preview} marks={marks} onMarkPick={onMarkPick} onRegionPick={onRegionPick} emphasizeMarks={emphasizeMarks} preferMuscles={preferMuscles} pulseMark={!preview&&!pulsePaused&&!reduced?pulseMark:null} />{!preview&&(onRegionPick||onList)&&<div className="flex justify-center gap-2"><Popover><PopoverTrigger asChild><button type="button" className="min-h-11 rounded-lg bg-muted/40 px-3 text-sm" aria-label="Navigate anatomy"><PersonStanding className="inline h-4 w-4"/> Regions</button></PopoverTrigger><PopoverContent className="w-44 p-2">{onRegionPick&&REGIONS.map(r=><button type="button" key={r.key} className="min-h-11 w-full text-left text-sm" onClick={()=>onRegionPick(r.key)}>{r.label}</button>)}{onList&&<button type="button" className="min-h-11 w-full text-left text-sm" onClick={onList}>Muscle list</button>}</PopoverContent></Popover></div>}</div>;
   return (
-    <div className="relative" data-body3d={mode3d} data-body-preview={preview ? "" : undefined}>
+    <div className={cn("relative",expanded&&"fixed inset-0 z-50 flex flex-col justify-center bg-background p-4")} data-body3d={mode3d} data-body-preview={preview ? "" : undefined}>
       <div
         ref={boxRef}
         className={cn(
           "relative w-full select-none overflow-hidden rounded-2xl",
-          heightClass ?? "h-[420px] md:h-[480px]",
-          // at full size up and down scroll the page; zoomed in they move the body
-          preview ? "pointer-events-none" : zoomed ? "touch-none" : "touch-pan-y",
+          expanded?"h-[75dvh]":heightClass ?? "h-[420px] md:h-[480px]",
+          // Keep touch-action stable throughout a gesture (Safari decides at touch start).
+          preview ? "pointer-events-none" : "touch-none overscroll-contain cursor-grab active:cursor-grabbing focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary",
           "bg-[radial-gradient(ellipse_at_50%_40%,var(--muted)_0%,transparent_70%)]",
         )}
         onPointerDown={preview ? undefined : onDown}
@@ -874,7 +921,24 @@ export function BodyView({
         onPointerUp={preview ? undefined : onUp}
         onPointerCancel={preview ? undefined : onCancel}
         onLostPointerCapture={preview ? undefined : onCancel}
-        data-gesture={preview ? undefined : zoomed ? "x y" : "x"}
+        data-gesture={preview ? undefined : "x y"}
+        tabIndex={preview ? undefined : 0}
+        onContextMenu={preview ? undefined : (e) => e.preventDefault()}
+        onKeyDown={preview ? undefined : (e) => {
+          const r = rendRef.current;
+          if (!r || e.ctrlKey || e.metaKey || e.altKey) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const viewport = { width: rect.width, height: rect.height };
+          const center = { x: rect.width / 2, y: rect.height / 2 };
+          const directions: Record<string, [number, number]> = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] };
+          if (e.key === "Home") { e.preventDefault(); reset(); return; }
+          if (!directions[e.key] && !["+", "=", "-"].includes(e.key)) return;
+          e.preventDefault();
+          stopAnimation();
+          if (directions[e.key]) r.cam = dragCamera(r.cam, ...directions[e.key], viewport, dragMode, e.shiftKey);
+          else r.cam = zoomCamera(r.cam, e.key === "-" ? 1 / 1.15 : 1.15, center, center, viewport);
+          draw(); syncZoomed();
+        }}
         onDoubleClick={preview ? undefined : reset}
         role="img"
         aria-label={ariaLabel}
@@ -884,31 +948,21 @@ export function BodyView({
           <div className="absolute inset-0 jf-skeleton rounded-2xl bg-muted/40" aria-hidden />
         )}
       </div>
-      {!preview && focusAreas && (
-        <details className="mt-1 text-xs text-muted-foreground"><summary className="mx-auto w-fit cursor-pointer py-2">Anatomy detail</summary><div className="grid grid-cols-4 gap-1 rounded-lg bg-muted/50 p-0.5" role="group" aria-label="Zoom to" data-body-focus>
-          {(Object.keys(FOCUS_CAM) as BodyFocus[]).map((f) => (
-            <button
-              key={f}
-              type="button"
-              onClick={() => focusOn(f)}
-              aria-pressed={focus === f}
-              className={cn("h-9 rounded-md text-[13px] font-medium transition-colors", focus === f ? "bg-background text-foreground" : "text-muted-foreground hover:text-foreground")}
-              data-body-focus-area={f}
-            >
-              {FOCUS_LABEL[f]}
-            </button>
-          ))}
-        </div></details>
-      )}
-      {!preview && (!compactControls || zoomed || onList) && (
+      {!preview && focusAreas && <div className="absolute inset-x-2 top-2 flex items-start justify-between pointer-events-none">
+        <Popover><PopoverTrigger asChild><button type="button" aria-label="Navigate anatomy" className="pointer-events-auto grid size-11 place-items-center rounded-xl bg-background/90 shadow-sm"><PersonStanding className="h-5 w-5"/></button></PopoverTrigger><PopoverContent align="start" className="w-44 p-2" data-body-focus>{(Object.keys(FOCUS_CAM) as BodyFocus[]).map(f=><button key={f} type="button" onClick={()=>focusOn(f)} aria-pressed={focus===f} data-body-focus-area={f} className="flex min-h-11 w-full items-center rounded-lg px-3 text-sm hover:bg-muted">{FOCUS_LABEL[f]}</button>)}</PopoverContent></Popover>
+        <div className="pointer-events-auto flex flex-col gap-2">
+          <Popover><PopoverTrigger asChild><button type="button" aria-label="Rotate body" className="grid size-11 place-items-center rounded-xl bg-background/90 shadow-sm"><Rotate3D className="h-5 w-5"/></button></PopoverTrigger><PopoverContent align="end" className="w-36 p-2">{(["front","side","back"] as const).map(v=><button key={v} type="button" className="min-h-11 w-full rounded-lg px-3 text-left text-sm capitalize hover:bg-muted" aria-pressed={snap===v} onClick={()=>turnTo(v)}>{v}{snap===v&&<Check className="ml-2 inline h-3.5 w-3.5"/>}</button>)}</PopoverContent></Popover>
+          <Popover><PopoverTrigger asChild><button type="button" aria-label="Viewer tools" className="grid size-11 place-items-center rounded-xl bg-background/90 shadow-sm"><SlidersHorizontal className="h-5 w-5"/></button></PopoverTrigger><PopoverContent align="end" className="w-56 p-2"><div className="px-3 py-1 text-xs text-muted-foreground">Drag mode</div>{(["auto","pan"] as const).map(m=><button key={m} type="button" aria-pressed={dragMode===m} className="flex min-h-11 w-full items-center justify-between rounded-lg px-3 text-left text-sm hover:bg-muted" onClick={()=>{endGesture();setDragMode(m);}}>{m==="auto"?"Rotate":"Move body"}{dragMode===m&&<Check className="h-4 w-4"/>}</button>)}<p className="px-3 py-2 text-xs text-muted-foreground">Drag to rotate at any zoom. Pinch to zoom; two fingers to move. Scroll outside the body.</p><button type="button" className="min-h-11 w-full px-3 text-left text-sm" onClick={reset}>Reset view</button>{onList&&<button type="button" className="min-h-11 w-full px-3 text-left text-sm" onClick={()=>{setExpanded(false);onList();}}>Muscle list</button>}</PopoverContent></Popover>
+          <button type="button" aria-label={expanded?"Close fullscreen":"Expand body viewer"} className="grid size-11 place-items-center rounded-xl bg-background/90 shadow-sm" onClick={()=>setExpanded(v=>!v)}>{expanded?<Minimize2 className="h-5 w-5"/>:<Maximize2 className="h-5 w-5"/>}</button>
+          {zoomed&&<button type="button" aria-label="Reset view" className="grid size-11 place-items-center rounded-xl bg-background/90 shadow-sm" onClick={reset}><RotateCcw className="h-5 w-5"/></button>}
+        </div>
+      </div>}
+      {!preview && !focusAreas && (!compactControls || zoomed || onList) && (
       <div className="mt-2 flex items-center justify-center gap-2">
         {!compactControls && (
         <Segmented
           value={snap}
-          onChange={(v) => {
-            setSnap(v);
-            animateTo({ yaw: SNAP_YAW[v] });
-          }}
+          onChange={turnTo}
           options={[
             { key: "front", label: "Front" },
             { key: "side", label: "Side" },
@@ -954,8 +1008,12 @@ function Body2D({
   onMarkPick,
   onRegionPick,
   pulseMark,
+  emphasizeMarks = false,
+  preferMuscles = false,
 }: {
   pulseMark?: BodyMark | null;
+  emphasizeMarks?: boolean;
+  preferMuscles?: boolean;
   onRegionPick?: (region: TrainingRegion)=>void;
   colorOf: (m: FineMuscle) => string | null;
   picked: FineMuscle | null;
@@ -970,8 +1028,8 @@ function Body2D({
   const markColors = MARK_COLORS[dark ? "dark" : "light"];
   const hatchId = useId().replace(/:/g, "");
   return (
-    <div className={cn("grid grid-cols-2 gap-2", still && "pointer-events-none")} data-body2d>
-      <style>{`@media(prefers-reduced-motion:no-preference){[data-body2d] [data-pulse-mark]{animation:body-symptom-cue 10.2s ease-in-out infinite}@keyframes body-symptom-cue{0%,12.7%,25.5%,100%{opacity:0}6.4%,19.1%{opacity:.9}}}`}</style>
+    <div className={cn("grid grid-cols-2 gap-2", still && "pointer-events-none")} data-body2d data-symptom-emphasis={emphasizeMarks?"true":undefined}>
+      <style>{`@media(prefers-reduced-motion:no-preference){[data-body2d] [data-pulse-mark]{animation:body-symptom-cue 10.2s ease-in-out infinite}@keyframes body-symptom-cue{0%,12.7%,25.5%,100%{opacity:0}6.4%,19.1%{opacity:.9}}[data-body2d][data-symptom-emphasis="true"] [data-pulse-mark]{animation:body-symptom-cue 5s ease-in-out infinite}}`}</style>
       {(["front", "back"] as const).map((k) => {
         const v = atlasView(k, "R");
         return (
@@ -981,6 +1039,19 @@ function Body2D({
               className={still ? "h-[150px] w-full" : "h-[340px] w-full"}
               role="img"
               aria-label={`${k === "front" ? "Front" : "Back"} of the body`}
+              onClickCapture={still?undefined:e=>{
+                if(!onMarkPick&&!preferMuscles)return;
+                const matrix=e.currentTarget.getScreenCTM();
+                if(!matrix)return;
+                const point=e.currentTarget.createSVGPoint();
+                point.x=e.clientX;point.y=e.clientY;
+                const {x,y}=point.matrixTransform(matrix.inverse());
+                if(onMarkPick&&marks?.length&&onMarkPick(marksAt(k,x,y,marks,18))){
+                  e.stopPropagation();return;
+                }
+                const muscle=preferMuscles?muscleAt(k,x,y):null;
+                if(muscle){e.stopPropagation();onPick(muscle);}
+              }}
             >
               <path d={v.silhouette} fill={th.skin} />
               <path d={v.head} fill={th.skin} />
@@ -1003,7 +1074,7 @@ function Body2D({
                   );
                 })}
               {onRegionPick && v.parts.filter(p=>!p.deep && regionForSite(p.region)).map(p=><path key={"region-"+p.id} d={p.d} fill="transparent" className="cursor-pointer" onClick={()=>onRegionPick(regionForSite(p.region)!)}><title>{REGIONS.find(r=>r.key===regionForSite(p.region))?.label}</title></path>)}
-              {pulseMark && k === (atlasView("front","R").parts.some(p=>partShowsMark(p,pulseMark,true)&&(!p.deep||p.site===pulseMark.site))?"front":"back") && v.parts.filter(p=>(!p.deep||p.site===pulseMark.site)&&partShowsMark(p,pulseMark,true)).map(p=><path key={"pulse-"+p.id} d={p.d} fill="none" stroke={markColors.limit} strokeWidth={5} opacity={0} pointerEvents="none" data-pulse-mark/>)}
+              {pulseMark && k === (atlasView("front","R").parts.some(p=>partShowsMark(p,pulseMark,true)&&(!p.deep||p.site===pulseMark.site))?"front":"back") && v.parts.filter(p=>(!p.deep||p.site===pulseMark.site)&&partShowsMark(p,pulseMark,true)).map(p=><path key={"pulse-"+p.id} d={p.d} fill="none" stroke={markColors.limit} strokeWidth={emphasizeMarks?8:5} opacity={0} pointerEvents="none" data-pulse-mark/>)}
               {marks?.length ? (
                 <>
                   <defs>
@@ -1017,7 +1088,10 @@ function Body2D({
                     v.parts
                       .filter((p) => (!p.deep || marks.some((m) => m.site === p.site)) && marks.some((m) => m.tone === t && partShowsMark(p, m, true)))
                       .map((p) => (
-                        <path key={`${t}-${p.id}`} d={p.d} fill={`url(#${hatchId}-${t})`} stroke={markColors[t]} strokeWidth={1.8} strokeDasharray={t === "reported" ? "3 2.5" : undefined} pointerEvents={onMarkPick?"visiblePainted":"none"} onClick={onMarkPick?()=>onMarkPick(marks.filter(m=>partShowsMark(p,m,true))):undefined} data-body-mark={t} />
+                        <g key={`${t}-${p.id}`} pointerEvents="none">
+                          {emphasizeMarks&&<path d={p.d} fill={markColors[t]} opacity={t==="reported"?0.18:0.35}/>}
+                          <path d={p.d} fill={`url(#${hatchId}-${t})`} stroke={markColors[t]} strokeWidth={emphasizeMarks?(t==="reported"?3:4):1.8} strokeDasharray={t === "reported" ? "3 2.5" : undefined} data-body-mark={t}/>
+                        </g>
                       )),
                   )}
                 </>

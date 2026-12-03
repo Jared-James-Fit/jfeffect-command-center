@@ -18,7 +18,8 @@
  * each job; nothing about a client is ever printed (the logs are public).
  *
  *   VELOCITY_HOOK_URL   https://jfeffect.com/api/public/hooks/velocity-worker
- *   RUN_MINUTES         how long to keep polling (default 25)
+ *   RUN_MINUTES         how long to keep polling (default 25; the workflow runs
+ *                       320 minutes and then starts the next run itself)
  *   ONCE=1              stop as soon as nothing is waiting
  *   DRY_JOBS=<file>     test locally: jobs from a JSON file (url may be a local path), every
  *                       hook call printed instead of sent
@@ -64,7 +65,15 @@ const HOOK =
 const AUDIENCE = "jfeffect-velocity-worker";
 const RUN_MS = Number(process.env.RUN_MINUTES ?? 25) * 60_000;
 const ONCE = process.env.ONCE === "1";
+/** Waiting between polls: 20 s while videos have just come in, easing to a minute when quiet. */
 const IDLE_MS = 20_000;
+const IDLE_MAX_MS = 60_000;
+/** How long to wait when the app doesn't answer (a publish, a blip) before asking again. */
+const APP_DOWN_MS = 60_000;
+/** A run that hasn't reached the app once in this long stops (exit 3) instead of polling a dead address. */
+const NEVER_REACHED_MS = 30 * 60_000;
+/** The app refusing who this worker is, or no hook at this address. */
+const FATAL_STATUS = new Set([401, 403, 404, 405, 410]);
 const MAX_DOWNLOAD = 800 * 1024 * 1024;
 
 const log = (msg: string) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${msg}`);
@@ -76,7 +85,10 @@ async function oidc(): Promise<string> {
   if (token && Date.now() - token.at < 4 * 60_000) return token.value;
   const url = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
   const bearer = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
-  if (!url || !bearer) throw new Error("No GitHub OIDC token (the workflow needs id-token: write)");
+  if (!url || !bearer)
+    throw Object.assign(new Error("No GitHub OIDC token (the workflow needs id-token: write)"), {
+      fatal: true,
+    });
   const res = await fetch(`${url}&audience=${encodeURIComponent(AUDIENCE)}`, {
     headers: { authorization: `bearer ${bearer}`, accept: "application/json" },
   });
@@ -177,12 +189,20 @@ async function hook(action: string, payload: Record<string, unknown> = {}): Prom
       } catch {
         body = { error: "non_json", status: res.status };
       }
-      if (res.status === 401)
-        throw Object.assign(new Error(`unauthorized: ${body?.why ?? ""}`), { fatal: true });
+      // a refusal or a wrong address won't fix itself by asking again: stop, and don't chain
+      if (FATAL_STATUS.has(res.status))
+        throw Object.assign(new Error(`refused ${res.status}: ${body?.why ?? body?.error ?? ""}`), {
+          fatal: true,
+        });
+      // a request the app can't take (too big, malformed) is this job's problem: no point repeating it
+      if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429)
+        throw Object.assign(new Error(`hook ${action} ${res.status} ${body?.error ?? ""}`), {
+          final: true,
+        });
       if (!res.ok) throw new Error(`hook ${action} ${res.status} ${body?.error ?? ""}`);
       return body;
     } catch (e: any) {
-      if (e?.fatal || attempt >= 4) throw e;
+      if (e?.fatal || e?.final || attempt >= 4) throw e;
       await sleep(2000 * 2 ** attempt);
     }
   }
@@ -207,9 +227,10 @@ function keepClip(id: string, from: string, dir: string) {
 }
 function normalise(src: string, out: string) {
   // the picture as shown (rotation applied), H.264 at most 1920 px long, a keyframe every second,
-  // every frame kept at its own time
+  // every frame kept at its own time; bit-exact scaling and one encoder thread, so every machine
+  // makes the same clip from the same video (a read never depends on which runner it landed on)
   const vf =
-    "scale='if(gte(iw,ih),min(1920,iw),-2)':'if(gte(iw,ih),-2,min(1920,ih))':flags=lanczos,format=yuv420p";
+    "scale='if(gte(iw,ih),min(1920,iw),-2)':'if(gte(iw,ih),-2,min(1920,ih))':flags=lanczos+bitexact+accurate_rnd,format=yuv420p";
   execFileSync(
     "ffmpeg",
     [
@@ -229,6 +250,8 @@ function normalise(src: string, out: string) {
       "veryfast",
       "-crf",
       "16",
+      "-threads",
+      "1",
       "-force_key_frames",
       "expr:gte(t,n_forced*1)",
       "-fps_mode",
@@ -499,17 +522,39 @@ async function processPoseJob(job: PoseJob, reader: BrowserReader, dir: string) 
 }
 
 /* ── the loop ────────────────────────────────────────────────────────────── */
+/** 20 s for the first three quiet polls, then 40 s, then a minute. */
+function idleWait(quietPolls: number): number {
+  return Math.min(IDLE_MAX_MS, IDLE_MS * (1 + Math.floor(Math.max(0, quietPolls - 1) / 3)));
+}
+
 async function main() {
   const start = Date.now();
   const dir = join(tmpdir(), "velocity-worker");
   mkdirSync(dir, { recursive: true });
   let reader: BrowserReader | null = null;
   const tally: Record<string, number> = {};
+  let quiet = 0;
+  let reached = false;
   try {
     while (Date.now() - start < RUN_MS) {
       // bar speed first (it goes on the set); bodies when nothing else is waiting
-      const { jobs } = (await hook("claim", { max: 1 })) as { jobs: WorkerJob[] };
+      let jobs: WorkerJob[] = [];
+      try {
+        ({ jobs } = (await hook("claim", { max: 1 })) as { jobs: WorkerJob[] });
+        reached = true;
+      } catch (e: any) {
+        // A run lasts hours: the app being published or briefly down never ends it.
+        if (e?.fatal || ONCE || DRY || DRY_POSE) throw e;
+        // ...but an app never reached at all is a wrong address or a broken network, not a blip
+        if (!reached && Date.now() - start > NEVER_REACHED_MS)
+          throw Object.assign(new Error("the app never answered"), { fatal: true });
+        log(`the app didn't answer; asking again in a minute (${String(e?.message ?? e).slice(0, 80)})`);
+        tally.app_unreachable = (tally.app_unreachable ?? 0) + 1;
+        await sleep(APP_DOWN_MS);
+        continue;
+      }
       if (jobs?.length) {
+        quiet = 0;
         reader ??= await startBrowser();
         for (const job of jobs) {
           const what = await processJob(job, reader, dir);
@@ -521,6 +566,7 @@ async function main() {
         jobs: PoseJob[];
       };
       if (poses?.jobs?.length) {
+        quiet = 0;
         reader ??= await startBrowser();
         for (const job of poses.jobs) {
           const what = await processPoseJob(job, reader, dir);
@@ -530,7 +576,13 @@ async function main() {
       }
       dropCache();
       if (ONCE || DRY || DRY_POSE) break;
-      await sleep(IDLE_MS);
+      quiet++;
+      // a long quiet stretch: let the browser go, it starts again in a second for the next video
+      if (quiet === 15 && reader) {
+        await reader.close();
+        reader = null;
+      }
+      await sleep(idleWait(quiet));
     }
   } finally {
     dropCache();
@@ -540,7 +592,9 @@ async function main() {
   }
 }
 
+// exit 3: refused or never reached (misconfiguration: the workflow doesn't start another run);
+// exit 1: anything else (a crash: the workflow starts another run after a pause)
 main().catch((e) => {
   console.error(`worker stopped: ${String(e?.message ?? e).slice(0, 200)}`);
-  process.exit(1);
+  process.exit(e?.fatal ? 3 : 1);
 });

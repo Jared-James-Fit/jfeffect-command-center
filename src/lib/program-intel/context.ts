@@ -13,7 +13,7 @@ import { healthProfileFromRecords } from "@/lib/health/health-load";
 import { entryLine, healthProfileForAi } from "@/lib/health/health-profile";
 import { daysBetween, localDate, mean, round } from "./core";
 import type { EquipmentResolution } from "./equipment";
-import { experienceLevel, setupNotes, type ExperienceLevel } from "./first-program";
+import { dataMaturity, experienceLevel, setupNotes, type ExperienceLevel } from "./first-program";
 import type { IntelRecords, IntelReport, RawPtSession, Unit } from "./types";
 
 export type ProgramSummary = {
@@ -308,7 +308,7 @@ export function buildAthleteContext(x: {
     },
     previous: x.prev && x.prevRec ? summarizeProgram(x.prev, x.prevRec, x.prevLabel) : null,
     history: { blocks: x.history.blocks.length, firstDate, programs: x.programs.map((p) => summarizeProgram(p.report, p.rec, p.label)) },
-    firstProgram: x.history.coverage.loggedSets === 0,
+    firstProgram: dataMaturity(x.history, x.prev).stage === "cold_start",
   };
 }
 

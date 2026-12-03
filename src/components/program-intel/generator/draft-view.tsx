@@ -5,19 +5,20 @@
  * week with every prescription. Preview & edit opens the program editor;
  * nothing reaches the client until Assign.
  */
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { draftBlockDates } from "@/lib/program-intel/next-program";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, CalendarCheck, FileSearch, Loader2, Pencil, RotateCcw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { AssignmentTrainingCalendar } from "@/components/schedule/AssignmentTrainingCalendar";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import type { BuiltProgram, Strategy } from "@/lib/program-intel/generator-schemas";
-import { fmtRx, rxForWeek } from "@/lib/program-intel/program-view";
+import { fmtRx, rxForWeek, savedProgramBlocks } from "@/lib/program-intel/program-view";
 import { withoutFixedLoads } from "@/lib/program-intel/loading";
-import { BRAIN_LABEL } from "@/lib/program-intel/types";
+import { BRAIN_LABEL, type IntelRecords } from "@/lib/program-intel/types";
 import { addDays, assignChecks, mondayOnOrAfter, weekOf } from "@/lib/program-intel/horizon";
 import type { IntelJob } from "../use-program-intel";
 import { SectionTitle, StatusIcon } from "./overview";
@@ -188,6 +189,36 @@ export function ProgramWeeks({ program, sessions, unmatched }: { program: BuiltP
   );
 }
 
+function savedPrescription(r:{sets:number|null;reps_text:string|null;rpe:string|null;rir:string|null;percentage?:number|null;duration_seconds?:number|null;load_kg?:number|null;load_lb?:number|null;load_unit?:string|null}) {
+  const reps=r.duration_seconds!=null ? Math.round(r.duration_seconds/60*10)/10+" min" : r.reps_text;
+  const work=[r.sets!=null?r.sets+" ×":null,reps].filter(Boolean).join(" ");
+  const load=r.load_unit==="lb"&&r.load_lb!=null?r.load_lb+" lb":r.load_kg!=null?r.load_kg+" kg":r.load_lb!=null?r.load_lb+" lb":null;
+  return [work,r.rpe?"@"+r.rpe+" RPE":r.rir?r.rir+" RIR":null,r.percentage!=null?r.percentage+"%":null,load].filter(Boolean).join(" · ")||"—";
+}
+function SavedProgramWeeks({records,blockIds}:{records:IntelRecords;blockIds:string[]}) {
+  const blocks=useMemo(()=>savedProgramBlocks(records,blockIds),[records,blockIds]);
+  const [blockId,setBlockId]=useState<string|null>(null);
+  const [weekId,setWeekId]=useState<string|null>(null);
+  const block=blocks.find(b=>b.id===blockId)??blocks[0];
+  const week=block?.weeksSaved.find(w=>w.id===weekId)??block?.weeksSaved[0];
+  if(!block) return <p className="text-xs text-muted-foreground">Saved blocks are unavailable. Open the program to check its current state.</p>;
+  return <div className="space-y-2" data-testid="gen-saved-program-weeks">
+    {blocks.length>1&&<div className="flex gap-1 overflow-x-auto">{blocks.map((b,i)=><button key={b.id} type="button" onClick={()=>{setBlockId(b.id);setWeekId(null);}} className={cn("h-8 shrink-0 rounded-full px-3 text-[11px] font-bold",b.id===block.id?"bg-foreground text-background":"bg-secondary text-muted-foreground")}>{i+1}. {b.name??"Block"}</button>)}</div>}
+    <div className="flex items-center justify-between gap-2 text-xs"><span><b>{block.name??"Block"}</b> · {block.weeksSaved.length} weeks</span><Link className="shrink-0 text-primary underline-offset-2 hover:underline" to="/admin/blocks/$blockId" params={{blockId:block.id}}>Open block</Link></div>
+    <div className="flex gap-1 overflow-x-auto" role="tablist" aria-label="Saved week">{block.weeksSaved.map(w=><button key={w.id} type="button" role="tab" aria-selected={w.id===week?.id} onClick={()=>setWeekId(w.id)} className={cn("h-9 shrink-0 rounded-xl px-3 text-[11px] font-bold",w.id===week?.id?"bg-primary text-primary-foreground":"bg-secondary text-muted-foreground")}>W{w.week_index}{w.phase&&<span className="block text-[9px]">{w.phase}</span>}</button>)}</div>
+    {week?.daysSaved.map(d=><div key={d.id} className="rounded-xl bg-secondary/40 p-2.5">
+      <div className="flex justify-between gap-2 text-[13px] font-bold"><span>Day {d.day_index}: {d.title??"Workout"}</span>{d.completed&&<span className="text-xs font-medium text-success">Completed</span>}</div>
+      {d.focus&&<p className="text-[11px] text-muted-foreground">{d.focus}</p>}
+      <ol className="mt-1.5 space-y-1.5">{d.rowsSaved.map(r=><li key={r.id} className="rounded-lg bg-background p-2 text-xs">
+        <div className="flex justify-between gap-2"><span className="font-bold">{r.name}</span><span className="text-right font-bold tabular-nums">{savedPrescription(r)}</span></div>
+        {r.setBlocks.map(b=><div key={b.id} className="text-[11px] text-muted-foreground">{b.label||b.block_type||"Set block"}: {savedPrescription(b)}</div>)}
+        <div className="text-[11px] text-muted-foreground">{[r.rest_seconds!=null?"rest "+Math.floor(r.rest_seconds/60)+":"+String(r.rest_seconds%60).padStart(2,"0"):null,r.tempo?"tempo "+r.tempo:null,r.purpose_label].filter(Boolean).join(" · ")}</div>
+        {r.notes&&<div className="text-[11px] text-muted-foreground">{r.notes}</div>}
+      </li>)}</ol>
+    </div>)}
+  </div>;
+}
+
 export function DraftView({
   job,
   today,
@@ -196,6 +227,8 @@ export function DraftView({
   onDiscard,
   onInspect,
   onRename,
+  onImproveDraft,
+  records,
   plan,
 }: {
   job: IntelJob;
@@ -205,6 +238,8 @@ export function DraftView({
   onDiscard: () => void;
   /** Rename the program (its draft and, once assigned, what the athlete reads); resolves true when saved. */
   onRename?: (name: string) => Promise<boolean>;
+  onImproveDraft?: (blockId:string,title:string)=>void;
+  records?: IntelRecords;
   /** The run's inspector: the admin's only (undefined hides it and the model name). */
   onInspect?: () => void;
   /** Where the next program goes: its planned start, when the current one ends, and the deadline on file. */
@@ -234,7 +269,8 @@ export function DraftView({
     if (!next || next === program.program_name) return setNaming(null);
     if (await onRename(next)) setNaming(null);
   };
-  const failed = audit?.overall === "failed";
+  const editedDraft=job.result?.draftEdited===true;
+  const failed = audit?.overall === "failed" || editedDraft;
   const weeks = program.blocks.reduce((n, b) => n + b.weeks, 0);
   const deadline = plan?.deadline ?? null;
   const endsAtDeadline = !!deadline && job.result?.setup?.durationMode === "goal" && weekOf(written ?? start, deadline.date) === (job.result?.setup?.weeks ?? weeks);
@@ -266,20 +302,21 @@ export function DraftView({
           {generic && naming == null && onRename && job.status !== "discarded" ? (
             <div className="text-[11px] text-muted-foreground">No name yet. Name it so {job.status === "assigned" ? "the athlete sees" : "the athlete will see"} what it's for.</div>
           ) : null}
-          <div className="text-[11px] text-muted-foreground">{BRAIN_LABEL[job.brain]} · {job.created_at.slice(0, 10)}{onInspect && job.model ? ` · ${job.model}` : ""}{job.result?.engine === "history" ? " · internal history-based continuation" : job.result?.strategySource === "coach" ? " · from your approved strategy" : " · recommended strategy auto-accepted"}</div>
+          <div className="text-[11px] text-muted-foreground">{BRAIN_LABEL[job.brain]} · {job.created_at.slice(0, 10)}{onInspect && job.model ? ` · ${job.model}` : ""}{job.result?.engine === "history" ? (job.result?.firstProgram ? " · internal first-program draft" : " · internal history-based continuation") : job.result?.strategySource === "coach" ? " · from your approved strategy" : " · recommended strategy auto-accepted"}</div>
         </div>
         {onInspect && <Button size="sm" variant="ghost" className="h-8 shrink-0 px-2 text-[11px]" onClick={onInspect} data-testid="gen-inspect"><FileSearch className="mr-1 h-3.5 w-3.5" /> Context</Button>}
       </div>
       <div className="grid grid-cols-3 gap-2 rounded-xl bg-secondary/40 p-3 text-center" data-draft-summary><div><b className="block text-lg">{weeks}</b><span className="text-xs text-muted-foreground">Weeks</span></div><div><b className="block text-lg">{program.blocks.length}</b><span className="text-xs text-muted-foreground">Blocks</span></div><div><b className="block text-lg">{program.blocks[0]?.days.length ?? 0}</b><span className="text-xs text-muted-foreground">Days/week</span></div></div>
       {job.status === "ready" && <div className="space-y-2 rounded-xl border border-border p-3" data-draft-timeline><div className="flex items-center justify-between gap-2"><b className="text-sm">Automatic schedule</b><span className="text-xs text-muted-foreground">{timeline.length ? `${formatDate(timeline[0].start)} – ${formatDate(timeline[timeline.length-1].end)}` : "Choose start"}</span></div>{timeline.map((d,i)=><div key={i} className="flex items-center justify-between gap-2 text-xs"><span>Block {i+1} · {program.blocks[i].weeks}w</span><span className="text-muted-foreground">{formatDate(d.start)} – {formatDate(d.end)}</span></div>)}<p className="text-xs text-muted-foreground">All blocks follow one another. Review once, schedule the entire program.</p></div>}
-      {audit && <Scorecard audit={audit} restrictionReview={job.result?.restrictionReview === true} />}
-      {unmatched.length > 0 && (
+      {job.status !== "assigned" && audit && !editedDraft && <Scorecard audit={audit} restrictionReview={job.result?.restrictionReview === true} />}
+      {job.status !== "assigned" && editedDraft && <p className="rounded-lg border border-amber-500/40 p-3 text-xs text-muted-foreground">This program was edited after generation. The original scorecard and week-by-week snapshot are no longer current. Open the saved blocks to review the revised prescriptions before assigning.</p>}
+      {job.status !== "assigned" && !editedDraft && unmatched.length > 0 && (
         <div className="flex gap-1.5 rounded-xl bg-amber-500/10 p-2.5 text-xs text-amber-800 dark:text-amber-200">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <span><b>{unmatched.length} not in your library:</b> {unmatched.join(", ")}. In the draft by name only; pick the library exercise in the editor. No exercise was created.</span>
         </div>
       )}
-      {strategy && (
+      {strategy && job.status !== "assigned" && (
         <details className="rounded-xl bg-secondary/30 p-2.5">
           <summary className="cursor-pointer select-none text-[13px] font-bold">Strategy and decisions ({strategy.decisions.length})</summary>
           <div className="mt-2 space-y-3">
@@ -289,9 +326,10 @@ export function DraftView({
           </div>
         </details>
       )}
-      <details className="rounded-xl border border-border p-3" data-draft-preview><summary className="cursor-pointer text-sm font-semibold">Preview workouts · all blocks</summary><div className="mt-3"><ProgramWeeks program={program} sessions={audit?.sessions} unmatched={unmatched} /></div></details>
+      {job.status === "assigned" ? <div className="space-y-2"><SectionTitle hint="current saved prescriptions">Assigned program</SectionTitle>{records ? <SavedProgramWeeks records={records} blockIds={blockIds} /> : <p className="text-xs text-muted-foreground">Open the saved program for the latest prescriptions.</p>}</div> : !editedDraft && <details className="rounded-xl border border-border p-3" data-draft-preview><summary className="cursor-pointer text-sm font-semibold">Preview workouts · all blocks</summary><div className="mt-3"><ProgramWeeks program={program} sessions={audit?.sessions} unmatched={unmatched} /></div></details>}
       {job.status === "ready" && (
         <div className="space-y-2 border-t border-border/60 pt-3">
+          {onImproveDraft && blockIds[0] && <Button type="button" variant="outline" className="min-h-11 w-full" disabled={busy} onClick={()=>onImproveDraft(blockIds[0],program.program_name)} data-testid="gen-improve-draft"><Pencil className="mr-1.5 h-4 w-4"/> Improve this draft</Button>}
           <details className="rounded-xl border border-border p-3"><summary className="cursor-pointer text-sm font-medium">Edit individual blocks</summary><div className="mt-2 flex flex-wrap gap-1.5">
             {blockIds.map((id, i) => (
               <Button key={id} asChild size="sm" variant="outline" className="h-9">
@@ -302,7 +340,8 @@ export function DraftView({
           {confirming ? (
             <div className="space-y-2 rounded-xl bg-secondary/50 p-2.5">
               <Label className="text-xs">Start date</Label>
-              <Input type="date" value={start} onChange={(e) => setStart(e.target.value)} className="h-11" />
+              <Input type="date" value={start} onChange={(e) => { setStart(e.target.value); setOverlapOk(false); }} className="h-11" />
+              {records?.client.id && <AssignmentTrainingCalendar clientId={records.client.id} start={start} onStartChange={(date) => { setStart(date); setOverlapOk(false); }} blockIds={blockIds} programName={program.program_name} />}
               {checks.map((c) => (
                 <div key={c.id} className="space-y-1 rounded-lg bg-amber-500/10 p-2 text-[12px] text-amber-900 dark:text-amber-100" data-testid={`gen-assign-${c.id}`}>
                   <p>{c.text}</p>
@@ -322,7 +361,7 @@ export function DraftView({
               {failed && (
                 <label className="flex items-start gap-2 text-[12px] text-destructive">
                   <input type="checkbox" className="mt-0.5" checked={ack} onChange={(e) => setAck(e.target.checked)} />
-                  <span>{job.result?.restrictionReview ? "I reviewed all current restrictions and every retained prescription, made any necessary changes in the editor, and confirmed this draft is appropriate to assign." : "This draft failed validation. I’ve reviewed the scorecard (and fixed it in the editor if needed) and want to assign it."}</span>
+                  <span>{editedDraft ? "I reviewed the edited blocks, their prescriptions, and all current restrictions. I confirm the revised draft is appropriate to assign." : job.result?.restrictionReview ? "I reviewed all current restrictions and every retained prescription, made any necessary changes in the editor, and confirmed this draft is appropriate to assign." : "This draft failed validation. I’ve reviewed the scorecard (and fixed it in the editor if needed) and want to assign it."}</span>
                 </label>
               )}
               <p className="text-[11px] text-muted-foreground">Assigning makes it visible to the client and places the workouts on their training days. Earlier programs and logged workouts aren't touched.</p>

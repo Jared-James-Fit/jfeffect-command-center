@@ -10,6 +10,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { setupSchema, strategySchema } from "./generator-schemas";
+import { MAX_PROGRAM_DIRECTION_CHARS } from "@/lib/program-intel/direction-limits";
 import { draftBlockDates } from "./next-program";
 import { cleanProgramName, isGeneratedLabel, programIntelNote } from "./program-name";
 import { BRAINS } from "./types";
@@ -27,7 +28,7 @@ const queueSchema = z
     kind: z.enum(["interpret", "strategy", "generate"]),
     scope: scopeSchema,
     brain: z.enum(BRAINS as [string, ...string[]]),
-    instructions: z.string().trim().max(2000).nullish(),
+    instructions: z.string().trim().max(MAX_PROGRAM_DIRECTION_CHARS).nullish(),
     options: z
       .object({
         /** the setup the coach approved (Generate Next Program) */
@@ -64,6 +65,7 @@ export const programIntelAiAccessFn = createServerFn({ method: "GET" })
     await assertCoach(context, data.clientId);
     const { clientAllowsAi } = await import("@/lib/ai-consent/consent.server");
     const access = await clientAllowsAi(data.clientId);
+    if(access.unavailable) throw new Error("Could not verify AI access. Retry before generating; no client records were sent to AI.");
     return { allowed: access.ok };
   });
 
@@ -133,7 +135,7 @@ export const assignIntelDraftFn = createServerFn({ method: "POST" })
     if (!job || job.kind !== "generate") throw new Error("That draft wasn't found.");
     const role = await assertCoach(context, job.client_id);
     if (job.status !== "ready") throw new Error(job.status === "assigned" ? "This draft is already assigned." : "This draft isn't ready to assign.");
-    if (job.result?.audit?.overall === "failed" && !data.acknowledgeAudit) throw new Error("This draft failed validation. Review the scorecard (or fix it in the editor) and confirm to assign it anyway.");
+    if ((job.result?.audit?.overall === "failed" || job.result?.draftEdited === true) && !data.acknowledgeAudit) throw new Error("This draft failed validation or was edited after its audit. Review the saved blocks and confirm before assigning.");
     const blockIds: string[] = (job.result?.blockIds ?? []).filter(Boolean);
     const { data: blocks } = await sb.from("pl_blocks").select("id, weeks, client_id, client_visible, prep_id, coach_notes").in("id", blockIds);
     const ordered = blockIds.map((id) => (blocks ?? []).find((b: any) => b.id === id)).filter(Boolean) as any[];

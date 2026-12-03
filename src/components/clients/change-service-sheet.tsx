@@ -9,9 +9,11 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { ChangePlanSheet } from "@/components/admin/intel/change-plan-sheet";
 import { HandlingInviteSheet } from "@/components/competition/prep/handling-sheets";
 import { getPlanChangeReviewFn } from "@/lib/admin-intel/membership.functions";
+import { listHandlingFn } from "@/lib/competition/handling.functions";
 import { listCoachingPackages, listEnrollments, switchClientServicePackageFn } from "@/lib/coaching-packages/packages.functions";
 
-/** One entry point for changing a client's assigned service without creating another account.
+/** Manage membership & services: the one entry point (every account, every list) for changing app membership,
+ * coaching service, assigned coach, competition handling and seeing billing, on the same account and history.
  * Package changes move the client between coaching/nutrition panels automatically.
  * A meet is a separate engagement and is managed on the existing Competition workspace. */
 export function ChangeServiceSheet({ clientId, clientName, open, onOpenChange }: {
@@ -27,6 +29,10 @@ export function ChangeServiceSheet({ clientId, clientName, open, onOpenChange }:
   const enrollments = useQuery({ queryKey: ["coaching-package-enrollments", null, clientId], enabled: open,
     queryFn: () => listClientEnrollments({ data: { clientId } }), staleTime: 0 });
   const packages = useQuery({ queryKey: ["coaching-packages-admin"], enabled: open, queryFn: () => listPackages() });
+  const listHandling = useServerFn(listHandlingFn);
+  const handling = useQuery({ queryKey: ["competition-handling-list"], enabled: open, staleTime: 30_000,
+    queryFn: () => listHandling({ data: { limit: 200 } }) });
+  const myHandling = (handling.data?.rows ?? []).filter((h: any) => h.client_id === clientId && !h.cancelled_at && !h.completed_at);
   const current = enrollments.data?.find(e => e.status === "active");
   const choices = (packages.data?.packages ?? []).filter(p => p.status === "active" && p.kind === "subscription");
   const [selected, setSelected] = useState("");
@@ -60,16 +66,21 @@ export function ChangeServiceSheet({ clientId, clientName, open, onOpenChange }:
   const error = review.error || enrollments.error || packages.error;
   return <Sheet open={open} onOpenChange={value => { if (!busy) onOpenChange(value); }}>
     <SheetContent side="bottom" swipeToClose className="max-h-[88dvh] overflow-y-auto rounded-t-[24px] sm:mx-auto sm:max-w-[520px]">
-      <SheetHeader className="text-left"><SheetTitle>Change service</SheetTitle>
+      <SheetHeader className="text-left"><SheetTitle>Manage membership &amp; services</SheetTitle>
         <SheetDescription>{clientName ?? "Client"} · Same profile and history</SheetDescription>
       </SheetHeader>
       {error ? <p className="py-5 text-sm text-destructive">Couldn't load services. <button type="button" className="underline" onClick={() => { void review.refetch(); void enrollments.refetch(); void packages.refetch(); }}>Retry</button></p>
       : !review.data || !enrollments.isSuccess || !packages.isSuccess ? <div className="grid place-items-center py-10"><Loader2 className="h-5 w-5 animate-spin" /></div>
       : <div className="space-y-4 pt-4 pb-[max(env(safe-area-inset-bottom),1rem)]" data-change-service>
-        <div className="rounded-xl border p-3">
-          <div className="text-xs text-muted-foreground">Current coaching service</div>
-          <div className="mt-1 text-sm font-semibold">{review.data.tier === "coaching" ? current?.package_name ?? "Coaching · no package assigned" : "Self-serve account"}</div>
-        </div>
+        <dl className="divide-y rounded-xl border text-sm" data-service-summary>
+          {([
+            ["App membership", review.data.tier === "coaching" ? "Full app, coaching tools on" : "Free app access"],
+            ["Coaching service", review.data.tier === "coaching" ? current?.package_name ?? "Coaching · no package assigned" : "None"],
+            ["Assigned coach", review.data.coaches.find(c => c.id === review.data.assignedCoachId)?.name ?? "None"],
+            ["Competition handling", myHandling.length ? myHandling.map((h: any) => [h.meet ?? "Meet", h.meetDate].filter(Boolean).join(" · ")).join("; ") : "None"],
+            ["Billing", review.data.liveCharges.length ? review.data.liveCharges.map(c => c.name).join(", ") : review.data.owedCents > 0 ? "Balance owed" : "No active subscription"],
+          ] as const).map(([k, v]) => <div key={k} className="flex items-start justify-between gap-3 px-3 py-2"><dt className="text-muted-foreground">{k}</dt><dd className="text-right font-medium">{v}</dd></div>)}
+        </dl>
         {review.data.tier === "coaching" && <div className="space-y-2">
           <label htmlFor="next-service" className="text-sm font-medium">Move to</label>
           <select id="next-service" className="w-full h-11 rounded-lg border bg-background px-3 text-sm" value={selected} onChange={e => setSelected(e.target.value)} disabled={busy}>
@@ -88,7 +99,7 @@ export function ChangeServiceSheet({ clientId, clientName, open, onOpenChange }:
           </Button>
           <p className="text-xs text-muted-foreground">Handling follows the actual meet service. Existing meet records stay on this account.</p>
           <Button variant="outline" className="w-full justify-between" onClick={() => setTierOpen(true)} disabled={busy}>
-            {review.data.tier === "coaching" ? "Move to self-serve / handling only" : "Move to coaching"} <ArrowRight className="h-4 w-4" />
+            {review.data.tier === "coaching" ? "Move to free app (keeps handling & history)" : "Move to coaching"} <ArrowRight className="h-4 w-4" />
           </Button>
           {!review.data.hasLogin && <p className="text-xs text-muted-foreground">Have the athlete activate or claim their invitation before moving them to coaching. This protects their existing account and meet history.</p>}
           <p className="text-xs text-muted-foreground">Account access changes are reviewed separately. Billing and active meet services are not cancelled automatically.</p>

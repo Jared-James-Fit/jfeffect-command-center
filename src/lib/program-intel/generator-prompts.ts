@@ -15,7 +15,7 @@ import type { BuiltBlock, Strategy } from "./generator-schemas";
 import type { CatalogExercise } from "./next-program";
 import type { GenerationSetup } from "./recommend";
 
-export const PIPELINE_PROMPT_VERSION = 14;
+export const PIPELINE_PROMPT_VERSION = 15;
 
 const EVIDENCE_RULES = `Evidence rules:
 - Facts about the past come only from the brief. Copy numbers exactly as they appear there (week labels like "B1·W2", exercises, loads, reps, RPE, percentages). Never compute, estimate or invent a past result.
@@ -38,7 +38,7 @@ const PROGRAMMING_RULES = `Programming rules:
 - The coach's setup is binding: days per week, weeks, session limits, equipment, required and excluded exercises, restrictions. A setting the coach changed is a requirement. If two requirements conflict, say so in "conflicts" instead of silently dropping one.
 - The coach's notes & ideas for this program are the head coach's direction: follow each one (they outrank the defaults and your own preferences, never safety, their equipment or the exercise standard) and say in coach_requirements how each was used, or why it couldn't be.
 - Respect the athlete's real circumstances: their equipment (only what's listed), the equipment rules, their session time, injuries, pain reports, health conditions and medications, and what they actually adhere to.
-- Cardio is the client's cardio plan (see "Cardio" in the brief), not part of the program you write: the app adds the plan's training-day session as the last exercise of every workout and asks for its rest-day sessions on days off. Never write walking, treadmill, bike, elliptical, stair, rowing-machine or other steady cardio into a workout; leave the time for it and let it shape the lifting (fatigue, leg volume, session length).
+- Cardio is the client's cardio plan (see "Cardio" in the brief), not part of the program you write: the app adds the plan's training-day session as the last exercise of every workout and asks for its rest-day sessions on days off. Never write walking, treadmill, bike, elliptical, stair, rowing-machine or other steady cardio into a workout; its time is separate from the workout duration allowance, but let its fatigue and recovery demands shape the lifting. Workout-specific warm-ups and conditioning still count toward the workout duration.
 - The brief's "Athlete development" section is the measured read of how this athlete develops: their training age and rate of progress, strength against bodyweight and bodyweight phase, weight class, plateaus, adherence, fatigue, and progress / hold / back off for each exercise. The cycle's progression model, starting prescriptions and volume follow it.
 
 - Length and timeline (the brief's "Program length and timeline"): write exactly the setup's weeks, every week fully prescribed. These weeks are the current horizon, not the whole goal: the long-term timeline (a meet or test months away, a long-term goal) decides what these weeks must build and leave the athlete ready for, but never squeeze a long-term goal into them. Peak and taper only when this program ends at the deadline, timed so the deadline falls in its last week; otherwise build what the next phase needs.
@@ -64,7 +64,7 @@ ${EXERCISE_STANDARD}`;
  */
 export const ATHLETE_NOTE_RULES = `- "notes" is what the athlete reads on the exercise card, written the way their coach would say it: direct, plain, second person, technically right. Most exercises need none: use null unless it changes how they do the exercise today. Worth a note: the station or setup in a shared or home gym, one cue that fixes something this athlete actually does (from their records, pain reports or the coach's notes; never invented), how to pick the weight when the prescription alone doesn't say. One short sentence, two at most, one priority. Never restate what the card already shows (sets, reps, RPE / RIR, %, rest, tempo, the role, the superset partner, last time's numbers), never explain your programming ("replacing X", "new addition", "to break a plateau": that's the block's objective, for the coach), no generic cues ("focus on form", "controlled reps", "squeeze at the top"), no motivation or filler. A week's "notes" only when that week asks something different; the base note must be true for every week (never "Week 1: …").`;
 
-export const FIRST_PROGRAM_RULES = `FIRST PROGRAM: this athlete has no training logged with the coach yet, so there is no previous program, no load history and no measured response; wherever the method above talks about what the athlete responded to, use their setup answers and the coach's notes & ideas instead.
+export const FIRST_PROGRAM_RULES = `FIRST PROGRAM: this athlete has no usable working-set history with the coach yet. A planned program or external training history may exist, but there is no measured working-set response; wherever the method above talks about what the athlete responded to, use their setup answers and the coach's notes & ideas instead.
 - Build from the brief: their goal, experience level, training days, session length, equipment, injuries and anything else they said at setup, plus the coach's notes & ideas.
 - Use the setup's starting doses (frequency, weekly sets, rep ranges, effort, progression): they're evidence-based for their level and already fitted to their time. Don't add volume to "be safe".
 - Pick simple, stable exercises that suit their level and equipment and load in small steps; a beginner gets the fewest, most learnable movements (machines and dumbbells are fine), an experienced lifter the standard compounds and the accessories their goal needs. Keep the same exercises through the block so progress can be read.
@@ -195,14 +195,15 @@ export function constructUserPrompt(x: {
     `Objective: ${b.objective}`,
     b.phases.length ? `Phases (in this block's own weeks): ${blockPhases(x.strategy, x.blockIndex).map((p) => `W${p.week} ${p.phase}`).join(", ")}` : "",
     `Weeks: this block's own, W1 to W${b.weeks}, in "week_phases" and every exercise's "weeks"; never counted on from earlier blocks.`,
-    `Training days: ${x.setup.daysPerWeek} a week${x.setup.trainingDays.length ? ` (${x.setup.trainingDays.join(", ")})` : ""} · target session ${x.setup.sessionMinutes ?? "—"} min, maximum ${x.setup.maxSessionMinutes ?? "—"} min`,
+    `Training days: ${x.setup.daysPerWeek} a week${x.setup.trainingDays.length ? ` (${x.setup.trainingDays.join(", ")})` : ""} · target workout ${x.setup.sessionMinutes ?? "—"} min, maximum ${x.setup.maxSessionMinutes ?? "—"} min`,
     `Session flow: ${accessoryStationsLine(x.setup.sessionMinutes ?? x.setup.maxSessionMinutes ?? null)}`,
     x.setup.cardio?.trainingDay
-      ? `Cardio: the app adds ${x.setup.cardio.trainingDay.type} ${x.setup.cardio.trainingDay.minutes} min after every workout (the client's cardio plan). The lifting fits ${x.setup.sessionMinutes ?? "the session"} min on its own; write NO cardio rows.`
+      ? `Cardio: the app adds ${x.setup.cardio.trainingDay.type} ${x.setup.cardio.trainingDay.minutes} min after every workout (the client's cardio plan). The workout fits ${x.setup.sessionMinutes ?? "the session"} min on its own; cardio is additional time. Write NO separate cardio-plan rows.`
       : `Cardio: none after lifting; write NO cardio rows (any cardio lives in the client's cardio plan).`,
     ``,
     `## Blocks already built (continue their progression)`,
     before,
+    `Do not copy prescriptions into a distinct phase. Stable exercises and rep ranges are fine when justified: specify how actual load or reps progress, entry criteria for this block, and meaningful weekly targets. Never change exercises just for variety.`,
     ``,
     `## The approved strategy`,
     JSON.stringify(x.strategy, null, 1),
@@ -223,7 +224,7 @@ export function constructUserPrompt(x: {
     .join("\n");
 }
 
-export function repairUserPrompt(x: { block: BuiltBlock; blockIndex: number; issues: string[]; setup: GenerationSetup; athleteCatalog: CatalogExercise[]; libraryCatalog: CatalogExercise[]; catalogText: (l: CatalogExercise[]) => string; equipmentRules: string[] }): string {
+export function repairUserPrompt(x: { block: BuiltBlock; blockIndex: number; issues: string[]; setup: GenerationSetup; athleteCatalog: CatalogExercise[]; libraryCatalog: CatalogExercise[]; catalogText: (l: CatalogExercise[]) => string; equipmentRules: string[]; previousBlock?: BuiltBlock }): string {
   return [
     `The quality audit found problems in block ${x.blockIndex + 1}. Fix ONLY these problems; keep everything else in the block exactly as it is (same exercises, order and prescriptions where they weren't flagged). Reply with the whole corrected block in the same JSON shape.`,
     ``,
@@ -232,7 +233,7 @@ export function repairUserPrompt(x: { block: BuiltBlock; blockIndex: number; iss
     ``,
     `## Constraints`,
     `- ${x.setup.daysPerWeek} days a week, ${x.setup.weeks} weeks in the program; this block has ${x.block.weeks} weeks.`,
-    `- Session maximum: ${x.setup.maxSessionMinutes ?? x.setup.sessionMinutes ?? "—"} minutes${x.setup.cardio?.trainingDay ? `, including the ${x.setup.cardio.trainingDay.minutes}-min cardio the app adds after the lifting` : ""}.`,
+    `- Workout maximum: ${x.setup.maxSessionMinutes ?? x.setup.sessionMinutes ?? "—"} minutes, including warm-ups, work sets, rests and transitions, excluding additional cardio from the cardio plan.`,
     `- No walking, treadmill, bike or other steady cardio in the workouts: that's the client's cardio plan.`,
     `- Every exercise and substitution meets the exercise standard: no landmine / plate / kettlebell isolation, combos, twists, wall sits or unstable surfaces.`,
     `- Session flow: the main lifts stay first in their order; an exercise you change or add goes with the other accessories at its station, without breaking training order (compounds before isolation work for the same muscles).`,
@@ -241,6 +242,7 @@ export function repairUserPrompt(x: { block: BuiltBlock; blockIndex: number; iss
     ``,
     `## The block`,
     JSON.stringify(x.block, null, 1),
+    ...(x.previousBlock?["## Earlier matching block: compare actual prescriptions and preserve continuity",JSON.stringify(x.previousBlock)]:[]),
     ``,
     `## Exercise catalog: the athlete's own exercises`,
     x.catalogText(x.athleteCatalog) || "(none)",

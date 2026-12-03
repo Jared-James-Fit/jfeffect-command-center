@@ -14,6 +14,7 @@ import { isAtHomeBackupReservedBlock } from "@/lib/at-home-backup";
 import { buildAthleteContext, type AthleteContext } from "./context";
 import { resolveEquipment, type EquipmentResolution } from "./equipment";
 import { currentProgramBlocks, isUnassignedDraftBlock, lastTrainedByBlock, sliceRecords } from "./load";
+import { dataMaturity } from "./first-program";
 import { findPatterns, type Pattern } from "./patterns";
 import { dataQuality, type DataQuality } from "./quality";
 import { recommendSetup, type SetupRecommendation } from "./recommend";
@@ -120,7 +121,7 @@ export function buildGeneratorIntel(rec: IntelRecords, opts: { brainOverride?: B
     recommendation,
     exercises,
     dataHash: history.dataHash,
-    firstProgram: history.coverage.loggedSets === 0,
+    firstProgram: dataMaturity(history, prev).stage === "cold_start",
     development,
     trainingLoad,
   };

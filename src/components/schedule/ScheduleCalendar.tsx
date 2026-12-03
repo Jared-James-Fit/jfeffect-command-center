@@ -214,6 +214,10 @@ function DropDay({ date, className, children, onClick, selected }: {
   );
 }
 
+function ButtonForDate({ date, onAdd }: { date: Date; onAdd: (date: Date) => void }) {
+  return <button type="button" className="flex h-9 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-primary hover:bg-muted" aria-label={"Add workout on " + format(date, "MMM d")} onClick={e => { e.stopPropagation(); onAdd(date); }}><CalendarPlus className="h-4 w-4" /><span className="hidden sm:inline">Add</span></button>;
+}
+
 function DragHint({ phone }: { phone: boolean }) {
   return (
     <p className="mt-2 px-1 text-xs text-muted-foreground">
@@ -253,12 +257,14 @@ export interface ScheduleCalendarProps {
    * instance ids for that date; legacy chips (no instance) can't be ordered.
    */
   onReorder?: (date: string, orderedInstanceIds: string[]) => void;
+  /** Coach-only contextual entry to the existing Add workout sheet. */
+  onAddWorkout?: (date: Date) => void;
   /** today, for tests (yyyy-mm-dd) */
   todayISO?: string;
 }
 
 export function ScheduleCalendar(props: ScheduleCalendarProps) {
-  const { days, weeks, blocks, completions, scheduledInstances, canEdit, view, onMoveDay, onSelectDay, onReorder } = props;
+  const { days, weeks, blocks, completions, scheduledInstances, canEdit, view, onMoveDay, onSelectDay, onReorder, onAddWorkout } = props;
   const todayIso = props.todayISO ?? ymd(new Date());
   const today = isoDate(todayIso);
   const phone = useIsMobileNow();
@@ -501,6 +507,7 @@ export function ScheduleCalendar(props: ScheduleCalendarProps) {
                   <div className="min-w-0 flex-1 space-y-1.5 self-center">
                     {list.length ? rows(list) : <div className="py-1.5 text-[13px] text-muted-foreground">Rest</div>}
                   </div>
+                  {onAddWorkout && <ButtonForDate date={d} onAdd={onAddWorkout} />}
                 </DropDay>
               );
             })}
@@ -618,9 +625,10 @@ export function ScheduleCalendar(props: ScheduleCalendarProps) {
           )}
 
           <div className="mt-3" data-schedule-selected-day>
-            <div className="px-1 pb-1.5 text-[13px] font-semibold">
-              {format(isoDate(selected), "EEEE, MMM d")}
-              {selected === todayIso && <span className="font-normal text-muted-foreground"> · Today</span>}
+            <div className="flex items-center justify-between px-1 pb-1.5 text-[13px] font-semibold">
+              <span>{format(isoDate(selected), "EEEE, MMM d")}
+              {selected === todayIso && <span className="font-normal text-muted-foreground"> · Today</span>}</span>
+              {onAddWorkout && <ButtonForDate date={isoDate(selected)} onAdd={onAddWorkout} />}
             </div>
             <div className="space-y-1.5">
               {selectedList.length ? rows(selectedList) : <div className="px-1 text-[13px] text-muted-foreground">Rest</div>}

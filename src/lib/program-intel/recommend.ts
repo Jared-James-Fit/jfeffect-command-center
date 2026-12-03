@@ -15,7 +15,7 @@ import type { Pattern } from "./patterns";
 import { exerciseResponse, type ProgramReview } from "./review";
 import { calibrationFactor, estimateDay, type TimedExercise } from "./session-time";
 import { cardioGoal, liftingMinutesWith, proposeCardio, type CardioPlan } from "./cardio";
-import { LEVEL_LABEL, PRIORITY_GROUPS, startingDose } from "./first-program";
+import { dataMaturity, LEVEL_LABEL, PRIORITY_GROUPS, startingDose } from "./first-program";
 import { BRAIN_LABEL, LIFTS, STRENGTH_BRAINS, type Brain, type EquipmentItem, type IntelReport, type Lift, type RawExercise } from "./types";
 import { defaultMode, goalDeadline, planHorizon, plannedStart, type Deadline, type DurationMode, type Horizon } from "./horizon";
 
@@ -141,11 +141,13 @@ export function blockStructure(brain: Brain, weeks: number, meetWeeksOut: number
     other: "Progress toward the stated goal.",
   };
   const count = Math.ceil(w / 4);
-  return Array.from({ length: count }, (_, i) => ({
-    name: `Block ${i + 1}`,
-    weeks: Math.min(4, w - i * 4),
-    objective: objective[brain],
-  }));
+  return Array.from({length:count},(_,i)=>{
+    const last=i===count-1;
+    const strengthCycle=count>1&&(brain==="powerlifting"||brain==="general_strength"||brain==="powerbuilding");
+    const phase=strengthCycle?(i===0?"Accumulation":last?"Intensification":"Strength development"):(i===0?"Establish effective dose":last?"Consolidate and reassess":"Progress effective dose");
+    const focus=phase==="Intensification"?"Increase specificity or intensity as justified while controlling fatigue; no forced peak.":phase==="Accumulation"?"Build repeatable working volume and technique.":i===0?"Establish working loads or continue the last effective dose.":last?"Consolidate progress and reassess limitations before the next cycle.":"Progress only the dose or load justified by the previous block response.";
+    return {name:`Block ${i+1} — ${phase}`,weeks:Math.min(4,w-i*4),objective:`${objective[brain]} ${focus}`};
+  });
 }
 
 function prescriptionStyle(prev: IntelReport | null): { intensity: string; effort: string; progression: string } {
@@ -206,7 +208,9 @@ export function recommendSetup(x: {
   const p = ctx.previous;
   const baseline = programBaseline(prev, x.exercises, { adjustableDumbbells: ctx.equipment.items.includes("adjustable_dumbbells") });
   // A first program: nothing logged yet, so it's built from what they told you at setup.
-  const fresh = x.history.coverage.loggedSets === 0;
+  const maturity = dataMaturity(x.history, prev);
+  const fresh = maturity.stage === "cold_start";
+  const calibrating = maturity.stage === "calibrating";
   const level = ctx.profile.level ?? null;
 
   // Goals.
@@ -274,8 +278,8 @@ export function recommendSetup(x: {
   const weeks = hz.weeks;
   why.weeks = mode === "goal" ? { source: "Goal timeline", reason: hz.why, confidence: "high" } : { source: "Default", reason: `${hz.why}${fresh ? " Week 1 finds their working weights; the rest progresses from what they log." : ""}`, confidence: "medium" };
 
-  // Session length: as long as their sessions actually take, within their stated limit, and for a
-  // client who trains in booked PT sessions within that hour (warm-up, lifting and cardio all inside it).
+  // Workout duration: warm-ups and the programmed workout fit the stated or booked PT limit.
+  // Separately prescribed cardio is additional time, never subtracted from that allowance.
   const lim = sessionLimit(ctx.session);
   const pt = lim.pt;
   const stated = lim.stated;
@@ -290,33 +294,25 @@ export function recommendSetup(x: {
     sessionMinutes = cap;
     why.sessionMinutes = capIsPt
       ? { source: "Booked PT sessions", reason: `They train in ${cap}-min PT sessions: the whole workout fits the hour.`, confidence: "high" }
-      : { source: "Goals & Setup", reason: "Their stated session length.", confidence: "medium" };
+      : { source: "Goals & Setup", reason: "Their stated workout duration, excluding additional cardio.", confidence: "medium" };
   } else {
     sessionMinutes = baseline.estMinutesPerSession ? roundUp5(baseline.estMinutesPerSession) : null;
-    why.sessionMinutes = { source: sessionMinutes ? "Last program (estimated)" : "Not on file", reason: sessionMinutes ? "Estimated from the last program's prescription." : "No session length on file.", confidence: "low" };
+    why.sessionMinutes = { source: sessionMinutes ? "Last program (estimated)" : "Not on file", reason: sessionMinutes ? "Estimated from the last program's prescription." : "No workout duration on file.", confidence: "low" };
   }
   // within what a setup accepts (a sparse prescription can estimate under 15 minutes)
   if (sessionMinutes != null) sessionMinutes = Math.min(240, Math.max(15, sessionMinutes));
   let maxSessionMinutes = cap ?? (ctx.session.observedP80 ? roundUp5(ctx.session.observedP80) : null);
   if (maxSessionMinutes != null) maxSessionMinutes = Math.min(300, Math.max(15, maxSessionMinutes));
   why.maxSessionMinutes = capIsPt
-    ? { source: "Booked PT sessions", reason: `They book ${cap}-min PT sessions (${ctx.session.ptBooked ?? 0} from 8 weeks back to 4 ahead): the warm-up, the lifting and the cardio after it all fit inside${stated != null && cap != null && stated > cap ? `, though Goals & Setup says ${stated}` : ""}.`, confidence: "high" }
-    : cap ? { source: "Goals & Setup", reason: "Their stated maximum session length.", confidence: "medium" } : maxSessionMinutes ? { source: "Logged sessions", reason: "The longest typical session (80th percentile).", confidence: "medium" } : { source: "Not on file", reason: "No limit on file.", confidence: "low" };
+    ? { source: "Booked PT sessions", reason: `They book ${cap}-min PT sessions (${ctx.session.ptBooked ?? 0} from 8 weeks back to 4 ahead): the warm-up and workout fit inside; additional cardio is separate${stated != null && cap != null && stated > cap ? `, though Goals & Setup says ${stated}` : ""}.`, confidence: "high" }
+    : cap ? { source: "Goals & Setup", reason: "Their stated maximum workout duration, excluding additional cardio.", confidence: "medium" } : maxSessionMinutes ? { source: "Logged sessions", reason: "The longest typical session (80th percentile).", confidence: "medium" } : { source: "Not on file", reason: "No limit on file.", confidence: "low" };
 
   // Cardio: their plan (the app adds its training-day session to every workout), or, with none on
-  // file, one proposed from the goal that becomes their plan on Assign. Lifting leaves room for it.
+  // file, one proposed from the goal that becomes their plan on Assign. Its time is separate.
   const goalForCardio = cardioGoal(mainGoal) !== "none" ? mainGoal : [mainGoal, ...secondary, ctx.goals.target ?? ""].join(" ");
   const cardio: CardioPlan =
     ctx.cardio.source === "plan" ? ctx.cardio : proposeCardio({ goalText: goalForCardio, trainingDays, meetWeeksOut: meet?.weeksOut ?? null });
-  const lifting = liftingMinutesWith(cardio, sessionMinutes, cap);
-  if (lifting != null && sessionMinutes != null && lifting < sessionMinutes && cardio.trainingDay) {
-    why.sessionMinutes = {
-      source: why.sessionMinutes?.source ?? "Goals & Setup",
-      reason: `${why.sessionMinutes?.reason ?? ""} Lifting ${lifting} min so the ${cardio.trainingDay.minutes}-min cardio after it still fits their ${cap} min.`.trim(),
-      confidence: why.sessionMinutes?.confidence ?? "medium",
-    };
-    sessionMinutes = lifting;
-  }
+  sessionMinutes = liftingMinutesWith(cardio, sessionMinutes, cap);
   why.cardio = {
     source: cardio.source === "plan" ? (cardio.origin === "nutrition" ? "Nutrition plan" : cardio.origin === "program_rows" ? "Their program's cardio" : "Cardio targets") : cardio.source === "proposed" ? "Proposed (no plan on file)" : "No added cardio",
     reason: cardio.why,
@@ -330,7 +326,7 @@ export function recommendSetup(x: {
   // Priorities: what the evidence says is lagging (never invented).
   const priorities: string[] = [];
   const prioWhy: string[] = [];
-  if (prev && STRENGTH_BRAINS.includes(brain)) {
+  if (prev && !fresh && !calibrating && STRENGTH_BRAINS.includes(brain)) {
     for (const L of prev.lifts) {
       const exp = L.exposures.filter((e) => e.e1rm != null).length;
       if (exp >= 3 && (L.stalled || (L.compTrend.changePct ?? 0) < 1)) {
@@ -339,7 +335,7 @@ export function recommendSetup(x: {
       }
     }
   }
-  if (prev) for (const m of prev.muscles.filter((m) => m.target && m.status === "below")) { priorities.push(m.muscle); prioWhy.push(`${m.muscle} below its volume target`); }
+  if (prev && !fresh && !calibrating) for (const m of prev.muscles.filter((m) => m.target && m.status === "below")) { priorities.push(m.muscle); prioWhy.push(`${m.muscle} below its volume target`); }
   const goalText = [ctx.goals.target, ctx.goals.other, ctx.goals.clientGoals].filter(Boolean).join(" ").toLowerCase();
   // a body part they named, as the muscle groups the program counts ("arms" = biceps and triceps)
   for (const word of ["glutes", "arms", "chest", "back", "shoulders", "legs", "bench", "squat", "deadlift", "total"]) {
@@ -403,7 +399,7 @@ export function recommendSetup(x: {
   why.intensity = { source: "Last program", reason: "Its rep ranges and RPE targets.", confidence: prev ? "medium" : "low" };
   why.progression = { source: "Last program", reason: "How its prescriptions were written.", confidence: prev ? "medium" : "low" };
   // A first program starts from evidence-based doses for their framework and level, fitted to their time.
-  if (fresh) {
+  if (fresh || calibrating) {
     const dose = startingDose({ brain, level, days, liftingMinutes: sessionMinutes, priorities, maxesOnFile: x.history.lifts.some((l) => l.maxOnFileKg != null) });
     frequency.splice(0, frequency.length, ...dose.frequency);
     volume.splice(0, volume.length, ...dose.volume);
@@ -417,6 +413,13 @@ export function recommendSetup(x: {
     why.intensity = { source: "First program", reason: `Rep ranges for ${lvl} in a ${BRAIN_LABEL[brain].toLowerCase()} program.`, confidence: "medium" };
     why.effort = { source: "First program", reason: "Week 1 a little easier to find their working weights; effort rises from there.", confidence: "medium" };
     why.progression = { source: "First program", reason: `How ${level ? LEVEL_LABEL[level] : "beginner"}s progress best on this kind of program.`, confidence: "medium" };
+    if (calibrating) {
+      for (const field of ["frequency", "volume", "intensity", "effort", "progression"] as const) {
+        const prior = why[field];
+        if (prior) why[field] = { ...prior, source: "Early calibration", reason: `Only ${maturity.workingSets} working sets across ${maturity.trainedWeeks} trained weeks in the relevant program. Use onboarding-based starting targets; review repeatable performance before changing dose.`, confidence: "low" };
+      }
+      style.progression += " Review the first 2–3 comparable sessions and two trained weeks; do not add weekly sets on sparse evidence.";
+    }
   }
 
   const setup: GenerationSetup = {

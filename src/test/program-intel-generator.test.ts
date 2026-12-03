@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { parseReply } from "@/lib/program-ai/ops";
+import { MAX_PROGRAM_DIRECTION_CHARS } from "@/lib/program-intel/direction-limits";
 import { auditProgram, heavyClashes, maxRepsAt, unsupportedTokens } from "@/lib/program-intel/audit";
 import { buildBrief } from "@/lib/program-intel/brief";
 import { missingEquipment, requirementsOf } from "@/lib/program-intel/equipment";
@@ -104,7 +106,7 @@ describe("Home-gym athlete (4-day strength + hypertrophy, the real test case)", 
   it("the brief carries the whole previous program set by set, the setup, the coach's changes and data quality", () => {
     const three = setupWith(intel, { daysPerWeek: 3, trainingDays: [] });
     const b = buildBrief(intel, { setup: three, edited: ["daysPerWeek"], conflicts: [], redistribution: redistribution(three, intel.recommendation.baseline) });
-    expect(b.sections.map((x) => x.key)).toEqual(["athlete", "development", "training_load", "setup", "timeline", "cardio", "requirements", "quality", "previous", "patterns", "memory", "notes", "log", "earlier"]);
+    expect(b.sections.map((x) => x.key)).toEqual(["athlete", "data_maturity", "development", "training_load", "setup", "timeline", "cardio", "requirements", "quality", "previous", "patterns", "memory", "notes", "log", "earlier"]);
     expect(b.text).toContain("Changed by the coach");
     expect(b.text).toContain("Days per week: the coach changed it");
     expect(b.text).toContain("4 → 3 days");
@@ -115,11 +117,29 @@ describe("Home-gym athlete (4-day strength + hypertrophy, the real test case)", 
   });
   it("building reads a compact brief: no set-by-set logs, but the measured exercises, load references and the last program's layout", () => {
     const b = buildBrief(intel, { setup: s, edited: [], conflicts: [], redistribution: null, exclude: ["log", "earlier"] });
-    expect(b.sections.map((x) => x.key)).toEqual(["athlete", "development", "training_load", "setup", "timeline", "cardio", "requirements", "quality", "previous", "patterns", "memory", "notes"]);
+    expect(b.sections.map((x) => x.key)).toEqual(["athlete", "data_maturity", "development", "training_load", "setup", "timeline", "cardio", "requirements", "quality", "previous", "patterns", "memory", "notes"]);
     expect(b.text).not.toContain("## Previous program: full log");
     expect(b.text).toContain("Load references (latest sets of each exercise)");
     expect(b.text).toContain("Station 2 — High cable");
     expect(b.chars).toBeLessThan(70_000);
+  });
+  it("the editor can summarize a large previous log without losing measured history", () => {
+    const b = buildBrief(intel, { setup: s, edited: [], conflicts: [], redistribution: null, budgetChars: 1000, compactPreviousLog: true });
+    expect(b.sections.find(x => x.key === "log")?.detail).toBe("summary");
+    expect(b.text).toContain("Previous program summarized across all exercises");
+    expect(b.text).toContain("Load references (latest sets of each exercise)");
+    expect(b.text).toContain("Patterns across programs");
+  });
+  it("the compact editor keeps symptom-related older workouts and does not repeat older raw logs", () => {
+    const day = intel.history.days.find(d => d.date && d.date < "2026-10-01" && d.date >= "2026-09-01" && d.status === "completed")!;
+    expect(day).toBeDefined();
+    const withPain = { ...intel, ctx: { ...intel.ctx, injuries: { ...intel.ctx.injuries,
+      painReports: [...intel.ctx.injuries.painReports, { date: day.date!, area: "Shoulder", level: 4, note: "test report" }] } } };
+    const b = buildBrief(withPain, { setup: s, edited: [], conflicts: [], redistribution: null, budgetChars: 170_000, compactPreviousLog: true });
+    expect(b.text).toContain(`· ${day.date} · COMPLETED`);
+    expect(b.sections.find(x => x.key === "log")?.detail).toBe("summary");
+    expect(b.sections.some(x => x.key === "earlier")).toBe(false);
+    expect(b.text).toContain("Missing detail is not evidence of tolerance");
   });
   it("a strategy-only history target summarizes older logs without changing recent logs or notes", () => {
     const args = { setup: s, edited: [], conflicts: [], redistribution: null };
@@ -316,6 +336,19 @@ describe("Program quality audit and scorecard", () => {
     expect(a.overall).not.toBe("failed");
     expect(a.sessions.filter((x) => x.week === 1)).toHaveLength(4);
   });
+  it("additional cardio does not change the workout duration audit, but genuinely long workouts fail", () => {
+    const program = good();
+    const baseline = auditProgram(input(program));
+    const longest = Math.max(...baseline.sessions.map((s) => s.minutes));
+    const cardio = { source: "plan", origin: "coach", why: "separate cardio", trainingDay: { type: "Walk", minutes: 20, perWeek: 4, weekdays: [], incline: null, zone: null }, restDay: null, updatedAt: null, done: null };
+    const within = { ...setup, sessionMinutes: longest, maxSessionMinutes: longest };
+    const without = auditProgram(input(program, { setup: { ...within, cardio: null } }));
+    const withCardio = auditProgram(input(program, { setup: { ...within, cardio } }));
+    expect(withCardio.sessions).toEqual(without.sessions);
+    expect(withCardio.findings.filter((f) => f.criterion === "practicality")).toEqual(without.findings.filter((f) => f.criterion === "practicality"));
+    const over = auditProgram(input(program, { setup: { ...within, maxSessionMinutes: longest - 10, cardio } }));
+    expect(over.findings.some((f) => f.criterion === "practicality" && f.status === "failed" && /maximum/.test(f.text))).toBe(true);
+  });
   it("what the station grouping moved is said under Session practicality, never as a problem", () => {
     const a = auditProgram({ ...input(good()), flowNotes: ["Lower A: Hip Thrust - Barbell moved up to follow the main lift at the same setup (3 → 1 station change after the main lifts)."] });
     const row = a.scorecard.find((r) => r.criterion === "practicality")!;
@@ -393,6 +426,18 @@ describe("Program quality audit and scorecard", () => {
     const hard = good();
     hard.blocks[0].days[0].exercises[0] = exr("e-csq", "Competition Squat", { role: "Primary Squat", reps: "6", percentage: 90, percentage_of: "1rm", weeks: [] });
     expect(auditProgram(input(hard)).findings.map((f) => f.text).join(" ")).toMatch(/6 reps at 90% isn't possible/);
+  });
+  it("counts the named muscle rather than a lift mentioned as secondary contribution", () => {
+    const p = good();
+    const target = "Hamstrings, including secondary deadlift contribution";
+    const strategy = strategyFor(setup, { frequency_targets: [{ target, per_week: 2 }] });
+    const a = auditProgram(input(p, { strategy }));
+    expect(a.weekly[0].muscles.Hamstrings.days).toBe(2);
+    expect(a.findings.filter((f) => f.criterion === "frequency" && f.status === "failed")).toEqual([]);
+    const missing = good();
+    missing.blocks[0].days[0].exercises = missing.blocks[0].days[0].exercises.filter((e) => e.exercise_id !== "e-hcurl" && e.exercise_id !== "e-bss");
+    const b = auditProgram(input(missing, { strategy: strategyFor(setup, { frequency_targets: [{ target, per_week: 4 }] }) }));
+    expect(b.findings.some((f) => f.criterion === "frequency" && f.status === "failed")).toBe(true);
   });
   it("a frequency target is a minimum: training something more often than planned never fails", () => {
     const strategy = strategyFor(setup, { frequency_targets: [{ target: "Bench", per_week: 1 }] });
@@ -646,5 +691,25 @@ describe("a strategy with empty parts goes back with its retry (blind grading, N
       weekly_layout: [1, 2].map((d) => ({ day: d, title: `Day ${d}`, focus: "Full body", primary: ["Competition Squat"], notes: "" })),
     });
     expect(strategyGaps(full)).toEqual([]);
+  });
+});
+
+
+describe("Cleo long program direction handoff", () => {
+  const setup = buildGeneratorIntel(homeGym()).recommendation.setup;
+  const notes = "Accumulation: build volume and technique. Strength: increase specificity. ".repeat(70) + "Final week: taper and test a 1RM only when readiness permits.";
+  it("preserves the entire direction through reply validation and generator setup", () => {
+    expect(notes.length).toBeGreaterThan(2000);
+    const reply = parseReply(JSON.stringify({ intent: "generate", generate: { weeks: 12, days_per_week: 4, notes } }));
+    expect(reply.ok).toBe(true);
+    if (!reply.ok) throw Error(reply.error);
+    expect(reply.value.generate?.notes).toBe(notes);
+    expect(setupSchema.parse({ ...setup, coachNotes: reply.value.generate?.notes }).coachNotes).toBe(notes);
+  });
+  it("keeps validation for invalid durations, prescriptions, and excessive direction", () => {
+    expect(parseReply(JSON.stringify({ intent: "generate", generate: { weeks: 99, notes } })).ok).toBe(false);
+    expect(parseReply(JSON.stringify({ intent: "generate", generate: { notes: "x".repeat(MAX_PROGRAM_DIRECTION_CHARS + 1) } })).ok).toBe(false);
+    expect(setupSchema.safeParse({ ...setup, coachNotes: "x".repeat(MAX_PROGRAM_DIRECTION_CHARS + 1) }).success).toBe(false);
+    expect(parseReply(JSON.stringify({ intent: "edit", changes: [{ id: "c1", title: "Unsafe edit", basis: "requested", ops: [{ op: "update", rows: ["B1W1D1E1"], set: { sets: 999 } }] }] })).ok).toBe(false);
   });
 });

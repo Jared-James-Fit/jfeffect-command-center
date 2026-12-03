@@ -293,13 +293,13 @@ function guardLoading(block: BuiltBlock, refs: LoadingRefs | null | undefined, c
  * model thinks): ~11k program rows paged in. Kept for a few minutes per worker, so a poll is a poll.
  */
 let catalogCache: { at: number; data: CatalogExercise[] } | null = null;
+let catalogRead: Promise<CatalogExercise[]> | null = null;
 const CATALOG_TTL_MS = 5 * 60_000;
 
 async function libraryCatalog(admin: Db): Promise<Array<CatalogExercise & { archived?: boolean }>> {
   if (catalogCache && Date.now() - catalogCache.at < CATALOG_TTL_MS) return catalogCache.data;
-  const data = await readLibraryCatalog(admin);
-  catalogCache = { at: Date.now(), data };
-  return data;
+  if(!catalogRead) catalogRead=readLibraryCatalog(admin).then(data=>{catalogCache={at:Date.now(),data};return data;}).finally(()=>{catalogRead=null;});
+  return catalogRead;
 }
 
 async function readLibraryCatalog(admin: Db): Promise<Array<CatalogExercise & { archived?: boolean }>> {
@@ -369,6 +369,7 @@ async function typicalCallTimes(admin: Db): Promise<RunProgress["typical"]> {
 async function intelFor(admin: Db, job: any): Promise<{ intel: GeneratorIntel; rec: IntelRecords; setup: GenerationSetup; edited: SetupField[] }> {
   const raw = benchRecords(await loadIntelRecords(admin, job.client_id, { kind: "history" }), job);
   // privacy-safe: no name, no notes or check-ins the athlete typed (training data kept)
+  if(raw.unreadable.includes("Goals & Setup")) throw new Error("Could not read Goals & Setup. Retry generation rather than treating an unavailable intake as missing.");
   const rec = job.privacy_safe ? privacySafeRecords(raw) : raw;
   const intel = buildGeneratorIntel(rec, { brainOverride: job.brain as Brain });
   const parsed = job.options?.setup ? setupSchema.safeParse(job.options.setup) : null;
@@ -393,18 +394,22 @@ async function runHistoryContinuation(admin: Db, job: any): Promise<"next" | "do
   if (error || !allowed) throw new Error("The coach who asked for this no longer coaches this client.");
   const stage = job.stage ?? "context";
   if (stage === "context") {
-    const { intel, setup, edited } = await intelFor(admin, job);
+    const { intel, setup: requestedSetup, edited } = await intelFor(admin, job);
     const lookup = (r: { id: string | null; name: string }) => (r.id ? intel.exercises.get(r.id) : undefined) ?? (r.name ? { name: r.name, equipment: null } : null);
-    const blockers = findConflicts(setup, intel.ctx, intel.recommendation.baseline, lookup, intel.recommendation.setup).filter(c=>c.severity==="blocker");
+    const blockers = findConflicts(requestedSetup, intel.ctx, intel.recommendation.baseline, lookup, intel.recommendation.setup).filter(c=>c.severity==="blocker");
     if (blockers.length) throw new Error("Resolve before generating: "+blockers.map(b=>b.title).join("; "));
     const { historyDraft } = await import("./history-draft");
-    const { program, strategy, restrictions } = historyDraft(intel, setup, edited);
+    const first = intel.firstProgram;
+    const { program, strategy, restrictions, setup } = first
+      ? (await import("./first-internal-draft")).firstInternalDraft(intel, requestedSetup, await libraryCatalog(admin))
+      : historyDraft(intel, requestedSetup, edited);
+    const draftMeta = first ? await exerciseMeta(admin, program.blocks.flatMap(b => b.days.flatMap(d => d.exercises.flatMap(e => e.exercise_id ? [e.exercise_id] : [])))) : intel.exercises;
     const brief = buildBrief(intel, {setup,edited,conflicts:[],redistribution:redistribution(setup,intel.recommendation.baseline)});
-    const audit = auditProgram({program,setup,strategy,baseline:intel.recommendation.baseline,equipment:{items:setup.equipment.items,confidence:setup.equipment.confidence,home:intel.equipment.home,cableStations:setup.equipment.cableStations},ctx:intel.ctx,quality:intel.quality,meta:intel.exercises,unmatched:[],athleteExerciseIds:new Set((intel.prev?.exercises??[]).flatMap(e=>e.exerciseId?[e.exerciseId]:[])),brief:brief.text});
+    const audit = auditProgram({program,setup,strategy,baseline:intel.recommendation.baseline,equipment:{items:setup.equipment.items,confidence:setup.equipment.confidence,home:intel.equipment.home,cableStations:setup.equipment.cableStations},ctx:intel.ctx,quality:intel.quality,meta:draftMeta,unmatched:[],athleteExerciseIds:new Set((intel.prev?.exercises??[]).flatMap(e=>e.exerciseId?[e.exerciseId]:[])),brief:brief.text});
     // A free-text restriction cannot be validated by the internal rules. Keep the draft hidden
     // and require explicit coach review before assignment through the existing failed-audit gate.
-    if (restrictions.length) {
-      const reason = "Review every retained exercise and prescription against the current restrictions before assignment. No automatic progression was applied.";
+    if (first || restrictions.length) {
+      const reason = first ? "Review every starting prescription, equipment match, goal and coaching instruction before assignment. This is an internal starter draft, not an AI-reviewed plan." : "Review every retained exercise and prescription against the current restrictions before assignment. No automatic progression was applied.";
       const reasons = [reason, ...restrictions];
       audit.overall = "failed";
       const row = audit.scorecard.find(r => r.criterion === "instructions");
@@ -412,8 +417,8 @@ async function runHistoryContinuation(admin: Db, job: any): Promise<"next" | "do
       else audit.scorecard.push({criterion:"instructions",label:"Coach instruction compliance",status:"failed",reasons});
       audit.findings.push({criterion:"instructions",status:"failed",text:reason,repairable:false});
     }
-    const stages: StageState[] = [{key:"context",label:"Read training history and build continuation",status:"done"},{key:"audit",label:"Program quality audit",status:"done"},{key:"save",label:"Save hidden draft",status:"pending"}];
-    await save(admin,job.id,{data_hash:intel.dataHash,context:{setup,engine:"history",data_hash:intel.dataHash},result:{engine:"history",setup,program,strategy,audit,strategySource:"history",restrictionReview:restrictions.length>0,unmatched:[]},stage:"save",progress:{stages,current:"save"}});
+    const stages: StageState[] = [{key:"context",label:first ? "Read setup and build first program" : "Read training history and build continuation",status:"done"},{key:"audit",label:"Program quality audit",status:"done"},{key:"save",label:"Save hidden draft",status:"pending"}];
+    await save(admin,job.id,{data_hash:intel.dataHash,context:{setup,engine:"history",data_hash:intel.dataHash},result:{engine:"history",firstProgram:first,setup,program,strategy,audit,strategySource:"history",restrictionReview:restrictions.length>0,unmatched:[]},stage:"save",progress:{stages,current:"save"}});
     return "next";
   }
   if (stage !== "save" || job.result?.engine !== "history" || !job.result?.program || !job.result?.audit) throw new Error("Invalid continuation stage.");
@@ -629,8 +634,10 @@ export async function runPipelineStage(admin: Db, job: any): Promise<"next" | "d
       const bi = queue[0];
       if (bi != null) {
         const issues: string[] = result.audit?.repairs?.[bi] ?? [];
+        stages = setStage(stages, "audit", "running", `Repair round ${result.repairRound ?? 1}: block ${bi + 1} of ${result.blocks.length} · ${queue.length} remaining`);
+        await save(admin, job.id, { progress: { ...meta, stages, current: "repair" } });
         let answer: {value: BuiltBlock; issues: string[]};
-        try { answer = await askChecked<BuiltBlock>(admin, job, result, "repair", `repair:block ${bi + 1}:${result.repairRound ?? 1}`, constructSystemPrompt(brain, { first: !!ctxRow.first_program }), repairUserPrompt({ block: result.blocks[bi], blockIndex: bi, issues, setup, athleteCatalog: athlete, libraryCatalog: library, catalogText, equipmentRules: ai.equipment_rules ?? [] }), builtBlockSchema, (v) => blockIssues(v, { weeks: result.blocks[bi].weeks, days: setup.daysPerWeek }));
+        try { answer = await askChecked<BuiltBlock>(admin, job, result, "repair", `repair:block ${bi + 1}:${result.repairRound ?? 1}`, constructSystemPrompt(brain, { first: !!ctxRow.first_program }), repairUserPrompt({ block: result.blocks[bi], blockIndex: bi, issues, setup, athleteCatalog: athlete, libraryCatalog: library, catalogText, equipmentRules: ai.equipment_rules ?? [], previousBlock: (()=>{const match=issues.join(" ").match(/repeats the effective prescriptions of block (\d+)/);return match?result.blocks[Number(match[1])-1]:undefined;})() }), builtBlockSchema, (v) => blockIssues(v, { weeks: result.blocks[bi].weeks, days: setup.daysPerWeek }));
           if (answer.issues.length) throw new Error("Repair did not preserve the required block structure.");
         } catch (e) {
           if (e instanceof WaitingForModel || job.options?.bench) throw e;
@@ -652,7 +659,7 @@ export async function runPipelineStage(admin: Db, job: any): Promise<"next" | "d
       }
       result.repairQueue = queue.slice(1);
       const next = result.repairQueue.length ? "repair" : "audit";
-      await save(admin, job.id, { result, stage: next, progress: { ...meta, stages: setStage(stages, "audit", "running", `Repairing block ${(bi ?? 0) + 1}`), current: next } });
+      await save(admin, job.id, { result, stage: next, progress: { ...meta, stages: setStage(stages, "audit", "running", result.repairQueue.length ? `Repair round ${result.repairRound ?? 1}: ${result.repairQueue.length} block(s) remaining` : "Rechecking repaired blocks"), current: next } });
       return "next";
     }
     const program: BuiltProgram = {

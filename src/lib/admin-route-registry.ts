@@ -18,7 +18,7 @@ import {
   FileText, ExternalLink, Image as ImageIcon, PowerOff, Bell, Image,
   Mail, Smartphone, ListTodo, Database, GitBranch, Globe, Package,
   Wrench, Plus, Send, Mic, Music, Eye, Landmark, type LucideIcon,
-  UsersRound, Swords,
+  UsersRound, Swords, Video,
 } from "lucide-react";
 
 export type AdminRole = "admin" | "coach" | "media_manager";
@@ -196,6 +196,10 @@ export const ADMIN_ROUTE_REGISTRY: AdminRouteEntry[] = [
     category: "Communication", parent: "Admin → Communication", roles: ADMIN_COACH, icon: AlertCircle, hidden: true },
   { id: "call-access", label: "Call Access", to: "/admin/call-access",
     category: "Communication", parent: "Admin → Communication", roles: ADMIN, icon: Phone, hidden: true },
+  { id: "cleo-settings", label: "Cleo Control Center", to: "/admin/settings/cleo",
+    category: "Settings", parent: "Admin → Settings", roles: ADMIN, icon: Settings,
+    description: "Cleo's personality, knowledge, memory, capabilities, approvals, model, cost and activity.",
+    keywords: ["cleo", "assistant", "ai", "personality", "tone", "knowledge", "instructions", "memory", "capabilities", "permissions", "approvals", "auto run", "model", "cost", "activity", "versions", "coaching philosophy", "business rules"] },
   { id: "sms-settings", label: "SMS Settings", to: "/admin/settings/sms",
     category: "Settings", parent: "Admin → Settings", roles: ADMIN, icon: Smartphone, hidden: true },
   { id: "velocity-diagnostics", label: "Bar speed from videos", to: "/admin/settings/velocity",
@@ -212,6 +216,9 @@ export const ADMIN_ROUTE_REGISTRY: AdminRouteEntry[] = [
   { id: "calendar", label: "Calendar", to: "/admin/calendar",
     category: "Calendar", parent: "Admin → Calendar", roles: ALL, icon: Calendar,
     keywords: ["schedule", "events", "agenda"] },
+  { id: "meetings", label: "Calls & Meetings", to: "/admin/meetings",
+    category: "Calendar", parent: "Admin → Calendar", roles: ADMIN_COACH, icon: Video,
+    keywords: ["calls", "meetings", "presentations", "slides", "suggested meetings", "book a call", "log a meeting", "meeting history"] },
   { id: "appointments", label: "Appointments", to: "/admin/appointments",
     category: "Calendar", parent: "Admin → Calendar", roles: ADMIN_COACH, icon: Calendar, hidden: true },
   { id: "booking-links", label: "Booking Links", to: "/admin/booking-links",
@@ -331,6 +338,9 @@ export const ADMIN_ROUTE_REGISTRY: AdminRouteEntry[] = [
   { id: "access-log", label: "Account access log", to: "/admin/access-log", category: "Team",
     parent: "Admin → Team", roles: ADMIN, icon: UserCog,
     keywords: ["view as", "pov", "audit", "who opened", "security", "access"] },
+  { id: "activity", label: "Activity history", to: "/admin/activity", category: "Team",
+    parent: "Admin → Team", roles: ADMIN, icon: UserCog,
+    keywords: ["activity", "history", "audit", "changes", "cleo tasks", "who changed", "undo"] },
 
   // ── SETTINGS ────────────────────────────────────────────────────────
   { id: "settings", label: "Settings", to: "/admin/settings", category: "Settings",
@@ -361,9 +371,10 @@ export const ADMIN_ROUTE_REGISTRY: AdminRouteEntry[] = [
     parent: "Admin", roles: ADMIN_COACH, icon: ListTodo },
 
   // ── LEGAL & COMPLIANCE ──────────────────────────────────────────────
-  { id: "legal", label: "Legal Documents", to: "/admin/legal",
-    category: "Legal & Compliance", parent: "Admin → Legal", roles: ADMIN, icon: FileSignature,
-    keywords: ["terms", "privacy", "policy", "tos", "legal"] },
+  // A view of Forms → Agreements since Dec 2 2026 (/admin/legal only redirects there).
+  { id: "legal", label: "Legal documents", to: "/admin/forms?tab=requirements&view=documents",
+    category: "Legal & Compliance", parent: "Admin → Forms → Agreements", roles: ADMIN, icon: FileSignature,
+    keywords: ["terms", "privacy", "policy", "tos", "legal", "disclaimers", "waiver", "team agreement", "contractor agreement", "publish", "versions", "acceptances"] },
 ];
 
 /** Return the entries visible to the given role. */
