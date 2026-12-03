@@ -123,6 +123,24 @@ describe("Home-gym athlete (4-day strength + hypertrophy, the real test case)", 
     expect(b.text).toContain("Station 2 — High cable");
     expect(b.chars).toBeLessThan(70_000);
   });
+  it("the editor can summarize a large previous log without losing measured history", () => {
+    const b = buildBrief(intel, { setup: s, edited: [], conflicts: [], redistribution: null, budgetChars: 1000, compactPreviousLog: true });
+    expect(b.sections.find(x => x.key === "log")?.detail).toBe("summary");
+    expect(b.text).toContain("Previous program summarized across all exercises");
+    expect(b.text).toContain("Load references (latest sets of each exercise)");
+    expect(b.text).toContain("Patterns across programs");
+  });
+  it("the compact editor keeps symptom-related older workouts and does not repeat older raw logs", () => {
+    const day = intel.history.days.find(d => d.date && d.date < "2026-10-01" && d.date >= "2026-09-01" && d.status === "completed")!;
+    expect(day).toBeDefined();
+    const withPain = { ...intel, ctx: { ...intel.ctx, injuries: { ...intel.ctx.injuries,
+      painReports: [...intel.ctx.injuries.painReports, { date: day.date!, area: "Shoulder", level: 4, note: "test report" }] } } };
+    const b = buildBrief(withPain, { setup: s, edited: [], conflicts: [], redistribution: null, budgetChars: 170_000, compactPreviousLog: true });
+    expect(b.text).toContain(`· ${day.date} · COMPLETED`);
+    expect(b.sections.find(x => x.key === "log")?.detail).toBe("summary");
+    expect(b.sections.some(x => x.key === "earlier")).toBe(false);
+    expect(b.text).toContain("Missing detail is not evidence of tolerance");
+  });
   it("a strategy-only history target summarizes older logs without changing recent logs or notes", () => {
     const args = { setup: s, edited: [], conflicts: [], redistribution: null };
     const full = buildBrief(intel, args);
@@ -317,6 +335,19 @@ describe("Program quality audit and scorecard", () => {
     expect(a.scorecard.filter((r) => r.status === "failed")).toEqual([]);
     expect(a.overall).not.toBe("failed");
     expect(a.sessions.filter((x) => x.week === 1)).toHaveLength(4);
+  });
+  it("additional cardio does not change the workout duration audit, but genuinely long workouts fail", () => {
+    const program = good();
+    const baseline = auditProgram(input(program));
+    const longest = Math.max(...baseline.sessions.map((s) => s.minutes));
+    const cardio = { source: "plan", origin: "coach", why: "separate cardio", trainingDay: { type: "Walk", minutes: 20, perWeek: 4, weekdays: [], incline: null, zone: null }, restDay: null, updatedAt: null, done: null };
+    const within = { ...setup, sessionMinutes: longest, maxSessionMinutes: longest };
+    const without = auditProgram(input(program, { setup: { ...within, cardio: null } }));
+    const withCardio = auditProgram(input(program, { setup: { ...within, cardio } }));
+    expect(withCardio.sessions).toEqual(without.sessions);
+    expect(withCardio.findings.filter((f) => f.criterion === "practicality")).toEqual(without.findings.filter((f) => f.criterion === "practicality"));
+    const over = auditProgram(input(program, { setup: { ...within, maxSessionMinutes: longest - 10, cardio } }));
+    expect(over.findings.some((f) => f.criterion === "practicality" && f.status === "failed" && /maximum/.test(f.text))).toBe(true);
   });
   it("what the station grouping moved is said under Session practicality, never as a problem", () => {
     const a = auditProgram({ ...input(good()), flowNotes: ["Lower A: Hip Thrust - Barbell moved up to follow the main lift at the same setup (3 → 1 station change after the main lifts)."] });

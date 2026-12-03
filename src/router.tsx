@@ -50,7 +50,7 @@ export const getRouter = () => {
     // the shell (skeleton) instead of throwing up to the signed-in layout's
     // boundary and swapping the whole app for the full-screen splash.
     defaultPendingComponent: RoutePending,
-    defaultErrorComponent: RouterErrorFallback,
+    defaultErrorComponent: RouterErrorFallback as unknown as import("@tanstack/react-router").ErrorRouteComponent,
   });
 
   return router;

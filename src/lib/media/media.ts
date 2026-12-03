@@ -162,11 +162,18 @@ export function displayBox(width: number | null | undefined, height: number | nu
 }
 
 /**
- * A post stores one link (`gif_url`). A sticker is marked with `#sticker` so
- * it's drawn without a tile; the fragment never reaches the CDN.
+ * KLIPY items the coach picked are kept in the library table as links only
+ * (never a copy of the media), tagged `klipy:<slug>` so a send still reports
+ * the share to KLIPY. They show in their own "Coach picks" shelf on the KLIPY
+ * tabs, never mixed into KLIPY's Trending / Search or the JF Effect library.
  */
-export const postMediaUrl = (m: Pick<MediaItem, "url" | "kind">) => (m.kind === "sticker" ? `${m.url.split("#")[0]}#sticker` : m.url.split("#")[0]);
-export const postMediaKind = (url: string | null | undefined): MediaKind => (url?.endsWith("#sticker") ? "sticker" : "gif");
+export const KLIPY_TAG = "klipy:";
+export const klipySlugOf = (r: Pick<LibraryRow, "tags" | "media_url">): string | null => {
+  if (!isAllowedMediaUrl(r.media_url)) return null;
+  const t = (r.tags ?? []).find((x) => x.startsWith(KLIPY_TAG));
+  return t ? t.slice(KLIPY_TAG.length) || null : null;
+};
+export const isKlipyRow = (r: Pick<LibraryRow, "media_url">) => isAllowedMediaUrl(r.media_url);
 
 /* ---- provider parsers (pure) -------------------------------------------- */
 
@@ -234,11 +241,13 @@ export type LibraryRow = {
 
 export function fromLibrary(r: LibraryRow): MediaItem {
   const kind: MediaKind = r.kind === "sticker" ? "sticker" : "gif";
+  const slug = klipySlugOf(r);
   return {
-    ref: `library:${kind}:${r.id}`,
-    provider: "library",
+    // a coach's KLIPY pick is the same item as in KLIPY's results (one favourite, one share)
+    ref: slug ? `klipy:${kind}:${slug}` : `library:${kind}:${r.id}`,
+    provider: slug ? "klipy" : "library",
     kind,
-    providerId: r.id,
+    providerId: slug ?? r.id,
     title: r.title,
     url: r.media_url,
     preview: r.thumb_url || r.media_url,
@@ -252,15 +261,34 @@ export function fromLibrary(r: LibraryRow): MediaItem {
 }
 
 /** Library search: title, category and tags, optionally limited to a picker category. */
-export function filterLibrary(rows: LibraryRow[], kind: MediaKind, q: string, category?: string | null): LibraryRow[] {
+export function filterLibrary(rows: LibraryRow[], kind: MediaKind, q: string, category?: string | null, source: "library" | "klipy" = "library"): LibraryRow[] {
   const t = q.trim().toLowerCase();
   const cat = category ? MEDIA_CATEGORIES.find((c) => c.label === category) : null;
   const words = cat ? cat.library.map((w) => w.toLowerCase()) : [];
   return rows.filter((r) => {
     if ((r.kind === "sticker" ? "sticker" : "gif") !== kind) return false;
+    // sources stay apart: the JF Effect library vs the coach's KLIPY picks
+    if (isKlipyRow(r) !== (source === "klipy")) return false;
     const hay = [r.title, r.category, ...(r.tags ?? [])].map((s) => s.toLowerCase());
     if (words.length && !words.some((w) => hay.some((h) => h.includes(w)))) return false;
     if (t && !hay.some((h) => h.includes(t))) return false;
     return true;
   });
+}
+
+/** A KLIPY item as a "Coach picks" row: its links as KLIPY gave them, nothing downloaded. */
+export function klipyPickRow(m: MediaItem, category: string) {
+  return {
+    title: m.title.slice(0, 120),
+    category,
+    tags: [`${KLIPY_TAG}${m.providerId}`],
+    media_url: m.url,
+    thumb_url: m.preview !== m.url ? m.preview : null,
+    media_type: m.kind === "sticker" ? "image/webp" : m.url.endsWith(".webp") ? "image/webp" : "image/gif",
+    kind: m.kind,
+    width: m.width,
+    height: m.height,
+    is_featured: true,
+    active: true,
+  };
 }

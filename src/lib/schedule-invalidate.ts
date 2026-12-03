@@ -20,6 +20,7 @@ export function invalidateScheduleQueries(
   }
   if (clientId) {
     void qc.invalidateQueries({ queryKey: ["client-schedule", clientId] });
+    void qc.invalidateQueries({ queryKey: ["client-training-schedule", clientId] });
     void qc.invalidateQueries({ queryKey: ["my-workouts", clientId] });
     void qc.invalidateQueries({ queryKey: ["workouts-experience-client", clientId] });
     void qc.invalidateQueries({ queryKey: ["missed-workouts", clientId] });
@@ -43,6 +44,9 @@ export function invalidateScheduleQueries(
 export async function invalidateProgramEditQueries(qc: QueryClient, clientId: string) {
   invalidateScheduleQueries(qc, { clientId });
   await Promise.all([
+    qc.invalidateQueries({ queryKey: ["program-quality", clientId] }),
+    qc.invalidateQueries({ queryKey: ["assigned-blocks", clientId] }),
+    qc.invalidateQueries({ queryKey: ["my-workouts"] }),
     qc.invalidateQueries({ queryKey: ["program-intel-records", clientId] }),
     qc.invalidateQueries({ queryKey: ["program-intel-jobs", clientId] }),
     qc.invalidateQueries({ queryKey: ["program-intel-observations", clientId] }),

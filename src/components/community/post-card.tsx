@@ -213,7 +213,6 @@ export function AutoPostCaption({ post, clamp, onOpenPerson, className, named = 
 }
 
 /** The coach mark next to a name (it lives with the other name marks, name-marks.tsx). */
-export { CoachBadge } from "@/components/name-marks";
 
 /**
  * A coach's own note ("+ Post", a shared comment): the featured quote with
@@ -270,11 +269,7 @@ export function AuthorLine({
   const collabs = collaborators ?? [];
   const [listOpen, setListOpen] = useState(false);
   const subLine =
-    author.is_coach || sub ? (
-      <div className="truncate text-[11px] leading-tight text-muted-foreground">
-        {[author.is_coach ? author.title || "Coach · JF Effect" : null, sub].filter(Boolean).join(" · ")}
-      </div>
-    ) : null;
+    sub ? <div className="truncate text-[11px] leading-tight text-muted-foreground">{sub}</div> : null;
 
   if (collabs.length) {
     const small = Math.round(size * 0.74);

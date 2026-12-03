@@ -58,6 +58,7 @@ const AI_AREA: Record<string, AreaKey> = {
   athlete_intel: "coaching",
   session_brief: "coaching",
   session_analysis: "coaching",
+  session_slide: "coaching",
   coach_write: "coaching",
   form_draft: "coaching",
   // what people use themselves

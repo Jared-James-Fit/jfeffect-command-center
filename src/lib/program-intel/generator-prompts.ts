@@ -38,7 +38,7 @@ const PROGRAMMING_RULES = `Programming rules:
 - The coach's setup is binding: days per week, weeks, session limits, equipment, required and excluded exercises, restrictions. A setting the coach changed is a requirement. If two requirements conflict, say so in "conflicts" instead of silently dropping one.
 - The coach's notes & ideas for this program are the head coach's direction: follow each one (they outrank the defaults and your own preferences, never safety, their equipment or the exercise standard) and say in coach_requirements how each was used, or why it couldn't be.
 - Respect the athlete's real circumstances: their equipment (only what's listed), the equipment rules, their session time, injuries, pain reports, health conditions and medications, and what they actually adhere to.
-- Cardio is the client's cardio plan (see "Cardio" in the brief), not part of the program you write: the app adds the plan's training-day session as the last exercise of every workout and asks for its rest-day sessions on days off. Never write walking, treadmill, bike, elliptical, stair, rowing-machine or other steady cardio into a workout; leave the time for it and let it shape the lifting (fatigue, leg volume, session length).
+- Cardio is the client's cardio plan (see "Cardio" in the brief), not part of the program you write: the app adds the plan's training-day session as the last exercise of every workout and asks for its rest-day sessions on days off. Never write walking, treadmill, bike, elliptical, stair, rowing-machine or other steady cardio into a workout; its time is separate from the workout duration allowance, but let its fatigue and recovery demands shape the lifting. Workout-specific warm-ups and conditioning still count toward the workout duration.
 - The brief's "Athlete development" section is the measured read of how this athlete develops: their training age and rate of progress, strength against bodyweight and bodyweight phase, weight class, plateaus, adherence, fatigue, and progress / hold / back off for each exercise. The cycle's progression model, starting prescriptions and volume follow it.
 
 - Length and timeline (the brief's "Program length and timeline"): write exactly the setup's weeks, every week fully prescribed. These weeks are the current horizon, not the whole goal: the long-term timeline (a meet or test months away, a long-term goal) decides what these weeks must build and leave the athlete ready for, but never squeeze a long-term goal into them. Peak and taper only when this program ends at the deadline, timed so the deadline falls in its last week; otherwise build what the next phase needs.
@@ -195,10 +195,10 @@ export function constructUserPrompt(x: {
     `Objective: ${b.objective}`,
     b.phases.length ? `Phases (in this block's own weeks): ${blockPhases(x.strategy, x.blockIndex).map((p) => `W${p.week} ${p.phase}`).join(", ")}` : "",
     `Weeks: this block's own, W1 to W${b.weeks}, in "week_phases" and every exercise's "weeks"; never counted on from earlier blocks.`,
-    `Training days: ${x.setup.daysPerWeek} a week${x.setup.trainingDays.length ? ` (${x.setup.trainingDays.join(", ")})` : ""} · target session ${x.setup.sessionMinutes ?? "—"} min, maximum ${x.setup.maxSessionMinutes ?? "—"} min`,
+    `Training days: ${x.setup.daysPerWeek} a week${x.setup.trainingDays.length ? ` (${x.setup.trainingDays.join(", ")})` : ""} · target workout ${x.setup.sessionMinutes ?? "—"} min, maximum ${x.setup.maxSessionMinutes ?? "—"} min`,
     `Session flow: ${accessoryStationsLine(x.setup.sessionMinutes ?? x.setup.maxSessionMinutes ?? null)}`,
     x.setup.cardio?.trainingDay
-      ? `Cardio: the app adds ${x.setup.cardio.trainingDay.type} ${x.setup.cardio.trainingDay.minutes} min after every workout (the client's cardio plan). The lifting fits ${x.setup.sessionMinutes ?? "the session"} min on its own; write NO cardio rows.`
+      ? `Cardio: the app adds ${x.setup.cardio.trainingDay.type} ${x.setup.cardio.trainingDay.minutes} min after every workout (the client's cardio plan). The workout fits ${x.setup.sessionMinutes ?? "the session"} min on its own; cardio is additional time. Write NO separate cardio-plan rows.`
       : `Cardio: none after lifting; write NO cardio rows (any cardio lives in the client's cardio plan).`,
     ``,
     `## Blocks already built (continue their progression)`,
@@ -233,7 +233,7 @@ export function repairUserPrompt(x: { block: BuiltBlock; blockIndex: number; iss
     ``,
     `## Constraints`,
     `- ${x.setup.daysPerWeek} days a week, ${x.setup.weeks} weeks in the program; this block has ${x.block.weeks} weeks.`,
-    `- Session maximum: ${x.setup.maxSessionMinutes ?? x.setup.sessionMinutes ?? "—"} minutes${x.setup.cardio?.trainingDay ? `, including the ${x.setup.cardio.trainingDay.minutes}-min cardio the app adds after the lifting` : ""}.`,
+    `- Workout maximum: ${x.setup.maxSessionMinutes ?? x.setup.sessionMinutes ?? "—"} minutes, including warm-ups, work sets, rests and transitions, excluding additional cardio from the cardio plan.`,
     `- No walking, treadmill, bike or other steady cardio in the workouts: that's the client's cardio plan.`,
     `- Every exercise and substitution meets the exercise standard: no landmine / plate / kettlebell isolation, combos, twists, wall sits or unstable surfaces.`,
     `- Session flow: the main lifts stay first in their order; an exercise you change or add goes with the other accessories at its station, without breaking training order (compounds before isolation work for the same muscles).`,

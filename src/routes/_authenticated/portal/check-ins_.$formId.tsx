@@ -11,7 +11,7 @@ import { ClientFormRenderer } from "@/components/forms/client-form-renderer";
 export const Route = createFileRoute("/_authenticated/portal/check-ins_/$formId")({
   validateSearch: (search:Record<string,unknown>): {competition?:string} => typeof search.competition==="string"?{competition:search.competition}:{},
   component: FormRoutePage,
-  errorComponent: FormRouteError,
+  errorComponent: FormRouteError as unknown as import("@tanstack/react-router").ErrorRouteComponent,
   notFoundComponent: FormRouteNotFound,
 });
 

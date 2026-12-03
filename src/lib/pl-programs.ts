@@ -95,6 +95,8 @@ export const PERCENTAGE_BASES: { value: PercentageBasis; label: string }[] = [
 
 // ---------- Duration estimator ----------
 export interface RowForEstimate {
+  /** A separately prescribed cardio-plan row, not part of workout duration. */
+  cardio_target_id?: string | null;
   sets?: number | null;
   rest_seconds?: number | null;
   time_profile?: TimeProfile | null;
@@ -167,6 +169,12 @@ export function estimateDayMinutes(rows: RowForEstimate[]): number {
   const general = rows.length > 0 && rows.every((r) => r.measurement_type === "time") ? 0 : 600;
   const total = general + rows.reduce((s, r) => s + estimateRowSeconds(r), 0);
   return Math.max(5, Math.round(total / 60 / 5) * 5);
+}
+
+/** Workout-only minutes; keep workout-specific warm-ups, timed work and conditioning. */
+export function estimateWorkoutMinutes(rows: RowForEstimate[]): number {
+  const workout = rows.filter((r) => !r.cardio_target_id);
+  return workout.length ? estimateDayMinutes(workout) : 0;
 }
 
 /** Display range ±10%. */

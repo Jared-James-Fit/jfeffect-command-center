@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { useNavigate } from "@tanstack/react-router";
+import { getClientSchedule } from "@/lib/schedule-bulk.functions";
+import { useClientTrainingSchedule } from "@/lib/use-client-training-schedule";
+import { blockCoverStart, blockCoverEnd } from "@/lib/block-schedule-model";
+import { focusBlockEditorWeek } from "@/lib/block-editor-focus";
+import { AddExtraDayDialog } from "@/components/add-extra-day-dialog";
+import { TrainingDateCalendar } from "./TrainingDateCalendar";
 import { format, parseISO } from "date-fns";
 import { toast } from "sonner";
 import {
@@ -12,7 +19,6 @@ import {
   DrawerFooter,
 } from "@/components/ui/drawer";
 import { Button } from "@/components/ui/button";
-import { Calendar } from "@/components/ui/calendar";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -54,7 +60,7 @@ export interface ScheduleWorkoutSheetProps {
   initialDate?: Date | null;
 }
 
-type Step = "date" | "block" | "workouts" | "confirm";
+type Step = "date" | "block" | "workouts" | "confirm" | "create";
 
 export function ScheduleWorkoutSheet({
   open,
@@ -64,6 +70,12 @@ export function ScheduleWorkoutSheet({
   initialDate,
 }: ScheduleWorkoutSheetProps) {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const readClientSchedule = useServerFn(getClientSchedule);
+  const clientSchedule = useQuery({ queryKey: ["client-schedule", clientId], queryFn: () => readClientSchedule({ data: { clientId } }), enabled: open });
+  const scheduleData = clientSchedule.data as any;
+  const [createWeek, setCreateWeek] = useState<{ id: string; week_index: number; block_id: string } | null>(null);
+  const [weekChoice, setWeekChoice] = useState("");
   const fetchBlocks = useServerFn(getSchedulableWorkouts);
   const fetchScheduled = useServerFn(listScheduledWorkouts);
   const schedule = useServerFn(scheduleWorkouts);
@@ -74,16 +86,20 @@ export function ScheduleWorkoutSheet({
   const [selectedDayIds, setSelectedDayIds] = useState<string[]>([]);
   const [time, setTime] = useState<string>("");
   const [search, setSearch] = useState("");
+  const initialISO = initialDate ? toYMD(initialDate) : null;
+  const roadmap = useClientTrainingSchedule(open ? clientId : "");
 
   useEffect(() => {
     if (!open) return;
-    setStep("date");
-    setDate(initialDate ?? new Date());
+    setStep(initialISO ? "block" : "date");
+    setDate(initialISO ? parseISO(initialISO) : new Date());
+    setCreateWeek(null);
+    setWeekChoice("");
     setBlockId(null);
     setSelectedDayIds([]);
     setTime("");
     setSearch("");
-  }, [open, initialDate]);
+  }, [open, initialISO]);
 
   const blocksQ = useQuery({
     queryKey: ["schedulable-workouts", clientId],
@@ -105,18 +121,25 @@ export function ScheduleWorkoutSheet({
       }),
   });
 
-  const blocks = blocksQ.data?.blocks ?? [];
+  const iso = date ? toYMD(date) : "";
+  const visibleBlocks = new Map((roadmap.data?.blocks ?? []).filter(b => b.client_visible !== false && !b.archived && ["Active", "Upcoming"].includes(b.status_derived)).map(b => [b.id, b]));
+  const coversDate = (id: string) => { const b = visibleBlocks.get(id); const start = b && blockCoverStart(b); const end = b && blockCoverEnd(b); return !!start && !!end && start <= iso && iso <= end; };
+  const blocks = (blocksQ.data?.blocks ?? []).filter((b: any) => visibleBlocks.has(b.id)).sort((a: any, b: any) => Number(coversDate(b.id)) - Number(coversDate(a.id)));
   const selectedBlock = blocks.find((b: any) => b.id === blockId) ?? null;
+  const eligibleWeeks = (scheduleData?.weeks ?? []).filter((w: any) => w.block_id === blockId);
+  const placedIds = useMemo(() => new Set<string>([...(scheduleData?.scheduledInstances ?? []).map((i: any) => i.source_day_id), ...(scheduleData?.days ?? []).filter((d: any) => d.scheduled_date).map((d: any) => d.id), ...(scheduleData?.completions ?? []).filter((c: any) => c.completed_at || c.started_at || c.in_progress_at).map((c: any) => c.day_id)]), [scheduleData]);
+  const chosenWeek = eligibleWeeks.find((w: any) => w.id === weekChoice) ?? null;
 
   const filteredDays = useMemo(() => {
     if (!selectedBlock) return [];
     const q = search.trim().toLowerCase();
     return (selectedBlock.days ?? []).filter((d: any) => {
+      if (placedIds.has(d.id)) return false;
       if (!q) return true;
       const label = `${d.title ?? ""} ${d.focus ?? ""} day ${d.day_index}`.toLowerCase();
       return label.includes(q);
     });
-  }, [selectedBlock, search]);
+  }, [selectedBlock, search, placedIds]);
 
   const scheduleMutation = useMutation({
     mutationFn: () =>
@@ -142,6 +165,7 @@ export function ScheduleWorkoutSheet({
   });
 
   const toggleDay = (id: string) => {
+    if (placedIds.has(id)) return;
     setSelectedDayIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
     );
@@ -153,15 +177,18 @@ export function ScheduleWorkoutSheet({
     else if (step === "workouts" && selectedDayIds.length) setStep("confirm");
   };
   const goBack = () => {
-    if (step === "confirm") setStep("workouts");
+    if (step === "create") setStep("workouts");
+    else if (step === "confirm") setStep("workouts");
     else if (step === "workouts") setStep("block");
     else if (step === "block") setStep("date");
   };
 
-  const existingCount = existingQ.data?.length ?? 0;
+  const existingCount = (existingQ.data?.length ?? 0) + (scheduleData?.days ?? []).filter((d: any) => d.scheduled_date === iso && !(scheduleData?.scheduledInstances ?? []).some((i: any) => i.source_day_id === d.id)).length;
+  const scheduleReady = clientSchedule.isSuccess && roadmap.isSuccess && blocksQ.isSuccess;
 
   return (
-    <Drawer open={open} onOpenChange={onOpenChange}>
+    <>
+    <Drawer open={open && !createWeek} onOpenChange={onOpenChange}>
       <DrawerContent className="px-2 pb-[max(env(safe-area-inset-bottom),1rem)] sm:max-w-md sm:left-1/2 sm:-translate-x-1/2">
         <DrawerHeader className="text-left">
           <DrawerTitle className="flex items-center gap-2">
@@ -169,7 +196,7 @@ export function ScheduleWorkoutSheet({
           </DrawerTitle>
           <DrawerDescription>
             {clientName ? `For ${clientName}` : "Manual scheduling"} · Step{" "}
-            {step === "date" ? 1 : step === "block" ? 2 : step === "workouts" ? 3 : 4} of 4
+            {step === "date" ? 1 : step === "block" ? 2 : step === "workouts" || step === "create" ? 3 : 4} of 4
           </DrawerDescription>
         </DrawerHeader>
 
@@ -178,12 +205,7 @@ export function ScheduleWorkoutSheet({
             <div className="space-y-3">
               <div className="text-sm font-medium">Choose a date</div>
               <div className="rounded-lg border border-border bg-card">
-                <Calendar
-                  mode="single"
-                  selected={date ?? undefined}
-                  onSelect={(d) => d && setDate(d)}
-                  className="pointer-events-auto p-3"
-                />
+                <TrainingDateCalendar clientId={clientId} selected={toYMD(date ?? new Date())} onSelect={iso => setDate(parseISO(iso))} />
               </div>
               {date && existingCount > 0 && (
                 <div className="rounded-md bg-secondary/40 p-3 text-xs">
@@ -198,15 +220,17 @@ export function ScheduleWorkoutSheet({
 
           {step === "block" && (
             <div className="space-y-3">
-              <div className="text-sm font-medium">Choose a program / block</div>
-              {blocksQ.isLoading && (
+              <div className="text-sm font-medium">Choose a program / block · {date ? format(date, "EEE, MMM d") : ""}</div>
+              {existingCount > 0 && <p className="text-xs text-warning">{existingCount} workout(s) already scheduled on this date. Additional workouts will not replace them.</p>}
+              {(clientSchedule.isError || roadmap.isError || blocksQ.isError) && <p role="alert" className="text-xs text-destructive">Could not load the schedule. <button className="underline" onClick={() => { void clientSchedule.refetch(); void roadmap.refetch(); void blocksQ.refetch(); }}>Retry</button></p>}
+              {(blocksQ.isLoading || roadmap.isLoading || clientSchedule.isLoading) && (
                 <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
                   <Loader2 className="h-4 w-4 animate-spin" /> Loading assigned programs…
                 </div>
               )}
-              {!blocksQ.isLoading && !blocks.length && (
+              {scheduleReady && !blocks.length && (
                 <div className="rounded-md border border-border bg-secondary/40 p-4 text-sm text-muted-foreground">
-                  This client has no assigned programs yet.
+                  This client has no active or upcoming training block. Assign or create a block first.
                 </div>
               )}
               <div className="space-y-2">
@@ -215,8 +239,11 @@ export function ScheduleWorkoutSheet({
                     key={b.id}
                     onClick={() => {
                       setBlockId(b.id);
+                      setSelectedDayIds([]);
+                      setSearch("");
                       setStep("workouts");
                     }}
+                    disabled={!scheduleReady}
                     className={`w-full text-left rounded-lg border p-3 transition ${
                       blockId === b.id
                         ? "border-primary bg-primary/10"
@@ -232,7 +259,8 @@ export function ScheduleWorkoutSheet({
                       )}
                     </div>
                     <div className="text-xs text-muted-foreground mt-1">
-                      {b.program_name ? `${b.program_name} · ` : ""}
+                      {(() => { const block = visibleBlocks.get(b.id); const program = roadmap.data?.preps.find((p: any) => p.id === block?.prep_id); return program?.title ? `${program.title} · ` : ""; })()}
+                      {coversDate(b.id) ? "Covers selected date · " : ""}
                       {b.days?.length ?? 0} workouts
                     </div>
                   </button>
@@ -243,7 +271,14 @@ export function ScheduleWorkoutSheet({
 
           {step === "workouts" && selectedBlock && (
             <div className="space-y-3">
-              <div className="text-sm font-medium">Choose workout(s)</div>
+              <div className="flex items-center justify-between gap-2"><div className="text-sm font-medium">Choose unscheduled workout(s)</div>
+                <Button type="button" size="sm" variant="outline" disabled={!scheduleReady || !eligibleWeeks.length} onClick={() => {
+                  const iso = date ? toYMD(date) : "";
+                  const exact = eligibleWeeks.find((w: any) => w.start_date && w.end_date && w.start_date <= iso && iso <= w.end_date);
+                  setWeekChoice(exact?.id ?? (eligibleWeeks.length === 1 ? eligibleWeeks[0].id : ""));
+                  setStep("create");
+                }}>Create workout</Button>
+              </div>
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <Input
@@ -289,7 +324,7 @@ export function ScheduleWorkoutSheet({
                   })}
                   {!filteredDays.length && (
                     <div className="p-4 text-center text-xs text-muted-foreground">
-                      No workouts match.
+                      No unscheduled workouts match. Use Create workout to add a new one, or move a scheduled workout from the calendar.
                     </div>
                   )}
                 </div>
@@ -302,6 +337,18 @@ export function ScheduleWorkoutSheet({
             </div>
           )}
 
+          {step === "create" && date && selectedBlock && (
+            <div className="space-y-3">
+              <div className="text-sm font-medium">Create a single workout · {format(date, "EEE, MMM d")}</div>
+              <p className="text-xs text-muted-foreground">Choose its owning week. The existing workout editor will open so you can add exercises and prescriptions. Other days are not copied or changed.</p>
+              {clientSchedule.isLoading ? <p className="text-xs text-muted-foreground">Loading weeks…</p> : <Select value={weekChoice} onValueChange={setWeekChoice}>
+                <SelectTrigger><SelectValue placeholder="Choose week" /></SelectTrigger>
+                <SelectContent>{eligibleWeeks.map((w: any) => <SelectItem key={w.id} value={w.id}>Week {w.week_index}{w.start_date ? " · " + format(parseISO(w.start_date), "MMM d") : ""}</SelectItem>)}</SelectContent>
+              </Select>}
+              {chosenWeek && chosenWeek.start_date && chosenWeek.end_date && (toYMD(date) < chosenWeek.start_date || toYMD(date) > chosenWeek.end_date) && <p className="text-xs text-warning">This workout will be placed outside its owning week’s dates.</p>}
+              {existingCount > 0 && <p className="text-xs text-warning">This date already has {existingCount} workout(s). The new workout will be added, not replace them.</p>}
+            </div>
+          )}
           {step === "confirm" && date && (
             <div className="space-y-4">
               <div className="rounded-lg border border-border bg-card p-4 space-y-2">
@@ -382,7 +429,9 @@ export function ScheduleWorkoutSheet({
               Cancel
             </Button>
           )}
-          {step !== "confirm" ? (
+          {step === "create" ? (
+            <Button className="flex-1" disabled={!chosenWeek || !date} onClick={() => setCreateWeek(chosenWeek)}>Create workout</Button>
+          ) : step !== "confirm" ? (
             <Button
               className="flex-1"
               onClick={goNext}
@@ -398,7 +447,7 @@ export function ScheduleWorkoutSheet({
             <Button
               className="flex-1"
               onClick={() => scheduleMutation.mutate()}
-              disabled={scheduleMutation.isPending || !selectedDayIds.length}
+              disabled={scheduleMutation.isPending || !scheduleReady || !selectedDayIds.length || selectedDayIds.some(id => placedIds.has(id))}
             >
               {scheduleMutation.isPending ? (
                 <Loader2 className="mr-1 h-4 w-4 animate-spin" />
@@ -411,5 +460,11 @@ export function ScheduleWorkoutSheet({
         </DrawerFooter>
       </DrawerContent>
     </Drawer>
+    {createWeek && date && <AddExtraDayDialog open onOpenChange={v => { if (!v) setCreateWeek(null); }} clientId={clientId} blockId={createWeek.block_id} weekId={createWeek.id} initialDate={toYMD(date)} existingDayCount={(scheduleData?.days ?? []).filter((d: any) => d.week_id === createWeek.id).length} nextDayIndex={Math.max(0, ...(scheduleData?.days ?? []).filter((d: any) => d.week_id === createWeek.id).map((d: any) => Number(d.day_index) || 0)) + 1} onAdded={() => {
+      focusBlockEditorWeek(createWeek.week_index);
+      onOpenChange(false);
+      void navigate({ to: "/admin/blocks/$blockId", params: { blockId: createWeek.block_id } });
+    }} />}
+    </>
   );
 }

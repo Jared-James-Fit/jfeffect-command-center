@@ -19,7 +19,7 @@ export function useOpenLink(onNavigated?: () => void) {
         return;
       }
       const u = new URL(href, window.location.origin);
-      navigate({ to: u.pathname as any, search: Object.fromEntries(u.searchParams) as any });
+      navigate({ to: u.pathname as any, search: Object.fromEntries(u.searchParams) as any, ...(u.hash ? { hash: u.hash.replace(/^#/, "") } : {}) });
       onNavigated?.();
     },
     [navigate, onNavigated],

@@ -351,10 +351,25 @@ export function PlanIntelligence({
               )}
               <span className="text-[11px] text-muted-foreground">{CONFIDENCE_LABEL[q.confidence]}</span>
             </div>
+            {!!q.monitoring?.length && (
+              <div className="mt-2 space-y-1" data-quality-monitoring>
+                {q.monitoring.map(m => <div key={m.key} className="text-[12px] leading-snug text-muted-foreground">
+                  <span className="font-medium text-foreground">Monitoring · </span>{m.text}
+                  <p>{m.detail}</p>
+                </div>)}
+              </div>
+            )}
             {thin && q.missing.length > 0 && (
               <p className="mt-1.5 text-[12px] leading-snug text-muted-foreground" data-quality-missing-inline>
                 {q.score == null ? "To score it: " : "Would make it surer: "}
                 {q.missing.slice(0, 3).join(", ").toLowerCase()}.
+              </p>
+            )}
+            {domain === "training" && q.recentApply && (
+              <p className="mt-1.5 text-[12px] leading-snug text-muted-foreground" data-quality-last-apply>
+                {q.recentApply.checked
+                  ? `Last verified edit: ${q.recentApply.before} → ${q.recentApply.after}${q.recentApply.before === q.recentApply.after ? " (unchanged)" : ""} · ${q.recentApply.noLongerFlagged.length} no longer flagged, ${q.recentApply.remaining.length} still flagged at recheck.`
+                  : "Last edit: quality recheck incomplete. Review before optimizing again."}
               </p>
             )}
             {pending && (
@@ -582,13 +597,14 @@ function ImpactTag({ o }: { o: QualityOpportunity }) {
 export type OptimizeBriefData = { domain: QualityDomain; what: string; quality: QualityScore; nonce: number };
 
 /** One thing the brief offers: a plan-wide concern (recovery, adherence, results) or an opportunity. */
-export type BriefItem = { key: string; title: string; detail: string; tag: string; urgent: boolean; optional: boolean; concern: boolean };
+export type BriefItem = { key: string; title: string; detail: string; tag: string; urgent: boolean; optional: boolean; concern: boolean; repeated?: boolean };
 
 export function briefItems(q: QualityScore): BriefItem[] {
-  const planWide = q.concerns.filter((c) => !q.opportunities.some((o) => o.key === c.category));
+  const planWide = q.concerns;
+  const previous = q.recentApply?.checked ? q.recentApply.remaining : [];
   return [
-    ...planWide.map((c) => ({ key: `concern:${c.key}`, title: c.text, detail: REASON_WORD[c.reason], tag: c.severity === "urgent" ? "Urgent" : "Concern", urgent: c.severity === "urgent", optional: false, concern: true })),
-    ...q.opportunities.map((o) => {
+    ...planWide.map((c) => ({ key: `concern:${c.key}`, title: c.text, detail: [c.detail, REASON_WORD[c.reason]].filter(Boolean).join(" · "), tag: c.severity === "urgent" ? "Urgent" : "Concern", urgent: c.severity === "urgent", optional: false, concern: true, repeated: previous.some(p => p.key === c.key && p.text === c.text) })),
+    ...q.opportunities.filter(o => !q.concerns.some(c => c.category === o.key)).map((o) => {
       const c = q.concerns.find((x) => x.category === o.key);
       return {
         key: o.key,
@@ -606,10 +622,20 @@ export function briefItems(q: QualityScore): BriefItem[] {
 /** The ask built from what the coach kept ticked; nothing ticked is a review (which may say keep it). */
 export function briefAsk(b: OptimizeBriefData, keys: Set<string>): string {
   const q = b.quality;
+  const monitoring = q.monitoring?.length ? `\nMonitoring (not a reason to repeat an edit): ${q.monitoring.map(m => m.text).join("; ")}. Keep documented symptom-dependent adjustments unless new evidence warrants review. Do not claim symptoms resolved.` : "";
   const concerns = q.concerns.filter((c) => keys.has(`concern:${c.key}`));
   const opportunities = q.opportunities.filter((o) => keys.has(o.key));
-  if (!concerns.length && !opportunities.length) return reviewAskFrom(b.what, q);
-  return optimizeAskFrom(b.what, { ...q, concerns, opportunities }) ?? reviewAskFrom(b.what, q);
+  if (!concerns.length && !opportunities.length) {
+    if (b.domain === "training" && q.recentApply?.checked && q.recentApply.remaining.length) return `Review the ${b.what} after the last saved edit. Explain why any remaining concern is still flagged, what has actually changed, and what evidence would justify another change. Do not draft a repeated edit without a new, specific reason. Keep safety concerns visible.`;
+    return (reviewAskFrom(b.what, q) + monitoring).slice(0, 3900);
+  }
+  const ask = optimizeAskFrom(b.what, { ...q, concerns, opportunities }) ?? reviewAskFrom(b.what, q);
+  if (b.domain !== "training") return ask;
+  const selected = briefItems(q).filter(i => keys.has(i.key));
+  const scope = selected.map((i, n) => { const c = concerns.find(c => `concern:${c.key}` === i.key); return `${n + 1}. ${i.title}${i.detail ? `: ${i.detail}` : ""}${c?.ask ? `\nSpecific check: ${c.ask}` : ""}${i.repeated ? "\nStill flagged after the last saved edit. Review the saved changes and explain the remaining reason or propose a genuinely different correction, not an equivalent edit." : ""}`; }).join("\n");
+  // Explicitly distinguish a checked list from an open-ended optimization.
+  // Put the selected issues first, before context that might be shortened.
+  return `Optimize the ${b.what}. Address ONLY these coach-selected issues in order:\n${scope}\nFor each, either draft a directly related change or explain why no change is justified yet. Do not substitute unrelated changes.\n${ask}${monitoring}`.slice(0, 3900);
 }
 
 /**
@@ -622,10 +648,10 @@ export function briefAsk(b: OptimizeBriefData, keys: Set<string>): string {
 export function OptimizeBrief({ brief, onDraft, onEdit, onClose, busy }: { brief: OptimizeBriefData; onDraft: (ask: string) => void; onEdit: (ask: string) => void; onClose: () => void; busy?: boolean }) {
   const q = brief.quality;
   const items = useMemo(() => briefItems(q), [q]);
-  const [keys, setKeys] = useState<Set<string>>(() => new Set(items.filter((i) => !i.optional).map((i) => i.key)));
+  const [keys, setKeys] = useState<Set<string>>(() => new Set(items.filter((i) => !i.optional && (!i.repeated || i.urgent)).map((i) => i.key)));
   const [sent, setSent] = useState(false);
   useEffect(() => {
-    setKeys(new Set(items.filter((i) => !i.optional).map((i) => i.key)));
+    setKeys(new Set(items.filter((i) => !i.optional && (!i.repeated || i.urgent)).map((i) => i.key)));
     setSent(false);
   }, [brief.nonce, items]);
   const ask = briefAsk(brief, keys);
@@ -670,6 +696,7 @@ export function OptimizeBrief({ brief, onDraft, onEdit, onClose, busy }: { brief
               {i.tag}
             </span>
             {i.detail && <span className="block text-[12px] text-muted-foreground">{i.detail}</span>}
+            {i.repeated && <span className="block text-[12px] text-muted-foreground">Still flagged after the last saved edit. Review before changing again.</span>}
           </span>
         </label>
       </li>
@@ -690,6 +717,10 @@ export function OptimizeBrief({ brief, onDraft, onEdit, onClose, busy }: { brief
           </p>
         </div>
       </div>
+      {!!q.monitoring?.length && <div className="mt-2 space-y-1 rounded-lg bg-muted/40 px-2 py-2 text-[12px] text-muted-foreground">
+        <p className="font-medium text-foreground">Monitoring — no automatic redraft</p>
+        {q.monitoring.map(m => <p key={m.key}>{m.text}. {m.detail}</p>)}
+      </div>}
       {main.length > 0 && <ul className="mt-2.5 space-y-1.5">{main.map(row)}</ul>}
       {optional.length > 0 && (
         <div className="mt-2">
@@ -713,7 +744,7 @@ export function OptimizeBrief({ brief, onDraft, onEdit, onClose, busy }: { brief
           }}
           data-optimize-draft
         >
-          <CleoMark size={15} /> {n ? `Draft ${n} change${n === 1 ? "" : "s"}` : "Ask Cleo to review it"}
+          <CleoMark size={15} /> {n ? `Draft for ${n} item${n === 1 ? "" : "s"}` : "Review current plan"}
         </Button>
         <Button variant="ghost" className="h-10" onClick={() => onEdit(ask)}>
           Edit the ask

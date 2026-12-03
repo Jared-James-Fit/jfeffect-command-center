@@ -198,7 +198,7 @@ export function ClientMoreMenu({
         </DropdownMenuItem>
         {onChangePlan && (
           <DropdownMenuItem onSelect={(e) => { e.preventDefault(); onChangePlan(); }}>
-            <ArrowRightLeft className="h-4 w-4" /> Change service
+            <ArrowRightLeft className="h-4 w-4" /> Manage membership &amp; services
           </DropdownMenuItem>
         )}
         {onArchive && (

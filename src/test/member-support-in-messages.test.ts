@@ -1,3 +1,4 @@
+import { hasCoachChat } from "@/lib/coach-chat-access";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -103,13 +104,26 @@ describe("each side hears when the other writes", () => {
   });
 });
 
+describe("coach conversations survive plan changes", () => {
+  it("retains prior messages or conversation state for self-serve accounts, without creating new coach chats", () => {
+    const member = { id: "c1", service_tier: "self_serve" };
+    const empty = new Map<string, unknown>();
+    const history = new Map<string, unknown>([["c1", {}]]);
+    expect(hasCoachChat(member, empty, empty)).toBe(false);
+    expect(hasCoachChat(member, history, empty)).toBe(true);
+    expect(hasCoachChat(member, empty, history)).toBe(true);
+    expect(hasCoachChat({ ...member, service_tier: "coaching" }, empty, empty)).toBe(true);
+    expect(hasCoachChat({ ...member, id: "other" }, history, history)).toBe(false);
+  });
+});
+
 describe("Messages wiring", () => {
   const page = read("src/route-pages/_authenticated/admin/messages.tsx");
   const comm = read("src/routes/_authenticated/admin/communication.tsx");
 
-  it("a member never gets a coaching workflow: their profile opens their personal chat, with Support separate", () => {
-    expect(page).toContain('clients.filter((c) => (c as any).service_tier !== "self_serve")');
-    expect(page).toContain('const selectedIsMember = selected?.service_tier === "self_serve";');
+  it("a member without coach history opens their personal chat, with Support separate", () => {
+    expect(page).toContain("clients.filter((c) => hasCoachChat(c, lastByClient, stateMap))");
+    expect(page).toContain("const selectedIsMember = !!selected && !hasCoachChat(selected, lastByClient, stateMap);");
     expect(page).toContain('const supportOpen = !!supportId;');
     expect(page).toContain('<DirectChatView key={openDirect.group_id}');
     expect(page).toContain('staffClientId={selected.id}');
@@ -165,7 +179,9 @@ describe("JF Effect Support in everyone's Messages", () => {
 
   it("members have Messages (with Support pinned) and coaching clients get Support beside their coach", () => {
     const page = read("src/routes/_authenticated/portal/messages.tsx");
-    expect(page).toContain("isSelfServe ? [supportPin] : [pinned, supportPin]");
+    expect(page).toContain("const hasCoachChat = !isSelfServe || !!coachLast;");
+    expect(page).toContain("hasCoachChat ? [pinned, supportPin] : [supportPin]");
+    expect(page).toContain("tierLoading || coachChatLoading ? []");
     const sql = read("supabase/migrations/20270527106000_support_conversation_for_everyone.sql");
     expect(sql).toContain("CHECK (member_id IS NOT NULL OR client_id IS NOT NULL)");
     expect(sql).toContain("USING (thread_id IN (SELECT public.support_own_thread_ids()))");

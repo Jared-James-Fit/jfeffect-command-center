@@ -48,11 +48,13 @@ export async function readCoachForms(db: Db, mode: "library" | "submissions" | "
       const r=list[0];
       return "Source: Intake & Form Answers → " + (r.form_name ?? "Fillout") + " | " + (r.submitted_at ?? r.created_at) + " | " + r.id + "\n" + JSON.stringify(safeJson(r.response_json),null,2);
     }
-    let q = db.from("nf_submissions").select("id,client_id,form_id,status,submitted_at,created_at,form:form_id(title)").eq("id",o.submission_id);
+    let q = db.from("nf_submissions").select("id,client_id,form_id,status,submitted_at,created_at,form:form_id(title,settings)").eq("id",o.submission_id);
     if(client) q=q.eq("client_id",client);
     const list=checked(await q.limit(1),"submission");
     if(!list.length) return "No visible matching submission.";
     const s=list[0];
+    // Health screening and other sensitive forms are read by the coach in Forms, never sent to a model.
+    if ((s.form as any)?.settings?.sensitive === true) return "Source: Forms → " + (s.form?.title ?? s.form_id) + " → submission " + s.id + " | " + (s.submitted_at ?? s.created_at) + " | " + s.status + "\nThis form holds health information, so its answers aren't read here. Open it in Forms to read them.";
     const start=Math.max(0,o.question_offset ?? 0);
     const qr=await db.from("nf_questions").select("id,label,order_index,question_type",{count:"exact"}).eq("form_id",s.form_id).order("order_index").order("id").range(start,start+19);
     const questions=checked(qr,"questions");

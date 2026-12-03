@@ -80,6 +80,44 @@ export function authority(kind: FactKind, p: Provider): number {
 
 const dayGap = (a: string, b: string) => Math.round((Date.parse(`${a}T12:00:00Z`) - Date.parse(`${b}T12:00:00Z`)) / 86_400_000);
 
+/**
+ * The parts of an answer that can be said one at a time: an opener on its own
+ * and later the whole plan, a rack height on one line and the safeties on the
+ * next. Two facts that never disagree on a part both of them state are the
+ * same answer said in pieces, never a conflict.
+ */
+const PART_FIELDS: Partial<Record<FactKind, string[]>> = {
+  attempt_plan: ["opener", "second", "third"],
+  equipment: ["rackHeight", "safety", "footBlocks"],
+};
+const partValue = (kind: FactKind, d: any, k: string): string => {
+  const v = d?.[k];
+  if (v == null || v === "") return "";
+  return kind === "attempt_plan" ? r05(Number(v)) : String(v).trim().toLowerCase();
+};
+const stated = (f: Fact) => (PART_FIELDS[f.kind] ?? []).filter((k) => partValue(f.kind, f.data, k)).length;
+
+/** Two answers in one slot that never disagree on anything both of them state (identical ones included). */
+export function compatible(a: Fact, b: Fact): boolean {
+  const fields = PART_FIELDS[a.kind];
+  if (!fields || a.kind !== b.kind) return dedupeKey(a, a.competition_id) === dedupeKey(b, b.competition_id);
+  return fields.every((k) => {
+    const x = partValue(a.kind, a.data, k);
+    const y = partValue(b.kind, b.data, k);
+    return !x || !y || x === y;
+  });
+}
+
+/** a states everything b states, the same way. */
+function covers(a: Fact, b: Fact): boolean {
+  const fields = PART_FIELDS[a.kind];
+  if (!fields || a.kind !== b.kind) return dedupeKey(a, a.competition_id) === dedupeKey(b, b.competition_id);
+  return fields.every((k) => {
+    const y = partValue(b.kind, b.data, k);
+    return !y || partValue(a.kind, a.data, k) === y;
+  });
+}
+
 export type Resolution = {
   /** the status each fact should have */
   status: Map<string, "active" | "superseded">;
@@ -109,17 +147,31 @@ export function resolveFacts(facts: Fact[]): Resolution {
     }
     if (distinct.size <= 1) continue;
     const ranked = [...list].sort((a, b) => compare(b, a));
-    const top = ranked[0];
-    const runnerUp = ranked.find((f) => dedupeKey(f, f.competition_id) !== dedupeKey(top, top.competition_id))!;
-    if (runnerUp && compare(top, runnerUp) === 0) {
+    const lead = ranked[0];
+    // of the answers that agree with the current one and can't be told apart from it, the fullest is
+    // the one used: "Openers: squat 170" and "Squat attempts 170/180/187.5" are one plan, not two
+    let top = lead;
+    if (PART_FIELDS[lead.kind])
+      for (const f of ranked) if (stated(f) > stated(top) && compatible(f, lead) && compatible(f, top) && compare(lead, f) === 0) top = f;
+    // the answer that disagrees with it (an empty field never disagrees)
+    const runnerUp = ranked.find((f) => !compatible(f, top));
+    if (runnerUp && (compare(top, runnerUp) <= 0 || compare(lead, runnerUp) === 0)) {
       conflicts.push({ slot, kind: top.kind, lift: top.lift, facts: [top, runnerUp] });
       continue;
     }
     const topKey = dedupeKey(top, top.competition_id);
     for (const f of list) {
       if (dedupeKey(f, f.competition_id) === topKey) continue;
+      if (!compatible(f, top)) {
+        status.set(f.id, "superseded");
+        why.set(f.id, reasonOver(top, f));
+        continue;
+      }
+      // rack, safeties and blocks said apart all count (the gameplan puts them together);
+      // a lift has one attempt plan, so a part the fuller plan already says isn't kept twice
+      if (f.kind === "equipment") continue;
       status.set(f.id, "superseded");
-      why.set(f.id, reasonOver(top, f));
+      why.set(f.id, covers(top, f) ? "A fuller version on file covers it" : "It agrees with the plan in use");
     }
   }
   return { status, why, conflicts };

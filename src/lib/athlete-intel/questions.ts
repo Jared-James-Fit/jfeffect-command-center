@@ -8,10 +8,14 @@
  * the confirmed fact is used, a reasonable inference is made and said, a
  * conservative recommendation is generated, or it's left out.
  *
- * Each question has a stable key: once answered or skipped it isn't asked
- * again unless what prompted it changed (its fingerprint), and an answer is
- * applied as facts, so the condition that raised it is gone.
+ * Each question has a stable key: an answer is applied as facts, so the
+ * condition that raised it is gone, and an answer is final (an answered
+ * conflict comes back only when the plans behind it are different ones); a
+ * skip holds until what prompted it changes (its fingerprint). A question that
+ * isn't about one meet (most of them: a file's sets, pain, a rack conflict) is
+ * the athlete's, so an answer or skip on one meet holds on every meet.
  */
+import { regionFromName, regionsInText } from "@/lib/pain/regions";
 import { setE1rm, strengthSet } from "./engine-input";
 import type { Fact, Lift, Provider, SourceRow, TrainingData } from "./types";
 import { PROVIDER_LABEL } from "./types";
@@ -53,9 +57,41 @@ export type QuestionInput = {
   /** may the athlete's own coach be contacted about them */
   coachContactOk: boolean;
   athleteReachable: boolean;
-  /** keys already answered or skipped, with what prompted them then */
+  /** keys already answered or skipped, with what prompted them then (one per meet it was settled on) */
   settled: Array<{ key: string; fingerprint: string; status: "answered" | "dismissed" }>;
+  /**
+   * The athlete's own word on pain in the app (structured reports, pain-flagged
+   * workout reviews, check-ins), by body region and day: a report there on or
+   * after an uploaded note answers "is it still there" already.
+   */
+  appPain?: Array<{ region: string; side: "L" | "R" | null; date: string }>;
 };
+
+/** The only questions about one meet (their keys name it); every other question is the athlete's, whichever meet raised it. */
+export const meetScopedKey = (key: string) => key.startsWith("conflict:attempts:") || key.startsWith("conflict:onboarding:");
+
+/**
+ * What's wrong with an answer, checked against the question as it is now (a
+ * page loaded before the question changed, or a hand-made request, never
+ * settles it with something it didn't offer); null when it fits.
+ */
+export function answerProblem(
+  spec: { kind?: string; options?: Array<{ value: string }> } | null | undefined,
+  a: { value: string; number?: number | null; date?: string | null },
+  q: { key: string; factIds?: string[] | null },
+): string | null {
+  if (a.value === "unknown") return null;
+  if (spec?.kind === "date") {
+    const ok = a.value === "date" && !!a.date && /^\d{4}-\d{2}-\d{2}$/.test(a.date) && !Number.isNaN(Date.parse(`${a.date}T12:00:00Z`));
+    return ok ? null : "Pick a date";
+  }
+  const opts = (spec?.options ?? []).map((o) => o.value);
+  if (!opts.includes(a.value)) return "This question changed. Reload and answer again";
+  if ((q.key.startsWith("conflict:attempts:") || q.key.startsWith("conflict:rack:")) && !(q.factIds ?? []).includes(a.value))
+    return "This question changed. Reload and answer again";
+  if (a.value === "other" && !(a.number != null && a.number > 0)) return "Enter the weight";
+  return null;
+}
 
 const addDays = (iso: string, n: number) => {
   const d = new Date(`${iso}T12:00:00Z`);
@@ -88,6 +124,23 @@ export function evidenceBest(lift: Lift, input: Pick<QuestionInput, "today" | "f
   return vals.length ? Math.max(...vals) : null;
 }
 
+/**
+ * Has the athlete said how this place is in the app on or after the note? Only
+ * when the note's place reads as a body region (sides compared when both say
+ * one); a note that names no place is still asked about.
+ */
+function appReported(f: Fact, when: string, appPain: QuestionInput["appPain"]): boolean {
+  if (!appPain?.length) return false;
+  const d = f.data as { place?: string | null; text?: string | null };
+  let where: Array<{ region: string; side: "L" | "R" | null }> = regionsInText(d.place);
+  if (!where.length) {
+    const one = regionFromName(d.place);
+    where = one ? [{ region: one, side: null }] : regionsInText(d.text);
+  }
+  if (!where.length) return false;
+  return appPain.some((p) => p.date >= when && where.some((w) => w.region === p.region && (!w.side || !p.side || w.side === p.side)));
+}
+
 /** Would counting this evidence move the lift's best by at least an attempt increment? */
 const material = (candidate: number | null, best: number | null, inc: number) =>
   candidate != null && (best == null || candidate > best + Math.max(inc, best * 0.01));
@@ -101,12 +154,13 @@ export function decideQuestions(input: QuestionInput): Question[] {
   if (daysOut < 0) return out;
   const inc = meet.incrementKg || 2.5;
   const attemptsDecided = (l: Lift) => input.attemptsSetBy[l]?.opener != null;
-  const settled = new Map(input.settled.map((s) => [s.key, s]));
   const push = (q: Omit<Question, "fingerprint"> & { basis: string }) => {
     const fingerprint = hash(q.basis);
-    const prior = settled.get(q.key);
-    // asked before: an answer is final; a skip holds until what prompted it changes
-    if (prior && (prior.status === "answered" || prior.fingerprint === fingerprint)) return;
+    // asked before (on any meet it was settled on): an answer is final, except that an answered
+    // conflict is asked again when the plans that disagree are different ones; a skip holds until
+    // what prompted it changes
+    const priors = input.settled.filter((s) => s.key === q.key);
+    if (priors.some((p) => p.fingerprint === fingerprint || (p.status === "answered" && !q.key.startsWith("conflict:")))) return;
     const { basis: _b, ...rest } = q;
     out.push({ ...rest, fingerprint });
   };
@@ -184,16 +238,24 @@ export function decideQuestions(input: QuestionInput): Question[] {
 
   // 2. Current pain on a competition lift, close to the meet
   const twentyOne = addDays(input.today, -21);
-  const risks = input.facts.filter((f) => f.kind === "risk" && (f.data as any).status !== "resolved");
+  // an answer to an earlier pain question is someone's current word on it, never a new note to ask about
+  const risks = input.facts.filter((f) => f.kind === "risk" && f.basis !== "answer" && (f.data as any).status !== "resolved");
   for (const f of risks) {
     const when = f.date ?? f.received_at.slice(0, 10);
     if (when < twentyOne) continue;
     const lift = f.lift;
     if (!lift) continue;
-    const later = input.facts.some(
-      (g) => g.kind === "risk" && g.id !== f.id && (g.data as any).status === "resolved" && (g.date ?? g.received_at.slice(0, 10)) >= when && (g.lift === lift || (g.data as any).place === (f.data as any).place),
-    );
+    // settled by something said since: a note that it's resolved, or someone's answer about that same pain
+    const placeKey = ((f.data as any).place as string | null)?.trim().toLowerCase() || null;
+    const later = input.facts.some((g) => {
+      if (g.kind !== "risk" || g.id === f.id || (g.date ?? g.received_at.slice(0, 10)) < when) return false;
+      const gPlace = ((g.data as any).place as string | null)?.trim().toLowerCase() || null;
+      if ((g.data as any).status === "resolved") return g.lift === lift || (g.data as any).place === (f.data as any).place;
+      return g.basis === "answer" && (placeKey && gPlace ? placeKey === gPlace : g.lift === lift);
+    });
     if (later) continue;
+    // the athlete has already said how that place is in the app since the note (a report, a review, a check-in)
+    if (appReported(f, when, input.appPain)) continue;
     const place = (f.data as any).place as string | null;
     push({
       key: `risk:${f.dedupe_key}`,

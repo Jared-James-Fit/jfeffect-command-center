@@ -4,6 +4,7 @@ import { useSaveMedia } from "@/components/messages/save-media";
 import { saveLabel, warmSave, type SaveItem } from "@/lib/save-media";
 import { PhotoViewer } from "@/components/photo-viewer";
 import type { ViewerState } from "@/components/media-viewer";
+import { ReviewControls, useFrameKeys, useReviewSpeed } from "@/components/media/review-controls";
 
 /**
  * What the global media viewer draws once something is open (media-viewer.tsx
@@ -66,6 +67,9 @@ function VideoViewer({ state, onClose }: { state: NonNullable<ViewerState>; onCl
   const [errored, setErrored] = useState(false);
   const [retry, setRetry] = useState(0);
   const touchStart = useRef<{ x: number; y: number; t: number } | null>(null);
+  // slow motion and frame stepping for lift review (review-controls.tsx, shared with the forms gallery)
+  const [speed, setSpeed] = useReviewSpeed();
+  useFrameKeys(videoRef);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -127,6 +131,14 @@ function VideoViewer({ state, onClose }: { state: NonNullable<ViewerState>; onCl
         <X className="h-5 w-5" />
       </button>
       {state.save && <ViewerSaveButton item={state.save} />}
+      {!errored && (
+        <ReviewControls
+          videoRef={videoRef}
+          speed={speed}
+          onSpeed={setSpeed}
+          className="absolute left-1/2 top-[calc(env(safe-area-inset-top)+64px)] z-10 -translate-x-1/2"
+        />
+      )}
       <div className="relative flex h-full w-full items-center justify-center" onClick={(e) => e.stopPropagation()}>
         {errored ? (
           <div className="flex flex-col items-center gap-3 text-white/85">

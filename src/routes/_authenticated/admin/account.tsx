@@ -9,6 +9,7 @@ import { AccountProfileSettings } from "@/components/account-profile-settings";
 import { PushNotificationCard } from "@/components/push/push-notification-card";
 import { AppearanceSection } from "@/components/appearance-section";
 import { TwoStepCard } from "@/components/two-step/two-step-card";
+import { TeamAgreementsCard } from "@/components/requirements/team-requirements";
 
 export const Route = createFileRoute("/_authenticated/admin/account")({
   component: AdminAccountPage,
@@ -31,6 +32,11 @@ function AdminAccountPage() {
           <div className="text-sm font-semibold">{user.email}</div>
           <div className="text-[11px] uppercase tracking-wider text-muted-foreground">Role: {role ?? "—"}</div>
         </Card>
+
+        {/* Team agreements: what's needed and what's signed (reminders link to #agreements). Hidden when nothing applies. */}
+        <div id="agreements" className="scroll-mt-24 empty:hidden">
+          <TeamAgreementsCard />
+        </div>
 
         <Card className="border-border bg-card p-6"><AppearanceSection /></Card>
 

@@ -117,7 +117,7 @@ describe("compact body analytics on Workouts", () => {
     expect(map).toContain("inline onPick");
     expect(map).toContain("setHistoryOpen(true)");
     expect(map).toContain("setReadinessOpen(true)");
-    expect(map).toContain('label:"Symptoms"');
+    expect(map).toContain('label:"Pain"');
     expect(map).not.toContain("Anatomy detail</summary>");
     expect(map).toContain('aria-label="Navigate anatomy"');
     expect(map).toContain("Expand body viewer");

@@ -55,7 +55,7 @@ import { feedback } from "@/lib/feedback";
 import { ProgressAcrossWeeksSheet } from "@/components/program-editor/progress-across-weeks";
 import { rowAtSlot } from "@/lib/program-sheet";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { CornerDownRight } from "lucide-react";
 import { RowGrip, SortableUnit, SortableUnits, useRowKeys, type GripHandle } from "@/components/program-editor/sortable-rows";
 import {
@@ -96,7 +96,8 @@ import { Layers } from "lucide-react";
 import { createContext, useCallback, useContext } from "react";
 import { listClientMaxes, buildMaxIndex, computeRowLoad, type ClientMaxRow } from "@/lib/pl-maxes";
 import { hasRpeCap, isMaxBasis, plannedLoadLabel, referenceFamily } from "@/lib/workouts/load-reference";
-import { strengthKgs, strengthLoadInputs, type StrengthRefs } from "@/lib/strength-intel/planning";
+import { strengthKgs, type StrengthRefs } from "@/lib/strength-intel/planning";
+import { pctReferenceReadable } from "@/lib/strength-intel/reference-readable";
 import { fetchStrengthReadInputs, strengthDayFor, strengthRefsAsOf } from "@/lib/workouts/card-suggestion-reads";
 import { MaxEditorDialog } from "@/components/client-maxes-panel";
 import { BlockMaxesButton, BlockMaxesDialog } from "@/components/block-maxes-panel";
@@ -1142,6 +1143,14 @@ function EditorChrome({ meta, summary, typeLabel, autosave, save, dirty, statusT
 // Where the week navigation goes: the canvas toolbar's middle, so the weeks
 // share one row with undo / redo instead of stacking a bar of their own.
 const WeekNavSlotContext = createContext<HTMLElement | null>(null);
+const BlockNavSlotContext = createContext<HTMLElement | null>(null);
+function revealBuilderTab(el: HTMLElement | null) {
+  const tab = el?.querySelector<HTMLElement>('[aria-selected="true"]');
+  if (!el || !tab) return;
+  const a = el.getBoundingClientRect(), b = tab.getBoundingClientRect();
+  if (b.left < a.left) el.scrollLeft += b.left - a.left;
+  else if (b.right > a.right) el.scrollLeft += b.right - a.right;
+}
 
 export function StructureCanvas({ type, payload, setP, exercises, appendRowToFirstDay, undo, redo, canUndo, canRedo, clientId, blockId, toolbarExtras, templateId, dayScheduleStatus, onFixCalendarIssue, toolbarTarget, singleBlock, programStyle = null, athlete = null, blockTypeOverride, needsDates = false, onAskCleo, onFixGap, programOverview, statusLeading, navLeading }: {
   /** First in the navigator row, before the views and weeks (a client's block picker). */
@@ -1205,6 +1214,8 @@ export function StructureCanvas({ type, payload, setP, exercises, appendRowToFir
   const zoom = phone ? 1 : zoomPref;
   const compact = phone ? false : compactPref;
   const [weekSlot, setWeekSlot] = useState<HTMLDivElement | null>(null);
+  const [blockSlot, setBlockSlot] = useState<HTMLDivElement | null>(null);
+  const hasBlockFooter = type === "block" || type === "full_prep";
   const [maxesOpen, setMaxesOpen] = useState(false);
   const [viewGuideOpen, setViewGuideOpen] = useState(false);
   // a template's version history (the library builder; a client's block has its own record)
@@ -1315,14 +1326,11 @@ export function StructureCanvas({ type, payload, setP, exercises, appendRowToFir
             equipment: athlete?.equipment ?? null,
             pain: athlete?.pain ?? [],
             needsDates,
-            hasMax: (name, family, basis) => {
-              // the logger's own read: a max on file, or the strength read's estimate / competition PR
-              // (not judged until the strength read is in, so nothing is flagged while it loads)
-              if (!maxesCtx.strengthRefs && (basis === "est_1rm" || basis === "comp_pr")) return true;
-              const { loggedE1rmKg, compPrKg } = strengthLoadInputs(maxesCtx.strengthRefs, basis, (family as any) ?? null, null);
-              const out = computeRowLoad({ exerciseName: name, basis: basis as any, percentage: 100, manualLoadKg: null, manualLoadLb: null, unit: "kg", maxesIndex: maxesCtx.index, family: family as any, ownCompetition: !!family && /competition/i.test(name), loggedE1rmKg, compPrKg });
-              return out.status !== "no-max";
-            },
+            // the logger's own read (pctReferenceReadable): a max on file, or the strength read's
+            // estimate / competition PR / the variation's own estimate; not judged until the
+            // strength read is in, so nothing is flagged while it loads
+            hasMax: (name, family, basis, exerciseId) =>
+              pctReferenceReadable({ basis, exerciseName: name, exerciseId, family: (family as any) ?? null, ownCompetition: !!family && /competition/i.test(name), maxesIndex: maxesCtx.index, refs: maxesCtx.strengthRefs }) !== false,
           }
         : null,
       locked: (at) => {
@@ -1366,14 +1374,13 @@ export function StructureCanvas({ type, payload, setP, exercises, appendRowToFir
   // computer, and one ⋯ for everything a coach reaches for now and then.
   const toolbar = (
     <div className="@container/tb flex items-center gap-0.5 px-1.5 py-1 md:px-2" data-builder-toolbar>
-      <Button size="icon" variant="ghost" className={cn(tap, "shrink-0")} disabled={!canUndo} aria-label="Undo" title="Undo (Cmd/Ctrl+Z)" onClick={undo}>
+      <Button size="icon" variant="ghost" className={cn(tap, "shrink-0", phone && "hidden")} disabled={!canUndo} aria-label="Undo" title="Undo (Cmd/Ctrl+Z)" onClick={undo}>
         <Undo2 className="h-4 w-4" />
       </Button>
-      <Button size="icon" variant="ghost" className={cn(tap, "shrink-0")} disabled={!canRedo} aria-label="Redo" title="Redo (Cmd/Ctrl+Shift+Z)" onClick={redo}>
+      <Button size="icon" variant="ghost" className={cn(tap, "shrink-0", phone && "hidden")} disabled={!canRedo} aria-label="Redo" title="Redo (Cmd/Ctrl+Shift+Z)" onClick={redo}>
         <Redo2 className="h-4 w-4" />
       </Button>
       <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-border" />
-      {navLeading}
       <div ref={setWeekSlot} className="flex min-w-0 flex-1 items-center" />
       {toolbarExtras}
       {!phone && status ? <><span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-border" />{status}</> : null}
@@ -1385,6 +1392,7 @@ export function StructureCanvas({ type, payload, setP, exercises, appendRowToFir
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-60">
+          {phone && <><DropdownMenuItem disabled={!canUndo} onSelect={undo}>Undo</DropdownMenuItem><DropdownMenuItem disabled={!canRedo} onSelect={redo}>Redo</DropdownMenuItem><DropdownMenuSeparator /></>}
           <DropdownMenuItem onSelect={() => setViewGuideOpen(true)}>
             <HelpCircle className="mr-2 h-4 w-4" /> View guide
           </DropdownMenuItem>
@@ -1462,6 +1470,7 @@ export function StructureCanvas({ type, payload, setP, exercises, appendRowToFir
     <MaxesContext.Provider value={maxesCtx}>
     <BuilderPhoneContext.Provider value={phone}>
     <WeekNavSlotContext.Provider value={weekSlot}>
+    <BlockNavSlotContext.Provider value={blockSlot}>
     <BuilderAthleteContext.Provider value={athlete}>
     <ProgramOverviewContext.Provider value={programOverview ?? null}>
     {portalToolbar && createPortal(toolbar, toolbarTarget!)}
@@ -1516,9 +1525,10 @@ export function StructureCanvas({ type, payload, setP, exercises, appendRowToFir
       )}
 
       <div
-        className={cn(!phone && "flex gap-0 overflow-hidden")}
+        className={cn(!phone && "flex min-w-0 flex-col overflow-hidden")}
         style={phone ? undefined : { height: canvasH }}
       >
+        <div className={cn(!phone && "flex min-h-0 min-w-0 flex-1 gap-0 overflow-hidden")}>
         {!phone && (
         <ExerciseLibraryPanel
           exercises={exercises as ExerciseRef[]}
@@ -1538,7 +1548,7 @@ export function StructureCanvas({ type, payload, setP, exercises, appendRowToFir
           }}
         />
         )}
-        <div className={cn(!phone && "@container flex-1 overflow-auto")} ref={canvasRef}>
+        <div className={cn(!phone && "@container min-w-0 flex-1 overflow-auto")} ref={canvasRef}>
           <div
             style={
               phone
@@ -1555,10 +1565,20 @@ export function StructureCanvas({ type, payload, setP, exercises, appendRowToFir
             <StructureEditor type={type} payload={payload} setPayload={setP} exercises={exercises as any[]} compact={compact} templateId={templateId} dayScheduleStatus={dayScheduleStatus} onFixCalendarIssue={onFixCalendarIssue} singleBlock={singleBlock} />
           </div>
         </div>
+        </div>
+        {hasBlockFooter && <>
+          {phone && <div aria-hidden className="h-[calc(56px+env(safe-area-inset-bottom))]" />}
+          <nav data-builder-viewbar data-builder-blockbar aria-label="Training blocks" className={cn("min-w-0 shrink-0 border-t border-border bg-background", phone ? "phone-column fixed inset-x-0 bottom-0 z-40 pb-[env(safe-area-inset-bottom)]" : "relative")}>
+            {navLeading}
+            {!singleBlock && <div ref={setBlockSlot} className="min-w-0" />}
+          </nav>
+        </>}
+
       </div>
     </div>
     </ProgramOverviewContext.Provider>
     </BuilderAthleteContext.Provider>
+    </BlockNavSlotContext.Provider>
     </WeekNavSlotContext.Provider>
     </BuilderPhoneContext.Provider>
     </MaxesContext.Provider>
@@ -1618,6 +1638,10 @@ function MultiBlockStructureEditor({ type, payload, setPayload, exercises, compa
     return active[0]?.id ?? null;
   }, [search.block, active]);
   const activeBlock = active.find((b) => b.id === activeBlockId) ?? null;
+  const blockNavSlot = useContext(BlockNavSlotContext);
+  const templateTabsRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => { revealBuilderTab(templateTabsRef.current); }, [activeBlockId, active.length, blockNavSlot]);
+  const { blockId: editingClientBlockId } = useClientMaxesCtx();
 
   const setActive = (id: string) => {
     navigate({ search: (prev: any) => ({ ...prev, block: id }), replace: true } as any);
@@ -1764,9 +1788,10 @@ function MultiBlockStructureEditor({ type, payload, setPayload, exercises, compa
       {/* The program's blocks (templates only): one row of tabs, the block
           you're on carrying its settings, + to add one. A client's block
           editor is one block, so it has none of this. */}
-      {!singleBlock && (
-        <div className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Blocks">
-          {active.map((b) => {
+      {!singleBlock && (() => {
+        const tabs = (<div className="flex min-w-0 items-center gap-1 px-2 py-1">
+          <div ref={templateTabsRef} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overscroll-x-contain" role="tablist" aria-label="Blocks">
+          {active.map((b, blockPosition) => {
             const isActive = b.id === activeBlockId;
             return (
               <div
@@ -1776,12 +1801,13 @@ function MultiBlockStructureEditor({ type, payload, setPayload, exercises, compa
                   isActive ? "bg-secondary font-semibold text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
               >
-                <button type="button" role="tab" aria-selected={isActive} className="inline-flex max-w-[220px] items-center gap-1.5 truncate pr-1" onClick={() => setActive(b.id)} title={`${b.weeks.length} weeks`}>
+                <button type="button" role="tab" aria-selected={isActive} className="relative inline-flex h-full max-w-[260px] items-center gap-1.5 whitespace-nowrap pr-1" onClick={() => setActive(b.id)} title={`${b.weeks.length} weeks`}>
                   {(() => {
                     const rt = resolveBlockType(b, blockTypes);
                     return <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", rt.type ? colorClass(rt.type).dot : "border border-dashed border-muted-foreground/60")} data-block-tab-type={rt.type?.key ?? ""} />;
                   })()}
-                  <span className="truncate">{b.name}</span>
+                  <span className="truncate" title={b.name}>Block {blockPosition + 1} · {b.name}</span>
+                   {isActive && <span aria-hidden className={cn("absolute inset-x-0 bottom-0 h-0.5 rounded-full", colorClass(resolveBlockType(b, blockTypes).type).bar)} />}
                   <span className="ml-1.5 text-xs font-normal text-muted-foreground">{b.phase || b.training_focus ? `${b.phase || b.training_focus} · ` : ""}{b.weeks.length}w</span>
                 </button>
                 {isActive && (
@@ -1837,14 +1863,13 @@ function MultiBlockStructureEditor({ type, payload, setPayload, exercises, compa
               </div>
             );
           })}
+          </div>
           <Button size="sm" variant="ghost" className="h-9 shrink-0 text-muted-foreground max-md:h-10" onClick={handleAddBlock} disabled={inRecovery}>
             <Plus className="mr-1 h-4 w-4" /> Block
           </Button>
-          {active.length === 0 && (
-            <span className="text-xs text-muted-foreground">No active blocks. Add one to start.</span>
-          )}
-        </div>
-      )}
+          </div>);
+        return blockNavSlot ? createPortal(tabs, blockNavSlot) : tabs;
+      })()}
 
       {typeBlock && (
         <BlockTypeSheet
@@ -1901,7 +1926,8 @@ function MultiBlockStructureEditor({ type, payload, setPayload, exercises, compa
           }}
         >
         <BlockPayloadEditor
-          key={activeBlock.id}
+          key={editingClientBlockId ?? activeBlock.id}
+          positionKey={editingClientBlockId ?? activeBlock.id}
           weeksData={activeBlock.weeks}
           setWeeksData={setActiveBlockWeeks}
           exercises={exercises}
@@ -1945,17 +1971,19 @@ function EditorViewPreview({ view }: { view: EditorView }) {
   );
 }
 
-export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact, dayScheduleStatus, onFixCalendarIssue, blockIndex = 0, blockName = null }: { weeksData: any[]; setWeeksData: (wd: any[]) => void; exercises: any[]; compact?: boolean; dayScheduleStatus?: Map<string, ProgramDayScheduleStatus>; onFixCalendarIssue?: (dayId: string) => void; blockIndex?: number; blockName?: string | null }) {
+export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact, dayScheduleStatus, onFixCalendarIssue, blockIndex = 0, blockName = null, positionKey }: { positionKey?: string; weeksData: any[]; setWeeksData: (wd: any[]) => void; exercises: any[]; compact?: boolean; dayScheduleStatus?: Map<string, ProgramDayScheduleStatus>; onFixCalendarIssue?: (dayId: string) => void; blockIndex?: number; blockName?: string | null }) {
   // Persist the coach's editing position (active week, day + view) across
   // refreshes via localStorage so they return to exactly where they left off.
-  const POS_KEY = "pb.block-editor.pos:v1";
+  const GLOBAL_POS_KEY = "pb.block-editor.pos:v1";
+  const POS_KEY = positionKey ? `${GLOBAL_POS_KEY}:${positionKey}` : GLOBAL_POS_KEY;
   const readPos = (): { view: EditorView; activeIdx: number; dayIdx: number } => {
     // Day is where programming happens: a coach who has never picked a view starts there
     if (typeof window === "undefined") return { view: "day", activeIdx: 0, dayIdx: 0 };
     try {
       const raw = window.localStorage.getItem(POS_KEY);
-      if (!raw) return { view: "day", activeIdx: 0, dayIdx: 0 };
-      const p = JSON.parse(raw);
+      const global = JSON.parse(window.localStorage.getItem(GLOBAL_POS_KEY) ?? "{}");
+      const p = raw ? JSON.parse(raw) : { activeIdx: 0, dayIdx: 0 };
+      p.view = global.view ?? p.view;
       return {
         view: EDITOR_VIEWS.some((x) => x.v === p.view) ? p.view : "day",
         activeIdx: Number.isFinite(p.activeIdx) ? p.activeIdx : 0,
@@ -1973,7 +2001,7 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
   const view: EditorView = phone && viewPref === "sheet" ? "week" : viewPref;
   const writePos = (next: { view: EditorView; activeIdx: number; dayIdx: number }) => {
     if (typeof window === "undefined") return;
-    try { window.localStorage.setItem(POS_KEY, JSON.stringify(next)); } catch {}
+    try { window.localStorage.setItem(POS_KEY, JSON.stringify(next)); window.localStorage.setItem(GLOBAL_POS_KEY, JSON.stringify(next)); } catch {}
   };
   const setActiveIdx = (idx: number) => { _setActiveIdx(idx); writePos({ view: viewPref, activeIdx: idx, dayIdx }); };
   const setDayIdx = (idx: number) => { _setDayIdx(idx); writePos({ view: viewPref, activeIdx, dayIdx: idx }); };
@@ -2232,6 +2260,8 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
   // Week notes / phase: opened from the week's ⋯, edited in place.
   const [weekDetailsOpen, setWeekDetailsOpen] = useState(false);
   const weekNavSlot = useContext(WeekNavSlotContext);
+  const weekTabsRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => { revealBuilderTab(weekTabsRef.current); }, [activeIdx, weeksData.length, weekNavSlot]);
   const goWeek = (i: number) => {
     setActiveIdx(i);
     if (view === "block") {
@@ -2302,11 +2332,9 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
   const blockTint = thisBlock?.resolved.type ? colorClass(thisBlock.resolved.type) : null;
   const weekNav = (
     <div className="flex min-w-0 flex-1 items-center gap-1">
-      {!phone && (
-        // a narrow toolbar (a tablet, the library open): the views fold into one menu
-        <DropdownMenu>
+      <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button type="button" className="mr-1 hidden h-8 shrink-0 items-center gap-1.5 rounded-lg bg-primary/15 px-2.5 text-xs font-medium ring-1 ring-inset ring-primary/35 pointer-coarse:h-11 @max-[64rem]/tb:inline-flex" aria-label={`View: ${EDITOR_VIEWS.find((x) => x.v === view)?.label ?? ""}`} data-editor-view-menu>
+            <button type="button" className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-primary/15 px-2 text-xs font-medium ring-1 ring-inset ring-primary/35 pointer-coarse:h-10" aria-label={`View: ${EDITOR_VIEWS.find((x) => x.v === view)?.label ?? ""}`} data-editor-view-menu>
               <span aria-hidden="true" className="text-primary">{EDITOR_VIEWS.find((x) => x.v === view)?.icon}</span>
               {EDITOR_VIEWS.find((x) => x.v === view)?.label} <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
             </button>
@@ -2315,7 +2343,7 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
             <DropdownMenuLabel>Builder view</DropdownMenuLabel>
             <DropdownMenuRadioGroup value={view} onValueChange={(v) => setView(v as EditorView)}>
               {EDITOR_VIEWS.map(({ v, label, title, icon }, k) => (
-                <DropdownMenuRadioItem key={v} value={v} className="gap-2 py-2 pointer-coarse:min-h-11">
+                <DropdownMenuRadioItem key={v} value={v} disabled={phone && v === "sheet"} className="gap-2 py-2 pointer-coarse:min-h-11">
                   <span aria-hidden="true" className="shrink-0 text-muted-foreground">{icon}</span>
                   <span className="min-w-0 flex-1">{label}<span className="block text-xs text-muted-foreground">{title}</span></span>
                   <DropdownMenuShortcut>{k + 1}</DropdownMenuShortcut>
@@ -2324,59 +2352,8 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
-      )}
-      {!phone && (
-        <TooltipProvider delayDuration={500} skipDelayDuration={300}>
-        <div role="tablist" aria-label="View" className="mr-1 inline-flex shrink-0 items-center rounded-lg bg-muted p-0.5 @max-[64rem]/tb:hidden">
-          {EDITOR_VIEWS.map(({ v, label, title, icon }, k) => (
-            <Fragment key={v}>
-            {v === "sheet" && <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-border" />}
-            <Tooltip>
-            <TooltipTrigger asChild>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={view === v}
-              onClick={() => setView(v)}
-              className={cn(
-                "inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors pointer-coarse:h-11 focus-visible:outline-2 focus-visible:outline-primary",
-                view === v ? "bg-primary/15 text-foreground shadow-sm ring-1 ring-inset ring-primary/35" : "text-muted-foreground hover:text-foreground",
-              )}
-              aria-label={`${label}: ${title}`}
-              data-editor-view={v}
-            >
-              <span aria-hidden="true" className={cn(view === v && "text-primary")}>{icon}</span>{label}
-            </button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom" sideOffset={8} className="flex w-64 items-center gap-3 border border-border bg-popover p-3 text-popover-foreground shadow-lg" >
-              <EditorViewPreview view={v} />
-              <div className="min-w-0"><div className="font-semibold">{label} <span className="ml-1 font-normal text-muted-foreground">· {k + 1}</span></div><p className="mt-0.5 text-xs text-muted-foreground">{title}</p></div>
-            </TooltipContent>
-            </Tooltip>
-            </Fragment>
-          ))}
-        </div>
-        </TooltipProvider>
-      )}
-      <div
-        role="tablist"
-        aria-label="Weeks"
-        className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      <div ref={weekTabsRef} role="tablist" aria-label="Weeks" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto overscroll-x-contain"
       >
-        {thisBlock && overview && overview.blocks.length > 1 ? (
-          <span
-            className="flex max-w-[11rem] shrink-0 items-center gap-1.5 px-1 text-xs text-muted-foreground max-md:hidden @max-[56rem]/tb:hidden"
-            title={`${thisBlock.name}${thisBlock.resolved.type ? ` · ${thisBlock.resolved.type.name}` : ""}`}
-            data-week-nav-block
-          >
-            <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", blockTint ? blockTint.dot : "border border-dashed border-muted-foreground/60")} />
-            <span className="truncate font-medium text-foreground">{thisBlock.name}</span>
-            <span aria-hidden>·</span>
-            <span className="shrink-0">Week</span>
-          </span>
-        ) : (
-          <span className="shrink-0 px-1 text-xs text-muted-foreground max-md:hidden @max-[56rem]/tb:hidden">Week</span>
-        )}
         {weeksData.map((w: any, i: number) => (
           <button
             key={i}
@@ -2390,16 +2367,17 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
             className={cn(
               "relative shrink-0 rounded-lg px-2 text-sm font-semibold tabular-nums transition-colors",
               phone ? "h-10 min-w-10" : "h-8 min-w-8",
-              activeIdx === i ? "bg-primary/15 text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+              activeIdx === i ? "bg-primary/15 text-foreground ring-1 ring-inset ring-primary/35" : "text-muted-foreground hover:bg-muted hover:text-foreground",
             )}
           >
             {w.week_index}
-            {/* the week on screen carries its block's colour underneath */}
-            {activeIdx === i && blockTint && (
+            {/* Client blocks already carry their phase colour in the switcher. */}
+            {activeIdx === i && blockTint && !ctxClientId && (
               <span aria-hidden className={cn("absolute inset-x-2 bottom-0.5 h-[2px] rounded-full", blockTint.bar)} />
             )}
           </button>
         ))}
+      </div>
         <button
           type="button"
           onClick={addWeek}
@@ -2409,7 +2387,7 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
         >
           <Plus className="h-4 w-4" />
         </button>
-      </div>
+      {weeksData[activeIdx] && view !== "program" && <DayAddControl key={`${positionKey ?? blockIndex}:${activeIdx}`} week={weeksData[activeIdx]} blockId={ctxBlockId} setWeek={(w) => setWeekAt(activeIdx, w)} />}
     </div>
   );
   const fmtWeekLine = (i: number) => {
@@ -2553,7 +2531,8 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
                 onCopyDayToFuture={(di) => copyDayToFuture(activeIdx, di)}
                 compact={compact}
                 layout="grid"
-                dayKeyPrefix={`wk${aw.week_index ?? activeIdx}`}
+                 hideAddDay
+                 dayKeyPrefix={`wk${aw.week_index ?? activeIdx}`}
                 blockId={ctxBlockId}
                 blockStartDate={null}
                 blockEndDate={null}
@@ -2608,6 +2587,7 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
                     onCopyDayToFuture={(di) => copyDayToFuture(wi, di)}
                     compact={compact}
                     hideVolumeSummary={!advWeeks[wi]}
+                    hideAddDay
                     dayKeyPrefix={`wk${w.week_index ?? wi}`}
                     blockId={ctxBlockId}
                     blockStartDate={null}
@@ -2638,30 +2618,7 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
           </div>
         </div>
       )}
-      {phone && (
-        <>
-          <div aria-hidden className="h-[calc(64px+env(safe-area-inset-bottom))]" />
-          <nav className="phone-column fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background px-2 pb-[env(safe-area-inset-bottom)]" aria-label="View" data-builder-viewbar>
-            <div role="tablist" className="grid h-[56px] grid-cols-4">
-              {EDITOR_VIEWS.filter((x) => x.v !== "sheet").map(({ v, label, icon, title }) => (
-                <button
-                  key={v}
-                  type="button"
-                  role="tab"
-                  aria-selected={view === v}
-                  onClick={() => { feedback("tap"); setView(v); }}
-                  className={cn("flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] font-medium transition-colors active:bg-muted focus-visible:outline-2 focus-visible:outline-primary", view === v ? "text-foreground" : "text-muted-foreground")}
-                  aria-label={`${label}: ${title}`}
-                  data-editor-view={v}
-                >
-                  <span className={cn("flex h-7 w-11 items-center justify-center rounded-full transition-colors [&_svg]:h-[18px] [&_svg]:w-[18px]", view === v && "bg-primary/15 text-primary")}>{icon}</span>
-                  {label}
-                </button>
-              ))}
-            </div>
-          </nav>
-        </>
-      )}
+      
     </div>
   );
 }
@@ -2828,7 +2785,31 @@ function DayFocus({ weeksData, weekIdx, dayIdx, onGo, setWeek, exercises, compac
   );
 }
 
-function WeekEditor({ week, setWeek, exercises, onCopyDayToFuture, hideVolumeSummary, compact, dayKeyPrefix, blockId, blockStartDate, blockEndDate, onExtraDayAdded, dayScheduleStatus, onFixCalendarIssue, layout = "stack", onlyDay }: { week: any; setWeek: (w: any) => void; exercises: any[]; onCopyDayToFuture?: (dayIdx: number) => void; hideHeader?: boolean; hideVolumeSummary?: boolean; compact?: boolean; dayKeyPrefix?: string; blockId?: string | null; blockStartDate?: string | null; blockEndDate?: string | null; onExtraDayAdded?: () => void; dayScheduleStatus?: Map<string, ProgramDayScheduleStatus>; onFixCalendarIssue?: (dayId: string) => void; layout?: "stack" | "grid";
+// Both actions target the selected week and retain the existing editor save/undo flow.
+function DayAddControl({ week, setWeek, blockId }: { week: any; setWeek: (w: any) => void; blockId?: string | null }) {
+  const [datedOpen, setDatedOpen] = useState(false);
+  const days = week.days ?? [];
+  const append = (fields: Record<string, any> = {}) => {
+    const nextIdx = (days[days.length - 1]?.day_index ?? 0) + 1;
+    setWeek({ ...week, days: [...days, { day_index: nextIdx, title: "", subtitle: "", rows: [], ...fields }] });
+  };
+  const buttonClass = "h-8 shrink-0 gap-1 px-2 text-xs text-primary pointer-coarse:h-10";
+  const label = <><Plus className="h-4 w-4" /><span className="max-md:hidden">Add day</span><span className="md:hidden">Day</span></>;
+  if (!blockId) return <Button size="sm" variant="ghost" className={buttonClass} onClick={() => append()} aria-label="Add day">{label}</Button>;
+  return <>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild><Button size="sm" variant="ghost" className={buttonClass} aria-label="Add day">{label}<ChevronDown className="h-3 w-3" /></Button></DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-60">
+        <DropdownMenuLabel>Week {week.week_index}</DropdownMenuLabel>
+        <DropdownMenuItem onSelect={() => append()}><span>Blank workout<span className="block text-xs text-muted-foreground">Add to this week</span></span></DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => setDatedOpen(true)}><span>Dated workout<span className="block text-xs text-muted-foreground">Choose a calendar date and day type</span></span></DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+    <AddExtraDayDialog weekId={week._dbId ?? ""} blockId={blockId} existingDayCount={days.length} open={datedOpen} onOpenChange={setDatedOpen} onDraftAdd={(fields) => append(fields)} />
+  </>;
+}
+
+function WeekEditor({ week, setWeek, exercises, onCopyDayToFuture, hideVolumeSummary, compact, dayKeyPrefix, blockId, dayScheduleStatus, onFixCalendarIssue, layout = "stack", onlyDay, hideAddDay }: { hideAddDay?: boolean; week: any; setWeek: (w: any) => void; exercises: any[]; onCopyDayToFuture?: (dayIdx: number) => void; hideHeader?: boolean; hideVolumeSummary?: boolean; compact?: boolean; dayKeyPrefix?: string; blockId?: string | null; blockStartDate?: string | null; blockEndDate?: string | null; onExtraDayAdded?: () => void; dayScheduleStatus?: Map<string, ProgramDayScheduleStatus>; onFixCalendarIssue?: (dayId: string) => void; layout?: "stack" | "grid";
   /** The Day view: only this day of the week, with nothing of the week around it. */
   onlyDay?: number }) {
   const days = week.days || [];
@@ -2838,17 +2819,29 @@ function WeekEditor({ week, setWeek, exercises, onCopyDayToFuture, hideVolumeSum
   const clip = useClip();
   // Days that show their Focus line even before one is typed.
   const [dayOpts, setDayOpts] = useState<Record<number, boolean>>({});
+  const dayColumnsRef = useRef<HTMLDivElement | null>(null);
+  // Equalize natural header content only in the side-by-side canvas.
+  // Observe the inner content rather than the equal-height shell.
+  useLayoutEffect(() => {
+    const columns = dayColumnsRef.current;
+    if (!columns || layout !== "grid") return;
+    const headers = Array.from(columns.querySelectorAll<HTMLElement>("[data-builder-day-header-content]"));
+    const sync = () => {
+      const height = Math.max(0, ...headers.map((header) => header.offsetHeight));
+      columns.style.setProperty("--pb-day-header-height", height + "px");
+    };
+    sync();
+    const observer = new ResizeObserver(sync);
+    headers.forEach((header) => observer.observe(header));
+    return () => {
+      observer.disconnect();
+      columns.style.removeProperty("--pb-day-header-height");
+    };
+  }, [layout, days.length, onlyDay]);
   const setDayAt = (i: number, next: any) => {
     const copy = [...days];
     copy[i] = next;
     setWeek({ ...week, days: copy });
-  };
-  const addDay = () => {
-    const nextIdx = (days[days.length - 1]?.day_index ?? 0) + 1;
-    // Do not seed `title` with a generated "Day N" string — the label is
-    // derived from position at render time. Keep `title` NULL and let the
-    // coach fill in an optional workout `subtitle` (e.g. "Final Heavy").
-    setWeek({ ...week, days: [...days, { day_index: nextIdx, title: "", subtitle: "", rows: [] }] });
   };
   const dupDay = (i: number) => {
     const copy = JSON.parse(JSON.stringify(days[i]));
@@ -2892,6 +2885,7 @@ function WeekEditor({ week, setWeek, exercises, onCopyDayToFuture, hideVolumeSum
   };
   return (
     <div className={cn("space-y-3", layout === "grid" && "@container")}>
+      {!hideAddDay && onlyDay == null && <div className="flex justify-end"><DayAddControl week={week} setWeek={setWeek} blockId={blockId} /></div>}
       {!hideVolumeSummary && onlyDay == null && <WeeklyVolumeSummary week={week} exercises={exercises as any} weekIndex={week?.week_index} />}
       {onlyDay == null && <WeekPriorityWarnings week={week} exercises={exercises as any} />}
       {days.length === 0 && onlyDay == null && (
@@ -2899,7 +2893,9 @@ function WeekEditor({ week, setWeek, exercises, onCopyDayToFuture, hideVolumeSum
           No days in this week yet.
         </p>
       )}
-      <div className={cn("grid gap-3", layout === "grid" && "@4xl:grid-cols-[repeat(2,minmax(0,28rem))] @[96rem]:grid-cols-[repeat(3,minmax(0,28rem))]", compact && "gap-2")}>
+      {/* Week view is a single horizontal canvas when two readable cards fit.
+          Size against the workspace (including open side panels), not the viewport. */}
+      <div ref={dayColumnsRef} className={cn("grid min-w-0 gap-3", layout === "grid" && "@[44rem]:flex @[44rem]:items-start @[44rem]:overflow-x-auto @[44rem]:pb-2", compact && "gap-2")}>
       {days.map((d: any, i: number) => {
         if (onlyDay != null && i !== onlyDay) return null;
         const dayMinutes = estimateDayMinutes(rowsWithNames(d.rows || [], (id) => exNameById.get(id)));
@@ -2918,9 +2914,11 @@ function WeekEditor({ week, setWeek, exercises, onCopyDayToFuture, hideVolumeSum
           key={i}
           data-builder-day
           aria-label={`${dayLabel}${dayName ? `: ${dayName}` : ""}`}
-          className={cn("min-w-0 self-start rounded-2xl border border-border bg-card", compact && "rounded-xl")}
+          className={cn("min-w-0 self-start rounded-2xl border border-border bg-card", layout === "grid" && "@[44rem]:min-w-[20rem] @[44rem]:max-w-[28rem] @[44rem]:flex-[1_0_20rem]", compact && "rounded-xl")}
         >
-          <div className={cn("flex items-start gap-1 pb-1", compact ? "px-2.5 pt-2" : "px-3 pt-2.5")}>
+          <div className={cn(layout === "grid" && "@[44rem]:min-h-[var(--pb-day-header-height,0px)]")}>
+           <div data-builder-day-header-content className="flow-root">
+           <div className={cn("flex items-start gap-1 pb-1", compact ? "px-2.5 pt-2" : "px-3 pt-2.5")}>
             <div className="min-w-0 flex-1">
               {/* One quiet line: which day, when, how it stands, how long. */}
               <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
@@ -3047,28 +3045,13 @@ function WeekEditor({ week, setWeek, exercises, onCopyDayToFuture, hideVolumeSum
               Not on the calendar yet. Set a date so it shows up for them.
             </p>
           )}
-          <DayEditor day={d} setDay={(nd) => setDayAt(i, nd)} exercises={exercises} compact={compact} dayKey={dKey} purposeLabels={purposeLabelsByDay[i]} />
+          </div>
+           </div>
+           <DayEditor day={d} setDay={(nd) => setDayAt(i, nd)} exercises={exercises} compact={compact} dayKey={dKey} purposeLabels={purposeLabelsByDay[i]} />
         </section>
       )})}
       </div>
-      {onlyDay == null && (
-      <div className="flex flex-wrap gap-2">
-        <Button variant="outline" className="h-11 flex-1 border-dashed text-muted-foreground md:h-10" onClick={addDay}>
-          <Plus className="mr-1.5 h-4 w-4" /> Add day
-        </Button>
-        {blockId && week._dbId && (
-          <AddExtraDayDialog
-            weekId={week._dbId}
-            blockId={blockId}
-            existingDayCount={days.length}
-            blockStartDate={blockStartDate}
-            blockEndDate={blockEndDate}
-            onAdded={onExtraDayAdded}
-            triggerClassName="h-11 flex-1 md:h-10"
-          />
-        )}
-      </div>
-      )}
+      
     </div>
   );
 }
@@ -3393,13 +3376,15 @@ function DayEditor({ day, setDay, exercises, compact, dayKey, purposeLabels: wee
             return (
             <Fragment key={unitIds[ui]}>
               {!phone && ui > 0 && (
+              <div className="relative z-10 h-0">
               <InlineAddExerciseButton
                 exercises={exercises}
                 onPick={(exId: string) => insertExercise(exId, ui)}
                 label="Insert exercise here"
               />
+              </div>
               )}
-              <SortableUnit id={unitIds[ui]} flash={fresh?.key === unitIds[ui]} className="border-t border-border/70">
+              <SortableUnit id={unitIds[ui]} flash={fresh?.key === unitIds[ui]}>
                 {(handle: GripHandle) => rows.slice(u.start, u.end).map((r: any, k: number) => {
                   const i = u.start + k;
                   const followOn = k > 0;
@@ -3694,7 +3679,7 @@ function InlineAddExercisePopover({
           }}
           data-add-exercise={prominent ? "" : undefined}
           className={prominent ? cn(ADD_EXERCISE_ROW, dropActive && "bg-primary/10 text-foreground") : cn(
-            "group/insert relative -my-1.5 flex w-full items-center justify-center transition-all",
+            "group/insert absolute inset-x-0 top-0 -translate-y-1/2 flex w-full items-center justify-center transition-all",
             dropActive ? "h-10 opacity-100" : pbDragging === "exercise" ? "h-6 opacity-100" : "h-3 opacity-0 hover:opacity-100 focus:opacity-100",
           )}
         >
@@ -4020,6 +4005,26 @@ function RowEditor({ row, setRow, onDelete, deleteLabel, onDuplicate, onAddBacko
   const [blocksOpen, setBlocksOpen] = useState(false);
   const iconBtn = phone ? "h-10 w-10" : "h-8 w-8";
   const openCard = () => { cancelCollapse(); setCollapsed(false); };
+  const closeCard = () => {
+    // Flush the active field's blur commit before unmounting its editor.
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && rootRef.current?.contains(active)) active.blur();
+    cancelCollapse();
+    setCollapsed(true);
+  };
+  const toggleCard = () => { if (collapsed) openCard(); else closeCard(); };
+  const pointerStart = useRef<{ x: number; y: number } | null>(null);
+  const isCardControl = (target: EventTarget | null) =>
+    !(target instanceof Element) || inFloatingLayer(target) || onGrip(target) ||
+    !!target.closest('button, input, textarea, select, option, label, a, [contenteditable], [role="button"], [role="checkbox"], [role="switch"], [role="slider"], [role="combobox"], [role="spinbutton"], [role="radio"], [role="tab"], [role="link"], [tabindex]:not([data-pb-row])');
+  const isCardTap = (event: React.MouseEvent) => {
+    if (event.defaultPrevented) return false;
+    const start = pointerStart.current;
+    if (event.detail !== 0 && start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) return false;
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed && rootRef.current?.contains(selection.anchorNode)) return false;
+    return true;
+  };
   // Swap keeps every input (sets / reps / rpe / rir / load / rest / tempo /
   // notes…) and replaces only the exercise.
   const pickExercise = (ex: any) => {
@@ -4223,34 +4228,46 @@ function RowEditor({ row, setRow, onDelete, deleteLabel, onDuplicate, onAddBacko
   );
 
   const nameBlock = (
-    <div className="min-w-0 flex-1">
-      <div className={cn("flex items-start gap-1.5", phone ? "text-[15px]" : "text-sm")}>
+    <button type="button"
+      className="block w-full min-w-0 cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      aria-expanded={!collapsed}
+      aria-label={(collapsed ? "Open " : "Close ") + (followTitle || exName || "exercise")}
+      title={followTitle || exName || "No exercise yet"}
+      onClick={(e) => { if (isCardTap(e)) toggleCard(); }}
+    >
+      <span className={cn("flex items-start gap-1.5", phone ? "text-[15px]" : "text-sm")}>
         {followTitle ? (
-          <span className="min-w-0 font-semibold leading-snug" data-backoff-title>{followTitle}</span>
+          <span className="min-w-0 truncate font-semibold leading-snug" data-backoff-title>{followTitle}</span>
         ) : (
-        <span className={cn("min-w-0 leading-snug [overflow-wrap:anywhere] line-clamp-2", isMainRole(role) ? "font-semibold text-foreground" : role === "warmup" || role === "cardio" ? "font-medium text-foreground/85" : "font-semibold", isMainRole(role) && !phone && "text-[15px]")} data-row-name>
+        <span className={cn("min-w-0 leading-snug", collapsed ? "truncate" : "[overflow-wrap:anywhere] line-clamp-2", isMainRole(role) ? "font-semibold text-foreground" : role === "warmup" || role === "cardio" ? "font-medium text-foreground/85" : "font-semibold", isMainRole(role) && !phone && "text-[15px]")} data-row-name>
           {exName || <span className="font-normal italic text-muted-foreground">No exercise yet</span>}
         </span>
         )}
         {missingVideo && (
           <VideoOff className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" aria-label="No demo video on this exercise" />
         )}
-      </div>
-    </div>
+      </span>
+    </button>
   );
 
   return (
     <div
       ref={rootRef}
       data-pb-row
+      data-row-state={collapsed ? "collapsed" : "expanded"}
       data-pb-flash={flash ? "new" : undefined}
       data-backoff-row={followTitle ? "" : undefined}
       // a row's ⋯ is its own: opening it or picking from it never opens the
       // card (React events bubble out of the menu's portal)
       // (and nothing in a layer it opened, like the exercise picker, opens it)
       // (and the drag handle only ever drags: a tap or a hold never opens the card)
-      onClickCapture={(e) => { if (collapsed && !inFloatingLayer(e.target) && !onGrip(e.target)) openCard(); }}
-      onFocusCapture={(e) => { if (inFloatingLayer(e.target) || onGrip(e.target)) return; openCard(); }}
+      onPointerDownCapture={(e) => { pointerStart.current = { x: e.clientX, y: e.clientY }; }}
+      onPointerCancel={() => { pointerStart.current = null; }}
+      onClick={(e) => {
+        if (!e.currentTarget.contains(e.target as Node) || isCardControl(e.target) || !isCardTap(e)) return;
+        toggleCard();
+      }}
+      onFocusCapture={(e) => { if (!inFloatingLayer(e.target) && !onGrip(e.target)) cancelCollapse(); }}
       onBlurCapture={(e) => {
         if (inFloatingLayer(e.relatedTarget)) return;
         if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) scheduleCollapse();
@@ -4274,15 +4291,15 @@ function RowEditor({ row, setRow, onDelete, deleteLabel, onDuplicate, onAddBacko
         if (e.key === "Escape" && !collapsed) {
           // the card takes this Escape: Focus mode stays on (builder-focus.tsx skips a handled key)
           e.preventDefault();
-          (document.activeElement as HTMLElement | null)?.blur?.();
-          setCollapsed(true);
+          if (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]")) return;
+          closeCard();
         }
       }}
       className={cn(
-        "group/row @container/row relative transition-colors",
+        "group/row @container/row relative border-t border-border/70 cursor-pointer transition-colors",
         collapsed
-          ? cn("cursor-pointer hover:bg-muted/40", compact ? "py-2 pl-2 pr-2" : "py-2.5 pl-2 pr-2")
-          : cn("bg-muted/40", phone ? "space-y-3 py-3 pl-2 pr-2" : "space-y-2.5 py-3 pl-2 pr-2"),
+          ? cn("box-border overflow-hidden hover:bg-muted/40 px-2", phone ? "h-24 py-2.5" : "h-[88px] py-2")
+          : cn("bg-muted/40 [&_input]:cursor-text [&_textarea]:cursor-text", phone ? "space-y-3 py-3 pl-2 pr-2" : "space-y-2.5 py-3 pl-2 pr-2"),
       )}
       title={collapsed ? "Click to edit" : undefined}
       data-row-role={role}
@@ -4298,29 +4315,28 @@ function RowEditor({ row, setRow, onDelete, deleteLabel, onDuplicate, onAddBacko
             <div className="min-w-0 flex-1">
               {nameBlock}
               {/* a narrow card: the prescription in one line */}
-              <div className={cn("mt-0.5 leading-snug text-muted-foreground @2xl/row:hidden", phone ? "text-[13px]" : "text-xs")} data-row-summary>
+              <div className={cn("mt-0.5 truncate leading-snug text-muted-foreground @2xl/row:hidden", phone ? "text-[13px]" : "text-xs")} data-row-summary title={[...summaryParts, restSummary].join(" · ")}>
                 {summaryParts.length > 0 ? summaryParts.join(" · ") : <span className="italic">No sets or reps yet</span>}
                 <span className="opacity-60"> · </span>
                 <span className="whitespace-nowrap">{restSummary}</span>
               </div>
-              {(showLabel || partner || noteText) && (
-                <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                  {showLabel && <span data-purpose-label>{purposeLabelText(purposeLabel)}</span>}
+              {(showLabel || partner) && (
+                <div className="mt-0.5 flex min-w-0 items-center gap-x-2 text-xs leading-snug text-muted-foreground">
+                  {showLabel && <span className="min-w-0 truncate" data-purpose-label title={purposeLabelText(purposeLabel)}>{purposeLabelText(purposeLabel)}</span>}
                   {partner && (
-                    <span className="inline-flex items-center gap-1 font-medium text-foreground" data-row-superset title={`Superset with ${partner}: one set of each, then rest`}>
-                      <Link2 className="h-3.5 w-3.5" /> Superset with {partner}
-                    </span>
-                  )}
-                  {noteText && (
-                    <span className="inline-flex min-w-0 max-w-full items-center gap-1" data-row-note title={noteText}>
-                      <StickyNote className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">{noteText}</span>
+                    <span className="inline-flex min-w-0 items-center gap-1 font-medium text-foreground" data-row-superset title={"Superset with " + partner + ": one set of each, then rest"}>
+                      <Link2 className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">Superset with {partner}</span>
                     </span>
                   )}
                 </div>
               )}
-              {missing.length > 0 && (row.exercise_id || row.exercise_name_override) && (
-                <div className="mt-0.5 text-xs font-medium text-warning" data-row-missing>Needs {missing.join(", ")}</div>
-              )}
+              {missing.length > 0 ? (
+                <div className="mt-0.5 truncate text-xs font-medium leading-snug text-warning" data-row-missing title={"Needs " + missing.join(", ")}>Needs {missing.join(", ")}</div>
+              ) : noteText ? (
+                <div className="mt-0.5 flex min-w-0 items-center gap-1 text-xs leading-snug text-muted-foreground" data-row-note title={noteText}>
+                  <StickyNote className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">{noteText}</span>
+                </div>
+              ) : null}
             </div>
             {/* a wide card: the same prescription lined up in columns */}
             <div className="hidden shrink-0 grid-cols-[6rem_minmax(0,9rem)_5.5rem_4.5rem] items-baseline gap-2 pt-px text-sm tabular-nums @2xl/row:grid" data-row-columns>
@@ -4759,16 +4775,6 @@ function RowEditor({ row, setRow, onDelete, deleteLabel, onDuplicate, onAddBacko
           </div>
         )}
       </div>
-      {phone && meetsMinimum && (
-        // a phone has no "click away" to fold the card back into its row
-        <Button
-          variant="secondary"
-          className="h-11 w-full"
-          onClick={() => { (document.activeElement as HTMLElement | null)?.blur?.(); cancelCollapse(); setCollapsed(true); }}
-        >
-          Done
-        </Button>
-      )}
       </>
       )}
       {maxEditor && (

@@ -5,7 +5,7 @@
  */
 import {
   currentBlock, upcomingBlocks, draftBlocks, historyBlocks, findOverlaps, daysBetween,
-  blockGap, blockCoverEnd, blockCoverStart,
+  blockGap, blockCoverEnd, blockCoverStart, savedBlockDateOverride,
   type ScheduleBlock,
 } from "@/lib/block-schedule-model";
 import type { UnscheduledWorkout } from "@/lib/use-client-training-schedule";
@@ -93,7 +93,7 @@ export function trainingAlerts(input: {
   }
   if (current && next) {
     // what each block covers (its weeks or its workouts), counting only days they train on
-    const gap = blockGap(blockCoverEnd(current), blockCoverStart(next), input.trainingDays);
+    const gap = blockGap(blockCoverEnd(current), blockCoverStart(next), input.trainingDays, savedBlockDateOverride(next).breakBefore);
     if (gap.days > 0) out.push({ kind: "gap", days: gap.days, suggestedStart: gap.suggestedStart });
   }
   const overlap = findOverlaps(input.blocks)[0];

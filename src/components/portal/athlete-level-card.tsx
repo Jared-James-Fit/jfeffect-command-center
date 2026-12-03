@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { NameMarks } from "@/components/name-marks";
 import { format } from "date-fns";
 import { ArrowLeft, ChevronDown, ChevronRight, Scale } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -16,7 +15,7 @@ import { formatWeightLifted } from "@/lib/weight-lifted";
 import { useWeightUnit } from "@/lib/use-weight-unit";
 import { isFinalWeek, leagueToday } from "@/lib/league-boost";
 import { BoostHero, MonthBreakdown, RowBoost, ThreatBanner } from "@/components/portal/league-boost";
-import { CoachTag } from "@/components/portal/coach-tag";
+import { VerifiedBadge } from "@/components/verified-badge";
 import { CoachFocus, PointsBar, PointsLegend, VsCard } from "@/components/portal/league-insights";
 import { inRecapWindow, monthName, previousLeagueMonth } from "@/lib/league-recap";
 import { LeagueRecapButton } from "@/components/portal/league-recap";
@@ -303,7 +302,7 @@ function BoardRow({ row: r, finalWeek, move, onOpen }: { row: Row; finalWeek: bo
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-1.5">
           <span className={cn("truncate text-[14px]", r.is_me ? "font-semibold" : "font-medium")}>{r.is_me ? "You" : r.display_name}</span>
-          {r.is_coach ? <CoachTag /> : <NameMarks userId={r.client_id} size={13} />}
+          {r.is_coach && <VerifiedBadge />}
         </span>
         {finalWeek && <RowBoost row={r} />}
       </span>
@@ -461,7 +460,7 @@ function CompareView({ clientId, myStats, myBadgeCount, me, them, live, onBack }
           <div className="flex items-center gap-3">
             <RankAvatar row={{ display_name: p.display_name, avatar_url: p.avatar_url }} size="h-14 w-14" />
             <div className="min-w-0">
-              <div className="flex min-w-0 items-center gap-1.5"><span className="truncate text-lg font-semibold">{isMe ? "You" : p.display_name}</span>{p.is_coach && <CoachTag />}</div>
+              <div className="flex min-w-0 items-center gap-1.5"><span className="truncate text-lg font-semibold">{isMe ? "You" : p.display_name}</span>{p.is_coach && <VerifiedBadge />}</div>
               <div className="mt-0.5 text-[12px] font-semibold text-muted-foreground">{rankLine ?? `${publicBadges.length} milestones`}</div>
             </div>
           </div>
@@ -524,7 +523,7 @@ function FinalStandings({ audience, onOpenAthlete }: { audience: RankingsAudienc
                   <span className="w-7 shrink-0 text-center font-medium text-muted-foreground">{MEDALS[Number(r.rank) - 1] ?? `#${r.rank}`}</span>
                   <RankAvatar row={r} size="h-9 w-9" />
                   <span className="min-w-0 flex-1">
-                    <span className="flex min-w-0 items-center gap-1.5"><span className="truncate font-semibold">{r.is_me ? "You" : r.display_name}</span>{r.is_coach && <CoachTag />}</span>
+                    <span className="flex min-w-0 items-center gap-1.5"><span className="truncate font-semibold">{r.is_me ? "You" : r.display_name}</span>{r.is_coach && <VerifiedBadge />}</span>
                     <span className="block text-[11px] text-muted-foreground">{plural(r.workouts_completed, "workout")}</span>
                     <PointsBar row={r} max={top} className="mt-1.5" />
                   </span>

@@ -55,6 +55,8 @@ export const notifyAppEventFn = createServerFn({ method: "POST" })
 
     let clientId: string | null = null;
     let sourceId = data.id;
+    /** Already told about the same thing another way (a meeting's coach), so not twice. */
+    let exclude: string[] = [];
 
     switch (data.event) {
       case "form_submitted": {
@@ -70,6 +72,13 @@ export const notifyAppEventFn = createServerFn({ method: "POST" })
           await syncCompetitionProfile(db, data.id);
         }
         if (s.form_id === NUTRITION_REQUEST_FORM_ID) {
+          // a meeting that asked for it shows the answers; "Nutrition update from" already tells the coach
+          try {
+            const { notifyMeetingFormAnswered } = await import("@/lib/coaching-sessions/forms.ops.server");
+            await notifyMeetingFormAnswered(db, data.id, { actorUserId: userId, push: false });
+          } catch (e) {
+            console.warn("[meeting forms] couldn't settle", e);
+          }
           await notifyAppEvent(sb, "nutrition_submitted", { clientId: s.client_id, sourceId: data.id, actorUserId: userId });
           // One automatic plan per client a day: a phone can send any number of
           // submissions, and each plan is a top-tier AI run. A second one the
@@ -93,6 +102,14 @@ export const notifyAppEventFn = createServerFn({ method: "POST" })
           await recordCompetitionPlan(db, data.id);
         } catch (e) {
           console.error("[competition plan] couldn't record", e);
+        }
+        // A form a meeting asked for: its coach hears it from the meeting (once per link, opening it),
+        // and the generic "Form from" push leaves them out so nobody is told twice.
+        try {
+          const { notifyMeetingFormAnswered } = await import("@/lib/coaching-sessions/forms.ops.server");
+          exclude = (await notifyMeetingFormAnswered(db, data.id, { actorUserId: userId })).notified;
+        } catch (e) {
+          console.warn("[meeting forms] couldn't notify", e);
         }
         clientId = s.client_id;
         break;
@@ -166,7 +183,7 @@ export const notifyAppEventFn = createServerFn({ method: "POST" })
       }
     }
     if (!clientId) return { skipped: true };
-    return notifyAppEvent(sb, data.event, { clientId, sourceId, actorUserId: userId });
+    return notifyAppEvent(sb, data.event, { clientId, sourceId, actorUserId: userId, exclude });
   });
 
 /** Fire-and-forget helper for client code — a push must never block the UI. */

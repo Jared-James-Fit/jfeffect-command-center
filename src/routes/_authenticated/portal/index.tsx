@@ -19,7 +19,6 @@ import { WearablesCard } from "@/components/portal/wearables-card";
 import { SessionsCard } from "@/components/portal/sessions-card";
 import { IncludedCallsCard } from "@/components/portal/included-calls-card";
 import { SetupChecklistBanner } from "@/components/portal/setup-checklist-banner";
-import { AiConsentHomeCard } from "@/components/ai-consent/ai-consent";
 import { AgreementDashboardCard } from "@/components/coaching-agreement/agreement-dashboard-card";
 import { HeadshotTaskCard } from "@/components/headshots/headshot-ui";
 import { LevelCelebrations } from "@/components/portal/athlete-level-card";
@@ -204,12 +203,6 @@ function PortalHome() {
                   </SectionErrorBoundary>
                 }
               />
-            </SectionErrorBoundary>
-          )}
-
-          {client?.id && !viewingAsClient && (coaching || isSelfServe) && (
-            <SectionErrorBoundary label="AI privacy preference">
-              <AiConsentHomeCard />
             </SectionErrorBoundary>
           )}
 

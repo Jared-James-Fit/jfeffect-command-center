@@ -136,7 +136,7 @@ async function athleteBrief(admin: Db, clientId: string): Promise<{ text: string
   // the one strength read in words (never a number of the brief's own); a read that fails never stops a turn
   const strengthRead = await fetchStrengthIntel(admin, clientId).catch(() => null);
   const strength = strengthRead ? strengthText(strengthRead, intel.ctx.unit, rec.maxes as any[]) || null : null;
-  const b = buildBrief(intel, { setup, edited: [], conflicts, redistribution: null, budgetChars: BRIEF_CHARS, exclude: ["setup", "requirements"], strength });
+  const b = buildBrief(intel, { setup, edited: [], conflicts, redistribution: null, budgetChars: BRIEF_CHARS, compactPreviousLog: true, exclude: ["setup", "requirements"], strength });
   const flags = conflicts.length ? `\n\n## Things the data flags\n${conflicts.map((c: any) => `- [${c.severity}] ${c.title}. ${c.detail}`).join("\n")}` : "";
   const text = `${b.text}${flags}\n\n## What the data recommends for their training (a reference, not a requirement)\n${setupText(setup)}`;
   const maxLifts = intel.history.lifts.filter((l: any) => l.maxOnFileKg != null).map((l: any) => String(l.lift).toLowerCase());
@@ -270,6 +270,40 @@ export async function runProgramAiEdit(admin: Db, editId: string | null): Promis
         otherPlans = await otherPlansForTraining(admin, athleteId);
       } catch {
         otherPlans = null;
+      }
+    }
+
+    // Use the existing structured pain history and applied edits as the evidence
+    // for a targeted fatigue intervention and its later reassessment. Do not send
+    // this extra context to an AI when the athlete has opted out.
+    if (!internal && edit.target_kind === "client" && athleteId) {
+      try {
+        const { loadPainEntries, loadPainSessions, todayIn } = await import("@/lib/pain/load");
+        const { buildPainHistory } = await import("@/lib/pain/history");
+        const { painHistoryForAi } = await import("@/lib/pain/ai");
+        const { programEditChanges } = await import("@/lib/plan-changes");
+        const { adaptiveTrainingEvidence } = await import("./adaptive-training");
+        const { data: athlete } = await admin.from("clients").select("timezone").eq("id", athleteId).maybeSingle();
+        const tz = athlete?.timezone ?? null;
+        const today = todayIn(tz);
+        const byClient = await loadPainEntries(admin, [athleteId], { tz: new Map([[athleteId, tz]]) });
+        const entries = byClient.get(athleteId) ?? [];
+        if (entries.length) {
+          const [sessions, appliedEdits] = await Promise.all([
+            loadPainSessions(admin, athleteId, tz).catch(() => []),
+            admin.from("program_ai_edits").select("applied_at, applied_changes, result")
+              .eq("client_id", athleteId).eq("status", "applied").not("applied_at", "is", null)
+              .gte("applied_at", new Date(Date.now() - 90 * 86_400_000).toISOString())
+              .order("applied_at", { ascending: false }).limit(12),
+          ]);
+          const history = buildPainHistory(entries, today);
+          const changes = (appliedEdits.data ?? []).flatMap((e: any) =>
+            programEditChanges(e.result, e.applied_changes, String(e.applied_at).slice(0, 10)));
+          const response = adaptiveTrainingEvidence(history, sessions, changes);
+          otherPlans = [otherPlans, painHistoryForAi(history, { sessions }), response].filter(Boolean).join("\n\n");
+        }
+      } catch {
+        // Optional evidence only: a missing read is not evidence of recovery.
       }
     }
 

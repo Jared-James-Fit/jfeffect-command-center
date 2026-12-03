@@ -696,7 +696,21 @@ export const undoCleoChange = createServerFn({ method: "POST" })
     return undoChange(await cleoActor(context), data.versionId);
   });
 
-const CleoActionInput = z.object({ id: z.string().uuid(), decision: z.enum(["confirm", "cancel", "approve", "decline"]) });
+/** Undo a finished card: a program change through its restore point, anything else through what the card did. */
+export const undoCleoAction = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) => z.object({ id: z.string().uuid() }).parse(d))
+  .handler(async ({ data, context }) => {
+    const { undoAction } = await import("@/lib/cleo-actions.server");
+    return undoAction(await cleoActor(context), data.id);
+  });
+
+const CleoActionInput = z.object({
+  id: z.string().uuid(),
+  decision: z.enum(["confirm", "cancel", "approve", "decline"]),
+  /** A sensitive card's second, explicit confirmation (cleo-risk.ts). */
+  strong: z.boolean().optional(),
+});
 
 /** Confirm or cancel your own card; approve or decline someone's request (owner). */
 export const decideCleoAction = createServerFn({ method: "POST" })
@@ -706,7 +720,7 @@ export const decideCleoAction = createServerFn({ method: "POST" })
     const actor = await cleoActor(context);
     const m = await import("@/lib/cleo-actions.server");
     switch (data.decision) {
-      case "confirm": return m.confirmAction(actor, data.id);
+      case "confirm": return m.confirmAction(actor, data.id, { strong: data.strong === true });
       case "cancel": return m.cancelAction(actor, data.id);
       case "approve": return m.approveAction(actor, data.id);
       case "decline": return m.declineAction(actor, data.id);

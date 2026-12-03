@@ -278,8 +278,8 @@ export function recommendSetup(x: {
   const weeks = hz.weeks;
   why.weeks = mode === "goal" ? { source: "Goal timeline", reason: hz.why, confidence: "high" } : { source: "Default", reason: `${hz.why}${fresh ? " Week 1 finds their working weights; the rest progresses from what they log." : ""}`, confidence: "medium" };
 
-  // Session length: as long as their sessions actually take, within their stated limit, and for a
-  // client who trains in booked PT sessions within that hour (warm-up, lifting and cardio all inside it).
+  // Workout duration: warm-ups and the programmed workout fit the stated or booked PT limit.
+  // Separately prescribed cardio is additional time, never subtracted from that allowance.
   const lim = sessionLimit(ctx.session);
   const pt = lim.pt;
   const stated = lim.stated;
@@ -294,33 +294,25 @@ export function recommendSetup(x: {
     sessionMinutes = cap;
     why.sessionMinutes = capIsPt
       ? { source: "Booked PT sessions", reason: `They train in ${cap}-min PT sessions: the whole workout fits the hour.`, confidence: "high" }
-      : { source: "Goals & Setup", reason: "Their stated session length.", confidence: "medium" };
+      : { source: "Goals & Setup", reason: "Their stated workout duration, excluding additional cardio.", confidence: "medium" };
   } else {
     sessionMinutes = baseline.estMinutesPerSession ? roundUp5(baseline.estMinutesPerSession) : null;
-    why.sessionMinutes = { source: sessionMinutes ? "Last program (estimated)" : "Not on file", reason: sessionMinutes ? "Estimated from the last program's prescription." : "No session length on file.", confidence: "low" };
+    why.sessionMinutes = { source: sessionMinutes ? "Last program (estimated)" : "Not on file", reason: sessionMinutes ? "Estimated from the last program's prescription." : "No workout duration on file.", confidence: "low" };
   }
   // within what a setup accepts (a sparse prescription can estimate under 15 minutes)
   if (sessionMinutes != null) sessionMinutes = Math.min(240, Math.max(15, sessionMinutes));
   let maxSessionMinutes = cap ?? (ctx.session.observedP80 ? roundUp5(ctx.session.observedP80) : null);
   if (maxSessionMinutes != null) maxSessionMinutes = Math.min(300, Math.max(15, maxSessionMinutes));
   why.maxSessionMinutes = capIsPt
-    ? { source: "Booked PT sessions", reason: `They book ${cap}-min PT sessions (${ctx.session.ptBooked ?? 0} from 8 weeks back to 4 ahead): the warm-up, the lifting and the cardio after it all fit inside${stated != null && cap != null && stated > cap ? `, though Goals & Setup says ${stated}` : ""}.`, confidence: "high" }
-    : cap ? { source: "Goals & Setup", reason: "Their stated maximum session length.", confidence: "medium" } : maxSessionMinutes ? { source: "Logged sessions", reason: "The longest typical session (80th percentile).", confidence: "medium" } : { source: "Not on file", reason: "No limit on file.", confidence: "low" };
+    ? { source: "Booked PT sessions", reason: `They book ${cap}-min PT sessions (${ctx.session.ptBooked ?? 0} from 8 weeks back to 4 ahead): the warm-up and workout fit inside; additional cardio is separate${stated != null && cap != null && stated > cap ? `, though Goals & Setup says ${stated}` : ""}.`, confidence: "high" }
+    : cap ? { source: "Goals & Setup", reason: "Their stated maximum workout duration, excluding additional cardio.", confidence: "medium" } : maxSessionMinutes ? { source: "Logged sessions", reason: "The longest typical session (80th percentile).", confidence: "medium" } : { source: "Not on file", reason: "No limit on file.", confidence: "low" };
 
   // Cardio: their plan (the app adds its training-day session to every workout), or, with none on
-  // file, one proposed from the goal that becomes their plan on Assign. Lifting leaves room for it.
+  // file, one proposed from the goal that becomes their plan on Assign. Its time is separate.
   const goalForCardio = cardioGoal(mainGoal) !== "none" ? mainGoal : [mainGoal, ...secondary, ctx.goals.target ?? ""].join(" ");
   const cardio: CardioPlan =
     ctx.cardio.source === "plan" ? ctx.cardio : proposeCardio({ goalText: goalForCardio, trainingDays, meetWeeksOut: meet?.weeksOut ?? null });
-  const lifting = liftingMinutesWith(cardio, sessionMinutes, cap);
-  if (lifting != null && sessionMinutes != null && lifting < sessionMinutes && cardio.trainingDay) {
-    why.sessionMinutes = {
-      source: why.sessionMinutes?.source ?? "Goals & Setup",
-      reason: `${why.sessionMinutes?.reason ?? ""} Lifting ${lifting} min so the ${cardio.trainingDay.minutes}-min cardio after it still fits their ${cap} min.`.trim(),
-      confidence: why.sessionMinutes?.confidence ?? "medium",
-    };
-    sessionMinutes = lifting;
-  }
+  sessionMinutes = liftingMinutesWith(cardio, sessionMinutes, cap);
   why.cardio = {
     source: cardio.source === "plan" ? (cardio.origin === "nutrition" ? "Nutrition plan" : cardio.origin === "program_rows" ? "Their program's cardio" : "Cardio targets") : cardio.source === "proposed" ? "Proposed (no plan on file)" : "No added cardio",
     reason: cardio.why,
