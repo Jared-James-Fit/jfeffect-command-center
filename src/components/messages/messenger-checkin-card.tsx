@@ -917,7 +917,8 @@ export function MessengerCheckinSubmissionCard({
 
   const answers = (data.answers ?? {}) as Record<string, any>;
   const analysis = data.ai_analysis as any;
-  // no AI recap (still being written, failed, or a stand-in): never a reply to send
+  const inAppRecap = analysis?.source === "in_app";
+  // Pending and failed model recaps have no usable reply.
   const recapMissing = (data as any).ai_status !== "ready" || isStandInRecap(analysis) || !String(analysis?.suggested_response ?? "").trim();
 
   if (role === "client") {
@@ -945,7 +946,7 @@ export function MessengerCheckinSubmissionCard({
             {titleFor(taskType)} recap
             {reviewedAt ? <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" aria-label="Reviewed" /> : null}
           </div>
-          <div className={cn("text-xs", FORM_MUTED)}>Summary</div>
+          <div className={cn("text-xs", FORM_MUTED)}>{inAppRecap ? "From check-in answers" : "Summary"}</div>
         </div>
       </div>
 
@@ -1038,9 +1039,9 @@ export function MessengerCheckinSubmissionCard({
           ) : (
           <div className="rounded-xl border border-primary/20 bg-primary/5 p-3">
             <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-primary">
-              <MessageSquareText className="h-3.5 w-3.5" /> Suggested response
+              <MessageSquareText className="h-3.5 w-3.5" /> {inAppRecap ? "Reply starter" : "Suggested response"}
               {/* Re-create: new wording from the stored assessment (never a new recap), with a style menu and every version kept */}
-              {role === "admin" && <ReplyRecreate checkinId={submissionId} current={String(analysis.suggested_response ?? "")} />}
+              {role === "admin" && !inAppRecap && <ReplyRecreate checkinId={submissionId} current={String(analysis.suggested_response ?? "")} />}
             </div>
             <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">
               {analysis.suggested_response}
@@ -1050,9 +1051,12 @@ export function MessengerCheckinSubmissionCard({
                 type="button"
                 size="sm"
                 className="mt-3 w-full"
-                onClick={() => { void markReviewed("use_reply"); onUseReply(String(analysis.suggested_response)); }}
+                onClick={() => {
+                  if (!inAppRecap) void markReviewed("use_reply");
+                  onUseReply(String(analysis.suggested_response));
+                }}
               >
-                Use reply
+                {inAppRecap ? "Edit reply" : "Use reply"}
               </Button>
             )}
           </div>

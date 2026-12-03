@@ -31,6 +31,7 @@ vi.mock("@/lib/ai-consent/consent.server", () => {
 
 import { runCleoSupportTurn } from "@/lib/support-cleo/cleo-support.server";
 import { recreateReply } from "@/lib/autopilot/reply.server";
+import { recapCheckin } from "@/lib/messenger-checkins.functions";
 
 type Row = Record<string, any>;
 /** A tiny in-memory database: select/eq/neq/order/limit/insert/update on named tables. */
@@ -124,6 +125,36 @@ describe("Autopilot Re-create asks before the model reads the client's answers",
     expect(d.tables.messenger_checkins[0].ai_error).toMatch(/hasn't allowed their data to be sent to AI services/);
     expect(d.tables.messenger_checkins[0].ai_analysis.suggested_response).toBe("Good week.");
     expect(d.log.some((l) => l.table === "member_support_messages" || l.table === "messages")).toBe(false);
+  });
+});
+
+describe("check-in recaps work without external AI permission", () => {
+  it.each(["pending", "failed"])("writes a private reply starter for a %s recap", async (aiStatus) => {
+    h.allowClient = false;
+    const checkin = {
+      id: "c1",
+      client_id: "cl1",
+      task_type: "weekly_checkin",
+      ai_status: aiStatus,
+      ai_error: "Previous error",
+      answers: { win: "Finished every workout", recovery_flags: ["Pain / injury"], nutrition_rating: null },
+    };
+    const d = fakeDb({ messenger_checkins: [checkin] });
+
+    await expect(recapCheckin(d, checkin)).resolves.toEqual({ status: "ready", failure: null });
+    expect(d.tables.messenger_checkins[0]).toMatchObject({
+      ai_status: "ready",
+      ai_error: null,
+      ai_analysis: {
+        source: "in_app",
+        wins: ["Finished every workout"],
+        focus: ["Pain / injury"],
+        urgency: "high",
+        suggested_response: expect.stringContaining("is the pain affecting any of your training?"),
+      },
+    });
+    expect(h.asked).toBe(0);
+    expect(d.log.map((e) => e.table)).toEqual(["messenger_checkins"]);
   });
 });
 

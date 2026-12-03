@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { ensureNextOccurrence } from "@/lib/action-centre.functions";
 import { casualize } from "@/lib/coach-voice";
+import { isCoachConsentMessage } from "@/lib/ai-consent/consent";
 import { fitReply, replyKindFor, replyLengthRule } from "@/lib/autopilot/reply";
 import { voicePromptForClient } from "@/lib/coach-voice.functions";
 import { PROGRAM_CONTEXT_RULES, programContextText, publicProgramContext } from "@/lib/program-context";
@@ -13,6 +14,7 @@ export type MessengerCheckinTaskType = "weekly_checkin";
 export type MessengerCheckinAnalysis = {
   /** Set on the stand-in written when the recap model didn't answer (`fallbackAnalysis`). */
   fallback?: boolean;
+  source?: "in_app";
   summary: string;
   wins: string[];
   focus: string[];
@@ -369,7 +371,16 @@ export const getMessengerCheckin = createServerFn({ method: "POST" })
       .maybeSingle();
     if (error) throw new Error(error.message);
     if (!row) throw new Error("Check-in not found.");
-    await resolveClientAccess(context.supabase, context.userId, row.client_id);
+    const actor = await resolveClientAccess(context.supabase, context.userId, row.client_id);
+    // Old permission failures can be opened immediately, without a retry or a bulk rewrite.
+    if (
+      (actor === "admin" || actor === "coach") &&
+      row.status === "completed" &&
+      row.ai_status === "failed" &&
+      isCoachConsentMessage(row.ai_error)
+    ) {
+      return { ...row, ...inAppRecap(row.task_type, row.answers ?? {}) };
+    }
     return row;
   });
 
@@ -615,8 +626,9 @@ function fallbackAnalysis(
           ["Training energy", Number(answers.training_energy)],
         ] as const;
   for (const [label, value] of ratingPairs) {
-    if (Number.isFinite(value) && value >= 4) wins.push(`${label} was strong.`);
-    if (Number.isFinite(value) && value <= 2) focus.push(`${label} needs attention.`);
+    if (!Number.isInteger(value) || value < 1 || value > 5) continue;
+    if (value >= 4) wins.push(`${label} was strong.`);
+    if (value <= 2) focus.push(`${label} needs attention.`);
   }
   const flags = Array.isArray(answers.recovery_flags) ? answers.recovery_flags : [];
   for (const f of flags) {
@@ -642,6 +654,36 @@ function fallbackAnalysis(
     // never a reply: a templated "good update…" read as the AI's and could be sent as it is
     suggested_response: "",
     urgency: redFlags.length ? "high" : "normal",
+  };
+}
+
+/** Build from the submitted answers only. The reply is a starting point for the coach to edit. */
+function inAppRecap(taskType: MessengerCheckinTaskType, answers: Record<string, unknown>) {
+  const analysis = fallbackAnalysis(taskType, answers);
+  const hasGoal = Boolean(analysis.goals[0]?.trim());
+  const hasWin = typeof answers.win === "string" && Boolean(answers.win.trim());
+  const askedForHelp = typeof answers.help === "string" && Boolean(answers.help.trim());
+  const reply = ["Thanks for checking in."];
+  if (hasWin) reply.push("Glad you had a win to build on this week.");
+  if (analysis.red_flags.length) {
+    reply.push("How are you feeling now, and is the pain affecting any of your training?");
+  } else if (askedForHelp) {
+    reply.push("I saw what you flagged. What would make the biggest difference for you this week?");
+  } else if (hasGoal) {
+    reply.push("What’s one step you can take toward your goal this week?");
+  } else {
+    reply.push("What would you like us to focus on this coming week?");
+  }
+  return {
+    ai_status: "ready" as const,
+    ai_error: null,
+    ai_analysis: {
+      ...analysis,
+      fallback: false,
+      source: "in_app",
+      summary: "Check-in recap from submitted answers.",
+      suggested_response: reply.join(" "),
+    } satisfies MessengerCheckinAnalysis,
   };
 }
 
@@ -966,7 +1008,7 @@ export const submitMessengerCheckin = createServerFn({ method: "POST" })
 
 
 /**
- * AI recap for a submitted check-in. Called right after submit (fire-and-
+ * Recap for a submitted check-in. Called right after submit (fire-and-
  * forget) and again from the coach view if it never finished. Idempotent:
  * a finished recap is returned as-is.
  */
@@ -996,25 +1038,24 @@ export const analyzeMessengerCheckin = createServerFn({ method: "POST" })
   });
 
 /**
- * Writes a submitted check-in's recap (the AI summary and suggested reply) and keeps it on the
- * check-in. When no model answers: a recap they already had is kept as it is (only `ai_error`
- * says the redo failed); a check-in with none gets `ai_status = 'failed'` with why, and the
- * stand-in (their own answers, sorted; never a reply) so the card can say the recap is missing
- * and offer Try again. The ai-health tick redoes failed recaps once AI answers again. Server only.
+ * Saves a check-in recap and reply draft. When external AI is unavailable because of permission,
+ * it builds both from the answers in the app. If a permitted model fails, keep an existing
+ * recap or save a failed status and a stand-in with no reply. The ai-health tick retries
+ * provider failures when AI answers again. Server only.
  */
 export async function recapCheckin(sb: any, row: any): Promise<{ status: "ready" | "failed"; failure: RecapFailure | null }> {
-  // The check-in and the client's records go to OpenAI only with their permission (5.1.2(i),
-  // src/lib/ai-consent): without it there's no recap, and the coach's card says why.
+  const taskType = row.task_type as MessengerCheckinTaskType;
+  // Permission is required before sending check-in data outside the app.
   const { clientAllowsAi } = await import("@/lib/ai-consent/consent.server");
   const consent = await clientAllowsAi(row.client_id);
   if (!consent.ok) {
-    const { coachConsentMessage } = await import("@/lib/ai-consent/consent");
-    const failure: RecapFailure = { kind: "consent", words: coachConsentMessage(consent.name) };
-    const patch = row.ai_status === "ready" ? { ai_error: failure.words } : { ai_status: "failed", ai_error: failure.words };
-    await sb.from("messenger_checkins").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", row.id);
-    return { status: "failed", failure };
+    const { error } = await sb.from("messenger_checkins").update({
+      ...inAppRecap(taskType, row.answers ?? {}),
+      updated_at: new Date().toISOString(),
+    }).eq("id", row.id).eq("ai_status", row.ai_status);
+    if (error) throw new Error(error.message);
+    return { status: "ready", failure: null };
   }
-  const taskType = row.task_type as MessengerCheckinTaskType;
   const { data: occurrence } = row.occurrence_id
     ? await sb.from("client_task_occurrences").select("due_local_date, client_tz").eq("id", row.occurrence_id).maybeSingle()
     : { data: null };
