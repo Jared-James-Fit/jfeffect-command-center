@@ -45,7 +45,6 @@ export function ClientMoreMenu({
   onOpenPanel,
   onChangePlan,
   memberAccount = false,
-  hideMessage = false,
   extraItems,
 }: {
   r: DirectoryRow;
@@ -64,8 +63,6 @@ export function ClientMoreMenu({
   onChangePlan?: () => void;
   /** Members use membership billing, not coaching payment exemption. */
   memberAccount?: boolean;
-  /** The directory already has a dedicated Message action. */
-  hideMessage?: boolean;
   extraItems?: React.ReactNode;
 }) {
   const qc = useQueryClient();
@@ -112,6 +109,11 @@ export function ClientMoreMenu({
       )}
       <DropdownMenuContent align="end" className="w-64">
         <DropdownMenuLabel className="truncate text-xs">{r.full_name}</DropdownMenuLabel>
+        <DropdownMenuItem asChild data-menu-message>
+          <Link to="/admin/messages" search={{ client: r.id } as any} className="flex items-center gap-2">
+            <MessageSquare className="h-4 w-4" /> Message
+          </Link>
+        </DropdownMenuItem>
         {r.f_needs_review && (
           <DropdownMenuItem onSelect={() => void markReviewed()}>
             <ClipboardCheck className="h-4 w-4" /> Mark check-in reviewed
@@ -168,11 +170,6 @@ export function ClientMoreMenu({
             </ClientNameLink>
           </DropdownMenuItem>
         )}
-        {!hideMessage && <DropdownMenuItem asChild>
-          <Link to="/admin/messages" search={{ client: r.id } as any} className="flex items-center gap-2">
-            <MessageSquare className="h-4 w-4" /> Message
-          </Link>
-        </DropdownMenuItem>}
         <DropdownMenuItem asChild>
           <ClientNameLink clientId={r.id} tab="sessions" className="flex items-center gap-2">
             <CalendarDays className="h-4 w-4" /> Book a session

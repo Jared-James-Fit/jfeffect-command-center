@@ -416,13 +416,6 @@ function MemberRow({
             View as
           </Button>
         )}
-        {isAdmin && r.client_id && r.user_id && r.account_class !== "virtual" && (
-          <Button asChild variant="outline" size="icon" className="h-10 w-10 shrink-0">
-            <Link to="/admin/messages" search={{ client: r.client_id } as any} aria-label={`Message ${r.name}`} title="Message" data-row-message>
-              <MessageCircle className="h-4 w-4" aria-hidden />
-            </Link>
-          </Button>
-        )}
         {isAdmin && <MemberMenu r={r} onPlan={() => setPlanOpen(true)} onDetails={() => setDetails(true)} />}
       </div>
 
@@ -471,6 +464,13 @@ function MemberMenuItems({ r, onPlan, onDetails, shared = false }: { r: AccountR
   const archived = r.lifecycle === "archived";
   return (
     <>
+        {!shared && r.client_id && r.user_id && r.account_class !== "virtual" && (
+          <DropdownMenuItem asChild data-menu-message>
+            <Link to="/admin/messages" search={{ client: r.client_id } as any}>
+              <MessageCircle className="mr-2 h-4 w-4" /> Message
+            </Link>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onSelect={onDetails}>
           <UserCheck className="mr-2 h-4 w-4" /> Account details
         </DropdownMenuItem>

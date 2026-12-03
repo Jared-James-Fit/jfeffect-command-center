@@ -5,7 +5,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { UserAvatar } from "@/components/user-avatar";
 import { ClientNameLink } from "@/components/clients/client-name-link";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { MoreHorizontal, CheckCircle2, Plus, Bell, Loader2, AlertTriangle, ListChecks, Dumbbell, Eye, Star, MessageSquare } from "lucide-react";
+import { MoreHorizontal, CheckCircle2, Plus, Bell, Loader2, AlertTriangle, ListChecks, Dumbbell, Eye, Star } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { blockEnd } from "./clients-status";
@@ -194,7 +194,6 @@ export function ClientRow({
   const pov = useEnterClientPov();
   const canView = pov.canPov && (memberAccount?.canView ?? true);
   const readOnly = !!memberAccount?.readOnly;
-  const canMessage = !readOnly && !viewOnly && (role === "admin" || role === "coach");
   const enterPov = () => pov.enter(r.id, { fallbackName: r.full_name });
   // The workout quick view (a drawer over the list), or without one client view straight onto
   // today's workout as the client sees it. Only with a program to open.
@@ -302,15 +301,6 @@ export function ClientRow({
             </Button>
           </IconTip>
         )}
-        {canMessage && (
-          <IconTip label="Message">
-            <Button asChild variant="outline" size="icon" className="h-10 w-10 shrink-0">
-              <Link to="/admin/messages" search={{ client: r.id }} aria-label={`Message ${who}`} data-row-message>
-                <MessageSquare className="h-4 w-4" aria-hidden />
-              </Link>
-            </Button>
-          </IconTip>
-        )}
         {!readOnly && <ClientMoreMenu
           r={r}
           onArchive={onArchive}
@@ -318,7 +308,6 @@ export function ClientRow({
           onOpenPanel={setSheet}
           onChangePlan={isAdmin && !viewOnly ? () => setPlanOpen(true) : undefined}
           memberAccount={!!memberAccount}
-          hideMessage={canMessage}
           extraItems={memberAccount?.menuItems}
           trigger={
             <Button variant="ghost" size="icon" className="h-10 w-10 shrink-0" aria-label="More account actions">

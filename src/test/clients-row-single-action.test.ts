@@ -7,8 +7,14 @@ describe("Clients list row: one consistent primary action", () => {
   it("always shows Open profile and a labelled View as; payment/review shortcuts live in the status badges", () => {
     expect(row).toContain(">Open profile</ClientNameLink>");
     expect(row).toContain("View as");
-    expect(row).toContain("data-row-message");
-    expect(row).toContain("hideMessage={canMessage}");
+    expect(row).not.toContain("data-row-message");
+    expect(row).toContain("data-row-workout");
+    const menu = fs.readFileSync("src/components/clients/quick-actions.tsx", "utf8");
+    const members = fs.readFileSync("src/components/members/members-directory.tsx", "utf8");
+    expect(menu).toContain("data-menu-message");
+    expect(menu.indexOf("data-menu-message")).toBeLessThan(menu.indexOf("Mark check-in reviewed"));
+    expect(members).not.toContain("data-row-message");
+    expect(members).toContain("data-menu-message");
     expect(row).not.toContain("View Profile");
     expect(row).not.toContain("Set Up Payment");
     expect(row).not.toContain('"payment"');
