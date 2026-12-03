@@ -12,7 +12,7 @@ describe("workout finish review UX", () => {
     expect(logger).toContain("Review to Finish");
     expect(logger).toContain("setQuickFinishReviewOpen(true)");
     expect(logger).toContain('handleFinishWorkout("automatic", false)');
-    expect(logger).toContain("The workout remains amber/in-progress until that review");
+    expect(logger).toContain('onBeforeSubmit={() => { reviewedFinish.current = prepareFinishWorkout("automatic", true); }}');
   });
 
   it("waits for parent finalization before claiming the workout is complete", () => {

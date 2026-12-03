@@ -1,6 +1,4 @@
-// Auto-derive a workout summary from logged set results.
-// Stays intentionally simple — completion %, with light boost for notes,
-// light penalty for pain. No DB schema changes.
+// Auto-derive a workout summary from logged set results and the prescription.
 
 import { displayExerciseName } from "@/lib/exercise-display-name";
 import { planCheck, type PlanCheck } from "@/lib/workouts/plan-vs-actual";
@@ -13,6 +11,7 @@ export type SummaryRow = {
   exercise_name_override?: string | null;
   /** Row was explicitly marked as skipped. Doesn't count against completion. */
   skipped?: boolean | null;
+  is_optional?: boolean | null;
   /** The day's cardio (the cardio plan's row): done any time that day, so not logged yet is never missed. */
   cardio_target_id?: string | null;
   /** Present for timed exercises (planks, holds, cardio). */
@@ -22,6 +21,7 @@ export type SummaryRow = {
 
 export type SummaryResult = {
   row_id: string;
+  set_index?: number | null;
   actual_load: number | null;
   actual_reps: number | null;
   actual_load_unit: "kg" | "lb" | null;
@@ -60,6 +60,8 @@ export type WorkoutSummary = {
   displayUnit: "kg" | "lb";
   prescribedSets: number;
   completedSets: number;
+  /** Working sets credited against each required exercise’s own prescription. */
+  creditedSets?: number;
   completionPct: number;
   totalReps: number;
   totalLifted: number;          // in displayUnit
@@ -94,6 +96,8 @@ export function computeWorkoutSummary(
 
   let prescribedSets = 0;
   let completedSets = 0;
+  let creditedSets = 0;
+  let exercisesTotal = 0;
   let totalReps = 0;
   let totalLifted = 0;
   let rpeSum = 0;
@@ -108,13 +112,19 @@ export function computeWorkoutSummary(
     // (timed exercises like planks/holds/cardio don't populate actual_reps).
     const rs = (byRow.get(row.id) ?? []).filter(
       (r) =>
-        (Number(r.actual_reps ?? 0) > 0) ||
-        (Number(r.completed_duration_seconds ?? 0) > 0),
+        !!r.completed_at && r.is_working_set !== false &&
+        (Number(r.actual_reps ?? 0) > 0 || Number(r.completed_duration_seconds ?? 0) > 0),
     );
     // The day's cardio is done before, after or later that day: not logged yet isn't missed.
     if (isPlanCardioRow(row) && rs.length === 0) continue;
-    const sets = Math.max(0, Number(row.sets ?? 0));
-    prescribedSets += sets;
+    exercisesTotal += 1;
+    const required = !row.is_optional && !isPlanCardioRow(row);
+    if (required) {
+      const sets = Math.max(1, Number(row.sets) || 1);
+      const unique = new Set(rs.map((r, index) => r.set_index ?? `legacy:${index}`));
+      prescribedSets += sets;
+      creditedSets += Math.min(sets, unique.size);
+    }
     if (rs.length > 0) {
       exercisesCompleted += 1;
       for (const r of rs) {
@@ -130,61 +140,49 @@ export function computeWorkoutSummary(
           rpeCount += 1;
         }
       }
-    } else {
+    } else if (required) {
       const name = displayExerciseName(row);
       missedExercises.push(name);
     }
   }
 
   const completionPct = prescribedSets > 0
-    ? Math.min(100, Math.round((completedSets / prescribedSets) * 100))
+    ? Math.round((creditedSets / prescribedSets) * 100)
     : (exercisesCompleted > 0 ? 100 : 0);
 
-  let score = completionPct;
-  if (opts.hasPain) score -= 10;
-  if (opts.hasNote) score += 3;
-  score = Math.max(0, Math.min(100, Math.round(score)));
-
   const totalLiftedRounded = Math.round(totalLifted);
-  const consideredRows = rows.filter((r) => !r.skipped).length;
 
   return {
     displayUnit,
     prescribedSets,
     completedSets,
+    creditedSets,
     completionPct,
     totalReps,
     totalLifted: totalLiftedRounded,
     totalLiftedFmt: `${totalLiftedRounded.toLocaleString()} ${displayUnit}`,
-    exercisesTotal: consideredRows,
+    exercisesTotal,
     exercisesCompleted,
     missedExercises,
     avgRpe: rpeCount > 0 ? Math.round((rpeSum / rpeCount) * 10) / 10 : null,
-    score,
+    score: completionPct,
     // rows and results carry their prescription and set fields at runtime (full rows)
-    plan: planCheck(rows as any, results as any),
+    plan: planCheck(rows.filter((row) => !row.is_optional) as any, results as any),
   };
 }
 
-/**
- * The recap's score in plain words (the formula above, said, never changed):
- * the share of planned sets logged, 10 off when pain was reported, 3 on for a
- * note to the coach, and the stars as the score out of 5 (or their own
- * rating when it's higher). `stars: false` where no stars are shown (the
- * completion screen's ring is the score, Nov 25 2026).
- */
+/** Explain the completion score in the same terms as the prescribed set count. */
 export function explainWorkoutScore(
-  s: Pick<WorkoutSummary, "score" | "completedSets" | "prescribedSets" | "completionPct">,
+  s: Pick<WorkoutSummary, "score" | "completedSets" | "creditedSets" | "prescribedSets" | "completionPct">,
   o: { pain?: boolean | null; ownRating?: number | null; stars?: boolean } = {},
 ): string[] {
-  const lines: string[] = [];
-  lines.push(
+  const lines = [
     s.prescribedSets > 0
-      ? `Sets logged: ${Math.min(s.completedSets, s.prescribedSets)} of ${s.prescribedSets} planned (${s.completionPct}%). That's the score.`
-      : `Everything you logged counts (${s.completionPct}%).`,
-  );
-  lines.push(o.pain ? "Pain reported: 10 off." : "Reporting pain takes 10 off.");
-  lines.push("A note for your coach adds 3. Weights and effort don't change it: it's how much of the plan got done.");
+      ? `Prescribed sets logged: ${s.creditedSets ?? Math.min(s.completedSets, s.prescribedSets)} of ${s.prescribedSets} (${s.completionPct}%).`
+      : "This workout had no required sets to score.",
+    "Each required exercise counts toward its own target. Optional work is tracked separately.",
+    "Your prescribed load and effort can vary by session. Pain reports and notes are tracked separately.",
+  ];
   if (o.stars !== false) lines.push(o.ownRating ? "Stars: the score out of 5, or your own rating when it's higher." : "Stars: the score out of 5.");
   return lines;
 }

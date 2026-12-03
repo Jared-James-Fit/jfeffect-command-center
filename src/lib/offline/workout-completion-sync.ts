@@ -13,7 +13,9 @@
 // Status surfaces through the existing `useQueueAggregateStatus` /
 // `WorkoutSyncBanner` — no new UI required.
 
+import { supabase } from "@/integrations/supabase/client";
 import { completeWorkout } from "@/lib/workout-completion.functions";
+import { getSetVideoJobs, isActiveJob } from "@/lib/set-videos/jobs";
 import {
   enqueueOfflineWrite,
   registerQueueHandler,
@@ -22,6 +24,26 @@ import {
   clearOfflineCompletion,
   listOfflineCompletions,
 } from "@/lib/offline/workout-completion-store";
+
+import { FILM_REVIEW_WAIT_MS } from "@/lib/workout-film";
+
+type QueuedFilm = { completionId: string; dayId: string; userId: string; expiresAt: number };
+export function queueFinishedWorkoutFilm(
+  completionId: string,
+  dayId: string,
+  userId: string,
+  notBefore = Date.now(),
+  expiresAt = Date.now() + 3 * 60 * 60_000,
+) {
+  enqueueOfflineWrite({
+    id: `workout_film:${completionId}`,
+    label: "Workout film",
+    handlerKey: "workout_film_finish",
+    payload: { completionId, dayId, userId, expiresAt } satisfies QueuedFilm,
+    notBefore,
+    background: true,
+  });
+}
 
 let registered = false;
 
@@ -33,23 +55,74 @@ export function registerWorkoutCompletionSync() {
     // completeWorkout is idempotent: it looks up the existing pl_day_completions
     // row by (client_id, day_id) and updates in place, so re-runs on retry
     // never create duplicates.
-    await completeWorkout({ data: payload });
+    const { queuedForUser, queuedForClient, filmAfterFinish, queuedAt, queueId, ...completion } = payload;
+    if (queuedForUser) {
+      const { data } = await supabase.auth.getSession();
+      if (data.session?.user.id !== queuedForUser) throw new Error("Sign in to the original account to sync this workout");
+    }
+    const result = await completeWorkout({ data: {
+      ...completion,
+      preserveCompleted: true,
+      expectedClientId: completion.kind === "client" ? queuedForClient : undefined,
+    } });
+    if (result.waitingForReview && queueId && Date.now() - queuedAt < 24 * 60 * 60_000) {
+      enqueueOfflineWrite({
+        id: queueId,
+        label: "Workout completion",
+        handlerKey: "workout_completion_finish",
+        payload,
+        notBefore: Date.now() + 60_000,
+        background: true,
+      });
+      return;
+    }
+    if (queuedForUser && filmAfterFinish && completion.kind === "client" && result.id) {
+      queueFinishedWorkoutFilm(result.id, completion.dayId, queuedForUser,
+        (queuedAt ?? Date.now()) + (completion.completionMethod === "manual" ? FILM_REVIEW_WAIT_MS : 0));
+    }
+  });
+
+  registerQueueHandler("workout_film_finish", async (job: QueuedFilm) => {
+    if (Date.now() > job.expiresAt) return;
+    const { data } = await supabase.auth.getSession();
+    if (data.session?.user.id !== job.userId) {
+      queueFinishedWorkoutFilm(job.completionId, job.dayId, job.userId, Date.now() + 60_000, job.expiresAt);
+      return;
+    }
+    const uploading = getSetVideoJobs().some((clip) =>
+      clip.userId === job.userId && clip.dayId === job.dayId && clip.setIndex > 0 && isActiveJob(clip),
+    );
+    if (uploading) {
+      queueFinishedWorkoutFilm(job.completionId, job.dayId, job.userId, Date.now() + 30_000, job.expiresAt);
+      return;
+    }
+    const { requestWorkoutFilm } = await import("@/lib/workout-film-client");
+    const result = await requestWorkoutFilm(job.completionId, true);
+    if (result.pendingCopies) {
+      queueFinishedWorkoutFilm(job.completionId, job.dayId, job.userId, Date.now() + 60_000, job.expiresAt);
+    }
   });
 
   if (typeof window === "undefined") return;
 
   const drain = () => {
     for (const entry of listOfflineCompletions()) {
-      enqueueOfflineWrite({
+      const stored = enqueueOfflineWrite({
         id: `workout_completion:${entry.id}`,
         label: "Workout completion",
         handlerKey: "workout_completion_finish",
-        payload: entry.payload,
+        payload: {
+          ...entry.payload,
+          queuedForUser: entry.userId,
+          queuedForClient: entry.clientId,
+          queuedAt: entry.savedAt,
+          queueId: `workout_completion:${entry.id}`,
+        },
       });
       // Local store has handed off durability to the queue (which itself
       // persists to localStorage). Removing here keeps a single source of
       // truth and avoids re-enqueueing on the next boot.
-      clearOfflineCompletion(entry.dayId, entry.clientId);
+      if (stored) clearOfflineCompletion(entry.dayId, entry.clientId);
     }
   };
 
