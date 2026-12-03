@@ -515,20 +515,48 @@ export function buildTodayRecovery(input: TodayRecoveryInput): TodayRecovery {
   for (const r of reported) for (const m of r.muscles) if (!reportedOn.has(m)) reportedOn.set(m, r.cls);
 
   // ── each muscle against its own typical session ─────────────────────
+  // Compare like-for-like working sets. Only the effort rating changes here:
+  // reps and load are matched, and two previous workouts are required.
+  const ratedSeries = new Map<string, { at: number; day: string; effort: number }[]>();
+  if (input.activities?.length) {
+    for (const set of sets) {
+      if (!set.exercise || set.rpe == null || set.rpe < 6 || set.rpe > 10 || set.loadKg <= 0) continue;
+      const key = `${set.exercise.trim().toLowerCase()}:${set.reps}:${Math.round(set.loadKg * 10)}`;
+      const entries = ratedSeries.get(key) ?? [];
+      entries.push({ at: set.ms, day: localDayOf(set.ms), effort: set.rpe });
+      ratedSeries.set(key, entries);
+    }
+  }
+  const observedResponse = new Map<number, number | null>();
   const external = activityRecovery(input.activities ?? [], now, tauHours, (muscle, at) => {
     return (activityOverlap?.get(muscle) ?? []).reduce((sum, sample) => {
       const hours = (at - sample.at) / HOUR;
       return hours > 0 && hours <= 72 ? sum + sample.dose * Math.exp(-hours / tauHours(muscle)) : sum;
     }, 0);
   }, (at) => {
-    // A later checkout can corroborate a response, with small weight. It may
-    // also reflect sleep, work or that workout, so it is never treated as causation.
+    // Both signals are associations. Prefer the athlete's recovery rating,
+    // falling back to whether comparable lifting felt easier or harder.
+    if (observedResponse.has(at)) return observedResponse.get(at) ?? null;
     const next = checkouts.find((checkout) => {
       const elapsed = Date.parse(checkout.at) - at;
       return elapsed >= 8 * HOUR && elapsed <= 36 * HOUR;
     });
-    if (!next || next.recovery == null) return null;
-    return clamp(1 + (3 - next.recovery) * 0.05, 0.9, 1.1);
+    if (next?.recovery != null) {
+      const response = clamp(1 + (3 - next.recovery) * 0.05, 0.9, 1.1);
+      observedResponse.set(at, response);
+      return response;
+    }
+    const compared: number[] = [];
+    for (const entries of ratedSeries.values()) {
+      const post = entries.filter((entry) => entry.at >= at + 8 * HOUR && entry.at <= at + 36 * HOUR);
+      if (!post.length) continue;
+      const baseline = entries.filter((entry) => entry.at < at && entry.at >= at - 28 * DAY);
+      if (new Set(baseline.map((entry) => entry.day)).size < 2) continue;
+      compared.push(median(post.map((entry) => entry.effort)) - median(baseline.map((entry) => entry.effort)));
+    }
+    const response = compared.length ? clamp(1 + median(compared) * 0.05, 0.9, 1.1) : null;
+    observedResponse.set(at, response);
+    return response;
   }, FATIGUE_WINDOW_DAYS);
   const muscles = {} as Record<FineMuscle, MuscleRecovery>;
   for (const m of FINE_MUSCLES) {

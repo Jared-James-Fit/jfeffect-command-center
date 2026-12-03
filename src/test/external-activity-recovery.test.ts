@@ -126,4 +126,18 @@ describe("external activity logging and recovery", () => {
     expect(estimate(1.1, 20)).toBeGreaterThan(estimate(1.1, 0));
     expect(estimate(1.1, 10000)).toBe(estimate(1.1, 20));
   });
+  it("learns cautiously from changes in effort on comparable lifts after an activity", () => {
+    const earlier = { ...soccer, id: "earlier", day: "2026-11-20", at: "2026-11-20T16:00:00Z" };
+    const set = { reps: 6, loadKg: 80, exercise: "Squat", primary: ["quads"], secondary: [] };
+    const baseline = [
+      { ...set, at: "2026-11-07T16:00:00Z", rpe: 7 },
+      { ...set, at: "2026-11-14T16:00:00Z", rpe: 7 },
+    ];
+    const post = { ...set, at: "2026-11-21T16:00:00Z", rpe: 9 };
+    const harder = read([earlier, soccer], { sets: [...baseline, post] });
+    const changedLoad = read([earlier, soccer], { sets: [...baseline, { ...post, loadKg: 85 }] });
+    expect(harder.muscles.Calves.activities![0].remaining).toBeGreaterThan(
+      changedLoad.muscles.Calves.activities![0].remaining,
+    );
+  });
 });
