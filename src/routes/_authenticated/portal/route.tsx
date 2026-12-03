@@ -50,6 +50,7 @@ function PortalContent() {
   const { isSelfServe, loading: tierLoading, noAccount, clientId } = useServiceTier();
   const serviceScope = useGoalsServiceScope(isSelfServe ? clientId : null);
   const hasHandling = serviceScope.handlingMeets.length > 0;
+  const hasHandlingAccess = serviceScope.handlingMeets.some((meet) => meet.accessActive);
   const memberItems = hasHandling ? [...selfServeNav.slice(0, 2), ...clientNav.filter(i => i.to === "/portal/competition"), ...selfServeNav.slice(2)] : selfServeNav;
   // Workouts and Nutrition open from the cache: their data is fetched once the app has painted.
   const portalUserId = usePortalUserId();
@@ -69,7 +70,7 @@ function PortalContent() {
       <VerifiedHomeScreenTracker userId={portalUserId} preview={isImpersonating} />
       {/* Crew draws its own top bar (+ · JF Effect · heart · you), for a coach viewing as a client too (under the banner) */}
       <AppShell items={navForShell(isSelfServe ? memberItems : clientNav, native)} bottomItems={bottomNav} title="JF Effect" moreInHeader simpleHeader ownTopBarOn={CREW_OWN_BAR}>
-        {isSelfServe && <MemberGates hasHandling={hasHandling} scopeReady={serviceScope.ready} />}
+        {isSelfServe && <MemberGates hasHandling={hasHandling} hasHandlingAccess={hasHandlingAccess} scopeReady={serviceScope.ready} />}
         {/* Onboarding requirements (profile photo, basic info, training schedule,
             Goals & Setup) are surfaced as a non-blocking checklist on the Home
             page — they must never lock the portal. See
@@ -105,13 +106,13 @@ function PortalContent() {
  * membership opens Membership (billing, account, support stay reachable),
  * with the status banner; first-time setup as before.
  */
-function MemberGates({ hasHandling, scopeReady }: { hasHandling: boolean; scopeReady: boolean }) {
+function MemberGates({ hasHandling, hasHandlingAccess, scopeReady }: { hasHandling: boolean; hasHandlingAccess: boolean; scopeReady: boolean }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const { isImpersonating } = useClientImpersonation();
   const { loading, hasAccess, accountType, status, subscriptionStatus, member } = useMemberAccess();
   const lapsed = !loading && accountType === "jf_member" && !hasAccess("app_membership");
-  const canOpenWithoutGrant = isLapsedMemberPath(pathname, member);
+  const canOpenWithoutGrant = isLapsedMemberPath(pathname, member, hasHandlingAccess);
   useEffect(() => {
     if (isCoachingOnlyPath(pathname) && !(pathname === "/portal/goals-setup" && hasHandling)) {
       if (pathname !== "/portal/goals-setup" || scopeReady) navigate({ to: "/portal", replace: true });

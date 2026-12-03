@@ -64,11 +64,11 @@ export function isCoachingOnlyPath(pathname: string): boolean {
 export function isLapsedMemberPath(
   pathname: string,
   member?: (MemberAccessInput & Pick<SetupMember, "stripe_subscription_id">) | null,
+  hasHandlingAccess = false,
 ): boolean {
-  // An active Free account can use Messages, including any existing coach
-  // conversation, even when it has no separate app_membership grant.
-  if (/^\/portal\/messages\/?$/.test(pathname) && isFreeAccount(member) && isMemberAccessActive(member)) {
-    return true;
+  // Messages includes existing coach conversations for Free and meet-handling clients.
+  if (/^\/portal\/messages\/?$/.test(pathname) && member?.manual_access_disabled !== true) {
+    if (hasHandlingAccess || (isFreeAccount(member) && isMemberAccessActive(member))) return true;
   }
   return LAPSED_MEMBER_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 }

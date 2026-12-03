@@ -7,9 +7,9 @@ vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
 describe("coach chat continuity", () => {
   const none = new Map<string, unknown>();
   it("keeps a self-serve (handling) athlete's existing chat", () => {
-    const rebecca = { id: "r", service_tier: "self_serve" };
-    expect(hasCoachChat(rebecca, new Map([["r", {}]]), none)).toBe(true);
-    expect(hasCoachChat(rebecca, none, new Map([["r", {}]]))).toBe(true);
+    const athlete = { id: "r", service_tier: "self_serve" };
+    expect(hasCoachChat(athlete, new Map([["r", {}]]), none)).toBe(true);
+    expect(hasCoachChat(athlete, none, new Map([["r", {}]]))).toBe(true);
   });
   it("leaves a self-serve member with no history on Support / personal DMs", () => {
     expect(hasCoachChat({ id: "m", service_tier: "self_serve" }, none, none)).toBe(false);
@@ -27,6 +27,16 @@ describe("Messages without an app membership grant", () => {
     expect(isLapsedMemberPath("/portal/messages/", free)).toBe(true);
     expect(isLapsedMemberPath("/portal/workouts", free)).toBe(false);
     expect(isLapsedMemberPath("/portal/membership", free)).toBe(true);
+  });
+
+  it("honors active handling independently of membership on the Messages route", () => {
+    const expired = { ...free, status: "Expired", subscription_status: "Cancelled", stripe_subscription_id: "sub_paid" };
+    expect(isLapsedMemberPath("/portal/messages", expired, true)).toBe(true);
+    expect(isLapsedMemberPath("/portal/messages/", expired, true)).toBe(true);
+    expect(isLapsedMemberPath("/portal/messages", expired, false)).toBe(false);
+    expect(isLapsedMemberPath("/portal/messages-archive", expired, true)).toBe(false);
+    expect(isLapsedMemberPath("/portal/workouts", expired, true)).toBe(false);
+    expect(isLapsedMemberPath("/portal/messages", { ...expired, manual_access_disabled: true }, true)).toBe(false);
   });
 
   it.each([
