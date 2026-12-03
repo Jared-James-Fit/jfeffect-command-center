@@ -86,6 +86,19 @@ describe("completed form context for Cleo", () => {
     expect(db.from).not.toHaveBeenCalledWith("nf_answers");
   });
 
+  it("keeps the workflow's answers when other questions fill the context limit", async () => {
+    const db = database({
+      nf_submissions: [native("intake", "training", 25)],
+      nf_answers: [
+        ...Array.from({ length: 6 }, (_, index) => question("intake", `Training schedule ${index + 1}`, `Session ${index + 1}`)),
+        question("intake", "Meals per day", "Three"),
+      ],
+    });
+    const result = await completedFormContextText(db, "client-a", { focus: "nutrition" });
+    expect(result).toContain('"question":"Meals per day","answer":"Three"');
+    expect(result).not.toContain("Training schedule 6");
+  });
+
   it("fails closed for a client who has not permitted AI processing", async () => {
     clientAllowsAi.mockResolvedValueOnce({ ok: false });
     const db = database({});
