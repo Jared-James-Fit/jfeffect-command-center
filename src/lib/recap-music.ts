@@ -37,6 +37,8 @@ export type RecapMusic = {
   /** One-shot sound effect layered over the music (silent when muted). */
   sfx: (name: RecapSfx, opts?: { pitch?: number; gain?: number; dur?: number }) => void;
   setMuted: (m: boolean) => void;
+  /** Next musical beat after the minimum reveal delay, if the track is running. */
+  beatDelay?: (minimumMs: number) => number | undefined;
   duck: (on: boolean) => void;
   stop: (immediate?: boolean) => void;
 };
@@ -56,6 +58,7 @@ export function createRecapMusic(volume = 0.32, bpm = 78, workout?: WorkoutRecap
   let bus: GainNode | null = null;
   let timer: number | null = null;
   let nextBar = 0;
+  let beatZero: number | null = null;
   let barIndex = 0;
   let muted = false;
   let ducked = false;
@@ -260,7 +263,10 @@ export function createRecapMusic(volume = 0.32, bpm = 78, workout?: WorkoutRecap
 
   function pump() {
     if (!ctx || stopped || muted) return;
-    if (nextBar < ctx.currentTime) nextBar = ctx.currentTime + 0.05;
+    if (nextBar < ctx.currentTime) {
+      nextBar = ctx.currentTime + 0.05;
+      if (workout) beatZero = nextBar;
+    }
     while (nextBar < ctx.currentTime + 1.2) {
       scheduleBar(nextBar, barIndex++);
       nextBar += BAR;
@@ -359,6 +365,12 @@ export function createRecapMusic(volume = 0.32, bpm = 78, workout?: WorkoutRecap
 
   return {
     sfx: playSfx,
+    beatDelay(minimumMs) {
+      if (!workout || !ctx || beatZero === null || stopped) return undefined;
+      const minTime = ctx.currentTime + minimumMs / 1000;
+      const beat = Math.ceil((minTime - beatZero) / BEAT);
+      return Math.max(minimumMs, Math.round((beatZero + beat * BEAT - ctx.currentTime) * 1000));
+    },
     async start() {
       if (stopped) return false;
       try {
@@ -378,12 +390,14 @@ export function createRecapMusic(volume = 0.32, bpm = 78, workout?: WorkoutRecap
             source.loopStart = RANKINGS_TRACK.loopStart;
             source.loopEnd = Math.min(RANKINGS_TRACK.loopEnd, decoded.duration);
             source.connect(bus!);
-            source.start(ctx!.currentTime + 0.025, fileTimeOf(0));
+            beatZero = ctx!.currentTime + 0.025;
+            source.start(beatZero, fileTimeOf(0));
             track = source;
           } else if (!decoded) trackUnavailable = true;
         }
         if (!track && timer == null) {
           nextBar = ctx!.currentTime + 0.035;
+          beatZero = nextBar;
           pump();
           timer = window.setInterval(pump, 250);
         }
