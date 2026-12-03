@@ -9,10 +9,22 @@ import { FormThumb } from "@/components/forms/form-thumb";
 import { FormMediaStrip } from "@/components/forms/form-media";
 import { AcknowledgementInput, SetsInput, SliderInput, TimeInput } from "@/components/forms/extra-field-inputs";
 import { RelatedRecords } from "@/components/forms/response-answers";
+import { ChecklistAnswers, computeFormReadiness } from "@/components/forms/readiness-view";
 
 const wrap = (el: React.ReactElement) => renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>{el}</QueryClientProvider>);
 
 describe("new form components render", () => {
+  it("shows the full categorized checklist inline without an extra click, while compact contexts stay folded", () => {
+    const questions = [{ id: "gear", label: "Clothing and equipment", question_type: "checklist", required: true, options: ["Singlet", "Belt", "Wrist wraps", "Knee sleeves"], validation: { ready_label: "Packed" }, conditional_logic: null, order_index: 0 }];
+    const answers = [{ question_id: "gear", value_text: null, value_number: null, value_json: [{ key: "singlet", label: "Singlet", state: "ready" }, { key: "belt", label: "Belt", state: "need" }, { key: "wrist-wraps", label: "Wrist wraps", state: "na" }] }];
+    const data = { ...computeFormReadiness({}, questions, answers), questions, updatedAt: null, submittedAt: null };
+    const html = wrap(<ChecklistAnswers data={data} inline />);
+    for (const label of ["Checklist responses", "Clothing and equipment", "Singlet", "Packed", "Still need", "N/A", "Not marked"]) expect(html).toContain(label);
+    expect(html).not.toContain("Every item");
+    const compact = wrap(<ChecklistAnswers data={data} />);
+    expect(compact).toContain("Every item");
+    expect(compact).not.toContain("Singlet");
+  });
   it("draws a form's first questions as its preview", () => {
     const html = wrap(<FormThumb title="Weekly check-in" questions={[{ label: "Energy", question_type: "slider" }, { label: "Goal", question_type: "single_choice", options: ["Strength", "Muscle"] }]} />);
     expect(html).toContain("Weekly check-in");
