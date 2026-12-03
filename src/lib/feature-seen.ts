@@ -8,14 +8,17 @@ import { supabase } from "@/integrations/supabase/client";
 // feature_announcement_views isn't in the generated types.
 const db = supabase as any;
 
-export async function hasSeenFeature(userId: string, key: string): Promise<boolean> {
+export async function hasSeenFeature(userId: string, key: string, throwOnError = false): Promise<boolean> {
   const { data, error } = await db
     .from("feature_announcement_views")
     .select("feature_key")
     .eq("user_id", userId)
     .eq("feature_key", key)
     .maybeSingle();
-  if (error) return true; // don't nag if the check fails
+  if (error) {
+    if (throwOnError) throw error;
+    return true; // don't nag if the check fails
+  }
   return !!data;
 }
 

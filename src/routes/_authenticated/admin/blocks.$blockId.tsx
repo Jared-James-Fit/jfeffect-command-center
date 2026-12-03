@@ -40,7 +40,8 @@ import { useScrollRestoration } from "@/lib/scroll-restore";
 import { BlockSwitcher } from "@/components/block-switcher";
 import { CleoDock, CleoLauncher, useCleoDock } from "@/components/program-ai/cleo-dock";
 import { BlockTypeChip, BlockTypeSheet } from "@/components/program-editor/block-type-picker";
-import { blockEvidence, inferBlockType, resolveBlockType, type BlockMeta } from "@/lib/block-types";
+import { blockEvidence, colorClass, inferBlockType, resolveBlockType, type BlockMeta } from "@/lib/block-types";
+import { cn } from "@/lib/utils";
 import { setClientBlockType, useBlockTypeLibrary } from "@/lib/block-types-queries";
 import { useBuilderAthlete } from "@/lib/builder-athlete";
 import { builderNav } from "@/lib/builder-nav";
@@ -54,7 +55,7 @@ export const Route = createFileRoute("/_authenticated/admin/blocks/$blockId")({
   // "Something went wrong loading this page" fallback. Coaches reporting
   // "the block won't open" need the underlying message + a working
   // back-to-clients link — not a bare Try again button.
-  errorComponent: BlockEditorErrorFallback,
+  errorComponent: BlockEditorErrorFallback as unknown as import("@tanstack/react-router").ErrorRouteComponent,
 });
 
 function BlockEditorErrorFallback({ error, reset }: { error: Error; reset: () => void }) {
@@ -842,6 +843,7 @@ function BlockEditor() {
   // the block's own sets inform the suggestion, never its words alone (a "Peak" focus on 8–12 rep sets isn't a peak)
   const typeEvidence = blockEvidence((tree.rows ?? []) as any[], (tree.weeks ?? []).length || 1);
   const resolvedType = resolveBlockType({ block_type: blockType.type, block_meta: blockType.meta, name: blockLabel, training_focus: tree.block.training_focus, evidence: typeEvidence }, blockTypes);
+  const settingsTint = colorClass(resolvedType.type);
   const openSettings = (t: BlockSettingsTab) => {
     setSettingsTab(t);
     setSettingsOpen(true);
@@ -933,13 +935,16 @@ function BlockEditor() {
               type="button"
               variant="ghost"
               size="icon"
-              className="h-10 w-10"
+              className={cn("h-10 w-10 shrink-0 xl:w-auto xl:gap-1.5 xl:px-2.5", settingsOpen ? cn("ring-1 ring-inset", settingsTint.chip, settingsTint.ring) : "text-muted-foreground hover:text-foreground")}
               onClick={() => setSettingsOpen(true)}
+              aria-expanded={settingsOpen}
+              aria-haspopup="dialog"
               aria-label="Block settings: schedule, athlete roadmap, warm-ups"
               title="Block settings"
               data-block-settings-open
             >
-              <Settings2 className="h-[18px] w-[18px]" />
+              <Settings2 className={cn("h-[18px] w-[18px] shrink-0", settingsTint.text)} aria-hidden />
+              <span className="hidden text-xs font-medium xl:inline">Settings</span>
             </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -1043,10 +1048,12 @@ function BlockEditor() {
         statusLeading={<BlockTypeChip resolved={resolvedType} onClick={() => setTypeOpen(true)} />}
         navLeading={
           <BlockSwitcher
-            variant="menu"
+            variant="pills"
+            allowAdd
             clientId={clientId}
             currentBlockId={blockId}
             statusMap={blockStatusMap}
+            resolvedTypes={new Map(overview.blocks.map((b) => [b.id, b.resolved]))}
             hasUnsavedChanges={dirty}
             currentBlockName={blockLabel}
             onBeforeNavigate={save}

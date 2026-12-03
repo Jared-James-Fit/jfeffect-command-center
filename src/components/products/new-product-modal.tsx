@@ -609,6 +609,7 @@ export default function NewProductModal({
         stripePriceId: null,
         checkoutMode,
         billingFrequency,
+        paymentCount: form.paymentType === "recurring" && form.subscriptionDuration === "fixed_payments" ? Number(form.fixedPaymentCount) : null,
         billingInterval: billingFrequency ? toStripeRecurring(billingFrequency).interval : null,
         accessLevel: accessPresetToLevel(form.accessPreset),
         generateStripeLink: generateStripe,
@@ -695,6 +696,17 @@ export default function NewProductModal({
             }}
             className="overflow-y-auto p-4 sm:p-5 space-y-5"
           >
+            {defaultWorkspace === "coaching" && <div className="rounded-lg border p-3 space-y-2">
+              <div className="text-sm font-semibold">Personal training · $40/session before tax</div>
+              <div className="flex flex-wrap gap-2">
+                {([["Single session",1,1,"weekly"],["16 · paid in full",16,1,"weekly"],["16 · 2 × $320 biweekly",16,2,"biweekly"],["16 · 4 × $160 weekly",16,4,"weekly"]] as const).map(([label,sessions,count,interval]) => (
+                  <Button key={label} type="button" size="sm" variant="outline" disabled={submitting} onClick={() => {
+                    setForm({...initialForm("coaching"), category: "In-Person Training", name: sessions === 1 ? "Personal Training — Single Session" : `Personal Training — 16 Sessions · ${count === 1 ? "Paid in Full" : count + " Payments"}`, description: `${sessions} personal training session${sessions === 1 ? "" : "s"} at $40 CAD per session before tax.`, priceText: String(sessions * 40 / count), paymentType: count === 1 ? "one_time" : "recurring", billingInterval: interval, subscriptionDuration: count === 1 ? "until_cancelled" : "fixed_payments", fixedPaymentCount: String(count), serviceDurationValue: sessions === 1 ? "1" : "4", serviceDurationUnit: "weeks", sessionsIncluded: String(sessions), sessionDelivery: count === 1 ? "first_payment" : "per_installment", accessPreset: "in_person_coaching", startRule: "on_first_payment", status: "Active", visibleOnSalesPage: false});
+                    setTouched({}); submittedOnce.current = false;
+                  }}>{label}</Button>
+                ))}
+              </div>
+            </div>}
             {/* 1. Product */}
             <Section title="Product">
               <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_112px]">
@@ -804,7 +816,7 @@ export default function NewProductModal({
                 {form.paymentType !== "free" && (
                   <div className="grid grid-cols-[minmax(0,1fr)_110px] gap-3">
                     <div>
-                      <Label>Price <Req /></Label>
+                      <Label>Price <Req /> <span className="ml-1 text-xs font-normal text-muted-foreground">Before tax</span></Label>
                       <Input
                         ref={registerField("price") as any}
                         type="number"

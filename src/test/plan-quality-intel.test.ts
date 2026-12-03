@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { CRITICAL_LOW, FOLLOW_CONCERN, finishQuality, isReviewAsk, MIN_JUDGED, OPPORTUNITY_BELOW, opportunitiesOf, optimizeAskFrom, SETTLE_DAYS, UNPROVEN_MAX, verdictOf, WEAK_SPOT, type QualityCategory, type QualityConcern } from "@/lib/plan-quality";
+import { CRITICAL_LOW, FOLLOW_CONCERN, finishQuality, compareQualityAfterApply, isReviewAsk, MIN_JUDGED, OPPORTUNITY_BELOW, opportunitiesOf, optimizeAskFrom, SETTLE_DAYS, UNPROVEN_MAX, verdictOf, WEAK_SPOT, type QualityCategory, type QualityConcern } from "@/lib/plan-quality";
 import { briefAsk, briefItems } from "@/components/plan-quality/plan-intelligence";
-import { scoreProgram, type ProgramQualityContext } from "@/lib/program-quality";
+import { hasPainManagementPrescription, scoreProgram, type ProgramQualityContext } from "@/lib/program-quality";
 import type { CheckExercise, CheckInput } from "@/lib/program-check";
 import { scoreCardioPlan, type CardioScoreContext } from "@/lib/cardio/quality";
 import { newSession, pickChanges, diffPlans, type CardioPlan } from "@/lib/cardio/plan";
@@ -380,11 +380,31 @@ describe("one signature strip on every management tab", () => {
     expect(read("src/lib/nutrition-plan-edits.server.ts")).toMatch(/onlyDays\?: number\[\]/);
   });
 
+  it("all three editors consume each optimization handoff once and keep the active proposal in control", () => {
+    const dock = read("src/components/program-ai/cleo-dock.tsx");
+    expect(dock).toContain("current?.nonce === nonce ? null : current");
+    expect(dock).toMatch(/const ask = useCallback[\s\S]*?setBrief\(null\);[\s\S]*?setSeed/);
+    expect(dock).toContain("if (!flowActive.current) setBrief");
+    expect(dock).toContain("if (active) setBrief(null)");
+    for (const file of ["src/components/program-ai/cleo-dock.tsx", "src/components/nutrition/nutrition-cleo-dock.tsx", "src/components/cardio/cardio-workspace.tsx"]) {
+      const src = read(file);
+      expect(src).toContain("onSeedConsumed={dock.consumeSeed}");
+      expect(src).toContain("onFlowActive={dock.setFlowActive}");
+    }
+    for (const file of ["src/components/program-ai/edit-with-ai.tsx", "src/components/nutrition/PlanAiChange.tsx", "src/components/cardio/cardio-cleo-panel.tsx"]) {
+      const src = read(file);
+      expect(src).toContain("sentSeed.current === seed.nonce");
+      expect(src).toContain("onSeedConsumed?.(seed.nonce)");
+      expect(src).toContain("onFlowActive?.(flowActive)");
+      expect(src).toContain("Review it here first.");
+    }
+  });
+
   it("an approved change rescores the plan", () => {
     expect(read("src/components/nutrition/PlanAiChange.tsx")).toMatch(/queryKey: \["nutrition-quality", clientId\]/);
     const training = read("src/components/clients/client-training-tab.tsx");
     expect(training).toMatch(/onApplied=\{afterApply\}/);
-    expect(training).toMatch(/const afterApply = \(\) => \{\n {4}qc\.invalidateQueries\(\{ queryKey: programQualityKey\(clientId\) \}\)/);
+    expect(training).toMatch(/const afterApply = async \(\) => \{\s*await Promise\.all\(\[\s*qc\.invalidateQueries\(\{ queryKey: programQualityKey\(clientId\) \}\)/);
   });
 
   it("the training score is read only after the staff member is checked against the client", () => {
@@ -530,7 +550,10 @@ describe("Optimize with Cleo is always there", () => {
     const items = briefItems(q);
     expect(items.map((i) => [i.key, i.optional])).toEqual([["order", true]]);
     expect(isReviewAsk(briefAsk({ domain: "training", what: "training program", quality: q, nonce: 1 }, new Set()))).toBe(true);
-    expect(briefAsk({ domain: "training", what: "training program", quality: q, nonce: 1 }, new Set(["order"]))).toMatch(/Optional, only if clearly worth it for them: could move between fewer stations/);
+    const selected = briefAsk({ domain: "training", what: "training program", quality: q, nonce: 1 }, new Set(["order"]));
+    expect(selected).toMatch(/Optional, only if clearly worth it for them: could move between fewer stations/);
+    expect(selected).toContain("Address ONLY these coach-selected issues");
+    expect(selected).toContain("Do not substitute unrelated changes.");
     const r = scoreProgram(input([hypertrophyBlock()]), pctx({ lowerPerformance: "down", recoveryFlags: 1 }));
     const ri = briefItems(r);
     expect(ri[0]).toMatchObject({ key: "concern:recovery", concern: true, optional: false });
@@ -619,5 +642,80 @@ describe("one way into Cleo per page, and it stays reachable", () => {
 
   it("a review that keeps the plan says so instead of asking the coach to reword it", () => {
     expect(read("src/components/nutrition/PlanAiChange.tsx")).toMatch(/isReviewAsk\(edit\.instructions\) \? "No changes: Cleo would keep the plan as it is\."/);
+  });
+});
+
+describe("verified optimization outcome", () => {
+  const make = (concerns: NonNullable<QualityCategory["concerns"]>) => finishQuality([
+    {...cat("selection", concerns.length ? 70 : 100), concerns}, cat("goal", 100), cat("dose", 100),
+  ], { what: "training program", points: 5, missing: [] });
+  const pain = {id: "warning:pain:shoulder", text: "Shoulder still loaded", severity: "significant" as const, reason: "safety" as const, ask: "Review pressing load"};
+  const equipment = {id: "warning:equipment", text: "Equipment mismatch", severity: "significant" as const, reason: "weak_spot" as const, ask: "Swap unavailable equipment"};
+  it("independently identifies same-category concerns and drafts only the checked issue", () => {
+    const q = make([pain, equipment]);
+    expect(briefItems(q).map(x => x.key)).toEqual(expect.arrayContaining(["concern:warning:pain:shoulder", "concern:warning:equipment"]));
+    const ask = briefAsk({ domain: "training", what: "training program", quality: q, nonce: 1 }, new Set(["concern:warning:equipment"]));
+    expect(ask).toContain("Swap unavailable equipment");
+    expect(ask).not.toContain("Review pressing load");
+  });
+  it("reports remaining and no-longer-flagged findings independently of score movement", () => {
+    const before = make([pain, equipment]);
+    const after = make([pain]);
+    const review = compareQualityAfterApply(before, after, true);
+    expect(review.checked).toBe(true);
+    expect(review.before).toBe(review.after);
+    expect(review.remaining.map(c => c.key)).toEqual([pain.id]);
+    expect(review.noLongerFlagged.map(c => c.key)).toEqual([equipment.id]);
+    expect(briefItems({...after, recentApply: review}).find(x => x.key === "concern:" + pain.id)?.repeated).toBe(true);
+  });
+  it("never claims a resolved issue after failed verification or incomplete reads", () => {
+    const before = make([pain, equipment]), after = make([]);
+    expect(compareQualityAfterApply(before, after, false).noLongerFlagged).toEqual([]);
+    expect(compareQualityAfterApply(before, null, true).checked).toBe(false);
+    expect(compareQualityAfterApply(before, {...after, missing: ["Equipment"]}, true).checked).toBe(false);
+  });
+});
+
+describe("symptom management remains visible without needless re-drafts", () => {
+  const shoulder = {key: "shoulder", label: "Shoulder", sides: [], reports: 3, days: 3, first: "2026-11-02", last: "2026-11-20", worst: 5, trend: "same" as const, evidence: []};
+  const make = (notes: string, pain: NonNullable<NonNullable<CheckInput["athlete"]>["pain"]>[number] = shoulder, rpe = "6-7") => {
+    const block = hypertrophyBlock(5, () => rpe);
+    for (const w of block.weeks) for (const d of w.days) for (const r of d.rows) Object.assign(r, {notes});
+    return scoreProgram(input([block], {pain: [pain]}), pctx());
+  };
+  it("recognizes saved, conditional management and bounded effort; never calls it resolved", () => {
+    const before = make("Use good technique.");
+    const after = make("Reduce load if the shoulder feels worse.");
+    expect(before.concerns.some(c => c.key === "warning:pain:shoulder")).toBe(true);
+    expect(after.monitoring?.some(c => c.key === "warning:pain:shoulder")).toBe(true);
+    expect(after.concerns.some(c => c.key === "warning:pain:shoulder")).toBe(false);
+    expect(after.categories.find(c => c.key === "selection")!.score!).toBeGreaterThan(before.categories.find(c => c.key === "selection")!.score!);
+    const review = compareQualityAfterApply(before, after, true);
+    expect(review.noLongerFlagged.some(c => c.key === "warning:pain:shoulder")).toBe(false);
+    expect(review.monitoring?.some(c => c.key === "warning:pain:shoulder")).toBe(true);
+    expect(briefItems(after).some(c => c.key === "concern:warning:pain:shoulder")).toBe(false);
+  });
+  it("keeps severe or worsening symptoms actionable despite written adjustments", () => {
+    for (const p of [{...shoulder, worst: 7}, {...shoulder, trend: "worse" as const}]) {
+      const q = make("Stop if shoulder pain increases.", p);
+      expect(q.concerns.find(c => c.key === "warning:pain:shoulder")?.severity).toBe("urgent");
+      expect(q.monitoring ?? []).toEqual([]);
+    }
+  });
+  it("does not credit vague wording, unconditional progression, a contradictory load or excessive effort", () => {
+    const notes = "Stop the set if either shoulder feels sharper or less controlled.";
+    expect(hasPainManagementPrescription({notes, rpe: "6.5-7"}, "shoulder")).toBe(true);
+    expect(hasPainManagementPrescription({notes: "Add 2.5-5 lb only if no shoulder flare.", rpe:"7"}, "shoulder")).toBe(true);
+    for (const r of [{notes: "Use a shoulder-friendly groove.", rpe:"7"}, {notes:"Add load if shoulder pain increases.", rpe:"7"}, {notes,rpe:"9"}, {notes,rpe:"7",load_kg:100}, {notes,rpe:"7",percentage:85,percentage_basis:"1rm"}, {notes,rpe:null}]) {
+      expect(hasPainManagementPrescription(r, "shoulder")).toBe(false);
+    }
+  });
+  it("does not mark a partially guarded plan as monitoring", () => {
+    const block = hypertrophyBlock(5, () => "7");
+    for (const w of block.weeks) for (const d of w.days) for (const r of d.rows) Object.assign(r, {notes:"Reduce load if shoulder pain increases."});
+    Object.assign(block.weeks[0].days[0].rows[0], {notes:"No guard."});
+    const q = scoreProgram(input([block], {pain:[shoulder]}), pctx());
+    expect(q.concerns.some(c=>c.key==="warning:pain:shoulder")).toBe(true);
+    expect(q.monitoring ?? []).toEqual([]);
   });
 });

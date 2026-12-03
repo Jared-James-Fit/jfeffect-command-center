@@ -549,6 +549,8 @@ export type TickReport = {
   scheduled: number;
   processed: Array<{ id: string; kind: string; status: string }>;
   daily?: number;
+  /** athletes whose Athlete Intelligence questions were decided again (the daily scan) */
+  questions?: number;
 };
 
 export async function runCompetitionTick(
@@ -611,6 +613,15 @@ export async function runCompetitionTick(
       }
     }
     report.daily = n;
+    // Athlete Intelligence's questions decided again (best effort): one whose reason aged out or whose meet
+    // moved on closes, a moved meet moves its window, and an open one pushes once its meet is within a week
+    try {
+      const { dailyQuestions } = await import("@/lib/athlete-intel/intel.server");
+      const r = await dailyQuestions(sb, { budgetMs: Math.max(5_000, budget * 0.75 - (Date.now() - t0)) });
+      report.questions = r.synced;
+    } catch (e) {
+      console.warn("[competition] daily questions failed", (e as Error)?.message);
+    }
   }
 
   // milestones: one at a time while there's time for another model poll (~45 s)

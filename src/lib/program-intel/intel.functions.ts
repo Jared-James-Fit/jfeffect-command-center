@@ -10,6 +10,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { setupSchema, strategySchema } from "./generator-schemas";
+import { MAX_PROGRAM_DIRECTION_CHARS } from "@/lib/program-intel/direction-limits";
 import { draftBlockDates } from "./next-program";
 import { cleanProgramName, isGeneratedLabel, programIntelNote } from "./program-name";
 import { BRAINS } from "./types";
@@ -27,11 +28,12 @@ const queueSchema = z
     kind: z.enum(["interpret", "strategy", "generate"]),
     scope: scopeSchema,
     brain: z.enum(BRAINS as [string, ...string[]]),
-    instructions: z.string().trim().max(2000).nullish(),
+    instructions: z.string().trim().max(MAX_PROGRAM_DIRECTION_CHARS).nullish(),
     options: z
       .object({
         /** the setup the coach approved (Generate Next Program) */
         setup: setupSchema.optional(),
+        engine: z.literal("history").optional(),
         /** which setup fields the coach changed from the recommendation */
         edited: z.array(z.string().max(40)).max(40).optional(),
         /** a strategy the coach approved (skips the strategy stage) */
@@ -43,7 +45,8 @@ const queueSchema = z
       .default({}),
     privacySafe: z.boolean().default(false),
   })
-  .refine((d) => d.kind === "interpret" || !!d.options.setup, { message: "A setup is required to generate" });
+  .refine((d) => d.kind === "interpret" || !!d.options.setup, { message: "A setup is required to generate" })
+  .refine((d) => !d.options.engine || (d.kind === "generate" && d.scope.kind === "history" && !d.options.strategy && !d.options.strategyJobId), { message: "History continuation requires a fresh generation run" });
 
 async function assertCoach(ctx: { supabase: unknown; userId: string }, clientId: string): Promise<"admin" | "coach"> {
   const db = ctx.supabase as any;
@@ -62,6 +65,7 @@ export const programIntelAiAccessFn = createServerFn({ method: "GET" })
     await assertCoach(context, data.clientId);
     const { clientAllowsAi } = await import("@/lib/ai-consent/consent.server");
     const access = await clientAllowsAi(data.clientId);
+    if(access.unavailable) throw new Error("Could not verify AI access. Retry before generating; no client records were sent to AI.");
     return { allowed: access.ok };
   });
 
@@ -71,7 +75,7 @@ export const queueIntelJobFn = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     await assertCoach(context, data.clientId);
     // their records go to OpenAI: only with the client's permission (5.1.2(i), src/lib/ai-consent)
-    await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(data.clientId);
+    if (data.options.engine !== "history") await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(data.clientId);
     // one run at a time per client: a second tap, a second device or a strategy beside a build
     // gets the run already going (the worker keeps any run of the last 2 days alive or stops it
     // with Try again, jobs.server.ts), never a second generation writing alongside it
@@ -111,11 +115,11 @@ export const retryIntelJobFn = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => z.object({ jobId: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
     const sb = context.supabase as any;
-    const { data: job } = await sb.from("program_intel_jobs").select("id, client_id, status").eq("id", data.jobId).maybeSingle();
+    const { data: job } = await sb.from("program_intel_jobs").select("id, client_id, status, kind, options").eq("id", data.jobId).maybeSingle();
     if (!job) throw new Error("That run wasn't found.");
     await assertCoach(context, job.client_id);
     if (job.status !== "error") throw new Error("Only a failed run can be retried.");
-    await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(job.client_id);
+    if (!(job.kind === "generate" && job.options?.engine === "history")) await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(job.client_id);
     // it picks up at the stage that failed
     const { error } = await sb.from("program_intel_jobs").update({ status: "pending", attempts: 0 }).eq("id", job.id);
     if (error) throw new Error(error.message);
@@ -131,15 +135,16 @@ export const assignIntelDraftFn = createServerFn({ method: "POST" })
     if (!job || job.kind !== "generate") throw new Error("That draft wasn't found.");
     const role = await assertCoach(context, job.client_id);
     if (job.status !== "ready") throw new Error(job.status === "assigned" ? "This draft is already assigned." : "This draft isn't ready to assign.");
-    if (job.result?.audit?.overall === "failed" && !data.acknowledgeAudit) throw new Error("This draft failed validation. Review the scorecard (or fix it in the editor) and confirm to assign it anyway.");
+    if ((job.result?.audit?.overall === "failed" || job.result?.draftEdited === true) && !data.acknowledgeAudit) throw new Error("This draft failed validation or was edited after its audit. Review the saved blocks and confirm before assigning.");
     const blockIds: string[] = (job.result?.blockIds ?? []).filter(Boolean);
     const { data: blocks } = await sb.from("pl_blocks").select("id, weeks, client_id, client_visible, prep_id, coach_notes").in("id", blockIds);
     const ordered = blockIds.map((id) => (blocks ?? []).find((b: any) => b.id === id)).filter(Boolean) as any[];
-    if (!ordered.length) throw new Error("The draft's blocks were deleted. Generate a new program.");
+    if (!ordered.length || ordered.length !== blockIds.length) throw new Error("One or more draft blocks were deleted. Restore the full program before scheduling.");
     if (ordered.some((b) => b.client_id !== job.client_id)) throw new Error("That draft belongs to another client.");
     // Each block's real week count (the coach may have added or removed weeks while editing).
     const weekRows = await Promise.all(ordered.map((b) => sb.from("pl_weeks").select("id, week_index").eq("block_id", b.id).eq("archived", false).is("deleted_at", null).order("week_index")));
-    const counts = weekRows.map((r: any) => (r.data ?? []).length || 1);
+    if (weekRows.some((r: any) => r.error || !r.data?.length)) throw new Error("All blocks need a complete week schedule before assigning.");
+    const counts = weekRows.map((r: any) => r.data.length);
     const dates = draftBlockDates(data.startDate, counts);
     // never two programs on the same days by accident: a start inside a program that's still running needs the coach's say-so
     if (!data.allowOverlap) {

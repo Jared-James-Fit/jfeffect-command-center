@@ -37,6 +37,12 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import { TrainingDateCalendar, type TrainingCalendarTarget } from "@/components/schedule/TrainingDateCalendar";
+import { AssignmentTrainingCalendar } from "@/components/schedule/AssignmentTrainingCalendar";
+import { ScheduleWorkoutSheet } from "@/components/schedule/ScheduleWorkoutSheet";
+import { MoveWorkoutSheet } from "@/components/schedule/MoveWorkoutSheet";
+import { invalidateScheduleQueries } from "@/lib/schedule-invalidate";
+import { getClientSchedule } from "@/lib/schedule-bulk.functions";
 import { AssignProgramDialog } from "@/components/clients/assign-program-dialog";
 import {
   useClientTrainingSchedule, clientTrainingScheduleKey, type CalendarWorkout,
@@ -44,11 +50,11 @@ import {
 import {
   currentBlock as pickCurrent, upcomingBlocks, draftBlocks, historyBlocks,
   findOverlaps, gapDays, suggestedNextStart, bestNextStart, defaultStartFor, todayISO, addDaysISO,
-  blockGap, blockCoverEnd, blockCoverStart,
+  blockGap, blockCoverEnd, blockCoverStart, nextEligibleTrainingDate, mondayOnOrAfter, planSmartProgramDates, savedBlockDateOverride, savedProgramScheduleMode, smartProgramStart, futureProgramSequence, type BlockDateOverride,
   formatRange, durationLabel, STATUS_LABEL, type ScheduleBlock,
 } from "@/lib/block-schedule-model";
 import {
-  previewEndBlockEarlyFn, endBlockEarlyFn, setBlockScheduleFn,
+  previewEndBlockEarlyFn, endBlockEarlyFn, setBlockScheduleFn, rescheduleFutureProgramFn,
 } from "@/lib/block-lifecycle.functions";
 import { assignIntelDraftFn } from "@/lib/program-intel/intel.functions";
 import { supabase } from "@/integrations/supabase/client";
@@ -116,7 +122,7 @@ export function TrainingScheduleBoard({
 
   const currentProgram = current?.prep_id ? prepById.get(current.prep_id) : null;
   const nextBlock = upcoming[0] ?? null;
-  const gap = blockGap(blockCoverEnd(current), blockCoverStart(nextBlock)).days;
+  const gap = blockGap(blockCoverEnd(current), blockCoverStart(nextBlock), undefined, nextBlock ? savedBlockDateOverride(nextBlock).breakBefore : null).days;
 
   const blockWorkouts = useMemo(
     () => workouts.filter((w) => w.blockId === current?.id),
@@ -323,6 +329,7 @@ export function TrainingScheduleBoard({
       )}
       {datesFor && (
         <ChangeBlockDatesDialog
+          clientId={clientId}
           block={datesFor}
           open
           onOpenChange={(v) => !v && setDatesFor(null)}
@@ -603,14 +610,15 @@ function ScheduleCalendarView({
 /* ───────────────────────── Dialogs ───────────────────────── */
 
 const DIALOG_CLASS =
-  "max-h-[100dvh] w-full gap-3 overflow-y-auto sm:max-w-lg " +
+  "max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] gap-3 overflow-y-auto sm:max-w-lg " +
   "pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]";
 
 export function EndBlockEarlyDialog({
-  block, blocks, open, onOpenChange, onDone,
+  block, blocks, open, onOpenChange, onDone, trainingDays,
 }: {
   block: ScheduleBlock;
   blocks: ScheduleBlock[];
+  trainingDays?: readonly string[] | null;
   open: boolean;
   onOpenChange: (v: boolean) => void;
   onDone: () => void;
@@ -622,10 +630,10 @@ export function EndBlockEarlyDialog({
   const [newEnd, setNewEnd] = useState(block.effective_end && block.effective_end > today ? today : block.effective_end ?? today);
   const [info, setInfo] = useState<any>(null);
   const [busy, setBusy] = useState(false);
-  const [startNext, setStartNext] = useState(false);
-  const candidates = blocks.filter((b) => b.id !== block.id && (b.status_derived === "Upcoming" || b.status_derived === "Draft"));
+  const candidates = blocks.filter((b) => !!block.prep_id && b.prep_id === block.prep_id && b.id !== block.id && b.client_visible !== false && b.status_derived === "Upcoming" && !!b.effective_start && b.effective_start > (block.effective_start ?? today)).sort((a, b) => String(a.effective_start).localeCompare(String(b.effective_start)));
+  const [startNext, setStartNext] = useState(candidates.length === 1);
   const [nextId, setNextId] = useState(candidates[0]?.id ?? "");
-  const [nextStart, setNextStart] = useState(addDaysISO(newEnd, 1));
+  const [nextStart, setNextStart] = useState(nextEligibleTrainingDate(addDaysISO(newEnd, 1), trainingDays));
 
   const loadPreview = async (date: string) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
@@ -653,11 +661,13 @@ export function EndBlockEarlyDialog({
             <Input
               id="new-end"
               type="date"
+              min={today}
+              max={block.effective_end ? addDaysISO(block.effective_end, -1) : undefined}
               className="min-h-[44px]"
               value={newEnd}
               onChange={(e) => {
                 setNewEnd(e.target.value);
-                setNextStart(addDaysISO(e.target.value, 1));
+                if (e.target.value) setNextStart(nextEligibleTrainingDate(addDaysISO(e.target.value, 1), trainingDays));
                 setInfo(null);
                 void loadPreview(e.target.value);
               }}
@@ -693,7 +703,7 @@ export function EndBlockEarlyDialog({
           {candidates.length > 0 && (
             <div className="rounded-md border border-border p-3">
               <div className="flex items-center justify-between gap-2">
-                <Label className="text-xs">Start the next block too</Label>
+                <Label className="text-xs">Advance the next block</Label>
                 <Switch checked={startNext} onCheckedChange={setStartNext} />
               </div>
               {startNext && (
@@ -707,9 +717,9 @@ export function EndBlockEarlyDialog({
                   <div>
                     <Label htmlFor="next-start" className="text-xs">Next block starts</Label>
                     <Input id="next-start" type="date" className="min-h-[44px]" value={nextStart} onChange={(e) => setNextStart(e.target.value)} />
-                    {gapDays(newEnd, nextStart) > 0 && (
+                    {blockGap(newEnd, nextStart, trainingDays).days > 0 && (
                       <p className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">
-                        {gapDays(newEnd, nextStart)}-day training gap (allowed)
+                        {blockGap(newEnd, nextStart, trainingDays).days}-day training gap (allowed)
                       </p>
                     )}
                     {nextStart <= newEnd && (
@@ -728,7 +738,7 @@ export function EndBlockEarlyDialog({
           <Button variant="outline" className="min-h-[44px]" onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button
             className="min-h-[44px]"
-            disabled={busy || !newEnd}
+            disabled={busy || !newEnd || newEnd < today || (!!block.effective_start && newEnd < block.effective_start) || (!!block.effective_end && newEnd >= block.effective_end) || (startNext && (!nextId || !nextStart || nextStart <= newEnd))}
             onClick={async () => {
               setBusy(true);
               try {
@@ -755,9 +765,24 @@ export function EndBlockEarlyDialog({
   );
 }
 
-export function ChangeBlockDatesDialog({
-  block, open, onOpenChange, onDone, initialStart,
+/** Individual future block editing uses the same atomic program scheduler. */
+export function ChangeBlockDatesDialog(props: {
+  clientId: string; block: ScheduleBlock; open: boolean; onOpenChange: (v: boolean) => void; onDone: () => void; initialStart?: string | null;
+}) {
+  const roster = useClientTrainingSchedule(props.clientId);
+  const read = useServerFn(getClientSchedule);
+  const schedule = useQuery({ queryKey: ["client-schedule", props.clientId], queryFn: () => read({ data: { clientId: props.clientId } }), enabled: props.open });
+  const eligible = props.block.status_derived === "Upcoming" && !!props.block.prep_id && props.block.client_visible === true && !!props.block.start_date && props.block.start_date >= todayISO();
+  const sequence = futureProgramSequence(roster.data?.blocks ?? [], props.block, todayISO());
+  if (eligible && roster.isLoading) return <Dialog open={props.open} onOpenChange={props.onOpenChange}><DialogContent className={DIALOG_CLASS}><DialogHeader><DialogTitle>Block schedule</DialogTitle><DialogDescription>Loading program dates…</DialogDescription></DialogHeader></DialogContent></Dialog>;
+  if (eligible && sequence.length) return <ChangeProgramDatesDialog clientId={props.clientId} blocks={sequence} trainingDays={(schedule.data as any)?.client?.committed_training_days ?? null} open={props.open} onOpenChange={props.onOpenChange} onDone={props.onDone} individual initialStart={props.initialStart} />;
+  return <ActiveBlockDatesDialog {...props}/>;
+}
+
+function ActiveBlockDatesDialog({
+  clientId, block, open, onOpenChange, onDone, initialStart,
 }: {
+  clientId: string;
   block: ScheduleBlock;
   open: boolean;
   onOpenChange: (v: boolean) => void;
@@ -766,59 +791,58 @@ export function ChangeBlockDatesDialog({
   initialStart?: string | null;
 }) {
   const setSchedule = useServerFn(setBlockScheduleFn);
-  const [start, setStart] = useState(initialStart ?? block.start_date ?? todayISO());
-  const [end, setEnd] = useState(block.effective_end ?? "");
+  const originalStart = blockCoverStart(block) ?? todayISO();
+  const originalEnd = blockCoverEnd(block) ?? "";
+  const [start, setStart] = useState(initialStart ?? originalStart);
+  const [end, setEnd] = useState(originalEnd);
   const [endTouched, setEndTouched] = useState(false);
+  const [manualEnd, setManualEnd] = useState(false);
+  const [dateTarget, setDateTarget] = useState<"start" | "end" | "inspect">("inspect");
   const [shift, setShift] = useState(true);
   const [busy, setBusy] = useState(false);
 
   const dur = Number(block.week_duration_days ?? 7) || 7;
-  const computedEnd = block.weeks ? addDaysISO(start, Number(block.weeks) * dur - 1) : end;
+  const computedEnd = start === originalStart && originalEnd >= start ? originalEnd : block.weeks && start ? addDaysISO(start, Number(block.weeks) * dur - 1) : "";
+  const effectiveEnd = endTouched ? end : computedEnd;
+  const [selected, setSelected] = useState(initialStart ?? originalStart);
+  const [addDate, setAddDate] = useState<string | null>(null);
+  const [moveTarget, setMoveTarget] = useState<TrainingCalendarTarget | null>(null);
+  const qc = useQueryClient();
+  const refreshCalendar = () => {
+    invalidateScheduleQueries(qc, { clientId });
+    void qc.invalidateQueries({ queryKey: clientTrainingScheduleKey(clientId) });
+  };
+  const chooseStart = (date: string) => { if (!date) return; if (date !== start) { setEndTouched(false); setManualEnd(false); setEnd(""); } setStart(date); };
+  const selectDate = (date: string) => { setSelected(date); if (dateTarget === "start") { chooseStart(date); setDateTarget("inspect"); } else if (dateTarget === "end" && date >= start) { setEnd(date); setEndTouched(true); setManualEnd(true); setDateTarget("inspect"); } };
 
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={DIALOG_CLASS}>
+  return (<>
+    <Dialog open={open && !addDate && !moveTarget} onOpenChange={onOpenChange}>
+      <DialogContent className={cn(DIALOG_CLASS, "sm:max-w-xl")}>
         <DialogHeader>
-          <DialogTitle>Change block dates</DialogTitle>
-          <DialogDescription>
-            Its upcoming workouts move with it onto their training days; ones you placed by hand keep
-            their spacing. Done and past sessions keep the dates they really happened.
-          </DialogDescription>
+          <DialogTitle>Block schedule</DialogTitle>
+          <DialogDescription>{block.name ?? "Training block"} · {block.weeks ?? "—"} weeks</DialogDescription>
         </DialogHeader>
-        <div className="space-y-3">
-          <div>
-            <Label htmlFor="blk-start">Start date</Label>
-            <Input
-              id="blk-start"
-              type="date"
-              className="min-h-[44px]"
-              value={start}
-              onChange={(e) => { setStart(e.target.value); if (!endTouched) setEnd(""); }}
-            />
-          </div>
-          <div>
-            <Label htmlFor="blk-end">End date</Label>
-            <Input
-              id="blk-end"
-              type="date"
-              className="min-h-[44px]"
-              value={endTouched ? end : computedEnd}
-              onChange={(e) => { setEnd(e.target.value); setEndTouched(true); }}
-            />
-            <p className="mt-1 text-[11px] text-muted-foreground">
-              {endTouched ? "Manual end date." : "Calculated from start + block length."}
-            </p>
-          </div>
-          <div className="flex items-center justify-between rounded-md border border-border p-3">
-            <Label className="text-xs">Move this block's upcoming workouts too</Label>
-            <Switch checked={shift} onCheckedChange={setShift} />
-          </div>
+        <div className="grid grid-cols-2 gap-2">
+          <Button type="button" disabled={originalStart < todayISO()} variant={dateTarget === "start" ? "default" : "outline"} className="h-auto min-h-[52px] flex-col items-start gap-0 p-3" onClick={() => setDateTarget("start")}>
+            <span className="text-xs opacity-80">{originalStart < todayISO() ? "Start · history" : "Start · tap to change"}</span><span>{pretty(start)}</span>
+          </Button>
+          <Button type="button" variant={dateTarget === "end" ? "default" : "outline"} className="h-auto min-h-[52px] flex-col items-start gap-0 p-3" onClick={() => setDateTarget("end")}>
+            <span className="text-xs opacity-80">End · tap to change</span><span>{pretty(effectiveEnd)}</span>
+          </Button>
         </div>
-        <DialogFooter className="gap-2">
+        {dateTarget !== "inspect" && <p className="text-xs font-medium" role="status">Select the {dateTarget} date on the calendar.</p>}
+        <TrainingDateCalendar clientId={clientId} selected={selected} onSelect={selectDate} editing={{ blockId: block.id, start, end: effectiveEnd }} onAdd={setAddDate} onMove={setMoveTarget} />
+        {manualEnd && <Button type="button" variant="ghost" size="sm" onClick={() => { setManualEnd(false); setEndTouched(false); }}>Restore automatic end date</Button>}
+        {effectiveEnd && (effectiveEnd < start || effectiveEnd < computedEnd) && <p role="alert" className="text-xs text-destructive">Use End block early to shorten a block safely.</p>}
+        <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">Scheduling options</summary>
+          <div className="mt-2 flex items-center justify-between gap-2"><Label>Move upcoming workouts</Label><Switch checked={shift} onCheckedChange={setShift} /></div>
+        </details>
+        <p className="text-xs text-muted-foreground">Past and started workouts stay unchanged.</p>
+        <DialogFooter className="sticky bottom-0 z-10 gap-2 border-t border-border bg-card py-2">
           <Button variant="outline" className="min-h-[44px]" onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button
             className="min-h-[44px]"
-            disabled={busy || !start}
+            disabled={busy || !start || !effectiveEnd || effectiveEnd < start || effectiveEnd < computedEnd || (start === originalStart && effectiveEnd === originalEnd)}
             onClick={async () => {
               setBusy(true);
               try {
@@ -848,7 +872,9 @@ export function ChangeBlockDatesDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
+    {addDate && <ScheduleWorkoutSheet key={addDate} open clientId={clientId} initialDate={parseISO(addDate)} onOpenChange={v => { if (!v) { setAddDate(null); refreshCalendar(); } }} />}
+    {moveTarget && <MoveWorkoutSheet open dayId={moveTarget.dayId} scheduledWorkoutId={moveTarget.instanceId} clientId={clientId} coachControls currentScheduledDate={parseISO(moveTarget.date)} onOpenChange={v => { if (!v) { setMoveTarget(null); refreshCalendar(); } }} />}
+  </>);
 }
 
 export function AddNextBlockDialog({
@@ -885,16 +911,19 @@ export function AddNextBlockDialog({
     queryKey: ["intel-ready-drafts", clientId],
     enabled: open,
     queryFn: async () => {
-      const { data } = await (supabase as any)
+      const { data, error } = await (supabase as any)
         .from("program_intel_jobs")
-        .select("id, result")
+        .select("id, result, options")
         .eq("client_id", clientId)
         .eq("kind", "generate")
         .eq("status", "ready");
-      return ((data ?? []) as Array<{ id: string; result: any }>).map((j) => ({
+      if (error) throw new Error(error.message);
+      return ((data ?? []) as Array<{ id: string; result: any; options: any }>).map((j) => ({
         id: j.id,
         blockIds: ((j.result?.blockIds ?? []) as string[]).filter(Boolean),
-        failed: j.result?.audit?.overall === "failed",
+        failed: j.result?.audit?.overall === "failed" || j.result?.draftEdited === true,
+        programName: typeof j.result?.program?.program_name === "string" ? j.result.program.program_name : null,
+        explicitStart: Array.isArray(j.options?.edited) && j.options.edited.includes("startDate") ? j.result?.setup?.startDate ?? null : null,
       }));
     },
   });
@@ -903,9 +932,14 @@ export function AddNextBlockDialog({
   const exclude = useMemo(() => new Set(draft ? draft.blockIds : [blockId]), [draft, blockId]);
   const best = useMemo(() => bestNextStart(blocks, todayISO(), exclude), [blocks, exclude]);
   const [picked, setPicked] = useState<string | null>(null);
-  const chosenStart = draft ? draftBlocks[0]?.start_date ?? null : blocks.find((b) => b.id === blockId)?.start_date ?? null;
+  const chosenStart = draft ? draft.explicitStart : blocks.find((b) => b.id === blockId)?.start_date ?? null;
   const start = picked ?? defaultStartFor(chosenStart, best.date);
   const [ack, setAck] = useState(false);
+  const [overlapAck, setOverlapAck] = useState(false);
+  const changeStart = (date: string) => {
+    setPicked(date || null);
+    setOverlapAck(false);
+  };
   const [busy, setBusy] = useState(false);
 
   const chosen = candidates.find((b) => b.id === blockId) ?? null;
@@ -914,13 +948,15 @@ export function AddNextBlockDialog({
   const expectedEnd = totalWeeks ? addDaysISO(start, totalWeeks * dur - 1) : null;
   const before = best.after;
   const gap = blockGap(blockCoverEnd(before), start, trainingDays).days;
-  const overlaps = !!before?.effective_end && start <= before.effective_end;
+  const coveredEnd = blockCoverEnd(before);
+  const overlaps = !!coveredEnd && start <= coveredEnd;
 
   const run = async () => {
+    if (!drafts.data || drafts.isError || (overlaps && !overlapAck)) return;
     setBusy(true);
     try {
       if (draft) {
-        const r: any = await assignDraft({ data: { jobId: draft.id, startDate: start, acknowledgeAudit: ack, allowOverlap: overlaps } });
+        const r: any = await assignDraft({ data: { jobId: draft.id, startDate: start, acknowledgeAudit: ack, allowOverlap: overlaps && overlapAck } });
         toast.success(`Program starts ${pretty(start)}`, { description: r?.placedOnTrainingDays ? "Its workouts are on their training days." : undefined });
       } else {
         const r: any = await setSchedule({ data: { blockId, startDate: start, start: true } });
@@ -957,7 +993,7 @@ export function AddNextBlockDialog({
           <div className="space-y-3">
             <div>
               <Label>Block</Label>
-              <Select value={blockId} onValueChange={(v) => { setBlockId(v); setPicked(null); }}>
+              <Select value={blockId} onValueChange={(v) => { setBlockId(v); setPicked(null); setAck(false); setOverlapAck(false); }}>
                 <SelectTrigger className="min-h-[44px]"><SelectValue placeholder="Choose block" /></SelectTrigger>
                 <SelectContent>
                   {candidates.map((b) => (
@@ -969,17 +1005,18 @@ export function AddNextBlockDialog({
               </Select>
               {draft && draftBlocks.length > 1 && (
                 <p className="mt-1 text-[12px] text-muted-foreground" data-generated-draft>
-                  Written with Generate Next Program: its {draftBlocks.length} blocks ({totalWeeks} weeks) start together, back to back.
+                  All {draftBlocks.length} blocks ({totalWeeks} weeks) will be scheduled consecutively with this one action.
                 </p>
               )}
             </div>
             <div>
               <Label htmlFor="next-block-start">Start date</Label>
-              <Input id="next-block-start" type="date" className="min-h-[44px]" value={start} onChange={(e) => setPicked(e.target.value || null)} />
+              <Input id="next-block-start" type="date" className="min-h-[44px]" value={start} onChange={(e) => changeStart(e.target.value)} />
+              {open && blockId && <AssignmentTrainingCalendar clientId={clientId} start={start} onStartChange={changeStart} blockIds={draft ? draft.blockIds : [blockId]} programName={draft?.programName} generated={!!draft} />}
               <div className="mt-1 flex items-center justify-between gap-2 text-[12px] text-muted-foreground" data-best-start>
                 <span>Best start: {pretty(best.date)}, {best.why}{before?.effective_end ? ` (${pretty(before.effective_end)})` : ""}.</span>
                 {start !== best.date && (
-                  <Button size="sm" variant="ghost" className="h-8 shrink-0 px-2 text-[12px]" onClick={() => setPicked(best.date)}>
+                  <Button size="sm" variant="ghost" className="h-8 shrink-0 px-2 text-[12px]" onClick={() => changeStart(best.date)}>
                     Use it
                   </Button>
                 )}
@@ -995,8 +1032,11 @@ export function AddNextBlockDialog({
                   Overlaps {before?.name ?? "the last block"} ({formatRange(before?.effective_start, before?.effective_end)}).
                 </div>
               )}
-              <div className="mt-1 text-muted-foreground">They'll see it, with its workouts on their training days.</div>
+              {draft && draftBlocks.length > 1 && <div className="mt-2 space-y-1 border-t border-border pt-2">{draftBlocks.map((b,i)=>{const offset=draftBlocks.slice(0,i).reduce((n,x)=>n+(Number(x.weeks)||0)*7,0);return <div key={b.id} className="flex justify-between gap-2"><span>Block {i+1}</span><span>{pretty(addDaysISO(start,offset))} – {pretty(addDaysISO(start,offset+(Number(b.weeks)||1)*7-1))}</span></div>;})}</div>}
+              <div className="mt-1 text-muted-foreground">They\'ll see it, with its workouts on their training days.</div>
             </div>
+            {drafts.isError && <p className="text-xs text-destructive">Could not load the full program. <button type="button" className="underline" onClick={()=>void drafts.refetch()}>Retry</button></p>}
+            {overlaps && <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={overlapAck} onChange={e=>setOverlapAck(e.target.checked)} /><span>I have reviewed the overlapping dates.</span></label>}
             {draft?.failed && (
               <label className="flex items-start gap-2 text-[12px]">
                 <input type="checkbox" className="mt-0.5 h-4 w-4" checked={ack} onChange={(e) => setAck(e.target.checked)} />
@@ -1012,12 +1052,96 @@ export function AddNextBlockDialog({
         <DialogFooter className="gap-2">
           <Button variant="outline" className="min-h-[44px]" onClick={() => onOpenChange(false)}>Cancel</Button>
           {candidates.length > 0 && (
-            <Button className="min-h-[44px]" disabled={busy || !blockId || !start || (!!draft?.failed && !ack)} onClick={run}>
-              {busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" />} {draft && draftBlocks.length > 1 ? "Start program" : "Start block"}
+            <Button className="min-h-[44px]" disabled={busy || !drafts.data || drafts.isError || !blockId || !start || (!!draft?.failed && !ack) || (overlaps && !overlapAck)} onClick={run}>
+              {busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" />} {draft && draftBlocks.length > 1 ? "Schedule all blocks" : "Start block"}
             </Button>
           )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
   );
+}
+
+
+/** One date for the unstarted remainder of the assigned program. */
+export function ChangeProgramDatesDialog({ clientId, blocks, trainingDays, open, onOpenChange, onDone, individual = false, initialStart }: {
+  clientId: string;
+  blocks: ScheduleBlock[];
+  trainingDays: readonly string[] | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onDone: () => void;
+  individual?: boolean;
+  initialStart?: string | null;
+}) {
+  const save = useServerFn(rescheduleFutureProgramFn);
+  const today = todayISO();
+  const roster = useClientTrainingSchedule(clientId);
+  const [start, setStart] = useState(() => initialStart ?? (blocks[0] ? smartProgramStart(blocks[0], roster.data?.blocks ?? [], today) : mondayOnOrAfter(today)));
+  const [scope, setScope] = useState<"following" | "single">("following");
+  const scoped = scope === "single" ? blocks.slice(0,1) : blocks;
+  const [selected, setSelected] = useState(start);
+  const [mode, setMode] = useState<"smart" | "custom">(() => savedProgramScheduleMode(blocks[0]));
+  const [overrides, setOverrides] = useState<BlockDateOverride[]>(() => blocks.map(savedBlockDateOverride));
+  const [editingId, setEditingId] = useState<string | null>(individual ? blocks[0]?.id ?? null : null);
+  const [addDate, setAddDate] = useState<string | null>(null);
+  const [moveTarget, setMoveTarget] = useState<TrainingCalendarTarget | null>(null);
+  const qc = useQueryClient();
+  const refreshCalendar = () => invalidateScheduleQueries(qc, { clientId });
+  const [busy, setBusy] = useState(false);
+  const edit = (id: string, patch: Partial<BlockDateOverride>) => setOverrides(prev => [...prev.filter(o => o.blockId !== id), { ...prev.find(o => o.blockId === id), blockId: id, ...patch }]);
+  let preview: ReturnType<typeof planSmartProgramDates> = [];
+  let issue = !trainingDays?.length ? "Set committed training days first." : start < today ? "Choose today or a later start." : "";
+  if (!issue) { try { preview = planSmartProgramDates(scoped, start, { mode, overrides }); } catch (e: any) { issue = e.message; } }
+  const run = async () => {
+    if (issue || busy || !preview.length) return;
+    setBusy(true);
+    try {
+      const result = await save({ data: { anchorId: blocks[0].id, startDate: start, blockIds: scoped.map(b => b.id), mode, scope, overrides: overrides.filter(o => scoped.some(b => b.id === o.blockId)) } });
+      toast.success("Program dates saved", { description: `${result.changed} blocks rescheduled.` });
+      onDone();
+    } catch (e: any) { toast.error(e.message ?? "Could not move the program."); }
+    finally { setBusy(false); }
+  };
+  return <><Dialog open={open && !addDate && !moveTarget} onOpenChange={v => { if (!busy) onOpenChange(v); }}>
+    <DialogContent className={cn(DIALOG_CLASS, "sm:max-w-2xl")}>
+      <DialogHeader><DialogTitle>{individual ? "Block schedule" : "Program schedule"}</DialogTitle><DialogDescription>Adjust upcoming blocks. Training history stays unchanged.</DialogDescription></DialogHeader>
+      {individual && blocks.length > 1 && <div className="grid grid-cols-2 gap-2"><Button type="button" variant={scope === "following" ? "default" : "outline"} onClick={() => setScope("following")}>This + following</Button><Button type="button" variant={scope === "single" ? "default" : "outline"} onClick={() => setScope("single")}>This block only</Button></div>}
+      <div className="grid grid-cols-2 gap-2">
+        <Button type="button" variant={mode === "smart" ? "default" : "outline"} onClick={() => setMode("smart")}>Smart Schedule</Button>
+        <Button type="button" variant={mode === "custom" ? "default" : "outline"} onClick={() => setMode("custom")}>Custom</Button>
+      </div>
+      <div className="flex items-center gap-3"><Label htmlFor="program-start" className="shrink-0">{individual ? "Block start" : "Program start"}</Label><Input id="program-start" type="date" min={today} value={start} onChange={e => { setStart(e.target.value); if(e.target.value) setSelected(e.target.value); }} /></div>
+      <p className="text-xs text-muted-foreground">{mode === "smart" ? "Monday starts · consecutive blocks · committed workout days" : "Exact start dates · subsequent blocks follow automatically"}</p>
+      <TrainingDateCalendar clientId={clientId} selected={selected} onSelect={setSelected} incoming={{ blockIds: scoped.map(b => b.id), start, sequential: true, mode, overrides }} onAdd={setAddDate} onMove={setMoveTarget} />
+      <Button variant="outline" size="sm" type="button" className="w-full" onClick={() => setStart(selected)} disabled={selected < today || selected === start}>Use selected date as start</Button>
+      <div className="space-y-1">
+        <p className="text-sm font-semibold">{individual && scope === "single" ? "Block dates" : "Upcoming blocks"}</p>
+        {scoped.map((block, i) => {
+          const p = preview.find(x => x.blockId === block.id);
+          const o = overrides.find(x => x.blockId === block.id);
+          const gap = o?.breakBefore;
+          return <div key={block.id} className="border-t border-border py-2 space-y-2">
+            <button type="button" className="flex w-full items-center justify-between gap-2 text-left" onClick={() => setEditingId(editingId === block.id ? null : block.id)}>
+              <span className="min-w-0"><span className="block truncate text-sm font-medium">{block.name ?? `Block ${i+1}`}</span><span className="block text-xs text-muted-foreground">{p ? `${pretty(p.start)} – ${pretty(p.end)}` : "Review dates"} · {block.weeks} weeks</span>{gap && <span className="block text-xs text-muted-foreground">Vacation / Break · {formatRange(gap.start, gap.end)}</span>}</span>
+              <Pencil className="h-4 w-4 shrink-0 text-muted-foreground"/>
+            </button>
+            {editingId === block.id && <div className="space-y-2 rounded-md bg-muted/30 p-3">
+              <Label>Custom block start</Label>
+              <div className="flex gap-2"><Input type="date" value={o?.start ?? ""} min={today} onChange={e => edit(block.id, { start: e.target.value || undefined })}/><Button variant="outline" size="sm" type="button" onClick={() => edit(block.id,{start:undefined})}>Auto</Button></div>
+              <Label>Custom block end</Label>
+              <div className="flex gap-2"><Input type="date" value={o?.end ?? ""} min={p?.end ?? today} onChange={e => edit(block.id, { end: e.target.value || undefined })}/><Button variant="outline" size="sm" type="button" onClick={() => edit(block.id,{end:undefined})}>Auto</Button></div>
+              {gap ? <><div className="grid grid-cols-2 gap-2"><div><Label>Break start</Label><Input type="date" value={gap.start} onChange={e => edit(block.id,{breakBefore:{...gap,start:e.target.value}})}/></div><div><Label>Break end</Label><Input type="date" min={gap.start} value={gap.end} onChange={e => edit(block.id,{breakBefore:{...gap,end:e.target.value}})}/></div></div><Button type="button" size="sm" variant="ghost" onClick={() => edit(block.id,{breakBefore:null})}>Remove vacation / break</Button></> : <Button variant="outline" size="sm" type="button" onClick={() => { const from = i === 0 ? start : addDaysISO(preview[i-1]?.end ?? start, 1); edit(block.id,{breakBefore:{start:from,end:addDaysISO(from,6)}}); }}>+ Vacation / Break</Button>}
+              <p className="text-xs text-muted-foreground">Breaks pause training before this block. The next block adjusts automatically.</p>
+            </div>}
+          </div>;
+        })}
+      </div>
+      {issue && <p role="alert" className="text-xs text-destructive">{issue}</p>}
+      <DialogFooter className="sticky bottom-0 z-10 gap-2 border-t border-border bg-card py-2"><Button variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>Cancel</Button><Button disabled={!!issue || busy || !preview.length} onClick={run}>{busy && <Loader2 className="mr-1 h-4 w-4 animate-spin"/>} Save schedule</Button></DialogFooter>
+    </DialogContent>
+  </Dialog>
+  {addDate && <ScheduleWorkoutSheet key={addDate} open clientId={clientId} initialDate={parseISO(addDate)} onOpenChange={v => { if (!v) { setAddDate(null); refreshCalendar(); } }} />}
+  {moveTarget && <MoveWorkoutSheet open dayId={moveTarget.dayId} scheduledWorkoutId={moveTarget.instanceId} clientId={clientId} coachControls currentScheduledDate={parseISO(moveTarget.date)} onOpenChange={v => { if (!v) { setMoveTarget(null); refreshCalendar(); } }} />}
+  </>;
 }

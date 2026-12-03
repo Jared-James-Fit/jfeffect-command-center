@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { RECOVERY_COLORS, RECOVERY_STATES, WORKLOAD_LEVELS } from "@/lib/analytics/body-palette";
-import { MARK_COLORS, pulseMarkFor } from "@/lib/body3d/paint";
+import { MARK_COLORS, pulseMarkFor, marksAt, type BodyMark } from "@/lib/body3d/paint";
+import { atlasView } from "@/lib/pain/anatomy/atlas";
 const read=(p:string)=>readFileSync(p,"utf8");
 describe("injury detail and heatmap precision",()=>{
   it("keeps reported symptoms visually distinct from the red heatmap",()=>{
@@ -15,7 +16,11 @@ describe("injury detail and heatmap precision",()=>{
   it("uses shared colors and opens the same detail for card and anatomical selection",()=>{
     const map=read("src/components/analytics/muscle-map.tsx");
     expect(map).toContain("RECOVERY_COLORS[dark?");
-    expect(map).toContain("onMarkPick={recovering?");
+    expect(map).toContain("onMarkPick={symptomMode?");
+    expect(map).toContain("preferMuscles={recovering&&!symptomMode}");
+    expect(map).toContain("if(preferMuscles&&muscle)return onPick(muscle)");
+    expect(map).toContain('pointerEvents="none"');
+    expect(map).toContain("marksAt(k,x,y,marks,18)");
     expect(map).toContain("openReport([r])");
     expect(map).toContain("<InjuryDetail");
     expect(map).toContain("<InjuryArchive");
@@ -44,11 +49,21 @@ describe("injury detail and heatmap precision",()=>{
     expect(map).toContain("r.setPulse(Math.pow");
     expect(map).toContain("IntersectionObserver");
     expect(map).toContain("document.hidden");
-    expect(map).toContain("window.setTimeout(run,7600)");
+    expect(map).toContain("window.setTimeout(run,emphasizeMarks?2400:7600)");
+    expect(map).toContain("emphasizeMarks={symptomMode}");
     expect(map).toContain("data-pulse-mark");
     expect(renderer).toContain("uPulseFront");
     expect(renderer).toContain("uPulseSideSign");
     expect(renderer).toContain("mask * uPulse");
+  });
+  it("expands only reported touch targets and prefers exact anatomical hits",()=>{
+    const p=atlasView("front","R").parts.find(p=>p.region==="head"&&p.site&&!p.deep);
+    if(!p||!p.region)throw new Error("Missing head atlas");
+    const mark:BodyMark={region:p.region,site:p.site,side:p.side==="L"||p.side==="R"?p.side:null,tone:"general"};
+    const point=p.poly[0];
+    expect(marksAt("front",point[0],point[1],[mark],18)).toContain(mark);
+    expect(marksAt("front",-100,-100,[mark],18)).toEqual([]);
+    expect(marksAt("front",point[0],point[1],[],18)).toEqual([]);
   });
   it("retains original notes and uses append-only scoped writes",()=>{
     const detail=read("src/components/analytics/injury-detail.tsx");

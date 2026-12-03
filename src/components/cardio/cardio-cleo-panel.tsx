@@ -37,6 +37,8 @@ export function CardioCleoPanel({
   onApply,
   onNutritionNote,
   seed,
+  onSeedConsumed,
+  onFlowActive,
   history,
   scorePlan,
   onPublishDraft,
@@ -48,6 +50,8 @@ export function CardioCleoPanel({
   onApply: (plan: CardioPlan, proposalId: string | null) => void;
   onNutritionNote?: (note: string) => void;
   seed?: { text: string; nonce: number; send?: boolean } | null;
+  onSeedConsumed?: (nonce: number) => void;
+  onFlowActive?: (active: boolean) => void;
   history: CardioProposalRow[];
   /** The design score of a plan (scoreCardioPlan with their context), for picked changes. */
   scorePlan?: (plan: CardioPlan) => number | null;
@@ -61,11 +65,18 @@ export function CardioCleoPanel({
   const [why, setWhy] = useState<Record<string, string>>({});
   const listRef = useRef<HTMLDivElement | null>(null);
   const boxRef = useRef<HTMLTextAreaElement | null>(null);
+  const sentSeed = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!seed?.text) return;
+    if (!seed?.text || sentSeed.current === seed.nonce) return;
+    sentSeed.current = seed.nonce;
+    onSeedConsumed?.(seed.nonce);
     if (seed.send) {
-      if (!turns.some((t) => t.status === "thinking")) void send(seed.text);
+      if (turns.some(t => t.status === "thinking" || (!!t.proposal?.plan && !t.decided))) {
+        toast("A proposal is already waiting. Review it here first.");
+        return;
+      }
+      void send(seed.text);
       return;
     }
     setText(seed.text);
@@ -78,6 +89,8 @@ export function CardioCleoPanel({
   }, [turns.length]);
 
   const busy = turns.some((t) => t.status === "thinking");
+  const flowActive = busy || turns.some(t => !!t.proposal?.plan && !t.decided);
+  useEffect(() => { onFlowActive?.(flowActive); }, [flowActive, onFlowActive]);
   const voice = useCoachVoice((said) => setText((cur) => (cur.trim() ? `${cur.trim()} ${said}` : said)));
   const send = async (words?: string) => {
     const q = (words ?? text).trim();

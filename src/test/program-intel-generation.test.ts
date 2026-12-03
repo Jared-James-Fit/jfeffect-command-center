@@ -1,10 +1,11 @@
+import { plannedStart } from "@/lib/program-intel/horizon";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { builtBlockSchema, strategySchema, type BuiltProgram } from "@/lib/program-intel/generator-schemas";
 import { constructSystemPrompt, strategySystemPrompt } from "@/lib/program-intel/generator-prompts";
 import { draftBlockDates, exerciseRow, interpretReplySchema, parseJsonReply, resolveProgramExercises } from "@/lib/program-intel/next-program";
 import { rxForWeek } from "@/lib/program-intel/program-view";
-import { blockIssues, strategyIssues } from "@/lib/program-intel/pipeline.server";
+import { blockIssues, strategyIssues, qualityBudgetExpired, withDeferredQuality } from "@/lib/program-intel/pipeline.server";
 import { DEFAULT_ROUTES, resolveRoute, STRONG_MODELS } from "@/lib/ai/routing";
 import { BRAINS } from "@/lib/program-intel/types";
 import { currentProgramBlocks, lastTrainedByBlock, fetchAll, fetchByIds } from "@/lib/program-intel/load";
@@ -311,5 +312,44 @@ describe("a superset label a model writes long still pairs (Devin, Nov 9 2026)",
     const e = (superset: unknown) => ({ exercise_name: "Curl", sets: 3, reps: "10", superset });
     const b = builtBlockSchema.parse({ name: "B", weeks: 4, days: [{ title: "Arms", exercises: [e("SS A1"), e("Superset A-2"), e("pair with curls"), e("B1"), e(null)] }] });
     expect(b.days[0].exercises.map((x) => x.superset ?? null)).toEqual(["A1", "A2", null, "B1", null]);
+  });
+});
+
+
+describe("bounded optional quality checks",()=>{
+  it("uses a single six-minute wall-clock budget",()=>{
+    expect(qualityBudgetExpired(1000,360999)).toBe(false);
+    expect(qualityBudgetExpired(1000,361000)).toBe(true);
+    expect(qualityBudgetExpired(0,999999)).toBe(false);
+  });
+  it("retains a failed audit and discloses deferred review",()=>{
+    const audit:any={overall:"failed",findings:[{criterion:"practicality",status:"failed",text:"Too long"}],scorecard:[{criterion:"practicality",status:"failed",reasons:["Too long"]},{criterion:"individualization",status:"passed",reasons:[]}],repairs:{0:["Too long"]}};
+    const result=withDeferredQuality(audit,"Manual coaching review required");
+    expect(result.overall).toBe("failed");
+    expect(result.scorecard[0]).toEqual(audit.scorecard[0]);
+    expect(result.scorecard[1].status).toBe("review");
+    expect(result.repairs).toEqual(audit.repairs);
+    expect(withDeferredQuality({...audit,overall:"passed"},"Review incomplete").overall).toBe("review");
+  });
+  it("checks repaired structure before replacing a completed block",()=>{
+    const pipeline=readFileSync("src/lib/program-intel/pipeline.server.ts","utf8");
+    expect(pipeline.indexOf("if (answer.issues.length)")).toBeLessThan(pipeline.indexOf("result.blocks[bi] = loaded.block"));
+    expect(pipeline).toContain('result.qualityDeferred');
+    expect(pipeline).toContain('repaired: []');
+  });
+});
+
+
+describe("continuous next-cycle scheduling", () => {
+  it("starts immediately on the new week when the preceding program ended Sunday", () => {
+    expect(plannedStart("2026-11-30", null, "2026-11-29").date).toBe("2026-11-30");
+    expect(plannedStart("2026-11-27", "2026-11-29").date).toBe("2026-11-30");
+    expect(plannedStart("2026-11-30", null, "2026-11-15").date).toBe("2026-11-30");
+    const dates = draftBlockDates("2026-11-30", [4,4,4]);
+    expect(dates.map(d=>[d.start,d.end])).toEqual([["2026-11-30","2026-12-27"],["2026-12-28","2027-01-24"],["2027-01-25","2027-02-21"]]);
+  });
+  it("honors future program ends and avoids backdating", () => {
+    expect(plannedStart("2026-11-30", "2026-12-09", "2026-11-29").date).toBe("2026-12-10");
+    expect(plannedStart("2026-12-02", null, "2026-11-29").date).toBe("2026-12-07");
   });
 });

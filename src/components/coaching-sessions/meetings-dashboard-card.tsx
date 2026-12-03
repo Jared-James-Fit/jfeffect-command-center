@@ -1,14 +1,15 @@
 /**
  * Home's meetings card (coach; Nov 25 2026): the next 7 days of meetings,
  * each with its confirmation state and what changed in its plan since the
- * coach last looked (one tap to its command centre, Join once it's time), and
- * finished meetings that still need the coach (recommendations to decide or
- * apply, memories to review, speakers to name). Hidden when there's neither.
+ * coach last looked (one tap to its command centre, Join once it's time, its
+ * slides a tap from the row), and finished meetings that still need the coach
+ * (recommendations to decide or apply, memories to review, speakers to name).
+ * Hidden when there's neither; "All" opens Calls & Meetings.
  */
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { CalendarClock, Video } from "lucide-react";
+import { CalendarClock, ChevronRight, Presentation, Video } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -43,9 +44,18 @@ export function MeetingsDashboardCard() {
   const now = new Date();
   return (
     <Card className="p-4" data-meetings-card>
-      <h2 className="mb-1 flex items-center gap-2 text-[16px] font-semibold">
-        <CalendarClock className="h-4 w-4 text-muted-foreground" /> Meetings
-      </h2>
+      <div className="mb-1 flex items-center gap-2">
+        <h2 className="flex items-center gap-2 text-[16px] font-semibold">
+          <CalendarClock className="h-4 w-4 text-muted-foreground" /> Meetings
+        </h2>
+        <Link
+          to="/admin/meetings"
+          className="ml-auto flex min-h-10 items-center gap-0.5 text-[13px] text-muted-foreground hover:text-foreground"
+          data-meetings-all
+        >
+          All <ChevronRight className="h-4 w-4" />
+        </Link>
+      </div>
       {d.upcoming.length ? (
         <ul className="divide-y divide-border">
           {d.upcoming.slice(0, 5).map((m) => {
@@ -90,6 +100,17 @@ export function MeetingsDashboardCard() {
                     ) : null}
                   </span>
                 </Link>
+                <Button asChild size="sm" variant="ghost" className="h-10 w-10 shrink-0 p-0">
+                  <Link
+                    to="/admin/meetings/$sessionId/deck"
+                    params={{ sessionId: m.id }}
+                    aria-label={`Slides for ${m.name}`}
+                    title="Slides"
+                    data-meeting-slides
+                  >
+                    <Presentation className="h-4 w-4" />
+                  </Link>
+                </Button>
                 {joinable ? (
                   <Button asChild size="sm" className="h-9 shrink-0">
                     <a href={m.meetLink!} target="_blank" rel="noreferrer">

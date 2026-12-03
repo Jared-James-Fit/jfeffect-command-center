@@ -1,12 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { DEFAULT_TAB, LEGACY_SUB, LEGACY_TAB_ALIAS, LAST_TAB_KEY, isTab, type TabKey } from "@/route-pages/_authenticated/admin/forms-tabs";
+import { DEFAULT_TAB, LEGACY_SUB, LEGACY_TAB_ALIAS, LAST_TAB_KEY, isRequirementView, isTab, type RequirementView, type TabKey } from "@/route-pages/_authenticated/admin/forms-tabs";
 import { FormsWorkspacePage } from "@/route-pages/_authenticated/admin/forms";
 
 // Requests open on one form (the inbox's Weekly / Nutrition strip); Submissions
 // open on one kind (Coaching Hub's old Progress tab lands on progress).
 const KINDS = ["weekly_checkin", "nutrition_update", "form", "progress"] as const;
 type Kind = (typeof KINDS)[number];
-type FormsSearch = { tab: TabKey; sub?: string; kind?: Kind; status?: "to_review" };
+// Agreements opens on one view (`view`): people, the requirements or the documents.
+type FormsSearch = { tab: TabKey; sub?: string; kind?: Kind; status?: "to_review"; view?: RequirementView };
 
 export const Route = createFileRoute("/_authenticated/admin/forms")({
   validateSearch: (raw: Record<string, unknown>): FormsSearch => {
@@ -21,6 +22,8 @@ export const Route = createFileRoute("/_authenticated/admin/forms")({
     if (typeof t === "string" && LEGACY_TAB_ALIAS[t]) {
       return { tab: LEGACY_TAB_ALIAS[t], sub: LEGACY_SUB[t] ?? sub, kind };
     }
+    const view = raw?.view;
+    if (t === "requirements") return { tab: t, view: isRequirementView(view) ? view : undefined };
     if (isTab(t)) return { tab: t, sub, kind };
     // URL takes priority; only consult localStorage when search is missing.
     if (typeof t === "undefined" && typeof window !== "undefined") {

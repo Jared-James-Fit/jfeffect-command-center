@@ -11,7 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { UserAvatar } from "@/components/user-avatar";
 import { MembershipEmblem } from "@/components/membership-emblem";
-import { VirtualTag } from "@/components/name-marks";
+import { AccountClassMarks } from "@/components/admin/account-marks";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import { STARTER_PERSONAS } from "@/lib/virtual-accounts/personas";
@@ -219,7 +219,7 @@ function VirtualRow({ a, canEdit, onChanged }: { a: VirtualAccount; canEdit: boo
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <span className="truncate text-[15px] font-semibold">{name}</span>
             <MembershipEmblem badge="free" size={14} />
-            <VirtualTag />
+            <AccountClassMarks virtual />
           </div>
           <div className="truncate text-xs text-muted-foreground">
             @{a.username ?? a.slug}

@@ -39,7 +39,7 @@ export async function resolveActorAccess(
   const { supabase, userId } = ctx;
   const { data: client } = await supabase
     .from("clients")
-    .select("id, user_id, schedule_locked, assigned_coach_id, full_name, timezone")
+    .select("id, user_id, schedule_locked, assigned_coach_id, full_name, timezone, committed_training_days")
     .eq("id", clientId)
     .maybeSingle();
   if (!client) throw new Error("Client not found.");
@@ -90,13 +90,13 @@ export const getClientSchedule = createServerFn({ method: "GET" })
       return { client, blocks: [], weeks: [], days: [], completions: [] };
     }
     const { data: weeks } = await supabase
-      .from("pl_weeks").select("id, week_index, block_id, training_days, start_date, end_date")
+      .from("pl_weeks").select("id, week_index, block_id, training_days, start_date, end_date, archived, deleted_at")
       .in("block_id", blockIds).order("week_index");
     const weekIds = (weeks ?? []).map((w: any) => w.id);
     const { data: days } = weekIds.length
       ? await supabase
           .from("pl_days")
-          .select("id, day_index, title, subtitle, focus, scheduled_date, schedule_source, schedule_locked, week_id, archived, is_optional")
+          .select("id, day_index, title, subtitle, focus, scheduled_date, schedule_source, schedule_locked, week_id, archived, is_optional, deleted_at")
           .in("week_id", weekIds)
           .eq("archived", false)
           .order("day_index")
@@ -329,13 +329,13 @@ export async function realignClientToCommittedDays(args: {
 
   const { data: blocks } = await supabaseAdmin
     .from("pl_blocks")
-    .select("id, start_date, week_duration_days, status, archived, source_template_block_key")
+    .select("id, start_date, week_duration_days, status, archived, completed_at, source_template_block_key")
     .eq("client_id", clientId)
     .neq("status", "Archived");
   // Primary program blocks only (reserved At-Home Backup blocks are excluded),
   // including Draft / hidden blocks that haven't started yet.
   const blockList = filterPrimaryProgramBlocks(
-    (blocks ?? []).filter((b: any) => b.start_date && !b.archived),
+    (blocks ?? []).filter((b: any) => b.start_date && !b.archived && b.status !== "Completed" && !b.completed_at),
   );
   if (blockList.length === 0) return empty;
 

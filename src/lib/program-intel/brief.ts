@@ -1,3 +1,4 @@
+import { dataMaturity, maturityGuidance } from "./first-program";
 /**
  * The athlete brief the AI stages read: everything the deterministic stages
  * found, in plain text, with its parts and sizes listed so the coach can see
@@ -23,6 +24,8 @@ import { BRAIN_LABEL, LIFTS, type IntelReport } from "./types";
 export const BRIEF_VERSION = 2;
 /** Characters the strategy stage may send (≈ 4 characters a token). Gemini-class models take far more; this keeps answers focused. */
 export const BRIEF_BUDGET_CHARS = 600_000;
+/** Soft target for AI strategy: older raw logs only, never the latest program or notes. */
+export const STRATEGY_EARLIER_LOG_TARGET_CHARS = 120_000;
 
 export type BriefSection = { key: string; title: string; chars: number; detail: "full" | "summary"; note?: string };
 export type Brief = { text: string; sections: BriefSection[]; warnings: string[]; chars: number; estTokens: number };
@@ -44,7 +47,7 @@ function athleteSection(ctx: AthleteContext): string {
   if (ctx.competition.plan) lines.push(ctx.competition.plan);
   if (ctx.competition.planPending) lines.push(ctx.competition.planPending);
   lines.push(`Schedule: committed ${ctx.schedule.committedDays.join(", ") || "—"}${ctx.schedule.committedFrequency ? ` (${ctx.schedule.committedFrequency}/week)` : ""}${ctx.schedule.updatedAt ? `, set ${ctx.schedule.updatedAt.slice(0, 10)}` : ""} · Goals & Setup ${ctx.schedule.goalsDaysPerWeek ?? "—"} days/week · available ${ctx.schedule.availableWeekdays.join(", ") || "—"} · actually trained on ${ctx.schedule.observedWeekdays.join(", ") || "—"}${ctx.schedule.preferredTime ? ` · prefers ${ctx.schedule.preferredTime}` : ""}${ctx.schedule.notes ? ` · notes: ${ctx.schedule.notes}` : ""}`);
-  lines.push(`Session length: Goals & Setup ${ctx.session.goalsMinutes ?? "—"} min · logged sessions median ${ctx.session.observedMedian ?? "—"} min, 80th percentile ${ctx.session.observedP80 ?? "—"} min (${ctx.session.entries} with a duration)${ctx.session.ptMinutes ? ` · trains in booked ${ctx.session.ptMinutes}-min PT sessions with the coach (${ctx.session.ptBooked} booked 8 weeks back to 4 ahead): the warm-up, the lifting and the cardio after it all fit inside that hour` : ""}`);
+  lines.push(`Workout duration (excludes additional cardio): Goals & Setup ${ctx.session.goalsMinutes ?? "—"} min · logged sessions median ${ctx.session.observedMedian ?? "—"} min, 80th percentile ${ctx.session.observedP80 ?? "—"} min (${ctx.session.entries} with a duration)${ctx.session.ptMinutes ? ` · trains in booked ${ctx.session.ptMinutes}-min PT sessions with the coach (${ctx.session.ptBooked} booked 8 weeks back to 4 ahead): the warm-up and workout fit inside that hour; additional cardio is separate` : ""}`);
   lines.push(`Training environment: ${e.location ?? "not on file"} · equipment (${e.confidence}${e.source === "program" ? ": proven by the exercises trained in the last program" : e.source === "coach" ? ": confirmed by the coach" : e.source === "goals" ? ": from Goals & Setup" : ""}): ${e.items.map((i) => EQUIPMENT_LABEL[i]).join(", ") || "unknown (nothing ruled out)"}`);
   if (e.constraints.length) lines.push(`Equipment rules:\n${list(e.constraints)}`);
   if (e.conflicts.length) lines.push(`Equipment conflicts in the records:\n${list(e.conflicts)}`);
@@ -66,8 +69,8 @@ const FIELD_LABEL: Partial<Record<SetupField, string>> = {
   weeks: "Weeks written now",
   durationMode: "Length chosen by",
   startDate: "Starts",
-  sessionMinutes: "Target session minutes",
-  maxSessionMinutes: "Maximum session minutes",
+  sessionMinutes: "Target workout minutes",
+  maxSessionMinutes: "Maximum workout minutes",
   blocks: "Blocks",
   priorities: "Priorities",
   equipment: "Equipment",
@@ -89,11 +92,11 @@ const FIELD_LABEL: Partial<Record<SetupField, string>> = {
   newCircumstances: "New circumstances",
 };
 
-export function setupText(s: GenerationSetup): string {
+export function setupText(s: GenerationSetup, edited: SetupField[] = []): string {
   const v = (k: SetupField): string => {
     const x = s[k] as unknown;
     if (k === "brain") return BRAIN_LABEL[s.brain];
-    if (k === "blocks") return s.blocks.length ? s.blocks.map((b) => `${b.name} (${b.weeks} wk): ${b.objective}`).join(" | ") + " (set by the coach: keep them)" : "yours to decide (phases, block lengths, lighter weeks)";
+    if (k === "blocks") return s.blocks.length ? s.blocks.map((b) => `${b.name} (${b.weeks} wk): ${b.objective}`).join(" | ") + (edited.includes("blocks") ? " (set by the coach: keep them)" : " (recommended block lengths; choose individual phase names, objectives and progression)") : "yours to decide (phases, block lengths, lighter weeks)";
     if (k === "durationMode") return s.durationMode === "goal" ? "the goal timeline" : s.durationMode === "custom" ? "the coach (their own number of weeks)" : "the 12-week default";
     if (k === "equipment") return `${s.equipment.location ?? "—"}: ${s.equipment.items.map((i) => EQUIPMENT_LABEL[i]).join(", ") || "unknown"}${s.equipment.cableStations ? ` · ${s.equipment.cableStations} cable column(s)` : ""}${s.equipment.notes ? ` · ${s.equipment.notes}` : ""} (${s.equipment.confidence})`;
     if (k === "frequency") return s.frequency.map((f) => `${f.target} ${f.perWeek}×/wk`).join(", ");
@@ -182,20 +185,21 @@ export function firstProgramText(intel: GeneratorIntel): string {
   ].filter(Boolean) as string[];
   const maxes = intel.history.lifts.filter((l) => l.maxOnFileKg != null).map((l) => `${l.lift} ${fmtLoad(l.maxOnFileKg as number, ctx.unit)}`);
   return [
-    "FIRST PROGRAM: no training logged yet, so there's no previous program, no load history and no measured response.",
+    "FIRST PROGRAM: no training logged yet that counts as a working set. A planned program or external training history may exist, but no measured working-set response is available.",
     `Built from their setup answers: ${known.join(", ") || "nothing (no Goals & Setup on file: defaults)"}${ctx.goals.onFile ? "" : ". No Goals & Setup on file"}.`,
     `Maxes on file: ${maxes.join(", ") || "none (no percentages; never write a starting weight)"}.`,
     "Not known yet: their working weights, how they recover, which exercises suit them, how consistent they'll be. The setup's frequency, weekly sets, rep ranges, effort and progression are evidence-based starting points for their level, fitted to their time; the next program corrects them from what they log.",
   ].join("\n");
 }
 
-export function buildBrief(intel: GeneratorIntel, x: { setup: GenerationSetup; edited: SetupField[]; conflicts: Conflict[]; redistribution: Redistribution | null; budgetChars?: number; outcomes?: string[]; exclude?: string[]; previousRoadmap?: string | null; /** the strength read in words (strength-intel/describe.ts) */ strength?: string | null }): Brief {
+export function buildBrief(intel: GeneratorIntel, x: { setup: GenerationSetup; edited: SetupField[]; conflicts: Conflict[]; redistribution: Redistribution | null; budgetChars?: number; earlierLogBudgetChars?: number; compactPreviousLog?: boolean; outcomes?: string[]; exclude?: string[]; previousRoadmap?: string | null; /** the strength read in words (strength-intel/describe.ts) */ strength?: string | null }): Brief {
   const budget = x.budgetChars ?? BRIEF_BUDGET_CHARS;
   const { ctx, prev, history } = intel;
   const sections: Array<BriefSection & { text: string }> = [];
   const add = (key: string, title: string, text: string, detail: "full" | "summary" = "full", note?: string) => sections.push({ key, title, text, chars: text.length, detail, note });
 
   add("athlete", "Athlete", athleteSection(ctx));
+  add("data_maturity", "Evidence maturity and calibration", maturityGuidance(dataMaturity(history, prev)));
   // the goal ledger: plan toward the APPROVED targets; the client's own and the projections are labelled
   if (ctx.goals.ledger) add("goals", "Goals (approved targets are the coach's; plan toward those)", `${ctx.goals.ledger}\n${GOAL_RULES}`);
   // how they're developing: the deterministic read every decision below should follow (see DEVELOPMENT_RULES)
@@ -209,7 +213,7 @@ export function buildBrief(intel: GeneratorIntel, x: { setup: GenerationSetup; e
   add(
     "setup",
     intel.firstProgram ? "First program setup (approved by the coach)" : "Next program setup (approved by the coach)",
-    [setupText(x.setup), editedLines.length ? `\nChanged by the coach (these are requirements; honor them and adapt everything else around them):\n${editedLines.join("\n")}` : "\nThe coach accepted the recommended setup.", x.redistribution ? `\nWorkload redistribution (days changed):\n${list(x.redistribution.lines)}` : ""].join("\n"),
+    [setupText(x.setup, x.edited), editedLines.length ? `\nChanged by the coach (these are requirements; honor them and adapt everything else around them):\n${editedLines.join("\n")}` : "\nThe coach accepted the recommended setup.", x.redistribution ? `\nWorkload redistribution (days changed):\n${list(x.redistribution.lines)}` : ""].join("\n"),
   );
   // the horizon written now vs the longer timeline, and the road the last program was on (continuity)
   const goal = ctx.goals.longTerm;
@@ -302,26 +306,52 @@ export function buildBrief(intel: GeneratorIntel, x: { setup: GenerationSetup; e
     note = `${checkinText.length - shown.length} older check-ins left out (input size); the newest ${shown.length} are included.`;
   }
   add("notes", "Coach notes, athlete notes and check-ins", [`Coach notes:\n${list(ctx.notes.coach)}`, `Athlete's notes in the logger:\n${list(ctx.notes.client)}`, `Check-ins and forms (newest first):\n${shown.join("\n") || "- none"}${note ? `\n- NOTE: ${note}` : ""}`].join("\n"), note ? "summary" : "full", note);
-  if (prev) add("log", "Previous program: full log, set by set", trainingLogMarkdown(prev));
+  if (x.compactPreviousLog && !x.exclude?.includes("log") && history.days.length) {
+    // Editing needs relevant completed-session evidence, not another copy of
+    // the writable plan. Preserve all-history summaries and prioritize reports.
+    const used = sections.filter(s => !x.exclude?.includes(s.key)).reduce((n, s) => n + s.chars + s.title.length + 8, 0);
+    const days = history.days.filter(d => d.status !== "upcoming" && (!d.date || d.date <= ctx.today));
+    const summary = exerciseSummaryFromDays(days, history.client.unit);
+    const gap = (a: string, b: string) => (Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86_400_000;
+    const dates = [...new Set([...ctx.injuries.painReports.flatMap(p => p.date ? [p.date] : []),
+      ...days.flatMap(d => d.feedback?.pain && d.date ? [d.date] : [])])].filter(d => gap(d, ctx.today) >= 0 && gap(d, ctx.today) <= 84);
+    const prioritized = days.map((d, index) => ({ d, index, priority: d.date && dates.some(date => gap(d.date!, date) >= 0 && gap(d.date!, date) <= 3) ? 2 :
+      d.date && gap(d.date, ctx.today) <= 28 ? 1 : 0 })).filter(x => x.priority > 0)
+      .sort((a,b) => b.priority - a.priority || String(b.d.date).localeCompare(String(a.d.date)) || b.index - a.index);
+    let remaining = Math.max(0, Math.min(45_000, Math.floor(budget * 0.75) - used - summary.length - 500));
+    const selected: { index: number; text: string }[] = [];
+    for (const { d, index } of prioritized) {
+      const text = trainingLogMarkdown({ ...history, days: [d] });
+      if (text.length + 2 > remaining) continue;
+      selected.push({ index, text });
+      remaining -= text.length + 2;
+    }
+    const detail = selected.sort((a,b) => a.index - b.index).map(s => s.text).join("\n\n");
+    const msg = `Previous program summarized across all exercises (including earlier history); ${selected.length} of ${days.length} past workout records included set by set, prioritizing symptom reports and the preceding three days, then recent training. Full logs remain in Program Intelligence. Missing detail is not evidence of tolerance.`;
+    add("log", "Measured history and selected detailed logs", `${msg}\n${summary}\n${detail}`, "summary", msg);
+  } else if (prev && !x.exclude?.includes("log")) {
+    add("log", "Previous program: full log, set by set", trainingLogMarkdown(prev));
+  }
 
   // Earlier programs: set by set if it fits, else per exercise (said so).
-  const fixed = sections.reduce((n, s) => n + s.chars, 0);
+  const fixed = sections.filter(s => !x.exclude?.includes(s.key)).reduce((n, s) => n + s.chars + s.title.length + 8, 0);
   const prevIds = new Set(intel.prevRec?.blocks.map((b) => b.id) ?? []);
   const earlierDays = history.days.filter((d) => !prevIds.has(d.weekKey.split(":")[0]));
-  if (earlierDays.length) {
+  if (earlierDays.length && !x.compactPreviousLog && !x.exclude?.includes("earlier")) {
     const earlier: IntelReport = { ...history, days: earlierDays, weeks: history.weeks.filter((w) => !prevIds.has(w.blockId)) };
     // (a report whose days are the earlier programs only)
     const full = trainingLogMarkdown(earlier).replace("## Full training log: prescribed vs actual", "## Earlier programs: full log");
-    if (fixed + full.length <= budget) add("earlier", "Earlier programs: full log, set by set", full);
+    const earlierBudget = Math.min(budget, x.earlierLogBudgetChars ?? budget);
+    if (fixed + full.length <= earlierBudget) add("earlier", "Earlier programs: full log, set by set", full);
     else {
       const sets = earlierDays.reduce((n, d) => n + d.rows.reduce((m, r) => m + r.actual.filter((s) => s.logged).length, 0), 0);
-      const msg = `Earlier programs summarized per exercise: their ${sets} logged sets didn't fit the input budget (${Math.round(budget / 1000)}k characters). The previous program is complete set by set.`;
+      const msg = `Earlier programs summarized per exercise: their ${sets} logged sets didn't fit the input budget (${Math.round(earlierBudget / 1000)}k characters). The previous program detail is described in its own section.`;
       add("earlier", "Earlier programs: per exercise", `NOTE: ${msg}\n${exerciseSummaryFromDays(earlierDays, history.client.unit)}`, "summary", msg);
     }
   }
   const kept = x.exclude?.length ? sections.filter((s) => !x.exclude!.includes(s.key)) : sections;
   const text = kept.map((s) => `## ${s.title}\n${s.text}`).join("\n\n");
   const warnings = kept.filter((s) => s.note).map((s) => s.note as string);
-  if (text.length > budget) warnings.push(`The brief is ${Math.round(text.length / 1000)}k characters, over the ${Math.round(budget / 1000)}k budget, because the previous program alone is that large; nothing from it was cut.`);
+  if (text.length > budget) warnings.push(`The brief is ${Math.round(text.length / 1000)}k characters, over the ${Math.round(budget / 1000)}k budget. ${x.compactPreviousLog ? "Core coaching evidence and summaries were retained." : "The previous program was retained in full."}`);
   return { text, sections: kept.map(({ text: _t, ...s }) => s), warnings, chars: text.length, estTokens: Math.round(text.length / 4) };
 }

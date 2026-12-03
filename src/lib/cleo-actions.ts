@@ -13,6 +13,10 @@ import { z } from "zod";
 import { meetIntakeParams } from "@/lib/competition/attachment-intake";
 import type { Permission } from "@/lib/permissions";
 import { WEEKDAYS, rxSchema } from "@/lib/cleo-program";
+import { MEETING_TEMPLATE_KEYS } from "@/lib/cleo-meetings";
+import { cleoSelfEditSchema } from "@/lib/cleo-config";
+import type { ActionRisk } from "@/lib/cleo-risk";
+import type { TaskChange, TaskStep, TaskVerification } from "@/lib/tasks/task-model";
 
 /** Stored on a card (cleo_actions.permission); older cards say "admin" or a role permission. */
 export type ActionPermission = ActionNeed | Permission | "admin";
@@ -71,6 +75,20 @@ export const CLEO_ACTION_PARAMS = {
     due_date: ymd.optional(),
   }),
   complete_task: z.object({ task_id: uuid }),
+  update_task: z
+    .object({
+      task_id: uuid,
+      title: z.string().trim().min(1).max(200).optional(),
+      notes: z.string().trim().max(2000).nullable().optional(),
+      due_date: ymd.nullable().optional().describe("YYYY-MM-DD, or null to clear the due date."),
+    })
+    .refine((p) => p.title !== undefined || p.notes !== undefined || p.due_date !== undefined, "Change at least one of title, notes or due_date."),
+  update_cleo_settings: cleoSelfEditSchema,
+  remember: z.object({
+    body: z.string().trim().min(3).max(600).describe("The decision, preference or rule, in one or two plain sentences."),
+    kind: z.enum(["decision", "preference", "rule", "fact"]).default("preference"),
+  }),
+  forget_memory: z.object({ memory_id: uuid.describe("From cleo_settings' memories.") }),
   send_message: z.object({ client_id: uuid, body: z.string().trim().min(1).max(4000) }),
   schedule_message: z.object({ client_id: uuid, body: z.string().trim().min(1).max(4000), date: ymd, time: hm }),
   add_client_note: z.object({
@@ -187,6 +205,48 @@ export const CLEO_ACTION_PARAMS = {
     client_notes: z.string().trim().max(2000).optional().describe("Notes the client sees."),
     water: z.string().trim().max(100).optional(),
   }),
+  prepare_meeting: z.object({
+    client_id: uuid,
+    purpose: z.string().trim().min(2).max(200).describe('What the meeting is for, in plain words ("Progress review", "Westerns game plan", "Onboarding"). It names the meeting and picks its presentation.'),
+    event_key: z.string().trim().min(1).max(120).optional().describe("When it's about a meet or a dated goal: its event key from the meetings lookup (mode upcoming). Never guess one."),
+    format: z.enum(["call", "touch_base"]).default("call").describe("call: a full meeting. touch_base: a 10 minute check."),
+    minutes: z.number().int().min(5).max(120).optional().describe("How long the call is. Leave out for the usual length."),
+    priorities: z.array(z.string().trim().min(1).max(300)).max(8).optional().describe("The coach's own priorities for it, in their words. Never invent one."),
+    coach_notes: z.string().trim().max(2000).optional().describe("Private notes for the coach. The client never sees them."),
+    pt_session_id: uuid.optional().describe("A call already booked for this client that has no meeting yet (booking id from the meetings lookup)."),
+    suggestion_id: uuid.optional().describe("A suggested meeting from the meetings lookup (mode suggested): the meeting already built for it is used."),
+    template: z.enum(MEETING_TEMPLATE_KEYS).optional().describe("Only when the coach asks for a different presentation than the purpose gives."),
+  }),
+  book_meeting: z
+    .object({
+      client_id: uuid,
+      host_coach_id: uuid.describe("Who hosts the call: a coach id from the meetings lookup (mode booking). Always named. A coach hosts their own calls; only the admin books one another coach hosts."),
+      date: ymd.describe("The day, in the host's time zone (the meetings lookup says which)."),
+      time: hm.describe("The start, in the host's time zone."),
+      minutes: z.number().int().min(5).max(120),
+      method: z.enum(["meet", "phone", "in_person", "custom"]).describe("meet: Google Meet (only when the lookup says Meet is available for that host). phone: a phone call. in_person: in person. custom: the coach's own video link."),
+      join_url: z.string().trim().max(500).optional().describe("For custom: the https link. Leave out to use the host's saved link."),
+      location: z.string().trim().max(300).optional().describe("For in_person: where. Leave out to use the host's saved place."),
+      phone_direction: z.enum(["coach_calls", "client_calls"]).optional().describe("For phone: who calls whom. Leave out for the host's usual way."),
+      purpose: z.string().trim().max(200).optional().describe("What the call is for, in plain words."),
+      session_id: uuid.optional().describe("A prepared meeting with no booking yet (meeting id from the lookup), to put on this call."),
+      suggestion_id: uuid.optional().describe("The suggested meeting this books, when it came from one."),
+      form_id: uuid.optional().describe("A form from coach_forms to send for the meeting once it's booked. Leave out for none."),
+      note: z.string().trim().max(1000).optional().describe("A note the client sees on the booking, in the coach's voice."),
+    })
+    .superRefine((p, ctx) => {
+      if (p.method === "custom" && p.join_url && !/^https:\/\//i.test(p.join_url)) ctx.addIssue({ code: "custom", message: "join_url has to start with https://" });
+    }),
+  send_meeting_form: z.object({
+    session_id: uuid.describe("The meeting (meeting id from the meetings lookup)."),
+    form_id: uuid.optional().describe("A form from coach_forms (library mode). Leave out for the meeting's own pre-call questions, which ask only what their records can't tell."),
+    note: z.string().trim().max(600).optional().describe("A short line to them with the form, in the coach's voice."),
+    required: z.boolean().optional().describe("Only when the coach says it's needed before the meeting."),
+  }),
+  link_booking_to_meeting: z.object({
+    session_id: uuid.describe("A prepared meeting with no booking yet (meeting id from the meetings lookup)."),
+    pt_session_id: uuid.describe("The same client's call that's already booked (booking id from the meetings lookup)."),
+  }),
   link_openipf: z.object({
     client_id: uuid,
     url: z
@@ -215,6 +275,10 @@ export const CLEO_ACTION_INFO: Record<CleoActionKind, { title: string; tool: str
   update_meet_from_attachment: { title: "Update competition logistics", tool: "Update the existing competition record from a schedule attachment. First resolve the exact client and competition using competition_intake_matches. Never guess an ID, never use a coach note instead, omit uncertain fields, and flag conflicting existing values before confirming. Times are local 24-hour HH:MM. If multiple accounts or meets match, ask the coach to choose." },
   create_task: { title: "Add a task", tool: "Add a task to the team board." },
   complete_task: { title: "Complete a task", tool: "Mark a task on the team board done (task ids are in OPEN TASKS)." },
+  update_task: { title: "Edit a task", tool: "Change a task on the team board: its title, notes or due date (task ids are in OPEN TASKS). Only the fields given change." },
+  update_cleo_settings: { title: "Change Cleo's settings", tool: "Change your own settings in the Control Center when the admin asks: answer style, behaviour, proactive suggestions, or the business knowledge you follow (add, edit by id, remove by id; ids from cleo_settings). Only what they asked for. It never changes who has Cleo, what's switched off, what runs without asking or the model. Saved as a new version they can restore." },
+  remember: { title: "Remember this", tool: "Save one lasting decision, preference or rule to your long-term memory so it carries into every future conversation (the admin sees and edits every memory). Never a client's private details: those go in their file." },
+  forget_memory: { title: "Forget a memory", tool: "Archive one long-term memory (ids from cleo_settings) when it's wrong or out of date. It can be restored from the Control Center." },
   send_message: { title: "Send a message", tool: "Send a client a message in their coach thread now, from the coach account. Write it in the coach's voice, ready to send." },
   schedule_message: { title: "Schedule a message", tool: "Schedule a message to a client's coach thread for a date and time (business time zone)." },
   add_client_note: { title: "Add a coach note", tool: "Add a note to a client's file (staff only; the client never sees it)." },
@@ -232,6 +296,10 @@ export const CLEO_ACTION_INFO: Record<CleoActionKind, { title: string; tool: str
   correct_logged_exercise: { title: "Fix a logged exercise", tool: "Correct which exercise a client actually did on a day they already logged (e.g. they did barbell bench instead of the dumbbell incline). Only the exercise changes; every logged set (load, reps, RPE) stays exactly as entered." },
   restore_program_version: { title: "Undo a change", tool: "Undo one of the program or nutrition changes in a client's program history (version ids from program_history): puts days, exercises, dates, visibility or targets back the way they were. Days the client has since started or logged stay as trained." },
   set_nutrition_targets: { title: "Update nutrition", tool: "Set a client's nutrition targets: calories and macros for each day type, plus phase and notes. Replaces their current day list (or creates their first targets)." },
+  prepare_meeting: { title: "Prepare a meeting", tool: "Prepare a client meeting: its plan and its presentation, made from their records. First read meetings (mode upcoming, or suggested) for their event keys, calls already booked and suggestions. Use pt_session_id when the call is already booked and has no meeting, suggestion_id when it comes from a suggestion. Books nothing and sends nothing; booking is book_meeting, after this card is done." },
+  book_meeting: { title: "Book a call", tool: "Book a client call: a General Call (never training, never a session credit), with the host coach always named, a day and time in the host's time zone, a length, and how it happens (Google Meet, phone, in person or the coach's own link). First read meetings (mode booking) for the hosts, whether Meet is available for each, their open times and prepared meetings with no booking. Never offer Meet for a host the lookup says can't have it, or a time that's passed. Its meeting is made with it, or a prepared one is put on it (session_id); a form can go with it (form_id). The Meet link comes from Google after it's booked: never say it exists until the done card does." },
+  send_meeting_form: { title: "Send a form for a meeting", tool: "Send a client a form for one meeting, in their coach chat, tracked on the meeting: the meeting's own pre-call questions (leave form_id out) or any form in the coach's library (form_id from coach_forms). Read meetings (mode detail) first so a form already sent or linked isn't sent twice." },
+  link_booking_to_meeting: { title: "Put a meeting on a call", tool: "Put a meeting that's already prepared (no booking yet) on the same client's call that's already booked, so the call uses that plan and presentation. A plan made automatically for the call steps aside; one the coach worked on never does. Read meetings (mode upcoming) for both ids first." },
   link_openipf: { title: "Link OpenIPF", tool: "Link a coaching client's OpenIPF (or OpenPowerlifting) profile to their account: their meets come in, stay synced every day, and go in the Hall of Strength. Only a profile the openipf lookup found or the person gave you; never a guess. It can be removed and added back from their profile." },
 };
 
@@ -268,6 +336,11 @@ export const CLEO_ACTION_RULES: Record<CleoActionKind, ActionRule> = {
   update_meet_from_attachment: { need: "client", approvable: true },
   create_task: { need: "tasks", approvable: false },
   complete_task: { need: "tasks", approvable: false },
+  update_task: { need: "tasks", approvable: false },
+  // Cleo itself: the admin's settings and the business memory.
+  update_cleo_settings: { need: "owner", approvable: false },
+  remember: { need: "owner", approvable: false },
+  forget_memory: { need: "owner", approvable: false },
   send_message: { need: "client", approvable: true },
   schedule_message: { need: "client", approvable: true },
   add_client_note: { need: "client", approvable: true },
@@ -277,6 +350,13 @@ export const CLEO_ACTION_RULES: Record<CleoActionKind, ActionRule> = {
   publish_program: { need: "client", approvable: true },
   correct_logged_exercise: { need: "client", approvable: true },
   set_nutrition_targets: { need: "client", approvable: true },
+  // Calls & Meetings (cleo-meetings.server.ts): the same Caller-taking operations as the app's
+  // buttons, run as the requester (never a request-bound server function), so a coach's card
+  // can be approved and then runs as the coach.
+  prepare_meeting: { need: "client", approvable: true },
+  book_meeting: { need: "client", approvable: true },
+  send_meeting_form: { need: "client", approvable: true },
+  link_booking_to_meeting: { need: "client", approvable: true },
   // the database's link function checks the person who taps it: the owner's to do himself
   link_openipf: { need: "owner", approvable: false },
   // These run through server functions bound to the tapper's request (templates,
@@ -342,10 +422,27 @@ export function notAllowedReason(kind: CleoActionKind, ownerName: string): strin
   }
 }
 
-export type CleoActionStatus = "proposed" | "cancelled" | "awaiting_approval" | "declined" | "running" | "done" | "failed";
+export type CleoActionStatus = "proposed" | "cancelled" | "awaiting_approval" | "declined" | "running" | "done" | "partial" | "failed";
 
 /** A card as the chat shows it. */
 export type CleoActionView = {
+  /** How careful it has to be (cleo-risk.ts): a sensitive card asks twice. */
+  risk: ActionRisk;
+  /** It ran on the person's say-so in the chat, without a tap. */
+  autoRun: boolean;
+  /** Where it is while it runs: real steps from the server, never a timer. */
+  steps: TaskStep[] | null;
+  startedAt: string | null;
+  doneAt: string | null;
+  /** The measured usual length of this kind of task (null with too few runs to say). */
+  typicalMs: number | null;
+  /** What it changed, before → after, from reading the database back. */
+  changes: TaskChange[] | null;
+  /** What reading the database back found. */
+  verification: TaskVerification | null;
+  /** A change that isn't a program version, taken back from the card. */
+  canUndo: boolean;
+  undoneAt: string | null;
   id: string;
   messageId: string | null;
   kind: CleoActionKind;
@@ -381,6 +478,7 @@ export function statusLabel(status: CleoActionStatus, ownerName: string): string
     case "declined": return `${ownerName} said no`;
     case "running": return "Working on it…";
     case "done": return "Done";
+    case "partial": return "Partly done";
     case "failed": return "Didn't work";
   }
 }

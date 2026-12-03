@@ -19,8 +19,8 @@ type Start = "blank" | "ai" | "template";
  * template. Always a draft that's the coach's own, opened in the builder next;
  * nothing reaches a client until it's sent.
  */
-export function NewFormFlow({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (form: NfForm) => void }) {
-  const [start, setStart] = useState<Start>("blank");
+export function NewFormFlow({ open, onClose, onCreated, initialStart = "blank" }: { open: boolean; onClose: () => void; onCreated: (form: NfForm) => void; initialStart?: Start }) {
+  const [start, setStart] = useState<Start>(initialStart);
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState("");
   const [prompt, setPrompt] = useState("");

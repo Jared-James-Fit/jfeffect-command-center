@@ -3,13 +3,17 @@
  * in three stages, Prepare · Connect · Execute.
  *
  *  Prepare: the readiness strip (appointment, the client's prep, the coach's,
- *    what to clarify, how to join), what changed since the coach last looked,
- *    the objective and the outcome, the plan the coach owns (talking points
- *    to edit, skip, reorder or add; each says what it rests on), the
- *    pre-meeting questions, Cleo's brief and the coach's private notes. One
- *    main action: Start meeting.
- *  Connect: Join, Present and the script window, the timer, the recorder
- *    (with consent), the plan in meeting mode (mark addressed, what sounds
+ *    what to clarify, how to join), answers that came in after the plan was
+ *    made (Review), how they meet (Join · Call · Copy, Reschedule or cancel;
+ *    Book this meeting when it isn't on the calendar yet), what changed since
+ *    the coach last looked, the objective and the outcome, the presentation
+ *    (Edit slides, Present, updates waiting), the forms linked to it (Calls &
+ *    Meetings, Dec 2 2026), the plan the coach owns (talking points to edit,
+ *    skip, reorder or add; each says what it rests on), Cleo's brief and the
+ *    coach's private notes. One main action: Start meeting.
+ *  Connect: Join or Call, Present and the script window (the presentation's
+ *    own speaker notes when it has one), the timer, the recorder (with
+ *    consent), the plan in meeting mode (mark addressed, what sounds
  *    covered), quick notes, decisions and commitments. One main action: End
  *    meeting.
  *  Execute: SessionAfter (what Cleo did, what still needs the coach, the
@@ -18,18 +22,22 @@
  *
  * Everything autosaves; nothing reaches the client unless the coach sends it.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import {
   CalendarClock,
+  CalendarPlus,
   Check,
   ChevronDown,
   CircleDot,
+  Copy,
+  Link2,
   MapPin,
   MonitorPlay,
+  Phone,
   Plus,
   RefreshCw,
   ScrollText,
@@ -76,6 +84,18 @@ import {
 import { coverageRead } from "@/lib/coaching-sessions/coverage";
 import { assembleTranscript } from "@/lib/coaching-sessions/recording";
 import { isCoachConsentMessage } from "@/lib/ai-consent/consent";
+import { lazyWithRetry } from "@/lib/lazy-chunk";
+import { useSingleFlight } from "@/hooks/use-load-phase";
+import { getDeckFn, updateDeckFn } from "@/lib/coaching-sessions/deck.functions";
+import { deckScript, type Deck } from "@/lib/coaching-sessions/deck";
+import { markMeetingFormsSeenFn } from "@/lib/coaching-sessions/forms.functions";
+import {
+  newAnswersNotice,
+  type MeetingAccess,
+  type NewAnswers,
+  type SessionForm,
+} from "@/lib/coaching-sessions/connect";
+import type { MeetingMethod } from "@/lib/coaching-sessions/methods";
 import {
   SessionActionsSheet,
   type ActionSession,
@@ -84,7 +104,16 @@ import { PlanEditor } from "./plan-editor";
 import { PresenterScript } from "./presenter-script";
 import { MeetingRecorder } from "./recorder";
 import { SessionAfter } from "./session-after";
-import { meetingsKey, sessionKey } from "./keys";
+import { DeckSummaryCard, usePresentWindow } from "./deck-summary-card";
+import { MeetingFormsCard, meetingFormsKey } from "./meeting-forms-card";
+import { announceDeckChange, deckKey } from "./deck-state";
+import { nextMeetingKey } from "./meeting-strip";
+import { meetingsKey, meetingsWorkspaceKey, sessionKey } from "./keys";
+
+// booking is a sheet of its own (its client picker, slots and form chooser): loaded when it opens
+const BookMeetingSheet = lazyWithRetry(() =>
+  import("./book-meeting-sheet").then((m) => ({ default: m.BookMeetingSheet })),
+);
 
 type Stage = "prepare" | "connect" | "execute";
 const STAGE_WORDS: Record<Stage, string> = {
@@ -139,6 +168,11 @@ export function MeetingCommandCentre({ sessionId }: { sessionId: string }) {
         return 5000;
       if (s.status === "live") return 15_000;
       if (s.questionnaire?.sent_at && !s.questionnaire?.submitted_at) return 30_000;
+      // a form out with them: their answers show up (and the plan picks them up) without a reload
+      const waiting = ((d?.forms ?? []) as SessionForm[]).some(
+        (f) => f.kind === "sent" && (f.status === "not_started" || f.status === "partial"),
+      );
+      if (waiting && (s.status === "ready" || s.status === "preparing")) return 60_000;
       return false;
     },
   });
@@ -174,7 +208,10 @@ function CommandCentre({ data }: { data: any }) {
     qc.invalidateQueries({ queryKey: sessionKey(s.id) });
     qc.invalidateQueries({ queryKey: meetingsKey(clientId) });
     qc.invalidateQueries({ queryKey: ["meetings-board"] });
-    qc.invalidateQueries({ queryKey: ["next-meeting", clientId] });
+    qc.invalidateQueries({ queryKey: meetingsWorkspaceKey });
+    qc.invalidateQueries({ queryKey: nextMeetingKey(clientId) });
+    qc.invalidateQueries({ queryKey: deckKey(s.id) });
+    qc.invalidateQueries({ queryKey: meetingFormsKey(s.id) });
   };
   const [stage, setStage] = useState<Stage>(() =>
     retro || s.status === "done" ? "execute" : s.status === "live" ? "connect" : "prepare",
@@ -240,6 +277,7 @@ function CommandCentre({ data }: { data: any }) {
     endsAt: string | null;
     location: string | null;
     meetLink: string | null;
+    method: MeetingMethod | null;
     state: AppointmentState;
     status: string;
     pendingChange: {
@@ -249,6 +287,7 @@ function CommandCentre({ data }: { data: any }) {
       note: string | null;
     } | null;
   };
+  const access = (data.access ?? null) as MeetingAccess | null;
   const when = appt?.startsAt
     ? soonWords(appt.startsAt, new Date(), { clock: clockOf, day: dayOf }, appt.endsAt)
     : null;
@@ -257,13 +296,17 @@ function CommandCentre({ data }: { data: any }) {
     appt?.title ||
     (data.firstName ? `Meeting with ${data.firstName}` : "Meeting");
 
-  const present = () => {
-    const url = `/admin/meetings/${s.id}/present`;
-    const w = window.open(url, `jf-present-${s.id}`);
-    if (w) w.opener = null;
-    else window.location.assign(url);
-    if (s.status === "ready" || s.status === "preparing") setStatus.mutate("live");
-  };
+  // the shared screen in its own window, with the slides the coach prepared (stored first when they're
+  // still the plan's); presenting starts the meeting and moves here to Connect, from any stage's Present
+  const openPresent = usePresentWindow(s.id);
+  const present = () =>
+    openPresent({
+      inTab: true,
+      onOpen: () => {
+        if (s.status === "ready" || s.status === "preparing") setStatus.mutate("live");
+        else if (s.status === "live") setStage("connect");
+      },
+    });
   const script = () => {
     if (!openScriptWindow(s.id))
       toast.error(
@@ -349,10 +392,12 @@ function CommandCentre({ data }: { data: any }) {
           busy={saveOps.isPending}
           refresh={refresh}
           appt={appt}
+          access={access}
+          when={when}
           onStart={() => setStatus.mutate("live")}
           starting={setStatus.isPending}
-          onPresent={present}
           onScript={script}
+          onPresent={present}
         />
       ) : null}
       {stage === "connect" && !retro ? (
@@ -363,6 +408,7 @@ function CommandCentre({ data }: { data: any }) {
           busy={saveOps.isPending}
           refresh={refresh}
           appt={appt}
+          access={access}
           onEnd={() => setStatus.mutate("done")}
           ending={setStatus.isPending}
           onPresent={present}
@@ -424,10 +470,12 @@ function PrepareStage({
   busy,
   refresh,
   appt,
+  access,
+  when,
   onStart,
   starting,
-  onPresent,
   onScript,
+  onPresent,
 }: {
   data: any;
   agenda: Agenda | null;
@@ -435,10 +483,12 @@ function PrepareStage({
   busy: boolean;
   refresh: () => void;
   appt: any;
+  access: MeetingAccess | null;
+  when: string | null;
   onStart: () => void;
   starting: boolean;
-  onPresent: () => void;
   onScript: () => void;
+  onPresent: () => Promise<unknown>;
 }) {
   const s = data.session;
   const readiness = data.readiness as {
@@ -447,8 +497,31 @@ function PrepareStage({
     headline: string;
   } | null;
   const [manage, setManage] = useState(false);
+  const [booking, setBooking] = useState(false);
+  const fresh = newAnswersNotice(data.forms as SessionForm[] | null, data.firstName, s.status);
+  // what the coach opened stays on screen while they read it (reading clears the notice on the next fetch)
+  const [reviewing, setReviewing] = useState<NewAnswers | null>(null);
+  const notice = reviewing ?? fresh;
+  const bookable = !appt && (s.status === "ready" || s.status === "preparing");
+  useHashTarget({ book: bookable ? () => setBooking(true) : undefined });
+  // the questions' preview comes with the first read only (a poll after it doesn't work it out again)
+  const questions = useRef(data.questions);
+  if (data.questions) questions.current = data.questions;
   return (
     <div className="space-y-4">
+      {notice ? (
+        <NewAnswersNotice
+          notice={notice}
+          sessionId={s.id}
+          open={!!reviewing}
+          onOpen={() => setReviewing(notice)}
+          onDone={() => {
+            setReviewing(null);
+            refresh();
+          }}
+        />
+      ) : null}
+
       {readiness ? (
         <section className="rounded-2xl border border-border px-3 py-2.5" data-readiness>
           <div className="flex items-center gap-2">
@@ -472,20 +545,32 @@ function PrepareStage({
         <Button onClick={onStart} loading={starting} data-start-meeting>
           Start meeting
         </Button>
-        <Button variant="outline" onClick={onPresent} data-present>
-          <MonitorPlay className="mr-1.5 h-4 w-4" /> Present
-        </Button>
         {agenda ? (
           <Button variant="outline" onClick={onScript} data-open-script>
             <ScrollText className="mr-1.5 h-4 w-4" /> Script
           </Button>
         ) : null}
-        {appt ? (
-          <Button variant="ghost" onClick={() => setManage(true)} data-manage-appointment>
-            <CalendarClock className="mr-1.5 h-4 w-4" /> Manage
-          </Button>
-        ) : null}
       </div>
+
+      {appt && access ? (
+        <MeetingAccessCard access={access} when={when} onManage={() => setManage(true)} />
+      ) : bookable ? (
+        <section
+          className="flex flex-wrap items-center gap-3 rounded-2xl border border-border px-3 py-2.5"
+          data-meeting-access="unbooked"
+        >
+          <CalendarPlus className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <div className="min-w-0 flex-1">
+            <p className="text-[14px] font-medium">Not booked yet</p>
+            <p className="text-[12.5px] text-muted-foreground">
+              Book a time and the call keeps this plan, its slides and its forms.
+            </p>
+          </div>
+          <Button variant="outline" className="h-10" onClick={() => setBooking(true)} data-book-this-meeting>
+            Book this meeting
+          </Button>
+        </section>
+      ) : null}
 
       <ChangesSinceReview changes={data.changesSinceReview ?? []} />
 
@@ -494,6 +579,17 @@ function PrepareStage({
 
       {agenda ? <Objective agenda={agenda} onOps={onOps} /> : null}
       {agenda ? <Clarify agenda={agenda} onOps={onOps} /> : null}
+
+      {/* what goes on the shared screen: its slides, edited in their own editor */}
+      <div id="slides" className="scroll-mt-20">
+        <DeckSummaryCard sessionId={s.id} onPresent={onPresent} />
+      </div>
+
+      {/* what they're asked before the call: the meeting's own questions, then any form linked to it */}
+      <div id="forms" className="scroll-mt-20 space-y-2">
+        <PreMeetingQuestions data={{ ...data, questions: questions.current }} onChange={refresh} />
+        <MeetingFormsCard sessionId={s.id} clientId={s.client_id} purpose={s.purpose ?? null} />
+      </div>
 
       {agenda ? (
         <PlanEditor
@@ -509,7 +605,6 @@ function PrepareStage({
         </p>
       )}
 
-      <PreMeetingQuestions data={data} onChange={refresh} />
       {data.cleo ? <CleoBrief data={data} onChange={refresh} /> : null}
       <PrivateNotes s={s} />
 
@@ -524,9 +619,280 @@ function PrepareStage({
           }}
         />
       ) : null}
+      {booking ? (
+        <Suspense fallback={null}>
+          <BookMeetingSheet
+            open={booking}
+            onOpenChange={setBooking}
+            clientId={s.client_id}
+            clientName={data.clientName ?? data.firstName ?? null}
+            sessionId={s.id}
+            suggestionId={s.suggestion_id ?? null}
+            defaults={{
+              minutes: agenda?.minutes ?? s.minutes ?? undefined,
+              purpose: s.purpose ?? s.event?.title ?? undefined,
+            }}
+            onBooked={() => refresh()}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }
+
+/**
+ * Opens what a link to the meeting points at: #slides and #forms scroll to
+ * their card (the client's Meetings tab and the meeting strip link to them),
+ * #book opens booking when there's nothing booked yet.
+ */
+function useHashTarget(actions: { book?: () => void }) {
+  const done = useRef(false);
+  useEffect(() => {
+    if (done.current || typeof window === "undefined") return;
+    const target = window.location.hash.replace(/^#/, "");
+    if (!target) return;
+    done.current = true;
+    if (target === "book") {
+      actions.book?.();
+      return;
+    }
+    if (target !== "slides" && target !== "forms") return;
+    // after the cards have laid out (their data loads on its own)
+    const t = setTimeout(
+      () => document.getElementById(target)?.scrollIntoView({ behavior: "smooth", block: "start" }),
+      250,
+    );
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+}
+
+/** Copy to the clipboard; resolves to whether it landed (an older browser gets the selection way). */
+async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* falls through */
+  }
+  try {
+    const box = document.createElement("textarea");
+    box.value = text;
+    box.setAttribute("readonly", "");
+    box.style.position = "fixed";
+    box.style.opacity = "0";
+    document.body.appendChild(box);
+    box.select();
+    const ok = document.execCommand("copy");
+    box.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+const METHOD_ICON: Record<MeetingMethod, typeof Video> = {
+  meet: Video,
+  custom: Link2,
+  phone: Phone,
+  in_person: MapPin,
+};
+
+/**
+ * How they meet, one tap each: Join (a Meet or the coach's own link), Call
+ * (when the coach dials), Copy (the link, the number, the place), and
+ * Reschedule or cancel (the session sheet). Join is the main button only once
+ * it's time (15 minutes before) and only where `primaryJoin` says so.
+ */
+function MeetingAccessCard({
+  access,
+  when,
+  onManage,
+  primaryJoin = false,
+  compact = false,
+}: {
+  access: MeetingAccess;
+  when?: string | null;
+  onManage?: () => void;
+  primaryJoin?: boolean;
+  compact?: boolean;
+}) {
+  const [copied, setCopied] = useState(false);
+  const Icon = access.method ? METHOD_ICON[access.method] : CalendarClock;
+  const copy = useSingleFlight(async () => {
+    if (!access.copy) return;
+    const ok = await copyToClipboard(access.copy.value);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } else toast.error("Couldn't copy it. Select it and copy instead.");
+  });
+  const actions = (
+    <div className="flex flex-wrap items-center gap-2">
+      {access.joinUrl ? (
+        <Button
+          asChild
+          variant={primaryJoin && access.joinable ? "default" : "outline"}
+          className="h-10"
+          data-join
+        >
+          <a href={access.joinUrl} target="_blank" rel="noreferrer">
+            <Video className="mr-1.5 h-4 w-4" /> Join
+          </a>
+        </Button>
+      ) : null}
+      {access.telUrl ? (
+        <Button asChild variant="outline" className="h-10" data-call>
+          <a href={access.telUrl}>
+            <Phone className="mr-1.5 h-4 w-4" /> Call
+          </a>
+        </Button>
+      ) : null}
+      {access.copy ? (
+        <Button
+          variant="ghost"
+          className="h-10"
+          onClick={() => void copy.run()}
+          data-copy-access
+          aria-label={access.copy.label}
+        >
+          {copied ? <Check className="mr-1.5 h-4 w-4 text-success" /> : <Copy className="mr-1.5 h-4 w-4" />}
+          {copied ? "Copied" : access.copy.label}
+        </Button>
+      ) : null}
+      {onManage ? (
+        <Button variant="ghost" className="h-10" onClick={onManage} data-manage-appointment>
+          <CalendarClock className="mr-1.5 h-4 w-4" /> Reschedule or cancel
+        </Button>
+      ) : null}
+    </div>
+  );
+  if (compact)
+    return (
+      <div className="space-y-1.5" data-meeting-access={access.method ?? "unknown"}>
+        {access.detail ? (
+          <p className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
+            <Icon className="h-4 w-4 shrink-0" />
+            <span className="truncate">{access.detail}</span>
+          </p>
+        ) : null}
+        {actions}
+      </div>
+    );
+  return (
+    <section
+      className="space-y-2 rounded-2xl border border-border px-3 py-2.5"
+      data-meeting-access={access.method ?? "unknown"}
+    >
+      <div className="flex items-center gap-2">
+        <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+        <div className="min-w-0 flex-1">
+          <p className="text-[14px] font-medium">{access.label}</p>
+          {access.detail || when ? (
+            <p className="truncate text-[12.5px] text-muted-foreground">
+              {[when, access.detail].filter(Boolean).join(" · ")}
+            </p>
+          ) : null}
+        </div>
+      </div>
+      {actions}
+    </section>
+  );
+}
+
+/**
+ * Answers that came in after the plan was made, pinned at the top until the
+ * coach reads them. Review opens them here (and counts them as read); the
+ * plan and the slides pick them up on their own, the coach's edits kept.
+ */
+function NewAnswersNotice({
+  notice,
+  sessionId,
+  open,
+  onOpen,
+  onDone,
+}: {
+  notice: NewAnswers;
+  sessionId: string;
+  open: boolean;
+  onOpen: () => void;
+  onDone: () => void;
+}) {
+  const seen = useServerFn(markMeetingFormsSeenFn);
+  const review = useSingleFlight(async () => {
+    onOpen();
+    try {
+      await seen({ data: { sessionId } });
+    } catch {
+      /* they stay marked new: the forms card shows them again next time */
+    }
+  });
+  return (
+    <section
+      className="rounded-2xl border border-warning/40 bg-warning/5 px-3 py-2.5"
+      data-new-answers-notice
+    >
+      <div className="flex items-start gap-2">
+        <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-warning" aria-hidden />
+        <div className="min-w-0 flex-1">
+          <p className="text-[14px] font-medium">{notice.headline}</p>
+          <p className="text-[12.5px] text-muted-foreground">
+            {notice.titles.join(", ")}
+            {notice.latestAt ? ` · ${shortWhen(notice.latestAt)}` : ""}. Answered after your plan was
+            made: the plan and slides pick them up, and your edits stay.
+          </p>
+        </div>
+        {open ? (
+          <Button variant="ghost" className="h-10 shrink-0" onClick={onDone}>
+            Done
+          </Button>
+        ) : (
+          <Button
+            variant="outline"
+            className="h-10 shrink-0"
+            onClick={() => void review.run()}
+            loading={review.pending}
+            data-review-new-answers
+          >
+            Review
+          </Button>
+        )}
+      </div>
+      {open ? (
+        <div className="mt-2 space-y-3 border-t border-warning/30 pt-2" data-new-answers>
+          {notice.forms.map((f) => (
+            <div key={f.linkId}>
+              <p className="text-[13px] font-medium">{f.title}</p>
+              {f.answers.length ? (
+                <dl className="mt-1 space-y-1.5">
+                  {f.answers.map((a) => (
+                    <div key={a.id}>
+                      <dt className="text-[12px] text-muted-foreground">{a.label}</dt>
+                      <dd className="whitespace-pre-wrap break-words text-[14px] leading-snug">{a.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : (
+                <p className="text-[13px] text-muted-foreground">Sent with nothing filled in.</p>
+              )}
+            </div>
+          ))}
+          <p className="text-[12px] text-muted-foreground">
+            Only you see these. Nothing goes on the shared screen unless you add it.
+          </p>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+const shortWhen = (iso: string) => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${dayOf(d)} at ${clockOf(d)}`;
+};
 
 function ChangesSinceReview({ changes }: { changes: Array<{ at: string; text: string }> }) {
   const [open, setOpen] = useState(false);
@@ -744,6 +1110,12 @@ function LiveNotes({ s, label, placeholder }: { s: any; label: string; placehold
   );
 }
 
+/**
+ * The meeting's own questions before they're sent: what they'd ask (only
+ * what this meeting is missing) and Send now. Once sent they're one of the
+ * meeting's forms (the forms card under this, with their answers), and with
+ * nothing worth asking there's nothing here (the readiness strip says so).
+ */
 function PreMeetingQuestions({ data, onChange }: { data: any; onChange: () => void }) {
   const s = data.session;
   const send = useServerFn(sendSessionQuestionsFn);
@@ -764,25 +1136,21 @@ function PreMeetingQuestions({ data, onChange }: { data: any; onChange: () => vo
     useful?: boolean;
   };
   const [open, setOpen] = useState(false);
+  if (q?.sent_at || !preview?.useful || !preview.keys.length) return null;
   const label = (k: string) =>
-    preview?.labels?.[k] ?? ANSWER_WORDS[k as keyof typeof ANSWER_WORDS] ?? k;
-  const status = q?.submitted_at
-    ? `Answered ${new Date(q.submitted_at).toLocaleDateString("en-CA", { month: "short", day: "numeric" })}`
-    : q?.sent_at
-      ? `Sent ${new Date(q.sent_at).toLocaleDateString("en-CA", { month: "short", day: "numeric" })}${q.auto ? " with the confirmation" : ""} · no answers yet`
-      : preview && preview.useful && preview.keys.length
-        ? `${preview.keys.length} could help · not sent`
-        : "Not needed: the plan works from what's on file";
+    preview.labels?.[k] ?? ANSWER_WORDS[k as keyof typeof ANSWER_WORDS] ?? k;
   return (
     <section className="rounded-xl border border-border" data-precall>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 px-3 py-2.5 text-left"
+        className="flex min-h-10 w-full items-center gap-2 px-3 py-2.5 text-left"
         aria-expanded={open}
       >
-        <span className="text-[14px] font-medium">Client prep</span>
-        <span className="truncate text-[13px] text-muted-foreground">{status}</span>
+        <span className="text-[14px] font-medium">Questions before the call</span>
+        <span className="truncate text-[13px] text-muted-foreground">
+          {preview.keys.length} could help · not sent
+        </span>
         <ChevronDown
           className={cn(
             "ml-auto h-4 w-4 shrink-0 text-muted-foreground transition-transform",
@@ -792,58 +1160,32 @@ function PreMeetingQuestions({ data, onChange }: { data: any; onChange: () => vo
       </button>
       {open ? (
         <div className="space-y-2 border-t border-border px-3 py-2.5">
-          {q?.submitted_at ? (
-            <ul className="space-y-1.5">
-              {Object.entries(
-                (q.answers ?? {}) as Record<string, { label: string; text: string }>,
-              ).map(([k, v]) => (
-                <li key={k} className="text-[14px] leading-snug">
-                  <span className="text-muted-foreground">
-                    {ANSWER_WORDS[k as keyof typeof ANSWER_WORDS] ?? v.label}:{" "}
-                  </span>
-                  {v.text}
-                </li>
-              ))}
-            </ul>
-          ) : q?.sent_at ? (
-            <p className="text-[13.5px] text-muted-foreground">
-              Their answers land in the plan when they send them. The meeting doesn't depend on
-              them.
-            </p>
-          ) : preview && preview.keys.length ? (
-            <>
-              <ul className="space-y-1 text-[14px]">
-                {preview.keys.map((k) => (
-                  <li key={k}>{label(k)}</li>
-                ))}
-              </ul>
-              {preview.reasons.length ? (
-                <p className="text-[12.5px] text-muted-foreground">{preview.reasons.join(". ")}.</p>
-              ) : null}
-              <p className="text-[12.5px] text-muted-foreground">
-                About {preview.minutes} min for them. They go by themselves with the confirmation a
-                day before when they'd help; send them now if you'd rather.
-              </p>
-              {data.hasApp ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-9"
-                  onClick={() => go.mutate()}
-                  loading={go.isPending}
-                  data-send-questions
-                >
-                  <Send className="mr-1.5 h-4 w-4" /> Send now
-                </Button>
-              ) : (
-                <p className="text-[13px] text-muted-foreground">
-                  They don't have the app yet, so ask on the call if you need to.
-                </p>
-              )}
-            </>
+          <ul className="space-y-1 text-[14px]">
+            {preview.keys.map((k) => (
+              <li key={k}>{label(k)}</li>
+            ))}
+          </ul>
+          {preview.reasons.length ? (
+            <p className="text-[12.5px] text-muted-foreground">{preview.reasons.join(". ")}.</p>
+          ) : null}
+          <p className="text-[12.5px] text-muted-foreground">
+            About {preview.minutes} min for them. They go by themselves with the confirmation a day
+            before when they'd help; send them now if you'd rather.
+          </p>
+          {data.hasApp ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-10"
+              onClick={() => go.mutate()}
+              loading={go.isPending}
+              data-send-questions
+            >
+              <Send className="mr-1.5 h-4 w-4" /> Send now
+            </Button>
           ) : (
-            <p className="text-[13.5px] text-muted-foreground">
-              Everything a question would ask is already on file.
+            <p className="text-[13px] text-muted-foreground">
+              They don't have the app yet, so ask on the call if you need to.
             </p>
           )}
         </div>
@@ -997,6 +1339,7 @@ function ConnectStage({
   busy,
   refresh,
   appt,
+  access,
   onEnd,
   ending,
   onPresent,
@@ -1008,6 +1351,7 @@ function ConnectStage({
   busy: boolean;
   refresh: () => void;
   appt: any;
+  access: MeetingAccess | null;
   onEnd: () => void;
   ending: boolean;
   onPresent: () => void;
@@ -1024,13 +1368,53 @@ function ConnectStage({
     [s.live?.started_at, s.updated_at],
   );
   const elapsed = startedAt ? Math.max(0, Math.floor((now - startedAt) / 1000)) : 0;
-  const joinable = appt && canJoin(appt.startsAt, appt.endsAt, new Date(now), appt.meetLink);
+  const joinable =
+    !!appt && canJoin(appt.startsAt, appt.endsAt, new Date(now), access?.joinUrl ?? appt.meetLink);
 
-  // the stage on the shared screen (the script reports its slide)
+  // the presentation's own script when it has one (its speaker notes, the same in every window), else the plan's
+  const qc = useQueryClient();
+  const readDeck = useServerFn(getDeckFn);
+  const dq = useQuery({
+    queryKey: deckKey(s.id),
+    queryFn: () => readDeck({ data: { sessionId: s.id } }),
+    staleTime: 60_000,
+  });
+  const stored = !!dq.data?.stored && !!dq.data?.deck;
   const slides = useMemo(
-    () => buildPresenterScript(scriptInputFrom({ ...data, session: { ...s, agenda } })),
-    [data, s, agenda],
+    () =>
+      stored
+        ? deckScript(dq.data!.deck as Deck)
+        : buildPresenterScript(scriptInputFrom({ ...data, session: { ...s, agenda } })),
+    [stored, dq.data, data, s, agenda],
   );
+  // speaker notes are saved one at a time, in order (the script window and the editor write the same deck)
+  const saveDeck = useServerFn(updateDeckFn);
+  const notesQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const onNotes = (slideId: string, notes: string) => {
+    qc.setQueryData(deckKey(s.id), (d: any) =>
+      d?.deck
+        ? {
+            ...d,
+            deck: {
+              ...d.deck,
+              slides: d.deck.slides.map((x: any) =>
+                x.id === slideId
+                  ? { ...x, notes, edited: [...new Set([...(x.edited ?? []), "notes"])] }
+                  : x,
+              ),
+            },
+          }
+        : d,
+    );
+    notesQueue.current = notesQueue.current
+      .then(() => saveDeck({ data: { sessionId: s.id, ops: [{ op: "notes", id: slideId, notes }] } }))
+      // the script window reads the deck again (only that a change happened crosses the channel)
+      .then(() => announceDeckChange(s.id))
+      .catch((e: any) => {
+        toast.error(e?.message ?? "Couldn't save your notes");
+        void qc.invalidateQueries({ queryKey: deckKey(s.id) });
+      });
+  };
   const [slide, setSlide] = useState(0);
   const current = (
     slides[slide]?.key && slides[slide]!.key !== "title" ? slides[slide]!.key : null
@@ -1056,31 +1440,27 @@ function ConnectStage({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        {appt?.meetLink ? (
-          <Button asChild variant={joinable ? "default" : "outline"} data-join>
-            <a href={appt.meetLink} target="_blank" rel="noreferrer">
-              <Video className="mr-1.5 h-4 w-4" /> Join
-            </a>
-          </Button>
-        ) : appt?.location ? (
-          <span className="flex items-center gap-1 text-[13px] text-muted-foreground">
-            <MapPin className="h-4 w-4" />
-            {appt.location.split(",")[0]}
-          </span>
-        ) : null}
-        <Button variant="outline" onClick={onPresent}>
+        <Button variant="outline" className="h-10" onClick={onPresent} data-present>
           <MonitorPlay className="mr-1.5 h-4 w-4" /> Present
         </Button>
-        {agenda ? (
-          <Button variant="outline" onClick={onScript}>
+        {agenda || stored ? (
+          <Button variant="outline" className="h-10" onClick={onScript} data-open-script>
             <ScrollText className="mr-1.5 h-4 w-4" /> Script
           </Button>
         ) : null}
+        <Button asChild variant="ghost" className="h-10">
+          <Link to="/admin/meetings/$sessionId/deck" params={{ sessionId: s.id }} data-edit-slides>
+            Slides
+          </Link>
+        </Button>
         <span className="ml-auto tabular-nums text-[14px] text-muted-foreground" data-meeting-timer>
           {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, "0")}
           {agenda?.minutes ? ` / ${agenda.minutes} min` : ""}
         </span>
       </div>
+      {access ? (
+        <MeetingAccessCard access={{ ...access, joinable }} primaryJoin compact />
+      ) : null}
 
       <MeetingRecorder data={data} onChange={refresh} />
 
@@ -1104,8 +1484,13 @@ function ConnectStage({
         </section>
       ) : null}
 
-      {agenda && slides.length ? (
-        <PresenterScript sessionId={s.id} slides={slides} onSlide={setSlide} />
+      {slides.length && !dq.isLoading ? (
+        <PresenterScript
+          sessionId={s.id}
+          slides={slides}
+          onSlide={setSlide}
+          onNotes={stored ? onNotes : undefined}
+        />
       ) : null}
 
       {agenda ? (

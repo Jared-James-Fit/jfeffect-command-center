@@ -123,14 +123,15 @@ describe("a cardio plan proposed when there is none (program built first)", () =
   });
 });
 
-describe("the program leaves room for the cardio and never writes it", () => {
-  it("lifting time is the stated session less the cardio after it (never under 20 min)", () => {
+describe("the program keeps additional cardio separate and never writes cardio-plan rows", () => {
+  it("additional cardio never reduces the workout duration allowance", () => {
     const cardio = { trainingDay: { type: "Walk", minutes: 15, perWeek: 4, weekdays: [], incline: null, zone: null } };
-    expect(liftingMinutesWith(cardio, 60, 60)).toBe(45);
+    expect(liftingMinutesWith(cardio, 60, 60)).toBe(60);
+    expect(liftingMinutesWith({ trainingDay: { ...cardio.trainingDay, minutes: 20 } }, 45, 45)).toBe(45);
     expect(liftingMinutesWith(cardio, 40, 75)).toBe(40);
     expect(liftingMinutesWith(cardio, 60, null)).toBe(60);
     expect(liftingMinutesWith(null, 60, 60)).toBe(60);
-    expect(liftingMinutesWith({ trainingDay: { ...cardio.trainingDay, minutes: 50 } }, 60, 60)).toBe(20);
+    expect(liftingMinutesWith({ trainingDay: { ...cardio.trainingDay, minutes: 50 } }, 60, 60)).toBe(60);
   });
 
   it("the brief says what the plan is and that cardio rows are never written", () => {
@@ -153,16 +154,17 @@ describe("the program leaves room for the cardio and never writes it", () => {
     expect(withoutCardioRows({ days: [{ exercises: [{ exercise_name: "Bench Press" }] }] }).removed).toEqual([]);
   });
 
-  it("the recommended setup carries their plan and trims lifting so the cardio still fits", () => {
+  it("the recommended setup carries their plan without trimming workout minutes for cardio", () => {
     const rec = homeGym();
     rec.cardioTargets = [target({ id: "train", duration_minutes: 25 })];
     const intel = buildGeneratorIntel(rec);
     const s = intel.recommendation.setup;
     expect(s.cardio?.source).toBe("plan");
     expect(s.cardio?.trainingDay?.minutes).toBe(25);
-    // 75 min stated in Goals & Setup: lifting gets 50 so the 25-min walk after it fits
-    expect(s.sessionMinutes).toBe(50);
-    expect(intel.recommendation.why.sessionMinutes?.reason).toMatch(/25-min cardio after it/);
+    const noCardio = buildGeneratorIntel(homeGym()).recommendation.setup;
+    expect(s.sessionMinutes).toBe(noCardio.sessionMinutes);
+    expect(s.maxSessionMinutes).toBe(noCardio.maxSessionMinutes);
+    expect(s.maxSessionMinutes).toBe(75);
     expect(intel.recommendation.why.cardio?.source).toBe("Nutrition plan");
   });
 

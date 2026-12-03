@@ -21,6 +21,13 @@ export const NF_QUESTION_TYPES = [
   "ranking",
   "checklist",
   "info",
+  "time",
+  "slider",
+  "image",
+  "exercise",
+  "sets",
+  "signature",
+  "acknowledgement",
 ] as const;
 export type NfQuestionType = (typeof NF_QUESTION_TYPES)[number];
 
@@ -39,10 +46,17 @@ export const NF_QUESTION_TYPE_LABEL: Record<NfQuestionType, string> = {
   ranking: "Ranking (put in order)",
   checklist: "Checklist (Ready · Still need · N/A)",
   info: "Heading / info text",
+  time: "Time",
+  slider: "Slider (scale)",
+  image: "Photos (camera or library)",
+  exercise: "Exercise (from the library)",
+  sets: "Sets table (weight · reps · RPE)",
+  signature: "Signature",
+  acknowledgement: "Acknowledgement (I agree)",
 };
 
 /** Answered with a list (value_json), not words or a number. */
-export const NF_JSON_TYPES: ReadonlySet<NfQuestionType> = new Set(["multi_choice", "competitions", "ranking", "checklist"]);
+export const NF_JSON_TYPES: ReadonlySet<NfQuestionType> = new Set(["multi_choice", "competitions", "ranking", "checklist", "sets", "signature", "acknowledgement"]);
 
 export type NfRecurrence = "none" | "weekly" | "biweekly" | "monthly";
 export type NfSubmissionStatus = "in_progress" | "submitted" | "pending_review" | "reviewed";

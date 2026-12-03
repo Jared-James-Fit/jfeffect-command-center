@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  bodyweightSummary, estimate1rm, formatLoad, formatSessions, groupSessions, matchesExercise, mergeBodyweight,
+  bodyweightSummary, formatLoad, formatSessions, groupSessions, matchesExercise, mergeBodyweight, sessionMaxNote, setMaxRead,
   type LoggedSet,
 } from "@/lib/cleo-data";
 import { CLEO_ACTION_PARAMS, isStale, routeFor, statusLabel } from "@/lib/cleo-actions";
@@ -41,7 +41,7 @@ describe("logged sets", () => {
     expect(formatLoad(set({ load_type: "assisted", entered_value: 40 }))).toBe("assisted 40 lb");
   });
 
-  it("groups sets into training days, newest first, with the top set's e1RM", () => {
+  it("groups sets into training days, newest first, with the best hard set's e1RM", () => {
     const sessions = groupSessions(
       [
         set({ completed_at: "2026-10-01T22:00:00Z", reps: 5, normalized_kg: 130 }),
@@ -54,8 +54,8 @@ describe("logged sets", () => {
     const out = formatSessions(sessions, "lb");
     expect(out).toContain("2026-10-08 | Lower A");
     expect(out).toContain("225 lb x 5 @RPE 8 (warm-up)");
-    expect(formatSessions(groupSessions([set({ row_id: "row-1" })], "America/Winnipeg"))).toContain("High-Bar Back Squat (top set e1RM ~346 lb) (row id row-1)");
-    expect(out).toMatch(/top set e1RM ~346 lb/);
+    expect(formatSessions(groupSessions([set({ row_id: "row-1" })], "America/Winnipeg"))).toContain("High-Bar Back Squat (best hard set: e1RM ~365 lb) (row id row-1)");
+    expect(out).toMatch(/best hard set: e1RM ~365 lb/);
     expect(out).toContain("set 1: 225 lb x 5 @RPE 8 (warm-up)");
     expect(out).toContain("set 2: 315 lb x 3 @RPE 8");
     expect(out).not.toContain("set 0:");
@@ -83,9 +83,22 @@ describe("logged sets", () => {
     expect(lines.slice(-3)).toEqual(["    set 1: 315 lb x 1 @RPE 8", "    set 2: 315 lb x 2 @RPE 8", "    set 3: 315 lb x 3 @RPE 8"]);
   });
 
-  it("only estimates a 1RM from 1 to 12 reps", () => {
-    expect(estimate1rm(100, 1)).toBe(100);
-    expect(estimate1rm(100, 15)).toBeNull();
+  it("reads a set the way the strength read does, never a max from a light set", () => {
+    // RPE 8 triple: the RTS chart (3 reps + 2 in reserve), never Epley on the reps alone
+    expect(setMaxRead(set())).toEqual({ kg: expect.closeTo(165.6, 1), confidence: "high" });
+    // a light set is a floor; a warm-up, a bodyweight set and RPE 4 say nothing
+    expect(setMaxRead(set({ rpe: 6, reps: 5 }))?.confidence).toBe("medium");
+    expect(setMaxRead(set({ is_working_set: false }))).toBeNull();
+    expect(setMaxRead(set({ load_type: "bodyweight" }))).toBeNull();
+    expect(setMaxRead(set({ rpe: 4 }))).toBeNull();
+    expect(setMaxRead(set({ reps: 15 }))).toBeNull();
+    // light sets only: "at least", never "e1RM"
+    expect(sessionMaxNote([set({ rpe: 6, reps: 5 })], "lb")).toMatch(/^ \(no hard set: at least ~\d/);
+    expect(sessionMaxNote([set({ rpe: null, reps: 5 })], "lb")).toContain(", unrated)");
+    // the hard set is the e1RM; a lighter set that says more is shown beside it, never instead of it
+    expect(sessionMaxNote([set({ rpe: 6, reps: 3, normalized_kg: 120 }), set()], "lb")).toBe(" (best hard set: e1RM ~365 lb)");
+    expect(sessionMaxNote([set({ rpe: 6, reps: 8, normalized_kg: 150 }), set()], "lb")).toMatch(/^ \(best hard set: e1RM ~365 lb; a lighter set says at least ~\d+(\.\d)? lb\)$/);
+    expect(sessionMaxNote([set({ rpe: 4 })], "lb")).toBe("");
   });
 });
 

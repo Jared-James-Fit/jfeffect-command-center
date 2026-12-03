@@ -8,7 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { formatLeaguePoints, leaguePointsFromEncoded } from "@/lib/league-points";
 import { isFinalWeek } from "@/lib/league-boost";
-import { CoachTag } from "@/components/portal/coach-tag";
+import { VerifiedBadge } from "@/components/verified-badge";
 import { StrengthBoardCoachTools, StrengthBoardSlide } from "@/components/portal/strength-board";
 import { LeagueBoostAdmin } from "@/components/admin/league-boost-admin";
 import { CrewGoalCard } from "@/components/community/crew-goal";
@@ -69,7 +69,7 @@ export function StaffLeagueBoard() {
                   {place === 1 ? "🥇" : place === 2 ? "🥈" : place === 3 ? "🥉" : place}
                 </span>
                 <span className="min-w-0 flex-1 truncate font-semibold">{r.display_name}</span>
-                {r.is_coach && <CoachTag />}
+                {r.is_coach && <VerifiedBadge />}
                 <span className="shrink-0 text-[12px] font-bold tabular-nums text-primary">{formatLeaguePoints(leaguePointsFromEncoded(r.monthly_xp))} pts</span>
               </li>
             );

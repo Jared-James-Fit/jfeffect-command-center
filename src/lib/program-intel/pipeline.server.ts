@@ -26,7 +26,7 @@ import type { Effort } from "@/lib/ai/model-client.server";
 import { auditProgram, type AuditResult } from "./audit";
 import { withAccessoryFlow } from "./accessory-flow";
 import { reviewRepairs, reviewReplySchema, reviewSystemPrompt, reviewUserPrompt, withReview, type CoachingReview, type ReviewReply } from "./coaching-review";
-import { buildBrief, CONSTRUCT_EXCLUDE, loadReferences } from "./brief";
+import { buildBrief, CONSTRUCT_EXCLUDE, loadReferences, STRATEGY_EARLIER_LOG_TARGET_CHARS } from "./brief";
 import { builtBlockSchema, setupSchema, strategySchema, type BuiltBlock, type BuiltProgram, type Strategy } from "./generator-schemas";
 import { constructSystemPrompt, constructUserPrompt, PIPELINE_PROMPT_VERSION, repairUserPrompt, strategySystemPrompt, strategyUserPrompt } from "./generator-prompts";
 import { buildGeneratorIntel, type GeneratorIntel } from "./intelligence";
@@ -55,6 +55,7 @@ type Db = any;
  * the job, and polled across requests, so a long think never hits a request's time limit.
  */
 const MAX_REPAIR_ROUNDS = 2;
+const QUALITY_BUDGET_MS = 6 * 60_000;
 /**
  * How long one request polls a background call before handing over to the next request, and how
  * often. Kept short: the database sends these requests through pg_net, which waits for a whole
@@ -177,6 +178,24 @@ async function logCall(admin: Db, job: any, x: { stage: string; model: string; s
 }
 
 /** Ask, check the JSON (and the caller's own checks), and ask once more with the problems named. */
+export function qualityBudgetExpired(start: number, now: number): boolean {
+  return Number.isFinite(start) && start > 0 && now - start >= QUALITY_BUDGET_MS;
+}
+export function withDeferredQuality(audit: AuditResult, reason: string | null): AuditResult {
+  if (!reason) return audit;
+  const finding = { criterion: "individualization" as const, status: "review" as const, text: reason };
+  return { ...audit, findings: [...audit.findings, finding],
+    scorecard: audit.scorecard.map(row => row.criterion === finding.criterion ? {...row, status: row.status === "failed" ? "failed" as const : "review" as const, reasons:[...row.reasons,reason]} : row),
+    overall: audit.overall === "failed" ? "failed" : "review" };
+}
+async function cancelQualityCalls(result: any) {
+  const ids = Object.values((result.pending ?? {}) as Record<string,{id?:string;hedge?:{id?:string}}>).flatMap(p=>[p.id,p.hedge?.id]).filter((id):id is string=>!!id);
+  if (ids.length) {
+    const { cancelBackground } = await import("@/lib/ai/model-client.server");
+    await Promise.allSettled(ids.map(id=>cancelBackground(id)));
+  }
+  clearCalls(result);
+}
 async function askChecked<T>(admin: Db, job: any, result: any, task: AiTask, key: string, system: string, prompt: string, schema: any, check: (v: T) => string[]): Promise<{ value: T; model: string; issues: string[] }> {
   const first = await ask(admin, job, result, task, key, system, prompt);
   const p1 = parseJsonReply<T>(first.text, schema);
@@ -274,13 +293,13 @@ function guardLoading(block: BuiltBlock, refs: LoadingRefs | null | undefined, c
  * model thinks): ~11k program rows paged in. Kept for a few minutes per worker, so a poll is a poll.
  */
 let catalogCache: { at: number; data: CatalogExercise[] } | null = null;
+let catalogRead: Promise<CatalogExercise[]> | null = null;
 const CATALOG_TTL_MS = 5 * 60_000;
 
 async function libraryCatalog(admin: Db): Promise<Array<CatalogExercise & { archived?: boolean }>> {
   if (catalogCache && Date.now() - catalogCache.at < CATALOG_TTL_MS) return catalogCache.data;
-  const data = await readLibraryCatalog(admin);
-  catalogCache = { at: Date.now(), data };
-  return data;
+  if(!catalogRead) catalogRead=readLibraryCatalog(admin).then(data=>{catalogCache={at:Date.now(),data};return data;}).finally(()=>{catalogRead=null;});
+  return catalogRead;
 }
 
 async function readLibraryCatalog(admin: Db): Promise<Array<CatalogExercise & { archived?: boolean }>> {
@@ -350,6 +369,7 @@ async function typicalCallTimes(admin: Db): Promise<RunProgress["typical"]> {
 async function intelFor(admin: Db, job: any): Promise<{ intel: GeneratorIntel; rec: IntelRecords; setup: GenerationSetup; edited: SetupField[] }> {
   const raw = benchRecords(await loadIntelRecords(admin, job.client_id, { kind: "history" }), job);
   // privacy-safe: no name, no notes or check-ins the athlete typed (training data kept)
+  if(raw.unreadable.includes("Goals & Setup")) throw new Error("Could not read Goals & Setup. Retry generation rather than treating an unavailable intake as missing.");
   const rec = job.privacy_safe ? privacySafeRecords(raw) : raw;
   const intel = buildGeneratorIntel(rec, { brainOverride: job.brain as Brain });
   const parsed = job.options?.setup ? setupSchema.safeParse(job.options.setup) : null;
@@ -367,7 +387,55 @@ async function intelFor(admin: Db, job: any): Promise<{ intel: GeneratorIntel; r
  * Run the job's current stage. Returns "next" when another stage follows (the
  * caller queues it), "done" when the run is finished.
  */
+/** Isolated internal path: no model routing, calls, repair or external review. */
+async function runHistoryContinuation(admin: Db, job: any): Promise<"next" | "done"> {
+  if (job.kind !== "generate" || job.options?.strategy || job.options?.strategyJobId || job.options?.bench) throw new Error("Invalid internal continuation job.");
+  const { data: allowed, error } = await admin.rpc("program_intel_can_coach", { _user: job.created_by, _client: job.client_id });
+  if (error || !allowed) throw new Error("The coach who asked for this no longer coaches this client.");
+  const stage = job.stage ?? "context";
+  if (stage === "context") {
+    const { intel, setup: requestedSetup, edited } = await intelFor(admin, job);
+    const lookup = (r: { id: string | null; name: string }) => (r.id ? intel.exercises.get(r.id) : undefined) ?? (r.name ? { name: r.name, equipment: null } : null);
+    const blockers = findConflicts(requestedSetup, intel.ctx, intel.recommendation.baseline, lookup, intel.recommendation.setup).filter(c=>c.severity==="blocker");
+    if (blockers.length) throw new Error("Resolve before generating: "+blockers.map(b=>b.title).join("; "));
+    const { historyDraft } = await import("./history-draft");
+    const first = intel.firstProgram;
+    const { program, strategy, restrictions, setup } = first
+      ? (await import("./first-internal-draft")).firstInternalDraft(intel, requestedSetup, await libraryCatalog(admin))
+      : historyDraft(intel, requestedSetup, edited);
+    const draftMeta = first ? await exerciseMeta(admin, program.blocks.flatMap(b => b.days.flatMap(d => d.exercises.flatMap(e => e.exercise_id ? [e.exercise_id] : [])))) : intel.exercises;
+    const brief = buildBrief(intel, {setup,edited,conflicts:[],redistribution:redistribution(setup,intel.recommendation.baseline)});
+    const audit = auditProgram({program,setup,strategy,baseline:intel.recommendation.baseline,equipment:{items:setup.equipment.items,confidence:setup.equipment.confidence,home:intel.equipment.home,cableStations:setup.equipment.cableStations},ctx:intel.ctx,quality:intel.quality,meta:draftMeta,unmatched:[],athleteExerciseIds:new Set((intel.prev?.exercises??[]).flatMap(e=>e.exerciseId?[e.exerciseId]:[])),brief:brief.text});
+    // A free-text restriction cannot be validated by the internal rules. Keep the draft hidden
+    // and require explicit coach review before assignment through the existing failed-audit gate.
+    if (first || restrictions.length) {
+      const reason = first ? "Review every starting prescription, equipment match, goal and coaching instruction before assignment. This is an internal starter draft, not an AI-reviewed plan." : "Review every retained exercise and prescription against the current restrictions before assignment. No automatic progression was applied.";
+      const reasons = [reason, ...restrictions];
+      audit.overall = "failed";
+      const row = audit.scorecard.find(r => r.criterion === "instructions");
+      if (row) { row.status = "failed"; row.reasons = [...row.reasons, ...reasons]; }
+      else audit.scorecard.push({criterion:"instructions",label:"Coach instruction compliance",status:"failed",reasons});
+      audit.findings.push({criterion:"instructions",status:"failed",text:reason,repairable:false});
+    }
+    const stages: StageState[] = [{key:"context",label:first ? "Read setup and build first program" : "Read training history and build continuation",status:"done"},{key:"audit",label:"Program quality audit",status:"done"},{key:"save",label:"Save hidden draft",status:"pending"}];
+    await save(admin,job.id,{data_hash:intel.dataHash,context:{setup,engine:"history",data_hash:intel.dataHash},result:{engine:"history",firstProgram:first,setup,program,strategy,audit,strategySource:"history",restrictionReview:restrictions.length>0,unmatched:[]},stage:"save",progress:{stages,current:"save"}});
+    return "next";
+  }
+  if (stage !== "save" || job.result?.engine !== "history" || !job.result?.program || !job.result?.audit) throw new Error("Invalid continuation stage.");
+  // Never publish automatically. Existing editor and assignment checks apply.
+  const blockIds = await insertDraftProgram(admin,{clientId:job.client_id,createdBy:job.created_by,program:job.result.program,jobId:job.id});
+  try {
+    const {data: updated,error: finishError} = await admin.from("program_intel_jobs").update({result:{...job.result,blockIds},block_id:blockIds[0],stage:"done",status:"ready",finished_at:new Date().toISOString(),progress:{stages:setStage(job.progress?.stages??[],"save","done"),current:"done"}}).eq("id",job.id).eq("status","running").select("id").maybeSingle();
+    if(finishError || !updated) throw new Error("The draft could not be finalized.");
+  } catch(e) {
+    for(const id of blockIds) await admin.from("pl_blocks").delete().eq("id",id).eq("client_id",job.client_id).eq("client_visible",false);
+    throw e;
+  }
+  return "done";
+}
+
 export async function runPipelineStage(admin: Db, job: any): Promise<"next" | "done"> {
+  if (job.options?.engine === "history") return runHistoryContinuation(admin, job);
   const kind = job.kind as "strategy" | "generate";
   const approved = !!job.options?.strategy;
   const result = { ...(job.result ?? {}) } as any;
@@ -395,7 +463,7 @@ export async function runPipelineStage(admin: Db, job: any): Promise<"next" | "d
     const strengthRead = await fetchStrengthIntel(admin, job.client_id).catch(() => null);
     const strength = strengthRead ? strengthText(strengthRead, intel.ctx.unit, rec.maxes as any[]) || null : null;
     const e1rmFromLogs = strengthRead ? planningRefs(strengthRead).e1rm : null;
-    const brief = buildBrief(intel, { setup, edited, conflicts, redistribution: red, outcomes: outcomeLines(outcomes), previousRoadmap, strength });
+    const brief = buildBrief(intel, { setup, edited, conflicts, redistribution: red, outcomes: outcomeLines(outcomes), previousRoadmap, strength, earlierLogBudgetChars: job.options?.bench ? undefined : STRATEGY_EARLIER_LOG_TARGET_CHARS });
     const compact = buildBrief(intel, { setup, edited, conflicts, redistribution: red, outcomes: outcomeLines(outcomes), exclude: CONSTRUCT_EXCLUDE, previousRoadmap, strength });
     const override = await routeOverride(admin, job);
     const routes = Object.fromEntries((["strategy", "construct", "repair", "review"] as AiTask[]).map((t) => [t, resolveRoute(t, override, { anyModel: !!job.options?.bench, openaiOnly: !job.options?.bench })])) as Record<"strategy" | "construct" | "repair" | "review", ReturnType<typeof resolveRoute>>;
@@ -545,6 +613,18 @@ export async function runPipelineStage(admin: Db, job: any): Promise<"next" | "d
     return "next";
   }
 
+  // Once construction is complete, remote quality passes share a bounded budget.
+  if (stage === "audit" || stage.startsWith("repair") || stage === "review") {
+    const times = [result.qualityStartedAt, ...stages.filter(s=>s.key==="audit" || s.key==="review").map(s=>s.startedAt), ...Object.values((result.pending??{}) as Record<string,{at?:number}>).map(p=>p.at)].filter((n):n is number=>typeof n==="number" && Number.isFinite(n) && n>0);
+    result.qualityStartedAt = times.length ? Math.min(...times) : Date.now();
+    if (!job.options?.bench && stage !== "audit" && qualityBudgetExpired(result.qualityStartedAt,Date.now())) {
+      await cancelQualityCalls(result);
+      result.qualityDeferred = "Automatic repair or coaching review reached its time limit. Completed blocks were retained; review the remaining findings before assigning.";
+      result.repairQueue = [];
+      await save(admin,job.id,{result,stage:"audit",progress:{...meta,stages:setStage(stages,"review","skipped","Manual coaching review required"),current:"audit"}});
+      return "next";
+    }
+  }
   if (stage === "audit" || stage.startsWith("repair")) {
     const { athlete, library, all } = await exercisesCtx();
     const known = new Map<string, string>([...athlete, ...all].map((e) => [e.id, e.name]));
@@ -554,19 +634,32 @@ export async function runPipelineStage(admin: Db, job: any): Promise<"next" | "d
       const bi = queue[0];
       if (bi != null) {
         const issues: string[] = result.audit?.repairs?.[bi] ?? [];
-        const { value } = await askChecked<BuiltBlock>(admin, job, result, "repair", `repair:block ${bi + 1}:${result.repairRound ?? 1}`, constructSystemPrompt(brain, { first: !!ctxRow.first_program }), repairUserPrompt({ block: result.blocks[bi], blockIndex: bi, issues, setup, athleteCatalog: athlete, libraryCatalog: library, catalogText, equipmentRules: ai.equipment_rules ?? [] }), builtBlockSchema, (v) => blockIssues(v, { weeks: result.blocks[bi].weeks, days: setup.daysPerWeek }));
-        const local = withLocalWeeks(value, (result.blocks as BuiltBlock[]).slice(0, bi).reduce((n, b) => n + b.weeks, 0)).block;
+        stages = setStage(stages, "audit", "running", `Repair round ${result.repairRound ?? 1}: block ${bi + 1} of ${result.blocks.length} · ${queue.length} remaining`);
+        await save(admin, job.id, { progress: { ...meta, stages, current: "repair" } });
+        let answer: {value: BuiltBlock; issues: string[]};
+        try { answer = await askChecked<BuiltBlock>(admin, job, result, "repair", `repair:block ${bi + 1}:${result.repairRound ?? 1}`, constructSystemPrompt(brain, { first: !!ctxRow.first_program }), repairUserPrompt({ block: result.blocks[bi], blockIndex: bi, issues, setup, athleteCatalog: athlete, libraryCatalog: library, catalogText, equipmentRules: ai.equipment_rules ?? [], previousBlock: (()=>{const match=issues.join(" ").match(/repeats the effective prescriptions of block (\d+)/);return match?result.blocks[Number(match[1])-1]:undefined;})() }), builtBlockSchema, (v) => blockIssues(v, { weeks: result.blocks[bi].weeks, days: setup.daysPerWeek }));
+          if (answer.issues.length) throw new Error("Repair did not preserve the required block structure.");
+        } catch (e) {
+          if (e instanceof WaitingForModel || job.options?.bench) throw e;
+          await cancelQualityCalls(result);
+          result.qualityDeferred = "Automatic repair could not complete. The last valid constructed block was retained; review the remaining findings.";
+          result.repairQueue = [];
+          await save(admin,job.id,{result,stage:"audit",progress:{...meta,stages,current:"audit"}});
+          return "next";
+        }
+        const local = withLocalWeeks(answer.value, (result.blocks as BuiltBlock[]).slice(0, bi).reduce((n, b) => n + b.weeks, 0)).block;
         const lean = withoutCardioRows(withStandardSubstitutions(local));
         if (lean.removed.length) result.cardioRemoved = [...new Set([...(result.cardioRemoved ?? []), ...lean.removed])];
         const loaded = guardLoading(lean.block, ctxRow.loading_refs, [...athlete, ...all]);
         if (loaded.changed.length) result.loadingAdjusted = [...(result.loadingAdjusted ?? []), ...loaded.changed];
         result.blocks[bi] = loaded.block;
+        if (result.review && result.reviewRepairQueue?.includes(bi)) result.review.repaired = [...new Set([...(result.review.repaired ?? []), bi])];
         result.repairs = [...(result.repairs ?? []), { round: result.repairRound ?? 1, block: bi, issues }];
         clearCalls(result);
       }
       result.repairQueue = queue.slice(1);
       const next = result.repairQueue.length ? "repair" : "audit";
-      await save(admin, job.id, { result, stage: next, progress: { ...meta, stages: setStage(stages, "audit", "running", `Repairing block ${(bi ?? 0) + 1}`), current: next } });
+      await save(admin, job.id, { result, stage: next, progress: { ...meta, stages: setStage(stages, "audit", "running", result.repairQueue.length ? `Repair round ${result.repairRound ?? 1}: ${result.repairQueue.length} block(s) remaining` : "Rechecking repaired blocks"), current: next } });
       return "next";
     }
     const program: BuiltProgram = {
@@ -612,11 +705,11 @@ export async function runPipelineStage(admin: Db, job: any): Promise<"next" | "d
     result.unmatched = resolved.unmatched;
     result.matched = [...resolved.resolved.values()];
     // the coaching review's verdict (once it has run) sits on the scorecard with the automatic checks
-    const scored = withReview(audit, (result.review as CoachingReview | undefined) ?? null);
+    const scored = withDeferredQuality(withReview(audit, (result.review as CoachingReview | undefined) ?? null),result.qualityDeferred ?? null);
     result.audit = { scorecard: scored.scorecard, overall: scored.overall, findings: scored.findings, sessions: audit.sessions, weekly: audit.weekly, repairs: audit.repairs, facts: audit.facts ?? [] };
     const round = result.repairRound ?? 0;
     const flagged = Object.keys(audit.repairs).map(Number).sort((a, b) => a - b);
-    if (flagged.length && round < MAX_REPAIR_ROUNDS) {
+    if (flagged.length && round < MAX_REPAIR_ROUNDS && !result.qualityDeferred && (job.options?.bench || !qualityBudgetExpired(result.qualityStartedAt,Date.now()))) {
       result.repairRound = round + 1;
       result.repairQueue = flagged;
       await save(admin, job.id, { result, stage: "repair", progress: { ...meta, stages: setStage(stages, "audit", "running", `Repair round ${round + 1}: ${flagged.length} block${flagged.length === 1 ? "" : "s"}`), current: "repair" } });
@@ -625,14 +718,16 @@ export async function runPipelineStage(admin: Db, job: any): Promise<"next" | "d
     const label = scored.overall === "passed" ? "Passed" : scored.overall === "review" ? "Needs review" : "Failed validation";
     stages = setStage(stages, "audit", scored.overall === "failed" ? "error" : "done", `${label}${round ? ` after ${round} repair round${round === 1 ? "" : "s"}` : ""}`);
     // the automatic checks are done: the coaching brain reads the program once before it's saved
-    const next = !result.review && !job.options?.skipReview ? "review" : "save";
+    const next = !result.review && !job.options?.skipReview && !result.qualityDeferred ? "review" : "save";
+    if (result.qualityDeferred && !result.review) stages = setStage(stages,"review","skipped","Manual coaching review required");
     await save(admin, job.id, { result, stage: next, progress: { ...meta, stages, current: next } });
     return "next";
   }
 
   if (stage === "review") {
     const program: BuiltProgram = result.program;
-    const { value, model } = await askChecked<ReviewReply>(
+    let reviewAnswer: {value: ReviewReply; model: string};
+    try { reviewAnswer = await askChecked<ReviewReply>(
       admin,
       job,
       result,
@@ -642,7 +737,15 @@ export async function runPipelineStage(admin: Db, job: any): Promise<"next" | "d
       reviewUserPrompt({ brief: ctxRow.construct_brief_text ?? brief, setup, strategy, program, audit: result.audit }),
       reviewReplySchema,
       () => [],
-    );
+    ); } catch (e) {
+      if (e instanceof WaitingForModel || job.options?.bench) throw e;
+      await cancelQualityCalls(result);
+      result.qualityDeferred = "The external coaching review did not finish. Deterministic checks remain available; manual coaching review is required.";
+      result.audit = withDeferredQuality(result.audit as AuditResult,result.qualityDeferred);
+      await save(admin,job.id,{result,stage:"save",progress:{...meta,stages:setStage(stages,"review","skipped","Manual coaching review required"),current:"save"}});
+      return "next";
+    }
+    const { value, model } = reviewAnswer;
     const fixes = reviewRepairs(value, program.blocks.length);
     const blocks = Object.keys(fixes).map(Number).sort((a, b) => a - b);
     const round = result.repairRound ?? 0;
@@ -650,7 +753,7 @@ export async function runPipelineStage(admin: Db, job: any): Promise<"next" | "d
     // audit's own rounds are used up (they once were, by checks that read the program wrong, and the
     // strongest model's must-fixes went unfixed)
     const repairing = blocks.length > 0;
-    result.review = { ...value, model, at: new Date().toISOString(), repaired: repairing ? blocks : [] } satisfies CoachingReview;
+    result.review = { ...value, model, at: new Date().toISOString(), repaired: [] } satisfies CoachingReview;
     clearCalls(result);
     const mustFix = value.issues.filter((i) => i.severity === "must_fix").length;
     stages = setStage(stages, "review", "done", `${value.verdict === "sound" ? "Sound" : `${mustFix} to fix`}${value.issues.length - mustFix ? ` · ${value.issues.length - mustFix} to consider` : ""} · ${model}`);
@@ -658,6 +761,7 @@ export async function runPipelineStage(admin: Db, job: any): Promise<"next" | "d
       // genuine problems go to a targeted repair of their block; the automatic checks re-run after
       result.repairRound = round + 1;
       result.repairQueue = blocks;
+      result.reviewRepairQueue = blocks;
       result.audit = { ...result.audit, repairs: fixes };
       await save(admin, job.id, { result, stage: "repair", progress: { ...meta, stages, current: "repair" } });
       return "next";
@@ -708,8 +812,8 @@ export async function runPipelineStage(admin: Db, job: any): Promise<"next" | "d
 
 /** A draft block's name: "Block 2 — Strength" in a program of several, never "Block 2 — Block 2 — Strength" when the model numbered it already. */
 export function draftBlockName(name: string, index: number, count: number): string {
-  const own = name.replace(/^\s*block\s*\d+\s*[—–:.\-]\s*/i, "").trim() || name.trim();
-  return `${count > 1 ? `Block ${index + 1} — ` : ""}${own}`.slice(0, 120);
+  const own = name.replace(/^\s*block\s*\d+(?:\s*[—–:.\-]\s*|\s*$)/i, "").trim();
+  return (own ? `${count > 1 ? `Block ${index + 1} — ` : ""}${own}` : `Block ${index + 1}`).slice(0, 120);
 }
 
 /**

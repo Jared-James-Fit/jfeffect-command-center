@@ -324,7 +324,7 @@ export const autoSendPaymentRequestMessage = createServerFn({ method: "POST" })
     const { supabase, userId } = context as any;
     const { data: rec, error } = await supabase
       .from("purchase_records")
-      .select("id, client_id, offer_name, full_payable_amount, currency, payment_structure, payment_frequency, is_recurring, payment_status")
+      .select("id, client_id, offer_name, full_payable_amount, currency, payment_structure, payment_frequency, is_recurring, payment_status, number_of_payments, installment_amount")
       .eq("id", data.purchaseId)
       .maybeSingle();
     if (error) throw new Error(error.message);
@@ -360,6 +360,8 @@ export const autoSendPaymentRequestMessage = createServerFn({ method: "POST" })
       paymentStructure: rec.payment_structure,
       paymentFrequency: rec.payment_frequency,
       isRecurring: rec.is_recurring,
+      numberOfPayments: rec.number_of_payments,
+      installmentAmount: rec.installment_amount,
       url: shareUrl,
     });
     const attachment = await buildPaymentAttachment(rec, shareUrl);

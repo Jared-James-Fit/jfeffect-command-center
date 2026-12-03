@@ -24,6 +24,8 @@ export type PlansOverview = {
   ending: Array<{ person: Person; planName: string; endsOn: string | null }>;
   history: Array<{ id: string; person: Person; kind: string; status: string; fromName: string | null; toName: string | null; at: string; source: string }>;
   portal: { test: string | null; live: string | null };
+  /** Access set by hand (complimentary, kept), apart from billing (client_access_overrides). */
+  access: Array<{ person: Person; mode: "complimentary" | "keep_access"; endsOn: string | null; reason: string | null }>;
 };
 
 export const adminPlansOverview = createServerFn({ method: "GET" })
@@ -37,7 +39,7 @@ export const adminPlansOverview = createServerFn({ method: "GET" })
     const now = new Date().toISOString();
     const ninetyAgo = new Date(Date.now() - 90 * 86_400_000).toISOString();
 
-    const [pk, enr, changes, open, offered, appr, sales, apps, portal] = await Promise.all([
+    const [pk, enr, changes, open, offered, appr, sales, apps, portal, overrides] = await Promise.all([
       db.from("coaching_packages").select("*").neq("status", "archived"),
       db.from("coaching_package_enrollments").select("client_id, package_id, sale_id, contracted_price_cents").eq("status", "active"),
       db.from("plan_changes").select("id, client_id, kind, status, from_label, to_label, to_package_id, effective_at, created_at, source, note").order("created_at", { ascending: false }).limit(60),
@@ -47,6 +49,7 @@ export const adminPlansOverview = createServerFn({ method: "GET" })
       db.from("purchase_records").select("id, client_id, offer_name, stripe_subscription_id, stripe_subscription_status, payment_status, next_billing_date, cancel_at_period_end, full_payable_amount, is_fixed_term_commitment, sessions_purchased, archived_at, updated_at").is("archived_at", null).not("stripe_subscription_id", "is", null),
       db.from("coaching_applications").select("id, client_id, status, created_at, coaching_interest, main_goal").eq("is_test", false).gte("created_at", ninetyAgo).not("client_id", "is", null),
       db.from("app_settings").select("value").eq("key", "stripe_portal_config").maybeSingle(),
+      db.from("client_access_overrides").select("client_id, mode, ends_on, reason").is("revoked_at", null).then((r: any) => (r.error ? { data: [] } : r)),
     ]);
     for (const r of [pk, enr, changes, open, offered, appr, sales, apps]) if (r.error) throw new Error(r.error.message);
 
@@ -60,7 +63,7 @@ export const adminPlansOverview = createServerFn({ method: "GET" })
 
     // everyone mentioned, one read
     const ids = new Set<string>();
-    for (const list of [enr.data, changes.data, open.data, offered.data, appr.data, sales.data, apps.data]) for (const r of list ?? []) if (r.client_id) ids.add(r.client_id);
+    for (const list of [enr.data, changes.data, open.data, offered.data, appr.data, sales.data, apps.data, overrides.data]) for (const r of list ?? []) if (r.client_id) ids.add(r.client_id);
     const people = new Map<string, Person & { archived: boolean; status: string | null }>();
     const idList = [...ids];
     for (let i = 0; i < idList.length; i += 150) {
@@ -168,6 +171,7 @@ export const adminPlansOverview = createServerFn({ method: "GET" })
 
     const portalSaved = readPortalSetting(portal.data?.value);
     return {
+      access: ((overrides.data ?? []) as any[]).filter((o) => live(o.client_id)).map((o) => ({ person: person(o.client_id), mode: o.mode, endsOn: o.ends_on, reason: o.reason })),
       catalog: catalogOut,
       decisions,
       offers: ((offered.data ?? []) as any[]).map((o) => ({ id: o.id, person: person(o.client_id), toName: o.to_label, toPriceCents: o.to_price_cents, expiresAt: o.offer_expires_at, at: o.created_at })),
