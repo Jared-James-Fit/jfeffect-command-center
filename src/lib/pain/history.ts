@@ -1,3 +1,4 @@
+import { latestPainProgress, type PainProgress } from "@/lib/pain/progress";
 /**
  * Pain over time: every report an athlete made, read as one history (pure,
  * tested). The coach's sheet and dashboard card, the chat card's line, the
@@ -31,7 +32,8 @@ export type PainEntry = {
   date: string;
   /** When it was reported (orders two on one day). */
   at: string;
-  source: "review" | "checkin" | "legacy";
+  source: "review" | "checkin" | "legacy" | "standalone" | "activity";
+  progress?: PainProgress | null;
   feedbackId: string | null;
   dayId: string | null;
   region: string;
@@ -92,6 +94,7 @@ export type PainReportRow = {
   impact: string | null;
   same_issue: boolean | null;
   change: string | null;
+  pain_report_updates?: PainProgress[] | null;
   continues_id: string | null;
   note: string | null;
   symptom?: string | null;
@@ -105,7 +108,8 @@ export function entriesFromReports(rows: PainReportRow[]): PainEntry[] {
     stored: true,
     date: String(r.reported_on).slice(0, 10),
     at: r.reported_at,
-    source: r.source === "checkin" ? "checkin" : "review",
+    source: r.source === "checkin" || r.source === "standalone" || r.source === "activity" ? r.source : "review",
+    progress: latestPainProgress(r.pain_report_updates),
     feedbackId: r.feedback_id,
     dayId: r.day_id,
     region: regionOf(r.region) ? r.region : "other",
@@ -386,6 +390,7 @@ export function severeAtRest(e: Pick<PainEntry, "timing" | "severity" | "score">
 function trendOf(list: PainEntry[]): { trend: Trend; from: "client" | "severity" | null } {
   const latest = list[list.length - 1];
   // what they said about it last, while it's the latest thing said
+  if (latest?.progress?.status === "better" || latest?.progress?.status === "worse" || latest?.progress?.status === "same") return { trend: latest.progress.status, from: "client" };
   if (latest?.sameIssue && latest.change) return { trend: latest.change, from: "client" };
   if (list.length < 2) return { trend: null, from: null };
   const prev = [...list].reverse().find((e) => e !== latest && e.severity && (!latest.side || !e.side || e.side === latest.side));
@@ -415,7 +420,10 @@ export function buildPainHistory(entries: PainEntry[], today: string): PainHisto
   for (const list of groups.values()) {
     list.sort((a, b) => a.date.localeCompare(b.date) || a.at.localeCompare(b.at));
     const latest = list[list.length - 1];
-    const recent = list.filter((e) => e.date >= recentFrom);
+    const activePlaces = new Map<string, PainEntry>();
+    for (const entry of list) activePlaces.set(`${entry.site ?? ""}:${entry.side ?? ""}`, entry);
+    const closed = new Set([...activePlaces].filter(([, entry]) => entry.progress?.status === "resolved").map(([key]) => key));
+    const recent = list.filter((e) => e.date >= recentFrom && !closed.has(`${e.site ?? ""}:${e.side ?? ""}`));
     const days = new Set(list.map((e) => e.date)).size;
     const recentDays = new Set(recent.map((e) => e.date)).size;
     const recentWeeks = new Set(recent.map((e) => weekOf(e.date))).size;
@@ -426,7 +434,7 @@ export function buildPainHistory(entries: PainEntry[], today: string): PainHisto
     const quietFor = daysBetween(latest.date, today);
     const span = recent.length ? daysBetween(recent[0].date, latest.date) : 0;
     const status: AreaStatus =
-      quietFor > QUIET_DAYS ? "quiet"
+      quietFor > QUIET_DAYS || closed.size === activePlaces.size ? "quiet"
       : recentDays >= 3 && (recentWeeks >= 3 || span >= 14) ? "persistent"
       : days >= 2 ? "recurring"
       : "new";
@@ -505,7 +513,10 @@ export function buildPainHistory(entries: PainEntry[], today: string): PainHisto
 
   const weight = (a: PainArea) => (a.reasons.length ? 100 - REASON_ORDER.indexOf(a.reasons[0]) * 10 : 0);
   areas.sort((a, b) => weight(b) - weight(a) || b.recentDays - a.recentDays || b.last.localeCompare(a.last));
-  const latestAt = entries.reduce<string | null>((m, e) => (e.date >= from && (!m || e.at > m) ? e.at : m), null);
+  const latestAt = entries.reduce<string | null>((latest, entry) => {
+    const at = entry.progress?.created_at ?? entry.at;
+    return entry.date >= from && (!latest || at > latest) ? at : latest;
+  }, null);
   return { today, areas, flagged: areas.filter((a) => a.reasons.length > 0), latestAt };
 }
 
@@ -595,6 +606,7 @@ export function followUpFor(
   opts: { today: string; feedbackId?: string | null; site?: string | null; symptom?: string | null },
 ): FollowUp | null {
   if (region === "other") return null;
+  entries = entries.filter((entry) => entry.progress?.status !== "resolved");
   // a general symptom asks about the last time that symptom came up, wherever it was
   if (region === "general" || opts.symptom) {
     const from = addDays(opts.today, -RECENT_DAYS);

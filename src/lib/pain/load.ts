@@ -72,7 +72,7 @@ export async function loadPainEntries(
   for (const ids of chunks(clientIds)) {
     const reportsQuery = (cols: string) => sb.from("pain_reports").select(cols).in("client_id", ids).gte("reported_on", since).order("reported_at", { ascending: true }).limit(2000);
     const [r0, f, c] = await Promise.all([
-      reportsQuery(REPORT_COLS),
+      reportsQuery(REPORT_COLS + ", pain_report_updates(created_at,status,score)"),
       sb
         .from("pl_workout_feedback")
         .select("id, client_id, day_id, created_at, pain_area, pain_level, client_note, pain_note, review_version")
@@ -91,6 +91,7 @@ export async function loadPainEntries(
         .limit(1000),
     ]);
     let r = r0;
+    if (r.error && (missingColumn(r.error) || r.error.code === "PGRST200")) r = await reportsQuery(REPORT_COLS);
     if (r.error && missingColumn(r.error)) r = await reportsQuery(REPORT_COLS_SITES);
     if (r.error && missingColumn(r.error)) r = await reportsQuery(REPORT_COLS_BASE);
     if (r.error) throw r.error;
