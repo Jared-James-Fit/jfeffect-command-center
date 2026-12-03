@@ -27343,6 +27343,7 @@ export type Database = {
           side: string | null
           site: string | null
           source: string
+          symptom: string | null
           timing: string[]
           trigger: string | null
           updated_at: string
@@ -27373,6 +27374,7 @@ export type Database = {
           side?: string | null
           site?: string | null
           source: string
+          symptom?: string | null
           timing?: string[]
           trigger?: string | null
           updated_at?: string
@@ -27402,6 +27404,7 @@ export type Database = {
           side?: string | null
           site?: string | null
           source?: string
+          symptom?: string | null
           timing?: string[]
           trigger?: string | null
           updated_at?: string
@@ -40813,6 +40816,7 @@ export type Database = {
       }
       community_attention_add: { Args: { _rows: Json }; Returns: number }
       community_author: { Args: { _user_id: string }; Returns: Json }
+      community_author_record: { Args: { _user_id: string }; Returns: Json }
       community_auto_post_film: {
         Args: Record<PropertyKey, never>
         Returns: boolean
@@ -41192,6 +41196,10 @@ export type Database = {
         Args: { _followee: string; _follower: string }
         Returns: boolean
       }
+      community_format_name: {
+        Args: { _first: string; _full: string; _last: string }
+        Returns: string
+      }
       community_gym_key: { Args: { _gym: string }; Returns: string }
       community_gym_names: { Args: { _q?: string }; Returns: Json }
       community_hide_comment: {
@@ -41310,13 +41318,21 @@ export type Database = {
       }
       community_mark_viewed: { Args: { _post_ids: string[] }; Returns: number }
       community_media_focus: { Args: { _f: Json }; Returns: Json }
-      community_member_directory: {
-        Args: Record<PropertyKey, never>
-        Returns: {
-          name: string
-          user_id: string
-        }[]
-      }
+      community_member_directory:
+        | {
+            Args: Record<PropertyKey, never>
+            Returns: {
+              name: string
+              user_id: string
+            }[]
+          }
+        | {
+            Args: { _legacy: boolean }
+            Returns: {
+              name: string
+              user_id: string
+            }[]
+          }
       community_members: { Args: Record<PropertyKey, never>; Returns: Json }
       community_message_author: {
         Args: {
