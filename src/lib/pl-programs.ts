@@ -1438,7 +1438,7 @@ export async function listTemplates(opts: {
   return data ?? [];
 }
 
-export async function createTemplate(input: { name: string; template_type: TemplateType; training_style: TrainingStyle; training_focus?: string; goal?: string; description?: string; notes?: string; weeks?: number; days_per_week?: number; est_duration_min?: number; tags?: string[]; payload?: any }) {
+export async function createTemplate(input: { name: string; template_type: TemplateType; training_style: TrainingStyle; training_focus?: string; goal?: string; description?: string; notes?: string; weeks?: number; days_per_week?: number; est_duration_min?: number; tags?: string[]; payload?: any; visibility?: "team" | "private" }) {
   // Stamp ownership so the new template lands in the creator's My Library.
   const { data: au } = await sb.auth.getUser();
   const owner_user_id = au.user?.id ?? null;
@@ -1448,7 +1448,7 @@ export async function createTemplate(input: { name: string; template_type: Templ
   // coach-created flows should override via a follow-up update if needed.
   const { data, error } = await sb
     .from("pl_templates")
-    .insert({ ...input, owner_user_id, visibility: "team" })
+    .insert({ ...input, owner_user_id, visibility: input.visibility ?? "team" })
     .select("*")
     .single();
   if (error) throw error;

@@ -236,12 +236,17 @@ export async function runProgramAiEdit(admin: Db, editId: string | null): Promis
     const catalog = await loadCatalog(admin, snap, meta);
     let ctx: EngineCtx = { ...ctxFrom(catalog), signals };
     const rules = await loadRules(admin, athleteId, snap.today);
-    const { data: earlier } = await admin
+    const { data: earlierRows } = await admin
       .from("program_ai_edits")
-      .select("id, instruction, status, result, rejected, created_at")
+      .select("id, instruction, status, result, rejected, created_at, target_kind, client_id, template_id, personalize_client_id")
       .eq("thread_id", edit.thread_id)
       .lt("created_at", edit.created_at)
       .order("created_at");
+    // Old threads may predate target isolation. Do not carry any other athlete's
+    // context into a general template conversation.
+    const earlier = (earlierRows ?? []).filter((row: any) => row.target_kind === edit.target_kind &&
+      (edit.target_kind === "client" ? row.client_id === edit.client_id :
+        row.template_id === edit.template_id && (row.personalize_client_id ?? null) === (edit.personalize_client_id ?? null)));
     const turns: Turn[] = ((earlier ?? []) as any[]).map((t) => ({ instruction: t.instruction, status: t.status, result: t.result, rejected: t.rejected ?? [] }));
     const lastWithProposal = [...(earlier ?? [])].reverse().find((t: any) => t.result?.proposal && t.status !== "error") as any;
     const fingerprint = snapshotFingerprint(snap);

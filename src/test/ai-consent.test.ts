@@ -111,7 +111,18 @@ describe("AI consent is enforced on the server before data reaches a model", () 
     expect(ui).toContain('disabled={!recordAccessReady || buildDisabled}');
     expect(server).toContain('if (data.options.engine !== "history") await');
     expect(ui).toContain("qc.setQueryData(accessKey, { allowed: false })");
-    expect(ui).toContain('search: { tab: "programs", new: 1 }');
+    expect(ui).toContain("<GeneralProgramDraft key={clientId} />");
+    const draft = src("src/components/program-intel/generator/general-program-draft.tsx");
+    expect(draft).toContain('visibility: "private"');
+    expect(draft).toContain('target={{ kind: "template", templateId: draft.id }}');
+    expect(draft).not.toContain("personalizeClientId");
+    expect(draft).not.toContain("coachNotes");
+    expect(draft).not.toContain("loadIntelRecords");
+    const edits = src("src/lib/program-ai/program-ai.functions.ts");
+    expect(edits).toContain('q.is("personalize_client_id", null)');
+    expect(edits).toContain("(last.personalize_client_id ?? null) === (data.target.personalizeClientId ?? null)");
+    const worker = src("src/lib/program-ai/worker.server.ts");
+    expect(worker).toContain("(row.personalize_client_id ?? null) === (edit.personalize_client_id ?? null)");
   });
 
   it("fails closed and is written only by the person", () => {

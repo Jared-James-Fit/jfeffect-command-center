@@ -57,6 +57,7 @@ import { useCleoAccess } from "@/hooks/use-cleo-access";
 import { EditWithAiSheet } from "@/components/program-ai/edit-with-ai";
 import { cn } from "@/lib/utils";
 import { isCoachConsentMessage } from "@/lib/ai-consent/consent";
+import { GeneralProgramDraft } from "./general-program-draft";
 
 const HISTORY = { kind: "history" } as const;
 
@@ -101,7 +102,6 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
   });
   const recordAccessLimited = access.data?.allowed === false;
   const recordAccessReady = access.data?.allowed === true;
-  const openGeneralProgram = () => navigate({ to: "/admin/programming", search: { tab: "programs", new: 1 } as any });
   const [equipmentOpen, setEquipmentOpen] = useState(false);
   const [inspecting, setInspecting] = useState<IntelJob | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
@@ -464,7 +464,7 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
                   {blockers.length > 0 && <p className="text-xs text-destructive">Resolve setup conflicts first.</p>}
                   {recordAccessLimited ? (
                     <details className="space-y-1" data-testid="gen-consent-fallback"><summary className="min-h-11 cursor-pointer py-3 text-xs text-muted-foreground">More options</summary>
-                      {canInspect && <Button variant="outline" className="min-h-11 w-full whitespace-normal" onClick={openGeneralProgram}>Create a general program instead</Button>}
+                      {canInspect ? <GeneralProgramDraft key={clientId} /> : <p className="text-sm text-muted-foreground">You can build a general program manually, or ask an admin to draft one.</p>}
                       <Button variant="ghost" className="min-h-11 w-full" disabled={access.isFetching} onClick={() => void access.refetch()}>Refresh client-record access</Button>
                     </details>
                   ) : (
