@@ -19,12 +19,14 @@ describe("one analytics experience for the coach and the athlete", () => {
     expect(read("src/routes/_authenticated/portal/workouts.analytics.tsx")).not.toMatch(/\bcoach\b\s*\n/);
   });
 
-  it("exposes two primary destinations and routes older links to overview", () => {
-    for (const v of ['["overview", "Overview"]', '["strength", "Exercise Metrics"]']) expect(dash).toContain(v);
+  it("exposes three clear destinations and routes older links to their relevant section", () => {
+    for (const v of ['["overview", "Overview"]', '["strength", "Progress"]', '["recovery", "Recovery"]']) expect(dash).toContain(v);
     expect(dash).not.toContain('["training", "Training"]');
     expect(dash).not.toContain('["records", "Records"]');
-    for (const v of ["training", "records", "volume", "consistency", "recovery", "calendar", "lifetime"]) expect(dash).toContain(v + ': "overview"');
-    expect(dash).toContain('window.location.hash === "#recovery") return "overview"');
+    for (const v of ["training", "volume", "consistency", "calendar"]) expect(dash).toContain(v + ': "overview"');
+    expect(dash).toContain('window.location.hash === "#recovery") return "recovery"');
+    expect(dash).toContain('records: "strength"');
+    expect(dash).toContain('lifetime: "strength"');
     expect(dash).toContain('label="Records & competitions"');
     expect(dash).toContain('data-training-muscles');
     expect(dash).toContain("detailed");
@@ -40,18 +42,34 @@ describe("one analytics experience for the coach and the athlete", () => {
     expect(dash).toContain('if(v==="records")setRecordsOpen(true)');
     expect(dash).not.toContain('querySelector("details")');
     expect(dash).toContain('onSectionChange={setRecordSection}');
-    expect(dash.indexOf('id="analytics-muscles"')).toBeLessThan(dash.indexOf('label="Strength & programming"'));
-    expect(dash).toContain('label="Training & recovery details"');
+    expect(dash.indexOf('id="analytics-muscles"')).toBeLessThan(dash.indexOf('title="Training calendar"'));
+    expect(dash).not.toContain('label="Training & recovery details"');
+    expect(dash).not.toContain("<KpiStrip");
+    expect(dash).not.toContain("<ConsistencyBlock");
+    expect(dash).toContain('data-analytics-view="recovery"');
     const map = read("src/components/analytics/muscle-map.tsx");
-    expect(map).toContain('rows={read.rows} mode={mode}');
-    expect(map).toContain('aria-label="Find a muscle" value={picked??""}');
-    expect(map).toContain('Largest training changes');
+    expect(map).toContain('label="Body map view"');
+    expect(map).toContain("onMarkPick");
+    expect(map).toContain("data-muscle-sheet");
+    expect(map).not.toContain("Least trained priority");
+    expect(map).toContain("Muscles trained");
+    expect(map).toContain("r.cam = dragCamera(");
+    expect(map).toContain("r.cam = zoomCamera(");
+    expect(map).toContain("data-analytics-recovery-reports");
+    const calendar=read("src/components/analytics/performance-calendar.tsx");
+    expect(calendar).toContain("Previous month");
+    expect(calendar).toContain('aria-label="Calendar metric"');
+    expect(calendar).toContain("planned days trained");
+    expect(calendar).not.toContain("<ChipRow");
   });
 
-  it("volume is the training-load read: one observation for both, coach-only flags only for the coach", () => {
+  it("volume uses the shared training-load read without a Cleo observation card", () => {
     expect(dash).toContain("useTrainingLoad({");
-    // the training-load insights reach the athlete through Cleo's one observation, never a list
-    expect(dash.replace(/\s+/g, " ")).toMatch(/insight: trainingLoad\.load\.insights\.find\( ?\(i\) => i\.audience === "both" && i\.actionNeeded,? ?\) \?\? null/);
+    expect(dash).not.toContain("CleoObservationCard");
+    expect(dash).not.toContain("pickObservation");
+    expect(dash).not.toContain("useCleoAccess");
+    expect(dash.indexOf("<PerformanceCalendar")).toBeGreaterThan(-1);
+    expect(dash.indexOf('label="Recent workouts"')).toBeGreaterThan(dash.indexOf("<PerformanceCalendar"));
     expect(dash).toContain("<TrainingLoadSection");
     expect(dash).not.toContain("weeklyMuscleVolume");
     // squat · bench · deadlift sections only for someone who trains them; programming detail only for the coach
@@ -60,7 +78,7 @@ describe("one analytics experience for the coach and the athlete", () => {
   });
 
   it("a weekly number says what it divides by (this week so far, or a week's average)", () => {
-    expect(dash).toContain('label: trainingLoad.load.perWeekBasis.partial ? "Sets this week" : "Sets a week"');
+    expect(dash).not.toContain("<KpiStrip");
     expect(dash).not.toContain('label="Sets in range"');
   });
 
@@ -74,5 +92,38 @@ describe("one analytics experience for the coach and the athlete", () => {
 
   it("the block editor links straight to how the block is landing", () => {
     expect(read("src/routes/_authenticated/admin/blocks.$blockId.tsx")).toContain('search={{ filter: "exact_block", blockId, view: "training" } as any}');
+  });
+});
+
+
+describe("compact body analytics on Workouts", () => {
+  it("uses the shared interactive model with a single full analytics entry", () => {
+    const workout = read("src/components/workouts/recovery-performance.tsx");
+    const section = workout.slice(workout.indexOf("export function RecoveryPerformanceSection"), workout.indexOf("export function RecoveryDetail"));
+    expect(section).toContain("<MuscleMap");
+    expect(section).toContain("compact read={read}");
+    expect(section).toContain("Estimated readiness");
+    expect(section).toContain("Full analytics");
+    expect(section).not.toContain("preview heightClass");
+    expect(section).not.toContain("lifted this week");
+    expect(section).toContain("resultsToLoadSets");
+  });
+  it("keeps secondary details optional and warnings visible without inferring current pain", () => {
+    const map = read("src/components/analytics/muscle-map.tsx");
+    expect(map).toContain("mx-auto w-full max-w-md");
+    expect(map).toContain("h-[clamp(240px,36dvh,320px)]");
+    expect(map).toContain("!compactControls && (");
+    expect(map).toContain("data-analytics-recovery-reports");
+    expect(map).toContain("inline onPick");
+    expect(map).toContain("setHistoryOpen(true)");
+    expect(map).toContain("setReadinessOpen(true)");
+    expect(map).toContain('label:"Pain"');
+    expect(map).not.toContain("Anatomy detail</summary>");
+    expect(map).toContain('aria-label="Navigate anatomy"');
+    expect(map).toContain("Expand body viewer");
+    expect(map).toContain("slice(0,3)");
+    expect(map).toContain("Past reports are not confirmation of current symptoms.");
+    expect(map).toContain("data-recent-severe-report");
+    expect(map).toContain("data-muscle-sheet");
   });
 });

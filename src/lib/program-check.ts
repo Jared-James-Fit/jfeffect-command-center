@@ -22,7 +22,7 @@
  * Every finding points at the workouts it's about (`at`), so a tap opens
  * the day. Workouts already trained or started are never changed (`locked`).
  */
-import { estimateDayMinutes, rowsWithNames } from "@/lib/pl-programs";
+import { estimateWorkoutMinutes, rowsWithNames } from "@/lib/pl-programs";
 import { rowProblems, ROW_LABEL } from "@/lib/pl-template-validation";
 import { weekPurposeLabelsByDay } from "@/lib/program-editor-labels";
 import { classifyExercise, type MovementPattern } from "@/lib/exercise-classifier";
@@ -35,6 +35,8 @@ import { overLimit, type SessionLimit } from "@/lib/program-intel/session-limit"
 import type { EquipmentItem } from "@/lib/program-intel/types";
 import { cleanGeneratedNote, isGeneratedNote } from "@/lib/workouts/coach-notes";
 import { blockTypeFamily, resolveBlockType, type BlockMeta, type BlockTypeDef } from "@/lib/block-types";
+import { MAX_FILE_BASES, noEffortTarget, pctShowsNothingWhy } from "@/lib/strength-intel/reference-readable";
+import { STRENGTH_BASES } from "@/lib/strength-intel/planning";
 
 export type Loc = { block: number; week: number; day: number; row?: number };
 
@@ -66,8 +68,13 @@ export type CheckAthlete = {
   sessionLimit?: SessionLimit | null;
   equipment?: { items: EquipmentItem[]; confidence: "confirmed" | "inferred" | "stated" | "unknown" } | null;
   pain?: PainPlace[];
-  /** A % shows a weight only when what it reads is there: a max on file (1RM, TM), or the strength read's estimate or competition PR (est_1rm, comp_pr). */
-  hasMax?: (exerciseName: string, family: string | null, basis: string) => boolean;
+  /**
+   * A % shows a weight only when what it reads is there: a max on file (1RM,
+   * TM), or the strength read's estimate, competition PR or the variation's
+   * own estimate (est_1rm, comp_pr, var_e1rm; `pctReferenceReadable`, true
+   * while that read isn't in, so nothing is flagged as it loads).
+   */
+  hasMax?: (exerciseName: string, family: string | null, basis: string, exerciseId?: string | null) => boolean;
   /** A live client program: its workouts need dates. */
   needsDates?: boolean;
 };
@@ -113,19 +120,19 @@ function competitionFamily(r: any, ex: Map<string, CheckExercise>): "squat" | "b
   return hit ? (hit[1].toLowerCase() as any) : null;
 }
 
-const MAX_BASES = new Set(["training_max", "1rm"]);
-/** A % of their estimated max or competition PR: a weight only when the strength read has one; with an RPE the set falls back to it. */
-const READ_BASES = new Set(["est_1rm", "comp_pr"]);
-const blankEffort = (r: any) => (r?.rpe == null || String(r.rpe).trim() === "") && (r?.rir == null || String(r.rir).trim() === "");
-/** A % set that shows the athlete no weight and has nothing else to go by. */
-function pctShowsNothing(r: any, hasMax: (n: string, f: string | null, b: string) => boolean, name: string, family: string | null): string | null {
+const MAX_BASES = MAX_FILE_BASES;
+/** A % of the strength read: a weight only when it has one; with an RPE the set falls back to it. */
+const READ_BASES = new Set<string>(STRENGTH_BASES);
+/**
+ * A % set that shows the athlete no weight and has nothing else to go by:
+ * the same words Missing program data says (`pctShowsNothingWhy`).
+ */
+function pctShowsNothing(r: any, hasMax: NonNullable<CheckAthlete["hasMax"]>, name: string, family: string | null): string | null {
   const basis = String(r?.percentage_basis ?? "");
   if (r?.percentage == null || r.percentage === "") return null;
-  if (MAX_BASES.has(basis)) return hasMax(name, family, basis) ? null : `no ${basis === "1rm" ? "1RM" : "training max"} on file`;
-  if (READ_BASES.has(basis) && blankEffort(r) && !hasMax(name, family, basis)) {
-    return basis === "comp_pr" ? "no competition result on file" : "no estimated max to plan from yet, and no RPE to go by";
-  }
-  return null;
+  if (!MAX_BASES.has(basis) && !READ_BASES.has(basis)) return null;
+  if (READ_BASES.has(basis) && !noEffortTarget(r)) return null;
+  return pctShowsNothingWhy(basis, hasMax(name, family, basis, r?.exercise_id ?? null), r);
 }
 
 /** Live weeks: those with at least one workout not already trained. */
@@ -233,7 +240,7 @@ export function programCompleteness(input: CheckInput): Completeness {
     let parts = 0;
     parts++;
     if (limit?.minutes != null) scoreParts++;
-    else gaps.push({ text: "No session length on file (Goals & Setup)", fix: "goals" });
+    else gaps.push({ text: "No workout duration on file (Goals & Setup)", fix: "goals" });
     parts++;
     if (input.athlete?.equipment && input.athlete.equipment.confidence !== "unknown") scoreParts++;
     else gaps.push({ text: "Their equipment isn't on file, so nothing can be checked against it", fix: "athlete_setup" });
@@ -291,7 +298,7 @@ function sessionsOverLimit(input: CheckInput, limit: number): Array<{ label: str
   const out = new Map<string, { label: string; minutes: number; at: Loc; weeks: number[] }>();
   eachDay(input, (d, at, w, b) => {
     if (input.locked?.(at) || !rows(d).length) return;
-    const m = estimateDayMinutes(rowsWithNames(rows(d), (id) => input.exercises.get(id)?.name) as any);
+    const m = estimateWorkoutMinutes(rowsWithNames(rows(d), (id) => input.exercises.get(id)?.name) as any);
     if (!overLimit(m, limit)) return;
     // one line per workout slot (its day in the block), whichever weeks run over
     const key = `${b.id}|${d.day_index ?? at.day}`;
@@ -452,9 +459,9 @@ export function programCheck(input: CheckInput, depth: "quick" | "deep"): CheckF
   if (limit?.minutes != null) {
     const over = sessionsOverLimit(input, limit.minutes);
     const far = over.filter((o) => o.minutes > limit.minutes! + 15);
-    if (far.length) out.push({ id: "warning:duration", level: "warning", area: "duration", title: `${far.length} workout${far.length === 1 ? " runs" : "s run"} well past ${limit.short}`, detail: far.slice(0, 4).map((o) => `${o.label}: about ${o.minutes} min`).join(" · "), at: far.map((o) => o.at), ask: `Bring every workout within ${limit.minutes} minutes (${limit.source === "pt" ? "their booked PT session" : "their stated limit"}): trim accessory sets or exercises first, keep the main lifts' work. Workouts over: ${far.map((o) => `${o.label} ~${o.minutes} min`).join("; ")}.` });
+    if (far.length) out.push({ id: "warning:duration", level: "warning", area: "duration", title: `${far.length} workout${far.length === 1 ? " runs" : "s run"} well past ${limit.short}`, detail: far.slice(0, 4).map((o) => `${o.label}: about ${o.minutes} min`).join(" · "), at: far.map((o) => o.at), ask: `Bring every workout within ${limit.minutes} minutes (${limit.source === "pt" ? "their booked PT session" : "their stated workout duration, excluding additional cardio"}): trim accessory sets or exercises first, keep the main lifts' work. Workouts over: ${far.map((o) => `${o.label} ~${o.minutes} min`).join("; ")}.` });
     const near = over.filter((o) => o.minutes <= limit.minutes! + 15);
-    if (near.length) out.push({ id: "decision:duration", level: "decision", area: "duration", title: `${near.length} workout${near.length === 1 ? " is" : "s are"} a little over ${limit.short}`, detail: near.slice(0, 4).map((o) => `${o.label}: about ${o.minutes} min`).join(" · "), at: near.map((o) => o.at), ask: `Trim these workouts to about ${limit.minutes} minutes without touching the main lifts: ${near.map((o) => o.label).join("; ")}.` });
+    if (near.length) out.push({ id: "decision:duration", level: "decision", area: "duration", title: `${near.length} workout${near.length === 1 ? " is" : "s are"} a little over ${limit.short}`, detail: near.slice(0, 4).map((o) => `${o.label}: about ${o.minutes} min`).join(" · "), at: near.map((o) => o.at), ask: `Trim these workouts to about ${limit.minutes} minutes excluding additional cardio and without touching the main lifts: ${near.map((o) => o.label).join("; ")}.` });
   }
 
   // volume per muscle in each block's first live week

@@ -32,6 +32,7 @@ export type AppEvent =
   | "competition_assessment_ready"
   | "competition_assessment_urgent"
   | "support_message"
+  | "meeting_form_answered"
   | "account_deactivated"
   | "account_deactivation_scheduled"
   | "account_reactivated"
@@ -126,6 +127,16 @@ export const APP_EVENTS: Record<AppEvent, EventSpec> = {
     title: (n) => `Check-in from ${n}`,
     body: () => "Submitted and ready for your review.",
     url: (id) => `/admin/clients/${id}?tab=documents`, rateMinutes: 60,
+  },
+  // A form linked to a meeting came in (coaching-sessions/forms.ops.server.ts): the meeting's
+  // coach only, once per link, opening the meeting (the generic "Form from" push leaves them out).
+  meeting_form_answered: {
+    to: "staff", category: "check_ins",
+    title: (n) => `${n} answered a form for your meeting`,
+    body: () => "Their answers are in the meeting prep. Tap to read them.",
+    url: (id, _src, sessionId) => (sessionId ? `/admin/meetings/${sessionId}` : `/admin/clients/${id}`),
+    // two forms in the same hour are one push (each meeting's card shows them all)
+    rateMinutes: 60,
   },
   form_submitted: {
     to: "staff", category: "check_ins",
@@ -433,7 +444,17 @@ export async function staffUserIdsForClient(admin: SupabaseClient, clientId: str
 export async function notifyAppEvent(
   admin: SupabaseClient,
   event: AppEvent,
-  input: { clientId: string; sourceId: string; actorUserId?: string | null; /** What the push opens, when it isn't the client (a support thread). */ target?: string },
+  input: {
+    clientId: string;
+    sourceId: string;
+    actorUserId?: string | null;
+    /** What the push opens, when it isn't the client (a support thread). */
+    target?: string;
+    /** Exactly who's told (a meeting's coach), instead of everyone on the client. */
+    recipients?: string[];
+    /** Left out (already told about the same thing another way). */
+    exclude?: string[];
+  },
 ) {
   try {
     const spec = APP_EVENTS[event];
@@ -448,7 +469,7 @@ export async function notifyAppEvent(
     let recipients: string[];
     let name: string;
     if (spec.to === "staff") {
-      recipients = await staffUserIdsForClient(admin, input.clientId);
+      recipients = input.recipients ?? (await staffUserIdsForClient(admin, input.clientId));
       // Full name, not first: a coach with two Jennifers needs to know which one.
       const raw = (c as any).full_name
         || [(c as any).first_name, (c as any).last_name].filter(Boolean).join(" ")
@@ -458,7 +479,8 @@ export async function notifyAppEvent(
       recipients = (c as any).user_id ? [(c as any).user_id] : [];
       name = await coachNameForClient(admin, input.clientId, input.actorUserId);
     }
-    recipients = recipients.filter((u) => u && u !== input.actorUserId);
+    const skip = new Set(input.exclude ?? []);
+    recipients = recipients.filter((u) => u && u !== input.actorUserId && !skip.has(u));
 
     let sent = 0;
     for (const uid of recipients) {

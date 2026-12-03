@@ -363,6 +363,7 @@ export function calendarTotals(days: DaySummary[]) {
       d.plannedWorkouts > 0 &&
       (d.state === "done" || d.state === "partial" || d.state === "missed"),
   ).length;
+  // Attendance, not full set completion: a partial day was still trained.
   const plannedDone = days.filter(
     (d) => d.plannedWorkouts > 0 && (d.state === "done" || d.state === "partial"),
   ).length;

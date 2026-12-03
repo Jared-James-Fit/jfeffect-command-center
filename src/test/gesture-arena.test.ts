@@ -149,13 +149,13 @@ describe("every screen gesture follows the one rule", () => {
     expect(src("src/components/full-screen-page.tsx")).toContain("<SwipeBack enabled closes target={layer}");
   });
 
-  it("the 3D body owns sideways drags, gives up and down to the page until zoomed, and a cancel never picks", () => {
+  it("the interactive 3D body owns both axes from touch start, preserves the back edge, and cancellation never picks", () => {
     const s = src("src/components/analytics/muscle-map.tsx");
-    expect(s).toContain('data-gesture={preview ? undefined : zoomed ? "x y" : "x"}');
-    expect(s).toContain('preview ? "pointer-events-none" : zoomed ? "touch-none" : "touch-pan-y"');
+    expect(s).toContain('data-gesture={preview ? undefined : "x y"}');
+    expect(s).toContain('preview ? "pointer-events-none" : "touch-none overscroll-contain');
     expect(s).toContain("onPointerCancel={preview ? undefined : onCancel}");
     expect(s).toContain("onLostPointerCapture={preview ? undefined : onCancel}");
-    expect(s).toContain('if (e.pointerType !== "mouse" && isBackEdge(e.clientX)) return;');
+    expect(s).toContain('if (!ptrs.current.size && e.pointerType !== "mouse" && isBackEdge(e.clientX)) return;');
     expect(s).toContain("if (!claimGesture(arenaId)) return;");
     expect(s).toContain("if (heldByOther(arenaId)) return endGesture();");
     // the cancel path ends the gesture with no pick

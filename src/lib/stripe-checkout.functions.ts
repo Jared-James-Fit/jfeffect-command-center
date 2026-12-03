@@ -364,11 +364,12 @@ export async function createAssignmentCheckout(
   const { data: purchase, error: pErr } = await supabase
     .from("purchase_records")
     .select(
-      "id, client_id, offer_id, stripe_price_id, stripe_product_id, payment_structure, full_payable_amount, currency, offer_name, first_payment_date",
+      "id, client_id, offer_id, stripe_price_id, stripe_product_id, payment_structure, full_payable_amount, currency, offer_name, first_payment_date, offer_snapshot",
     )
     .eq("id", data.purchaseRecordId)
     .single();
   if (pErr || !purchase) throw new Error("Purchase record not found");
+  if (purchase.offer_snapshot?.source === "session_package_sale" && purchase.offer_snapshot?.channel !== "stripe") throw new Error("This package uses manual payment. Record money received in Billing.");
 
   // Resolve price id + checkout mode (snapshot row may not include them)
   let priceId: string | null = purchase.stripe_price_id ?? null;

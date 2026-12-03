@@ -5,6 +5,7 @@
  * words beside it (never colour alone).
  */
 import { useMemo } from "react";
+import { ChevronDown } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { fmtLoad } from "@/lib/program-intel/core";
@@ -27,8 +28,8 @@ const DOW = ["M", "T", "W", "T", "F", "S", "S"];
 function Stat({ label, value, sub, warn }: { label: string; value: string; sub?: string | null; warn?: boolean }) {
   return (
     <div className="min-w-0">
-      <div className="truncate text-[11px] text-muted-foreground">{label}</div>
-      <div className={cn("truncate text-lg font-semibold tabular-nums leading-tight", warn && "text-warning")}>{value}</div>
+      <div className="break-words text-xs text-muted-foreground">{label}</div>
+      <div className={cn("break-words text-lg font-semibold tabular-nums leading-tight", warn && "text-warning")}>{value}</div>
       {sub ? <div className="truncate text-[11px] text-muted-foreground">{sub}</div> : null}
     </div>
   );
@@ -57,7 +58,7 @@ export function AthleteSnapshot({ intel }: { intel: GeneratorIntel }) {
   if (intel.firstProgram)
     return (
       <Card className="space-y-2 p-4" data-workflow-section="overview" data-testid="gen-athlete-overview">
-        <h2 className="text-base font-semibold">Athlete overview</h2>
+        <h2 className="text-base font-semibold">Athlete setup</h2>
         <p className="text-[13px] text-muted-foreground">Starting from their setup: nothing logged yet. The next program is built from what they log.</p>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Stat label="Program type" value={BRAIN_LABEL[intel.brain]} sub={intel.brainSource === "auto" ? "from their goal" : "set by you"} />
@@ -69,15 +70,15 @@ export function AthleteSnapshot({ intel }: { intel: GeneratorIntel }) {
     );
 
   return (
-    <Card className="space-y-4 p-4" data-workflow-section="overview" data-testid="gen-athlete-overview">
+    <Card className="min-w-0 space-y-3 p-3 sm:p-4" data-workflow-section="overview" data-testid="gen-athlete-overview">
       <div>
-        <h2 className="text-base font-semibold">Athlete overview</h2>
-        <p className="truncate text-xs text-muted-foreground">{BRAIN_LABEL[intel.brain]} · {intel.prev ? `last program: ${intel.prevLabel}` : "full history"}</p>
+        <h2 className="text-base font-semibold">{intel.prev ? "Previous program" : "Training history"}</h2>
+        <p className="break-words text-xs text-muted-foreground">{intel.prev ? intel.prevLabel : "All recorded training"}</p>
       </div>
       <div className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
         <Stat label="Workouts trained" value={adherence != null ? `${adherence}%` : "—"} sub={c.dueDays ? `${trained} of ${c.dueDays}` : null} warn={adherence != null && adherence < 80} />
         <Stat label="Sets done" value={setsPct != null ? `${setsPct}%` : "—"} sub={c.prescribedSetsDue ? `${c.completedSets} of ${c.prescribedSetsDue}` : null} />
-        <Stat label="Session length" value={ctx.session.observedMedian != null ? `${ctx.session.observedMedian} min` : "—"} sub={lim.minutes ? `limit ${lim.short}` : "no limit on file"} warn={sessionOver} />
+        <Stat label="Median session" value={ctx.session.observedMedian != null ? `${ctx.session.observedMedian} min` : "—"} sub={lim.minutes ? `limit ${lim.short}` : "no limit on file"} warn={sessionOver} />
         <Stat
           label="Bodyweight"
           value={ctx.profile.bodyweightKg != null ? fmtLoad(ctx.profile.bodyweightKg, u) : "—"}
@@ -85,10 +86,11 @@ export function AthleteSnapshot({ intel }: { intel: GeneratorIntel }) {
         />
       </div>
 
+      <details className="group space-y-3 border-t border-border"><summary className="flex min-h-11 cursor-pointer list-none items-center justify-between text-sm font-medium [&::-webkit-details-marker]:hidden">Training trends & workload <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-open:rotate-180" /></summary>
       {/* the last 12 weeks, a column a week */}
       <div className="space-y-1.5" data-adherence-heatmap>
-        <div className="flex items-baseline justify-between text-xs">
-          <span className="font-medium">Last 12 weeks</span>
+        <div className="flex flex-wrap items-baseline justify-between gap-1 text-xs">
+          <span className="font-medium">Last 12 calendar weeks (all history)</span>
           <span className="text-muted-foreground">{done} trained · {missed} missed</span>
         </div>
         <div className="flex gap-1">
@@ -121,14 +123,14 @@ export function AthleteSnapshot({ intel }: { intel: GeneratorIntel }) {
               return (
                 <div key={s.key} className="flex items-center gap-3 rounded-xl bg-muted/40 px-3 py-2">
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[13px] font-medium">{s.label}</div>
+                    <div className="break-words text-[13px] font-medium">{s.label}</div>
                     <div className="text-xs tabular-nums text-muted-foreground">
                       {s.first} → {s.last} {s.unit}{" "}
                       {s.changePct != null && <span className={cn("font-semibold", up ? "text-success" : down ? "text-destructive" : "")}>{s.changePct > 0 ? "+" : ""}{s.changePct}%</span>}
                     </div>
                   </div>
                   {path && (
-                    <svg width={96} height={28} viewBox="0 0 96 28" aria-hidden className="shrink-0">
+                    <svg width={96} height={28} viewBox="0 0 96 28" aria-hidden className="w-16 shrink-0 sm:w-24">
                       <path d={path} fill="none" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={up ? "stroke-success" : down ? "stroke-destructive" : "stroke-foreground/60"} />
                     </svg>
                   )}
@@ -162,6 +164,7 @@ export function AthleteSnapshot({ intel }: { intel: GeneratorIntel }) {
           </div>
         </div>
       )}
+      </details>
     </Card>
   );
 }

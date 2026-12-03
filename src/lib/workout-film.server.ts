@@ -13,6 +13,7 @@ import {
   filmSetValues,
   filmUpToDate,
   isFilmPath,
+  keepFilmCover,
   pickFilmClips,
   FILM_MAX_SLIDES,
   type FilmSetValues,
@@ -216,6 +217,8 @@ export async function buildWorkoutFilm(
       : [];
     const slides = [...own, ...filmSlides].slice(0, FILM_MAX_SLIDES);
     const cover = slides[0];
+    const customCover = keepFilmCover(post?.media_path ?? null, post?.media_thumb_path ?? null, cover.path);
+    if (customCover) cover.thumb = customCover;
     const extras = slides.slice(1);
     const onPost = new Set(slides.map((s) => s.path));
     const filmOnPost = film.filter((f) => onPost.has(f.path));

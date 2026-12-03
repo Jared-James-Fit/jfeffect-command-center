@@ -6,6 +6,7 @@
  */
 
 import { inWorkoutOrder } from "@/lib/logged-set-order";
+import { setEstimate, type Confidence } from "@/lib/strength-intel/evidence";
 
 const LB_PER_KG = 2.2046226218;
 
@@ -128,10 +129,39 @@ export function groupSessions(sets: LoggedSet[], tz: string): Session[] {
   return [...byDay.values()].sort((a, b) => b.date.localeCompare(a.date));
 }
 
-/** Epley estimate; only from 1 to 12 reps, where it means something. */
-export function estimate1rm(loadKg: number | null, reps: number | null): number | null {
-  if (loadKg == null || reps == null || reps < 1 || reps > 12 || loadKg <= 0) return null;
-  return reps === 1 ? loadKg : loadKg * (1 + reps / 30);
+/**
+ * What a set says about a max, read the way every estimate in the app reads
+ * one (Strength Intelligence's `setEstimate`: the RTS chart on the RPE they
+ * logged). RPE 7+ at 10 reps or fewer can show a max; a light or unrated set
+ * only says "at least"; a set under RPE 5 or past 12 reps says nothing. Kg.
+ */
+export function setMaxRead(s: Pick<LoggedSet, "normalized_kg" | "reps" | "rpe" | "rir" | "load_type" | "is_bodyweight" | "is_working_set">): { kg: number; confidence: Confidence } | null {
+  if (s.is_working_set === false || s.load_type === "assisted" || s.load_type === "bodyweight" || s.is_bodyweight) return null;
+  const kg = Number(s.normalized_kg);
+  if (!(kg > 0) || s.reps == null) return null;
+  const est = setEstimate({ load: kg, reps: Number(s.reps), rpe: s.rpe, rir: s.rir });
+  return est ? { kg: est.e1rm, confidence: est.confidence } : null;
+}
+
+/**
+ * One exercise's sets in a line, the way the strength read takes a session:
+ * the best set that can show a max ("e1RM ~X"), else the best lower bound
+ * ("at least ~X"), never a max from a light set.
+ */
+export function sessionMaxNote(sets: LoggedSet[], unit: "kg" | "lb" = "lb"): string {
+  let exact: number | null = null;
+  let floor: { kg: number; unrated: boolean } | null = null;
+  for (const x of sets) {
+    const r = setMaxRead(x);
+    if (!r) continue;
+    if (r.confidence === "high") exact = Math.max(exact ?? 0, r.kg);
+    else if (!floor || r.kg > floor.kg) floor = { kg: r.kg, unrated: r.confidence === "low" };
+  }
+  const shown = (kg: number) => `${round(unit === "kg" ? kg : kg * LB_PER_KG, 1)} ${unit}`;
+  // a lighter set that says more than the hard one is an RPE that doesn't add up: say both, decide neither
+  if (exact != null) return ` (best hard set: e1RM ~${shown(exact)}${floor && floor.kg > exact * 1.02 ? `; a lighter set says at least ~${shown(floor.kg)}` : ""})`;
+  if (floor) return ` (no hard set: at least ~${shown(floor.kg)}${floor.unrated ? ", unrated" : ""})`;
+  return "";
 }
 
 export function formatSessions(sessions: Session[], unit: "kg" | "lb" = "lb"): string {
@@ -139,12 +169,7 @@ export function formatSessions(sessions: Session[], unit: "kg" | "lb" = "lb"): s
   for (const s of sessions) {
     lines.push(`${s.date}${s.title ? ` | ${s.title}` : ""}`);
     for (const ex of s.exercises) {
-      const working = ex.sets.filter((x) => x.is_working_set !== false);
-      const top = working
-        .map((x) => ({ x, e1: estimate1rm(x.normalized_kg, x.reps) }))
-        .filter((t) => t.e1 != null)
-        .sort((a, b) => (b.e1 ?? 0) - (a.e1 ?? 0))[0];
-      const e1 = top?.e1 != null ? ` (top set e1RM ~${round(unit === "kg" ? top.e1 : top.e1 * LB_PER_KG, 1)} ${unit})` : "";
+      const e1 = sessionMaxNote(ex.sets, unit);
       lines.push(`  ${ex.name}${e1}${ex.rowId ? ` (row id ${ex.rowId})` : ""}`);
       for (const set of ex.sets) lines.push(`    ${set.set_index != null ? `set ${set.set_index}: ` : ""}${formatSet(set, unit)}`);
     }

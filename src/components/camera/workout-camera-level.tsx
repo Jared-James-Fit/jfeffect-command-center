@@ -5,12 +5,6 @@ const ENTER_LEVEL = 1.5;
 const LEAVE_LEVEL = 2;
 const STABLE_MS = 2000;
 
-export function motionPermissionRequest(): (() => Promise<string>) | null {
-  if (typeof DeviceMotionEvent === "undefined") return null;
-  const api = DeviceMotionEvent as unknown as { requestPermission?: () => Promise<string> };
-  return typeof api.requestPermission === "function" ? () => api.requestPermission!() : null;
-}
-
 /** Independent viewfinder UI; no video or recording state is updated by motion. */
 export function WorkoutCameraLevel({ onReading }: { onReading: () => void }) {
   const [reading, setReading] = useState<{ angle: number; aligned: boolean; dim: boolean } | null>(null);

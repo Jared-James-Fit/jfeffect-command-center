@@ -335,7 +335,8 @@ describe("the program as the model reads it", () => {
     expect(t).not.toContain("B1W1D1E1");
     expect(t).toContain("E2 [X2] Hack Squat · 3 × 10 @RPE 8 · rest 2:00");
     expect(t).toContain("[cardio plan: not editable] Treadmill Walk");
-    expect(t).toContain("Session limit: 60 min. Maxes on file: squat, deadlift.");
+    expect(t).toContain("Workout duration limit: 60 min");
+    expect(t).toContain("Maxes on file: squat, deadlift.");
   });
 });
 
@@ -443,5 +444,46 @@ describe("Edit with AI: session flow", () => {
     const grouped = change("c1", [{ op: "add", days: ["B1W2D2"], exercise: "X10", position: 3, set: { sets: 3, reps: "12", rpe: "8" } }, { op: "add", days: ["B1W2D2"], exercise: "X6", position: 4, set: { sets: 3, reps: "15", rpe: "8" } }]);
     const [good] = resolveChanges(client(), [grouped], ctx2);
     expect(flowWarnings(good)).toEqual([]);
+  });
+});
+
+
+describe("block phase metadata", () => {
+  it("previews and writes only the approved metadata without changing a trained or upcoming workout", () => {
+    const snap = client();
+    snap.blocks[0].blockType = "strength";
+    snap.blocks[0].trainingFocus = "Generic strength";
+    const c = change("phase", [{op:"update_block",blocks:["B1"],name:"Accumulation & Technique",focus:"Repeatable competition-lift practice",block_type:"accumulation"}]);
+    const [resolved] = resolveChanges(snap,[c],ctx);
+    expect(resolved.ok).toBe(true);
+    expect(resolved.blockChanges).toEqual([expect.objectContaining({ref:"B1",before:{name:"Strength Block",focus:"Generic strength",type:"strength"},after:{name:"Accumulation & Technique",focus:"Repeatable competition-lift practice",type:"accumulation"}})]);
+    const built=buildPlan(snap,[c],ctx);
+    expect(built.empty).toBe(false);
+    expect(built.plan.block_updates).toHaveLength(1);
+    expect(built.plan.block_updates?.[0].id).toBe("block-1");
+    expect(built.plan.day_updates).toEqual([]);
+    expect(built.plan.row_updates).toEqual([]);
+    expect(built.work.blocks[0].weeks).toEqual(snap.blocks[0].weeks);
+    expect(snapshotFingerprint({...snap,blocks:built.work.blocks})).not.toBe(snapshotFingerprint(snap));
+  });
+  it("rejects finished and missing blocks, template metadata and an empty operation", () => {
+    const snap=client();
+    const c=change("phase",[{op:"update_block",blocks:["B1"],block_type:"peaking"}]);
+    snap.blocks[0].end="2026-11-01";
+    expect(resolveChanges(snap,[c],ctx)[0].ok).toBe(false);
+    expect(buildPlan(snap,[c],ctx).plan.block_updates).toEqual([]);
+    expect(resolveChanges(client(),[change("missing",[{op:"update_block",blocks:["B9"],name:"Peak"}])],ctx)[0].ok).toBe(false);
+    expect(resolveChanges({...client(),kind:"template"},[c],ctx)[0].ok).toBe(false);
+    expect(resolveChanges(client(),[change("empty",[{op:"update_block",blocks:["B1"]}])],ctx)[0].ok).toBe(false);
+    expect(()=>change("bad",[{op:"update_block",blocks:["B1"],block_type:"invented"}])).toThrow();
+  });
+  it("combines phase and exercise revisions, retaining unrelated fields and trained workouts", () => {
+    const snap=client();
+    snap.blocks[0].trainingFocus="Keep this focus";
+    snap.blocks[0].blockType="strength";
+    const c=change("phase",[{op:"update_block",blocks:["B1"],name:"Strength Development"},{op:"update",rows:["B1W1D1E1","B1W2D1E1"],set:{sets:3}}]);
+    const built=buildPlan(snap,[c],ctx);
+    expect(built.plan.block_updates?.[0].after).toEqual({name:"Strength Development",focus:"Keep this focus",type:"strength"});
+    expect(built.plan.row_updates).toEqual([{id:"row-B1W2D1-1",patch:{sets:3}}]);
   });
 });

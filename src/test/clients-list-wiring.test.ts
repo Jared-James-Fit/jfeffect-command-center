@@ -30,8 +30,8 @@ describe("statuses explain themselves on a tap", () => {
   });
 
   it("says the facts (coaching type, coach, last seen) in one plain line, never as chips to tap", () => {
-    expect(row).toContain("const meta = rowMetaLine(r, { showCoach, primary });");
-    expect(row).toContain("data-row-meta>{meta}</div>");
+    expect(row).toContain("rowMetaLine(r, { showCoach, primary })");
+    expect(row).toMatch(/data-row-meta[^>]*>\{meta\}<\/div>/);
     // The old fact pills and their explanations are gone.
     for (const title of ["Coaching type", "Assigned coach", "Calendar sync", "Block dates", "Time left in the block", "Block progress", "Next block queued"]) {
       expect(row).not.toContain(`title="${title}"`);
@@ -154,7 +154,7 @@ describe("shared client card across categories", () => {
 describe("service transfer on the shared client card", () => {
   it("uses one Change service action and retains the real service and account workflows", () => {
     expect(row).toContain("<ChangeServiceSheet");
-    expect(read("src/components/clients/quick-actions.tsx")).toContain("Change service");
+    expect(read("src/components/clients/quick-actions.tsx")).toContain("Manage membership");
     const sheet = read("src/components/clients/change-service-sheet.tsx");
     expect(sheet).toContain("switchClientServicePackageFn");
     expect(sheet).toContain("<ChangePlanSheet");

@@ -98,7 +98,7 @@ export function StrengthTrendChart({
     const r = (lb: number) => Math.round(conv(lb));
     headline = (
       <div data-strength-headline>
-        <div className="text-[12px] text-muted-foreground">Your estimated {liftWord} max</div>
+        <div className="text-[12px] text-muted-foreground">{now&&(now.state==="held"||now.state==="stale")?`Last reliable ${liftWord} estimate · ${fmtDay(now.basis)}`:`Estimated ${liftWord} max`}</div>
         <div className="text-[28px] font-semibold leading-tight tabular-nums tracking-tight">
           {now ? r(now.value) : "—"}
           <span className="ml-1 text-[13px] font-medium text-muted-foreground">{unit}</span>
@@ -406,7 +406,7 @@ export function StrengthTrendChart({
         </svg>
       );
       headline = (
-        <div className="grid grid-cols-3 gap-2" data-compare-summary>
+        <div className="grid grid-cols-1 gap-1 sm:grid-cols-3 sm:gap-2" data-compare-summary>
           {series.map((s) => {
             const lastV = s.pts[s.pts.length - 1].v;
             return (
@@ -570,7 +570,7 @@ function StrengthProfileRow({ intel, today, unit }: { intel: LiftIntel | undefin
       {cells.length > 0 && (
         <dl className="grid grid-cols-3 gap-2">
           {cells.map((x) => (
-            <div key={x.k} className="rounded-lg bg-muted/50 px-2.5 py-2" data-strength-metric={x.k}>
+            <div key={x.k} className="rounded-lg bg-muted/40 px-2.5 py-2" data-strength-metric={x.k}>
               <dt className="text-[11px] text-muted-foreground">{x.label}</dt>
               <dd className="text-[14px] font-semibold tabular-nums leading-tight">{x.value}</dd>
               <dd className="text-[11px] text-muted-foreground">{x.sub}</dd>

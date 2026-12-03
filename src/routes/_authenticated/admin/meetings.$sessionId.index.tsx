@@ -19,7 +19,7 @@ function MeetingRoute() {
   const { sessionId } = Route.useParams();
   return (
     <>
-      <PageHeader title="Meeting" backTo="/admin" />
+      <PageHeader title="Meeting" backTo="/admin/meetings" />
       <Suspense
         fallback={
           <div className="mx-auto max-w-3xl space-y-3 px-4 py-6">

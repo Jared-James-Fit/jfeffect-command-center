@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { createLiftRequestDraft, getForm, type NfForm } from "@/lib/native-forms";
-import { LIFT_REQUEST_TEMPLATES, makeLiftDraft, liftRequestCount, validateLiftDraft, liftRequestHint, liftRequestShareText, type LiftDraftGroup, type LiftDraftItem, type LiftRequestTemplate } from "@/lib/lift-request-template";
+import { LIFT_REQUEST_TEMPLATES, makeLiftDraft, liftRequestCount, validateLiftDraft, liftRequestHint, liftRequestShareText, isExpandableFinalPrepDraft, type LiftDraftGroup, type LiftDraftItem, type LiftRequestTemplate } from "@/lib/lift-request-template";
 
 const freshItem = (title = ""): LiftDraftItem => ({ id: crypto.randomUUID(), title, instructions: "" });
 const move = <T,>(a: T[], i: number, d: number) => { const j = i + d; if (j < 0 || j >= a.length) return a; const b = [...a]; [b[i], b[j]] = [b[j], b[i]]; return b; };
@@ -16,6 +16,8 @@ export function LiftRequestBuilder({ onClose, onCreated }: { onClose: () => void
   const [template, setTemplate] = useState<LiftRequestTemplate>("final");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
+  const [customize,setCustomize]=useState(false);
+  const expandable=isExpandableFinalPrepDraft(draft);
   const saving = useRef(false);
   const created = useRef<string | null>(null);
   const count = liftRequestCount(draft);
@@ -41,14 +43,15 @@ export function LiftRequestBuilder({ onClose, onCreated }: { onClose: () => void
   return (
     <Dialog open onOpenChange={v => { if (!v && !busy) onClose(); }}>
       <DialogContent onCloseAutoFocus={e=>e.preventDefault()} className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
-        <DialogHeader><DialogTitle>Request lifts</DialogTitle><DialogDescription>Choose which lifts you want your athlete to share. They can submit some now and add the rest later.</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>Request lifts</DialogTitle><DialogDescription>{expandable?"Request recent heavy sets from this prep, with more footage when helpful.":"Choose which lifts you want your athlete to share. They can submit some now and add the rest later."}</DialogDescription></DialogHeader>
         <fieldset disabled={busy || !!created.current} className="space-y-3">
           <label className="block space-y-1 text-sm font-medium">Template
-            <select className="block h-11 w-full rounded-md border bg-background px-3 text-base" value={template} onChange={e => { const t = e.target.value as LiftRequestTemplate; setTemplate(t); setDraft(makeLiftDraft(t)); setExpanded({}); }}>
+            <select className="block h-11 w-full rounded-md border bg-background px-3 text-base" value={template} onChange={e => { const t = e.target.value as LiftRequestTemplate; setTemplate(t); setDraft(makeLiftDraft(t)); setExpanded({}); setCustomize(false); }}>
               {Object.entries(LIFT_REQUEST_TEMPLATES).map(([key, v]) => <option key={key} value={key}>{v.title}</option>)}
             </select>
           </label>
           <label className="block space-y-1 text-sm font-medium">Title<Input value={draft.title} maxLength={120} onChange={e => setDraft(d => ({...d, title:e.target.value}))} className="text-base" /></label>
+          {expandable&&!customize?<div className="divide-y divide-border/60 rounded-xl border px-3" data-expandable-final-prep-builder>{draft.groups.map(g=><div key={g.id} className="flex min-h-12 items-center justify-between gap-2"><span className="text-sm font-medium">{g.exercise}</span><span className="text-xs text-muted-foreground">Athlete adds sets</span></div>)}<button type="button" className="min-h-11 w-full text-left text-xs font-medium text-muted-foreground" onClick={()=>setCustomize(true)}>Customize requested lifts</button></div>:<>
           {draft.groups.map((g) => {
             const open = expanded[g.id] ?? false;
             return <div key={g.id} className="rounded-xl border p-2">
@@ -79,9 +82,10 @@ export function LiftRequestBuilder({ onClose, onCreated }: { onClose: () => void
             </div>;
           })}
           <Button type="button" variant="outline" className="w-full" disabled={draft.groups.length>=12} onClick={()=>setDraft(d=>({...d,groups:[...d.groups,{id:crypto.randomUUID(),exercise:"",items:[freshItem()]}]}))}><Plus className="mr-1 h-4 w-4" /> Add exercise</Button>
-          <label className="block space-y-1 text-sm font-medium">Instructions the athlete will see<Textarea value={draft.instructions} onChange={e=>setDraft(d=>({...d,instructions:e.target.value}))} placeholder="Explain which lifts you want and why (optional)" maxLength={1500} rows={4}/></label>
+          </>}
+          <label className="block space-y-1 text-sm font-medium">Instructions the athlete will see<Textarea value={draft.instructions} onChange={e=>setDraft(d=>({...d,instructions:e.target.value}))} placeholder="Explain which lifts you want and why (optional)" maxLength={1500} rows={3}/></label>
         </fieldset>
-        <p className="text-sm text-muted-foreground">{count} requested lifts · Athlete can submit some now and add more later</p>
+        <p className="text-sm text-muted-foreground">{isExpandableFinalPrepDraft(draft) ? "Aim for one set per lift · More if helpful" : `${count} requested lifts · Athlete can submit some now and add more later`}</p>
         <Button className="h-12 w-full" disabled={busy || !!error} onClick={()=>void save()}>{busy?"Saving…":"Review & send in JF Effect"}</Button>
         <Button variant="outline" className="w-full" disabled={busy||!!error} onClick={async()=>{try{await navigator.clipboard.writeText(liftRequestShareText(draft));toast.success("Request copied. Share it with your athlete outside JF Effect.");}catch{toast.error("Couldn’t copy the request.");}}}><Copy className="mr-2 h-4 w-4"/>Copy request for text or DM</Button>
       </DialogContent>

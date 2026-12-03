@@ -51,10 +51,10 @@ describe("membership emblems", () => {
     }
   });
 
-  it("staff get the coach mark instead; virtual is always shown", () => {
-    expect(nameMarks({ is_coach: true, badge: "free" })).toEqual({ coach: true, badge: null, virtual: false });
-    expect(nameMarks({ badge: "member", virtual: true })).toEqual({ coach: false, badge: "member", virtual: true });
-    expect(nameMarks({ badge: "nonsense" }).badge).toBeNull();
+  it("the public mark is the verification check for staff and nothing for anyone else", () => {
+    expect(nameMarks({ is_coach: true })).toEqual({ verified: true });
+    expect(nameMarks({ is_coach: false })).toEqual({ verified: false });
+    expect(nameMarks({})).toEqual({ verified: false });
     expect(BADGE_LABEL.coaching).toBe("Coaching");
   });
 });
@@ -72,12 +72,13 @@ describe("the badge is decided from actual access, in one place", () => {
   it("an archived, deactivated or lead record is never a coaching badge", () => {
     expect(fn).toContain("NOT IN ('Deactivated', 'Deleted', 'Lead', 'Archived')");
   });
-  it("the author card carries it and the Crew draws it beside every name", () => {
-    expect(sql).toContain("'badge', CASE WHEN staff.yes OR cp.title IS NOT NULL THEN NULL ELSE public._membership_badge(me.uid) END");
+  it("the author card no longer carries it (20271206090000) and the Crew draws NameMarks beside every name", () => {
+    const later = readFileSync("supabase/migrations/20271206090000_one_verified_mark.sql", "utf8");
+    expect(later).toContain("'badge', NULL,");
+    expect(later).toContain("'virtual', false)");
     for (const f of ["post-card", "comments-sheet", "post-sheet", "profile-view", "reactors-sheet", "crew-list", "discover", "mentions", "suggested-athletes", "crew-stories"]) {
       expect(readFileSync(`src/components/community/${f}.tsx`, "utf8")).toContain("<NameMarks");
     }
-    expect(readFileSync("src/components/portal/athlete-level-card.tsx", "utf8")).toContain("<NameMarks userId={r.client_id}");
     expect(readFileSync("src/components/messages/chat-list-row.tsx", "utf8")).toContain("<NameMarks userId={storyUserId}");
   });
 });

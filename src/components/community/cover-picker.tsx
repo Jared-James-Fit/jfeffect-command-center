@@ -75,6 +75,8 @@ export function CoverPicker({
   range,
   onCancel,
   onDone,
+  remote = false,
+  initialFraction = 0,
 }: {
   /** The clip (a local object URL). */
   src: string;
@@ -86,6 +88,8 @@ export function CoverPicker({
   framing: Framing;
   /** The part of the clip that's posted (trimmed): the cover comes from inside it. */
   range?: { start: number; end: number } | null;
+  remote?: boolean;
+  initialFraction?: number;
   onCancel: () => void;
   onDone: (cover: Blob | null) => void;
 }) {
@@ -95,6 +99,7 @@ export function CoverPicker({
   const [t, setT] = useState(from);
   const [tile, setTile] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [frameReady, setFrameReady] = useState(false);
   const [area, setArea] = useState<HTMLDivElement | null>(null);
   const [areaSize, setAreaSize] = useState({ w: 0, h: 0 });
   useEffect(() => {
@@ -110,17 +115,20 @@ export function CoverPicker({
 
   // the small grid tile: a still of the frame you're on, refreshed when the slider stops
   const tileUrl = useRef<string | null>(null);
+  const tileRequest = useRef(0);
   const refreshTile = () => {
     const v = vid.current;
     if (!v) return;
+    const request = ++tileRequest.current;
     void grabFramed(v, framing, aspect, 240).then((b) => {
-      if (!b) return;
+      if (!b || request !== tileRequest.current) return;
       if (tileUrl.current) URL.revokeObjectURL(tileUrl.current);
       tileUrl.current = URL.createObjectURL(b);
       setTile(tileUrl.current);
     });
   };
   useEffect(() => () => {
+    ++tileRequest.current;
     if (tileUrl.current) URL.revokeObjectURL(tileUrl.current);
   }, []);
 
@@ -140,23 +148,30 @@ export function CoverPicker({
     setDuration(Number.isFinite(v.duration) ? v.duration : 0);
     if (primed.current) return;
     primed.current = true;
-    void v
-      .play()
-      .then(() => {
-        v.pause();
-        v.currentTime = from;
-      })
-      .catch(() => undefined);
+    const end = Math.min(range?.end ?? v.duration, v.duration);
+    const initial = Number.isFinite(end) && end > from ? from + (end - from) * initialFraction : from;
+    want.current = initial;
+    setT(initial);
+    void v.play().then(() => {
+      v.pause();
+      seek(want.current);
+    }).catch(() => seek(want.current));
   };
 
   // follow the slider; the latest position wins (one seek at a time)
-  const want = useRef(0);
+  const want = useRef(from);
   const seeking = useRef(false);
   const seek = (to: number) => {
     want.current = to;
     setT(to);
+    setFrameReady(false);
+    ++tileRequest.current;
     const v = vid.current;
     if (!v || seeking.current) return;
+    if (Math.abs(v.currentTime - to) < 0.01 && !v.seeking) {
+      if (v.readyState >= 2) { setFrameReady(true); refreshTile(); }
+      return;
+    }
     seeking.current = true;
     v.currentTime = to;
   };
@@ -168,16 +183,17 @@ export function CoverPicker({
       v.currentTime = want.current;
       return;
     }
+    if (v && v.readyState >= 2) setFrameReady(true);
     refreshTile();
   };
 
   const done = async () => {
     const v = vid.current;
-    if (!v || busy) return;
+    if (!v || busy || !frameReady || v.seeking || seeking.current || Math.abs(v.currentTime - want.current) > 0.05) return;
     setBusy(true);
     const b = await grabFrame(v, 1080);
     setBusy(false);
-    if (!b) toast.message("Couldn't grab that frame on this phone", { description: "The clip keeps its first frame as its cover." });
+    if (!b) toast.message("Couldn't grab that frame on this phone", { description: "The existing cover stays unchanged." });
     onDone(b);
   };
 
@@ -190,7 +206,7 @@ export function CoverPicker({
           <X className="h-6 w-6" />
         </button>
         <div className="flex-1 text-center text-[16px] font-bold">Cover</div>
-        <button type="button" onClick={() => void done()} disabled={busy} className="inline-flex h-11 items-center gap-1.5 rounded-full bg-primary px-4 text-[14px] font-bold text-primary-foreground active:scale-95 disabled:opacity-60" aria-label="Use this cover">
+        <button type="button" onClick={() => void done()} disabled={busy || !frameReady} className="inline-flex h-11 items-center gap-1.5 rounded-full bg-primary px-4 text-[14px] font-bold text-primary-foreground active:scale-95 disabled:opacity-60" aria-label="Use this cover">
           <Check className="h-5 w-5" /> Done
         </button>
       </div>
@@ -199,12 +215,14 @@ export function CoverPicker({
           {/* the clip as the post's frame shows it (the grid tile is shown for real below) */}
           <video
             ref={attach}
+            crossOrigin={remote ? "anonymous" : undefined}
             src={src}
             muted
             playsInline
             preload="auto"
             onLoadedMetadata={onMeta}
             onSeeked={onSeeked}
+            onLoadedData={() => { const v = vid.current; if (v && !v.seeking && !seeking.current && Math.abs(v.currentTime - want.current) < 0.05) { setFrameReady(true); refreshTile(); } }}
             className="pointer-events-none absolute left-0 top-0 max-w-none object-fill"
             style={{ width: p.w, height: p.h, transform: `translate3d(${p.x}px, ${p.y}px, 0)` }}
             data-cover-clip

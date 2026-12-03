@@ -56,11 +56,21 @@ export function numberRange(q: WithValidation): { min: number | null; max: numbe
 
 /** What's wrong with a number answer (outside the range, or not a number), or null. */
 export function numberIssue(q: WithValidation, value: unknown): string | null {
-  if (value === "" || value == null) return null;
+  // Native unit-aware number inputs save {value, unit}. Validate the entered
+  // number, not the object, and keep an empty optional weight valid.
+  let selectedUnit: string | null = null;
+  if (value && typeof value === "object" && !Array.isArray(value) && "value" in value && "unit" in value && Array.isArray(q.validation?.units)) {
+    if (typeof value.unit !== "string" || !q.validation.units.includes(value.unit)) return "Choose a valid unit";
+    selectedUnit = value.unit;
+    value = value.value;
+  }
+  if (value == null || (typeof value === "string" && value.trim() === "")) return null;
+  if (typeof value !== "number" && typeof value !== "string") return "Numbers only";
   const v = Number(value);
   if (!Number.isFinite(v)) return "Numbers only";
   const { min, max, unit } = numberRange(q);
-  const u = unit ? ` ${unit}` : "";
+  const displayUnit = selectedUnit ?? unit;
+  const u = displayUnit ? ` ${displayUnit}` : "";
   if (min != null && v < min) return `That looks low. It should be at least ${min.toLocaleString()}${u}`;
   if (max != null && v > max) return `That looks high. It should be ${max.toLocaleString()}${u} or less`;
   return null;

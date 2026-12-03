@@ -11,7 +11,7 @@ vi.mock("@/lib/client-impersonation", () => ({ useClientImpersonation: () => ({ 
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: () => ({}), rpc: async () => ({ data: null, error: null }) } }));
 
 const mod = await import("@/components/ai-consent/ai-consent");
-const { AiConsentCheckbox, AiConsentPanel, AiConsentInline } = mod;
+const { AiConsentCheckbox, AiConsentPanel, AiConsentInline, AiConsentHomeCard } = mod;
 // children passed positionally to createElement
 const AiConsentGate = mod.AiConsentGate as any;
 
@@ -53,6 +53,28 @@ describe("AI consent asked in place", () => {
     impersonating = true;
     expect(render(createElement(AiConsentGate, {}, action), null)).toContain("data-action");
     impersonating = false;
+  });
+
+  it("Home offers the optional choice only for unanswered or outdated accounts", () => {
+    const card = createElement(AiConsentHomeCard);
+    role = "client";
+    impersonating = false;
+    const pending = render(card, null);
+    expect(pending).toContain("data-ai-consent-home");
+    expect(pending).toContain("data-ai-consent-allow");
+    expect(pending).toContain("data-ai-consent-decline");
+    expect(pending).toContain("health notes");
+    expect(render(card, granted)).not.toContain("data-ai-consent-home");
+    expect(render(card, declined)).not.toContain("data-ai-consent-home");
+    expect(render(card, { granted: true, text_version: AI_CONSENT_VERSION - 1 })).toContain("data-ai-consent-home");
+    role = "member";
+    expect(render(card, null)).toContain("data-ai-consent-home");
+    impersonating = true;
+    expect(render(card, null)).not.toContain("data-ai-consent-home");
+    impersonating = false;
+    role = "admin";
+    expect(render(card, null)).not.toContain("data-ai-consent-home");
+    role = "client";
   });
 
   it("the agreement box starts unticked, names the providers and says it's optional", () => {

@@ -32,6 +32,7 @@ import { ClientToolbar } from "@/components/clients/client-toolbar";
 import { RecentlyDeletedRow } from "@/components/account/recently-deleted";
 import { HandlingDirectory } from "@/components/competition/prep/handling-directory";
 import { ClientRow, ClientRowSkeleton } from "@/components/clients/client-row";
+import { captureClientDirectoryPlace } from "@/lib/client-directory-place";
 import { Pager } from "@/components/clients/pager";
 import { AddClientDialog } from "@/components/clients/add-client-dialog";
 import { listTeam } from "@/lib/staff-invites.functions";
@@ -164,7 +165,7 @@ function ClientsDirectoryPage() {
   // list underneath (search, filters, page, scroll) never reloads.
   const router = useRouter();
   const rawSearch = useRouterState({ select: (st) => st.location.search as Record<string, unknown> });
-  const peekId = kind === "clients" && typeof rawSearch?.peek === "string" ? (rawSearch.peek as string) : null;
+  const peekId = kind !== "team" && typeof rawSearch?.peek === "string" ? (rawSearch.peek as string) : null;
   const pushedPeek = useRef(false);
   const goPeek = useCallback(
     (id: string | null, how: "push" | "replace") =>
@@ -178,6 +179,7 @@ function ClientsDirectoryPage() {
   );
   const openPeek = useCallback(
     (r: DirectoryRow) => {
+      captureClientDirectoryPlace();
       pushedPeek.current = true;
       void goPeek(r.id, "push");
     },
@@ -208,12 +210,13 @@ function ClientsDirectoryPage() {
     if (!peekId) return null;
     const row = data?.rows.find((r) => r.id === peekId);
     const star = stars.list.find((s) => s.id === peekId);
+    const member = accounts?.rows.find((r) => r.client_id === peekId);
     return {
       id: peekId,
-      full_name: row?.full_name ?? star?.full_name ?? null,
-      profile_picture_url: row?.profile_picture_url ?? star?.profile_picture_url ?? null,
+      full_name: row?.full_name ?? member?.name ?? star?.full_name ?? null,
+      profile_picture_url: row?.profile_picture_url ?? member?.avatar_url ?? star?.profile_picture_url ?? null,
     };
-  }, [peekId, data?.rows, stars.list]);
+  }, [peekId, data?.rows, stars.list, accounts?.rows]);
   // Loaded once it's wanted, and kept mounted after, so closing slides out and reopening is instant.
   const [quickViewMounted, setQuickViewMounted] = useState(false);
   useEffect(() => {
@@ -309,7 +312,7 @@ function ClientsDirectoryPage() {
       <div {...swipe} data-no-swipe-back={kind === "clients" ? undefined : ""} className="min-h-[60vh]">
       {kind === "members" ? (
         <div className="space-y-3 p-3 sm:p-4 md:p-6">
-          <MembersDirectory />
+          <MembersDirectory onQuickView={openPeek} onQuickViewIntent={() => void WorkoutQuickView.preload().catch(() => {})} />
           {/* accounts waiting out their 30 days, with Restore */}
           <RecentlyDeletedRow />
         </div>

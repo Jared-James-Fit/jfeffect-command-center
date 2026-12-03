@@ -25,9 +25,23 @@ import type {
   WarmupData,
 } from "./types";
 import { PROVIDER_LABEL } from "./types";
+import { compare, resolveFacts, slotKey } from "./facts";
 
 const LB_PER_KG = 2.2046226218;
 const LIFTS: Lift[] = ["squat", "bench", "deadlift"];
+
+/**
+ * Slots with two answers nothing can tell apart (resolveFacts' conflicts). Both
+ * stay on file until someone settles it; nothing downstream picks one of them,
+ * so the engines fall back to their own read instead of a guess.
+ */
+export function disputedSlots(facts: Fact[]): Set<string> {
+  return new Set(resolveFacts(facts).conflicts.map((c) => c.slot));
+}
+const isDisputed = (disputed: Set<string>, f: Fact) => {
+  const k = slotKey(f);
+  return k != null && disputed.has(k);
+};
 
 const addDays = (iso: string, n: number) => {
   const d = new Date(`${iso}T12:00:00Z`);
@@ -83,13 +97,57 @@ export function strengthRows(facts: Fact[], appSets: any[] = []): any[] {
   return out;
 }
 
+const gapDays = (a: string, b: string) => Math.abs((Date.parse(`${a}T12:00:00Z`) - Date.parse(`${b}T12:00:00Z`)) / 86_400_000);
+
+/**
+ * The uploaded meets that count, each once: a date with two results nothing
+ * tells apart counts neither, and the same meet read on dates up to two days
+ * apart (a two-day meet, a results page and a coach's note) is one meet: the
+ * same lifts keep the better-sourced copy, different lifts the one that wins,
+ * and neither when nothing tells them apart.
+ */
+export function uploadedMeets(facts: Fact[]): Fact[] {
+  const disputed = disputedSlots(facts);
+  const meets = facts.filter((f) => f.kind === "meet" && f.date && !isDisputed(disputed, f)).sort((a, b) => a.date!.localeCompare(b.date!));
+  const lifts = (f: Fact) => {
+    const m = f.data as MeetData;
+    return [m.squat, m.bench, m.deadlift, m.total];
+  };
+  // the same result: every number both copies give agrees (and they share at least one)
+  const same = (a: Fact, b: Fact) => {
+    const x = lifts(a);
+    const y = lifts(b);
+    const both = x.map((v, i) => [v, y[i]] as const).filter(([p, q]) => p != null && q != null);
+    return both.length > 0 && both.every(([p, q]) => Math.abs(p! - q!) <= 0.5);
+  };
+  const full = (f: Fact) => lifts(f).filter((v) => v != null).length;
+  const dropped = new Set<string>();
+  for (let i = 0; i < meets.length; i++) {
+    const a = meets[i];
+    if (dropped.has(a.id)) continue;
+    for (let j = i + 1; j < meets.length; j++) {
+      const b = meets[j];
+      if (dropped.has(b.id) || gapDays(a.date!, b.date!) > 2) continue;
+      const c = compare(a, b);
+      if (same(a, b)) dropped.add(c < 0 || (c === 0 && full(b) > full(a)) ? a.id : b.id);
+      else if (c > 0) dropped.add(b.id);
+      else if (c < 0) dropped.add(a.id);
+      else {
+        dropped.add(a.id);
+        dropped.add(b.id);
+      }
+      if (dropped.has(a.id)) break;
+    }
+  }
+  return meets.filter((f) => !dropped.has(f.id));
+}
+
 /** Uploaded meets as athlete_powerlifting_results rows, minus any already on their record within two days. */
 export function meetRows(facts: Fact[], existing: Array<{ meet_date: string }> = []): any[] {
   const out: any[] = [];
-  const near = (d: string) =>
-    existing.some((m) => Math.abs((Date.parse(`${String(m.meet_date).slice(0, 10)}T12:00:00Z`) - Date.parse(`${d}T12:00:00Z`)) / 86_400_000) <= 2);
-  for (const f of facts) {
-    if (f.kind !== "meet" || !f.date || near(f.date)) continue;
+  const near = (d: string) => existing.some((m) => gapDays(String(m.meet_date).slice(0, 10), d) <= 2);
+  for (const f of uploadedMeets(facts)) {
+    if (near(f.date!)) continue;
     const m = f.data as MeetData;
     if (!(m.squat && m.bench && m.deadlift)) continue;
     out.push({
@@ -129,11 +187,19 @@ export type GameplanIntel = {
 };
 
 const who = (f: Fact) => (f.provider_name ? f.provider_name : PROVIDER_LABEL[f.provider]);
+const RACK_PARTS = ["rackHeight", "safety", "footBlocks"] as const;
+type RackPart = (typeof RACK_PARTS)[number];
 
 /** What the gameplan draft takes from the current facts for one competition. */
 export function gameplanIntel(facts: Fact[], competitionId: string | null): GameplanIntel {
   const g: GameplanIntel = { attempts: {}, warmups: {}, racks: {}, gear: [], cues: {}, generalCues: [], instructions: [] };
+  // two attempt plans or warm-up ladders nothing tells apart: neither is used (the draft falls back and says so)
+  const disputed = disputedSlots(facts);
+  // rack settings are put together part by part (rack 9 on one line, safeties 4 on the next);
+  // a part the current facts disagree on is left out rather than guessed
+  const rack: Partial<Record<Lift, Record<RackPart, Map<string, string>>>> = {};
   for (const f of facts) {
+    if ((f.kind === "attempt_plan" || f.kind === "warmup") && isDisputed(disputed, f)) continue;
     if (f.kind === "attempt_plan" && f.lift && (f.competition_id === competitionId || f.competition_id == null)) {
       const a = f.data as AttemptPlanData;
       const prev = g.attempts[f.lift];
@@ -146,9 +212,13 @@ export function gameplanIntel(facts: Fact[], competitionId: string | null): Game
     }
     if (f.kind === "equipment") {
       const e = f.data as EquipmentData;
-      if (f.lift === "squat" && (e.rackHeight || e.safety)) g.racks.squat = { height: e.rackHeight ?? null, safety: e.safety ?? null };
-      if (f.lift === "bench" && (e.rackHeight || e.safety || e.footBlocks))
-        g.racks.bench = { height: e.rackHeight ?? null, safety: e.safety ?? null, footBlocks: e.footBlocks ?? null };
+      if (f.lift === "squat" || f.lift === "bench") {
+        const parts = (rack[f.lift] ??= { rackHeight: new Map(), safety: new Map(), footBlocks: new Map() });
+        for (const k of RACK_PARTS) {
+          const v = e[k] == null ? "" : String(e[k]).trim();
+          if (v && !parts[k].has(v.toLowerCase())) parts[k].set(v.toLowerCase(), v);
+        }
+      }
       for (const x of e.gear ?? []) if (!g.gear.some((y) => y.toLowerCase() === x.toLowerCase())) g.gear.push(x);
     }
     if (f.kind === "cue") {
@@ -164,14 +234,24 @@ export function gameplanIntel(facts: Fact[], competitionId: string | null): Game
       if (!g.instructions.includes(line) && g.instructions.length < 6) g.instructions.push(line);
     }
   }
+  // one value said (however many times) is used; two different ones are a conflict for someone to settle
+  const part = (lift: Lift, k: RackPart) => {
+    const vals = rack[lift]?.[k];
+    return vals && vals.size === 1 ? [...vals.values()][0] : null;
+  };
+  const sq = { height: part("squat", "rackHeight"), safety: part("squat", "safety") };
+  if (sq.height || sq.safety) g.racks.squat = sq;
+  const bn = { height: part("bench", "rackHeight"), safety: part("bench", "safety"), footBlocks: part("bench", "footBlocks") };
+  if (bn.height || bn.safety || bn.footBlocks) g.racks.bench = bn;
   return g;
 }
 
 /** The latest uploaded bodyweight within three weeks (the engines prefer the app's own weigh-ins). */
 export function recentBodyweight(facts: Fact[], today: string): { kg: number; date: string } | null {
   const from = addDays(today, -21);
+  const disputed = disputedSlots(facts);
   const list = facts
-    .filter((f) => f.kind === "bodyweight" && f.date && f.date >= from && f.date <= today)
+    .filter((f) => f.kind === "bodyweight" && f.date && f.date >= from && f.date <= today && !isDisputed(disputed, f))
     .sort((a, b) => b.date!.localeCompare(a.date!));
   const f = list[0];
   return f ? { kg: Math.round((f.data as { kg: number }).kg * 10) / 10, date: f.date! } : null;
@@ -205,7 +285,7 @@ export function currentRisks(facts: Fact[], today: string): Array<{ place: strin
 export function retrievedLines(facts: Fact[], sourcesReady: number): string[] {
   if (!sourcesReady) return [];
   const done = facts.filter(strengthSet).length;
-  const meets = facts.filter((f) => f.kind === "meet").length;
+  const meets = uploadedMeets(facts).length + facts.filter((f) => f.kind === "meet" && !f.date).length;
   const coach = facts.some((f) => f.kind === "attempt_plan" && f.provider === "primary_coach");
   const parts = [
     done ? `${done} completed competition-lift set${done === 1 ? "" : "s"}` : null,

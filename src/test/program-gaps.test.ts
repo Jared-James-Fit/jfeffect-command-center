@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { rowProblems, validateDay } from "@/lib/pl-template-validation";
 import {
-  buildProgramGaps, estimatedMaxPlan, fillInstruction, FILL_MAX, gapBriefLines, gapDetail, gapParts, gapsToAlert, gapTagLabel, rpeCapFor, whenLabel,
+  buildProgramGaps, estimatedMaxPlan, fillInstruction, FILL_MAX, gapBriefLines, gapDetail, gapParts, gapsToAlert, gapTagLabel, rpeCapFor, rpeCapPlan,
+  strengthReadClientIds, whenLabel,
   type ProgramGapsData,
 } from "@/lib/program-gaps";
 import { matchesSignal, signalTags, waitingCount, briefWaitingLines, type ClientSignals } from "@/lib/inbox-brief";
@@ -182,5 +183,55 @@ describe("keeping it from happening again", () => {
     expect(Number(rpeCapFor(95, "1"))).toBeGreaterThanOrEqual(9);
     const a = buildProgramGaps(data()).find((g) => g.clientId === "a")!;
     expect(estimatedMaxPlan(a.maxes)).toEqual([{ id: "sq", rpe: rpeCapFor(82, "8") }, { id: "ps", rpe: null }]);
+  });
+});
+
+describe("a % of the strength read that shows nothing (Program Check's rule)", () => {
+  const ref = (kg: number) => ({ kg, metric: "current" as const, confidence: 0.8, word: "high" as const, state: null, source: null, lastUpdate: null, style: null });
+  const reads = (): ProgramGapsData => ({
+    clients: [{ id: "v", name: "Vicky T", first_name: "Vicky", photo: null, training_days: ["Monday"], today: "2026-11-15", no_training_days: false }],
+    blocks: [{ id: "bv", client_id: "v", name: "Peak", start_date: "2026-11-09" }],
+    days: [{ id: "v1", block_id: "bv", client_id: "v", week_index: 2, day_index: 1, title: "Heavy", date: "2026-11-17", optional: false }],
+    rows: [
+      row({ id: "e", day_id: "v1", exercise: "Competition Squat", percentage: 75, percentage_basis: "est_1rm", reps_text: "3", competition_lift_type: "squat" }),
+      row({ id: "c", day_id: "v1", exercise: "Competition Bench", percentage: 85, percentage_basis: "comp_pr", reps_text: "2", competition_lift_type: "bench" }),
+      row({ id: "p", day_id: "v1", exercise_id: "pause", exercise: "Paused Bench", percentage: 80, percentage_basis: "var_e1rm", reps_text: "4", exercise_family: "bench" }),
+      // an RPE is something to go by: never flagged, whatever the read
+      row({ id: "r", day_id: "v1", exercise: "Competition Deadlift", percentage: 70, percentage_basis: "est_1rm", rpe: "6", competition_lift_type: "deadlift" }),
+    ],
+    maxes: [],
+  });
+
+  it("names the clients whose read decides a set", () => {
+    expect(strengthReadClientIds(reads())).toEqual(["v"]);
+    expect(strengthReadClientIds(data())).toEqual([]);
+  });
+  it("is never judged before the read is in", () => {
+    expect(buildProgramGaps(reads())).toEqual([]);
+  });
+  it("flags each lift the read has no number for, one gap each, with the logger's words", () => {
+    const [v] = buildProgramGaps({ ...reads(), refs: { v: { e1rm: {}, compPr: {}, variations: {}, why: {} } } });
+    expect(v.noWeight.map((m) => [m.basis, m.lift, m.why, m.rows])).toEqual([
+      ["est_1rm", "Squat", "no estimated max to plan from yet, and no RPE to go by", 1],
+      ["comp_pr", "Bench", "no competition result on file, and no RPE to go by", 1],
+      ["var_e1rm", "Paused Bench", "no history of its own to plan from yet, and no RPE to go by", 1],
+    ]);
+    expect(v.count).toBe(3);
+    expect(v.firstDate).toBe("2026-11-17");
+    expect(gapParts(v)).toContain("Squat: no weight and no RPE");
+    expect(gapBriefLines(v).some((l) => l.includes("% of the Squat estimated max"))).toBe(true);
+    expect(fillInstruction(v)).toContain("add an RPE cap");
+    expect(rpeCapPlan(v.noWeight)).toEqual([
+      { id: "e", rpe: rpeCapFor(75, "3") },
+      { id: "c", rpe: rpeCapFor(85, "2") },
+      { id: "p", rpe: rpeCapFor(80, "4") },
+    ]);
+  });
+  it("says nothing once the read gives each one a number, or a stored estimated max does", () => {
+    const refs = { v: { e1rm: { squat: ref(200) }, compPr: { bench: ref(140) }, variations: { pause: ref(130) }, why: {} } };
+    expect(buildProgramGaps({ ...reads(), refs })).toEqual([]);
+    const stored = { ...reads(), rows: reads().rows.slice(0, 1), refs: { v: { e1rm: {}, compPr: {}, variations: {}, why: {} } } };
+    stored.maxes = [{ id: "m", client_id: "v", lift: "Competition Squat", training_max: null, one_rm: null, estimated_1rm: 205, unit: "kg", active: true, block_id: null } as any];
+    expect(buildProgramGaps(stored)).toEqual([]);
   });
 });

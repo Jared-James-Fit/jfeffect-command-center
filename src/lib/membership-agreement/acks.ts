@@ -50,3 +50,25 @@ export function isMemberAppAcceptance(row: {
   return row.signature_method === "checkbox" &&
     row.acknowledgement_text === membershipAckText(MEMBERSHIP_AGREEMENT_ACKS.map(a => a.id));
 }
+
+/**
+ * Whether a member's acceptances satisfy the live Membership Agreement, by the
+ * one rule every reader uses (getMyMembershipAgreement, the staff tracker,
+ * src/lib/requirements): an in-app acceptance of the live version; or, only on
+ * the method-only v7 revision (CLICK_ACCEPTANCE_VERSION_ID, published without
+ * re-acceptance), an in-app acceptance of v6. No other older acceptance ever
+ * carries to a later version. Pure.
+ */
+export function memberAgreementSatisfied<T extends {
+  version_id: string; version_number: number | null; accepted_at: string; revoked_at?: string | null;
+  signature_method: string; context_ref: string | null; checkbox_checked: boolean | null; acknowledgement_text: string | null;
+}>(current: { id: string; requires_reacceptance: boolean }, acceptances: readonly T[]): { row: T; carried: boolean } | null {
+  const ok = acceptances.filter((a) => !a.revoked_at && isMemberAppAcceptance(a)).sort((a, b) => b.accepted_at.localeCompare(a.accepted_at));
+  const exact = ok.find((a) => a.version_id === current.id);
+  if (exact) return { row: exact, carried: false };
+  if (current.id === CLICK_ACCEPTANCE_VERSION_ID && !current.requires_reacceptance) {
+    const v6 = ok.find((a) => a.version_number === 6);
+    if (v6) return { row: v6, carried: true };
+  }
+  return null;
+}

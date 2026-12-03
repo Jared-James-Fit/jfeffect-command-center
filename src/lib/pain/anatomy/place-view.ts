@@ -5,7 +5,7 @@
  */
 import { atlasView, type AtlasPart, type AtlasView, type SideFacing, type ViewKey } from "@/lib/pain/anatomy/atlas";
 import type { PainSide } from "@/lib/pain/regions";
-import { siteCovers } from "@/lib/pain/sites";
+import { siteCovers, siteOf } from "@/lib/pain/sites";
 
 /** A part shows this spot: the spot itself, or one its group covers ("Fingers" is each finger). */
 function onSpot(partSite: string | null, site: string): boolean {
@@ -14,6 +14,7 @@ function onSpot(partSite: string | null, site: string): boolean {
 
 /** A spot's best view to show it in: front, then back, then side (its side of the body). */
 export function viewForPlace(site: string | null | undefined, region: string, side: PainSide | null): { view: ViewKey; facing: SideFacing } {
+  if (siteOf(site)?.listOnly) site = null;
   for (const v of ["front", "back", "side"] as ViewKey[]) {
     for (const f of (v === "side" ? [side === "L" ? "L" : "R"] : ["R"]) as SideFacing[]) {
       const av = atlasView(v, f);
@@ -26,6 +27,7 @@ export function viewForPlace(site: string | null | undefined, region: string, si
 
 /** The part to frame for a place (its largest drawn part on that view). */
 export function partForPlace(view: AtlasView, site: string | null | undefined, region: string, side: PainSide | null): AtlasPart | null {
+  if (siteOf(site)?.listOnly) site = null;
   let best: AtlasPart | null = null;
   for (const p of view.parts) {
     if (site ? !onSpot(p.site, site) : p.region !== region) continue;

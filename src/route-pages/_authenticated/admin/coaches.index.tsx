@@ -33,7 +33,7 @@ function statusTone(s: string) {
   }
 }
 
-export function CoachesPage({ embedded = false }: { embedded?: boolean } = {}) {
+export function CoachesPage({ embedded = false, openAddCoach = false, onAddCoachHandled }: { embedded?: boolean; openAddCoach?: boolean; onAddCoachHandled?: () => void } = {}) {
   const { role } = useAuth();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -46,16 +46,16 @@ export function CoachesPage({ embedded = false }: { embedded?: boolean } = {}) {
   const inviteFn = useServerFn(inviteCoach);
   const linkFn = useServerFn(getCoachSetupLink);
 
-  if (role !== "admin") {
-    return (
-      <div className="p-8 text-sm text-muted-foreground">
-        This section is only available to the owner / full admin.
-      </div>
-    );
-  }
+  useEffect(() => {
+    if (role === "admin" && openAddCoach) {
+      setOpen(true);
+      onAddCoachHandled?.();
+    }
+  }, [role, openAddCoach, onAddCoachHandled]);
 
   const { data: coaches = [], isLoading } = useQuery({
     queryKey: ["coaches"],
+    enabled: role === "admin",
     queryFn: async () => {
       const { data, error } = await supabase.from("coaches").select("*").order("created_at", { ascending: false });
       if (error) throw error;
@@ -65,6 +65,7 @@ export function CoachesPage({ embedded = false }: { embedded?: boolean } = {}) {
 
   const { data: clients = [] } = useQuery({
     queryKey: ["clients-for-coach-workload"],
+    enabled: role === "admin",
     queryFn: async () => {
       const { data } = await supabase.from("clients")
         .select("id, assigned_coach_id, status, archived")
@@ -72,6 +73,14 @@ export function CoachesPage({ embedded = false }: { embedded?: boolean } = {}) {
       return data ?? [];
     },
   });
+
+  if (role !== "admin") {
+    return (
+      <div className="p-8 text-sm text-muted-foreground">
+        This section is only available to the owner / full admin.
+      </div>
+    );
+  }
 
   const workloadFor = (coachId: string) => {
     const assigned = clients.filter((c) => c.assigned_coach_id === coachId);
@@ -140,39 +149,44 @@ export function CoachesPage({ embedded = false }: { embedded?: boolean } = {}) {
     }
   };
 
+  const addCoachAction = (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button className="bg-primary"><Plus className="mr-2 h-4 w-4" />Add coach</Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader><DialogTitle>Add a new coach</DialogTitle></DialogHeader>
+        <div className="grid grid-cols-2 gap-3">
+          <div><Label>First name</Label><Input value={firstName} onChange={(e) => setFirstName(e.target.value)} /></div>
+          <div><Label>Last name</Label><Input value={lastName} onChange={(e) => setLastName(e.target.value)} /></div>
+          <div className="col-span-2"><Label>Email</Label><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
+          <div className="col-span-2"><Label>Phone</Label><Input value={phone} onChange={(e) => setPhone(e.target.value)} /></div>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          An invite email will be sent automatically. If your email domain isn't set up yet,
+          you can copy a setup link from the coach row instead.
+        </p>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+          <Button disabled={creating} onClick={createCoach} className="bg-primary">
+            {creating ? "Creating…" : "Create & invite"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+
   return (
     <>
       {!embedded && <PageHeader
         title="Coaches"
         subtitle="Manage your coaching team. Only the owner can access this section."
         actions={
-          <Dialog open={open} onOpenChange={setOpen}>
-            <DialogTrigger asChild>
-              <Button className="bg-primary"><Plus className="mr-2 h-4 w-4" />Add coach</Button>
-            </DialogTrigger>
-            <DialogContent>
-              <DialogHeader><DialogTitle>Add a new coach</DialogTitle></DialogHeader>
-              <div className="grid grid-cols-2 gap-3">
-                <div><Label>First name</Label><Input value={firstName} onChange={(e) => setFirstName(e.target.value)} /></div>
-                <div><Label>Last name</Label><Input value={lastName} onChange={(e) => setLastName(e.target.value)} /></div>
-                <div className="col-span-2"><Label>Email</Label><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
-                <div className="col-span-2"><Label>Phone</Label><Input value={phone} onChange={(e) => setPhone(e.target.value)} /></div>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                An invite email will be sent automatically. If your email domain isn't set up yet,
-                you can copy a setup link from the coach row instead.
-              </p>
-              <DialogFooter>
-                <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-                <Button disabled={creating} onClick={createCoach} className="bg-primary">
-                  {creating ? "Creating…" : "Create & invite"}
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
+          addCoachAction
         }
       />}
       <div className="space-y-3 p-6 md:p-8">
+        {embedded && <div className="flex justify-end">{addCoachAction}</div>}
         {isLoading ? (
           <Card className="p-6 text-sm text-muted-foreground">Loading coaches…</Card>
         ) : coaches.length === 0 ? (

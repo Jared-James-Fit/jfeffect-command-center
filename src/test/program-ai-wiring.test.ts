@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { refsStillMatch } from "@/lib/program-ai/apply.server";
+import { refsStillMatch, verifyClient } from "@/lib/program-ai/apply.server";
 import { catalogFrom, toFullDays, toShortDays } from "@/lib/program-ai/load.server";
 import { changeSchema } from "@/lib/program-ai/ops";
 import { EDIT_SYSTEM_PROMPT } from "@/lib/program-ai/prompts";
@@ -25,7 +25,7 @@ describe("Edit with AI is where the coach edits programs, and only there", () =>
   it("a rebuild hands over to Generate Next Program with the coach's words, never a second generator", () => {
     expect(read("src/components/program-ai/edit-with-ai.tsx")).toContain('to="/admin/client-programs/$clientId/next-program"');
     expect(read("src/routes/_authenticated/admin/client-programs.$clientId.next-program.tsx")).toContain("validateSearch");
-    expect(read("src/components/program-intel/generator/workstation.tsx")).toContain('change("coachNotes", prefill.notes.trim().slice(0, 2000))');
+    expect(read("src/components/program-intel/generator/workstation.tsx")).toContain('change("coachNotes", prefill.notes.trim())');
   });
 });
 
@@ -98,5 +98,62 @@ describe("the AI reasons like the coach asked", () => {
   it("training days round-trip between the app's names and the model's", () => {
     expect(toShortDays(["Monday", "Thursday", "Friday"])).toEqual(["mon", "thu", "fri"]);
     expect(toFullDays(["mon", "thu"])).toEqual(["Monday", "Thursday"]);
+  });
+});
+
+
+describe("transactional block metadata", () => {
+  it("matches the selected block's persisted reference and rejects a stale target", () => {
+    const snap={blocks:[{id:"block-1",ref:"B1",weeks:[]}]} as unknown as ProgramSnapshot;
+    const c=changeSchema.parse({id:"phase",title:"Rename",basis:"requested",ops:[{op:"update_block",blocks:["B1"],name:"Accumulation"}]});
+    expect(refsStillMatch(snap,[c],{B1:"block-1"})).toBe(true);
+    expect(refsStillMatch(snap,[c],{B1:"another-block"})).toBe(false);
+  });
+  it("recompiles approved metadata in SQL and checks ownership, current metadata and history before mutation", () => {
+    const sql=read("supabase/migrations/20270216110000_program_ai_block_metadata.sql");
+    expect(sql).toContain("where value ->> 'id' = any(p_change_ids)");
+    expect(sql).toContain("v_block.client_id is distinct from v_client");
+    expect(sql).toContain("v_edit.result -> 'blockBases'");
+    expect(sql).toContain("Block changes do not match the approved preview");
+    expect(sql).toContain("'block_updates', v_block_updates");
+    expect(sql.indexOf("returning id into v_version")).toBeLessThan(sql.indexOf("update public.pl_blocks set name"));
+    expect(sql).toContain("'block_updates', v_block_redo");
+    expect(sql).toContain("v_block.client_id is distinct from v_ver.client_id");
+    expect(sql).toContain("ww.block_id=v_block.id");
+    expect(sql).toContain("revoke all on function public.program_ai_apply(uuid, text[], jsonb) from public, anon;");
+    expect(EDIT_SYSTEM_PROMPT).toContain("update the block names, objectives and types");
+  });
+});
+
+describe("Cleo verifies the actual saved prescription", () => {
+  const plan = {
+    row_updates: [{ id: "r1", patch: { sets: 4 } }],
+    row_inserts: [{ id: "r2", day_id: "d1", reps_text: "5", sets: 3 }],
+    row_deletes: [{ id: "r3" }],
+    day_updates: [{ id: "d1", patch: { title: "Bench" } }],
+    day_inserts: [],
+    day_deletes: [{ id: "d2" }],
+    day_bases: [],
+    summary: "test",
+  };
+  const db = (rows: any[], days: any[], fail = false) => ({
+    from: (table: string) => ({ select: () => ({ in: async (_: string, ids: string[]) =>
+      fail && table === "pl_days" ? { data: null, error: { message: "read failed" } } :
+      { data: (table === "pl_days" ? days : rows).filter(r => ids.includes(r.id)), error: null }
+    }) }),
+  });
+  const rows = [{ id: "r1", sets: 4 }, { id: "r2", day_id: "d1", reps_text: "5", sets: 3 }];
+  const days = [{ id: "d1", title: "Bench" }];
+  it("checks every inserted, updated and deleted row and workout", async () => {
+    expect(await verifyClient(db(rows, days), plan)).toEqual({ ok: true, checked: 5, problems: [] });
+  });
+  it("rejects incorrect prescription, workout fields, and failed reads", async () => {
+    expect((await verifyClient(db([{ ...rows[0], sets: 0 }, { ...rows[1], reps_text: "6" }], [{ id: "d1", title: "Squat" }]), plan)).ok).toBe(false);
+    expect((await verifyClient(db(rows, days, true), plan)).ok).toBe(false);
+    expect((await verifyClient(db([...rows, { id: "r3" }], days), plan)).ok).toBe(false);
+  });
+  it("does not certify an empty mutation or equate null to zero", async () => {
+    expect((await verifyClient(db([], []), { ...plan, row_updates: [], row_inserts: [], row_deletes: [], day_updates: [], day_deletes: [] })).ok).toBe(false);
+    expect((await verifyClient(db([{ id: "r1", sets: null }, rows[1]], days), { ...plan, row_updates: [{ id: "r1", patch: { sets: 0 } }] })).ok).toBe(false);
   });
 });

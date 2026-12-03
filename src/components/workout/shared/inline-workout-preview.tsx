@@ -149,7 +149,7 @@ export function InlineWorkoutPreview({
   // OPTIONAL overlay: the client's logged sets. Keeps previous data while
   // refetching (logging a set invalidates it) so the list never blanks out.
   const resultsQuery = useQuery({
-    queryKey: ["inline-workout-preview-results", dayId, clientId, rowIdsKey, scheduledWorkoutId ?? "any"],
+    queryKey: ["inline-workout-preview-results", dayId, clientId, rowIdsKey, scheduledWorkoutId === undefined ? "any" : scheduledWorkoutId],
     enabled: enabled && !!clientId && rowIds.length > 0,
     staleTime: 10_000,
     retry: 1,
