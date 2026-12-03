@@ -6,7 +6,7 @@ import {
   readFinishStoryPreferences,
   saveFinishStoryPreferences,
 } from "@/lib/workouts/finish-story";
-import { resumeSlideClock } from "@/lib/workouts/finish-story-clock";
+import { resumeSlideClock, shouldDismissStory, workoutStorySound } from "@/lib/workouts/finish-story-clock";
 import { requiredRowsFromExerciseRows, summarizeCompleteness } from "@/lib/workout-completeness";
 
 const done = (row: string, index: number, working = true): SummaryResult => ({
@@ -192,5 +192,28 @@ describe("playback clock", () => {
     vi.advanceTimersByTime(2_600);
     expect(cue).toHaveBeenCalledTimes(2);
     expect(advance).toHaveBeenCalledTimes(2);
+  });
+});
+
+
+describe("workout story gesture and audio refinement", () => {
+  it("dismisses only on a deliberate downward drag or flick", () => {
+    expect(shouldDismissStory(121, 0)).toBe(true);
+    expect(shouldDismissStory(41, 0.51)).toBe(true);
+    expect(shouldDismissStory(40, 2)).toBe(false);
+    expect(shouldDismissStory(100, 0.2)).toBe(false);
+    expect(shouldDismissStory(-150, 1)).toBe(false);
+  });
+
+  it("uses workout evidence for the soundtrack, giving PRs priority", () => {
+    const summary = computeWorkoutSummary(rows, [done("squat", 1)]);
+    const recovery = workoutStorySound({ summary, title: "Recovery day" });
+    expect(recovery).toMatchObject({ kind: "recovery", bpm: 80, revealAt: 750 });
+    expect(workoutStorySound({ summary, title: "Strength" })).toMatchObject({ kind: "training", bpm: 120 });
+    expect(workoutStorySound({ summary, title: "Hypertrophy" })).toMatchObject({ kind: "training", bpm: 132 });
+    expect(workoutStorySound({
+      summary, title: "Recovery", record: { title: "Squat", detail: "PR", exceptional: true },
+    })).toMatchObject({ kind: "pr", bpm: 144, revealAt: 417 });
+    expect(workoutStorySound({ summary, volumeRecord: "500 kg" }).kind).toBe("pr");
   });
 });
