@@ -1071,7 +1071,7 @@ describe("the bright look: one house style, bright and true, real people, never 
 
   it("uses the coach's existing anime reference and keeps the house style in the prompt", () => {
     expect(server).toContain("settings.daily_visuals_refs?.anime");
-    const concept = { style: "medium_candid", visual: "a coach and athlete at a bench", typography: "", message: "pause with control" };
+    const concept = { style: "medium_candid" as const, visual: "a coach and athlete at a bench", typography: "", message: "pause with control" };
     expect(picturePrompt(concept, { reference: true })).toContain(STYLE_REFERENCE);
     expect(picturePrompt(concept)).toContain(FILM_LOOK);
     expect(picturePrompt(concept)).not.toContain(STYLE_REFERENCE);

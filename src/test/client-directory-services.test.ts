@@ -45,7 +45,7 @@ const packageOf = (slug: string, name: string, cents = 9900) => ({
   package: { slug, name, kind: "subscription", features: [], included_calls: 0, price_cents: cents },
 });
 
-function directoryFacts(value: OrganizationFacts, extra: Partial<NonNullable<Parameters<typeof applyDirectoryServices>[1]>> = {}) {
+function directoryFacts(value: OrganizationFacts, extra: Partial<Parameters<typeof applyDirectoryServices>[1]> = {}): Parameters<typeof applyDirectoryServices>[1] {
   return {
     ...classifyServices(value), assignments: [], revision: null, billing: { state: "none", label: "Nothing billed" }, label: "Nutrition Coaching",
     client: {} as Parameters<typeof applyDirectoryServices>[1]["client"],
