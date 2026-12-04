@@ -268,9 +268,36 @@ export function startRecordedLoop(c: Ctx, buf: AudioBuffer, track: RecordedTrack
   }
 }
 
-export function stopRecordedLoop({ src, gain }: Pick<RecordedLoop, "src" | "gain">) {
-  try { src.stop(); } catch { /* already stopped */ }
+function disconnectRecordedLoop({ src, gain }: Pick<RecordedLoop, "src" | "gain">) {
   try { src.disconnect(); gain.disconnect(); } catch { /* detached */ }
+}
+
+export function stopRecordedLoop(loop: Pick<RecordedLoop, "src" | "gain">) {
+  const { src } = loop;
+  try { src.stop(); } catch { /* already stopped */ }
+  disconnectRecordedLoop(loop);
+}
+
+/** Release a playing loop on the audio clock, even if the app's JS is paused. */
+export function releaseRecordedLoop(loop: RecordedLoop) {
+  const { c, src, gain, startedAt } = loop;
+  const now = c.currentTime;
+  if (c.state !== "running" || now <= startedAt) {
+    stopRecordedLoop(loop);
+    return;
+  }
+  const end = now + 0.012;
+  try {
+    const level = gain.gain;
+    const current = level.value;
+    level.cancelScheduledValues(now);
+    level.setValueAtTime(current, now);
+    level.linearRampToValueAtTime(0, end);
+    src.onended = () => disconnectRecordedLoop(loop);
+    src.stop(end);
+  } catch {
+    stopRecordedLoop(loop);
+  }
 }
 
 function begin(c: Ctx, buf: AudioBuffer) {

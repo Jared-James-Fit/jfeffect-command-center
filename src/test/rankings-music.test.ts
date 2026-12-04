@@ -12,10 +12,13 @@ type FakeSource = {
   loopEnd: number;
   started: [number, number] | null;
   stopped: boolean;
+  stopTime?: number;
+  disconnected: boolean;
+  onended?: () => void;
   connect: (n: unknown) => unknown;
   disconnect: () => void;
   start: (when: number, offset: number) => void;
-  stop: () => void;
+  stop: (when?: number) => void;
 };
 function fakeContext(state: "running" | "suspended" = "running") {
   const listeners = new Set<() => void>();
@@ -41,13 +44,15 @@ function fakeContext(state: "running" | "suspended" = "running") {
         loopEnd: 0,
         started: null,
         stopped: false,
+        disconnected: false,
         connect: (n) => n,
-        disconnect() {},
+        disconnect() { this.disconnected = true; },
         start(when, offset) {
           this.started = [when, offset];
         },
-        stop() {
+        stop(when) {
           this.stopped = true;
+          this.stopTime = when;
         },
       };
       sources.push(s);
@@ -84,13 +89,23 @@ function fakeContext(state: "running" | "suspended" = "running") {
 }
 
 let ctx = fakeContext();
+let foreground = true;
+const foregroundListeners = new Set<(active: boolean) => void>();
+function setForeground(active: boolean) {
+  foreground = active;
+  foregroundListeners.forEach((listener) => listener(active));
+}
 const wake = vi.fn();
 vi.mock("@/lib/app-sounds", () => ({
   appAudioContext: () => ctx.c,
-  appAudioForeground: () => true,
+  appAudioForeground: () => foreground,
   appSoundsEnabled: () => true,
   appSoundVolume: () => 0.8,
   appSoundBus: () => ctx.c.destination,
+  subscribeAppAudioForeground: (listener: (active: boolean) => void) => {
+    foregroundListeners.add(listener);
+    return () => foregroundListeners.delete(listener);
+  },
   wakeAppAudio: () => wake(),
 }));
 vi.mock("@/assets/music/main-event.m4a?url", () => ({ default: "/assets/main-event.m4a" }));
@@ -108,6 +123,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   resetRankingsMusicForTests();
   ctx = fakeContext();
+  foreground = true;
+  foregroundListeners.clear();
   wake.mockClear();
   fetches = 0;
   vi.stubGlobal("fetch", async () => {
@@ -326,6 +343,50 @@ describe("Crew workout soundtracks", () => {
     ctx.c.fire();
     expect(ctx.sources).toHaveLength(0);
     expect(ctx.c.listenerCount()).toBe(0);
+  });
+
+  it("fades to silence before disconnecting a playing Crew track on app exit", async () => {
+    const { createCrewTrack } = await import("@/lib/crew-workout-track");
+    const player = createCrewTrack(0);
+    try {
+      player.play();
+      await flush();
+      const [source] = ctx.sources;
+      ctx.c.currentTime = source.started![0] + 3;
+      setForeground(false);
+      expect(backgroundMusicHeld()).toBe(false);
+      expect(source.stopTime).toBeGreaterThan(ctx.c.currentTime);
+      expect(ctx.gains[0].gain.events.at(-1)).toEqual(["ramp", 0, source.stopTime]);
+      expect(source.disconnected).toBe(false);
+      source.onended?.();
+      expect(source.disconnected).toBe(true);
+      player.play();
+      await flush();
+      expect(ctx.sources).toHaveLength(1);
+
+      setForeground(true);
+      player.play();
+      await flush();
+      expect(ctx.sources[1].started?.[0]).toBeGreaterThan(source.stopTime!);
+      expect(ctx.sources[1].started?.[1]).toBeCloseTo(loopPosition(source.started![1], 3), 8);
+    } finally {
+      player.pause();
+    }
+  });
+
+  it("drops a waiting soundtrack on app exit even when audio unlocks later", async () => {
+    const { createCrewTrack } = await import("@/lib/crew-workout-track");
+    ctx = fakeContext("suspended");
+    const player = createCrewTrack(0);
+    player.play();
+    await flush();
+    expect(ctx.c.listenerCount()).toBe(1);
+    setForeground(false);
+    setForeground(true);
+    ctx.c.state = "running";
+    ctx.c.fire();
+    expect(ctx.c.listenerCount()).toBe(0);
+    expect(ctx.sources).toHaveLength(0);
   });
 });
 

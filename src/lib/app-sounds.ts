@@ -295,6 +295,9 @@ function disconnectTransientVoice(voice: GainNode) {
 }
 
 let wasForeground = appAudioForeground();
+const OUTPUT_FADE_OUT_SECONDS = 0.008;
+// Leave enough render time for the output fade and Web Audio's queued frames.
+const OUTPUT_DRAIN_MS = 32;
 function syncAudioVisibility() {
   const foreground = appAudioForeground();
   if (foreground === wasForeground) return;
@@ -310,16 +313,25 @@ function syncAudioVisibility() {
     const now = master.c.currentTime;
     const gain = master.output.gain;
     try {
+      const current = gain.value;
       gain.cancelScheduledValues(now);
-      gain.setValueAtTime(foreground ? 0 : gain.value, now);
+      gain.setValueAtTime(foreground ? 0 : current, now);
       // Ramp at the final output so even the limiter's tail leaves without a click.
-      gain.linearRampToValueAtTime(foreground ? 1 : 0, now + (foreground ? 0.025 : 0.008));
+      gain.linearRampToValueAtTime(foreground ? 1 : 0, now + (foreground ? 0.025 : OUTPUT_FADE_OUT_SECONDS));
     } catch {
       gain.value = foreground ? 1 : 0;
     }
   }
   if (foreground && ctx) void ctx.resume().catch(() => {});
   foregroundListeners.forEach((listener) => listener(foreground));
+  if (!foreground && ctx?.state === "running") {
+    const leaving = visibilityVersion;
+    const context = ctx;
+    window.setTimeout(() => {
+      if (leaving !== visibilityVersion || appAudioForeground() || context.state !== "running") return;
+      void context.suspend().catch(() => {});
+    }, OUTPUT_DRAIN_MS);
+  }
 }
 
 function installUnlock() {
