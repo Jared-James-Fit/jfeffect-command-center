@@ -30,6 +30,10 @@ export function normalizeLeagueRow(r: any): PerformanceLeagueRow {
     improvement_points: n(r.improvement_points),
     match_points: n(r.match_points),
     community_points: n(r.community_points),
+    water_points: n(r.water_points),
+    checkin_points: n(r.checkin_points),
+    ranked_population: nOrNull(r.ranked_population),
+    scoring_starts: r.scoring_starts ?? null,
     community_posts: n(r.community_posts),
     workouts_completed: n(r.workouts_completed),
     fully_logged: n(r.fully_logged),
@@ -53,7 +57,7 @@ export function normalizeLeagueRow(r: any): PerformanceLeagueRow {
  * One cache for Home's Rankings card, the Monthly board and its sheets, and
  * the key every bodyweight / workout / post save already refreshes.
  */
-export function usePerformanceLeague(view: "current" | "previous" = "current", audience: RankingsAudience = "community", enabled = true, freshOnOpen = false) {
+export function usePerformanceLeague(view: "current" | "previous" = "current", audience: RankingsAudience = "community", enabled = true, freshOnOpen = false, recap = false) {
   const viewerId = usePortalUserId() ?? null;
   // never someone blocked either way (their row leaves; everyone keeps the rank the database gave)
   const blockedQuery = useBlockedClientIds();
@@ -63,14 +67,19 @@ export function usePerformanceLeague(view: "current" | "previous" = "current", a
     enabled,
     refetchOnMount: freshOnOpen ? "always" : true,
     select: blocked?.length ? hideBlocked : undefined,
-    queryKey: ["athlete-rankings-monthly-view", view, viewerId, audience],
+    queryKey: ["athlete-rankings-monthly-view", view, viewerId, audience, ...(recap ? ["recap"] : [])],
     staleTime: 60_000,
     queryFn: async () => {
-      const { data, error } = await (supabase as any).rpc("get_performance_league", {
+      const db = supabase as any;
+      const args = {
         _month: view === "previous" ? previousLeagueMonth() : null,
         _audience: audience,
         ...(viewerId ? { _as_user: viewerId } : {}),
-      });
+      };
+      const first = await db.rpc("get_performance_league_v2", { ...args, _recap: recap });
+      const { data, error } = first.error?.code === "PGRST202" || first.error?.code === "42883"
+        ? await db.rpc("get_performance_league", args)
+        : first;
       if (error) throw error;
       return ((data ?? []) as any[]).map(normalizeLeagueRow);
     },

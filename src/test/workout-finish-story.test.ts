@@ -1,3 +1,5 @@
+import { opportunityImpact } from "@/lib/workouts/recap-league";
+import type { LeagueRow } from "@/lib/league-boost";
 import { recapHighlightCues, recapIntroCues, recapOutroCues } from "@/lib/recap-story-cues";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { computeWorkoutSummary, type SummaryResult } from "@/lib/workout-summary";
@@ -217,5 +219,39 @@ describe("workout story gesture and soundtrack", () => {
     expect(workoutStoryCues({ ...base, id: "opening" }, 700)).toEqual(recapIntroCues(5, 700));
     expect(workoutStoryCues({ ...base, id: "record", cue: "fanfare" }, 1100)).toEqual(recapHighlightCues());
     expect(workoutStoryCues({ ...base, id: "finish" }, 0)).toEqual(recapOutroCues());
+  });
+});
+
+describe("competitive recap evidence", () => {
+  it("puts a confirmed outside-the-gym hook before its payoff and keeps time windows separate", () => {
+    const summary = computeWorkoutSummary(rows, [done("squat", 1)]);
+    const slides = finishSlides({
+      summary,
+      leagueActivity: {
+        month: "2027-01-01",
+        current: true,
+        previousKnown: true,
+        opportunities: null,
+        sources: {
+          workout_completed: { workout: 10, other_today: null, since_previous: 10, this_week: 30 },
+          water_logged: { workout: null, other_today: 5, since_previous: 10, this_week: 15 },
+          weekly_checkin: { workout: null, other_today: null, since_previous: 15, this_week: 15 },
+        },
+      },
+    });
+    expect(slides[0].title).toBe("Your work outside the gym counted");
+    expect(slides[1]).toMatchObject({ id: "habits", label: "Other points today", value: "+5" });
+    expect(slides.find((slide) => slide.id === "league")?.value).toBe("+10");
+  });
+
+  it("treats a projected tie as matching the points, with the current leader still first", () => {
+    const base = { qualified: true } as LeagueRow;
+    const board = [
+      { ...base, client_id: "rival", rank: 1, total_points: 25 },
+      { ...base, client_id: "me", is_me: true, rank: 2, total_points: 20 },
+    ];
+    const water = { key: "water", points: 5, title: "", action: "" } as const;
+    expect(opportunityImpact(board, board[1], water)).toBe("Would match #1 on points. They reached that total first.");
+    expect(opportunityImpact(board, board[1], { ...water, points: 10 })).toContain("if their score stays the same");
   });
 });

@@ -2,7 +2,7 @@ import { appSoundsEnabled, wakeAppAudio } from "@/lib/app-sounds";
 import { NewAchievementReveal } from "@/components/portal/new-achievement-reveal";
 import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { importWithRetry } from "@/lib/chunk-import";
-import type { LeagueBefore, WorkoutFinishStory as FinishStory } from "@/components/workout-day/workout-finish-story";
+import type { WorkoutFinishStory as FinishStory } from "@/components/workout-day/workout-finish-story";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,8 @@ import { toast } from "sonner";
 import { StudioShell } from "@/components/community/studio-chunks";
 import { explainWorkoutScore, type WorkoutSummary } from "@/lib/workout-summary";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import type { LeagueBefore } from "@/lib/workouts/recap-league";
+import type { StrengthRow } from "@/lib/strength-board";
 import type { PlanCheck } from "@/lib/workouts/plan-vs-actual";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
@@ -33,6 +35,7 @@ import { useWorkoutFilm, type WorkoutFilm } from "@/lib/workout-film-client";
 import { completionMessage, completionStats, recordsLine, recordsText, ringDash, type RecordsLine } from "@/lib/workouts/completion-screen";
 import { useCompletionPreview, usePublicSessionTitle } from "@/lib/community.queries";
 import { SoundToggleButton } from "@/components/sound-toggle";
+import { recordWorkoutRecap } from "@/lib/app-pulse/telemetry";
 import { feedback } from "@/lib/feedback";
 
 // The share studio (camera, cards, upload) is only fetched the first time
@@ -96,11 +99,16 @@ type Props = {
   storyOpen?: boolean;
   onStoryChange?: (open: boolean) => void;
   leagueBefore?: LeagueBefore | null;
+  strengthBefore?: { audience: LeagueBefore["audience"]; rows: StrengthRow[] } | null;
+  recapClientId?: string | null;
+  freshRecap?: boolean;
+  recovery?: boolean;
+  discovery?: { title: string; value: string; detail: string } | null;
   offline?: boolean;
   onAskCleo?: () => void;
 };
 
-export function WorkoutSubmissionSummary({ open: recapOpen, onOpenChange, summary, workoutTitle, durationMin, workoutDate, sessionRating, sessionRpe, pain, prs, records, points, athleteName, displayUnit = "lb", setUnit, cardio, onLogCardio, completionId, dayId, onClose, onEdit, celebrate = false, storyViewer, storyOpen = false, onStoryChange, leagueBefore, offline, onAskCleo }: Props) {
+export function WorkoutSubmissionSummary({ open: recapOpen, onOpenChange, summary, workoutTitle, durationMin, workoutDate, sessionRating, sessionRpe, pain, prs, records, points, athleteName, displayUnit = "lb", setUnit, cardio, onLogCardio, completionId, dayId, onClose, onEdit, celebrate = false, storyViewer, storyOpen = false, onStoryChange, leagueBefore, strengthBefore, recapClientId, freshRecap, recovery, discovery, offline, onAskCleo }: Props) {
   const open = recapOpen && !storyOpen;
   const showingStory = recapOpen && storyOpen && !!storyViewer;
   const [Story, setStory] = useState<ComponentType<React.ComponentProps<typeof FinishStory>> | null>(null);
@@ -127,6 +135,7 @@ export function WorkoutSubmissionSummary({ open: recapOpen, onOpenChange, summar
   const [displayScore, setDisplayScore] = useState(0);
   const [sharing, setSharing] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [crewPosts, setCrewPosts] = useState(0);
   const [shareMounted, setShareMounted] = useState(false);
   const [shareRecapLook, setShareRecapLook] = useState(false);
   // fetched while this build is still the live one (a session can outlast a publish), so Share opens
@@ -332,8 +341,20 @@ export function WorkoutSubmissionSummary({ open: recapOpen, onOpenChange, summar
     setShareMounted(true);
     setShareOpen(true);
   };
-  const highlight = showingStory ? storyRecords()[0] : undefined;
-  const trend = useMemo(() => showingStory && shareStats ? progressVsLast(shareStats, displayUnit) : null, [showingStory, shareStats, displayUnit]);
+  const highlights = showingStory ? storyRecords() : [];
+  const highlight = highlights.find((entry) => entry.tier === "atpr" && entry.title === lead?.exercise_name)
+    ?? highlights.find((entry) => entry.tier === "atpr" && entry.title !== "Workout Tonnage")
+    ?? highlights.find((entry) => entry.tier === "program_pr")
+    ?? highlights[0];
+  const trend = useMemo(() => {
+    const previous = shareStats?.prev;
+    if (!showingStory || recovery || !shareStats || !previous || previous.working_sets !== shareStats.working_sets ||
+        !previous.top_lift || previous.top_lift.exercise_name !== shareStats.top_lift?.exercise_name ||
+        previous.top_lift.reps !== shareStats.top_lift?.reps) return null;
+    const change = progressVsLast(shareStats, displayUnit);
+    if (!change) return null;
+    return { ...change, sub: `${change.sub} across a comparable logged session.` };
+  }, [showingStory, recovery, shareStats, displayUnit]);
   const storyRecord = useMemo(() => highlight ? {
     title: highlight.title,
     value: highlight.detail || undefined,
@@ -355,6 +376,15 @@ export function WorkoutSubmissionSummary({ open: recapOpen, onOpenChange, summar
       viewer={storyViewer}
       league={!!completionId}
       leagueBefore={leagueBefore}
+      strengthBefore={strengthBefore}
+      completionId={completionId}
+      clientId={recapClientId}
+      completionDate={shareStats?.completed_at ?? (typeof workoutDate === "string" ? workoutDate : undefined)}
+      fresh={freshRecap}
+      sharing={shareOpen}
+      shared={crewPosts}
+      recovery={recovery}
+      discovery={discovery}
       summary={summary}
       title={workoutTitle}
       athlete={athleteName}
@@ -370,7 +400,6 @@ export function WorkoutSubmissionSummary({ open: recapOpen, onOpenChange, summar
       onShare={() => {
         if (completionId) {
           openStudio("", true);
-          onStoryChange?.(false);
         } else {
           onStoryChange?.(false);
           void shareWorkout();
@@ -592,6 +621,10 @@ export function WorkoutSubmissionSummary({ open: recapOpen, onOpenChange, summar
           unit={displayUnit}
           draftCaption={draftCaption}
           initialRecapLook={shareRecapLook}
+          onCrewPosted={() => {
+            recordWorkoutRecap("crew_shared");
+            setCrewPosts((n) => n + 1);
+          }}
         />
       </StudioShell>
     )}

@@ -7,7 +7,7 @@
 import { LEAGUE_RECORD_CAP, LEAGUE_RECORDS_START, formatLeaguePoints } from "@/lib/league-points";
 import { leagueToday, type LeagueRow } from "@/lib/league-boost";
 
-export type PointSourceKey = "workouts" | "logging" | "bodyweight" | "records" | "community" | "boost";
+export type PointSourceKey = "workouts" | "logging" | "bodyweight" | "water" | "checkin" | "records" | "community" | "boost";
 
 /**
  * Fixed order = fixed color (categorical slots 1–6, validated light + dark).
@@ -17,13 +17,15 @@ export const POINT_SOURCES: { key: PointSourceKey; label: string; color: string 
   { key: "workouts", label: "Workouts", color: "bg-[#2a78d6] dark:bg-[#3987e5]" },
   { key: "logging", label: "Fully logged", color: "bg-[#eb6834] dark:bg-[#d95926]" },
   { key: "bodyweight", label: "Bodyweight", color: "bg-[#1baf7a] dark:bg-[#199e70]" },
+  { key: "water", label: "Water log", color: "bg-[#389db8] dark:bg-[#36a7ba]" },
+  { key: "checkin", label: "Weekly check-in", color: "bg-[#8260cc] dark:bg-[#997be6]" },
   { key: "records", label: "Records", color: "bg-[#eda100] dark:bg-[#c98500]" },
   { key: "community", label: "Community", color: "bg-[#e87ba4] dark:bg-[#d55181]" },
   { key: "boost", label: "Boost", color: "bg-[#008300] dark:bg-[#008300]" },
 ];
 
 type Row = Pick<LeagueRow, "workout_points" | "logging_points" | "bodyweight_points" | "improvement_points" | "match_points"> &
-  Partial<Pick<LeagueRow, "community_points">>;
+  Partial<Pick<LeagueRow, "community_points" | "water_points" | "checkin_points">>;
 
 export function pointsBySource(r: Row): Record<PointSourceKey, number> {
   const n = (v: unknown) => Math.max(0, Number(v ?? 0) || 0);
@@ -31,6 +33,8 @@ export function pointsBySource(r: Row): Record<PointSourceKey, number> {
     workouts: n(r.workout_points),
     logging: n(r.logging_points),
     bodyweight: n(r.bodyweight_points),
+    water: n(r.water_points),
+    checkin: n(r.checkin_points),
     records: n(r.improvement_points),
     community: n(r.community_points),
     boost: n(r.match_points),
@@ -52,7 +56,7 @@ export type CoachTip = { key: string; title: string; detail: string; upTo: numbe
 
 type MeRow = Row &
   Pick<LeagueRow, "workouts_completed" | "fully_logged" | "boost_status" | "needed_workouts" | "projected_total" | "total_points" | "month_start" | "month_closed" | "is_final_week"> &
-  Partial<Pick<LeagueRow, "community_posts" | "open_workouts" | "adherence_pct">>;
+  Partial<Pick<LeagueRow, "community_posts" | "open_workouts" | "adherence_pct" | "scoring_starts">>;
 
 /** Day of month (1-based), days in month and days left (incl. today) in the league timezone. */
 function monthClock(today: string) {
@@ -92,15 +96,15 @@ export function coachFocus(me: MeRow, now = new Date(), max = 2): CoachTip[] {
     });
   }
 
-  // Bodyweight: +5 a day, once a day.
-  const bwDays = Math.round(p.bodyweight / 5);
+  const bodyweightRate = me.scoring_starts && me.month_start >= me.scoring_starts ? 10 : 5;
+  const bwDays = Math.round(p.bodyweight / bodyweightRate);
   const bwRate = Math.min(1, bwDays / day);
   if (bwRate < 0.85) {
-    const upTo = 5 * daysLeft;
+    const upTo = bodyweightRate * daysLeft;
     tips.push({
       key: "bodyweight",
-      title: "Weigh in every morning",
-      detail: `+5 a day, takes 10 seconds. You've logged ${bwDays} of ${s(day, "day")} so far. Daily from here is worth up to ${pts(upTo)}.`,
+      title: "Log your usual weigh-in",
+      detail: `+${bodyweightRate} a day. You've logged ${bwDays} of ${s(day, "day")} so far. Daily from here is worth up to ${pts(upTo)}.`,
       upTo,
       score: upTo * (1 - bwRate),
     });

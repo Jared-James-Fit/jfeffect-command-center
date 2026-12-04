@@ -296,11 +296,13 @@ export function MessengerCheckinRequestCard({
   taskType,
   role,
   clientId,
+  onSubmitted,
 }: {
   submissionId: string;
   taskType: MessengerCheckinTaskType;
   role: Role;
   clientId: string;
+  onSubmitted?: () => void;
 }) {
   const get = useServerFn(getMessengerCheckin);
   const { data, isLoading } = useQuery({
@@ -379,6 +381,7 @@ export function MessengerCheckinRequestCard({
           taskType={taskType}
           clientId={clientId}
           initialAnswers={(data?.answers ?? {}) as Record<string, any>}
+          onSubmitted={onSubmitted}
         />
       )}
     </>
@@ -422,19 +425,21 @@ function AdminCompletedCheckinSheet({
   );
 }
 
-function CheckinWizard({
+export function CheckinWizard({
   open,
   onOpenChange,
   submissionId,
   taskType,
   clientId,
   initialAnswers,
+  onSubmitted,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   submissionId: string;
   taskType: MessengerCheckinTaskType;
   clientId: string;
+  onSubmitted?: () => void;
   initialAnswers: Record<string, any>;
 }) {
   const qc = useQueryClient();
@@ -541,6 +546,9 @@ function CheckinWizard({
       void qc.invalidateQueries({ queryKey: ["messenger-checkin", submissionId] });
       void qc.invalidateQueries({ queryKey: ["messages", clientId, "client"] });
       void qc.invalidateQueries({ queryKey: ["action-centre", clientId] });
+      void qc.invalidateQueries({ queryKey: ["athlete-rankings-monthly-view"] });
+      void qc.invalidateQueries({ queryKey: ["workout-recap-league"] });
+      onSubmitted?.();
       void analyze({ data: { submissionId } }).catch(() => {});
     } catch (e: any) {
       toast.error(e?.message ?? "Couldn't send — check your connection and try again.");

@@ -217,7 +217,8 @@ import {
 import { SetTimerInput } from "@/components/workout-day/set-timer-input";
 import { WorkoutSubmissionSummary } from "@/components/workout-submission-summary";
 import { computeWorkoutSummary, type WorkoutSummary } from "@/lib/workout-summary";
-import { collectSessionPRs } from "@/lib/workout-takeaways";
+import type { StrengthRow } from "@/lib/strength-board";
+import { collectSessionPRs, recapTrainingDiscovery } from "@/lib/workout-takeaways";
 import { useWorkoutPoints, useWorkoutRecords } from "@/lib/training-records";
 import { WorkoutRecordsContext, useSetRecord } from "@/components/records/training-records";
 import { cardioStatus } from "@/lib/cardio-plan";
@@ -1985,6 +1986,7 @@ function WorkoutDay({
   const [finishStoryOpen, setFinishStoryOpen] = useState(false);
   const [finishOffline, setFinishOffline] = useState(false);
   const leagueBefore = useRef<LeagueBefore | null>(null);
+  const strengthBefore = useRef<{ audience: LeagueBefore["audience"]; rows: StrengthRow[] } | null>(null);
   const [lastSummary, setLastSummary] = useState<WorkoutSummary | null>(null);
   const [lastSessionRating, setLastSessionRating] = useState<number | null>(null);
   // Snapshot the authoritative local session clock at finish. The completion
@@ -2023,6 +2025,10 @@ function WorkoutDay({
     return `${done.length}:${done.reduce((m, r) => (String(r.updated_at ?? r.completed_at) > m ? String(r.updated_at ?? r.completed_at) : m), "")}:${done.reduce((sum, r) => sum + (Number(r.normalized_kg) || 0) * (Number(r.actual_reps) || 0), 0).toFixed(1)}`;
   }, [results]);
   const isClientWorkout = adapter?.kind !== "member" && !!client?.id;
+  const recapRecovery = /\b(deload|recovery|taper|rehab)\b/i.test([day?.title, day?.focus, week?.label, week?.phase, block?.name, block?.training_focus].filter(Boolean).join(" "));
+  const recapDiscovery = useMemo(() => summaryOpen && !recapRecovery
+    ? recapTrainingDiscovery((results as Parameters<typeof recapTrainingDiscovery>[0]), previousLiftByRow, week?.phase)
+    : null, [summaryOpen, recapRecovery, results, previousLiftByRow, week?.phase]);
   // Edit workout (the Workouts card's ⋯, the recap's pencil): the finished
   // card says it's being edited, with Done, until they leave.
   const [editingFinished, setEditingFinished] = useState(search.edit === 1);
@@ -2185,12 +2191,15 @@ function WorkoutDay({
   // Capture the same finish intent before the review request can be interrupted.
   function prepareFinishWorkout(completionMethod: "manual" | "automatic", requireSavedReview = false) {
     if (!client?.id || completion?.completed_at) return null;
-    const audience = readStoredAudience(portalUserId) ?? DEFAULT_AUDIENCE;
+    const audience = readStoredAudience(portalUserId) ?? (client?.service_tier === "self_serve" ? "community" : DEFAULT_AUDIENCE);
     const standings = qc.getQueryState<PerformanceLeagueRow[]>(["athlete-rankings-monthly-view", "current", portalUserId ?? null, audience]);
     const myStanding = standings?.data?.find((row) => row.is_me);
     const month = leagueToday();
     leagueBefore.current = myStanding && standings && leagueToday(new Date(standings.dataUpdatedAt)).slice(0, 7) === month.slice(0, 7)
-      ? { audience, month: month.slice(0, 7), rank: myStanding.rank, fetchedAt: standings.dataUpdatedAt }
+      ? { audience, month: month.slice(0, 7), rank: myStanding.rank, fetchedAt: standings.dataUpdatedAt, rows: standings.data }
+      : null;
+    const hall = qc.getQueryState<StrengthRow[]>(["strength-board", "all", portalUserId ?? null, audience]);
+    strengthBefore.current = hall?.data && Date.now() - hall.dataUpdatedAt <= 30 * 60_000 ? { audience, rows: hall.data }
       : null;
 
     const displayUnit: "kg" | "lb" =
@@ -3328,6 +3337,11 @@ function WorkoutDay({
           onStoryChange={setFinishStoryOpen}
           storyViewer={recapViewer}
           leagueBefore={leagueBefore.current}
+          strengthBefore={strengthBefore.current}
+          recapClientId={isClientWorkout ? client?.id : null}
+          freshRecap={recapFromSubmitRef.current}
+          recovery={recapRecovery}
+          discovery={recapFromSubmitRef.current ? recapDiscovery : null}
           offline={finishOffline && !completion?.completed_at}
           onAskCleo={adminSurface && cleoAllowed ? () => {
             const detail = lastSummary.plan?.lines.map((line) => `${line.name}: ${line.text}`).join("\n");

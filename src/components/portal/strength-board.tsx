@@ -58,12 +58,14 @@ function useHideBlocked<R extends { client_id?: string | null; key?: string }>()
 }
 
 /** `audience`: Community (everyone, the Hall as it has always been) or JF Effect Athletes (active coaching clients; ranks and counts among them). */
-export function useStrengthBoard(audience: RankingsAudience = "community") {
+export function useStrengthBoard(audience: RankingsAudience = "community", enabled = true, freshOnOpen = false) {
   const viewerId = usePortalUserId() ?? null;
   const hideBlocked = useHideBlocked<ReturnType<typeof normalizeAllRow>>();
   return useQuery({
     select: hideBlocked,
     queryKey: ["strength-board", "all", viewerId, audience],
+    enabled,
+    refetchOnMount: freshOnOpen ? "always" : true,
     staleTime: 5 * 60_000,
     queryFn: async () => {
       const { data, error } = await db.rpc("get_strength_board_all", { ...(viewerId ? { _as_user: viewerId } : {}), _audience: audience });
@@ -544,7 +546,7 @@ function KingTile({ label, row, value, loading, className }: {
 
 // ── The board ──────────────────────────────────────────────────────────────
 
-type BoardStart = { initialSource?: BoardSource; initialMode?: BoardMode; initialLift?: BoardLift; initialDivision?: Division; initialCareer?: string | null };
+type BoardStart = { audience?: RankingsAudience; initialSource?: BoardSource; initialMode?: BoardMode; initialLift?: BoardLift; initialDivision?: Division; initialCareer?: string | null };
 
 /**
  * The Hall of Strength in a bottom sheet, with ONE Back. The sheet's own Back
@@ -570,15 +572,15 @@ export function HallOfStrengthSheet({ open, onOpenChange, contentClassName, care
 }
 
 /** The full Hall of Strength: All-time (training + meets, everyone ever coached) and Competition (sanctioned meets). */
-export function HallOfStrength({ initialSource = "all", initialMode = "p4p", initialLift = "total", initialDivision = "male", initialCareer = null, career: controlledCareer, onCareerChange }: BoardStart & {
+export function HallOfStrength({ audience = "community", initialSource = "all", initialMode = "p4p", initialLift = "total", initialDivision = "male", initialCareer = null, career: controlledCareer, onCareerChange }: BoardStart & {
   /** Controlled by HallOfStrengthSheet, so its Back can leave a career. Alone, the board keeps its own. */
   career?: string | null; onCareerChange?: (id: string | null) => void;
 }) {
   const { unit, setUnit } = useWeightUnit();
   const isStaff = useIsStaff();
-  const allTime = useStrengthBoard();
-  const meets = useMeetBoard();
-  const roster = useStrengthRoster();
+  const allTime = useStrengthBoard(audience);
+  const meets = useMeetBoard(audience);
+  const roster = useStrengthRoster(audience);
   const [source, setSource] = useState<BoardSource>(initialSource);
   const [mode, setMode] = useState<BoardMode>(initialMode);
   const [lift, setLift] = useState<BoardLift>(initialLift);

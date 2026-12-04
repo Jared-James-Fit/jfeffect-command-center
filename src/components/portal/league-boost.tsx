@@ -100,6 +100,8 @@ export function MonthBreakdown({ me }: { me: LeagueRow }) {
     [`Workouts · ${me.workouts_completed}`, me.workout_points],
     [`Fully logged · ${me.fully_logged}`, me.logging_points],
     ["Bodyweight logs", me.bodyweight_points],
+    ...(me.water_points ? [["Water logs", me.water_points] as [string, number]] : []),
+    ...(me.checkin_points ? [["Weekly check-ins", me.checkin_points] as [string, number]] : []),
     me.month_start < LEAGUE_RECORDS_START
       ? ["Beat your best", me.improvement_points]
       : [recordLabel(me), me.improvement_points],

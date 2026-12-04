@@ -4,6 +4,8 @@
  * source of truth); this module only decides what to say about them.
  */
 
+import { businessTimeZoneAt } from "@/lib/billing-schedule";
+
 export const LEAGUE_TZ = "America/Winnipeg";
 export const BOOST_ONE_LINER = "Hit 90%+ of your workouts → Match the highest Workout Points 🔥";
 
@@ -48,11 +50,15 @@ export type LeagueRow = {
   /** Scoring Community posts this month (max 2 a week) and their points. */
   community_posts?: number;
   community_points?: number;
+  water_points?: number;
+  checkin_points?: number;
+  ranked_population?: number | null;
+  scoring_starts?: string | null;
 };
 
 /** Today's date (YYYY-MM-DD) in the league timezone. */
 export function leagueToday(now = new Date()): string {
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: LEAGUE_TZ, year: "numeric", month: "2-digit", day: "2-digit" })
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: businessTimeZoneAt(now), year: "numeric", month: "2-digit", day: "2-digit" })
     .formatToParts(now);
   const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
   return `${get("year")}-${get("month")}-${get("day")}`;
@@ -133,7 +139,7 @@ export function threatCount(rows: LeagueRow[], me: LeagueRow | undefined): numbe
 export function projectedRank(rows: LeagueRow[], me: LeagueRow | undefined): number | null {
   if (!me || !me.qualified || !canStillMove(me)) return null;
   const mine = me.projected_total as number;
-  return 1 + rows.filter((r) => !r.is_me && r.qualified && r.total_points > mine).length;
+  return 1 + rows.filter((r) => !r.is_me && r.qualified && r.total_points >= mine).length;
 }
 
 /** Workouts the athlete must still do to reach 90% (target count). */
