@@ -1,5 +1,5 @@
 import type { DirectoryRow } from "@/lib/clients-directory.functions";
-import { buildEntitlements } from "@/lib/entitlements/entitlements";
+import { billingOf, buildEntitlements, type Entitlements } from "@/lib/entitlements/entitlements";
 import { SALE_COLUMNS, winnipegToday } from "@/lib/entitlements/entitlements.server";
 import {
   classifyServices,
@@ -8,6 +8,7 @@ import {
   type OrganizationFacts,
   type OrganizationSettings,
 } from "./client-service-organization";
+import { organizationEvents, type SettingsEvent } from "./client-service-settings.server";
 import type { HandlingStatus } from "@/lib/competition/handling";
 
 type Db = any;
@@ -49,7 +50,8 @@ export type DirectoryServiceClassification = ReturnType<typeof classifyServices>
   client: OrganizationClient;
   label: string;
   assignments: HandlingDirectoryItem[];
-  storageAvailable: boolean;
+  revision: string | null;
+  billing: Entitlements["billing"];
 };
 
 export async function readOrganizationRows<T>(make: () => any, order = "id"): Promise<T[]> {
@@ -114,7 +116,8 @@ export async function loadServiceOrganizations(
     handling,
     access,
     complimentary,
-    overrides,
+    settingsEvents,
+    priorOverrides,
     agreements,
     preps,
   ] = await Promise.all([
@@ -173,14 +176,15 @@ export async function loadServiceOrganizations(
         .in("client_id", p)
         .is("revoked_at", null),
     ),
+    batch<SettingsEvent>(clientIds, (p) => organizationEvents(db).in("client_id", p)),
     batch<Scoped<{ settings: OrganizationSettings }>>(
       clientIds,
       (p) =>
         db.from("client_service_organization").select("client_id, settings").in("client_id", p),
       "client_id",
     ).catch((error) => {
-      // Read-only detection works during rollout, before the override table is installed.
-      if (["42P01", "PGRST205"].includes(error?.code)) return null;
+      // Keep any overrides from deployments where the earlier migration was installed.
+      if (["42P01", "PGRST205"].includes(error?.code)) return [];
       throw error;
     }),
     batch<Scoped<{ status: string; exempt_kind: string | null }>>(
@@ -247,7 +251,8 @@ export async function loadServiceOrganizations(
   const handlingByClient = byClient(handling);
   const accessByClient = byClient(access);
   const compByClient = byClient(complimentary);
-  const overridesByClient = byClient(overrides ?? []);
+  const settingsByClient = byClient(settingsEvents);
+  const priorOverridesByClient = byClient(priorOverrides);
   const sessionClients = new Set(sessions.map((s) => s.client_id));
   for (const a of agreements)
     agreementByClient.set(
@@ -290,7 +295,11 @@ export async function loadServiceOrganizations(
         member,
         premium: !!member && premium.has(member.id),
       };
-      const classified = classifyServices(facts, overridesByClient.get(client.id)?.[0]?.settings);
+      const saved = settingsByClient.get(client.id)?.[0];
+      const classified = classifyServices(
+        facts,
+        saved?.details.settings ?? priorOverridesByClient.get(client.id)?.[0]?.settings,
+      );
       const ent = buildEntitlements({
         ...facts,
         futureSessions: Number(facts.bookedTraining),
@@ -311,7 +320,14 @@ export async function loadServiceOrganizations(
       const label = ent.serviceLabel;
       return [
         client.id,
-        { ...classified, client, label, assignments, storageAvailable: overrides !== null },
+        {
+          ...classified,
+          client,
+          label,
+          assignments,
+          revision: saved?.id ?? null,
+          billing: billingOf(facts.sales, ent.grants, today),
+        },
       ];
     }),
   );

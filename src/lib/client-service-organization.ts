@@ -288,6 +288,24 @@ export function applyServiceOverrides(detected: ServiceKey[], preferences: Organ
   return { services, primary };
 }
 
+/** A checkbox changes just one preference. Reversing the edit restores its original mode. */
+export function changeServiceSelection(
+  detected: ServiceKey[],
+  saved: OrganizationSettings,
+  draft: OrganizationSettings,
+  key: ServiceKey,
+  included: boolean,
+): OrganizationSettings {
+  const automatic = detected.includes(key);
+  const original = saved.overrides[key] ?? automatic;
+  const overrides = { ...draft.overrides };
+  const override =
+    included === original ? saved.overrides[key] : included === automatic ? undefined : included;
+  if (override === undefined) delete overrides[key];
+  else overrides[key] = override;
+  return { ...draft, overrides };
+}
+
 export function classifyServices(
   f: OrganizationFacts,
   preferences: OrganizationSettings = { overrides: {}, primary: null },

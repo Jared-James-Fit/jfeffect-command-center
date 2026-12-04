@@ -36,6 +36,7 @@ export type DirectoryNextAction = {
 export type DirectoryRow = {
   id: string;
   service_kind?: "nutrition";
+  directory_group?: "nutrition";
   program_expected?: boolean;
   handling?: HandlingDirectoryItem[];
   /** Primary directory classification, with the existing package or session label where applicable. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyDirectoryServices, organizeDirectoryServices, rowDirectoryFlags } from "@/lib/clients-directory-services";
-import { classifyServices, type OrganizationFacts, type OrganizationSale } from "@/lib/client-service-organization";
+import { changeServiceSelection, classifyServices, type OrganizationFacts, type OrganizationSale } from "@/lib/client-service-organization";
 import type { DirectoryRow } from "@/lib/clients-directory.functions";
 
 const now = "2026-12-04T12:00:00.000Z";
@@ -47,7 +47,7 @@ const packageOf = (slug: string, name: string, cents = 9900) => ({
 
 function directoryFacts(value: OrganizationFacts, extra: Partial<NonNullable<Parameters<typeof applyDirectoryServices>[1]>> = {}) {
   return {
-    ...classifyServices(value), assignments: [], storageAvailable: true, label: "Nutrition Coaching",
+    ...classifyServices(value), assignments: [], revision: null, billing: { state: "none", label: "Nothing billed" }, label: "Nutrition Coaching",
     client: {} as Parameters<typeof applyDirectoryServices>[1]["client"],
     ...extra,
   };
@@ -132,6 +132,17 @@ describe("service classification", () => {
       .toMatchObject({ free: true, services: ["handling"] });
   });
 
+  it("writes only changed checkbox preferences and restores automatic mode on reversal", () => {
+    const detected = ["online", "nutrition"] as const;
+    const keys = [...detected];
+    const saved = { primary: null, overrides: { personal_training: true, handling: false } };
+    const draft = changeServiceSelection(keys, saved, saved, "online", false);
+    expect(draft.overrides).toEqual({ personal_training: true, handling: false, online: false });
+    expect(changeServiceSelection(keys, saved, draft, "online", true)).toEqual(saved);
+    const excluded = changeServiceSelection(keys, saved, draft, "personal_training", false);
+    expect(excluded.overrides).toEqual({ handling: false, online: false });
+  });
+
   it("leaves actual obligations unchanged when an organization override is added, removed or reset", () => {
     const base = facts({ enrollment: packageOf("complete", "Complete Online Coaching") });
     const edited = classifyServices(base, { overrides: { online: false, handling: true }, primary: "handling" });
@@ -162,6 +173,21 @@ describe("combined directory filters", () => {
     expect(rowDirectoryFlags(applyDirectoryServices(rows[1], n))).toEqual(["no_nutrition", "payment_pending", "needs_review"]);
     expect(rowDirectoryFlags(applyDirectoryServices(rows[2], handling))).toEqual([]);
     expect(rowDirectoryFlags(applyDirectoryServices(rows[0], online))).not.toContain("no_cardio");
+  });
+
+  it("moves an edited classification between groups while keeping actual duties", () => {
+    const base = facts({ enrollment: packageOf("complete", "Complete Online Coaching") });
+    const changed = {
+      ...online,
+      ...classifyServices(base, { primary: null, overrides: { online: false } }),
+    };
+    const rowWithOverride = applyDirectoryServices(row("a"), changed);
+    expect(rowWithOverride.service_label).toBe("Nutrition");
+    expect(rowWithOverride.directory_group).toBe("nutrition");
+    expect(rowWithOverride.f_missing_program).toBe(true);
+    expect(organizeDirectoryServices([row("a")], new Map([["a", changed]]), {
+      ...opts, service: "online",
+    }).counts.all).toBe(0);
   });
 
   it("deduplicates the roster and counts before applying combined Any and All filters", () => {
