@@ -4,21 +4,27 @@ import { SERVICE_NAMES, type ServiceFilter } from "./client-service-organization
 import type { DirectoryServiceClassification } from "./client-service-organization.server";
 import type { HandlingStatus } from "./competition/handling";
 
-export function applyDirectoryServices(r: DirectoryRow, result: DirectoryServiceClassification): DirectoryRow {
-  const { organization: o, assignments } = result;
+export function directoryServiceLabel(result: DirectoryServiceClassification): string {
+  const { organization: o } = result;
   const primaryEdited = o.primary && (o.primary !== o.detected[0] || o.preferences.primary === o.primary);
-  let label = o.primary ? result.label : o.free ? "Free app" : o.membership;
+  let label = o.primary ? result.label : o.free ? "Free app" : o.detected.length ? "No service classifications" : o.membership;
   if (o.primary && (primaryEdited || o.primary === "handling" || o.primary === "competition_prep" ||
       (o.primary === "nutrition" && !result.package) || (o.primary === "personal_training" && !/personal training/i.test(label)))) {
     label = SERVICE_NAMES[o.primary];
   }
   if (o.primary && o.primary !== "handling" && o.services.includes("handling")) label += " + meet handling";
+  return label;
+}
 
+export function applyDirectoryServices(r: DirectoryRow, result: DirectoryServiceClassification): DirectoryRow {
+  const { organization: o, assignments } = result;
   const payment = result.paymentState;
   const row: DirectoryRow = {
     ...r,
-    service_label: label,
+    service_label: directoryServiceLabel(result),
     service_kind: result.nutritionOnly ? "nutrition" : undefined,
+    directory_group: o.services.includes("nutrition") && o.services.every((k) => k === "nutrition" || k === "handling")
+      && (result.nutritionOnly || Object.keys(o.preferences.overrides).length > 0) ? "nutrition" : undefined,
     program_expected: result.program,
     handling: assignments,
     f_needs_setup: r.f_needs_setup && !r.last_login_at && !["Account Created", "Active"].includes(r.account_status ?? ""),
@@ -128,8 +134,8 @@ export function organizeDirectoryServices(
   }
 
   sortDirectory(matching, options.sort);
-  const nutritionRows = options.separateNutrition ? matching.filter((r) => r.service_kind === "nutrition") : [];
-  const main = options.separateNutrition ? matching.filter((r) => r.service_kind !== "nutrition") : matching;
+  const nutritionRows = options.separateNutrition ? matching.filter((r) => r.directory_group === "nutrition") : [];
+  const main = options.separateNutrition ? matching.filter((r) => r.directory_group !== "nutrition") : matching;
   const offset = (options.page - 1) * options.size;
   return { rows: main.slice(offset, offset + options.size), total: main.length, counts, nutritionRows, handlingRows };
 }

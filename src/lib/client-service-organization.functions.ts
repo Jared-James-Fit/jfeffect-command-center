@@ -18,9 +18,21 @@ export const getServiceOrganizationFn = createServerFn({ method: "POST" })
     const { db, viewOnly } = await readClientFor(context);
     if (!viewOnly) await assertStaffReachesClient(context.supabase, context.userId, data.clientId);
     const { loadServiceOrganizations } = await import("./client-service-organization.server");
-    const record = (await loadServiceOrganizations(db, [data.clientId])).get(data.clientId);
+    const { serviceOrganizationPermission } = await import("./client-service-settings.server");
+    const [records, permission] = await Promise.all([
+      loadServiceOrganizations(db, [data.clientId]),
+      viewOnly
+        ? { editable: false, canManageMembership: false }
+        : serviceOrganizationPermission(context, data.clientId),
+    ]);
+    const record = records.get(data.clientId);
     if (!record) throw new Error("Client not found");
-    return { ...record.organization, editable: !viewOnly && record.storageAvailable };
+    return {
+      ...record.organization,
+      ...permission,
+      billing: record.billing,
+      revision: record.revision,
+    };
   });
 
 export const saveServiceOrganizationFn = createServerFn({ method: "POST" })
@@ -28,31 +40,15 @@ export const saveServiceOrganizationFn = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) =>
     clientInput
       .extend({
-        expected: settingsInput,
+        revision: z.string().uuid().nullable(),
         settings: settingsInput,
       })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
-    const { assertStaffReachesClient } = await import("@/lib/staff-client-access.server");
-    await assertStaffReachesClient(context.supabase, context.userId, data.clientId);
-    const table = () => (context.supabase as any).from("client_service_organization");
-    const empty = (s: z.infer<typeof settingsInput>) =>
-      !s.primary && !Object.keys(s.overrides).length;
-    const conflict = "Services changed elsewhere. Reopen Manage Services and try again.";
-    if (empty(data.expected)) {
-      if (empty(data.settings)) return;
-      const { error } = await table().insert({ client_id: data.clientId, settings: data.settings });
-      if (error) throw new Error(error.code === "23505" ? conflict : error.message);
-      return;
-    }
-    const write = empty(data.settings)
-      ? table().delete()
-      : table().update({ settings: data.settings });
-    const { data: changed, error } = await write
-      .eq("client_id", data.clientId)
-      .eq("settings", JSON.stringify(data.expected))
-      .select("client_id");
-    if (error) throw new Error(error.message);
-    if (!changed?.length) throw new Error(conflict);
+    const { saveOrganizationSettings } = await import("./client-service-settings.server");
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (!key) throw new Error("Service organization is temporarily unavailable.");
+    return saveOrganizationSettings(context, data, supabaseAdmin, key);
   });

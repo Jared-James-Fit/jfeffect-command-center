@@ -112,7 +112,9 @@ export const listMemberTrainingFn = createServerFn({ method: "POST" })
     const { db } = await assertAdminView(context as any);
     const ids = [...new Set(data.clientIds)];
     if (!ids.length) return [];
-    const { winnipegToday, loadEntitlementsMany } = await import("@/lib/entitlements/entitlements.server");
+    const { winnipegToday } = await import("@/lib/entitlements/entitlements.server");
+    const { loadServiceOrganizations } = await import("@/lib/client-service-organization.server");
+    const { directoryServiceLabel } = await import("@/lib/clients-directory-services");
     const today = winnipegToday();
     const since = (n: number) => format(subDays(parseISO(today), n), "yyyy-MM-dd");
     async function all<T>(make: () => any, order: string): Promise<T[]> {
@@ -126,7 +128,7 @@ export const listMemberTrainingFn = createServerFn({ method: "POST" })
     }
     type Client = Pick<MemberTrainingFacts, "id" | "assigned_coach_id" | "created_at" | "updated_at" |
       "status" | "account_status" | "last_active_at" | "last_signed_in_at">;
-    const [clients, blocks, reviews, workouts, ents] = await Promise.all([
+    const [clients, blocks, reviews, workouts, organizations] = await Promise.all([
       all<Client>(() => db.from("clients").select("id,assigned_coach_id,created_at,updated_at,status,account_status,last_active_at,last_signed_in_at").in("id", ids), "id"),
       all<MemberBlock>(() => db.from("pl_blocks").select("id,client_id,name,start_date,end_date,status")
         .in("client_id", ids).eq("archived", false).not("start_date", "is", null)
@@ -135,7 +137,7 @@ export const listMemberTrainingFn = createServerFn({ method: "POST" })
         .in("client_id", ids).in("review_status", ["pending", "needs_review", "submitted"]), "id"),
       all<{ id: string; client_id: string }>(() => db.from("pl_scheduled_workouts").select("id,client_id")
         .in("client_id", ids).gte("scheduled_date", since(14)).lte("scheduled_date", since(1)), "id"),
-      loadEntitlementsMany(db, ids).catch(() => null),
+      loadServiceOrganizations(db, ids).catch(() => null),
     ]);
     const coachIds = [...new Set(clients.flatMap((c) => c.assigned_coach_id ? [c.assigned_coach_id] : []))];
     const coachRows = coachIds.length ? await all<{ id: string; full_name: string | null }>(
@@ -148,13 +150,18 @@ export const listMemberTrainingFn = createServerFn({ method: "POST" })
         .select("scheduled_workout_id").in("scheduled_workout_id", workoutIds).not("completed_at", "is", null), "scheduled_workout_id");
       for (const d of done) completed.add(d.scheduled_workout_id);
     }
-    return clients.map((c) => ({
-      ...c,
-      ...selectMemberBlocks(blocks.filter((b) => b.client_id === c.id), today),
-      coachName: c.assigned_coach_id ? coaches.get(c.assigned_coach_id) ?? null : null,
-      serviceLabel: ents?.get(c.id)?.serviceLabel ?? null,
-      pendingReviews: reviews.filter((r) => r.client_id === c.id).length,
-      missedWorkouts: workouts.filter((w) => w.client_id === c.id && !completed.has(w.id)).length,
-      today,
-    }));
+    return clients.map((c) => {
+      const record = organizations?.get(c.id);
+      const serviceLabel = record && (record.organization.primary || !record.organization.free)
+        ? directoryServiceLabel(record) : null;
+      return {
+        ...c,
+        ...selectMemberBlocks(blocks.filter((b) => b.client_id === c.id), today),
+        coachName: c.assigned_coach_id ? coaches.get(c.assigned_coach_id) ?? null : null,
+        serviceLabel,
+        pendingReviews: reviews.filter((r) => r.client_id === c.id).length,
+        missedWorkouts: workouts.filter((w) => w.client_id === c.id && !completed.has(w.id)).length,
+        today,
+      };
+    });
   });
