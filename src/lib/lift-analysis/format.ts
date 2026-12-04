@@ -57,7 +57,8 @@ export function percent(m: Metric | null | undefined): string {
 }
 
 const WHY: Record<string, string> = {
-  not_calibrated: "No plate to measure from, so no speeds: timing and velocity loss still are.",
+  timing_uncertain: "The original recording time could not be verified.",
+  not_calibrated: "Bar speed needs a verified scale and a visible bar.",
   too_uncertain: "Too uncertain to show from this footage.",
   plate_hidden: "The plate was hidden for part of the rep.",
   low_fps: "Filmed at 30 fps, so this is an estimate. 60 fps measures it.",
@@ -82,11 +83,11 @@ const NOTE: Record<QualityNote, { title: string; tip: string }> = {
   },
   plate_size_assumed: {
     title: "Read from a standard 450 mm plate",
-    tip: "Every 20 kg, 25 kg and 45 lb plate and every bumper is 450 mm across, so the speed is logged as an estimate (≈). If the biggest plate on the bar is smaller, set its size.",
+    tip: "This older estimate used 450 mm. Verify the tracked plate’s diameter to update it.",
   },
   low_fps: {
-    title: "Filmed at 30 fps",
-    tip: "Mean speed is measured at 30 fps; peak speed is an estimate. Film at 60 fps to measure peak speed too.",
+    title: "Low frame rate",
+    tip: "Peak speed is less certain when the video has fewer frames.",
   },
   camera_turned: {
     title: "Camera a little off side-on",
@@ -98,7 +99,7 @@ const NOTE: Record<QualityNote, { title: string; tip: string }> = {
   },
   camera_moved: {
     title: "The camera moved",
-    tip: "A held phone moves the picture with it, so speeds are estimates. Prop the phone up for measured numbers.",
+    tip: "Camera movement prevented a reliable speed. A stable phone keeps camera movement out of the measurement.",
   },
   camera_stabilized: {
     title: "Camera movement corrected",
@@ -124,6 +125,14 @@ const NOTE: Record<QualityNote, { title: string; tip: string }> = {
     title: "The plate's edge was hard to see",
     tip: "A dark plate against a dark rack or wall: its size, the ruler for every speed, is less certain, so speeds are estimates. Something lighter behind the plate, or more light, fixes it.",
   },
+  timing_uncertain: {
+    title: "Original timing unavailable",
+    tip: "This clip may have been exported in slow motion. Use the original recording for speed.",
+  },
+  rep_boundary_hidden: {
+    title: "Part of the set was hidden",
+    tip: "A rep may be missing near the start or end of the tracked set. The set average and velocity loss are unavailable.",
+  },
   tracking_gaps: {
     title: "The plate was lost for a moment",
     tip: "Those frames are left out, never guessed. Fix tracking puts the marker back on the plate there.",
@@ -138,7 +147,7 @@ const NOTE: Record<QualityNote, { title: string; tip: string }> = {
   },
   estimated_track: {
     title: "Estimated from this angle",
-    tip: "Read automatically: the end of the bar was followed by its picture and the plate's height (450 mm at any angle) is the ruler, so the speed is logged as an estimate (≈). Filming from the side at hip height measures it more closely.",
+    tip: "The end of the bar was tracked from this angle. The plate height is used with the verified diameter to estimate speed.",
   },
   rep_left_out: {
     title: "One rep's speed couldn't be read",
@@ -146,7 +155,7 @@ const NOTE: Record<QualityNote, { title: string; tip: string }> = {
   },
   implausible_scale: {
     title: "Couldn't trust the plate's size",
-    tip: "The numbers it gave were impossible for a barbell, so no speeds are shown. If the biggest plate is smaller than 450 mm, set its size.",
+    tip: "Check the plate diameter and which plate was tracked.",
   },
 };
 
@@ -161,6 +170,8 @@ export function shownNotes(a: LiftAnalysis): QualityNote[] {
     "not_calibrated",
     "camera_moved",
     "camera_stabilized",
+    "timing_uncertain",
+    "rep_boundary_hidden",
     "tracking_gaps",
     "plate_hidden",
     "plate_edge_faint",

@@ -87,6 +87,7 @@ export function useSetVideoAnalyses(setVideoIds: string[], opts: { enabled?: boo
         "lift-analyses-lv",
         "lift-analyses-by-result",
         "lift-analysis-set",
+        "velocity-job",
         "lift-velocity-history",
         "pl-results",
         "exercise-history",
@@ -99,6 +100,33 @@ export function useSetVideoAnalyses(setVideoIds: string[], opts: { enabled?: boo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ids.join(","), qc]);
   return q;
+}
+
+export type VelocityJob = {
+  status: string;
+  enabled: boolean;
+  worker: string | null;
+  stage: string | null;
+  available_at: string | null;
+  server_attempts: number;
+  error: string | null;
+};
+
+export function useVelocityJob(videoId: string, watch = false) {
+  return useQuery({
+    queryKey: ["velocity-job", videoId],
+    queryFn: async (): Promise<VelocityJob | null> => {
+      const { data, error } = await db.from("set_velocity_jobs")
+        .select("status,enabled,worker,stage,available_at,server_attempts,error")
+        .eq("set_video_id", videoId).maybeSingle();
+      if (error) throw error;
+      return data;
+    },
+    refetchInterval: (query) => {
+      const job = query.state.data;
+      return watch && (!job || job.status === "queued" || job.status === "running") ? 3000 : false;
+    },
+  });
 }
 
 /** The logged set a set video is on (its velocity, reps and load), or null before the set is logged. */

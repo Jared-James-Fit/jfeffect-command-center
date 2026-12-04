@@ -21,9 +21,21 @@
  * its two semi-axes are the plate's size in pixels, what calibration reads.
  */
 import { fitRim, type RimFit } from "@/lib/lift-analysis/circle";
-import { coreHits, trackAt, halfSize, type CircleTrack } from "@/lib/lift-analysis/find";
+import {
+  circleCandidates,
+  coreHits,
+  trackAt,
+  halfSize,
+  type CircleTrack,
+} from "@/lib/lift-analysis/find";
 import { gradients, type Frame, type Gray } from "@/lib/lift-analysis/image";
-import { makeTemplate, search, spunTemplate, type Template } from "@/lib/lift-analysis/template";
+import {
+  makeTemplate,
+  search,
+  spunTemplate,
+  type Match,
+  type Template,
+} from "@/lib/lift-analysis/template";
 import type { TrackPoint } from "@/lib/lift-analysis/track";
 
 /**
@@ -39,6 +51,10 @@ export const REACQUIRE = 0.5;
 export const SELF_SURE = 0.88;
 /** The backbone is searched too only after the plate has been gone this long (s). */
 export const BACKBONE_AFTER_S = 1;
+const REDETECT_INTERVAL_S = 0.25;
+const REDETECT_AMBIGUITY = 0.05;
+type Candidate = { fine: Match; rim: RimAt | null };
+type SearchRegion = { x: number; y: number; sx: number; sy: number; own: boolean };
 
 export type FollowSeed = {
   /** The frame the template is cut from, and the plate in it. */
@@ -149,6 +165,9 @@ export class PlateFollower {
   private readonly backbone: CircleTrack | null;
   private pts: FollowPoint[] = [];
   private lostRun = 0;
+  private lastSeen: FollowPoint | null = null;
+  private previousSeen: FollowPoint | null = null;
+  private lastRedetect = -Infinity;
   private since = 0;
   private readonly decoys: Decoy[];
   private readonly views: [Template, Template][] = [];
@@ -214,112 +233,139 @@ export class PlateFollower {
     return this.pts.length ? this.pts[this.pts.length - 1] : null;
   }
 
-  private lastGood(k = 1): FollowPoint[] {
-    const out: FollowPoint[] = [];
-    for (let i = this.pts.length - 1; i >= 0 && out.length < k; i--)
-      if (this.pts[i].found) out.push(this.pts[i]);
-    return out;
-  }
-
   push(f: Frame): FollowPoint {
     const R = this.r;
-    const good = this.lastGood(2);
+    const p = this.lastSeen;
+    const prev = this.previousSeen;
     const bb = this.backbone ? trackAt(this.backbone, f.t) : null;
-    // where to look: where the plate was, carried on at the speed it was going; the window is
-    // what physics allows (a bar's acceleration stays under ~3 g: R px is 225 mm, so 30 m/s² is ~133 R/s²)
-    const tracking = good.length > 0 && this.lostRun === 0;
-    const regions: { x: number; y: number; s: number; own: boolean }[] = [];
-    if (good.length) {
-      const p = good[0];
-      let vx = 0;
-      let vy = 0;
-      if (good.length > 1 && p.t - good[1].t < 0.2) {
-        const dt0 = Math.max(1e-3, p.t - good[1].t);
-        vx = (p.x - good[1].x) / dt0;
-        vy = (p.y - good[1].y) / dt0;
-      }
-      const dt = Math.max(0, f.t - p.t);
-      // strict: after a gap the bar's last speed is carried on only briefly (it slows to a stop at
-      // lockout or in the hooks; carried on for half a second it was looked for far past where it was)
-      const carry = this.opts.strict ? Math.min(dt, 0.12) : dt;
-      const s = Math.max(4, 0.2 * R) + 0.3 * Math.hypot(vx, vy) * dt + 0.5 * 133 * R * dt * dt;
-      regions.push({ x: p.x + vx * carry, y: p.y + vy * carry, s: Math.min(s, 3 * R), own: true });
-      // the backbone (the finder's four-a-second circles) is looked at as well, never instead, and
-      // only once the plate has been gone a while (it moved further than its own window reaches,
-      // a walk-out, a re-rack). Linked from round shapes four times a second, it can follow another
-      // round thing for a stretch (the far plate, a plate on the tree): taking it over the plate's
-      // own path lost a plate in plain view for seconds on end, and searching it as an equal took
-      // the identical plate next to it
-      const own = regions[0];
-      const goneFor = Math.max(0, f.t - p.t);
-      if (
-        bb &&
-        goneFor > BACKBONE_AFTER_S &&
-        Math.hypot(own.x - bb.x, own.y - bb.y) > bb.slack + own.s
-      )
-        regions.push({
-          x: bb.x,
-          y: bb.y,
-          s: Math.min(Math.max(own.s, bb.slack), 3 * R),
-          own: false,
-        });
-    } else if (bb) {
+    const tracking = !!p && this.lostRun === 0;
+    const elapsed = p ? f.t - p.t : 0;
+    const regions: SearchRegion[] = [];
+    if (p) {
+      const dt = prev ? p.t - prev.t : 0;
+      const vx = prev && dt > 0 && dt < 0.2 ? (p.x - prev.x) / dt : 0;
+      const vy = prev && dt > 0 && dt < 0.2 ? (p.y - prev.y) / dt : 0;
+      const carry = Math.min(elapsed, 0.12);
+      const base = Math.max(4, 0.2 * R);
       regions.push({
-        x: bb.x,
-        y: bb.y,
-        s: Math.min(Math.max(0.5 * R, bb.slack), 3 * R),
-        own: false,
+        x: p.x + vx * carry,
+        y: p.y + vy * carry,
+        sx: Math.min(base + 0.3 * Math.abs(vx) * elapsed + 30 * R * elapsed ** 2, 3 * R),
+        sy: Math.min(base + 0.3 * Math.abs(vy) * elapsed + 66.5 * R * elapsed ** 2, 3 * R),
+        own: true,
       });
-    } else {
-      return this.record(f, null, -2, null);
     }
-    // each region: its best match and whether it's the plate
-    let pick: { fine: { x: number; y: number; score: number }; rim: RimAt | null } | null = null;
-    let bestScore = -3;
-    for (const reg of regions) {
-      const fine = this.bestMatch(f, reg.x, reg.y, reg.s);
-      bestScore = Math.max(bestScore, fine.score);
-      const rim = this.rimAt(f, fine.x, fine.y);
-      if (!this.accepts(fine, rim, bb, good[0] ?? null, f.t, tracking, reg.own)) continue;
-      // found where only the backbone pointed: the plate's own picture and its rim at its size, both sure
-      if (
-        !reg.own &&
-        good.length &&
-        !(fine.score >= SURE && !!rim && this.sizedRim(rim) && rim.coverage >= 0.4)
-      )
-        continue;
-      // the plate's own path wins a near tie with the backbone's
-      if (!pick || fine.score > pick.fine.score + (reg.own ? -0.05 : 0.05)) pick = { fine, rim };
+    if (
+      bb &&
+      (!p ||
+        (elapsed > BACKBONE_AFTER_S &&
+          Math.hypot(regions[0].x - bb.x, regions[0].y - bb.y) >
+            bb.slack + Math.max(regions[0].sx, regions[0].sy)))
+    ) {
+      const s = Math.min(Math.max(0.5 * R, bb.slack), 3 * R);
+      regions.push({ x: bb.x, y: bb.y, sx: s, sy: s, own: false });
     }
-    if (!pick) {
-      const fine = { x: regions[0].x, y: regions[0].y, score: bestScore };
-      return this.record(f, null, fine.score, null);
-    }
-    return this.record(f, pick.fine, pick.fine.score, pick.rim);
-  }
+    if (!regions.length) return this.record(f, null, -2, null);
 
-  /** The best match of the plate's pictures in a window: half size over it, then full size around the best. */
-  private bestMatch(f: Frame, px: number, py: number, s: number) {
+    // During a sustained loss, retry several times a second on the clip's clock.
+    const retryInterval = elapsed > 2 ? 0.75 : REDETECT_INTERVAL_S;
+    if (elapsed > 2 && f.t - this.lastRedetect < retryInterval)
+      return this.record(f, null, -2, null);
     const small = halfSize(f);
-    const cx = (px - 0.5) / 2;
-    const cy = (py - 0.5) / 2;
-    const sHalf = Math.ceil(s / 2);
-    const step = sHalf > 10 ? 2 : 1;
-    // the plate as it was, spun (a turned plate), and as it was lately (lighting): the best of them
-    const kinds: [Template, Template][] = [
+    const pictures: [Template, Template][] = [
       [this.refHalf, this.ref],
       [this.spunHalf, this.spun],
+      ...this.views,
     ];
-    for (const v of this.views) kinds.push(v);
-    if (this.adaptHalf && this.adapt) kinds.push([this.adaptHalf, this.adapt]);
-    let fine = { x: px, y: py, score: -3 };
-    for (const [th, tf] of kinds) {
-      const m = search(small, th, cx, cy, sHalf, step);
-      if (m.score < fine.score - 0.1) continue;
-      const fm = search(f, tf, m.x * 2 + 0.5, m.y * 2 + 0.5, 2);
-      if (fm.score > fine.score + 0.02) fine = fm;
+    if (this.adaptHalf && this.adapt) pictures.push([this.adaptHalf, this.adapt]);
+    const eligible = (x: number, y: number) => this.eligible(x, y, p, elapsed);
+    let bestScore = -3;
+    const check = (fine: Match, own: boolean, requireIdentity: boolean): Candidate | null => {
+      bestScore = Math.max(bestScore, fine.score);
+      if (fine.score < ACCEPT || !eligible(fine.x, fine.y)) return null;
+      const rim = this.rimAt(f, fine.x, fine.y);
+      if (
+        requireIdentity &&
+        !(fine.score >= SURE && rim && this.sizedRim(rim) && rim.coverage >= 0.4)
+      )
+        return null;
+      return this.accepts(fine, rim, bb, tracking, own) ? { fine, rim } : null;
+    };
+
+    for (const region of regions) {
+      const matches = this.matches(f, small, pictures, region, eligible);
+      for (const fine of matches) {
+        const candidate = check(fine, region.own, !region.own && !!p);
+        if (candidate) return this.record(f, candidate.fine, candidate.fine.score, candidate.rim);
+      }
     }
-    return fine;
+
+    // Local evidence was exhausted. Search the entire frame at the known size,
+    // then require both the original appearance and a matching rim.
+    if (p && elapsed >= REDETECT_INTERVAL_S && f.t - this.lastRedetect >= retryInterval) {
+      this.lastRedetect = f.t;
+      const candidates = circleCandidates(small, { rMin: R * 0.39, rMax: R * 0.62, max: 8 })
+        .map(({ x, y }) => ({ x: x * 2 + 0.5, y: y * 2 + 0.5 }))
+        .filter(({ x, y }) => eligible(x, y))
+        .flatMap(({ x, y }) => {
+          const s = Math.max(2, 0.18 * R);
+          const matches = this.matches(
+            f,
+            small,
+            pictures,
+            { x, y, sx: s, sy: s, own: true },
+            eligible,
+          );
+          const original = search(f, this.ref, x, y, s, 1, eligible);
+          if (original.score < REACQUIRE) return [];
+          for (const match of matches) {
+            if (Math.hypot(match.x - original.x, match.y - original.y) > 0.25 * R) continue;
+            const candidate = check(match, true, true);
+            if (candidate) return [candidate];
+          }
+          return [];
+        })
+        .sort((a, b) => b.fine.score - a.fine.score);
+      const best = candidates[0];
+      const other =
+        best &&
+        candidates.find(
+          ({ fine }) => Math.hypot(fine.x - best.fine.x, fine.y - best.fine.y) > 0.5 * R,
+        );
+      if (best && (!other || best.fine.score - other.fine.score > REDETECT_AMBIGUITY))
+        return this.record(f, best.fine, best.fine.score, best.rim);
+    }
+    return this.record(f, null, bestScore, null);
+  }
+
+  private matches(
+    f: Frame,
+    small: Gray,
+    pictures: [Template, Template][],
+    region: SearchRegion,
+    eligible: (x: number, y: number) => boolean,
+  ): Match[] {
+    const { x, y, sx, sy } = region;
+    const hx = Math.ceil(sx / 2),
+      hy = Math.ceil(sy / 2);
+    const step = Math.max(hx, hy) > 10 ? 2 : 1;
+    const eligibleHalf = (px: number, py: number) => eligible(px * 2 + 0.5, py * 2 + 0.5);
+    const matches = pictures.map(([th, tf]) => {
+      const m = search(small, th, (x - 0.5) / 2, (y - 0.5) / 2, hx, step, eligibleHalf, hy);
+      return m.score <= -2 ? m : search(f, tf, m.x * 2 + 0.5, m.y * 2 + 0.5, 2, 1, eligible);
+    });
+    return matches.sort((a, b) => b.score - a.score);
+  }
+
+  private eligible(x: number, y: number, p: FollowPoint | null, dt: number): boolean {
+    const R = this.r;
+    if (this.decoys.some((d) => Math.hypot(x - d.x, y - d.y) < 0.5 * R)) return false;
+    if (!p || !this.opts.strict) return true;
+    // Unknown plate size still allows a conservative image-space motion bound.
+    const mm = this.opts.mmPerPx;
+    const vx = mm ? MAX_BAR_SPEED_MM_S.x / mm : 8 * R;
+    const vy = mm ? MAX_BAR_SPEED_MM_S.y / mm : 20 * R;
+    return Math.abs(x - p.x) <= vx * dt + 0.25 * R && Math.abs(y - p.y) <= vy * dt + 0.25 * R;
   }
 
   /**
@@ -334,8 +380,6 @@ export class PlateFollower {
     fine: { x: number; y: number; score: number },
     rim: RimAt | null,
     bb: { x: number; y: number; slack: number } | null,
-    g0: FollowPoint | null,
-    t: number,
     tracking: boolean,
     own: boolean,
   ): boolean {
@@ -352,14 +396,6 @@ export class PlateFollower {
           (fine.score >= ACCEPT && ((sized && rim!.coverage >= 0.3) || bbClose))
         : fine.score >= REACQUIRE &&
           ((sized && rim!.coverage >= 0.4) || (bbClose && fine.score >= SURE));
-      // never further from where it was last seen than the bar could have moved since
-      if (ok && g0) {
-        const dt = Math.max(0, t - g0.t);
-        const mm = this.opts.mmPerPx ?? 225 / R;
-        const reachX = (MAX_BAR_SPEED_MM_S.x / mm) * dt + 0.25 * R;
-        const reachY = (MAX_BAR_SPEED_MM_S.y / mm) * dt + 0.25 * R;
-        if (Math.abs(fine.x - g0.x) > reachX || Math.abs(fine.y - g0.y) > reachY) ok = false;
-      }
     } else {
       ok = tracking
         ? fine.score >= STRONG ||
@@ -383,8 +419,6 @@ export class PlateFollower {
       Math.hypot(fine.x - bb.x, fine.y - bb.y) > bb.slack + 0.6 * R
     )
       ok = false;
-    // an identical plate that sat still the whole clip (the tree next to the rack) is never the bar's
-    if (ok && this.decoys.some((d) => Math.hypot(fine.x - d.x, fine.y - d.y) < 0.5 * R)) ok = false;
     return ok;
   }
 
@@ -457,6 +491,8 @@ export class PlateFollower {
       found: true,
       score,
     };
+    this.previousSeen = this.lastSeen;
+    this.lastSeen = p;
     this.pts.push(p);
     // a fresh copy of the plate now and then (lighting, a turned plate): never instead of the reference
     this.since++;

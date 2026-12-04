@@ -46,7 +46,7 @@ export type KeyedPoint = FollowPoint & {
 };
 
 /** Within this much of a key's time (s) a frame is the key's frame. */
-export const KEY_TIME_TOLERANCE = 0.02;
+export const KEY_TIME_TOLERANCE = 0.0001;
 
 /** The same track with time running backward (for the backward pass). */
 function reverseTrack(t: CircleTrack): CircleTrack {
@@ -106,7 +106,11 @@ export class KeyedPass {
       d * (f.t - this.keys[this.next].t) >= -KEY_TIME_TOLERANCE
     ) {
       const k = this.keys[this.next];
-      // only on the key's own frame (a frame further on than the tolerance still starts it: the frame nearest it)
+      // An absent frame cannot prove the plate was at the key's coordinates.
+      if (Math.abs(f.t - k.t) > KEY_TIME_TOLERANCE) {
+        this.next++;
+        continue;
+      }
       const frame = { ...f, t: d * f.t } as Frame;
       try {
         this.fol = new PlateFollower(
@@ -182,7 +186,7 @@ export function mergePasses(
   r: number,
 ): { points: FollowPoint[]; conflicts: number } {
   const byT = new Map<number, { f?: KeyedPoint; b?: KeyedPoint }>();
-  const key = (t: number) => Math.round(t * 1000);
+  const key = (t: number) => Math.round(t * 1_000_000);
   for (const p of fwd) byT.set(key(p.t), { ...(byT.get(key(p.t)) ?? {}), f: p });
   for (const p of bwd) byT.set(key(p.t), { ...(byT.get(key(p.t)) ?? {}), b: p });
   const times = [...byT.keys()].sort((a, b) => a - b);

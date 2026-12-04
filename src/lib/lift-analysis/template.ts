@@ -161,15 +161,30 @@ export type Match = { x: number; y: number; score: number };
  * a fraction of a pixel by a parabola through the scores either side.
  * `step` > 1 looks at every step-th position first and then around the best.
  */
-export function search(img: Gray, t: Template, cx: number, cy: number, s: number, step = 1): Match {
+export function search(
+  img: Gray,
+  t: Template,
+  cx: number,
+  cy: number,
+  sx: number,
+  step = 1,
+  eligible?: (x: number, y: number) => boolean,
+  sy = sx,
+): Match {
   const x0 = Math.round(cx);
   const y0 = Math.round(cy);
   let bx = x0;
   let by = y0;
   let best = -3;
-  const S = Math.max(0, Math.round(s));
-  for (let y = y0 - S; y <= y0 + S; y += step) {
-    for (let x = x0 - S; x <= x0 + S; x += step) {
+  const X = Math.max(0, Math.round(sx));
+  const Y = Math.max(0, Math.round(sy));
+  const minX = Math.max(0, x0 - X),
+    maxX = Math.min(img.w - 1, x0 + X);
+  const minY = Math.max(0, y0 - Y),
+    maxY = Math.min(img.h - 1, y0 + Y);
+  for (let y = minY; y <= maxY; y += step) {
+    for (let x = minX; x <= maxX; x += step) {
+      if (eligible && !eligible(x, y)) continue;
       const v = nccAt(img, t, x, y);
       if (v > best) {
         best = v;
@@ -178,12 +193,12 @@ export function search(img: Gray, t: Template, cx: number, cy: number, s: number
       }
     }
   }
-  if (step > 1) {
+  if (step > 1 && best > -2) {
     const cx2 = bx;
     const cy2 = by;
     for (let y = cy2 - step + 1; y <= cy2 + step - 1; y++) {
       for (let x = cx2 - step + 1; x <= cx2 + step - 1; x++) {
-        if (x === cx2 && y === cy2) continue;
+        if ((x === cx2 && y === cy2) || (eligible && !eligible(x, y))) continue;
         const v = nccAt(img, t, x, y);
         if (v > best) {
           best = v;
@@ -193,7 +208,8 @@ export function search(img: Gray, t: Template, cx: number, cy: number, s: number
       }
     }
   }
-  return refine(img, t, bx, by, best);
+  const match = refine(img, t, bx, by, best);
+  return eligible && !eligible(match.x, match.y) ? { x: bx, y: by, score: best } : match;
 }
 
 /** Sub-pixel peak: a parabola through the score and its neighbours, each way. */

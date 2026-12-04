@@ -236,7 +236,14 @@ export async function analyzeVideo(input: RunInput): Promise<RunResult> {
     const L = Math.min(WORKING_LONG_SIDE, Math.max(dw, dh));
     const w = dw >= dh ? L : Math.max(16, Math.round((L * dw) / dh));
     const h = dw >= dh ? Math.max(16, Math.round((L * dh) / dw)) : L;
-    const stats = await track.computePacketStats(120).catch(() => null);
+    const [stats, metadata] = await Promise.all([
+      track.computePacketStats(120).catch(() => null),
+      inp.getMetadataTags().catch(() => null),
+    ]);
+    const reportedRate = metadata?.raw?.["com.android.capture.fps"];
+    const captureRate = typeof reportedRate === "string" ? Number(reportedRate) : NaN;
+    // Capture FPS alone cannot undo a retimed export or recover dropped frames.
+    const timingUncertain = !!stats && captureRate >= 60 && captureRate > 1.5 * stats.averagePacketRate;
     clip = {
       width: dw,
       height: dh,
@@ -349,7 +356,11 @@ export async function analyzeVideo(input: RunInput): Promise<RunResult> {
         ).key,
       ];
     } else {
-      keys = seed.keys.map((s) => fromShownKey(s, w, h));
+      keys = [];
+      for (const s of seed.keys) {
+        const f = await frameNear(s.t + 0.0005);
+        if (f) keys.push({ ...fromShownKey(s, w, h), t: f.t });
+      }
       // a ring kept from an earlier read is a circle; the plate off side-on is an ellipse: its shape
       // learned on the key's own frame (detect.ts shapeAtMarker), so the tracker expects what it sees
       const k0 = keys[0];
@@ -369,7 +380,7 @@ export async function analyzeVideo(input: RunInput): Promise<RunResult> {
         );
     }
     const byT = new Map<number, TrackKey>();
-    for (const key of keys) byT.set(Math.round(key.t * 1000), key);
+    for (const key of keys) byT.set(Math.round(key.t * 1_000_000), key);
     keys = [...byT.values()].sort((a, b) => a.t - b.t);
     check();
 
@@ -382,7 +393,7 @@ export async function analyzeVideo(input: RunInput): Promise<RunResult> {
     // every key's own picture of the plate (each follower matches against all of them)
     const keyViews: { frame: Frame; x: number; y: number; r: number }[] = [];
     for (const key of keys) {
-      const f = samples.find((s) => Math.abs(s.t - key.t) < 0.02) ?? (await frameNear(key.t));
+      const f = samples.find((s) => Math.abs(s.t - key.t) < 0.0001) ?? (await frameNear(key.t));
       if (f) keyViews.push({ frame: f, x: key.x, y: key.y, r: R });
     }
     const views = [
@@ -392,11 +403,11 @@ export async function analyzeVideo(input: RunInput): Promise<RunResult> {
       ),
     ];
     samples.length = 0;
-    const plateMm = input.plate?.mm ?? 450;
+    const plateMm = input.plate?.confirmed ? input.plate.mm : undefined;
     const setup = {
       backbone: support.backbone,
       decoys: support.decoys,
-      follow: { strict: true, mmPerPx: plateMm / (2 * R) },
+      follow: { strict: true, mmPerPx: plateMm ? plateMm / (2 * R) : undefined },
       views: views.length > 1 ? views : undefined,
     };
 
@@ -528,6 +539,7 @@ export async function analyzeVideo(input: RunInput): Promise<RunResult> {
       dirHint: input.dirHint,
       movement: input.movement,
       shake,
+      timingUncertain,
       size,
       keys,
       conflicts: merged.conflicts,

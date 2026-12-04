@@ -55,7 +55,8 @@ export function calibratedSetMean(a: LiftAnalysis, movement: Movement = a.moveme
   const T = SPEED_RULES.TOLERANT;
   const S = SPEED_RULES.STRICT;
   const metric = movement.metric;
-  if (a.units !== "mm" || !a.calibration.ok || a.fps < SPEED_RULES.minFps) return null;
+  if (a.units !== "mm" || !a.calibration.ok || a.fps < SPEED_RULES.minFps ||
+      a.quality.notes.includes("rep_boundary_hidden")) return null;
   if (a.quality.notes.includes("camera_moved")) return null;
   if (!(a.quality.tracked >= T.minTracked)) return null;
   const lost = a.track?.lost ?? [];

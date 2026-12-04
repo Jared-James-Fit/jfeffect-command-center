@@ -83,6 +83,33 @@ export function repAt(a: LiftAnalysis, t: number): number {
   return best;
 }
 
+/** Index of the last sample at or before a media timestamp. */
+export function sampleAt(t: number[], at: number): number {
+  let lo = 0;
+  let hi = t.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (t[mid] <= at) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - 1;
+}
+
+export function trackedPosition(a: LiftAnalysis, at: number): [number, number] | null {
+  const { t, x, y, ok } = a.series;
+  // A frame's media time can be rounded in historical reads.
+  const i = sampleAt(t, at + 0.0005);
+  if (
+    i < 0 ||
+    !ok[i] ||
+    at - t[i] > 2.5 / Math.max(1, a.fps) ||
+    !Number.isFinite(x[i]) ||
+    !Number.isFinite(y[i])
+  )
+    return null;
+  return [x[i], y[i]];
+}
+
 export function valueAt(t: number[], arr: (number | null)[], at: number): number | null {
   if (!t.length) return null;
   let lo = 0;
@@ -140,11 +167,13 @@ export function drawBarPath(
   a: LiftAnalysis,
   P: Project,
   now: number,
-  opts: { selectedRep: number | null; playing: boolean; scale?: number },
+  opts: { selectedRep: number | null; playing: boolean; scale?: number; phases?: boolean },
 ) {
   const S = a.series;
   const k = opts.scale ?? 1;
-  const current = opts.selectedRep ?? repAt(a, now);
+  const nearby = repAt(a, now);
+  const best = a.reps.findIndex((r) => r.complete && r.mcv.v === a.set.bestMcv.v);
+  const current = opts.selectedRep ?? (nearby >= 0 ? nearby : Math.max(0, best));
   const line = (
     from: number,
     to: number,
@@ -155,14 +184,16 @@ export function drawBarPath(
     ctx.lineCap = "round";
     const paths: [number, number][][] = [];
     let cur: [number, number][] = [];
-    for (let i = 0; i < S.t.length; i++) {
-      if (S.t[i] < from || S.t[i] > to || S.t[i] > upTo) continue;
-      if (!S.ok[i]) {
+    const start = Math.max(0, sampleAt(S.t, from) + 1);
+    const end = Math.min(to, upTo);
+    const maxStep = 2.5 / Math.max(1, a.fps);
+    for (let i = start; i < S.t.length && S.t[i] <= end; i++) {
+      const good = S.ok[i] && Number.isFinite(S.x[i]) && Number.isFinite(S.y[i]);
+      if (!good || (i > start && S.t[i] - S.t[i - 1] > maxStep)) {
         if (cur.length) paths.push(cur);
         cur = [];
-        continue;
       }
-      cur.push(P(S.x[i], S.y[i]));
+      if (good) cur.push(P(S.x[i], S.y[i]));
     }
     if (cur.length) paths.push(cur);
     for (const pass of style.shadow ? [0, 1] : [1]) {
@@ -177,33 +208,29 @@ export function drawBarPath(
       }
     }
   };
-  a.reps.forEach((rep, i) => {
-    const sp = repSpan(a, i);
-    if (!sp) return;
-    if (i === current) {
-      // the rep on screen: drawn as far as the video has got (all of it when it's selected and paused before it)
-      const upTo = opts.selectedRep === i && !opts.playing && now < sp.start ? sp.end : now;
-      line(sp.start, sp.end, upTo, { w: 3, color: "#ffffff", shadow: true });
-      if (rep.sticking && rep.sticking.time <= upTo) {
-        const sx = valueAt(S.t, S.x, rep.sticking.time);
-        const sy = valueAt(S.t, S.y, rep.sticking.time);
-        if (sx != null && sy != null) {
-          const [x, y] = P(sx, sy);
-          dot(ctx, x, y, 5 * k, "#f59e0b", k);
-        }
+  const rep = a.reps[current];
+  const span = repSpan(a, current);
+  if (rep && span) {
+    const upTo = !opts.playing && (opts.selectedRep != null || nearby < 0) ? span.end : now;
+    line(span.start, span.end, upTo, { w: 1.8, color: "#fff", shadow: true });
+    if (opts.phases) {
+      if (rep.ecc)
+        line(rep.ecc.start, rep.ecc.end, upTo, { w: 1.8, color: "#bae6fd", shadow: true });
+      line(rep.con.start, rep.con.end, upTo, { w: 1.8, color: "#fff", shadow: true });
+      const sticking =
+        rep.sticking && rep.sticking.time <= upTo ? trackedPosition(a, rep.sticking.time) : null;
+      if (sticking) {
+        const [x, y] = P(...sticking);
+        dot(ctx, x, y, 3.5 * k, "#f59e0b", k);
       }
-    } else if (sp.end <= now || opts.selectedRep != null) {
-      line(sp.start, sp.end, Infinity, { w: 2, color: "rgba(255,255,255,0.35)" });
     }
-  });
-  // the plate's spot now
-  if (S.t.length && now >= S.t[0] && now <= S.t[S.t.length - 1]) {
-    const x = valueAt(S.t, S.x, now);
-    const y = valueAt(S.t, S.y, now);
-    if (x != null && y != null) {
-      const [px, py] = P(x, y);
-      dot(ctx, px, py, 4.5 * k, "#ffffff", k);
-    }
+  } else {
+    line(a.window.start, a.window.end, now, { w: 1.8, color: "#fff", shadow: true });
+  }
+  const point = trackedPosition(a, now);
+  if (point) {
+    const [x, y] = P(...point);
+    dot(ctx, x, y, 3 * k, "#fff", k);
   }
 }
 

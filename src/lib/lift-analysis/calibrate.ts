@@ -41,7 +41,13 @@ export type Calibration = {
   /** Same for the horizontal scale. */
   relErrX: number;
   frames: number;
-  why: "ok" | "too_few_frames" | "plate_too_small" | "not_side_on";
+  why:
+    | "ok"
+    | "plate_size_unknown"
+    | "unreliable_footage"
+    | "too_few_frames"
+    | "plate_too_small"
+    | "not_side_on";
   /** The plate's edge barely showed (black on black): the scale is known less well. */
   faint?: boolean;
 };

@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { trackedPosition } from "@/components/lift-analysis/overlay-draw";
+import type { LiftAnalysis } from "@/lib/lift-analysis/analyze";
 import { barPathSegments } from "@/components/lift-analysis/bar-path-overlay";
 
 const read = (ok: number[]) => ({
@@ -25,6 +27,15 @@ describe("the bar path on a chat video", () => {
   it("never draws through where the plate wasn't followed", () => {
     const segs = barPathSegments(read([1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1]));
     expect(segs).toHaveLength(2);
+  });
+  it("keeps a tracking break even when downsampling skips the missing frame", () => {
+    expect(barPathSegments(read([1, 1, 1, 1, 0, 1, 1, 1, 1, 1]), 4)).toHaveLength(2);
+  });
+  it("keeps the marker on the presented image and hides it across a gap", () => {
+    const a = { ...read([1, 1, 0, 1]), fps: 10 } as LiftAnalysis;
+    expect(trackedPosition(a, 0.0999)).toEqual([0.5, 0.32]);
+    expect(trackedPosition(a, 0.25)).toBeNull();
+    expect(trackedPosition(a, 0.7)).toBeNull();
   });
   it("draws nothing when nothing was followed", () => {
     expect(barPathSegments(read([0, 0, 0, 0, 0]))).toHaveLength(0);

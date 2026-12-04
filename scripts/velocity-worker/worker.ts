@@ -237,6 +237,7 @@ function normalise(src: string, out: string) {
       "-v",
       "error",
       "-y",
+      "-copyts",
       "-i",
       src,
       "-map",
@@ -257,7 +258,7 @@ function normalise(src: string, out: string) {
       "-fps_mode",
       "passthrough",
       "-movflags",
-      "+faststart",
+      "+faststart+use_metadata_tags",
       out,
     ],
     { stdio: ["ignore", "ignore", "pipe"], timeout: 10 * 60_000 },
@@ -306,6 +307,14 @@ async function processJob(job: WorkerJob, reader: BrowserReader, dir: string) {
     if (phone.ok && wouldLog(phone.analysis, job)) {
       return await finish(job, phone.analysis, "phone_pipeline", "", t0);
     }
+    if (phone.ok && !phone.analysis.plate.confirmed) {
+      // The available path and reps already stand. A second detector cannot verify plate diameter.
+      const reason = phone.analysis.quality.notes.includes("timing_uncertain")
+        ? "Use the original recording to measure speed."
+        : "Add the plate diameter to measure bar speed.";
+      return await finish(job, phone.analysis, "no_reading", reason, t0);
+    }
+
 
     // 2. the any-angle estimate
     await beat("estimating");

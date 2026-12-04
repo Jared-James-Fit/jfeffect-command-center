@@ -61,11 +61,11 @@ describe("the camera's angle", () => {
 });
 
 describe("a plate hidden for a moment", () => {
-  it("inside a press, both ends seen: the rep's mean is still measured and the set logs", () => {
+  it("inside a press, both ends seen: the mean and set remain available as estimates", () => {
     // rep 1's press runs ~2–3 s: a hand over the plate for a third of a second in the middle of it
     const a = read(track({ hide: [[2.35, 2.65]] }));
     expect(a.reps.length).toBe(2);
-    expect(a.reps[0].mcv.tier).toBe("measured");
+    expect(a.reps[0].mcv.tier).toBe("estimated");
     // the peak and the sticking point weren't seen: never shown as measured
     expect(a.reps[0].peak.tier).toBe("unavailable");
     expect(a.velocity.accepted).toBe(true);

@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { announceChanged } from "@/lib/lift-analysis/store";
 import { setupQuality } from "@/lib/lift-analysis/quality";
 import type { LiftAnalysis } from "@/lib/lift-analysis/analyze";
+import { useVelocityJob } from "@/lib/lift-analysis/queries";
 import { olympicExercise } from "@/lib/lift-analysis/exercise";
 
 const db = supabase as any;
@@ -26,7 +27,7 @@ export function VelocityControls({ videoId, analysis, exerciseName, onCalibrate 
   const [reason,setReason]=useState("");
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
-  const job=useQuery({ queryKey:["velocity-job",videoId], refetchInterval:5000, queryFn:async()=>{ const r=await db.from("set_velocity_jobs").select("*").eq("set_video_id",videoId).maybeSingle(); if(r.error) throw r.error; return r.data; } });
+  const job=useVelocityJob(videoId);
   const history=useQuery({ queryKey:["velocity-history",videoId],enabled:historyOpen,queryFn:async()=>{ const r=await db.from("set_velocity_history").select("id,happened_at,operation,reason,after_value").eq("subject_id",videoId).eq("subject_kind","analysis").order("happened_at",{ascending:false}).limit(30); if(r.error) throw r.error; return r.data as any[]; } });
   const meta=useQuery({queryKey:["velocity-control-meta",videoId],queryFn:async()=>{
     const a=await db.from("pl_set_video_analyses").select("excluded").eq("set_video_id",videoId).maybeSingle(); if(a.error)throw a.error;
@@ -43,12 +44,12 @@ export function VelocityControls({ videoId, analysis, exerciseName, onCalibrate 
   const quality=analysis?setupQuality(analysis):null;
   const olympic=olympicExercise(exerciseName);
   return <section className="mb-4 space-y-2 border-b border-border pb-3" aria-label="Velocity controls">
-    <p className="text-sm font-medium" role="status">{job.error?"Could not read job status":jobLine(job.data)}{job.data?.server_attempts>0?` · server attempt ${job.data.server_attempts} of 4`:""}</p>
+    <p className="text-sm font-medium" role="status">{job.error?"Could not read job status":jobLine(job.data)}{(job.data?.server_attempts ?? 0)>0?` · server attempt ${job.data?.server_attempts} of 4`:""}</p>
     {job.data?.error && <p className="text-xs text-muted-foreground">{job.data.error}</p>}
     {olympic && <p className="text-xs text-muted-foreground">Olympic lifts log each set's average peak bar speed, with the bar path. Pull, catch and jerk phases aren't split out.</p>}
     {quality && <details className="text-xs text-muted-foreground" data-setup-accuracy><summary>Camera &amp; setup accuracy {quality.score}/100</summary><ul className="mt-1">{quality.parts.map(p=><li key={p.name}>{p.name}: {p.points}/{p.max}</li>)}</ul></details>}
     <div className="flex flex-wrap gap-2">
-      <Button size="sm" variant="outline" disabled={busy} onClick={onCalibrate}>Calibrate / rerun</Button>
+      <Button size="sm" variant="outline" disabled={busy} onClick={onCalibrate}>Set plate diameter</Button>
       <Button size="sm" variant="ghost" disabled={busy} onClick={()=>void run("velocity_job_retry",{_video:videoId,_enabled:!job.data?.enabled})}>{job.data?.enabled?"Turn off auto read":"Enable auto read"}</Button>
       {(job.data?.status==="failed"||job.data?.status==="needs_review") && <Button size="sm" variant="outline" disabled={busy} onClick={()=>void run("velocity_job_retry",{_video:videoId,_enabled:true})}>Read again automatically</Button>}
       <Button size="sm" variant="ghost" disabled={busy||!analysis} onClick={()=>void control(meta.data?.excluded?"include":"exclude",{_reason:meta.data?.excluded?"Included after review":"Flagged inaccurate"})}>{meta.data?.excluded?"Use this read again":"Flag as inaccurate"}</Button>

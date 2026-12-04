@@ -9,13 +9,14 @@
 import { describe, expect, it } from "vitest";
 import type { Frame, Gray } from "@/lib/lift-analysis/image";
 import { outerRim, rimSize, sizeGradient, symmetryCentre } from "@/lib/lift-analysis/rim-outer";
-import { lostStretches, mergePasses, type KeyedPoint } from "@/lib/lift-analysis/keyed";
+import { KeyedPass, lostStretches, mergePasses, type KeyedPoint } from "@/lib/lift-analysis/keyed";
 import {
   fixedSpots,
   passesThrough,
   type CircleTrack,
   type Sighting,
 } from "@/lib/lift-analysis/find";
+import { PlateFollower } from "@/lib/lift-analysis/follow";
 import { footageIssues } from "@/lib/lift-analysis/footage";
 import { preselectOf, proposalSuggestions } from "@/lib/lift-analysis/suggestions";
 import { analyzeTrack } from "@/lib/lift-analysis/analyze";
@@ -319,3 +320,37 @@ describe("a read that needs a look keeps its ring", () => {
 
 // keep the type import used when nothing else references Frame
 export type _F = Frame;
+
+describe("plate identity across frame loss", () => {
+  const R = 12;
+  const frame = (t: number, y?: number): Frame => ({
+    t,
+    ...paint(140, 150, 113, [...plate(75, 87, R), ...(y == null ? [] : plate(75, y, R))]),
+  });
+
+  it("uses the timestamp of the key frame in both directions", () => {
+    const key = { t: 0.013, x: 74.5, y: 112.5, a: R, b: R, source: "confirmed" as const };
+    const setup = { backbone: null, decoys: [], follow: { strict: true } };
+    const forward = new KeyedPass(1, [key], setup);
+    const backward = new KeyedPass(-1, [key], setup);
+    expect(forward.push(frame(0, 117))).toBeNull();
+    expect(backward.push(frame(0.026, 109))).toBeNull();
+    expect(forward.push(frame(key.t, 113))?.t).toBe(key.t);
+    expect(backward.push(frame(key.t, 113))?.t).toBe(key.t);
+  });
+
+  it("reacquires outside its local window and keeps the identical spare plate out", () => {
+    const first = frame(0, 122);
+    const follower = new PlateFollower(
+      { frame: first, x: 74.5, y: 121.5, r: R, a: R, b: R },
+      null, [{ x: 74.5, y: 86.5, r: R }], { strict: true },
+    );
+    follower.seedAt(first, 74.5, 121.5);
+    expect(follower.push(frame(0.1)).found).toBe(false);
+    expect(follower.push(frame(0.35)).found).toBe(false);
+    const recovered = follower.push(frame(0.7, 53));
+    expect(recovered.found).toBe(true);
+    expect(recovered.x).toBeCloseTo(74.5, 0);
+    expect(recovered.y).toBeCloseTo(52.5, 0);
+  });
+});

@@ -25,7 +25,7 @@
  * "estimated_track"): it can be corrected, flagged or left out like any read.
  */
 import { analyzeTrack, type LiftAnalysis } from "@/lib/lift-analysis/analyze";
-import { DEFAULT_PLATE, type PlateSize } from "@/lib/lift-analysis/calibrate";
+import { type PlateSize } from "@/lib/lift-analysis/calibrate";
 import { proposePlate } from "@/lib/lift-analysis/detect";
 import { MOVEMENT_ROM_MM, type Movement } from "@/lib/lift-analysis/exercise";
 import { median, percentile, type Frame } from "@/lib/lift-analysis/image";
@@ -350,7 +350,7 @@ export function followBox(
   if (!t0) return out;
   const fps = N > 1 ? (N - 1) / Math.max(1e-3, frames[N - 1].t - frames[0].t) : 30;
   // a 450 mm plate is 2·hh px (the blob is the plate's dark core: hh is if anything small, so this is generous)
-  const maxPx = Math.max(3, Math.ceil((1.4 * 2800 * (2 * seed.hh)) / 450 / fps) + 1);
+  const maxPx = Math.max(3, Math.ceil(18 * seed.hh / fps) + 1);
   const side = Math.max(2, Math.ceil(0.35 * maxPx) + 1);
   out[i0] = { t: frames[i0].t, x: seed.x, y: seed.y, r: seed.hh, a: seed.hw, b: seed.hh, conf: 1, found: true };
   // the first picture, then pictures from other heights (shared by both passes)
@@ -364,32 +364,32 @@ export function followBox(
     let vy = 0;
     let lost = 0;
     let since = 0;
-    let seen = 0;
-    let looked = 0;
+    let lastWideSearch = -Infinity;
     for (let i = i0 + dir; i >= 0 && i < N; i += dir) {
-      // a candidate that's mostly lost isn't the bar: stop spending time on it
-      if (++looked > 90 && seen < 0.25 * looked) break;
       const f = frames[i];
       const tpls = [...bank.map((b) => b.tpl), ...(recent ? [recent] : [])];
-      const k = i - lastI;
-      const ex = px + vx * k;
-      const ey = py + vy * k;
+      const k = (f.t - frames[lastI].t) * fps;
+      const carry = Math.sign(k) * Math.min(Math.abs(k), 0.12 * fps);
+      const ex = px + vx * carry;
+      const ey = py + vy * carry;
       let m: Match;
       if (lost <= 4) {
-        const widen = 1 + lost;
+        const widen = Math.max(1 + lost, Math.abs(k));
         const sy = Math.min(Math.round(0.3 * f.h), maxPx * widen);
         const sx = Math.min(Math.round(0.2 * f.w), side * widen);
         m = searchBox(f, tpls, ex, ey, sx, sy, sy > 6 ? 2 : 1);
-      } else if (lost % 4 === 0) {
-        // lost for a while: look again around where it was last, wider and coarser, every few frames
-        m = searchBox(f, tpls, px, py, Math.round(0.12 * f.w), Math.round(0.3 * f.h), 3);
+      } else if (dir * f.t - lastWideSearch >= (lost > fps ? 0.7 : 0.25)) {
+        // Keep trying after a long occlusion without scoring a full template bank on every frame.
+        lastWideSearch = dir * f.t;
+        m = searchBox(f, [t0, ...(recent ? [recent] : [])], px, py,
+          Math.round(0.12 * f.w), Math.round(0.3 * f.h), lost > fps ? 5 : 3);
         if (m.score < 0.7) m = { ...m, score: -2 };
       } else {
         m = { x: px, y: py, s0: -2, sr: -2, score: -2 };
       }
       debug?.(i, m);
       const near = Math.abs(m.y - ey) <= 0.6 * maxPx + 1 && Math.abs(m.x - ex) <= side + 1;
-      const strong = m.score >= BOX_ACCEPT && (m.s0 >= 0.2 || m.sr >= BOX_BANK);
+      const strong = lost ? m.score >= BOX_BANK && m.s0 >= 0.35 : m.score >= BOX_ACCEPT && (m.s0 >= 0.2 || m.sr >= BOX_BANK);
       const weak = !strong && lost === 0 && near && m.score >= BOX_WEAK;
       if (strong || weak) {
         const nvx = (m.x - px) / Math.abs(k);
@@ -402,7 +402,6 @@ export function followBox(
           py = m.y;
           lastI = i;
           lost = 0;
-          seen++;
           out[i] = {
             t: f.t,
             x: m.x,
@@ -1009,7 +1008,7 @@ export function estimateRead(frames: Frame[], opts: EstimateOptions): EstimateRe
   };
   seeds.forEach(addSeed);
   const cands = uniq.slice(0, opts.maxCandidates ?? 8);
-  const plate = opts.plate ?? { ...DEFAULT_PLATE, confirmed: false };
+  const plate = opts.plate;
   let best: { a: LiftAnalysis; score: number } | null = null;
   let bestAny: { a: LiftAnalysis; score: number } | null = null;
   const readCandidate = (seed: BoxSeed, ci: number, total: number) => {
@@ -1080,7 +1079,8 @@ export function estimateRead(frames: Frame[], opts: EstimateOptions): EstimateRe
     const exact = opts.expectedReps != null && complete === opts.expectedReps ? 1 : 0;
     const score = (ok ? 10 : 0) + exact * 2 + a.quality.tracked + (a.units === "mm" ? Math.max(0, 1 - a.calibration.relErr * 5) : 0);
     if (ok && (!best || score > best.score)) best = { a, score };
-    if (!bestAny || score > bestAny.score) bestAny = { a, score };
+    const pathUsable = a.units === "mm" || (complete > 0 && complete === a.reps.length && found >= 0.8);
+    if (pathUsable && (!bestAny || score > bestAny.score)) bestAny = { a, score };
   };
   cands.forEach((seed, i) => readCandidate(seed, i, cands.length));
   const remaining = (opts.maxCandidates ?? 11) - cands.length;

@@ -58,6 +58,21 @@ export const Route = createFileRoute("/api/public/hooks/velocity-worker")({
               const jobs = Array.isArray(data) ? data : [];
               const out = [];
               for (const j of jobs) {
+                // A completed path awaiting a ruler needs no second decode. The
+                // existing lease/base check protects any concurrent calibration.
+                const { data: existing } = await db.from("pl_set_video_analyses")
+                  .select("result")
+                  .eq("set_video_id", j.set_video_id)
+                  .eq("status", "done")
+                  .eq("result->calibration->>why", "plate_size_unknown")
+                  .maybeSingle();
+                if (existing?.result) {
+                  const { error: reuseError } = await db.rpc("velocity_worker_commit", {
+                    _video: j.set_video_id, _lease: j.lease_id, _result: existing.result,
+                    _outcome: "needs_calibration", _message: "Add the plate diameter to measure bar speed.",
+                  });
+                  if (!reuseError) continue;
+                }
                 const { data: signed, error: signError } = await db.storage
                   .from("message-attachments")
                   .createSignedUrl(j.storage_path, LINK_SECONDS);
