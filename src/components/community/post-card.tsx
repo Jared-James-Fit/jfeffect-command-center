@@ -1,9 +1,8 @@
-import { crewWorkoutSoundtrack } from "@/components/community/use-workout-video-music";
-import type { WorkoutSoundtrack } from "@/lib/recap-music";
+import { crewWorkoutSoundtrack, useCarouselMusic, type CrewSoundtrack, type ReportSlideAudio } from "@/components/community/use-workout-video-music";
 import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
 import { LiveDot } from "@/components/live-indicator";
 import { CalendarCheck, CheckCircle2, ChevronLeft, ChevronRight, ChevronsLeft, Flame, Lock, MessageCircle, Pin, Send, Star, Target, Trophy } from "lucide-react";
-import { CLIP_HOLD_EVENT, InlineVideo, toggleFeedSound } from "@/components/community/inline-video";
+import { CLIP_HOLD_EVENT, InlineVideo, toggleFeedSound, useFeedHeld, useFeedSound } from "@/components/community/inline-video";
 import { CLIP_SCRUB_EVENT, inClipScrubBand } from "@/lib/video-scrub";
 import { justGaveSound, justStartedPlay } from "@/lib/video-pool";
 import { UserAvatar } from "@/components/user-avatar";
@@ -1507,6 +1506,7 @@ export function postMediaRatio(
 /** One photo or video, filling its frame. A clip plays muted while it's on screen (InlineVideo). */
 function SlideMedia({
   soundtrack,
+  reportSoundtrack,
   slide,
   thumbUrl,
   full,
@@ -1517,7 +1517,8 @@ function SlideMedia({
   shrunk = false,
   warm,
 }: {
-  soundtrack?: WorkoutSoundtrack | null;
+  soundtrack?: CrewSoundtrack | null;
+  reportSoundtrack?: ReportSlideAudio;
   slide: PostSlide;
   thumbUrl: string | null;
   full: boolean;
@@ -1546,6 +1547,7 @@ function SlideMedia({
           {/* whole in its frame; on a post's screen it fills it when it's nearly the screen's shape (TikTok's) */}
           <InlineVideo
             soundtrack={soundtrack}
+            reportSoundtrack={reportSoundtrack}
             path={slide.path}
             poster={thumbUrl}
             active={active}
@@ -1777,7 +1779,7 @@ function PostCarousel({
   bare = false,
   place,
 }: {
-  soundtrack?: WorkoutSoundtrack | null;
+  soundtrack?: CrewSoundtrack | null;
   slides: PostSlide[];
   coverUrl: string | null;
   frame: CSSProperties;
@@ -1823,6 +1825,12 @@ function PostCarousel({
   const off = leads.length;
   const hasTrail = !!trail || !!pageTrail;
   const count = slides.length + off + (hasTrail ? 1 : 0);
+  const feedHeld = useFeedHeld();
+  const sound = useFeedSound();
+  const selected = slides[index - off];
+  const music = slides.some((slide) => slide.type === "video") ? soundtrack ?? null : null;
+  const reportSoundtrack = useCarouselMusic(root, music, !feedHeld, sound,
+    selected?.type === "video" ? selected.path : null);
   const last = count - 1;
   const onSlideRef = useRef(onSlide);
   onSlideRef.current = onSlide;
@@ -1951,7 +1959,7 @@ function PostCarousel({
           const url = j === 0 ? coverUrl : (urls[slideThumbPath(sl) ?? ""] ?? null);
           return (
             <div key={`${sl.path}-${j}`} className="relative h-full w-full shrink-0 snap-center snap-always" aria-roledescription="slide" aria-label={`${i + 1} of ${count}`} data-fit={page ? fits?.[j] : undefined}>
-              {near ? <SlideMedia soundtrack={soundtrack} slide={sl} thumbUrl={url} full={full} active={i === index} warm={i === index + 1 ? "next" : i === index - 1 ? "prev" : undefined} withDots={!page} page={page} fit={fits?.[j]} shrunk={shrunk} /> : <div className={cn("h-full w-full", page ? "bg-black" : "bg-muted")} />}
+              {near ? <SlideMedia soundtrack={soundtrack} reportSoundtrack={reportSoundtrack} slide={sl} thumbUrl={url} full={full} active={i === index} warm={i === index + 1 ? "next" : i === index - 1 ? "prev" : undefined} withDots={!page} page={page} fit={fits?.[j]} shrunk={shrunk} /> : <div className={cn("h-full w-full", page ? "bg-black" : "bg-muted")} />}
             </div>
           );
         })}

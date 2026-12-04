@@ -1,4 +1,4 @@
-import { crewWorkoutSoundtrack, useWorkoutVideoMusic } from "@/components/community/use-workout-video-music";
+import { crewWorkoutSoundtrack, usePostMusic, useWorkoutVideoMusic, type ReportSlideAudio } from "@/components/community/use-workout-video-music";
 import { previewText } from "@/lib/caption-preview";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, Heart, MessageCircle, Play, Volume2, VolumeX } from "lucide-react";
@@ -119,6 +119,10 @@ function Reels({
   const scroller = useRef<HTMLDivElement | null>(null);
   // Keep the Crew speaker preference when moving into and out of Reels.
   const sound = useFeedSound();
+  const current = items[active];
+  const activePost = current ? byId.get(current.postId) : undefined;
+  const reportSoundtrack = usePostMusic(activePost ? crewWorkoutSoundtrack(activePost) : null, !!current,
+    sound, current?.slide.path ?? null);
 
   // the feed's own clips hold still underneath
   useLayoutEffect(() => holdFeedVideos(), []);
@@ -187,6 +191,7 @@ function Reels({
               loaded={reelLoaded(i, active)}
               slot={reelSlot(i)}
               sound={sound}
+              reportSoundtrack={reportSoundtrack}
               setSound={setFeedSound}
               viewerIsStaff={viewerIsStaff}
               onOpenComments={onOpenComments}
@@ -219,6 +224,7 @@ function ReelPage({
   loaded,
   slot,
   sound,
+  reportSoundtrack,
   setSound,
   viewerIsStaff,
   onOpenComments,
@@ -230,6 +236,7 @@ function ReelPage({
   loaded: boolean;
   slot: number;
   sound: boolean;
+  reportSoundtrack: ReportSlideAudio;
   setSound: (on: boolean) => void;
   viewerIsStaff: boolean;
   onOpenComments: (post: CommunityPost) => void;
@@ -338,7 +345,7 @@ function ReelPage({
   }, [active]);
 
   const shouldPlay = active && !!attached && !!url && !paused && !scrubbing && !failed;
-  useWorkoutVideoMusic(attached, crewWorkoutSoundtrack(post), shouldPlay, sound, playing && !waiting, url);
+  useWorkoutVideoMusic(attached, crewWorkoutSoundtrack(post), active, !paused && !scrubbing && !failed, sound, playing && !waiting, url, item.slide.path, reportSoundtrack);
   const wanted = useRef(shouldPlay);
   wanted.current = shouldPlay;
   const soundNow = useRef(sound);
