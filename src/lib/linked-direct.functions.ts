@@ -165,14 +165,14 @@ export const changeLinkedDirect = createServerFn({ method: "POST" })
         throw new Error("Invalid attachment path");
       const objects = await Promise.all(paths.map((path) => db.rpc("media_video_object", { _bucket: "message-attachments", _path: path })));
       if (objects.some((object) => object.error || !object.data)) throw new Error("That attachment has not finished uploading");
-      const attachments = [];
+      const attachments: GroupAttachment[] = [];
       if (change.replyTo) {
         const reply = await db.from("group_messages").select("id").eq("group_id", groupId)
           .eq("id", change.replyTo).is("deleted_at", null).maybeSingle();
         if (reply.error || !reply.data) throw new Error("Original message is unavailable");
         attachments.push({ type: "link", kind: "message_reply", url: "", source_message_id: reply.data.id });
       }
-      const { row } = await insertChatMessage(change.id,
+      const { row } = await insertChatMessage<{ id: string }>(change.id,
         () => db.from("group_messages").insert({
           ...(change.id ? { id: change.id } : {}),
           group_id: groupId, sender_id: actor, sender_role: "member", body: change.body,

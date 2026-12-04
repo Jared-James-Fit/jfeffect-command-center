@@ -1,3 +1,4 @@
+import { linkedChatAttachment } from "@/lib/linked-chat-attachment";
 import { uploadLiftFileToStorage } from "@/lib/lift-video-storage-upload";
 import { useChatOutbox } from "@/hooks/use-chat-outbox";
 import { chatDeliveryError } from "@/lib/chat-delivery";
@@ -724,7 +725,7 @@ export function GroupMessageThread({
         await atStage("send");
         if (linkedStaffId) {
           const messageId = await changeDirect({ data: { groupId, change: {
-            action: "send", id, body: text, replyTo: source?.id, attachments: [...ready, ...uploaded],
+            action: "send", id, body: text, replyTo: source?.id, attachments: [...ready, ...uploaded].map((attachment) => linkedChatAttachment.parse(attachment)),
           } } });
           if (messageId) void notifyNewGroupMessage({ data: { messageId } }).catch(() => {});
           await refreshLinked();
@@ -1181,7 +1182,7 @@ export function GroupMessageThread({
                 <div className="space-y-1 whitespace-pre-wrap break-words rounded-2xl bg-primary px-3 py-2 text-sm text-primary-foreground">
                   {entry.message.body && <div>{entry.message.body}</div>}
                   {entry.message.attachments.map((attachment, index) => (
-                    <AttachmentView key={index} att={attachment} mine />
+                    <AttachmentView key={index} att={attachment as SharedAttachment} mine />
                   ))}
                   {entry.status === "sending" && entry.progress && (
                     <DraftUploadStatus store={entry.progress} ids={entry.uploadIds} />

@@ -459,7 +459,7 @@ export async function sendMessage(input: {
   } else {
     row.read_by_client_at = new Date().toISOString();
   }
-  const { row: data, inserted } = await insertChatMessage(input.id,
+  const { row: data, inserted } = await insertChatMessage<Message>(input.id,
     () => db.from("messages").insert(row).select().single(),
     () => db.from("messages").select("*").eq("id", input.id).eq("client_id", input.clientId)
       .eq("sender_id", input.senderId).eq("sender_role", input.senderRole).single(),

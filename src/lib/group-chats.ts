@@ -171,7 +171,7 @@ export async function sendGroupMessage(input: {
     body: input.body,
     attachments: input.attachments ?? [],
   };
-  const { row: data, inserted } = await insertChatMessage(input.id,
+  const { row: data, inserted } = await insertChatMessage<GroupMessage>(input.id,
     () => db.from("group_messages").insert(row).select().single(),
     () => db.from("group_messages").select("*").eq("id", input.id).eq("group_id", input.groupId)
       .eq("sender_id", input.senderId).single(),
