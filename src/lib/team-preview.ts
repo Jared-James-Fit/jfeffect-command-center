@@ -14,7 +14,7 @@ import { useSyncExternalStore } from "react";
  * Kept per tab (sessionStorage): closing the tab ends the preview.
  */
 
-export type TeamPreview = { role: "finance"; name: string; userId: string };
+export type TeamPreview = { role: "finance"; name: string; userId: string | null };
 
 export const PREVIEW_HEADER = "x-jf-preview";
 export const PREVIEW_MESSAGE = "Preview: changes are off while you're viewing as a team member.";
@@ -27,7 +27,7 @@ function read(): TeamPreview | null {
   try {
     const raw = sessionStorage.getItem(KEY);
     const v = raw ? JSON.parse(raw) : null;
-    return v && v.role === "finance" && typeof v.name === "string" && typeof v.userId === "string" ? v : null;
+    return v && v.role === "finance" && typeof v.name === "string" && (v.userId === null || typeof v.userId === "string") ? v : null;
   } catch {
     return null;
   }

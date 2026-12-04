@@ -24,7 +24,7 @@ async function admin() {
   return supabaseAdmin as any;
 }
 
-const TEAM_ROLES = ["admin", "coach", "finance", "media_manager"];
+const TEAM_ROLES = ["admin", "coach", "finance", "media_manager", "specialist"];
 
 export type TeamMember = {
   user_id: string;
@@ -41,7 +41,8 @@ export type TeamInvite = {
   id: string;
   first_name: string | null;
   last_name: string | null;
-  email: string;
+  email: string | null;
+  managed: boolean;
   role: string;
   status: string;
   created_at: string;
@@ -59,7 +60,7 @@ export const listTeam = createServerFn({ method: "GET" })
     const [{ data: roleRows }, { data: owners }, { data: invites }] = await Promise.all([
       sb.from("user_roles").select("user_id, role, created_at").in("role", TEAM_ROLES),
       sb.from("business_owners").select("user_id"),
-      sb.from("staff_invites").select("*").eq("status", "pending").order("created_at", { ascending: false }),
+      sb.from("staff_invites").select("*").or("status.eq.pending,and(status.eq.draft,onboarding.not.is.null)").order("created_at", { ascending: false }),
     ]);
     const byUser = new Map<string, { roles: string[]; since: string | null }>();
     for (const r of (roleRows ?? []) as any[]) {
@@ -102,6 +103,7 @@ export const listTeam = createServerFn({ method: "GET" })
       first_name: i.first_name,
       last_name: i.last_name,
       email: i.email,
+      managed: i.onboarding != null,
       role: i.role,
       status: i.status,
       created_at: i.created_at,

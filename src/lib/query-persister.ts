@@ -109,6 +109,8 @@ const DO_NOT_PERSIST_PREFIXES = [
   // never sits in the phone's storage.
   "booking-",
   "schedule-sheet-",
+  "account-invitation",
+  "account-onboarding",
   // Money is always read fresh, never painted from a disk copy up to a day old:
   // a balance, a payment, a sale's status or the books shown from yesterday's
   // copy reads as fact (a client already paid showing "Overdue", the books

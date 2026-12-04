@@ -41,7 +41,6 @@ import {
 } from "./gameplan";
 import {
   accessWindow,
-  HANDLING_INVITE_DAYS,
   HANDLING_TERMS_VERSION,
   handlingPath,
   handlingStatus,
@@ -511,7 +510,8 @@ export async function createHandling(
   sb: Db,
   actorUserId: string,
   input: {
-    clientId?: string | null;
+    clientId: string;
+    placeholder?: boolean;
     person?: { first: string; last?: string | null; email?: string | null; phone?: string | null } | null;
     competitionId?: string | null;
     copyFromCompetitionId?: string | null;
@@ -521,40 +521,9 @@ export async function createHandling(
     sourceNote?: string | null;
     existingCoach?: { name: string; clientId?: string | null; contact?: string | null } | null;
   },
-): Promise<{ handlingId: string; clientId: string; competitionId: string; url: string; created: boolean }> {
+): Promise<{ handlingId: string; clientId: string; competitionId: string; created: boolean }> {
   const today = todayIn("America/Winnipeg");
-  // the athlete: an existing account, else one already on file by email, else a new record (no login until they make one)
-  let clientId = input.clientId ?? null;
-  let placeholder = false;
-  if (!clientId && input.person?.email) {
-    const email = input.person.email.trim().toLowerCase();
-    const { data: found } = await sb.from("clients").select("id").ilike("email", email).limit(2);
-    if ((found ?? []).length === 1) clientId = found[0].id;
-  }
-  if (!clientId) {
-    const p = input.person;
-    if (!p?.first?.trim()) throw new Error("The athlete's first name is needed");
-    const first = p.first.trim().slice(0, 60);
-    const last = (p.last ?? "").trim().slice(0, 60) || null;
-    const { data: made, error } = await sb
-      .from("clients")
-      .insert({
-        full_name: [first, last].filter(Boolean).join(" "),
-        first_name: first,
-        last_name: last,
-        email: p.email?.trim().toLowerCase() || null,
-        phone: p.phone?.trim() || null,
-        service_tier: "self_serve",
-        status: "Member",
-        source: "competition_handling",
-        preferred_weight_unit: "kg",
-      })
-      .select("id")
-      .single();
-    if (error) throw new Error(error.message);
-    clientId = made.id as string;
-    placeholder = true;
-  }
+  const { clientId, placeholder } = input;
 
   // the competition: theirs, else a new one with the event's details (never the referrer's athlete-specific ones)
   let competitionId = input.competitionId ?? null;
@@ -610,14 +579,11 @@ export async function createHandling(
     }
   }
 
-  const { data: comp } = await sb.from("competitions").select("meet_date").eq("id", competitionId).single();
+  if (!competitionId) throw new Error("Could not prepare the competition.");
+  const { data: comp, error: compError } = await sb.from("competitions").select("meet_date").eq("id", competitionId).single();
+  if (compError || !comp) throw new Error("The competition could not be loaded.");
   const { data: already } = await sb.from("competition_handling").select("id, invite_nonce").eq("competition_id", competitionId).maybeSingle();
-  if (already) {
-    const nonce = already.invite_nonce ?? newNonce();
-    if (!already.invite_nonce)
-      await sb.from("competition_handling").update({ invite_nonce: nonce, invite_token_hash: hashToken(handlingToken(already.id, nonce)) }).eq("id", already.id);
-    return { handlingId: already.id, clientId: clientId!, competitionId: competitionId!, url: handlingUrl(already.id, nonce)!, created: false };
-  }
+  if (already) return { handlingId: already.id, clientId, competitionId, created: false };
   const win = accessWindow(String(comp.meet_date), today);
   const { data: h, error: hErr } = await sb
     .from("competition_handling")
@@ -634,18 +600,12 @@ export async function createHandling(
         : {},
       access_starts_on: win.starts,
       access_ends_on: win.ends,
-      invite_expires_at: new Date(Date.now() + HANDLING_INVITE_DAYS * 864e5).toISOString(),
       invite_name: input.person ? [input.person.first, input.person.last].filter(Boolean).join(" ").slice(0, 120) : null,
       created_by: actorUserId,
     })
     .select("id")
     .single();
   if (hErr) throw new Error(hErr.message);
-  const nonce = newNonce();
-  await sb
-    .from("competition_handling")
-    .update({ invite_nonce: nonce, invite_token_hash: hashToken(handlingToken(h.id, nonce)) })
-    .eq("id", h.id);
   await logEvent(sb, {
     competitionId: competitionId!,
     clientId: clientId!,
@@ -654,7 +614,7 @@ export async function createHandling(
     action: "handling_created",
     detail: { placeholder, sessionId: input.sessionId ?? null, referrer: input.referrerClientId ?? null },
   });
-  return { handlingId: h.id, clientId: clientId!, competitionId: competitionId!, url: handlingUrl(h.id, nonce)!, created: true };
+  return { handlingId: h.id, clientId, competitionId, created: true };
 }
 
 /** The handling a token names, and where its link stands. */
@@ -671,8 +631,8 @@ export async function resolveHandlingToken(sb: Db, token: string) {
  * login and nothing else on it.
  */
 export async function claimForViewer(sb: Db, row: any, viewerClientId: string, viewerUserId: string): Promise<{ ok: boolean; why?: string }> {
-  const { data: ph } = await sb.from("clients").select("id, user_id, source").eq("id", row.client_id).maybeSingle();
-  if (!ph || ph.user_id || ph.source !== "competition_handling") return { ok: false, why: "This invitation is for another account." };
+  const { data: ph } = await sb.from("clients").select("id, user_id, source, onboarding").eq("id", row.client_id).maybeSingle();
+  if (!ph || ph.user_id || ph.onboarding || ph.source !== "competition_handling") return { ok: false, why: "This invitation is for another account." };
   const { count } = await sb.from("competitions").select("id", { count: "exact", head: true }).eq("client_id", ph.id).neq("id", row.competition_id);
   if ((count ?? 0) > 0) return { ok: false, why: "This invitation is for another account." };
   const { error: e1 } = await sb.from("competitions").update({ client_id: viewerClientId, is_primary: false }).eq("id", row.competition_id);

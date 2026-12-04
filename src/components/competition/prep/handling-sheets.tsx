@@ -1,3 +1,5 @@
+import { SendInvitationToggle, invitationContactError, useOpenPreparedAccount } from "@/components/account/account-onboarding";
+import { CREATE_ACCOUNT_LABEL, CREATE_AND_INVITE_LABEL } from "@/lib/account-onboarding";
 /**
  * Competition Handling for the coach: setting it up (from a meeting's
  * opportunity, with what's known filled in, or by hand) and managing it (the
@@ -257,6 +259,9 @@ export function HandlingInviteSheet({
   onCreated?: (r: { handlingId: string; clientId: string; competitionId: string }) => void;
 }) {
   const create = useServerFn(createHandlingFn);
+  const openAccount = useOpenPreparedAccount();
+  const [requestId] = useState(() => crypto.randomUUID());
+  const [sendNow, setSendNow] = useState(false);
   const qc = useQueryClient();
   const parts = (opportunity?.athleteName ?? defaults?.first ?? "").split(" ");
   const [first, setFirst] = useState(parts[0] ?? "");
@@ -272,6 +277,8 @@ export function HandlingInviteSheet({
     mutationFn: () =>
       create({
         data: {
+          requestId,
+          sendInvitation: sendNow,
           clientId: defaults?.clientId ?? null,
           person: defaults?.clientId ? null : { first: first.trim(), last: last.trim() || null, email: email.trim() || null, phone: phone.trim() || null },
           competitionId: defaults?.competitionId ?? null,
@@ -286,8 +293,21 @@ export function HandlingInviteSheet({
       }),
     onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: ["clients-directory"] });
-      setMade(r);
+      if (r.existingAccount) {
+        toast.message("This athlete already has an account. Opening it for you.");
+        onClose();
+        void openAccount(r.existingAccount);
+        return;
+      }
       onCreated?.(r);
+      if (r.placeholder) {
+        toast.success(r.inviteSent ? "Account created. Invitation requested." : "Account created.");
+        if (sendNow && !r.inviteSent) toast.warning("Invitation delivery failed. Send it from account management.");
+        onClose();
+        void openAccount({ kind: "client", id: r.clientId });
+        return;
+      }
+      setMade(r);
       toast.success(r.created ? "Handling is set up. Send the link when you're ready." : "They already have handling for this meet");
     },
     onError: (e: any) => toast.error(e?.message ?? "Couldn't set it up"),
@@ -340,6 +360,8 @@ export function HandlingInviteSheet({
             className="mt-4 space-y-4"
             onSubmit={(e) => {
               e.preventDefault();
+              const error = sendNow && invitationContactError("client", email, phone);
+              if (error) return toast.error(error);
               if (ready) run.mutate();
             }}
           >
@@ -366,7 +388,7 @@ export function HandlingInviteSheet({
                 </div>
                 <div className="space-y-1">
                   <Label htmlFor="he">Email</Label>
-                  <Input id="he" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Optional" />
+                  <Input id="he" type="text" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Optional" />
                 </div>
                 <div className="space-y-1">
                   <Label htmlFor="hph">Phone</Label>
@@ -391,10 +413,10 @@ export function HandlingInviteSheet({
               <Input id="hc" value={coach} onChange={(e) => setCoach(e.target.value)} placeholder="If they have one" />
               <p className="text-[12px] text-muted-foreground">They confirm it, and say whether their coach may see the plan.</p>
             </div>
-            <div className="space-y-1">
+            {defaults?.clientId ? <div className="space-y-1">
               <Label htmlFor="hpr">Price (before tax)</Label>
               <Input id="hpr" inputMode="decimal" className="w-36" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="Set it later" />
-            </div>
+            </div> : <SendInvitationToggle checked={sendNow} onChange={setSendNow} />}
             {opportunity?.missing.length ? (
               <p className="text-[12.5px] text-muted-foreground">Not known yet: {opportunity.missing.join(", ")}. They fill it in from the link.</p>
             ) : null}
@@ -403,7 +425,7 @@ export function HandlingInviteSheet({
                 Cancel
               </Button>
               <Button type="submit" disabled={!ready} loading={run.isPending} data-prepare-handling>
-                Prepare the invitation
+                {defaults?.clientId ? "Set up handling" : sendNow ? CREATE_AND_INVITE_LABEL : CREATE_ACCOUNT_LABEL}
               </Button>
             </div>
           </form>

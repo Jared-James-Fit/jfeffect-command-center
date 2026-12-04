@@ -15,6 +15,7 @@ import { TEMPLATES } from '@/lib/email-templates/registry'
 import { emailEnvelope } from '@/lib/email-identity'
 
 type MemberLike = {
+  onboarding?: unknown
   id: string
   email: string | null
   full_name: string | null
@@ -64,6 +65,7 @@ export async function sendMembershipOnboardingEmail(
   origin: string,
 ): Promise<OnboardingSendResult> {
   try {
+    if (member.onboarding && !member.user_id) return { sent: false, reason: 'disabled' }
     const dedupeKey = `membership_onboarding:${member.id}:email`
 
     // 0. Atomically claim dedupe slot — on conflict skip the send.

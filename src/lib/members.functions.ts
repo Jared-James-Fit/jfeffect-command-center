@@ -41,7 +41,7 @@ export const deleteAdminMember = createServerFn({ method: "POST" })
     const { data: member } = await supabaseAdmin.from("app_members").select("user_id").eq("id", data.memberId).maybeSingle();
     const { data: own } = member?.user_id
       ? await supabaseAdmin.from("clients").select("id").eq("user_id", member.user_id).order("created_at").limit(1).maybeSingle()
-      : { data: null };
+      : await supabaseAdmin.from("clients").select("id").eq("prepared_member_id", data.memberId).maybeSingle();
     const { staffDeletion } = await import("@/lib/lifecycle.server");
     const step = await staffDeletion(supabase, supabaseAdmin as any, userId, (own as any)?.id ?? null);
     const { data: res, error } = await supabase.rpc("account_delete_by_admin", {
@@ -110,79 +110,6 @@ export const getMember = createServerFn({ method: "GET" })
   });
 
 /* ---------- create / update ---------- */
-
-const CreateMemberInput = z.object({
-  email: z.string().email(),
-  full_name: z.string().min(1).max(200),
-  account_type: z.enum(["app_member", "program_only", "jf_member"]).default("app_member"),
-  initial_access_keys: z.array(z.string()).optional(),
-  apply_defaults: z.boolean().optional().default(true),
-});
-
-export const createAppMember = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .inputValidator((i: unknown) => CreateMemberInput.parse(i))
-  .handler(async ({ data, context }) => {
-    await assertAdmin(context);
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const setup_token = genToken();
-    const setup_token_expires_at = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
-    const { data: row, error } = await supabaseAdmin
-      .from("app_members")
-      .insert({
-        email: data.email,
-        full_name: data.full_name,
-        account_type: data.account_type,
-        status: "Active",
-        setup_token,
-        setup_token_expires_at,
-      })
-      .select("*")
-      .single();
-    if (error) throw new Error(error.message);
-    if (data.initial_access_keys?.length) {
-      await supabaseAdmin.from("member_access").insert(
-        data.initial_access_keys.map((k) => ({
-          member_id: row.id,
-          access_level_key: k,
-          source: "admin_grant",
-        })),
-      );
-    }
-    if (data.apply_defaults !== false) {
-      await supabaseAdmin.rpc("apply_default_member_access", { _member_id: row.id });
-    }
-    // Fire SMS automations registered for the "account_created" trigger.
-    // Skip if subscription_purchased already claimed this member's
-    // onboarding SMS (membership_onboarding:<member_id>:sms).
-    try {
-      const { fireAutomationTrigger } = await import("@/lib/sms-trigger.server");
-      const origin = getOrigin();
-      const link = `${origin}/member-setup?token=${setup_token}`;
-      const dedupeKey = `membership_onboarding:${row.id}:sms`;
-      // Atomically claim the dedupe slot before firing. If a row already exists
-      // the INSERT conflicts and we skip the send.
-      const { data: claimed, error: claimErr } = await supabaseAdmin
-        .from("notification_dedupe")
-        .insert({
-          key: dedupeKey,
-          channel: "sms",
-          member_id: row.id,
-          metadata: { trigger: "account_created" },
-        })
-        .select("key");
-      if (!claimErr && claimed && claimed.length > 0) {
-        await fireAutomationTrigger(supabaseAdmin, {
-          trigger: "account_created",
-          memberId: row.id,
-          vars: { setup_link: link },
-        });
-      }
-    } catch (e) {
-      console.error("[createAppMember] automation trigger failed", e);
-    }
-    return { member: row };
-  });
 
 const UpdateMemberInput = z.object({
   memberId: z.string().uuid(),
@@ -266,6 +193,8 @@ export const generateSetupLink = createServerFn({ method: "POST" })
       .from("app_members")
       .update({ setup_token, setup_token_expires_at })
       .eq("id", data.memberId)
+      .is("onboarding", null)
+      .is("user_id", null)
       .select("email")
       .single();
     if (error) throw new Error(error.message);
@@ -400,7 +329,7 @@ export const redeemSetupToken = createServerFn({ method: "POST" })
       .select("*")
       .eq("setup_token", data.token)
       .maybeSingle();
-    if (error || !member) throw new Error("Invalid setup link");
+    if (error || !member?.email || member.onboarding) throw new Error("Invalid setup link");
     if (member.setup_token_expires_at) {
       const expiresAt = Date.parse(member.setup_token_expires_at);
       if (Number.isFinite(expiresAt) && expiresAt <= Date.now()) {
@@ -408,12 +337,13 @@ export const redeemSetupToken = createServerFn({ method: "POST" })
       }
     }
 
+    const email = member.email;
     // Find or create auth user
     let userId = member.user_id as string | null;
     if (!userId) {
       // Look up existing user by email
       const { data: list } = await supabaseAdmin.auth.admin.listUsers();
-      const existing = list.users.find((u: any) => (u.email || "").toLowerCase() === member.email.toLowerCase());
+      const existing = list.users.find((u: any) => (u.email || "").toLowerCase() === email.toLowerCase());
       if (existing) {
         // Never reset a team login's password from a member setup link.
         const { STAFF_ROLES } = await import("@/lib/account-recovery-lookup.server");
@@ -423,7 +353,7 @@ export const redeemSetupToken = createServerFn({ method: "POST" })
         await supabaseAdmin.auth.admin.updateUserById(existing.id, { password: data.password });
       } else {
         const { data: created, error: cErr } = await supabaseAdmin.auth.admin.createUser({
-          email: member.email,
+          email,
           password: data.password,
           email_confirm: true,
           user_metadata: { full_name: member.full_name },
@@ -440,7 +370,7 @@ export const redeemSetupToken = createServerFn({ method: "POST" })
       .update({ user_id: userId, setup_token: null, setup_token_expires_at: null })
       .eq("id", member.id);
 
-    return { ok: true, email: member.email };
+    return { ok: true, email };
   });
 /* ---------- membership → coaching (one athlete record) ---------- */
 
@@ -507,7 +437,7 @@ export const moveMemberToCoaching = createServerFn({ method: "POST" })
     return { clientId: (client as any).id as string };
   });
 
-/** Resolve a member's existing client identity by linked login only. Never create a record or match by email on open. */
+/** Resolve the athlete by its prepared membership or linked login. */
 export const resolveMemberClientFn = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator((i: unknown) => z.object({ memberId: z.string().uuid() }).parse(i))
@@ -516,8 +446,10 @@ export const resolveMemberClientFn = createServerFn({ method: "GET" })
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const member = await supabaseAdmin.from("app_members").select("user_id").eq("id", data.memberId).maybeSingle();
     if (member.error || !member.data) throw new Error("Could not find this member.");
-    if (!member.data.user_id) return { clientId: null as string | null };
-    const client = await db.from("clients").select("id").eq("user_id", member.data.user_id).maybeSingle();
+    const q = db.from("clients").select("id");
+    const client = await (member.data.user_id
+      ? q.eq("user_id", member.data.user_id)
+      : q.eq("prepared_member_id", data.memberId)).maybeSingle();
     if (client.error) throw new Error("Could not verify the linked client profile.");
     return { clientId: client.data?.id ?? null };
   });
@@ -528,13 +460,15 @@ export const getClientMemberLinkFn = createServerFn({ method: "GET" })
   .inputValidator((i: unknown) => z.object({ clientId: z.string().uuid() }).parse(i))
   .handler(async ({ data, context }) => {
     const { db } = await assertAdminView(context as any);
-    const client = await db.from("clients").select("user_id").eq("id", data.clientId).maybeSingle();
+    const client = await db.from("clients").select("user_id, prepared_member_id").eq("id", data.clientId).maybeSingle();
     if (client.error || !client.data) throw new Error("Could not verify this client.");
-    if (!client.data.user_id) return null;
+    if (!client.data.user_id && !client.data.prepared_member_id) return null;
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const member = await supabaseAdmin.from("app_members")
-      .select("id, account_type, status, subscription_status, stripe_subscription_id, avatar_url, phone, sms_opt_out, sms_consent_at, date_of_birth, address_line1, emergency_contact_name, emergency_contact_phone, goals, goals_tags, experience_level, training_background, committed_training_days, is_admin_sandbox, manual_access_override, manual_access_disabled, access_end_date, in_grace, cancel_at, current_period_end")
-      .eq("user_id", client.data.user_id).maybeSingle();
+    const memberQuery = supabaseAdmin.from("app_members")
+      .select("id, account_type, status, subscription_status, stripe_subscription_id, avatar_url, phone, sms_opt_out, sms_consent_at, date_of_birth, address_line1, emergency_contact_name, emergency_contact_phone, goals, goals_tags, experience_level, training_background, committed_training_days, is_admin_sandbox, manual_access_override, manual_access_disabled, access_end_date, in_grace, cancel_at, current_period_end");
+    const member = await (client.data.user_id
+      ? memberQuery.eq("user_id", client.data.user_id)
+      : memberQuery.eq("id", client.data.prepared_member_id!)).maybeSingle();
     if (member.error) throw new Error("Could not read membership.");
     if (!member.data) return null;
     const { setupMissing } = await import("@/lib/member-setup-steps");

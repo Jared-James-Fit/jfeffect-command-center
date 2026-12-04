@@ -15,6 +15,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn, createServerFn: () => ({}) }));
 vi.mock("@/lib/competition/handling.functions", () => ({ createHandlingFn: vi.fn(), handlingLinkFn: vi.fn(), markInviteSentFn: vi.fn(), handlingPaymentFn: vi.fn(), updateHandlingFn: vi.fn(), gameplanActionFn: vi.fn(), saveGameplanPdfFn: vi.fn(), saveScheduleFn: vi.fn(), meetProgressFn: vi.fn(), tickChecklistFn: vi.fn(), reviewChangesFn: vi.fn(), coachSaveInfoFn: vi.fn(), shareWithCoachFn: vi.fn(), handlingOpportunitiesFn: vi.fn(), listHandlingFn: vi.fn(), handlingRecapFn: vi.fn(), getMyMeetFn: vi.fn(), saveMyMeetInfoFn: vi.fn(), acceptMyTermsFn: vi.fn(), confirmMyGameplanFn: vi.fn(), suggestMyGameplanFn: vi.fn(), tickMyChecklistFn: vi.fn(), myHandlingPayUrlFn: vi.fn(), getHandlingInviteFn: vi.fn(), claimHandlingInviteFn: vi.fn(), getCompetitionPrepEvidenceFn: vi.fn(), getCompetitionPrepVideoFn: vi.fn(), draftCompetitionCuesFn: vi.fn(), reviewCompetitionPrepLiftFn: vi.fn(), }));
+vi.mock("@/lib/account-onboarding.functions", () => ({
+  manageAccountInvitation: vi.fn(), readAccountOnboarding: vi.fn(), saveAccountContact: vi.fn(),
+}));
 vi.mock("@/lib/documents/documents.functions", () => ({ getDocumentFile: vi.fn() }));
 vi.mock("@/lib/documents/documents-queries", () => ({ fetchDocumentFile: vi.fn() }));
 vi.mock("@tanstack/react-router", async () => {

@@ -152,10 +152,10 @@ export async function sendClientSetupEmail(clientId: string): Promise<{ sent: bo
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const { data: client } = await supabaseAdmin
     .from("clients")
-    .select("id, email, full_name, user_id, invite_sent_at")
+    .select("id, email, full_name, user_id, invite_sent_at, onboarding")
     .eq("id", clientId)
     .maybeSingle();
-  if (!client?.email || client.user_id) return { sent: false };
+  if (!client?.email || client.user_id || client.onboarding) return { sent: false };
   const redirectTo = await setupPageFor(client.id, await appSetupPage());
   await sendSetupEmailFor(client as SetupEmailClient, redirectTo);
   return { sent: true };

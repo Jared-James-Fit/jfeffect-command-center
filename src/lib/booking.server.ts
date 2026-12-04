@@ -270,7 +270,8 @@ export async function bookingHost(admin: Admin): Promise<{ id: string | null; na
     }
   }
   if (!coachId) {
-    const { data: c } = await admin.from("coaches").select("id").limit(1).maybeSingle();
+    const { data: c } = await admin.from("coaches").select("id")
+      .or("onboarding.is.null,user_id.not.is.null").limit(1).maybeSingle();
     coachId = (c as any)?.id ?? null;
   }
   if (!coachId) return { id: null, name: "JF Effect" };

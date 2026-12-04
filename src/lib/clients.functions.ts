@@ -92,10 +92,11 @@ export const inviteClient = createServerFn({ method: "POST" })
 
     const { data: client, error: cErr } = await supabase
       .from("clients")
-      .select("id, email, full_name, user_id, account_status, invite_sent_at")
+      .select("id, email, full_name, user_id, account_status, invite_sent_at, onboarding")
       .eq("id", data.clientId)
       .single();
     if (cErr) throw new Error(cErr.message);
+    if (client?.onboarding) throw new Error("Send the invitation from access setup.");
     if (!client?.email) throw new Error("No email on file. Text or copy the setup link instead: they add their email when they open it.");
 
     // The email's link carries the invite too, so it still works once its own token has expired.
@@ -113,8 +114,9 @@ export const getSetupLink = createServerFn({ method: "POST" })
     const { supabase, userId } = context;
     await assertAdmin(supabase, userId);
     const { data: client, error } = await supabase
-      .from("clients").select("id, email, user_id, invite_sent_at").eq("id", data.clientId).single();
+      .from("clients").select("id, email, user_id, invite_sent_at, onboarding").eq("id", data.clientId).single();
     if (error) throw new Error(error.message);
+    if (client.onboarding) throw new Error("Copy the invitation from access setup.");
     // Say so now if the email belongs to staff, not when the client opens the link.
     if (client.email) await assertNotPrivilegedTarget({ email: client.email, userId: client.user_id });
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -142,10 +144,10 @@ async function clientForInvite(token: string) {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const { data } = await supabaseAdmin
     .from("clients")
-    .select("id, email, first_name, preferred_name, full_name, user_id, archived, status, portal_access_disabled, last_signed_in_at, invite_sent_at")
+    .select("id, email, first_name, preferred_name, full_name, user_id, archived, status, portal_access_disabled, last_signed_in_at, invite_sent_at, onboarding")
     .eq("id", clientId)
     .maybeSingle();
-  return data as any;
+  return data?.onboarding ? null : data as any;
 }
 
 /** The client's login is one made from an email they typed here and haven't proven yet. */
@@ -303,11 +305,12 @@ export const requestNewSetupLink = createServerFn({ method: "POST" })
     try {
       const { data: rows } = await supabaseAdmin
         .from("clients")
-        .select("id, email, full_name, first_name, preferred_name, user_id, archived, status, portal_access_disabled, last_signed_in_at, invite_sent_at")
+        .select("id, email, full_name, first_name, preferred_name, user_id, archived, status, portal_access_disabled, last_signed_in_at, invite_sent_at, onboarding")
         .eq("normalized_email", email)
         .limit(2);
       const client = rows?.length === 1 ? (rows[0] as any) : null;
-      if (client && setupInviteState(client).state === "ok") {
+      if (client?.onboarding && !client.user_id) return { ok: true };
+      if (client && !client.onboarding && setupInviteState(client).state === "ok") {
         await sendSetupEmailFor(client as SetupEmailClient, await setupPageFor(client.id, await appSetupPage()));
       } else {
         const { appOrigin } = await import("@/lib/pt-session-gcal.server");
@@ -329,8 +332,9 @@ export const sendPasswordReset = createServerFn({ method: "POST" })
     const { supabase, userId } = context;
     await assertAdmin(supabase, userId);
     const { data: client, error } = await supabase
-      .from("clients").select("id, email").eq("id", data.clientId).single();
+      .from("clients").select("id, email, user_id, onboarding").eq("id", data.clientId).single();
     if (error) throw new Error(error.message);
+    if (client?.onboarding && !client.user_id) throw new Error("Send the invitation from access setup.");
     if (!client?.email) throw new Error("Client has no email address");
     await assertNotPrivilegedTarget({ email: client.email });
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -358,8 +362,9 @@ export const getPasswordResetLink = createServerFn({ method: "POST" })
     const { supabase, userId } = context;
     await assertAdmin(supabase, userId);
     const { data: client, error } = await supabase
-      .from("clients").select("id, email").eq("id", data.clientId).single();
+      .from("clients").select("id, email, user_id, onboarding").eq("id", data.clientId).single();
     if (error) throw new Error(error.message);
+    if (client?.onboarding && !client.user_id) throw new Error("Send the invitation from access setup.");
     if (!client?.email) throw new Error("Client has no email address");
     await assertNotPrivilegedTarget({ email: client.email });
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -395,8 +400,9 @@ export const setClientPassword = createServerFn({ method: "POST" })
     const { supabase, userId } = context;
     await assertAdmin(supabase, userId);
     const { data: client, error } = await supabase
-      .from("clients").select("id, email, user_id").eq("id", data.clientId).single();
+      .from("clients").select("id, email, user_id, onboarding").eq("id", data.clientId).single();
     if (error) throw new Error(error.message);
+    if (client?.onboarding && !client.user_id) throw new Error("Send the invitation from access setup.");
     if (!client?.email) throw new Error("Client has no email address");
     await assertNotPrivilegedTarget({ email: client.email, userId: client.user_id });
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");

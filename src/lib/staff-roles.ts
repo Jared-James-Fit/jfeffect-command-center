@@ -85,6 +85,7 @@ export const STAFF_ROLE_INFO: Record<StaffRoleKey, StaffRoleInfo> = {
 export const STAFF_ROLE_ORDER: StaffRoleKey[] = ["finance", "coach", "admin", "media_manager"];
 
 export function staffRoleLabel(role: string | null | undefined): string {
+  if (role === "specialist") return "Specialist";
   return (role && STAFF_ROLE_INFO[role as StaffRoleKey]?.label) || "Staff";
 }
 

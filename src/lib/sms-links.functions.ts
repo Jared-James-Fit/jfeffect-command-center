@@ -42,7 +42,7 @@ async function loadSmsSettings(_supabase: any, purpose: "security" | "manual" = 
 async function loadClientForSms(supabase: any, clientId: string) {
   const { data, error } = await supabase
     .from("clients")
-    .select("id, email, phone, sms_opt_out, first_name, preferred_name, full_name, user_id, assigned_coach_id, archived, status")
+    .select("id, email, phone, sms_opt_out, first_name, preferred_name, full_name, user_id, assigned_coach_id, archived, status, onboarding")
     .eq("id", clientId)
     .maybeSingle();
   if (error) throw new Error(error.message);
@@ -130,6 +130,7 @@ export const sendAuthLinkBySms = createServerFn({ method: "POST" })
     const { client, toPhone } = await loadClientForSms(supabase, data.clientId);
     let url: string;
     if (data.kind === "setup") {
+      if (client.onboarding) throw new Error("Send the invitation from access setup.");
       // The client's setup link (setup-invite.ts): works for SETUP_INVITE_DAYS until they've
       // signed in, with or without an email on file.
       const { signSetupInvite } = await import("@/lib/setup-invite.server");

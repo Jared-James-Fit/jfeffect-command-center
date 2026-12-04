@@ -36,8 +36,9 @@ export const inviteCoach = createServerFn({ method: "POST" })
     await assertAdmin(supabase, userId);
 
     const { data: coach, error } = await supabase
-      .from("coaches").select("id, email, full_name, user_id").eq("id", data.coachId).single();
+      .from("coaches").select("id, email, full_name, user_id, onboarding").eq("id", data.coachId).single();
     if (error) throw new Error(error.message);
+    if (coach?.onboarding) throw new Error("Use access setup to manage this invitation.");
     if (!coach?.email) throw new Error("Coach has no email");
 
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -76,8 +77,9 @@ export const getCoachSetupLink = createServerFn({ method: "POST" })
     const { supabase, userId } = context;
     await assertAdmin(supabase, userId);
     const { data: coach, error } = await supabase
-      .from("coaches").select("id, email, user_id").eq("id", data.coachId).single();
+      .from("coaches").select("id, email, user_id, onboarding").eq("id", data.coachId).single();
     if (error) throw new Error(error.message);
+    if (coach?.onboarding) throw new Error("Use access setup to manage this invitation.");
     if (!coach?.email) throw new Error("Coach has no email");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const linkType = coach.user_id ? "magiclink" : "invite";
@@ -111,9 +113,10 @@ export const acceptCoachInvite = createServerFn({ method: "POST" })
     if (!email) throw new Error("Missing email on auth user");
 
     const { data: coach, error: cErr } = await supabaseAdmin
-      .from("coaches").select("id, email, user_id, status, archived").eq("id", coachId).single();
+      .from("coaches").select("id, email, user_id, status, archived, onboarding").eq("id", coachId).single();
     if (cErr) throw new Error(cErr.message);
-    if (coach.email.toLowerCase() !== email) throw new Error("Coach email mismatch");
+    if (coach.onboarding) return { ok: false, reason: "not_pending" as const };
+    if (!authUser?.user?.email_confirmed_at || coach.email?.toLowerCase() !== email) throw new Error("Coach email mismatch");
     // Only a pending invite is accepted. The invite's coach_id stays in the login's metadata
     // for good, so without this a suspended or archived coach could call this again and put
     // themselves back to Active with the coach role. Access comes back only when the admin

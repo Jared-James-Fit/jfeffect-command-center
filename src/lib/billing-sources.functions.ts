@@ -394,10 +394,9 @@ export const updateAccessStatusFn = createServerFn({ method: "POST" })
 export const inviteLegacyClientFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: {
-    clientId?: string | null;
+    clientId: string;
     full_name: string;
     email: string;
-    phone?: string | null;
     accessTier?: string | null;
     legacyBilling?: {
       trainerize_customer_ref?: string | null;
@@ -415,40 +414,24 @@ export const inviteLegacyClientFn = createServerFn({ method: "POST" })
     const { supabase, userId } = context as any;
     await assertAdmin(supabase, userId);
 
-    let clientId = data.clientId ?? null;
-    if (!clientId) {
-      const { data: created, error } = await supabase
-        .from("clients")
-        .insert({
-          full_name: data.full_name,
-          email: data.email.toLowerCase(),
-          phone: data.phone ?? null,
-          billing_source: "trainerize_legacy",
-          billing_source_locked: true,
-          billing_source_set_by: userId,
-          billing_source_set_at: new Date().toISOString(),
-          source: "legacy_import",
-        })
-        .select("id")
-        .single();
-      if (error) throw new Error(error.message);
-      clientId = created.id;
-    } else {
-      const { error } = await supabase
-        .from("clients")
-        .update({
-          billing_source: "trainerize_legacy",
-          billing_source_locked: true,
-          billing_source_set_by: userId,
-          billing_source_set_at: new Date().toISOString(),
-        })
-        .eq("id", clientId);
-      if (error) throw new Error(error.message);
-    }
+    const { clientId } = data;
+    const { data: updated, error } = await supabase
+      .from("clients")
+      .update({
+        billing_source: "trainerize_legacy",
+        billing_source_locked: true,
+        billing_source_set_by: userId,
+        billing_source_set_at: new Date().toISOString(),
+        source: "legacy_import",
+      })
+      .eq("id", clientId)
+      .select("id")
+      .maybeSingle();
+    if (error || !updated) throw new Error(error?.message ?? "Client not found.");
 
     if (data.legacyBilling) {
       const lb = data.legacyBilling;
-      await supabase.from("legacy_billing_records").upsert(
+      const { error: legacyError } = await supabase.from("legacy_billing_records").upsert(
         {
           client_id: clientId,
           trainerize_customer_ref: lb.trainerize_customer_ref ?? null,
@@ -464,9 +447,10 @@ export const inviteLegacyClientFn = createServerFn({ method: "POST" })
         },
         { onConflict: "client_id" },
       );
+      if (legacyError) throw new Error(legacyError.message);
     }
 
-    await supabase.from("client_access_entitlements").insert({
+    const { error: accessError } = await supabase.from("client_access_entitlements").insert({
       client_id: clientId,
       access_source: "legacy_coaching",
       access_tier: data.accessTier ?? null,
@@ -475,6 +459,8 @@ export const inviteLegacyClientFn = createServerFn({ method: "POST" })
       granted_by: userId,
       notes: "Legacy Trainerize coaching - billing remains in JF Effect Trainerize.",
     });
+
+    if (accessError) throw new Error(accessError.message);
 
     await audit(supabase, {
       client_id: clientId,

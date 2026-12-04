@@ -1,3 +1,5 @@
+import { AccountOnboarding } from "@/components/account/account-onboarding";
+import { useAuth } from "@/lib/auth";
 import { adminDeleteCopy, deletedToast } from "@/lib/recently-deleted";
 import { Link } from "@tanstack/react-router";
 import { resolveMemberClientFn } from "@/lib/members.functions";
@@ -7,7 +9,7 @@ import { isMemberAccessActive } from "@/lib/memberAccess";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import {
-  getMember, updateAppMember, generateSetupLink, generatePasswordResetLink,
+  getMember, updateAppMember, generatePasswordResetLink,
   grantAccess, revokeAccess, deleteAdminMember,
 } from "@/lib/members.functions";
 import { copyPovFromMember } from "@/lib/pov.functions";
@@ -23,7 +25,7 @@ import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  Link2, KeyRound, Trash2, Plus, Eye, MessageSquare, CreditCard, Gift,
+  KeyRound, Trash2, Plus, Eye, MessageSquare, CreditCard, Gift,
   Settings2, AlertCircle, AlertTriangle, Camera, Phone,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -97,9 +99,9 @@ export function MemberProfileWorkspace({
   sectionOnly?: boolean;
 }) {
   const qc = useQueryClient();
+  const { role, viewOnly } = useAuth();
   const fetch = useServerFn(getMember);
   const update = useServerFn(updateAppMember);
-  const setup = useServerFn(generateSetupLink);
   const reset = useServerFn(generatePasswordResetLink);
   const grant = useServerFn(grantAccess);
   const revoke = useServerFn(revokeAccess);
@@ -152,12 +154,7 @@ export function MemberProfileWorkspace({
       navigate({ to: CLIENT_VIEW_HOME });
     } catch (e: any) { toast.error(e?.message ?? "Failed"); }
   };
-  const onCopySetupLink = async () => {
-    try {
-      const { link } = await setup({ data: { memberId } });
-      copy(link); refresh();
-    } catch (e: any) { toast.error(e?.message ?? "Failed"); }
-  };
+
 
   // Membership-specific action set — no coaching actions.
   // "Change Plan" and "View Purchases" are intentionally omitted until they
@@ -210,15 +207,7 @@ export function MemberProfileWorkspace({
       });
     }
   }
-  if (!member.user_id) {
-    memberAlerts.push({
-      key: "setup",
-      tone: "warn",
-      icon: AlertCircle,
-      message: "Setup incomplete — member has no account yet",
-      action: { label: "Copy setup link", onClick: onCopySetupLink },
-    });
-  }
+
   if (member.account_type === "jf_member" && member.profile_picture_required && !member.avatar_url) {
     memberAlerts.push({
       key: "pfp",
@@ -255,7 +244,7 @@ export function MemberProfileWorkspace({
         <WorkspaceIdentityHeader
           identity={{
             avatarUrl: member.avatar_url,
-            name: member.full_name || member.email,
+            name: member.full_name || member.email || "Member",
             badges: [
               { label: "JF Membership", tone: "success" },
               { label: acctLabel },
@@ -436,22 +425,17 @@ export function MemberProfileWorkspace({
           </Card>
 
           <Card className="space-y-3 p-5">
-            <div className="text-xs uppercase tracking-wider text-muted-foreground">Account setup</div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" variant="outline" onClick={async () => {
-                const { link } = await setup({ data: { memberId } });
-                copy(link); refresh();
-              }}>
-                <Link2 className="mr-2 h-4 w-4" />Generate & copy setup link
-              </Button>
-              <Button size="sm" variant="outline" onClick={async () => {
+            {role === "admin" && !viewOnly && <AccountOnboarding kind="member" id={memberId} onChanged={refresh} />}
+            {member.user_id && <Button size="sm" variant="outline" onClick={async () => {
+              try {
                 const { link } = await reset({ data: { memberId } });
                 copy(link);
-              }}>
-                <KeyRound className="mr-2 h-4 w-4" />Generate & copy password reset link
-              </Button>
-              {!member.user_id && <Badge variant="outline">No account yet — share setup link</Badge>}
-            </div>
+              } catch (error) {
+                toast.error(error instanceof Error ? error.message : "Could not create a reset link.");
+              }
+            }}>
+              <KeyRound className="mr-2 h-4 w-4" />Copy password reset link
+            </Button>}
           </Card>
         </TabsContent>
 
@@ -593,11 +577,11 @@ export function MemberProfileWorkspace({
 
       </div>
       {!sectionOnly && <DangerZone
-        memberEmail={member.email}
-        memberName={member.full_name ?? member.email}
+        memberEmail={member.email ?? ""}
+        memberName={member.full_name ?? member.email ?? "Member"}
         onDelete={async () => {
           const res = await deleteMemberFn({ data: { memberId } });
-          toast.success(deletedToast(member.full_name ?? member.email, res?.purgeAfter ?? null), { duration: 8000 });
+          toast.success(deletedToast(member.full_name ?? member.email ?? "Member", res?.purgeAfter ?? null), { duration: 8000 });
           await qc.invalidateQueries({ queryKey: ["admin-members"] });
           await qc.invalidateQueries({ queryKey: ["recently-deleted"] });
           navigate({ to: "/admin/members" });
