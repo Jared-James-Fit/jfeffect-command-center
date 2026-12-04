@@ -77,24 +77,26 @@ async function callModel(admin: Db, edit: any, label: string, system: string, pr
     override = null;
   }
   if (process.env.PROGRAM_AI_MODEL) override = { ...(override ?? {}), edit: [process.env.PROGRAM_AI_MODEL] };
-  const route = resolveRoute("edit", override);
+  const route = resolveRoute("edit", override, { openaiOnly: true });
   let last: any = null;
   for (const [i, model] of route.models.entries()) {
     const t0 = Date.now();
     const clientId = edit.client_id ?? edit.personalize_client_id;
-    if (clientId) await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(clientId);
     try {
-      const r = await call(model, { system, prompt, effort: route.effort, maxOutputTokens: route.maxOutputTokens, temperature: 0.2, timeoutMs: i === 0 ? PRIMARY_TIMEOUT_MS : FALLBACK_TIMEOUT_MS, tag: "edit" });
+      const r = await call(model, { system, prompt, effort: route.effort, maxOutputTokens: route.maxOutputTokens, temperature: 0.2, timeoutMs: i === 0 ? PRIMARY_TIMEOUT_MS : FALLBACK_TIMEOUT_MS, tag: "edit", scope: clientId ? { clientId } : null });
       await logCall(admin, edit.id, { label, model, system, prompt, response: r.text, ok: true, ms: r.ms, usage: r.usage });
       return { text: r.text, model };
     } catch (e: any) {
+      const { aiFallbackReason } = await import("@/lib/ai-consent/execution.server");
+      if (aiFallbackReason(e) === "permission") throw e;
       await logCall(admin, edit.id, { label, model, system, prompt, response: null, ok: false, ms: Date.now() - t0, error: String(e?.message ?? e).slice(0, 500) });
       last = e;
       if (e instanceof ModelHttpError && e.status === 402) throw new Error("The writing service is out of credits. Ask an admin to top it up.");
       // busy or too slow: the next model may not be
     }
   }
-  throw new Error(`The writing service didn't answer: ${String(last?.message ?? last).slice(0, 200)}`);
+  const { AiRouteUnavailable } = await import("@/lib/ai/ai-errors");
+  throw new AiRouteUnavailable(`The writing service didn't answer: ${String(last?.message ?? last).slice(0, 200)}`);
 }
 
 async function logCall(admin: Db, editId: string, x: { label: string; model: string; system: string; prompt: string; response: string | null; ok: boolean; ms: number; error?: string; usage?: any }) {
@@ -177,7 +179,6 @@ export async function runProgramAiEdit(admin: Db, editId: string | null): Promis
     let meta: Map<string, any>;
     let templateNote: string | null = null;
     const athleteId: string | null = edit.client_id ?? edit.personalize_client_id ?? null;
-    const internal = edit.model === "internal" || (!!athleteId && !(await (await import("@/lib/ai-consent/consent.server")).clientAllowsAi(athleteId)).ok);
     if (edit.target_kind === "client") {
       const { data: allowed, error } = await admin.rpc("program_intel_can_coach", { _user: edit.created_by, _client: edit.client_id });
       if (error) throw new Error(error.message);
@@ -197,6 +198,7 @@ export async function runProgramAiEdit(admin: Db, editId: string | null): Promis
     }
 
     if(snap.kind==="client" && snap.blocks.length && snap.blocks.every(b=>!b.visible)) templateNote = "This is an unassigned draft, hidden from the client. Edit only the displayed draft blocks; do not change the athlete’s committed training weekdays, active program, or logged workouts.";
+    const internal = edit.model === "internal" || (!!athleteId && !(await (await import("@/lib/ai-consent/consent.server")).clientAllowsAi(athleteId)).ok);
     // the library program's own coaching guide, when the program came from one
     try {
       const guide = await loadProgramGuide(admin, snap, edit.target_kind === "client" ? null : edit.template_id);
@@ -344,11 +346,24 @@ export async function runProgramAiEdit(admin: Db, editId: string | null): Promis
     // 4. ask, check, fix
     await stage(admin, edit.id, "Thinking it through");
     const started = Date.now();
-    let reply: EditReply | null = internal ? (await import("./internal-edit")).internalProgramReply({instruction:edit.instruction,snap,catalog:catalog.filter(e=>!meta.get(e.id)?.archived),equipment,hasRestrictions:hasRestrictions || rules.some(r=>r.kind==="hard_constraint"||r.kind==="temporary_restriction")}) : null;
+    const internalReply = async () => (await import("./internal-edit")).internalProgramReply({
+      instruction: edit.instruction,
+      snap,
+      catalog: catalog.filter((e) => !meta.get(e.id)?.archived),
+      equipment,
+      hasRestrictions: hasRestrictions || rules.some((r) => r.kind === "hard_constraint" || r.kind === "temporary_restriction"),
+    });
+    let reply: EditReply | null = internal ? await internalReply() : null;
     let model = internal ? "internal" : "";
     let prompt = user;
     for (let call = 1; !internal && call <= MAX_CALLS; call++) {
-      const r = await callModel(admin, edit, call === 1 ? "edit" : `edit (fix ${call - 1})`, EDIT_SYSTEM_PROMPT, prompt);
+      const { withInternalAiFallback } = await import("@/lib/ai-consent/execution.server");
+      const r = await withInternalAiFallback(() => callModel(admin, edit, call === 1 ? "edit" : `edit (fix ${call - 1})`, EDIT_SYSTEM_PROMPT, prompt), () => null);
+      if (!r) {
+        reply = await internalReply();
+        model = "internal";
+        break;
+      }
       model = r.model;
       const parsed = parseReply(r.text);
       if (!parsed.ok) {

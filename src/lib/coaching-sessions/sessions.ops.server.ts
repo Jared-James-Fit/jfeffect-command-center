@@ -1574,7 +1574,7 @@ export async function createMeeting(c: Caller, data: {
         }),
         timeoutMs: 45_000,
         tag: "meeting_create",
-      }, { sb, openaiOnly: true });
+      }, { sb, scope: { clientId: data.clientId } });
       draft = readMeetingDraft(reply.text);
     } catch {
       throw new Error("Cleo couldn't prepare this meeting. Retry or choose Create without Cleo under Customize.");

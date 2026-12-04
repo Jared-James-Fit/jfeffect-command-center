@@ -408,7 +408,8 @@ describe("wiring", () => {
   });
 
   it("a client's conversation never sets up a change for another client", () => {
-    expect(server).toContain("if (target && target !== opts.scopeClient.id)");
+    expect(server).toContain("if (opts.scopeClient && target !== opts.scopeClient.id)");
+    expect(server).toContain("await requireAiTransfer({ clientId: target })");
   });
 
   it("Cleo's own calls are on the OpenAI key, never Lovable credits", () => {

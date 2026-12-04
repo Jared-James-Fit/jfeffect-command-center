@@ -177,7 +177,7 @@ export const extractContextFn = createServerFn({ method: "POST" })
       const { askRoute } = await import("@/lib/ai/route-call.server");
       const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
       // the coach_write route (routing.ts): GPT-5 mini, then GPT-5.5, on the OpenAI key only
-      const reply = await askRoute("coach_write", { system, prompt, timeoutMs: 30_000, tag: "client_context" }, { sb: supabaseAdmin, openaiOnly: true });
+      const reply = await askRoute("coach_write", { system, prompt, timeoutMs: 30_000, tag: "client_context" }, { sb: supabaseAdmin, scope: { clientId: data.clientId } });
       return { ok: true, extraction: parseExtraction(reply.text ?? "", current, facts.map((f) => f.fact), today) };
     } catch (e: any) {
       const { classifyAiError, aiFailureWords } = await import("@/lib/ai/ai-errors");

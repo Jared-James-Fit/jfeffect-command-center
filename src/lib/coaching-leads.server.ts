@@ -92,30 +92,42 @@ async function writeLead(sb: any, row: Claimable, claimedAt: string, attempts: n
     const { data: app } = await sb.from("coaching_applications").select(LEAD_APP_COLUMNS).eq("id", id).maybeSingle();
     if (!app) throw new Error("Application not found");
     const lead = app as LeadApplication;
-    // a lead who is already a client with a login: their details go to OpenAI only with their permission
-    // (5.1.2(i), src/lib/ai-consent); refused, the row says why and the coach writes it by hand
-    if (lead.client_id) await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(lead.client_id);
     const booking = await leadBookingUrl(sb, lead.booking_link_slug);
-
-    const { voicePromptForClient } = await import("@/lib/coach-voice.functions");
-    const { askRoute } = await import("@/lib/ai/route-call.server");
-    const voice = await voicePromptForClient(sb, lead.client_id);
-    // the coach_write route (routing.ts): GPT-5 mini, then GPT-5.5, on the OpenAI key
-    const t = await askRoute("coach_write", {
-      system: `${LEAD_REPLY_PROMPT}\n\nYOUR VOICE FOR THE TWO TEXTS (the read stays plain and clear):\n${voice}`,
-      prompt: leadUserPrompt(lead, { bookingUrl: booking, instructions: row.instructions }),
-      timeoutMs: 60_000,
-    }, { sb });
-    const modelId = t.model;
-    const parsed = parseLeadReply(t.text);
-    if (!parsed) throw new Error("The AI's answer didn't read as a reply");
+    const local = () => ({
+      model: "internal",
+      parsed: {
+        brief: {
+          read: [lead.main_goal, lead.target_outcome].filter(Boolean).join(" · ") || "Review the submitted coaching application.",
+          signals: lead.timeline ? [lead.timeline] : [],
+          watch: [],
+          angle: "",
+          next_step: "Review the application and confirm what they want from coaching.",
+        },
+        text: `hey${lead.first_name ? ` ${lead.first_name}` : ""}, I can go over what you're looking for and how coaching would work.${booking ? ` you can grab a call here: ${booking}` : " what time works for a quick call?"}`,
+        followUp: "",
+      },
+    });
+    const { withInternalAiFallback } = await import("@/lib/ai-consent/execution.server");
+    const { model, parsed } = !lead.client_id ? local() : await withInternalAiFallback(async () => {
+      const { voicePromptForClient } = await import("@/lib/coach-voice.functions");
+      const { askRoute } = await import("@/lib/ai/route-call.server");
+      const voice = await voicePromptForClient(sb, lead.client_id);
+      const written = await askRoute("coach_write", {
+        system: `${LEAD_REPLY_PROMPT}\n\nYOUR VOICE FOR THE TWO TEXTS (the read stays plain and clear):\n${voice}`,
+        prompt: leadUserPrompt(lead, { bookingUrl: booking, instructions: row.instructions }),
+        timeoutMs: 60_000,
+      }, { sb, scope: { clientId: lead.client_id! } });
+      const parsed = parseLeadReply(written.text);
+      if (!parsed) throw new Error("The AI's answer didn't read as a reply");
+      return { model: written.model, parsed };
+    }, local);
 
     const { data: done } = await finish({
       status: "ready",
       brief: parsed.brief,
       reply: keepOnlyBookingLink(casualize(parsed.text), booking),
       follow_up: parsed.followUp ? keepOnlyBookingLink(casualize(parsed.followUp), booking) : null,
-      model: modelId,
+      model,
       error: null,
       generated_at: new Date().toISOString(),
     });

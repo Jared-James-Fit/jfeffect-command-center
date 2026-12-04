@@ -270,7 +270,7 @@ export async function regenerateSlide(c: Caller, data: { sessionId: string; slid
     const reply = await askRoute(
       "session_slide",
       { system: SLIDE_SYSTEM, prompt: slideRewriteInput(slide, data.instruction), timeoutMs: 60_000, tag: "session_slide" },
-      { sb, openaiOnly: true },
+      { sb, scope: { clientId: session.client_id } },
     );
     text = reply.text;
   } catch (e) {

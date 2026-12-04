@@ -222,6 +222,7 @@ export async function processMilestone(
       brief,
       {
         athleteName: ctx.athlete.name,
+        clientId: m.client_id,
         instructions: m.instructions ?? null,
         previousHeadline: prev?.[0]?.headline ?? null,
         debrief: debrief?.read,

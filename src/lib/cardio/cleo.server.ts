@@ -127,7 +127,21 @@ export async function askCardioCleo(
     .filter(Boolean)
     .join("\n\n");
 
-  const reply = await askRoute("cardio_plan", { system: CARDIO_SYSTEM, prompt, timeoutMs: 60_000, tag: "cardio_plan" }, { sb, openaiOnly: true });
+  const { withInternalAiFallback } = await import("@/lib/ai-consent/execution.server");
+  const localAnswer = [
+    totals.sessions ? `This draft has ${totals.minutes} min across ${totals.sessions} sessions per week.` : "There are no sessions in this draft.",
+    view.read.primary.observation,
+    view.read.primary.reason,
+    view.pending ? `A change is already scheduled for ${view.pending.effective}.` : "",
+    "Use the session controls to adjust the draft and review it before publishing.",
+  ].filter(Boolean).join(" ");
+  const reply = await withInternalAiFallback(
+    async () => {
+      const result = await askRoute("cardio_plan", { system: CARDIO_SYSTEM, prompt, timeoutMs: 60_000, tag: "cardio_plan" }, { sb, scope: { clientId: x.clientId } });
+      return { text: result.text, model: result.model };
+    },
+    () => ({ text: JSON.stringify({ answer: localAnswer, change: false, confidence: "low" }), model: "internal" }),
+  );
   const json = readJsonObject(reply.text);
   if (!json) throw new Error("Cleo's answer didn't come back in a form the builder can read. Try asking again.");
   const answer = String(json.answer ?? "").trim().slice(0, 2000) || "Here's what I'd do.";

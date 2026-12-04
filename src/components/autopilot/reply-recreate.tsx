@@ -69,7 +69,7 @@ export function ReplyRecreate({ checkinId, current, inAppStarter = false }: { ch
         disabled={!!busy}
         className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-primary hover:bg-primary/10 disabled:opacity-60"
         aria-label="Regenerate reply"
-        title={inAppStarter ? "Write a different reply starter from the check-in answers" : "New wording from the same assessment"}
+        title={inAppStarter ? "Write another private draft from these check-in answers" : "New wording from the same assessment"}
       >
         <RotateCcw className={cn("h-3 w-3", busy && "animate-spin")} /> {busy ? "Writing…" : "Redo"}
       </button>

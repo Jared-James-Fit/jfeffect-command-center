@@ -64,6 +64,7 @@ async function transcribe(
   mime: string,
   refs: Array<{ name: string; dataUrl: string }>,
   signal: AbortSignal,
+  authorize: () => Promise<void>,
 ): Promise<{ segments: Segment[]; model: string }> {
   const call = async (model: string, withRefs: boolean) => {
     const form = new FormData();
@@ -86,6 +87,7 @@ async function transcribe(
       form.append("response_format", "verbose_json");
       form.append("timestamp_granularities[]", "segment");
     }
+    await authorize();
     const res = await fetch("https://api.openai.com/v1/audio/transcriptions", {
       method: "POST",
       headers: { Authorization: `Bearer ${key}` },
@@ -200,21 +202,8 @@ async function transcribePart(sb: Db, key: string, part: any): Promise<string> {
   const t0 = Date.now();
   const { recordAiCall } = await import("@/lib/ai/ai-health.server");
   try {
-    const { clientAllowsAi } = await import("@/lib/ai-consent/consent.server");
-    const consent = await clientAllowsAi(part.client_id);
-    if (!consent.ok) {
-      const { coachConsentMessage } = await import("@/lib/ai-consent/consent");
-      await sb
-        .from("coaching_session_audio")
-        .update({
-          status: "waiting_consent",
-          error: coachConsentMessage(consent.name),
-          locked_at: null,
-          attempts: 0,
-        })
-        .eq("id", part.id);
-      return "waiting_consent";
-    }
+    const { requireAiTransfer } = await import("@/lib/ai-consent/execution.server");
+    const authorize = () => requireAiTransfer({ clientId: part.client_id });
     const { assertProviderUp } = await import("@/lib/ai/ai-health.server");
     await assertProviderUp("openai" as any);
     const { data: file, error } = await sb.storage.from(BUCKET).download(part.path);
@@ -232,7 +221,7 @@ async function transcribePart(sb: Db, key: string, part: any): Promise<string> {
     const timer = setTimeout(() => ctl.abort(), 110_000);
     let out: { segments: Segment[]; model: string };
     try {
-      out = await transcribe(key, bytes, part.mime || "audio/webm", refs, ctl.signal);
+      out = await transcribe(key, bytes, part.mime || "audio/webm", refs, ctl.signal, authorize);
     } finally {
       clearTimeout(timer);
     }
@@ -256,6 +245,13 @@ async function transcribePart(sb: Db, key: string, part: any): Promise<string> {
     });
     return "done";
   } catch (e: any) {
+    const { aiFallbackReason } = await import("@/lib/ai-consent/execution.server");
+    if (aiFallbackReason(e) === "permission") {
+      await sb.from("coaching_session_audio").update({
+        status: "waiting_consent", error: e.message, locked_at: null, attempts: 0,
+      }).eq("id", part.id);
+      return "waiting_consent";
+    }
     void recordAiCall({
       model: `openai:${DIARIZE_MODEL}`,
       task: "session_transcribe",

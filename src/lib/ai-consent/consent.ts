@@ -32,7 +32,7 @@ export const AI_CONSENT_COPY = {
   shared:
     "What's sent is only what that feature needs: the meal you described, a file you imported, or the training logs, check-ins and notes (including health notes) your coach is working from.",
   abroad: "These providers may process it outside Canada.",
-  ifNot: "If you don't allow it, those features stay off for you and your coach does that work by hand. Everything else works the same.",
+  ifNot: "If you don't allow it, features that need an outside service stay off. You and your coach can still use the records and tools available inside JF Effect.",
   change: "You can change this any time in Account → Privacy & data.",
   allow: "Allow",
   decline: "Don't allow",
@@ -88,12 +88,12 @@ export function selfConsentMessage(): string {
 /** What a coach reads when the client's data can't go to a model. */
 export function coachConsentMessage(name: string | null | undefined): string {
   const who = name?.trim() || "This client";
-  return `${who} hasn't allowed their data to be sent to AI services (${AI_PROVIDER_NAMES}), so this can't be drafted for them. Do it by hand, or ask them to allow it in Account → Privacy & data.`;
+  return `External AI is off for ${who === "This client" ? "this client" : who}. You can continue with the saved records in the app.`;
 }
 
 /** True for the coach's refusal above: asking again can't help until the client allows it. */
 export function isCoachConsentMessage(text: string | null | undefined): boolean {
-  return !!text && text.includes("hasn't allowed their data to be sent to AI services");
+  return !!text && (text.includes("hasn't allowed their data to be sent to AI services") || text.startsWith("External AI is off for "));
 }
 
 function messageOf(e: unknown): string {

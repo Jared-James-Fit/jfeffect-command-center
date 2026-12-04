@@ -144,6 +144,7 @@ export async function runQueuedMealImport(sb: Db, id: string | null): Promise<{ 
       state,
       key,
       route,
+      scope: { userId: row.user_id },
       req: { system, prompt, effort: route.effort, maxOutputTokens: route.maxOutputTokens, files, ...(task === "nutrition_write" ? { temperature: 0.3 } : {}) },
       save,
       log,

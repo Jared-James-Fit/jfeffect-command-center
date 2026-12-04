@@ -7,7 +7,8 @@
  */
 import { callModelNow, type ModelReply } from "./model-client.server";
 import { resolveRoute, type AiTask } from "./routing";
-import { classifyAiError, isAccountFailure, AiUnavailableError } from "./ai-errors";
+import { aiFallbackReason, type AiScope } from "@/lib/ai-consent/execution.server";
+import { classifyAiError, isAccountFailure, AiUnavailableError, AiRouteUnavailable } from "./ai-errors";
 
 type Db = any;
 
@@ -21,7 +22,7 @@ export async function readRouteOverride(sb: Db): Promise<Partial<Record<AiTask, 
   }
 }
 
-export class RouteExhausted extends Error {}
+export class RouteExhausted extends AiRouteUnavailable {}
 
 /** "openai" for "openai:…", "gateway" for "gateway:…": models on one key share its credits. */
 const keyOf = (model: string) => (model.startsWith("gateway:") ? "gateway" : "openai");
@@ -29,10 +30,11 @@ const keyOf = (model: string) => (model.startsWith("gateway:") ? "gateway" : "op
 export async function askRoute(
   task: AiTask,
   req: { system: string; prompt: string; timeoutMs?: number; /** ai_call_log feature (default: the task) */ tag?: string },
-  opts: { sb?: Db; override?: Partial<Record<AiTask, string[]>> | null; /** never a `gateway:` model (no Lovable credits) */ openaiOnly?: boolean } = {},
+  opts: { scope: AiScope; sb?: Db; override?: Partial<Record<AiTask, string[]>> | null; /** never a `gateway:` model (no Lovable credits) */ openaiOnly?: boolean },
 ): Promise<ModelReply> {
+  if (opts.scope === undefined) throw new Error("AI data scope is missing.");
   const override = opts.override !== undefined ? opts.override : opts.sb ? await readRouteOverride(opts.sb) : null;
-  const route = resolveRoute(task, override, { openaiOnly: opts.openaiOnly });
+  const route = resolveRoute(task, override, { openaiOnly: opts.scope !== null || opts.openaiOnly });
   let last = "no answer";
   // a key whose credits ran out (or was refused, or is paused) answers for none of its models:
   // the next model on the same key is never asked, so a dead account costs one call, not two
@@ -41,10 +43,11 @@ export async function askRoute(
   for (const model of route.models) {
     if (deadKeys.has(keyOf(model))) continue;
     try {
-      const reply = await callModelNow(model, { system: req.system, prompt: req.prompt, effort: route.effort, maxOutputTokens: route.maxOutputTokens, timeoutMs: req.timeoutMs ?? 45_000, tag: req.tag ?? task });
+      const reply = await callModelNow(model, { system: req.system, prompt: req.prompt, effort: route.effort, maxOutputTokens: route.maxOutputTokens, timeoutMs: req.timeoutMs ?? 45_000, tag: req.tag ?? task, scope: opts.scope });
       if (reply.text?.trim()) return reply;
       last = `${model}: empty answer`;
     } catch (e: any) {
+      if (aiFallbackReason(e) === "permission") throw e;
       last = `${model}: ${e?.message ?? e}`;
       const kind = classifyAiError(e);
       if (kind === "paused") paused = e as AiUnavailableError;

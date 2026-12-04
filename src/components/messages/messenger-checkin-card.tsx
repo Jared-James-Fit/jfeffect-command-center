@@ -919,6 +919,7 @@ export function MessengerCheckinSubmissionCard({
   const answers = (data.answers ?? {}) as Record<string, any>;
   const analysis = data.ai_analysis as any;
   const inAppRecap = analysis?.source === "in_app";
+  const privateReply = inAppRecap || analysis?.reply_source === "in_app";
   // Pending and failed model recaps have no usable reply.
   const recapMissing = (data as any).ai_status !== "ready" || isStandInRecap(analysis) || !String(analysis?.suggested_response ?? "").trim();
 
@@ -1040,9 +1041,9 @@ export function MessengerCheckinSubmissionCard({
           ) : (
           <div className="rounded-xl border border-primary/20 bg-primary/5 p-3">
             <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-primary">
-              <MessageSquareText className="h-3.5 w-3.5" /> {inAppRecap ? "Reply starter" : "Suggested response"}
+              <MessageSquareText className="h-3.5 w-3.5" /> {privateReply ? "Reply starter" : "Suggested response"}
               {/* Re-create: new wording from the stored assessment (never a new recap), with a style menu and every version kept */}
-              {role === "admin" && <ReplyRecreate key={submissionId} checkinId={submissionId} current={String(analysis.suggested_response ?? "")} inAppStarter={inAppRecap} />}
+              {role === "admin" && <ReplyRecreate key={submissionId} checkinId={submissionId} current={String(analysis.suggested_response ?? "")} inAppStarter={privateReply} />}
             </div>
             <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">
               {analysis.suggested_response}

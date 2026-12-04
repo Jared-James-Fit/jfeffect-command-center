@@ -1,3 +1,8 @@
+vi.mock("@/lib/ai-consent/consent.server", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/ai-consent/consent.server")>(),
+  requireClientAiConsent: async () => undefined,
+}));
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildGeneratorIntel } from "@/lib/program-intel/intelligence";
 import { blockStructure, type GenerationSetup } from "@/lib/program-intel/recommend";

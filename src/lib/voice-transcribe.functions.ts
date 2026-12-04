@@ -20,7 +20,7 @@ export const transcribeVoiceMessage = createServerFn({ method: "POST" })
     // Verify caller can access this message (RLS-scoped client)
     const { data: msg, error: mErr } = await supabase
       .from("messages")
-      .select("id, client_id, sender_role, attachments, transcript, transcript_status")
+      .select("id, client_id, sender_role, sender_id, attachments, transcript, transcript_status")
       .eq("id", data.messageId)
       .maybeSingle();
     if (mErr || !msg) throw new Error("Message not found or access denied");
@@ -51,10 +51,14 @@ export const transcribeVoiceMessage = createServerFn({ method: "POST" })
     // The recording goes to Google (Gemini) only with the speaker's permission (5.1.2(i),
     // src/lib/ai-consent): a client's memo needs the client's, whoever asks for the transcript;
     // a coach's memo the caller's (staff always pass). Without it the memo stays a memo.
-    const { userAllowsAi, clientAllowsAi } = await import("@/lib/ai-consent/consent.server");
-    const allowed = (msg as any).sender_role === "client"
-      ? (await clientAllowsAi((msg as any).client_id)).ok
-      : await userAllowsAi((context as any).userId);
+    const { requireAiTransfer, aiFallbackReason } = await import("@/lib/ai-consent/execution.server");
+    const speaker = msg.sender_role === "client"
+      ? { clientId: msg.client_id }
+      : { userId: msg.sender_id ?? "" };
+    const allowed = await requireAiTransfer(speaker).then(() => true, (error) => {
+      if (aiFallbackReason(error) === "permission") return false;
+      throw error;
+    });
     if (!allowed) return { ok: false as const, status: 403 };
 
     // Coach chats are the coaching layer; a member's account has none.
@@ -98,6 +102,13 @@ export const transcribeVoiceMessage = createServerFn({ method: "POST" })
         : mime.includes("mpeg") || mime.includes("mp3") ? "mp3"
         : "webm";
 
+      try {
+        await requireAiTransfer(speaker);
+      } catch (error) {
+        if (aiFallbackReason(error) !== "permission") throw error;
+        await supabaseAdmin.from("messages").update({ transcript_status: "failed" }).eq("id", data.messageId);
+        return { ok: false as const, status: 403 };
+      }
       const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
         method: "POST",
         headers: {

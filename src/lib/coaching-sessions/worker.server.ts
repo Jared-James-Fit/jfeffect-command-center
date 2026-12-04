@@ -130,22 +130,14 @@ async function runJob(sb: Db, s: any, job: Job): Promise<string> {
     // External AI remains opt-in. Meeting analysis can always use the private extractive path.
     const { clientAllowsAi } = await import("@/lib/ai-consent/consent.server");
     const consent = await clientAllowsAi(s.client_id);
-    if (!consent.ok && job === "brief") {
-      const { coachConsentMessage } = await import("@/lib/ai-consent/consent");
-      const words = coachConsentMessage(consent.name);
-      // the coach reads why (the brief keeps it on write_up, which is only read as a brief once it's ready)
-      await sb
-        .from("coaching_sessions")
-        .update({ write_up_status: "failed", locked_at: null, write_up: { ...(s.write_up ?? {}), error: words } })
-        .eq("id", s.id);
-      await log(sb, s, "brief_failed", { error: words, reason: "no_ai_consent" });
-      return "no_consent";
-    }
     const { resolveRoute } = await import("@/lib/ai/routing");
     const { readRouteOverride } = await import("@/lib/ai/route-call.server");
     const route = consent.ok ? resolveRoute(job === "analysis" ? "session_analysis" : "session_brief", await readRouteOverride(sb), { openaiOnly: true }) : null;
+    const { withInternalAiFallback } = await import("@/lib/ai-consent/execution.server");
     if (job === "brief") {
-      const brief = await writeBrief(sb, s, route, state, save);
+      const brief = route
+        ? await withInternalAiFallback(() => writeBrief(sb, s, route, state, save), () => internalBrief(s))
+        : await internalBrief(s);
       // Cleo's phrasing goes onto the points it refines (never one the coach wrote or edited)
       const { normalizeAgenda } = await import("./prepare");
       const { writeFresh } = await import("./fresh-write.server");
@@ -233,27 +225,22 @@ class Unreadable extends Error {
   restart = true;
 }
 
-async function call(route: any, state: CallState, save: () => Promise<void>, key: string, system: string, prompt: string, tag: string) {
-  const { stagedCall, ModelsExhausted, OPENAI_CREDITS_HINT } = await import("@/lib/ai/staged-call.server");
-  try {
-    return await stagedCall({
-      state,
-      key,
-      route,
-      req: { system, prompt, effort: route.effort, maxOutputTokens: route.maxOutputTokens },
-      save,
-      tag,
-      poll: { ms: 35_000, every: 2500 },
-      backgroundLimitMs: 12 * 60_000,
-      hedgeAfterMs: 6 * 60_000,
-      finalLimitMs: 20 * 60_000,
-      syncTimeoutMs: 120_000,
-    });
-  } catch (e) {
-    if (e instanceof ModelsExhausted)
-      throw new Error(`Cleo couldn't answer (tried ${e.tried.join(", ")}).${e.noOpenAiCredits ? OPENAI_CREDITS_HINT : ""}`);
-    throw e;
-  }
+async function call(clientId: string, route: any, state: CallState, save: () => Promise<void>, key: string, system: string, prompt: string, tag: string) {
+  const { stagedCall } = await import("@/lib/ai/staged-call.server");
+  return stagedCall({
+    state,
+    key,
+    route,
+    scope: { clientId },
+    req: { system, prompt, effort: route.effort, maxOutputTokens: route.maxOutputTokens },
+    save,
+    tag,
+    poll: { ms: 35_000, every: 2500 },
+    backgroundLimitMs: 12 * 60_000,
+    hedgeAfterMs: 6 * 60_000,
+    finalLimitMs: 20 * 60_000,
+    syncTimeoutMs: 120_000,
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -267,14 +254,32 @@ async function writeBrief(sb: Db, s: any, route: any, state: CallState, save: ()
     `FORMAT: ${s.format === "touch_base" ? "a 5–10 minute touch-base" : `a ${s.minutes ?? 20} minute call`}`,
   ].join("\n");
   const prompt = `${header}\n\nPREP LINES (id [section] (source) text):\n${lines.map((l) => `${l.id} [${l.section}] (${l.source}) ${l.text}`).join("\n") || "(nothing on file)"}`;
-  let r = await call(route, state, save, "brief", BRIEF_SYSTEM, prompt, "session_brief");
+  let r = await call(s.client_id, route, state, save, "brief", BRIEF_SYSTEM, prompt, "session_brief");
   let brief = checkBrief(r.text, lines, s.event);
   if (!brief) {
-    r = await call(route, state, save, "brief2", BRIEF_SYSTEM, `${prompt}\n\nYour last answer wasn't the JSON asked for. Answer with that JSON only.`, "session_brief");
+    r = await call(s.client_id, route, state, save, "brief2", BRIEF_SYSTEM, `${prompt}\n\nYour last answer wasn't the JSON asked for. Answer with that JSON only.`, "session_brief");
     brief = checkBrief(r.text, lines, s.event);
   }
   if (!brief) throw new Unreadable("Cleo's brief couldn't be read");
   return { brief, model: r.model };
+}
+
+async function internalBrief(s: any) {
+  const { prepLines } = await import("./brief");
+  const lines = prepLines(s.agenda, s.prep);
+  const focus = lines.filter((line) => line.section !== "missing").slice(0, 3).map((line) => ({ text: line.text, refs: [line.id] }));
+  return {
+    model: "internal",
+    brief: {
+      summary: focus[0]?.text || "Use the saved agenda and add the points to cover before the call.",
+      focus,
+      questions: [],
+      phrasing: [],
+      listenFor: lines.filter((line) => line.section === "missing").slice(0, 4).map((line) => line.text),
+      avoid: [],
+      dropped: [],
+    },
+  };
 }
 
 async function analyse(sb: Db, s: any, route: any, state: CallState, save: () => Promise<void>, privateOnly = false) {
@@ -295,52 +300,56 @@ async function analyse(sb: Db, s: any, route: any, state: CallState, save: () =>
     text = [s.live?.notes ?? "", ...((s.live?.decisions ?? []) as string[]).map((d) => `Agreed: ${d}`)].join("\n").trim();
   }
   if (text.trim().length < 40) throw new Unreadable("There's too little in the notes to read");
-  if (privateOnly) {
+  const local = () => {
     const meetingDay = String(s.scheduled_at || s.created_at || new Date().toISOString()).slice(0, 10);
     return { analysis: privateMeetingAnalysis(text, s.live?.decisions ?? [], meetingDay), model: "private-extractive", source, clipped: false };
-  }
-  const t = transcriptForModel(text);
-  const today = new Date().toISOString().slice(0, 10);
-  const since60 = new Date(Date.now() - 60 * 86_400_000).toISOString();
-  const [{ data: intel }, { data: client }, { data: recent }] = await Promise.all([
-    sb.from("client_intelligence").select("kind, text, expires_on").eq("client_id", s.client_id).eq("status", "confirmed").limit(60),
-    sb.from("clients").select("first_name, preferred_name, preferred_weight_unit").eq("id", s.client_id).maybeSingle(),
-    sb.from("coaching_session_recommendations").select("title, status, session_id").eq("client_id", s.client_id).neq("session_id", s.id).neq("status", "proposed").gte("created_at", since60).limit(40),
-  ]);
-  const known = ((intel ?? []) as any[]).filter((i) => !i.expires_on || i.expires_on >= today);
-  const lines = prepLines(s.agenda, s.prep).filter((l) => l.source === "record");
-  const e = s.event ?? {};
-  const prompt = [
-    `TODAY: ${today}`,
-    `CLIENT: ${(client as any)?.preferred_name || (client as any)?.first_name || "the client"}`,
-    `MEETING: ${e.title ?? "General meeting"}${e.date ? `, event on ${e.date}` : ""}${e.phase ? ` (${e.phase})` : ""}; format: ${s.format ?? "general"}`,
-    `CONFIRMED INTELLIGENCE:\n${known.map((i) => `- [${i.kind}] ${i.text}`).join("\n") || "- none yet"}`,
-    `RECORDS (from the app):\n${lines.map((l) => `- ${l.text}`).join("\n") || "- none"}`,
-    s.coach_notes ? `COACH'S PRIVATE NOTES BEFORE THE CALL:\n${s.coach_notes}` : null,
-    source === "transcript" && (s.live?.notes || (s.live?.decisions ?? []).length)
-      ? `COACH'S NOTES DURING THE CALL:\n${[s.live?.notes ?? "", ...((s.live?.decisions ?? []) as string[]).map((d) => `Agreed: ${d}`)].join("\n").trim()}`
-      : null,
-    `<transcript source="${source === "transcript" ? s.transcript_source ?? "other" : "coach notes"}">\n${t.text}\n</transcript>`,
-  ]
-    .filter(Boolean)
-    .join("\n\n");
-  const ctx = {
-    today,
-    recordNumbers: [lines.map((l) => l.text), s.event],
-    knownIntelligence: known.map((i) => i.text),
-    clientUnit: ((client as any)?.preferred_weight_unit === "kg" ? "kg" : "lb") as "kg" | "lb",
-    recentRecommendations: ((recent ?? []) as any[]).map((r) => String(r.title)),
   };
-  // the coach's own notes are part of what may be quoted
-  const quotable = source === "transcript" ? `${t.text}\n${s.live?.notes ?? ""}\n${((s.live?.decisions ?? []) as string[]).join("\n")}` : t.text;
-  let r = await call(route, state, save, "analysis", ANALYSIS_SYSTEM, prompt, "session_analysis");
-  let analysis: MeetingAnalysis | null = checkAnalysis(r.text, quotable, ctx);
-  if (!analysis) {
-    r = await call(route, state, save, "analysis2", ANALYSIS_SYSTEM, `${prompt}\n\nYour last answer wasn't the JSON asked for. Answer with that JSON only.`, "session_analysis");
-    analysis = checkAnalysis(r.text, quotable, ctx);
-  }
-  if (!analysis) throw new Unreadable("Cleo's read of the meeting couldn't be read");
-  return { analysis, model: r.model, source, clipped: t.clipped };
+  if (privateOnly) return local();
+  const { withInternalAiFallback } = await import("@/lib/ai-consent/execution.server");
+  return withInternalAiFallback(async () => {
+    const t = transcriptForModel(text);
+    const today = new Date().toISOString().slice(0, 10);
+    const since60 = new Date(Date.now() - 60 * 86_400_000).toISOString();
+    const [{ data: intel }, { data: client }, { data: recent }] = await Promise.all([
+      sb.from("client_intelligence").select("kind, text, expires_on").eq("client_id", s.client_id).eq("status", "confirmed").limit(60),
+      sb.from("clients").select("first_name, preferred_name, preferred_weight_unit").eq("id", s.client_id).maybeSingle(),
+      sb.from("coaching_session_recommendations").select("title, status, session_id").eq("client_id", s.client_id).neq("session_id", s.id).neq("status", "proposed").gte("created_at", since60).limit(40),
+    ]);
+    const known = ((intel ?? []) as any[]).filter((i) => !i.expires_on || i.expires_on >= today);
+    const lines = prepLines(s.agenda, s.prep).filter((l) => l.source === "record");
+    const e = s.event ?? {};
+    const prompt = [
+      `TODAY: ${today}`,
+      `CLIENT: ${(client as any)?.preferred_name || (client as any)?.first_name || "the client"}`,
+      `MEETING: ${e.title ?? "General meeting"}${e.date ? `, event on ${e.date}` : ""}${e.phase ? ` (${e.phase})` : ""}; format: ${s.format ?? "general"}`,
+      `CONFIRMED INTELLIGENCE:\n${known.map((i) => `- [${i.kind}] ${i.text}`).join("\n") || "- none yet"}`,
+      `RECORDS (from the app):\n${lines.map((l) => `- ${l.text}`).join("\n") || "- none"}`,
+      s.coach_notes ? `COACH'S PRIVATE NOTES BEFORE THE CALL:\n${s.coach_notes}` : null,
+      source === "transcript" && (s.live?.notes || (s.live?.decisions ?? []).length)
+        ? `COACH'S NOTES DURING THE CALL:\n${[s.live?.notes ?? "", ...((s.live?.decisions ?? []) as string[]).map((d) => `Agreed: ${d}`)].join("\n").trim()}`
+        : null,
+      `<transcript source="${source === "transcript" ? s.transcript_source ?? "other" : "coach notes"}">\n${t.text}\n</transcript>`,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    const ctx = {
+      today,
+      recordNumbers: [lines.map((l) => l.text), s.event],
+      knownIntelligence: known.map((i) => i.text),
+      clientUnit: ((client as any)?.preferred_weight_unit === "kg" ? "kg" : "lb") as "kg" | "lb",
+      recentRecommendations: ((recent ?? []) as any[]).map((r) => String(r.title)),
+    };
+    // the coach's own notes are part of what may be quoted
+    const quotable = source === "transcript" ? `${t.text}\n${s.live?.notes ?? ""}\n${((s.live?.decisions ?? []) as string[]).join("\n")}` : t.text;
+    let r = await call(s.client_id, route, state, save, "analysis", ANALYSIS_SYSTEM, prompt, "session_analysis");
+    let analysis: MeetingAnalysis | null = checkAnalysis(r.text, quotable, ctx);
+    if (!analysis) {
+      r = await call(s.client_id, route, state, save, "analysis2", ANALYSIS_SYSTEM, `${prompt}\n\nYour last answer wasn't the JSON asked for. Answer with that JSON only.`, "session_analysis");
+      analysis = checkAnalysis(r.text, quotable, ctx);
+    }
+    if (!analysis) throw new Unreadable("Cleo's read of the meeting couldn't be read");
+    return { analysis, model: r.model, source, clipped: t.clipped };
+  }, local);
 }
 
 /** What the read proposes, as rows the coach decides on: replaces this meeting's earlier undecided proposals only. */

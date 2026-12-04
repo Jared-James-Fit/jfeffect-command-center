@@ -65,7 +65,6 @@ export const programIntelAiAccessFn = createServerFn({ method: "GET" })
     await assertCoach(context, data.clientId);
     const { clientAllowsAi } = await import("@/lib/ai-consent/consent.server");
     const access = await clientAllowsAi(data.clientId);
-    if(access.unavailable) throw new Error("Could not verify AI access. Retry before generating; no client records were sent to AI.");
     return { allowed: access.ok };
   });
 

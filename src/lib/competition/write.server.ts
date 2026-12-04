@@ -505,6 +505,7 @@ export async function writeNarrative(
   b: Brief,
   extra: {
     athleteName: string;
+    clientId: string;
     instructions: string | null;
     previousHeadline: string | null;
     debrief?: unknown;
@@ -527,6 +528,7 @@ export async function writeNarrative(
         state,
         key,
         route,
+        scope: { clientId: extra.clientId },
         req: {
           system: SYSTEM,
           prompt: p,

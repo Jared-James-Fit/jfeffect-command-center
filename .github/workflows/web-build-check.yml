@@ -45,6 +45,9 @@ jobs:
       - name: Run Cleo permission and execution regression tests
         run: npm test -- src/test/cleo-actions-run-as-requester.test.ts src/test/cleo-competition-evidence.test.ts src/test/cleo-local-attempts.test.ts src/test/cleo-local-client.test.ts src/test/cleo-tasks.test.ts src/test/cleo-task-execution.test.ts src/test/cleo-control-center.test.ts src/test/cleo-control-center-ui.test.tsx src/test/cleo-control-center-execution.test.ts
 
+      - name: Run AI execution and historical reply regression tests
+        run: npm test -- src/test/ai-execution.test.ts src/test/ai-consent-gaps.test.ts src/test/ai-reliability.test.ts src/test/ai-model-client.test.ts src/test/athlete-intel-pipeline.test.ts
+
       - name: Run meeting intelligence regression tests
         run: npm test -- src/test/coaching-sessions-after.test.ts src/test/meeting-intelligence.test.ts src/test/meeting-memory.test.ts
 

@@ -5,6 +5,7 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { ensureNextOccurrence } from "@/lib/action-centre.functions";
 import { casualize } from "@/lib/coach-voice";
 import { isCoachConsentMessage } from "@/lib/ai-consent/consent";
+import { internalCheckinReply } from "@/lib/autopilot/internal-reply";
 import { fitReply, replyKindFor, replyLengthRule } from "@/lib/autopilot/reply";
 import { voicePromptForClient } from "@/lib/coach-voice.functions";
 import { PROGRAM_CONTEXT_RULES, programContextText, publicProgramContext } from "@/lib/program-context";
@@ -15,6 +16,7 @@ export type MessengerCheckinAnalysis = {
   /** Set on the stand-in written when the recap model didn't answer (`fallbackAnalysis`). */
   fallback?: boolean;
   source?: "in_app";
+  reply_source?: "in_app" | null;
   summary: string;
   wins: string[];
   focus: string[];
@@ -657,23 +659,9 @@ function fallbackAnalysis(
   };
 }
 
-/** Build from the submitted answers only. The reply is a starting point for the coach to edit. */
-function inAppRecap(taskType: MessengerCheckinTaskType, answers: Record<string, unknown>) {
+/** Private recap and editable reply grounded in the submitted answers. */
+export function inAppRecap(taskType: MessengerCheckinTaskType, answers: Record<string, unknown>, current?: string) {
   const analysis = fallbackAnalysis(taskType, answers);
-  const hasGoal = Boolean(analysis.goals[0]?.trim());
-  const hasWin = typeof answers.win === "string" && Boolean(answers.win.trim());
-  const askedForHelp = typeof answers.help === "string" && Boolean(answers.help.trim());
-  const reply = ["Thanks for checking in."];
-  if (hasWin) reply.push("Glad you had a win to build on this week.");
-  if (analysis.red_flags.length) {
-    reply.push("How are you feeling now, and is the pain affecting any of your training?");
-  } else if (askedForHelp) {
-    reply.push("I saw what you flagged. What would make the biggest difference for you this week?");
-  } else if (hasGoal) {
-    reply.push("What’s one step you can take toward your goal this week?");
-  } else {
-    reply.push("What would you like us to focus on this coming week?");
-  }
   return {
     ai_status: "ready" as const,
     ai_error: null,
@@ -682,7 +670,7 @@ function inAppRecap(taskType: MessengerCheckinTaskType, answers: Record<string, 
       fallback: false,
       source: "in_app",
       summary: "Check-in recap from submitted answers.",
-      suggested_response: reply.join(" "),
+      suggested_response: internalCheckinReply({ answers, current }),
     } satisfies MessengerCheckinAnalysis,
   };
 }
@@ -732,7 +720,7 @@ async function generateAnalysis(
   taskType: MessengerCheckinTaskType,
   answers: Record<string, unknown>,
   contextSnapshot: Record<string, unknown>,
-  clientId?: string | null,
+  clientId: string,
   programText = "",
   weightText = "",
   painText = "",
@@ -799,7 +787,7 @@ async function generateAnalysis(
     ].join("\n");
 
     // the coach_write route (routing.ts): GPT-5 mini, then GPT-5.5, on the OpenAI key
-    const result = await askRoute("coach_write", { system, prompt, timeoutMs: 45_000, tag: "checkin_recap" }, { sb });
+    const result = await askRoute("coach_write", { system, prompt, timeoutMs: 45_000, tag: "checkin_recap" }, { sb, scope: { clientId } });
     const read = readRecapAnswer(result.text ?? "");
     const usage = { input: result.usage?.input ?? null, output: result.usage?.output ?? null };
     if ("failure" in read) return { analysis: fallback, failure: { kind: "answer", words: aiFailureWords("answer") }, model: result.model, usage };
@@ -813,6 +801,8 @@ async function generateAnalysis(
     const analysis = { ...read.analysis, suggested_response: fitReply(read.analysis.suggested_response, kind) };
     return { analysis, failure: null, model: result.model, usage };
   } catch (e) {
+    const { aiFallbackReason } = await import("@/lib/ai-consent/execution.server");
+    if (aiFallbackReason(e)) throw e;
     const kind = classifyAiError(e);
     return { analysis: fallback, failure: { kind, words: aiFailureWords(kind) }, model: null };
   }
@@ -1038,24 +1028,12 @@ export const analyzeMessengerCheckin = createServerFn({ method: "POST" })
   });
 
 /**
- * Saves a check-in recap and reply draft. When external AI is unavailable because of permission,
- * it builds both from the answers in the app. If a permitted model fails, keep an existing
- * recap or save a failed status and a stand-in with no reply. The ai-health tick retries
- * provider failures when AI answers again. Server only.
+ * Runs the weekly assessments and saves a recap and an editable reply. When the
+ * external route is unavailable, start from the recorded check-in answers.
+ * An existing recap's facts survive regeneration. Server only.
  */
 export async function recapCheckin(sb: any, row: any): Promise<{ status: "ready" | "failed"; failure: RecapFailure | null }> {
   const taskType = row.task_type as MessengerCheckinTaskType;
-  // Permission is required before sending check-in data outside the app.
-  const { clientAllowsAi } = await import("@/lib/ai-consent/consent.server");
-  const consent = await clientAllowsAi(row.client_id);
-  if (!consent.ok) {
-    const { error } = await sb.from("messenger_checkins").update({
-      ...inAppRecap(taskType, row.answers ?? {}),
-      updated_at: new Date().toISOString(),
-    }).eq("id", row.id).eq("ai_status", row.ai_status);
-    if (error) throw new Error(error.message);
-    return { status: "ready", failure: null };
-  }
   const { data: occurrence } = row.occurrence_id
     ? await sb.from("client_task_occurrences").select("due_local_date, client_tz").eq("id", row.occurrence_id).maybeSingle()
     : { data: null };
@@ -1139,7 +1117,16 @@ export async function recapCheckin(sb: any, row: any): Promise<{ status: "ready"
       console.error("[checkin] autopilot assessment unavailable", err?.message);
     }
   }
-  const { analysis, failure, model, usage } = await generateAnalysis(sb, taskType, row.answers ?? {}, snapshot, row.client_id, programContextText(program), weightText, painText, autopilot?.text ?? "");
+  const { withInternalAiFallback } = await import("@/lib/ai-consent/execution.server");
+  const { analysis, failure, model, usage } = await withInternalAiFallback(
+    () => generateAnalysis(sb, taskType, row.answers ?? {}, snapshot, row.client_id, programContextText(program), weightText, painText, autopilot?.text ?? ""),
+    () => {
+      const local = inAppRecap(taskType, row.answers ?? {}, row.ai_analysis?.suggested_response);
+      const existing = row.ai_analysis && !isStandInRecap(row.ai_analysis) && row.ai_analysis.source !== "in_app";
+      const analysis = existing ? { ...row.ai_analysis, suggested_response: local.ai_analysis.suggested_response, reply_source: "in_app" } : local.ai_analysis;
+      return { analysis, failure: null, model: null, usage: undefined };
+    },
+  );
   const had = row.ai_analysis && !isStandInRecap(row.ai_analysis) ? row.ai_analysis : null;
   if (failure && had) {
     // a Redo that failed never replaces a real recap with the stand-in

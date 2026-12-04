@@ -169,32 +169,50 @@ export async function writePainDraft(sb: any, input: PainDraftInput): Promise<Pa
   const route = input.route ?? "coach_write";
   const { autoMessageProblems } = await import("@/lib/recovery-automation/rules");
   const check = (m: string) => (input.automatic ? autoMessageProblems(m) : draftProblems(m));
-  let reply = await askRoute(route, { system, prompt, timeoutMs: 45_000, tag: `${route}:pain` }, { sb });
-  let parsed = parse(reply.text ?? "");
-  let message = casualize(String(parsed?.message ?? "").trim());
-  const problems = message ? check(message) : ["empty"];
-  if (problems.length) {
-    reply = await askRoute(
-      route,
-      { system, prompt: `${prompt}\n\nYour last draft used words it must never use (${problems.join(", ")}). Write it again without them.`, timeoutMs: 45_000, tag: `${route}:pain` },
-      { sb },
-    );
-    parsed = parse(reply.text ?? "") ?? parsed;
-    message = casualize(String(parsed?.message ?? "").trim());
-  }
-  if (!message) throw new Error("Couldn't write a draft. Try again.");
+  const { withInternalAiFallback } = await import("@/lib/ai-consent/execution.server");
+  const { AiRouteUnavailable } = await import("@/lib/ai/ai-errors");
+  const flags = redFlags(history.flagged.flatMap((a) => a.entries));
+  const { message, parsed, model } = await withInternalAiFallback(async () => {
+    let reply = await askRoute(route, { system, prompt, timeoutMs: 45_000, tag: `${route}:pain` }, { sb, scope: { clientId: input.clientId } });
+    let parsed = parse(reply.text ?? "");
+    let message = casualize(String(parsed?.message ?? "").trim());
+    const problems = message ? check(message) : ["empty"];
+    if (problems.length) {
+      reply = await askRoute(
+        route,
+        { system, prompt: `${prompt}\n\nYour last draft used words it must never use (${problems.join(", ")}). Write it again without them.`, timeoutMs: 45_000, tag: `${route}:pain` },
+        { sb, scope: { clientId: input.clientId } },
+      );
+      parsed = parse(reply.text ?? "") ?? parsed;
+      message = casualize(String(parsed?.message ?? "").trim());
+    }
+    if (!message) throw new AiRouteUnavailable("No usable draft came back.");
+    return { message, parsed, model: reply.model };
+  }, () => {
+    const area = followPlaces[0] ?? history.flagged[0] ?? history.areas[0];
+    const label = area.label.toLowerCase();
+    const exercise = area.named[0]?.name;
+    const about = exercise ? `the ${label} you flagged on ${exercise}` : `what you flagged around your ${label}`;
+    const message = follow
+      ? `How's ${about} feeling ${follow.session?.title ? `going into ${follow.session.title}` : "today"}?`
+      : `On ${about}, is it still changing how you train or has it settled since you reported it?`;
+    return {
+      model: "internal",
+      message: casualize(message),
+      parsed: { insights: [reportLine(area.latest), ...flags.map((flag) => flag.text)].filter(Boolean) },
+    };
+  });
   const offered = new Set(suggestions.map(suggestionKey));
   const used = (Array.isArray(parsed?.options_used) ? parsed.options_used : [])
     .map(String)
     .map((k: string) => k.replace(/^\[|\]$/g, ""))
     .filter((k: string) => offered.has(k));
   const insights = (Array.isArray(parsed?.insights) ? parsed.insights : []).map(String).filter(Boolean).slice(0, 4);
-  const flags = redFlags(history.flagged.flatMap((a) => a.entries));
   return {
     message: message.slice(0, 2000),
     insights,
     used,
-    model: reply.model,
+    model,
     warnings: check(message),
     redFlags: flags.length,
     history,

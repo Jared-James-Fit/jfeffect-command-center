@@ -230,6 +230,7 @@ describe("a backup beside a strong model that's far slower than usual", () => {
   });
   const route = { models: ["openai:gpt-6-astra", "openai:gpt-5.5"], effort: "high", strongOnly: true, task: "strategy" } as any;
   const opts = (state: any) => ({
+    scope: null,
     state,
     key: "strategy",
     route,
@@ -344,6 +345,7 @@ describe("the route's last model", () => {
   });
   const route = { models: ["openai:gpt-6-astra", "openai:gpt-5.5"], effort: "high", strongOnly: true, task: "strategy" } as any;
   const base = (state: any) => ({
+    scope: null,
     state,
     key: "strategy",
     route,
@@ -425,6 +427,7 @@ describe("when a call started thinking", () => {
     vi.doMock("@/lib/ai/ai-health.server", () => ({ recordAiCall: async () => undefined }));
   });
   const opts = (state: any) => ({
+    scope: null,
     state,
     key: "strategy",
     route: { models: ["openai:gpt-5.5"], effort: "high", strongOnly: true, task: "strategy" } as any,

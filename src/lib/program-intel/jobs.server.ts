@@ -42,7 +42,7 @@ const isStale = (job: any) => job.status === "running" && Date.now() - Date.pars
 const INTERPRET_PROMPT_VERSION = 1;
 
 /** Reading an athlete's training is a coaching task: the coaching brain answers (routing.ts "interpret"), never a weaker model. */
-async function askModel(admin: Db, system: string, prompt: string, timeoutMs: number): Promise<{ text: string; model: string }> {
+async function askModel(admin: Db, clientId: string, system: string, prompt: string, timeoutMs: number): Promise<{ text: string; model: string }> {
   const { callModel, ModelHttpError } = await import("@/lib/ai/model-client.server");
   const { resolveRoute } = await import("@/lib/ai/routing");
   const { data } = await admin.from("app_settings").select("value").eq("key", "ai_routes").maybeSingle();
@@ -57,9 +57,11 @@ async function askModel(admin: Db, system: string, prompt: string, timeoutMs: nu
   const errors: string[] = [];
   for (const model of route.models) {
     try {
-      const r = await callModel(model, { system, prompt, effort: route.effort, maxOutputTokens: route.maxOutputTokens, timeoutMs, temperature: 0.3, tag: "interpret" });
+      const r = await callModel(model, { system, prompt, effort: route.effort, maxOutputTokens: route.maxOutputTokens, timeoutMs, temperature: 0.3, tag: "interpret", scope: { clientId } });
       return { text: r.text, model };
     } catch (e: any) {
+      const { aiFallbackReason } = await import("@/lib/ai-consent/execution.server");
+      if (aiFallbackReason(e) === "permission") throw e;
       if (e instanceof ModelHttpError && e.status === 402) throw new Error("The writing service is out of credits. Ask an admin to top it up.");
       errors.push(`${model}: ${String(e?.message ?? e).slice(0, 120)}`);
     }
@@ -68,11 +70,11 @@ async function askModel(admin: Db, system: string, prompt: string, timeoutMs: nu
 }
 
 /** Ask, check the JSON, and ask once more with the problem named if it didn't hold up. */
-async function askJson<T>(admin: Db, system: string, prompt: string, schema: any, timeoutMs: number): Promise<{ value: T; model: string }> {
-  const first = await askModel(admin, system, prompt, timeoutMs);
+async function askJson<T>(admin: Db, clientId: string, system: string, prompt: string, schema: any, timeoutMs: number): Promise<{ value: T; model: string }> {
+  const first = await askModel(admin, clientId, system, prompt, timeoutMs);
   const p1 = parseJsonReply<T>(first.text, schema);
   if (p1.ok) return { value: p1.value, model: first.model };
-  const second = await askModel(admin, system, `${prompt}\n\nYour previous reply could not be used (${p1.error}). Reply again with ONE valid JSON object in exactly the required shape, nothing else.`, timeoutMs);
+  const second = await askModel(admin, clientId, system, `${prompt}\n\nYour previous reply could not be used (${p1.error}). Reply again with ONE valid JSON object in exactly the required shape, nothing else.`, timeoutMs);
   const p2 = parseJsonReply<T>(second.text, schema);
   if (p2.ok) return { value: p2.value, model: second.model };
   throw new Error(`The reply wasn't in the required shape: ${p2.error}`);
@@ -145,6 +147,17 @@ export async function runIntelJob(admin: Db, jobId: string | null): Promise<{ st
       }
       const message = String(e?.message ?? e).slice(0, 500);
       const { data: cur } = await admin.from("program_intel_jobs").select("progress, stage, result").eq("id", job.id).maybeSingle();
+      const { aiFallbackReason } = await import("@/lib/ai-consent/execution.server");
+      const canContinueInternally = job.kind === "generate" && job.scope?.kind === "history" && !job.options?.engine
+        && !job.options?.strategy && !job.options?.strategyJobId && !job.options?.bench;
+      if (canContinueInternally && aiFallbackReason(e)) {
+        await stopPending(cur?.result?.pending);
+        const { data: requeued, error } = await admin.from("program_intel_jobs").update({
+          options: { ...job.options, engine: "history" },
+          status: "pending", attempts: 0, stage: "context", progress: {}, result: {},
+        }).eq("id", job.id).eq("status", "running").select("id").maybeSingle();
+        if (!error) return { status: requeued ? "pending" : "taken", jobId: job.id };
+      }
       const stages = ((cur?.progress as any)?.stages ?? []).map((s: any) => (s.status === "running" ? { ...s, status: "error", detail: message.slice(0, 200), doneAt: Date.now() } : s));
       // the answers kept for the failed stage go too, so Try again asks again instead of replaying them
       // (a background call nobody will read is stopped first, so it isn't billed for nothing)
@@ -174,7 +187,7 @@ export async function runIntelJob(admin: Db, jobId: string | null): Promise<{ st
     // their health profile as the training AI reads it (the program brief has it; the read of their training should too)
     const health = job.privacy_safe ? null : gi.ctx.health?.text ?? null;
     const markdown = `${reportToMarkdown(report, rec, { privacySafe: !!job.privacy_safe, reportId: job.id })}\n\n## Athlete development (computed from their records)\n${developmentText(dev, report.client.unit)}${load ? `\n\n## Training load (computed from their logged sets and the program)\n${load}` : ""}${health ? `\n\n## Health profile (injuries, conditions, medications on file; plan around them, never diagnose)\n${health}` : ""}`;
-    const { value, model } = await askJson<any>(admin, interpretSystemPrompt(job.brain), markdown, interpretReplySchema, 140_000);
+    const { value, model } = await askJson<any>(admin, job.client_id, interpretSystemPrompt(job.brain), markdown, interpretReplySchema, 140_000);
     const rows = value.observations.map((o: any) => ({
       client_id: job.client_id,
       kind: "observation",

@@ -29,12 +29,12 @@ import { useIsMobileNow } from "@/hooks/use-mobile";
 import { useVisualViewportBox } from "@/hooks/use-touch-viewport";
 import { CleoMark } from "@/components/summer/cleo-mark";
 import { CLEO_ROLE_LINE } from "@/components/summer/cleo-avatar";
-import { getSummerProfile, summerSpeech } from "@/lib/business-books.functions";
+import { getSummerProfile } from "@/lib/business-books.functions";
 import { getCleoArchiveSetting, saveCleoArchiveSetting, transcribeCleoDictation } from "@/lib/cleo-conversations.functions";
 import { ARCHIVE_DAY_CHOICES, SECTION_LABEL, cleoPlaceFromLocation, type CleoChat } from "@/lib/cleo-chats";
 import { CLEO_PANEL_OPENED, type SummerOpenDetail } from "@/lib/cleo-open";
 import { draftKey, readDraft, writeDraft } from "@/lib/cleo-drafts";
-import { loadVoicePrefs, summerSpeaker, type ServerVoice } from "@/lib/summer-speaker";
+import { loadVoicePrefs, summerSpeaker } from "@/lib/summer-speaker";
 import { summerTone } from "@/lib/summer-persona";
 import { phoneLayoutNow } from "@/lib/portrait-only";
 import { feedback } from "@/lib/feedback";
@@ -164,10 +164,8 @@ export function CleoPanel() {
   const briefing = briefingData?.items ?? [];
 
   // ---- speaking answers
-  const speechFn = useServerFn(summerSpeech);
   const speaker = summerSpeaker();
   const [speakingId, setSpeakingId] = useState<string | null>(null);
-  const serverVoice = useCallback<ServerVoice>((text, ctx) => speechFn({ data: { text, ...ctx } }) as Promise<any>, [speechFn]);
   const speak = useCallback(
     async (m: CleoMsg) => {
       if (speakingId === m.id) {
@@ -177,12 +175,12 @@ export function CleoPanel() {
       speaker.unlock();
       setSpeakingId(m.id);
       try {
-        await speaker.speak(m.content, loadVoicePrefs(), serverVoice);
+        await speaker.speak(m.content, loadVoicePrefs(), null);
       } finally {
         setSpeakingId((s) => (s === m.id ? null : s));
       }
     },
-    [speaker, serverVoice, speakingId],
+    [speaker, speakingId],
   );
 
   const openRef = useRef(open);
