@@ -71,13 +71,13 @@ function LinkedAttachment({ att, messageId, clientId }: { att: MessageAttachment
 function LinkedMessageGesture({ message, onHold, onReply, onLike, children }: {
   message: LinkedMessage; onHold: () => void; onReply: () => void; onLike: () => void; children: React.ReactNode;
 }) {
-  const hold = useLongPress(onHold);
   const start = useRef<{ x: number; y: number; at: number; axis?: "x" | "y" } | null>(null);
   const lastTap = useRef<{ x: number; y: number; at: number } | null>(null);
   const suppress = useRef(false);
   const [shift, setShift] = useState(0);
+  const hold = useLongPress(() => { start.current = null; lastTap.current = null; setShift(0); onHold(); });
   const ignored = (target: EventTarget) => target instanceof Element && !!target.closest("textarea,input,select,audio,video[controls],[data-swipe-ignore]");
-  return <div className="relative min-w-0 max-w-[80%] w-fit touch-pan-y select-none [-webkit-touch-callout:none]"
+  return <div className={cn("relative min-w-0 max-w-[80%] touch-pan-y select-none [-webkit-touch-callout:none]", message.attachmentDetails?.length ? "w-[320px]" : "w-fit")}
     style={{ transform: shift ? `translateX(${shift}px)` : undefined }}
     onPointerDown={(e) => {
       if (!e.isPrimary || e.button !== 0 || ignored(e.target)) return;
@@ -98,7 +98,7 @@ function LinkedMessageGesture({ message, onHold, onReply, onLike, children }: {
       const p = start.current; start.current = null; setShift(0);
       if (!p || message.is_internal_note) return;
       const dx = e.clientX - p.x;
-      if (p.axis === "x" && dx > 48 && p.x > 24 && p.x < window.innerWidth - 24 && Date.now() - p.at < 450) onReply();
+      if (p.axis === "x" && dx > 48 && p.x > 24 && p.x < window.innerWidth - 24 ) onReply();
       else if (!p.axis && Date.now() - p.at < 300 && !ignored(e.target) && !(e.target instanceof Element && e.target.closest("a,button,img,video"))) {
         const now = Date.now(), last = lastTap.current;
         if (last && now - last.at < 320 && Math.hypot(last.x - e.clientX, last.y - e.clientY) < 14) { lastTap.current = null; suppress.current = true; onLike(); }
@@ -108,7 +108,7 @@ function LinkedMessageGesture({ message, onHold, onReply, onLike, children }: {
     onPointerCancel={() => { hold.onPointerCancel(); start.current = null; setShift(0); }}
     onPointerLeave={(e) => { if (e.pointerType === "mouse") { hold.onPointerLeave(); start.current = null; setShift(0); } }}
     onContextMenu={(e) => { if (!ignored(e.target)) hold.onContextMenu(e); }}
-    onClickCapture={(e) => { if (suppress.current) { suppress.current = false; e.preventDefault(); e.stopPropagation(); } else hold.onClickCapture(e); }}
+    onClickCapture={(e) => { if (ignored(e.target)) return; if (suppress.current) { suppress.current = false; e.preventDefault(); e.stopPropagation(); } else hold.onClickCapture(e); }}
   >{shift < -8 && <span className="absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap text-[10px] text-muted-foreground">{new Date(message.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>}{children}</div>;
 }
 
@@ -167,7 +167,7 @@ export function LinkedWorkThread({ clientId, userId, onBack }: { clientId: strin
           <div className="truncate text-xs text-muted-foreground">Work · sent as your coach account</div>
         </div>
       </header>
-      <div ref={scroller} onScroll={() => { const el = scroller.current; if (el) followBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100; }} className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden overscroll-contain px-3 py-3">
+      <div ref={scroller} onScroll={() => { const el = scroller.current; if (el) followBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100; }} className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y px-3 py-3">
         {thread.isError && <div className="text-center text-sm text-muted-foreground"><p>This chat couldn't be opened from this login.</p><Button variant="ghost" onClick={() => void thread.refetch()}>Try again</Button></div>}
         {thread.isLoading && <p className="text-center text-sm text-muted-foreground">Loading messages…</p>}
         {!thread.isError && thread.data?.messages.map((m) => {
