@@ -1751,7 +1751,7 @@ export function MessageThread({
       // Only activate for a clear leftward horizontal drag.
       s.horizontal = dx < -6 && Math.abs(dx) > Math.abs(dy) * 1.4;
       s.decided = true;
-      if (s.horizontal) cancelLongPress();
+      if (s.horizontal) { cancelLongPress(); suppressClickRef.current = true; }
     }
     if (s.horizontal) {
       const clamped = Math.max(-72, Math.min(0, dx));
@@ -2113,7 +2113,7 @@ export function MessageThread({
       <div
         ref={scrollerRef}
         className={cn(
-          "flex-1 min-h-0 min-w-0 max-w-full space-y-3 overflow-y-auto overflow-x-hidden overscroll-contain [-webkit-overflow-scrolling:touch]",
+          "flex-1 min-h-0 min-w-0 max-w-full space-y-3 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch]",
           fullBleed ? "px-3 py-4 sm:px-6" : "p-3 sm:p-4",
         )}
         data-editing-thread={editingId ? "" : undefined}
@@ -2323,7 +2323,7 @@ export function MessageThread({
               )}
               <div
                 className={cn(
-                  "group relative select-none touch-manipulation",
+                  "group relative select-none touch-pan-y",
                   isEditing && "hidden",
                   "min-w-0 max-w-[80%] break-words rounded-2xl text-sm transition-shadow [overflow-wrap:anywhere]",
                   standaloneCard
@@ -2344,13 +2344,21 @@ export function MessageThread({
                   WebkitTouchCallout: "none",
                   WebkitTapHighlightColor: "transparent",
                 }}
-                onContextMenu={(e) => { if (!isDeleted && !fromPortal(e)) e.preventDefault(); }}
+                onContextMenu={(e) => {
+                  if (isDeleted || isEditing || fromPortal(e) || (e.target as HTMLElement).closest("textarea,input,select,audio,video[controls],[data-clip-reply]")) return;
+                  e.preventDefault();
+                  if (longPressRef.current?.fired || sheetForId === m.id) return;
+                  const tile = (e.target as HTMLElement).closest<HTMLElement>("[data-media-index]");
+                  cancelLongPress(); suppressClickRef.current = true;
+                  if (selectionMode) toggleSelected(m.id);
+                  else { setSheetClip(tile ? Number(tile.dataset.mediaIndex) : null); setSheetForId(m.id); }
+                }}
                 onPointerDown={(e) => {
                   // A new press is a new gesture: a long-press whose release
                   // never produced a click must not eat this tap (e.g. play).
                   if (!fromPortal(e)) suppressClickRef.current = false;
                   if (isEditing || (isDeleted && !isAdmin) || fromPortal(e)) return;
-                  if (e.pointerType === "mouse" && e.button !== 0) return;
+                  if (!e.isPrimary || (e.pointerType === "mouse" && e.button !== 0)) return;
                   const target = e.target as HTMLElement;
                   // Holding works on every part of a message, the same way: text,
                   // photos, videos, links, the reply quote. Tapping them still does
@@ -2369,11 +2377,11 @@ export function MessageThread({
                 onPointerMove={onPointerMoveDuringHold}
                 onPointerUp={cancelLongPress}
                 onPointerCancel={cancelLongPress}
-                onPointerLeave={cancelLongPress}
+                onPointerLeave={(e) => { if (e.pointerType === "mouse") cancelLongPress(); }}
                 onTouchEnd={(e) => {
                   if (isDeleted || isEditing || selectionMode || fromPortal(e)) return;
                   const lp = longPressRef.current;
-                  if (lp) return; // long-press handler owns this gesture
+                  if (lp || suppressClickRef.current || swipeRef.current?.horizontal) return; // hold or swipe owns this gesture
                   const t = e.changedTouches[0];
                   if (!t) return;
                   if ((t.target as HTMLElement).closest("a,button,textarea,input,audio,video,img,[data-no-doubletap]")) return;
