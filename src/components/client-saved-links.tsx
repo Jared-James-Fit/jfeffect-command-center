@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -10,12 +9,11 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
-  FolderOpen, ExternalLink, Copy, Pencil, Trash2, Plus, Link2, Archive, Eye, EyeOff,
+  ExternalLink, Copy, Pencil, Trash2, Plus, Link2, Archive, Eye, EyeOff,
 } from "lucide-react";
 import { toast } from "sonner";
 
 const LINK_TYPES = [
-  "Google Drive Subfolder",
   "Program Sheet",
   "Check-In Folder",
   "Progress Photos Folder",
@@ -43,6 +41,15 @@ type QuickLink = {
   sort_order: number;
 };
 
+function isDriveFolder(url: string) {
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname.toLowerCase() === "drive.google.com";
+  } catch {
+    return false;
+  }
+}
+
 function copyLink(url: string) {
   navigator.clipboard.writeText(url).then(
     () => toast.success("Link copied"),
@@ -50,40 +57,21 @@ function copyLink(url: string) {
   );
 }
 
-export function ClientQuickLinksCard({
-  clientId,
-  driveFolderLink,
-  onChangeDriveFolderLink,
-}: {
-  clientId: string;
-  driveFolderLink: string | null | undefined;
-  onChangeDriveFolderLink: (v: string) => void;
-}) {
+export function ClientSavedLinks({ clientId }: { clientId: string }) {
   const qc = useQueryClient();
-  const [editingDrive, setEditingDrive] = useState(false);
-  const [draftDrive, setDraftDrive] = useState(driveFolderLink ?? "");
   const [linkDialog, setLinkDialog] = useState<{ open: boolean; initial: QuickLink | null }>({ open: false, initial: null });
-
-  const { data: links = [] } = useQuery({
+  const { data: links = [], isError, refetch } = useQuery({
     queryKey: ["client-quick-links", clientId],
     queryFn: async () => {
-      const { data, error } = await (supabase.from("client_quick_links") as any)
+      const { data, error } = await supabase.from("client_quick_links")
         .select("*").eq("client_id", clientId).eq("archived", false)
-        .order("sort_order", { ascending: true }).order("created_at", { ascending: true });
+        .order("sort_order").order("created_at");
       if (error) throw error;
-      return (data ?? []) as QuickLink[];
+      return ((data ?? []) as QuickLink[]).filter((link) =>
+        link.link_type !== "Google Drive Subfolder" && !isDriveFolder(link.url),
+      );
     },
   });
-
-  const saveDrive = async () => {
-    const trimmed = draftDrive.trim();
-    const { error } = await supabase.from("clients").update({ drive_folder_link: trimmed || null }).eq("id", clientId);
-    if (error) return toast.error(error.message);
-    onChangeDriveFolderLink(trimmed);
-    setEditingDrive(false);
-    toast.success("Drive folder updated");
-    qc.invalidateQueries({ queryKey: ["client", clientId] });
-  };
 
   const archiveLink = async (l: QuickLink) => {
     const { error } = await (supabase.from("client_quick_links") as any).update({ archived: true }).eq("id", l.id);
@@ -101,53 +89,7 @@ export function ClientQuickLinksCard({
   };
 
   return (
-    <Card className="border-border bg-card p-6 space-y-5">
-      <div className="flex items-center justify-between">
-        <h3 className="text-base font-semibold">Quick links</h3>
-      </div>
-
-      {/* Main Drive folder block */}
-      <div className="rounded-xl border border-border p-4 space-y-3">
-        <div className="flex items-start justify-between gap-3 flex-wrap">
-          <div className="flex items-start gap-3 min-w-0">
-            <div className="rounded-md bg-muted p-2 text-foreground"><FolderOpen className="h-5 w-5" /></div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-semibold">Google Drive folder</span>
-                <Badge variant="outline" className="text-[10px]">Main folder</Badge>
-              </div>
-              <p className="text-xs text-muted-foreground mt-0.5">All client files: lift videos, progress photos, agreements, programs.</p>
-            </div>
-          </div>
-        </div>
-
-        {editingDrive ? (
-          <div className="space-y-2">
-            <Input value={draftDrive} onChange={(e) => setDraftDrive(e.target.value)} placeholder="https://drive.google.com/drive/folders/…" autoFocus />
-            <div className="flex gap-2">
-              <Button size="sm" onClick={saveDrive} className="bg-primary font-semibold">Save</Button>
-              <Button size="sm" variant="ghost" onClick={() => { setEditingDrive(false); setDraftDrive(driveFolderLink ?? ""); }}>Cancel</Button>
-            </div>
-          </div>
-        ) : driveFolderLink ? (
-          <div className="flex flex-wrap gap-2">
-            <a href={driveFolderLink} target="_blank" rel="noreferrer">
-              <Button size="sm" variant="outline"><ExternalLink className="mr-1 h-4 w-4" /> Open Drive folder</Button>
-            </a>
-            <Button size="sm" variant="outline" onClick={() => copyLink(driveFolderLink)}><Copy className="mr-1 h-4 w-4" /> Copy Link</Button>
-            <Button size="sm" variant="outline" onClick={() => { setDraftDrive(driveFolderLink); setEditingDrive(true); }}><Pencil className="mr-1 h-4 w-4" /> Edit</Button>
-          </div>
-        ) : (
-          <div className="space-y-2">
-            <p className="text-xs text-muted-foreground italic">No Google Drive folder linked yet.</p>
-            <Button size="sm" variant="outline" onClick={() => { setDraftDrive(""); setEditingDrive(true); }}>
-              <Plus className="mr-1 h-4 w-4" /> Add Drive folder
-            </Button>
-          </div>
-        )}
-      </div>
-
-      {/* Other quick links */}
+    <div className="space-y-2 px-1">
       <div className="space-y-2">
         <div className="flex items-center justify-between">
           <h4 className="text-sm font-semibold">Other links</h4>
@@ -156,9 +98,8 @@ export function ClientQuickLinksCard({
           </Button>
         </div>
 
-        {links.length === 0 ? (
-          <p className="text-xs text-muted-foreground py-2">No extra links yet. Add Drive subfolders, sheets, or external resources.</p>
-        ) : (
+        {isError && <Button variant="ghost" size="sm" onClick={() => void refetch()}>Retry loading links</Button>}
+        {links.length > 0 && (
           <ul className="space-y-2">
             {links.map((l) => (
               <li key={l.id} className="rounded-md border border-border bg-secondary/30 p-3">
@@ -195,7 +136,7 @@ export function ClientQuickLinksCard({
         clientId={clientId}
         initial={linkDialog.initial}
       />
-    </Card>
+    </div>
   );
 }
 
@@ -235,6 +176,7 @@ function QuickLinkDialog({
 
   const save = async () => {
     if (!title.trim() || !url.trim()) return toast.error("Title and URL are required");
+    if (isDriveFolder(url.trim())) return toast.error("Use Documents for files and attachments.");
     setSaving(true);
     const payload = {
       client_id: clientId,

@@ -1,3 +1,4 @@
+import { joinReplacementNotes, notesForReplacement, replacementNoteParts } from "@/lib/exercise-replacement-notes";
 import { Link } from "@tanstack/react-router";
 import { EmptyState, ErrorState, OfflineState, PageSkeleton, SlowNote } from "@/components/loading";
 import { queryView } from "@/lib/loading/load-state";
@@ -59,7 +60,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { CornerDownRight } from "lucide-react";
 import { RowGrip, SortableUnit, SortableUnits, useRowKeys, type GripHandle } from "@/components/program-editor/sortable-rows";
 import {
-  applyRowOp, backoffLabelFor, backoffLoad, laidOutTheSame, layoutOf, replayRowOp, rowOpWords, rowUnits,
+  applyRowOp, backoffLabelFor, backoffLoad, laidOutTheSame, layoutOf, replayRowOp, rowOpWords, rowUnits, undoRowReplacement,
   stampRowKeys, takesBackoffs, weekNumbersWords, withoutRowKeys, type RowOp,
 } from "@/lib/program-editor-rows";
 import { cn } from "@/lib/utils";
@@ -564,7 +565,7 @@ const RowOpsContext = createContext<((dayIndex: number, before: any[], op: RowOp
 let rowScopeToast: string | number | null = null;
 function showRowScopeToast(message: string, opts: Parameters<typeof toast>[1] = {}) {
   if (rowScopeToast != null) toast.dismiss(rowScopeToast);
-  rowScopeToast = toast(message, opts);
+  rowScopeToast = toast.success(message, { ...opts, id: opts.id ?? `program-row:${crypto.randomUUID()}` });
 }
 const useBuilderPhone = () => useContext(BuilderPhoneContext);
 const inRowMenu = (t: EventTarget | null) =>
@@ -2215,6 +2216,53 @@ export function BlockPayloadEditor({ weeksData, setWeeksData, exercises, compact
       return st?.status === "completed" || st?.status === "in-progress";
     };
     const targets = laidOutTheSame(weeks, wi, dayIndex, layout, trained);
+    if (op.kind === "swap") {
+      const snapshots = new Map<number, { before: any[]; after: any[] }>();
+      const edited = applyRowOp(before, op);
+      if (!edited) return false;
+      snapshots.set(wi, { before, after: edited.rows });
+      const undo = () => {
+        setWeeksData(latestWeeks.current.map((week, index) => {
+          const snapshot = snapshots.get(index);
+          if (!snapshot) return week;
+          const days = (week.days ?? []).map((day: any) => Number(day.day_index) === dayIndex && !trained(day)
+            ? { ...day, rows: undoRowReplacement(day.rows ?? [], snapshot.before, snapshot.after) }
+            : day);
+          return { ...week, days };
+        }));
+      };
+      const notes = (rows: any[]) => rows.some((row) => !!replacementNoteParts(row.notes).review);
+      const summary = (rows: any[]) => notes(rows) ? " · Review previous cues" : "";
+      const undoAction = { label: "Undo", onClick: undo };
+      const words = rowOpWords(op, name);
+      if (!targets.length) {
+        showRowScopeToast(`${words}${summary(edited.rows)}`, { action: undoAction });
+        return true;
+      }
+      showRowScopeToast(`${words} in week ${weeks[wi]?.week_index ?? wi + 1}${summary(edited.rows)}`, {
+        duration: 8000,
+        cancel: { ...undoAction, onClick: (event) => { event.preventDefault(); undo(); if (rowScopeToast != null) toast.dismiss(rowScopeToast); } },
+        action: {
+          label: `Also ${weekNumbersWords(targets.map((j) => Number(weeks[j]?.week_index ?? j + 1)))}`,
+          onClick: () => {
+            const current = latestWeeks.current;
+            const available = targets.filter((index) => !(current[index]?.days ?? []).some((day: any) => Number(day.day_index) === dayIndex && trained(day)));
+            const { weeks: next, changed } = replayRowOp(current, available, dayIndex, layout, op);
+            for (const index of changed) {
+              const oldDay = (current[index]?.days ?? []).find((day: any) => Number(day.day_index) === dayIndex);
+              const newDay = (next[index]?.days ?? []).find((day: any) => Number(day.day_index) === dayIndex);
+              if (oldDay && newDay) snapshots.set(index, { before: oldDay.rows ?? [], after: newDay.rows ?? [] });
+            }
+            if (changed.length) setWeeksData(next);
+            const message = changed.length
+              ? `${words} in ${weekNumbersWords([...snapshots.keys()].map((j) => Number(current[j]?.week_index ?? j + 1)))}${summary([...snapshots.values()].flatMap((snapshot) => snapshot.after))}`
+              : "Later workouts changed before the swap";
+            showRowScopeToast(message, { action: undoAction });
+          },
+        },
+      });
+      return true;
+    }
     if (!targets.length) {
       // an earlier edit's offer never stays up under a later edit
       if (rowScopeToast != null) toast.dismiss(rowScopeToast);
@@ -3047,7 +3095,7 @@ function WeekEditor({ week, setWeek, exercises, onCopyDayToFuture, hideVolumeSum
           )}
           </div>
            </div>
-           <DayEditor day={d} setDay={(nd) => setDayAt(i, nd)} exercises={exercises} compact={compact} dayKey={dKey} purposeLabels={purposeLabelsByDay[i]} />
+           <DayEditor day={d} setDay={(nd) => setDayAt(i, nd)} exercises={exercises} compact={compact} dayKey={dKey} purposeLabels={purposeLabelsByDay[i]} swapLocked={dayStatus?.completed || dayStatus?.inProgress} />
         </section>
       )})}
       </div>
@@ -3056,14 +3104,17 @@ function WeekEditor({ week, setWeek, exercises, onCopyDayToFuture, hideVolumeSum
   );
 }
 
-function DayEditor({ day, setDay, exercises, compact, dayKey, purposeLabels: weekLabels, standalone }: {
+function DayEditor({ day, setDay, exercises, compact, dayKey, purposeLabels: weekLabels, standalone, swapLocked }: {
   day: any; setDay: (d: any) => void; exercises: any[]; compact?: boolean; dayKey?: string;
   /** This day's labels read across its week (WeekEditor); else read from the day alone. */
   purposeLabels?: string[];
   /** A day template on its own: it keeps its own small toolbar (no week around it). */
   standalone?: boolean;
+  swapLocked?: boolean;
 }) {
   const rows = day.rows || [];
+  const latestDay = useRef(day);
+  latestDay.current = day;
   const progressWeek = useContext(ProgressWeekContext);
   const progressRow = useMemo(
     () => (progressWeek ? (pos: number) => progressWeek(Number(day.day_index ?? 0), pos) : null),
@@ -3108,6 +3159,10 @@ function DayEditor({ day, setDay, exercises, compact, dayKey, purposeLabels: wee
   }, [fresh]);
   /** Makes an edit on this day's exercises, then offers it in the later weeks laid out the same. */
   const runOp = (op: RowOp, opts?: { open?: boolean; name?: string }) => {
+    if (op.kind === "swap" && swapLocked) {
+      toast.warning("Exercise swaps are available for unlogged workouts.");
+      return;
+    }
     // every row carries the key it's shown under, so the cards follow the rows
     const res = applyRowOp(stampRowKeys(rows, keys), op);
     if (!res) return;
@@ -3127,7 +3182,15 @@ function DayEditor({ day, setDay, exercises, compact, dayKey, purposeLabels: wee
         : "");
     const shown = rowOps?.(Number(day.day_index ?? 0), before, op, name) ?? false;
     // a swap changes a name that may be out of sight: always say it
-    if (!shown && op.kind === "swap") toast.success(`Swapped to ${op.name ?? "the new exercise"}`);
+    if (!shown && op.kind === "swap") {
+      const review = res.rows.some((row) => replacementNoteParts(row.notes).review);
+      toast.success(`Swapped to ${op.name ?? "the new exercise"}${review ? " · Review previous cues" : ""}`, {
+        action: { label: "Undo", onClick: () => {
+          const current = latestDay.current;
+          setDay({ ...current, rows: undoRowReplacement(current.rows ?? [], before, res.rows) });
+        } },
+      });
+    }
   };
   const addRow = () => setDay({
     ...day,
@@ -3398,7 +3461,7 @@ function DayEditor({ day, setDay, exercises, compact, dayKey, purposeLabels: wee
                       deleteLabel={!followOn && backoffs > 0 ? `Delete with its ${backoffs === 1 ? "back-off" : `${backoffs} back-offs`}` : undefined}
                       onDuplicate={() => runOp(followOn ? { kind: "copyRow", row: i } : { kind: "duplicate", unit: ui }, { open: true })}
                       onAddBackoff={takesBackoffs(head) ? () => runOp({ kind: "backoff", unit: ui, label: backoffLabelFor(purposeLabels[u.start]) }, { open: true }) : undefined}
-                      onSwap={(ex) => runOp({ kind: "swap", unit: ui, exerciseId: ex.id ?? null, name: ex.name ?? null })}
+                      onSwap={(ex) => runOp({ kind: "swap", unit: ui, exerciseId: ex.id ?? null, name: ex.name ?? null, previousName: nameOf(rows[u.start]) })}
                       handle={followOn ? undefined : handle}
                       position={ui + 1}
                       followTitle={followOn ? (backoffs > 1 ? `Back-off ${k}` : "Back-off") : undefined}
@@ -4025,13 +4088,14 @@ function RowEditor({ row, setRow, onDelete, deleteLabel, onDuplicate, onAddBacko
     if (selection && !selection.isCollapsed && rootRef.current?.contains(selection.anchorNode)) return false;
     return true;
   };
-  // Swap keeps every input (sets / reps / rpe / rir / load / rest / tempo /
-  // notes…) and replaces only the exercise.
   const pickExercise = (ex: any) => {
-    // the day swaps the whole exercise (its back-offs too) and says which weeks
     if (onSwap) return onSwap(ex);
-    setRow({ ...row, exercise_id: ex.id, exercise_name_override: ex.name });
-    toast.success(`Swapped to ${ex.name}`);
+    if (row.exercise_id === ex.id) return;
+    const notes = notesForReplacement(row.notes);
+    setRow({ ...row, exercise_id: ex.id, exercise_name_override: ex.name, movement_family: null, notes });
+    toast.success(`Swapped to ${ex.name}${replacementNoteParts(notes).review ? " · Review previous cues" : ""}`, {
+      action: { label: "Undo", onClick: () => setRow(row) },
+    });
   };
 
   // Three explicit tracking types: reps + weight, reps only, time only.
@@ -4135,8 +4199,9 @@ function RowEditor({ row, setRow, onDelete, deleteLabel, onDuplicate, onAddBacko
     row.rpe !== "" && row.rpe != null ? (hasRpeCap(row) ? `RPE cap ${row.rpe}` : `RPE ${row.rpe}`) : null,
     row.rir !== "" && row.rir != null ? `RIR ${row.rir}` : null,
   ].filter(Boolean).join(" · ") || null;
-  const partner = supersetPartner(row.notes);
-  const noteText = withoutSuperset(row.notes);
+  const { active: activeNote, review: reviewNote } = replacementNoteParts(row.notes);
+  const partner = supersetPartner(activeNote);
+  const noteText = withoutSuperset(activeNote);
 
   // Order number, derived from the row's current position in the day (never
   // stored): reorder or delete a row and every card renumbers automatically.
@@ -4661,9 +4726,18 @@ function RowEditor({ row, setRow, onDelete, deleteLabel, onDuplicate, onAddBacko
           value={noteText}
           placeholder={kind === "cardio" ? "Speed, incline, heart-rate zone…" : kind === "mobility" ? "What to feel, how far to go…" : "A cue, a setup, a swap if needed (optional)"}
           className={cn(inputCls, phone ? "text-base" : "text-sm")}
-          onCommit={(v) => setRow({ ...row, notes: partner ? withSuperset(v, partner) : (v ?? "") })}
+          onCommit={(v) => setRow({ ...row, notes: joinReplacementNotes(partner ? withSuperset(v, partner) : (v ?? ""), reviewNote) })}
         />
       </RowField>
+      {reviewNote && (
+        <details className="rounded-md border border-warning/30 px-2.5 py-2 text-xs">
+          <summary className="cursor-pointer font-medium text-warning">Review cues from the previous exercise</summary>
+          <p className="my-2 whitespace-pre-wrap text-muted-foreground">{reviewNote}</p>
+          <Button type="button" variant="ghost" size="sm" onClick={() => setRow({ ...row, notes: activeNote || null })}>
+            Clear reviewed cues
+          </Button>
+        </details>
+      )}
       {missing.length > 0 && (row.exercise_id || row.exercise_name_override) && (
         <p className="text-xs font-medium text-warning" data-row-missing>Still needs {missing.join(", ")}.</p>
       )}

@@ -15,6 +15,8 @@
  * Nothing stored is ever rewritten; this only decides what's shown.
  */
 
+import { replacementNoteParts } from "@/lib/exercise-replacement-notes";
+
 const PART_SEP = " · ";
 
 /** Lines the app itself once wrote into notes that were never true for long (Devin's cardio, Nov 11 2026). */
@@ -71,7 +73,7 @@ function staleWeekLine(sentence: string, week: number | null | undefined): boole
  * is ever taken out of it); a generated one loses what isn't for the athlete.
  */
 export function exerciseNoteForAthlete(notes: string | null | undefined, week?: number | null): string | null {
-  let text = (notes ?? "").trim();
+  let text = replacementNoteParts(notes).active;
   for (const re of APP_BOILERPLATE) text = text.replace(re, "").trim();
   if (!text) return null;
   return isGeneratedNote(text) ? cleanGeneratedNote(text, week) : text;

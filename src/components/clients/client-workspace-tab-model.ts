@@ -59,7 +59,6 @@ export const CLIENT_WORKSPACE_MORE_TABS = [
   { value: "goals-setup", label: "Goals & intake" },
   { value: "coaching", label: "Coaching setup" },
   { value: "notes", label: "Coach notes" },
-  { value: "files", label: "Documents" },
   { value: "account", label: "Login & access" },
 ] satisfies { value: WorkspaceTab; label: string }[];
 
@@ -70,6 +69,7 @@ export const LEGACY_WORKSPACE_TABS: Record<string, WorkspaceTab> = {
   "lift-videos": "metrics",
   agreements: "documents",
   forms: "documents",
+  files: "documents",
   // Check-in pushes and the bell link here; the conversations live on Forms.
   "check-ins": "documents",
   billing: "purchases",

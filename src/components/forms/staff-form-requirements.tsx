@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ClientNameLink } from "@/components/clients/client-name-link";
 import { StatusChip } from "@/components/requirements/requirement-ui";
-import { ClientRequirementsCard } from "@/components/requirements/client-requirements-card";
 import {
   listStaffFormRequirements,
   type StaffFormRequirement,
@@ -94,19 +93,4 @@ export function RequirementCount({
       </Dialog>
     </>
   );
-}
-
-/**
- * A client's agreements and requirements on their Forms card, with the owner's
- * actions and their account file (ClientRequirementsCard). The name and props
- * stay for the screens that already render it.
- */
-export function AccountFormRequirements({
-  clientId,
-  onOpenSetup,
-}: {
-  clientId: string;
-  onOpenSetup?: (key: string) => void;
-}) {
-  return <ClientRequirementsCard clientId={clientId} onOpenSetup={onOpenSetup} />;
 }

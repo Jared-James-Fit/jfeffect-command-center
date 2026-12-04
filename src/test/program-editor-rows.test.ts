@@ -15,7 +15,10 @@ import {
   rowKeysOf,
   stampRowKeys,
   withoutRowKeys,
+  undoRowReplacement,
 } from "@/lib/program-editor-rows";
+import { replacementNoteParts } from "@/lib/exercise-replacement-notes";
+import { exerciseNoteForAthlete } from "@/lib/workouts/coach-notes";
 
 const SQ = "11111111-1111-1111-1111-111111111111";
 const BP = "22222222-2222-2222-2222-222222222222";
@@ -266,7 +269,8 @@ describe("the coach's editor uses it", () => {
     expect(editor).toContain('onMove={(from, to) => runOp({ kind: "move", from, to })}');
     // the handle is always there (never hover-only or computer-only) and never opens the card
     expect(editor).toContain("const grip = handle ? <RowGrip handle={handle} name={exName} phone={phone} /> : null;");
-    expect(editor).toContain("!onGrip(e.target)) openCard();");
+    expect(editor).toContain("inFloatingLayer(target) || onGrip(target)");
+    expect(editor).toContain("isCardControl(e.target) || !isCardTap(e)");
   });
 
   it("has no Move up / Move down and no browser drag of rows", () => {
@@ -299,4 +303,24 @@ describe("the coach's editor uses it", () => {
     expect(editor).toContain("label: `Also ${weekNumbersWords(targets.map((j) => weekNo(weeks, j)))}`");
     expect(editor).toContain('label: "Undo",');
   });
+});
+
+it("keeps each week's programming and pairing while holding old exercise cues for review", () => {
+  const original = [
+    { ...squatTop, notes: "Superset with Bench: one set of each, then rest. · Keep RPE under 8. · Set the bar on your rear delts. · https://example.test/squat.mp4", rest_seconds: 180 },
+    { ...squatBack, notes: "Keep the bar over your midfoot." },
+    { ...bench, notes: "Superset with Squat: one set of each, then rest." },
+  ];
+  const operation = { kind: "swap", unit: 0, exerciseId: RDL, name: "RDL", previousName: "Squat" } as const;
+  const after = applyRowOp(original, operation)!.rows;
+  expect(after[0]).toMatchObject({ exercise_id: RDL, sets: squatTop.sets, rpe: squatTop.rpe, rest_seconds: 180 });
+  expect(after[1]).toMatchObject({ exercise_id: RDL, percentage: squatBack.percentage });
+  expect(exerciseNoteForAthlete(after[0].notes)).toContain("Keep RPE under 8");
+  expect(exerciseNoteForAthlete(after[0].notes)).not.toContain("squat.mp4");
+  expect(replacementNoteParts(after[0].notes).review).toContain("Set the bar on your rear delts");
+  expect(exerciseNoteForAthlete(after[1].notes)).toBeNull();
+  expect(after[2].notes).toContain("Superset with RDL");
+  const changedAfterSwap = after.map((row, index) => index === 0 ? { ...row, rest_seconds: 210 } : row);
+  expect(undoRowReplacement(changedAfterSwap, original, after)[0]).toMatchObject({ ...original[0], rest_seconds: 210 });
+  expect(undoRowReplacement(after, original, after)).toEqual(original);
 });
