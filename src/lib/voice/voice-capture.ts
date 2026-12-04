@@ -12,6 +12,7 @@
  */
 import { getMicStream } from "@/lib/audio-session";
 import { claimMic } from "@/lib/voice/mic-owner";
+import { closeVoiceAudioContext, createVoiceAnalyser, openVoiceAudioContext, resumeVoiceAudioContext } from "@/lib/voice/voice-audio";
 import { isIosWebKit, levelFromRms, pickRecorderMime, rmsOf, smoothLevel, updateFloor, downsamplePeaks } from "@/lib/voice/voice-meter";
 
 export type VoiceTake = {
@@ -58,6 +59,9 @@ async function keepAwake(): Promise<() => void> {
 
 export type CaptureOptions = {
   maxMs: number;
+  /** Cancel while the browser is still opening the microphone. */
+  signal?: AbortSignal;
+  audioContext?: AudioContext | null;
   /** Mic constraints: dictation and voice messages keep the call processing (speech into a mic is what it's for). */
   constraints?: MediaTrackConstraints | boolean;
   meter: VoiceMeter;
@@ -83,24 +87,40 @@ export type Capture = {
  */
 export async function startCapture(opts: CaptureOptions): Promise<Capture> {
   if (!micSupported()) {
+    closeVoiceAudioContext(opts.audioContext);
     const e = new Error("This device can't record audio here.");
     e.name = "NotSupportedError";
     throw e;
   }
-  const { meter } = opts;
+  const { meter, signal } = opts;
   // The mic is claimed before it opens, so a recorder already running lets go first.
-  let onReplaced: () => void = () => {
-    replacedEarly = true;
-  };
   let replacedEarly = false;
+  let onReplaced = () => {
+    replacedEarly = true;
+    closeAudio();
+  };
   const releaseMic = claimMic(() => onReplaced());
+  const mic = getMicStream(opts.constraints ?? { echoCancellation: true, noiseSuppression: true, autoGainControl: true });
+  const audio = opts.audioContext ?? openVoiceAudioContext();
+  const closeAudio = () => closeVoiceAudioContext(audio);
+  signal?.addEventListener("abort", closeAudio, { once: true });
   let stream!: MediaStream;
   let restore!: () => void;
   try {
-    ({ stream, restore } = await getMicStream(opts.constraints ?? { echoCancellation: true, noiseSuppression: true, autoGainControl: true }));
+    ({ stream, restore } = await mic);
   } catch (e) {
+    closeAudio();
     releaseMic();
     throw e;
+  } finally {
+    signal?.removeEventListener("abort", closeAudio);
+  }
+  if (replacedEarly || signal?.aborted || document.visibilityState === "hidden") {
+    stream.getTracks().forEach((t) => t.stop());
+    closeAudio();
+    restore();
+    releaseMic();
+    return { done: Promise.resolve(null), stop: () => {}, cancel: () => {} };
   }
   const ios = isIosWebKit(navigator.userAgent, navigator.platform, navigator.maxTouchPoints ?? 0);
   const mime = pickRecorderMime((m) => MediaRecorder.isTypeSupported(m), ios);
@@ -112,26 +132,27 @@ export async function startCapture(opts: CaptureOptions): Promise<Capture> {
       rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
     } catch (e) {
       stream.getTracks().forEach((t) => t.stop());
+      closeAudio();
       restore();
       releaseMic();
       throw e;
     }
   }
-  const releaseWake = await keepAwake();
   const chunks: BlobPart[] = [];
   rec.ondataavailable = (e) => {
     if (e.data.size > 0) chunks.push(e.data);
   };
 
-  let ctx: AudioContext | null = null;
   let raf = 0;
   let limit = 0;
   const raw: number[] = [];
   let lastPeakAt = 0;
   let floor = 0;
-  let floorSamples = 0;
   const startedAt = performance.now();
+  let wake: Promise<() => void> | undefined;
   let settled = false;
+  let keepTake = false;
+  let durationMs = 0;
   let resolveDone!: (t: VoiceTake | null) => void;
   const done = new Promise<VoiceTake | null>((r) => (resolveDone = r));
 
@@ -140,12 +161,12 @@ export async function startCapture(opts: CaptureOptions): Promise<Capture> {
     window.clearTimeout(limit);
     document.removeEventListener("visibilitychange", onVisibility);
     window.removeEventListener("pagehide", onPageHide);
+    if (audio) audio.onstatechange = null;
+    closeAudio();
     stream.getTracks().forEach((t) => t.stop());
     restore();
-    releaseWake();
+    void wake?.then((release) => release());
     releaseMic();
-    void ctx?.close().catch(() => {});
-    ctx = null;
     meter.level = 0;
     meter.startedAt = 0;
     meter.active = false;
@@ -154,21 +175,17 @@ export async function startCapture(opts: CaptureOptions): Promise<Capture> {
   const finish = (keep: boolean, reason: VoiceEndReason) => {
     if (settled) return;
     settled = true;
-    const durationMs = performance.now() - startedAt;
-    if (reason !== "user" && keep) opts.onAutoEnd?.(reason);
-    rec.onstop = () => {
-      teardown();
-      if (!keep || !chunks.length) return resolveDone(null);
-      const type = rec.mimeType || mime || "audio/webm";
-      resolveDone({ blob: new Blob(chunks, { type }), mime: type, durationMs, peaks: downsamplePeaks(raw, 48) });
-    };
+    keepTake = keep;
+    durationMs = performance.now() - startedAt;
     try {
       if (rec.state !== "inactive") rec.stop();
-      else rec.onstop?.(new Event("stop"));
+      // An inactive recorder may already have final data and stop events queued.
     } catch {
-      teardown();
       resolveDone(null);
+    } finally {
+      teardown();
     }
+    if (reason !== "user" && keep) opts.onAutoEnd?.(reason);
   };
 
   onReplaced = () => finish(true, "replaced");
@@ -180,48 +197,58 @@ export async function startCapture(opts: CaptureOptions): Promise<Capture> {
   window.addEventListener("pagehide", onPageHide);
   for (const t of stream.getAudioTracks()) t.addEventListener("ended", () => finish(true, "interrupted"), { once: true });
   rec.onerror = () => finish(true, "interrupted");
+  rec.onstop = () => {
+    finish(true, "interrupted");
+    if (!keepTake || !chunks.length) return resolveDone(null);
+    const type = rec.mimeType || mime || "audio/webm";
+    resolveDone({ blob: new Blob(chunks, { type }), mime: type, durationMs, peaks: downsamplePeaks(raw, 48) });
+  };
 
-  rec.start(250);
+  try {
+    rec.start(250);
+  } catch (e) {
+    teardown();
+    throw e;
+  }
   meter.startedAt = startedAt;
   meter.maxMs = opts.maxMs;
   meter.level = 0;
   meter.active = true;
   limit = window.setTimeout(() => finish(true, "limit"), opts.maxMs);
 
-  try {
-    const AC: typeof AudioContext = (window as any).AudioContext || (window as any).webkitAudioContext;
-    ctx = new AC();
-    const audio = ctx;
-    // Safari: a phone call or Siri interrupts the context; keep what was said.
-    audio.onstatechange = () => {
-      if ((audio.state as string) === "interrupted") finish(true, "interrupted");
-    };
-    const src = audio.createMediaStreamSource(stream);
-    const analyser = audio.createAnalyser();
-    analyser.fftSize = 1024;
-    src.connect(analyser);
-    const buf = new Uint8Array(analyser.fftSize);
-    const tick = () => {
-      if (settled) return;
-      analyser.getByteTimeDomainData(buf);
-      const rms = rmsOf(buf);
-      const now = performance.now();
-      // the room's own noise from the first 300 ms: silence then draws as silence
-      if (now - startedAt < 300) floor = updateFloor(floor, rms, floorSamples++);
-      meter.level = smoothLevel(meter.level, levelFromRms(rms, floor));
-      if (now - lastPeakAt > 80) {
-        raw.push(meter.level);
-        lastPeakAt = now;
-      }
+  if (audio) {
+    try {
+      // Safari: a phone call or Siri interrupts the context; keep what was said.
+      audio.onstatechange = () => {
+        if ((audio.state as string) === "interrupted") finish(true, "interrupted");
+      };
+      const src = audio.createMediaStreamSource(stream);
+      const analyser = createVoiceAnalyser(audio);
+      src.connect(analyser);
+      resumeVoiceAudioContext(audio);
+      const buf = new Uint8Array(analyser.fftSize);
+      const tick = () => {
+        if (settled) return;
+        analyser.getByteTimeDomainData(buf);
+        const rms = rmsOf(buf);
+        const now = performance.now();
+        // Skip calibration until the context delivers live samples.
+        if (audio.state === "running" && now - startedAt < 300) floor = updateFloor(floor, rms);
+        meter.level = smoothLevel(meter.level, levelFromRms(rms, floor));
+        if (now - lastPeakAt > 80) {
+          raw.push(meter.level);
+          lastPeakAt = now;
+        }
+        raf = requestAnimationFrame(tick);
+      };
       raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-  } catch {
-    // no analyser: it still records; the waveform stays calm
+    } catch {
+      // no analyser: it still records; the waveform stays calm
+      closeAudio();
+    }
   }
+  wake = keepAwake();
   opts.onRecording?.();
-  // another recording started while this one was still opening the mic: it wins
-  if (replacedEarly) finish(false, "replaced");
 
   return { done, stop: () => finish(true, "user"), cancel: () => finish(false, "user") };
 }

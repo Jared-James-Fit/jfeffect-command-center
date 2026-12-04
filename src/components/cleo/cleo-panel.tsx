@@ -39,6 +39,7 @@ import { summerTone } from "@/lib/summer-persona";
 import { phoneLayoutNow } from "@/lib/portrait-only";
 import { feedback } from "@/lib/feedback";
 import { ATTACH_ACCEPT } from "@/lib/cleo-attachments";
+import { closeVoiceAudioContext, openVoiceAudioContext } from "@/lib/voice/voice-audio";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { SummerCustomizeDialog } from "@/components/admin/books/summer-customize";
 import { CleoApprovals, useCleoActions } from "@/components/admin/books/cleo-action-card";
@@ -124,7 +125,7 @@ export function CleoPanel() {
   const [customizing, setCustomizing] = useState(false);
   const [vw, setVw] = useState(() => (typeof window === "undefined" ? 1440 : window.innerWidth));
   const composer = useRef<CleoComposerHandle>(null);
-  const pendingDictate = useRef(false);
+  const pendingDictate = useRef<{ audio: AudioContext | null } | null>(null);
 
   // the computer remembers whether Cleo was open and how wide, across refreshes
   useEffect(() => {
@@ -220,7 +221,12 @@ export function CleoPanel() {
       }
       if (detail.dictate) {
         speaker.unlock();
-        pendingDictate.current = true;
+        const audio = openVoiceAudioContext();
+        if (composer.current) composer.current.dictate(audio);
+        else {
+          closeVoiceAudioContext(pendingDictate.current?.audio);
+          pendingDictate.current = { audio };
+        }
       }
       setMounted(true);
       setOpen(true);
@@ -229,6 +235,9 @@ export function CleoPanel() {
     [convo.openConversation, convo.openClient, convo.useGeneral, convo.chatId, convo.client?.id, userId, speaker],
   );
   const hide = useCallback(() => {
+    closeVoiceAudioContext(pendingDictate.current?.audio);
+    pendingDictate.current = null;
+    composer.current?.cancelDictation();
     setOpen(false);
     setShowHistory(false);
   }, []);
@@ -337,10 +346,16 @@ export function CleoPanel() {
   // open straight into dictation (the mic on Cleo's row in Messages)
   useEffect(() => {
     if (!open || !pendingDictate.current) return;
-    pendingDictate.current = false;
-    const t = window.setTimeout(() => composer.current?.dictate(), 250);
+    const t = window.setTimeout(() => {
+      const pending = pendingDictate.current;
+      pendingDictate.current = null;
+      if (!pending) return;
+      if (composer.current) composer.current.dictate(pending.audio);
+      else closeVoiceAudioContext(pending.audio);
+    }, 250);
     return () => window.clearTimeout(t);
   }, [open, convo.chatId]);
+  useEffect(() => () => closeVoiceAudioContext(pendingDictate.current?.audio), []);
 
   const send = async (text: string, meta: { dictated: boolean }) => {
     if (tray.busy) {

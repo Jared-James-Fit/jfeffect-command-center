@@ -8,6 +8,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createMeter, micSupported, startCapture, type Capture, type VoiceEndReason, type VoiceTake } from "@/lib/voice/voice-capture";
+import { closeVoiceAudioContext } from "@/lib/voice/voice-audio";
 
 export type CaptureState = "ready" | "requesting" | "recording" | "processing";
 
@@ -22,6 +23,7 @@ export function useVoiceCapture({ maxMs, constraints, onAutoEnd }: UseVoiceCaptu
   const [state, setState] = useState<CaptureState>("ready");
   const meterRef = useRef(createMeter());
   const capRef = useRef<Capture | null>(null);
+  const pending = useRef<AbortController | null>(null);
   const autoRef = useRef(onAutoEnd);
   autoRef.current = onAutoEnd;
   const alive = useRef(true);
@@ -29,6 +31,8 @@ export function useVoiceCapture({ maxMs, constraints, onAutoEnd }: UseVoiceCaptu
     alive.current = true;
     return () => {
       alive.current = false;
+      pending.current?.abort();
+      pending.current = null;
       capRef.current?.cancel();
       capRef.current = null;
     };
@@ -39,27 +43,40 @@ export function useVoiceCapture({ maxMs, constraints, onAutoEnd }: UseVoiceCaptu
    * the take's own promise (the audio when it ends, by a tap or by itself; null
    * when cancelled). Throws if the mic couldn't open.
    */
-  const begin = useCallback(async (): Promise<{ done: Promise<VoiceTake | null> }> => {
-    if (capRef.current) return { done: Promise.resolve(null) };
+  const begin = useCallback(async (audioContext?: AudioContext | null): Promise<{ done: Promise<VoiceTake | null> }> => {
+    if (capRef.current || pending.current) {
+      closeVoiceAudioContext(audioContext);
+      return { done: Promise.resolve(null) };
+    }
+    const request = new AbortController();
+    pending.current = request;
     setState("requesting");
     let cap: Capture;
     try {
       cap = await startCapture({
         maxMs,
         constraints,
+        signal: request.signal,
+        audioContext,
         meter: meterRef.current,
-        onRecording: () => alive.current && setState("recording"),
+        onRecording: () => {
+          if (alive.current && !request.signal.aborted) setState("recording");
+        },
         onAutoEnd: (r) => {
           if (alive.current) setState("processing");
           autoRef.current?.(r);
         },
       });
     } catch (e) {
-      if (alive.current) setState("ready");
+      if (alive.current && pending.current === request) setState("ready");
+      if (request.signal.aborted) return { done: Promise.resolve(null) };
       throw e;
+    } finally {
+      if (pending.current === request) pending.current = null;
     }
-    if (!alive.current) {
+    if (!alive.current || request.signal.aborted) {
       cap.cancel();
+      if (alive.current && !pending.current && !capRef.current) setState("ready");
       return { done: Promise.resolve(null) };
     }
     capRef.current = cap;
@@ -73,7 +90,7 @@ export function useVoiceCapture({ maxMs, constraints, onAutoEnd }: UseVoiceCaptu
   }, [maxMs, constraints]);
 
   /** Record one take start to end (begin, then wait for it). */
-  const record = useCallback(async (): Promise<VoiceTake | null> => (await begin()).done, [begin]);
+  const record = useCallback(async (audioContext?: AudioContext | null): Promise<VoiceTake | null> => (await begin(audioContext)).done, [begin]);
 
   /** Finish and keep it (the take arrives through record()). */
   const stop = useCallback(() => {
@@ -84,6 +101,12 @@ export function useVoiceCapture({ maxMs, constraints, onAutoEnd }: UseVoiceCaptu
 
   /** Throw it away. */
   const cancel = useCallback(() => {
+    if (pending.current) {
+      pending.current.abort();
+      setState("ready");
+    } else if (capRef.current) {
+      setState("processing");
+    }
     capRef.current?.cancel();
   }, []);
 

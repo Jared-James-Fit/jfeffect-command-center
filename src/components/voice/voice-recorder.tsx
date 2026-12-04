@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 import type { VoiceMeter } from "@/lib/voice/voice-capture";
 import type { VoiceState } from "@/lib/voice/voice-meter";
 import { VoiceTimer, VoiceWaveform } from "@/components/voice/voice-waveform";
+import type { CaptureState } from "@/hooks/use-voice-capture";
 import type { VoiceDictation } from "@/hooks/use-voice-dictation";
 
 const BUSY: VoiceState[] = ["requesting", "processing", "transcribing"];
@@ -73,6 +74,7 @@ export function VoiceMicButton({
 
 export function VoiceRecordingBar({
   meter,
+  state = "recording",
   onCancel,
   onDone,
   done = "check",
@@ -81,6 +83,7 @@ export function VoiceRecordingBar({
   doneLabel = "Done",
 }: {
   meter: VoiceMeter;
+  state?: CaptureState;
   onCancel: () => void;
   onDone: () => void;
   /** check: done turns it into text / a preview; stop: the same, said as stop. */
@@ -101,6 +104,17 @@ export function VoiceRecordingBar({
       <X className="h-5 w-5" />
     </button>
   );
+  if (state !== "recording") {
+    return (
+      <div className={cn("flex min-h-11 items-center gap-2 text-sm text-muted-foreground", className)} data-voice-status={state}>
+        {state === "requesting" && cancelBtn}
+        <span className="flex items-center gap-2" role="status">
+          <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />
+          {state === "requesting" ? "Waiting for the microphone…" : "Preparing recording…"}
+        </span>
+      </div>
+    );
+  }
   const doneBtn = (
     <button
       type="button"

@@ -490,7 +490,7 @@ export function useVoiceRecorder(opts: { maxSeconds?: number; onAutoStop?: (take
   };
 
   return {
-    recording: capture.state === "recording" || capture.state === "requesting",
+    recording: capture.state !== "ready",
     state: capture.state,
     meter: capture.meter,
     start,
