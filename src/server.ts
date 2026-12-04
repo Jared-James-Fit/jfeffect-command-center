@@ -69,6 +69,13 @@ function withGeoHeaders(request: Request): Request {
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
+      if (request.method === "GET" && new URL(request.url).pathname === "/.well-known/jfeffect-release.json") {
+        const source = typeof __JF_RELEASE_SOURCE__ === "undefined" ? null : __JF_RELEASE_SOURCE__;
+        return Response.json({ source }, {
+          status: source ? 200 : 503,
+          headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" },
+        });
+      }
       const handler = await getServerEntry();
       const response = await handler.fetch(withGeoHeaders(request), env, ctx);
       return withPageSecurityHeaders(await normalizeCatastrophicSsrResponse(response), request.url);

@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 import { loadEnv } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
+import { fingerprintWorkingSource } from "./scripts/release/source-fingerprint.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -21,6 +22,8 @@ Object.assign(process.env, serverEnv);
 // One id per build, compiled into both the client and the server bundle. A
 // running app compares its own id with the server's to notice a new publish
 // (see src/lib/app-freshness.ts).
+const RELEASE_SOURCE = process.env.NODE_ENV === "production" ? fingerprintWorkingSource(__dirname) : null;
+
 const APP_BUILD_ID = process.env.APP_BUILD_ID || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
 export default defineConfig({
@@ -32,6 +35,7 @@ export default defineConfig({
   vite: {
     define: {
       __APP_BUILD_ID__: JSON.stringify(APP_BUILD_ID),
+      __JF_RELEASE_SOURCE__: JSON.stringify(RELEASE_SOURCE),
     },
     build: {
       sourcemap: false,

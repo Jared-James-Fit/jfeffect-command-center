@@ -1,0 +1,41 @@
+name: Production release preflight
+
+on:
+  workflow_dispatch:
+    inputs:
+      audit_start_sha:
+        description: Full starting Git SHA for the release review
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-release-preflight
+  cancel-in-progress: false
+
+jobs:
+  inventory:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the candidate from main
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Inventory the candidate and unresolved migration dependencies
+        env:
+          AUDIT_START_SHA: ${{ inputs.audit_start_sha }}
+        run: |
+          {
+            echo '## Production release inventory'
+            echo
+            echo 'Compare this inventory with the live Lovable ledger before approving a migration.'
+            echo
+            echo '```json'
+            node scripts/release/preflight.mjs --since "$AUDIT_START_SHA" --commit "$GITHUB_SHA"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
