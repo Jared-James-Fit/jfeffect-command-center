@@ -25,6 +25,7 @@ import { calibratedSetMean } from "./quality";
 export type VelocityReason =
   | "not_calibrated"
   | "no_reps"
+  | "reps_differ"
   | "rep_incomplete"
   | "rep_not_measured"
   | "plate_hidden"
@@ -97,6 +98,7 @@ export function velocityVerdict(a: LiftAnalysis): VelocityVerdict {
   if (a.calibration.ok && a.calibration.relErr > ACCEPT_RULES.maxScaleRel)
     reasons.add("scale_uncertain");
   if (!reps.length) reasons.add("no_reps");
+  if (a.quality.notes.includes("rep_count_mismatch")) reasons.add("reps_differ");
   if (a.fps < ACCEPT_RULES.minFps) reasons.add("low_fps");
   if (a.quality.notes.includes("camera_moved")) reasons.add("camera_moved");
   const lostInside = (a.track?.lost ?? []).some(
@@ -148,9 +150,6 @@ export function loadMeansFullPlates(totalKg: number | null | undefined): boolean
   return totalKg != null && Number.isFinite(totalKg) && totalKg >= 59.5;
 }
 
-/** A logged rep count close enough to the video's for its speed to stand (one rep either way is an estimate). */
-export const REP_COUNT_SLACK = 1;
-
 /** The set the video is on, as far as logging its speed goes. */
 export type LoggedSet = {
   mean_concentric_velocity_mps?: number | string | null;
@@ -187,20 +186,20 @@ export function loggedState(
     };
   if (!set)
     return { logged: false, why: "no_set", text: "It goes on the set once the set is logged." };
-  if (set.velocity_source === "video" && set.velocity_set_video_id === setVideoId)
-    return { logged: true };
   if (set.mean_concentric_velocity_mps != null && set.velocity_source !== "video")
     return {
       logged: false,
       why: "typed",
       text: "The set already has a velocity typed in, so it's kept.",
     };
-  if (set.actual_reps != null && Math.abs(set.actual_reps - v.reps) > REP_COUNT_SLACK)
+  if (set.actual_reps != null && set.actual_reps !== v.reps)
     return {
       logged: false,
       why: "reps",
       text: `${v.reps} ${v.reps === 1 ? "rep" : "reps"} in the video, ${set.actual_reps} logged. Fix the reps and it's logged.`,
     };
+  if (set.velocity_source === "video" && set.velocity_set_video_id === setVideoId)
+    return { logged: true };
   if (
     !a.plate.confirmed &&
     !v.plateCheck &&
@@ -218,6 +217,7 @@ const REASON_TEXT: Record<VelocityReason, string> = {
   not_calibrated: "there was no plate to measure from",
   scale_uncertain: "the plate's size couldn't be read closely enough",
   no_reps: "no reps were found",
+  reps_differ: "the visible reps differ from the logged set",
   rep_incomplete: "a rep didn't reach the top",
   rep_not_measured: "a rep's speed was only an estimate",
   plate_hidden: "the plate was hidden during a rep",

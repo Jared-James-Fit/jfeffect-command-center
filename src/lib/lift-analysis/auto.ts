@@ -137,6 +137,7 @@ async function pump() {
           dirHint: repDirection(claim.exercise_name) ?? undefined,
           lift: guideLift(claim.exercise_name),
           movement: movementOf(claim.exercise_name),
+          expectedReps: claim.reps,
           exclude: re?.mode === "keys" ? re.exclude : undefined,
           onProgress: (p) => setRunning(job.setVideoId, p),
           signal: abort.signal,
@@ -144,7 +145,7 @@ async function pump() {
         // read again meanwhile by hand (Fix tracking, Start over): theirs wins
         if (re && (await readByThisEngine(job.setVideoId))) continue;
         if (res.ok) {
-          await saveAnalysis(job.setVideoId, res.analysis, { lease, computeMs: Math.round(performance.now()-started) });
+          await saveAnalysis(job.setVideoId, res.analysis, { lease, computeMs: Math.round(performance.now()-started), loggedReps: claim.reps });
         } else if (re && re.was === "done") {
           // the old read stays: a doubt from the new engine is never worse than a read
         } else if (
@@ -159,13 +160,13 @@ async function pump() {
             status: "needs_tap",
             why: res.why,
             suggestions: proposalSuggestions(res.proposal ?? null),
-          }, { lease, computeMs: Math.round(performance.now()-started) });
+          }, { lease, computeMs: Math.round(performance.now()-started), loggedReps: claim.reps });
         } else if (!re && (res.why === "unreadable" || res.why === "too_short")) {
           await saveNotRead(job.setVideoId, {
             engine: ENGINE_VERSION,
             status: "failed",
             why: res.why,
-          }, { lease, computeMs: Math.round(performance.now()-started) });
+          }, { lease, computeMs: Math.round(performance.now()-started), loggedReps: claim.reps });
         }
         // cancelled (the app went to the background): the job goes back, the try not counted, and the
         // server's reader picks it up; nothing waits for this phone to be opened again

@@ -1,18 +1,17 @@
 import { createServerFn } from "@tanstack/react-start";
+import { setResponseHeader } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { assertWorkChat, linkedStaffFor } from "./linked-inbox.server";
-import type { MessageAttachment, MessageReplyPreview } from "./messages";
+import { assertWorkChat, isLinkedWorkUpload, linkedStaffFor } from "./linked-inbox.server";
+import {
+  makeReplyPreview, MESSAGE_TYPES, PRIORITIES, REACTION_EMOJIS,
+  type Message, type MessageReaction,
+} from "./messages";
+import { messagePreviewText } from "./message-preview";
 
 export type LinkedWorkChat = {
-  client_id: string; name: string; last_at: string | null; preview: string; unread: boolean;
+  client_id: string; name: string; last_at: string | null; preview: string; unread: boolean; archived: boolean;
 };
-export type LinkedMessage = {
-  id: string; body: string; sender_role: string; created_at: string;
-  is_internal_note: boolean; attachments: number; attachmentDetails: MessageAttachment[]; read_by_client_at: string | null;
-  replyTo: string | null; replyPreview: string | null; reactions: { emoji: string; count: number; mine: boolean }[];
-};
-
 async function admin() {
   return (await import("@/integrations/supabase/client.server")).supabaseAdmin as any;
 }
@@ -20,11 +19,12 @@ async function admin() {
 export const listLinkedWorkChats = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }): Promise<LinkedWorkChat[]> => {
+    setResponseHeader("Cache-Control", "private, no-store");
     const staff = await linkedStaffFor(context as any);
     const db = await admin();
     const { data: states, error } = await db.from("conversation_state")
-      .select("client_id, last_message_at, admin_last_read_at")
-      .not("last_message_at", "is", null).order("last_message_at", { ascending: false }).limit(200);
+      .select("client_id, last_message_at, last_inbound_at, admin_last_read_at, status")
+      .not("last_message_at", "is", null).order("last_message_at", { ascending: false });
     if (error) throw new Error("Could not load chats");
     const ids = (states ?? []).map((s: any) => s.client_id);
     if (!ids.length) return [];
@@ -53,11 +53,13 @@ export const listLinkedWorkChats = createServerFn({ method: "GET" })
       if (lastError) throw new Error("Could not load conversation preview");
       if (!last) return null;
       const r: any = readBy.get(c.id);
-      const unread = !!r?.manual_unread || (last.sender_role === "client" && (!r?.last_read_at || r.last_read_at < last.created_at));
-      const preview = last.body?.trim() || (Array.isArray(last.attachments) && last.attachments.length ? "Attachment" : "");
+      const readAt = r?.last_read_at ?? s.admin_last_read_at;
+      const incomingAt = s.last_inbound_at ?? (last.sender_role === "client" ? last.created_at : null);
+      const unread = !!r?.manual_unread || (!!incomingAt && (!readAt || Date.parse(readAt) < Date.parse(incomingAt)));
+      const preview = messagePreviewText(last.body, last.attachments);
       return {
         client_id: c.id, name: c.full_name || [c.first_name, c.last_name].filter(Boolean).join(" ") || "Client",
-        last_at: last.created_at, preview: `${last.sender_role === "client" ? "" : "You: "}${preview}`, unread,
+        last_at: last.created_at, preview: `${last.sender_role === "client" ? "" : "You: "}${preview}`, unread, archived: s.status === "archived",
       };
       }));
       out.push(...batch.filter((chat): chat is LinkedWorkChat => chat !== null));
@@ -65,94 +67,174 @@ export const listLinkedWorkChats = createServerFn({ method: "GET" })
     return out;
   });
 
+const uuid = z.string().uuid();
+const time = z.string().datetime({ offset: true });
+const workChat = z.object({ clientId: uuid });
+
 export const readLinkedWorkChat = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d) => z.object({ clientId: z.string().uuid(), before: z.string().datetime().optional() }).parse(d))
-  .handler(async ({ data, context }): Promise<{ name: string; messages: LinkedMessage[] }> => {
-    const staff = await linkedStaffFor(context as any);
+  .inputValidator((d) => workChat.extend({
+    before: time.optional(),
+    beforeId: uuid.optional(),
+    from: time.optional(),
+    ids: z.array(uuid).max(400).optional(),
+    limit: z.number().int().min(1).max(400).default(25),
+  }).parse(d))
+  .handler(async ({ data, context }): Promise<Message[]> => {
+    setResponseHeader("Cache-Control", "private, no-store");
+    await linkedStaffFor(context);
     const db = await admin();
-    const c = await assertWorkChat(db, data.clientId);
-    const { data: who } = await db.from("clients").select("full_name").eq("id", c.id).maybeSingle();
-    let q = db.from("messages").select("id, body, sender_role, created_at, is_internal_note, attachments, read_by_client_at, reply_to_message_id, reply_preview")
-      .eq("client_id", c.id).in("delivery_status", ["sent", "sending"]).is("deleted_at", null)
-      .order("created_at", { ascending: false }).limit(50);
-    if (data.before) q = q.lt("created_at", data.before);
-    const { data: rows, error } = await q;
+    await assertWorkChat(db, data.clientId);
+    let query = db.from("messages").select("*").eq("client_id", data.clientId)
+      .in("delivery_status", ["sent", "sending"])
+      .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(data.limit);
+    if (data.before) query = data.beforeId
+      ? query.or(`created_at.lt.${data.before},and(created_at.eq.${data.before},id.lt.${data.beforeId})`)
+      : query.lt("created_at", data.before);
+    if (data.from) query = query.gte("created_at", data.from);
+    if (data.ids) query = query.in("id", data.ids);
+    const { data: rows, error } = await query;
     if (error) throw new Error("Could not load messages");
-    const ids = (rows ?? []).map((m: any) => m.id);
-    const reactions = new Map<string, Map<string, { emoji: string; count: number; mine: boolean }>>();
-    if (ids.length) {
-      const { data: found, error: reactionError } = await db.from("message_reactions").select("message_id,user_id,emoji").in("message_id", ids);
-      if (reactionError) throw new Error("Could not load reactions");
-      for (const r of found ?? []) {
-        const byEmoji = reactions.get(r.message_id) ?? new Map<string, { emoji: string; count: number; mine: boolean }>();
-        const entry = byEmoji.get(r.emoji) ?? { emoji: r.emoji, count: 0, mine: false };
-        entry.count++; entry.mine ||= r.user_id === staff;
-        byEmoji.set(r.emoji, entry); reactions.set(r.message_id, byEmoji);
-      }
-    }
-    // Only sign files belonging to this already-authorized coaching conversation.
-    // Never accept a storage path directly from the caller or sign another chat’s files.
-    const paths = new Set<string>();
-    const inChat = (path: unknown): path is string => typeof path === "string" && path.startsWith(`${c.id}/`) && !/[\\%]/.test(path) && !path.split("/").some((part) => part === ".." || part === ".");
-    for (const row of rows ?? []) {
-      for (const a of Array.isArray(row.attachments) ? row.attachments : []) {
-        if (inChat(a?.storage_path)) paths.add(a.storage_path);
-        if (inChat(a?.thumbnail_storage_path)) paths.add(a.thumbnail_storage_path);
-      }
-    }
-    const signed = new Map<string, string>();
-    if (paths.size) {
-      const { data: urls } = await db.storage.from("message-attachments").createSignedUrls([...paths], 900);
-      for (const item of urls ?? []) if (item.path && item.signedUrl) signed.set(item.path, item.signedUrl);
-    }
-    const safeUrl = (value: unknown) => typeof value === "string" && /^https:\/\//i.test(value) ? value : "";
-    return {
-      name: who?.full_name ?? "Client",
-      messages: (rows ?? []).reverse().map((m: any) => ({
-        id: m.id, body: m.body ?? "", sender_role: m.sender_role, created_at: m.created_at,
-        is_internal_note: !!m.is_internal_note, attachments: Array.isArray(m.attachments) ? m.attachments.length : 0,
-        attachmentDetails: (Array.isArray(m.attachments) ? m.attachments : []).filter((a: any) => a && typeof a === "object").map((a: any) => ({
-          ...a,
-          url: a.storage_path ? (signed.get(a.storage_path) ?? "") : safeUrl(a.url),
-          storage_path: undefined,
-          thumbnail_storage_path: undefined,
-        })),
-        read_by_client_at: m.read_by_client_at,
-        replyTo: m.reply_to_message_id ?? null,
-        replyPreview: m.reply_to_message_id ? (m.reply_preview?.body || m.reply_preview?.attachment_name || m.reply_preview?.attachment_type || "Original message") : null,
-        reactions: Array.from(reactions.get(m.id)?.values() ?? []),
-      })),
-    };
+    return (rows as Message[]).reverse();
+  });
+
+export const listLinkedWorkReactions = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d) => workChat.extend({ ids: z.array(uuid).max(250) }).parse(d))
+  .handler(async ({ data, context }): Promise<MessageReaction[]> => {
+    await linkedStaffFor(context);
+    const db = await admin();
+    await assertWorkChat(db, data.clientId);
+    if (!data.ids.length) return [];
+    const { data: messages, error } = await db.from("messages").select("id")
+      .eq("client_id", data.clientId).is("deleted_at", null)
+      .in("delivery_status", ["sent", "sending"]).in("id", data.ids);
+    if (error) throw new Error("Could not load reactions");
+    if (!messages.length) return [];
+    const found = await db.from("message_reactions").select("*").in("message_id", messages.map((m: Message) => m.id));
+    if (found.error) throw new Error("Could not load reactions");
+    return found.data;
+  });
+
+export const signLinkedWorkMedia = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d) => workChat.extend({ paths: z.array(z.string().max(512)).max(150) }).parse(d))
+  .handler(async ({ data, context }): Promise<Record<string, string>> => {
+    setResponseHeader("Cache-Control", "private, no-store");
+    await linkedStaffFor(context);
+    const db = await admin();
+    await assertWorkChat(db, data.clientId);
+    // The coach attachment bucket partitions conversations by the client UUID.
+    const paths = [...new Set(data.paths)].filter((path) =>
+      path.startsWith(`${data.clientId}/`) && !/[\\%]/.test(path) &&
+      path.split("/").every((part) => part && part !== ".." && part !== "."),
+    );
+    if (!paths.length) return {};
+    const signed = await db.storage.from("message-attachments").createSignedUrls(paths, 900);
+    if (signed.error) throw new Error("Could not load media");
+    return Object.fromEntries((signed.data ?? []).flatMap((item: { path?: string; signedUrl?: string }) =>
+      item.path && item.signedUrl ? [[item.path, item.signedUrl]] : [],
+    ));
+  });
+
+const attachment = z.object({
+  url: z.string().max(2048).refine((url) => url === "" || /^https?:\/\//i.test(url)),
+  type: z.enum(["link", "image", "video", "audio", "pdf", "file", "drive", "sheets", "youtube"]),
+  name: z.string().max(255).optional(),
+  storage_path: z.string().max(512).optional(),
+  thumbnail_storage_path: z.string().max(512).optional(),
+  mime: z.string().max(255).optional(),
+  size: z.number().nonnegative().optional(),
+  width: z.number().positive().optional(),
+  height: z.number().positive().optional(),
+  duration: z.number().nonnegative().optional(),
+  peaks: z.array(z.number()).max(100).optional(),
+  kind: z.enum(["gif", "sticker", "sound"]).optional(),
+}).refine((value) => !!value.url || !!value.storage_path);
+
+export const signLinkedWorkUpload = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d) => workChat.extend({ path: z.string().max(512) }).parse(d))
+  .handler(async ({ data, context }) => {
+    await linkedStaffFor(context);
+    const db = await admin();
+    await assertWorkChat(db, data.clientId);
+    if (!isLinkedWorkUpload(data.path, data.clientId, context.userId)) throw new Error("Invalid attachment path");
+    const signed = await db.storage.from("message-attachments").createSignedUploadUrl(data.path, { upsert: false });
+    if (signed.error || !signed.data?.token) throw new Error("Could not start the upload");
+    return signed.data.token as string;
   });
 
 export const sendLinkedWorkMessage = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d) => z.object({ clientId: z.string().uuid(), body: z.string().trim().min(1).max(4000), replyTo: z.string().uuid().optional() }).parse(d))
-  .handler(async ({ data, context }): Promise<{ id: string }> => {
-    const staff = await linkedStaffFor(context as any);
+  .inputValidator((d) => workChat.extend({
+    body: z.string().trim().max(4000),
+    attachments: z.array(attachment).max(20).default([]),
+    replyTo: uuid.nullish(),
+    attachmentIndex: z.number().int().min(0).max(19).nullish(),
+    internal: z.boolean().optional(),
+    messageType: z.string().max(50).optional(),
+    priority: z.string().max(50).nullish(),
+  }).refine((input) => !!input.body || !!input.attachments.length).parse(d))
+  .handler(async ({ data, context }): Promise<Message> => {
+    const staff = await linkedStaffFor(context);
     const db = await admin();
     const c = await assertWorkChat(db, data.clientId);
-    const now = new Date().toISOString();
-    let replyPreview: MessageReplyPreview | null = null;
+    const paths = data.attachments.flatMap((item) => [item.storage_path, item.thumbnail_storage_path])
+      .filter((path): path is string => !!path);
+    if (paths.some((path) => !isLinkedWorkUpload(path, c.id, context.userId))) throw new Error("Invalid attachment path");
+    if (paths.length) {
+      const files = await Promise.all(paths.map((path) =>
+        db.rpc("media_video_object", { _bucket: "message-attachments", _path: path })));
+      if (files.some((file) => file.error || !file.data?.id)) throw new Error("That attachment has not finished uploading");
+    }
+    let replyPreview = null;
     if (data.replyTo) {
-      const { data: source, error } = await db.from("messages").select("id,body,sender_role,attachments,is_internal_note")
-        .eq("id", data.replyTo).eq("client_id", c.id).eq("is_internal_note", false).is("deleted_at", null)
+      const { data: source, error } = await db.from("messages").select("*")
+        .eq("id", data.replyTo).eq("client_id", c.id).is("is_internal_note", false).is("deleted_at", null)
         .in("delivery_status", ["sent", "sending"]).maybeSingle();
       if (error || !source) throw new Error("Original message is no longer available");
-      const a = Array.isArray(source.attachments) ? source.attachments[0] : null;
-      replyPreview = { sender_role: source.sender_role, body: String(source.body ?? "").trim().slice(0, 260), attachment_type: a?.type ?? null, attachment_name: a?.name ?? null };
+      replyPreview = makeReplyPreview(source, data.attachmentIndex ?? null);
     }
-    // Sent as the staff login, exactly as from the admin inbox, so pushes,
-    // automations and "Needs reply" behave the same.
     const { data: saved, error } = await db.from("messages").insert({
-      client_id: c.id, sender_id: staff, sender_role: "admin", body: data.body, attachments: [],
-      message_type: "General", is_internal_note: false, read_by_admin_at: now,
+      client_id: c.id, sender_id: staff, sender_role: "admin", body: data.body, attachments: data.attachments,
+      message_type: MESSAGE_TYPES.find((type) => type === data.messageType) ?? "General",
+      is_internal_note: data.internal ?? false, read_by_admin_at: new Date().toISOString(),
+      priority: PRIORITIES.find((priority) => priority === data.priority) ?? null,
       reply_to_message_id: data.replyTo ?? null, reply_preview: replyPreview,
-    }).select("id").single();
+    }).select("*").single();
     if (error || !saved) throw new Error("Message not sent");
-    await db.from("conversation_state").update({ status: "open" }).eq("client_id", c.id).eq("status", "needs_response");
-    return { id: saved.id };
+    if (!data.internal) {
+      // The original send path reopens the conversation on a staff reply.
+      await db.from("conversation_state").update({ status: "open" })
+        .eq("client_id", c.id).eq("status", "needs_response");
+    }
+    if (replyPreview?.attachment_index != null && saved.reply_preview?.attachment_index == null) {
+      const patched = await db.from("messages").update({ reply_preview: replyPreview })
+        .eq("id", saved.id).eq("client_id", c.id).select("*").maybeSingle();
+      if (patched.data) return patched.data;
+    }
+    return saved;
+  });
+
+export const changeLinkedWorkMessage = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d) => workChat.extend({
+    messageId: uuid,
+    body: z.string().trim().min(1).max(4000).nullable(),
+  }).parse(d))
+  .handler(async ({ data, context }): Promise<void> => {
+    const staff = await linkedStaffFor(context);
+    const db = await admin();
+    await assertWorkChat(db, data.clientId);
+    const now = new Date().toISOString();
+    const change = data.body == null
+      ? { deleted_at: now, body: "", attachments: [] }
+      : { body: data.body, edited_at: now };
+    const { data: updated, error } = await db.from("messages").update(change)
+      .eq("id", data.messageId).eq("client_id", data.clientId).eq("sender_id", staff)
+      .is("deleted_at", null).select("id").maybeSingle();
+    if (error || !updated) throw new Error("This message could not be updated");
   });
 
 export const markLinkedWorkRead = createServerFn({ method: "POST" })
@@ -163,18 +245,22 @@ export const markLinkedWorkRead = createServerFn({ method: "POST" })
     const db = await admin();
     const c = await assertWorkChat(db, data.clientId);
     const now = new Date().toISOString();
-    await db.from("conversation_staff_reads").upsert(
+    const reads = await db.from("conversation_staff_reads").upsert(
       { client_id: c.id, user_id: staff, last_read_at: now, manual_unread: false, updated_at: now },
       { onConflict: "client_id,user_id" });
-    await db.from("conversation_state").upsert({ client_id: c.id, admin_last_read_at: now }, { onConflict: "client_id" });
-    await db.from("messages").update({ read_by_admin_at: now }).eq("client_id", c.id).eq("sender_role", "client").is("read_by_admin_at", null);
+    if (reads.error) throw new Error("Could not mark chat read");
+    const [state, receipts] = await Promise.all([
+      db.from("conversation_state").upsert({ client_id: c.id, admin_last_read_at: now }, { onConflict: "client_id" }),
+      db.from("messages").update({ read_by_admin_at: now }).eq("client_id", c.id).eq("sender_role", "client").is("read_by_admin_at", null),
+    ]);
+    if (state.error || receipts.error) throw new Error("Could not update read receipts");
     return { ok: true };
   });
 
 /** Only the verified linked owner can react as the staff account, in this chat. */
 export const setLinkedWorkReaction = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d) => z.object({ clientId: z.string().uuid(), messageId: z.string().uuid(), emoji: z.enum(["❤️", "🔥", "💪", "👍", "😂", "👀", "✅"]).nullable() }).parse(d))
+  .inputValidator((d) => z.object({ clientId: z.string().uuid(), messageId: z.string().uuid(), emoji: z.string().refine((value) => REACTION_EMOJIS.includes(value)).nullable() }).parse(d))
   .handler(async ({ data, context }) => {
     const staff = await linkedStaffFor(context as any);
     const db = await admin();

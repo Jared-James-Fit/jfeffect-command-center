@@ -1,5 +1,6 @@
 import { useServerFn } from "@tanstack/react-start";
-import { getLinkedDirect } from "@/lib/linked-direct.functions";
+import { notifyNewGroupMessage } from "@/lib/push/events.functions";
+import { changeLinkedDirect, getLinkedDirect } from "@/lib/linked-direct.functions";
 import { guardNativeHold } from "@/lib/hold-guard";
 import { ErrorState, OfflineState, ThreadSkeleton } from "@/components/loading";
 import { queryView } from "@/lib/loading/load-state";
@@ -193,11 +194,21 @@ export function GroupMessageThread({
   /* ---------------- Data ---------------- */
 
   const readLinkedDirect = useServerFn(getLinkedDirect);
+  const changeDirect = useServerFn(changeLinkedDirect);
+  const refreshLinked = () => {
+    void qc.invalidateQueries({ queryKey: ["messages-linked-direct-history", user?.id, groupId] });
+    void qc.invalidateQueries({ queryKey: ["messages-linked-direct", user?.id] });
+  };
+  const removeGroupMessage = async (messageId: string) => {
+    if (!linkedStaffId) return deleteGroupMessageForEveryone(messageId);
+    await changeDirect({ data: { groupId, change: { action: "delete", messageId } } });
+    refreshLinked();
+  };
   const linkedThreadQ = useQuery({
     queryKey: ["messages-linked-direct-history", user?.id, groupId],
     enabled: !!linkedStaffId,
     queryFn: async () => {
-      const snapshot = await readLinkedDirect({ data: { history: true } });
+      const snapshot = await readLinkedDirect({ data: { groupId } });
       if (snapshot.thread.group_id !== groupId || snapshot.thread.linkedStaffId !== linkedStaffId) {
         throw new Error("Chat unavailable");
       }
@@ -311,15 +322,19 @@ export function GroupMessageThread({
   // see this as "Seen", so a group left open in a background tab mustn't count.
   const latestCreatedAt = messages[messages.length - 1]?.created_at ?? null;
   useEffect(() => {
-    if (!user || !latestCreatedAt || viewingAsClient || linkedStaffId) return;
+    if (!user || !latestCreatedAt || viewingAsClient) return;
     let cancelled = false;
     const run = () => {
-      markGroupRead(groupId, user.id, readStampFor(latestCreatedAt)).then(() => {
+      const marking = linkedStaffId
+        ? changeDirect({ data: { groupId, change: { action: "read" } } })
+        : markGroupRead(groupId, user.id, readStampFor(latestCreatedAt));
+      void marking.then(() => {
         if (cancelled) return;
         qc.invalidateQueries({ queryKey: ["group-unread"] });
         qc.invalidateQueries({ queryKey: ["group-memberships"] });
         qc.invalidateQueries({ queryKey: ["direct-threads"] });
-      });
+        if (linkedStaffId) refreshLinked();
+      }).catch(() => {});
     };
     if (typeof document === "undefined" || document.visibilityState === "visible") {
       run();
@@ -397,8 +412,8 @@ export function GroupMessageThread({
   }, [reactions]);
 
   const myReactions = useMemo(
-    () => reactions.filter((r) => r.user_id === user?.id),
-    [reactions, user?.id],
+    () => reactions.filter((r) => r.user_id === displayUserId),
+    [reactions, displayUserId],
   );
 
   // First-incoming-unread divider
@@ -445,9 +460,15 @@ export function GroupMessageThread({
 
   const onToggleReaction = (messageId: string, emoji: string) => {
     if (!user || !canReact) return;
+    if (linkedStaffId) {
+      const same = reactions.some((reaction) => reaction.user_id === linkedStaffId && reaction.message_id === messageId && reaction.emoji === emoji);
+      void changeDirect({ data: { groupId, change: { action: "react", messageId, emoji: same ? null : emoji } } })
+        .then(refreshLinked, () => toast.error("Reaction could not be saved"));
+      return;
+    }
     const key = ["group-reactions", groupId] as const;
     const prev = qc.getQueryData<GroupReaction[]>(key) ?? reactions;
-    const mineOnMsg = prev.filter((r) => r.user_id === user.id && r.message_id === messageId);
+    const mineOnMsg = prev.filter((r) => r.user_id === displayUserId && r.message_id === messageId);
     const samePicked = mineOnMsg.find((r) => r.emoji === emoji);
 
     let next: GroupReaction[];
@@ -483,7 +504,7 @@ export function GroupMessageThread({
     if (!user || !canReact || !likePops.pop(messageId)) return;
     feedback("like");
     const mine = (qc.getQueryData<GroupReaction[]>(["group-reactions", groupId]) ?? reactions).filter(
-      (r) => r.user_id === user.id && r.message_id === messageId,
+      (r) => r.user_id === displayUserId && r.message_id === messageId,
     );
     if (doubleTapAdds(mine, defaultReaction)) onToggleReaction(messageId, defaultReaction);
   };
@@ -507,7 +528,10 @@ export function GroupMessageThread({
     if (!next || next === (message.body ?? "").trim()) { cancelEdit(); return; }
     setEditSaving(true);
     try {
-      await editGroupMessage(message.id, next);
+      if (linkedStaffId) {
+        await changeDirect({ data: { groupId, change: { action: "edit", messageId: message.id, body: next } } });
+        refreshLinked();
+      } else await editGroupMessage(message.id, next);
       qc.setQueriesData<GroupMessage[]>({ queryKey: ["group-messages", groupId] }, (prev) =>
         Array.isArray(prev) ? prev.map((x) => (x.id === message.id ? { ...x, body: next, edited_at: new Date().toISOString() } : x)) : prev);
       cancelEdit();
@@ -589,14 +613,14 @@ export function GroupMessageThread({
   };
 
   const myIds = useMemo(
-    () => new Set(messages.filter((m) => m.sender_id === user?.id && !m.deleted_at).map((m) => m.id)),
-    [messages, user?.id],
+    () => new Set(messages.filter((m) => m.sender_id === displayUserId && !m.deleted_at).map((m) => m.id)),
+    [messages, displayUserId],
   );
   const deletableIds = useMemo(
     () => new Set(messages
-      .filter((m) => isAdmin || ((m.sender_id === user?.id || canManage) && !m.deleted_at))
+      .filter((m) => isAdmin || ((m.sender_id === displayUserId || canManage) && !m.deleted_at))
       .map((m) => m.id)),
-    [messages, user?.id, canManage, isAdmin],
+    [messages, displayUserId, canManage, isAdmin],
   );
   const selectedDeletable = useMemo(
     () => Array.from(selectedIds).filter((id) => deletableIds.has(id)),
@@ -620,7 +644,7 @@ export function GroupMessageThread({
     if (isAdmin) return performAdminDelete(ids);
     let failed = 0;
     for (const id of ids) {
-      try { await deleteGroupMessageForEveryone(id); } catch { failed++; }
+      try { await removeGroupMessage(id); } catch { failed++; }
     }
     qc.invalidateQueries({ queryKey: ["group-messages", groupId] });
     if (failed) toast.error(`${failed} message${failed === 1 ? "" : "s"} could not be deleted`);
@@ -697,6 +721,21 @@ export function GroupMessageThread({
   const doSend = async () => {
     if (!user) return;
     const text = body.trim();
+    if (linkedStaffId) {
+      if (!text || sending) return;
+      setSending(true);
+      try {
+        const messageId = await changeDirect({ data: { groupId, change: { action: "send", body: text, replyTo: replySource?.id } } });
+        if (messageId) void notifyNewGroupMessage({ data: { messageId } }).catch(() => {});
+        setBody("");
+        setReplySource(null);
+        feedback("send");
+        refreshLinked();
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Could not send the message");
+      } finally { setSending(false); }
+      return;
+    }
     if (!text && attachments.length === 0 && uploads.drafts.length === 0) return;
     // View-as-client: ask first. Declining leaves the composer exactly as it was.
     const mediaCount = attachments.length + uploads.drafts.length;
@@ -788,7 +827,7 @@ export function GroupMessageThread({
           const pickedOnly = !m.deleted_at && !replyCard && !(m.body ?? "").trim()
             && (m.attachments ?? []).length > 0 && (m.attachments ?? []).every((a: any) => isPickedMedia(a));
           const isSelected = selectedIds.has(m.id);
-          const canModify = mine && !isDeleted && !linkedStaffId;
+          const canModify = mine && !isDeleted;
           const mem = m.sender_id ? memberById.get(m.sender_id) : undefined;
           const profile = m.sender_id ? profileById.get(m.sender_id) : undefined;
           const isManagerSender =
@@ -1431,7 +1470,7 @@ export function GroupMessageThread({
             const m = messages.find((x) => x.id === sheetForId);
             if (!m) return null;
             const mine = m.sender_id === displayUserId;
-            const canEdit = mine && !linkedStaffId && !m.deleted_at && (m.body?.length ?? 0) > 0;
+            const canEdit = mine && !m.deleted_at && (m.body?.length ?? 0) > 0;
             const canDelete = deletableIds.has(m.id);
             const canReactHere = canReact && !m.deleted_at;
             return (
@@ -1571,7 +1610,7 @@ export function GroupMessageThread({
                 }
                 if (ids.length === 1) {
                   try {
-                    await deleteGroupMessageForEveryone(ids[0]);
+                    await removeGroupMessage(ids[0]);
                     qc.invalidateQueries({ queryKey: ["group-messages", groupId] });
                     toast.success("Message deleted");
                   } catch (err: any) {

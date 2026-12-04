@@ -303,22 +303,33 @@ async function processJob(job: WorkerJob, reader: BrowserReader, dir: string) {
 
     // 1. the phone's own pipeline
     await beat("reading");
-    const phone = await reader.analyze(clip, { dirHint, lift: guideLift(ex), movement });
+    const phone = await reader.analyze(clip, { dirHint, lift: guideLift(ex), movement, expectedReps: job.reps });
     if (phone.ok && wouldLog(phone.analysis, job)) {
       return await finish(job, phone.analysis, "phone_pipeline", "", t0);
     }
     if (phone.ok && !phone.analysis.plate.confirmed) {
       // The available path and reps already stand. A second detector cannot verify plate diameter.
-      const reason = phone.analysis.quality.notes.includes("timing_uncertain")
-        ? "Use the original recording to measure speed."
-        : "Add the plate diameter to measure bar speed.";
+      const reason = phone.analysis.quality.notes.includes("rep_count_mismatch")
+        ? "The visible reps differ from the logged set. Review the bar path."
+        : phone.analysis.quality.notes.includes("timing_uncertain")
+          ? "Use the original recording to measure speed."
+          : "Add the plate diameter to measure bar speed.";
       return await finish(job, phone.analysis, "no_reading", reason, t0);
     }
 
 
     // 2. the any-angle estimate
     await beat("estimating");
-    const d = decode(clip, 480, { end: 75 });
+    // The dense fallback holds its frames in memory. Never run it on a prefix
+    // and then present that prefix as the whole clip.
+    if ((phone.clip?.duration ?? job.duration_s ?? Infinity) > 75) {
+      const fb = fallbackOf(
+        { analysis: phone.ok ? phone.analysis : null, why: phone.ok ? null : phone.why },
+        { analysis: null, why: [] },
+      );
+      return await finish(job, fb.result, fb.outcome.outcome, fb.outcome.message, t0);
+    }
+    const d = decode(clip, 480);
     const est = estimateRead(d.frames, {
       dirHint,
       movement,

@@ -5,6 +5,9 @@ import type { ChatPrefPatch, ChatPrefs } from "@/lib/chat-prefs";
 
 export const OWNER_PERSONAL_LOGIN = "3d502a48-303a-48cd-97d6-fad7ca5cc7e3";
 
+import { OWNER_STAFF, OWNER_PERSONAL } from "./linked-owner";
+export { OWNER_STAFF, OWNER_PERSONAL } from "./linked-owner";
+
 export const MESSAGE_INBOXES = ["Work", "Personal"] as const;
 export type MessageInbox = typeof MESSAGE_INBOXES[number];
 
@@ -28,8 +31,7 @@ export function contactInboxKey(userId: string) {
 
 export function useLinkedMessageInboxes(userId: string | undefined, enabled: boolean) {
   // Only these logins need the capability lookup. The server verifies the link.
-  const eligible = userId === "0076110b-cd9c-4459-9ac4-42df8bee5ca5"
-    || userId === "3d502a48-303a-48cd-97d6-fad7ca5cc7e3";
+  const eligible = userId === OWNER_STAFF || userId === OWNER_PERSONAL;
   const query = useQuery({
     queryKey: ["linked-messaging-preferences", userId],
     enabled: enabled && eligible,

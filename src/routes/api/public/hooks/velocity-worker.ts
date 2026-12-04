@@ -1,4 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { ENGINE_VERSION } from "@/lib/lift-analysis/analyze";
+import { forVelocityWriteback } from "@/lib/lift-analysis/writeback";
 
 /**
  * The server's bar-speed reader talks to the app here (scripts/velocity-worker,
@@ -66,9 +68,11 @@ export const Route = createFileRoute("/api/public/hooks/velocity-worker")({
                   .eq("status", "done")
                   .eq("result->calibration->>why", "plate_size_unknown")
                   .maybeSingle();
-                if (existing?.result) {
+                const previous = existing?.result;
+                if (previous?.engine === ENGINE_VERSION && previous.reps?.length === j.reps &&
+                    previous.reps.every((rep: { complete: boolean }) => rep.complete)) {
                   const { error: reuseError } = await db.rpc("velocity_worker_commit", {
-                    _video: j.set_video_id, _lease: j.lease_id, _result: existing.result,
+                    _video: j.set_video_id, _lease: j.lease_id, _result: previous,
                     _outcome: "needs_calibration", _message: "Add the plate diameter to measure bar speed.",
                   });
                   if (!reuseError) continue;
@@ -125,6 +129,20 @@ export const Route = createFileRoute("/api/public/hooks/velocity-worker")({
                 };
                 body.outcome = "needs_calibration";
                 body.message = "Add the plate diameter to measure bar speed.";
+              }
+              if (result.velocity?.accepted) {
+                const { data: clip, error: clipError } = await db.from("pl_set_videos")
+                  .select("result_id").eq("id", video).is("deleted_at", null).maybeSingle();
+                if (clipError) throw clipError;
+                const { data: set, error: setError } = clip?.result_id
+                  ? await db.from("pl_row_results").select("actual_reps").eq("id", clip.result_id).maybeSingle()
+                  : { data: null, error: null };
+                if (setError) throw setError;
+                result = forVelocityWriteback(result, set?.actual_reps);
+                if (!result.velocity.accepted) {
+                  body.outcome = "no_reading";
+                  body.message = "Full-set velocity could not be verified.";
+                }
               }
               const { data, error } = await db.rpc("velocity_worker_commit", {
                 _video: video,

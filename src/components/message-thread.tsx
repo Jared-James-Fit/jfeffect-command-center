@@ -13,7 +13,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
 import {
-  listMessages, sendMessage, markRead, setConversationStatus, setConversationPriority,
+  listMessages, sendMessage, markRead, dismissMessageBadges, setConversationStatus, setConversationPriority,
   detectAttachmentType, MESSAGE_TYPES, PRIORITIES, QUICK_REPLIES, priorityTone,
   editMessage, deleteMessageForEveryone, adminDeleteMessages, replyMediaFor,
   makeReplyPreview, replyPreviewText, mediaAttachments, keepReplyClip,
@@ -22,6 +22,13 @@ import {
   type Message, type MessageAttachment, type SenderRole, type ConversationState,
   type MessageReaction,
 } from "@/lib/messages";
+import {
+  changeLinkedWorkMessage, listLinkedWorkReactions, markLinkedWorkRead, readLinkedWorkChat,
+  sendLinkedWorkMessage, setLinkedWorkReaction, signLinkedWorkMedia, signLinkedWorkUpload,
+} from "@/lib/linked-inbox.functions";
+import { uploadLiftFileToStorage } from "@/lib/lift-video-storage-upload";
+import { OWNER_STAFF } from "@/lib/message-inboxes";
+import { notifyNewMessage } from "@/lib/push/events.functions";
 import type { SharedAttachment } from "@/components/chat-shared";
 import { transcribeVoiceMessage } from "@/lib/voice-transcribe.functions";
 import { Button } from "@/components/ui/button";
@@ -90,6 +97,7 @@ import { useResyncOnResume, onRealtimeRejoin } from "@/hooks/use-resync-on-resum
 import { DraftUploadChips, DraftUploadStatus } from "@/components/messages/draft-upload-chips";
 import { ChatVideoTile } from "@/components/chat-video-tile";
 import { FilmNoteOpen, LiftAnalysisEntry } from "@/components/lift-analysis/lift-analysis-entry";
+import { LinkedVideoContext } from "@/lib/lift-analysis/linked-video";
 import { BarPathOverlay } from "@/components/lift-analysis/bar-path-overlay";
 import {
   ChatLiftOffer,
@@ -169,7 +177,7 @@ function uploadAttachment(
 // messages arrive.
 const EMPTY_URL_RECORD: Record<string, string> = {};
 
-const SignedUrlContext = createContext<{ urls: Record<string, string>; pending: boolean }>({
+const SignedUrlContext = createContext<{ urls: Record<string, string>; pending: boolean; linkedWork?: boolean }>({
   urls: EMPTY_URL_RECORD,
   pending: false,
 });
@@ -195,19 +203,30 @@ function ImageAttachment({ att, messageId, mine }: { att: MessageAttachment; mes
   );
 }
 
-function VideoAttachment({
-  att,
-  mine,
-  message,
-  role,
-  clientId,
-}: {
+function VideoAttachment(props: VideoAttachmentProps) {
+  const { att, message, clientId } = props;
+  const videoId = att.set_video?.id;
+  const linked = useContext(SignedUrlContext).linkedWork;
+  const access = linked && videoId && clientId && message
+    ? { clientId, messageId: message.id, videoId }
+    : null;
+  return (
+    <LinkedVideoContext.Provider value={access}>
+      <VideoAttachmentBody {...props} />
+    </LinkedVideoContext.Provider>
+  );
+}
+
+type VideoAttachmentProps = {
   att: MessageAttachment;
   mine?: boolean;
   message?: Message;
   role?: SenderRole;
   clientId?: string;
-}) {
+};
+
+function VideoAttachmentBody({ att, mine, message, role, clientId }: VideoAttachmentProps) {
+  const { linkedWork } = useContext(SignedUrlContext);
   const signed = useSignedUrlFor(att.storage_path);
   const poster = useSignedUrlFor(att.thumbnail_storage_path);
   const src = att.storage_path ? signed : att.url;
@@ -236,7 +255,7 @@ function VideoAttachment({
   // A client's video that isn't read yet (a lift sent in chat): read it, quietly.
   if (!sv?.id) {
     const fromClient = message?.sender_role === "client" && !message.deleted_at;
-    if (!fromClient || !att.storage_path || !clientId || !message || message.id.startsWith("optimistic-"))
+    if (linkedWork || !fromClient || !att.storage_path || !clientId || !message || message.id.startsWith("optimistic-"))
       return tile;
     return (
       <div className="space-y-1">
@@ -264,7 +283,7 @@ function VideoAttachment({
         setLabel={(att.set_video as { label?: string } | undefined)?.label}
         className={mine ? "text-current hover:text-current" : undefined}
       />
-      {chat && message && att.storage_path && clientId && (
+      {!linkedWork && chat && message && att.storage_path && clientId && (
         sv.linked ? (
           <ChatLiftOnSet sv={sv} message={message} storagePath={att.storage_path} clientId={clientId} />
         ) : (
@@ -562,9 +581,10 @@ function AttachmentView({
   clientId: string;
   onUseReply?: (text: string) => void;
 }) {
+  const { linkedWork } = useContext(SignedUrlContext);
   // what an athlete told their coach in a workout (pain, a review note, an exercise note)
   if (att.kind === "workout_note" && message) {
-    return <WorkoutNoteCard att={att as unknown as WorkoutNoteCardAttachment} messageId={message.id} role={role === "client" ? "client" : "admin"} clientId={clientId} version={message.updated_at ?? null} />;
+    return <WorkoutNoteCard att={att as unknown as WorkoutNoteCardAttachment} messageId={message.id} role={role === "client" ? "client" : "admin"} clientId={clientId} version={message.updated_at ?? null} snapshotOnly={linkedWork} />;
   }
   if (att.kind === "community_post" && att.post_id) {
     return <CommunityPostChatCard att={att as PostCardAttachment} mine={mine} staff={role !== "client"} />;
@@ -642,10 +662,10 @@ function AttachmentView({
     return <AutopilotUpdateChatCard att={att as any} staff={role !== "client"} clientId={clientId} />;
   }
   if ((att as any).kind === "cardio_plan") {
-    return <CardioPlanChatCard att={att as unknown as CardioMessageAttachment} staff={role !== "client"} clientId={clientId} />;
+    return <CardioPlanChatCard att={att as unknown as CardioMessageAttachment} staff={role !== "client"} clientId={clientId} snapshotOnly={linkedWork} />;
   }
   if (att.kind === "nutrition_plan") {
-    return <NutritionPlanChatCard att={att as unknown as PlanMessageAttachment} staff={role !== "client"} clientId={clientId} />;
+    return <NutritionPlanChatCard att={att as unknown as PlanMessageAttachment} staff={role !== "client"} clientId={clientId} snapshotOnly={linkedWork} />;
   }
   if (att.kind === "sound") {
     return (
@@ -712,6 +732,7 @@ export function MessageThread({
   peerName,
   peerAvatarPath,
   focusMessageId = null,
+  linkedWork = false,
 }: {
   clientId: string;
   role: SenderRole;
@@ -723,6 +744,7 @@ export function MessageThread({
   focusMessageId?: string | null;
   conversationState?: ConversationState | null;
   hideControls?: boolean;
+  linkedWork?: boolean;
   /** When true, render as full-height chat (no card border) and let the
    *  parent control overall height. Composer sits flush at the bottom. */
   fullBleed?: boolean;
@@ -731,6 +753,46 @@ export function MessageThread({
   peerAvatarPath?: string | null;
 }) {
   const { user, role: appRole } = useAuth();
+  const actorId = linkedWork ? OWNER_STAFF : user?.id;
+  const threadKey = ["messages", clientId, role, ...(linkedWork ? [user?.id, "linked-work"] : [])] as const;
+  const reactionKey = ["message-reactions", clientId, ...(linkedWork ? [user?.id, "linked-work"] : [])] as const;
+  const readLinked = useServerFn(readLinkedWorkChat);
+  const markLinked = useServerFn(markLinkedWorkRead);
+  const reactLinked = useServerFn(setLinkedWorkReaction);
+  const listLinkedReactions = useServerFn(listLinkedWorkReactions);
+  const sendLinked = useServerFn(sendLinkedWorkMessage);
+  const changeLinked = useServerFn(changeLinkedWorkMessage);
+  const signLinked = useServerFn(signLinkedWorkMedia);
+  const notify = useServerFn(notifyNewMessage);
+  const signUpload = useServerFn(signLinkedWorkUpload);
+  const upload = (file: File, onProgress?: (progress: number) => void, signal?: AbortSignal) => {
+    if (!linkedWork || !user) return uploadAttachment(clientId, file, onProgress, signal);
+    return uploadChatAttachment(clientId, file, onProgress, signal, "coach", {
+      userId: user.id,
+      uploader: async (input) => {
+        if (!input.path) throw new Error("Missing attachment path");
+        const uploadSignature = await signUpload({ data: { clientId, path: input.path } });
+        return uploadLiftFileToStorage({ ...input, uploadSignature });
+      },
+    }) as Promise<MessageAttachment>;
+  };
+  const send = async (input: Parameters<typeof sendMessage>[0]) => {
+    if (!linkedWork) return sendMessage(input);
+    const saved = await sendLinked({ data: {
+      clientId, body: input.body,
+      attachments: input.attachments ?? [],
+      replyTo: input.replyToMessageId,
+      attachmentIndex: input.replyPreview?.attachment_index,
+      internal: input.isInternalNote,
+      messageType: input.messageType,
+      priority: input.priority,
+    } });
+    void notify({ data: { messageId: saved.id } }).catch(() => {});
+    return saved;
+  };
+  const remove = (messageId: string) => linkedWork
+    ? changeLinked({ data: { clientId, messageId, body: null } })
+    : deleteMessageForEveryone(messageId);
   // A coach viewing as this client: look, but leave no trace (no read receipts,
   // no "online", no typing, no auto-created check-ins).
   const viewingAsClient = useViewingAsClient();
@@ -864,14 +926,21 @@ export function MessageThread({
     void ensureCheckinsFn({ data: { clientId } })
       .then((res) => {
         if (res?.created) {
-          qc.invalidateQueries({ queryKey: ["messages", clientId, role] });
+          qc.invalidateQueries({ queryKey: threadKey });
         }
       })
       .catch(() => {});
   }, [role, clientId, ensureCheckinsFn, qc, povClient]);
 
-  const messagesQ = useQuery(threadMessagesQuery(clientId, role));
-  const messages = useMemo(() => messagesQ.data ?? [], [messagesQ.data]);
+  const messagesQ = useQuery({
+    ...threadMessagesQuery(clientId, role),
+    queryKey: threadKey,
+    queryFn: linkedWork
+      ? () => readLinked({ data: { clientId, limit: 25 } })
+      : () => listMessages(clientId, { includeInternal: role === "admin", limit: 25 }),
+    refetchInterval: linkedWork ? 15_000 : false,
+  });
+  const messages = useMemo(() => linkedWork && messagesQ.isError ? [] : messagesQ.data ?? [], [linkedWork, messagesQ.isError, messagesQ.data]);
   // The history's state: a failed or offline first read is said as such, never "No messages yet"
   const messagesState = queryView(messagesQ as any).kind;
   const messagesPending = messagesState === "loading";
@@ -946,10 +1015,14 @@ export function MessageThread({
     return Array.from(ids).sort();
   }, [allMessages, messageById]);
   const { data: replySources } = useQuery({
-    queryKey: ["reply-sources", clientId, unresolvedReplyIds.join("|")],
+    queryKey: ["reply-sources", clientId, unresolvedReplyIds.join("|"), linkedWork ? user?.id : null],
     enabled: unresolvedReplyIds.length > 0,
     staleTime: 10 * 60_000,
     queryFn: async () => {
+      if (linkedWork) {
+        const sources = await readLinked({ data: { clientId, ids: unresolvedReplyIds.slice(0, 400), limit: 400 } });
+        return new Map(sources.map((source) => [source.id, source]));
+      }
       const { data, error } = await supabase
         .from("messages")
         .select("id, attachments")
@@ -1015,7 +1088,23 @@ export function MessageThread({
     }
     return out;
   }, [allMessages, replySources, shownHistory, history]);
-  const signedUrls = useChatSignedUrls(attachmentPaths);
+  const standardUrls = useChatSignedUrls(linkedWork ? [] : attachmentPaths);
+  const paths = [...new Set(attachmentPaths)].sort();
+  const linkedUrls = useQuery({
+    queryKey: ["messages-linked-media", user?.id, clientId, paths],
+    enabled: linkedWork && paths.length > 0,
+    staleTime: 12 * 60_000,
+    refetchInterval: 12 * 60_000,
+    queryFn: async () => {
+      const batches = Array.from({ length: Math.ceil(paths.length / 150) }, (_, i) =>
+        signLinked({ data: { clientId, paths: paths.slice(i * 150, (i + 1) * 150) } }),
+      );
+      return Object.assign({}, ...await Promise.all(batches)) as Record<string, string>;
+    },
+  });
+  const signedUrls = linkedWork
+    ? { urls: linkedUrls.isError ? EMPTY_URL_RECORD : linkedUrls.data ?? EMPTY_URL_RECORD, pending: linkedUrls.isFetching, linkedWork: true }
+    : standardUrls;
   const signedUrlMap = signedUrls.urls;
 
   const loadOlder = async () => {
@@ -1031,9 +1120,12 @@ export function MessageThread({
     const prevTop = el?.scrollTop ?? 0;
     setLoadingOlder(true);
     try {
-      const older = await listOlderMessages(clientId, earliest.created_at, OLDER_PAGE, {
-        includeInternal: role === "admin",
-      });
+      const older = linkedWork
+        ? await readLinked({ data: { clientId, before: earliest.created_at, beforeId: earliest.id, limit: OLDER_PAGE } })
+        : await listOlderMessages(clientId, earliest.created_at, OLDER_PAGE, {
+            includeInternal: role === "admin",
+            beforeId: earliest.id,
+          });
       if (older.length < OLDER_PAGE) setReachedStart(true);
       if (older.length) {
         setOlderMessages((prev) => {
@@ -1058,9 +1150,17 @@ export function MessageThread({
   };
 
   const { data: reactions = [] } = useQuery({
-    queryKey: ["message-reactions", clientId],
+    queryKey: reactionKey,
     enabled: !!clientId,
-    queryFn: () => listReactions(clientId),
+    queryFn: async () => {
+      if (!linkedWork) return listReactions(clientId);
+      const ids = allMessages.filter((message) => !message.id.startsWith("optimistic-")).map((message) => message.id);
+      const batches = Array.from({ length: Math.ceil(ids.length / 250) }, (_, i) =>
+        listLinkedReactions({ data: { clientId, ids: ids.slice(i * 250, (i + 1) * 250) } }),
+      );
+      return (await Promise.all(batches)).flat();
+    },
+    refetchInterval: linkedWork ? 15_000 : false,
   });
 
   const { data: chatSettings } = useQuery({
@@ -1094,14 +1194,14 @@ export function MessageThread({
   }, [reactions]);
 
   const myReactions = useMemo(
-    () => reactions.filter((r) => r.user_id === user?.id),
-    [reactions, user?.id],
+    () => reactions.filter((r) => r.user_id === actorId),
+    [reactions, actorId],
   );
 
   // Optimistic, non-blocking reaction toggle. Enforces one reaction per user
   // per message: same emoji removes; different emoji replaces; none adds.
   const onToggleReaction = (messageId: string, emoji: string) => {
-    if (!user) return;
+    if (!actorId) return;
     // Ignore rapid duplicate toggles (touchend double-tap + synthesized
     // dblclick, accidental repeat taps). The UI still feels instant because
     // the first tap already applied the optimistic update.
@@ -1109,10 +1209,10 @@ export function MessageThread({
     const lastTs = lastReactionAtRef.current.get(messageId) ?? 0;
     if (nowTs - lastTs < 600) return;
     lastReactionAtRef.current.set(messageId, nowTs);
-    const key = ["message-reactions", clientId] as const;
+    const key = reactionKey;
     const prev = qc.getQueryData<MessageReaction[]>(key) ?? reactions;
 
-    const mineOnMsg = prev.filter((r) => r.user_id === user.id && r.message_id === messageId);
+    const mineOnMsg = prev.filter((r) => r.user_id === actorId && r.message_id === messageId);
     const samePicked = mineOnMsg.find((r) => r.emoji === emoji);
 
     let next: MessageReaction[];
@@ -1123,9 +1223,9 @@ export function MessageThread({
       next = prev.filter((r) => !mineIds.has(r.id));
       next.push({
         // temp id — gets replaced on next refetch
-        id: `optimistic-${messageId}-${user.id}-${Date.now()}`,
+        id: `optimistic-${messageId}-${actorId}-${Date.now()}`,
         message_id: messageId,
-        user_id: user.id,
+        user_id: actorId,
         emoji,
         created_at: new Date().toISOString(),
       });
@@ -1135,7 +1235,11 @@ export function MessageThread({
     // Fire to server in background; revert on failure. Never blocks the UI.
     void (async () => {
       try {
-        await toggleReaction(messageId, user.id, emoji, mineOnMsg);
+        if (linkedWork) {
+          await reactLinked({ data: { clientId, messageId, emoji: samePicked ? null : emoji } });
+        } else {
+          await toggleReaction(messageId, actorId, emoji, mineOnMsg);
+        }
         // Quietly sync with server truth (real ids, etc.).
         qc.invalidateQueries({ queryKey: key });
       } catch (e: any) {
@@ -1150,8 +1254,8 @@ export function MessageThread({
   const onDoubleTapLike = (messageId: string) => {
     if (!user || !likePops.pop(messageId)) return;
     feedback("like");
-    const mine = (qc.getQueryData<MessageReaction[]>(["message-reactions", clientId]) ?? reactions).filter(
-      (r) => r.user_id === user.id && r.message_id === messageId,
+    const mine = (qc.getQueryData<MessageReaction[]>(reactionKey) ?? reactions).filter(
+      (r) => r.user_id === actorId && r.message_id === messageId,
     );
     if (doubleTapAdds(mine, defaultReaction)) onToggleReaction(messageId, defaultReaction);
   };
@@ -1168,14 +1272,14 @@ export function MessageThread({
   // Pull anything that arrived while the app was backgrounded / offline.
   const resyncThread = useCallback(() => {
     if (!clientId) return;
-    qc.invalidateQueries({ queryKey: ["messages", clientId, role] });
-    qc.invalidateQueries({ queryKey: ["message-reactions", clientId] });
+    qc.invalidateQueries({ queryKey: threadKey });
+    qc.invalidateQueries({ queryKey: reactionKey });
   }, [clientId, role, qc]);
   useResyncOnResume(resyncThread, !!clientId);
 
   useEffect(() => {
     if (!clientId) return;
-    const key = ["messages", clientId, role] as const;
+    const key = threadKey;
     const ch = listenChannel(`messages-${clientId}-${role}`)
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: `client_id=eq.${clientId}` }, (payload: any) => {
         // Append the new message directly to the cache — no full refetch needed.
@@ -1238,7 +1342,7 @@ export function MessageThread({
       .on("postgres_changes", { event: "*", schema: "public", table: "message_reactions" }, (payload: any) => {
         const msgId = payload.new?.message_id ?? payload.old?.message_id;
         if (msgId && messageIdsRef.current.has(msgId)) {
-          qc.invalidateQueries({ queryKey: ["message-reactions", clientId] });
+          qc.invalidateQueries({ queryKey: reactionKey });
         }
       })
       // A form the client is filling in, sends or updates (a checklist they keep packing):
@@ -1307,14 +1411,19 @@ export function MessageThread({
     if (!clientId || !latestMessageId || povClient) return;
     let cancelled = false;
     const run = () => {
-      void markRead(clientId, role).then(() => {
+      if (linkedWork && messagesQ.isError) return;
+      const reading = linkedWork
+        ? markLinked({ data: { clientId } }).then(() => dismissMessageBadges(clientId))
+        : markRead(clientId, role);
+      void reading.then(() => {
         if (cancelled) return;
         qc.invalidateQueries({ queryKey: ["conversation-states"] });
         qc.invalidateQueries({ queryKey: ["staff-inbox-state"] });
         qc.invalidateQueries({ queryKey: ["last-messages"] });
         qc.invalidateQueries({ queryKey: ["admin-nav-badges"] });
         qc.invalidateQueries({ queryKey: ["notifications"] });
-      });
+        if (linkedWork) qc.invalidateQueries({ queryKey: ["messages-linked-work-chats", user?.id] });
+      }).catch(() => {});
     };
     if (typeof document === "undefined" || document.visibilityState === "visible") {
       run();
@@ -1327,7 +1436,7 @@ export function MessageThread({
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => { cancelled = true; document.removeEventListener("visibilitychange", onVisible); };
-  }, [clientId, role, qc, latestMessageId, povClient]);
+  }, [clientId, role, qc, latestMessageId, povClient, linkedWork, markLinked, user?.id, messagesQ.isError]);
 
   // Bottom-pinning, done without visible jumps:
   //  - the first scroll to the latest message runs in a layout effect, i.e.
@@ -1643,12 +1752,13 @@ export function MessageThread({
     if (!next || next === (message.body ?? "").trim()) { cancelEdit(); return; }
     setEditSaving(true);
     try {
-      await editMessage(message.id, next);
+      if (linkedWork) await changeLinked({ data: { clientId, messageId: message.id, body: next } });
+      else await editMessage(message.id, next);
       // Show it straight away; the refetch confirms.
-      qc.setQueriesData<Message[]>({ queryKey: ["messages", clientId, role] }, (prev) =>
+      qc.setQueriesData<Message[]>({ queryKey: threadKey }, (prev) =>
         Array.isArray(prev) ? prev.map((x) => (x.id === message.id ? { ...x, body: next, edited_at: new Date().toISOString() } : x)) : prev);
       cancelEdit();
-      qc.invalidateQueries({ queryKey: ["messages", clientId, role] });
+      qc.invalidateQueries({ queryKey: threadKey });
     } catch (err: any) {
       setEditSaving(false);
       toast.error(err?.message ?? "Couldn't save the edit");
@@ -1776,8 +1886,8 @@ export function MessageThread({
 
   const canDeleteMessage = useCallback(
     (m: Message) =>
-      !m.id.startsWith("optimistic-") && (isAdmin || (m.sender_role === role && !m.deleted_at)),
-    [isAdmin, role],
+      !m.id.startsWith("optimistic-") && (isAdmin || (m.sender_role === role && !m.deleted_at && (!linkedWork || m.sender_id === actorId))),
+    [isAdmin, role, linkedWork, actorId],
   );
   const myIds = useMemo(
     () => new Set(visibleMessages.filter(canDeleteMessage).map((m) => m.id)),
@@ -1794,9 +1904,9 @@ export function MessageThread({
     const gone = new Set(ids);
     try {
       await adminDeleteMessages(ids);
-      qc.setQueryData(["messages", clientId, role], (prev: Message[] | undefined) => (prev ?? []).filter((m) => !gone.has(m.id)));
+      qc.setQueryData(threadKey, (prev: Message[] | undefined) => (prev ?? []).filter((m) => !gone.has(m.id)));
       setOlderMessages((prev) => prev.filter((m) => !gone.has(m.id)));
-      qc.invalidateQueries({ queryKey: ["messages", clientId, role] });
+      qc.invalidateQueries({ queryKey: threadKey });
       qc.invalidateQueries({ queryKey: deletionsQueryKey({ clientId }) });
       qc.invalidateQueries({ queryKey: ["conversation-states"] });
       toast.success(`${ids.length} message${ids.length === 1 ? "" : "s"} deleted`);
@@ -1810,10 +1920,10 @@ export function MessageThread({
     if (isAdmin) return performAdminDelete(ids);
     let failed = 0;
     for (const id of ids) {
-      try { await deleteMessageForEveryone(id); }
+      try { await remove(id); }
       catch { failed++; }
     }
-    qc.invalidateQueries({ queryKey: ["messages", clientId, role] });
+    qc.invalidateQueries({ queryKey: threadKey });
     if (failed) toast.error(`${failed} message${failed === 1 ? "" : "s"} could not be deleted`);
     else toast.success(`${ids.length} message${ids.length === 1 ? "" : "s"} deleted`);
     exitSelection();
@@ -1826,7 +1936,7 @@ export function MessageThread({
     if (!list.length) return;
     uploads.add(
       list,
-      (file, onProgress, signal) => uploadAttachment(clientId, file, onProgress, signal),
+      upload,
       (d, e: any) => toast.error(`${d.name}: ${e?.message ?? "upload failed"}`),
     );
   };
@@ -1859,7 +1969,7 @@ export function MessageThread({
       const controller = new AbortController();
       uploadAbortRef.current = controller;
       setUploadProgress({ name: "Voice message", pct: 0 });
-      const att = await uploadAttachment(clientId, file, (pct) => setUploadProgress({ name: "Voice message", pct }), controller.signal);
+      const att = await upload(file, (pct) => setUploadProgress({ name: "Voice message", pct }), controller.signal);
       att.type = "audio";
       att.duration = preview.duration;
       att.peaks = preview.peaks;
@@ -1870,7 +1980,7 @@ export function MessageThread({
       // Fire and forget transcription
       if (sent?.id && att.storage_path) {
         transcribeFn({ data: { messageId: sent.id, storagePath: att.storage_path, mime: preview.blob.type } })
-          .then(() => qc.invalidateQueries({ queryKey: ["messages", clientId, role] }))
+          .then(() => qc.invalidateQueries({ queryKey: threadKey }))
           .catch((e) => console.warn("transcription failed", e));
       }
     } catch (e: any) {
@@ -1968,11 +2078,11 @@ export function MessageThread({
     // when the insert resolves; mark failed on error.
     const tempId = `optimistic-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const nowIso = new Date().toISOString();
-    const key = ["messages", clientId, role] as const;
+    const key = threadKey;
     const optimistic: Message = {
       id: tempId,
       client_id: clientId,
-      sender_id: user.id,
+      sender_id: actorId ?? user.id,
       sender_role: role,
       body: text,
       attachments: [...atts, ...draftPreviews, ...linkAtts],
@@ -2033,7 +2143,7 @@ export function MessageThread({
       );
     }
     try {
-      const sent = await sendMessage({
+      const sent = await send({
         clientId,
         senderId: user.id,
         senderRole: role,
@@ -2630,7 +2740,7 @@ export function MessageThread({
                       mine ? "right-2" : "left-2",
                     )}>
                       {Array.from(groups.entries()).map(([emoji, rs]) => {
-                        const minePicked = rs.some((r) => r.user_id === user?.id);
+                        const minePicked = rs.some((r) => r.user_id === actorId);
                         // just double-tapped: the heart springs in (again on every double-tap)
                         const popN = likePops.pops[m.id];
                         const popping = !!popN && minePicked && emoji === defaultReaction;
@@ -3030,7 +3140,7 @@ export function MessageThread({
                 if (!(await povGuard.confirm(`Sound: ${s.title}`))) return;
                 setSending(true);
                 try {
-                  await sendMessage({
+                  await send({
                     clientId,
                     senderId: user.id,
                     senderRole: role,
@@ -3050,7 +3160,7 @@ export function MessageThread({
                     replyPreview: replyingTo ? makeReplyPreview(replyingTo, replyAtt) : null,
                   });
                   setReply(null);
-                  qc.invalidateQueries({ queryKey: ["messages", clientId, role] });
+                  qc.invalidateQueries({ queryKey: threadKey });
                   try { await markSoundRecent(user.id, s.id); } catch {}
                 } catch (e: any) {
                   toast.error(e?.message ?? "Failed to send sound");
@@ -3200,7 +3310,7 @@ export function MessageThread({
           {(() => {
             const m = visibleMessages.find((x) => x.id === sheetForId);
             if (!m) return null;
-            const canEdit = m.sender_role === role && !m.deleted_at && (m.body?.length ?? 0) > 0;
+            const canEdit = m.sender_role === role && !m.deleted_at && (!linkedWork || m.sender_id === actorId) && (m.body?.length ?? 0) > 0;
             const canDelete = canDeleteMessage(m);
             const canReact = !m.deleted_at;
             const canReply = !m.deleted_at && !m.is_internal_note && !m.id.startsWith("optimistic-");
@@ -3475,8 +3585,8 @@ export function MessageThread({
                 }
                 if (ids.length === 1) {
                   try {
-                    await deleteMessageForEveryone(ids[0]);
-                    qc.invalidateQueries({ queryKey: ["messages", clientId, role] });
+                    await remove(ids[0]);
+                    qc.invalidateQueries({ queryKey: threadKey });
                     toast.success("Message deleted");
                   } catch (err: any) {
                     toast.error(err?.message ?? "Failed to delete");

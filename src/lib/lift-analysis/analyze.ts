@@ -29,9 +29,9 @@ import {
 import { packTrack } from "@/lib/lift-analysis/raw-track";
 import type { TrackPoint } from "@/lib/lift-analysis/track";
 import { velocityVerdict, type VelocityVerdict } from "@/lib/lift-analysis/verdict";
-import type { Movement } from "@/lib/lift-analysis/exercise";
+import { MOVEMENT_ROM_MM, type Movement } from "@/lib/lift-analysis/exercise";
 
-export const ENGINE_VERSION = "bar-path/8";
+export const ENGINE_VERSION = "bar-path/9";
 
 /**
  * The packed track is ~40 characters a frame once stored; past this many
@@ -75,6 +75,8 @@ export type QualityNote =
   | "tracking_gaps"
   | "rep_boundary_hidden"
   | "timing_uncertain"
+  | "rep_count_mismatch"
+  | "clip_truncated"
   /** A rise after the set, never seen coming back down, wasn't counted as a rep. */
   | "after_set"
   /** The athlete took out a rise that isn't a rep. */
@@ -132,6 +134,7 @@ export type LiftAnalysis = {
       size: RimSizeInput | null;
       shake: number | null;
       dirHint: "lower_first" | "lift_first" | null;
+      expectedReps?: number | null;
     };
   };
   /** Rises the athlete said aren't reps (when each concentric started, s). */
@@ -163,6 +166,9 @@ export type AnalyzeOptions = {
   exclude?: number[];
   /** Keep the followed track on the read (packed) so it can be read again without the video. */
   keepRaw?: boolean;
+  /** The logged count can trigger a second read of the observed motion. */
+  expectedReps?: number | null;
+  clipTruncated?: boolean;
   /** The movement (from the exercise's name): an Olympic lift's set speed is its mean peak. */
   movement?: Movement;
 };
@@ -266,7 +272,7 @@ function readTrack(
   const sigmaRaw = Math.max(sigmaMove, cal.ok ? MARGIN_FLOOR_PX * sy : MARGIN_FLOOR_PX);
   const minRom = cal.ok ? 60 : Math.max(6 * sigmaMove, 0.28 * opts.seed.r);
   const ignored: IgnoredRise[] = [];
-  const reps = analyzeReps({
+  const repInput: Parameters<typeof analyzeReps>[0] = {
     raw: { t: times, y: Y, found },
     s,
     sb,
@@ -288,7 +294,36 @@ function readTrack(
     minRom,
     exclude: opts.exclude,
     ignored,
-  });
+  };
+  let reps = analyzeReps(repInput);
+  const complete = reps.filter((rep) => rep.complete);
+  const kind = opts.movement?.kind;
+  if ((kind === "squat" || kind === "bench" || kind === "deadlift") &&
+      opts.expectedReps && complete.length < opts.expectedReps) {
+    const [minTravel] = MOVEMENT_ROM_MM[kind];
+    const minimum = units === "mm" ? minTravel : (minTravel / 450) * opts.seed.r * 2;
+    const typical = complete.length ? median(complete.map((rep) => rep.top - rep.bottom)) : minimum;
+    const secondaryIgnored: IgnoredRise[] = [];
+    const secondary = analyzeReps({
+      ...repInput,
+      minRom: Math.max(minRom, minimum * 0.8, typical * 0.55),
+      localReversal: true,
+      ignored: secondaryIgnored,
+    });
+    const supported = secondary.every((rep) =>
+      rep.complete && rep.coverage >= 0.85 && rep.conDur.tier !== "unavailable" &&
+      rep.top - rep.bottom >= minimum * 0.8 &&
+      (kind === "deadlift" || rep.ecc != null),
+    );
+    const sameRise = (a: RepMetrics, b: RepMetrics) =>
+      Math.min(a.con.end, b.con.end) - Math.max(a.con.start, b.con.start) >
+      0.5 * Math.min(a.con.end - a.con.start, b.con.end - b.con.start);
+    if (supported && secondary.length > complete.length &&
+        reps.every((before) => secondary.some((after) => sameRise(before, after)))) {
+      reps = secondary;
+      ignored.splice(0, ignored.length, ...secondaryIgnored);
+    }
+  }
   return { cal, times, fps, found, units, sy, sxs, s, sxSm, sigmaRaw, reps, bridged, ignored };
 }
 
@@ -342,6 +377,9 @@ function finish(
 
   // the set
   const complete = reps.filter((r) => r.complete);
+  const repMismatch = !!opts.expectedReps && complete.length !== opts.expectedReps;
+  if (repMismatch) notes.add("rep_count_mismatch");
+  if (opts.clipTruncated) notes.add("clip_truncated");
   const withV = complete.filter((r) => r.mcv.v != null && r.mcv.tier !== "unavailable");
   const first = withV[0];
   const last = withV[withV.length - 1];
@@ -350,7 +388,7 @@ function finish(
     null,
   );
   // the set's average only when every rep of it was read: a partial set is never called the set
-  const whole = !edgeHidden && reps.length > 0 && withV.length === reps.length;
+  const whole = !edgeHidden && !repMismatch && !opts.clipTruncated && reps.length > 0 && withV.length === reps.length;
   const mean = whole
     ? (() => {
         const v = withV.reduce((sum, r) => sum + (r.mcv.v ?? 0), 0) / withV.length;
@@ -384,7 +422,7 @@ function finish(
   if (
     !opts.timingUncertain &&
     raw.length >= 2 &&
-    (!everyRepRead || complete.length !== reps.length || edgeHidden)
+    (!everyRepRead || complete.length !== reps.length || edgeHidden || repMismatch || opts.clipTruncated)
   )
     velocityLoss = NONE("partial_set");
   else if (!opts.timingUncertain && raw.length >= 2) {
@@ -392,7 +430,7 @@ function finish(
     const lastR = raw[raw.length - 1];
     const ratio = lastR.speed / fastest.speed;
     const vl = (1 - ratio) * 100;
-    const sd = ratio * Math.hypot(fastest.rel, lastR.rel) * 100;
+    const sd = fastest === lastR ? 0 : ratio * Math.hypot(fastest.rel, lastR.rel) * 100;
     const u95 = 2 * sd;
     // a few points either way changes what velocity loss says (a 10 % or 20 % stop); wider than
     // that it can't tell a fresh set from a hard one, so it isn't shown
@@ -550,6 +588,7 @@ function finish(
                     size: opts.size ?? null,
                     shake: opts.shake?.length ? median(opts.shake) : null,
                     dirHint: opts.dirHint ?? null,
+                    expectedReps: opts.expectedReps ?? null,
                   },
                 }),
           },

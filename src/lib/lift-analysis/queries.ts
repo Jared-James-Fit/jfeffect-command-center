@@ -14,6 +14,8 @@ import {
   type VelocityModel,
   type VelocitySample,
 } from "@/lib/lift-analysis/velocity-model";
+import { useLinkedVideo } from "./linked-video";
+import { forVelocityWriteback } from "./writeback";
 import type { LoggedSet } from "@/lib/lift-analysis/verdict";
 import { announceChanged, LIFT_ANALYSIS_CHANGED } from "@/lib/lift-analysis/store";
 import type { Suggestion } from "@/lib/lift-analysis/suggestions";
@@ -42,6 +44,7 @@ export type StoredAnalysis = {
   /** The average of every rep, when the server put it on the set (velocity_accepted). */
   set_mcv?: number | null;
   velocity_accepted?: boolean;
+  excluded?: boolean;
   source: "auto" | "tap";
   units: "mm" | "px";
   best_mcv: number | null;
@@ -59,9 +62,10 @@ export const analysesKey = (ids: string[]) => ["lift-analyses", [...ids].sort().
 export function useSetVideoAnalyses(setVideoIds: string[], opts: { enabled?: boolean } = {}) {
   const qc = useQueryClient();
   const ids = [...new Set(setVideoIds.filter(Boolean))];
+  const linked = useLinkedVideo(ids[0], true);
   const q = useQuery({
     queryKey: analysesKey(ids),
-    enabled: ids.length > 0 && opts.enabled !== false,
+    enabled: ids.length > 0 && opts.enabled !== false && !linked.access,
     staleTime: 60_000,
     queryFn: async (): Promise<Record<string, StoredAnalysis>> => {
       const { data, error } = await db
@@ -83,6 +87,7 @@ export function useSetVideoAnalyses(setVideoIds: string[], opts: { enabled?: boo
       if (!id || !ids.includes(id)) return;
       // the set's own read, and everything built from analyses (load–velocity, History's speeds)
       for (const key of [
+        "linked-video",
         "lift-analyses",
         "lift-analyses-lv",
         "lift-analyses-by-result",
@@ -99,7 +104,9 @@ export function useSetVideoAnalyses(setVideoIds: string[], opts: { enabled?: boo
     return () => window.removeEventListener(LIFT_ANALYSIS_CHANGED, on);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ids.join(","), qc]);
-  return q;
+  if (!linked.access) return q;
+  const analysis = linked.query.isError ? null : linked.query.data?.analysis;
+  return { ...linked.query, data: analysis ? { [analysis.set_video_id]: analysis } : undefined };
 }
 
 export type VelocityJob = {
@@ -113,8 +120,10 @@ export type VelocityJob = {
 };
 
 export function useVelocityJob(videoId: string, watch = false) {
-  return useQuery({
+  const linked = useLinkedVideo(videoId, watch);
+  const normal = useQuery({
     queryKey: ["velocity-job", videoId],
+    enabled: !linked.access,
     queryFn: async (): Promise<VelocityJob | null> => {
       const { data, error } = await db.from("set_velocity_jobs")
         .select("status,enabled,worker,stage,available_at,server_attempts,error")
@@ -127,13 +136,17 @@ export function useVelocityJob(videoId: string, watch = false) {
       return watch && (!job || job.status === "queued" || job.status === "running") ? 3000 : false;
     },
   });
+  return linked.access
+    ? { ...linked.query, data: linked.query.isError ? undefined : linked.query.data?.job }
+    : normal;
 }
 
 /** The logged set a set video is on (its velocity, reps and load), or null before the set is logged. */
 export function useSetForVideo(setVideoId: string | null | undefined, enabled = true) {
-  return useQuery({
+  const linked = useLinkedVideo(setVideoId ?? undefined);
+  const normal = useQuery({
     queryKey: ["lift-analysis-set", setVideoId],
-    enabled: enabled && !!setVideoId,
+    enabled: enabled && !!setVideoId && !linked.access,
     staleTime: 30_000,
     queryFn: async (): Promise<LoggedSet | null> => {
       const { data: sv, error } = await db
@@ -153,13 +166,26 @@ export function useSetForVideo(setVideoId: string | null | undefined, enabled = 
       return (r as LoggedSet | null) ?? null;
     },
   });
+  return linked.access
+    ? { ...linked.query, data: linked.query.isError ? undefined : linked.query.data?.set }
+    : normal;
 }
 
-type CommitOptions = { lease?: string | null; computeMs?: number; expected?: string | null };
+type CommitOptions = { lease?: string | null; computeMs?: number; expected?: string | null; loggedReps?: number | null };
 export async function saveAnalysis(setVideoId: string, analysis: LiftAnalysis, opts: CommitOptions = {}): Promise<void> {
+  let loggedReps = opts.loggedReps;
+  if (analysis.velocity.accepted && loggedReps === undefined) {
+    const video = await db.from("pl_set_videos").select("result_id").eq("id", setVideoId).maybeSingle();
+    if (video.error) throw video.error;
+    if (video.data?.result_id) {
+      const set = await db.from("pl_row_results").select("actual_reps").eq("id", video.data.result_id).maybeSingle();
+      if (set.error) throw set.error;
+      loggedReps = set.data?.actual_reps;
+    }
+  }
   const { data, error } = await db.rpc("velocity_analysis_commit", {
     _video: setVideoId,
-    _result: analysis,
+    _result: forVelocityWriteback(analysis, loggedReps),
     _lease: opts.lease ?? null, _expected: opts.expected ?? null, _compute_ms: opts.computeMs ?? null,
   });
   if (error) throw error;

@@ -1,17 +1,25 @@
 // Messaging-only delegation for the owner's two verified logins.
 // The personal login reads and answers the staff login's coaching chats
 // through these helpers, never through a peer session or broader RLS.
-export const OWNER_STAFF = "0076110b-cd9c-4459-9ac4-42df8bee5ca5";
-export const OWNER_PERSONAL = "3d502a48-303a-48cd-97d6-fad7ca5cc7e3";
+import { OWNER_STAFF, OWNER_PERSONAL } from "./linked-owner";
+export { OWNER_STAFF, OWNER_PERSONAL } from "./linked-owner";
 
-/** The staff login this caller may act for, or a thrown refusal. Fails closed. */
-export async function linkedStaffFor(context: { supabase: any; userId: string }): Promise<string> {
-  if (context.userId !== OWNER_PERSONAL) throw new Error("Not allowed");
-  // Verifies the admin-managed link, MFA on this session, both logins active,
-  // confirmed, not banned or pending deletion (linked_messaging_preference_peer).
+type LinkedContext = { supabase: any; userId: string };
+
+/** Use a peer only inside the messenger capability, never as the caller's role. */
+export async function linkedMessengerPeer(context: LinkedContext): Promise<string> {
+  const peer = context.userId === OWNER_PERSONAL ? OWNER_STAFF :
+    context.userId === OWNER_STAFF ? OWNER_PERSONAL : null;
+  if (!peer) throw new Error("Not allowed");
   const { data, error } = await context.supabase.rpc("linked_messaging_preference_peer");
-  if (error || data !== OWNER_STAFF) throw new Error("Not allowed");
-  return OWNER_STAFF;
+  if (error || data !== peer) throw new Error("Not allowed");
+  return peer;
+}
+
+/** Work delegation is only from the verified personal account to staff. */
+export async function linkedStaffFor(context: LinkedContext): Promise<string> {
+  if (context.userId !== OWNER_PERSONAL) throw new Error("Not allowed");
+  return linkedMessengerPeer(context);
 }
 
 /** A coaching chat the staff login may answer: a real client, not the personal login's own chat. */
@@ -24,4 +32,30 @@ export async function assertWorkChat(db: any, clientId: string) {
   if (deletionError) throw new Error("Could not verify chat access");
   if (del?.length) throw new Error("This account is pending deletion");
   return data;
+}
+
+export function isLinkedWorkUpload(path: string, clientId: string, actor: string): boolean {
+  const prefix = `${clientId}/linked-${actor}-`;
+  return path.startsWith(prefix) && /^[0-9a-z-]+\.[0-9a-z]{1,12}$/i.test(path.slice(prefix.length));
+}
+
+/** The verified link is also the boundary for push delivery outside a web session. */
+export async function linkedPushPeer(db: any, recipient: string, sender: string | null): Promise<string | null> {
+  const peer = recipient === OWNER_STAFF ? OWNER_PERSONAL : recipient === OWNER_PERSONAL ? OWNER_STAFF : null;
+  if (!peer || peer === sender) return null;
+  const [link, role, deletion, recipientAccount, peerAccount] = await Promise.all([
+    db.from("community_profiles").select("same_person_as").eq("user_id", OWNER_STAFF).maybeSingle(),
+    db.from("user_roles").select("user_id").eq("user_id", OWNER_STAFF).eq("role", "admin").maybeSingle(),
+    db.from("account_deletions").select("id").in("user_id", [recipient, peer]).eq("status", "pending").limit(1),
+    db.auth.admin.getUserById(recipient),
+    db.auth.admin.getUserById(peer),
+  ]);
+  if (link.error || role.error || deletion.error || recipientAccount.error || peerAccount.error ||
+      link.data?.same_person_as !== OWNER_PERSONAL || !role.data || deletion.data?.length) return null;
+  const active = (account: any) =>
+    !!account?.confirmed_at && !account.is_anonymous && !account.deleted_at &&
+    (!account.banned_until || Date.parse(account.banned_until) <= Date.now());
+  if (!active(recipientAccount.data?.user) || !active(peerAccount.data?.user)) return null;
+  const status = await db.rpc("user_is_active", { _user_id: OWNER_PERSONAL });
+  return !status.error && status.data === true ? peer : null;
 }

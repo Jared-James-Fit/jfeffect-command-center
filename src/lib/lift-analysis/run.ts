@@ -52,7 +52,7 @@ export const WORKING_LONG_SIDE = 480;
 /** The long side the plate's size is measured at (the clip's own resolution, up to this). */
 export const MEASURE_LONG_SIDE = 1920;
 /** Never more than this much of a clip (a set, with its setup and rack). */
-export const MAX_ANALYSIS_SECONDS = 75;
+export const MAX_ANALYSIS_SECONDS = 180;
 /** Walking backward, this much of the clip is decoded at a time (a few MB at the working size). */
 const BACK_CHUNK_S = 1.5;
 
@@ -120,6 +120,7 @@ export type RunInput = {
   lift?: GuideLift;
   /** The movement (exercise.ts movementOf): its rep range and what its set speed means. */
   movement?: Movement;
+  expectedReps?: number | null;
   /** Rises the athlete said aren't reps (kept when a read is done again from its keys). */
   exclude?: number[];
   signal?: AbortSignal;
@@ -540,6 +541,8 @@ export async function analyzeVideo(input: RunInput): Promise<RunResult> {
       frame: { w, h },
       dirHint: input.dirHint,
       movement: input.movement,
+      expectedReps: input.expectedReps,
+      clipTruncated: end < duration - 0.15 || start > first + 0.15,
       shake,
       timingUncertain,
       size,

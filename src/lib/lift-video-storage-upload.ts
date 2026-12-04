@@ -38,6 +38,7 @@ export type LiftStorageUploadArgs = {
    * connection or a retry never sends the part that already landed again.
    */
   resume?: boolean;
+  uploadSignature?: string;
 };
 
 /** Bytes a second recent uploads managed (an average), or null before any big enough to tell. */
@@ -86,7 +87,7 @@ export async function uploadLiftFileToStorage(
   const DIRECT_UPLOAD_MAX_BYTES =
     bucket === "message-attachments" && !args.resume ? 40 * 1024 * 1024 : 6 * 1024 * 1024;
   const startedAt = Date.now();
-  if (args.file.size <= DIRECT_UPLOAD_MAX_BYTES && typeof XMLHttpRequest !== "undefined") {
+  if (!args.uploadSignature && args.file.size <= DIRECT_UPLOAD_MAX_BYTES && typeof XMLHttpRequest !== "undefined") {
     await uploadDirectWithRetry({
       bucket,
       path,
@@ -113,6 +114,7 @@ export async function uploadLiftFileToStorage(
       retryDelays: [0, 1000, 3000, 5000, 10_000, 20_000],
       headers: {
         authorization: `Bearer ${token}`,
+        ...(args.uploadSignature ? { "x-signature": args.uploadSignature } : {}),
         "x-upsert": "false",
         apikey: SUPABASE_ANON,
       },
@@ -120,7 +122,7 @@ export async function uploadLiftFileToStorage(
       removeFingerprintOnSuccess: true,
       // resuming: the same file to the same path only (never a stale upload of another file)
       ...(args.resume ? { fingerprint: async (f: File) => `jf-${bucket}/${path}:${f.size}` } : {}),
-      chunkSize: bucket === "message-attachments" ? 12 * 1024 * 1024 : 6 * 1024 * 1024,
+      chunkSize: bucket === "message-attachments" && !args.uploadSignature ? 12 * 1024 * 1024 : 6 * 1024 * 1024,
       metadata: {
         bucketName: bucket,
         objectName: path,

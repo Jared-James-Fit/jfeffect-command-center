@@ -84,7 +84,6 @@ export function DirectChatView({ thread, onBack, staffClientId, senderLabel }: {
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-bold">{name}</div>
           {senderLabel && <div className="truncate text-[11px] text-muted-foreground" title={senderLabel}>{senderLabel}</div>}
-          {thread.linkedStaffId && <div className="truncate text-[11px] text-muted-foreground">Read-only history</div>}
           {!active && (
             <div className="truncate text-[11px] text-muted-foreground">{thread.incoming ? "Message request" : "Request sent"}</div>
           )}
@@ -134,10 +133,10 @@ export function DirectChatView({ thread, onBack, staffClientId, senderLabel }: {
           videoContext="dm"
           groupName={name}
           placeholder={`Message ${name}…`}
-          canPost={!thread.linkedStaffId && !thread.incoming && left !== 0}
+          canPost={!thread.incoming && left !== 0}
           canManage={false}
           staffDirectClientId={active ? staffClientId : undefined}
-          canReact={active && !thread.linkedStaffId}
+          canReact={active}
           textOnly={thread.outgoing}
           hidePresence={!active || !!thread.linkedStaffId}
           linkedStaffId={thread.linkedStaffId}

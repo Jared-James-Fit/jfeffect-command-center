@@ -117,8 +117,8 @@ describe("is it on the set", () => {
       logged: false,
       why: "typed",
     });
-    // one rep either way still logs (as an estimate, on the server); two off says so
-    expect(loggedState(a, { actual_reps: 3, actual_load_kg: 100 }, sv)).toMatchObject({ why: "other" });
+    // A single missing or extra rep is already a partial read.
+    expect(loggedState(a, { actual_reps: 3, actual_load_kg: 100 }, sv)).toMatchObject({ why: "reps" });
     const reps = loggedState(a, { actual_reps: 4, actual_load_kg: 100 }, sv);
     expect(reps).toMatchObject({ logged: false, why: "reps" });
     expect(!reps.logged && reps.text).toContain("2 reps in the video, 4 logged");

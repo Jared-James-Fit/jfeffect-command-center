@@ -792,8 +792,6 @@ export const ESTIMATE_ROM_MM: Record<Movement["kind"], [number, number] | null> 
 export const ESTIMATE_ROM_SPREAD = 0.15;
 /** A gap inside the set no longer than this is a gap, not a lost rep (the reps found must match the reps logged). */
 export const ESTIMATE_MAX_GAP_S = 3;
-/** From this many reps, one rep's speed may be left out of an estimate's mean (estimateSetMean). */
-export const ESTIMATE_LEAVE_OUT_FROM = 4;
 /** Two candidates that both read the set (left and right stacks, a stack and a circle) agree within this. */
 export const ESTIMATE_AGREE = 0.12;
 /** Motion and edge heights further apart than this are blended (geometric mean, half the gap as margin), see estimateRead. */
@@ -854,15 +852,15 @@ function movingStackSeeds(samples: Frame[]): BoxSeed[] {
  * either side): the walk to the bar and back hides no rep, and on a front-on clip it's most of what
  * goes unfollowed. A gap inside the set may run to ESTIMATE_MAX_GAP_S, since plainlyTheSet already
  * holds the reps found to the reps logged (a rep done while the plate was lost would be a rep short).
- * In a set of ESTIMATE_LEAVE_OUT_FROM reps or more, one rep whose speed couldn't be read (the plate
- * hidden mid-press) may be left out of the mean, its absence widening the margin by the other reps'
+ * Every counted rep needs a readable speed before a set estimate is available.
+ * The uncertainty accounts for
  * spread; never two, and never in a shorter set. Every rep must still be found, complete and in range
  * (plainlyTheSet), the scale within TOLERANT's 12 %.
  */
 export function estimateSetMean(
   a: LiftAnalysis,
   movement: Movement = a.movement ?? { kind: "other", metric: "mcv" },
-): (SetSpeed & { repsLeftOut: number }) | null {
+): (SetSpeed) | null {
   const T = SPEED_RULES.TOLERANT;
   const metric = movement.metric;
   if (a.units !== "mm" || !a.calibration.ok || a.fps < SPEED_RULES.minFps) return null;
@@ -890,16 +888,12 @@ export function estimateSetMean(
   if (!mid || roms.some((r) => !Number.isFinite(r) || Math.abs(r - mid) > mid * T.romSpread)) return null;
   const vals = a.reps.map((r) => (metric === "peak" ? r.peak : r.mcv));
   const read = vals.filter((m) => m.v != null && m.tier !== "unavailable");
-  const out = n - read.length;
-  if (out > 0 && (n < ESTIMATE_LEAVE_OUT_FROM || out > 1)) return null;
+  if (read.length !== n) return null;
   const value = read.reduce((sum, m) => sum + (m.v as number), 0) / read.length;
   if (!(value > 0 && value <= 3.5)) return null;
   const scaleRel = Math.hypot(a.calibration.relErr, a.plate.confirmed ? 0 : SPEED_RULES.assumedPlateRel);
   const repU = Math.sqrt(read.reduce((sum, m) => sum + (m.u ?? value * 0.1) ** 2, 0)) / read.length;
-  // a rep left out could have been anywhere in the others' spread
-  const spread = Math.sqrt(read.reduce((sum, m) => sum + ((m.v as number) - value) ** 2, 0) / Math.max(1, read.length - 1));
-  const leftOutU = out ? (spread * out) / n : 0;
-  const uncertainty = Math.hypot(repU, 2 * scaleRel * value, leftOutU);
+  const uncertainty = Math.hypot(repU, 2 * scaleRel * value);
   if (uncertainty / value > T.maxRel) return null;
   const [lo, hi] = MOVEMENT_ROM_MM[movement.kind];
   return {
@@ -908,7 +902,6 @@ export function estimateSetMean(
     tier: "estimated",
     metric,
     plateCheck: roms.every((r) => r >= lo && r <= hi),
-    repsLeftOut: out,
   };
 }
 
@@ -916,8 +909,7 @@ export function estimateSetMean(
  * Whether a read made here is plainly the set (pure): see the header. The
  * logged reps are the identity check (whatever else moves up and down in
  * the picture doesn't do the athlete's set), so they must be logged and match
- * (one short of a set of 4+ when followed cleanly: a recording that started
- * mid-rep), every rep complete, each one's range one the movement travels and
+ * every rep complete, each one's range one the movement travels and
  * about the same as the others.
  */
 export function plainlyTheSet(a: LiftAnalysis, movement: Movement, expectedReps: number | null | undefined): string[] {
@@ -930,12 +922,7 @@ export function plainlyTheSet(a: LiftAnalysis, movement: Movement, expectedReps:
   if (!a.reps.length) why.push("no_reps");
   if (complete !== a.reps.length) why.push("rep_incomplete");
   if (expectedReps == null || !(expectedReps > 0)) why.push("reps_not_logged");
-  else if (complete !== expectedReps) {
-    // one rep short of a set of 4+, followed cleanly through the clip, is a recording that started
-    // or ended mid-rep (the server's own rule logs within one); anything else isn't this set
-    const oneShort = expectedReps >= 4 && complete === expectedReps - 1 && a.quality.tracked >= 0.95;
-    if (!oneShort) why.push("reps_differ");
-  }
+  else if (complete !== expectedReps) why.push("reps_differ");
   const range = ESTIMATE_ROM_MM[movement.kind];
   const roms = a.reps.map((r) => r.top - r.bottom);
   if (!range) why.push("movement_unknown");
@@ -1058,6 +1045,7 @@ export function estimateRead(frames: Frame[], opts: EstimateOptions): EstimateRe
       size,
       keepRaw: !offsets,
       movement: opts.movement,
+      expectedReps: opts.expectedReps,
       keys: [{ t: seed.t, x: seed.x, y: seed.y, a: seed.hw, b: seed.hh, source: "auto" }],
     });
     if (offsets) {
@@ -1121,7 +1109,6 @@ export function estimateRead(frames: Frame[], opts: EstimateOptions): EstimateRe
         }
       : {}),
   };
-  if (s?.repsLeftOut && !a.quality.notes.includes("rep_left_out")) a.quality.notes.push("rep_left_out");
   if (!a.quality.notes.includes("estimated_track")) a.quality.notes.push("estimated_track");
   return { ok: true, analysis: a, tried };
 }

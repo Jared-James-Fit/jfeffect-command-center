@@ -7,13 +7,14 @@
 import { createReadStream, existsSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join, resolve, sep } from "node:path";
+import type { ClipInfo } from "../../src/lib/lift-analysis/run";
 import type { LiftAnalysis } from "../../src/lib/lift-analysis/analyze";
 import type { Movement, GuideLift } from "../../src/lib/lift-analysis/exercise";
 import type { PackedPose } from "../../src/lib/lift-analysis/pose/pose-pack";
 
 export type BrowserRead =
-  | { ok: true; analysis: LiftAnalysis }
-  | { ok: false; why: string; analysis?: undefined };
+  | { ok: true; analysis: LiftAnalysis; clip?: ClipInfo }
+  | { ok: false; why: string; analysis?: undefined; clip?: ClipInfo };
 
 export type BodyRead =
   | {
@@ -31,7 +32,7 @@ export type BodyRead =
 export type BrowserReader = {
   analyze: (
     file: string,
-    opts: { dirHint?: "lower_first" | "lift_first"; lift: GuideLift; movement: Movement },
+    opts: { dirHint?: "lower_first" | "lift_first"; lift: GuideLift; movement: Movement; expectedReps?: number | null },
   ) => Promise<BrowserRead>;
   /** The athlete's body over a window of the clip (the app's own runPose), packed for storage. */
   readBody: (
@@ -175,14 +176,15 @@ export async function startBrowser(): Promise<BrowserReader> {
               dirHint: opts.dirHint,
               lift: opts.lift,
               movement: opts.movement,
+              expectedReps: opts.expectedReps,
               seed: { kind: "auto" },
             },
           ],
         );
         const out = (await withTimeout(run, PAGE_TIMEOUT_MS)) as { res: any };
         const res = out.res;
-        if (res?.ok) return { ok: true, analysis: res.analysis as LiftAnalysis };
-        return { ok: false, why: String(res?.why ?? "no_plate") };
+        if (res?.ok) return { ok: true, analysis: res.analysis as LiftAnalysis, clip: res.clip ?? undefined };
+        return { ok: false, why: String(res?.why ?? "no_plate"), clip: res?.clip ?? undefined };
       } catch (e: any) {
         return { ok: false, why: String(e?.message ?? e) === "timeout" ? "timeout" : "unreadable" };
       } finally {

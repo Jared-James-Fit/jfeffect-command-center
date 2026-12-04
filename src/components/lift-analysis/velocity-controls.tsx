@@ -1,3 +1,6 @@
+import { useServerFn } from "@tanstack/react-start";
+import { useLinkedVideo } from "@/lib/lift-analysis/linked-video";
+import { changeLinkedVideo, readLinkedVideoHistory } from "@/lib/lift-analysis/linked-video.functions";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -28,16 +31,35 @@ export function VelocityControls({ videoId, analysis, exerciseName, onCalibrate 
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const job=useVelocityJob(videoId);
-  const history=useQuery({ queryKey:["velocity-history",videoId],enabled:historyOpen,queryFn:async()=>{ const r=await db.from("set_velocity_history").select("id,happened_at,operation,reason,after_value").eq("subject_id",videoId).eq("subject_kind","analysis").order("happened_at",{ascending:false}).limit(30); if(r.error) throw r.error; return r.data as any[]; } });
-  const meta=useQuery({queryKey:["velocity-control-meta",videoId],queryFn:async()=>{
+  const linked = useLinkedVideo(videoId);
+  const linkedChange = useServerFn(changeLinkedVideo);
+  const linkedHistory = useServerFn(readLinkedVideoHistory);
+  const history=useQuery({ queryKey:["velocity-history",videoId,linked.access?.messageId],enabled:historyOpen,queryFn:async()=>{ if (linked.access) return linkedHistory({ data: linked.access }); const r=await db.from("set_velocity_history").select("id,happened_at,operation,reason,after_value").eq("subject_id",videoId).eq("subject_kind","analysis").order("happened_at",{ascending:false}).limit(30); if(r.error) throw r.error; return r.data as any[]; } });
+  const meta=useQuery({queryKey:["velocity-control-meta",videoId],enabled:!linked.access,queryFn:async()=>{
     const a=await db.from("pl_set_video_analyses").select("excluded").eq("set_video_id",videoId).maybeSingle(); if(a.error)throw a.error;
     const v=await db.from("pl_set_videos").select("result_id").eq("id",videoId).maybeSingle(); if(v.error)throw v.error;
     const row=v.data?.result_id ? await db.from("pl_row_results").select("velocity_excluded,velocity_selected_video_id").eq("id",v.data.result_id).maybeSingle():null; if(row?.error)throw row.error;
     return {excluded:a.data?.excluded??false,set:row?.data};
   }});
+  const metadata = linked.access
+    ? { excluded: linked.query.data?.analysis?.excluded, set: linked.query.data?.set }
+    : meta.data;
   const run=async(name:string,args:Record<string,unknown>)=>{
     if(busy)return; setBusy(true);setError("");
-    try {const r=await db.rpc(name,args);if(r.error)throw r.error;announceChanged(videoId);await qc.invalidateQueries({queryKey:["velocity-job"]});await qc.invalidateQueries({queryKey:["velocity-control-meta"]});await qc.invalidateQueries({queryKey:["velocity-history"]});setEdit(false);}
+    try {
+      if (linked.access) {
+        const action = name === "velocity_job_retry"
+          ? args._enabled === false ? "disable" : "retry"
+          : args._action as "include" | "exclude" | "include_set" | "exclude_set" | "edit" | "select" | "restore";
+        await linkedChange({ data: { ...linked.access, action,
+          value: args._value as number | undefined, reason: args._reason as string | undefined,
+          history: args._history as string | undefined } });
+        await linked.query.refetch();
+      } else {
+        const r = await db.rpc(name, args);
+        if (r.error) throw r.error;
+      }
+      announceChanged(videoId);await qc.invalidateQueries({queryKey:["velocity-job"]});await qc.invalidateQueries({queryKey:["velocity-control-meta"]});await qc.invalidateQueries({queryKey:["velocity-history"]});setEdit(false);}
     catch(e){setError(e instanceof Error?e.message:"This change could not be saved.");} finally{setBusy(false);}
   };
   const control=(action:string,more:Record<string,unknown>={})=>run("velocity_control",{_video:videoId,_action:action,...more});
@@ -52,10 +74,10 @@ export function VelocityControls({ videoId, analysis, exerciseName, onCalibrate 
       <Button size="sm" variant="outline" disabled={busy} onClick={onCalibrate}>Set plate diameter</Button>
       <Button size="sm" variant="ghost" disabled={busy} onClick={()=>void run("velocity_job_retry",{_video:videoId,_enabled:!job.data?.enabled})}>{job.data?.enabled?"Turn off auto read":"Enable auto read"}</Button>
       {(job.data?.status==="failed"||job.data?.status==="needs_review") && <Button size="sm" variant="outline" disabled={busy} onClick={()=>void run("velocity_job_retry",{_video:videoId,_enabled:true})}>Read again automatically</Button>}
-      <Button size="sm" variant="ghost" disabled={busy||!analysis} onClick={()=>void control(meta.data?.excluded?"include":"exclude",{_reason:meta.data?.excluded?"Included after review":"Flagged inaccurate"})}>{meta.data?.excluded?"Use this read again":"Flag as inaccurate"}</Button>
+      <Button size="sm" variant="ghost" disabled={busy||!analysis} onClick={()=>void control(metadata?.excluded?"include":"exclude",{_reason:metadata?.excluded?"Included after review":"Flagged inaccurate"})}>{metadata?.excluded?"Use this read again":"Flag as inaccurate"}</Button>
       <Button size="sm" variant="ghost" disabled={busy} onClick={()=>setEdit(!edit)}>Edit set speed</Button>
-      <Button size="sm" variant="ghost" disabled={busy||!analysis} onClick={()=>void control("select")}>{meta.data?.set?.velocity_selected_video_id===videoId?"Selected clip":"Use this clip for the set"}</Button>
-      <Button size="sm" variant="ghost" disabled={busy} onClick={()=>void control(meta.data?.set?.velocity_excluded?"include_set":"exclude_set")}>{meta.data?.set?.velocity_excluded?"Put the set back in speed analytics":"Leave the set out of speed analytics"}</Button>
+      <Button size="sm" variant="ghost" disabled={busy||!analysis} onClick={()=>void control("select")}>{metadata?.set?.velocity_selected_video_id===videoId?"Selected clip":"Use this clip for the set"}</Button>
+      <Button size="sm" variant="ghost" disabled={busy} onClick={()=>void control(metadata?.set?.velocity_excluded?"include_set":"exclude_set")}>{metadata?.set?.velocity_excluded?"Put the set back in speed analytics":"Leave the set out of speed analytics"}</Button>
       <Button size="sm" variant="ghost" onClick={()=>setHistoryOpen(!historyOpen)}>Revision history</Button>
     </div>
     {edit && <div className="space-y-2"><Input value={value} onChange={e=>setValue(e.target.value)} inputMode="decimal" placeholder="Speed in m/s" aria-label="Corrected set speed"/><Input value={reason} onChange={e=>setReason(e.target.value)} placeholder="Why it changed" aria-label="Velocity correction reason"/><Button size="sm" variant="outline" disabled={busy||!reason.trim()||!(Number(value)>0&&Number(value)<=3.5)} onClick={()=>void control("edit",{_value:Number(value),_reason:reason})}>Save correction</Button></div>}

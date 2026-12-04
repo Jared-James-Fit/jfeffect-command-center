@@ -19,6 +19,7 @@ const BUCKETS = ["community-media", "message-attachments", "progress-media", "fo
 const Input = z.object({
   bucket: z.enum(BUCKETS),
   path: z.string().min(3).max(512),
+  linkedWorkClientId: z.string().uuid().optional(),
   context: z.enum(Object.keys(VIDEO_LIMITS) as [VideoContext, ...VideoContext[]]),
   /** What the phone did, for diagnosing real devices (never shown to anyone). */
   client: z
@@ -53,7 +54,14 @@ export const verifyVideoUploadFn = createServerFn({ method: "POST" })
     const { data: obj, error: objErr } = await db.rpc("media_video_object", { _bucket: data.bucket, _path: data.path });
     if (objErr) throw new Error("Couldn't check that video. Try again.");
     if (!obj) throw new Error("That upload didn't finish. Try again.");
-    if (obj.owner !== userId) throw new Error("You can only post videos you uploaded.");
+    if (data.linkedWorkClientId) {
+      const { assertWorkChat, isLinkedWorkUpload, linkedStaffFor } = await import("./linked-inbox.server");
+      await linkedStaffFor(context);
+      await assertWorkChat(db, data.linkedWorkClientId);
+      if (data.bucket !== "message-attachments" || data.context !== "coach" ||
+          !isLinkedWorkUpload(data.path, data.linkedWorkClientId, userId))
+        throw new Error("You can only check videos uploaded in this conversation.");
+    } else if (obj.owner !== userId) throw new Error("You can only post videos you uploaded.");
 
     const { data: signed, error: signErr } = await supabaseAdmin.storage.from(data.bucket).createSignedUrl(data.path, 300);
     if (signErr || !signed?.signedUrl) throw new Error("Couldn't check that video. Try again.");

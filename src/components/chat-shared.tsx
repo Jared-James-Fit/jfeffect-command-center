@@ -256,6 +256,7 @@ export async function uploadChatAttachment(
   onProgress?: (pct: number) => void,
   signal?: AbortSignal,
   videoContext: VideoContext = "dm",
+  linked?: { uploader: typeof uploadLiftFileToStorage; userId: string },
 ): Promise<SharedAttachment> {
   onProgress?.(1);
   let uploadFile = file;
@@ -281,14 +282,19 @@ export async function uploadChatAttachment(
   if (signal?.aborted) throw new Error("Upload cancelled.");
 
   const isVideo = fileToAttachmentType(file) === "video";
-  const stem = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const extOf = (f: File) => (f.name.includes(".") ? f.name.split(".").pop() : "");
+  const stem = linked
+    ? `${folder}/linked-${linked.userId}-${crypto.randomUUID()}`
+    : `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const extOf = (f: File) => {
+    const ext = f.name.includes(".") ? f.name.split(".").pop() : "";
+    return linked && !/^[0-9a-z]{1,12}$/i.test(ext ?? "") ? "bin" : ext;
+  };
   const pathFor = (f: File) => {
     const ext = extOf(f);
     return `${stem}${ext ? "." + ext : ""}`;
   };
   const put = (f: File, path: string, progress?: (pct: number) => void, sig?: AbortSignal) =>
-    uploadLiftFileToStorage({ file: f, userId: folder, bucket: "message-attachments", path, onProgress: progress, signal: sig });
+    (linked?.uploader ?? uploadLiftFileToStorage)({ file: f, userId: folder, bucket: "message-attachments", path, onProgress: progress, signal: sig });
 
   if (!isVideo) {
     onProgress?.(3);
@@ -302,7 +308,7 @@ export async function uploadChatAttachment(
       size: uploadFile.size,
       mime: uploadFile.type || file.type,
     };
-    if (att.type === "image" && typeof URL !== "undefined") {
+    if (!linked && att.type === "image" && typeof URL !== "undefined") {
       // The sender sees their picture without waiting for a signed URL.
       chatUrlCache.seed(path, URL.createObjectURL(uploadFile));
     }
@@ -325,14 +331,14 @@ export async function uploadChatAttachment(
     try {
       await put(new File([poster.blob], "poster.jpg", { type: "image/jpeg" }), thumbPath, undefined, signal);
       // The sender's own bubble shows it instantly, no signing round trip.
-      chatUrlCache.seed(thumbPath, URL.createObjectURL(poster.blob));
+      if (!linked) chatUrlCache.seed(thumbPath, URL.createObjectURL(poster.blob));
       return poster;
     } catch {
       return null; // no poster: the bubble falls back to loading the video frame
     }
   });
 
-  const send = createVideoSend({ file, info: picked.info, canEncode: picked.canEncode, trim: picked.trim, context: picked.context, bucket: "message-attachments", userId: folder, stem });
+  const send = createVideoSend({ file, info: picked.info, canEncode: picked.canEncode, trim: picked.trim, context: picked.context, bucket: "message-attachments", userId: folder, stem, upload: linked?.uploader, linkedWorkClientId: linked ? folder : undefined });
   let sent;
   try {
     sent = await send.run((pct) => onProgress?.(Math.max(2, Math.min(99, pct))), signal);

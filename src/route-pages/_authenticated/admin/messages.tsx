@@ -50,6 +50,8 @@ import { TallSheet } from "@/components/crew-chat";
 import { SquarePen } from "lucide-react";
 import { useAccountDirectory } from "@/components/members/members-directory";
 import { canMessageAccount } from "@/lib/accounts/account-directory";
+import { changeLinkedDirect, listLinkedDirect } from "@/lib/linked-direct.functions";
+import { useLinkedMessageInboxes } from "@/lib/message-inboxes";
 import { directThreadsKey, isUnread as directUnread, previewLine, useDirectThreads, type DirectThread } from "@/lib/direct-chats";
 import { CreateGroupDialog } from "@/components/create-group-dialog";
 import { MessageInboxTabs } from "@/components/messages/inbox-tabs";
@@ -348,10 +350,23 @@ export function MessagesInbox({
   const recipient = canCompose && recipientId ? unlinked.find((r) => r.user_id === recipientId) : undefined;
   // Staff see only direct chats they personally participate in, not other members’ private conversations.
   const personalQ = useDirectThreads((role === "admin" || role === "coach") && !clientPov.isImpersonating);
-  const personalThreads = useMemo(() => (personalQ.data ?? []).map((t) => {
+  const linkedEnabled = useLinkedMessageInboxes(user?.id, canCompose);
+  const listLinked = useServerFn(listLinkedDirect);
+  const updateLinkedDirect = useServerFn(changeLinkedDirect);
+  const linkedQ = useQuery({
+    queryKey: ["messages-linked-direct", user?.id],
+    enabled: linkedEnabled,
+    queryFn: () => listLinked(),
+    refetchInterval: 15_000,
+  });
+  const personalThreads = useMemo(() => {
+    const own = personalQ.data ?? [];
+    const linked = linkedEnabled && !linkedQ.isError ? linkedQ.data ?? [] : [];
+    return [...own, ...linked.filter((candidate) => !own.some((thread) => thread.group_id === candidate.group_id))].map((t) => {
     const c = clients.find((row) => row.user_id === t.other?.user_id);
     return c?.full_name ? { ...t, other: { ...t.other, name: c.full_name } } : t;
-  }), [personalQ.data, clients]);
+    });
+  }, [personalQ.data, clients, linkedEnabled, linkedQ.isError, linkedQ.data]);
   const directsByLogin = useMemo(() => {
     const byLogin = new Map<string, DirectThread>();
     for (const thread of personalThreads) {
@@ -1158,7 +1173,10 @@ export function MessagesInbox({
         if (openDirect?.group_id === key || groupId === key) clearSelection();
       } else if (action === "read" && user?.id) {
         if (isMarkedUnread(prefs, key)) await savePref(key, { unread_at: null });
-        await markGroupRead(key, user.id);
+        if (personalThreads.some((thread) => thread.group_id === key && thread.linkedStaffId)) {
+          await updateLinkedDirect({ data: { groupId: key, change: { action: "read" } } });
+          await linkedQ.refetch();
+        } else await markGroupRead(key, user.id);
         void qc.invalidateQueries({ queryKey: directThreadsKey });
         void qc.invalidateQueries({ queryKey: ["group-memberships"] });
       }
@@ -1615,8 +1633,8 @@ export function MessagesInbox({
         ) : recipientId && canCompose && accountsQ.isError ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 p-5"><p>Could not load this account.</p><Button onClick={() => accountsQ.refetch()}>Retry</Button><Button variant="ghost" onClick={clearSelection}>Back</Button></div>
         ) : directId || selectedIsMember || recipientId ? (
-          personalQ.isError ? <div className="flex flex-1 flex-col items-center justify-center gap-3 p-5"><p>Could not load your direct chats.</p><Button onClick={() => personalQ.refetch()}>Retry</Button><Button variant="ghost" onClick={clearSelection}>Back</Button></div>
-          : (recipientId && canCompose && accountsQ.isPending) || (personalQ.isEnabled && !personalQ.isSuccess) ? <ListSkeleton rows={5} className="p-4" label="Loading conversation" />
+          (personalQ.isError || linkedQ.isError) ? <div className="flex flex-1 flex-col items-center justify-center gap-3 p-5"><p>Could not load your direct chats.</p><Button onClick={() => { void personalQ.refetch(); if (linkedEnabled) void linkedQ.refetch(); }}>Retry</Button><Button variant="ghost" onClick={clearSelection}>Back</Button></div>
+          : (recipientId && canCompose && accountsQ.isPending) || ((personalQ.isEnabled && !personalQ.isSuccess) || (linkedQ.isEnabled && linkedQ.isPending)) ? <ListSkeleton rows={5} className="p-4" label="Loading conversation" />
           : recipient?.user_id ? <NewRequestView key={recipient.user_id} adminRecipient senderLabel={senderLabel} to={{ user_id: recipient.user_id, name: recipient.name, avatar_url: recipient.avatar_url, is_coach: false }} onBack={clearSelection} onSent={openSentDirect} />
           : !directId && selected?.user_id ? <NewRequestView key={selected.id} staffClientId={selected.id} senderLabel={senderLabel} to={{ user_id: selected.user_id, name: selected.full_name ?? "Member", avatar_url: selected.profile_picture_url ?? null, is_coach: false }} onBack={clearSelection} onSent={openSentDirect} />
           : <div className="flex flex-1 flex-col items-center justify-center gap-3 p-5"><p>This conversation is unavailable.</p><Button variant="ghost" onClick={clearSelection}>Back</Button></div>

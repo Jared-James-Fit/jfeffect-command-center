@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { linkedMessengerPeer } from "@/lib/linked-inbox.server";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { buildNotificationPayload, coachLabel, firstName, notificationDeepLink, safeDisplayName, type AttachmentLike } from "@/lib/push/notification-payload";
 
@@ -46,7 +47,12 @@ export const notifyNewGroupMessage = createServerFn({ method: "POST" })
       .select("id, group_id, sender_id, sender_role, body, attachments, deleted_at")
       .eq("id", data.messageId).maybeSingle();
     if (!msg || msg.deleted_at) return { skipped: "no_msg_or_deleted" };
-    if (msg.sender_id !== userId) return { skipped: "not_sender" };
+    if (msg.sender_id !== userId) {
+      const linked = await linkedMessengerPeer(context).catch(() => null);
+      if (!linked || linked !== msg.sender_id) return { skipped: "not_sender" };
+      const { data: allowed } = await supabaseAdmin.rpc("chat_can_see", { _group_id: msg.group_id, _uid: linked });
+      if (allowed !== true) return { skipped: "not_sender" };
+    }
 
     const [{ data: group }, { data: allMembers }, { data: mutedRows }] = await Promise.all([
       (supabaseAdmin.from("chat_groups") as any).select("id, name, kind, direct_status, requested_by").eq("id", msg.group_id).maybeSingle(),
@@ -57,8 +63,10 @@ export const notifyNewGroupMessage = createServerFn({ method: "POST" })
     const muted = new Set(((mutedRows ?? []) as any[]).map((r) => r.user_id));
     const members = ((allMembers ?? []) as any[]).filter((m) => !muted.has(m.user_id));
     if (members.length === 0) return { skipped: "no_members" };
+    if (msg.sender_id !== userId && ((group as any)?.kind !== "direct" || (group as any)?.direct_status !== "active"))
+      return { skipped: "not_sender" };
     if ((group as any)?.kind === "direct") {
-      return notifyDirect(supabaseAdmin, sendWebPushToUser, msg as any, group as any, members as any[], userId);
+      return notifyDirect(supabaseAdmin, sendWebPushToUser, msg as any, group as any, members as any[], msg.sender_id ?? userId);
     }
     if ((group as any)?.kind === "crew") {
       return notifyCrew(supabaseAdmin, sendWebPushToUser, msg as any, group as any, members as any[], userId);

@@ -335,6 +335,7 @@ export async function listMessages(
     .eq("client_id", clientId)
     .in("delivery_status", ["sent", "sending"])
     .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
     .limit(limit);
   if (!opts.includeInternal) q = q.eq("is_internal_note", false);
   const { data, error } = await q;
@@ -351,16 +352,19 @@ export async function listOlderMessages(
   clientId: string,
   beforeCreatedAt: string,
   limit: number = 50,
-  opts: { includeInternal?: boolean } = {},
+  opts: { includeInternal?: boolean; beforeId?: string } = {},
 ) {
   let q = db
     .from("messages")
     .select("*")
     .eq("client_id", clientId)
     .in("delivery_status", ["sent", "sending"])
-    .lt("created_at", beforeCreatedAt)
     .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
     .limit(limit);
+  q = opts.beforeId
+    ? q.or(`created_at.lt.${beforeCreatedAt},and(created_at.eq.${beforeCreatedAt},id.lt.${opts.beforeId})`)
+    : q.lt("created_at", beforeCreatedAt);
   if (!opts.includeInternal) q = q.eq("is_internal_note", false);
   const { data, error } = await q;
   if (error) throw error;
@@ -388,6 +392,7 @@ export async function listMessagesBetween(
     .gte("created_at", fromCreatedAt)
     .lt("created_at", beforeCreatedAt)
     .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
     .limit(opts.limit ?? 400);
   if (!opts.includeInternal) q = q.eq("is_internal_note", false);
   const { data, error } = await q;

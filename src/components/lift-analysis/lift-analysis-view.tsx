@@ -90,6 +90,10 @@ import { useRunningAnalysis } from "@/lib/lift-analysis/store";
 import { oneRing } from "@/lib/lift-analysis/suggestions";
 import { rereadPlan } from "@/lib/lift-analysis/reread";
 import { queueLiftAnalysis, queueLiftReread } from "@/lib/lift-analysis/auto";
+import { useServerFn } from "@tanstack/react-start";
+import { useLinkedVideoAccess } from "@/lib/lift-analysis/linked-video";
+import { changeLinkedVideo, saveLinkedVideoAnalysis } from "@/lib/lift-analysis/linked-video.functions";
+import { announceChanged } from "@/lib/lift-analysis/store";
 import { ENGINE_VERSION } from "@/lib/lift-analysis/analyze";
 import { canEditReps, readWithout, toggleRep } from "@/lib/lift-analysis/reps-edit";
 import { cn } from "@/lib/utils";
@@ -177,6 +181,17 @@ function Body({
   // tried by itself after it was sent: the bar needs confirming (with where it thinks it is), or it couldn't be read
   const notRead = stored && !saved ? stored : null;
   const { data: loggedSet } = useSetForVideo(setVideoId);
+  const linked = useLinkedVideoAccess();
+  const linkedSave = useServerFn(saveLinkedVideoAnalysis);
+  const linkedChange = useServerFn(changeLinkedVideo);
+  const saveRead = async (result: LiftAnalysis) => {
+    if (!linked) {
+      await saveAnalysis(setVideoId, result, { expected: stored?.updated_at ?? null, loggedReps: loggedSet?.actual_reps });
+      return;
+    }
+    await linkedSave({ data: { ...linked, result, expected: stored?.updated_at ?? null } });
+    announceChanged(setVideoId);
+  };
   const autoRun = useRunningAnalysis(setVideoId);
   const [fresh, setFresh] = useState<LiftAnalysis | null>(null);
   const [step, setStep] = useState<Step>("idle");
@@ -253,6 +268,7 @@ function Body({
       dirHint,
       lift,
       movement: movementOf(exerciseName),
+      expectedReps: loggedSet?.actual_reps,
       signal: c.signal,
       onProgress: setProgress,
     });
@@ -260,7 +276,7 @@ function Body({
     setProgress(null);
     if (res.ok) {
       try {
-        await saveAnalysis(setVideoId, res.analysis, { expected: stored?.updated_at ?? null });
+        await saveRead(res.analysis);
         setFresh(res.analysis);
         setStep("results");
       } catch (e) {
@@ -343,6 +359,7 @@ function Body({
       plate: plateFor(diameter),
       dirHint,
       movement: movementOf(exerciseName),
+      expectedReps: loggedSet?.actual_reps,
       // read again from the same keys: what the athlete took out of the reps stays out
       exclude: seed.kind === "keys" ? analysis?.exclude : undefined,
       signal: c.signal,
@@ -352,7 +369,7 @@ function Body({
     setProgress(null);
     if (res.ok) {
       try {
-        await saveAnalysis(setVideoId, res.analysis, { expected: stored?.updated_at ?? null });
+        await saveRead(res.analysis);
         setFresh(res.analysis);
         setCorrections([]);
         setStep("results");
@@ -412,7 +429,8 @@ function Body({
     started.current = true;
     // Older eligible videos can predate the upload trigger. Claim creates the
     // missing job idempotently and shares the same lease as current uploads.
-    queueLiftAnalysis({ setVideoId, file: src, exerciseName });
+    if (linked) void detect();
+    else queueLiftAnalysis({ setVideoId, file: src, exerciseName });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     startOnOpen,
@@ -429,7 +447,7 @@ function Body({
   // a read an older engine refused or left partial: read again by this one in the background, the
   // old results on screen meanwhile (reread.ts; the new read replaces it only when it stands up)
   useEffect(() => {
-    if (!src || !saved) return;
+    if (!src || !saved || linked) return;
     const plan = rereadPlan(saved as Parameters<typeof rereadPlan>[0], ENGINE_VERSION);
     if (plan) queueLiftReread({ setVideoId, file: src, exerciseName, plan });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -516,7 +534,7 @@ function Body({
       return;
     }
     try {
-      await saveAnalysis(setVideoId, result, { expected: stored?.updated_at ?? null });
+      await saveRead(result);
       setFresh(result);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Couldn't save the calibration.");
@@ -529,7 +547,7 @@ function Body({
     const next = toggleRep(analysis, conStart, out);
     if (!next) return;
     try {
-      await saveAnalysis(setVideoId, next, { expected: stored?.updated_at ?? null });
+      await saveRead(next);
       setFresh(next);
       setSelected(null);
       toast.success(out ? "Taken out of the reps" : "Put back");
@@ -547,7 +565,12 @@ function Body({
 
   const remove = async () => {
     try {
-      await deleteAnalysis(setVideoId);
+      if (linked) {
+        await linkedChange({ data: { ...linked, action: "exclude", reason: "Removed from use" } });
+        announceChanged(setVideoId);
+      } else {
+        await deleteAnalysis(setVideoId);
+      }
       setFresh(null);
       toast.success("Analysis removed");
       onOpenChange(false);
@@ -653,6 +676,9 @@ function Body({
                 onSelect={() => void detect(true)}
               >
                 <RotateCcw className="h-4 w-4" /> Choose bar manually
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={jobActive || !src} className="h-11 gap-2" onSelect={() => analysis ? readAgain() : void detect()}>
+                <RotateCcw className="h-4 w-4" /> Analyze again
               </DropdownMenuItem>
               <DropdownMenuItem className="h-11 gap-2" onSelect={() => setOptionsOpen(true)}>
                 Set options and history
@@ -1157,7 +1183,10 @@ function Results({
   onReadAgain: () => void;
 }) {
   const calibrated = a.units === "mm";
-  const headline = a.set.meanMcv;
+  const mismatched = !!loggedSet?.actual_reps && a.set.completeReps !== loggedSet.actual_reps;
+  const partial = mismatched || a.quality.notes.some((note) =>
+    note === "rep_left_out" || note === "clip_truncated" || note === "rep_count_mismatch");
+  const headline = partial ? { ...a.set.meanMcv, tier: "unavailable" as const } : a.set.meanMcv;
   const repIdx =
     selected ??
     Math.max(
@@ -1165,6 +1194,10 @@ function Results({
       a.reps.findIndex((r) => r.mcv.v === a.set.bestMcv.v),
     );
   const rep = a.reps[repIdx];
+  const measuredReps = a.reps.filter((item) => item.complete && item.mcv.v != null);
+  const ranked = [...measuredReps].sort((left, right) => left.mcv.v! - right.mcv.v!);
+  const slowest = ranked[0];
+  const fastest = ranked.at(-1);
   const notes = shownNotes(a);
   const incomplete = a.reps.filter((r) => !r.complete).length;
   // an older read (before set velocities were logged) has no verdict: nothing said
@@ -1191,7 +1224,7 @@ function Results({
     <div className="space-y-4" data-lift-analysis-results>
       {/* the set at a glance */}
       <section>
-        {a.velocity?.accepted && a.velocity.value != null ? (
+        {!partial && a.velocity?.accepted && a.velocity.value != null ? (
           <SetAverage analysis={a} setVideoId={setVideoId} loggedSet={loggedSet} fresh={fresh} />
         ) : calibrated && headline.tier !== "unavailable" ? (
           <>
@@ -1216,7 +1249,9 @@ function Results({
             <div className="text-2xl font-semibold" data-headline-speed>
               —
             </div>
-            {a.quality.notes.includes("timing_uncertain") ? (
+            {partial ? (
+              <p className="text-xs text-muted-foreground">Partial set · full-set speed unavailable</p>
+            ) : a.quality.notes.includes("timing_uncertain") ? (
               <p className="text-xs text-muted-foreground">{whyWords("timing_uncertain")}</p>
             ) : a.quality.notes.includes("camera_moved") ? (
               <p className="text-xs text-muted-foreground">{noteWords("camera_moved").tip}</p>
@@ -1242,9 +1277,9 @@ function Results({
           />
           <Stat
             label="Velocity loss"
-            value={a.set.reps > 1 ? percent(a.set.velocityLoss) : "—"}
+            value={!partial && a.set.reps > 1 ? percent(a.set.velocityLoss) : "—"}
             sub={
-              a.set.reps > 1
+              partial ? "requires a full-set read" : a.set.reps > 1
                 ? a.set.velocityLoss.tier === "unavailable"
                   ? whyWords(a.set.velocityLoss.why)
                   : "fastest rep to last"
@@ -1316,7 +1351,13 @@ function Results({
             onSelect={(i) => onSelect(selected === i ? null : i)}
           />
         )}
-        {a.velocity?.uncertainty != null && (
+        {fastest && slowest && fastest.mcv.v !== slowest.mcv.v && ranked.length === a.reps.length && !partial && (
+          <div className="grid grid-cols-2 gap-3">
+            <Stat label={`Fastest · rep ${fastest.n}`} value={speed(fastest.mcv)} />
+            <Stat label={`Slowest · rep ${slowest.n}`} value={speed(slowest.mcv)} />
+          </div>
+        )}
+        {!partial && a.velocity?.accepted && a.velocity.uncertainty != null && (
           <p className="text-xs text-muted-foreground">
             Set speed uncertainty ±{a.velocity.uncertainty.toFixed(2)} m/s
           </p>

@@ -60,16 +60,12 @@ describe("estimateSetMean", () => {
     expect(s).not.toBeNull();
     expect(s.value).toBeCloseTo(0.482, 3);
     expect(s.tier).toBe("estimated");
-    expect(s.repsLeftOut).toBe(0);
   });
 
-  it("leaves one hidden rep out of a set of 4+, with a wider margin", () => {
-    const all = estimateSetMean(analysis([0.52, 0.5, 0.52, 0.47, 0.42, 0.46]), squat)!;
-    const one = estimateSetMean(analysis([0.52, 0.5, 0.52, null, 0.42, 0.46]), squat)!;
-    expect(one.repsLeftOut).toBe(1);
-    expect(one.value).toBeCloseTo((0.52 + 0.5 + 0.52 + 0.42 + 0.46) / 5, 3);
-    expect(one.uncertainty).toBeGreaterThan(all.uncertainty * 0.99);
-    expect(plainlyTheSet(analysis([0.52, 0.5, 0.52, null, 0.42, 0.46]), squat, 6)).toEqual([]);
+  it("withholds the full-set estimate when one rep could not be measured", () => {
+    const partial = analysis([0.52, 0.5, 0.52, null, 0.42, 0.46]);
+    expect(estimateSetMean(partial, squat)).toBeNull();
+    expect(plainlyTheSet(partial, squat, 6)).not.toEqual([]);
   });
 
   it("never leaves out two reps, or one from a short set", () => {

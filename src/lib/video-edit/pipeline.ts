@@ -31,6 +31,8 @@ export type VideoSendOptions = {
   userId: string;
   /** The path without its extension (the extension follows what's sent). */
   stem: string;
+  upload?: typeof uploadLiftFileToStorage;
+  linkedWorkClientId?: string;
   /** Posted with no sound: the audio track is left out. */
   muted?: boolean;
   /** A filter baked into the picture (media-grade.ts): always a re-encode. */
@@ -103,7 +105,7 @@ export function createVideoSend(o: VideoSendOptions) {
       const path = `${o.stem}.${extOf(out)}`;
       const started = Date.now();
       const put = () =>
-        uploadLiftFileToStorage({
+        (o.upload ?? uploadLiftFileToStorage)({
           file: out,
           userId: o.userId,
           bucket: o.bucket,
@@ -132,6 +134,7 @@ export function createVideoSend(o: VideoSendOptions) {
             bucket: o.bucket,
             path: uploadedPath!,
             context: o.context,
+            linkedWorkClientId: o.linkedWorkClientId,
             client: {
               mode: rendered!.mode,
               reason: rendered!.reason.slice(0, 140),
