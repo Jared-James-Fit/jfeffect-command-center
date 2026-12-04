@@ -106,7 +106,7 @@ function LinkedMessageGesture({ message, onHold, onReply, onLike, children }: {
       }
     }}
     onPointerCancel={() => { hold.onPointerCancel(); start.current = null; setShift(0); }}
-    onPointerLeave={(e) => { if (e.pointerType === "mouse") { hold.onPointerLeave(); start.current = null; setShift(0); } }}
+    onPointerLeave={(e) => { if (e.pointerType === "mouse") { hold.onPointerLeave(e); start.current = null; setShift(0); } }}
     onContextMenu={(e) => { if (!ignored(e.target)) hold.onContextMenu(e); }}
     onClickCapture={(e) => { if (ignored(e.target)) return; if (suppress.current) { suppress.current = false; e.preventDefault(); e.stopPropagation(); } else hold.onClickCapture(e); }}
   >{shift < -8 && <span className="absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap text-[10px] text-muted-foreground">{new Date(message.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>}{children}</div>;
