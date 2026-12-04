@@ -24,6 +24,7 @@
 import { buildBillingSummary, clientTaxRate, type BillingSessionEvent, type RenewalLine, type UnbilledLine } from "@/lib/client-billing-summary";
 import { addPeriod, autoPayPlan, type AutoPay, type PackageSale } from "@/lib/session-packages";
 import { coachingPlans, type CoachingPlan } from "@/lib/coaching-plan";
+import type { FreePlanCancellation } from "@/lib/plans/scheduled-plan";
 import { billingPeriod, saleMoney, type MoneyLedgerRow, type SaleMoney, type SaleState } from "@/lib/sale-money";
 import type { SessionBalanceRow } from "@/lib/sessions-inventory";
 import {
@@ -317,6 +318,7 @@ function scheduleSale(s: ScheduleSale, m: SaleMoney, label: string, today: strin
 }
 
 export function buildClientPayments(input: {
+  cancellation?: FreePlanCancellation | null;
   sales: ScheduleSale[];
   ledger: MoneyLedgerRow[];
   /** session_balance() and the session ledger: training past every package. */
@@ -332,7 +334,7 @@ export function buildClientPayments(input: {
   const usedOn = new Map((input.balance ?? []).map((b) => [b.purchase_id, n(b.used)]));
   const moneyOf = new Map<string, SaleMoney>();
   for (const s of sales) {
-    moneyOf.set(s.id, saleMoney(s, input.ledger.filter((l) => l.purchase_id === s.id), rate, { sessionsUsed: usedOn.get(s.id) }));
+    moneyOf.set(s.id, saleMoney(s, input.ledger.filter((l) => l.purchase_id === s.id), rate, { sessionsUsed: usedOn.get(s.id), cancellation: input.cancellation }));
   }
   const currency = sales.map((s) => moneyOf.get(s.id)!.currency)[0] ?? "CAD";
 

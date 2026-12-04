@@ -9,7 +9,7 @@
  * A coach reads it; money stays the admin's.
  */
 import { useMemo, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { ChevronDown, Layers, Loader2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
@@ -19,6 +19,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { billingDay } from "@/lib/date-range";
 import { ScheduledPlanActions } from "./scheduled-plan-actions";
+import { useClientPlan } from "./use-client-plan";
 import { PlanManager, type PlanApi } from "@/components/plans/plan-manager";
 import {
   adminApproveCoaching,
@@ -36,7 +37,6 @@ import { cn } from "@/lib/utils";
 
 export function ClientPlanCard({ clientId }: { clientId: string }) {
   const qc = useQueryClient();
-  const getFn = useServerFn(adminGetClientPlan);
   const previewFn = useServerFn(adminPreviewClientPlanChange);
   const changeFn = useServerFn(adminChangeClientPlan);
   const undoFn = useServerFn(adminUndoClientPlanChange);
@@ -44,8 +44,7 @@ export function ClientPlanCard({ clientId }: { clientId: string }) {
   const withdrawFn = useServerFn(adminWithdrawOffer);
   const [open, setOpen] = useState(true);
   const [ending, setEnding] = useState(false);
-  const key = ["client-plan", clientId] as const;
-  const q = useQuery({ queryKey: key, queryFn: () => getFn({ data: { clientId } }), staleTime: 30_000 });
+  const q = useClientPlan(clientId);
 
   const api: PlanApi = useMemo(
     () => ({
@@ -62,7 +61,7 @@ export function ClientPlanCard({ clientId }: { clientId: string }) {
   );
 
   const refresh = () => {
-    void qc.invalidateQueries({ queryKey: key });
+    void qc.invalidateQueries({ queryKey: ["client-plan", clientId] });
     void qc.invalidateQueries({ queryKey: ["client-billing", clientId] });
     void qc.invalidateQueries({ queryKey: ["client-purchases", clientId] });
   };
@@ -133,7 +132,7 @@ export function ClientPlanCard({ clientId }: { clientId: string }) {
           )}
           {v && v.canChange && v.canSchedule ? (
             <>
-              <ScheduledPlanActions view={v} onChanged={refresh} />
+              <ScheduledPlanActions view={v} onChanged={refresh} onCheckStripe={() => void q.refetch()} checkingStripe={q.isFetching} />
               <details className="rounded-xl border p-3">
                 <summary className="cursor-pointer text-sm font-medium">Advanced Options</summary>
                 <div className="space-y-3 pt-3">

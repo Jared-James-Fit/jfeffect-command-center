@@ -59,7 +59,7 @@ function third(m: SaleMoney, money: (c: number) => string, endedLabel: string, s
     case "past_due": return { label: "Left", value: money(m.leftCents || m.priceCents), tone: "text-destructive", sub: "Payment failed" };
     case "waiting": return { label: "Left", value: money(m.leftCents), tone: "text-warning", sub: "Nothing paid yet" };
     case "renews": return { label: "Next", value: m.next?.cents != null ? money(m.next.cents) : "—", sub: shortDay(m.next?.date) ?? "Date not synced" };
-    case "cancelling": return { label: "Ends", value: shortDay(m.next?.date) ?? "Soon", sub: "No more charges" };
+    case "cancelling": return { label: "Ends", value: shortDay(m.next?.date) ?? "Soon", sub: "No renewal charge" };
     case "paid": return { label: "Left", value: money(0), tone: "text-success", sub: "Paid in full" };
     case "free": return { label: "Left", value: money(0), sub: "Free" };
     default: return { label: "Left", value: "—", sub: endedLabel };
@@ -91,7 +91,7 @@ function nextSentence(m: SaleMoney, money: (c: number) => string, viaStripe: boo
     return when ? `Renews ${when}${viaStripe ? ", charged automatically" : ""}.` : "Renews, but Stripe hasn't sent the next date yet.";
   }
   if (m.state === "past_due") return when ? `Payment failed. Stripe tries again on ${when}.` : "Payment failed. Ask them to update their card.";
-  if (m.state === "cancelling") return when ? `Set to stop on ${when}. No more charges after that.` : "Set to stop at the end of this period.";
+  if (m.state === "cancelling") return when ? `Set to stop on ${when}.` : "Set to stop at the end of this period.";
   return null;
 }
 

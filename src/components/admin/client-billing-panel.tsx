@@ -45,6 +45,7 @@ import { billingRange } from "@/lib/date-range";
 import { clientTaxRate } from "@/lib/client-billing-summary";
 import { AutoPaySheet, PendingAutoPayRow, usePendingAutoPay } from "@/components/billing/auto-pay-sheet";
 import { OfflineState, SlowNote, useQueryView } from "@/components/loading";
+import { useClientPlan } from "@/components/plans/use-client-plan";
 
 export { payDay };
 
@@ -52,7 +53,8 @@ export function ClientBillingPanel({ clientId, onOpenSessions }: { clientId: str
   const qc = useQueryClient();
   const { role } = useAuth();
   const isAdmin = role === "admin";
-  const billingQ = useClientPayments(clientId);
+  const { data: plan } = useClientPlan(clientId);
+  const billingQ = useClientPayments(clientId, plan?.cancellation);
   const { data, payments, refetch, isFetching } = billingQ;
   // Waiting, offline and failed are each said (an offline first read used to leave only the header)
   const billingState = useQueryView(billingQ).kind;
@@ -110,7 +112,7 @@ export function ClientBillingPanel({ clientId, onOpenSessions }: { clientId: str
       )}
       {payments && data && (
         <>
-          {(payments.packages.length > 0 || payments.coaching.length > 0) && <ClientPackageSnapshot clientId={clientId} onOpenSessions={onOpenSessions} money={false} />}
+          {(payments.packages.length > 0 || payments.coaching.length > 0) && <ClientPackageSnapshot clientId={clientId} onOpenSessions={onOpenSessions} money={false} cancellation={plan?.cancellation} />}
           <BillingOverview
             p={payments}
             ledger={data.ledger ?? []}
@@ -124,6 +126,7 @@ export function ClientBillingPanel({ clientId, onOpenSessions }: { clientId: str
             onEditDates={setTermOf}
             onRenew={(id) => renew.mutate(id)}
             sales={sales}
+            cancellationSaleId={plan?.cancellation?.saleId}
             onAutoPay={isAdmin ? (saleId) => setAutoPayFor({ saleId: saleId ?? null }) : undefined}
           />
         </>
@@ -192,8 +195,9 @@ function RecordButton({ balances, onPick }: { balances: SaleSchedule[]; onPick: 
  * The overview under the glance. Pure view over the payments model, so it can
  * be checked with fixture data (Marc's real records are the reference).
  */
-export function BillingOverview({ p, ledger, labels, isAdmin, clientId, renewing, onOpenSessions, onRecord, onSetDates, onEditDates, onRenew, sales = [], onAutoPay }: {
+export function BillingOverview({ p, ledger, labels, isAdmin, clientId, renewing, onOpenSessions, onRecord, onSetDates, onEditDates, onRenew, sales = [], cancellationSaleId, onAutoPay }: {
   sales?: any[];
+  cancellationSaleId?: string;
   /** Open Auto-pay (change, set up on a package, stop). */
   onAutoPay?: (saleId?: string) => void;
   p: ClientPayments;
@@ -211,7 +215,7 @@ export function BillingOverview({ p, ledger, labels, isAdmin, clientId, renewing
   const money = (c: number) => formatMoney(c / 100, p.currency);
   const history = useMemo(() => salePayments(ledger), [ledger]);
   const needsDates = p.balances.filter((b) => b.how === "none");
-  const ended = p.recurring.filter((r) => r.state === "cancelling");
+  const ended = p.recurring.filter((r) => r.state === "cancelling" && r.saleId !== cancellationSaleId);
   // A paid coaching term the app can't place in time (its end and time left are the glance's).
   const undated = p.coaching.filter((c) => c.kind === "term" && c.timing === "no_dates");
   const plans = useMemo(() => paymentPlans(p.balances), [p.balances]);
@@ -290,7 +294,7 @@ export function BillingOverview({ p, ledger, labels, isAdmin, clientId, renewing
             </div>
           ))}
           {ended.map((r) => (
-            <AttentionRow key={r.saleId} tone="neutral" title={`${r.name} ends ${payDay(r.next)}`} text="No more charges after that." />
+            <AttentionRow key={r.saleId} tone="neutral" title={`${r.name} ends ${payDay(r.next)}`} text="No new renewal charge for this subscription." />
           ))}
           {undated.map((c) => (
             <div key={c.saleId} data-coaching-no-dates>

@@ -31,15 +31,22 @@ const date = (value?: string | null) => {
 export function ScheduledPlanActions({
   view,
   onChanged,
+  onCheckStripe,
+  checkingStripe,
 }: {
   view: PlanView;
   onChanged: () => void;
+  onCheckStripe: () => void;
+  checkingStripe: boolean;
 }) {
   const undo = useServerFn(adminUndoClientPlanChange);
   const [draft, setDraft] = useState<PlanScheduleInput | null>(null);
   const [undoing, setUndoing] = useState(false);
   const open = view.open;
   const schedule = open?.schedule;
+  const cancellation = view.cancellation;
+  const status = cancellation?.status;
+  const verified = status === "confirmed" || status === "ended";
   const canEdit = !!open && ["scheduled", "awaiting_payment"].includes(open.status);
   const choices = view.options.filter((option) => !option.transition.configProblem);
   const freePlan = choices.find((option) => option.family === "free");
@@ -65,16 +72,32 @@ export function ScheduledPlanActions({
         <section className="space-y-2 rounded-xl border px-3 py-2.5" aria-label="Upcoming change">
           <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-sm">
             <strong>
-              {open.toLabel} · {date(open.effectiveAt) || "Pending"}
+              {cancellation ? `${status === "ended" ? "Paid plan ended" : verified ? "Paid plan ends" : "Requested end date"} · ${date(cancellation.endsOn)}` : `${open.toLabel} · ${date(open.effectiveAt) || "Pending"}`}
             </strong>
             <span className="text-muted-foreground">
-              {open.status === "awaiting_payment"
+              {cancellation
+                ? verified ? "Verified in Stripe" : "Stripe confirmation pending"
+                : open.status === "awaiting_payment"
                 ? "Awaiting authorization"
                 : open.status === "scheduled"
                   ? "Scheduled"
                   : "Confirming with Stripe"}
             </span>
           </div>
+          {cancellation && (
+            <div className="space-y-1 text-[13px] text-muted-foreground" aria-live="polite" data-stripe-cancellation={status}>
+              {status === "confirmed" && <p>
+                {cancellation.nextRenewalOn === null ? "No next renewal charge for this plan. "
+                  : cancellation.nextRenewalOn ? `Next renewal still charges ${date(cancellation.nextRenewalOn)}. ` : "Stripe has confirmed the end date. "}
+                Moves this plan to {open.toLabel ?? "free membership"} at the end of the paid term.
+              </p>}
+              {status === "ended" && <p>Stripe has ended the subscription. The app updates access automatically.</p>}
+              {status === "mismatch" && <p className="text-warning">Stripe does not show the requested stop date. The next renewal could still charge.</p>}
+              {status === "unavailable" && <p>Stripe couldn’t be reached. Check again to verify the stop date.</p>}
+              {status === "pending" && <p>The app is still waiting for Stripe to confirm the stop date.</p>}
+              {cancellation.hasOpenInvoice && <p>An existing Stripe invoice still has a balance and may collect payment.</p>}
+            </div>
+          )}
           {schedule?.firstBillAt && (
             <p className="text-[13px] text-muted-foreground">
               {money(schedule.priceCents, schedule.currency)}/month + tax · First bill{" "}
@@ -86,9 +109,9 @@ export function ScheduledPlanActions({
               Moves to free membership if authorization is incomplete.
             </p>
           )}
-          {canEdit && (
+          {(canEdit || cancellation) && (
             <div className="flex flex-wrap gap-2">
-              {schedule && (
+              {canEdit && schedule && status !== "ended" && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -98,9 +121,12 @@ export function ScheduledPlanActions({
                   Edit or reschedule
                 </Button>
               )}
-              <Button size="sm" variant="ghost" onClick={undoChange} disabled={undoing}>
+              {canEdit && status !== "ended" && <Button size="sm" variant="ghost" onClick={undoChange} disabled={undoing}>
                 {undoing ? "Undoing…" : "Undo"}
-              </Button>
+              </Button>}
+              {cancellation && <Button size="sm" variant="ghost" onClick={onCheckStripe} disabled={checkingStripe}>
+                {checkingStripe ? "Checking Stripe…" : "Check Stripe"}
+              </Button>}
             </div>
           )}
         </section>

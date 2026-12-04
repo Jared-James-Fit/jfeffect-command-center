@@ -64,7 +64,7 @@ export function formEncode(
 
 export async function stripeFetch(
   path: string,
-  init: { method?: string; body?: string; idempotencyKey?: string; apiKey?: string } = {},
+  init: { method?: string; body?: string; idempotencyKey?: string; apiKey?: string; signal?: AbortSignal } = {},
 ): Promise<any> {
   const apiKey = init.apiKey ?? key();
   const headers: Record<string, string> = {
@@ -72,7 +72,7 @@ export async function stripeFetch(
     "Content-Type": "application/x-www-form-urlencoded",
   };
   if (init.idempotencyKey) headers["Idempotency-Key"] = init.idempotencyKey;
-  const res = await fetch(`${STRIPE_API}${path}`, { method: init.method ?? "GET", headers, body: init.body });
+  const res = await fetch(`${STRIPE_API}${path}`, { method: init.method ?? "GET", headers, body: init.body, signal: init.signal });
   const json: any = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(json?.error?.message || `Stripe error (${res.status})`);
   return json;

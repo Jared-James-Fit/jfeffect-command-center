@@ -9,7 +9,7 @@
  */
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import type { PlanScheduleInput } from "./scheduled-plan";
+import type { FreePlanCancellation, PlanScheduleInput } from "./scheduled-plan";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { PovInput, isPovRequest, resolvePovClientId } from "@/lib/client-pov.server";
 import {
@@ -57,6 +57,7 @@ export type PlanView = {
     };
   } | null;
   canSchedule?: boolean;
+  cancellation?: FreePlanCancellation | null;
   history: Array<{ id: string; title: string; detail: string; at: string; source: string | null }>;
   /** Packages listed (or someone's on) that can't be sold: the admin's to fix. Staff only. */
   configIssues: Array<{ slug: string; name: string; problem: string }>;
@@ -128,9 +129,9 @@ async function buildView(clientId: string, opts: { native?: boolean; staff?: boo
     }
   }
   const { option, ...current } = state.current;
-  const canSchedule = opts.staff && !opts.preview
-    ? (await import("./scheduled-plan.server")).canSchedulePlan(state)
-    : false;
+  const scheduling = opts.staff && !opts.preview ? await import("./scheduled-plan.server") : null;
+  const canSchedule = scheduling?.canSchedulePlan(state) ?? false;
+  const cancellation = scheduling ? await scheduling.readFreePlanCancellation(state.open) : null;
   const schedule = state.open?.billing_schedule;
   let savedCard: string | null = null;
   let needsAgreement = false;
@@ -146,6 +147,7 @@ async function buildView(clientId: string, opts: { native?: boolean; staff?: boo
     current: { ...current, slug: option?.slug ?? null, includedCalls: option?.includedCalls ?? 0 },
     options: cards,
     canSchedule,
+    cancellation,
     open: state.open
       ? { id: state.open.id, status: state.open.status, kind: state.open.kind, toLabel: state.open.to_label, fromLabel: state.open.from_label, effectiveAt: state.open.effective_at, payUrl,
         schedule: schedule ? {

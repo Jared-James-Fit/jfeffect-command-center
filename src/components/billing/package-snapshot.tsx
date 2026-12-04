@@ -30,6 +30,7 @@ import type { ClientPayments } from "@/lib/payment-schedule";
 import { termDate, termRange, timeLeftWords, type CoachingPlan } from "@/lib/coaching-plan";
 import { billingDay } from "@/lib/date-range";
 import { cn } from "@/lib/utils";
+import type { FreePlanCancellation } from "@/lib/plans/scheduled-plan";
 
 export type NextSession = { session_date: string; start_time: string } | null;
 
@@ -44,8 +45,9 @@ export function sessionWhen(s: { session_date: string; start_time: string }, tod
 }
 
 /** Loads what it needs (the shared payments read, and the next session unless it's given). */
-export function ClientPackageSnapshot({ clientId, nextSession, onOpenSessions, onOpenBilling, hideWhenEmpty, money = true, coaching = true, className }: {
+export function ClientPackageSnapshot({ clientId, nextSession, onOpenSessions, onOpenBilling, hideWhenEmpty, money = true, coaching = true, className, cancellation }: {
   clientId: string;
+  cancellation?: FreePlanCancellation | null;
   /** The Coaching row (a paid term or a subscription); off on the Sessions tab, which is training only. */
   coaching?: boolean;
   /** The money line at its foot (outstanding, unpaid training, overdue); off where the page shows the money itself. */
@@ -58,7 +60,7 @@ export function ClientPackageSnapshot({ clientId, nextSession, onOpenSessions, o
   hideWhenEmpty?: boolean;
   className?: string;
 }) {
-  const billingQ = useClientPayments(clientId);
+  const billingQ = useClientPayments(clientId, cancellation);
   const { payments, today } = billingQ;
   const billingState = queryView(billingQ as any).kind;
   // The Sessions tab's own read (one cache entry): the next session and the final one come from it.
@@ -277,7 +279,7 @@ function CoachingRow({ plan, today, money, onClick }: { plan: CoachingPlan; toda
       {plan.kind === "subscription" ? (
         <Sub>
           {plan.state === "cancelling"
-            ? <>Ends <span className="text-foreground">{plan.end ? shortDay(plan.end) : "at the end of this period"}</span> · no more charges</>
+            ? <>Ends <span className="text-foreground">{plan.end ? shortDay(plan.end) : "at the end of this period"}</span> · no renewal charge</>
             : plan.state === "past_due"
               ? "The card didn't go through. Stripe tries again on its own."
               : plan.next

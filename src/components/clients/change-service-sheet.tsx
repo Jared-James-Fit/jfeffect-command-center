@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { ScheduledPlanActions } from "@/components/plans/scheduled-plan-actions";
-import { adminGetClientPlan } from "@/lib/plans/plans.functions";
+import { useClientPlan } from "@/components/plans/use-client-plan";
 import { ChangePlanSheet } from "@/components/admin/intel/change-plan-sheet";
 import { HandlingInviteSheet } from "@/components/competition/prep/handling-sheets";
 import { getPlanChangeReviewFn } from "@/lib/admin-intel/membership.functions";
@@ -22,8 +22,7 @@ export function ChangeServiceSheet({ clientId, clientName, open, onOpenChange }:
   clientId: string; clientName: string | null; open: boolean; onOpenChange: (value: boolean) => void;
 }) {
   const qc = useQueryClient();
-  const getClientPlan = useServerFn(adminGetClientPlan);
-  const plan = useQuery({ queryKey: ["client-plan", clientId], enabled: open, queryFn: () => getClientPlan({ data: { clientId } }) });
+  const plan = useClientPlan(clientId, open);
   const managedBilling = plan.data?.canSchedule;
   const getReview = useServerFn(getPlanChangeReviewFn);
   const listPackages = useServerFn(listCoachingPackages);
@@ -86,7 +85,7 @@ export function ChangeServiceSheet({ clientId, clientName, open, onOpenChange }:
             ["Billing", review.data.liveCharges.length ? review.data.liveCharges.map(c => c.name).join(", ") : review.data.owedCents > 0 ? "Balance owed" : "No active subscription"],
           ] as const).map(([k, v]) => <div key={k} className="flex items-start justify-between gap-3 px-3 py-2"><dt className="text-muted-foreground">{k}</dt><dd className="text-right font-medium">{v}</dd></div>)}
         </dl>
-        {managedBilling && plan.data?.canChange && <ScheduledPlanActions view={plan.data} onChanged={() => {
+        {managedBilling && plan.data?.canChange && <ScheduledPlanActions view={plan.data} onCheckStripe={() => void plan.refetch()} checkingStripe={plan.isFetching} onChanged={() => {
           void qc.invalidateQueries({ queryKey: ["client-plan", clientId] });
           void qc.invalidateQueries({ queryKey: ["client-billing", clientId] });
           void qc.invalidateQueries({ queryKey: ["client-purchases", clientId] });

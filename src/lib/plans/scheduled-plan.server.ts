@@ -17,6 +17,7 @@ import {
 } from "./plans.server";
 import {
   planScheduleDates,
+  type FreePlanCancellation,
   type PlanScheduleInput,
   type PlanScheduleQuote,
 } from "./scheduled-plan";
@@ -32,6 +33,7 @@ type StripeSubscription = {
   status: string;
   schedule?: StripeRef;
   cancel_at?: number | null;
+  ended_at?: number | null;
   trial_end?: number | null;
   metadata?: Record<string, string>;
 };
@@ -316,6 +318,44 @@ export async function confirmScheduledPlan(
 function cancellationParams(at: number | null) {
   if (!at) return { cancel_at: "", proration_behavior: "none" };
   return { cancel_at: at, proration_behavior: "none" };
+}
+
+function matchesCancellation(raw: StripeSubscription, at: number): boolean {
+  if (raw.cancel_at != null) return raw.cancel_at === at;
+  const sub = subState(raw);
+  return sub.cancelAtPeriodEnd && sub.periodEnd === at;
+}
+
+/** Live read for the staff Billing tab. A scheduled app row alone proves no Stripe status. */
+export async function readFreePlanCancellation(row: Change | null): Promise<FreePlanCancellation | null> {
+  const cfg = row?.billing_schedule as BillingSchedule | undefined;
+  if (!row || cfg?.input?.action !== "cancel" || row.to_family !== "free" || !row.sale_id || !row.stripe_subscription_id)
+    return null;
+  const at = unix(row.effective_at);
+  const endsOn = unixToDay(at);
+  if (!endsOn) return null;
+  const base = { saleId: row.sale_id, endsOn };
+  try {
+    const raw = await stripeFetch(`/subscriptions/${encodeURIComponent(row.stripe_subscription_id)}?expand[]=latest_invoice`, {
+      apiKey: apiKeyFor(row),
+      signal: AbortSignal.timeout(4000),
+    });
+    const sub = subState(raw);
+    if (sub.id !== row.stripe_subscription_id || sub.customer !== cfg.customer)
+      return { ...base, status: "unavailable" };
+    const invoice = raw.latest_invoice;
+    const hasOpenInvoice = ["open", "draft"].includes(invoice?.status) && Number(invoice.amount_remaining ?? invoice.amount_due) > 0;
+    if (sub.status === "canceled") {
+      return { ...base, endsOn: unixToDay(raw.ended_at) ?? endsOn, status: "ended", nextRenewalOn: null, hasOpenInvoice };
+    }
+    if (!matchesCancellation(raw, at) || !["active", "trialing", "past_due"].includes(sub.status)) {
+      return { ...base, status: row.status === "processing" ? "pending" : "mismatch" };
+    }
+    const nextRenewalOn = sub.periodEnd == null ? undefined : sub.periodEnd < at ? unixToDay(sub.periodEnd) : null;
+    return { ...base, status: "confirmed", nextRenewalOn, hasOpenInvoice };
+  } catch {
+    return { ...base, status: "unavailable" };
+  }
 }
 
 function phaseTerms(phase: StripePhase) {
@@ -642,12 +682,14 @@ export async function reconcileScheduledPlan(db: Db, row: Change, supplied?: Str
     } else if (cfg.input.action === "cancel") {
       if (idOf(raw.schedule))
         throw new PlanError("The Stripe subscription already has a schedule.");
-      await post(
+      const updated = await post(
         path,
         apiKey,
         `schedule-cancel:${stripeOperation(row)}`,
         cancellationParams(start),
       );
+      if (!matchesCancellation(updated, start))
+        throw new PlanError("Stripe hasn't confirmed the cancellation date yet.");
     }
     const authorization = paid && !cfg.paymentMethod;
     const done = await updateScheduled(
@@ -694,8 +736,7 @@ export async function reconcileScheduledPlan(db: Db, row: Change, supplied?: Str
 
   if (
     cfg.input.action === "cancel" &&
-    (Number(raw.cancel_at) === start ||
-      (sub.cancelAtPeriodEnd && sub.periodEnd === start) ||
+    (matchesCancellation(raw, start) ||
       (cfg.scheduleId &&
         idOf(raw.schedule) === cfg.scheduleId &&
         row.status === "awaiting_payment"))

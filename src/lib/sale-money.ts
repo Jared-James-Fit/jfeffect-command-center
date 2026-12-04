@@ -11,6 +11,7 @@
  */
 import { resolvePaymentDisplay, methodLabel, type PurchaseInput } from "@/lib/payment-display";
 import { saleOwedCents } from "@/lib/client-owed";
+import type { FreePlanCancellation } from "@/lib/plans/scheduled-plan";
 
 export type MoneySale = PurchaseInput & {
   id: string;
@@ -126,7 +127,7 @@ export function saleMoney(
   sale: MoneySale,
   ledger: MoneyLedgerRow[] = [],
   clientRate: number | null = null,
-  opts: { sessionsUsed?: number | null; billed?: boolean } = {},
+  opts: { sessionsUsed?: number | null; billed?: boolean; cancellation?: FreePlanCancellation | null } = {},
 ): SaleMoney {
   const inUse = Number(opts.sessionsUsed ?? 0) > 0 || !!opts.billed;
   const d = resolvePaymentDisplay(sale);
@@ -168,16 +169,19 @@ export function saleMoney(
     const priceNote = stored > 0 && rate ? `${money(stored, currency)} + tax` : null;
     const r = d.renewal;
     const per = billingPeriod(sale);
+    const cancellation = opts.cancellation?.saleId === sale.id ? opts.cancellation : null;
     const stopped = ["voided", "refunded", "cancelled", "expired"].includes(status)
       || /cancel|expired/.test(String(sale.stripe_subscription_status ?? "").toLowerCase());
     const state: SaleState =
-      stopped || r.kind === "cancelled" ? "ended"
+      stopped || r.kind === "cancelled" || cancellation?.status === "ended" ? "ended"
       : r.kind === "cancels" ? "cancelling"
       : r.kind === "retry" || r.kind === "past_due" ? "past_due"
+      : cancellation?.status === "confirmed" && cancellation.nextRenewalOn === null ? "cancelling"
       : paidGross <= 0 && WAITING.has(status) ? "waiting"
       : "renews";
-    const next = state === "renews" || state === "past_due" ? { cents: priceCents, date: r.date }
-      : state === "cancelling" ? { cents: null, date: r.date }
+    const next = state === "renews" ? { cents: priceCents, date: cancellation?.nextRenewalOn ?? r.date }
+      : state === "past_due" ? { cents: priceCents, date: r.date }
+      : state === "cancelling" ? { cents: null, date: cancellation?.status === "confirmed" ? cancellation.endsOn : r.date }
       : null;
     return { ...base, per, state, priceCents, priceNote, next, leftCents: state === "waiting" ? priceCents : 0 };
   }
