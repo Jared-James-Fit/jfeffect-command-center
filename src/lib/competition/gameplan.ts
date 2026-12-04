@@ -542,6 +542,23 @@ export function planWarmupTimes(g: GameplanDoc): Partial<Record<Lift, Array<{ kg
   return out;
 }
 
+export function refreshEstimatedWarmups(plan: GameplanDoc, previous: GameplanDoc, step: number): GameplanDoc {
+  const warmups = { ...plan.warmups };
+  for (const lift of LIFTS) {
+    const opener = plan.attempts[lift]?.opener;
+    const previousOpener = previous.attempts[lift]?.opener;
+    const current = warmups[lift];
+    if (!opener || opener === previousOpener || current?.status === "confirmed") continue;
+    const recent = current?.rows.at(-1);
+    const history = current?.rows.length ? {
+      sessions: 3, medianSets: current.rows.length, lastPct: previousOpener && recent ? recent.kg / previousOpener : null,
+    } : null;
+    warmups[lift] = { rows: planWarmups({ lift, openerKg: opener, step, history }).sets,
+      status: "recommended", source: current?.source ?? "cleo" };
+  }
+  return { ...plan, warmups };
+}
+
 /** Round a typed attempt down to the increment (the editor's quick fix). */
 export const snapAttempt = (kgValue: number, step: number) => floorTo(kgValue, step);
 

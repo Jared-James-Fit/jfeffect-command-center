@@ -3,7 +3,7 @@ import { briefingExport } from "./briefing.server";
 import { buildGameplanPdf } from "./gameplan-pdf";
 import { loadPrep, PLAN_COLS } from "./prep.server";
 
-export async function fileApprovedGameplan(sb: any, competitionId: string, versionId: string, actor: string) {
+export async function fileApprovedGameplan(sb: any, competitionId: string, versionId: string, actor: string, prepareOnly = false) {
   const readFile = () => sb.from("documents").select("id, title")
     .eq("linked_kind", "competition_gameplan").eq("linked_id", versionId).is("deleted_at", null).maybeSingle();
   const [{ data: version, error: versionError }, first] = await Promise.all([
@@ -11,7 +11,9 @@ export async function fileApprovedGameplan(sb: any, competitionId: string, versi
     readFile(),
   ]);
   if (versionError || first.error) throw versionError ?? first.error;
-  if (!version?.approved_at || !version.shared_at) throw new Error("Share this version before filing its athlete PDF.");
+  if (!version?.approved_at || !(version.shared_at || prepareOnly && version.briefing_snapshot)) {
+    throw new Error("Prepare the approved briefing before filing its PDF.");
+  }
 
   let document = first.data;
   if (!document) {
@@ -23,7 +25,7 @@ export async function fileApprovedGameplan(sb: any, competitionId: string, versi
       category: "client_document",
       title: `${String(prep.competition.name).slice(0, 165)} · Gameplan v${version.version}`,
       tags: ["Competition", "Gameplan"],
-      visibility: "client",
+      visibility: version.shared_at ? "client" : "coach",
       source: "export",
       linkedKind: "competition_gameplan",
       linkedId: versionId,
@@ -33,6 +35,7 @@ export async function fileApprovedGameplan(sb: any, competitionId: string, versi
     if (!document) throw new Error(recorded.ok ? "Couldn't file the PDF" : recorded.error);
   }
 
+  if (prepareOnly) return document.id as string;
   const { error } = await sb.from("competition_resources").upsert({
     id: document.id,
     competition_id: competitionId,

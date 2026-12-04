@@ -50,6 +50,8 @@ export const confirmationSchema = z.object({
   details: z.record(reviewFieldSchema, detailResponse).optional(),
   reasons: z.object({ squat: attemptNotes.optional(), bench: attemptNotes.optional(), deadlift: attemptNotes.optional() }).strict().optional(),
   discuss: z.boolean().optional(),
+  annotations: z.record(z.string().regex(/^(?:(?:squat|bench|deadlift)\.warmup\.(?:[0-9]|1[0-3])|equipment|arrival|nutrition|goals|instructions)$/),
+    z.object({ value: z.string().trim().max(120).optional(), note: z.string().trim().max(240).optional() }).strict()).optional(),
 }).strict();
 
 export type AttemptChoices = z.infer<typeof attemptChoicesSchema>;
@@ -62,7 +64,8 @@ export type SharedAttempts = {
   attempts: GameplanDoc["attempts"];
   details?: ReviewPrompt[];
   essentials?: { key: string; label: string; state: "done" | "open" | "na" }[];
-
+  preparation?: { warmups: GameplanDoc["warmups"]; equipment: string[]; arrival: string | null; nutrition: string[];
+    instructions: string[]; goals: string | null };
 };
 export type CompetitionFormContext = {
   name: string;
@@ -92,6 +95,8 @@ export function missingReviewDetails(shared: SharedAttempts, answer?: AttemptCon
 
 export function reviewNeedsAttention(shared: SharedAttempts, answer: AttemptConfirmation) {
   return !!(answer.discuss || answer.note || missingReviewDetails(shared, answer).length ||
+    Object.values(answer.annotations ?? {}).some(item => item.note || item.value) ||
+    LIFTS.some(lift => ATTEMPTS.some(key => answer.reasons?.[lift]?.[key])) ||
     Object.values(answer.details ?? {}).some(detail => detail?.state === "provided") ||
     LIFTS.some(lift => ATTEMPTS.some(key => answer.choices[lift]?.[key] != null && answer.choices[lift]?.[key] !== shared.attempts[lift]?.[key])));
 }
@@ -101,10 +106,54 @@ export function applyAttemptChoices(plan: GameplanDoc, choices: AttemptChoices):
   for (const lift of LIFTS) {
     const line = plan.attempts[lift];
     const changes = choices[lift];
-    if (!line || !changes || !ATTEMPTS.some(key => changes[key] !== undefined && changes[key] !== line[key])) continue;
-    attempts[lift] = { ...line, ...changes, source: "coach", status: "confirmed" };
+    if (!changes || !ATTEMPTS.some(key => changes[key] !== undefined && changes[key] !== line?.[key])) continue;
+    attempts[lift] = { opener: null, second: null, third: null, ...line, ...changes, source: "coach", status: "confirmed" };
   }
   return { ...plan, attempts };
+}
+
+export function reviewFeedback(shared: SharedAttempts, answer: AttemptConfirmation) {
+  const outline = LIFTS.flatMap(lift => ATTEMPTS.flatMap(key => {
+    const original = shared.attempts[lift]?.[key];
+    const requested = answer.choices[lift]?.[key];
+    const note = answer.reasons?.[lift]?.[key];
+    if ((requested == null || requested === original) && !note) return [];
+    return [{ key: `${lift}.${key}`, label: `${LIFT_LABEL[lift]} ${key}`, original: original == null ? null : `${original} kg`,
+      requested: requested == null || requested === original ? null : `${requested} kg`, note: note ?? null }];
+  }));
+  for (const [key, value] of Object.entries(answer.annotations ?? {})) {
+    if (!value.value && !value.note) continue;
+    const [lift, , index] = key.split(".");
+    const prep = shared.preparation;
+    const row = prep?.warmups[lift as Lift]?.rows[Number(index)];
+    const label = row ? `${LIFT_LABEL[lift as Lift]} warm-up ${Number(index) + 1}` : key[0].toUpperCase() + key.slice(1);
+    const original = row ? `${row.kg} kg × ${row.reps}` : prep?.[key as "goals" | "arrival" | "equipment" | "nutrition" | "instructions"];
+    outline.push({ key, label, original: Array.isArray(original) ? original.join(" · ") : original ?? null, requested: value.value ?? null, note: value.note ?? null });
+  }
+  for (const prompt of shared.details ?? []) {
+    const detail = answer.details?.[prompt.key];
+    if (detail?.state === "provided" && detail.value !== prompt.value) {
+      outline.push({ key: prompt.key, label: REVIEW_FIELDS[prompt.key], original: prompt.value, requested: detail.value ?? null, note: null });
+    }
+  }
+  return outline;
+}
+
+export function applyReviewedWarmups(plan: GameplanDoc, shared: SharedAttempts, answer: AttemptConfirmation, selected: string[]) {
+  const warmups = structuredClone(plan.warmups);
+  for (const key of selected) {
+    const [lift, , indexValue] = key.split(".") as [Lift, string, string];
+    const index = Number(indexValue);
+    const prior = shared.preparation?.warmups[lift]?.rows[index];
+    const current = warmups[lift]?.rows[index];
+    const value = Number(answer.annotations?.[key]?.value?.replace(",", "."));
+    if (!prior || !current || prior.kg !== current.kg || prior.reps !== current.reps || prior.minutesBefore !== current.minutesBefore) {
+      throw new Error("This warm-up changed after the review was sent. Check the current warm-up before editing it.");
+    }
+    if (!Number.isFinite(value) || value <= 0 || value > 600) throw new Error("Enter an actual warm-up weight in kg.");
+    current.kg = value;
+  }
+  return { ...plan, warmups };
 }
 
 export function confirmationIssue(shared: SharedAttempts, choices: AttemptChoices): string | null {
@@ -124,7 +173,7 @@ export function confirmationIssue(shared: SharedAttempts, choices: AttemptChoice
         if (!branch.length && line?.[key] != null) return `${LIFT_LABEL[lift]} needs an available ${key} above the previous attempt.`;
         previous = branch.length ? branch : previous;
       } else {
-        if (!line || Math.abs(kg / step - Math.round(kg / step)) > 1e-6 || kg < step)
+        if (Math.abs(kg / step - Math.round(kg / step)) > 1e-6 || kg < step)
           return `${LIFT_LABEL[lift]} ${key} must be in ${step} kg increments.`;
         if (!previous.some(before => kg >= before + step - 1e-6))
           return `${LIFT_LABEL[lift]} ${key} needs to be above an available previous attempt.`;

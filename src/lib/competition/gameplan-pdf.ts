@@ -4,9 +4,9 @@ import { interRegular, interSemibold } from "@/assets/fonts/inter-gameplan";
 import { PDF_COLOR, type RGB } from "@/lib/pdf/kit";
 import { pdfDate, pdfText } from "@/lib/pdf/text";
 import { clock, type Timeline, type TimelineEntry } from "./event-timeline";
-import { attemptCondition, attemptOptions, LIFTS, projectionDetails, rackText, type GameplanDoc } from "./gameplan";
-import { toLb } from "./rules";
-import { addDays, type PrepItem } from "./prep-checklist";
+import { athleteGameplan, attemptCondition, attemptOptions, LIFTS, projectionDetails, rackText, type GameplanDoc } from "./gameplan";
+import { displayWeightClass, toLb } from "./rules";
+import { addDays, athleteBriefingChecklist, type PrepItem } from "./prep-checklist";
 
 const MARGIN = 30;
 const WORD = { squat: "Squat", bench: "Bench press", deadlift: "Deadlift" } as const;
@@ -40,6 +40,10 @@ export type GameplanPdfInput = {
   plan: GameplanDoc;
   timeline: Timeline;
   checklist: PrepItem[];
+  review?: { version: number; items: { label: string; original: string | null; requested: string | null; note: string | null }[]; note: string | null } | null;
+  qualificationKg?: number | null;
+  recordReference?: string | null;
+  goal?: string | null;
 };
 
 type Cell = { text: string; bold?: boolean; ink?: RGB; fill?: RGB; check?: { name: string; checked: boolean }; record?: string };
@@ -48,8 +52,10 @@ type Column = { title: string; width: number; align?: "left" | "right" | "center
 function timing(entry: TimelineEntry | undefined, meetDate: string) {
   if (!entry) return "To confirm";
   if (entry.at == null) return entry.relative ?? "To confirm";
-  const time = entry.to != null && entry.from != null && entry.to - entry.from >= 5
-    ? `${clock(entry.from)}–${clock(entry.to)}` : clock(entry.at);
+  const estimate = entry.status !== "confirmed";
+  const rounded = (value: number) => Math.min(1439, Math.max(0, Math.round(value / 5) * 5));
+  const time = estimate && entry.to != null && entry.from != null && entry.to - entry.from >= 5
+    ? `${clock(rounded(entry.from))}–${clock(rounded(entry.to))}` : clock(estimate ? rounded(entry.at) : entry.at);
   return `${entry.date !== meetDate ? pdfDate(entry.date, { year: "never" }) + " " : ""}${time}`;
 }
 
@@ -62,7 +68,10 @@ export function gameplanFileName(input: Pick<GameplanPdfInput, "athlete" | "meet
 }
 
 export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
-  const { athlete, meet, date, plan, timeline } = input;
+  const { athlete, meet, date, timeline } = input;
+  const plan = input.status === "shared" ? athleteGameplan(input.plan) : input.plan;
+  const checklist = input.status === "shared" ? athleteBriefingChecklist(input.checklist) : input.checklist;
+  const review = input.status === "shared" ? null : input.review;
   const format = PAPER[input.paper ?? "letter"];
   const [width, height] = format;
   const inner = width - MARGIN * 2;
@@ -73,7 +82,7 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
     doc.addFont(file, "Inter", style);
   }
   const generated = input.generatedAt ?? new Date().toISOString();
-  const status = input.version ? `Version ${input.version} · ${{ shared: "Shared", approved: "Approved privately", draft: "Draft", cleo: "Draft" }[input.status]}` : "Unsaved draft";
+  const status = input.version ? `Version ${input.version} · ${review ? "Under review" : { shared: "Shared", approved: "Approved privately", draft: "Draft", cleo: "Draft" }[input.status]}` : "Unsaved draft";
   doc.setProperties({ title: `${athlete} – ${meet} Gameplan`, author: "JF Effect", subject: status });
   let y = MARGIN;
   const fields: { page: number; name: string; x: number; y: number; width: number; height: number; checked?: boolean; singleLine?: boolean }[] = [];
@@ -213,7 +222,7 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
 
   line(athlete, 16, true);
   line(`${meet} · ${pdfDate(date, { year: "always" })}`, 12, true);
-  line([input.location, input.zone, input.weightClass ? `${String(input.weightClass).replace(/\s*kg$/i, "")} kg` : null, input.category, input.session, input.flight && !/\bflight\b/i.test(input.session ?? "") ? `Flight ${input.flight}` : null].filter(Boolean).join(" · "), 10);
+  line([input.location, input.zone, displayWeightClass(input.weightClass), input.category, input.session, input.flight && !/\bflight\b/i.test(input.session ?? "") ? `Flight ${input.flight}` : null].filter(Boolean).join(" · "), 10);
   line([[byKey.get("weigh_in"), "Weigh-in"], [session, "Lifting"]].map(([entry, label]) => {
     const event = entry as TimelineEntry | undefined;
     return `${label} ${timing(event, date)}${event && event.status !== "confirmed" && event.at != null ? " (est.)" : ""}`;
@@ -235,7 +244,7 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
       ...(["conservative", "preferred", "aggressive"] as const).map(path => {
         const kg = row[path];
         const condition = attemptCondition(rows, index, kg, step);
-        return { text: condition ? `${kg}  (≤ ${kg! - step} prior)` : weight(kg),
+        return { text: condition ? `${kg} · after up to ${kg! - step}` : weight(kg),
           bold: path === "preferred", ink: kg == null ? color.muted : color.ink,
           fill: path === "preferred" ? color.surfaceStrong : undefined };
       }),
@@ -263,6 +272,56 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
   line("Hard make: conservative. As planned: preferred. Easy and clean: consider aggressive.", 9, false, color.body);
   line("After a miss, consider a repeat. After a make, increase by the meet increment. A dash means no supported option.", 9, false, color.body);
   y += 5;
+  if (input.qualificationKg != null) line(`Qualifying total: ${input.qualificationKg} kg`, 9, true);
+  if (input.goal) line(`Meet priority: ${input.goal}`, 9, true);
+  if (input.recordReference && input.status !== "shared") {
+    table("Coach-entered record reference", [{ title: "", width: inner }], [[[`${input.recordReference.slice(0, 500)}`]]], 9);
+  }
+  if (review) {
+    const groups = review.items.map(item => {
+      const [lift, key] = item.label.toLowerCase().split(" ");
+      const selection = plan.attempts[lift as keyof GameplanDoc["attempts"]]?.[key as "opener" | "second" | "third"];
+      return [[item.label, [item.original && `Original ${item.original}`, item.requested && `Requested ${item.requested}`,
+        selection != null && `Draft ${selection} kg`, item.note].filter(Boolean).join(" · ")]];
+    });
+    if (review.note) groups.push([["Athlete note", review.note]]);
+    table(`Pending athlete feedback · Sent v${review.version}`, [{ title: "Item", width: 110 }, { title: "Original, request and saved draft", width: inner - 110 }], groups, 9);
+  }
+
+  const warmupColumns: Column[] = [
+    { title: "Lift", width: 72 },
+    { title: "Done", width: 32, align: "center" },
+    { title: "Venue time", width: inner - (input.warmupPounds ? 380 : 302) },
+    weights("kg", 55), weights("Reps", 49), weights("Before opener", 94),
+    ...(input.warmupPounds ? [weights("Approx. lb", 78)] : []),
+  ];
+  const warmupGroups: (string | Cell)[][][] = [];
+  const warmupNotes: string[][][] = [];
+  for (const lift of LIFTS) {
+    const warmups = plan.warmups[lift]?.rows ?? [];
+    const opener = plan.attempts[lift]?.opener;
+    if (!warmups.length && opener == null) continue;
+    const openerAt = byKey.get(`${lift}_1`);
+    warmupNotes.push(...warmups.flatMap(row => row.note ? [[[`${WORD[lift]} ${row.kg} kg · ${row.note}`]]] : []));
+    const rows: (string | Cell)[][] = warmups.map((row, index) => {
+      const minutes = row.minutesBefore;
+      const before = openerAt?.at != null && minutes != null ? openerAt.at - minutes : null;
+      const clockTime = before != null && openerAt
+        ? timing({ ...openerAt, date: addDays(openerAt.date, Math.floor(before / 1440)), at: (before % 1440 + 1440) % 1440, status: "estimated", from: null, to: null }, date) : "–";
+      return [index === 0 ? { text: WORD[lift], bold: true } : "", boxed(`warmup_${lift}_${index + 1}`), clockTime === "–" ? clockTime : `~${clockTime}`, String(row.kg),
+        String(row.reps), minutes == null ? "–" : `${minutes} min`, ...(input.warmupPounds ? [{ text: String(toLb(row.kg)), ink: color.muted }] : [])];
+    });
+    if (opener != null) {
+      const time = openerAt?.at != null ? `${openerAt.status === "confirmed" ? "" : "~"}${timing(openerAt, date)} · ` : "";
+      rows.push([warmups.length ? "" : { text: WORD[lift], bold: true }, "", { text: `${time}Platform opener`, ink: color.bad, bold: true }, { text: String(opener), ink: color.bad, bold: true },
+        "1", "0 min", ...(input.warmupPounds ? [""] : [])]);
+    }
+    warmupGroups.push(rows);
+  }
+  table("Warm-ups by lift", warmupColumns, warmupGroups, 9.5);
+  table("Warm-up notes", [{ title: "", width: inner }], warmupNotes, 9.5);
+
+  newPage();
 
   const timelineItems = entries.filter((entry) =>
     ["wake", "depart", "arrive", "weigh_in", "session", "event_start", "post_weigh_in_meal", "equipment_check", "rack_heights", "submit_openers", "finish"].includes(entry.key)
@@ -272,60 +331,30 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
   const timelineRequirement: Record<string, string> = {
     weigh_in: "md_weighed_in", post_weigh_in_meal: "md_ate", submit_openers: "md_handed_in",
   };
-  const checklistByKey = new Map(input.checklist.map(item => [item.key, item]));
-  table("Competition timeline", timelineColumns, timelineItems.map((entry) => [[
+  const checklistByKey = new Map(checklist.map(item => [item.key, item]));
+  table("Meet-day preparation", timelineColumns, timelineItems.map((entry) => [[
     ["attempt", "finish", "event"].includes(entry.kind) ? ""
       : boxed(`timeline_${timelineRequirement[entry.key] ?? entry.key}`, checklistByKey.get(timelineRequirement[entry.key])?.state === "done"),
     timing(entry, date), entry.label, entry.status === "unconfirmed" && entry.at != null ? "Est." : TIMING[entry.status],
   ]]));
 
   const timelineEnd = { page: doc.getCurrentPageInfo().pageNumber, y };
+  const notesBlockMinimum = 61;
 
   function addNotes() {
-    if (y + 55 > bottom) newPage();
+    if (y + notesBlockMinimum > bottom) newPage();
     heading("Adjustments and notes");
     doc.setDrawColor(...color.lineStrong);
     doc.setLineWidth(0.55);
-    doc.rect(MARGIN, y + 4, inner, 33);
-    fields.push({ page: doc.getCurrentPageInfo().pageNumber - 1, name: "adjustments_and_notes", x: MARGIN + 3, y: height - y - 34, width: inner - 6, height: 28 });
-    y += 46;
+    const space = Math.min(122, Math.max(33, bottom - y - 10));
+    doc.rect(MARGIN, y + 4, inner, space);
+    fields.push({ page: doc.getCurrentPageInfo().pageNumber - 1, name: "adjustments_and_notes", x: MARGIN + 3, y: height - y - space - 1, width: inner - 6, height: space - 5 });
+    y += space + 10;
   }
-  const warmupRowCount = LIFTS.reduce((count, lift) => count + (plan.warmups[lift]?.rows.length ?? 0), 0);
-  if (warmupRowCount >= 8 && y > height * 0.68 && doc.getNumberOfPages() === 1) newPage();
-
-  for (const lift of LIFTS) {
-    const warmups = plan.warmups[lift]?.rows ?? [];
-    const opener = plan.attempts[lift]?.opener;
-    if (!warmups.length && opener == null) continue;
-    const openerAt = byKey.get(`${lift}_1`);
-    const notes = warmups.flatMap(row => row.note ? [`${row.kg} kg · ${row.note}`] : []);
-    const warmupColumns: Column[] = [
-      { title: "Done", width: 32, align: "center" },
-      { title: "Venue time", width: inner - (input.warmupPounds ? 308 : 230) },
-      weights("kg", 55), weights("Reps", 49), weights("Before opener", 94),
-      ...(input.warmupPounds ? [weights("Approx. lb", 78)] : []),
-    ];
-    const rows: (string | Cell)[][] = warmups.map((row, index) => {
-      const minutes = row.minutesBefore;
-      const before = openerAt?.at != null && minutes != null ? openerAt.at - minutes : null;
-      const clockTime = before != null && openerAt
-        ? timing({ ...openerAt, date: addDays(openerAt.date, Math.floor(before / 1440)), at: (before % 1440 + 1440) % 1440, from: null, to: null }, date) : "–";
-      return [boxed(`warmup_${lift}_${index + 1}`), clockTime === "–" ? clockTime : `~${clockTime}`, String(row.kg),
-        String(row.reps), minutes == null ? "–" : `${minutes} min`, ...(input.warmupPounds ? [{ text: String(toLb(row.kg)), ink: color.muted }] : [])];
-    });
-    if (opener != null) {
-      const time = openerAt?.at != null ? `~${clock(openerAt.at)} · ` : "";
-      rows.push(["", { text: `${time}Platform opener`, ink: color.bad, bold: true }, { text: String(opener), ink: color.bad, bold: true },
-        "1", "0 min", ...(input.warmupPounds ? [""] : [])]);
-    }
-    table(`${WORD[lift]} warm-ups`, warmupColumns, [rows], 10);
-    if (notes.length) table(`${WORD[lift]} warm-up notes`, [{ title: "", width: inner }], notes.map(note => [[note]]), 9.5);
-  }
-
   const timelineChecklist = new Set(timelineItems.flatMap(entry => timelineRequirement[entry.key] ?? []));
   const checklists = (["athlete", "coach"] as const).map(owner => ({
-    title: owner === "athlete" ? "Athlete checklist" : "Coach checklist",
-    items: input.checklist.filter(item => item.priority !== "optional" && item.state !== "na"
+    title: owner === "athlete" ? "Athlete checklist" : input.status === "shared" ? "Athlete and coach" : "Coach checklist",
+    items: checklist.filter(item => item.priority !== "optional" && item.state !== "na"
       && (item.owner === owner || item.owner === "both" && owner === "coach") && !timelineChecklist.has(item.key)),
   }));
   const labelFor = (item: PrepItem) => item.key === "clean_sport"
@@ -365,7 +394,7 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
   table("Coaching instructions", [{ title: "", width: inner }], instructions.map((text) => [[text]]));
   if (input.status !== "shared") table("Private coaching notes", [{ title: "", width: inner }], (plan.coachNotes ?? []).map(note => [[note]]));
 
-  if (y + 55 > bottom && timelineEnd.y + 55 <= bottom && timelineEnd.page !== doc.getCurrentPageInfo().pageNumber) {
+  if (y + notesBlockMinimum > bottom && timelineEnd.y + notesBlockMinimum <= bottom && timelineEnd.page !== doc.getCurrentPageInfo().pageNumber) {
     doc.setPage(timelineEnd.page);
     y = timelineEnd.y;
   }

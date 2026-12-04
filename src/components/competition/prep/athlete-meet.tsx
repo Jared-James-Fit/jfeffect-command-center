@@ -189,7 +189,7 @@ export function AthleteMeet({
               <Button size="sm" variant="ghost" onClick={() => void pdf()} aria-label="Download PDF" data-athlete-pdf>
                 <FileDown className="h-4 w-4" /> Download PDF
               </Button>
-              {!previewing && c.status === "upcoming" && m.currentShared && !m.hasMeetReview ? (
+              {!previewing && c.status === "upcoming" && m.currentShared ? (
                 <Button size="sm" variant="ghost" onClick={() => setEditing(true)} data-suggest-change>
                   Suggest a change
                 </Button>

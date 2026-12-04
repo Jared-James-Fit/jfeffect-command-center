@@ -24,7 +24,11 @@ export function Weight({ kg, className }: { kg: number | null | undefined; class
   );
 }
 
-export function GameplanView({ plan, compact = false, incrementKg = 2.5 }: { plan: GameplanDoc; compact?: boolean; incrementKg?: number }) {
+export function GameplanView({ plan, compact = false, incrementKg = 2.5, feedback = [], opportunities = [] }: {
+  plan: GameplanDoc; compact?: boolean; incrementKg?: number;
+  feedback?: ReturnType<typeof import("@/lib/competition/attempt-confirmation").reviewFeedback>;
+  opportunities?: { lift: string; title: string; required: number | null }[];
+}) {
   const totals = projectionDetails(plan, incrementKg);
   const lifts = LIFTS.filter((l) => plan.attempts[l] || plan.warmups[l]);
   return (
@@ -57,9 +61,17 @@ export function GameplanView({ plan, compact = false, incrementKg = 2.5 }: { pla
                         <span className="block max-w-32 text-xs font-normal text-muted-foreground" title={a?.note ?? undefined}>
                           {a?.source === "athlete" ? "Athlete-reported" : a?.status === "unconfirmed" || !a ? "Needs input" : SOURCE_WORD[a.source]}
                         </span>
+                        {opportunities.filter(item => item.lift === lift && item.required != null).map(item =>
+                          <span key={item.title} className="block text-xs font-normal">{item.title} · {item.required} kg</span>)}
                       </th>
                     ) : null}
-                    <td className="p-1.5"> {["Opener", "Second", "Third"][index]}</td>
+                    <td className="p-1.5"> {["Opener", "Second", "Third"][index]}
+                      {feedback.filter(item => item.key === `${lift}.${["opener", "second", "third"][index]}`).map(item =>
+                        <details key={item.key} id={`gameplan-feedback-${item.key}`} className="text-xs">
+                          <summary className="cursor-pointer text-warning">Athlete feedback</summary>
+                          <p>{[item.original && `Original ${item.original}`, item.requested && `Requested ${item.requested}`, item.note].filter(Boolean).join(" · ")}</p>
+                        </details>)}
+                    </td>
                     {(["conservative", "preferred", "aggressive"] as const).map(path => {
                       const kg = row[path];
                       const condition = attemptCondition(rows, index, kg, incrementKg);
@@ -104,7 +116,13 @@ export function GameplanView({ plan, compact = false, incrementKg = 2.5 }: { pla
                   <tbody>
                     {w.rows.map((r, i) => (
                       <tr key={i} className="border-t border-border first:border-0">
-                        <td className="py-1.5"><Weight kg={r.kg} /></td>
+                        <td className="py-1.5"><Weight kg={r.kg} />
+                          {feedback.filter(item => item.key === `${l}.warmup.${i}`).map(item =>
+                            <details key={item.key} id={`gameplan-feedback-${item.key}`} className="text-xs">
+                              <summary className="cursor-pointer text-warning">Athlete feedback</summary>
+                              <p>{[item.original && `Original ${item.original}`, item.requested && `Requested ${item.requested}`, item.note].filter(Boolean).join(" · ")}</p>
+                            </details>)}
+                        </td>
                         <td className="py-1.5 text-right font-semibold">×{r.reps}</td>
                         {!compact ? (
                           <td className="w-20 py-1.5 text-right text-[12px] text-muted-foreground">

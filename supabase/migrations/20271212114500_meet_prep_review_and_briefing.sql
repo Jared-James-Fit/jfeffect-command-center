@@ -18,31 +18,21 @@ ALTER TABLE public.competition_gameplans
 CREATE INDEX IF NOT EXISTS competition_gameplans_shared_latest
   ON public.competition_gameplans(competition_id, shared_at DESC, version DESC) WHERE shared_at IS NOT NULL;
 
--- File and Messenger use the same frozen version. A materially updated briefing
--- on an already shared plan receives a revision so old links and PDFs survive.
-CREATE OR REPLACE FUNCTION public.competition_share_gameplan(
-  _competition uuid, _expected uuid, _actor uuid, _snapshot jsonb, _change_summary text
-) RETURNS TABLE (version_id uuid, version_number integer, posted_id uuid, delivered_at timestamptz)
+-- Freeze the approved snapshot before the private file is generated.
+CREATE OR REPLACE FUNCTION public.competition_prepare_briefing(
+  _competition uuid, _expected uuid, _actor uuid, _snapshot jsonb
+) RETURNS TABLE (version_id uuid, version_number integer)
 LANGUAGE plpgsql SET search_path=public AS $$
 DECLARE
   meet public.competitions;
   final public.competition_gameplans;
-  client_user uuid;
-  message_key uuid;
-  link text;
 BEGIN
   SELECT * INTO meet FROM public.competitions WHERE id=_competition FOR UPDATE;
   IF meet.id IS NULL OR meet.status <> 'upcoming' THEN RAISE EXCEPTION 'Open a current competition to share its briefing.'; END IF;
   SELECT * INTO final FROM public.competition_gameplans WHERE competition_id=meet.id AND status='approved';
   IF final.id IS NULL OR final.id IS DISTINCT FROM _expected THEN RAISE EXCEPTION 'The final gameplan changed. Reload it before sharing.'; END IF;
-  SELECT user_id INTO client_user FROM public.clients WHERE id=meet.client_id AND NOT archived;
-  IF final.shared_at IS NOT NULL AND final.briefing_snapshot = _snapshot
-    AND (final.briefing_message_id IS NOT NULL OR client_user IS NULL) THEN
-    -- Return the existing delivery record without requesting a duplicate push.
-    RETURN QUERY SELECT final.id, final.version, NULL::uuid, final.shared_at;
-    RETURN;
-  END IF;
-  IF final.shared_at IS NOT NULL AND final.briefing_snapshot IS DISTINCT FROM _snapshot THEN
+  IF (final.shared_at IS NOT NULL OR final.briefing_snapshot IS NOT NULL)
+    AND final.briefing_snapshot IS DISTINCT FROM _snapshot THEN
     UPDATE public.competition_gameplans SET status='superseded' WHERE id=final.id;
     INSERT INTO public.competition_gameplans
       (competition_id,client_id,version,source,status,based_on,plan,summary,created_by,approved_at,approved_by,
@@ -52,12 +42,50 @@ BEGIN
       final.discussed_at,final.discussed_by
     FROM public.competition_gameplans g WHERE g.competition_id=meet.id RETURNING * INTO final;
   END IF;
+  UPDATE public.competition_gameplans SET briefing_snapshot=_snapshot WHERE id=final.id;
+  RETURN QUERY SELECT final.id, final.version;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.competition_prepare_briefing(uuid,uuid,uuid,jsonb) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.competition_prepare_briefing(uuid,uuid,uuid,jsonb) TO service_role;
+
+-- The file visibility, athlete-facing pointer and original message commit together.
+CREATE OR REPLACE FUNCTION public.competition_share_gameplan(
+  _competition uuid, _expected uuid, _actor uuid, _snapshot jsonb, _change_summary text
+) RETURNS TABLE (version_id uuid, version_number integer, posted_id uuid, delivered_at timestamptz)
+LANGUAGE plpgsql SET search_path=public AS $$
+DECLARE
+  meet public.competitions;
+  final public.competition_gameplans;
+  pdf public.documents;
+  client_user uuid;
+  message_key uuid;
+  link text;
+BEGIN
+  SELECT * INTO meet FROM public.competitions WHERE id=_competition FOR UPDATE;
+  IF meet.id IS NULL OR meet.status <> 'upcoming' THEN RAISE EXCEPTION 'Open a current competition to share its briefing.'; END IF;
+  SELECT * INTO final FROM public.competition_gameplans WHERE competition_id=meet.id AND status='approved';
+  IF final.id IS DISTINCT FROM _expected OR final.briefing_snapshot IS DISTINCT FROM _snapshot THEN
+    RAISE EXCEPTION 'The approved briefing changed. Share the latest version when it is ready.';
+  END IF;
+  SELECT * INTO pdf FROM public.documents WHERE linked_kind='competition_gameplan' AND linked_id=final.id
+    AND client_id=meet.client_id AND deleted_at IS NULL AND mime='application/pdf' FOR UPDATE;
+  IF pdf.id IS NULL THEN RAISE EXCEPTION 'The briefing PDF has to be saved before delivery.'; END IF;
+  SELECT user_id INTO client_user FROM public.clients WHERE id=meet.client_id AND NOT archived;
+  UPDATE public.documents SET visibility='client' WHERE id=pdf.id;
+  INSERT INTO public.competition_resources (id,competition_id,client_id,kind,title,document_id,added_by)
+    VALUES(pdf.id,meet.id,meet.client_id,'document',pdf.title,pdf.id,_actor) ON CONFLICT (id) DO NOTHING;
+  IF final.shared_at IS NOT NULL AND (final.briefing_message_id IS NOT NULL OR client_user IS NULL) THEN
+    RETURN QUERY SELECT final.id, final.version, NULL::uuid, final.shared_at;
+    RETURN;
+  END IF;
   link := 'https://jfeffect.com/portal/competition?meet=' || meet.id || '&briefing=' || final.id;
   IF client_user IS NOT NULL THEN
     INSERT INTO public.messages(client_id,sender_id,sender_role,body,message_type,read_by_admin_at,attachments)
     VALUES (meet.client_id,_actor,'admin',
-      CASE WHEN coalesce(_change_summary,'') <> '' THEN 'Meet Day Briefing updated for ' || meet.name || E'.\n' || left(_change_summary,500)
-        ELSE 'Your Meet Day Briefing for ' || meet.name || ' is ready.' END || E'\n\nOpen the briefing or download the PDF: ' || link,
+      'Your Meet Day Briefing for ' || meet.name || ' is ready.'
+        || CASE WHEN coalesce(btrim(_change_summary),'') <> '' THEN E'\n\n' || left(_change_summary,1300) ELSE '' END
+        || E'\n\nOpen the gameplan and download the offline PDF: ' || link,
       'General',now(),'[]'::jsonb) RETURNING id INTO message_key;
     UPDATE public.conversation_state SET status='open' WHERE client_id=meet.client_id AND status='needs_response';
   END IF;
@@ -69,6 +97,97 @@ $$;
 
 REVOKE ALL ON FUNCTION public.competition_share_gameplan(uuid,uuid,uuid,jsonb,text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.competition_share_gameplan(uuid,uuid,uuid,jsonb,text) TO service_role;
+
+-- An athlete can propose changes to the latest shared strategy even while a private revision exists.
+CREATE OR REPLACE FUNCTION public.competition_suggest_shared_gameplan(
+  _competition uuid, _base uuid, _actor uuid, _plan jsonb, _summary text
+) RETURNS public.competition_gameplans
+LANGUAGE plpgsql SET search_path=public AS $$
+DECLARE
+  meet public.competitions;
+  current_shared uuid;
+  previous public.competition_gameplans;
+  saved public.competition_gameplans;
+BEGIN
+  SELECT * INTO meet FROM public.competitions WHERE id=_competition AND status='upcoming' FOR UPDATE;
+  IF meet.id IS NULL OR NOT EXISTS (SELECT 1 FROM public.clients WHERE id=meet.client_id AND user_id=_actor) THEN
+    RAISE EXCEPTION 'Only the athlete for an open competition can request a change.';
+  END IF;
+  SELECT id INTO current_shared FROM public.competition_gameplans WHERE competition_id=meet.id AND shared_at IS NOT NULL
+    ORDER BY shared_at DESC,version DESC LIMIT 1;
+  IF current_shared IS DISTINCT FROM _base THEN RAISE EXCEPTION 'Open the latest shared gameplan to request a change.'; END IF;
+  SELECT * INTO previous FROM public.competition_gameplans WHERE competition_id=meet.id AND status='suggested' ORDER BY version DESC LIMIT 1;
+  IF previous.based_on=_base AND previous.plan=_plan AND previous.summary IS NOT DISTINCT FROM _summary THEN RETURN previous; END IF;
+  UPDATE public.competition_gameplans SET status='declined',decided_at=now(),decision_note='Replaced by an updated athlete request'
+    WHERE competition_id=meet.id AND status='suggested';
+  INSERT INTO public.competition_gameplans(competition_id,client_id,version,source,status,based_on,plan,summary,created_by)
+    SELECT meet.id,meet.client_id,coalesce(max(g.version),0)+1,'athlete','suggested',_base,_plan,left(_summary,600),_actor
+    FROM public.competition_gameplans g WHERE g.competition_id=meet.id RETURNING * INTO saved;
+  RETURN saved;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.competition_accept_shared_suggestion(
+  _competition uuid, _expected uuid, _suggestion uuid, _actor uuid, _plan jsonb
+) RETURNS public.competition_gameplans
+LANGUAGE plpgsql SET search_path=public AS $$
+DECLARE
+  request public.competition_gameplans;
+  saved public.competition_gameplans;
+BEGIN
+  PERFORM 1 FROM public.competitions WHERE id=_competition AND status='upcoming' FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'This competition is closed.'; END IF;
+  SELECT * INTO request FROM public.competition_gameplans WHERE id=_suggestion AND competition_id=_competition
+    AND status='suggested' FOR UPDATE;
+  IF request.id IS NULL THEN RAISE EXCEPTION 'The athlete’s request changed. Review the latest request.'; END IF;
+  SELECT * INTO saved FROM public.competition_gameplan_save(_competition,_plan,'coach','approved',_actor,
+    request.id,request.summary,true,_expected);
+  UPDATE public.competition_gameplans SET status='accepted',decided_at=now(),decided_by=_actor WHERE id=request.id;
+  RETURN saved;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.competition_suggest_shared_gameplan(uuid,uuid,uuid,jsonb,text),
+  public.competition_accept_shared_suggestion(uuid,uuid,uuid,uuid,jsonb) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.competition_suggest_shared_gameplan(uuid,uuid,uuid,jsonb,text),
+  public.competition_accept_shared_suggestion(uuid,uuid,uuid,uuid,jsonb) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.competition_remind_meet_review(_competition uuid, _actor uuid)
+RETURNS uuid LANGUAGE plpgsql SET search_path=public AS $$
+DECLARE
+  meet public.competitions;
+  assignment public.nf_assignments;
+  context jsonb;
+  message_id uuid;
+  originally_sent timestamptz;
+  form_key constant uuid := 'c0a1e7e0-5a7e-4c0d-9f00-000000000711';
+BEGIN
+  SELECT * INTO meet FROM public.competitions WHERE id=_competition AND status='upcoming' FOR UPDATE;
+  IF meet.id IS NULL OR NOT EXISTS (SELECT 1 FROM public.clients WHERE id=meet.client_id AND user_id IS NOT NULL AND NOT archived) THEN
+    RAISE EXCEPTION 'The athlete needs a login and an open competition.';
+  END IF;
+  SELECT * INTO assignment FROM public.nf_assignments WHERE form_id=form_key AND client_id=meet.client_id FOR UPDATE;
+  context := assignment.settings->'prep_competitions'->meet.id::text;
+  IF context->'strategy' IS NULL THEN RAISE EXCEPTION 'Send the gameplan review first.'; END IF;
+  IF EXISTS (SELECT 1 FROM public.nf_submissions WHERE form_id=form_key AND client_id=meet.client_id
+    AND competition_id=meet.id AND submitted_at IS NOT NULL) THEN RAISE EXCEPTION 'The athlete has already sent their review.'; END IF;
+  SELECT created_at INTO originally_sent FROM public.messages WHERE id::text=context->>'message_id' AND client_id=meet.client_id;
+  IF coalesce(originally_sent,(context->>'sent_at')::timestamptz) > now()-interval '24 hours'
+    OR EXISTS (SELECT 1 FROM public.competition_events WHERE competition_id=meet.id
+      AND action='meet_review_reminder' AND at > now()-interval '24 hours') THEN
+    RETURN NULL;
+  END IF;
+  INSERT INTO public.messages(client_id,sender_id,sender_role,body,message_type,read_by_admin_at,attachments)
+  VALUES(meet.client_id,_actor,'admin','A reminder to review your gameplan for ' || meet.name
+    || E'.\n\nhttps://jfeffect.com/portal/check-ins/' || form_key || '?competition=' || meet.id,
+    'General',now(),'[]'::jsonb) RETURNING id INTO message_id;
+  INSERT INTO public.competition_events(competition_id,client_id,actor_id,actor,action,detail)
+    VALUES(meet.id,meet.client_id,_actor,'coach','meet_review_reminder',
+      jsonb_build_object('message_id',message_id,'original_message_id',context->>'message_id'));
+  RETURN message_id;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.competition_remind_meet_review(uuid,uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.competition_remind_meet_review(uuid,uuid) TO service_role;
 
 -- Keep the Meet Prep Review on the existing assignment, answer and submission.
 UPDATE public.nf_forms SET title='Meet Prep Review',
@@ -94,6 +213,10 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'This competition is closed.'; END IF;
   SELECT settings->'prep_competitions'->_competition::text INTO context FROM public.nf_assignments WHERE form_id=form_key AND client_id=_client;
   IF context->'strategy' IS NULL THEN RAISE EXCEPTION 'No review was shared for this competition.'; END IF;
+  IF EXISTS (SELECT 1 FROM public.competition_gameplans WHERE competition_id=_competition AND status='approved'
+    AND approved_at > coalesce((context->>'sent_at')::timestamptz,'-infinity'::timestamptz)) THEN
+    RAISE EXCEPTION 'This review is closed. Request a change from the approved gameplan.';
+  END IF;
   SELECT * INTO submission FROM public.nf_submissions WHERE form_id=form_key AND client_id=_client AND competition_id=_competition FOR UPDATE;
   IF submission.id IS NOT NULL AND submission.updated_at IS DISTINCT FROM _expected THEN
     RAISE EXCEPTION 'This review was updated. Reopen it to continue.';
@@ -105,8 +228,10 @@ BEGIN
   END IF;
   IF was_submitted THEN
     SELECT value_json INTO previous FROM public.nf_answers WHERE submission_id=submission.id AND question_id=question_key;
-    final_answer := previous || jsonb_build_object('details', coalesce(previous->'details','{}') || coalesce(_answer->'details','{}'));
     IF final_answer = previous THEN RETURN QUERY SELECT submission.id,false,false; RETURN; END IF;
+    INSERT INTO public.competition_events(competition_id,client_id,actor_id,actor,action,detail)
+    VALUES(_competition,_client,_actor,'athlete','meet_review_revised',
+      jsonb_build_object('submission_id',submission.id,'reviewed_version',context->'strategy'->>'versionId','previous',previous));
   END IF;
   IF submission.id IS NULL THEN
     INSERT INTO public.nf_submissions(form_id,client_id,competition_id,form_version_id,form_version_number)
@@ -120,9 +245,7 @@ BEGIN
     UPDATE public.nf_submissions SET status=CASE WHEN _needs_review THEN 'pending_review' ELSE 'reviewed' END,
       submitted_at=coalesce(submitted_at,now()),reviewed_at=CASE WHEN _needs_review THEN NULL ELSE clock_timestamp() END
     WHERE id=submission.id;
-    IF NOT _needs_review OR NOT EXISTS (
-        SELECT 1 FROM jsonb_each(coalesce(final_answer->'choices','{}')) c WHERE c.value <> '{}'
-      ) THEN
+    IF NOT _needs_review THEN
       -- This is athlete feedback about the sent version, never a coach approval.
       UPDATE public.competition_gameplans SET athlete_confirmed_at=coalesce(athlete_confirmed_at,now()),
         athlete_confirmed_by=coalesce(athlete_confirmed_by,_actor)
@@ -133,7 +256,7 @@ BEGIN
   ELSE
     UPDATE public.nf_submissions SET updated_at=now() WHERE id=submission.id;
   END IF;
-  RETURN QUERY SELECT submission.id,_submit AND NOT was_submitted,_submit AND _needs_review;
+  RETURN QUERY SELECT submission.id,_submit,_submit AND _needs_review;
 END;
 $$;
 

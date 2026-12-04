@@ -104,7 +104,7 @@ export const firstOf = (c: any) =>
 /* The read                                                           */
 
 const COMP_COLS =
-  "id, client_id, prep_id, name, meet_date, meet_end_date, federation, division, weight_class, location, level, objective, status, registration, lifting_start, weigh_in_at, flight, weigh_in_kg, rules, sport, timezone, session_label, equipment_event, flights_in_session, lifters_per_flight, platforms, lot_number, schedule, checklist, athlete_info, athlete_info_at, athlete_info_changes, prep_reminders, internal_test, results, target_total_kg";
+  "id, client_id, prep_id, name, meet_date, meet_end_date, federation, division, weight_class, location, level, objective, status, registration, lifting_start, weigh_in_at, flight, weigh_in_kg, rules, sport, timezone, session_label, equipment_event, flights_in_session, lifters_per_flight, platforms, lot_number, schedule, checklist, athlete_info, athlete_info_at, athlete_info_changes, prep_reminders, internal_test, results, target_total_kg, qualification_total_kg, records_note";
 export const PLAN_COLS =
   "id, competition_id, client_id, version, source, status, based_on, plan, summary, created_by, created_at, approved_at, approved_by, athlete_confirmed_at, decided_at, decision_note, history_cursor, shared_at, shared_by, briefing_message_id, briefing_snapshot, discussed_at, discussed_by";
 
@@ -178,6 +178,13 @@ export async function loadPrep(
     console.warn("[competition] final prep couldn't be read", error?.message);
     return null;
   }) : null;
+  const meetReview = opts.coach && !opts.readOnly ? await import("./workspace-forms.server")
+    .then(({ readConfirmation }) => readConfirmation(sb, competitionId, comp.client_id)).then(async review => {
+      if (!review.answer || !review.response?.submitted_at || review.response.competition_review || review.response.status === "reviewed") return null;
+      const { reviewFeedback } = await import("./attempt-confirmation");
+      return { version: review.shared.version, items: reviewFeedback(review.shared, review.answer),
+        note: review.answer.note || (review.answer.discuss ? "Athlete requested a discussion." : null) };
+    }).catch(() => null) : null;
   const engineDraft = draftGameplan({
     intel,
     rules,
@@ -189,7 +196,7 @@ export async function loadPrep(
     athlete: { name: client?.full_name || firstOf(client), phone: client?.phone ?? null },
     existingCoach: handlingRow?.share_with_coach === "yes" && existing?.name ? { name: String(existing.name) } : null,
   });
-  const current = opts.athleteView ? shared : approved ?? draft;
+  const current = opts.athleteView ? shared : opts.coach ? draft ?? approved : approved ?? draft;
   const checklistFinal = opts.athleteView ? shared : approved;
   const plan: GameplanDoc = current ? readGameplan(current.plan) : opts.athleteView ? readGameplan(null) : engineDraft;
   const problems = checkGameplan(plan, rules);
@@ -308,6 +315,7 @@ export async function loadPrep(
     briefingDelivery,
     approvedPdfId: (approvedPdf?.id ?? null) as string | null,
     finalPrep: finalPrep && { status: finalPrep.status, submissionId: finalPrep.submissionId, responses: finalPrep.responses },
+    meetReview,
     competition: { ...comp, rules },
     client: {
       id: client?.id,
@@ -772,7 +780,7 @@ export async function insertVersion(
  * cancelled handling, or someone with no login.
  */
 export async function runPrepReminders(sb: Db, now = new Date()) {
-  const out = { competitions: 0, sent: 0, skipped: 0 };
+  const out = { competitions: 0, sent: 0, skipped: 0, reviewsSent: 0 };
   const today = todayIn("America/Winnipeg", now);
   const until = new Date(`${today}T12:00:00Z`);
   until.setUTCDate(until.getUTCDate() + 60);
@@ -792,10 +800,27 @@ export async function runPrepReminders(sb: Db, now = new Date()) {
     try {
       const prep = await loadPrep(sb, c.id, { now });
       if (prep.handling && prep.handling.status === "cancelled") continue;
-      const { data: client } = await sb.from("clients").select("user_id, archived, status, service_tier").eq("id", c.client_id).maybeSingle();
+      const { data: client } = await sb.from("clients").select("user_id, archived, status, service_tier, assigned_coach_id").eq("id", c.client_id).maybeSingle();
       if (!client || client.archived) continue;
       // competitive coaching clients and handled athletes
       if (client.service_tier !== "coaching" && !prep.handling) continue;
+      const days = daysFrom(prep.today, String(c.meet_date));
+      if (days >= 0 && days <= 7 && client.user_id && !prep.plans.approved && (prep.plans.draft || prep.handling) &&
+        (prep.competition.sport ?? "powerlifting") === "powerlifting") {
+        try {
+          const { ATTEMPT_CONFIRMATION_FORM } = await import("./attempt-confirmation");
+          const { sendCompetitionNativeForm } = await import("./workspace-forms.server");
+          const { data: postingCoach } = prep.handling?.id
+            ? await sb.from("competition_handling").select("handler_user_id").eq("id", prep.handling.id).maybeSingle()
+            : client.assigned_coach_id ? await sb.from("coaches").select("user_id").eq("id", client.assigned_coach_id).maybeSingle() : { data: null };
+          const actor = postingCoach?.handler_user_id ?? postingCoach?.user_id;
+          if (actor && await sendCompetitionNativeForm(sb, { competitionId: c.id, clientId: c.client_id,
+            formId: ATTEMPT_CONFIRMATION_FORM, actor, meet: { name: c.name, date: c.meet_date, weight_class: prep.competition.weight_class },
+            chatNote: `Hi ${prep.client.first}, please review our strategy and flag any missing details for ${c.name}.` })) out.reviewsSent++;
+        } catch (error) {
+          console.warn("[competition-prep] athlete review could not be sent", c.id, (error as Error)?.message);
+        }
+      }
       const reminders = dueReminders({
         competitionId: c.id,
         meetName: c.name,

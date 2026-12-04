@@ -57,7 +57,8 @@ export function formConnections(form: FormIdentity, evidence: FormConnectionEvid
   const reads = new Set([...keys].flatMap(key => key && RECORD_READS[key] ? [RECORD_READS[key]] : []));
   if (form.id === ATTEMPT_CONFIRMATION_FORM) {
     related.push(connection("Competition", "Competition · Gameplan", "Collects an athlete review of the exact strategy shared for a meet.",
-      "Stores the athlete’s agreement and requested changes with the original strategy.", "Coach decisions can finalize a new strategy."));
+      "Stores the athlete’s agreement and exact-item feedback with the original strategy.",
+      "Send from Gameplan or automatically within a week of the meet when competition reminders are enabled."));
     reads.add("Versioned gameplan and competition details");
     protect = true;
     review = "Agreement is recorded. Requested changes and unresolved essentials are available for coach review.";

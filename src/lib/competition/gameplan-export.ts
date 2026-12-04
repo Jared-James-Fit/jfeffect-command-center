@@ -4,6 +4,8 @@ import type { GameplanPdfInput } from "./gameplan-pdf";
 import type { PrepRead } from "./prep.server";
 import type { BriefingSnapshot } from "./briefing.server";
 import { athleteBriefingChecklist } from "./prep-checklist";
+import { readRecordReferences, recordReferenceText, recordAttempt, recordEligibilityKey } from "./record-opportunities";
+import { OBJECTIVE_LABEL } from "./types";
 
 export function gameplanExport(prep: PrepRead, version: (Pick<NonNullable<PrepRead["plans"]["approved"]>, "id" | "version" | "plan" | "approved_at" | "created_at"> & { shared_at?: string | null; briefing_snapshot?: BriefingSnapshot | null }) | null, paper: GameplanPdfInput["paper"] = "letter"): GameplanPdfInput {
   const { competition, client, tz, plans, checklist } = prep;
@@ -35,6 +37,14 @@ export function gameplanExport(prep: PrepRead, version: (Pick<NonNullable<PrepRe
     sessionStart: event.lifting_start,
     sessionConfirmed: snapshot?.event.sessionConfirmed ?? schedule.verified?.lifting_start,
     flight: event.flight,
+    review: !version?.approved_at ? prep.meetReview : null,
+    qualificationKg: version?.shared_at ? null : competition.qualification_total_kg,
+    goal: OBJECTIVE_LABEL[(snapshot ? snapshot.event.objective : competition.objective) as keyof typeof OBJECTIVE_LABEL] ?? null,
+    recordReference: version?.shared_at ? null : [recordReferenceText(competition.records_note),
+      ...readRecordReferences(competition.records_note).targets.flatMap(target => {
+        const required = recordAttempt(target, recordEligibilityKey(event), String(event.meet_date), event.rules);
+        return required == null ? [] : [`${target.title} requires ${required} kg`];
+      })].filter(Boolean).join("\n"),
     plan,
     timeline: snapshot?.timeline ?? timeline,
     checklist: snapshot?.checklist ?? (version?.shared_at ? athleteBriefingChecklist(checklist) : checklist),

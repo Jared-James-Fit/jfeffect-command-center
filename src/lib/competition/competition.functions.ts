@@ -85,7 +85,7 @@ const fields = z.object({
   target_total_kg: kgNum.nullable().optional(),
   target_place: z.number().int().min(1).max(50).nullable().optional(),
   qualification_total_kg: kgNum.nullable().optional(),
-  records_note: z.string().trim().max(1000).nullable().optional(),
+  records_note: z.string().trim().max(4000).nullable().optional(),
   athlete_goal_total_kg: kgNum.nullable().optional(),
   registration: z.enum(["registered", "not_registered", "unknown"]).optional(),
   lifting_start: hhmm.nullable().optional(),

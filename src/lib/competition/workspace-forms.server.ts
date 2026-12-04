@@ -1,8 +1,42 @@
 import { ATTEMPT_CONFIRMATION_FORM, ATTEMPT_CONFIRMATION_QUESTION, competitionFormContext, confirmationSchema, isAssignedToCompetition, type SharedAttempts, type ReviewPrompt } from "./attempt-confirmation";
-import { LIFTS, readGameplan } from "./gameplan";
+import { athleteGameplan, LIFTS } from "./gameplan";
+import { clock } from "./event-timeline";
+import { OBJECTIVE_LABEL } from "./types";
 import { readRules } from "./rules";
 
 type Db = any;
+
+export async function sendCompetitionNativeForm(sb: Db, input: {
+  competitionId: string; clientId: string; formId: string; actor: string;
+  meet: { name: string; date: string; weight_class?: string | null; clean_sport_needed?: boolean };
+  reminders?: boolean | null; chatNote?: string | null;
+}) {
+  const { competitionId, clientId, formId, actor, meet, reminders, chatNote } = input;
+  const prior = await sb.from("messages").select("id").eq("client_id", clientId).eq("is_internal_note", false)
+    .contains("attachments", JSON.stringify([{ kind: "form_request", form_id: formId, competition_id: competitionId }])).limit(1).maybeSingle();
+  if (prior.error) throw new Error(prior.error.message);
+  if (prior.data) return false;
+  if (formId === ATTEMPT_CONFIRMATION_FORM) {
+    const { data: assignment, error } = await sb.from("nf_assignments").select("settings").eq("form_id", formId).eq("client_id", clientId).maybeSingle();
+    if (error) throw new Error(error.message);
+    if (isAssignedToCompetition(assignment?.settings, competitionId)) return false;
+  }
+  const strategy = formId === ATTEMPT_CONFIRMATION_FORM ? await captureAttemptStrategy(sb, competitionId, actor) : null;
+  const { data, error } = await sb.rpc("competition_send_native_form", {
+    _competition: competitionId, _client: clientId, _form: formId, _actor: actor, _meet: meet,
+    _reminders: reminders ?? null, _strategy: strategy, _chat_note: chatNote ?? null,
+  }).single();
+  if (error) throw new Error(error.message);
+  if (data.message_id) {
+    const { data: posted } = await sb.from("messages")
+      .select("id,client_id,sender_id,sender_role,body,attachments,is_internal_note").eq("id", data.message_id).maybeSingle();
+    if (posted) {
+      const { pushNewMessage } = await import("@/lib/push/message-push.server");
+      await pushNewMessage(sb, posted).catch(() => undefined);
+    }
+  }
+  return !!data.sent;
+}
 
 export async function captureAttemptStrategy(sb: Db, competitionId: string, actor: string, preview = false): Promise<SharedAttempts> {
   const P = await import("./prep.server");
@@ -18,13 +52,12 @@ export async function captureAttemptStrategy(sb: Db, competitionId: string, acto
   const version = isDraft ?? versions.find((item: any) => item.status === "approved")
     ?? (preview ? { id: "unsaved", version: 0, status: "draft", plan: prep.plan } : await P.insertVersion(sb, prep.competition, prep.plan, { source: "cleo", status: "draft", actorUserId: actor, expectedVersionId: null,
       summary: "Working strategy when Meet Prep Review was prepared" }));
-  const plan = readGameplan(version.plan);
+  const plan = athleteGameplan(version.plan);
   const attempts: SharedAttempts["attempts"] = {};
   for (const lift of LIFTS) {
     const line = plan.attempts[lift];
     if (!line) continue;
-    const { note, ...weights } = line;
-    attempts[lift] = version.status === "approved" ? { ...weights, note } : weights;
+    attempts[lift] = { ...line, note: null };
   }
   const meet = prep.competition;
   const facts = prep.info;
@@ -51,7 +84,12 @@ export async function captureAttemptStrategy(sb: Db, competitionId: string, acto
   ];
   const essentials = prep.checklist.filter(item => ["registered", "membership", "clean_sport", "documents", "gear", "food"].includes(item.key))
     .map(({ key, label, state }) => ({ key, label, state }));
-  return { versionId: version.id, version: version.version, federation: comp.federation, rules: readRules(comp.rules, comp.federation), attempts, details, essentials };
+  const arrival = prep.timeline.entries.find(entry => entry.key === "arrive");
+  const arrivalText = arrival?.at == null ? null : `${clock(arrival.status === "confirmed" ? arrival.at : Math.min(1439, Math.round(arrival.at / 5) * 5))}${arrival.status === "confirmed" ? "" : " (estimated)"}`;
+  return { versionId: version.id, version: version.version, federation: comp.federation, rules: readRules(comp.rules, comp.federation), attempts, details, essentials,
+    preparation: { warmups: plan.warmups, equipment: plan.equipment.gear, arrival: arrivalText,
+      nutrition: [...plan.day.afterWeighIn, ...plan.day.during], instructions: plan.instructions,
+      goals: OBJECTIVE_LABEL[meet.objective as keyof typeof OBJECTIVE_LABEL] ?? null } };
 }
 
 export type CompetitionFormRow = {
@@ -132,6 +170,14 @@ export async function readConfirmation(sb: Db, competitionId: string, clientId: 
   const answer = response?.id ? await sb.from("nf_answers").select("value_json")
     .eq("submission_id", response.id).eq("question_id", ATTEMPT_CONFIRMATION_QUESTION).maybeSingle() : null;
   if (answer?.error) throw new Error(answer.error.message);
-  return { name: shared.name, date: shared.date, shared: shared.strategy, response,
+  return { name: shared.name, date: shared.date, shared: shared.strategy, sentAt: shared.sent_at ?? null, response,
     answer: answer?.data ? confirmationSchema.parse(answer.data.value_json) : null };
+}
+
+export async function reviewIsOpen(sb: Db, competitionId: string, sentAt: string | null, response: { competition_review?: unknown } | null) {
+  if (response?.competition_review) return false;
+  const { data: current, error } = await sb.from("competition_gameplans").select("approved_at").eq("competition_id", competitionId)
+    .eq("status", "approved").maybeSingle();
+  if (error) throw new Error(error.message);
+  return !current?.approved_at || !!sentAt && Date.parse(current.approved_at) <= Date.parse(sentAt);
 }

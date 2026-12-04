@@ -1,3 +1,4 @@
+import { displayWeightClass } from "@/lib/competition/rules";
 /**
  * One assessment, opened from the Competition tab or a push: the internal
  * coaching read and the athlete's version kept apart (a switch between them),
@@ -216,7 +217,7 @@ export function AssessmentSheet({
                 {a?.competition_context ? (
                   <span className="block break-words font-medium text-foreground">
                     {a.competition_context.internal_test && /^Validation rehearsal:/i.test(a.competition_context.name) ? "Practice test — " : ""}{a.competition_context.name}
-                    {a.competition_context.weight_class ? ` · ${String(a.competition_context.weight_class).replace(/\s*kg$/i, "")} kg` : ""}
+                    {a.competition_context.weight_class ? ` · ${displayWeightClass(a.competition_context.weight_class)}` : ""}
                     {a.competition_context.meet_date ? ` · ${new Date(a.competition_context.meet_date + "T12:00:00Z").toLocaleDateString("en-CA", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}` : ""}
                   </span>
                 ) : a ? <span className="block text-warning">Competition details unavailable</span> : null}

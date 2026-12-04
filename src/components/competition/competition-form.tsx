@@ -21,6 +21,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { OBJECTIVE_LABEL, type Objective } from "@/lib/competition/types";
 import { rulesFor, type FederationRules } from "@/lib/competition/rules";
+import { readRecordReferences, recordEligibilityKey, saveRecordReferences, type RecordTarget } from "@/lib/competition/record-opportunities";
 
 export type CompetitionFormValues = {
   name: string;
@@ -313,13 +314,7 @@ export function CompetitionForm({
                   placeholder="What matters most at this meet"
                 />
               </Field>
-              <Field label="Records being chased">
-                <Input
-                  value={v.records_note ?? ""}
-                  onChange={(e) => set("records_note", txt(e.target.value))}
-                  placeholder="Provincial open deadlift 240 kg"
-                />
-              </Field>
+              <RecordReferences value={v.records_note} eligibilityKey={recordEligibilityKey(v)} onChange={value => set("records_note", value)} />
               <div className="rounded-xl border border-border p-3" data-rules>
                 <div className="flex items-center justify-between gap-3">
                   <div>
@@ -410,4 +405,34 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
       {children}
     </div>
   );
+}
+
+function RecordReferences({ value, eligibilityKey, onChange }: { value: string | null; eligibilityKey: string; onChange: (value: string | null) => void }) {
+  const { note, targets } = readRecordReferences(value);
+  function update(lift: RecordTarget["lift"], patch: Partial<RecordTarget>) {
+    const previous = targets.find(item => item.lift === lift);
+    const next = { lift, title: "", kg: null, source: "", verifiedOn: "", eligibilityKey: null, ...previous, ...patch };
+    onChange(saveRecordReferences(note, [...targets.filter(item => item.lift !== lift), next]));
+  }
+  return <details className="space-y-2 rounded-xl border border-border p-3">
+    <summary className="cursor-pointer text-sm font-medium">Record references</summary>
+    <Input aria-label="Record notes" value={note} maxLength={800} placeholder="Record notes" onChange={e => onChange(saveRecordReferences(e.target.value, targets))} />
+    {(["squat", "bench", "deadlift", "total"] as const).map(lift => {
+      const target = targets.find(item => item.lift === lift);
+      return <details key={lift} className="space-y-2 border-t pt-1 text-sm">
+        <summary className="cursor-pointer capitalize">{lift}{target?.kg ? ` · ${target.kg} kg` : ""}</summary>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <Field label="Record and category"><Input value={target?.title ?? ""} maxLength={100} onChange={e => update(lift, { title: e.target.value, eligibilityKey: null })} /></Field>
+          <Field label="Current record (kg)"><Input type="number" min={0.5} max={2000} step="any" value={target?.kg ?? ""}
+            onChange={e => update(lift, { kg: e.target.valueAsNumber > 0 && e.target.valueAsNumber <= 2000 ? e.target.valueAsNumber : null, eligibilityKey: null })} /></Field>
+          <Field label="Official source URL"><Input type="url" maxLength={240} value={target?.source ?? ""} onChange={e => update(lift, { source: e.target.value, eligibilityKey: null })} /></Field>
+          <Field label="Verified on"><Input type="date" value={target?.verifiedOn ?? ""} onChange={e => update(lift, { verifiedOn: e.target.value, eligibilityKey: null })} /></Field>
+        </div>
+        <label className="flex items-center gap-2 text-xs">
+          <input type="checkbox" checked={target?.eligibilityKey === eligibilityKey}
+            onChange={e => update(lift, { eligibilityKey: e.target.checked ? eligibilityKey : null })} /> Confirm this athlete and meet are eligible for this record
+        </label>
+      </details>;
+    })}
+  </details>;
 }
