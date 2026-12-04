@@ -108,9 +108,10 @@ export function workoutGroove(postId: string, previous?: number): number {
 
 export type WorkoutSoundtrack = { style: RecapMusicStyle; bpm: number; volume: number };
 
+export const STORY_SOUNDTRACK_BPM = 78;
 export type RecapMusicStyle = "lofi" | "strength" | "celebration" | "recovery";
 
-export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle = "lofi", priority = 2, crewTrack?: number): RecapMusic | null {
+export function createRecapMusic(volume = 0.32, bpm = STORY_SOUNDTRACK_BPM, style: RecapMusicStyle = "lofi", priority = 2, crewTrack?: number): RecapMusic | null {
   const workout = style !== "lofi";
   const celebration = style === "celebration";
   const recovery = style === "recovery";
@@ -465,7 +466,7 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
   return {
     sfx: playSfx,
     beatDelay(minimumMs) {
-      if (!workout || !ctx || muted || beatZero === null || stopped) return undefined;
+      if (!ctx || muted || beatZero === null || stopped) return undefined;
       const minTime = ctx.currentTime + minimumMs / 1000;
       const beat = Math.ceil((minTime - beatZero) / BEAT);
       return Math.max(minimumMs, Math.round((beatZero + beat * BEAT - ctx.currentTime) * 1000));
@@ -494,7 +495,7 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
           if (beatZero === null) nextBar = beatZero = ctx.currentTime + 0.035;
           pump();
           timer = window.setInterval(pump, 250);
-          ramp(target(), workout ? 0.12 : 2.5);
+          ramp(target(), workout ? 0.12 : 0.42);
         }
         return true;
       } catch {

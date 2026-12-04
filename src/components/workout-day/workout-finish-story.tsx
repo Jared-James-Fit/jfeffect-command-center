@@ -1,4 +1,3 @@
-import { onNativeAudioIdle } from "@/lib/audio-session";
 import { holdFeedVideos } from "@/components/community/inline-video";
 import {
   useCallback,
@@ -26,12 +25,14 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { createRecapMusic, type RecapMusic } from "@/lib/recap-music";
+import { STORY_SOUNDTRACK_BPM } from "@/lib/recap-music";
+import { scheduleRecapCues } from "@/lib/recap-story-cues";
+import { useRecapStoryAudio } from "@/lib/use-recap-story-audio";
 import { appAudioForeground, appSoundsEnabled, subscribeAppAudioForeground, subscribeAppSounds, wakeAppAudio } from "@/lib/app-sounds";
 import {
   finishSlides,
   finishStoryGesture,
-  workoutRecapSound,
+  workoutStoryCues,
   nearbyLeagueRows,
   readFinishStoryPreferences,
   saveFinishStoryPreferences,
@@ -225,7 +226,6 @@ export function WorkoutFinishStory({
   const [held, setHeld] = useState(false);
   const [userPaused, setUserPaused] = useState(false);
   const [sheet, setSheet] = useState<"league" | "settings" | null>(null);
-  const music = useRef<RecapMusic | null>(null);
   const elapsed = useRef(0);
   const activeClock = useRef("");
   const press = useRef<{
@@ -245,20 +245,16 @@ export function WorkoutFinishStory({
   const still = prefs.still || systemStill;
   const paused = held || userPaused || !!sheet || hidden || leaving;
   const playbackKey = `${slide.id}:${replay}`;
-  const sound = workoutRecapSound({ ...input, record: exceptional ? record : null, volumeRecord: slides.some((step) => step.id === "volume") ? volumeRecord : null });
-  const soundProfile = useRef<typeof sound | null>(null);
-  // A record that settled after opening can take over at its reveal.
-  const arrangement = slide.cue === "fanfare" && sound.style === "celebration"
-    ? sound : soundProfile.current ?? sound;
+  const soundsOn = useSyncExternalStore(subscribeAppSounds, appSoundsEnabled, () => true);
+  const audioEligible = soundsOn && !prefs.muted && !paused;
+  const { music, retry: retryAudio, stop: stopAudio } = useRecapStoryAudio(true, audioEligible, replay);
+  const beatMs = 60_000 / STORY_SOUNDTRACK_BPM;
   const revealAt = useMemo(
-    () => (soundProfile.current?.style === arrangement.style ? music.current?.beatDelay?.(280) : undefined)
-      ?? Math.round(60_000 / arrangement.bpm),
-    [playbackKey, arrangement.style, arrangement.bpm],
+    () => music.current?.beatDelay?.(slide.cue === "fanfare" ? 950 : 280)
+      ?? (slide.cue === "fanfare" ? 1100 : Math.round(beatMs)),
+    [playbackKey, slide.cue, beatMs, music],
   );
-  const beatMs = 60_000 / arrangement.bpm;
-  const duration = last ? 0 : Math.round(Math.max(1, Math.round(slide.duration / beatMs)) * beatMs);
-  const cue = slide.cue ?? (slide.value && !last ? "thud" : undefined);
-  const cueAt = cue ? (slide.value ? revealAt : 85) : null;
+  const duration = last ? null : Math.round(Math.max(1, Math.round(slide.duration / beatMs)) * beatMs);
   const dragProgress = Math.min(dragY, 320) / 320;
 
   // The first chapter can pick up freshly settled reads. Navigation then locks
@@ -273,9 +269,7 @@ export function WorkoutFinishStory({
   );
   const restart = () => {
     if (soundsOn && !prefs.muted) wakeAppAudio();
-    music.current?.stop(true);
-    music.current = null;
-    soundProfile.current = null;
+    stopAudio();
     setSequence(candidates);
     setIndex(0);
     setReplay((n) => n + 1);
@@ -286,21 +280,6 @@ export function WorkoutFinishStory({
     setPrefs(next);
     saveFinishStoryPreferences(viewer, next);
   };
-  const soundsOn = useSyncExternalStore(subscribeAppSounds, appSoundsEnabled, () => true);
-  const audioEligible = soundsOn && !prefs.muted && !paused && !last;
-  const startMusic = (allowed = audioEligible) => {
-    if (!allowed || closing.current) return;
-    if (soundProfile.current?.style !== arrangement.style || soundProfile.current?.bpm !== arrangement.bpm) {
-      music.current?.stop(true);
-      music.current = null;
-      soundProfile.current = arrangement;
-    }
-    const profile = arrangement;
-    music.current ??= createRecapMusic(profile.volume, profile.bpm, profile.style, 3);
-    music.current?.setMuted(false);
-    void music.current?.start();
-  };
-
   useLayoutEffect(() => holdFeedVideos(), []);
   useLayoutEffect(() => {
     const media = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -316,8 +295,6 @@ export function WorkoutFinishStory({
       media.removeEventListener("change", motion);
       unsubscribe();
       if (exitTimer.current !== null) window.clearTimeout(exitTimer.current);
-      music.current?.stop(true);
-      music.current = null;
     };
   }, []);
   // The dialog portal attaches after its parent renders. Measure once the
@@ -333,40 +310,28 @@ export function WorkoutFinishStory({
     window.addEventListener("resize", measure);
     return () => { observer?.disconnect(); window.removeEventListener("resize", measure); };
   }, [stage, playbackKey]);
-  useLayoutEffect(() => {
-    if (!audioEligible) music.current?.setMuted(true);
-    else {
-      startMusic();
-      return onNativeAudioIdle(() => startMusic());
-    }
-    // Resume only while the story can make sound.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [audioEligible, replay, arrangement.style, arrangement.bpm]);
   useEffect(() => {
     if (activeClock.current !== playbackKey) {
       activeClock.current = playbackKey;
       elapsed.current = 0;
     }
-    if (last || paused || still) return;
-    const stop = resumeSlideClock(
-      elapsed.current,
-      duration,
-      cueAt,
-      () => {
-        if (cue && !closing.current) music.current?.sfx(cue, { gain: arrangement.style === "celebration" ? 0.7 : 0.42 });
-      },
-      () => go(1),
-    );
+    if (paused || still) return;
+    const stopCues = audioEligible
+      ? scheduleRecapCues(workoutStoryCues(slide, revealAt), elapsed.current, (sound, options) => {
+        if (!closing.current) music.current?.sfx(sound, options);
+      })
+      : undefined;
+    const stopClock = resumeSlideClock(elapsed.current, duration, null, () => {}, () => go(1));
     return () => {
-      elapsed.current = stop();
+      stopCues?.();
+      elapsed.current = stopClock();
     };
-  }, [playbackKey, last, paused, still, duration, cue, cueAt, arrangement.style, go]);
+  }, [playbackKey, paused, still, audioEligible, duration, slide, revealAt, go, music]);
 
   const closeNow = () => {
     if (closing.current) return;
     closing.current = true;
-    music.current?.stop(true);
-    music.current = null;
+    stopAudio();
     onClose();
   };
   const startPress = (event: PointerEvent<HTMLDivElement>) => {
@@ -388,7 +353,6 @@ export function WorkoutFinishStory({
     if (!nativeScroll && event.pointerType !== "touch") {
       try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* pointer ended */ }
     }
-    startMusic();
     setHeld(true);
   };
   const movePress = (event: PointerEvent<HTMLDivElement>) => {
@@ -423,8 +387,7 @@ export function WorkoutFinishStory({
       if (tap && finishStoryGesture(event.clientX - start.x, distance, performance.now() - start.time, start.canDismiss, velocity) === "dismiss") {
         closing.current = true;
         setLeaving(true);
-        music.current?.stop(true);
-        music.current = null;
+        stopAudio();
         setDragY(window.innerHeight);
         exitTimer.current = window.setTimeout(onClose, 190);
         return;
@@ -456,6 +419,8 @@ export function WorkoutFinishStory({
         <Dialog.Overlay className="fixed inset-0 z-[95] bg-black" style={{ opacity: 1 - dragProgress * 0.85, transition: dragging ? "none" : "opacity 190ms ease" }} />
         <Dialog.Content
           data-workout-finish-story
+          onPointerUpCapture={() => retryAudio()}
+          onKeyDownCapture={() => retryAudio()}
           aria-describedby={undefined}
           className={`fixed inset-0 z-[96] flex flex-col overflow-hidden bg-gradient-to-b ${tone} via-[#15141c] to-[#0d0d12] text-white outline-none selection:bg-white/20`}
           style={{
@@ -525,10 +490,7 @@ export function WorkoutFinishStory({
                   type="button"
                   className={iconButton}
                   onClick={() => {
-                    if (soundsOn && prefs.muted && !paused && !last) {
-                      wakeAppAudio();
-                      startMusic(true);
-                    }
+                    if (soundsOn && prefs.muted && !paused) retryAudio(true);
                     update({ muted: !prefs.muted });
                   }}
                   disabled={!soundsOn}
@@ -641,7 +603,7 @@ export function WorkoutFinishStory({
                   type="button"
                   className={iconButton}
                   onClick={() => {
-                    startMusic();
+                    retryAudio();
                     go(1);
                   }}
                   aria-label="Next slide"

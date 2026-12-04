@@ -1,5 +1,4 @@
-import { onNativeAudioIdle } from "@/lib/audio-session";
-import { appAudioForeground, appAudioVisibilityVersion, subscribeAppAudioForeground, subscribeAppSounds } from "@/lib/app-sounds";
+import { wakeAppAudio } from "@/lib/app-sounds";
 /**
  * Monthly League Recap — a full-screen, Stories-style animated recap of the
  * previous month: final rank, points, the grind, top 3 rivals and the podium.
@@ -18,7 +17,9 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDownRight, ArrowUpRight, ChevronRight, Clapperboard, Dumbbell, Play, Flame, Medal, Minus, NotebookPen, Scale, Swords, Trophy, Volume2, VolumeX, X, Share2, Download } from "lucide-react";
 import { recapStoryBlob, shareOrSaveImage } from "@/lib/recap-story-card";
-import { createRecapMusic, readRecapMuted, writeRecapMuted, type RecapMusic, type RecapSfx } from "@/lib/recap-music";
+import { readRecapMuted, writeRecapMuted } from "@/lib/recap-music";
+import { recapCountCues, recapHighlightCues, recapIntroCues, recapOutroCues, scheduleRecapCues, type RecapCue } from "@/lib/recap-story-cues";
+import { useRecapStoryAudio } from "@/lib/use-recap-story-audio";
 import { UserAvatar } from "@/components/user-avatar";
 import { VerifiedBadge } from "@/components/verified-badge";
 import { useAuth } from "@/lib/auth";
@@ -351,49 +352,38 @@ function buildSlides(r: LeagueRecap): Slide[] {
 
 // ------------------------------------------------------------------ sound cues
 
-type Cue = [ms: number, sfx: RecapSfx, opts?: { pitch?: number; gain?: number; dur?: number }];
-
 /** Sound effects timed to each slide's animation delays. */
-function slideCues(key: string, r: LeagueRecap): Cue[] {
+function slideCues(key: string, r: LeagueRecap): RecapCue[] {
   const me = r.me;
-  const counting = (start: number, n: number, steps = 10): Cue[] =>
-    Array.from({ length: Math.min(steps, Math.max(1, n)) }, (_, k) => [start + k * 95, "tick", { pitch: 1 + k * 0.06, gain: 0.8 }] as Cue);
   switch (key) {
-    case "intro": {
-      const letters = monthName(r.month_start).length;
-      return [
-        [0, "whoosh"],
-        ...Array.from({ length: letters }, (_, i) => [250 + i * 55, "tick", { pitch: 0.8 + i * 0.05, gain: 0.6 }] as Cue),
-        [700, "chime"],
-        [1100, "sparkle", { gain: 0.6 }],
-      ];
-    }
+    case "intro":
+      return recapIntroCues(monthName(r.month_start).length);
     case "rank": {
       const change = rankChange(r);
       return [
         [0, "whoosh"],
         [150, "pop"],
-        ...counting(200, me.rank ?? 1),
+        ...recapCountCues(200, me.rank ?? 1),
         [1250, "thud", { gain: 0.7 }],
-        ...(me.beat_pct != null ? [[800, "sparkle", { gain: 0.7 }] as Cue] : []),
-        ...(change ? [[1100, change.dir === "down" ? "fall" : "rise"] as Cue] : []),
+        ...(me.beat_pct != null ? [[800, "sparkle", { gain: 0.7 }] as RecapCue] : []),
+        ...(change ? [[1100, change.dir === "down" ? "fall" : "rise"] as RecapCue] : []),
       ];
     }
     case "points":
       return [
         [0, "whoosh"],
-        ...counting(150, me.total_points, 11),
-        ...[0, 1, 2, 3, 4].map((i) => [450 + i * 140, "swish", { gain: 0.7 }] as Cue),
+        ...recapCountCues(150, me.total_points, 11),
+        ...[0, 1, 2, 3, 4].map((i) => [450 + i * 140, "swish", { gain: 0.7 }] as RecapCue),
         [1250, "chime", { pitch: 1.12 }],
       ];
     case "grind":
-      return [[0, "whoosh"], ...[0, 1, 2, 3].map((i) => [300 + i * 140, "pop", { pitch: 0.9 + i * 0.12, gain: 0.8 }] as Cue)];
+      return [[0, "whoosh"], ...[0, 1, 2, 3].map((i) => [300 + i * 140, "pop", { pitch: 0.9 + i * 0.12, gain: 0.8 }] as RecapCue)];
     case "rivals":
-      return [[0, "whoosh"], ...r.rivals.map((_, i) => [400 + i * 260, "swish"] as Cue), [400 + r.rivals.length * 260 + 200, "pop", { pitch: 1.2 }]];
+      return [[0, "whoosh"], ...r.rivals.map((_, i) => [400 + i * 260, "swish"] as RecapCue), [400 + r.rivals.length * 260 + 200, "pop", { pitch: 1.2 }]];
     case "podium":
-      return [[0, "whoosh"], [150, "roll", { dur: 0.95 }], [400, "thud", { pitch: 0.9 }], [700, "thud"], [1100, "fanfare"], [1150, "sparkle"]];
+      return recapHighlightCues();
     case "outro":
-      return [[0, "whoosh"], [150, "chime", { pitch: 0.75 }], [500, "sparkle"]];
+      return recapOutroCues();
     default:
       return [[0, "whoosh"]];
   }
@@ -413,51 +403,17 @@ export function LeagueRecapStory({ recap, open, onClose }: { recap: LeagueRecap;
 
   useEffect(() => { if (open) { setI(0); setPaused(false); } }, [open]);
 
-  // The shared soundtrack stops when the story closes or the page is hidden.
-  const music = useRef<RecapMusic | null>(null);
-  const [muted, setMuted] = useState(false);
-  const [musicOn, setMusicOn] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const [muted, setMuted] = useState(readRecapMuted);
+  const { music, ready: musicOn, retry: ensureMusic, stop: stopAudio } = useRecapStoryAudio(open, !muted && !leaving);
   useEffect(() => {
-    if (!open) return;
-    const m = createRecapMusic();
-    music.current = m;
-    const startMuted = readRecapMuted();
-    setMuted(startMuted);
-    m?.setMuted(startMuted);
-    void m?.start().then(setMusicOn);
-    return () => { m?.stop(); music.current = null; setMusicOn(false); };
+    if (open) setMuted(readRecapMuted());
   }, [open]);
+  useEffect(() => { music.current?.duck(paused); }, [paused, music, musicOn]);
   useEffect(() => {
-    if (!open) return;
-    const sync = () => {
-      if (music.current && !readRecapMuted() && appAudioForeground()) {
-        music.current.setMuted(false);
-        void music.current.start().then((on) => { if (on) setMusicOn(true); });
-      }
-    };
-    const unsubscribe = onNativeAudioIdle(sync);
-    const soundPreference = subscribeAppSounds((on) => {
-      if (on) sync();
-      else music.current?.setMuted(true);
-    });
-    const visibility = subscribeAppAudioForeground(sync);
-    return () => {
-      unsubscribe();
-      soundPreference();
-      visibility();
-    };
-  }, [open]);
-  useEffect(() => { music.current?.duck(paused); }, [paused]);
-  // Fire this slide's sound effects in sync with its animations.
-  useEffect(() => {
-    if (!open || !musicOn) return;
-    const scheduledIn = appAudioVisibilityVersion();
-    const ids = slideCues(slide.key, recap).map(([ms, name, o]) =>
-      window.setTimeout(() => {
-        if (scheduledIn === appAudioVisibilityVersion()) music.current?.sfx(name, o);
-      }, ms));
-    return () => ids.forEach((id) => window.clearTimeout(id));
-  }, [open, musicOn, slide.key, recap]);
+    if (!open || !musicOn || leaving) return;
+    return scheduleRecapCues(slideCues(slide.key, recap), 0, (sound, options) => music.current?.sfx(sound, options));
+  }, [open, musicOn, leaving, slide.key, recap, music]);
 
   const [sharing, setSharing] = useState<"share" | "save" | null>(null);
   const shareRecap = async (mode: "share" | "save") => {
@@ -475,13 +431,11 @@ export function LeagueRecapStory({ recap, open, onClose }: { recap: LeagueRecap;
       setPaused(false);
     }
   };
-  const ensureMusic = () => { if (!musicOn) void music.current?.start().then(setMusicOn); };
   const toggleMute = () => {
     const m = !muted;
     setMuted(m);
     writeRecapMuted(m);
-    music.current?.setMuted(m);
-    if (!m) void music.current?.start().then((on) => { if (on) setMusicOn(true); });
+    if (!m) ensureMusic(true);
   };
 
   const next = useCallback(() => setI((v) => Math.min(v + 1, slides.length - 1)), [slides.length]);
@@ -509,7 +463,6 @@ export function LeagueRecapStory({ recap, open, onClose }: { recap: LeagueRecap;
   // snaps back. The story is paused while dragging.
   const [dragY, setDragY] = useState(0);
   const [dragging, setDragging] = useState(false);
-  const [leaving, setLeaving] = useState(false);
   const drag = useRef<{ id: number; x: number; y: number; lastY: number; lastT: number; v: number; active: boolean } | null>(null);
   useEffect(() => { if (open) { setDragY(0); setDragging(false); setLeaving(false); drag.current = null; } }, [open]);
 
@@ -549,6 +502,7 @@ export function LeagueRecapStory({ recap, open, onClose }: { recap: LeagueRecap;
     const dy = Math.max(0, e.clientY - d.y);
     if (!cancelled && (dy > 120 || (dy > 40 && d.v > 0.5))) {
       setLeaving(true);
+      stopAudio();
       setDragY(typeof window !== "undefined" ? window.innerHeight : 800);
       window.setTimeout(onClose, 190);
     } else {
@@ -564,6 +518,7 @@ export function LeagueRecapStory({ recap, open, onClose }: { recap: LeagueRecap;
     holdTimer.current = window.setTimeout(() => { held.current = true; setPaused(true); }, 220);
   };
   const onPointerUp = (e: React.PointerEvent) => {
+    ensureMusic();
     if (holdTimer.current) window.clearTimeout(holdTimer.current);
     if (held.current) { held.current = false; setPaused(false); return; }
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -783,7 +738,7 @@ export function LeagueRecapButton({ className }: { className?: string }) {
       <button
         type="button"
         data-league-recap
-        onClick={() => setOpen(true)}
+        onClick={() => { wakeAppAudio(); setOpen(true); }}
         aria-label={`Play your ${monthName(recap.month_start)} recap`}
         className={cn("flex w-full items-center gap-3 rounded-2xl border bg-card p-2.5 pr-4 text-left transition active:scale-[0.99]", className)}
       >

@@ -1,3 +1,4 @@
+import { recapCountCues, recapHighlightCues, recapIntroCues, recapOutroCues, type RecapCue } from "@/lib/recap-story-cues";
 import type { WorkoutSummary } from "@/lib/workout-summary";
 import type { WorkoutPoints } from "@/lib/training-records";
 import type { CardioTakeawayInput } from "@/lib/workout-takeaways";
@@ -181,13 +182,16 @@ export function workoutSoundtrack({
   return { style: "strength", bpm: upbeat ? 88 : 82, volume: 0.24 };
 }
 
-export function workoutRecapSound(input: FinishStoryInput): WorkoutSoundtrack {
-  return workoutSoundtrack({
-    title: input.title,
-    pr: !!(input.record?.exceptional || input.volumeRecord),
-    recovery: input.summary.totalLifted === 0 && input.summary.totalReps === 0,
-    repsPerSet: input.summary.completedSets > 0 ? input.summary.totalReps / input.summary.completedSets : undefined,
-  });
+/** The monthly recap's audio cues, timed to this workout's own reveals. */
+export function workoutStoryCues(slide: FinishSlide, reveal: number): RecapCue[] {
+  if (slide.id === "opening") return recapIntroCues(Math.min(slide.title.length, 8), reveal);
+  if (slide.id === "finish") return recapOutroCues();
+  if (slide.cue === "fanfare") return recapHighlightCues(reveal);
+  return [
+    [0, "whoosh"],
+    ...(slide.value ? recapCountCues(160, Math.max(0, Math.floor((reveal - 160) / 95)), 5) : []),
+    [reveal, slide.cue ?? (slide.value ? "thud" : "pop")],
+  ];
 }
 
 /** Match the Rankings story's deliberate downward distance/flick thresholds. */
