@@ -49,10 +49,17 @@ function picture(bytes: Uint8Array, provider: string): Made {
 }
 
 /** OpenAI's image models, newest first: one this key can't use is skipped for the next. */
-const OPENAI_IMAGE_MODELS = ["gpt-image-1.5", "gpt-image-1"];
+const OPENAI_IMAGE_MODELS = ["gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst"];
+
+function openAIImageModels(): string[] {
+  // Honour a configured model first, but don't let a retired or inaccessible
+  // model pin the image worker to a permanent failure.
+  const configured = process.env.OPENAI_IMAGE_MODEL?.trim();
+  return [...new Set([...(configured && configured !== "gpt-image-1" ? [configured] : []), ...OPENAI_IMAGE_MODELS])];
+}
 
 async function viaOpenAI(key: string, prompt: string, tag = "post_picture"): Promise<Made> {
-  const models = process.env.OPENAI_IMAGE_MODEL ? [process.env.OPENAI_IMAGE_MODEL] : OPENAI_IMAGE_MODELS;
+  const models = openAIImageModels();
   const { pausedReason, recordAiCall, usageOf } = await import("@/lib/ai/ai-health.server");
   const held = await pausedReason("openai");
   if (held) return { ok: false, reason: held };
@@ -172,7 +179,7 @@ export async function generatePictureWithRefs(prompt: string, refs: RefImage[], 
   const key = process.env.OPENAI_API_KEY;
   if (!key) return { ok: false, reason: "No OpenAI key (OPENAI_API_KEY) is set up." };
   if (!refs.length) return { ok: false, reason: "No style reference" };
-  const models = process.env.OPENAI_IMAGE_MODEL ? [process.env.OPENAI_IMAGE_MODEL] : OPENAI_IMAGE_MODELS;
+  const models = openAIImageModels();
   const { pausedReason, recordAiCall, usageOf } = await import("@/lib/ai/ai-health.server");
   const held = await pausedReason("openai");
   if (held) return { ok: false, reason: held };
