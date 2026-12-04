@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useAuth } from "@/lib/auth";
 import { listLeadsFn, type LeadsList } from "@/lib/coaching-leads.functions";
-import { leadNeeds } from "@/lib/coaching-leads";
+import { waitingLeadApplications } from "@/lib/coaching-leads";
 
 export const LEADS_QUERY_KEY = ["coaching-leads"] as const;
 
@@ -27,6 +27,6 @@ export function useLeads(linkedWork = false) {
   });
   const leads = query.data?.leads ?? [];
   const now = Date.now();
-  const waiting = leads.filter((l) => leadNeeds(l.app, now));
+  const waiting = waitingLeadApplications(leads, now);
   return { ...query, leads, waiting, drafts: query.data?.drafts ?? [], bookingUrl: query.data?.bookingUrl ?? null, enabled };
 }

@@ -185,7 +185,7 @@ describe("the coaching queue's order", () => {
       queueBand({ status: "awaiting_approval", risk: "routine", category: "workout_reply" } as any),
     ).toBe(2);
     expect(queueBand({ status: "failed", risk: "urgent", category: "workout_reply" } as any)).toBe(
-      3,
+      0,
     );
   });
 });

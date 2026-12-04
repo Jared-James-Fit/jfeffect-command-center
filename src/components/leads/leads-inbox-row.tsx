@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { UserPlus } from "lucide-react";
 import { ChatListRow, CHAT_ROW_AVATAR } from "@/components/messages/chat-list-row";
 import { ActionCount, ActionFilters, CoachingActionList, CoachingActionSheet, useActionViews } from "@/components/messages/coaching-action-inbox";
@@ -61,6 +62,7 @@ export function LeadsInboxRow({ linkedWork = false }: { linkedWork?: boolean }) 
         list={leads.isError && !leads.data ? (
           <Button className="m-4" variant="outline" size="sm" onClick={() => void leads.refetch()}>Retry coaching leads</Button>
         ) : leads.isPending ? <p className="p-4 text-sm text-muted-foreground">Loading coaching leads…</p> : (
+          <>
           <CoachingActionList
             items={items.filter((item) => filter === "all" || item.urgent)}
             onOpen={(id) => {
@@ -70,6 +72,14 @@ export function LeadsInboxRow({ linkedWork = false }: { linkedWork?: boolean }) 
             }}
             empty={filter === "follow_up" ? "No follow-ups due." : undefined}
           />
+          {!linkedWork && items.length === 0 && (
+            <div className="text-center">
+              <Button asChild size="sm" variant="ghost">
+                <Link to="/admin/leads" search={{ tab: "coaching" }}>All applications</Link>
+              </Button>
+            </div>
+          )}
+          </>
         )}
       />
     </>

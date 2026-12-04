@@ -155,7 +155,7 @@ export function useRecoveryQueue(enabled = true, linkedWork = false) {
 /** The row pinned in Messages (admin), shown while something is waiting or happened in the last two weeks. */
 export function RecoveryInboxRow({ linkedWork = false, onChat }: {
   linkedWork?: boolean;
-  onChat?: (clientId: string) => void;
+  onChat?: (clientId: string, messageId?: string) => void;
 } = {}) {
   const query = useRecoveryQueue(true, linkedWork);
   const { data } = query;
@@ -222,7 +222,7 @@ export function RecoveryQueueSheet({ open, onOpenChange, queue, focusId, initial
   focusId?: string | null;
   initialTab?: Tab;
   linkedWork?: boolean;
-  onChat?: (clientId: string) => void;
+  onChat?: (clientId: string, messageId?: string) => void;
   viewed?: ReadonlySet<string>;
   onView?: (id: string) => void;
   retryRead?: () => void;
@@ -253,10 +253,12 @@ export function RecoveryQueueSheet({ open, onOpenChange, queue, focusId, initial
   ];
   const [progressFor, setProgressFor] = useState<RecoveryItem | null>(null);
   const { user, accountRole } = useAuth();
-  const openChat = (clientId: string) => {
+  const openChat = (item: RecoveryItem, focusItem: boolean) => {
+    const { client_id: clientId, source_message_id: sourceMessageId } = item;
+    const messageId = focusItem ? sourceMessageId ?? undefined : undefined;
     onOpenChange(false);
-    if (onChat) onChat(clientId);
-    else void navigate({ to: "/admin/messages", search: { client: clientId } as any });
+    if (onChat) onChat(clientId, messageId);
+    else void navigate({ to: "/admin/messages", search: { client: clientId, msg: messageId } });
   };
   const picked = items.find((item) => item.id === selected);
   const scroll = useActionScroll(open && !selected, tab);
@@ -323,7 +325,7 @@ export function RecoveryQueueSheet({ open, onOpenChange, queue, focusId, initial
                 rule={(rules.find((r) => r.client_id === picked.client_id && r.category === picked.category)?.mode as AutomationMode | undefined) ?? null}
                 focused={picked.id === focusId}
                 linkedWork={linkedWork}
-                onOpenChat={() => openChat(picked.client_id)}
+                onOpenChat={(focusItem) => openChat(picked, !!focusItem)}
                 onOpenReport={linkedWork ? undefined : () => setPainFor(picked.client_id)}
                 onOpenProgress={linkedWork || !picked.source_id ? undefined : () => setProgressFor(picked)}
               />
@@ -372,7 +374,7 @@ function ItemCard({
   queue: Extract<RecoveryQueue, { enabled: true }>;
   rule: AutomationMode | null;
   focused: boolean;
-  onOpenChat: () => void;
+  onOpenChat: (focusItem?: boolean) => void;
   onOpenReport?: () => void;
   onOpenProgress?: () => void;
   linkedWork: boolean;
@@ -511,7 +513,7 @@ function ItemCard({
               </Button>
             )}
             {item.category === "video_reply" && (
-              <Button size="sm" variant="outline" className="h-10" onClick={onOpenChat} data-recovery-watch>
+              <Button size="sm" variant="outline" className="h-10" onClick={() => onOpenChat(true)} data-recovery-watch>
                 Watch the videos
               </Button>
             )}
@@ -543,7 +545,7 @@ function ItemCard({
             <Undo2 className="mr-1.5 h-4 w-4" /> Take it back
           </Button>
         )}
-        <Button size="sm" variant="ghost" onClick={onOpenChat}>
+        <Button size="sm" variant="ghost" onClick={() => onOpenChat()}>
           <MessageCircle className="mr-1.5 h-4 w-4" /> Chat
         </Button>
       </div>

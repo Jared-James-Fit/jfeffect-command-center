@@ -110,6 +110,22 @@ export function leadNeeds(app: NeedsInput, now = Date.now()): "reply" | "follow_
 
 export const isLeadWaiting = (app: NeedsInput, now = Date.now()) => leadNeeds(app, now) !== null;
 
+/** A resubmission replaces the older action for the same contact. */
+export function waitingLeadApplications<T extends { app: LeadApplication }>(leads: T[], now = Date.now()): T[] {
+  const seen = new Set<string>();
+  return [...leads].sort((a, b) => b.app.created_at.localeCompare(a.app.created_at) || a.app.id.localeCompare(b.app.id))
+    .filter(({ app }) => {
+      if (app.is_test) return false;
+      const email = app.email?.trim().toLowerCase();
+      const phone = dialable(app.phone);
+      const contact = email ? `email:${email}` : phone ? `phone:${phone}` : `application:${app.id}`;
+      if (seen.has(contact)) return false;
+      seen.add(contact);
+      return !!leadNeeds(app, now);
+    });
+}
+
+
 /** "Fat Loss · ASAP": what they're after, for a row. */
 export function leadLine(app: Pick<LeadApplication, "main_goal" | "timeline"> & { coaching_interest?: string | null }): string {
   return [app.coaching_interest ?? null, goalLabel(app.main_goal), timelineLabel(app.timeline)].filter(Boolean).join(" · ");

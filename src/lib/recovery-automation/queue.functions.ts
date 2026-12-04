@@ -26,6 +26,7 @@ const STOPPABLE = ["queued", "working", "draft", "awaiting_approval", "failed"];
 export type RecoveryItem = {
   id: string;
   source_id: string | null;
+  source_message_id: string | null;
   client_id: string;
   client_name: string;
   first_name: string;
@@ -162,12 +163,26 @@ export const getRecoveryQueueFn = createServerFn({ method: "POST" })
       }));
       actionable.push(...checked.filter(Boolean));
     }
+    const videosFor = (item: { category: string; context?: { video_ids?: unknown } }) =>
+      item.category === "video_reply" && Array.isArray(item.context?.video_ids)
+        ? item.context.video_ids.filter((id): id is string => typeof id === "string")
+        : [];
+    const videoIds = [...new Set(actionable.flatMap(videosFor))];
+    const videoMessages = new Map<string, string>();
+    await Promise.all(chunk(videoIds).map(async (part) => {
+      const result = await sb.from("pl_set_videos").select("id, message_id, client_id").in("id", part).is("deleted_at", null);
+      if (result.error) throw new Error(result.error.message);
+      for (const video of result.data ?? []) {
+        if (video.message_id) videoMessages.set(`${video.client_id}:${video.id}`, video.message_id);
+      }
+    }));
     const items: RecoveryItem[] = actionable.map((r) => {
       const cl = byId.get(r.client_id);
       const name = (cl?.full_name ?? "").trim() || "Client";
       return {
         id: r.id,
         source_id: r.source_id,
+        source_message_id: videosFor(r).map((id) => videoMessages.get(`${r.client_id}:${id}`)).find(Boolean) ?? null,
         client_id: r.client_id,
         client_name: name,
         first_name: (cl?.preferred_name || name).split(/\s+/)[0],

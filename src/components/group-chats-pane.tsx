@@ -1,9 +1,5 @@
-import { ChevronDown } from "lucide-react";
-import { CompetitionsInboxRow } from "@/components/competition/competitions-card";
-import { LeadsInboxRow } from "@/components/leads/leads-inbox-row";
-import { RecoveryInboxRow } from "@/components/recovery/recovery-queue";
 import { usePortalTabPosition } from "@/lib/portal-tab-scroll";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { changeLinkedDirect, listLinkedDirect } from "@/lib/linked-direct.functions";
@@ -14,7 +10,7 @@ import { useClientImpersonation, usePortalUserId } from "@/lib/client-impersonat
 import { Button } from "@/components/ui/button";
 import { UserAvatar } from "@/components/user-avatar";
 import { cn } from "@/lib/utils";
-import { Check, CheckSquare, ShieldOff, SquarePen, MailOpen, Trash2 } from "lucide-react";
+import { Check, CheckSquare, ChevronDown, ShieldOff, SquarePen, MailOpen, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
@@ -100,6 +96,10 @@ type Row = {
   muted: boolean;
   pinned: boolean;
 };
+
+const LinkedRecoveryInbox = lazy(() => import("@/components/recovery/recovery-queue").then((m) => ({ default: m.RecoveryInboxRow })));
+const LinkedCompetitionsInbox = lazy(() => import("@/components/competition/competitions-card").then((m) => ({ default: m.CompetitionsInboxRow })));
+const LinkedLeadsInbox = lazy(() => import("@/components/leads/leads-inbox-row").then((m) => ({ default: m.LeadsInboxRow })));
 
 /**
  * A client's or member's Messages: one list, iMessage / Instagram DMs.
@@ -295,7 +295,8 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
     setLinkedOpen(work);
   }, [canOpenLinkedWork, linkedQ.isSuccess, linkedChats, prefs, setInbox, setSelectedId, setLinkedOpen]);
 
-  const openCoachingChat = (clientId: string) => {
+  const [coachingMessage, setCoachingMessage] = useState<{ clientId: string; messageId: string } | null>(null);
+  const openCoachingChat = (clientId: string, messageId?: string) => {
     if (!linkedChats.some((chat) => chat.client_id === clientId)) {
       toast.error("This athlete doesn't have an open Work conversation.");
       return;
@@ -303,6 +304,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
     setDraftTo(null);
     setSelectedId(null);
     setLinkedOpen(clientId);
+    setCoachingMessage(messageId ? { clientId, messageId } : null);
   };
   const linkedRows = linkedChats.filter((c) => canOpenLinkedWork && !c.archived
     && conversationInbox(prefs, coachThreadKey(c.client_id), "Work") === inbox
@@ -650,9 +652,11 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
                 <ChevronDown aria-hidden className={cn("h-4 w-4 transition-transform", coachingOpen && "rotate-180")} />
               </button>
               <div className={cn("border-t border-border", !coachingOpen && "[&_[data-workspace-row]:not([data-workspace-urgent])]:hidden [&:not(:has([data-workspace-urgent]))]:hidden")}>
-                <RecoveryInboxRow linkedWork onChat={openCoachingChat} />
-                <CompetitionsInboxRow linkedWork onChat={openCoachingChat} />
-                <LeadsInboxRow linkedWork />
+                <Suspense fallback={null}>
+                  <LinkedRecoveryInbox linkedWork onChat={openCoachingChat} />
+                  <LinkedCompetitionsInbox linkedWork onChat={openCoachingChat} />
+                  <LinkedLeadsInbox linkedWork />
+                </Suspense>
               </div>
             </section>
           )}
@@ -661,7 +665,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
             return <ChatRowShell key={`linked:${c.client_id}`} onHold={() => setMenu(t)}
               swipe={swipeActionsFor(t, (a) => void runAction(a, t))}>
               <LinkedWorkRow chat={c} pinned={t.pinned} muted={t.muted} selected={linkedOpen === c.client_id}
-                onOpen={() => { setDraftTo(null); setSelectedId(null); setLinkedOpen(c.client_id); }} />
+                onOpen={() => { setDraftTo(null); setSelectedId(null); setCoachingMessage(null); setLinkedOpen(c.client_id); }} />
             </ChatRowShell>;
           })}
           {shownRows.length === 0 ? (
@@ -708,7 +712,9 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
       {/* Thread pane */}
       <section className={cn("flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden", anySelected ? "flex" : "hidden md:flex")}>
         {canOpenLinkedWork && linkedChat ? (
-          <LinkedWorkThread key={linkedChat.client_id} chat={linkedChat} onBack={() => setLinkedOpen(null)} />
+          <LinkedWorkThread key={linkedChat.client_id} chat={linkedChat}
+            focusMessageId={coachingMessage?.clientId === linkedChat.client_id ? coachingMessage.messageId : undefined}
+            onBack={() => { setCoachingMessage(null); setLinkedOpen(null); }} />
         ) : draftTo ? (
           <NewRequestView
             key={draftTo.user_id}

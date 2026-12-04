@@ -7,6 +7,7 @@ import {
   igDmHref,
   keepOnlyBookingLink,
   leadNeeds,
+  waitingLeadApplications,
   leadStage,
   leadUserPrompt,
   parseLeadReply,
@@ -172,6 +173,14 @@ describe("the background run", () => {
     Object.assign(row, { status: "generating", updated_at: new Date(NOW).toISOString() });
     expect((await runQueuedLead(db, devin.id, NOW + 60_000)).status).toBe("idle");
   });
+});
+
+it("counts one pending lead per contact and leaves older copies closed when the latest books", () => {
+  const now = Date.parse("2026-12-04T12:00:00Z");
+  const old = { app: { ...devin, id: "old", email: "same@example.com", created_at: "2026-12-02T12:00:00Z", status: "New" } };
+  const latest = { app: { ...old.app, id: "latest", email: "Same@Example.com", created_at: "2026-12-03T12:00:00Z" } };
+  expect(waitingLeadApplications([old, latest], now)).toEqual([latest]);
+  expect(waitingLeadApplications([old, { app: { ...latest.app, call_status: "booked" } }], now)).toEqual([]);
 });
 
 describe("wiring", () => {
