@@ -162,6 +162,13 @@
       "when": 1796357712480,
       "tag": "0022_program_ai_apply_static_insert",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796359457853,
+      "tag": "0023_competition_meet_execution",
+      "breakpoints": true
     }
   ]
 }

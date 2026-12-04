@@ -16019,6 +16019,7 @@ export type Database = {
         Row: {
           bytes: number
           category: string
+          clean_sport: Json | null
           client_id: string | null
           created_at: string
           deleted_at: string | null
@@ -16040,6 +16041,7 @@ export type Database = {
         Insert: {
           bytes?: number
           category?: string
+          clean_sport?: Json | null
           client_id?: string | null
           created_at?: string
           deleted_at?: string | null
@@ -16060,6 +16062,7 @@ export type Database = {
         Update: {
           bytes?: number
           category?: string
+          clean_sport?: Json | null
           client_id?: string | null
           created_at?: string
           deleted_at?: string | null
@@ -41913,6 +41916,15 @@ export type Database = {
       competition_intel_due: {
         Args: Record<PropertyKey, never>
         Returns: boolean
+      }
+      competition_meet_execution: {
+        Args: {
+          _action: string
+          _actor: string
+          _competition: string
+          _payload: Json
+        }
+        Returns: number
       }
       competition_milestone_claim: {
         Args: { _id?: string }
