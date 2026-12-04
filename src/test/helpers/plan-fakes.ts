@@ -374,6 +374,9 @@ export class FakeStripe {
       const s = this.subs[m[1]];
       if (!s) return err(404, "No such subscription");
       if (method === "GET") return ok(s);
+      if (p.cancel_at_period_end !== undefined && p.cancel_at !== undefined) {
+        return err(400, "Stripe accepts only one cancellation parameter");
+      }
       if (p.cancel_at_period_end !== undefined) {
         s.cancel_at_period_end = p.cancel_at_period_end === "true";
         s.cancel_at = s.cancel_at_period_end ? this.item(s).current_period_end : null;

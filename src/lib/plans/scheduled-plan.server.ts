@@ -314,7 +314,7 @@ export async function confirmScheduledPlan(
 }
 
 function cancellationParams(at: number | null) {
-  if (!at) return { cancel_at: "", cancel_at_period_end: false, proration_behavior: "none" };
+  if (!at) return { cancel_at: "", proration_behavior: "none" };
   return { cancel_at: at, proration_behavior: "none" };
 }
 
