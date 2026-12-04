@@ -131,14 +131,15 @@ export async function loadServiceOrganizations(
         .in("client_id", p)
         .is("archived_at", null),
     ),
-    batch<Scoped<NonNullable<OrganizationFacts["enrollment"]>>>(clientIds, (p) =>
-      db
-        .from("coaching_package_enrollments")
-        .select(
-          "id, client_id, sale_id, starts_on, ends_on, contracted_price_cents, package:coaching_packages(slug, name, kind, features, included_calls, price_cents)",
-        )
-        .in("client_id", p)
-        .eq("status", "active"),
+    batch<Scoped<NonNullable<OrganizationFacts["enrollment"]> & { status: "active" | "ended" }>>(
+      clientIds,
+      (p) =>
+        db
+          .from("coaching_package_enrollments")
+          .select(
+            "id, client_id, sale_id, status, starts_on, ends_on, contracted_price_cents, package:coaching_packages(slug, name, kind, features, included_calls, price_cents)",
+          )
+          .in("client_id", p),
     ),
     batch<{ client_id: string }>(clientIds, (p) =>
       db
@@ -268,11 +269,15 @@ export async function loadServiceOrganizations(
       const handlingSales = new Set(
         handling.filter((h) => isCurrentHandling(h, today)).map((h) => h.sale_id),
       );
+      const enrollments = packageByClient.get(client.id) ?? [];
       const facts: OrganizationFacts = {
         today,
         now,
         client,
-        enrollment: packageByClient.get(client.id)?.[0] ?? null,
+        enrollment: enrollments.find((row) => row.status === "active") ?? null,
+        endedPackages: enrollments.flatMap((row) =>
+          row.status === "ended" && row.package ? [row.package] : [],
+        ),
         sales: (salesByClient.get(client.id) ?? []).map((s) =>
           handlingSales.has(s.id) ? { ...s, handlingSale: true } : s,
         ),

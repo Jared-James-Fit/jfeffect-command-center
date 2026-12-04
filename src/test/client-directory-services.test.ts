@@ -94,6 +94,19 @@ describe("service classification", () => {
     expect(complimentary.paymentState).toBe("exempt");
   });
 
+  it("does not revive ended packages from the legacy profile label", () => {
+    const prior = packageOf("nutrition", "Nutrition Coaching", 0);
+    const base = facts({
+      client: { ...facts().client, coaching_package: prior.package.name },
+      endedPackages: [prior.package],
+      handling: [pendingHandling],
+    });
+    expect(classifyServices(base).organization.services).toEqual(["handling"]);
+    expect(classifyServices({ ...base, enrollment: prior }).organization.services).toEqual(["nutrition", "handling"]);
+    const expired = { id: "comp", mode: "complimentary" as const, reason: null, ends_on: "2026-12-03", created_at: now };
+    expect(classifyServices(facts({ override: expired })).organization.services).toEqual([]);
+  });
+
   it("allows handling with free membership and ages it out only when the last assignment ends", () => {
     const base = facts({ client: { ...facts().client, service_tier: "self_serve", user_id: "member" } });
     const completed = { ...pendingHandling, completed_at: now };

@@ -75,6 +75,7 @@ export type OrganizationFacts = {
     sessions_used: number | null;
   };
   enrollment: Enrollment | null;
+  endedPackages?: Package[];
   sales: OrganizationSale[];
   bookedTraining: boolean;
   prep: {
@@ -337,10 +338,12 @@ export function classifyServices(
   const handling = f.handling.some((h) => isCurrentHandling(h, today));
   const legacyPackage = offering(client.coaching_package);
   const legacy = legacyPackage ?? offering(client.coaching_type) ?? ONLINE;
+  const matchingPackage = (pkg: Package) =>
+    packageOffering(pkg)?.keys.some((key) => legacy.keys.includes(key));
   const expiredLegacy =
-    (!!enrollment &&
-      !!enrollment.package &&
-      packageOffering(enrollment.package)?.keys.some((k) => legacy.keys.includes(k))) ||
+    (!!enrollment?.package && matchingPackage(enrollment.package)) ||
+    f.endedPackages?.some(matchingPackage) ||
+    (f.override?.mode === "complimentary" && !overrideActive(f.override, today)) ||
     f.sales.some(
       (s) => !isDeposit(s) && saleOffering(s)?.keys.some((k) => legacy.keys.includes(k)),
     ) ||
