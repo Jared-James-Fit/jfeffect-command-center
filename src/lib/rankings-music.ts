@@ -8,8 +8,8 @@
  * and drums designed for it, so it's ours outright. How it was made and the
  * licences are in scripts/rankings-music/ and docs/licenses/rankings-music.md.
  *
- * This module is the one controller for it. Everything that plays it goes
- * through `setRankingsMusic(on, fade)`:
+ * Rankings uses `setRankingsMusic(on, fade)` and shares the decoded recording
+ * and gapless playback with Crew workout posts:
  *  - one voice at a time, ever: asking again while it plays (or while it's
  *    fading out) brings the same voice back up, never a second copy;
  *  - gapless: the file is decoded once into an AudioBuffer and looped by the
@@ -28,7 +28,7 @@
  */
 import trackUrl from "@/assets/music/main-event.m4a?url";
 import { appAudioContext, appSoundBus, wakeAppAudio } from "@/lib/app-sounds";
-import { installMediaMusicHold } from "@/lib/music-hold";
+import { backgroundMusicHeld, installMediaMusicHold } from "@/lib/music-hold";
 
 export const RANKINGS_TRACK = {
   /** Bump with the file: the Cache Storage entry is keyed by it. */
@@ -66,13 +66,25 @@ const CACHE = "jf-music";
 export type RankingsMusicStatus = "off" | "loading" | "waiting" | "playing";
 
 type Ctx = AudioContext;
-type Voice = {
+export type RecordedTrack = {
+  url: string;
+  bpm: number;
+  loopStart: number;
+  loopEnd: number;
+  rotation: number;
+  gain: number;
+};
+
+export type RecordedLoop = {
   c: Ctx;
   src: AudioBufferSourceNode;
   gain: GainNode;
   /** context time the source started, and where in the file it started */
   startedAt: number;
   offset: number;
+};
+
+type Voice = RecordedLoop & {
   /** a fade-out in progress (its stop timer) */
   stopping: ReturnType<typeof setTimeout> | null;
 };
@@ -113,8 +125,8 @@ export function loopPosition(offset: number, elapsed: number, start = RANKINGS_T
 }
 
 /** The file's time for a moment of the music (seconds from its first downbeat). */
-export function fileTimeOf(musicTime: number): number {
-  const { loopStart, loopEnd, rotation } = RANKINGS_TRACK;
+export function fileTimeOf(musicTime: number, track: RecordedTrack = RANKINGS_TRACK): number {
+  const { loopStart, loopEnd, rotation } = track;
   const len = loopEnd - loopStart;
   return loopStart + ((((musicTime - rotation) % len) + len) % len);
 }
@@ -174,21 +186,24 @@ async function fetchBytes(): Promise<ArrayBuffer | null> {
   return bytesP;
 }
 
+export async function decodeRecording(c: AudioContext, bytes: ArrayBuffer): Promise<AudioBuffer | null> {
+  try {
+    return await new Promise<AudioBuffer>((resolve, reject) => {
+      const pending = c.decodeAudioData(bytes, resolve, reject);
+      if (pending && typeof pending.then === "function") pending.then(resolve, reject);
+    });
+  } catch {
+    return null;
+  }
+}
+
 async function decode(c: Ctx): Promise<AudioBuffer | null> {
   if (buffer) return buffer;
   bufferP ??= (async () => {
     const b = await fetchBytes();
     if (!b) return null;
-    try {
-      // decodeAudioData detaches what it's given: keep our copy for next time
-      const copy = b.slice(0);
-      return await new Promise<AudioBuffer>((resolve, reject) => {
-        const p = c.decodeAudioData(copy, resolve, reject);
-        if (p && typeof (p as Promise<AudioBuffer>).then === "function") (p as Promise<AudioBuffer>).then(resolve, reject);
-      });
-    } catch {
-      return null;
-    }
+    // decodeAudioData detaches what it's given: keep our copy for next time.
+    return decodeRecording(c, b.slice(0));
   })().then((buf) => {
     buffer = buf;
     bufferP = null;
@@ -197,8 +212,7 @@ async function decode(c: Ctx): Promise<AudioBuffer | null> {
   return bufferP;
 }
 
-/** Reuse the original track and decoded cache for workout PR stories
- * without starting the Rankings controller. */
+/** Reuse the original track and decoded cache without starting Rankings. */
 export async function loadRankingsTrack(c: AudioContext): Promise<AudioBuffer | null> {
   const decoded = await decode(c);
   if (!wanted && !voice) scheduleDrop();
@@ -232,24 +246,38 @@ function rampTo(g: GainNode, c: Ctx, target: number, seconds: number) {
   } catch { /* gone */ }
 }
 
-function begin(c: Ctx, buf: AudioBuffer) {
-  if (!wanted || voice) return;
+export function startRecordedLoop(c: Ctx, buf: AudioBuffer, track: RecordedTrack, offset: number, fade: number): RecordedLoop {
+  const src = c.createBufferSource();
+  const gain = c.createGain();
   try {
-    const src = c.createBufferSource();
     src.buffer = buf;
     src.loop = true;
-    src.loopStart = RANKINGS_TRACK.loopStart;
-    // a decoder that trimmed more than expected must still never loop past the end
-    src.loopEnd = Math.min(RANKINGS_TRACK.loopEnd, buf.duration);
-    const gain = c.createGain();
+    src.loopStart = track.loopStart;
+    // A decoder that trimmed more than expected must still never loop past the end.
+    src.loopEnd = Math.min(track.loopEnd, buf.duration);
     gain.gain.value = 0;
     src.connect(gain).connect(appSoundBus(c));
-    const offset = startOffset(Date.now(), resumeAt);
     const t = c.currentTime + 0.03;
     src.start(t, offset);
     gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(RANKINGS_TRACK.gain, t + FADE_IN);
-    voice = { c, src, gain, startedAt: t, offset, stopping: null };
+    gain.gain.linearRampToValueAtTime(track.gain, t + fade);
+    return { c, src, gain, startedAt: t, offset };
+  } catch (error) {
+    stopRecordedLoop({ src, gain });
+    throw error;
+  }
+}
+
+export function stopRecordedLoop({ src, gain }: Pick<RecordedLoop, "src" | "gain">) {
+  try { src.stop(); } catch { /* already stopped */ }
+  try { src.disconnect(); gain.disconnect(); } catch { /* detached */ }
+}
+
+function begin(c: Ctx, buf: AudioBuffer) {
+  if (!wanted || voice || backgroundMusicHeld()) return;
+  try {
+    const offset = startOffset(Date.now(), resumeAt);
+    voice = { ...startRecordedLoop(c, buf, RANKINGS_TRACK, offset, FADE_IN), stopping: null };
     installMediaMusicHold();
     setStatus("playing");
   } catch {
@@ -276,7 +304,7 @@ function scheduleDrop() {
  * heard, off otherwise. `fade` is how long the way out takes.
  */
 export function setRankingsMusic(on: boolean, fade = FADE_OUT): void {
-  if (on) {
+  if (on && !backgroundMusicHeld()) {
     wanted = true;
     if (dropTimer) {
       clearTimeout(dropTimer);
@@ -319,22 +347,22 @@ export function setRankingsMusic(on: boolean, fade = FADE_OUT): void {
   scheduleDrop();
   const v = voice;
   if (!v) return setStatus("off");
-  if (v.stopping) return;
+  if (v.stopping && fade > 0) return;
   const now = v.c.currentTime;
   // pick up from where the fade ends, next time
   resumeAt = { offset: loopPosition(v.offset, now - v.startedAt + fade), at: Date.now() };
-  rampTo(v.gain, v.c, 0, fade);
-  v.stopping = setTimeout(() => {
-    if (voice !== v) return;
+  if (fade <= 0) {
+    if (v.stopping) clearTimeout(v.stopping);
     voice = null;
-    try {
-      v.src.stop();
-    } catch { /* already stopped */ }
-    try {
-      v.src.disconnect();
-      v.gain.disconnect();
-    } catch { /* gone */ }
-  }, (fade + 0.08) * 1000);
+    stopRecordedLoop(v);
+  } else {
+    rampTo(v.gain, v.c, 0, fade);
+    v.stopping = setTimeout(() => {
+      if (voice !== v) return;
+      voice = null;
+      stopRecordedLoop(v);
+    }, (fade + 0.08) * 1000);
+  }
   setStatus("off");
 }
 

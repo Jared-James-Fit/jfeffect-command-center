@@ -38,6 +38,7 @@ def main():
     ap.add_argument("--in", dest="src", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--bitrate", default="128k")
+    ap.add_argument("--title", default="Main Event")
     a = ap.parse_args()
     loop, sr = sf.read(a.src, always_2d=True, dtype="float32")
     n = int(PRE * sr)
@@ -55,7 +56,7 @@ def main():
                 "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", tmp.name,
                 "-c:a", "aac", "-b:a", a.bitrate, "-ar", str(sr), "-ac", "2",
                 "-map_metadata", "-1", "-movflags", "+faststart",
-                "-metadata", "title=Main Event", "-metadata", "artist=JF Effect",
+                "-metadata", f"title={a.title}", "-metadata", "artist=JF Effect",
                 a.out,
             ],
             check=True,

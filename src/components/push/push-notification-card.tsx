@@ -10,6 +10,7 @@ import {
   subscribeAppSoundVolume,
   subscribeAppSounds,
 } from "@/lib/app-sounds";
+import { crewTrackRotation, setCrewTrackRotation } from "@/lib/crew-workout-track";
 import { hapticRoute, hapticsEnabled, setHapticsEnabled, subscribeHaptics, type HapticRoute } from "@/platform/haptics";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -110,11 +111,13 @@ function Panel({ bare, className, children }: { bare?: boolean; className?: stri
 function AppSoundsCard({ bare = false }: { bare?: boolean }) {
   const [on, setOn] = useState(true);
   const [volume, setVolume] = useState(80);
+  const [rotateTracks, setRotateTracks] = useState(false);
   const [haptics, setHaptics] = useState(true);
   const [route, setRoute] = useState<HapticRoute>("none");
   useEffect(() => {
     setOn(appSoundsEnabled());
     setVolume(Math.round(appSoundVolume() * 100));
+    setRotateTracks(crewTrackRotation());
     setHaptics(hapticsEnabled());
     setRoute(hapticRoute());
     const a = subscribeAppSounds(setOn);
@@ -156,6 +159,18 @@ function AppSoundsCard({ bare = false }: { bare?: boolean }) {
               data-gesture="x"
             />
             <Volume2 className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+          </div>
+        )}
+        {on && (
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-sm font-medium">Rotate Crew workout music</div>
+              <p className="mt-1 text-xs text-muted-foreground">Mix Main Event with nine companion tracks across posts.</p>
+            </div>
+            <Switch checked={rotateTracks} onCheckedChange={(value) => {
+              setCrewTrackRotation(value);
+              setRotateTracks(value);
+            }} aria-label="Rotate Crew workout music" />
           </div>
         )}
         {route !== "none" && (

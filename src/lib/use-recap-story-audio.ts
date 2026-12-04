@@ -34,7 +34,7 @@ export function useRecapStoryAudio(open: boolean, enabled: boolean, replay = 0) 
     // the app's ambient session does not leave the story silent on iOS.
     releaseSession.current ??= holdPlaybackSession();
     if (context.state !== "running") wakeAppAudio();
-    const player = music.current ??= createRecapMusic(0.32, STORY_SOUNDTRACK_BPM, "lofi", 3);
+    const player = music.current ??= createRecapMusic(0.32, STORY_SOUNDTRACK_BPM, 3);
     player?.setMuted(false);
     void player?.start().then((started) => {
       if (started && player === music.current) setReady(true);
