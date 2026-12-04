@@ -107,7 +107,7 @@ export function resolveKeys(
     const f = frameAt(frames, seed.t);
     keys = [keyFromMarker(f, seed, "confirmed").key];
   } else {
-    keys = [...seed.keys];
+    keys = seed.keys.map((key) => ({ ...key, t: frameAt(frames, key.t).t }));
     // a ring kept from an earlier read is a circle: the plate's real shape learned on its frame
     const k0 = keys[0];
     if (k0 && k0.source !== "auto" && Math.abs(k0.a / k0.b - 1) < 0.03) {
@@ -122,7 +122,7 @@ export function resolveKeys(
   }
   // one key per frame (a later correction replaces an earlier key on the same frame)
   const byT = new Map<number, TrackKey>();
-  for (const k of keys) byT.set(Math.round(k.t * 1000), k);
+  for (const k of keys) byT.set(Math.round(k.t * 1_000_000), k);
   return { keys: [...byT.values()].sort((a, b) => a.t - b.t), proposal };
 }
 
@@ -132,7 +132,7 @@ export type FollowContext = {
   /** More pictures of the plate from other heights of its travel (the finder's best sightings). */
   views?: FollowSeed["more"];
   /** mm per px from the plate's known size, for the speed limits. */
-  mmPerPx: number;
+  mmPerPx?: number;
   /** Read lost stretches again from both ends (default on; off only to measure what it adds). */
   recover?: boolean;
 };
@@ -201,8 +201,9 @@ export function runEngine(
       ? { backbone: proposal.backbone, decoys: proposal.decoys }
       : supportFor(main, samples);
   const views = viewsFor(support.backbone, samples, main);
-  const plateMm = opts.plate?.mm ?? 450;
-  const mmPerPx = plateMm / (2 * Math.sqrt(main.a * main.b));
+  const mmPerPx = opts.plate?.confirmed
+    ? opts.plate.mm / (2 * Math.sqrt(main.a * main.b))
+    : undefined;
   const { points, conflicts, R, recovered } = followKeys(frames, keys, {
     ...support,
     views,

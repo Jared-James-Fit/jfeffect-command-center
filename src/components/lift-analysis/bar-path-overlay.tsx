@@ -25,19 +25,23 @@ export function barPathSegments(
   const segs: string[] = [];
   let cur: string[] = [];
   let lastT = -Infinity;
-  for (let k = 0; k < idx.length; k += step) {
+  let lastPoint: string | null = null;
+  const flush = () => {
+    if (lastPoint && cur[cur.length - 1] !== lastPoint) cur.push(lastPoint);
+    if (cur.length > 1) segs.push(cur.join(" "));
+    cur = [];
+    lastPoint = null;
+  };
+  for (let k = 0; k < idx.length; k++) {
     const i = idx[k];
     const good = ok[i] === 1 && Number.isFinite(x[i]) && Number.isFinite(y[i]);
-    if (!good || t[i] - lastT > 0.5) {
-      if (cur.length > 1) segs.push(cur.join(" "));
-      cur = [];
-    }
-    if (good) {
-      cur.push(`${(x[i] * W).toFixed(1)},${(y[i] * H).toFixed(1)}`);
-      lastT = t[i];
-    }
+    if (!good || t[i] - lastT > 0.5) flush();
+    if (!good) continue;
+    lastPoint = `${(x[i] * W).toFixed(1)},${(y[i] * H).toFixed(1)}`;
+    if (!cur.length || k % step === 0) cur.push(lastPoint);
+    lastT = t[i];
   }
-  if (cur.length > 1) segs.push(cur.join(" "));
+  flush();
   return segs;
 }
 
@@ -65,7 +69,7 @@ export const BarPathOverlay = memo(function BarPathOverlay({
           points={p}
           fill="none"
           stroke="rgba(0,0,0,0.45)"
-          strokeWidth={5}
+          strokeWidth={4}
           strokeLinecap="round"
           strokeLinejoin="round"
           vectorEffect="non-scaling-stroke"
@@ -77,7 +81,7 @@ export const BarPathOverlay = memo(function BarPathOverlay({
           points={p}
           fill="none"
           stroke="#fff"
-          strokeWidth={2.5}
+          strokeWidth={1.8}
           strokeLinecap="round"
           strokeLinejoin="round"
           vectorEffect="non-scaling-stroke"

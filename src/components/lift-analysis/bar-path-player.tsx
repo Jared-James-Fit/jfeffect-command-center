@@ -29,6 +29,8 @@ import {
   repAt,
   repSpan,
   valueAt,
+  sampleAt,
+  trackedPosition,
   type PoseScene,
 } from "@/components/lift-analysis/overlay-draw";
 import { cn } from "@/lib/utils";
@@ -89,14 +91,9 @@ export function pathAt(
 ): { fx: number; fy: number; found: boolean } | null {
   const S = a.series;
   if (!S.t.length) return null;
-  let i = 0;
-  while (i < S.t.length - 1 && S.t[i + 1] <= at) i++;
-  const near = Math.abs(S.t[i] - at) <= 1.5 / Math.max(1, a.fps) || at >= S.t[0];
-  if (near && S.ok[i]) {
-    const x = valueAt(S.t, S.x, at);
-    const y = valueAt(S.t, S.y, at);
-    if (x != null && y != null) return { fx: x, fy: y, found: true };
-  }
+  const point = trackedPosition(a, at);
+  if (point) return { fx: point[0], fy: point[1], found: true };
+  const i = Math.max(0, sampleAt(S.t, at));
   // lost here: the last place it was followed
   for (let j = i; j >= 0; j--) if (S.ok[j]) return { fx: S.x[j], fy: S.y[j], found: false };
   for (let j = i; j < S.t.length; j++) if (S.ok[j]) return { fx: S.x[j], fy: S.y[j], found: false };
@@ -127,6 +124,8 @@ export function BarPathPlayer({
   analysis,
   selectedRep,
   onSelectRep,
+  showRepPicker = false,
+  showPhases = false,
   marker,
   lost,
   initialTime,
@@ -144,6 +143,8 @@ export function BarPathPlayer({
   analysis?: LiftAnalysis | null;
   selectedRep: number | null;
   onSelectRep: (i: number | null) => void;
+  showRepPicker?: boolean;
+  showPhases?: boolean;
   /** Show the marker to confirm or fix instead of (or as well as) the path. */
   marker?: MarkerMode | null;
   /** Stretches (s) where the plate wasn't followed, marked on the scrubber. */
@@ -220,7 +221,7 @@ export function BarPathPlayer({
       const pose = technique ? frameAt(technique.track, now) : null;
       if (technique) drawPose(ctx, technique, analysis ?? null, P, now, { selectedRep, scale: k });
       if (analysis && (technique ? technique.layers.bar : true))
-        drawBarPath(ctx, analysis, P, now, { selectedRep, playing, scale: k });
+        drawBarPath(ctx, analysis, P, now, { selectedRep, playing, scale: k, phases: showPhases });
       for (const n of notes ?? []) {
         if (n.id === focusNote || noteShownAt(n, now)) drawShapes(ctx, n.shapes, P, pose, k);
       }
@@ -231,7 +232,7 @@ export function BarPathPlayer({
           drawShapes(ctx, [{ kind: drawMode.tool, a: sk.a, b: sk.b }], P, pose, k, true);
       }
     },
-    [analysis, drawMode, focusNote, notes, playing, selectedRep, technique],
+    [analysis, drawMode, focusNote, notes, playing, selectedRep, showPhases, technique],
   );
 
   const draw = useCallback(() => {
@@ -285,7 +286,7 @@ export function BarPathPlayer({
       timeRef.current = meta?.mediaTime ?? v.currentTime;
       draw();
       if (typeof rvfc === "function") handle = rvfc.call(v, tick);
-      else handle = requestAnimationFrame(() => tick());
+      else if (!v.paused) handle = requestAnimationFrame(() => tick());
     };
     tick();
     const sync = () => {
@@ -294,6 +295,13 @@ export function BarPathPlayer({
       if (Number.isFinite(v.duration)) setDuration(v.duration);
       draw();
     };
+    const startRaf = () => {
+      cancelAnimationFrame(handle);
+      tick();
+    };
+    if (typeof rvfc !== "function") v.addEventListener("play", startRaf);
+    v.addEventListener("resize", sync);
+    document.addEventListener("fullscreenchange", sync);
     v.addEventListener("seeked", sync);
     v.addEventListener("timeupdate", sync);
     v.addEventListener("loadeddata", sync);
@@ -306,6 +314,9 @@ export function BarPathPlayer({
         .cancelVideoFrameCallback;
       if (typeof rvfc === "function" && typeof cancel === "function") cancel.call(v, handle);
       else cancelAnimationFrame(handle);
+      v.removeEventListener("play", startRaf);
+      v.removeEventListener("resize", sync);
+      document.removeEventListener("fullscreenchange", sync);
       v.removeEventListener("seeked", sync);
       v.removeEventListener("timeupdate", sync);
       v.removeEventListener("loadeddata", sync);
@@ -378,7 +389,10 @@ export function BarPathPlayer({
     const v = videoRef.current;
     if (!v) return;
     v.pause();
-    seek(v.currentTime + dir / fps);
+    const times = analysis?.series.t;
+    const index = times ? sampleAt(times, v.currentTime + (dir > 0 ? 0.0005 : -0.0005)) : -1;
+    const target = times?.[index + (dir > 0 ? 1 : 0)];
+    seek(target ?? v.currentTime + dir / fps);
   };
   const toggle = () => {
     const v = videoRef.current;
@@ -594,7 +608,7 @@ export function BarPathPlayer({
           }}
         />
         <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 h-full w-full" />
-        {liveV != null && Math.abs(liveV) >= 0.03 && (
+        {showPhases && liveV != null && Math.abs(liveV) >= 0.03 && (
           <div
             className="pointer-events-none absolute left-2 top-2 rounded-full bg-black/60 px-2.5 py-1 text-[13px] font-semibold tabular-nums text-white"
             data-live-speed
@@ -653,7 +667,7 @@ export function BarPathPlayer({
         >
           {rate === 1 ? "1×" : rate === 0.5 ? "½×" : "¼×"}
         </button>
-        {analysis && !marker && analysis.reps.length > 0 && (
+        {showRepPicker && analysis && !marker && analysis.reps.length > 0 && (
           <div className="ml-auto flex min-w-0 gap-1 overflow-x-auto" data-rep-chips>
             {analysis.reps.map((r, i) => (
               <button

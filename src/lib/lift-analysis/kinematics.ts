@@ -503,6 +503,8 @@ export type RepMetrics = {
   pause: Metric;
   /** Vertical range of the rep (mm when calibrated). */
   rom: Metric;
+  /** Total vertical travel (mm) across the lift and lowering phases. */
+  verticalTravel?: Metric;
   /** Bottom and top of the rep (mm or px up, the series' own zero). */
   bottom: number;
   top: number;
@@ -691,20 +693,21 @@ export function analyzeReps(input: RepInput): RepMetrics[] {
     // how much of the phase was really tracked
     let seen = 0;
     let total = 0;
-    let longestGap = 0;
-    let gap = 0;
+    let gapS = 0;
+    let lastSeenTime = ph.start;
     for (let i = ph.iStart; i <= ph.iEnd; i++) {
-      total++;
-      if (found[i]) {
-        seen++;
-        gap = 0;
-      } else {
-        gap++;
-        longestGap = Math.max(longestGap, gap);
-      }
+      const time = s.t[i];
+      const left = i > 0 ? (time + s.t[i - 1]) / 2 : time - dt / 2;
+      const right = i + 1 < s.t.length ? (time + s.t[i + 1]) / 2 : time + dt / 2;
+      const span = Math.max(0, Math.min(ph.end, right) - Math.max(ph.start, left));
+      total += span;
+      if (!found[i]) continue;
+      seen += Math.min(span, 1.5 * dt);
+      gapS = Math.max(gapS, time - lastSeenTime - dt);
+      lastSeenTime = time;
     }
-    const coverage = total ? seen / total : 0;
-    const gapS = longestGap * dt;
+    gapS = Math.max(gapS, ph.end - lastSeenTime - dt);
+    const coverage = total > 0 ? Math.min(1, seen / total) : 0;
     const trackedOk = coverage >= 0.75 && gapS <= 0.15;
     // the bar rose across every stretch where the plate was hidden (the heights either side of
     // each gap, as seen): a hidden reversal would make the rep two pushes, not one
@@ -713,7 +716,11 @@ export function analyzeReps(input: RepInput): RepMetrics[] {
       let lastSeen = -1;
       for (let i = ph.iStart; i <= ph.iEnd; i++) {
         if (!found[i]) continue;
-        if (lastSeen >= 0 && i - lastSeen > 1 && !(input.raw.y[i] > input.raw.y[lastSeen]))
+        if (
+          lastSeen >= 0 &&
+          (i - lastSeen > 1 || s.t[i] - s.t[lastSeen] > 2.5 * dt) &&
+          !(input.raw.y[i] > input.raw.y[lastSeen])
+        )
           risesAcrossGaps = false;
         lastSeen = i;
       }
@@ -724,8 +731,9 @@ export function analyzeReps(input: RepInput): RepMetrics[] {
       let i0 = 0;
       while (i0 < s.t.length - 1 && s.t[i0 + 1] <= time) i0++;
       if (i0 < s.t.length - 1 && Math.abs(s.t[i0 + 1] - time) < Math.abs(s.t[i0] - time)) i0++;
+      if (Math.abs(s.t[i0] - time) > dt) return false;
       for (let i = Math.max(0, i0 - 2); i <= Math.min(s.t.length - 1, i0 + 2); i++)
-        if (!found[i]) return false;
+        if (!found[i] || (i > 0 && s.t[i] - s.t[i - 1] > 2.5 * dt)) return false;
       return true;
     };
     const endsSeen = endSeen(ph.start) && endSeen(ph.end);
@@ -754,15 +762,9 @@ export function analyzeReps(input: RepInput): RepMetrics[] {
     const mcv: Metric =
       units !== "mm"
         ? NONE("not_calibrated")
-        : !endsSeen
+        : !endsSeen || (!trackedOk && !meanFromEnds)
           ? NONE("plate_hidden")
-          : notTracked && !meanFromEnds
-            ? {
-                ...metric(mcvV, relMcv, { forceEstimate: notTracked }),
-                tier: "estimated",
-                why: notTracked,
-              }
-            : metric(mcvV, relMcv);
+          : metric(mcvV, relMcv, { forceEstimate: notTracked });
     // peak: the fastest smoothed velocity; smoothing takes a little off a sharp peak, more at low frame rates
     let pi = ph.iStart;
     for (let i = ph.iStart; i <= ph.iEnd; i++)
@@ -869,6 +871,18 @@ export function analyzeReps(input: RepInput): RepMetrics[] {
             forceEstimate: notTracked,
           })
         : NONE("not_calibrated");
+    const verticalTravel =
+      ecc &&
+      units === "mm" &&
+      trackedOk &&
+      endsSeen &&
+      endSeen(ecc.start) &&
+      endSeen(ecc.end) &&
+      eccSpeed.v != null
+        ? metric(romV + eccSpeed.v * 1000 * (ecc.end - ecc.start), scaleRel, {
+            abs: Math.hypot(romSd, sigma * Math.SQRT2),
+          })
+        : undefined;
     // horizontal bar movement during the concentric
     let xShift: Metric = NONE(units !== "mm" ? "not_calibrated" : "not_measurable");
     let xDev: Metric = xShift;
@@ -947,6 +961,7 @@ export function analyzeReps(input: RepInput): RepMetrics[] {
       eccSpeed,
       pause,
       rom,
+      verticalTravel,
       bottom,
       top,
       xShift,

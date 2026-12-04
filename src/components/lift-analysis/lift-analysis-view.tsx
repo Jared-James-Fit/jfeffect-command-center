@@ -1,27 +1,5 @@
-/**
- * Bar path & speed for one set video, full screen (lazy: opened from the set
- * video's sheet or its card in the coach chat). Four steps, one main button
- * each:
- *
- *   1. Find: the bar's plate is looked for on this device (a second or two).
- *   2. Confirm: the video paused on the plate with one ring on it, the best
- *      guess (never a choice of circles: a guess that's only a circle the
- *      finder saw is snapped to the plate's rim first). Drag the ring onto
- *      the plate (the picture under the finger magnified), drag its edge dot
- *      to the plate's rim, or tap the plate anywhere and the ring snaps to
- *      it. The plate's size is one row, changed only if it
- *      isn't a standard 450 mm plate. What about the footage will cost
- *      accuracy is said here, with how to film it better. Analyze.
- *   3. Analyze: followed through every frame, both ways from the marker.
- *   4. Results: the path over the video, the set and each rep. Where the
- *      plate was lost, Fix tracking puts the ring back on it on that frame
- *      and reads it again from the same marker, never from scratch.
- *
- * A set video read by itself after it was sent (auto.ts) opens straight on
- * its results, or on Confirm with the ring already where it found the plate.
- * The athlete, their coach and admins can read, redo or remove it.
- */
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   ChevronDown,
@@ -56,15 +34,15 @@ import {
 } from "@/components/lift-analysis/technique-panel";
 import { useFilmNotes } from "@/lib/lift-analysis/film-notes";
 import { FilmingGuide } from "@/components/lift-analysis/filming-guide";
-import {
-  LoadVelocityChart,
-  RepSpeedBars,
-  RepSpeedCurve,
-} from "@/components/lift-analysis/velocity-charts";
+import { LoadVelocityChart, RepSpeedBars, RepSpeedCurve } from "@/components/lift-analysis/velocity-charts";
 import { useClientWeightUnit } from "@/hooks/use-client-weight-unit";
 import type { LiftAnalysis } from "@/lib/lift-analysis/analyze";
-import { DEFAULT_PLATE, STANDARD_PLATE_MM } from "@/lib/lift-analysis/calibrate";
-import { guideLift, movementOf, repDirection } from "@/lib/lift-analysis/exercise";
+import {
+  analysableExercise,
+  guideLift,
+  movementOf,
+  repDirection,
+} from "@/lib/lift-analysis/exercise";
 import { FOOTAGE_WORDS, type FootageIssue } from "@/lib/lift-analysis/footage";
 import {
   cm,
@@ -87,6 +65,7 @@ import {
   whyNoPrediction,
 } from "@/lib/lift-analysis/velocity-model";
 import {
+  analysesKey,
   deleteAnalysis,
   isRead,
   preselectOf,
@@ -94,11 +73,11 @@ import {
   type Suggestion,
   useVelocityHistory,
   useSetForVideo,
+  useVelocityJob,
   useSetVideoAnalyses,
 } from "@/lib/lift-analysis/queries";
 import { loggedState, type LoggedSet } from "@/lib/lift-analysis/verdict";
 import {
-  analyzeVideo,
   locatePlate,
   overallProgress,
   toShownKey,
@@ -106,12 +85,13 @@ import {
   type ShownProposal,
   type ShownSeed,
 } from "@/lib/lift-analysis/run";
+import { readInWorker as analyzeVideo } from "@/lib/lift-analysis/worker-client";
 import { useRunningAnalysis } from "@/lib/lift-analysis/store";
 import { oneRing } from "@/lib/lift-analysis/suggestions";
 import { rereadPlan } from "@/lib/lift-analysis/reread";
-import { queueLiftReread } from "@/lib/lift-analysis/auto";
+import { queueLiftAnalysis, queueLiftReread } from "@/lib/lift-analysis/auto";
 import { ENGINE_VERSION } from "@/lib/lift-analysis/analyze";
-import { canEditReps, toggleRep } from "@/lib/lift-analysis/reps-edit";
+import { canEditReps, readWithout, toggleRep } from "@/lib/lift-analysis/reps-edit";
 import { cn } from "@/lib/utils";
 import { VelocityControls } from "./velocity-controls";
 
@@ -145,11 +125,7 @@ const STAGE_WORDS: Record<RunProgress["stage"], string> = {
 };
 
 /** The plates a bar can carry, by diameter. */
-const PLATE_SIZES = [
-  { mm: 450, label: "450 mm", sub: "20 kg / 45 lb, every bumper" },
-  { mm: 400, label: "400 mm", sub: "15 kg calibrated" },
-  { mm: 325, label: "325 mm", sub: "10 kg calibrated" },
-] as const;
+const PLATE_SIZES = [450, 400, 325] as const;
 
 type Step = "idle" | "detecting" | "confirm" | "analyzing" | "results" | "fix" | "failed";
 
@@ -183,7 +159,19 @@ function Body({
   startOnOpen,
   openAt,
 }: Props) {
+  const qc = useQueryClient();
   const { data: storedMap, isLoading } = useSetVideoAnalyses([setVideoId]);
+  const jobQuery = useVelocityJob(setVideoId, true);
+  const job = jobQuery.data;
+  const jobActive = job?.status === "queued" || job?.status === "running";
+  const wasJobActive = useRef(false);
+  useEffect(() => {
+    if (wasJobActive.current && !jobActive) {
+      void qc.invalidateQueries({ queryKey: analysesKey([setVideoId]) });
+      void qc.invalidateQueries({ queryKey: ["lift-analysis-set", setVideoId] });
+    }
+    wasJobActive.current = jobActive;
+  }, [jobActive, qc, setVideoId]);
   const stored = storedMap?.[setVideoId] ?? null;
   const saved = isRead(stored) ? stored : null;
   // tried by itself after it was sent: the bar needs confirming (with where it thinks it is), or it couldn't be read
@@ -205,7 +193,10 @@ function Body({
   const [corrections, setCorrections] = useState<Marker[]>([]);
   const [failure, setFailure] = useState("");
   const [selected, setSelected] = useState<number | null>(null);
+  const [detailed, setDetailed] = useState(false);
   const [plateMm, setPlateMm] = useState<number | null>(null);
+  const [calibrating, setCalibrating] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const ctrl = useRef<AbortController | null>(null);
   const panel = useRef<HTMLDivElement | null>(null);
   const analysis = fresh ?? saved?.result ?? null;
@@ -238,9 +229,8 @@ function Body({
     if (panel.current) panel.current.scrollTop = 0;
   }, [step, guide]);
 
-  // the plate's size: the athlete's pick, else a size confirmed on an earlier read, else the standard one (unconfirmed)
   const plateFor = (mm: number | null) =>
-    mm == null ? DEFAULT_PLATE : { mm, rel: 0.005, confirmed: true };
+    mm == null ? undefined : { mm, rel: 0.005, confirmed: true };
   const knownPlate = plateMm ?? (analysis?.plate.confirmed ? analysis.plate.mm : null);
 
   const abortable = () => {
@@ -250,21 +240,35 @@ function Body({
     return c;
   };
 
-  /** 1. Find the bar (detection only) and show it to confirm. */
-  const detect = async () => {
+  /** Read automatically, or let the athlete place a fresh marker explicitly. */
+  const detect = async (detectOnly = false) => {
     if (!src) return;
     const c = abortable();
     setStep("detecting");
     setProgress({ stage: "opening", progress: 0 });
     const res = await analyzeVideo({
       source: src,
-      detectOnly: true,
+      detectOnly,
+      plate: plateFor(knownPlate),
+      dirHint,
+      lift,
+      movement: movementOf(exerciseName),
       signal: c.signal,
       onProgress: setProgress,
     });
     if (c.signal.aborted) return;
     setProgress(null);
-    if (res.ok) return; // detectOnly never reads
+    if (res.ok) {
+      try {
+        await saveAnalysis(setVideoId, res.analysis, { expected: stored?.updated_at ?? null });
+        setFresh(res.analysis);
+        setStep("results");
+      } catch (e) {
+        setStep("idle");
+        toast.error(e instanceof Error ? e.message : "Couldn't save the analysis.");
+      }
+      return;
+    }
     if (res.why === "cancelled") return setStep(analysis ? "results" : "idle");
     if (res.why === "unreadable" || res.why === "too_short") {
       setFailure(
@@ -322,7 +326,11 @@ function Body({
   };
 
   /** 3. Follow it through the set and read it. */
-  const analyze = async (seed: ShownSeed, extra: { fx: number; fy: number; t: number }[] = []) => {
+  const analyze = async (
+    seed: ShownSeed,
+    extra: { fx: number; fy: number; t: number }[] = [],
+    diameter = knownPlate,
+  ) => {
     if (!src) return;
     const c = abortable();
     setStep("analyzing");
@@ -332,7 +340,7 @@ function Body({
       source: src,
       seed,
       corrections: extra,
-      plate: plateFor(knownPlate),
+      plate: plateFor(diameter),
       dirHint,
       movement: movementOf(exerciseName),
       // read again from the same keys: what the athlete took out of the reps stays out
@@ -343,12 +351,13 @@ function Body({
     if (c.signal.aborted) return;
     setProgress(null);
     if (res.ok) {
-      setFresh(res.analysis);
-      setCorrections([]);
-      setStep("results");
       try {
         await saveAnalysis(setVideoId, res.analysis, { expected: stored?.updated_at ?? null });
+        setFresh(res.analysis);
+        setCorrections([]);
+        setStep("results");
       } catch (e) {
+        setStep(analysis ? "results" : "idle");
         toast.error(e instanceof Error && e.message ? e.message : "Couldn't save the analysis.");
       }
       return;
@@ -372,7 +381,7 @@ function Body({
   // opening: results if there's a read; confirm straight away when it was found by itself but needs a look
   const started = useRef(false);
   useEffect(() => {
-    if (started.current || isLoading || autoRun) return;
+    if (started.current || isLoading || autoRun || jobQuery.isPending || jobActive) return;
     if (saved) {
       started.current = true;
       setStep("results");
@@ -391,7 +400,7 @@ function Body({
       // a read stored before Nov 22 2026 kept the other circles but not its best guess: find it again
       // (a second or two) rather than open on a circle that isn't the plate
       if (!pre) {
-        void detect();
+        void detect(true);
         return;
       }
       setCandidates(s.filter((x) => !x.preselect));
@@ -399,12 +408,23 @@ function Body({
       setStep("confirm");
       return;
     }
-    if (!startOnOpen && notRead) return;
-    if (!startOnOpen) return;
+    if (!startOnOpen || notRead || job || !analysableExercise(exerciseName)) return;
     started.current = true;
-    void detect();
+    // Older eligible videos can predate the upload trigger. Claim creates the
+    // missing job idempotently and shares the same lease as current uploads.
+    queueLiftAnalysis({ setVideoId, file: src, exerciseName });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [startOnOpen, isLoading, !!saved, notRead?.status, autoRun, src]);
+  }, [
+    startOnOpen,
+    isLoading,
+    !!saved,
+    notRead?.status,
+    autoRun,
+    src,
+    jobQuery.isPending,
+    jobActive,
+    job,
+  ]);
 
   // a read an older engine refused or left partial: read again by this one in the background, the
   // old results on screen meanwhile (reread.ts; the new read replaces it only when it stands up)
@@ -460,7 +480,7 @@ function Body({
     setStep("fix");
   };
 
-  const reanalyzeWithFixes = () => {
+  const reanalyzeWithFixes = (diameter = knownPlate) => {
     if (!analysis) return;
     const w = analysis.frame.w;
     const h = analysis.frame.h;
@@ -479,7 +499,28 @@ function Body({
     void analyze(
       { kind: "keys", keys },
       corrections.map((c) => ({ t: c.t, fx: c.fx, fy: c.fy })),
+      diameter,
     );
+  };
+
+  const calibrate = async (mm: number) => {
+    setCalibrating(false);
+    if (!analysis) {
+      setPlateMm(mm);
+      void detect(true);
+      return;
+    }
+    const result = readWithout(analysis, analysis.exclude ?? [], mm);
+    if (!result) {
+      reanalyzeWithFixes(mm);
+      return;
+    }
+    try {
+      await saveAnalysis(setVideoId, result, { expected: stored?.updated_at ?? null });
+      setFresh(result);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Couldn't save the calibration.");
+    }
   };
 
   /** "Not a rep" or put one back: the read done again from its own track, here, in an instant. */
@@ -487,10 +528,10 @@ function Body({
     if (!analysis) return;
     const next = toggleRep(analysis, conStart, out);
     if (!next) return;
-    setFresh(next);
-    setSelected(null);
     try {
       await saveAnalysis(setVideoId, next, { expected: stored?.updated_at ?? null });
+      setFresh(next);
+      setSelected(null);
       toast.success(out ? "Taken out of the reps" : "Put back");
     } catch (e) {
       toast.error(e instanceof Error && e.message ? e.message : "Couldn't save that.");
@@ -583,15 +624,9 @@ function Body({
                   ? "Technique"
                   : "Bar path & speed"}
             </span>
-            <span
-              className="shrink-0 rounded-full bg-muted px-1.5 py-px text-[10px] font-semibold text-muted-foreground"
-              data-beta
-            >
-              Beta
-            </span>
           </div>
         </div>
-        {step === "results" && analysis && mode === "velocity" && (
+        {watching && !guide && mode === "velocity" && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
@@ -604,25 +639,66 @@ function Body({
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-[14rem]">
-              <DropdownMenuItem className="h-11 gap-2" onSelect={startFix}>
-                <Crosshair className="h-4 w-4" /> Fix tracking
+              {analysis && (
+                <DropdownMenuItem className="h-11 gap-2" onSelect={startFix}>
+                  <Crosshair className="h-4 w-4" /> Fix tracking
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem className="h-11 gap-2" onSelect={() => setCalibrating(true)}>
+                <Ruler className="h-4 w-4" /> Set plate diameter
               </DropdownMenuItem>
-              <DropdownMenuItem className="h-11 gap-2" onSelect={() => void detect()}>
-                <RotateCcw className="h-4 w-4" /> Start over
+              <DropdownMenuItem
+                disabled={jobActive}
+                className="h-11 gap-2"
+                onSelect={() => void detect(true)}
+              >
+                <RotateCcw className="h-4 w-4" /> Choose bar manually
+              </DropdownMenuItem>
+              <DropdownMenuItem className="h-11 gap-2" onSelect={() => setOptionsOpen(true)}>
+                Set options and history
               </DropdownMenuItem>
               <DropdownMenuItem className="h-11 gap-2" onSelect={() => setGuide(true)}>
                 <Video className="h-4 w-4" /> How to film it
               </DropdownMenuItem>
-              <DropdownMenuItem
-                className="h-11 gap-2 text-destructive focus:text-destructive"
-                onSelect={() => void remove()}
-              >
-                <Trash2 className="h-4 w-4" /> Remove analysis
-              </DropdownMenuItem>
+              {analysis && (
+                <DropdownMenuItem
+                  className="h-11 gap-2 text-destructive focus:text-destructive"
+                  onSelect={() => void remove()}
+                >
+                  <Trash2 className="h-4 w-4" /> Remove analysis
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         )}
       </header>
+
+      <Dialog open={calibrating} onOpenChange={setCalibrating}>
+        <DialogContent className="w-[calc(100%_-_2rem)] max-w-sm rounded-2xl">
+          <DialogTitle>Plate diameter</DialogTitle>
+          <DialogDescription>
+            Use the verified outside diameter of the plate being tracked.
+          </DialogDescription>
+          <PlateDiameter mm={knownPlate} onSelect={(mm) => void calibrate(mm)} />
+        </DialogContent>
+      </Dialog>
+      <Dialog open={optionsOpen} onOpenChange={setOptionsOpen}>
+        <DialogContent className="max-h-[85dvh] w-[calc(100%_-_2rem)] max-w-md overflow-y-auto rounded-2xl">
+          <DialogTitle>Set options and history</DialogTitle>
+          <DialogDescription>
+            Manage automatic reading and the speed used for this set.
+          </DialogDescription>
+          <VelocityControls
+            videoId={setVideoId}
+            analysis={analysis}
+            exerciseName={exerciseName}
+            onCalibrate={() => {
+              setOptionsOpen(false);
+              setCalibrating(true);
+            }}
+          />
+        </DialogContent>
+      </Dialog>
 
       <BarPathPlayer
         src={src}
@@ -630,6 +706,8 @@ function Body({
         analysis={step === "results" || step === "fix" ? analysis : null}
         selectedRep={selected}
         onSelectRep={setSelected}
+        showRepPicker={techniqueOn}
+        showPhases={detailed || techniqueOn}
         marker={playerMarker}
         lost={step === "results" || step === "fix" ? lostStretches : undefined}
         onVideoSize={(w, h) => setAspect(w / Math.max(1, h))}
@@ -653,7 +731,6 @@ function Body({
         ref={panel}
         className="min-h-0 flex-1 overflow-y-auto px-4 pb-[max(env(safe-area-inset-bottom),1rem)] pt-3"
       >
-        {watching && !guide && <VelocityControls videoId={setVideoId} analysis={analysis} exerciseName={exerciseName} onCalibrate={()=>void detect()} />}
         {showModes && (
           <div
             className="mb-3 grid grid-cols-2 gap-1 rounded-full bg-secondary p-1"
@@ -734,10 +811,8 @@ function Body({
             marker={marker}
             proposal={proposal}
             locating={locating}
-            plateMm={knownPlate ?? STANDARD_PLATE_MM}
-            plateSet={knownPlate != null}
+            plateMm={knownPlate}
             onPlate={setPlateMm}
-            onGuide={() => setGuide(true)}
             onAnalyze={() =>
               marker &&
               void analyze({
@@ -756,7 +831,7 @@ function Body({
             lost={lostStretches.length}
             onUndo={() => setCorrections((cs) => cs.slice(0, -1))}
             onCancel={() => setStep("results")}
-            onAnalyze={reanalyzeWithFixes}
+            onAnalyze={() => reanalyzeWithFixes()}
           />
         ) : step === "failed" ? (
           <div className="rounded-2xl border border-border p-4">
@@ -780,6 +855,8 @@ function Body({
             <Results
               analysis={analysis}
               selected={selected}
+              detailed={detailed}
+              onDetailed={setDetailed}
               onSelect={setSelected}
               setVideoId={setVideoId}
               clientId={saved?.client_id ?? null}
@@ -787,34 +864,29 @@ function Body({
               loggedSet={loggedSet ?? null}
               fresh={!!fresh}
               onFix={startFix}
-              onGuide={() => setGuide(true)}
+              onCalibrate={() => setCalibrating(true)}
               exerciseName={exerciseName}
               onEditRep={editRep}
               onReadAgain={readAgain}
             />
           </>
-        ) : !isLoading ? (
-          <div className="rounded-2xl border border-border p-4">
-            <p className="text-sm text-muted-foreground">
-              {notRead?.status === "failed"
-                ? "This video couldn't be read on the phone that sent it. Try it here."
-                : "Reads the bar's path and speed from the video, on this device. Nothing is uploaded."}
-            </p>
+        ) : jobActive ? (
+          <p className="py-3 text-sm text-muted-foreground" role="status">
+            {job?.status === "running" ? "Analyzing bar path…" : "Bar path analysis queued"}
+          </p>
+        ) : !isLoading && !jobQuery.isPending ? (
+          <div className="space-y-2">
+            {notRead?.status === "failed" && (
+              <p className="text-sm text-muted-foreground">This video couldn’t be read.</p>
+            )}
             <Button
-              className="mt-3 h-11 w-full"
+              className="h-11 w-full"
               onClick={() => void detect()}
-              disabled={!src}
+              disabled={!src || jobActive}
               data-lift-analysis-start
             >
-              Find the bar
+              Analyze video
             </Button>
-            <button
-              type="button"
-              className="mt-2 h-10 w-full text-sm text-muted-foreground hover:text-foreground"
-              onClick={() => setGuide(true)}
-            >
-              How to film it
-            </button>
           </div>
         ) : null}
       </div>
@@ -860,26 +932,18 @@ function ConfirmPanel({
   proposal,
   locating,
   plateMm,
-  plateSet,
   onPlate,
-  onGuide,
   onAnalyze,
 }: {
   marker: Marker | null;
   proposal: ShownProposal | null;
   locating: boolean;
-  plateMm: number;
-  plateSet: boolean;
+  plateMm: number | null;
   onPlate: (mm: number | null) => void;
-  onGuide: () => void;
   onAnalyze: () => void;
 }) {
-  const [plateOpen, setPlateOpen] = useState(false);
-  const [other, setOther] = useState("");
   const issues: FootageIssue[] = proposal?.footage ?? [];
   const sure = proposal?.confidence === "high" && !!marker;
-  const otherMm = Number(other);
-  const otherOk = Number.isFinite(otherMm) && otherMm >= 150 && otherMm <= 500;
   return (
     <div className="space-y-3" data-lift-analysis-confirm>
       <div>
@@ -913,71 +977,12 @@ function ConfirmPanel({
         </div>
       )}
 
-      <div className="rounded-xl border border-border" data-plate-size>
-        <button
-          type="button"
-          className="flex h-12 w-full items-center gap-2 px-3 text-left text-sm"
-          onClick={() => setPlateOpen((o) => !o)}
-          aria-expanded={plateOpen}
-        >
-          <Ruler className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1">
-            Biggest plate: <span className="font-medium">{Math.round(plateMm)} mm</span>
-            {!plateSet && plateMm === STANDARD_PLATE_MM && (
-              <span className="text-muted-foreground"> · standard</span>
-            )}
-          </span>
-          <span className="text-muted-foreground">Change</span>
-        </button>
-        {plateOpen && (
-          <div className="space-y-1.5 border-t border-border p-3">
-            <p className="text-xs text-muted-foreground">
-              Its diameter is the ruler every speed is measured with. Pick it from the plate, never
-              its look.
-            </p>
-            {PLATE_SIZES.map((p) => (
-              <button
-                key={p.mm}
-                type="button"
-                onClick={() => {
-                  onPlate(p.mm);
-                  setPlateOpen(false);
-                }}
-                className={cn(
-                  "flex h-11 w-full items-center justify-between rounded-lg border px-3 text-left text-sm",
-                  plateMm === p.mm && plateSet ? "border-foreground" : "border-border",
-                )}
-              >
-                <span className="font-medium">{p.label}</span>
-                <span className="text-xs text-muted-foreground">{p.sub}</span>
-              </button>
-            ))}
-            <label className="flex items-center gap-2 pt-1 text-sm">
-              <span className="text-muted-foreground">Other</span>
-              <input
-                inputMode="decimal"
-                value={other}
-                onChange={(e) => setOther(e.target.value)}
-                placeholder="mm"
-                className="h-10 w-24 rounded-lg border border-border bg-transparent px-2 text-base"
-                aria-label="Plate diameter in millimetres"
-              />
-              <span className="text-muted-foreground">mm across</span>
-              <Button
-                variant="outline"
-                className="ml-auto h-10"
-                disabled={!otherOk}
-                onClick={() => {
-                  onPlate(otherMm);
-                  setPlateOpen(false);
-                }}
-              >
-                Use
-              </Button>
-            </label>
-          </div>
-        )}
-      </div>
+      <details className="text-sm text-muted-foreground" data-plate-size>
+        <summary className="cursor-pointer py-2">
+          Plate diameter{plateMm ? ` · ${plateMm} mm` : " (optional)"}
+        </summary>
+        <PlateDiameter mm={plateMm} onSelect={onPlate} />
+      </details>
 
       <Button
         className="h-12 w-full"
@@ -987,14 +992,54 @@ function ConfirmPanel({
       >
         Analyze
       </Button>
-      <button
-        type="button"
-        className="h-10 w-full text-sm text-muted-foreground hover:text-foreground"
-        onClick={onGuide}
-      >
-        How to film it
-      </button>
     </div>
+  );
+}
+
+function PlateDiameter({ mm, onSelect }: { mm: number | null; onSelect: (mm: number) => void }) {
+  const [value, setValue] = useState(mm?.toString() ?? "");
+  const diameter = Number(value);
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSelect(diameter);
+      }}
+    >
+      <div className="flex gap-2">
+        {PLATE_SIZES.map((size) => (
+          <Button
+            key={size}
+            type="button"
+            variant={diameter === size ? "secondary" : "outline"}
+            onClick={() => setValue(String(size))}
+          >
+            {size} mm
+          </Button>
+        ))}
+      </div>
+      <label className="flex items-center gap-2 text-sm">
+        Diameter
+        <input
+          className="h-10 w-24 rounded-lg border bg-transparent px-2 text-base"
+          type="number"
+          min={150}
+          max={500}
+          step="any"
+          inputMode="decimal"
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+        />
+        mm
+      </label>
+      <Button
+        className="w-full"
+        disabled={!Number.isFinite(diameter) || diameter < 150 || diameter > 500}
+      >
+        Use this diameter
+      </Button>
+    </form>
   );
 }
 
@@ -1055,19 +1100,6 @@ function FixPanel({
   );
 }
 
-function TierNote({ m }: { m: Metric }) {
-  if (m.tier === "unavailable")
-    return (
-      <span className="text-xs text-muted-foreground">{whyWords(m.why) || tierWord(m.tier)}</span>
-    );
-  return (
-    <span className="text-xs text-muted-foreground">
-      {tierWord(m.tier)}
-      {m.u != null ? ` · ${speedMargin(m)}` : ""}
-    </span>
-  );
-}
-
 function Stat({
   label,
   value,
@@ -1092,13 +1124,15 @@ function Results({
   analysis: a,
   selected,
   onSelect,
+  detailed,
+  onDetailed,
   setVideoId,
   clientId,
   exerciseId,
   loggedSet,
   fresh,
   onFix,
-  onGuide,
+  onCalibrate,
   exerciseName,
   onEditRep,
   onReadAgain,
@@ -1107,6 +1141,8 @@ function Results({
   analysis: LiftAnalysis;
   selected: number | null;
   onSelect: (i: number | null) => void;
+  detailed: boolean;
+  onDetailed: (open: boolean) => void;
   setVideoId: string;
   clientId: string | null;
   exerciseId: string | null;
@@ -1114,22 +1150,20 @@ function Results({
   /** Read just now, on this device (the set is read again once the save lands). */
   fresh: boolean;
   onFix: () => void;
-  onGuide: () => void;
+  onCalibrate: () => void;
   /** "Not a rep" / put it back (by the rep's concentric start). */
   onEditRep: (conStart: number, out: boolean) => void;
   /** Read it again from its keys (an older read that kept no track to edit). */
   onReadAgain: () => void;
 }) {
   const calibrated = a.units === "mm";
-  const headline = a.set.reps > 1 ? a.set.bestMcv : a.set.firstMcv;
+  const headline = a.set.meanMcv;
   const repIdx =
     selected ??
-    (a.reps.length
-      ? Math.max(
-          0,
-          a.reps.findIndex((r) => r.mcv.v === a.set.bestMcv.v),
-        )
-      : 0);
+    Math.max(
+      0,
+      a.reps.findIndex((r) => r.mcv.v === a.set.bestMcv.v),
+    );
   const rep = a.reps[repIdx];
   const notes = shownNotes(a);
   const incomplete = a.reps.filter((r) => !r.complete).length;
@@ -1161,9 +1195,7 @@ function Results({
           <SetAverage analysis={a} setVideoId={setVideoId} loggedSet={loggedSet} fresh={fresh} />
         ) : calibrated && headline.tier !== "unavailable" ? (
           <>
-            <div className="text-[12px] text-muted-foreground">
-              {a.set.reps > 1 ? "Fastest rep · mean velocity up" : "Mean velocity up"}
-            </div>
+            <div className="text-[12px] text-muted-foreground">Mean concentric velocity</div>
             <div className="flex items-baseline gap-2">
               <span
                 className="text-[32px] font-semibold leading-tight tabular-nums"
@@ -1172,7 +1204,6 @@ function Results({
                 {speed(headline)}
               </span>
             </div>
-            <TierNote m={headline} />
             {notLogged && (
               <p className="mt-1 text-xs text-muted-foreground" data-velocity-not-logged>
                 {notLogged.replace("Not logged:", "Set velocity not logged:")}
@@ -1181,13 +1212,28 @@ function Results({
           </>
         ) : (
           <>
-            <div className="text-[15px] font-semibold">Bar speed not available</div>
-            <p className="text-sm text-muted-foreground">
-              {calibrated ? whyWords(headline.why) : noteWords("not_calibrated").tip}
-            </p>
+            <div className="text-sm text-muted-foreground">Mean concentric velocity</div>
+            <div className="text-2xl font-semibold" data-headline-speed>
+              —
+            </div>
+            {a.quality.notes.includes("timing_uncertain") ? (
+              <p className="text-xs text-muted-foreground">{whyWords("timing_uncertain")}</p>
+            ) : a.quality.notes.includes("camera_moved") ? (
+              <p className="text-xs text-muted-foreground">{noteWords("camera_moved").tip}</p>
+            ) : !a.plate.confirmed ? (
+              <button
+                type="button"
+                className="min-h-9 text-sm underline underline-offset-4"
+                onClick={onCalibrate}
+              >
+                Add plate diameter for m/s
+              </button>
+            ) : (
+              <p className="text-xs text-muted-foreground">{whyWords(headline.why)}</p>
+            )}
           </>
         )}
-        <div className="mt-3 grid grid-cols-3 gap-3">
+        <div className="mt-3 grid grid-cols-2 gap-3">
           <Stat
             label="Reps"
             value={String(a.set.reps)}
@@ -1206,16 +1252,14 @@ function Results({
             }
             testId="velocity-loss"
           />
-          <Stat
-            label="Range of motion"
-            value={cm(a.set.romMean)}
-            sub={calibrated ? "average, bar" : undefined}
-            testId="rom"
-          />
         </div>
       </section>
 
-      {/* the reps the athlete logged, against the lifts the video shows: said, never forced */}
+      {notes.includes("rep_boundary_hidden") && (
+        <p className="text-xs text-muted-foreground">
+          Part of the set was hidden. The rep count may be incomplete.
+        </p>
+      )}
       {loggedSet?.actual_reps != null &&
         loggedSet.actual_reps > 0 &&
         a.set.completeReps !== loggedSet.actual_reps && (
@@ -1226,7 +1270,7 @@ function Results({
             </p>
             <p className="mt-0.5 text-xs text-muted-foreground">
               {canEditReps(a)
-                ? "If one isn't a rep (a setup pull, moving the bar after the set), pick it above and tap Not a rep."
+                ? "If one isn't a rep (a setup pull, moving the bar after the set), select it and open Detailed analysis."
                 : "Read it again to edit the reps."}
             </p>
             {!canEditReps(a) && (
@@ -1241,20 +1285,41 @@ function Results({
           </div>
         )}
 
-      {/* each rep */}
-      <section className="rounded-2xl border border-border p-3">
-        <div className="mb-1 flex items-baseline justify-between">
-          <h3 className="text-[15px] font-semibold">Each rep</h3>
-          <span className="text-xs text-muted-foreground">
-            {calibrated ? "mean velocity up, m/s" : "tap a rep"}
-          </span>
+      <section aria-label="Velocity by rep">
+        <div className="flex flex-wrap gap-2">
+          {a.reps.map((r, i) => (
+            <button
+              key={r.con.start}
+              type="button"
+              aria-pressed={selected === i}
+              className={cn(
+                "flex min-h-10 items-center gap-2 rounded-lg px-3 text-sm tabular-nums",
+                selected === i ? "bg-foreground text-background" : "bg-secondary",
+              )}
+              onClick={() => onSelect(selected === i ? null : i)}
+            >
+              <span className="text-xs">Rep {i + 1}</span>
+              <span className="font-medium">{speed(r.mcv)}</span>
+            </button>
+          ))}
         </div>
+      </section>
+
+      <MoreDetail open={detailed} onOpenChange={onDetailed}>
+        <p className="text-xs text-muted-foreground">
+          White · concentric. Blue · eccentric. Timing uses the video’s playback clock.
+        </p>
         {calibrated && (
           <RepSpeedBars
             analysis={a}
             selected={selected}
             onSelect={(i) => onSelect(selected === i ? null : i)}
           />
+        )}
+        {a.velocity?.uncertainty != null && (
+          <p className="text-xs text-muted-foreground">
+            Set speed uncertainty ±{a.velocity.uncertainty.toFixed(2)} m/s
+          </p>
         )}
         {rep && (
           <RepDetail
@@ -1284,53 +1349,42 @@ function Results({
             ))}
           </div>
         )}
-      </section>
 
-      {notes.length > 0 && (
-        <section className="space-y-2" data-quality-notes>
-          {notes.map((n) => (
-            <div key={n} className="rounded-xl bg-muted/50 p-3">
-              <div className="text-sm font-medium">{noteWords(n).title}</div>
-              <div className="mt-0.5 text-xs leading-snug text-muted-foreground">
-                {noteWords(n).tip}
+        {notes.length > 0 && (
+          <section className="space-y-2" data-quality-notes>
+            {notes.map((n) => (
+              <div key={n} className="rounded-xl bg-muted/50 p-3">
+                <div className="text-sm font-medium">{noteWords(n).title}</div>
+                <div className="mt-0.5 text-xs leading-snug text-muted-foreground">
+                  {noteWords(n).tip}
+                </div>
+                {(n === "tracking_gaps" || n === "plate_hidden") && (
+                  <button
+                    type="button"
+                    className="mt-1.5 h-9 text-sm font-medium underline-offset-2 hover:underline"
+                    onClick={onFix}
+                  >
+                    Fix tracking
+                  </button>
+                )}
               </div>
-              {(n === "tracking_gaps" || n === "plate_hidden") && (
-                <button
-                  type="button"
-                  className="mt-1.5 h-9 text-sm font-medium underline-offset-2 hover:underline"
-                  onClick={onFix}
-                >
-                  Fix tracking
-                </button>
-              )}
-            </div>
-          ))}
-          {notes.some((n) => FILMING_NOTES.has(n)) && (
-            <button
-              type="button"
-              className="h-10 text-sm text-muted-foreground hover:text-foreground"
-              onClick={onGuide}
-            >
-              How to film it next time
-            </button>
-          )}
-        </section>
-      )}
+            ))}
+          </section>
+        )}
 
-      {lost > 0 && !notes.includes("tracking_gaps") && (
-        <button
-          type="button"
-          className="flex h-11 w-full items-center gap-2 rounded-xl border border-border px-3 text-left text-sm"
-          onClick={onFix}
-        >
-          <Crosshair className="h-4 w-4 text-muted-foreground" />
-          <span className="flex-1">
-            The plate was lost {lost === 1 ? "once" : `${lost} times`}. Fix tracking
-          </span>
-        </button>
-      )}
+        {lost > 0 && !notes.includes("tracking_gaps") && (
+          <button
+            type="button"
+            className="flex h-11 w-full items-center gap-2 rounded-xl border border-border px-3 text-left text-sm"
+            onClick={onFix}
+          >
+            <Crosshair className="h-4 w-4 text-muted-foreground" />
+            <span className="flex-1">
+              The plate was lost {lost === 1 ? "once" : `${lost} times`}. Fix tracking
+            </span>
+          </button>
+        )}
 
-      <MoreDetail>
         <Consistency analysis={a} />
         {clientId && exerciseId && calibrated && (
           <Compare
@@ -1346,27 +1400,22 @@ function Results({
   );
 }
 
-/** Notes a better video would fix. */
-const FILMING_NOTES = new Set([
-  "camera_moved",
-  "camera_tilted",
-  "camera_turned",
-  "plate_small",
-  "low_fps",
-  "plate_edge_faint",
-  "not_calibrated",
-]);
-
-/** Rep to rep, compared with other sets and how it's measured: folded until asked for. */
-function MoreDetail({ children }: { children: React.ReactNode }) {
-  const [open, setOpen] = useState(false);
+function MoreDetail({
+  children,
+  open,
+  onOpenChange,
+}: {
+  children: React.ReactNode;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   return (
-    <Collapsible open={open} onOpenChange={setOpen}>
+    <Collapsible open={open} onOpenChange={onOpenChange}>
       <CollapsibleTrigger
         className="flex h-11 w-full items-center justify-between border-t border-border text-sm font-medium"
         data-more-detail
       >
-        More detail
+        Detailed analysis
         <ChevronDown className={cn("h-4 w-4 transition-transform", open && "rotate-180")} />
       </CollapsibleTrigger>
       <CollapsibleContent className="space-y-4 pb-2">{children}</CollapsibleContent>
@@ -1392,13 +1441,17 @@ function SetAverage({
     <div data-set-average>
       <div className="text-[12px] text-muted-foreground">
         {a.velocity.metric === "peak"
-          ? reps > 1 ? `Average peak bar speed · all ${reps} reps` : "Peak bar speed"
-          : reps > 1 ? `Average velocity · all ${reps} reps` : "Mean velocity up"}
+          ? reps > 1
+            ? `Average peak bar speed · all ${reps} reps`
+            : "Peak bar speed"
+          : reps > 1
+            ? `Average velocity · all ${reps} reps`
+            : "Mean velocity up"}
       </div>
       <div className="text-[32px] font-semibold leading-tight tabular-nums" data-headline-speed>
-        {a.velocity.tier === "estimated" ? "≈" : ""}{a.velocity.value?.toFixed(2)} m/s
+        {a.velocity.tier === "estimated" ? "≈" : ""}
+        {a.velocity.value?.toFixed(2)} m/s
       </div>
-      {a.velocity.uncertainty != null && <p className="text-xs text-muted-foreground">±{a.velocity.uncertainty.toFixed(2)} m/s · {a.velocity.tier === "estimated" ? "estimate" : "measurement"}</p>}
       <p
         className="text-xs text-muted-foreground"
         data-logged-state={state.logged ? "logged" : state.why}
@@ -1511,6 +1564,13 @@ function RepDetail({
               testId="mpv"
             />
           )}
+        {r.verticalTravel && (
+          <Stat
+            label="Total vertical travel"
+            value={cm(r.verticalTravel)}
+            testId="vertical-travel"
+          />
+        )}
         {lowerFirst && <Stat label={words.down} value={seconds(r.eccDur)} testId="ecc" />}
         {lowerFirst && r.pause.v != null && r.pause.tier !== "unavailable" && (
           <Stat
@@ -1680,7 +1740,7 @@ function HowMeasured({ analysis: a }: { analysis: LiftAnalysis }) {
         <p>
           The plate on the end of the bar is found and followed through every frame ({fps} fps
           here), on this device. Its rim is measured to a fraction of a pixel, and its size (
-          {Math.round(a.plate.mm)} mm{a.plate.confirmed ? "" : ", the standard plate"}) is the
+          {Math.round(a.plate.mm ?? 0)} mm{a.plate.confirmed ? "" : ", the standard plate"}) is the
           ruler: no sensor on the bar.
         </p>
         <p>

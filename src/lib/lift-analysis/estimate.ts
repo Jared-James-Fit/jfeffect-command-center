@@ -25,7 +25,7 @@
  * "estimated_track"): it can be corrected, flagged or left out like any read.
  */
 import { analyzeTrack, type LiftAnalysis } from "@/lib/lift-analysis/analyze";
-import { DEFAULT_PLATE, type PlateSize } from "@/lib/lift-analysis/calibrate";
+import { type PlateSize } from "@/lib/lift-analysis/calibrate";
 import { proposePlate } from "@/lib/lift-analysis/detect";
 import { MOVEMENT_ROM_MM, type Movement } from "@/lib/lift-analysis/exercise";
 import { median, percentile, type Frame } from "@/lib/lift-analysis/image";
@@ -192,7 +192,7 @@ export function stackTracks(samples: Frame[], minRun = 0, maxAspect = 5): BlobTr
 
 export type BoxSeed = { t: number; x: number; y: number; hw: number; hh: number; from: string };
 
-type Tpl = { w: number; h: number; z: Float32Array; norm: number };
+type Tpl = { w: number; h: number; step: number; z: Float32Array; norm: number };
 
 function makeTpl(f: Frame, cx: number, cy: number, hw: number, hh: number): Tpl | null {
   const x0 = Math.round(cx - hw);
@@ -200,17 +200,22 @@ function makeTpl(f: Frame, cx: number, cy: number, hw: number, hh: number): Tpl 
   const w = 2 * Math.round(hw) + 1;
   const h = 2 * Math.round(hh) + 1;
   if (x0 < 0 || y0 < 0 || x0 + w > f.w || y0 + h > f.h) return null;
-  const z = new Float32Array(w * h);
+  // Bound the work on large plate stacks while retaining their full spatial
+  // extent. Rim measurement and the timing pass still use the original pixels.
+  const step = Math.max(1, Math.ceil(Math.sqrt((w * h) / 900)));
+  const z = new Float32Array(Math.ceil(w / step) * Math.ceil(h / step));
   let s = 0;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) s += z[y * w + x] = f.px[(y0 + y) * f.w + x0 + x];
-  const mean = s / (w * h);
+  let k = 0;
+  for (let y = 0; y < h; y += step)
+    for (let x = 0; x < w; x += step) s += z[k++] = f.px[(y0 + y) * f.w + x0 + x];
+  const mean = s / z.length;
   let ss = 0;
   for (let i = 0; i < z.length; i++) {
     z[i] -= mean;
     ss += z[i] * z[i];
   }
   const norm = Math.sqrt(ss);
-  return norm > 1e-3 * w * h ? { w, h, z, norm } : null;
+  return norm > 1e-3 * z.length ? { w, h, step, z, norm } : null;
 }
 
 /** Normalised cross-correlation of a template centred at (cx, cy) (integer px). */
@@ -225,16 +230,16 @@ function nccAt(f: Frame, t: Tpl, cx: number, cy: number): number {
   const px = f.px;
   const z = t.z;
   let k = 0;
-  for (let y = 0; y < t.h; y++) {
+  for (let y = 0; y < t.h; y += t.step) {
     let o = (y0 + y) * W + x0;
-    for (let x = 0; x < t.w; x++, o++, k++) {
+    for (let x = 0; x < t.w; x += t.step, o += t.step, k++) {
       const v = px[o];
       s += v * z[k];
       si += v;
       si2 += v * v;
     }
   }
-  const n = t.w * t.h;
+  const n = z.length;
   const varI = si2 - (si * si) / n;
   if (varI <= 1e-6) return -2;
   return s / (Math.sqrt(varI) * t.norm);
@@ -256,20 +261,23 @@ function searchBox(
   sy: number,
   step: number,
 ): Match {
-  let best: Match = { x: px, y: py, s0: -2, sr: -2, score: -2 };
   const cx0 = Math.round(px);
   const cy0 = Math.round(py);
+  const rx = Math.ceil(sx);
+  const ry = Math.ceil(sy);
+  let best: Match = { x: cx0, y: cy0, s0: -2, sr: -2, score: -2 };
   const score = (x: number, y: number): Match => {
     const s0 = nccAt(f, bank[0], x, y);
     let sr = -2;
     for (let k = 1; k < bank.length; k++) sr = Math.max(sr, nccAt(f, bank[k], x, y));
     return { x, y, s0, sr, score: Math.max(s0, 0.97 * sr) };
   };
-  for (let dy = -sy; dy <= sy; dy += step)
-    for (let dx = -sx; dx <= sx; dx += step) {
+  for (let dy = -ry; dy <= ry; dy += step)
+    for (let dx = -rx; dx <= rx; dx += step) {
       const m = score(cx0 + dx, cy0 + dy);
       if (m.score > best.score) best = m;
     }
+  if (best.score <= -2) return best;
   if (step > 1) {
     const c = best;
     for (let dy = -step + 1; dy < step; dy++)
@@ -350,7 +358,7 @@ export function followBox(
   if (!t0) return out;
   const fps = N > 1 ? (N - 1) / Math.max(1e-3, frames[N - 1].t - frames[0].t) : 30;
   // a 450 mm plate is 2·hh px (the blob is the plate's dark core: hh is if anything small, so this is generous)
-  const maxPx = Math.max(3, Math.ceil((1.4 * 2800 * (2 * seed.hh)) / 450 / fps) + 1);
+  const maxPx = Math.max(3, Math.ceil(18 * seed.hh / fps) + 1);
   const side = Math.max(2, Math.ceil(0.35 * maxPx) + 1);
   out[i0] = { t: frames[i0].t, x: seed.x, y: seed.y, r: seed.hh, a: seed.hw, b: seed.hh, conf: 1, found: true };
   // the first picture, then pictures from other heights (shared by both passes)
@@ -364,32 +372,32 @@ export function followBox(
     let vy = 0;
     let lost = 0;
     let since = 0;
-    let seen = 0;
-    let looked = 0;
+    let lastWideSearch = -Infinity;
     for (let i = i0 + dir; i >= 0 && i < N; i += dir) {
-      // a candidate that's mostly lost isn't the bar: stop spending time on it
-      if (++looked > 90 && seen < 0.25 * looked) break;
       const f = frames[i];
       const tpls = [...bank.map((b) => b.tpl), ...(recent ? [recent] : [])];
-      const k = i - lastI;
-      const ex = px + vx * k;
-      const ey = py + vy * k;
+      const k = (f.t - frames[lastI].t) * fps;
+      const carry = Math.sign(k) * Math.min(Math.abs(k), 0.12 * fps);
+      const ex = px + vx * carry;
+      const ey = py + vy * carry;
       let m: Match;
       if (lost <= 4) {
-        const widen = 1 + lost;
+        const widen = Math.max(1 + lost, Math.abs(k));
         const sy = Math.min(Math.round(0.3 * f.h), maxPx * widen);
         const sx = Math.min(Math.round(0.2 * f.w), side * widen);
         m = searchBox(f, tpls, ex, ey, sx, sy, sy > 6 ? 2 : 1);
-      } else if (lost % 4 === 0) {
-        // lost for a while: look again around where it was last, wider and coarser, every few frames
-        m = searchBox(f, tpls, px, py, Math.round(0.12 * f.w), Math.round(0.3 * f.h), 3);
+      } else if (dir * f.t - lastWideSearch >= (lost > fps ? 0.7 : 0.25)) {
+        // Keep trying after a long occlusion without scoring a full template bank on every frame.
+        lastWideSearch = dir * f.t;
+        m = searchBox(f, [t0, ...(recent ? [recent] : [])], px, py,
+          Math.round(0.12 * f.w), Math.round(0.3 * f.h), lost > fps ? 5 : 3);
         if (m.score < 0.7) m = { ...m, score: -2 };
       } else {
         m = { x: px, y: py, s0: -2, sr: -2, score: -2 };
       }
       debug?.(i, m);
       const near = Math.abs(m.y - ey) <= 0.6 * maxPx + 1 && Math.abs(m.x - ex) <= side + 1;
-      const strong = m.score >= BOX_ACCEPT && (m.s0 >= 0.2 || m.sr >= BOX_BANK);
+      const strong = lost ? m.score >= BOX_BANK && m.s0 >= 0.35 : m.score >= BOX_ACCEPT && (m.s0 >= 0.2 || m.sr >= BOX_BANK);
       const weak = !strong && lost === 0 && near && m.score >= BOX_WEAK;
       if (strong || weak) {
         const nvx = (m.x - px) / Math.abs(k);
@@ -402,7 +410,6 @@ export function followBox(
           py = m.y;
           lastI = i;
           lost = 0;
-          seen++;
           out[i] = {
             t: f.t,
             x: m.x,
@@ -738,6 +745,7 @@ export type EstimateOptions = {
   extraSeeds?: BoxSeed[];
   /** The strict plate pass saw camera movement. An uncorrected estimate must not replace it. */
   cameraMoved?: boolean;
+  timingUncertain?: boolean;
   hiRes?: { frameAt: (t: number) => Frame | null; k: number };
   /** Called as each candidate is tried (the worker's progress). */
   onCandidate?: (i: number, n: number) => void;
@@ -1009,7 +1017,7 @@ export function estimateRead(frames: Frame[], opts: EstimateOptions): EstimateRe
   };
   seeds.forEach(addSeed);
   const cands = uniq.slice(0, opts.maxCandidates ?? 8);
-  const plate = opts.plate ?? { ...DEFAULT_PLATE, confirmed: false };
+  const plate = opts.plate;
   let best: { a: LiftAnalysis; score: number } | null = null;
   let bestAny: { a: LiftAnalysis; score: number } | null = null;
   const readCandidate = (seed: BoxSeed, ci: number, total: number) => {
@@ -1046,6 +1054,7 @@ export function estimateRead(frames: Frame[], opts: EstimateOptions): EstimateRe
       seed: { x: seed.x, y: seed.y, r: seed.hh, t: seed.t },
       frame: { w: frames[0].w, h: frames[0].h },
       dirHint: opts.dirHint,
+      timingUncertain: opts.timingUncertain,
       size,
       keepRaw: !offsets,
       movement: opts.movement,
@@ -1080,7 +1089,8 @@ export function estimateRead(frames: Frame[], opts: EstimateOptions): EstimateRe
     const exact = opts.expectedReps != null && complete === opts.expectedReps ? 1 : 0;
     const score = (ok ? 10 : 0) + exact * 2 + a.quality.tracked + (a.units === "mm" ? Math.max(0, 1 - a.calibration.relErr * 5) : 0);
     if (ok && (!best || score > best.score)) best = { a, score };
-    if (!bestAny || score > bestAny.score) bestAny = { a, score };
+    const pathUsable = a.units === "mm" || (complete > 0 && complete === a.reps.length && found >= 0.8);
+    if (pathUsable && (!bestAny || score > bestAny.score)) bestAny = { a, score };
   };
   cands.forEach((seed, i) => readCandidate(seed, i, cands.length));
   const remaining = (opts.maxCandidates ?? 11) - cands.length;

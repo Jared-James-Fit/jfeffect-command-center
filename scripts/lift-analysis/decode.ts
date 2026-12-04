@@ -49,7 +49,8 @@ export function probe(file: string): { width: number; height: number; times: num
   ).toString();
   const times = tl
     .split("\n")
-    .map((l) => Number(l.trim().replace(/,$/, "")))
+    .map((l) => l.trim().split(",")[0])
+    .map((s) => s ? Number(s) : NaN)
     .filter((n) => Number.isFinite(n));
   return { width, height, times };
 }
@@ -84,10 +85,11 @@ export function decode(
     { maxBuffer: 2 ** 31 - 1 },
   );
   const n = Math.floor(buf.length / (w * h));
-  const t0 = p.times[0] ?? 0;
+  if (p.times.length !== n || p.times.some((t, i) => !Number.isFinite(t) || (i > 0 && t <= p.times[i - 1])))
+    throw new Error("Video frame timestamps do not match the decoded frames.");
   const frames: Frame[] = [];
   for (let i = 0; i < n; i++) {
-    const t = (p.times[i] ?? t0 + i / 30) - t0;
+    const t = p.times[i];
     if (opts.start != null && t < opts.start) continue;
     if (opts.end != null && t > opts.end) continue;
     frames.push({ w, h, t, px: new Uint8Array(buf.buffer, buf.byteOffset + i * w * h, w * h) });

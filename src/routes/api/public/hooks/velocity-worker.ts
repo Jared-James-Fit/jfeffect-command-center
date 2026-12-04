@@ -58,6 +58,21 @@ export const Route = createFileRoute("/api/public/hooks/velocity-worker")({
               const jobs = Array.isArray(data) ? data : [];
               const out = [];
               for (const j of jobs) {
+                // A completed path awaiting a ruler needs no second decode. The
+                // existing lease/base check protects any concurrent calibration.
+                const { data: existing } = await db.from("pl_set_video_analyses")
+                  .select("result")
+                  .eq("set_video_id", j.set_video_id)
+                  .eq("status", "done")
+                  .eq("result->calibration->>why", "plate_size_unknown")
+                  .maybeSingle();
+                if (existing?.result) {
+                  const { error: reuseError } = await db.rpc("velocity_worker_commit", {
+                    _video: j.set_video_id, _lease: j.lease_id, _result: existing.result,
+                    _outcome: "needs_calibration", _message: "Add the plate diameter to measure bar speed.",
+                  });
+                  if (!reuseError) continue;
+                }
                 const { data: signed, error: signError } = await db.storage
                   .from("message-attachments")
                   .createSignedUrl(j.storage_path, LINK_SECONDS);
@@ -85,7 +100,7 @@ export const Route = createFileRoute("/api/public/hooks/velocity-worker")({
               return Response.json({ ok: !!data });
             }
             case "commit": {
-              const result = body.result;
+              let result = body.result;
               if (
                 !video ||
                 !lease ||
@@ -96,6 +111,21 @@ export const Route = createFileRoute("/api/public/hooks/velocity-worker")({
                 return Response.json({ error: "bad_request" }, { status: 400 });
               if (!["done", "needs_tap", "failed"].includes(String(result.status ?? "done")))
                 return Response.json({ error: "bad_result" }, { status: 400 });
+              // The already-running GitHub worker may finish on the old engine
+              // before its normal rotation. Preserve its path without logging an
+              // absolute speed based on an assumed diameter.
+              if (result.units === "mm" && result.plate?.confirmed !== true) {
+                const { readWithout } = await import("@/lib/lift-analysis/reps-edit");
+                const recalculated = readWithout(result, result.exclude ?? []);
+                result = recalculated ?? {
+                  engine: result.engine,
+                  status: "needs_tap",
+                  why: "needs_confirm",
+                  suggestions: [],
+                };
+                body.outcome = "needs_calibration";
+                body.message = "Add the plate diameter to measure bar speed.";
+              }
               const { data, error } = await db.rpc("velocity_worker_commit", {
                 _video: video,
                 _lease: lease,

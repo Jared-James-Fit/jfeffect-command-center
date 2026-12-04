@@ -82,7 +82,7 @@ function frontOnSquat(reps: number, seed = 3, camera?: "handheld" | "rotation", 
 describe("estimate: front-on plates (edge-on stacks)", { timeout: 90_000 }, () => {
   it("reads every rep and an estimated set speed close to the truth", () => {
     const { frames, truth } = frontOnSquat(3);
-    const res = estimateRead(frames, { movement: movementOf("Competition Squat"), expectedReps: 3, dirHint: "lower_first" });
+    const res = estimateRead(frames, { plate: { mm: 450, rel: 0.005, confirmed: true }, movement: movementOf("Competition Squat"), expectedReps: 3, dirHint: "lower_first" });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     const a = res.analysis;
@@ -97,19 +97,19 @@ describe("estimate: front-on plates (edge-on stacks)", { timeout: 90_000 }, () =
 
   it("never reads a set whose reps don't match the logged reps", () => {
     const { frames } = frontOnSquat(3, 9);
-    const res = estimateRead(frames, { movement: movementOf("Competition Squat"), expectedReps: 6, dirHint: "lower_first" });
+    const res = estimateRead(frames, { plate: { mm: 450, rel: 0.005, confirmed: true }, movement: movementOf("Competition Squat"), expectedReps: 6, dirHint: "lower_first" });
     expect(res.ok).toBe(false);
   });
 
   it("never guesses a movement it can't name", () => {
     const { frames } = frontOnSquat(2, 5);
-    const res = estimateRead(frames, { movement: movementOf("Mystery lift"), expectedReps: 2 });
+    const res = estimateRead(frames, { plate: { mm: 450, rel: 0.005, confirmed: true }, movement: movementOf("Mystery lift"), expectedReps: 2 });
     expect(res.ok).toBe(false);
   });
 
   it("corrects a translating handheld view and keeps the path aligned to the clip", () => {
     const { frames, truth } = frontOnSquat(3, 3, "handheld");
-    const res = estimateRead(frames, { movement: movementOf("Competition Squat"), expectedReps: 3, dirHint: "lower_first", cameraMoved: true });
+    const res = estimateRead(frames, { plate: { mm: 450, rel: 0.005, confirmed: true }, movement: movementOf("Competition Squat"), expectedReps: 3, dirHint: "lower_first", cameraMoved: true });
     expect(res.ok, JSON.stringify(res.tried)).toBe(true);
     if (!res.ok) return;
     const { analysis } = res;
@@ -126,13 +126,13 @@ describe("estimate: front-on plates (edge-on stacks)", { timeout: 90_000 }, () =
 
   it("refuses to log when the image cannot be registered as one translation", () => {
     const { frames } = frontOnSquat(2, 3, "rotation");
-    const res = estimateRead(frames, { movement: movementOf("Competition Squat"), expectedReps: 2, cameraMoved: true });
+    const res = estimateRead(frames, { plate: { mm: 450, rel: 0.005, confirmed: true }, movement: movementOf("Competition Squat"), expectedReps: 2, cameraMoved: true });
     expect(res).toMatchObject({ ok: false, why: "camera_moved" });
   });
 
   it("reads a Smith squat when dark uprights join and partly cover the moving plates", () => {
     const { frames, truth } = frontOnSquat(3, 7, undefined, true);
-    const res = estimateRead(frames, { movement: movementOf("Smith Machine Squat"), expectedReps: 3, dirHint: "lower_first" });
+    const res = estimateRead(frames, { plate: { mm: 450, rel: 0.005, confirmed: true }, movement: movementOf("Smith Machine Squat"), expectedReps: 3, dirHint: "lower_first" });
     expect(res.ok, JSON.stringify(res.tried)).toBe(true);
     if (!res.ok) return;
     expect(res.tried.some((candidate) => candidate.from === "moving_stack" && candidate.accepted)).toBe(true);

@@ -24,7 +24,7 @@ describe("screenshot set 3",()=>{
   });
   it("keeps a partial set out",()=>{const a=screenshotRead();const r=a.reps[0];if(!r)throw new Error("Fixture missing rep");expect(calibratedSetMean({...a,reps:[{...r,complete:false},...a.reps.slice(1)]})).toBeNull();});
   it("keeps unreliable scale out",()=>{const a=screenshotRead();expect(calibratedSetMean({...a,calibration:{...a.calibration,relErr:0.2}})).toBeNull();});
-  it("reads an unconfirmed plate as the standard 450 mm and says so",()=>{const a=analyzeTrack(Array.from({length:300},(_,i)=>({t:i/30,x:140,y:160+49*(1-Math.cos(Math.max(0,Math.min(1,(i/30-1)/4))*Math.PI*4)),r:40,a:40,b:40,conf:1,found:true})),{source:"auto",seed:{x:140,y:160,r:40,t:0},frame:{w:270,h:480}});expect(a.units).toBe("mm");expect(a.quality.notes).toContain("plate_size_assumed");expect(a.series.t[30]).toBe(1);expect(a.reps).toHaveLength(2);});
+  it("keeps the analysis in pixels until a plate diameter is verified",()=>{const a=analyzeTrack(Array.from({length:300},(_,i)=>({t:i/30,x:140,y:160+49*(1-Math.cos(Math.max(0,Math.min(1,(i/30-1)/4))*Math.PI*4)),r:40,a:40,b:40,conf:1,found:true})),{source:"auto",seed:{x:140,y:160,r:40,t:0},frame:{w:270,h:480}});expect(a.units).toBe("px");expect(a.plate.mm).toBeNull();expect(a.velocity.accepted).toBe(false);expect(a.series.t[30]).toBe(1);expect(a.reps).toHaveLength(2);});
   it("a range that doesn't fit the lift at 450 mm fails the plate check (a small plate taken for a big one)",()=>{
     const a=screenshotRead(false);
     expect(calibratedSetMean(a,{kind:"bench",metric:"mcv"})?.plateCheck).toBe(true);

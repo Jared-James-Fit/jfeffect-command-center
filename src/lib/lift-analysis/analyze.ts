@@ -6,7 +6,6 @@
  */
 import {
   calibrate,
-  DEFAULT_PLATE,
   type Calibration,
   type PlateSize,
   type RimSizeInput,
@@ -32,7 +31,7 @@ import type { TrackPoint } from "@/lib/lift-analysis/track";
 import { velocityVerdict, type VelocityVerdict } from "@/lib/lift-analysis/verdict";
 import type { Movement } from "@/lib/lift-analysis/exercise";
 
-export const ENGINE_VERSION = "bar-path/7";
+export const ENGINE_VERSION = "bar-path/8";
 
 /**
  * The packed track is ~40 characters a frame once stored; past this many
@@ -74,6 +73,8 @@ export type QualityNote =
   | "plate_edge_faint"
   /** The plate was lost for a stretch inside the set (shown for the athlete to fix). */
   | "tracking_gaps"
+  | "rep_boundary_hidden"
+  | "timing_uncertain"
   /** A rise after the set, never seen coming back down, wasn't counted as a rep. */
   | "after_set"
   /** The athlete took out a rise that isn't a rep. */
@@ -91,7 +92,7 @@ export type LiftAnalysis = {
   frame: { w: number; h: number };
   window: { start: number; end: number };
   plate: {
-    mm: number;
+    mm: number | null;
     confirmed: boolean;
     source: "auto" | "tap";
     /** Where it was found (analysed frame px) and when. */
@@ -149,6 +150,8 @@ export type AnalyzeOptions = {
   dirHint?: "lower_first" | "lift_first";
   /** Per-frame camera shift (px), when it was measured. */
   shake?: number[];
+  /** Source metadata suggests retiming, with no verifiable capture timeline. */
+  timingUncertain?: boolean;
 
   /** The plate's size from its outer edge in still frames (rim-outer.ts), when measured. */
   size?: RimSizeInput | null;
@@ -199,15 +202,16 @@ export const VL_MEASURED_PTS = 4;
 export const VL_ESTIMATE_PTS = 7;
 
 export function analyzeTrack(points: TrackPoint[], opts: AnalyzeOptions): LiftAnalysis {
-  const plate = opts.plate ?? { ...DEFAULT_PLATE, confirmed: false };
-  // an unconfirmed plate is read as the standard 450 mm (every bumper and 20 kg / 25 kg / 45 lb plate):
-  // its speed is logged as an estimate, checked against the movement's range and the load (quality.ts)
-  const first = readTrack(points, opts, plate, true);
+  const plate = opts.plate;
+  const scaled = !!plate?.confirmed && Number.isFinite(plate.mm) && plate.mm > 0;
+  const moved = !!opts.shake?.length && median(opts.shake) > 1.5;
+  const usePlate = scaled ? plate : undefined;
+  const first = readTrack(points, opts, usePlate, scaled && !moved && !opts.timingUncertain);
   const implausible =
     first.units === "mm" &&
     first.reps.some((r) => r.top - r.bottom > MAX_REP_ROM_MM || (r.peak.v ?? 0) > MAX_PEAK_M_S);
-  const used = implausible ? readTrack(points, opts, plate, false) : first;
-  return finish(points, opts, plate, used, implausible);
+  const used = implausible ? readTrack(points, opts, usePlate, false) : first;
+  return finish(points, opts, usePlate, used, implausible);
 }
 
 type Read = ReturnType<typeof readTrack>;
@@ -215,11 +219,17 @@ type Read = ReturnType<typeof readTrack>;
 function readTrack(
   points: TrackPoint[],
   opts: AnalyzeOptions,
-  plate: PlateSize & { confirmed?: boolean },
+  plate: PlateSize | undefined,
   allowScale: boolean,
 ) {
-  const cal0 = calibrate(points, plate, opts.size);
-  const cal: Calibration = allowScale ? cal0 : { ...cal0, ok: false };
+  const cal0 = calibrate(points, plate ?? { mm: 1, rel: 0 }, opts.size);
+  const cal: Calibration = allowScale
+    ? cal0
+    : {
+        ...cal0,
+        ok: false,
+        why: cal0.ok ? (plate ? "unreliable_footage" : "plate_size_unknown") : cal0.why,
+      };
   const times = points.map((p) => p.t);
   const fps = frameRate(times);
   const found = points.map((p) => p.found);
@@ -235,19 +245,18 @@ function readTrack(
     const u = 1 + (grad.k * (y - grad.y0)) / cal.b;
     return u > 0.2 ? grad.y0 + (cal.b / grad.k) * Math.log(u) : y;
   };
-  const across = (y: number) =>
-    grad && cal.b > 0 ? cal.b / Math.max(0.2 * cal.b, cal.b + grad.k * (y - grad.y0)) : 1;
   const Y = points.map((p) => -level(p.y) * sy);
-  const X = points.map((p) => p.x * sxs * across(p.y));
+  const X = points.map((p) => p.x * sxs);
   const w = points.map((p) => (p.found ? Math.max(0.2, p.conf) : 0));
   const h = bandwidthFor(fps);
   const s = loess(times, Y, w, h);
   const sxSm = loess(times, X, w, h);
   const sb = loess(times, Y, w, boundaryBandwidthFor(fps));
-  // the plate hidden for a moment (someone walking past): bridged, so the rep still counts
-  const bridged = bridgeGaps(s, 1.2);
-  bridgeGaps(sb, 1.2);
-  bridgeGaps(sxSm, 1.2);
+  // Join short holes for phase detection only. Visibility gates in
+  // analyzeReps control whether the ends, mean and peak can be reported.
+  const bridged = bridgeGaps(s, 0.65);
+  bridgeGaps(sb, 0.65);
+  bridgeGaps(sxSm, 0.2);
   // the raw position noise, from what the smoothing took off (its own dof corrected)
   const res: number[] = [];
   for (let i = 0; i < points.length; i++) if (found[i] && s.ok[i]) res.push(Y[i] - s.y[i]);
@@ -255,7 +264,7 @@ function readTrack(
   // the margins: never better than an eighth of a pixel. Following a plate's picture jitters by about
   // that much frame to frame however smooth the path looks, and on a small plate that's millimetres
   const sigmaRaw = Math.max(sigmaMove, cal.ok ? MARGIN_FLOOR_PX * sy : MARGIN_FLOOR_PX);
-  const minRom = cal.ok ? 60 : 6 * sigmaMove;
+  const minRom = cal.ok ? 60 : Math.max(6 * sigmaMove, 0.28 * opts.seed.r);
   const ignored: IgnoredRise[] = [];
   const reps = analyzeReps({
     raw: { t: times, y: Y, found },
@@ -286,7 +295,7 @@ function readTrack(
 function finish(
   points: TrackPoint[],
   opts: AnalyzeOptions,
-  plate: PlateSize & { confirmed?: boolean },
+  plate: PlateSize | undefined,
   read: Read,
   implausible: boolean,
 ): LiftAnalysis {
@@ -296,28 +305,40 @@ function finish(
   if (ignored.some((g) => g.why === "after_set")) notes.add("after_set");
   if (ignored.some((g) => g.why === "athlete")) notes.add("reps_edited");
   if (implausible) notes.add("implausible_scale");
+  if (opts.timingUncertain) notes.add("timing_uncertain");
   if (!cal.ok) notes.add("not_calibrated");
   if (cal.ok && cal.faint) notes.add("plate_edge_faint");
-  if (cal.ok && !plate.confirmed) notes.add("plate_size_assumed");
   if (fps < 50) notes.add("low_fps");
   if (cal.ok && cal.view === "turned" && cal.ratio < 0.96) notes.add("camera_turned");
   if (cal.ok && cal.view === "tilted" && cal.ratio < 0.96) notes.add("camera_tilted");
   if (Number.isFinite(cal.b) && cal.b < 18) notes.add("plate_small");
   if (!reps.length) notes.add("no_reps");
   if (reps.some((r) => r.coverage < 0.75)) notes.add("plate_hidden");
+  const firstRep = reps[0];
+  const finalRep = reps[reps.length - 1];
+  const setFrom = firstRep
+    ? Math.min(firstRep.con.start, firstRep.ecc?.start ?? Infinity)
+    : times[0];
+  const setTo = finalRep
+    ? Math.max(finalRep.con.end, finalRep.ecc?.end ?? -Infinity)
+    : times[times.length - 1];
+  const gaps = lostStretches(points, times[0], times[times.length - 1], 2);
+  for (let i = 1; i < times.length; i++) {
+    if (times[i] - times[i - 1] > Math.max(0.12, 3 / fps))
+      gaps.push({ start: times[i - 1], end: times[i] });
+  }
+  gaps.sort((a, b) => a.start - b.start);
+  const edgeHidden =
+    !!firstRep &&
+    gaps.some(
+      ({ start, end }) =>
+        end - start > 0.45 &&
+        ((end < setFrom && setFrom - end < 0.2) || (start > setTo && start - setTo < 0.2)),
+    );
+  if (edgeHidden) notes.add("rep_boundary_hidden");
   const shakes = opts.shake ?? [];
   if (shakes.length && median(shakes) > 1.5) notes.add("camera_moved");
-  // a moving camera moves the plate too: every speed is then an estimate at best
   const moved = notes.has("camera_moved");
-  if (moved) {
-    for (const r of reps) {
-      for (const k of ["mcv", "peak", "mpv", "rom", "eccSpeed", "xShift", "xDev"] as const) {
-        const m = r[k];
-        if (m.tier === "measured")
-          (r as Record<string, unknown>)[k] = { ...m, tier: "estimated", why: "camera_moved" };
-      }
-    }
-  }
 
   // the set
   const complete = reps.filter((r) => r.complete);
@@ -329,7 +350,7 @@ function finish(
     null,
   );
   // the set's average only when every rep of it was read: a partial set is never called the set
-  const whole = reps.length > 0 && withV.length === reps.length;
+  const whole = !edgeHidden && reps.length > 0 && withV.length === reps.length;
   const mean = whole
     ? (() => {
         const v = withV.reduce((sum, r) => sum + (r.mcv.v ?? 0), 0) / withV.length;
@@ -348,18 +369,25 @@ function finish(
     const T = r.con.end - r.con.start;
     const rel = r.mcv.v != null && r.mcv.u != null ? r.mcv.u / 2 / r.mcv.v : 0.04;
     return {
-      speed: D / T,
+      speed: units === "mm" ? (r.mcv.v ?? 0) : D / T,
       rel: Math.sqrt(Math.max(0, rel ** 2 - (units === "mm" ? cal.relErr ** 2 : 0))),
       r,
     };
   });
-  let velocityLoss: Metric = NONE(complete.length < 2 ? "one_rep" : "not_measurable");
+  let velocityLoss: Metric = NONE(
+    opts.timingUncertain ? "timing_uncertain" : complete.length < 2 ? "one_rep" : "not_measurable",
+  );
   // only from a set whose every rep was read: the fastest or the last could be the one that wasn't
   const everyRepRead = complete.every((r) =>
     units === "mm" ? r.mcv.tier !== "unavailable" && r.mcv.v != null : r.coverage >= 0.75,
   );
-  if (raw.length >= 2 && !everyRepRead) velocityLoss = NONE("partial_set");
-  else if (raw.length >= 2) {
+  if (
+    !opts.timingUncertain &&
+    raw.length >= 2 &&
+    (!everyRepRead || complete.length !== reps.length || edgeHidden)
+  )
+    velocityLoss = NONE("partial_set");
+  else if (!opts.timingUncertain && raw.length >= 2) {
     const fastest = raw.reduce((b, x) => (x.speed > b.speed ? x : b));
     const lastR = raw[raw.length - 1];
     const ratio = lastR.speed / fastest.speed;
@@ -373,7 +401,10 @@ function finish(
     velocityLoss = tier
       ? { v: vl, u: u95, tier, ...(moved ? { why: "camera_moved" } : {}) }
       : NONE("too_uncertain");
-    if (moved && velocityLoss.tier === "measured")
+    if (
+      (moved || withV.some((r) => r.mcv.tier === "estimated")) &&
+      velocityLoss.tier === "measured"
+    )
       velocityLoss = { ...velocityLoss, tier: "estimated" };
   }
 
@@ -421,14 +452,9 @@ function finish(
 
   const tracked = points.length ? found.filter(Boolean).length / points.length : 0;
   if (points.length < 20) notes.add("short_track");
-  // the stretches inside the set (first rep's start to last rep's end) where the plate wasn't followed
-  const setFrom = reps.length
-    ? Math.min(...reps.map((r) => r.ecc?.start ?? r.con.start))
-    : times[0];
-  const setTo = reps.length
-    ? Math.max(...reps.map((r) => Math.max(r.con.end, r.ecc?.end ?? 0)))
-    : times[times.length - 1];
-  const lost = lostStretches(points, setFrom, setTo, Math.max(3, Math.round(fps * 0.1)));
+  const lost = gaps.filter(
+    ({ start, end }) => end - start >= 0.06 && end >= setFrom - 0.2 && start <= setTo + 0.2,
+  );
   if (lost.length) notes.add("tracking_gaps");
   const startT = reps.length
     ? Math.max(times[0], (reps[0].ecc?.start ?? reps[0].con.start) - 0.5)
@@ -438,12 +464,26 @@ function finish(
     ? Math.min(times[times.length - 1], Math.max(lastRep.con.end, lastRep.ecc?.end ?? 0) + 0.5)
     : times[times.length - 1];
 
+  const imageY =
+    cal.ok && opts.size?.grad
+      ? loess(
+          times,
+          points.map((p) => p.y),
+          points.map((p) => (p.found ? Math.max(0.2, p.conf) : 0)),
+          bandwidthFor(fps),
+        )
+      : null;
   const series = {
-    t: times.map((t) => round(t, 3)),
+    t: times.map((t) => round(t, 6)),
     x: points.map((p, i) => round((sxSm.ok[i] ? sxSm.y[i] / sxs : p.x) / opts.frame.w, 4)),
-    y: points.map((p, i) => round((s.ok[i] ? -s.y[i] / sy : p.y) / opts.frame.h, 4)),
-    v: points.map((_, i) =>
-      units === "mm" && s.ok[i] && !bridged[i] ? round(s.v[i] / 1000, 3) : null,
+    y: points.map((p, i) =>
+      round(
+        (imageY?.ok[i] ? imageY.y[i] : s.ok[i] && !imageY ? -s.y[i] / sy : p.y) / opts.frame.h,
+        4,
+      ),
+    ),
+    v: points.map((p, i) =>
+      units === "mm" && p.found && s.ok[i] && !bridged[i] ? round(s.v[i] / 1000, 3) : null,
     ),
     ok: points.map((p, i) => (p.found && s.ok[i] ? 1 : 0)),
   };
@@ -455,8 +495,8 @@ function finish(
     frame: opts.frame,
     window: { start: round(startT, 3), end: round(endT, 3) },
     plate: {
-      mm: plate.mm,
-      confirmed: !!plate.confirmed,
+      mm: plate?.mm ?? null,
+      confirmed: !!plate,
       source: opts.source,
       x: round(opts.seed.x, 2),
       y: round(opts.seed.y, 2),
