@@ -108,17 +108,20 @@ export function LinkedWorkThread({ clientId, userId, onBack }: { clientId: strin
         {thread.isLoading && <p className="text-center text-sm text-muted-foreground">Loading messages…</p>}
         {!thread.isError && thread.data?.messages.map((m) => {
           const mine = m.sender_role !== "client";
+          const standaloneCard = !m.is_internal_note && m.attachmentDetails?.length === 1
+            && ["workout_note", "cardio_plan", "nutrition_plan"].includes(m.attachmentDetails[0]?.kind ?? "");
           return (
             <div key={m.id} className={cn("flex w-full min-w-0", mine ? "justify-end" : "justify-start")}>
-              <div className={cn("min-w-0 max-w-[80%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-[15px] [overflow-wrap:anywhere]",
-                m.is_internal_note ? "border border-dashed border-border bg-muted text-muted-foreground"
+              <div className={cn("min-w-0 max-w-[80%] whitespace-pre-wrap break-words rounded-2xl text-[15px] [overflow-wrap:anywhere]",
+                standaloneCard ? "w-[320px] text-foreground" : "px-3 py-2",
+                standaloneCard ? "" : m.is_internal_note ? "border border-dashed border-border bg-muted text-muted-foreground"
                   : mine ? "bg-primary text-primary-foreground" : "bg-muted")}>
                 {m.is_internal_note && <div className="text-[11px] font-medium">Internal note</div>}
-                {!m.attachmentDetails?.some((a) => a.kind === "workout_note") && (m.body || null)}
-                {!!m.attachmentDetails?.length && <div className="mt-1 min-w-0 max-w-full space-y-2 [&>*]:max-w-full">
+                {!m.attachmentDetails?.some((a) => a.kind === "workout_note") && m.body && (standaloneCard ? <div className={cn("mb-2 w-fit max-w-full rounded-2xl px-3 py-2", mine ? "ml-auto bg-primary text-primary-foreground" : "bg-muted")}>{m.body}</div> : m.body)}
+                {!!m.attachmentDetails?.length && <div className={cn("min-w-0 max-w-full space-y-2 [&>*]:max-w-full", standaloneCard ? "w-full [&>*]:w-full" : "mt-1")}>
                   {m.attachmentDetails.map((a, i) => <LinkedAttachment key={i} att={a} messageId={m.id} clientId={clientId} />)}
                 </div>}
-                <div className="mt-1 text-[11px] opacity-70">{new Date(m.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</div>
+                <div className={cn("mt-1 text-[11px]", standaloneCard ? "px-1 text-muted-foreground" : "opacity-70", standaloneCard && mine && "text-right")}>{new Date(m.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</div>
               </div>
             </div>
           );
