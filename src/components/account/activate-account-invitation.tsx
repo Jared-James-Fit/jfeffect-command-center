@@ -14,17 +14,24 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PasswordInput } from "@/components/ui/password-input";
 
-export function ActivateAccountInvitation({ token }: { token: string }) {
+type InvitationProps = { token: string; preview?: false } | { token?: never; preview: true };
+
+export function ActivateAccountInvitation({ token, preview = false }: InvitationProps) {
   const navigate = useNavigate();
   const peek = useServerFn(peekAccountInvitation);
   const send = useServerFn(emailAccountSetupCode);
   const activate = useServerFn(activateAccountInvitation);
-  const { data, isPending } = useQuery({
+  const { data: invitation, isPending } = useQuery({
     queryKey: ["account-invitation", token],
-    queryFn: () => peek({ data: { token } }),
+    enabled: !preview,
+    queryFn: () => token ? peek({ data: { token } }) : null,
     staleTime: Infinity,
     gcTime: 0,
   });
+  const data = preview
+    ? { valid: true, emailHint: "a•••@example.com", codeRequested: false, emailEditable: true }
+    : invitation;
+  const [complete, setComplete] = useState(false);
   const [email, setEmail] = useState("");
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [code, setCode] = useState("");
@@ -52,6 +59,12 @@ export function ActivateAccountInvitation({ token }: { token: string }) {
   }
 
   async function requestCode() {
+    if (preview) {
+      setSentTo(email || "a•••@example.com");
+      setEditingEmail(false);
+      return;
+    }
+    if (!token) return;
     setBusy(true);
     try {
       const result = await send({ data: { token, email } });
@@ -66,6 +79,12 @@ export function ActivateAccountInvitation({ token }: { token: string }) {
   }
 
   async function verifyCode() {
+    if (preview) {
+      setCode("");
+      setVerified({ email: "athlete@example.com", staff: false, userId: "", competitionId: null });
+      return;
+    }
+    if (!token) return;
     setBusy(true);
     try {
       const result = await activate({ data: { token, code } });
@@ -92,6 +111,11 @@ export function ActivateAccountInvitation({ token }: { token: string }) {
 
   async function savePassword() {
     if (!verified) return;
+    if (preview) {
+      setPassword("");
+      setComplete(true);
+      return;
+    }
     setBusy(true);
     try {
       const { data: session } = await supabase.auth.getUser();
@@ -107,6 +131,7 @@ export function ActivateAccountInvitation({ token }: { token: string }) {
     }
   }
 
+  if (complete) return <p role="status" className="text-sm">Setup complete. The client would now see their portal.</p>;
   if (verified)
     return (
       <form
@@ -121,7 +146,7 @@ export function ActivateAccountInvitation({ token }: { token: string }) {
         <Label>
           Password
           <PasswordInput
-            autoComplete="new-password"
+            autoComplete={preview ? "off" : "new-password"}
             required
             minLength={8}
             maxLength={72}
@@ -134,7 +159,7 @@ export function ActivateAccountInvitation({ token }: { token: string }) {
         </Button>
       </form>
     );
-  if (isPending) return <p className="text-sm text-muted-foreground">Checking your invitation…</p>;
+  if (!preview && isPending) return <p className="text-sm text-muted-foreground">Checking your invitation…</p>;
   if (!data?.valid)
     return (
       <div className="space-y-3">
@@ -180,8 +205,9 @@ export function ActivateAccountInvitation({ token }: { token: string }) {
           Verification code
           <Input
             inputMode="numeric"
-            autoComplete="one-time-code"
+            autoComplete={preview ? "off" : "one-time-code"}
             required
+            placeholder={preview ? "Enter a sample code" : undefined}
             value={code}
             onChange={(event) => setCode(event.target.value)}
           />

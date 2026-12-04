@@ -68,10 +68,10 @@ describe("one menu row per page", () => {
 
   it("admins and coaches get short menus: a row per page, a flyout only where a row has pages of its own", () => {
     expect(buildInternalNavCollapsed("admin").map((i) => i.label)).toEqual([
-      "Dashboard", "Tasks", "Messages", "Clients", "Crew", "Calendar", "Coaching", "Sales", "Insights", "Membership", "Team", "Settings",
+      "Dashboard", "Tasks", "Messages", "Clients", "Crew", "Calendar", "Coaching", "Forms & Workflows", "Sales", "Insights", "Membership", "Team", "Settings",
     ]);
     expect(buildInternalNavCollapsed("coach").map((i) => i.label)).toEqual([
-      "Dashboard", "Tasks", "Messages", "Clients", "Crew", "Calendar", "Coaching", "Settings",
+      "Dashboard", "Tasks", "Messages", "Clients", "Crew", "Calendar", "Coaching", "Forms & Workflows", "Settings",
     ]);
     const admin = buildInternalNavCollapsed("admin");
     const row = (label: string) => admin.find((i) => i.label === label)!;
@@ -82,7 +82,10 @@ describe("one menu row per page", () => {
     const coachCalendar = buildInternalNavCollapsed("coach").find((i) => i.label === "Calendar")!;
     expect(listed(coachCalendar).map((c) => c.to)).toEqual(["/admin/calendar", "/admin/meetings"]);
     expect(listed(row("Crew")).map((c) => c.to)).toEqual(["/admin/community", "/admin/league", "/admin/athlete-records", "/admin/challenges", "/admin/virtual-accounts"]);
-    expect(listed(row("Coaching")).map((c) => c.to)).toEqual(["/admin/forms", "/admin/programming"]);
+    expect(row("Coaching").to).toBe("/admin/programming");
+    expect(row("Forms & Workflows").to).toBe("/admin/forms");
+    expect(listed(row("Forms & Workflows"))).toEqual([]);
+    expect(row("Forms & Workflows").children?.map((c) => c.to)).toContain("/admin/automations");
     // Athlete Records sits under the League, not at the top
     expect(admin.some((i) => i.to === "/admin/athlete-records")).toBe(false);
   });
@@ -146,6 +149,6 @@ describe("one menu row per page", () => {
     expect(page).toContain('if (tab === "check-ins") throw redirect({ to: "/admin/forms", search: { tab: "submissions" } as any, replace: true });');
     expect(page).toContain('throw redirect({ to: "/admin/clients", search: { sort: "attention" }, replace: true });');
     expect(read("src/lib/internal-nav.ts")).not.toContain("Legacy Hubs");
-    expect(read("src/route-pages/_authenticated/admin/forms-tabs.ts")).toContain('{ value: "schedules",              label: "Check-in schedules",   more: true },');
+    expect(read("src/route-pages/_authenticated/admin/forms-tabs.ts")).toContain('schedules: "Automations"');
   });
 });

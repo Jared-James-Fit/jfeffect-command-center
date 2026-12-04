@@ -1,6 +1,7 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { AutomationsHub } from "@/route-pages/_authenticated/admin/automations";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/_authenticated/admin/automations")({
-  component: AutomationsHub,
+  beforeLoad: () => {
+    throw redirect({ to: "/admin/forms", search: { tab: "automations" }, replace: true });
+  },
 });

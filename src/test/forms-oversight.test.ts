@@ -48,7 +48,7 @@ describe("Forms oversight",()=>{
     const profile=read("src/components/forms/client-forms-overview.tsx");
     expect(library).toContain("useFormLibraryStats");
     expect(library).toContain("RequirementCount");
-    expect(library).toContain("historicalAgreements");
+    expect(read("src/components/forms/agreement-form-row.tsx")).toContain("Historical records");
     expect(profile).toContain("AccountFormRequirements");
     expect(profile).toContain("FormResponsesSheet");
     expect(profile).toContain("FormPickerSheet");

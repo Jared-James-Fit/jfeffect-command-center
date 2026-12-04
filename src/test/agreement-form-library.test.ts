@@ -11,10 +11,9 @@ describe("Agreement records in Forms", () => {
     expect(source).toContain(".range(a,b)");
     expect(source).toContain('r.revoked_at ? "Revoked"');
   });
-  it("uses protected library rows and non-persisted admin query keys", () => {
-    const library = read("src/route-pages/_authenticated/admin/native-forms.tsx");
-    expect(library).toContain("agreementGroups.map(group => <AgreementFormRow");
-    expect(library).toContain('filter === "cat:Agreements"');
+  it("uses protected agreement records and non-persisted admin query keys", () => {
+    const library = read("src/route-pages/_authenticated/admin/forms.tsx");
+    expect(library).toContain('tab === "agreement-records" && <AgreementRecords />');
     const row = read("src/components/forms/agreement-form-row.tsx");
     expect(row).toContain("admin-agreement-form-records");
     expect(row).toContain("admin-legal-form-evidence");

@@ -16,6 +16,7 @@ type Question = { validation?: Record<string, unknown> | null };
 export type FormConnectionEvidence = {
   questions?: Question[];
   meeting?: boolean;
+  schedule?: string;
   competition?: boolean;
   fillout?: boolean;
   requirement?: "active" | "inactive";
@@ -97,6 +98,11 @@ export function formConnections(form: FormIdentity, evidence: FormConnectionEvid
       "A linked meeting response can notify the meeting’s coach.", "/admin/meetings"));
     protect = true;
   }
+  if (evidence.schedule) {
+    related.push(connection("Forms", "Check-in schedules",
+      `The ${evidence.schedule} schedule references this form.`,
+      "The schedule controls timing and client overrides.", undefined, "/admin/forms?tab=schedules"));
+  }
   if (evidence.requirement && !related.some(item => item.system === "Account Setup")) {
     related.push(connection("Account Setup", "Account Setup · Requirements",
       "An existing requirement rule references this form.", "Responses feed the requirement status when that rule is active."));
@@ -123,7 +129,7 @@ export function formConnections(form: FormIdentity, evidence: FormConnectionEvid
   const unverified = form.kind === "external" && !evidence.fillout || !related.length && !evidence.verified;
   return { connections: related, reads: [...reads], delivery: formDeliveryLabel(form), review, provider,
     status: related.length ? form.active === false || form.archived || evidence.requirement === "inactive" && related.length === 1 ? "inactive" : "connected" : unverified ? "unverified" : "standalone",
-    protect: protect || !!evidence.meeting || !!evidence.competition || !!evidence.fillout || !!evidence.requirement };
+    protect: protect || !!evidence.meeting || !!evidence.competition || !!evidence.fillout || !!evidence.requirement || !!evidence.schedule };
 }
 
 export const matchesFormConnection = (info: FormConnections, filter: string) => filter === "all" ||

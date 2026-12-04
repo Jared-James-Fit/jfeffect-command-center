@@ -12,15 +12,38 @@ import { AgreementRecordViewer } from "@/components/coaching-agreement/agreement
 import { ClientNameLink } from "@/components/clients/client-name-link";
 import { useAuth } from "@/lib/auth";
 import { adminAgreementRoster } from "@/lib/coaching-agreement.functions";
-import { RequirementCount } from "@/components/forms/staff-form-requirements";
+import { RequirementCount, useStaffFormRequirements } from "@/components/forms/staff-form-requirements";
 import type { StaffFormRequirement } from "@/lib/staff-form-requirements.functions";
 import { listAgreementFormRecords, getLegalFormEvidence, type AgreementFormGroup, type AgreementFormRecord } from "@/lib/agreement-form-records.functions";
 
-export function useAgreementFormGroups() {
+function useAgreementFormGroups() {
   const { accountRole, user } = useAuth();
   const fn = useServerFn(listAgreementFormRecords);
   return useQuery({queryKey:["admin-agreement-form-records",user?.id],queryFn:()=>fn(),enabled:accountRole === "admin" && !!user,staleTime:15000});
 }
+export function AgreementRecords() {
+  const groups = useAgreementFormGroups();
+  const requirements = useStaffFormRequirements();
+  if (groups.isPending) return <p className="p-4 text-sm text-muted-foreground">Loading agreement records…</p>;
+  if (groups.isError) return <Button variant="ghost" onClick={() => void groups.refetch()}>Retry agreement records</Button>;
+  const current = (groups.data ?? []).filter((group) => !group.historical);
+  const historical = (groups.data ?? []).filter((group) => group.historical);
+  return (
+    <div className="mx-auto max-w-3xl space-y-4 p-4 md:p-6">
+      {current.length > 0 && <ul className="divide-y divide-border rounded-xl border border-border bg-card">
+        {current.map((group) => <AgreementFormRow key={group.id} group={group} requirements={requirements.data?.filter(row => row.key === "legal:" + group.id)} />)}
+      </ul>}
+      {historical.length > 0 && <details>
+        <summary className="cursor-pointer py-2 text-sm font-medium">Historical records · {historical.length}</summary>
+        <ul className="divide-y divide-border rounded-xl border border-border bg-card">
+          {historical.map((group) => <AgreementFormRow key={group.id} group={group} />)}
+        </ul>
+      </details>}
+      {!current.length && !historical.length && <p className="text-sm text-muted-foreground">No agreement records.</p>}
+    </div>
+  );
+}
+
 const isResponse = (r: AgreementFormRecord) => r.source !== "external" || ["Signed","Completed","Verified"].includes(r.status.split(" · ")[0]);
 const formatDate = (d: string | null) => d ? new Date(d).toLocaleString() : "—";
 
@@ -62,7 +85,7 @@ export function AgreementFormRow({ group, requirements=[] }: {group: AgreementFo
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant={mode==="table"?"default":"outline"} onClick={()=>setMode("table")}>Table</Button>
           <Button size="sm" variant={mode==="individual"?"default":"outline"} disabled={!visible.length} onClick={()=>{setSelected(record?.id ?? visible[0]?.id ?? null);setMode("individual")}}>Individual</Button>
-          {group.source==="coaching" && <><Button size="sm" variant={mode==="outstanding"?"default":"outline"} onClick={showOutstanding}>Outstanding{roster.isSuccess ? ` · ${outstanding.length}` : ""}</Button><Button size="sm" variant="outline" asChild><Link to="/admin/coaching-agreements">Signing status</Link></Button></>}
+          {group.source==="coaching" && <><Button size="sm" variant={mode==="outstanding"?"default":"outline"} onClick={showOutstanding}>Outstanding{roster.isSuccess ? ` · ${outstanding.length}` : ""}</Button><Button size="sm" variant="outline" asChild><Link to="/admin/forms" search={{ tab: "coaching-agreements" }}>Signing status</Link></Button></>}
           {group.source==="external" && <><Button size="sm" variant="outline" asChild><Link to="/admin/forms" search={{tab:"agreements"}}>Manage agreements</Link></Button><Button size="sm" variant="outline" asChild><Link to="/admin/agreements/signed">Signed documents</Link></Button></>}
         </div>
         {mode === "outstanding" ? <div className="divide-y divide-border rounded-xl border border-border">{roster.isLoading ? <p className="p-3 text-sm text-muted-foreground">Loading signing status…</p> : roster.isError ? <Button variant="ghost" onClick={()=>void roster.refetch()}>Retry signing status</Button> : outstanding.length ? outstanding.map(r=><div key={r.clientId} className="flex items-center justify-between gap-2 p-3"><ClientNameLink clientId={r.clientId} tab="agreements">{r.name}</ClientNameLink><span className="text-xs text-warning">Needs signing</span></div>) : <p className="p-3 text-sm text-muted-foreground">No outstanding coaching agreements.</p>}</div> : <Input value={search} onChange={e=>{setSearch(e.target.value);setMode("table");setSelected(null);}} placeholder="Search people, versions or status" />}

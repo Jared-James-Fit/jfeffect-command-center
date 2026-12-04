@@ -285,14 +285,6 @@ export async function duplicateForm(formId: string) {
   return newId;
 }
 
-export async function archiveForm(id: string, archived: boolean) {
-  const { error } = await db
-    .from("nf_forms")
-    .update({ archived, active: archived ? false : true, archived_at: archived ? new Date().toISOString() : null, archived_reason: archived ? "manual" : null })
-    .eq("id", id);
-  if (error) throw error;
-}
-
 /**
  * When each form was last used: its latest submission, send in chat,
  * assignment or Fillout entry (nf_form_last_used, staff only). Forms never
@@ -568,6 +560,7 @@ export async function getOrCreateCurrentSubmission(form: NfForm, clientId: strin
   if (found && (found.status === "in_progress" || form.recurrence !== "none")) return found as NfSubmission;
 
   if (previewOnly) return null;
+  if (form.archived) throw new Error("This form is archived.");
 
   // Stamp current published form version (if any) onto the submission.
   let formVersionId: string | null = assignedVersion?.version_id ?? null;

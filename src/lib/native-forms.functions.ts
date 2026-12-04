@@ -74,12 +74,13 @@ async function getAssignmentAccess(userId: string, clientIds: string[]) {
 }
 
 /** A coach assigns only forms in their own library (their own, the organization's, shared ones): what RLS on nf_forms lets them read. */
-async function assertFormsInLibrary(supabase: any, formIds: string[]) {
+async function assertFormsInLibrary(supabase: any, formIds: string[], assignable = false) {
   const ids = Array.from(new Set(formIds));
   if (!ids.length) return;
-  const { data, error } = await supabase.from("nf_forms").select("id").in("id", ids);
+  const query = supabase.from("nf_forms").select("id").in("id", ids);
+  const { data, error } = await (assignable ? query.eq("archived", false) : query);
   if (error) throw new Error(error.message);
-  if ((data ?? []).length !== ids.length) throw new Error("You can only send forms from your own library.");
+  if ((data ?? []).length !== ids.length) throw new Error(assignable ? "You can only assign unarchived forms from your library." : "You can only send forms from your own library.");
 }
 
 export const setNativeFormAssignment = createServerFn({ method: "POST" })
@@ -87,7 +88,7 @@ export const setNativeFormAssignment = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => AssignmentSchema.parse(input))
   .handler(async ({ data, context }) => {
     const access0 = await getAssignmentAccess(context.userId, [data.clientId]);
-    if (!access0.isAdmin) await assertFormsInLibrary(context.supabase, [data.formId]);
+    if (!access0.isAdmin || data.assigned) await assertFormsInLibrary(context.supabase, [data.formId], data.assigned);
     const { supabaseAdmin } = access0;
 
     if (data.assigned) {
@@ -113,7 +114,7 @@ export const bulkAssignNativeFormToClients = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     if (data.clientIds.length === 0) return { ok: true, count: 0 };
     const access0 = await getAssignmentAccess(context.userId, data.clientIds);
-    if (!access0.isAdmin) await assertFormsInLibrary(context.supabase, [data.formId]);
+    await assertFormsInLibrary(context.supabase, [data.formId], true);
     const { supabaseAdmin } = access0;
     const rows = Array.from(new Set(data.clientIds)).map((clientId) => ({ form_id: data.formId, client_id: clientId }));
     const { error } = await supabaseAdmin
@@ -157,7 +158,7 @@ export const replaceNativeFormAssignments = createServerFn({ method: "POST" })
     try {
       const clientIds = Array.from(new Set(data.clientIds));
       const access = await getAssignmentAccess(context.userId, clientIds);
-      if (!access.isAdmin) await assertFormsInLibrary(context.supabase, [data.formId]);
+      if (!access.isAdmin || clientIds.length) await assertFormsInLibrary(context.supabase, [data.formId], clientIds.length > 0);
 
       if (access.isAdmin) {
         // Only the clients taken off: everyone kept keeps their row as it was.
@@ -206,17 +207,17 @@ export const replaceClientNativeFormAssignments = createServerFn({ method: "POST
     try {
       const formIds = Array.from(new Set(data.formIds));
       const access = await getAssignmentAccess(context.userId, [data.clientId]);
-      if (!access.isAdmin) await assertFormsInLibrary(context.supabase, formIds);
+      await assertFormsInLibrary(context.supabase, formIds, true);
 
       // Only what changed: a form still on keeps its row (when it was asked for,
       // what it was sent with), so saving this list never reopens or resets one.
       const { data: existing, error: readError } = await access.supabaseAdmin
         .from("nf_assignments")
-        .select("form_id")
+        .select("form_id, form:nf_forms(archived)")
         .eq("client_id", data.clientId);
       if (readError) throw new Error(readError.message);
-      const had = new Set(((existing ?? []) as Array<{ form_id: string }>).map((r) => r.form_id));
-      const drop = [...had].filter((id) => !formIds.includes(id));
+      const had = new Set(existing.map(row => row.form_id));
+      const drop = existing.filter(row => row.form?.archived === false && !formIds.includes(row.form_id)).map(row => row.form_id);
       if (drop.length) {
         const { error: deleteError } = await access.supabaseAdmin
           .from("nf_assignments")
@@ -271,42 +272,96 @@ export const updateNativeFormAccess = createServerFn({ method: "POST" })
     }
   });
 
+export const changeNativeFormArchive = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => DeleteFormsSchema.extend({ archived: z.boolean() }).parse(input))
+  .handler(async ({ data, context }) => {
+    const formIds = [...new Set(data.formIds)];
+    const { supabaseAdmin, forms } = await getFormLifecycleAccess(context.userId, formIds);
+    if (forms.some(form => form.archived === data.archived))
+      throw new Error("The library changed. Refresh and try again.");
+    if (data.archived) await assertUnusedNativeForms(supabaseAdmin, forms, false);
+
+    // RLS remains the write authority for staff-owned forms.
+    const { data: changed, error } = await context.supabase.from("nf_forms")
+      .update({
+        archived: data.archived,
+        active: false,
+        archived_at: data.archived ? new Date().toISOString() : null,
+        archived_by: data.archived ? context.userId : null,
+        archived_reason: data.archived ? "manual" : null,
+      })
+      .in("id", formIds)
+      .eq("archived", !data.archived)
+      .select("id");
+    if (error) throw new Error(error.message);
+    return { count: changed.length, expected: forms.length };
+  });
+
 export const deleteNativeForms = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => DeleteFormsSchema.parse(input))
   .handler(async ({ data, context }) => {
     try {
-      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-      const { data: adminRole, error: roleError } = await supabaseAdmin
-        .from("user_roles")
-        .select("role")
-        .eq("user_id", context.userId)
-        .eq("role", "admin")
-        .maybeSingle();
-      if (roleError) throw new Error(roleError.message);
-      if (!adminRole) throw new Error("Only admins can delete forms.");
-
-      const formIds = Array.from(new Set(data.formIds));
-      const db = supabaseAdmin as any;
-      const { formConnections } = await import("@/lib/form-connections");
-      const [forms, responses, linked] = await Promise.all([
-        db.from("nf_forms").select("id,kind,form_type,settings").in("id", formIds),
-        db.from("nf_submissions").select("id").in("form_id", formIds).limit(1),
-        db.from("coaching_session_forms").select("id").in("form_id", formIds).neq("status", "cancelled").limit(1),
-      ]);
-      if (forms.error || responses.error) throw new Error(forms.error?.message ?? responses.error?.message);
-      if ((forms.data ?? []).some((form: Parameters<typeof formConnections>[0]) => formConnections(form).protect) ||
-        responses.data?.length || linked.data?.length) {
-        throw new Error("These forms have connected workflows or saved responses. Preserve the original forms and their history.");
-      }
-      if (linked.error && !["42P01", "PGRST205"].includes(linked.error.code)) throw new Error(linked.error.message);
-      const { error } = await supabaseAdmin.from("nf_forms").delete().in("id", formIds);
+      const formIds = [...new Set(data.formIds)];
+      const { supabaseAdmin, forms, isAdmin } = await getFormLifecycleAccess(context.userId, formIds);
+      if (!isAdmin) throw new Error("Only admins can delete forms.");
+      if (forms.some(form => !form.archived || form.active || form.kind === "external" || form.is_template))
+        throw new Error("Only archived app forms with no history or connections can be deleted here.");
+      await assertUnusedNativeForms(supabaseAdmin, forms, true);
+      const { data: deleted, error } = await context.supabase.from("nf_forms").delete()
+        .in("id", formIds).eq("archived", true).eq("active", false).select("id");
       if (error) throw new Error(error.message);
-      return { ok: true, count: formIds.length, error: null as string | null };
+      return { ok: true, count: deleted.length, error: null };
     } catch (error: any) {
       return { ok: false, count: 0, error: error?.message ?? "Forms could not be deleted." };
     }
   });
+
+async function getFormLifecycleAccess(userId: string, formIds: string[]) {
+  const { supabaseAdmin, isAdmin } = await getAssignmentAccess(userId, []);
+  const { data: forms, error } = await supabaseAdmin.from("nf_forms").select("*").in("id", formIds);
+  if (error) throw new Error(error.message);
+  if (forms.length !== formIds.length || (!isAdmin && forms.some(form => form.owner_id !== userId)))
+    throw new Error("You can only manage forms you own.");
+  return { supabaseAdmin, isAdmin, forms };
+}
+
+async function assertUnusedNativeForms(
+  supabaseAdmin: Awaited<ReturnType<typeof getFormLifecycleAccess>>["supabaseAdmin"],
+  forms: Awaited<ReturnType<typeof getFormLifecycleAccess>>["forms"],
+  deleting: boolean,
+) {
+  const { formConnections } = await import("@/lib/form-connections");
+  const { CALLS_MEETINGS_RELEASED } = await import("@/lib/coaching-sessions/release");
+  const ids = forms.map(form => form.id);
+  if (forms.some(form => formConnections(form).protect || form.recurrence !== "none" ||
+    form.auto_assign_new_clients || form.popup_enabled || form.visibility === "all_active_clients"))
+    throw new Error("A selected form belongs to a workflow or has automatic delivery.");
+  const db = supabaseAdmin as any;
+  const submissions = db.from("nf_submissions").select("id").in("form_id", ids);
+  const checks = [
+    (deleting ? submissions : submissions.eq("status", "in_progress")).limit(1),
+    db.from("nf_assignments").select("id").in("form_id", ids).limit(1),
+    db.from("coach_task_definitions").select("id").in("form_id", ids).limit(1),
+    db.from("requirement_rules").select("id").in("form_id", ids).limit(1),
+    db.from("form_ai_configs").select("id").in("form_id", ids).limit(1),
+    db.from("client_action_requests").select("id").in("native_form_id", ids).limit(1),
+    db.from("fillout_submissions").select("id").in("form_id", ids).limit(1),
+    ...(CALLS_MEETINGS_RELEASED ? [db.from("coaching_session_forms").select("id").in("form_id", ids).limit(1)] : []),
+    ...(deleting ? [
+      db.from("submission_reviews").select("id").in("form_id", ids).limit(1),
+      db.from("nf_form_versions").select("id").in("form_id", ids).limit(1),
+      db.from("nf_form_popup_dismissals").select("form_id").in("form_id", ids).limit(1),
+      ...ids.map(id => db.from("messages").select("id").contains("attachments", JSON.stringify([{ form_id: id }])).limit(1)),
+    ] : []),
+  ];
+  const results = await Promise.all(checks);
+  if (results.some(result => result.error)) throw new Error("Could not verify form dependencies. Try again before changing these forms.");
+  if (results.some(result => result.data?.length))
+    throw new Error("A selected form has assignments, requests, saved history or a connected workflow.");
+}
+
 const SendSchema = z.object({
   formId: z.string().uuid(),
   clientIds: z.array(z.string().uuid()).min(1).max(1000),

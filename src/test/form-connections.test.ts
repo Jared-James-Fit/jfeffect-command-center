@@ -20,6 +20,13 @@ describe("form connections", () => {
     expect(formConnections({ ...external, archived: true }, { fillout: true }).status).toBe("inactive");
   });
 
+  it("protects an archived form referenced by a real schedule", () => {
+    const linked = formConnections({ id: "archived-form", archived: true }, { schedule: "Weekly Check-In" });
+    expect(linked.status).toBe("inactive");
+    expect(linked.protect).toBe(true);
+    expect(linked.connections[0]?.location).toBe("/admin/forms?tab=schedules");
+  });
+
   it("lists multiple evidenced connections and strips privileged behavior from copies", () => {
     const source = { id: "calendar", form_type: "competition_strategy", settings: { reminders: true, custom: true } };
     const info = formConnections(source, { meeting: true });

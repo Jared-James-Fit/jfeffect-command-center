@@ -1,3 +1,4 @@
+import { CALLS_MEETINGS_RELEASED } from "@/lib/coaching-sessions/release";
 /**
  * The form library's reads (the coach's own session: RLS decides what they
  * see). Shared by the Forms page and the chat's form picker so a star or a
@@ -214,17 +215,21 @@ export function useFormConnectionEvidence(formIds: string[], enabled = true) {
       const evidence = new Map<string, import("./form-connections").FormConnectionEvidence>();
       for (let offset = 0; offset < ids.length; offset += 80) {
         const group = ids.slice(offset, offset + 80);
-        const [questions, meetings, imports, assignments, requirements] = await Promise.all([
+        const [questions, meetings, imports, assignments, requirements, schedules] = await Promise.all([
           db.from("nf_questions").select("form_id,validation").in("form_id", group).is("archived_at", null).limit(1000),
-          db.from("coaching_session_forms").select("form_id").in("form_id", group).neq("status", "cancelled").limit(1000),
+          CALLS_MEETINGS_RELEASED
+            ? db.from("coaching_session_forms").select("form_id").in("form_id", group).neq("status", "cancelled").limit(1000)
+            : Promise.resolve({ data: [], error: null }),
           db.from("nf_submissions").select("form_id").in("form_id", group).not("fillout_submission_id", "is", null).limit(1000),
           db.from("nf_assignments").select("form_id,settings").in("form_id", group).not("settings->prep_competitions", "is", null).limit(1000),
           db.from("requirement_rules").select("form_id,active").in("form_id", group).limit(1000),
+          db.from("coach_task_definitions").select("form_id,title").in("form_id", group).limit(1000),
         ]);
         for (const id of group) evidence.set(id, {
-          questions: [], verified: [questions, meetings, imports, assignments, requirements].every(result => !result.error && (result.data?.length ?? 0) < 1000),
+          questions: [], verified: [questions, meetings, imports, assignments, requirements, schedules].every(result => !result.error && (result.data?.length ?? 0) < 1000),
         });
         for (const row of questions.data ?? []) evidence.get(row.form_id)?.questions?.push({ validation: row.validation });
+        for (const row of schedules.data ?? []) { const item = evidence.get(row.form_id); if (item) item.schedule = row.title; }
         for (const row of meetings.data ?? []) { const item = evidence.get(row.form_id); if (item) item.meeting = true; }
         for (const row of imports.data ?? []) { const item = evidence.get(row.form_id); if (item) item.fillout = true; }
         for (const row of requirements.data ?? []) {

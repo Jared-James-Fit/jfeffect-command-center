@@ -13,7 +13,7 @@ import {
   toReviewKeys,
   type FormSubmission,
 } from "@/lib/form-submissions";
-import { DEFAULT_TAB, LEGACY_SUB, LEGACY_TAB_ALIAS, TABS, isMoreTab } from "@/route-pages/_authenticated/admin/forms-tabs";
+import { DEFAULT_TAB, TABS, WORKFLOW_SECTIONS, readFormsSearch } from "@/route-pages/_authenticated/admin/forms-tabs";
 
 // Sat Oct 31 2026, 3pm in Winnipeg (CDT, UTC-5).
 const now = Date.parse("2026-10-31T20:00:00Z");
@@ -98,22 +98,25 @@ describe("Forms → Submissions", () => {
 });
 
 describe("the Forms page", () => {
-  it("opens on Forms, with operational views under More", () => {
-    expect(DEFAULT_TAB).toBe("builder");
-    const main = TABS.filter((t) => !("hidden" in t) && !("more" in t)).map((t) => t.label);
-    expect(main).toEqual(["Forms", "Agreements"]);
-    expect(isMoreTab("reviews")).toBe(true);
-    expect(isMoreTab("submissions")).toBe(true);
-    expect(isMoreTab("agreements")).toBe(true);
+  it("opens the Library and groups operational views by workflow", () => {
+    expect(readFormsSearch({}).tab).toBe(DEFAULT_TAB);
+    expect(WORKFLOW_SECTIONS.map(section => section.label)).toEqual(["Library", "Inbox", "Automations", "Agreements"]);
+    expect(TABS.reviews).toBe("Inbox");
+    expect(TABS.schedules).toBe("Automations");
+    expect(TABS.agreements).toBe("Agreements");
   });
 
-  it("old links still land somewhere sensible", () => {
-    expect(LEGACY_TAB_ALIAS["website-forms"]).toBe("builder");
-    expect(LEGACY_SUB["website-forms"]).toBe("website");
-    expect(LEGACY_TAB_ALIAS["fillout-submissions"]).toBe("fillout");
-    const route = readFileSync("src/routes/_authenticated/admin/forms.tsx", "utf8");
-    expect(route).toContain('if (t === "submissions" && sub === "fillout") return { tab: "fillout" };');
-    expect(readFileSync("src/route-pages/_authenticated/admin/check-in-reviews.tsx", "utf8")).toContain('search: { tab: "submissions" }');
+  it("preserves bookmarked forms views and review filters", () => {
+    expect(readFormsSearch({ tab: "website-forms" })).toMatchObject({ tab: "builder", sub: "website" });
+    expect(readFormsSearch({ tab: "fillout-submissions" })).toEqual({ tab: "fillout" });
+    expect(readFormsSearch({ tab: "submissions", sub: "fillout" })).toEqual({ tab: "fillout" });
+    expect(readFormsSearch({ tab: "submissions", kind: "weekly_checkin", status: "to_review" })).toEqual({
+      tab: "submissions", kind: "weekly_checkin", status: "to_review",
+    });
+    expect(readFormsSearch({ tab: "requirements", view: "documents" })).toEqual({ tab: "requirements", view: "documents" });
+    expect(readFormsSearch({ tab: "builder", form: "linked-form" })).toMatchObject({ form: "linked-form" });
+    expect(readFormsSearch({ tab: "native", new: "1" })).toMatchObject({ tab: "builder", new: 1 });
+    expect(readFormsSearch({ tab: "constructor" }).tab).toBe(DEFAULT_TAB);
   });
 
   it("forms unused for 2 months archive themselves, never the Nutrition Update Request", () => {

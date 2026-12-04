@@ -107,7 +107,7 @@ describe("admin wiring", () => {
   });
 
   it("keeps the old SignNow pages reachable but clearly marked as old", () => {
-    expect(read("src/lib/internal-nav.ts")).toContain("SignNow Agreements (old)");
+    expect(read("src/lib/internal-nav.ts")).toContain("External agreements");
     expect(read("src/lib/admin-route-registry.ts")).toContain("SignNow Agreements (old)");
   });
 

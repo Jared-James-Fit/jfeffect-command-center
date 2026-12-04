@@ -1,12 +1,9 @@
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useState } from "react";
 import { PageHeader } from "@/components/app-shell";
 import { cn } from "@/lib/utils";
-import { AdminNativeForms } from "@/route-pages/_authenticated/admin/native-forms";
 import { FilloutSubmissionsPage } from "@/route-pages/_authenticated/admin/fillout-submissions";
-import { ApplicationsInbox } from "@/route-pages/_authenticated/admin/sales.coaching-applications";
-import { AgreementsAdminPage } from "@/route-pages/_authenticated/admin/agreements.index";
 import { ReviewsTab } from "@/components/forms/reviews-tab";
 import { RequestsTab } from "@/components/forms/requests-tab";
 import { AiSettingsTab } from "@/components/forms/ai-settings-tab";
@@ -16,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
-import { Plus, ExternalLink, Copy, MoreHorizontal, Pencil, Archive, Trash2, ArchiveRestore, FileEdit, Users, X, ChevronDown } from "lucide-react";
+import { Plus, ExternalLink, Copy, Eye, MoreHorizontal, Pencil, Archive, Trash2, ArchiveRestore, FileEdit, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { listForms, archiveForm, deleteForm, listFormAssignments, assignFormToClient, unassignFormFromClient, type FormLink } from "@/lib/form-links";
 import { supabase } from "@/integrations/supabase/client";
@@ -27,7 +24,7 @@ import { ActionButton } from "@/components/action-button";
 import { WEBSITE_FORMS, websiteFormUrl } from "@/lib/website-forms";
 import { getWebsiteFormStats } from "@/lib/coaching-applications.functions";
 import { useServerFn } from "@tanstack/react-start";
-import { TABS, LAST_TAB_KEY, isAdminOnlyTab, isMoreTab, type TabKey } from "@/route-pages/_authenticated/admin/forms-tabs";
+import { TABS, WORKFLOW_SECTIONS, type FormsSearch } from "@/route-pages/_authenticated/admin/forms-tabs";
 import { useAuth } from "@/lib/auth";
 import { SubmissionsInbox } from "@/components/forms/submissions-inbox";
 import { AdminCoachingSchedules } from "@/components/admin/coaching-schedules";
@@ -36,148 +33,173 @@ import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { getRouteApi as __getRouteApi } from "@tanstack/react-router";
 const Route = __getRouteApi("/_authenticated/admin/forms");
 
-// Agreements is a tab's body: loaded when it's opened (AGENTS.md, what a screen loads).
+const AdminNativeForms = lazyWithRetry(() =>
+  import("./native-forms").then((m) => ({ default: m.AdminNativeForms })),
+);
 const RequirementsWorkspace = lazyWithRetry(() =>
   import("@/components/requirements/requirements-workspace").then((m) => ({ default: m.RequirementsWorkspace })),
 );
+const CoachingAgreementsPage = lazyWithRetry(() =>
+  import("./coaching-agreements").then((m) => ({ default: m.CoachingAgreementsPage })),
+);
+const AgreementsAdminPage = lazyWithRetry(() =>
+  import("./agreements.index").then((m) => ({ default: m.AgreementsAdminPage })),
+);
+const ApplicationsInbox = lazyWithRetry(() =>
+  import("./sales.coaching-applications").then((m) => ({ default: m.ApplicationsInbox })),
+);
+const AutomationsHub = lazyWithRetry(() =>
+  import("./automations").then((m) => ({ default: m.AutomationsHub })),
+);
+const AgreementRecords = lazyWithRetry(() =>
+  import("@/components/forms/agreement-form-row").then((m) => ({ default: m.AgreementRecords })),
+);
+const ActivateAccountInvitation = lazyWithRetry(() =>
+  import("@/components/account/activate-account-invitation").then((m) => ({ default: m.ActivateAccountInvitation })),
+);
 
-
-
+type ViewLink = { label: string; search: FormsSearch; adminOnly?: boolean };
+const views: Record<(typeof WORKFLOW_SECTIONS)[number]["label"], ViewLink[]> = {
+  Library: [
+    { label: "App forms", search: { tab: "builder" } },
+    { label: "Document links", search: { tab: "builder", sub: "document-forms" } },
+    { label: "Website forms", search: { tab: "builder", sub: "website" } },
+    { label: "Account sign-up", search: { tab: "builder", sub: "account-setup" } },
+  ],
+  Inbox: [
+    { label: "Submissions", search: { tab: "submissions" } },
+    { label: "Requests", search: { tab: "requests" } },
+    { label: "Reply drafts", search: { tab: "reviews" } },
+    { label: "Applications", search: { tab: "applications" } },
+    { label: "Fillout inbox", search: { tab: "fillout" } },
+  ],
+  Automations: [
+    { label: "Automated actions", search: { tab: "automations" } },
+    { label: "Check-in schedules", search: { tab: "schedules" } },
+    { label: "Scheduler", search: { tab: "scheduler" } },
+    { label: "Reply settings", search: { tab: "ai-settings" }, adminOnly: true },
+    { label: "Integrations", search: { tab: "integrations" } },
+  ],
+  Agreements: [
+    { label: "People", search: { tab: "requirements" } },
+    { label: "Requirements", search: { tab: "requirements", view: "rules" } },
+    { label: "Documents", search: { tab: "requirements", view: "documents" }, adminOnly: true },
+    { label: "Coaching signatures", search: { tab: "coaching-agreements" }, adminOnly: true },
+    { label: "External agreements", search: { tab: "agreements" } },
+    { label: "Records", search: { tab: "agreement-records" }, adminOnly: true },
+  ],
+};
 
 export function FormsWorkspacePage() {
-  const { tab, sub, kind, status, view } = Route.useSearch();
-  const navigate = useNavigate();
-
-  // Persist last tab so direct /admin/forms hits remember the choice, while
-  // explicit `?tab=` URLs always win (handled in validateSearch above).
-  useMemo(() => {
-    try { window.localStorage.setItem(LAST_TAB_KEY, tab); } catch {}
-  }, [tab]);
-
-  const setTab = (next: TabKey) => {
-    navigate({ to: "/admin/forms", search: { tab: next }, replace: false });
-  };
-
-  const mainTabs = TABS.filter((t) => !("hidden" in t && t.hidden) && !("more" in t && t.more));
-  const isAdmin = useAuth().accountRole === "admin";
-  const moreTabs = TABS.filter((t) => "more" in t && t.more && (isAdmin || !isAdminOnlyTab(t.value)));
-  const moreActive = isMoreTab(tab) ? moreTabs.find((t) => t.value === tab) : undefined;
+  const { tab, sub, kind, status, view, form, new: create } = Route.useSearch();
+  const { accountRole } = useAuth();
+  const isAdmin = accountRole === "admin";
+  const section = TABS[tab];
+  const activeView = isAdmin || view !== "documents" ? view : undefined;
+  const librarySub = views.Library.some((item) => item.search.sub === sub) ? sub : undefined;
+  const restricted = !isAdmin && (tab === "ai-settings" || tab === "coaching-agreements" || tab === "agreement-records");
 
   return (
     <>
-      <PageHeader
-        title="Forms"
-      />
-      <div className="border-b border-border bg-background/50">
-        <div className="-mb-px flex gap-1 overflow-x-auto px-2 md:px-4">
-          {mainTabs.map((t) => {
-            const active = t.value === tab;
-            return (
-              <button
-                key={t.value}
-                type="button"
-                onClick={() => setTab(t.value)}
-                className={cn(
-                  "shrink-0 whitespace-nowrap border-b-2 px-3 py-3 text-sm font-semibold transition-colors",
-                  active
-                    ? "border-foreground text-foreground"
-                    : "border-transparent text-muted-foreground hover:text-foreground",
-                )}
-                aria-current={active ? "page" : undefined}
-              >
-                {t.label}
-              </button>
-            );
-          })}
-          {/* Everything used now and then: one tap away, out of the way. */}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                className={cn(
-                  "inline-flex shrink-0 items-center gap-1 whitespace-nowrap border-b-2 px-3 py-3 text-sm font-semibold transition-colors",
-                  moreActive ? "border-foreground text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {moreActive ? moreActive.label : "More"} <ChevronDown className="h-3.5 w-3.5" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {moreTabs.map((t) => (
-                <DropdownMenuItem key={t.value} onClick={() => setTab(t.value)} className={cn(t.value === tab && "font-semibold")}>
-                  {t.label}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </div>
-      <div>
-        {tab === "submissions" && <SubmissionsInbox key={`${kind ?? "all"}:${status ?? "all"}`} initialKind={kind} initialStatus={status} />}
-        {tab === "reviews" && <ReviewsTab />}
-        {tab === "fillout" && <FilloutSubmissionsPage embedded />}
-        {tab === "requests" && <RequestsTab key={kind ?? "all"} initialKind={kind === "progress" ? undefined : kind} />}
-        {tab === "builder" && <BuilderRouter sub={sub} />}
-        {tab === "requirements" && (
-          <Suspense fallback={<CardSkeleton className="m-4 md:m-6" lines={4} label="Loading agreements" />}>
-            <RequirementsWorkspace initialView={view} />
-          </Suspense>
+      <PageHeader title="Forms & Workflows" />
+          <nav aria-label="Forms & Workflows" className="border-b border-border bg-background/50 px-2 md:px-4">
+            <div className="-mb-px flex gap-1">
+              {WORKFLOW_SECTIONS.map((item) => {
+                const active = item.label === section;
+                return (
+                  <Link
+                    key={item.tab}
+                    to="/admin/forms"
+                    search={{ tab: item.tab }}
+                    activeOptions={{ exact: true }}
+                    aria-current={active ? "page" : undefined}
+                    className={cn(
+                      "shrink-0 whitespace-nowrap border-b-2 px-2.5 py-3 text-sm font-semibold transition-colors sm:px-4",
+                      active ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {item.label}
+                  </Link>
+                );
+              })}
+            </div>
+          </nav>
+          <nav aria-label={section} className="flex gap-1 overflow-x-auto border-b border-border bg-background/30 px-2 py-1.5 md:px-4">
+            {views[section].filter((item) => !item.adminOnly || isAdmin).map((item) => {
+              const active = item.search.tab === tab &&
+                (tab !== "builder" || item.search.sub === librarySub) &&
+                (tab !== "requirements" || (item.search.view ?? "people") === (activeView ?? "people"));
+              return (
+                <Link
+                  key={item.label}
+                  to="/admin/forms"
+                  search={item.search}
+                  activeOptions={{ exact: true }}
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "inline-flex min-h-9 shrink-0 items-center rounded-md px-3 text-sm font-medium",
+                    active ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                  )}
+                >
+                  {item.label}
+                </Link>
+              );
+            })}
+          </nav>
+
+      <Suspense fallback={<CardSkeleton className="m-4 md:m-6" lines={4} label={`Loading ${section.toLowerCase()}`} />}>
+        {restricted ? <p className="p-6 text-sm text-muted-foreground">Only an admin can open this view.</p> : (
+          <>
+            {tab === "builder" && (
+              librarySub === "document-forms" ? <DocumentFormsPanel /> :
+              librarySub === "website" ? <WebsiteFormsPanel /> :
+              librarySub === "account-setup" ? <AccountSetupPanel /> : <AdminNativeForms embedded initialFormId={form} createRequested={create === 1} />
+            )}
+            {tab === "submissions" && <SubmissionsInbox key={`${kind ?? "all"}:${status ?? "all"}`} initialKind={kind} initialStatus={status} />}
+            {tab === "requests" && <RequestsTab key={kind ?? "all"} initialKind={kind === "progress" ? undefined : kind} />}
+            {tab === "reviews" && <ReviewsTab />}
+            {tab === "fillout" && <FilloutSubmissionsPage embedded />}
+            {tab === "applications" && <ApplicationsInbox embedded />}
+            {tab === "automations" && <AutomationsHub />}
+            {tab === "schedules" && <AdminCoachingSchedules />}
+            {tab === "scheduler" && <SchedulerTab />}
+            {tab === "ai-settings" && <AiSettingsTab />}
+            {tab === "integrations" && <IntegrationsPanel />}
+            {tab === "requirements" && <RequirementsWorkspace initialView={activeView} />}
+            {tab === "coaching-agreements" && <CoachingAgreementsPage />}
+            {tab === "agreements" && <AgreementsAdminPage embedded />}
+            {tab === "agreement-records" && <AgreementRecords />}
+          </>
         )}
-        {tab === "applications" && <ApplicationsInbox embedded />}
-        {tab === "agreements" && <AgreementsAdminPage embedded />}
-        {tab === "integrations" && <IntegrationsPanel />}
-        {tab === "scheduler" && <SchedulerTab />}
-        {tab === "schedules" && <AdminCoachingSchedules />}
-        {tab === "ai-settings" && (isAdmin ? <AiSettingsTab /> : <p className="p-6 text-sm text-muted-foreground">Only an admin can open this.</p>)}
-      </div>
+      </Suspense>
     </>
   );
 }
 
-/**
- * Builder tab sub-router. `sub` query param selects between native forms,
- * document forms, and check-in style forms — keeping legacy deep-links alive.
- */
-/**
- * Forms tab: the forms you send (native and external, in one list with when
- * each was last used), document links and the website's public forms.
- */
-function BuilderRouter({ sub }: { sub?: string }) {
-  const navigate = useNavigate();
-  const current: "app" | "document" | "website" =
-    sub === "document-forms" ? "document" : sub === "website" ? "website" : "app";
-  const setSub = (next: "app" | "document" | "website") => {
-    navigate({
-      to: "/admin/forms",
-      search: { tab: "builder", sub: next === "app" ? undefined : next === "document" ? "document-forms" : "website" },
-    });
-  };
+function AccountSetupPanel() {
+  const [preview, setPreview] = useState(false);
   return (
-    <>
-      <div className="flex gap-1 overflow-x-auto border-b border-border bg-background/30 px-2 py-2 md:px-4">
-        <SubTab active={current === "app"} onClick={() => setSub("app")} label="App forms" />
-        <SubTab active={current === "document"} onClick={() => setSub("document")} label="Document links" />
-        <SubTab active={current === "website"} onClick={() => setSub("website")} label="Website forms" />
-      </div>
-      {current === "app" && <AdminNativeForms embedded />}
-      {current === "document" && <DocumentFormsPanel embedded />}
-      {current === "website" && <WebsiteFormsPanel />}
-    </>
-  );
-}
-
-function SubTab({ active, onClick, label }: { active: boolean; onClick: () => void; label: string }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        "h-9 rounded-md px-3 text-[14px] font-medium transition-colors",
-        active ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
-      )}
-    >
-      {label}
-    </button>
+    <div className="mx-auto max-w-3xl space-y-4 p-4 md:p-6">
+      <Card className="space-y-3 p-4">
+        <h2 className="font-semibold">Account invitation</h2>
+        <p className="text-sm text-muted-foreground">Prepare an account from Clients. When you send the invitation, the client verifies their email and a new user chooses a password. The app then opens their portal or the competition they were invited to.</p>
+        <p className="text-sm text-muted-foreground">The client’s services and account determine which forms and agreements they see. Review those rules or open an individual client to see what they still owe.</p>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" onClick={() => setPreview(true)}><Eye className="mr-1.5 h-4 w-4" />Preview invitation</Button>
+          <Button asChild size="sm" variant="outline"><Link to="/admin/clients">Open Clients</Link></Button>
+          <Button asChild size="sm" variant="outline"><Link to="/admin/forms" search={{ tab: "requirements", view: "rules" }}>Onboarding requirements</Link></Button>
+        </div>
+      </Card>
+      <Dialog open={preview} onOpenChange={setPreview}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Account invitation preview</DialogTitle></DialogHeader>
+          <p className="text-sm text-muted-foreground">Sample account. Codes and passwords are simulated.</p>
+          <Suspense fallback={<CardSkeleton lines={3} label="Loading invitation" />}>
+            {preview && <ActivateAccountInvitation preview />}
+          </Suspense>
+        </DialogContent>
+      </Dialog>
+    </div>
   );
 }
 
@@ -189,7 +211,7 @@ function IntegrationsPanel() {
         <p className="text-xs text-muted-foreground mb-3">
           Fillout submissions are ingested through the webhook at
           <code className="mx-1 rounded bg-muted px-1 py-0.5 text-[11px]">/api/public/hooks/fillout</code>.
-          Unmatched submissions appear in <strong>More → Fillout inbox</strong>.
+          Unmatched submissions appear in <strong>Inbox → Fillout inbox</strong>.
         </p>
         <a
           href="/admin/forms?tab=fillout"
@@ -201,7 +223,7 @@ function IntegrationsPanel() {
       <Card className="p-5">
         <div className="text-sm font-bold mb-1">SignNow</div>
         <p className="text-xs text-muted-foreground mb-3">
-          Agreement signing is handled through SignNow. The webhook lives at
+          External SignNow agreements send signature updates through the connected webhook. The webhook lives at
           <code className="mx-1 rounded bg-muted px-1 py-0.5 text-[11px]">/api/public/signnow-webhook</code>.
         </p>
         <a
@@ -215,7 +237,7 @@ function IntegrationsPanel() {
   );
 }
 
-export function DocumentFormsPanel({ embedded = false }: { embedded?: boolean } = {}) {
+function DocumentFormsPanel() {
   const qc = useQueryClient();
   const [showArchived, setShowArchived] = useState(false);
   const [editing, setEditing] = useState<FormLink | null>(null);
@@ -223,9 +245,9 @@ export function DocumentFormsPanel({ embedded = false }: { embedded?: boolean } 
   const [deleteTarget, setDeleteTarget] = useState<FormLink | null>(null);
   const [assignTarget, setAssignTarget] = useState<FormLink | null>(null);
 
-  const { data: forms = [], isLoading } = useQuery({
+  const { data: documentLinks = [], isLoading, isError, refetch } = useQuery({
     queryKey: ["forms-list", showArchived],
-    queryFn: () => listForms({ includeArchived: showArchived }),
+    queryFn: () => listForms({ archived: showArchived }),
   });
 
   function refresh() { qc.invalidateQueries({ queryKey: ["forms-list"] }); }
@@ -236,31 +258,29 @@ export function DocumentFormsPanel({ embedded = false }: { embedded?: boolean } 
 
   return (
     <>
-      {!embedded && (
-        <PageHeader title="Forms" subtitle="Store and organize Fillout-style forms. Assign them to clients." />
-      )}
       <div className="p-4 md:p-8 space-y-4">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2">
             <Button variant={showArchived ? "outline" : "default"} size="sm" onClick={() => setShowArchived(false)}>Active</Button>
-            <Button variant={showArchived ? "default" : "outline"} size="sm" onClick={() => setShowArchived(true)}>Include archived</Button>
+            <Button variant={showArchived ? "default" : "outline"} size="sm" onClick={() => setShowArchived(true)}>Archive</Button>
           </div>
-          <Button onClick={() => { setEditing(null); setDialogOpen(true); }}>
-            <Plus className="mr-2 h-4 w-4" /> New Form
-          </Button>
+          {!showArchived && <Button size="sm" onClick={() => { setEditing(null); setDialogOpen(true); }}>
+            <Plus className="mr-2 h-4 w-4" /> Add document link
+          </Button>}
         </div>
 
         {isLoading ? (
           <div className="text-sm text-muted-foreground">Loading…</div>
-        ) : forms.length === 0 ? (
+        ) : isError ? (
+          <button type="button" className="text-sm underline" onClick={() => void refetch()}>Could not load document links. Retry</button>
+        ) : documentLinks.length === 0 ? (
           <Card className="border-border bg-card p-8 text-center">
             <FileEdit className="mx-auto h-8 w-8 text-muted-foreground" />
-            <div className="mt-3 font-semibold">No forms yet</div>
-            <p className="text-sm text-muted-foreground">Add your first Fillout form link.</p>
+            <div className="mt-3 font-semibold">{showArchived ? "No archived document links" : "No active document links"}</div>
           </Card>
         ) : (
           <div className="grid gap-3">
-            {forms.map((f) => (
+            {documentLinks.map((f) => (
               <Card key={f.id} className="border-border bg-card p-4">
                 <div className="flex items-start gap-3 flex-wrap">
                   <div className="flex-1 min-w-0">
@@ -283,13 +303,25 @@ export function DocumentFormsPanel({ embedded = false }: { embedded?: boolean } 
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild><Button size="sm" variant="ghost"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        <DropdownMenuItem onClick={() => { setEditing(f); setDialogOpen(true); }}><Pencil className="mr-2 h-4 w-4" />Edit</DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => setAssignTarget(f)}><Users className="mr-2 h-4 w-4" />Assign to clients</DropdownMenuItem>
-                        <DropdownMenuItem onClick={async () => { await archiveForm(f.id, !f.archived); refresh(); toast.success(f.archived ? "Restored" : "Archived"); }}>
+                        {!f.archived && <>
+                          <DropdownMenuItem onClick={() => { setEditing(f); setDialogOpen(true); }}><Pencil className="mr-2 h-4 w-4" />Edit</DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => setAssignTarget(f)}><Users className="mr-2 h-4 w-4" />Assign to clients</DropdownMenuItem>
+                        </>}
+                        <DropdownMenuItem onClick={async () => {
+                          try {
+                            await archiveForm(f.id, !f.archived);
+                            refresh();
+                            toast.success(f.archived ? "Restored" : "Archived");
+                          } catch (error) {
+                            toast.error(error instanceof Error ? error.message : "Could not update this link");
+                          }
+                        }}>
                           {f.archived ? <><ArchiveRestore className="mr-2 h-4 w-4" />Restore</> : <><Archive className="mr-2 h-4 w-4" />Archive</>}
                         </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem className="text-destructive" onClick={() => setDeleteTarget(f)}><Trash2 className="mr-2 h-4 w-4" />Delete</DropdownMenuItem>
+                        {f.archived && <>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem className="text-destructive" onClick={() => setDeleteTarget(f)}><Trash2 className="mr-2 h-4 w-4" />Delete permanently</DropdownMenuItem>
+                        </>}
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </div>
@@ -308,10 +340,14 @@ export function DocumentFormsPanel({ embedded = false }: { embedded?: boolean } 
         message={`This will permanently remove "${deleteTarget?.title}".`}
         onConfirm={async () => {
           if (!deleteTarget) return;
-          await deleteForm(deleteTarget.id);
-          setDeleteTarget(null);
-          refresh();
-          toast.success("Deleted");
+          try {
+            await deleteForm(deleteTarget.id);
+            setDeleteTarget(null);
+            refresh();
+            toast.success("Deleted");
+          } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Could not delete this link");
+          }
         }}
       />
       <AssignFormDialog form={assignTarget} onClose={() => setAssignTarget(null)} />
@@ -388,9 +424,7 @@ function AssignFormDialog({ form, onClose }: { form: FormLink | null; onClose: (
 }
 /**
  * Website Forms — the live public forms that feed the coaching application
- * pipeline. This extends the existing forms workspace; it is not a new form
- * system. Test opens append `?test=1`, which marks the resulting submission
- * as a test so it stays out of lead metrics.
+ * pipeline. Preview uses the public renderer with its write paths disabled.
  */
 function WebsiteFormsPanel() {
   const statsFn = useServerFn(getWebsiteFormStats);
@@ -399,8 +433,8 @@ function WebsiteFormsPanel() {
 
   return (
     <div className="space-y-3 p-4 md:p-6">
-      <p className="text-xs text-muted-foreground">
-        Live public forms on the website. Submissions land in <strong>Applications</strong> and the CRM.
+      <p className="text-sm text-muted-foreground">
+        Public applications feed the <Link to="/admin/forms" search={{ tab: "applications" }} className="font-medium text-primary hover:underline">Applications inbox</Link> and CRM.
       </p>
       <div className="grid gap-3">
         {WEBSITE_FORMS.map((f) => {
@@ -441,9 +475,9 @@ function WebsiteFormsPanel() {
                   }}>
                     <Copy className="h-3.5 w-3.5" />
                   </Button>
-                  <a href={websiteFormUrl(f, { test: true })} target="_blank" rel="noreferrer">
-                    <Button size="sm" variant="outline">Test</Button>
-                  </a>
+                  {f.active && <Button asChild size="sm" variant="outline">
+                    <a href={websiteFormUrl(f, { preview: true })} target="_blank" rel="noreferrer">Preview</a>
+                  </Button>}
                   <a href={websiteFormUrl(f)} target="_blank" rel="noreferrer">
                     <Button size="sm"><ExternalLink className="mr-1 h-3.5 w-3.5" />Open live page</Button>
                   </a>
