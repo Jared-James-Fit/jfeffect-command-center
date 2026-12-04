@@ -11,7 +11,7 @@ import { CLIENT_CARDIO_URL, type CardioMessageAttachment } from "@/lib/cardio/pl
 
 const fmtDay = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 
-export function CardioPlanChatCard({ att, staff, clientId }: { att: CardioMessageAttachment; staff: boolean; clientId: string }) {
+export function CardioPlanChatCard({ att, staff, clientId, snapshotOnly = false }: { att: CardioMessageAttachment; staff: boolean; clientId: string; snapshotOnly?: boolean }) {
   const sessions = Array.isArray(att.sessions) ? att.sessions : [];
   const changes = Array.isArray(att.changes) ? att.changes : [];
   const link = staff
@@ -51,10 +51,10 @@ export function CardioPlanChatCard({ att, staff, clientId }: { att: CardioMessag
           {changes.join(" · ")}
         </div>
       )}
-      <Link {...(link as any)} className="flex items-center justify-between border-t border-border px-3.5 py-2.5 text-sm font-semibold hover:bg-secondary/40" data-view-cardio-plan>
+      {!snapshotOnly && <Link {...(link as any)} className="flex items-center justify-between border-t border-border px-3.5 py-2.5 text-sm font-semibold hover:bg-secondary/40" data-view-cardio-plan>
         {staff ? "Open their cardio" : "View cardio plan"}
         <ChevronRight className="h-4 w-4" />
-      </Link>
+      </Link>}
     </div>
   );
 }
