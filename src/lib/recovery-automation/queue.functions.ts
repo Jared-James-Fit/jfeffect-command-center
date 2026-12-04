@@ -11,7 +11,9 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { chunk, fetchAllPages } from "@/lib/supabase-paginate";
 import type { MyCapabilities } from "@/lib/cleo-capabilities";
+import { canDismissRecovery } from "@/lib/recovery-automation/categories";
 import type { AutomationCategory } from "@/lib/recovery-automation/rules";
 
 const CATEGORY_KEYS = ["recovery_reply", "recovery_follow_up", "workout_reply", "checkin_reply", "missed_session", "video_reply", "progress_reply"] as const;
@@ -23,6 +25,7 @@ const STOPPABLE = ["queued", "working", "draft", "awaiting_approval", "failed"];
 
 export type RecoveryItem = {
   id: string;
+  source_id: string | null;
   client_id: string;
   client_name: string;
   first_name: string;
@@ -83,15 +86,33 @@ async function requireQueue(context: any) {
   return c;
 }
 
-/** The caller's own item (RLS), with its client still theirs. */
-async function ownItem(context: any, id: string) {
-  const sb = context.supabase as any;
-  const { data: item, error } = await sb.from("coach_automation_items").select("*").eq("id", id).maybeSingle();
+async function queueAccess(context: any, linkedWork?: boolean) {
+  if (linkedWork) {
+    const { linkedCoachingWork } = await import("@/lib/coaching-work-access.server");
+    const { userHasFeature } = await import("@/lib/cleo-capabilities.server");
+    const { readCapabilities } = await import("@/lib/cleo-capabilities");
+    const { db, ownerId } = await linkedCoachingWork(context);
+    const allowed = await userHasFeature(db, ownerId, "automation.approval_queue");
+    return { sb: db as any, ownerId, caps: readCapabilities({ features: allowed ? ["automation.approval_queue"] : [] }) };
+  }
+  return { sb: context.supabase as any, ownerId: context.userId as string, caps: await caps(context) };
+}
+
+/** The queue item must still belong to its coach and an active, assigned client. */
+async function ownItem(context: any, id: string, linkedWork?: boolean) {
+  const access = await queueAccess(context, linkedWork);
+  if (!access.caps.features.includes("automation.approval_queue")) throw new Error("Automation isn't part of your plan.");
+  const { sb, ownerId } = access;
+  const { data: item, error } = await sb.from("coach_automation_items").select("*").eq("id", id).eq("coach_user_id", ownerId).maybeSingle();
   if (error) throw new Error(error.message);
-  if (!item || item.coach_user_id !== context.userId) throw new Error("That isn't in your queue.");
-  const { data: client } = await sb.from("clients").select("id, assigned_coach_id").eq("id", item.client_id).maybeSingle();
-  const { data: coach } = await sb.from("coaches").select("id").eq("user_id", context.userId).maybeSingle();
-  if (!client || !coach || client.assigned_coach_id !== coach.id) throw new Error("They aren't your client any more.");
+  if (!item) throw new Error("That isn't in your queue.");
+  const { data: client } = await sb.from("clients").select("id, assigned_coach_id, archived").eq("id", item.client_id).maybeSingle();
+  const { data: coach } = await sb.from("coaches").select("id").eq("user_id", ownerId).maybeSingle();
+  if (!client || client.archived || !coach || client.assigned_coach_id !== coach.id) throw new Error("They aren't your client any more.");
+  if (linkedWork) {
+    const { assertWorkChat } = await import("@/lib/linked-inbox.server");
+    await assertWorkChat(sb, item.client_id);
+  }
   return item;
 }
 
@@ -101,30 +122,52 @@ export const myCapabilitiesFn = createServerFn({ method: "POST" })
 
 export const getRecoveryQueueFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }): Promise<RecoveryQueue> => {
-    const c = await caps(context);
+  .inputValidator((d: unknown) => z.object({ linkedWork: z.boolean().optional() }).optional().parse(d))
+  .handler(async ({ context, data }): Promise<RecoveryQueue> => {
+    const { sb, ownerId, caps: c } = await queueAccess(context, data?.linkedWork);
     if (!c.features.includes("automation.approval_queue")) return { enabled: false, caps: c };
-    const sb = (context as any).supabase;
     const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
-    const [open, recent, settings, rules, record] = await Promise.all([
-      sb.from("coach_automation_items").select("*").in("status", OPEN).order("due_at", { ascending: true }).limit(100),
-      sb.from("coach_automation_items").select("*").not("status", "in", `(${OPEN.join(",")})`).gte("updated_at", since).order("updated_at", { ascending: false }).limit(60),
-      sb.from("coach_automation_settings").select("paused, modes").maybeSingle(),
-      sb.from("coach_automation_client_rules").select("client_id, category, mode"),
+    const [open, recent, settings, rules, record, coach] = await Promise.all([
+      fetchAllPages((from, to) => sb.from("coach_automation_items").select("*").eq("coach_user_id", ownerId).in("status", OPEN).order("due_at").order("id").range(from, to)),
+      sb.from("coach_automation_items").select("*").eq("coach_user_id", ownerId).not("status", "in", `(${OPEN.join(",")})`).gte("updated_at", since).order("updated_at", { ascending: false }).limit(60),
+      sb.from("coach_automation_settings").select("paused, modes").eq("user_id", ownerId).maybeSingle(),
+      data?.linkedWork ? Promise.resolve({ data: [] }) : sb.from("coach_automation_client_rules").select("client_id, category, mode").eq("user_id", ownerId),
       c.features.includes("owner.controls")
         ? sb.from("coach_automation_events").select("id, kind, client_id, detail, created_at").order("created_at", { ascending: false }).limit(60)
         : Promise.resolve({ data: [] }),
+      sb.from("coaches").select("id").eq("user_id", ownerId).maybeSingle(),
     ]);
-    for (const r of [open, recent]) if (r.error) throw new Error(r.error.message);
-    const rows = [...(open.data ?? []), ...(recent.data ?? [])] as any[];
+    if (recent.error || coach.error) throw new Error(recent.error?.message ?? coach.error?.message);
+    const rows = [...open, ...(recent.data ?? [])] as any[];
     const ids = [...new Set(rows.map((r) => r.client_id))];
-    const { data: clients } = ids.length ? await sb.from("clients").select("id, full_name, preferred_name").in("id", ids) : { data: [] };
-    const byId = new Map<string, any>(((clients ?? []) as any[]).map((x) => [x.id, x]));
-    const items: RecoveryItem[] = rows.map((r) => {
+    const clients = (await Promise.all(chunk(ids).map(async (part) => {
+      const result = await sb.from("clients").select("id, user_id, full_name, preferred_name, archived, assigned_coach_id").in("id", part);
+      if (result.error) throw new Error(result.error.message);
+      return result.data ?? [];
+    }))).flat();
+    const byId = new Map<string, any>(clients.map((x) => [x.id, x]));
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { stillGoes } = await import("@/lib/recovery-automation/run.server");
+    const actionable = [];
+    for (const group of chunk(rows, 12)) {
+      const checked = await Promise.all(group.map(async (r) => {
+        const client = byId.get(r.client_id);
+        if (!client) return null;
+        if (!OPEN.includes(r.status)) return r;
+        if (client.archived || !coach.data || client.assigned_coach_id !== coach.data.id) return null;
+        if (data?.linkedWork && [ownerId, context.userId].includes(client.user_id)) return null;
+        if (!["draft", "awaiting_approval", "failed"].includes(r.status)) return r;
+        if (r.status === "failed" && r.category === "video_reply" && !r.context?.video_ids?.length) return r;
+        return (await stillGoes(supabaseAdmin, r, { checkManualReply: false })).cancel ? null : r;
+      }));
+      actionable.push(...checked.filter(Boolean));
+    }
+    const items: RecoveryItem[] = actionable.map((r) => {
       const cl = byId.get(r.client_id);
       const name = (cl?.full_name ?? "").trim() || "Client";
       return {
         id: r.id,
+        source_id: r.source_id,
         client_id: r.client_id,
         client_name: name,
         first_name: (cl?.preferred_name || name).split(/\s+/)[0],
@@ -159,10 +202,9 @@ export const getRecoveryQueueFn = createServerFn({ method: "POST" })
 
 export const approveRecoveryItemFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: unknown) => z.object({ id: z.string().uuid(), text: z.string().trim().min(1).max(2000) }).parse(d))
+  .inputValidator((d: unknown) => z.object({ id: z.string().uuid(), linkedWork: z.boolean().optional(), text: z.string().trim().min(1).max(2000) }).parse(d))
   .handler(async ({ data, context }) => {
-    await requireQueue(context);
-    const item = await ownItem(context, data.id);
+    const item = await ownItem(context, data.id, data.linkedWork);
     if (!["draft", "awaiting_approval", "failed"].includes(item.status)) throw new Error("This one isn't waiting to be sent.");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const admin = supabaseAdmin as any;
@@ -203,10 +245,10 @@ export const approveRecoveryItemFn = createServerFn({ method: "POST" })
 
 export const dismissRecoveryItemFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: unknown) => z.object({ id: z.string().uuid() }).parse(d))
+  .inputValidator((d: unknown) => z.object({ id: z.string().uuid(), linkedWork: z.boolean().optional() }).parse(d))
   .handler(async ({ data, context }) => {
-    await requireQueue(context);
-    const item = await ownItem(context, data.id);
+    const item = await ownItem(context, data.id, data.linkedWork);
+    if (!canDismissRecovery(item)) throw new Error("This action needs your review.");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const admin = supabaseAdmin as any;
     const { data: done } = await admin
@@ -214,6 +256,7 @@ export const dismissRecoveryItemFn = createServerFn({ method: "POST" })
       .update({ status: "dismissed", decided_by: (context as any).userId, decided_at: new Date().toISOString(), locked_at: null, updated_at: new Date().toISOString() })
       .eq("id", item.id)
       .in("status", STOPPABLE)
+      .eq("risk", "routine")
       .select("id")
       .maybeSingle();
     if (!done) throw new Error("It's already going, or it isn't waiting any more.");
@@ -223,10 +266,9 @@ export const dismissRecoveryItemFn = createServerFn({ method: "POST" })
 
 export const retryRecoveryItemFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: unknown) => z.object({ id: z.string().uuid() }).parse(d))
+  .inputValidator((d: unknown) => z.object({ id: z.string().uuid(), linkedWork: z.boolean().optional() }).parse(d))
   .handler(async ({ data, context }) => {
-    await requireQueue(context);
-    const item = await ownItem(context, data.id);
+    const item = await ownItem(context, data.id, data.linkedWork);
     if (item.status !== "failed") throw new Error("Only one that couldn't be written can be tried again.");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const admin = supabaseAdmin as any;
@@ -239,10 +281,9 @@ export const retryRecoveryItemFn = createServerFn({ method: "POST" })
 /** Takes back a message automation sent (deleted for everyone; the chat keeps a copy for admins). */
 export const unsendRecoveryItemFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: unknown) => z.object({ id: z.string().uuid() }).parse(d))
+  .inputValidator((d: unknown) => z.object({ id: z.string().uuid(), linkedWork: z.boolean().optional() }).parse(d))
   .handler(async ({ data, context }) => {
-    await requireQueue(context);
-    const item = await ownItem(context, data.id);
+    const item = await ownItem(context, data.id, data.linkedWork);
     if (item.status !== "sent" || !item.message_id || item.decided_by) throw new Error("Only a message that went out by itself can be taken back here.");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const admin = supabaseAdmin as any;

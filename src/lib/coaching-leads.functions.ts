@@ -9,9 +9,15 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { assertAdminView } from "@/lib/permissions.server";
-import { LEAD_INSTRUCTIONS_MAX, type LeadApplication, type LeadDraft, type LeadReplyRow } from "@/lib/coaching-leads";
+import { chunk, fetchAllPages } from "@/lib/supabase-paginate";
+import { LEAD_WAITING_DAYS, LEAD_INSTRUCTIONS_MAX, leadNeeds, type LeadApplication, type LeadDraft, type LeadReplyRow } from "@/lib/coaching-leads";
 
-async function assertAdmin(ctx: any) {
+async function assertAdmin(ctx: any, linkedWork?: boolean) {
+  if (linkedWork) {
+    const { linkedCoachingWork } = await import("@/lib/coaching-work-access.server");
+    await linkedCoachingWork(ctx);
+    return;
+  }
   const { data } = await ctx.supabase.rpc("has_role", { _user_id: ctx.userId, _role: "admin" });
   if (!data) throw new Error("Admin required");
 }
@@ -19,6 +25,12 @@ async function assertAdmin(ctx: any) {
 async function admin(): Promise<any> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   return supabaseAdmin as any;
+}
+
+async function assertInboxLead(db: any, id: string) {
+  const { data, error } = await db.from("coaching_applications")
+    .select("status,call_status,created_at,is_test,follow_up_at").eq("id", id).maybeSingle();
+  if (error || !data || !leadNeeds(data)) throw new Error("This lead is no longer waiting in Work");
 }
 
 export type LeadsList = {
@@ -29,18 +41,24 @@ export type LeadsList = {
 
 export const listLeadsFn = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }): Promise<LeadsList> => {
-    await assertAdminView(context as any);
+  .inputValidator((d: unknown) => z.object({ linkedWork: z.boolean().optional() }).optional().parse(d))
+  .handler(async ({ context, data }): Promise<LeadsList> => {
+    if (data?.linkedWork) await assertAdmin(context, true);
+    else await assertAdminView(context as any);
     const sb = await admin();
     const { LEAD_APP_COLUMNS, leadBookingUrl } = await import("@/lib/coaching-leads.server");
-    const [{ data: apps, error }, { data: drafts }, bookingUrl] = await Promise.all([
-      sb
+    const recent = new Date(Date.now() - LEAD_WAITING_DAYS * 86_400_000).toISOString();
+    const [active, { data: apps, error }, { data: drafts }, bookingUrl] = await Promise.all([
+      fetchAllPages<LeadApplication>((from, to) => sb.from("coaching_applications").select(LEAD_APP_COLUMNS)
+        .or("is_test.is.null,is_test.eq.false").or(`created_at.gte.${recent},follow_up_at.gte.${recent}`)
+        .order("created_at", { ascending: false }).order("id").range(from, to)),
+      data?.linkedWork ? Promise.resolve({ data: [], error: null }) : sb
         .from("coaching_applications")
         .select(LEAD_APP_COLUMNS)
         .or("is_test.is.null,is_test.eq.false")
         .order("created_at", { ascending: false })
         .limit(60),
-      sb
+      data?.linkedWork ? Promise.resolve({ data: [] }) : sb
         .from("coaching_application_drafts")
         .select("id, full_name, main_goal, target_outcome, email, phone, instagram, step, updated_at, created_at")
         .is("submitted_at", null)
@@ -51,14 +69,15 @@ export const listLeadsFn = createServerFn({ method: "GET" })
       leadBookingUrl(sb, null),
     ]);
     if (error) throw new Error(error.message);
-    const list = (apps ?? []) as LeadApplication[];
-    const { data: replies } = list.length
-      ? await sb
-          .from("coaching_lead_replies")
-          .select("application_id, status, brief, reply, follow_up, instructions, error, attempts, generated_at, copied_at, updated_at")
-          .in("application_id", list.map((a) => a.id))
-      : { data: [] };
-    const byId = new Map(((replies ?? []) as LeadReplyRow[]).map((r) => [r.application_id, r]));
+    const list = [...new Map([...active, ...(apps ?? []) as LeadApplication[]].map((app) => [app.id, app])).values()];
+    const replies = (await Promise.all(chunk(list.map((a) => a.id)).map(async (ids) => {
+      const { data, error } = await sb.from("coaching_lead_replies")
+        .select("application_id, status, brief, reply, follow_up, instructions, error, attempts, generated_at, copied_at, updated_at")
+        .in("application_id", ids);
+      if (error) throw new Error(error.message);
+      return data ?? [];
+    }))).flat() as LeadReplyRow[];
+    const byId = new Map(replies.map((r) => [r.application_id, r]));
     // A draft whose person applied after all isn't unfinished (same email or phone).
     const key = (s: string | null | undefined) => String(s ?? "").trim().toLowerCase().replace(/[^\da-z@.]/g, "");
     const applied = new Set(list.flatMap((a) => [key(a.email), key(a.phone)]).filter(Boolean));
@@ -73,11 +92,12 @@ export const listLeadsFn = createServerFn({ method: "GET" })
 export const queueLeadReplyFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) =>
-    z.object({ applicationId: z.string().uuid(), instructions: z.string().trim().max(LEAD_INSTRUCTIONS_MAX).optional() }).parse(d),
+    z.object({ applicationId: z.string().uuid(), linkedWork: z.boolean().optional(), instructions: z.string().trim().max(LEAD_INSTRUCTIONS_MAX).optional() }).parse(d),
   )
   .handler(async ({ data, context }) => {
-    await assertAdmin(context);
+    await assertAdmin(context, data.linkedWork);
     const sb = await admin();
+    if (data.linkedWork) await assertInboxLead(sb, data.applicationId);
     const { error } = await sb.from("coaching_lead_replies").upsert(
       {
         application_id: data.applicationId,
@@ -100,10 +120,11 @@ export const FOLLOW_UP_AFTER_MS = 24 * 60 * 60_000;
 
 export const markLeadFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: unknown) => z.object({ applicationId: z.string().uuid(), action: z.enum(ACTIONS) }).parse(d))
+  .inputValidator((d: unknown) => z.object({ applicationId: z.string().uuid(), linkedWork: z.boolean().optional(), action: z.enum(ACTIONS) }).parse(d))
   .handler(async ({ data, context }) => {
-    await assertAdmin(context);
+    await assertAdmin(context, data.linkedWork);
     const sb = await admin();
+    if (data.linkedWork) await assertInboxLead(sb, data.applicationId);
     const now = new Date();
     if (data.action === "copied") {
       await sb.from("coaching_lead_replies").update({ copied_at: now.toISOString() }).eq("application_id", data.applicationId);

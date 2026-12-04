@@ -1,3 +1,7 @@
+import { ChevronDown } from "lucide-react";
+import { CompetitionsInboxRow } from "@/components/competition/competitions-card";
+import { LeadsInboxRow } from "@/components/leads/leads-inbox-row";
+import { RecoveryInboxRow } from "@/components/recovery/recovery-queue";
 import { usePortalTabPosition } from "@/lib/portal-tab-scroll";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -125,6 +129,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   const setPrefs = useSetChatPrefs();
   const hasLinkedInboxes = useLinkedMessageInboxes(user?.id, canEdit);
   const canOpenLinkedWork = hasLinkedInboxes && (viewerId ?? user?.id) === OWNER_PERSONAL_LOGIN;
+  const [coachingOpen, setCoachingOpen] = useState(false);
   const [inbox, setInbox] = usePortalTabPosition<MessageInbox>("messages.inbox", () => "Personal");
   const [menu, setMenu] = useState<ChatMenuTarget | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<ChatMenuTarget[] | null>(null);
@@ -290,6 +295,15 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
     setLinkedOpen(work);
   }, [canOpenLinkedWork, linkedQ.isSuccess, linkedChats, prefs, setInbox, setSelectedId, setLinkedOpen]);
 
+  const openCoachingChat = (clientId: string) => {
+    if (!linkedChats.some((chat) => chat.client_id === clientId)) {
+      toast.error("This athlete doesn't have an open Work conversation.");
+      return;
+    }
+    setDraftTo(null);
+    setSelectedId(null);
+    setLinkedOpen(clientId);
+  };
   const linkedRows = linkedChats.filter((c) => canOpenLinkedWork && !c.archived
     && conversationInbox(prefs, coachThreadKey(c.client_id), "Work") === inbox
     && inPrimary({ kind: "direct", unread: c.unread }, filter) && matches(`${c.name} ${c.preview}`))
@@ -627,6 +641,21 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
             />
           )}
           {showPinned && !selectMode && pinRows}
+          {canOpenLinkedWork && inbox === "Work" && !selectMode && !filtering && (
+            <section aria-label="Coaching workspace" className="mx-3 my-2 overflow-hidden rounded-lg border border-border">
+              <button type="button" aria-expanded={coachingOpen}
+                className="flex min-h-9 w-full items-center justify-between px-3 text-left text-sm font-semibold focus-visible:outline focus-visible:outline-primary"
+                onClick={() => setCoachingOpen(!coachingOpen)}>
+                Coaching workspace
+                <ChevronDown aria-hidden className={cn("h-4 w-4 transition-transform", coachingOpen && "rotate-180")} />
+              </button>
+              <div className={cn("border-t border-border", !coachingOpen && "[&_[data-workspace-row]:not([data-workspace-urgent])]:hidden [&:not(:has([data-workspace-urgent]))]:hidden")}>
+                <RecoveryInboxRow linkedWork onChat={openCoachingChat} />
+                <CompetitionsInboxRow linkedWork onChat={openCoachingChat} />
+                <LeadsInboxRow linkedWork />
+              </div>
+            </section>
+          )}
           {!selectMode && linkedRows.map((c) => {
             const t = linkedTarget(c);
             return <ChatRowShell key={`linked:${c.client_id}`} onHold={() => setMenu(t)}

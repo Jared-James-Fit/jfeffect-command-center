@@ -336,6 +336,29 @@ describe("several athletes competing on the same day, the coach's overview", () 
     expect(o.byPhase.map((c) => c.athlete)).toEqual(["Ana", "Ben", "Cal"]);
     expect(o.unread).toBeGreaterThanOrEqual(2);
   });
+  it("uses one row per pending assessment and leaves a viewed approval outstanding", () => {
+    const viewed = { ...assessments[2], coach_opened_at: `${today}T12:00:00Z` };
+    const replacement = { ...viewed, id: "x4", version: 2, status: "reviewed" };
+    const initial = competitionOverview({ today, competitions: comps, assessments: [viewed, viewed, replacement] });
+    expect(initial.actions.filter((i) => i.kind === "approve")).toMatchObject([
+      { id: replacement.id, unread: false, action: "Review and approve" },
+    ]);
+    const resolved = competitionOverview({
+      today, competitions: comps, assessments: [viewed, { ...replacement, status: "approved" }],
+    });
+    expect(resolved.actions.some((i) => i.kind === "approve")).toBe(false);
+  });
+
+  it("uses the latest released plan and counts each distinct serious concern once", () => {
+    const concern = { key: "class", severity: "serious", text: "Confirm the weight class" };
+    const comp = { ...comps[0], watch: [concern, concern, { ...concern, key: "program", text: "Check programming" }] };
+    const released = assessments[0];
+    const newer = { ...released, id: "latest", kind: "game_plan", released_at: today, athlete_acknowledged_at: today };
+    const urgent = { ...assessments[2], client_id: comp.client_id, competition_id: comp.id, kind: "recon", urgency: "urgent" as const, watch: [concern] };
+    const result = competitionOverview({ today, competitions: [comp], assessments: [released, newer, urgent] });
+    expect(result.actions.map((i) => i.id)).toEqual([`${comp.id}:program`, urgent.id]);
+    expect(result.needsYou).toBe(2);
+  });
 });
 
 describe("assessment lifecycle", () => {

@@ -6,6 +6,7 @@
  * records, no AI), its schedule, assessments, field, resources, record and
  * meet-day log.
  */
+import { chunk, fetchAllPages } from "@/lib/supabase-paginate";
 import { buildBrief, type Brief } from "./brief";
 import { loadCompetitionContext, readMeets, readObservations, todayWinnipeg } from "./load.server";
 import { readRules, rulesFor } from "./rules";
@@ -275,62 +276,36 @@ export async function loadWorkspace(sb: Db, clientId: string, competitionId: str
 }
 
 /** Every coaching client's competitions that need the coach, for the dashboard and Messages. */
-export async function loadOverview(sb: Db, clientIds: string[] | null) {
+export async function loadOverview(sb: Db, excludedLogins: string[] = []) {
   const today = todayWinnipeg();
-  let q = sb
+  const comps = await fetchAllPages((from, to) => sb
     .from("competitions")
-    .select("id, client_id, name, meet_date, meet_end_date, status, is_primary, level, live, watch")
-    .in("status", ["upcoming", "completed"])
+    .select("id, client_id, name, meet_date, meet_end_date, status, is_primary, level, live, live_at, created_at, watch")
+    .eq("status", "upcoming")
     .or("internal_test.eq.false,name.not.ilike.Validation rehearsal:*")
     .gte("meet_date", today.slice(0, 4) + "-01-01")
-    .order("meet_date")
-    .limit(300);
-  if (clientIds)
-    q = q.in("client_id", clientIds.length ? clientIds : ["00000000-0000-0000-0000-000000000000"]);
-  const { data: comps, error } = await q;
-  if (error) throw new Error(error.message);
-  const ids = (comps ?? []).map((c: any) => c.id);
-  const [{ data: open }, { data: clients }, { data: due }] = await Promise.all([
-    ids.length
-      ? sb
-          .from("competition_assessments")
-          .select(
-            "id, competition_id, client_id, kind, version, status, urgency, needs_approval, headline, coach_message, created_at, coach_opened_at, released_at, athlete_acknowledged_at, superseded_at, call",
-          )
-          .in("competition_id", ids)
-          .neq("status", "superseded")
-          .order("created_at", { ascending: false })
-          .limit(500)
-      : Promise.resolve({ data: [] }),
-    sb
-      .from("clients")
-      .select("id, full_name, first_name, preferred_name, archived")
-      .in(
-        "id",
-        [...new Set((comps ?? []).map((c: any) => c.client_id))].concat([
-          "00000000-0000-0000-0000-000000000000",
-        ]),
-      ),
-    ids.length
-      ? sb
-          .from("competition_milestones")
-          .select("competition_id, kind, due_on, status, last_error")
-          .in("competition_id", ids)
-          .in("status", ["scheduled", "generating", "waiting_ai", "failed"])
-          .order("due_on")
-      : Promise.resolve({ data: [] }),
+    .order("meet_date").order("id").range(from, to));
+  const clientIds = [...new Set(comps.map((c) => c.client_id))];
+  const [clients, assessments] = await Promise.all([
+    Promise.all(chunk(clientIds).map(async (part) => {
+      const { data, error } = await sb.from("clients").select("id, user_id, full_name, first_name, preferred_name, archived").in("id", part);
+      if (error) throw new Error(error.message);
+      return data ?? [];
+    })).then((parts) => parts.flat()),
+    Promise.all(chunk(comps.map((c) => c.id)).map((ids) =>
+      fetchAllPages((from, to) => sb.from("competition_assessments")
+        .select("id, competition_id, client_id, kind, version, status, urgency, needs_approval, headline, coach_message, created_at, coach_opened_at, released_at, athlete_acknowledged_at, superseded_at, watch:internal->engine->watch")
+        .in("competition_id", ids).neq("status", "superseded")
+        .order("created_at", { ascending: false }).order("id").range(from, to)),
+    )).then((parts) => parts.flat()),
   ]);
-  const name = new Map(
-    (clients ?? [])
-      .filter((c: any) => !c.archived)
-      .map((c: any) => [c.id, c.full_name || c.preferred_name || c.first_name || "Athlete"]),
+  const name = new Map<string, string>(
+    clients.filter((c) => !c.archived && !excludedLogins.includes(c.user_id))
+      .map((c) => [c.id, c.full_name || c.preferred_name || c.first_name || "Athlete"]),
   );
   return {
     today,
-    competitions: (comps ?? [])
-      .filter((c: any) => name.has(c.client_id))
-      .map((c: any) => ({ ...c, athlete: name.get(c.client_id) })),
-    assessments: (open ?? []).filter((a: any) => name.has(a.client_id)),
-    nextMilestones: due ?? [],
+    competitions: comps.filter((c) => name.has(c.client_id)).map((c) => ({ ...c, athlete: name.get(c.client_id)! })),
+    assessments: assessments.filter((a) => name.has(a.client_id)),
   };
 }

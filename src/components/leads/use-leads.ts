@@ -10,13 +10,14 @@ export const LEADS_QUERY_KEY = ["coaching-leads"] as const;
  * One read for the Leads screen, Home's card and the Messages row (admin
  * only). While a reply is being written it checks back every few seconds.
  */
-export function useLeads() {
-  const { role } = useAuth();
+export function useLeads(linkedWork = false) {
+  const { role, user } = useAuth();
+  const enabled = !!user && (linkedWork || role === "admin");
   const list = useServerFn(listLeadsFn);
   const query = useQuery<LeadsList>({
-    queryKey: LEADS_QUERY_KEY,
-    queryFn: () => list(),
-    enabled: role === "admin",
+    queryKey: [...LEADS_QUERY_KEY, user?.id, linkedWork],
+    queryFn: () => list({ data: { linkedWork } }),
+    enabled,
     staleTime: 15_000,
     refetchOnWindowFocus: true,
     refetchInterval: (q) =>
@@ -27,5 +28,5 @@ export function useLeads() {
   const leads = query.data?.leads ?? [];
   const now = Date.now();
   const waiting = leads.filter((l) => leadNeeds(l.app, now));
-  return { ...query, leads, waiting, drafts: query.data?.drafts ?? [], bookingUrl: query.data?.bookingUrl ?? null, enabled: role === "admin" };
+  return { ...query, leads, waiting, drafts: query.data?.drafts ?? [], bookingUrl: query.data?.bookingUrl ?? null, enabled };
 }

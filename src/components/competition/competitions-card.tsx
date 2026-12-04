@@ -12,7 +12,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ChevronRight, FileDown } from "lucide-react";
 import { getCompetitionOverviewFn, getCompetitionRosterFn } from "@/lib/competition/competition.functions";
-import { competitionOverview } from "@/lib/competition/overview";
+import { competitionOverview, type OverviewItem } from "@/lib/competition/overview";
 import { countdownWords } from "@/lib/competition/milestones";
 import { useDocumentDownload } from "@/lib/documents/documents-queries";
 import { pdfDate } from "@/lib/pdf/text";
@@ -20,14 +20,19 @@ import { Button } from "@/components/ui/button";
 import { CleoAvatar } from "@/components/summer/cleo-avatar";
 import { CHAT_ROW_AVATAR, ChatListRow } from "@/components/messages/chat-list-row";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/lib/auth";
+import { ActionCount, ActionFilters, CoachingActionList, CoachingActionSheet, useActionViews } from "@/components/messages/coaching-action-inbox";
+import { AssessmentSheet } from "./assessment-sheet";
 
-export function useCompetitionOverview() {
+export function useCompetitionOverview(linkedWork = false, enabled = true) {
+  const { user } = useAuth();
   const read = useServerFn(getCompetitionOverviewFn);
   const q = useQuery({
-    queryKey: ["competition-overview"],
-    queryFn: () => read(),
+    queryKey: ["competition-overview", user?.id, linkedWork],
+    queryFn: () => read({ data: { linkedWork } }),
+    enabled: enabled && !!user,
     staleTime: 60_000,
-    refetchInterval: 5 * 60_000,
+    refetchInterval: 60_000,
   });
   const view = q.data
     ? competitionOverview({
@@ -169,37 +174,87 @@ export function CompetitionsCard() {
   );
 }
 
-/** Pinned in Messages under the Coaching queue while a competition needs the coach. */
-export function CompetitionsInboxRow() {
+const COMPETITION_FILTERS = [["all", "All"], ["urgent", "Urgent"]] as const;
+
+export function CompetitionsInboxRow({ linkedWork = false, onChat }: {
+  linkedWork?: boolean;
+  onChat?: (clientId: string) => void;
+}) {
   const navigate = useNavigate();
-  const { view } = useCompetitionOverview();
-  const items = view?.items.filter((i) => i.kind !== "meet_day" && i.kind !== "call") ?? [];
-  const top = items.find((i) => i.urgent) ?? items[0];
-  if (!view || !top) return null;
+  const { q, view } = useCompetitionOverview(linkedWork);
+  const [open, setOpen] = useState(false);
+  const { viewed, markViewed } = useActionViews("competitions", linkedWork);
+  const [filter, setFilter] = useState<"all" | "urgent">("all");
+  const [selected, setSelected] = useState<OverviewItem | null>(null);
+  const items = view?.actions ?? [];
+  const top = items[0];
+  const concern = selected?.kind === "intervene" ? selected : null;
+  const matchingConcern = concern && items.find((item) => item.id === concern.id);
+  const changeOpen = (next: boolean) => {
+    setOpen(next);
+    if (!next) setSelected(null);
+    else void q.refetch();
+  };
+  const messageAthlete = (id: string) => {
+    changeOpen(false);
+    if (onChat) onChat(id);
+    else void navigate({ to: "/admin/communication", search: { tab: "messages", client: id } });
+  };
   return (
-    <ChatListRow
-      data-competitions-row
-      data-workspace-row
-      data-workspace-urgent={top.urgent || undefined}
-      avatar={
-        <span
-          className="flex shrink-0 items-center justify-center"
-          style={{ width: CHAT_ROW_AVATAR, height: CHAT_ROW_AVATAR }}
-        >
-          <CleoAvatar size="lg" />
-        </span>
-      }
-      name="Competitions"
-      preview={`${top.athlete}: ${top.title}${top.detail ? ` · ${top.detail}` : ""}`}
-      at={null}
-      unread={view.unread > 0 || top.urgent}
-      unreadLabel={`${view.needsYou} waiting`}
-      after={
-        view.needsYou > 1 ? (
-          <span className="text-[13px] font-semibold text-muted-foreground">{view.needsYou}</span>
-        ) : undefined
-      }
-      onClick={() => navigate(href(top) as any)}
-    />
+    <>
+      <ChatListRow
+        data-competitions-row
+        data-workspace-row
+        data-workspace-urgent={items.some((i) => i.urgent) || undefined}
+        avatar={
+          <span className="flex shrink-0 items-center justify-center" style={{ width: CHAT_ROW_AVATAR, height: CHAT_ROW_AVATAR }}>
+            <CleoAvatar size="lg" />
+          </span>
+        }
+        name="Competitions"
+        preview={top ? `${top.athlete} · ${top.title}` : "Nothing waiting"}
+        at={top?.at}
+        unread={items.some((i) => i.assessmentId ? i.unread : !viewed.has(`${i.id}:${i.title}`))}
+        unreadLabel="New competition actions"
+        after={<ActionCount count={items.length} />}
+        onClick={() => changeOpen(true)}
+      />
+      <CoachingActionSheet open={open} onOpenChange={changeOpen} title="Competitions" count={items.length}
+        filter={filter} onFilter={<ActionFilters options={COMPETITION_FILTERS} value={filter} onChange={setFilter} />}
+        onBack={concern ? () => setSelected(null) : undefined}
+        detail={concern && (
+          <section className="space-y-3" data-competition-concern>
+            <h3 className="font-semibold">{concern.athlete} · {concern.meet}</h3>
+            <p className="text-sm text-muted-foreground">{countdownWords(concern.daysOut)}</p>
+            <p className="rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm">{concern.title}</p>
+            {matchingConcern ? <Button size="sm" onClick={() => messageAthlete(concern.clientId)}>Message athlete</Button> :
+              <p className="text-sm text-muted-foreground">This concern has cleared.</p>}
+          </section>
+        )}
+        list={q.isError && !q.data ? (
+          <Button className="m-4" variant="outline" size="sm" onClick={() => void q.refetch()}>Retry competitions</Button>
+        ) : q.isPending ? <p className="p-4 text-sm text-muted-foreground">Loading competitions…</p> : (
+          <CoachingActionList
+            items={items.filter((i) => filter === "all" || i.urgent).map((i) => ({
+              id: i.id, personId: i.clientId, person: i.athlete, issue: i.title, action: i.action, at: i.at, urgent: i.urgent,
+              viewed: i.assessmentId ? !i.unread : viewed.has(`${i.id}:${i.title}`), priority: i.daysOut > 3 ? 1 : 0, context: `${i.meet} · ${countdownWords(i.daysOut)}`,
+            }))}
+            onOpen={(id) => {
+              const item = items.find((item) => item.id === id);
+              if (!item) return;
+              if (!item.assessmentId) markViewed(`${item.id}:${item.title}`);
+              setSelected(item);
+            }}
+            empty={filter === "urgent" ? "No urgent competition actions." : undefined}
+          />
+        )}
+      />
+      {open && selected?.assessmentId && (
+        <AssessmentSheet assessmentId={selected.assessmentId} clientId={selected.clientId}
+          linkedWork={linkedWork} onClose={() => setSelected(null)}
+          onFollowUp={selected.kind === "unacknowledged" ? () => messageAthlete(selected.clientId) : undefined}
+        />
+      )}
+    </>
   );
 }

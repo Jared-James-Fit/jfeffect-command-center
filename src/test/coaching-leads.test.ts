@@ -185,12 +185,13 @@ describe("wiring", () => {
     expect(read("src/routes/api/public/hooks/lead-replies-tick.ts")).toContain("runQueuedLead(supabaseAdmin as any, applicationId)");
   });
 
-  it("the alert, the push, Home and Messages all open the lead", async () => {
+  it("alerts deep-link to leads and Messages opens the action inbox", async () => {
     expect(read("src/lib/coaching-applications.functions.ts")).toContain("const adminLink = `https://jfeffect.com/admin/leads?id=${inserted.id}`;");
     const { APP_EVENTS } = await import("@/lib/push/app-events.server");
     expect(APP_EVENTS.lead_ready.url("c1", devin.id)).toBe(`/admin/leads?id=${devin.id}`);
     expect(APP_EVENTS.lead_ready.category).toBe("coaching_apps");
     expect(read("src/routes/_authenticated/admin/index.tsx")).toContain("<NewLeadsCard />");
-    expect(read("src/route-pages/_authenticated/admin/messages.tsx")).toContain('{role === "admin" && pinnedSystem && <LeadsInboxRow />}');
+    expect(read("src/components/leads/leads-inbox-row.tsx")).toContain("<CoachingActionSheet");
+    expect(read("src/route-pages/_authenticated/admin/messages.tsx")).toContain('{role === "admin" && <LeadsInboxRow />}');
   });
 });
