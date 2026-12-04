@@ -27,7 +27,7 @@ import {
   X,
 } from "lucide-react";
 import { createRecapMusic, type RecapMusic } from "@/lib/recap-music";
-import { appSoundsEnabled, subscribeAppSounds, wakeAppAudio } from "@/lib/app-sounds";
+import { appAudioForeground, appSoundsEnabled, subscribeAppAudioForeground, subscribeAppSounds, wakeAppAudio } from "@/lib/app-sounds";
 import {
   finishSlides,
   finishStoryGesture,
@@ -221,7 +221,7 @@ export function WorkoutFinishStory({
   const [systemStill, setSystemStill] = useState(
     () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
   );
-  const [hidden, setHidden] = useState(() => document.hidden);
+  const [hidden, setHidden] = useState(() => !appAudioForeground());
   const [held, setHeld] = useState(false);
   const [userPaused, setUserPaused] = useState(false);
   const [sheet, setSheet] = useState<"league" | "settings" | null>(null);
@@ -305,16 +305,16 @@ export function WorkoutFinishStory({
   useLayoutEffect(() => {
     const media = window.matchMedia("(prefers-reduced-motion: reduce)");
     const motion = () => setSystemStill(media.matches);
-    const visibility = () => {
-      if (document.hidden) music.current?.setMuted(true);
-      setHidden(document.hidden);
+    const syncVisibility = (active: boolean) => {
+      if (!active) music.current?.setMuted(true);
+      setHidden(!active);
     };
-    visibility();
+    syncVisibility(appAudioForeground());
+    const unsubscribe = subscribeAppAudioForeground(syncVisibility);
     media.addEventListener("change", motion);
-    document.addEventListener("visibilitychange", visibility);
     return () => {
       media.removeEventListener("change", motion);
-      document.removeEventListener("visibilitychange", visibility);
+      unsubscribe();
       if (exitTimer.current !== null) window.clearTimeout(exitTimer.current);
       music.current?.stop(true);
       music.current = null;

@@ -3,7 +3,7 @@ import { Music } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { feedback } from "@/lib/feedback";
-import { appSoundVolume, appSoundsEnabled, setAppSoundsEnabled, subscribeAppSoundVolume, subscribeAppSounds } from "@/lib/app-sounds";
+import { appAudioForeground, appSoundVolume, appSoundsEnabled, setAppSoundsEnabled, subscribeAppAudioForeground, subscribeAppSoundVolume, subscribeAppSounds } from "@/lib/app-sounds";
 import { backgroundMusicHeld, installMediaMusicHold, onBackgroundMusicHold } from "@/lib/music-hold";
 import type { RankingsMusicStatus } from "@/lib/rankings-music";
 
@@ -59,7 +59,7 @@ function fadeFor(reason: "leave" | "mute" | "hidden" | "held"): number {
 export function useRankingsMusic() {
   const [muted, setMuted] = useState(() => (typeof window === "undefined" ? true : readRankingsMusicMuted()));
   const sounds = useAppSoundsAudible();
-  const [visible, setVisible] = useState(() => typeof document === "undefined" || document.visibilityState !== "hidden");
+  const [visible, setVisible] = useState(appAudioForeground);
   const [held, setHeld] = useState(() => backgroundMusicHeld());
   const [status, setStatusState] = useState<RankingsMusicStatus>("off");
   // the controller once it's loaded, so a mute acts inside the tap itself
@@ -72,17 +72,8 @@ export function useRankingsMusic() {
     return onBackgroundMusicHold(setHeld);
   }, []);
   useEffect(() => {
-    const v = () => setVisible(document.visibilityState !== "hidden");
-    // a page put away whole (iOS's app switcher, the back-forward cache): let go of the music
-    const away = () => setVisible(false);
-    document.addEventListener("visibilitychange", v);
-    window.addEventListener("pagehide", away);
-    window.addEventListener("pageshow", v);
-    return () => {
-      document.removeEventListener("visibilitychange", v);
-      window.removeEventListener("pagehide", away);
-      window.removeEventListener("pageshow", v);
-    };
+    setVisible(appAudioForeground());
+    return subscribeAppAudioForeground(setVisible);
   }, []);
 
   const on = !muted && sounds;

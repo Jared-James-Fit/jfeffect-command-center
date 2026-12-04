@@ -1,3 +1,4 @@
+import { workoutGroove } from "@/lib/recap-music";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { computeWorkoutSummary, type SummaryResult } from "@/lib/workout-summary";
 import {
@@ -222,4 +223,13 @@ describe("workout story gesture and soundtrack", () => {
     } }).style).toBe("celebration");
     expect(workoutRecapSound({ summary: computeWorkoutSummary(rows, []) }).style).toBe("recovery");
   });
+});
+
+it("offers ten Crew grooves and avoids a repeat when two post IDs choose the same groove", () => {
+  const postIds = Array.from({ length: 64 }, (_, index) => `post-${index}`);
+  const first = workoutGroove(postIds[0]);
+  expect(new Set(postIds.map((id) => workoutGroove(id))).size).toBe(10);
+  const collision = postIds.slice(1).find((id) => workoutGroove(id) === first)!;
+  expect(workoutGroove(collision, first)).not.toBe(first);
+  expect(workoutGroove(collision)).toBe(first);
 });

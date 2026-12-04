@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { onNativeAudioIdle } from "@/lib/audio-session";
-import { appSoundsEnabled, subscribeAppSounds } from "@/lib/app-sounds";
+import { appAudioForeground, appSoundsEnabled, subscribeAppAudioForeground, subscribeAppSounds } from "@/lib/app-sounds";
 import { createRecapMusic, workoutGroove, type RecapMusic, type WorkoutSoundtrack } from "@/lib/recap-music";
 import type { CommunityPost } from "@/lib/community";
 import { workoutSoundtrack } from "@/lib/workouts/finish-story";
@@ -20,7 +20,6 @@ export function crewWorkoutSoundtrack(post: CommunityPost): CrewSoundtrack | nul
       intense: stats?.exercises?.some((exercise) => exercise.set_list?.some((set) => (set.rpe ?? 0) >= 9)),
     }),
     postId: post.id,
-    groove: workoutGroove(post.id),
   };
 }
 
@@ -33,13 +32,14 @@ type CrewPlayback = {
   started: boolean;
 };
 let crewPlayback: CrewPlayback | null = null;
+let lastTrack: { postId: string; groove: number } | null = null;
 
 /**
  * The post owns the music; its active slide only controls whether it can be heard.
  * A same-commit swipe hands off before the previous slide's cleanup stops it.
  */
 export function usePostMusic(profile: CrewSoundtrack | null, visible: boolean, sound: boolean, selectedPath: string | null) {
-  const { postId, style, bpm, volume, groove } = profile ?? {};
+  const { postId, style, bpm, volume } = profile ?? {};
   const selected = useRef({ postId, path: selectedPath });
   selected.current = { postId, path: selectedPath };
   const slide = useRef<{ postId: string | undefined; path: string; status: SlideAudio } | null>(null);
@@ -61,26 +61,29 @@ export function usePostMusic(profile: CrewSoundtrack | null, visible: boolean, s
       const reported = slide.current;
       const status = reported && reported.postId === postId && reported.path === selected.current.path ? reported.status : "continue";
       if (status === "silent-video") playback.started = true;
-      if (!playback.started || status === "quiet" || !soundRef.current || !appSoundsEnabled() || document.hidden) {
+      if (!playback.started || status === "quiet" || !soundRef.current || !appSoundsEnabled() || !appAudioForeground()) {
         playback.music?.setMuted(true);
         return;
       }
-      playback.music ??= createRecapMusic(volume, bpm, style, 1, groove);
+      if (!playback.music) {
+        const groove = lastTrack?.postId === postId
+          ? lastTrack.groove : workoutGroove(postId, lastTrack?.groove);
+        playback.music = createRecapMusic(volume, bpm, style, 1, groove);
+        if (playback.music) lastTrack = { postId, groove };
+      }
       playback.music?.setMuted(false);
       void playback.music?.start();
     };
     syncPreference.current = sync;
     const unsubscribe = subscribeAppSounds(sync);
     const onIdle = onNativeAudioIdle(sync);
-    document.addEventListener("visibilitychange", sync);
-    window.addEventListener("pageshow", sync);
+    const visibility = subscribeAppAudioForeground(sync);
     sync();
     return () => {
       syncPreference.current = () => {};
       unsubscribe();
       onIdle();
-      document.removeEventListener("visibilitychange", sync);
-      window.removeEventListener("pageshow", sync);
+      visibility();
       if (playback.owner !== owner) return;
       playback.owner = null;
       queueMicrotask(() => {
@@ -89,7 +92,7 @@ export function usePostMusic(profile: CrewSoundtrack | null, visible: boolean, s
         crewPlayback = null;
       });
     };
-  }, [visible, postId, style, bpm, volume, groove]);
+  }, [visible, postId, style, bpm, volume]);
 
   useLayoutEffect(() => syncPreference.current(), [sound, selectedPath]);
   return useCallback<ReportSlideAudio>((path, status) => {

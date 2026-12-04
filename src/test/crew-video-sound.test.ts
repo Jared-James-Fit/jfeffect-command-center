@@ -227,7 +227,7 @@ describe("on a post's screen a clip's sound is a tap, Instagram's Reels", () => 
   });
 
   it("turned back on by a tap a moment later: a clip the phone stops for it plays again muted with Tap for sound", () => {
-    expect(inline).toContain("if (el.paused && playingWanted.current) playFeedVideo(el, true);");
+    expect(inline).toContain("if (el.paused && playingWanted.current && appAudioForeground()) playFeedVideo(el, true);");
   });
 
   it("a finger held on a clip pauses it with the words and buttons out of the way; letting go plays it, and isn't a tap", () => {

@@ -1,5 +1,5 @@
 import { onNativeAudioIdle } from "@/lib/audio-session";
-import { subscribeAppSounds } from "@/lib/app-sounds";
+import { appAudioForeground, appAudioVisibilityVersion, subscribeAppAudioForeground, subscribeAppSounds } from "@/lib/app-sounds";
 /**
  * Monthly League Recap — a full-screen, Stories-style animated recap of the
  * previous month: final rank, points, the grind, top 3 rivals and the podium.
@@ -430,7 +430,7 @@ export function LeagueRecapStory({ recap, open, onClose }: { recap: LeagueRecap;
   useEffect(() => {
     if (!open) return;
     const sync = () => {
-      if (music.current && !readRecapMuted() && !document.hidden) {
+      if (music.current && !readRecapMuted() && appAudioForeground()) {
         music.current.setMuted(false);
         void music.current.start().then((on) => { if (on) setMusicOn(true); });
       }
@@ -440,21 +440,22 @@ export function LeagueRecapStory({ recap, open, onClose }: { recap: LeagueRecap;
       if (on) sync();
       else music.current?.setMuted(true);
     });
-    document.addEventListener("visibilitychange", sync);
-    window.addEventListener("pageshow", sync);
+    const visibility = subscribeAppAudioForeground(sync);
     return () => {
       unsubscribe();
       soundPreference();
-      document.removeEventListener("visibilitychange", sync);
-      window.removeEventListener("pageshow", sync);
+      visibility();
     };
   }, [open]);
   useEffect(() => { music.current?.duck(paused); }, [paused]);
   // Fire this slide's sound effects in sync with its animations.
   useEffect(() => {
     if (!open || !musicOn) return;
+    const scheduledIn = appAudioVisibilityVersion();
     const ids = slideCues(slide.key, recap).map(([ms, name, o]) =>
-      window.setTimeout(() => music.current?.sfx(name, o), ms));
+      window.setTimeout(() => {
+        if (scheduledIn === appAudioVisibilityVersion()) music.current?.sfx(name, o);
+      }, ms));
     return () => ids.forEach((id) => window.clearTimeout(id));
   }, [open, musicOn, slide.key, recap]);
 
