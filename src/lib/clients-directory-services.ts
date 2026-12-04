@@ -1,30 +1,60 @@
 import type { DirectoryRow } from "./clients-directory.functions";
 import { DIRECTORY_FILTER_KEYS, emptyCounts, type DirectoryFilterKey } from "./clients-directory-filters";
+import { SERVICE_NAMES, type ServiceFilter } from "./client-service-organization";
+import type { DirectoryServiceClassification } from "./client-service-organization.server";
+import type { HandlingStatus } from "./competition/handling";
 
-/** The seeded Nutrition Coaching package is an explicit service, not a guess
- * from a free-text client name or their workout history. Legacy/custom plans
- * retain their existing directory behavior. */
-export const NUTRITION_PACKAGE_SLUG = "nutrition";
+export function applyDirectoryServices(r: DirectoryRow, result: DirectoryServiceClassification): DirectoryRow {
+  const { organization: o, assignments } = result;
+  const primaryEdited = o.primary && (o.primary !== o.detected[0] || o.preferences.primary === o.primary);
+  let label = o.primary ? result.label : o.free ? "Free app" : o.membership;
+  if (o.primary && (primaryEdited || o.primary === "handling" || o.primary === "competition_prep" ||
+      (o.primary === "nutrition" && !result.package) || (o.primary === "personal_training" && !/personal training/i.test(label)))) {
+    label = SERVICE_NAMES[o.primary];
+  }
+  if (o.primary && o.primary !== "handling" && o.services.includes("handling")) label += " + meet handling";
 
-export function nutritionDirectoryRow(r: DirectoryRow): DirectoryRow {
-  const activated = r.account_status === "Account Created" || r.account_status === "Active" || !!r.last_login_at;
-  const needsSetup = r.f_needs_setup && !activated;
-  const priority = r.f_payment_issue ? 1 : needsSetup ? 2 : r.f_needs_review ? 3 :
-    r.payment_state === "not_set_up" ? 4 : r.f_no_contract ? 5 : r.f_missing_nutrition ? 8 : 10;
-  const next_action: DirectoryRow["next_action"] = r.f_payment_issue ? { kind: "payment", label: "Resolve payment" } :
-    needsSetup ? { kind: "setup", label: "Open setup" } : r.f_needs_review ? { kind: "review", label: "Review check-in" } :
-    r.payment_state === "not_set_up" ? { kind: "payment", label: "Set up payment" } :
-    r.f_missing_nutrition ? { kind: "nutrition", label: "Update nutrition" } : { kind: "open", label: "Open client" };
-  return {
-    ...r, service_kind: "nutrition", priority, next_action,
-    f_needs_setup: needsSetup,
-    f_missing_program: false, f_program_ending: false, f_missing_cardio: false,
-    f_missed_workouts: false, f_inactive: false,
+  const payment = result.paymentState;
+  const row: DirectoryRow = {
+    ...r,
+    service_label: label,
+    service_kind: result.nutritionOnly ? "nutrition" : undefined,
+    program_expected: result.program,
+    handling: assignments,
+    f_needs_setup: r.f_needs_setup && !r.last_login_at && !["Account Created", "Active"].includes(r.account_status ?? ""),
+    f_missing_program: result.program && r.f_missing_program,
+    f_program_ending: result.program && r.f_program_ending,
+    f_missed_workouts: result.program && r.f_missed_workouts,
+    f_inactive: result.program && r.f_inactive,
+    f_missing_nutrition: result.nutrition && r.f_missing_nutrition,
+    f_missing_cardio: result.cardio && r.f_missing_cardio,
+    f_needs_review: result.reviews && r.f_needs_review,
+    f_no_contract: result.contract && r.f_no_contract,
+    coaching_agreement_status: result.contract ? r.coaching_agreement_status : null,
+    payment_state: payment,
+    f_payment_issue: payment === "past_due",
+    f_no_payment: payment === "not_set_up",
+    f_payment_pending: payment === "pending",
   };
+
+  const actions = [
+    [row.f_payment_issue, "payment", "Resolve Payment"],
+    [row.f_needs_setup, "setup", "Open Client"],
+    [row.f_needs_review, "review", "Review Check-In"],
+    [row.f_no_payment, "payment", "Set Up Payment"],
+    [row.f_no_contract, "open", "Open Client"],
+    [row.f_missing_program, "assign", "Assign Program"],
+    [row.f_program_ending, "next_phase", "Build Next Phase"],
+    [row.f_missing_nutrition || row.f_missing_cardio, row.f_missing_nutrition ? "nutrition" : "cardio",
+      row.f_missing_nutrition ? "Update Nutrition" : "Update Cardio"],
+  ] as const;
+  const index = actions.findIndex(([needed]) => needed);
+  row.priority = index < 0 ? 10 : index + 1;
+  const action = actions[index];
+  row.next_action = action ? { kind: action[1], label: action[2] } : { kind: "open", label: "Open Client" };
+  return row;
 }
 
-/** The existing directory RPC's flags, reconstructed from its row payload
- * only when specialty enrollments require correcting training-only flags. */
 export function rowDirectoryFlags(r: DirectoryRow): DirectoryFilterKey[] {
   const activated = r.account_status === "Account Created" || r.account_status === "Active" || !!r.last_login_at;
   const matches: Record<DirectoryFilterKey, boolean> = {
@@ -45,23 +75,61 @@ export function rowDirectoryFlags(r: DirectoryRow): DirectoryFilterKey[] {
   return DIRECTORY_FILTER_KEYS.filter((k) => matches[k]);
 }
 
+export type HandlingView = HandlingStatus | "active";
+
+export function belongsInHandling(r: DirectoryRow, view: HandlingView): boolean {
+  return !!r.handling?.some((h) => view === "active" ? h.active : h.status === view);
+}
+
+export function sortDirectory(rows: DirectoryRow[], sort: string) {
+  const name = (r: DirectoryRow) => r.full_name ?? "";
+  const activity = (r: DirectoryRow) => r.last_active_at ?? r.last_login_at ?? r.updated_at ?? "";
+  const bySort = (a: DirectoryRow, b: DirectoryRow) => {
+    switch (sort) {
+      case "attention": return a.priority - b.priority;
+      case "recent": return b.created_at.localeCompare(a.created_at);
+      case "ending": return (a.block_end ?? "9999").localeCompare(b.block_end ?? "9999");
+      case "activity": return Date.parse(activity(b)) - Date.parse(activity(a));
+      default: return 0;
+    }
+  };
+  return rows.sort((a, b) => bySort(a, b) || name(a).localeCompare(name(b)) || a.id.localeCompare(b.id));
+}
+
 export function organizeDirectoryServices(
   rows: readonly DirectoryRow[],
-  nutritionIds: ReadonlySet<string>,
-  options: { flags: DirectoryFilterKey[]; match: "any" | "all"; sort: string; separateNutrition: boolean; page: number; size: number },
+  classifications: ReadonlyMap<string, DirectoryServiceClassification>,
+  options: {
+    service: ServiceFilter; flags: DirectoryFilterKey[]; match: "any" | "all"; sort: string;
+    separateNutrition: boolean; handlingView: HandlingView; page: number; size: number; mainIds: ReadonlySet<string>;
+  },
 ) {
-  const enriched = rows.map((r) => nutritionIds.has(r.id) ? nutritionDirectoryRow(r) : r);
   const counts = emptyCounts();
-  counts.all = enriched.length;
-  const matching = enriched.filter((r) => {
-    const flags = rowDirectoryFlags(r);
-    for (const flag of flags) counts[flag]++;
-    return options.flags.length === 0 ||
-      (options.match === "all" ? options.flags.every((f) => flags.includes(f)) : options.flags.some((f) => flags.includes(f)));
-  });
-  if (options.sort === "attention") matching.sort((a,b) => a.priority - b.priority || (a.full_name ?? "").localeCompare(b.full_name ?? ""));
+  const matching: DirectoryRow[] = [];
+  const handlingRows: DirectoryRow[] = [];
+  const unique = new Map(rows.map((r) => [r.id, r]));
+  for (const r of unique.values()) {
+    const classification = classifications.get(r.id);
+    const org = classification?.organization;
+    if (options.service !== "all" && (options.service === "free" ? !org?.free : !org?.services.includes(options.service))) continue;
+    const row = classification ? applyDirectoryServices(r, classification) : r;
+    const inHandling = belongsInHandling(row, options.handlingView);
+    const inRoster = options.mainIds.has(r.id) || options.service !== "all" || inHandling;
+    const flags = rowDirectoryFlags(row);
+    if (inRoster) {
+      counts.all++;
+      for (const flag of flags) counts[flag]++;
+    }
+    if (options.flags.length && !(options.match === "all"
+      ? options.flags.every((f) => flags.includes(f))
+      : options.flags.some((f) => flags.includes(f)))) continue;
+    if (row.handling?.length) handlingRows.push(row);
+    if (inRoster && (!options.separateNutrition || !inHandling)) matching.push(row);
+  }
+
+  sortDirectory(matching, options.sort);
   const nutritionRows = options.separateNutrition ? matching.filter((r) => r.service_kind === "nutrition") : [];
   const main = options.separateNutrition ? matching.filter((r) => r.service_kind !== "nutrition") : matching;
   const offset = (options.page - 1) * options.size;
-  return { rows: main.slice(offset, offset + options.size), total: main.length, counts, nutritionRows };
+  return { rows: main.slice(offset, offset + options.size), total: main.length, counts, nutritionRows, handlingRows };
 }

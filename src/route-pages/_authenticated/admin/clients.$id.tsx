@@ -24,6 +24,7 @@ import { Badge } from "@/components/ui/badge";
 import { ExternalLink, Save, Trash2, Mail, Archive, KeyRound, Copy, CheckCircle2, AlertCircle, BellRing, Tag, Dumbbell, MessageSquare, Link2, MoreHorizontal, Phone, Calendar, ChevronDown } from "lucide-react";
 import { adminClientAgreementDetail, adminRequestAgreement } from "@/lib/coaching-agreement.functions";
 import { ADMIN_AGREEMENT_QUERY_ROOT, SendAgreementDialog } from "@/components/coaching-agreement/admin-agreement-parts";
+import { ManageServicesDialog } from "@/components/clients/manage-services-dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ClientScheduleSheet } from "@/components/messages/booking-invite";
 import { PtSessionDialog } from "@/components/pt-session-dialog";
@@ -303,6 +304,7 @@ export function ClientProfileWorkspace({
   // the access record is the admin's alone (the database refuses anyone else too)
   const { role: loginRole, viewOnly } = useAuth();
   const isAdminLogin = loginRole === "admin";
+  const [manageServicesOpen, setManageServicesOpen] = useState(false);
   const readMember = useServerFn(getClientMemberLinkFn);
   const memberLink = useQuery({ queryKey: ["client-member-link", id], enabled: isAdminLogin && !!data?.user_id, queryFn: () => readMember({ data: { clientId: id } }) });
 
@@ -591,6 +593,9 @@ export function ClientProfileWorkspace({
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuLabel>Scheduling & Offers</DropdownMenuLabel>
+        {(isAdminLogin || loginRole === "coach") && (
+          <DropdownMenuItem onSelect={() => setManageServicesOpen(true)}>Manage Services</DropdownMenuItem>
+        )}
         {isAdminLogin && !viewOnly && (
           <DropdownMenuItem onSelect={() => setTab("purchases")} data-header-manage-plan>
             <Tag className="mr-2 h-4 w-4" />Manage plan &amp; billing
@@ -631,6 +636,7 @@ export function ClientProfileWorkspace({
   );
   const accessLog = (
     <>
+      {manageServicesOpen && <ManageServicesDialog clientId={id} name={form.full_name} onClose={() => setManageServicesOpen(false)} />}
       {isAdminLogin && <PovAccessLogDialog clientId={id} name={form.full_name} open={accessLogOpen} onOpenChange={setAccessLogOpen} />}
       {activityMounted && (
         <Suspense fallback={null}>

@@ -16,6 +16,9 @@ import { useAuth } from "@/lib/auth";
 import { listClientsDirectoryFn } from "@/lib/clients-directory.functions";
 import type { DirectoryRow } from "@/lib/clients-directory.functions";
 import { filtersFromSearch, matchFromSearch, type DirectoryFilterKey } from "@/lib/clients-directory-filters";
+import { SERVICE_FILTERS, type ServiceFilter } from "@/lib/client-service-organization";
+import { belongsInHandling, type HandlingView } from "@/lib/clients-directory-services";
+import { HANDLING_STATUSES } from "@/lib/competition/handling";
 import { STATUS_META } from "@/components/clients/clients-status";
 import { ClientToolbar } from "@/components/clients/client-toolbar";
 import { RecentlyDeletedRow } from "@/components/account/recently-deleted";
@@ -38,6 +41,8 @@ const WorkoutQuickView = lazyWithRetry(() => import("@/components/clients/workou
 
 const searchSchema = z.object({
   search:        fallback(z.string(),                                                       "").default(""),
+  service: fallback(z.enum(SERVICE_FILTERS).optional(), undefined),
+  handlingView: fallback(z.enum(["active", ...HANDLING_STATUSES]).optional(), undefined),
   // Older single-filter spelling; still read so a bookmarked link works. The filters now live in `flags`.
   status:        fallback(z.enum(["all","needs_setup","needs_review","program_ending","payment_issues","no_payment","new_clients","missed_workouts","inactive"]), "all").default("all"),
   // Comma-separated filter keys, e.g. "no_contract,no_nutrition".
@@ -79,12 +84,38 @@ function AdminRouteSkeleton() {
 function ClientsDirectoryPage() {
   const search = Route.useSearch();
   const navigate = useNavigate({ from: "/admin/clients/" });
-  const { role, viewOnly } = useAuth();
+  const { role, viewOnly, user } = useAuth();
   const isAdmin = role === "admin";
   // Admins switch between every kind of account here; coaches see their clients.
   const kind: AccountKind = isAdmin ? search.kind ?? "clients" : "clients";
   // The directory's own key: the account kind and the starred view aren't its filters.
   const { kind: _kind, starred: _starred, ...clientSearch } = search;
+  const service = search.service ?? "all";
+  const handlingView = search.handlingView ?? "active";
+  const preferenceKey = user ? `jf:client-directory-service:${user.id}` : null;
+  const seenPreference = useRef<string | null>(null);
+  useEffect(() => {
+    if (!preferenceKey || seenPreference.current === preferenceKey) return;
+    seenPreference.current = preferenceKey;
+    if (search.service) return;
+    try {
+      const stored = window.localStorage.getItem(preferenceKey) as ServiceFilter | null;
+      if (stored && stored !== "all" && SERVICE_FILTERS.includes(stored)) {
+        void navigate({ search: (prev) => ({ ...prev, service: stored, page: 1 }), replace: true, resetScroll: false });
+      }
+    } catch { /* Optional preference. */ }
+  }, [navigate, preferenceKey, search.service]);
+  const rememberService = (value: ServiceFilter) => {
+    if (preferenceKey) {
+      try { window.localStorage.setItem(preferenceKey, value); } catch { /* Optional preference. */ }
+    }
+  };
+  const changeHandlingView = (value: HandlingView) =>
+    navigate({ search: (prev) => ({ ...prev, handlingView: value === "active" ? undefined : value, page: 1 }), resetScroll: false });
+  const clearFilters = () => {
+    rememberService("all");
+    return navigate({ search: (prev: any) => ({ lifecycle: prev.lifecycle }), resetScroll: false });
+  };
   const starredMode: StarredMode | null = kind === "clients" ? starredModeFromSearch(search.starred) : null;
   const stars = useClientStars();
   const teamFn = useServerFn(listTeam);
@@ -120,6 +151,8 @@ function ClientsDirectoryPage() {
     coachId: search.coachId ?? null,
     sort: search.sort,
     lifecycle,
+    service,
+    handlingView,
     separateNutrition: !starredMode,
   };
   const paged = useQuery({
@@ -134,7 +167,15 @@ function ClientsDirectoryPage() {
   const whole = useQuery({
     queryKey: ["clients-directory", "whole", wholeKey],
     enabled: !!starredMode,
-    queryFn: () => readWholeDirectory((page, size) => listFn({ data: { ...listInput, page, size } })),
+    queryFn: async () => {
+      let handlingRows: DirectoryRow[] = [];
+      const whole = await readWholeDirectory(async (page, size) => {
+        const result = await listFn({ data: { ...listInput, page, size } });
+        if (page === 1) handlingRows = result.handlingRows ?? [];
+        return result;
+      });
+      return { ...whole, handlingRows };
+    },
     placeholderData: (prev) => prev,
     staleTime: 10_000,
   });
@@ -142,8 +183,10 @@ function ClientsDirectoryPage() {
     if (!starredMode) return paged.data;
     if (!whole.data) return undefined;
     const arranged = arrangeStarred(whole.data.rows, stars.ids, starredMode);
-    return { rows: pageOf(arranged, search.page, search.size), total: arranged.length, counts: whole.data.counts, nutritionRows: [] as DirectoryRow[] };
-  }, [starredMode, paged.data, whole.data, stars.ids, search.page, search.size]);
+    const handlingRows = starredMode === "only" ? whole.data.handlingRows.filter((r) => stars.ids.has(r.id)) : whole.data.handlingRows;
+    const main = arranged.filter((r) => !belongsInHandling(r, handlingView));
+    return { rows: pageOf(main, search.page, search.size), total: main.length, counts: whole.data.counts, nutritionRows: [] as DirectoryRow[], handlingRows };
+  }, [starredMode, paged.data, whole.data, stars.ids, search.page, search.size, handlingView]);
   const active = starredMode ? whole : paged;
   const { isFetching, isError, refetch } = active;
 
@@ -225,7 +268,9 @@ function ClientsDirectoryPage() {
   const total = data?.total ?? 0;
   const rows = data?.rows ?? [];
   const nutritionRows = data?.nutritionRows ?? [];
-  const visibleTotal = total + nutritionRows.length;
+  const handlingRows = data?.handlingRows ?? [];
+  const handlingCount = handlingRows.filter((r) => belongsInHandling(r, handlingView)).length;
+  const visibleTotal = total + nutritionRows.length + handlingCount;
   // A row names the client's coach only when there's more than one coach to tell apart.
   const showCoach = isAdmin && (coaches as unknown[]).length > 1;
 
@@ -235,7 +280,8 @@ function ClientsDirectoryPage() {
     search.search ||
     flags.length > 0 ||
     search.coachingType !== "all" ||
-    search.coachId
+    search.coachId ||
+    service !== "all"
   );
   const hasActiveFilters = hasOtherFilters || starredMode === "only";
   // With chips picked, the line under them says how many show.
@@ -320,6 +366,9 @@ function ClientsDirectoryPage() {
           starredCount={stars.canStar || stars.list.length ? stars.list.length : null}
           search={search.search}
           coachingType={search.coachingType}
+          service={service}
+          onServicePreference={rememberService}
+          onClear={clearFilters}
           coachId={(search.coachId as string | undefined) ?? null}
           coaches={coaches as { id: string; full_name: string | null }[]}
           sort={search.sort}
@@ -348,7 +397,7 @@ function ClientsDirectoryPage() {
           </div>
         )}
         {/* Handling stays on the same page but is no longer hidden under pagination. */}
-        <HandlingDirectory search={search.search} lifecycle={lifecycle} renderClientRow={renderClientRow} starredOnly={starredMode === "only" ? stars.ids : undefined} />
+        <HandlingDirectory search={search.search} rows={handlingRows} filter={handlingView} onFilter={changeHandlingView} renderClientRow={renderClientRow} />
         {nutritionRows.length > 0 && (
           <section className="rounded-2xl border border-border bg-card" data-nutrition-directory>
             <button type="button" aria-expanded={nutritionOpen || !!search.search} onClick={() => {
@@ -375,7 +424,7 @@ function ClientsDirectoryPage() {
           <ul className="space-y-2">
             {Array.from({ length: 6 }).map((_, i) => <ClientRowSkeleton key={i} />)}
           </ul>
-        ) : rows.length === 0 && nutritionRows.length > 0 ? null : rows.length === 0 ? (
+        ) : rows.length === 0 && (nutritionRows.length > 0 || handlingCount > 0) ? null : rows.length === 0 ? (
           <EmptyState
             starred={starredMode === "only"}
             hasFilters={starredMode === "only" ? hasOtherFilters : hasActiveFilters}
@@ -383,7 +432,7 @@ function ClientsDirectoryPage() {
             match={match}
             lifecycle={lifecycle}
             // Back to the default view, but stay on the same tab (Active / Archived / Deactivated).
-            onClear={() => navigate({ search: (prev: any) => ({ lifecycle: prev.lifecycle }), resetScroll: false })}
+            onClear={clearFilters}
           />
         ) : (
           <ul className="space-y-2">

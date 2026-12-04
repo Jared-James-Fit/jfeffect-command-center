@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
-import { ClipboardCheck, CreditCard, MessageSquare, Plus, ShoppingCart } from "lucide-react";
+import { ClipboardCheck, CreditCard, ListChecks, MessageSquare, Plus, ShoppingCart } from "lucide-react";
 import { ClientNameLink } from "./client-name-link";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -24,11 +24,12 @@ export function AccountMessageMenuItem({ clientId, userId }: { clientId?: string
 }
 
 export function ClientMoreMenu({
-  r, trigger, onAssignProgram, showMessage = true, showBilling = false, extraItems,
+  r, trigger, onAssignProgram, onManageServices, showMessage = true, showBilling = false, extraItems,
 }: {
   r: DirectoryRow;
   trigger: ReactNode;
   onAssignProgram: () => void;
+  onManageServices?: () => void;
   showMessage?: boolean;
   showBilling?: boolean;
   extraItems?: ReactNode;
@@ -53,6 +54,9 @@ export function ClientMoreMenu({
         <DropdownMenuContent align="end" className="w-64">
           <DropdownMenuLabel className="truncate text-xs">{r.full_name}</DropdownMenuLabel>
           {showMessage && <AccountMessageMenuItem clientId={r.id} />}
+          {onManageServices && <DropdownMenuItem onSelect={onManageServices}>
+            <ListChecks className="h-4 w-4" /> Manage Services
+          </DropdownMenuItem>}
           {showBilling && <DropdownMenuItem asChild data-menu-manage-plan>
             <ClientNameLink clientId={r.id} tab="billing"><CreditCard className="h-4 w-4" /> Manage plan &amp; billing</ClientNameLink>
           </DropdownMenuItem>}
@@ -61,7 +65,7 @@ export function ClientMoreMenu({
               <ClipboardCheck className="h-4 w-4" /> Mark check-in reviewed
             </DropdownMenuItem>
           )}
-          {r.service_kind !== "nutrition" && needsNextBlock && (
+          {r.service_kind !== "nutrition" && r.program_expected !== false && needsNextBlock && (
             <DropdownMenuItem onSelect={onAssignProgram}>
               <Plus className="h-4 w-4" /> Assign Next Block
             </DropdownMenuItem>

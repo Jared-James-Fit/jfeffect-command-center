@@ -14,6 +14,7 @@ import { StatusTip } from "./status-tip";
 import { adminRemindAgreement } from "@/lib/coaching-agreement.functions";
 import type { DirectoryRow } from "@/lib/clients-directory.functions";
 import { format, parseISO, differenceInDays } from "date-fns";
+import { ManageServicesDialog } from "./manage-services-dialog";
 import { ClientMoreMenu } from "./quick-actions";
 import { ClientQuickSheet, type QuickPanelKind } from "./client-quick-sheet";
 import { AssignProgramDialog } from "./assign-program-dialog";
@@ -192,6 +193,8 @@ export function ClientRow({
   const pov = useEnterClientPov();
   const canView = pov.canPov && (memberAccount?.canView ?? true);
   const readOnly = !!memberAccount?.readOnly;
+  const canOpenServices = !readOnly && (isAdmin || role === "coach");
+  const [servicesOpen, setServicesOpen] = useState(false);
   const enterPov = () => pov.enter(r.id, { fallbackName: r.full_name });
   // The workout quick view (a drawer over the list), or without one client view straight onto
   // today's workout as the client sees it. Only with a program to open.
@@ -223,7 +226,11 @@ export function ClientRow({
             </ClientNameLink>
             {memberAccount?.nameAdornment}
           </div>
-          {meta && <div className="truncate text-xs text-muted-foreground" data-row-meta data-member-meta={memberAccount ? "" : undefined}>{meta}</div>}
+          {meta && (canOpenServices ? (
+            <button type="button" className="block max-w-full truncate rounded-sm text-left text-xs text-muted-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+              aria-label={`Manage Services for ${who}. ${meta}`} aria-haspopup="dialog" onClick={() => setServicesOpen(true)}
+              data-row-meta data-member-meta={memberAccount ? "" : undefined}>{meta}</button>
+          ) : <div className="truncate text-xs text-muted-foreground" data-row-meta data-member-meta={memberAccount ? "" : undefined}>{meta}</div>)}
         </div>
         {onToggleStar ? (
           <button
@@ -301,6 +308,7 @@ export function ClientRow({
         {!readOnly && <ClientMoreMenu
           r={r}
           onAssignProgram={openAssign}
+          onManageServices={canOpenServices ? () => setServicesOpen(true) : undefined}
           showMessage={!viewOnly && (memberAccount?.canMessage ?? !["Archived", "Deactivated", "Deleted"].includes(r.client_status ?? ""))}
           showBilling={isAdmin && !viewOnly}
           extraItems={memberAccount?.menuItems}
@@ -312,6 +320,7 @@ export function ClientRow({
         />}
       </div>
 
+      {servicesOpen && <ManageServicesDialog clientId={r.id} name={r.full_name} onClose={() => setServicesOpen(false)} />}
       {!readOnly && <><ClientQuickSheet kind={sheet} clientId={r.id} clientName={r.full_name} onClose={() => setSheet(null)} />
       <AssignProgramDialog open={assignOpen} onOpenChange={setAssignOpen} clientId={r.id} clientName={r.full_name} />
       </>}
@@ -402,7 +411,7 @@ function ProgramSummary({ r, onSchedule, onAssign, readOnly = false }: { r: Dire
           {(range || end) && (
             <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
               <span className="min-w-0 truncate">{range}</span>
-              {end?.needsNext && !readOnly ? (
+              {end?.needsNext && !readOnly && r.program_expected !== false ? (
                 // Ending (or ended) with nothing after it: said where the dates are, with the fix one tap away.
                 <button
                   type="button"

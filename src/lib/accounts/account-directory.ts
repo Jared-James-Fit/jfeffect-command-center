@@ -192,7 +192,7 @@ export function listMembers(rows: AccountRow[], o: ListOptions): AccountRow[] {
 }
 
 /** "Free", "Premium", "Member (complimentary)", "No plan yet": the plan in the row's words. */
-export function planWords(r: AccountRow): string {
+export function planWords(r: Partial<Pick<AccountRow, "account_class" | "plan_label">>): string {
   if (r.account_class === "virtual") return "Virtual · Free";
   return r.plan_label || "Free";
 }

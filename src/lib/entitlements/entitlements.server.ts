@@ -23,7 +23,7 @@ import {
 
 type Db = any;
 
-const SALE_COLUMNS =
+export const SALE_COLUMNS =
   "id, offer_name, offer_type, payment_status, service_status, stripe_subscription_id, stripe_subscription_status, cancel_at_period_end, next_billing_date, term_start_date, term_end_date, package_expiry_date, sessions_purchased, sessions_completed, sessions_missed, amount_paid_cents, amount_outstanding_cents, payment_link_expires_at, archived_at, last_payment_update_at, updated_at";
 
 export function winnipegToday(tz = "America/Winnipeg"): string {
