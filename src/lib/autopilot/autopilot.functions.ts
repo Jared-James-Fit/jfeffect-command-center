@@ -51,6 +51,7 @@ export type BoardRow = {
   version: number;
   protections: Array<{ reason: string; domain: string; text: string }>;
   missing: string[];
+  repeatedMiss?: boolean;
   domains: Record<Domain, Pick<StoredDomain, "change" | "summary" | "before" | "after" | "draft" | "draftError" | "published" | "rolledBack"> & { routing: StoredDomain["routing"] }>;
   outcome: { verdict: string; text: string } | null;
   cost: { calls: number; input_tokens: number; output_tokens: number; usd?: number };
@@ -75,7 +76,7 @@ export const getAutopilotBoardFn = createServerFn({ method: "GET" })
     // the caller's own login: RLS decides whose rows come back
     const { data, error } = await sb
       .from("autopilot_decisions")
-      .select("id, client_id, category, bucket, status, headline, rationale, expected_outcome, reassess_on, shadow, created_at, trigger, version, protected, missing, domains, outcome, cost")
+      .select("id, client_id, category, bucket, status, headline, rationale, expected_outcome, reassess_on, shadow, created_at, trigger, version, protected, missing, domains, outcome, cost, settings")
       .gte("created_at", since)
       .neq("status", "superseded")
       .order("created_at", { ascending: false })
@@ -116,6 +117,7 @@ export const getAutopilotBoardFn = createServerFn({ method: "GET" })
         version: r.version,
         protections: r.protected ?? [],
         missing: r.missing ?? [],
+        repeatedMiss: r.settings?.repeated_miss === true,
         domains: r.domains,
         outcome: r.outcome ? { verdict: r.outcome.verdict, text: r.outcome.text } : null,
         cost: r.cost ?? { calls: 0, input_tokens: 0, output_tokens: 0 },

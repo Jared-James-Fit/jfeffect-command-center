@@ -8,6 +8,7 @@ export type CoachDigestCounts = {
   /** Today's sessions and calls, already said as one line ("2 sessions · 1 call, first at 7:00 AM (Sam)"). */
   today?: string | null;
   checkInsToReview: number;
+  repeatedMisses?: number;
   programsEnding: number;
   onboardingIncomplete: number;
   failedPayments: number;
@@ -26,6 +27,7 @@ export function coachDigestLines(c: CoachDigestCounts): string[] {
     c.failedPayments > 0 ? `${n(c.failedPayments, "failed payment")}` : null,
     c.unansweredMessages > 0 ? `${n(c.unansweredMessages, "client")} waiting on a reply` : null,
     c.checkInsToReview > 0 ? `${n(c.checkInsToReview, "check-in")} to review` : null,
+    c.repeatedMisses ? `${n(c.repeatedMisses, "client")} missing two check-ins` : null,
     c.onboardingIncomplete > 0 ? `${n(c.onboardingIncomplete, "new client")} still onboarding` : null,
     c.programsEnding > 0 ? `${n(c.programsEnding, "program")} ending this week` : null,
     c.nutritionDue > 0 ? `${n(c.nutritionDue, "nutrition update")} due` : null,
@@ -39,6 +41,7 @@ export function coachDigestUrl(c: CoachDigestCounts): string {
   if (c.failedPayments > 0) return "/admin/plans";
   if (c.unansweredMessages > 0) return "/admin/messages";
   if (c.checkInsToReview > 0) return "/admin/check-in-reviews";
+  if (c.repeatedMisses) return "/admin?layer=autopilot";
   if (c.onboardingIncomplete > 0 || c.programsEnding > 0) return "/admin/clients?sort=attention";
   if (c.nutritionDue > 0 || c.nutritionPlansToApply > 0) return "/admin/nutrition-targets";
   if (c.liftVideos > 0) return "/admin/lift-videos";

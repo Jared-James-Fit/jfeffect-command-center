@@ -98,7 +98,7 @@ export function addPlanSteps<T extends { key: string }>(base: T[], plan: Checkin
   const has = (k: CheckinExtra) => plan.extras.some((e) => e.key === k);
   const out: Array<T | PlanStep> = [];
   for (const q of base) {
-    if (q.key === "win") {
+    if (q.key === "win" || q.key === "weekly_note") {
       if (has("bodyweight"))
         out.push({ key: "bodyweight_logged", type: "action", action: "weight", prompt: "Log this morning's weight", helper: "Nothing logged this week yet. It goes straight to your log, so you're never asked twice.", optional: true });
       if (has("photos"))

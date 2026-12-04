@@ -49,6 +49,7 @@ export type AssessInput = {
   trigger: "checkin" | "scheduled" | "manual";
   /** The weekly check-in this assessment answers (null: the week went without one). */
   checkinId: string | null;
+  recovery?: "Struggling" | "Normal" | "Great" | null;
   direction: "lose" | "gain" | "maintain";
   wm: WmRecommendation | null;
   /** The cardio plan the weight-management step would set (with the step). */
@@ -272,6 +273,12 @@ export function assessClient(x: AssessInput): AutopilotAssessment {
   const evidence: EvidenceItem[] = [];
 
   if (!x.checkinId) missing.push("No weekly check-in this week");
+  if (!x.recovery) {
+    if (!x.checkinId || x.recovery === null) missing.push("Current recovery is unknown");
+  } else {
+    evidence.push({ domain: "overall", text: `Recovery reported: ${x.recovery.toLowerCase()}`, source: "reported" });
+    if (x.recovery === "Struggling") protections.push({ reason: "recovery", domain: "training", text: "Review the client's reported recovery before changing training." });
+  }
   if (x.pain.level !== "none" && x.pain.text) evidence.push({ domain: "overall", text: x.pain.text, source: "reported" });
 
   const { d: training, extend } = trainingDecision(x, protections, missing, evidence);

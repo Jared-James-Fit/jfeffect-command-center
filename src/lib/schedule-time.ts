@@ -37,9 +37,14 @@ function safeTz(tz: string | null | undefined): string {
 
 type Parts = { year: number; month: number; day: number; hour: number; minute: number; second: number };
 
+const MANITOBA_ZONES = new Set(["America/Winnipeg", "America/Rainy_River", "Canada/Central"]);
+const MANITOBA_FIXED_FROM = Date.parse("2026-11-01T07:00:00Z");
+
 function partsIn(tz: string, at: Date): Parts {
+  const zone = safeTz(tz);
+  const fixedManitoba = MANITOBA_ZONES.has(zone) && at.getTime() >= MANITOBA_FIXED_FROM;
   const fmt = new Intl.DateTimeFormat("en-US", {
-    timeZone: safeTz(tz),
+    timeZone: fixedManitoba ? "Etc/GMT+5" : zone,
     hourCycle: "h23",
     year: "numeric",
     month: "2-digit",

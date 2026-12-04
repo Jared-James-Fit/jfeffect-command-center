@@ -14,11 +14,17 @@
  * rule for its label.
  */
 
-export const BI_EVENT_NAMES = ["web_vital", "js_error", "request_failed", "page_not_found", "workout_recap"] as const;
+export const BI_EVENT_NAMES = ["web_vital", "js_error", "request_failed", "page_not_found", "workout_recap", "weekly_checkin"] as const;
 export type BiEventName = (typeof BI_EVENT_NAMES)[number];
 
 export const RECAP_EVENTS = ["completed", "slide_exit", "replay", "rankings_open", "opportunity_completed", "crew_shared"] as const;
 export type RecapEvent = (typeof RECAP_EVENTS)[number];
+
+export const CHECKIN_EVENTS = ["recap_open", "start", "abandon", "submitted", "draft_recovered", "reviewed", "response_sent"] as const;
+export type CheckinEvent = (typeof CHECKIN_EVENTS)[number];
+export const CHECKIN_ENTRIES = ["messenger", "home", "league", "workout"] as const;
+export type CheckinEntry = (typeof CHECKIN_ENTRIES)[number];
+const CHECKIN_HOOKS = ["competition", "training", "training_growth", "weekly"] as const;
 
 export const VITALS = ["LCP", "INP", "CLS", "FCP", "TTFB"] as const;
 export type Vital = (typeof VITALS)[number];
@@ -142,6 +148,14 @@ export function cleanEvent(raw: unknown): BiEvent | null {
       if (!(RECAP_EVENTS as readonly string[]).includes(action)) return null;
       label = action;
       if (action === "slide_exit" && Number.isInteger(num) && num > 0 && num < 20) value = num;
+      break;
+    }
+    case "weekly_checkin": {
+      const [action, entry, hook = "weekly", ...rest] = String(r.label ?? "").split(":");
+      if (rest.length || !CHECKIN_EVENTS.some((event) => event === action) ||
+        !CHECKIN_ENTRIES.some((source) => source === entry) || !CHECKIN_HOOKS.some((kind) => kind === hook)) return null;
+      label = `${action}:${entry}:${hook}`;
+      if (action === "submitted" && Number.isFinite(num) && num > 0 && num <= 900_000) value = Math.round(num);
       break;
     }
     case "page_not_found":

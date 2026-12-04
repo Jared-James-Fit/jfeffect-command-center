@@ -9,7 +9,7 @@
  * FCP and TTFB come from the first paint and the navigation entry. Readings in a background tab are
  * thrown away (a hidden page's timings mean nothing).
  */
-import { cleanArea, cleanErrorLabel, cleanEvent, type BiEvent, type FailureKind, type RecapEvent, type Vital } from "@/lib/bi/events";
+import { cleanArea, cleanErrorLabel, cleanEvent, type BiEvent, type CheckinEntry, type CheckinEvent, type FailureKind, type RecapEvent, type Vital } from "@/lib/bi/events";
 import { featureOf, normalizePath } from "./pulse-rules";
 
 const MAX_BUFFER = 60;
@@ -63,6 +63,10 @@ export function recordRequestFailure(area: unknown, kind: FailureKind): void {
 
 export function recordWorkoutRecap(action: RecapEvent, slide?: number): void {
   push({ name: "workout_recap", label: action, value: slide });
+}
+
+export function recordWeeklyCheckin(action: CheckinEvent, entry: CheckinEntry, hook = "weekly", duration?: number) {
+  push({ name: "weekly_checkin", label: `${action}:${entry}:${hook}`, value: duration });
 }
 
 export function recordNotFound(): void {

@@ -36,6 +36,8 @@ import {
 import { BUCKETS, BUCKET_LABEL, CATEGORY_LABEL, DOMAINS, DOMAIN_WORD, MODE_LABEL, type Bucket, type Domain, type Mode } from "@/lib/autopilot/types";
 import { OUTCOME_LABEL } from "@/lib/autopilot/outcome";
 import { cn } from "@/lib/utils";
+import { internalCheckinReply } from "@/lib/autopilot/internal-reply";
+import { queueComposerInsert } from "@/lib/composer-insert";
 
 export const AUTOPILOT_LAYER = "autopilot" as const;
 const BOARD_KEY = ["autopilot", "board"] as const;
@@ -268,6 +270,12 @@ function DecisionRow({
         {r.cost.calls ? ` · ${r.cost.calls} call${r.cost.calls === 1 ? "" : "s"}` : ""}
       </p>
       <div className="flex flex-wrap gap-1.5">
+        {r.repeatedMiss && <Button size="sm" variant="outline" className="h-9" asChild>
+          <Link to="/admin/messages" search={{ client: r.clientId } as never}
+            onClick={() => queueComposerInsert(r.clientId, internalCheckinReply({ answers: {}, missed: { firstName: r.name.split(" ")[0] } }))}>
+            <MessageCircle className="mr-1 h-4 w-4" /> Draft outreach
+          </Link>
+        </Button>}
         {open && changed.some((d) => r.domains[d].draft && !r.domains[d].published) && (
           <Button size="sm" className="h-9" disabled={busy} onClick={() => onAct("approve")}>
             <Check className="mr-1 h-4 w-4" /> Approve

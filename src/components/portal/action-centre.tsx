@@ -1,15 +1,19 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { CheckCircle2, ChevronDown, ChevronRight, ChevronUp, ClipboardCheck, Camera, Scale, Dumbbell, Ruler, FileText } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useServerFn } from "@tanstack/react-start";
 import { cn } from "@/lib/utils";
-import { listActionCentre, type ActionCentreItem } from "@/lib/action-centre.functions";
+import type { ActionCentreItem } from "@/lib/action-centre.functions";
+import { useActionCentre } from "@/lib/action-centre.queries";
 import { ActionTaskSheet } from "./action-task-sheet";
 import { supabase } from "@/integrations/supabase/client";
 import { ClientFormSheet } from "@/components/forms/client-form-sheet";
 import { isExternalForm, useExternalFormOpener } from "@/lib/external-form-open";
+import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { listFormsForClient, pickWeeklyCheckInForm } from "@/lib/native-forms";
+
+const YourWeek = lazyWithRetry(() => import("@/components/messages/messenger-checkin-card").then((m) => ({ default: m.CheckinWizard })));
+const WeekHook = lazyWithRetry(() => import("@/components/messages/messenger-checkin-card").then((m) => ({ default: m.YourWeekHook })));
 
 export type ActionTone = "warning" | "primary" | "success";
 
@@ -138,8 +142,8 @@ function occurrenceToItem(
     key: `occ-${occ.id}`,
     icon: TASK_ICONS[occ.task_type] ?? ClipboardCheck,
     tone: isForm ? "primary" : toneFromChip(occ.chip.tone),
-    title: TASK_LABELS[occ.task_type] ?? occ.title,
-    message: occ.subtitle ?? undefined,
+    title: occ.messenger_checkin_id ? "Your Week" : TASK_LABELS[occ.task_type] ?? occ.title,
+    message: occ.messenger_checkin_id ? undefined : occ.subtitle ?? undefined,
     chip,
     occurrence: occ,
   };
@@ -189,14 +193,9 @@ export function ActionCentre({ items, clientId }: { items: ActionItem[]; clientI
   const [justCompleted, setJustCompleted] = useState<string | null>(null);
   const navigate = useNavigate();
 
-  const list = useServerFn(listActionCentre);
-  const { data: occurrences = [] } = useQuery({
-    queryKey: ["action-centre", clientId],
-    enabled: !!clientId,
-    staleTime: 30_000,
-    queryFn: () => list({ data: { clientId: clientId! } }),
-  });
+  const { data: occurrences = [] } = useActionCentre(clientId);
 
+  const [week, setWeek] = useState<{ id: string; clientId: string } | null>(null);
   const [formSheet, setFormSheet] = useState<{ id: string; title: string } | null>(null);
   const { openExternalForm, fallbackDialog } = useExternalFormOpener();
 
@@ -224,6 +223,10 @@ export function ActionCentre({ items, clientId }: { items: ActionItem[]; clientI
   });
 
   const openForm = (occ: ActionCentreItem) => {
+    if (occ.messenger_checkin_id) {
+      setWeek({ id: occ.messenger_checkin_id, clientId: occ.client_id });
+      return;
+    }
     const metaId = (occ.metadata as any)?.form_id as string | undefined;
     const label = TASK_LABELS[occ.task_type] ?? occ.title;
     let id = metaId ?? null;
@@ -361,6 +364,10 @@ export function ActionCentre({ items, clientId }: { items: ActionItem[]; clientI
       {/* Coach Feedback lives on the Check-Ins / Progress surfaces — removing
           the duplicate card here keeps Home compact. */}
 
+      {week && <Suspense fallback={null}>
+        <YourWeek open entry="home" submissionId={week.id} taskType="weekly_checkin" clientId={week.clientId}
+          onOpenChange={(value) => { if (!value) setWeek(null); }} />
+      </Suspense>}
       {fallbackDialog}
       <ClientFormSheet
         formId={formSheet?.id ?? null}
@@ -414,6 +421,9 @@ function Row({ item, justCompleted }: { item: ActionItem; justCompleted?: boolea
             </span>
           )}
         </div>
+        {item.occurrence?.messenger_checkin_id && <div className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">
+          <Suspense fallback={null}><WeekHook submissionId={item.occurrence.messenger_checkin_id} /></Suspense>
+        </div>}
         {item.message && (
           <div className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">{item.message}</div>
         )}
