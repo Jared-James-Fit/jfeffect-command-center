@@ -169,6 +169,20 @@
       "when": 1796359457853,
       "tag": "0023_competition_meet_execution",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796416270344,
+      "tag": "0024_workout_recap_league",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796416686316,
+      "tag": "0025_private_account_onboarding",
+      "breakpoints": true
     }
   ]
 }
