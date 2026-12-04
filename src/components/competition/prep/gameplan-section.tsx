@@ -178,6 +178,13 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
       const { makeAndDeliverPdf } = await import("@/lib/pdf/deliver");
       await makeAndDeliverPdf("Gameplan", async () => {
         const { buildGameplanPdf } = await import("@/lib/competition/gameplan-pdf");
+        const isCurrentDraft = !readOnly && !version?.approved_at && (!version || version.id === draft?.id);
+        if (isCurrentDraft && navigator.onLine) {
+          const latest = await onRefresh();
+          if (!latest) throw new Error("The current draft could not be checked. Try the download again.");
+          if (!latest.plans.draft && latest.plans.approved) throw new Error("The draft was approved. Download the current final PDF.");
+          return buildGameplanPdf({ ...gameplanExport(latest, latest.plans.draft, paperSize), warmupPounds });
+        }
         return buildGameplanPdf({ ...gameplanExport(prep, version, paperSize), warmupPounds });
       });
     } finally {

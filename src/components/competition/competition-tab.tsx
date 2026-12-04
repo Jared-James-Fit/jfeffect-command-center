@@ -409,7 +409,7 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
         <>
           {sel.prep ? <GameplanSection key={comp.id} prep={sel.prep} readOnly={historical}
             previousMeets={data.competitions.filter((c: any) => ["completed", "archived"].includes(c.status))}
-            onChanged={invalidate} onRefresh={async () => (await q.refetch()).data?.selected?.prep ?? null} openHistory={entry.requested === "history"} /> : null}
+            onChanged={invalidate} onRefresh={async () => (await q.refetch({ throwOnError: true })).data?.selected?.prep ?? null} openHistory={entry.requested === "history"} /> : null}
           {sel.prep ? <Details title="Competition timeline" open={showTimeline}>
         <fieldset disabled={historical}>
         <TimelineSection
