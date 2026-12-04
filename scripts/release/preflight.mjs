@@ -63,6 +63,7 @@ function main() {
   const { values } = parseArgs({ options: {
     commit: { type: "string" }, since: { type: "string" },
     ledger: { type: "string" }, "expect-pending": { type: "string", multiple: true },
+    "expect-recorded-source": { type: "string", multiple: true },
   } });
   const commit = revision(values.commit);
   const since = revision(values.since);
@@ -103,6 +104,14 @@ function main() {
   if (ledger && JSON.stringify(expected) !== JSON.stringify(unappliedJournal.map(({ tag }) => tag)))
     problems.push("The pending Drizzle queue differs from the approved ordered list.");
   if (!ledger && expected.length) problems.push("An expected migration queue requires the live ledger export.");
+  const recordedSources = (values["expect-recorded-source"] ?? []).map((path) => {
+    if (!/^supabase\/migrations\/[0-9]{14}_[0-9a-z_-]+\.sql$/i.test(path) || !files.has(path))
+      throw new Error(`Expected a checked-in Supabase migration file: ${path}.`);
+    const hash = sha256(show(commit, path));
+    const match = journal.find(({ when, sha256 }) => sha256 === hash && appliedByTime.get(when) === hash);
+    if (!match) problems.push(`The live Drizzle ledger does not confirm the exact reviewed file: ${path}.`);
+    return { path, sha256: hash, recordedAs: match?.tag ?? null };
+  });
 
   const changed = git("diff", "--name-only", "--no-renames", "-z", since, commit, "--",
     "supabase/migrations", "supabase/functions", "src/routes/api")
@@ -137,6 +146,7 @@ function main() {
     skippedJournal, unmatchedRecords,
     unjournaledDrizzleFiles: [...files].filter((path) => /^drizzle\/migrations\/[^/]+\.sql$/.test(path) && !applicablePaths.has(path)),
     legacyChanges,
+    recordedSources,
     duplicateChangedLegacyVersions,
     edgeFunctionChanges: changed.filter((path) => path.startsWith("supabase/functions/")),
     serverRouteChanges: changed.filter((path) => path.startsWith("src/routes/api/")),

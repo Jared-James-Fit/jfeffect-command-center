@@ -56,6 +56,10 @@ test("inventory ties app sources and the pending queue to the reviewed Git tree"
     assert.equal(report.sourceFingerprint, fingerprintWorkingSource(root));
     assert.deepEqual(report.unappliedJournal.map((entry) => entry.tag), [next.tag]);
     assert.equal(report.legacyChanges[0].state, "recorded");
+    const baselineSource = "supabase/migrations/20260101000000_baseline.sql";
+    const recorded = run("--ledger", ledger, "--expect-pending", next.tag, "--expect-recorded-source", baselineSource);
+    assert.equal(recorded.status, 0, recorded.stderr);
+    assert.equal(JSON.parse(recorded.stdout).recordedSources[0].recordedAs, old.tag);
     assert.deepEqual(report.edgeFunctionChanges, ["supabase/functions/fixture/index.ts"]);
     assert.equal(run("--ledger", ledger).status, 1, "an unexpected live queue must stop the review");
     assert.equal(JSON.parse(run().stdout).unappliedJournal, null, "offline inventory cannot claim a live queue");
@@ -66,6 +70,9 @@ test("inventory ties app sources and the pending queue to the reviewed Git tree"
     const problems = JSON.parse(drift.stdout).problems.join("\n");
     assert.match(problems, /different hash/);
     assert.match(problems, /repeats SQL already present/);
+    const sourceDrift = run("--ledger", ledger, "--expect-pending", next.tag, "--expect-recorded-source", baselineSource);
+    assert.equal(sourceDrift.status, 1);
+    assert.match(JSON.parse(sourceDrift.stdout).problems.join("\n"), /does not confirm the exact reviewed file/);
 
     write("live.json", JSON.stringify({ rows: [
       { created_at: "100", hash: digest(oldSql) },
