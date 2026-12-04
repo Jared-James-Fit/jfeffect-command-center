@@ -248,7 +248,7 @@ describe("Focus view (stored as story): easy to read, sets by the thumb", () => 
   });
   it("← Workouts leaves the workout like the list's back button, keeping Focus as the saved view", () => {
     expect(story).toContain('data-testid="focus-leave"');
-    expect(day).toContain("const pageBack = usePageBack(navigation.backTo);");
+    expect(day).toContain("const pageBack = usePageBack(navigation.backTo, resumedTab);");
     expect(day).toContain('back={{ label: "Workouts", onBack: leaveFromStory }}');
     // a number being typed commits (and saves) before the page goes
     expect(day).toContain("(document.activeElement as HTMLElement | null)?.blur?.();\n    requestAnimationFrame(() => requestAnimationFrame(pageBack));");
