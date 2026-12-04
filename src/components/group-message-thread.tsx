@@ -170,7 +170,7 @@ export function GroupMessageThread({
   const suppressClickRef = useRef(false);
   const likePops = useLikePops();
   const [swipeX, setSwipeX] = useState(0);
-  const swipeRef = useRef<{ x: number; y: number; decided: boolean; horizontal: boolean } | null>(null);
+  const swipeRef = useRef<{ x: number; y: number; decided: boolean; horizontal: boolean; replyId?: string; dx?: number } | null>(null);
 
   // Pointer-events safety net (Radix Sheet quirk)
   useEffect(() => {
@@ -526,7 +526,11 @@ export function GroupMessageThread({
   const onSwipeTouchStart = (e: React.TouchEvent) => {
     if (!(e.currentTarget as Node).contains(e.target as Node) || e.touches.length !== 1) return;
     const t = e.touches[0];
-    swipeRef.current = { x: t.clientX, y: t.clientY, decided: false, horizontal: false };
+    const target = e.target instanceof Element ? e.target : null;
+    if (target?.closest("textarea,input,select,audio,video[controls],[data-swipe-ignore]")) return;
+    const replyId = t.clientX > 24 && t.clientX < window.innerWidth - 24
+      ? target?.closest<HTMLElement>("[data-swipe-reply]")?.dataset.swipeReply : undefined;
+    swipeRef.current = { x: t.clientX, y: t.clientY, decided: false, horizontal: false, replyId };
   };
   const onSwipeTouchMove = (e: React.TouchEvent) => {
     const s = swipeRef.current;
@@ -537,16 +541,23 @@ export function GroupMessageThread({
     if (!s.decided) {
       if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
       if (longPressRef.current?.fired) { swipeRef.current = null; return; }
-      s.horizontal = dx < -6 && Math.abs(dx) > Math.abs(dy) * 1.4;
+      s.horizontal = (dx < -6 || (!!s.replyId && dx > 6)) && Math.abs(dx) > Math.abs(dy) * 1.4;
       s.decided = true;
       if (s.horizontal) { cancelLongPress(); suppressClickRef.current = true; }
     }
     if (s.horizontal) {
-      const clamped = Math.max(-72, Math.min(0, dx));
+      s.dx = dx;
+      const clamped = Math.max(-72, Math.min(s.replyId ? 64 : 0, dx));
       setSwipeX(clamped);
     }
   };
-  const onSwipeTouchEnd = () => { swipeRef.current = null; setSwipeX(0); };
+  const onSwipeTouchEnd = () => {
+    const gesture = swipeRef.current; swipeRef.current = null; setSwipeX(0);
+    if (gesture?.horizontal && gesture.replyId && (gesture.dx ?? 0) > 48) {
+      const source = messages.find((m) => m.id === gesture.replyId);
+      if (source) startReply(source);
+    }
+  };
 
   const myIds = useMemo(
     () => new Set(messages.filter((m) => m.sender_id === user?.id && !m.deleted_at).map((m) => m.id)),
@@ -722,7 +733,7 @@ export function GroupMessageThread({
         onTouchStart={onSwipeTouchStart}
         onTouchMove={onSwipeTouchMove}
         onTouchEnd={onSwipeTouchEnd}
-        onTouchCancel={onSwipeTouchEnd}
+        onTouchCancel={() => { swipeRef.current = null; setSwipeX(0); }}
       >
         {messages.length === 0 && groupMessagesState === "loading" ? (
           <ThreadSkeleton className="h-full justify-end" />
@@ -792,7 +803,7 @@ export function GroupMessageThread({
                   className="pointer-events-none absolute top-1/2 -translate-y-1/2 text-[10px] tabular-nums text-muted-foreground"
                   style={{
                     right: -64, width: 56,
-                    opacity: Math.min(1, Math.abs(swipeX) / 48),
+                    opacity: Math.min(1, Math.max(0, -swipeX) / 48),
                     transition: swipeX === 0 ? "opacity 220ms ease" : "none",
                   }}
                 >
@@ -855,6 +866,7 @@ export function GroupMessageThread({
                     WebkitTouchCallout: "none",
                     WebkitTapHighlightColor: "transparent",
                   }}
+                  data-swipe-reply={canPost && !textOnly && !selectionMode && !isDeleted && !isEditing ? m.id : undefined}
                   onContextMenu={(e) => {
                     if (isDeleted || isEditing || !(e.currentTarget as Node).contains(e.target as Node) || (e.target as HTMLElement).closest("textarea,input,select,audio,video[controls]")) return;
                     e.preventDefault();
