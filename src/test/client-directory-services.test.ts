@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyDirectoryServices, organizeDirectoryServices, rowDirectoryFlags } from "@/lib/clients-directory-services";
+import { applyDirectoryServices, belongsInHandling, handlingMeetFromCompetitions, organizeDirectoryServices, rowDirectoryFlags } from "@/lib/clients-directory-services";
 import { changeServiceSelection, classifyServices, type OrganizationFacts, type OrganizationSale } from "@/lib/client-service-organization";
 import type { DirectoryRow } from "@/lib/clients-directory.functions";
 
@@ -204,5 +204,86 @@ describe("combined directory filters", () => {
     const free = organizeDirectoryServices(rows, classifications, { ...opts, service: "free", flags: ["no_program", "no_payment"] });
     expect(free.counts.all).toBe(1);
     expect(free.handlingRows).toHaveLength(0);
+  });
+});
+
+
+describe("Competition Handling placement", () => {
+  const manual = { primary: null, overrides: { handling: true } };
+  const upcoming = {
+    name: "December meet", meet_date: "2026-12-05", is_primary: true,
+    prep: { status: "Active", archived: false, start_date: "2026-09-28", end_date: "2026-12-05" },
+  };
+  const opts = { service: "all" as const, flags: [], match: "any" as const, sort: "name", separateNutrition: true,
+    handlingView: "active" as const, page: 1, size: 15, mainIds: new Set(["manual", "automatic"]) };
+
+  it("keeps manual and automatic multi-service profiles in both sections, with one overall count", () => {
+    const manualClient = {
+      ...directoryFacts(facts()),
+      ...classifyServices(facts(), manual),
+      handlingMeet: handlingMeetFromCompetitions([upcoming], today),
+    };
+    const autoClient = directoryFacts(facts({
+      enrollment: packageOf("nutrition", "Nutrition Coaching"), handling: [pendingHandling],
+    }), { assignments: [
+      { status: "ready", meet: "Meet", date: today, active: true },
+      { status: "completed", meet: "Last meet", date: "2026-08-01", active: false },
+    ] });
+    const rows = [row("manual"), row("automatic"), row("manual")];
+    const categories = new Map([["manual", manualClient], ["automatic", autoClient]]);
+    const result = organizeDirectoryServices(rows, categories, opts);
+    expect(result.rows.map((r) => r.id)).toEqual(["manual"]);
+    expect(result.nutritionRows.map((r) => r.id)).toEqual(["automatic"]);
+    expect(result.handlingRows.map((r) => r.id)).toEqual(["manual", "automatic"]);
+    expect(result.handlingRows.map((r) => belongsInHandling(r, "preparing"))).toEqual([true, false]);
+    expect(result.handlingRows.map((r) => belongsInHandling(r, "ready"))).toEqual([false, true]);
+    expect(result.counts.all).toBe(2);
+    expect(result.matchingTotal).toBe(2);
+    const filtered = organizeDirectoryServices(rows, categories, {
+      ...opts, service: "handling", separateNutrition: false, size: 1,
+    });
+    expect(filtered.rows[0].in_regular_directory).toBe(true);
+    expect(filtered.total).toBe(2);
+    expect(filtered.matchingTotal).toBe(2);
+  });
+
+  it("places a self-serve client with manual Handling and no meet in Active with setup required", () => {
+    const free = facts({ client: { ...facts().client, service_tier: "self_serve", user_id: "free" } });
+    const missing = { ...directoryFacts(free), ...classifyServices(free, manual) };
+    const mapped = new Map([["free", missing]]);
+    for (const service of ["all", "free", "handling"] as const) {
+      const result = organizeDirectoryServices([row("free")], mapped, { ...opts, service });
+      expect(result.rows).toEqual([]);
+      expect(result.handlingRows[0]).toMatchObject({ handling_effective: true, handling_setup_required: true });
+      expect(belongsInHandling(result.handlingRows[0], "active")).toBe(true);
+      expect(belongsInHandling(result.handlingRows[0], "preparing")).toBe(false);
+      expect(result.matchingTotal).toBe(1);
+    }
+  });
+
+  it("removes Handling placement when excluded while keeping the actual record and coaching", () => {
+    const base = facts({ enrollment: packageOf("complete", "Complete Online Coaching"), handling: [pendingHandling] });
+    const record = {
+      ...directoryFacts(base, { assignments: [
+        { status: "preparing", meet: "Meet", date: today, active: true },
+        { status: "completed", meet: "Last meet", date: "2026-08-01", active: false },
+      ] }),
+      ...classifyServices(base, { primary: null, overrides: { handling: false } }),
+    };
+    const mapped = new Map([["automatic", record]]);
+    const result = organizeDirectoryServices([row("automatic")], mapped, { ...opts, handlingView: "completed" });
+    expect(result.rows[0]).toMatchObject({ id: "automatic", f_missing_program: true });
+    expect(result.handlingRows).toEqual([]);
+    expect(record.assignments).toHaveLength(2);
+    expect(organizeDirectoryServices([row("automatic")], mapped, { ...opts, service: "handling" }).matchingTotal).toBe(0);
+  });
+
+  it("keeps completed assignments in history without treating them as active services", () => {
+    const former = facts({ handling: [{ ...pendingHandling, completed_at: now }] });
+    const record = directoryFacts(former, { assignments: [{ status: "completed", meet: "Last meet", date: today, active: false }] });
+    const mapped = new Map([["automatic", record]]);
+    const result = organizeDirectoryServices([row("automatic")], mapped, opts);
+    expect(belongsInHandling(result.handlingRows[0], "active")).toBe(false);
+    expect(belongsInHandling(result.handlingRows[0], "completed")).toBe(true);
   });
 });

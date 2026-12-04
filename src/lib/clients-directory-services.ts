@@ -1,7 +1,7 @@
 import type { DirectoryRow } from "./clients-directory.functions";
 import { DIRECTORY_FILTER_KEYS, emptyCounts, type DirectoryFilterKey } from "./clients-directory-filters";
 import { SERVICE_NAMES, type ServiceFilter } from "./client-service-organization";
-import type { DirectoryServiceClassification } from "./client-service-organization.server";
+import type { DirectoryServiceClassification, HandlingDirectoryItem } from "./client-service-organization.server";
 import type { HandlingStatus } from "./competition/handling";
 
 export function directoryServiceLabel(result: DirectoryServiceClassification): string {
@@ -18,6 +18,11 @@ export function directoryServiceLabel(result: DirectoryServiceClassification): s
 
 export function applyDirectoryServices(r: DirectoryRow, result: DirectoryServiceClassification): DirectoryRow {
   const { organization: o, assignments } = result;
+  const handles = o.services.includes("handling");
+  const meet = result.handlingMeet;
+  const handling = o.preferences.overrides.handling === false ? [] : handles
+    ? [...assignments, ...(meet ? [{ ...meet, status: assignments.some((item) => item.active) ? null : meet.status }] : [])]
+    : assignments.filter((item) => item.status === "completed" || item.status === "cancelled");
   const payment = result.paymentState;
   const row: DirectoryRow = {
     ...r,
@@ -26,7 +31,9 @@ export function applyDirectoryServices(r: DirectoryRow, result: DirectoryService
     directory_group: o.services.includes("nutrition") && o.services.every((k) => k === "nutrition" || k === "handling")
       && (result.nutritionOnly || Object.keys(o.preferences.overrides).length > 0) ? "nutrition" : undefined,
     program_expected: result.program,
-    handling: assignments,
+    handling,
+    handling_effective: handles,
+    handling_setup_required: handles && !handling.some((item) => item.active && item.meet && item.date),
     f_needs_setup: r.f_needs_setup && !r.last_login_at && !["Account Created", "Active"].includes(r.account_status ?? ""),
     f_missing_program: result.program && r.f_missing_program,
     f_program_ending: result.program && r.f_program_ending,
@@ -84,7 +91,27 @@ export function rowDirectoryFlags(r: DirectoryRow): DirectoryFilterKey[] {
 export type HandlingView = HandlingStatus | "active";
 
 export function belongsInHandling(r: DirectoryRow, view: HandlingView): boolean {
-  return !!r.handling?.some((h) => view === "active" ? h.active : h.status === view);
+  return view === "active"
+    ? r.handling_effective ?? !!r.handling?.some((h) => h.active)
+    : !!r.handling?.some((h) => h.status === view);
+}
+
+export type UpcomingHandlingMeet = {
+  name: string;
+  meet_date: string | null;
+  is_primary: boolean;
+  prep: { status: string; archived: boolean; start_date: string | null; end_date: string | null } | null;
+};
+
+/** Existing meet preparation gives the directory a status without creating a handling assignment. */
+export function handlingMeetFromCompetitions(meets: UpcomingHandlingMeet[], today: string): HandlingDirectoryItem | undefined {
+  const upcoming = meets.filter((meet) => meet.meet_date && meet.meet_date >= today);
+  const meet = upcoming.find((item) => item.is_primary) ?? upcoming[0];
+  if (!meet) return;
+  const prep = meet.prep;
+  const preparing = prep && !prep.archived && prep.status.toLowerCase() === "active"
+    && (!prep.start_date || prep.start_date <= today) && (!prep.end_date || prep.end_date >= today);
+  return { status: preparing ? "preparing" : null, active: true, meet: meet.name, date: meet.meet_date };
 }
 
 export function sortDirectory(rows: DirectoryRow[], sort: string) {
@@ -107,20 +134,25 @@ export function organizeDirectoryServices(
   classifications: ReadonlyMap<string, DirectoryServiceClassification>,
   options: {
     service: ServiceFilter; flags: DirectoryFilterKey[]; match: "any" | "all"; sort: string;
-    separateNutrition: boolean; handlingView: HandlingView; page: number; size: number; mainIds: ReadonlySet<string>;
+    onlyHandling?: boolean; separateNutrition: boolean; handlingView: HandlingView; page: number; size: number; mainIds: ReadonlySet<string>;
   },
 ) {
   const counts = emptyCounts();
   const matching: DirectoryRow[] = [];
   const handlingRows: DirectoryRow[] = [];
+  let matchingTotal = 0;
   const unique = new Map(rows.map((r) => [r.id, r]));
   for (const r of unique.values()) {
     const classification = classifications.get(r.id);
     const org = classification?.organization;
+    if (options.onlyHandling && !org?.services.includes("handling")) continue;
     if (options.service !== "all" && (options.service === "free" ? !org?.free : !org?.services.includes(options.service))) continue;
     const row = classification ? applyDirectoryServices(r, classification) : r;
     const inHandling = belongsInHandling(row, options.handlingView);
-    const inRoster = options.mainIds.has(r.id) || options.service !== "all" || inHandling;
+    const isRegularCandidate = options.mainIds.has(r.id) || options.service !== "all";
+    const hasOtherService = org?.services.some((service) => service !== "handling");
+    const inRegular = isRegularCandidate && (!row.handling_effective || !!hasOtherService);
+    const inRoster = inRegular || row.handling_effective || inHandling;
     const flags = rowDirectoryFlags(row);
     if (inRoster) {
       counts.all++;
@@ -129,13 +161,17 @@ export function organizeDirectoryServices(
     if (options.flags.length && !(options.match === "all"
       ? options.flags.every((f) => flags.includes(f))
       : options.flags.some((f) => flags.includes(f)))) continue;
-    if (row.handling?.length) handlingRows.push(row);
-    if (inRoster && (!options.separateNutrition || !inHandling)) matching.push(row);
+
+    const placed = { ...row, in_regular_directory: inRegular };
+    if (row.handling_effective || row.handling?.length) handlingRows.push(placed);
+    if (inRegular || inHandling) matchingTotal++;
+    // Starred mode reads the unique roster whole and sorts/slices its regular placement on the page.
+    if (options.separateNutrition ? inRegular : inRoster) matching.push(placed);
   }
 
   sortDirectory(matching, options.sort);
   const nutritionRows = options.separateNutrition ? matching.filter((r) => r.directory_group === "nutrition") : [];
   const main = options.separateNutrition ? matching.filter((r) => r.directory_group !== "nutrition") : matching;
   const offset = (options.page - 1) * options.size;
-  return { rows: main.slice(offset, offset + options.size), total: main.length, counts, nutritionRows, handlingRows };
+  return { rows: main.slice(offset, offset + options.size), total: main.length, matchingTotal, counts, nutritionRows, handlingRows };
 }

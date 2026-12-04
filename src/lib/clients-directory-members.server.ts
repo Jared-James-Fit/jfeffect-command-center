@@ -12,13 +12,15 @@ import {
 import { winnipegToday } from "@/lib/entitlements/entitlements.server";
 import type { AccountRow } from "@/lib/accounts/account-directory";
 
-/** Clients with self-serve identities have a place in the roster when filtering for a service. */
+/** Self-serve clients enter a service filter or the handling section when their arrangement qualifies. */
 export async function readAdditionalMemberRows(
   context: { supabase: any; userId: string },
   db: any,
   viewOnly: boolean,
   filter: { search: string; lifecycle: string; coachId?: string | null },
   exclude: ReadonlySet<string>,
+  includeMembers: boolean,
+  handlingCandidates?: ReadonlySet<string>,
 ) {
   let coachClientIds: Set<string> | undefined;
   if (!viewOnly) {
@@ -39,10 +41,14 @@ export async function readAdditionalMemberRows(
   const needle = filter.search.trim().toLowerCase();
   const clients = (
     await readOrganizationRows<OrganizationClient>(() => {
-      let q = db
-        .from("clients")
-        .select(ORGANIZATION_CLIENT_COLUMNS)
-        .eq("service_tier", "self_serve");
+      let q = db.from("clients").select(ORGANIZATION_CLIENT_COLUMNS);
+      if (includeMembers && handlingCandidates?.size) {
+        q = q.or(`service_tier.eq.self_serve,id.in.(${[...handlingCandidates].join(",")})`);
+      } else if (includeMembers) {
+        q = q.eq("service_tier", "self_serve");
+      } else {
+        q = q.in("id", [...(handlingCandidates ?? [])]);
+      }
       if (filter.coachId) q = q.eq("assigned_coach_id", filter.coachId);
       if (filter.lifecycle === "archived") return q.or("archived.eq.true,status.eq.Archived");
       if (filter.lifecycle === "deactivated") return q.eq("status", "Deactivated");
@@ -54,7 +60,7 @@ export async function readAdditionalMemberRows(
     (c) =>
       !exclude.has(c.id) &&
       (!coachClientIds || coachClientIds.has(c.id)) &&
-      (!needle || [c.full_name, c.email].some((v) => v?.toLowerCase().includes(needle))),
+      (!needle || handlingCandidates?.has(c.id) || [c.full_name, c.email].some((v) => v?.toLowerCase().includes(needle))),
   );
 
   const today = winnipegToday();

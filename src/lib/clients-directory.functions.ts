@@ -39,6 +39,9 @@ export type DirectoryRow = {
   directory_group?: "nutrition";
   program_expected?: boolean;
   handling?: HandlingDirectoryItem[];
+  handling_effective?: boolean;
+  handling_setup_required?: boolean;
+  in_regular_directory?: boolean;
   /** Primary directory classification, with the existing package or session label where applicable. */
   service_label?: string | null;
   full_name: string | null;
@@ -104,6 +107,7 @@ export type DirectoryRow = {
 export type DirectoryResult = {
   rows: DirectoryRow[];
   total: number;
+  matchingTotal?: number;
   counts: DirectoryCounts;
   nutritionRows?: DirectoryRow[];
   handlingRows?: DirectoryRow[];
@@ -140,7 +144,7 @@ export const listClientsDirectoryFn = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => InputSchema.parse(input))
   .handler(async ({ data, context }): Promise<DirectoryResult> => {
     const { db, viewOnly } = await readClientFor(context);
-    const { loadServiceOrganizations } = await import("@/lib/client-service-organization.server");
+    const { handlingOverrideClientIds, loadServiceOrganizations } = await import("@/lib/client-service-organization.server");
     const { readAdditionalMemberRows } = await import("@/lib/clients-directory-members.server");
     const call = (args: Record<string, unknown>) =>
       viewOnly ? rpcRead(db, "admin_clients_directory", args) : context.supabase.rpc("admin_clients_directory", args as any);
@@ -159,21 +163,25 @@ export const listClientsDirectoryFn = createServerFn({ method: "POST" })
       return result.rows;
     };
     const handlingType = "Competition Handling";
-    const [main, handling] = await Promise.all([
-      read(data.coachingType, data.search),
-      data.coachingType === "all" || data.coachingType === handlingType
-        ? read(handlingType, "") : Promise.resolve([]),
+    const legacyHandlingFilter = data.coachingType === handlingType;
+    const coachingType = legacyHandlingFilter ? "all" : data.coachingType;
+    const service = legacyHandlingFilter && data.service === "all" ? "handling" : data.service;
+    const [main, handling, manual] = await Promise.all([
+      read(coachingType, data.search),
+      coachingType === "all" ? read(handlingType, "") : Promise.resolve([]),
+      coachingType === "all" && (service === "all" || data.search.trim()) ? handlingOverrideClientIds(db) : Promise.resolve(undefined),
     ]);
     const existing = new Map([...handling, ...main].map((r) => [r.id, r]));
-    const memberScope = data.service !== "all" && data.coachingType === "all"
-      ? await readAdditionalMemberRows(context, db, viewOnly, data, new Set(existing.keys()))
+    const extraIds = manual ? new Set([...manual].filter((id) => !existing.has(id))) : undefined;
+    const memberScope = coachingType === "all" && (service !== "all" || extraIds?.size)
+      ? await readAdditionalMemberRows(context, db, viewOnly, data, new Set(existing.keys()), service !== "all", extraIds)
       : { rows: [], clients: [] };
     const rows = [...existing.values(), ...memberScope.rows];
     const classified = await loadServiceOrganizations(db, rows.map((r) => r.id), [...existing.values()], memberScope.clients);
     const needle = data.search.trim().toLowerCase();
     const mainIds = new Set(main.map((r) => r.id));
     const scoped = rows.filter((r) => mainIds.has(r.id) || !needle ||
-      [r.full_name, r.email, ...(classified.get(r.id)?.assignments.map((h) => h.meet) ?? [])]
+      [r.full_name, r.email, classified.get(r.id)?.handlingMeet?.meet, ...(classified.get(r.id)?.assignments.map((h) => h.meet) ?? [])]
         .some((part) => part?.toLowerCase().includes(needle)));
-    return organizeDirectoryServices(scoped, classified, { ...data, mainIds });
+    return organizeDirectoryServices(scoped, classified, { ...data, service, mainIds, onlyHandling: legacyHandlingFilter });
   });

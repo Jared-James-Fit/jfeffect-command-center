@@ -184,8 +184,10 @@ function ClientsDirectoryPage() {
     if (!whole.data) return undefined;
     const arranged = arrangeStarred(whole.data.rows, stars.ids, starredMode);
     const handlingRows = starredMode === "only" ? whole.data.handlingRows.filter((r) => stars.ids.has(r.id)) : whole.data.handlingRows;
-    const main = arranged.filter((r) => !belongsInHandling(r, handlingView));
-    return { rows: pageOf(main, search.page, search.size), total: main.length, counts: whole.data.counts, nutritionRows: [] as DirectoryRow[], handlingRows };
+    const inRegular = (r: DirectoryRow) => r.in_regular_directory ?? !belongsInHandling(r, handlingView);
+    const main = arranged.filter(inRegular);
+    const matchingTotal = arranged.filter((r) => inRegular(r) || belongsInHandling(r, handlingView)).length;
+    return { rows: pageOf(main, search.page, search.size), total: main.length, matchingTotal, counts: whole.data.counts, nutritionRows: [] as DirectoryRow[], handlingRows };
   }, [starredMode, paged.data, whole.data, stars.ids, search.page, search.size, handlingView]);
   const active = starredMode ? whole : paged;
   const { isFetching, isError, refetch } = active;
@@ -270,7 +272,7 @@ function ClientsDirectoryPage() {
   const nutritionRows = data?.nutritionRows ?? [];
   const handlingRows = data?.handlingRows ?? [];
   const handlingCount = handlingRows.filter((r) => belongsInHandling(r, handlingView)).length;
-  const visibleTotal = total + nutritionRows.length + handlingCount;
+  const visibleTotal = data?.matchingTotal ?? total + nutritionRows.length + handlingCount;
   // A row names the client's coach only when there's more than one coach to tell apart.
   const showCoach = isAdmin && (coaches as unknown[]).length > 1;
 
@@ -293,11 +295,12 @@ function ClientsDirectoryPage() {
         ? "No matches"
         : `${visibleTotal} result${visibleTotal === 1 ? "" : "s"}`;
 
-  const renderClientRow = (r: DirectoryRow) => (
+  const renderClientRow = (r: DirectoryRow, showHandlingSetup = false) => (
     <ClientRow
                 key={r.id}
                 r={r}
                 showCoach={showCoach}
+                showHandlingSetup={showHandlingSetup}
                 onQuickView={openPeek}
                 onQuickViewIntent={() => void WorkoutQuickView.preload().catch(() => {})}
                 starred={stars.isStarred(r.id)}
@@ -397,7 +400,7 @@ function ClientsDirectoryPage() {
           </div>
         )}
         {/* Handling stays on the same page but is no longer hidden under pagination. */}
-        <HandlingDirectory search={search.search} rows={handlingRows} filter={handlingView} onFilter={changeHandlingView} renderClientRow={renderClientRow} />
+        <HandlingDirectory search={search.search} rows={handlingRows} filter={handlingView} onFilter={changeHandlingView} renderClientRow={(r) => renderClientRow(r, r.handling_setup_required)} />
         {nutritionRows.length > 0 && (
           <section className="rounded-2xl border border-border bg-card" data-nutrition-directory>
             <button type="button" aria-expanded={nutritionOpen || !!search.search} onClick={() => {
@@ -410,7 +413,7 @@ function ClientsDirectoryPage() {
               <ChevronDown className={`h-4 w-4 text-muted-foreground transition-transform ${nutritionOpen || search.search ? "rotate-180" : ""}`} />
             </button>
             {(nutritionOpen || !!search.search) && <ul className="space-y-2 border-t border-border p-2">
-              {nutritionRows.map(renderClientRow)}
+              {nutritionRows.map((r) => renderClientRow(r))}
             </ul>}
           </section>
         )}
@@ -436,7 +439,7 @@ function ClientsDirectoryPage() {
           />
         ) : (
           <ul className="space-y-2">
-            {rows.map(renderClientRow)}
+            {rows.map((r) => renderClientRow(r))}
           </ul>
         )}
 

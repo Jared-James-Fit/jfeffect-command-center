@@ -163,6 +163,7 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
   // a competition's target and date are also the goal ledger's (sync triggers): the Goals card reads again
   const invalidate = () => {
     const refresh = qc.invalidateQueries({ queryKey: ["competition-workspace", clientId] });
+    void qc.invalidateQueries({ queryKey: ["clients-directory"] });
     void qc.invalidateQueries({ queryKey: planEventsKey(clientId) });
     void qc.invalidateQueries({ queryKey: ["client-goals", clientId] });
     void qc.invalidateQueries({ queryKey: ["competition-roster"] });
@@ -1126,6 +1127,7 @@ function History({
   const [r, setR] = useState({ squat: "", bench: "", deadlift: "", place: "", bodyweight: "" });
   const refresh = () =>
     void qc.invalidateQueries({ queryKey: ["competition-workspace", clientId] });
+    void qc.invalidateQueries({ queryKey: ["clients-directory"] });
   const save = useMutation({
     mutationFn: (fromLog: boolean) =>
       saveFn({

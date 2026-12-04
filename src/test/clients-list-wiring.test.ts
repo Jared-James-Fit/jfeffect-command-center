@@ -88,7 +88,7 @@ describe("the filters reach the database", () => {
 
   it("applies the operational filters after reading the arrangements", () => {
     expect(server).toContain("p_flags: []");
-    expect(server).toContain("organizeDirectoryServices(scoped, classified, { ...data, mainIds })");
+    expect(server).toContain("organizeDirectoryServices(scoped, classified, { ...data, service, mainIds, onlyHandling: legacyHandlingFilter })");
     expect(server).not.toContain("p_status");
     expect(server).toMatch(/flags: z\s*\.array\(z\.enum\(DIRECTORY_FILTER_KEYS\)\)/);
   });
@@ -138,9 +138,9 @@ describe("shared client card across categories", () => {
   it("preserves the handling and nutrition panels but shares the exact row renderer", () => {
     const handling = read("src/components/competition/prep/handling-directory.tsx");
     expect(page).toContain("<HandlingDirectory");
-    expect(page).toContain("renderClientRow={renderClientRow}");
-    expect(page).toContain("nutritionRows.map(renderClientRow)");
-    expect(page).toContain("rows.map(renderClientRow)");
+    expect(page).toContain("renderClientRow={(r) => renderClientRow(r, r.handling_setup_required)}");
+    expect(page).toContain("nutritionRows.map((r) => renderClientRow(r))");
+    expect(page).toContain("rows.map((r) => renderClientRow(r))");
     expect(page.match(/<ClientRow\s/g)).toHaveLength(1);
     expect(handling).toContain(".map(renderClientRow)");
     expect(server).toContain('const handlingType = "Competition Handling"');
