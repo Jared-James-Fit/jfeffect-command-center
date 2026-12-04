@@ -85,15 +85,15 @@ const prep = {
   infoComplete: true,
   changes: [{ key: "bodyweight", text: "Bodyweight 57 kg → 56.4 kg" }],
   handling: { id: "h1", status: "preparing", payment: "link", handler: "Jared", existingCoach: { name: "Shaina Sagar" }, shareWithCoach: "ask", invite: { state: "ok", sentAt: null, openedAt: null, expiresAt: null, name: "Ari", url: null } },
-  plans: { approved: null, draft: null, suggestion: null, versions: [], engine: plan },
+  plans: { approved: null, shared: null, draft: null, suggestion: null, versions: [], engine: plan },
   plan,
   planSource: "cleo",
   problems: [],
   timeline,
   checklist,
   readiness,
-  next: { label: "Approve the gameplan", when: "today", kind: "item" as const },
-  recommendation: { action: "approve_plan" as const, text: "Approve Cleo's gameplan so Ari can confirm it.", why: "Nothing is shown to her until you do." },
+  next: { label: "Finalize the gameplan", when: "today", kind: "item" as const },
+  recommendation: { action: "approve_plan" as const, text: "Review Ari's attempts and warm-ups before finalizing the gameplan.", why: "Sharing delivers the final briefing to the athlete." },
   meetLog: [],
 };
 
@@ -106,15 +106,16 @@ describe("competition preparation screens", () => {
     expect(html).toContain("Checklist readiness");
     expect(html).toContain("Review plan");
     expect(html).toContain(`data-readiness="${readiness.verdict}"`);
-    expect(html).toContain("Approve Cleo&#x27;s gameplan");
+    expect(html).toContain("before finalizing the gameplan");
     expect(html).toContain("Ari changed their meet details");
     expect(html).toContain("data-handling-strip");
     expect(html).not.toMatch(/\d+%/);
   });
 
-  it("the gameplan says what it is before it's approved, with Cleo's draft approvable as is", () => {
+  it("the gameplan labels the working strategy and offers finalization", () => {
     const html = wrap(createElement(GameplanSection, { prep, onChanged: () => {}, onRefresh: async () => prep }));
-    expect(html).toContain("Cleo draft · unsaved");
+    expect(html).toContain("Working strategy · Unsaved");
+    expect(html).toContain("Draft PDF");
     expect(html).toContain("data-approve-draft");
     expect(html).toContain("data-gameplan-attempts");
   });
@@ -138,7 +139,7 @@ describe("competition preparation screens", () => {
       const complete = items.map((item) => ({ ...item, state: "done" as const }));
       const completedHtml = wrap(createElement(ChecklistSection, { competitionId: "c1", items: complete, readiness: readinessOf(complete, TODAY), today: TODAY, who }));
       expect(completedHtml).toContain("Completed and not applicable");
-      expect(completedHtml.match(/data-state="done"/g)).toHaveLength(complete.length);
+      expect(completedHtml.match(/data-state="done"/g)).toHaveLength(complete.filter(item => item.stage !== "meet_day").length);
     }
   });
 

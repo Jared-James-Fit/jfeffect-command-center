@@ -1,3 +1,5 @@
+import { FormConnectionIndicator } from "./form-connection-indicator";
+import { agreementConnections } from "@/lib/form-connections";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -48,6 +50,7 @@ export function AgreementFormRow({ group, requirements=[] }: {group: AgreementFo
         <span className="block text-[13px] text-muted-foreground">{group.historical ? "Historical record" : group.purpose === "core" ? "Account activation" : group.purpose === "policy" ? "Checkout / policy" : group.source === "external" ? "External agreement" : "Service agreement"}</span>
         <span className="block text-[13px] leading-snug">{count} {count===1?"submission":"submissions"}{group.source==="external" && group.records.length>count ? " · "+(group.records.length-count)+" other records":""}</span>
       </button>
+      <FormConnectionIndicator info={agreementConnections(group.source, group.historical ?? false)} />
       {group.source === "coaching" && !group.historical && (roster.isError ? <Button variant="ghost" size="sm" onClick={()=>void roster.refetch()}>Retry status</Button> : outstanding.length > 0 ? <Button variant="ghost" size="sm" className="text-warning" onClick={showOutstanding}>{outstanding.length} need signing</Button> : roster.isSuccess ? <span className="text-xs text-muted-foreground">Up to date</span> : null)}
       {group.source==="legal" && !group.historical && <RequirementCount title={group.title} requirements={requirements} />}
       <Button variant="ghost" size="icon" className="h-10 w-10 shrink-0" onClick={show} aria-label={"Responses to "+group.title}><ChevronRight className="h-4 w-4"/></Button>

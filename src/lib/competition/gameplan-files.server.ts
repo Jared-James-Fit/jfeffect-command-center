@@ -1,5 +1,5 @@
 import { recordDocument } from "@/lib/documents/documents.server";
-import { gameplanExport } from "./gameplan-export";
+import { briefingExport } from "./briefing.server";
 import { buildGameplanPdf } from "./gameplan-pdf";
 import { loadPrep, PLAN_COLS } from "./prep.server";
 
@@ -11,12 +11,12 @@ export async function fileApprovedGameplan(sb: any, competitionId: string, versi
     readFile(),
   ]);
   if (versionError || first.error) throw versionError ?? first.error;
-  if (!version?.approved_at) throw new Error("Approve this version before filing its PDF.");
+  if (!version?.approved_at || !version.shared_at) throw new Error("Share this version before filing its athlete PDF.");
 
   let document = first.data;
   if (!document) {
     const prep = await loadPrep(sb, competitionId, { coach: true });
-    const file = await buildGameplanPdf({ ...gameplanExport(prep, version), generatedAt: version.approved_at });
+    const file = await buildGameplanPdf({ ...briefingExport(prep, version), generatedAt: version.approved_at });
     const recorded = await recordDocument(sb, {
       ownerUserId: version.approved_by ?? actor,
       clientId: version.client_id,

@@ -200,17 +200,13 @@ describe("preparation checklist and readiness", () => {
   });
 
   it("weighs readiness by importance and timing, never a percentage", () => {
-    // 9 days out: membership (critical) was due Nov 21
+    // A registration or membership record can still be completed before the meet.
     const r1 = readinessOf(buildChecklist(facts()), "2026-11-26");
-    expect(r1.verdict).toBe("at_risk");
-    expect(r1.outstanding[0].key).toBe("membership");
-    // an important item late, nothing critical: needs attention
-    const r0 = readinessOf(buildChecklist(facts({ states: { membership: "done" }, termsAccepted: true })), "2026-11-26");
-    expect(r0.verdict).toBe("needs_attention");
+    expect(r1.verdict).toBe("needs_attention");
+    expect(r1.outstanding.some(item => item.key === "gameplan")).toBe(false);
     const r2 = readinessOf(buildChecklist(facts({ states: { membership: "done", kit: "done" }, intakeComplete: true })), "2026-11-20");
     expect(r2.verdict).toBe("on_track");
-    // a critical item past its day: at risk, first in line
-    const r3 = readinessOf(buildChecklist(facts()), "2026-12-03");
+    const r3 = readinessOf(buildChecklist(facts()), "2026-12-05");
     expect(r3.verdict).toBe("at_risk");
     expect(r3.outstanding[0].priority).toBe("critical");
     const done = Object.fromEntries(buildChecklist(facts()).map((i) => [i.key, "done" as const]));

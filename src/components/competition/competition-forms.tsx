@@ -1,3 +1,12 @@
+import { Link } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
+import { useMutation } from "@tanstack/react-query";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Textarea } from "@/components/ui/textarea";
+import { FormConnectionIndicator } from "@/components/forms/form-connection-indicator";
+import { formConnections } from "@/lib/form-connections";
+import { sendNativeFormFn } from "@/lib/native-forms.functions";
+import { chatSearch } from "@/lib/submission-message";
 import { useCompetitionForms } from "./athlete-competition-forms";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -8,16 +17,14 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { FormThumb, useFormThumbs } from "@/components/forms/form-thumb";
 import { FormResponsesSheet } from "@/components/forms/form-responses";
 import { FormPickerSheet } from "@/components/forms/form-picker-sheet";
-import { invalidateCompetitionForms } from "@/components/forms/attempt-confirmation";
+import { AttemptConfirmation, invalidateCompetitionForms } from "@/components/forms/attempt-confirmation";
 import { NativeFormPreviewDialog } from "@/components/forms/native-form-preview";
 import { FormEditorDialog } from "@/route-pages/_authenticated/admin/native-forms";
 import { getForm, listQuestions, type NfForm, type NfQuestion } from "@/lib/native-forms";
 import { useLibraryForms } from "@/lib/form-library.queries";
 import { COMPETITION_FORM_ID } from "@/lib/competition-plan";
 import { MEET_CHECKLIST_FORM_ID } from "@/lib/meet-checklist";
-import { readGameplan } from "@/lib/competition/gameplan";
 import { ATTEMPT_CONFIRMATION_FORM } from "@/lib/competition/attempt-confirmation";
-import { FINAL_MEET_PREP_FORM } from "@/lib/competition/final-meet-prep";
 import type { competitionFormsFn } from "@/lib/competition/workspace-forms.functions";
 import type { PrepRead } from "@/lib/competition/prep.server";
 
@@ -26,6 +33,7 @@ const statusLabel: Record<string, string> = {
   awaiting: "Awaiting response", completed: "Completed", reviewed: "Reviewed",
 };
 const priority = ["needs_review", "ready", "in_progress", "awaiting", "completed", "reviewed"];
+const sentTime = (value: string | null) => value ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : null;
 type FormItem = Awaited<ReturnType<typeof competitionFormsFn>>[number];
 type Mode = "gameplan" | "preparation" | "forms";
 
@@ -34,6 +42,21 @@ export function CompetitionForms({ prep, mode, readOnly }: { prep: PrepRead; mod
   const qc = useQueryClient();
   const comp = prep.competition;
   const q = useCompetitionForms(comp.id);
+  const send = useServerFn(sendNativeFormFn);
+  const [previewReview, setPreviewReview] = useState(false);
+  const [reviewNote, setReviewNote] = useState("");
+  const request = useMutation({
+    mutationFn: () => send({ data: { formId: ATTEMPT_CONFIRMATION_FORM, clientIds: [comp.client_id],
+      competitionId: comp.id, competitionChatNote: reviewNote.trim() || `Please review your preparation and strategy for ${comp.name}.` } }),
+    onSuccess: result => {
+      setPreviewReview(false);
+      invalidateCompetitionForms(qc);
+      void qc.invalidateQueries({ queryKey: ["competition-workspace", comp.client_id] });
+      void qc.invalidateQueries({ queryKey: ["messages", comp.client_id] });
+      toast.success(result.count ? "Meet Prep Review sent" : "Meet Prep Review already sent");
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
   const { data: library } = useLibraryForms(!readOnly);
   const [picker, setPicker] = useState<{ formId?: string } | null>(null);
   const [response, setResponse] = useState<FormItem | null>(null);
@@ -42,20 +65,19 @@ export function CompetitionForms({ prep, mode, readOnly }: { prep: PrepRead; mod
   const current = q.data ?? [];
   const currentIds = new Set(current.map(row => row.id));
   const days = Math.round((Date.parse(comp.meet_date) - Date.parse(prep.today)) / 86400000);
-  const gameplan = prep.plans.draft ?? prep.plans.approved;
+  const review = current.find(row => row.id === ATTEMPT_CONFIRMATION_FORM);
   const recommendations = new Set<string>();
   if (!readOnly && days >= 0 && (comp.sport ?? "powerlifting") === "powerlifting") {
     if (!prep.infoComplete && !prep.handling && days > 14) recommendations.add(COMPETITION_FORM_ID);
-    if (days <= 14 && !prep.infoComplete) recommendations.add(FINAL_MEET_PREP_FORM);
-    if (days <= 7 && !current.some(row => row.id === MEET_CHECKLIST_FORM_ID && row.submittedAt)) recommendations.add(MEET_CHECKLIST_FORM_ID);
-    if (days <= 21 && gameplan && Object.values(readGameplan(gameplan.plan).attempts).some(line => line?.opener)) recommendations.add(ATTEMPT_CONFIRMATION_FORM);
+    if (days <= 7 && !review && !current.some(row => row.id === MEET_CHECKLIST_FORM_ID && row.submittedAt)) recommendations.add(MEET_CHECKLIST_FORM_ID);
+    if (mode !== "preparation") recommendations.add(ATTEMPT_CONFIRMATION_FORM);
   }
   const ready = (library ?? []).filter(form => recommendations.has(form.id) && !currentIds.has(form.id) && !form.archived)
-    .map(form => ({ id: form.id, title: form.title, status: "ready", submissionId: null, sentAt: null,
+    .map(form => ({ id: form.id, title: form.title, messageId: null, settings: form.settings ?? null, formType: form.form_type ?? null, status: "ready", submissionId: null, sentAt: null,
       submittedAt: null, reviewedAt: null, allowUpdates: false }));
   const rows = [...current, ...ready].filter(row => mode === "forms" ||
     (mode === "gameplan" ? row.id === ATTEMPT_CONFIRMATION_FORM : row.id !== ATTEMPT_CONFIRMATION_FORM) &&
-    ["needs_review", "ready", "in_progress", "awaiting"].includes(row.status))
+    (["needs_review", "ready", "in_progress", "awaiting"].includes(row.status) || mode === "gameplan" && row.status === "reviewed"))
     .sort((a, b) => priority.indexOf(a.status) - priority.indexOf(b.status) || a.title.localeCompare(b.title));
   const { data: thumbs } = useFormThumbs(rows.map(row => row.id), mode === "forms");
   const view = async (id: string, editing = false) => {
@@ -81,21 +103,44 @@ export function CompetitionForms({ prep, mode, readOnly }: { prep: PrepRead; mod
         <div className={mode === "forms" ? "flex items-center gap-2 p-3" : "flex items-center gap-2"}>
           <div className="min-w-0 flex-1">
             <h3 className="text-sm font-semibold leading-tight">{row.title}</h3>
-            <p className="mt-0.5 text-xs text-muted-foreground">{statusLabel[row.status]}{row.submittedAt ? " · 1 response" : ""}</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">{row.id === ATTEMPT_CONFIRMATION_FORM && row.status === "awaiting" ? "Awaiting athlete" : row.id === ATTEMPT_CONFIRMATION_FORM && row.status === "reviewed" ? "Athlete reviewed" : statusLabel[row.status]}</p>
+            {mode === "forms" ? <FormConnectionIndicator info={formConnections({
+              id: row.id, form_type: row.formType, active: true, settings: row.settings,
+            }, { competition: true, verified: true })} location={`/admin/clients/${comp.client_id}?tab=competition&section=forms&competition=${comp.id}`} /> : null}
+            {mode === "forms" && (row.reviewedAt || row.submittedAt || row.sentAt) ?
+              <p className="text-xs text-muted-foreground" title={[row.sentAt && `Sent ${sentTime(row.sentAt)}`, row.submittedAt && `Submitted ${sentTime(row.submittedAt)}`, row.reviewedAt && `Reviewed ${sentTime(row.reviewedAt)}`].filter(Boolean).join(" · ")}>
+                {row.reviewedAt ? `Reviewed ${sentTime(row.reviewedAt)}` : row.submittedAt ? `Submitted ${sentTime(row.submittedAt)}` : `Sent ${sentTime(row.sentAt)}`}
+              </p> : null}
           </div>
-          {row.status === "ready" ? <Button size="sm" variant="outline" disabled={!prep.client.hasLogin} onClick={() => setPicker({ formId: row.id })}>Send</Button>
-            : row.submissionId && row.submittedAt ? <Button size="sm" variant="outline" onClick={() => setResponse(row)}>{row.status === "needs_review" ? "Review" : "Response"}</Button>
-              : mode !== "forms" ? <Button size="sm" variant="ghost" onClick={() => void view(row.id)}>Preview</Button> : null}
+          {row.status === "ready" ? <Button size="sm" variant="outline" disabled={!prep.client.hasLogin} onClick={() => row.id === ATTEMPT_CONFIRMATION_FORM ? request.mutate() : setPicker({ formId: row.id })}
+            loading={row.id === ATTEMPT_CONFIRMATION_FORM && request.isPending}>{row.id === ATTEMPT_CONFIRMATION_FORM ? "Send athlete review" : "Send"}</Button>
+            : row.submissionId && row.submittedAt ? <Button size="sm" variant="outline" onClick={() => setResponse(row)}>{row.status === "needs_review" ? row.id === ATTEMPT_CONFIRMATION_FORM ? "Review requested changes" : "Review response" : "View response"}</Button>
+              : row.sentAt || row.messageId ? <Button size="sm" variant="ghost" asChild><Link to="/admin/messages" search={chatSearch(comp.client_id, row.messageId) as any}>View in chat</Link></Button> : null}
+          {mode === "gameplan" && row.status === "ready" && row.id === ATTEMPT_CONFIRMATION_FORM ?
+            <Button size="sm" variant="ghost" onClick={() => setPreviewReview(true)}>Preview</Button> : null}
           {mode === "forms" ? <DropdownMenu>
             <DropdownMenuTrigger asChild><Button size="icon" variant="ghost" aria-label={`Actions for ${row.title}`}><Ellipsis className="h-4 w-4" /></Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => void view(row.id)}>Preview form</DropdownMenuItem>
+              {row.id !== ATTEMPT_CONFIRMATION_FORM || row.status === "ready" ?
+                <DropdownMenuItem onSelect={() => row.id === ATTEMPT_CONFIRMATION_FORM ? setPreviewReview(true) : void view(row.id)}>Preview form</DropdownMenuItem> : null}
+              {(row.sentAt || row.messageId) && row.submittedAt ? <DropdownMenuItem asChild>
+                <Link to="/admin/messages" search={chatSearch(comp.client_id, row.messageId) as any}>View in chat</Link>
+              </DropdownMenuItem> : null}
               {!readOnly && row.id !== ATTEMPT_CONFIRMATION_FORM ? <DropdownMenuItem onSelect={() => void view(row.id, true)}>Edit template</DropdownMenuItem> : null}
             </DropdownMenuContent>
           </DropdownMenu> : null}
         </div>
       </article>)}
     </div>
+    {previewReview ? <Dialog open onOpenChange={open => { if (!open) setPreviewReview(false); }}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto">
+        <DialogTitle>Preview athlete review</DialogTitle>
+        <AttemptConfirmation competitionId={comp.id} preview />
+        <Textarea maxLength={600} aria-label="Message to athlete" placeholder="Optional note to the athlete" value={reviewNote}
+          onChange={event => setReviewNote(event.target.value)} />
+        <Button loading={request.isPending} disabled={!prep.client.hasLogin} onClick={() => request.mutate()}>Send athlete review</Button>
+      </DialogContent>
+    </Dialog> : null}
     {picker && !readOnly ? <FormPickerSheet open onOpenChange={open => { if (!open) setPicker(null); }}
       clientIds={[comp.client_id]} clientName={prep.client.first} fixedCompetition={comp}
       excludedForms={[...currentIds]} initialFormId={picker.formId}

@@ -38,10 +38,12 @@ export function MeetDayNow({
   busy,
   onProgress,
   onTask,
+  executionVersionId,
 }: {
   competitionId: string;
   clientId: string | null;
   who: "coach" | "athlete";
+  executionVersionId?: string;
   /** attempts logged on this phone and not on the server yet */
   logged?: LoggedAttempt[];
   live?: boolean;
@@ -51,8 +53,8 @@ export function MeetDayNow({
 }) {
   const read = useServerFn(getMyMeetFn);
   const q = useQuery({
-    queryKey: myMeetKey(competitionId, clientId),
-    queryFn: () => read({ data: { competitionId, clientId, readOnly: true } }),
+    queryKey: who === "coach" ? [...myMeetKey(competitionId, clientId), "execution", executionVersionId ?? null] : myMeetKey(competitionId, clientId),
+    queryFn: () => read({ data: { competitionId, clientId, readOnly: true, coachExecution: who === "coach", executionVersionId } }),
     staleTime: 10_000,
     refetchInterval: 30_000,
   });

@@ -2,9 +2,12 @@ import { buildTimeline, readSchedule, timelineInputFrom, zoneLabel } from "./eve
 import { planAttemptsTrio, planWarmupTimes, readGameplan } from "./gameplan";
 import type { GameplanPdfInput } from "./gameplan-pdf";
 import type { PrepRead } from "./prep.server";
+import type { BriefingSnapshot } from "./briefing.server";
 
-export function gameplanExport(prep: PrepRead, version: Pick<NonNullable<PrepRead["plans"]["approved"]>, "id" | "version" | "plan" | "approved_at" | "created_at"> | null, paper: GameplanPdfInput["paper"] = "letter"): GameplanPdfInput {
+export function gameplanExport(prep: PrepRead, version: (Pick<NonNullable<PrepRead["plans"]["approved"]>, "id" | "version" | "plan" | "approved_at" | "created_at"> & { briefing_snapshot?: BriefingSnapshot | null }) | null, paper: GameplanPdfInput["paper"] = "letter"): GameplanPdfInput {
   const { competition, client, tz, plans, checklist } = prep;
+  const snapshot = version?.briefing_snapshot;
+  const event = snapshot?.event ?? competition;
   const schedule = readSchedule(competition.schedule);
   const plan = version ? readGameplan(version.plan) : prep.plan;
   const timeline = buildTimeline(timelineInputFrom(
@@ -14,25 +17,25 @@ export function gameplanExport(prep: PrepRead, version: Pick<NonNullable<PrepRea
 
   return {
     athlete: client.name,
-    meet: competition.name,
-    date: String(competition.meet_date),
-    location: competition.location ?? null,
-    zone: competition.timezone ? zoneLabel(tz, new Date(`${competition.meet_date}T12:00:00Z`)) : "Venue time zone to confirm",
+    meet: event.name,
+    date: String(event.meet_date),
+    location: event.location ?? null,
+    zone: event.timezone ? zoneLabel(snapshot?.tz ?? tz, new Date(`${event.meet_date}T12:00:00Z`)) : "Venue time zone to confirm",
     version: version?.version ?? null,
     status: version?.approved_at ? "approved" : version ? "draft" : "cleo",
     approvedAt: version?.approved_at ?? null,
     updatedAt: version?.created_at ?? null,
     outdatedBy: version?.approved_at && plans.approved?.id !== version.id ? plans.approved?.version ?? null : null,
     paper,
-    incrementKg: competition.rules.incrementKg,
-    weightClass: competition.weight_class,
-    category: competition.division,
-    session: competition.session_label,
-    sessionStart: competition.lifting_start,
-    sessionConfirmed: schedule.verified?.lifting_start,
-    flight: competition.flight,
+    incrementKg: event.rules.incrementKg,
+    weightClass: event.weight_class,
+    category: event.division,
+    session: event.session_label,
+    sessionStart: event.lifting_start,
+    sessionConfirmed: snapshot?.event.sessionConfirmed ?? schedule.verified?.lifting_start,
+    flight: event.flight,
     plan,
-    timeline,
-    checklist,
+    timeline: snapshot?.timeline ?? timeline,
+    checklist: snapshot?.checklist ?? checklist,
   };
 }

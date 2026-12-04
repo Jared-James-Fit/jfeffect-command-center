@@ -109,21 +109,23 @@ const makingWeight = (f: PrepFacts) =>
 
 const DEFS: Def[] = [
   // early preparation
-  { key: "meet_contact", label: "Athlete contact available", stage: "early", priority: "critical", owner: "athlete", dueDays: 7, applies: f => f.contactKnown !== undefined, auto: f => f.contactKnown ?? null },
-  { key: "meet_details", label: "Federation and venue on file", stage: "early", priority: "critical", owner: "coach", dueDays: 14, applies: f => f.venueKnown !== undefined, auto: f => !!f.venueKnown && !!f.federation },
-  { key: "registered", label: "Registered for the meet", stage: "early", priority: "critical", owner: "athlete", dueDays: 21, remind: [28, 14, 7], auto: (f) => (f.registration === "registered" ? true : null) },
-  { key: "membership", label: "Federation membership current", stage: "early", priority: "critical", owner: "athlete", dueDays: 14, remind: [21, 10], applies: (f) => PL(f) && !!f.federation, help: "Printed or as a PDF; most federations check it at weigh-in" },
+  { key: "meet_contact", label: "Athlete contact available", stage: "early", priority: "important", owner: "athlete", dueDays: 3, applies: f => f.contactKnown !== undefined, auto: f => f.contactKnown ?? null },
+  { key: "meet_details", label: "Federation and venue on file", stage: "early", priority: "important", owner: "coach", dueDays: 3, applies: f => f.venueKnown !== undefined, auto: f => !!f.venueKnown && !!f.federation },
+  { key: "registered", label: "Registered for the meet", stage: "early", priority: "critical", owner: "athlete", dueDays: 1, remind: [28, 14, 7, 2], auto: (f) => (f.registration === "registered" ? true : null) },
+  { key: "membership", label: "Federation membership current", stage: "early", priority: (f) => f.cleanSport ? "critical" : "important", owner: "athlete", dueDays: 1, remind: [21, 10, 2], applies: (f) => PL(f) && !!f.federation, help: "Printed or as a PDF; most federations check it at weigh-in" },
   { key: "clean_sport", label: "Clean Sport certificate valid for this meet", stage: "early", priority: "critical",
-    owner: "athlete", dueDays: 14, remind: [21, 10], applies: f => !!f.cleanSport,
+    owner: "athlete", dueDays: 1, remind: [21, 10, 2], applies: f => !!f.cleanSport,
     auto: f => f.cleanSport?.status === "confirmed", evidence: f => f.cleanSport?.status, help: f => f.cleanSport?.help },
   { key: "intake", label: "Meet details shared", stage: "early", priority: "important", owner: "athlete", dueDays: 14, remind: [14, 7], applies: (f) => f.handled, auto: (f) => (f.intakeComplete ? true : null) },
   { key: "terms", label: "Handling terms accepted", stage: "early", priority: "critical", owner: "athlete", dueDays: 7, remind: [10, 5, 2], applies: (f) => f.handled, auto: (f) => (f.termsAccepted ? true : null) },
   { key: "payment", label: "Handling paid", stage: "early", priority: "important", owner: "coach", dueDays: 3, applies: (f) => f.handled && (f.payment === "link" || f.payment === "paid"), auto: (f) => (f.payment === "paid" ? true : null) },
   { key: "weight_class", label: "Weight class confirmed", stage: "early", priority: "critical", owner: "both", dueDays: 14, remind: [21, 10], applies: PL, auto: (f) => (f.weightClass ? true : null) },
-  { key: "bodyweight", label: "Bodyweight on track for the class", stage: "early", priority: "critical", owner: "both", dueDays: 7, remind: [14, 7, 3], applies: (f) => PL(f) && f.classLimitKg != null && f.bodyweightKg != null, auto: (f) => (makingWeight(f) ? null : true), help: "Never water or sodium tricks, saunas or a crash cut" },
-  { key: "openers", label: "Openers set", stage: "early", priority: "critical", owner: "coach", dueDays: 7, applies: PL, auto: (f) => (f.openersSet ? true : null) },
-  { key: "gameplan", label: "Gameplan approved", stage: "early", priority: "critical", owner: "coach", dueDays: 7, auto: (f) => f.gameplanApproved },
-  { key: "schedule", label: "Venue time zone, session and flight confirmed", stage: "early", priority: "critical", owner: "both", dueDays: 5, remind: [7, 3], auto: (f) => (f.scheduleKnown && f.venueTimeZoneKnown !== false ? true : null) },
+  { key: "bodyweight", label: "Bodyweight readiness for the class", stage: "early", priority: "important", owner: "both", dueDays: 3,
+    remind: [7, 3], applies: (f) => PL(f) && f.classLimitKg != null,
+    auto: (f) => f.bodyweightKg != null && !makingWeight(f), evidence: f => f.bodyweightKg == null ? "missing" : undefined },
+  { key: "openers", label: "Working openers available", stage: "early", priority: "optional", owner: "coach", dueDays: 0, applies: PL, auto: (f) => (f.openersSet ? true : null) },
+  { key: "gameplan", label: "Gameplan finalized", stage: "early", priority: "optional", owner: "coach", dueDays: 0, auto: (f) => f.gameplanApproved },
+  { key: "schedule", label: "Venue time zone, session and flight confirmed", stage: "early", priority: "important", owner: "both", dueDays: 1, remind: [7, 3], auto: (f) => (f.scheduleKnown && f.venueTimeZoneKnown !== false ? true : null) },
   { key: "kit", label: "Gear on the federation's approved list", stage: "early", priority: "important", owner: "athlete", dueDays: 7, remind: [10], applies: PL },
   { key: "rules", label: "Rules and commands reviewed", stage: "early", priority: "optional", owner: "athlete", dueDays: 3, applies: PL },
 
@@ -137,9 +139,9 @@ const DEFS: Def[] = [
   { key: "travel", label: "Travel booked", stage: "travel", priority: (f) => (f.travel === "fly" ? "critical" : "important"), owner: "athlete", dueDays: 21, remind: [28, 14], applies: (f) => f.travel === "fly" || f.travel === "drive" },
   { key: "accommodation", label: "Accommodation booked", stage: "travel", priority: "important", owner: "athlete", dueDays: 14, remind: [21, 10], applies: (f) => f.travel === "fly" || f.travel === "drive" },
   { key: "venue", label: "Venue and how long it takes to get there", stage: "travel", priority: "important", owner: "athlete", dueDays: 3, remind: [5], auto: (f) => (f.travelMinutesKnown ? true : null) },
-  { key: "rack_heights", label: "Rack heights recorded", stage: "travel", priority: "critical", owner: "both", dueDays: 3, remind: [7, 2], applies: PL, auto: f => f.rackHeights.squat && f.rackHeights.bench && (f.rackStatus == null || f.rackStatus === "confirmed") ? true : null,
-    evidence: f => !f.rackHeights.squat || !f.rackHeights.bench ? "missing" : f.rackStatus === "estimated" || f.rackStatus === "recommended" ? "estimated" : f.rackStatus ?? "confirmed" },
-  { key: "warm_ups", label: "Warm-ups confirmed", stage: "travel", priority: "optional", owner: "athlete", dueDays: 3, remind: [5, 2], applies: PL, auto: (f) => (f.warmupsConfirmed ? true : null) },
+  { key: "rack_heights", label: "Rack heights in competition setup", stage: "early", priority: "optional", owner: "both", dueDays: 0, applies: PL, auto: f => f.rackHeights.squat && f.rackHeights.bench && (f.rackStatus == null || f.rackStatus === "confirmed") ? true : null,
+    help: "Confirm rack heights at the venue if they are still unknown.", evidence: f => !f.rackHeights.squat || !f.rackHeights.bench ? "missing" : f.rackStatus === "estimated" || f.rackStatus === "recommended" ? "estimated" : f.rackStatus ?? "confirmed" },
+  { key: "warm_ups", label: "Warm-up strategy available", stage: "early", priority: "optional", owner: "coach", dueDays: 0, applies: PL, auto: (f) => (f.warmupsConfirmed ? true : null) },
   { key: "nutrition", label: "Meet-day food and fluids planned", stage: "travel", priority: "important", owner: "athlete", dueDays: 2, remind: [3], auto: (f) => (f.nutritionPlanned ? true : null) },
   { key: "documents", label: "Photo ID and membership packed", stage: "travel", priority: "critical", owner: "athlete", dueDays: 1, remind: [2, 1], applies: PL, help: f => f.cleanSport ? CLEAN_SPORT_PROOF : undefined },
   { key: "gear", label: "Singlet, belt, shoes, sleeves, wraps and socks packed", stage: "travel", priority: "critical", owner: "athlete", dueDays: 1, remind: [2, 1], applies: PL },
@@ -147,8 +149,8 @@ const DEFS: Def[] = [
 
   // the day before
   { key: "weigh_in", label: "Weigh-in time and place known", stage: "day_before", priority: "critical", owner: "both", dueDays: 1, remind: [2, 1], applies: PL, auto: (f) => (f.weighInKnown ? true : null) },
-  { key: "attempts_written", label: "Openers and rack heights written down", stage: "day_before", priority: "important", owner: "athlete", dueDays: 1, applies: PL, auto: (f) => (f.openersSet && f.rackHeights.squat && f.rackHeights.bench ? true : null) },
-  { key: "plan_confirmed", label: "Gameplan read and confirmed", stage: "day_before", priority: "optional", owner: "athlete", dueDays: 1, remind: [2, 1], auto: (f) => (f.athleteConfirmed ? true : null) },
+  { key: "attempts_written", label: "Attempt card ready for check-in", stage: "day_before", priority: "optional", owner: "athlete", dueDays: 1, applies: PL, auto: (f) => (f.openersSet && f.rackHeights.squat && f.rackHeights.bench ? true : null) },
+  { key: "plan_confirmed", label: "Athlete reviewed the strategy", stage: "day_before", priority: "optional", owner: "athlete", dueDays: 0, auto: (f) => (f.athleteConfirmed ? true : null) },
   { key: "bodyweight_check", label: "Bodyweight checked on the same scale", stage: "day_before", priority: "important", owner: "athlete", dueDays: 1, applies: (f) => PL(f) && makingWeight(f) },
   { key: "sleep", label: "Alarm set and the night planned", stage: "day_before", priority: "optional", owner: "athlete", dueDays: 1 },
 
@@ -240,8 +242,26 @@ const PRIORITY_RANK: Record<Priority, number> = { critical: 0, important: 1, opt
  * an important item is overdue, or a critical one is due within 3 days. On
  * track: nothing that matters is late.
  */
+export const isHandlingAdministration = (key: string) => key === "terms" || key === "payment";
+export const countsForReadiness = (item: PrepItem) => item.stage !== "meet_day" && !isHandlingAdministration(item.key) && item.priority !== "optional";
+
+export const PREP_GROUPS = [
+  ["Eligibility and registration", ["registered", "membership", "clean_sport", "weight_class", "documents", "kit"]],
+  ["Competition details and logistics", ["meet_contact", "meet_details", "schedule", "venue", "weigh_in", "travel", "accommodation", "intake"]],
+  ["Training, recovery and weight", ["bodyweight", "bodyweight_check", "prep_lifts", "prep_lifts_review", "sleep"]],
+  ["Gameplan and attempts", ["openers", "gameplan", "warm_ups", "prep_cues_approved", "prep_references"]],
+  ["Athlete review", ["plan_confirmed", "cue_profile", "prep_cue_review"]],
+  ["Equipment and meet-day essentials", ["rack_heights", "attempts_written", "gear", "food", "nutrition", "rules"]],
+  ["Handling administration", ["terms", "payment"]],
+  ["Meet-day execution", ["md_weighed_in", "md_handed_in", "md_ate", "md_warmup_room"]],
+] as const;
+
+export function prepGroup(key: string) {
+  return PREP_GROUPS.find(([, keys]) => (keys as readonly string[]).includes(key))?.[0] ?? "Competition details and logistics";
+}
+
 export function readinessOf(items: PrepItem[], today: string): Readiness {
-  const open = items.filter((i) => i.state === "open");
+  const open = items.filter((i) => i.state === "open" && countsForReadiness(i));
   const overdue = (i: PrepItem) => i.due < today;
   const soon = (i: PrepItem) => daysFrom(today, i.due) <= 3;
   const outstanding = [...open]
@@ -269,7 +289,7 @@ export function readinessOf(items: PrepItem[], today: string): Readiness {
         ? `${lateCritical} must-have ${lateCritical === 1 ? "item is" : "items are"} overdue`
         : verdict === "needs_attention"
           ? lateImportant
-            ? `${lateImportant} important ${lateImportant === 1 ? "item is" : "items are"} overdue`
+            ? `${lateImportant} recommended ${lateImportant === 1 ? "item is" : "items are"} still open`
             : `${soonCritical} must-have ${soonCritical === 1 ? "item is" : "items are"} due within 3 days`
           : `${openCritical + openImportant} to do before the meet, none late`;
   return {
@@ -334,7 +354,7 @@ export function dueReminders(input: {
           i.state === "open" &&
           (i.owner === audience || i.owner === "both") &&
           i.remind.includes(d) &&
-          i.priority !== "optional",
+          countsForReadiness(i),
       );
       if (!due.length) continue;
       due.sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]);
@@ -407,7 +427,7 @@ export function nextAction(input: {
   const dueIn = daysFrom(input.today, top.due);
   return {
     label: top.label,
-    when: late ? "Overdue" : dueIn === 0 ? "Due today" : dueIn === 1 ? "Due tomorrow" : `Due in ${dueIn} days`,
+    when: late ? top.priority === "critical" ? "Overdue" : "Still open" : dueIn === 0 ? "Due today" : dueIn === 1 ? "Due tomorrow" : `Due in ${dueIn} days`,
     kind: "item",
   };
 }

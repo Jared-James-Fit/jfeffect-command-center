@@ -250,6 +250,8 @@ export const updateCompetitionFn = createServerFn({ method: "POST" })
       });
     const { applySchedule } = await import("./worker.server");
     await applySchedule(sb, data.competitionId);
+    const { updateSharedBriefing } = await import("./briefing.server");
+    await updateSharedBriefing(sb, data.competitionId, context.userId);
     return { ok: true };
   });
 
@@ -838,7 +840,7 @@ export const getMeetDayFn = createServerFn({ method: "POST" })
           .select("full_name, first_name, preferred_name")
           .eq("id", clientId)
           .maybeSingle(),
-        sb.from("competition_gameplans").select("id,version,plan").eq("competition_id", data.competitionId).eq("status", "approved").maybeSingle(),
+        sb.from("competition_gameplans").select("id,version,plan,approved_at,status").eq("competition_id", data.competitionId).in("status", ["draft","approved"]),
         sb.from("competition_events").select("id,at,operation:detail->>operation,lift:detail->>lift,attempt:detail->>attempt,anchor:detail->>anchor,task:detail->>task")
           .eq("competition_id", data.competitionId).eq("action", "meet_execution").order("id", { ascending: false }).limit(30),
       ]);
@@ -848,7 +850,21 @@ export const getMeetDayFn = createServerFn({ method: "POST" })
     const brief = confirmed?.internal?.engine ?? null;
     if (version.error || history.error) throw new Error((version.error ?? history.error).message);
     const { readGameplan } = await import("./gameplan");
-    const approvedPlan = version.data ? { version: version.data.version, doc: readGameplan(version.data.plan) } : null;
+    const final = version.data?.find((row: any) => row.status === "approved");
+    const working = version.data?.find((row: any) => row.status === "draft");
+    const pinned = comp?.execution_plan_id ? await sb.from("competition_gameplans").select("id,version,plan,approved_at,status")
+      .eq("id", comp.execution_plan_id).eq("competition_id", data.competitionId).maybeSingle() : null;
+    if (pinned?.error) throw new Error(pinned.error.message);
+    const startedAt = comp?.schedule?.liveStartedAt;
+    const starting = !pinned?.data && typeof startedAt === "string" && Number.isFinite(Date.parse(startedAt))
+      ? await sb.from("competition_gameplans").select("id,version,plan,approved_at,status")
+        .eq("competition_id", data.competitionId).lte("approved_at", startedAt)
+        .order("approved_at", { ascending: false }).order("version", { ascending: false }).limit(1).maybeSingle()
+      : null;
+    if (starting?.error) throw new Error(starting.error.message);
+    const chosen = pinned?.data ?? (starting ? starting.data : final);
+    const approvedPlan = chosen ? { id: chosen.id as string, version: chosen.version as number,
+      final: !!chosen.approved_at, doc: readGameplan(chosen.plan) } : null;
     const { verifiedMeet } = await import("./verified-meet");
     const meet = comp ? verifiedMeet(comp) : comp;
     // the field's projections from the plan, for the standings before they lift
@@ -863,6 +879,8 @@ export const getMeetDayFn = createServerFn({ method: "POST" })
         projection: brief?.competitors?.find((x: any) => x.id === f.id)?.read?.projection ?? null,
       })),
       approvedPlan,
+      finalStrategy: final ? { id: final.id as string, version: final.version as number } : null,
+      workingStrategy: working ? { id: working.id as string, version: working.version as number } : null,
       executionHistory: (history.data ?? []) as { id: number; at: string; operation: string; lift: string | null; attempt: string | null; anchor: string | null; task: string | null }[],
       plan: confirmed
         ? {
@@ -919,14 +937,27 @@ export const meetExecutionFn = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { sb } = await reachCompetition(context, data.competitionId);
     const { action, ...payload } = data.operation;
-    const { data: saved, error } = await sb.rpc("competition_meet_execution", {
-      _competition: data.competitionId, _actor: context.userId, _action: action, _payload: payload,
-    });
+    const { data: saved, error } = action === "start"
+      ? await sb.rpc("competition_set_execution_plan", { _competition: data.competitionId, _actor: context.userId, _version: null, _start: true })
+      : await sb.rpc("competition_meet_execution", {
+        _competition: data.competitionId, _actor: context.userId, _action: action, _payload: payload,
+      });
     if (error) {
       if (error.code === "40001") return { conflict: error.message, event: null };
       throw new Error(error.message);
     }
     return { conflict: null, event: saved == null ? null : Number(saved) };
+  });
+
+export const selectMeetStrategyFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ competitionId: uuid, versionId: uuid }).parse(input))
+  .handler(async ({ data, context }) => {
+    const { sb } = await reachCompetition(context, data.competitionId);
+    const { error } = await sb.rpc("competition_set_execution_plan", { _competition: data.competitionId,
+      _actor: context.userId, _version: data.versionId, _start: false });
+    if (error) throw new Error(error.message);
+    return { ok: true };
   });
 
 /** The meet's results (typed, or taken from the meet-day log), which schedules the debrief. */

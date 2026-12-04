@@ -1,3 +1,4 @@
+import { copyFormBehavior } from "@/lib/form-connections";
 import { competitionFormContext } from "@/lib/competition/attempt-confirmation";
 import { isCompetitionForm } from "@/lib/competition/final-meet-prep";
 import { supabase } from "@/integrations/supabase/client";
@@ -243,7 +244,7 @@ export async function duplicateForm(formId: string) {
   const newId = await upsertForm({
     title: `${form.title} (copy)`,
     description: form.description ?? undefined,
-    form_type: form.form_type,
+    ...copyFormBehavior(form),
     recurrence: form.recurrence,
     recurrence_day: form.recurrence_day ?? undefined,
     kind: form.kind,
@@ -253,7 +254,6 @@ export async function duplicateForm(formId: string) {
     requires_client_identity: form.requires_client_identity,
     category: form.category ?? undefined,
     allow_updates: form.allow_updates ?? false,
-    settings: (form.settings ?? {}) as Record<string, unknown>,
     active: false,
   });
   const qs = await listQuestions(formId);
@@ -262,6 +262,11 @@ export async function duplicateForm(formId: string) {
     const ids = new Map(qs.map((q) => [q.id, crypto.randomUUID()]));
     const { error: qErr } = await db.from("nf_questions").insert(qs.map((q) => {
       const r = remapQuestionRefs(q, ids);
+      const validation = { ...r.validation };
+      for (const key of ["meet_prep", "lift_request", "competition_cue", "competition_profile", "plan_key",
+        "session_key", "attempt_confirmation", "area"]) delete validation[key];
+      if (validation.prefill === "sex") delete validation.prefill;
+
       return {
         id: ids.get(q.id),
         form_id: newId,
@@ -271,7 +276,7 @@ export async function duplicateForm(formId: string) {
         help_text: q.help_text,
         required: q.required,
         options: q.options,
-        validation: r.validation,
+        validation,
         conditional_logic: r.conditional_logic,
       };
     }));

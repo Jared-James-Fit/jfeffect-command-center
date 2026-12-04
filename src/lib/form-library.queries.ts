@@ -109,6 +109,9 @@ export function useFormLibraryStats(enabled = true) {
         const row = (event.eventType === "DELETE" ? event.old : event.new) as { form_id?: string };
         void qc.invalidateQueries({ queryKey: ["form-library-stats"] });
         if (row.form_id) void qc.invalidateQueries({ queryKey: ["form-responses", row.form_id] });
+        if ("fillout_submission_id" in row && row.fillout_submission_id) {
+          void qc.invalidateQueries({ queryKey: ["form-connection-evidence"] });
+        }
       }).subscribe();
     return () => { void supabase.removeChannel(channel); };
   }, [enabled, id, qc]);
@@ -198,4 +201,42 @@ export function usePrepCompetitions(clientId: string | null | undefined, enabled
     if(error)throw error;
     return (data??[]) as {id:string;name:string;meet_date:string|null}[];
   }});
+}
+
+/** Read actual uses and field mappings in batches under the caller's existing permissions. */
+export function useFormConnectionEvidence(formIds: string[], enabled = true) {
+  const ids = [...new Set(formIds)].sort();
+  return useQuery({
+    queryKey: ["form-connection-evidence", ids],
+    enabled: enabled && ids.length > 0,
+    staleTime: 60_000,
+    queryFn: async () => {
+      const evidence = new Map<string, import("./form-connections").FormConnectionEvidence>();
+      for (let offset = 0; offset < ids.length; offset += 80) {
+        const group = ids.slice(offset, offset + 80);
+        const [questions, meetings, imports, assignments, requirements] = await Promise.all([
+          db.from("nf_questions").select("form_id,validation").in("form_id", group).is("archived_at", null).limit(1000),
+          db.from("coaching_session_forms").select("form_id").in("form_id", group).neq("status", "cancelled").limit(1000),
+          db.from("nf_submissions").select("form_id").in("form_id", group).not("fillout_submission_id", "is", null).limit(1000),
+          db.from("nf_assignments").select("form_id,settings").in("form_id", group).not("settings->prep_competitions", "is", null).limit(1000),
+          db.from("requirement_rules").select("form_id,active").in("form_id", group).limit(1000),
+        ]);
+        for (const id of group) evidence.set(id, {
+          questions: [], verified: [questions, meetings, imports, assignments, requirements].every(result => !result.error && (result.data?.length ?? 0) < 1000),
+        });
+        for (const row of questions.data ?? []) evidence.get(row.form_id)?.questions?.push({ validation: row.validation });
+        for (const row of meetings.data ?? []) { const item = evidence.get(row.form_id); if (item) item.meeting = true; }
+        for (const row of imports.data ?? []) { const item = evidence.get(row.form_id); if (item) item.fillout = true; }
+        for (const row of requirements.data ?? []) {
+          const item = evidence.get(row.form_id);
+          if (item && item.requirement !== "active") item.requirement = row.active ? "active" : "inactive";
+        }
+        for (const row of assignments.data ?? []) {
+          const item = evidence.get(row.form_id);
+          if (item && Object.keys(row.settings?.prep_competitions ?? {}).some(key => key !== "general")) item.competition = true;
+        }
+      }
+      return evidence;
+    },
+  });
 }

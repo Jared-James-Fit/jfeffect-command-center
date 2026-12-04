@@ -1,3 +1,6 @@
+import { FormConnectionIndicator } from "@/components/forms/form-connection-indicator";
+import { formConnections, matchesFormConnection, hasProtectedMapping, type FormConnections } from "@/lib/form-connections";
+import { useFormConnectionEvidence } from "@/lib/form-library.queries";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { quickAnswers, quickExclusive } from "@/lib/form-quick";
 import { useNavigate } from "@tanstack/react-router";
@@ -72,6 +75,7 @@ export function AdminNativeForms({ embedded = false }: { embedded?: boolean } = 
   const [newNative, setNewNative] = useState(false);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<string>("all");
+  const [connectionFilter, setConnectionFilter] = useState("all");
   // grid with previews or the compact list, remembered on this device
   const [view, setViewState] = useState<FormsView>(() => readFormsView());
   const setView = (v: FormsView) => { setViewState(v); saveFormsView(v); };
@@ -102,6 +106,9 @@ export function AdminNativeForms({ embedded = false }: { embedded?: boolean } = 
   }
 
   const { data: forms = [] } = useQuery({ queryKey: ["nf-forms"], queryFn: () => listForms({ includeArchived: true }) });
+  const { data: connectionEvidence } = useFormConnectionEvidence(forms.map(form => form.id));
+  const connections = useMemo(() => new Map(forms.map(form => [form.id, formConnections(form, connectionEvidence?.get(form.id))])), [forms, connectionEvidence]);
+  const connectedSystems = [...new Set([...connections.values()].flatMap(info => info.connections.map(item => item.system)))].sort();
   const { data: lastUsed = new Map<string, string>() } = useQuery({ queryKey: ["nf-forms-last-used"], queryFn: listFormLastUsed, staleTime: 60_000 });
   // Forms in use first, most recently used on top; archived ones folded away at the bottom.
   const usedAt = (f: NfForm) => lastUsed.get(f.id) ?? f.created_at;
@@ -111,7 +118,7 @@ export function AdminNativeForms({ embedded = false }: { embedded?: boolean } = 
   const liveForms = useMemo(
     () =>
       forms
-        .filter((f) => !f.archived)
+        .filter((f) => !f.archived && matchesFormConnection(connections.get(f.id)!, connectionFilter))
         .filter((f) => matchesSearch(f as unknown as LibraryForm, search))
         .filter((f) =>
           search.trim()
@@ -135,26 +142,28 @@ export function AdminNativeForms({ embedded = false }: { embedded?: boolean } = 
                   : true,
         )
         .sort((a, b) => Number(favorites.has(b.id)) - Number(favorites.has(a.id)) || usedAt(b).localeCompare(usedAt(a))),
-    [forms, lastUsed, search, filter, favorites, user?.id, stats, requirements],
+    [forms, lastUsed, search, filter, favorites, user?.id, stats, requirements, connections, connectionFilter],
   );
-  const matchingAgreements = (agreementQuery.data ?? []).filter(g => search.trim() ? (g.title + " agreements legal " + (g.source === "external" ? "signnow" : "in-app")).toLowerCase().includes(search.trim().toLowerCase()) : filter === "all" || filter === "cat:Agreements" || (filter === "waiting" && (requirements.some(r=>r.key===(g.source==="coaching"?"coaching":"legal:"+g.id) && !r.complete))) || (filter === "automatic" && g.purpose==="core"));
+  const agreementConnectionMatches = (historical?: boolean) => connectionFilter === "all" || connectionFilter === "system:Agreements"
+    || connectionFilter === (historical ? "inactive" : "connected");
+  const matchingAgreements = (agreementQuery.data ?? []).filter(g => agreementConnectionMatches(g.historical)).filter(g => search.trim() ? (g.title + " agreements legal " + (g.source === "external" ? "signnow" : "in-app")).toLowerCase().includes(search.trim().toLowerCase()) : filter === "all" || filter === "cat:Agreements" || (filter === "waiting" && (requirements.some(r=>r.key===(g.source==="coaching"?"coaching":"legal:"+g.id) && !r.complete))) || (filter === "automatic" && g.purpose==="core"));
   const coreAgreements = matchingAgreements.filter(g=>!g.historical && g.purpose==="core");
   const agreementGroups = matchingAgreements.filter(g => !g.historical && g.purpose!=="core");
   const historicalAgreements = matchingAgreements.filter(g => g.historical);
   const coachAgreementGroups = useMemo(() => {
-    if(accountRole !== "coach") return [];
+    if(accountRole !== "coach" || !agreementConnectionMatches(false)) return [];
     const grouped = new Map<string,StaffFormRequirement[]>();
     for(const item of requirements) if(item.key==="coaching" || item.key.startsWith("legal:")) grouped.set(item.key,[...(grouped.get(item.key)??[]),item]);
     return [...grouped.entries()].filter(([,items])=>search.trim()?items[0].title.toLowerCase().includes(search.trim().toLowerCase()):filter==="all"||filter==="cat:Agreements"||(filter==="waiting"&&items.some(r=>!r.complete)));
-  },[accountRole,requirements,filter,search]);
+  },[accountRole,requirements,filter,search,connectionFilter]);
   const coreForms = liveForms.filter(f => formPurpose(f) === "core");
   const serviceForms = liveForms.filter(f => formPurpose(f) === "service");
   const otherForms = liveForms.filter(f => formPurpose(f) === "other");
   const thumbs = useFormThumbs(useMemo(() => forms.filter((f) => !f.archived && f.kind === "native").map((f) => f.id), [forms]), view === "grid");
   const toReviewForms = forms.filter((f) => !f.archived && (stats.get(f.id)?.to_review ?? 0) > 0).length;
-  const archivedForms = useMemo(() => forms.filter((f) => f.archived).sort((a, b) => (b.archived_at ?? b.updated_at).localeCompare(a.archived_at ?? a.updated_at)), [forms]);
+  const archivedForms = useMemo(() => forms.filter((f) => f.archived && matchesFormConnection(connections.get(f.id)!, connectionFilter)).sort((a, b) => (b.archived_at ?? b.updated_at).localeCompare(a.archived_at ?? a.updated_at)), [forms, connections, connectionFilter]);
   const [showArchived, setShowArchived] = useState(false);
-  const formSelection = useBulkSelection(useMemo(() => forms.filter((form) => !form.settings?.system_setup).map((form) => form.id), [forms]));
+  const formSelection = useBulkSelection(useMemo(() => forms.filter((form) => !connections.get(form.id)?.protect && !form.settings?.system_setup).map((form) => form.id), [forms, connections]));
 
   async function deleteSelectedForms() {
     if (formSelection.count === 0) return;
@@ -201,6 +210,7 @@ export function AdminNativeForms({ embedded = false }: { embedded?: boolean } = 
   const [responsesSummary, setResponsesSummary] = useState(false);
   const rowProps = (f: NfForm) => ({
     form: f,
+    connection: connections.get(f.id) ?? formConnections(f),
     stats: stats.get(f.id) ?? null,
     requirements: f.settings?.system_setup ? requirements.filter(r=>r.key===f.form_type || (f.form_type==="setup_competition" && r.key==="handling_terms")) : [],
     favorite: favorites.has(f.id),
@@ -310,6 +320,20 @@ export function AdminNativeForms({ embedded = false }: { embedded?: boolean } = 
                 {c.label}
               </button>
             ))}
+            <Select value={connectionFilter} onValueChange={setConnectionFilter}>
+              <SelectTrigger className={cn("h-9 w-auto shrink-0 gap-1 rounded-full border-0 px-3.5 text-sm", connectionFilter === "all" ? "bg-muted" : "bg-foreground text-background")} aria-label="Connections">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All connections</SelectItem>
+                <SelectItem value="connected">System-connected</SelectItem>
+                <SelectItem value="standalone">Standalone</SelectItem>
+                <SelectItem value="inactive">Inactive connections</SelectItem>
+                <SelectItem value="unverified">Unverified connections</SelectItem>
+                {[...new Set([...connectedSystems, ...((agreementQuery.data?.length || accountRole === "coach") ? ["Agreements"] : [])])].map(system =>
+                  <SelectItem key={system} value={`system:${system}`}>{system}</SelectItem>)}
+              </SelectContent>
+            </Select>
             {/* categories and the rarer cuts in one menu, so the row stays short */}
             <Select value={filter.startsWith("cat:") || ["manual", "automatic", "mine"].includes(filter) ? filter : "none"} onValueChange={(v) => setFilter(v === "none" ? "all" : v)}>
               <SelectTrigger className={cn("h-9 w-auto shrink-0 gap-1 rounded-full border-0 px-3.5 text-[14px] font-medium", filter.startsWith("cat:") || ["manual", "automatic", "mine"].includes(filter) ? "bg-foreground text-background" : "bg-muted")} aria-label="Category" data-form-category-filter>
@@ -495,6 +519,7 @@ function NewFormDialog({ open, onPick, onClose }: { open: boolean; onPick: (k: N
 
 function FormRow({
   form,
+  connection,
   stats,
   requirements,
   favorite,
@@ -513,6 +538,7 @@ function FormRow({
   canTemplate = false,
 }: {
   form: NfForm;
+  connection: FormConnections;
   /** From nf_form_library_stats: one read for the whole list. */
   stats: FormStats | null;
   requirements: StaffFormRequirement[];
@@ -559,6 +585,7 @@ function FormRow({
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["nf-forms"] });
     qc.invalidateQueries({ queryKey: ["nf-forms-for-client"] });
+    qc.invalidateQueries({ queryKey: ["form-connection-evidence"] });
     qc.invalidateQueries({ queryKey: FORM_LIBRARY_KEY });
   };
 
@@ -641,6 +668,7 @@ function FormRow({
         )}
         <DropdownMenuSeparator />
         <DropdownMenuItem
+          disabled={!form.archived && connection.protect}
           onClick={async () => {
             await archiveForm(form.id, !form.archived);
             refresh();
@@ -690,6 +718,7 @@ function FormRow({
             {menu}
           </div>
         </div>
+        <div className="min-w-0 px-3"><FormConnectionIndicator info={connection} /></div>
         {(responsesButton || (systemSetup && !form.archived)) && (
           <div className="flex items-center justify-between border-t border-border px-2 py-1">
             {systemSetup && !form.archived ? <RequirementCount title={form.title} requirements={requirements} /> : <span className="px-1 text-[12px] text-muted-foreground">{stats?.responses ?? 0} responses</span>}
@@ -704,7 +733,7 @@ function FormRow({
   return (
     <li className="flex items-center gap-1.5 px-2 py-2 sm:px-3" data-form-row>
       {star}
-      <button type="button" onClick={open} className="min-w-0 flex-1 py-1 text-left" data-form-open>
+      <div className="min-w-0 flex-1"><button type="button" onClick={open} className="block w-full py-1 text-left" data-form-open>
         <span className="block text-[16px] font-semibold leading-snug">
           {form.title}
           {tags}
@@ -721,6 +750,7 @@ function FormRow({
           <span className="mt-0.5 block text-[13px] text-muted-foreground">Archived on its own: not used in {FORM_UNUSED_DAYS / 30} months.</span>
         )}
       </button>
+      <FormConnectionIndicator info={connection} /></div>
       {!selecting && systemSetup && !form.archived && <RequirementCount title={form.title} requirements={requirements} />}
       {responsesButton}
       {!selecting && systemSetup && (
@@ -780,7 +810,15 @@ export function FormEditorDialog({ form, open, onClose, initialTab = "settings" 
     enabled: form.kind === "native",
   });
 
+  const { data: evidence } = useFormConnectionEvidence([form.id]);
+  const integration = formConnections(form, { ...evidence?.get(form.id), questions });
+
   async function saveSettings() {
+    if (integration.protect && (local.form_type !== form.form_type || local.kind !== form.kind || local.active !== form.active ||
+      local.archived !== form.archived || local.external_url !== form.external_url)) {
+      toast.error("This form is used by a connected workflow. Keep its form type, active status and provider link.");
+      return;
+    }
     const patch = {
       title: local.title,
       description: local.description,
@@ -996,7 +1034,7 @@ export function FormEditorDialog({ form, open, onClose, initialTab = "settings" 
 
           {activeTab === "questions" && form.kind === "native" && (
             <div>
-              <QuestionsEditor formId={form.id} questions={questions} />
+              <QuestionsEditor formId={form.id} questions={questions} connected={integration.protect} />
             </div>
           )}
 
@@ -1023,7 +1061,7 @@ export function FormEditorDialog({ form, open, onClose, initialTab = "settings" 
   );
 }
 
-function QuestionsEditor({ formId, questions }: { formId: string; questions: NfQuestion[] }) {
+function QuestionsEditor({ formId, questions, connected }: { formId: string; questions: NfQuestion[]; connected: boolean }) {
   const qc = useQueryClient();
 
   async function addQuestion() {
@@ -1052,22 +1090,28 @@ function QuestionsEditor({ formId, questions }: { formId: string; questions: NfQ
   return (
     <div className="space-y-2">
       {questions.map((q, idx) => (
-        <QuestionRow key={q.id} q={q} formId={formId} allQuestions={questions} onMoveUp={() => move(idx, -1)} onMoveDown={() => move(idx, 1)} />
+        <QuestionRow key={q.id} q={q} formId={formId} protectedMapping={connected && (q.required || hasProtectedMapping(q))} allQuestions={questions} onMoveUp={() => move(idx, -1)} onMoveDown={() => move(idx, 1)} />
       ))}
       <Button variant="outline" className="h-11 w-full" onClick={addQuestion}><Plus className="mr-1.5 h-4 w-4" /> Add a question</Button>
     </div>
   );
 }
 
-function QuestionRow({ q, formId, allQuestions, onMoveUp, onMoveDown }: { q: NfQuestion; formId: string; allQuestions: NfQuestion[]; onMoveUp: () => void; onMoveDown: () => void }) {
+function QuestionRow({ q, formId, protectedMapping, allQuestions, onMoveUp, onMoveDown }: { q: NfQuestion; formId: string; protectedMapping: boolean; allQuestions: NfQuestion[]; onMoveUp: () => void; onMoveDown: () => void }) {
   const qc = useQueryClient();
   const [local, setLocal] = useState<NfQuestion>(q);
 
   async function save(patch: Partial<NfQuestion>) {
+    if (protectedMapping && (patch.question_type !== undefined && patch.question_type !== q.question_type
+      || patch.required !== undefined && patch.required !== q.required || patch.validation !== undefined)) {
+      toast.error("A connected workflow uses this question’s type and mappings.");
+      return;
+    }
     const next = { ...local, ...patch };
     setLocal(next);
     await upsertQuestion({ id: q.id, form_id: formId, ...patch } as any);
     qc.invalidateQueries({ queryKey: ["nf-questions", formId] });
+    qc.invalidateQueries({ queryKey: ["form-connection-evidence"] });
   }
 
   const v0 = (local.validation ?? {}) as Record<string, unknown>;
@@ -1241,7 +1285,7 @@ function QuestionRow({ q, formId, allQuestions, onMoveUp, onMoveDown }: { q: NfQ
                 toast.error(e?.message ?? "Couldn't duplicate it");
               }
             }}><Copy className="h-4 w-4" /></Button>
-            <Button variant="ghost" size="sm" aria-label="Delete question" onClick={async () => {
+            <Button variant="ghost" size="sm" aria-label="Delete question" disabled={protectedMapping} onClick={async () => {
               // archived, never deleted: answers already sent keep their question, and Undo puts it back
               await deleteQuestion(q.id);
               qc.invalidateQueries({ queryKey: ["nf-questions", formId] });

@@ -38,11 +38,13 @@ export function AthleteMeet({
   clientId,
   previewing,
   startOnboarding,
+  briefingId,
 }: {
   competitionId: string;
   clientId: string | null;
   previewing: boolean;
   startOnboarding?: boolean;
+  briefingId?: string | null;
 }) {
   const read = useServerFn(getMyMeetFn);
   const getFile = useServerFn(getDocumentFile);
@@ -50,8 +52,8 @@ export function AthleteMeet({
   const suggest = useServerFn(suggestMyGameplanFn);
   const tickFn = useServerFn(tickMyChecklistFn);
   const qc = useQueryClient();
-  const key = myMeetKey(competitionId, clientId);
-  const q = useQuery({ queryKey: key, queryFn: () => read({ data: { competitionId, clientId, readOnly: previewing } }), staleTime: 60_000 });
+  const key = briefingId ? [...myMeetKey(competitionId, clientId), briefingId] : myMeetKey(competitionId, clientId);
+  const q = useQuery({ queryKey: key, queryFn: () => read({ data: { competitionId, clientId, readOnly: previewing, briefingId } }), staleTime: 60_000 });
   const [selectedTab, setTab] = useState<Tab | null>(null);
   const [editing, setEditing] = useState(false);
   const [onboarding, setOnboarding] = useState<boolean>(!!startOnboarding);
@@ -69,37 +71,39 @@ export function AthleteMeet({
   const c = m.competition;
   const today: string = m.today;
   const meetDay = c.status === "upcoming" && today >= String(c.meet_date) && today <= String(c.meet_end_date ?? c.meet_date);
-  const tab = selectedTab ?? (meetDay ? "gameday" : startOnboarding ? "preparation" : "gameplan");
+  const tab = selectedTab ?? (briefingId ? "gameplan" : meetDay ? "gameday" : startOnboarding ? "preparation" : "gameplan");
   const needsOnboarding = !!m.handling && m.handling.status !== "cancelled" && (!m.infoComplete || !m.handling.termsAcceptedAt);
-  const showWizard = (onboarding || (!previewing && needsOnboarding)) && c.status === "upcoming";
+  const showWizard = onboarding && c.status === "upcoming";
   const plan = m.plan ? readGameplan(m.plan.doc) : null;
   const rules = readRules(c.rules, c.federation);
 
   const pdf = async () => {
     if (!plan) return;
+    const saved = m.briefing;
+    const event = saved?.event ?? c;
     const { makeAndDeliverPdf } = await import("@/lib/pdf/deliver");
     const { buildGameplanPdf, gameplanFileName } = await import("@/lib/competition/gameplan-pdf");
     await makeAndDeliverPdf("Gameplan", async () => {
       const input = {
         athlete: m.client.name,
-        meet: c.name,
-        date: String(c.meet_date),
-        location: c.location ?? null,
-        session: c.session_label,
-        sessionStart: c.lifting_start,
-        sessionConfirmed: c.schedule?.verified?.lifting_start,
-        flight: c.flight,
-        category: c.division,
-        weightClass: c.weight_class,
-        incrementKg: rules.incrementKg,
-        zone: c.timezone ? zoneLabel(m.tz, new Date(`${c.meet_date}T12:00:00Z`)) : "Venue time zone to confirm",
+        meet: event.name,
+        date: String(event.meet_date),
+        location: event.location ?? null,
+        session: event.session_label,
+        sessionStart: event.lifting_start,
+        sessionConfirmed: event.sessionConfirmed ?? c.schedule?.verified?.lifting_start,
+        flight: event.flight,
+        category: event.division,
+        weightClass: event.weight_class,
+        incrementKg: event.rules?.incrementKg ?? rules.incrementKg,
+        zone: event.timezone ? zoneLabel(saved?.tz ?? m.tz, new Date(`${event.meet_date}T12:00:00Z`)) : "Venue time zone to confirm",
         version: m.plan.version,
         status: "approved" as const,
         approvedAt: m.plan.approvedAt,
         updatedAt: m.plan.approvedAt,
         plan,
-        timeline: m.timeline,
-        checklist: m.checklist,
+        timeline: saved?.timeline ?? m.timeline,
+        checklist: saved?.checklist ?? m.checklist,
       };
       if (m.approvedPdfId && navigator.onLine) {
         try {
@@ -120,7 +124,7 @@ export function AthleteMeet({
           setOnboarding(false);
           if (!previewing) refresh();
         }}
-        onClose={needsOnboarding && !previewing ? undefined : () => setOnboarding(false)}
+        onClose={() => setOnboarding(false)}
       />
     );
 
@@ -148,7 +152,7 @@ export function AthleteMeet({
         <div className="flex flex-wrap items-center gap-2">
           {m.next ? <p className="flex-1 text-sm" data-athlete-next>{m.next.label} · {m.next.when}</p> : null}
           <Button size="sm" variant="outline" onClick={() => setOnboarding(true)} data-update-meet-info>
-            <Pencil className="h-4 w-4" /> {m.infoComplete ? "Update meet details" : "Add meet details"}
+            <Pencil className="h-4 w-4" /> {needsOnboarding ? "Complete handling setup" : m.infoComplete ? "Update meet details" : "Add meet details"}
           </Button>
         </div>
       ) : null}
@@ -179,12 +183,13 @@ export function AthleteMeet({
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-card p-3">
               <p className="min-w-0 flex-1 text-[13px] text-muted-foreground">
-                Version {m.plan.version} · approved {dayWords(String(m.plan.approvedAt).slice(0, 10))}
+                <strong className="block text-foreground">Meet Day Briefing</strong>
+                Version {m.plan.version} · finalized {dayWords(String(m.plan.approvedAt).slice(0, 10))}
               </p>
               <Button size="sm" variant="ghost" onClick={() => void pdf()} aria-label="Download PDF" data-athlete-pdf>
                 <FileDown className="h-4 w-4" /> Download PDF
               </Button>
-              {!previewing && c.status === "upcoming" ? (
+              {!previewing && c.status === "upcoming" && m.currentShared && !m.hasMeetReview ? (
                 <Button size="sm" variant="ghost" onClick={() => setEditing(true)} data-suggest-change>
                   Suggest a change
                 </Button>
@@ -196,11 +201,26 @@ export function AthleteMeet({
               </p>
             ) : null}
             <GameplanView plan={plan} incrementKg={rules.incrementKg} compact />
+            {m.briefing ? <>
+              <details className="rounded-xl border px-3 py-2 text-sm">
+                <summary className="cursor-pointer font-medium">Competition details and timeline</summary>
+                <p className="mb-2 mt-1 text-muted-foreground">{[m.briefing.event.location, m.briefing.event.federation,
+                  m.briefing.event.division, m.briefing.event.weight_class, m.briefing.event.session_label,
+                  m.briefing.event.flight ? `Flight ${m.briefing.event.flight}` : null,
+                  m.briefing.event.platforms ? `${m.briefing.event.platforms} platforms` : null].filter(Boolean).join(" · ")}</p>
+                <TimelineSection timeline={m.briefing.timeline} tz={m.briefing.tz} today={today} />
+              </details>
+              <details className="rounded-xl border px-3 py-2 text-sm">
+                <summary className="cursor-pointer font-medium">Equipment and eligibility checklist</summary>
+                <ul className="mt-2 space-y-1">{m.briefing.checklist.filter((item: any) => item.stage !== "meet_day").map((item: any) =>
+                  <li key={item.key}>{item.label} <span className="text-muted-foreground">· {item.state === "done" ? "Ready" : item.state === "na" ? "N/A" : "To confirm"}</span></li>)}</ul>
+              </details>
+            </> : null}
             {m.plan.confirmedAt ? (
               <p className="flex items-center justify-center gap-1 text-[13px] text-success">
                 <Check className="h-4 w-4" /> You confirmed this version
               </p>
-            ) : c.status === "upcoming" ? (
+            ) : c.status === "upcoming" && m.currentShared && !m.hasMeetReview ? (
               <Button
                 className="w-full"
                 loading={act.isPending}
@@ -220,7 +240,7 @@ export function AthleteMeet({
           </div>
         ) : (
           <p className="rounded-2xl border border-dashed border-border p-4 text-[14px] text-muted-foreground">
-            Your gameplan shows up here once it's approved.
+            Your coach’s shared briefing will appear here.
           </p>
         )
       ) : null}

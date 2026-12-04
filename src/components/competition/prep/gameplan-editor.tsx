@@ -31,6 +31,7 @@ export function GameplanEditor({
   rules,
   who,
   saving,
+  canShareWithAthlete = true,
   onSave,
   onCancel,
 }: {
@@ -41,7 +42,8 @@ export function GameplanEditor({
   rules: FederationRules;
   who: "coach" | "athlete";
   saving?: boolean;
-  onSave: (plan: GameplanDoc, mode: "draft" | "approve" | "suggest", note?: string) => void;
+  canShareWithAthlete?: boolean;
+  onSave: (plan: GameplanDoc, mode: "draft" | "approve" | "finalize_private" | "suggest", note?: string) => void;
   onCancel: () => void;
 }) {
   const [p, setP] = useState<GameplanDoc>(() => {
@@ -305,9 +307,12 @@ export function GameplanEditor({
             <Button variant="outline" loading={saving} disabled={autosaveState === "saving"} onClick={() => onSave(clean(p), "draft")} data-save-draft>
               Save draft
             </Button>
-            <Button loading={saving} disabled={!!errors.length || autosaveState === "saving"} onClick={() => onSave(clean(p), "approve")} data-approve-plan>
-              Approve
+            <Button loading={saving} disabled={!!errors.length || autosaveState === "saving"} onClick={() => onSave(clean(p), canShareWithAthlete ? "approve" : "finalize_private")} data-approve-plan>
+              {canShareWithAthlete ? "Finalize & Share" : "Finalize Gameplan"}
             </Button>
+            {canShareWithAthlete ? <Button variant="ghost" disabled={saving || !!errors.length || autosaveState === "saving"} onClick={() => onSave(clean(p), "finalize_private")}>
+              Finalize privately
+            </Button> : null}
           </>
         ) : (
           <Button loading={saving} onClick={() => onSave(clean(p), "suggest", note)} data-suggest-plan>

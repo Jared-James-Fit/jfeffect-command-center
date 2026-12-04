@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { z } from "zod";
 import { coachLabel } from "@/lib/push/notification-payload";
 import { ErrorState, OfflineState, ThreadSkeleton } from "@/components/loading";
 import { queryView } from "@/lib/loading/load-state";
@@ -44,6 +45,12 @@ import { SUPPORT_CHAT_NAME, SUPPORT_PIN_ID, supportRowFor, wantsSupportChat } fr
 import { SupportConversation, useSupportConversation } from "@/components/support/support-conversation";
 
 export const Route = createFileRoute("/_authenticated/portal/messages")({
+  validateSearch: (search) => z.object({
+    msg: z.string().uuid().optional().catch(undefined),
+    chat: z.literal("support").optional().catch(undefined),
+    tab: z.literal("groups").optional().catch(undefined),
+    cleo: z.union([z.literal("1"), z.literal(1)]).optional().catch(undefined),
+  }).parse(search),
   component: ClientMessages,
 });
 
@@ -60,6 +67,7 @@ const supportFace = () => (typeof window !== "undefined" ? new URL("/icon-192.pn
  * `?chat=support` (the Support push, Help, old Support links) opens Support.
  */
 function ClientMessages() {
+  const { msg } = Route.useSearch();
   const portalUserId = usePortalUserId();
   const { isSelfServe, loading: tierLoading } = useServiceTier();
   const support = useSupportConversation();
@@ -184,6 +192,7 @@ function ClientMessages() {
     unread: coachUnread,
     markUnread: markCoachUnread,
     onOpenChange: setCoachChatOpen,
+    openOnArrival: !!msg,
     markRead: async () => {
       if (!client?.id) return;
       await markRead(client.id, "client");
@@ -267,7 +276,7 @@ function ClientMessages() {
             </Card>
           </div>
         ) : (
-          <MessageThread clientId={client.id} role="client" fullBleed peerAvatarPath={coach?.photo ?? null} />
+          <MessageThread clientId={client.id} role="client" fullBleed peerAvatarPath={coach?.photo ?? null} focusMessageId={msg ?? null} />
         )}
       </>
     ),
