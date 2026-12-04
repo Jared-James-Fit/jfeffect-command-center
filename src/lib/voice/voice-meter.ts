@@ -51,10 +51,9 @@ export function smoothLevel(prev: number, next: number, attack = 0.55, release =
   return v < 0.002 ? 0 : Math.min(1, v);
 }
 
-/** Running estimate of the room's noise from the first moments (and quiet stretches) of a recording. */
-export function updateFloor(floor: number, rms: number, samples: number): number {
-  if (samples <= 0) return rms;
-  return (floor * samples + rms) / (samples + 1);
+/** Learn from quiet frames only, so speech at the start can't set its own noise gate. */
+export function updateFloor(floor: number, rms: number): number {
+  return rms <= 0.012 ? floor + (rms - floor) * 0.2 : floor;
 }
 
 /** A voice message's saved waveform: the take's levels as `count` bars (each the loudest of its slice). */

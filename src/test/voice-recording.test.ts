@@ -16,6 +16,7 @@ import {
   pickRecorderMime,
   rmsOf,
   smoothLevel,
+  updateFloor,
 } from "@/lib/voice/voice-meter";
 import { _resetMicOwner, claimMic, micInUse } from "@/lib/voice/mic-owner";
 
@@ -36,6 +37,15 @@ describe("the level meter reads the mic's real loudness", () => {
   it("a full-scale square wave reads as full loudness", () => {
     const buf = new Uint8Array(64).map((_, i) => (i % 2 ? 255 : 1));
     expect(rmsOf(buf)).toBeGreaterThan(0.98);
+  });
+
+  it("speech as soon as recording starts cannot raise the noise gate", () => {
+    let floor = 0;
+    for (let i = 0; i < 18; i++) floor = updateFloor(floor, 0.1);
+    expect(levelFromRms(0.03, floor)).toBeGreaterThan(0.2);
+    for (let i = 0; i < 18; i++) floor = updateFloor(floor, 0.01);
+    expect(levelFromRms(0.01, floor)).toBe(0);
+    expect(levelFromRms(0.1, floor)).toBeGreaterThan(levelFromRms(0.03, floor));
   });
 
   it("rises quickly and falls back slowly, settling to exactly 0", () => {
@@ -126,7 +136,7 @@ describe("every voice recording goes through the one system", () => {
     expect(engine).toContain("{ echoCancellation: true, noiseSuppression: true, autoGainControl: true }");
   });
 
-  it("the waveform and timer draw on animation frames from refs", () => {
+  it("the waveform and timer update from refs while recording", () => {
     const wave = read("src/components/voice/voice-waveform.tsx");
     expect(wave).toContain("<canvas");
     expect(wave).toContain("requestAnimationFrame(draw)");

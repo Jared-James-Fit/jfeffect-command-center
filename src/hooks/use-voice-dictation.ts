@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useVoiceCapture } from "@/hooks/use-voice-capture";
 import { blobToBase64, type VoiceTake } from "@/lib/voice/voice-capture";
+import { closeVoiceAudioContext } from "@/lib/voice/voice-audio";
 import { micErrorMessage, type VoiceState } from "@/lib/voice/voice-meter";
 import { feedback } from "@/lib/feedback";
 
@@ -78,15 +79,18 @@ export function useVoiceDictation({
     }
   }, []);
 
-  const start = useCallback(async () => {
-    if (!transcribeRef.current || capture.state !== "ready" || phase === "transcribing") return;
+  const start = useCallback(async (audioContext?: AudioContext | null) => {
+    if (!transcribeRef.current || capture.state !== "ready" || phase === "transcribing") {
+      closeVoiceAudioContext(audioContext);
+      return;
+    }
     feedback("press");
     kept.current = null;
     setFail(null);
     setPhase("idle");
     window.clearTimeout(doneTimer.current);
     try {
-      const take = await capture.record();
+      const take = await capture.record(audioContext);
       if (!take) return; // cancelled
       if (take.durationMs < MIN_TAKE_MS) {
         setFail({ message: tooShort, canRetry: false });

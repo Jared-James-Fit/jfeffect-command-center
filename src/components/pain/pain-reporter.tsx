@@ -328,9 +328,11 @@ export function PainReporter({ picks, onChange, ctx, draftText, onDraftText }: {
         ? "Getting that down…"
         : reading
           ? "Reading it…"
-          : hasPlaces
-            ? "Add more by voice"
-            : "Tap to speak";
+          : state === "completed"
+            ? "Recording received"
+            : hasPlaces
+              ? "Add more by voice"
+              : "Tap to speak";
 
   const secondary = (
     <div className="flex flex-wrap items-center justify-center gap-1 text-[13px] text-muted-foreground" data-pain-secondary>

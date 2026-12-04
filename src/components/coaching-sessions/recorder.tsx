@@ -23,6 +23,7 @@ import { VoiceWaveform } from "@/components/voice/voice-waveform";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
 import { createMeter } from "@/lib/voice/voice-capture";
+import { closeVoiceAudioContext, openVoiceAudioContext } from "@/lib/voice/voice-audio";
 import { micErrorMessage } from "@/lib/voice/voice-meter";
 import {
   startMeetingCapture,
@@ -54,6 +55,7 @@ export function MeetingRecorder({ data, onChange }: { data: any; onChange: () =>
   const sendRefs = useServerFn(recordingSpeakerRefsFn);
   const meter = useMemo(() => createMeter(), []);
   const cap = useRef<MeetingCapture | null>(null);
+  const opening = useRef<{ request: AbortController; audio: AudioContext | null } | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const [source, setSource] = useState<MeetingSource>("room");
   const [consent, setConsent] = useState(false);
@@ -78,7 +80,11 @@ export function MeetingRecorder({ data, onChange }: { data: any; onChange: () =>
     return () => window.clearInterval(t);
   }, [phase]);
   // leaving mid-recording finishes it (the parts so far are kept)
-  useEffect(() => () => void cap.current?.stop().catch(() => {}), []);
+  useEffect(() => () => {
+    opening.current?.request.abort();
+    closeVoiceAudioContext(opening.current?.audio);
+    void cap.current?.stop().catch(() => {});
+  }, []);
 
   const upload = (
     p: PartReady | { seq: number; blob: Blob; mime: string; offsetMs: number; durationMs: number },
@@ -175,6 +181,10 @@ export function MeetingRecorder({ data, onChange }: { data: any; onChange: () =>
   }, [data.audio, phase]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const begin = async () => {
+    if (opening.current || cap.current) return;
+    const request = new AbortController();
+    const audio = openVoiceAudioContext();
+    opening.current = { request, audio };
     setPhase("starting");
     try {
       const participants = [
@@ -189,8 +199,11 @@ export function MeetingRecorder({ data, onChange }: { data: any; onChange: () =>
       const r = await start({
         data: { sessionId: s.id, mode: source, participants, consent, retainDays: retain },
       });
-      cap.current = await startMeetingCapture({
+      if (request.signal.aborted) return;
+      const capture = await startMeetingCapture({
         source,
+        audioContext: audio,
+        signal: request.signal,
         meter,
         firstSeq: r.parts ?? 0,
         onPart,
@@ -209,11 +222,20 @@ export function MeetingRecorder({ data, onChange }: { data: any; onChange: () =>
           void stop();
         },
       });
+      if (request.signal.aborted) {
+        await capture.stop();
+        return;
+      }
+      cap.current = capture;
       setPhase("recording");
       onChange();
     } catch (e: any) {
+      if (request.signal.aborted) return;
       setPhase("consent");
       toast.error(e?.name === "NoTabAudio" ? e.message : micErrorMessage(e));
+    } finally {
+      if (!cap.current) closeVoiceAudioContext(audio);
+      opening.current = null;
     }
   };
 
@@ -275,7 +297,7 @@ export function MeetingRecorder({ data, onChange }: { data: any; onChange: () =>
           {phase === "paused" ? "Paused" : phase === "stopping" ? "Saving…" : "Recording"} ·{" "}
           {clock(tickMs / 1000)}
         </span>
-        <VoiceWaveform meter={meter} className="hidden h-6 w-24 sm:block" height={24} />
+        {phase === "recording" && <VoiceWaveform meter={meter} className="max-w-24 flex-1 text-foreground" height={24} />}
         {uploading ? (
           <span className="text-[12px] text-muted-foreground">
             <UploadCloud className="mr-1 inline h-3.5 w-3.5" />

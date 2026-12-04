@@ -142,6 +142,7 @@ export function AttachPreview({ a, dark, className }: { a: PostAttach; dark?: bo
       {a.recorder.recording && (
         <RecordingBar
           meter={a.recorder.meter}
+          state={a.recorder.state}
           onCancel={a.recorder.cancel}
           onDone={() => void a.recorder.finish()}
           className={cn("w-full", dark && "bg-white/10 text-white")}

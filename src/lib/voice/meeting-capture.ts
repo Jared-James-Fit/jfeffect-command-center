@@ -20,6 +20,7 @@
  */
 import { getMicStream } from "@/lib/audio-session";
 import { claimMic } from "@/lib/voice/mic-owner";
+import { closeVoiceAudioContext, createVoiceAnalyser, resumeVoiceAudioContext } from "@/lib/voice/voice-audio";
 import {
   isIosWebKit,
   levelFromRms,
@@ -69,6 +70,8 @@ async function keepAwake(): Promise<() => void> {
 
 export async function startMeetingCapture(opts: {
   source: MeetingSource;
+  audioContext: AudioContext | null;
+  signal: AbortSignal;
   meter: VoiceMeter;
   firstSeq: number;
   onPart: (p: PartReady) => void;
@@ -77,6 +80,7 @@ export async function startMeetingCapture(opts: {
   /** the mic or the tab's sharing ended by itself (a call took the mic, the tab stopped sharing) */
   onInterrupted?: (why: string) => void;
 }): Promise<MeetingCapture> {
+  const { audioContext: ctx, signal } = opts;
   let interruptedEarly = false;
   let onReplaced: () => void = () => {
     interruptedEarly = true;
@@ -85,18 +89,32 @@ export async function startMeetingCapture(opts: {
   let mic: MediaStream | null = null;
   let restore: () => void = () => {};
   let tab: MediaStream | null = null;
+  let dest: MediaStreamAudioDestinationNode | null = null;
+  let analyser: AnalyserNode | null = null;
+  const releaseInputs = () => {
+    mic?.getTracks().forEach((t) => t.stop());
+    tab?.getTracks().forEach((t) => t.stop());
+    dest?.stream.getTracks().forEach((t) => t.stop());
+    closeVoiceAudioContext(ctx);
+    restore();
+    releaseMic();
+  };
   try {
+    signal.throwIfAborted();
     ({ stream: mic, restore } = await getMicStream({
       echoCancellation: true,
       noiseSuppression: true,
       autoGainControl: true,
     }));
+    signal.throwIfAborted();
     if (opts.source === "call_tab") {
+      if (!ctx) throw new DOMException("Tab audio is unavailable here.", "NotSupportedError");
       tab = await navigator.mediaDevices.getDisplayMedia({
         video: true,
         audio: { echoCancellation: false, noiseSuppression: false } as any,
         preferCurrentTab: false,
       } as any);
+      signal.throwIfAborted();
       if (!tab.getAudioTracks().length) {
         tab.getTracks().forEach((t) => t.stop());
         throw Object.assign(
@@ -107,33 +125,36 @@ export async function startMeetingCapture(opts: {
         );
       }
     }
+    if (ctx) {
+      try {
+        const micSrc = ctx.createMediaStreamSource(mic);
+        analyser = createVoiceAnalyser(ctx);
+        micSrc.connect(analyser);
+        if (tab) {
+          dest = ctx.createMediaStreamDestination();
+          const tabSrc = ctx.createMediaStreamSource(new MediaStream(tab.getAudioTracks()));
+          micSrc.connect(dest);
+          tabSrc.connect(dest);
+          tabSrc.connect(analyser);
+          // only the audio matters: the picture is never kept
+          tab.getVideoTracks().forEach((t) => (t.enabled = false));
+        }
+        resumeVoiceAudioContext(ctx);
+      } catch (e) {
+        if (tab) throw e;
+        analyser = null; // the room mic records directly even without a meter
+        closeVoiceAudioContext(ctx);
+      }
+    }
+    if (interruptedEarly) throw new DOMException("Another recording took the microphone.", "AbortError");
   } catch (e) {
-    mic?.getTracks().forEach((t) => t.stop());
-    restore();
-    releaseMic();
+    releaseInputs();
     throw e;
   }
 
-  const AC: typeof AudioContext =
-    (window as any).AudioContext || (window as any).webkitAudioContext;
-  const ctx = new AC();
-  const dest = ctx.createMediaStreamDestination();
-  const analyser = ctx.createAnalyser();
-  analyser.fftSize = 1024;
-  const micSrc = ctx.createMediaStreamSource(mic!);
-  micSrc.connect(dest);
-  micSrc.connect(analyser);
-  if (tab) {
-    const tabSrc = ctx.createMediaStreamSource(new MediaStream(tab.getAudioTracks()));
-    tabSrc.connect(dest);
-    tabSrc.connect(analyser);
-    // only the audio matters: the picture is never kept
-    tab.getVideoTracks().forEach((t) => (t.enabled = false));
-  }
-  const stream = tab ? dest.stream : mic!;
+  const stream = dest?.stream ?? mic;
   const ios = isIosWebKit(navigator.userAgent, navigator.platform, navigator.maxTouchPoints ?? 0);
   const mime = pickRecorderMime((m) => MediaRecorder.isTypeSupported(m), ios);
-  const releaseWake = await keepAwake();
 
   let seq = opts.firstSeq;
   let rec: MediaRecorder | null = null;
@@ -214,16 +235,17 @@ export async function startMeetingCapture(opts: {
       opts.onChunk?.(seq, [...chunks], rec.mimeType || mime || "audio/webm", partStartedAt);
   }, 15_000);
 
-  const buf = new Uint8Array(analyser.fftSize);
-  const tick = () => {
-    analyser.getByteTimeDomainData(buf);
-    opts.meter.level = isPaused ? 0 : smoothLevel(opts.meter.level, levelFromRms(rmsOf(buf), 0));
+  const startMeter = () => {
+    const node = analyser;
+    if (!node) return;
+    const buf = new Uint8Array(node.fftSize);
+    const tick = () => {
+      node.getByteTimeDomainData(buf);
+      opts.meter.level = smoothLevel(opts.meter.level, levelFromRms(rmsOf(buf)));
+      raf = requestAnimationFrame(tick);
+    };
     raf = requestAnimationFrame(tick);
   };
-  raf = requestAnimationFrame(tick);
-  opts.meter.active = true;
-  opts.meter.startedAt = performance.now();
-  opts.meter.maxMs = 6 * 3_600_000;
 
   const ended = (why: string) => opts.onInterrupted?.(why);
   mic!
@@ -240,19 +262,25 @@ export async function startMeetingCapture(opts: {
     );
   onReplaced = () => ended("Another recording took the microphone.");
 
-  begin();
-  if (interruptedEarly) ended("Another recording took the microphone.");
+  try {
+    begin();
+  } catch (e) {
+    window.clearInterval(chunkTimer);
+    releaseInputs();
+    throw e;
+  }
+  const wake = keepAwake();
+  opts.meter.active = true;
+  opts.meter.startedAt = performance.now();
+  opts.meter.maxMs = 6 * 3_600_000;
+  startMeter();
 
   const teardown = () => {
     window.clearTimeout(rotateTimer);
     window.clearInterval(chunkTimer);
     cancelAnimationFrame(raf);
-    mic?.getTracks().forEach((t) => t.stop());
-    tab?.getTracks().forEach((t) => t.stop());
-    restore();
-    releaseWake();
-    releaseMic();
-    void ctx.close().catch(() => {});
+    releaseInputs();
+    void wake.then((release) => release());
     opts.meter.level = 0;
     opts.meter.active = false;
     opts.meter.startedAt = 0;
@@ -263,6 +291,8 @@ export async function startMeetingCapture(opts: {
       if (isPaused || !rec) return;
       elapsedBefore = elapsed();
       isPaused = true;
+      cancelAnimationFrame(raf);
+      opts.meter.level = 0;
       try {
         rec.pause();
       } catch {
@@ -273,6 +303,7 @@ export async function startMeetingCapture(opts: {
       if (!isPaused || !rec) return;
       isPaused = false;
       runStarted = performance.now();
+      startMeter();
       try {
         rec.resume();
       } catch {
@@ -284,6 +315,8 @@ export async function startMeetingCapture(opts: {
     stop: async () => {
       const total = elapsed();
       stopping = true;
+      cancelAnimationFrame(raf);
+      opts.meter.active = false;
       if (isPaused) {
         try {
           rec?.resume();

@@ -16,6 +16,7 @@ const BAR_W = 3;
 const GAP = 2.5;
 /** A new bar about every 55 ms: a sentence reads as a shape, not a blur. */
 const SAMPLE_MS = 55;
+const FRAME_MS = 1000 / 30;
 
 export function VoiceWaveform({ meter, className, height = 32 }: { meter: VoiceMeter; className?: string; height?: number }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
@@ -30,25 +31,21 @@ export function VoiceWaveform({ meter, className, height = 32 }: { meter: VoiceM
     let dpr = 1;
     let color = "currentColor";
     const history: number[] = [];
-    let lastSample = 0;
+    let lastSample = -Infinity;
+    let lastDraw = -Infinity;
     const size = () => {
       dpr = Math.min(3, window.devicePixelRatio || 1);
       const r = canvas.getBoundingClientRect();
-      w = Math.max(1, Math.round(r.width));
-      h = Math.max(1, Math.round(r.height));
+      w = Math.round(r.width);
+      h = Math.round(r.height);
       canvas.width = Math.round(w * dpr);
       canvas.height = Math.round(h * dpr);
       color = getComputedStyle(canvas).color || "currentColor";
+      lastDraw = -Infinity;
+      paint();
     };
-    size();
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(size) : null;
-    ro?.observe(canvas);
-    const draw = (now: number) => {
-      if (meter.active && now - lastSample >= SAMPLE_MS) {
-        lastSample = now;
-        history.push(meter.level);
-        if (history.length > 400) history.splice(0, history.length - 400);
-      }
+    const paint = () => {
+      if (!w || !h) return;
       const count = Math.max(1, Math.floor((w + GAP) / (BAR_W + GAP)));
       const heights = barHeights(history, count, h - 2, 3);
       // the newest bar grows toward the live level between samples, so it never steps
@@ -65,9 +62,30 @@ export function VoiceWaveform({ meter, className, height = 32 }: { meter: VoiceM
         roundBar(g, x, y, BAR_W, bh);
       }
       g.globalAlpha = 1;
+    };
+    const draw = (now: number) => {
+      if (!meter.active) {
+        history.length = 0;
+        paint();
+        return;
+      }
+      let sampled = false;
+      if (now - lastSample >= SAMPLE_MS) {
+        lastSample = now;
+        history.push(meter.level);
+        if (history.length > 400) history.shift();
+        sampled = true;
+      }
+      if (sampled || now - lastDraw >= FRAME_MS) {
+        lastDraw = now;
+        paint();
+      }
       raf = requestAnimationFrame(draw);
     };
-    raf = requestAnimationFrame(draw);
+    size();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(size) : null;
+    ro?.observe(canvas);
+    if (meter.active) raf = requestAnimationFrame(draw);
     return () => {
       cancelAnimationFrame(raf);
       ro?.disconnect();
@@ -91,11 +109,11 @@ function roundBar(g: CanvasRenderingContext2D, x: number, y: number, bw: number,
   g.fill();
 }
 
-/** The recording's clock ("0:07", "4:41 · 19s left" near the cap), written on animation frames. */
+/** The recording's clock ("0:07", "4:41 · 19s left" near the cap). */
 export function VoiceTimer({ meter, className }: { meter: VoiceMeter; className?: string }) {
   const ref = useRef<HTMLSpanElement | null>(null);
   useEffect(() => {
-    let raf = 0;
+    let timer = 0;
     let last = "";
     const tick = () => {
       const el = ref.current;
@@ -108,10 +126,10 @@ export function VoiceTimer({ meter, className }: { meter: VoiceMeter; className?
           last = text;
         }
       }
-      raf = requestAnimationFrame(tick);
+      if (meter.active) timer = window.setTimeout(tick, 250);
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    tick();
+    return () => window.clearTimeout(timer);
   }, [meter]);
   return (
     <span ref={ref} className={cn("tabular-nums", className)} data-voice-timer>

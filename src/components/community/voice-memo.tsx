@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { WaveformBars, fakePeaks, useVoiceRecorder } from "@/components/chat-shared";
 import { VoiceRecordingBar } from "@/components/voice/voice-recorder";
+import type { CaptureState } from "@/hooks/use-voice-capture";
 import type { VoiceMeter } from "@/lib/voice/voice-capture";
 import { micErrorMessage } from "@/lib/voice/voice-meter";
 import { VOICE_MAX_SECONDS } from "@/lib/community-media";
@@ -123,6 +124,7 @@ export function useVoiceMemoRecorder(onDone: (v: RecordedVoice) => void) {
   };
   return {
     recording: rec.recording,
+    state: rec.state,
     meter: rec.meter,
     start: () => rec.start().catch((e: unknown) => toast.error(micErrorMessage(e))),
     finish,
@@ -131,10 +133,10 @@ export function useVoiceMemoRecorder(onDone: (v: RecordedVoice) => void) {
 }
 
 /** While recording: cancel, the time, the live waveform, done (the app's one recording bar). */
-export function RecordingBar({ meter, onCancel, onDone, className }: { meter: VoiceMeter; onCancel: () => void; onDone: () => void; className?: string }) {
+export function RecordingBar({ meter, state, onCancel, onDone, className }: { meter: VoiceMeter; state: CaptureState; onCancel: () => void; onDone: () => void; className?: string }) {
   return (
     <div data-recording className={cn("flex min-h-11 flex-1 items-center rounded-2xl bg-muted/70 px-1", className)}>
-      <VoiceRecordingBar meter={meter} onCancel={onCancel} onDone={onDone} doneLabel="Done recording" className="w-full" />
+      <VoiceRecordingBar meter={meter} state={state} onCancel={onCancel} onDone={onDone} doneLabel="Done recording" className="w-full" />
     </div>
   );
 }

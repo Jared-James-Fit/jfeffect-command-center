@@ -19,7 +19,7 @@ import { ArrowUp, Loader2, Mic, Paperclip, Square, X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useVoiceDictation, type Transcribe } from "@/hooks/use-voice-dictation";
-import { VoiceRecordingBar } from "@/components/voice/voice-recorder";
+import { VoiceRecordingBar, VoiceStatusLine } from "@/components/voice/voice-recorder";
 
 export type { Transcribe } from "@/hooks/use-voice-dictation";
 
@@ -62,7 +62,7 @@ export function DictationStrip({ dictation, className }: { dictation: CleoDictat
   return null;
 }
 
-export type CleoComposerHandle = { focus: () => void; insert: (text: string) => void; dictate: () => void };
+export type CleoComposerHandle = { focus: () => void; insert: (text: string) => void; dictate: (audioContext: AudioContext | null) => void; cancelDictation: () => void };
 
 export const CleoComposer = forwardRef<
   CleoComposerHandle,
@@ -129,7 +129,12 @@ export const CleoComposer = forwardRef<
     insert(text);
   });
 
-  useImperativeHandle(ref, () => ({ focus: () => box.current?.focus(), insert, dictate: () => void dictation.start() }), [insert, dictation]);
+  useImperativeHandle(ref, () => ({
+    focus: () => box.current?.focus(),
+    insert,
+    dictate: (audioContext) => void dictation.start(audioContext),
+    cancelDictation: dictation.cancel,
+  }), [insert, dictation]);
 
   // grows with what's typed, to a limit
   useLayoutEffect(() => {
@@ -163,6 +168,7 @@ export const CleoComposer = forwardRef<
   return (
     <div className={cn("w-full", className)} data-cleo-composer>
       {above}
+      {dictation.state === "completed" && <VoiceStatusLine voice={dictation} className="mb-1.5 px-2" />}
       {dictation.state === "error" && dictation.fail && (
         <div className="mb-1.5 flex flex-wrap items-center gap-x-2 rounded-lg bg-muted/60 px-2.5 py-1.5 text-xs text-foreground" role="alert" data-cleo-dictation-failed>
           <span className="min-w-0 flex-1">{dictation.fail.message}</span>

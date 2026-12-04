@@ -1147,6 +1147,7 @@ export function GroupMessageThread({
           {recorder.recording ? (
             <VoiceRecordingBar
               meter={recorder.meter}
+              state={recorder.state}
               onCancel={recorder.cancel}
               onDone={() => void stopForPreview()}
               done="stop"

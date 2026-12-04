@@ -152,6 +152,7 @@ export function StoryCommentsPanel({
   // closed: nothing typed half-way is lost, but nothing stays open either
   useEffect(() => {
     if (open) return;
+    recorder.cancel();
     setMenuFor(null);
     setGifOpen(false);
     inputRef.current?.blur();
@@ -455,7 +456,7 @@ export function StoryCommentsPanel({
             }}
           />
           {recorder.recording ? (
-            <RecordingBar meter={recorder.meter} onCancel={recorder.cancel} onDone={() => void recorder.finish()} />
+            <RecordingBar meter={recorder.meter} state={recorder.state} onCancel={recorder.cancel} onDone={() => void recorder.finish()} />
           ) : (
             <div className="flex items-end gap-2">
               <UserAvatar src={me.avatar_url} name={me.name} size={30} expandable={false} className="mb-[7px]" />
