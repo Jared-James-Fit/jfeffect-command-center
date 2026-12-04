@@ -18,6 +18,7 @@ import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { billingDay } from "@/lib/date-range";
+import { ScheduledPlanActions } from "./scheduled-plan-actions";
 import { PlanManager, type PlanApi } from "@/components/plans/plan-manager";
 import {
   adminApproveCoaching,
@@ -110,7 +111,7 @@ export function ClientPlanCard({ clientId }: { clientId: string }) {
               <Button size="sm" variant="outline" className="h-10" onClick={() => q.refetch()}>Try again</Button>
             </div>
           )}
-          {v && v.configIssues.length > 0 && (
+          {v && !v.canSchedule && v.configIssues.length > 0 && (
             <div className="space-y-1 rounded-xl border border-warning/40 p-3" data-plan-config-issues>
               <p className="text-[14px] font-medium">Not for sale until it's set up</p>
               {v.configIssues.map((c) => (
@@ -130,8 +131,23 @@ export function ClientPlanCard({ clientId }: { clientId: string }) {
               )}
             </div>
           )}
-          {v && v.canChange && <AdminPlanActions clientId={clientId} view={v} onChanged={refresh} />}
-          {v && <PlanManager view={v} api={api} who="admin" onChanged={refresh} />}
+          {v && v.canChange && v.canSchedule ? (
+            <>
+              <ScheduledPlanActions view={v} onChanged={refresh} />
+              <details className="rounded-xl border p-3">
+                <summary className="cursor-pointer text-sm font-medium">Advanced Options</summary>
+                <div className="space-y-3 pt-3">
+                  <AdminPlanActions clientId={clientId} view={v} onChanged={refresh} />
+                  <PlanManager view={{ ...v, canChange: false, open: null, options: [], offer: null }} api={api} who="admin" onChanged={refresh} />
+                </div>
+              </details>
+            </>
+          ) : (
+            <>
+              {v && v.canChange && <AdminPlanActions clientId={clientId} view={v} onChanged={refresh} />}
+              {v && <PlanManager view={v} api={api} who="admin" onChanged={refresh} />}
+            </>
+          )}
           {v && !v.canChange && <p className="text-center text-[13px] text-muted-foreground">Only the admin changes a client's plan.</p>}
         </div>
       )}

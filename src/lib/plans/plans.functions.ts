@@ -9,6 +9,7 @@
  */
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import type { PlanScheduleInput } from "./scheduled-plan";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { PovInput, isPovRequest, resolvePovClientId } from "@/lib/client-pov.server";
 import {
@@ -47,7 +48,15 @@ export type PlanView = {
   firstName: string | null;
   current: Omit<CurrentPlan, "option"> & { slug: string | null; includedCalls: number };
   options: PlanCard[];
-  open: { id: string; status: string; kind: string; toLabel: string | null; fromLabel: string | null; effectiveAt: string | null; payUrl: string | null } | null;
+  open: {
+    id: string; status: string; kind: string; toLabel: string | null; fromLabel: string | null;
+    effectiveAt: string | null; payUrl: string | null;
+    schedule?: {
+      input: PlanScheduleInput; revision: string; firstBillAt: string | null; priceCents: number; currency: string;
+      savedCard: string | null; needsAgreement: boolean;
+    };
+  } | null;
+  canSchedule?: boolean;
   history: Array<{ id: string; title: string; detail: string; at: string; source: string | null }>;
   /** Packages listed (or someone's on) that can't be sold: the admin's to fix. Staff only. */
   configIssues: Array<{ slug: string; name: string; problem: string }>;
@@ -89,7 +98,9 @@ async function buildView(clientId: string, opts: { native?: boolean; staff?: boo
   const state = await loadPlanState(db, clientId);
   const open = openChangeOf(state.open);
   const base = baseFeatures(state.catalog);
-  const cards: PlanCard[] = visibleOptions(state.catalog, state.current).map((o) => {
+  const options = opts.staff ? state.catalog.filter((plan) => !plan.problem || plan.id === state.current.option?.id)
+    : visibleOptions(state.catalog, state.current);
+  const cards: PlanCard[] = options.map((o) => {
     const diff = featureDiff(state.current.features, o.features, base);
     return {
       slug: o.slug,
@@ -117,14 +128,33 @@ async function buildView(clientId: string, opts: { native?: boolean; staff?: boo
     }
   }
   const { option, ...current } = state.current;
+  const canSchedule = opts.staff && !opts.preview
+    ? (await import("./scheduled-plan.server")).canSchedulePlan(state)
+    : false;
+  const schedule = state.open?.billing_schedule;
+  let savedCard: string | null = null;
+  let needsAgreement = false;
+  if (schedule && state.open?.status === "awaiting_payment" && !opts.staff && !opts.preview && !opts.native) {
+    const { savedPlanCard, scheduledAgreement } = await import("./scheduled-plan.server");
+    needsAgreement = !!scheduledAgreement(state);
+    if (!needsAgreement) savedCard = await savedPlanCard(state.open).then((card) => card?.label ?? null).catch(() => null);
+  }
   const paused = state.client.archived || ["Deactivated", "Deleted"].includes(String(state.client.status ?? ""));
   return {
     clientId: state.client.id,
     firstName: state.client.first_name,
     current: { ...current, slug: option?.slug ?? null, includedCalls: option?.includedCalls ?? 0 },
     options: cards,
+    canSchedule,
     open: state.open
-      ? { id: state.open.id, status: state.open.status, kind: state.open.kind, toLabel: state.open.to_label, fromLabel: state.open.from_label, effectiveAt: state.open.effective_at, payUrl }
+      ? { id: state.open.id, status: state.open.status, kind: state.open.kind, toLabel: state.open.to_label, fromLabel: state.open.from_label, effectiveAt: state.open.effective_at, payUrl,
+        schedule: schedule ? {
+          input: opts.staff ? schedule.input : { action: schedule.input.action, toSlug: schedule.input.toSlug },
+          revision: schedule.revision,
+          firstBillAt: schedule.bill ? new Date(schedule.bill * 1000).toISOString() : null,
+          priceCents: state.open.to_price_cents ?? 0, currency: schedule.currency, savedCard, needsAgreement,
+        } : undefined,
+      }
       : null,
     history: state.history
       .filter((r) => r.status !== "checkout" || r.id === state.open?.id)
@@ -608,4 +638,60 @@ export const adminDecideRequest = createServerFn({ method: "POST" })
     } catch (e) {
       throw friendly(e);
     }
+  });
+
+
+const ScheduleInput = z.object({
+  action: z.enum(["change", "cancel"]),
+  toSlug: z.string().trim().min(1).max(48),
+  additionalCycles: z.number().int().nonnegative().safe().optional(),
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  billDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  priceCents: z.number().int().min(50).max(99_999_999).optional(),
+});
+const ScheduleRequest = z.object({
+  clientId: z.string().uuid(), input: ScheduleInput, editing: z.string().uuid().optional(),
+});
+
+export const adminPreviewScheduledPlan = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) => ScheduleRequest.parse(d))
+  .handler(async ({ data, context }) => {
+    const { supabase, userId } = context as any;
+    await adminOnly(supabase, userId);
+    const { loadPlanState } = await import("./plans.server");
+    const { previewScheduledPlan } = await import("./scheduled-plan.server");
+    const db = await admin();
+    return previewScheduledPlan(db, await loadPlanState(db, data.clientId), data.input, data.editing);
+  });
+
+export const adminConfirmScheduledPlan = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) => ScheduleRequest.extend({ token: z.string().length(64) }).parse(d))
+  .handler(async ({ data, context }) => {
+    const { supabase, userId } = context as any;
+    await adminOnly(supabase, userId);
+    const { loadPlanState } = await import("./plans.server");
+    const { confirmScheduledPlan } = await import("./scheduled-plan.server");
+    const db = await admin();
+    return confirmScheduledPlan(db, await loadPlanState(db, data.clientId), data.input, data.token, userId, data.editing);
+  });
+
+export const authorizeMyScheduledPlan = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) => PovInput.extend({
+    changeId: z.string().uuid(), origin: z.string().max(200).optional(),
+    revision: z.string().uuid(), savedCard: z.string().max(80).optional(),
+  }).parse(d))
+  .handler(async ({ data, context }) => {
+    const { supabase, userId } = context as any;
+    const clientId = await ownClientId(supabase, userId, data);
+    const { loadPlanState } = await import("./plans.server");
+    const { openPlanAuthorization, authorizeSavedPlanCard, scheduledAgreement } = await import("./scheduled-plan.server");
+    const db = await admin();
+    const state = await loadPlanState(db, clientId);
+    if (state.open?.id !== data.changeId || state.open.billing_schedule?.revision !== data.revision || state.client.archived ||
+      ["Deactivated", "Deleted"].includes(state.client.status ?? "")) throw new Error("This change is no longer available.");
+    if (scheduledAgreement(state)) throw new Error("Sign the Coaching Agreement before authorizing your payment.");
+    return data.savedCard ? authorizeSavedPlanCard(db, state.open, data.savedCard) : openPlanAuthorization(db, state.open, safeOrigin(data.origin));
   });

@@ -19,6 +19,7 @@
 type SubLike = {
   status?: string | null;
   cancel_at_period_end?: boolean | null;
+  cancel_at?: number | null;
   current_period_start?: number | null;
   current_period_end?: number | null;
   items?: { data?: Array<{ current_period_start?: number | null; current_period_end?: number | null }> } | null;
@@ -36,5 +37,7 @@ export function subscriptionNextCharge(sub: SubLike | null | undefined, stored?:
   const kept = stored ? String(stored).slice(0, 10) : null;
   if (!end) return kept;
   if (kept && start && kept === day(start)) return kept;
+  // Stripe can stop at an explicit timestamp without setting cancel_at_period_end.
+  if (sub.cancel_at && sub.cancel_at <= end) return null;
   return day(end);
 }

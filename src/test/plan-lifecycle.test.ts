@@ -18,6 +18,7 @@ vi.mock("@/lib/transactional-email.server", () => ({ sendTemplateEmail: vi.fn(as
 vi.mock("@/lib/billing-notify.server", () => ({ sendBillingAdminEmail: vi.fn(async (_db: any, o: any) => void adminEmails.push(o)) }));
 
 const S = await import("@/lib/plans/plans.server");
+const P = await import("@/lib/plans/scheduled-plan.server");
 
 const DAY = 86_400_000;
 const NOW = Date.parse("2026-11-23T18:00:00Z");
@@ -721,5 +722,167 @@ describe("paid access ends → the automatic move to Free (entitlements.server.t
     await S.onPlanSubscriptionDeleted(db, { ...stripe.subs[sub.id], status: "canceled" });
     expect(db.rows("plan_changes").some((r) => r.source === "system")).toBe(false);
     expect(client(db).service_tier).toBe("coaching");
+  });
+});
+
+describe("Admin scheduling through the existing Stripe subscription", () => {
+  const cancel = { action: "cancel", toSlug: "free" } as const;
+  const upgrade = { action: "change", toSlug: "plus" } as const;
+  const origin = "https://jfeffect.com";
+
+  function setup() {
+    const sub = stripe.subscribe("cus_dev", "price_comp", 15);
+    const db = seed({ clients: [coached()], sales: [sale(sub.id)], enrollments: [enrolled()] });
+    return { db, sub, base: sub.items.data[0].current_period_end as number };
+  }
+
+  async function book(db: FakeDb, input: Parameters<typeof P.previewScheduledPlan>[2], editing?: string) {
+    const state = await S.loadPlanState(db, "c-dev");
+    const quote = await P.previewScheduledPlan(db, state, input, editing);
+    return P.confirmScheduledPlan(db, state, input, quote.token, "owner-user", editing);
+  }
+
+  it("stops the next renewal and moves to free only once Stripe ends the term", async () => {
+    const { db, sub, base } = setup();
+    const { status, changeId } = await book(db, cancel);
+    expect(status).toBe("scheduled");
+    expect(sub.cancel_at).toBe(base);
+    expect(active(db)?.package_id).toBe("p-comp");
+    expect(client(db).service_tier).toBe("coaching");
+    await S.onPlanSubscriptionUpdated(db, sub, "test");
+    vi.setSystemTime(base * 1000);
+    sub.status = "canceled";
+    await S.onPlanSubscriptionDeleted(db, sub, "test");
+    await S.onPlanSubscriptionDeleted(db, sub, "test");
+    expect(change(db, changeId).status).toBe("applied");
+    expect(active(db)).toBeUndefined();
+    expect(client(db).service_tier).toBe("self_serve");
+    expect(db.rows("purchase_records")).toHaveLength(1);
+    expect(db.rows("messages").filter((m) => m.attachments[0].change_id === changeId)).toHaveLength(2);
+    expect(db.rows("messages").every((m) => m.sender_id === "owner-user")).toBe(true);
+  });
+
+  it("reschedules a cancellation on the same row, keeps the legacy price, then undoes it", async () => {
+    const { db, sub } = setup();
+    const first = await book(db, cancel);
+    const next = await book(db, { ...cancel, additionalCycles: 2 }, first.changeId);
+    expect(next.changeId).toBe(first.changeId);
+    expect(db.rows("plan_changes")).toHaveLength(1);
+    expect(sub.cancel_at).toBe(Date.parse("2027-02-08T18:00:00Z") / 1000);
+    expect(sub.cancel_at_period_end).toBe(false);
+    await S.undoChange(db, await S.loadPlanState(db, "c-dev"), first.changeId, "owner-user");
+    expect(sub.cancel_at).toBeNull();
+    expect(change(db, first.changeId).status).toBe("cancelled");
+    expect(db.rows("coaching_package_enrollments")[0].contracted_price_cents).toBe(13000);
+  });
+
+  it("reuses the customer for zero-charge authorization and waits for the new invoice to be paid", async () => {
+    const { db, sub, base } = setup();
+    const { status, changeId } = await book(db, upgrade);
+    expect(status).toBe("awaiting_payment");
+    expect(sub.schedule).toBeUndefined();
+    expect(Object.keys(stripe.invoices)).toHaveLength(0);
+
+    const first = await P.openPlanAuthorization(db, change(db, changeId), origin);
+    const second = await P.openPlanAuthorization(db, change(db, changeId), origin);
+    expect(first).toEqual(second);
+    const session = Object.values(stripe.sessions)[0];
+    expect(session).toMatchObject({ customer: "cus_dev", mode: "setup", payment_status: "unpaid" });
+    expect(stripe.calls.find((c) => c.path === "/checkout/sessions")?.params).not.toHaveProperty("line_items[0][price]");
+    stripe.authorizeSetup(session.id);
+    await P.onScheduledPlanSetup(db, session, "live");
+    expect(change(db, changeId).status).toBe("awaiting_payment");
+    await P.onScheduledPlanSetup(db, session, "test");
+    await P.onScheduledPlanSetup(db, session, "test");
+    const schedule = stripe.schedules[sub.schedule];
+    expect(schedule.phases.map((phase: any) => phase.items[0].price)).toEqual(["price_comp", "price_plus"]);
+    const request = stripe.calls.find((c) => c.method === "POST" && c.path === `/subscription_schedules/${schedule.id}`);
+    expect(request?.params).toMatchObject({
+      proration_behavior: "none",
+      "phases[0][end_date]": String(base), "phases[0][proration_behavior]": "none",
+      "phases[1][start_date]": String(base), "phases[1][default_payment_method]": "pm_authorized",
+    });
+    expect(active(db)?.package_id).toBe("p-comp");
+    expect(Object.keys(stripe.subs)).toHaveLength(1);
+    expect(Object.keys(stripe.invoices)).toHaveLength(0);
+    vi.setSystemTime(base * 1000);
+    await S.onPlanSubscriptionUpdated(db, stripe.advanceScheduled(sub.id, false), "test");
+    expect(change(db, changeId).status).toBe("scheduled");
+    expect(active(db)?.package_id).toBe("p-comp");
+    await S.onPlanSubscriptionUpdated(db, stripe.advanceScheduled(sub.id, true), "test");
+    await S.onPlanSubscriptionUpdated(db, sub, "test");
+    expect(change(db, changeId).status).toBe("applied");
+    expect(active(db)?.package_id).toBe("p-plus");
+    expect(db.rows("purchase_records")).toHaveLength(1);
+  });
+
+  it("keeps the same saved card and applies custom access and billing dates without an early invoice", async () => {
+    const { db, sub } = setup();
+    stripe.prices.price_plus.product = "prod_stripe_plus";
+    sub.default_payment_method = "pm_current";
+    const { changeId } = await book(db, { ...upgrade, priceCents: 21900, startDate: "2026-12-01", billDate: "2026-12-14" });
+    const row = change(db, changeId);
+    expect(await P.savedPlanCard(row)).toEqual({ id: "pm_current", label: "VISA •••• 4242" });
+    await expect(P.authorizeSavedPlanCard(db, row, "VISA •••• 0000")).rejects.toThrow(/card on file changed/);
+    await P.authorizeSavedPlanCard(db, row, "VISA •••• 4242");
+    expect(change(db, changeId).consent_text).toContain("$219");
+    expect(Object.keys(stripe.sessions)).toHaveLength(0);
+    const phase = stripe.schedules[sub.schedule].phases[1];
+    expect(phase.trial_end).toBe(Date.parse("2026-12-14T14:00:00Z") / 1000);
+    expect(Object.keys(stripe.invoices)).toHaveLength(0);
+    vi.setSystemTime(phase.start_date * 1000);
+    await S.onPlanSubscriptionUpdated(db, stripe.advanceScheduled(sub.id, true), "test");
+    expect(active(db)).toMatchObject({ package_id: "p-plus", contracted_price_cents: 21900 });
+    expect(db.rows("purchase_records")[0].stripe_price_id).toBe(phase.items[0].price);
+  });
+
+  it("keeps the old plan if an ordinary switch is never authorized", async () => {
+    const { db, sub, base } = setup();
+    const { changeId } = await book(db, upgrade);
+    await P.openPlanAuthorization(db, change(db, changeId), origin);
+    vi.setSystemTime((base + 121) * 1000);
+    await S.runPlanChangesTick(db);
+    expect(change(db, changeId).status).toBe("failed");
+    expect(active(db)?.package_id).toBe("p-comp");
+    expect(sub.schedule).toBeUndefined();
+    expect(Object.values(stripe.sessions)[0].status).toBe("expired");
+  });
+
+  it("ends the old plan at the expected time when cancellation's replacement is never authorized", async () => {
+    const { db, sub, base } = setup();
+    const { changeId } = await book(db, { action: "cancel", toSlug: "nutrition" });
+    expect(stripe.schedules[sub.schedule].end_behavior).toBe("cancel");
+    expect(active(db)?.package_id).toBe("p-comp");
+    vi.setSystemTime(base * 1000);
+    await S.onPlanSubscriptionDeleted(db, stripe.advanceScheduled(sub.id, false), "test");
+    expect(change(db, changeId)).toMatchObject({ status: "applied", to_family: "free" });
+    expect(client(db).service_tier).toBe("self_serve");
+    expect(Object.keys(stripe.invoices)).toHaveLength(0);
+  });
+
+  it("retries a missed email on the plan tick without repeating the coach's DM", async () => {
+    const mail = await import("@/lib/transactional-email.server");
+    vi.mocked(mail.sendTemplateEmail).mockResolvedValueOnce({ sent: false, reason: "failed", error: "test failure" });
+    const { db } = setup();
+    const { changeId } = await book(db, cancel);
+    expect(change(db, changeId).billing_notice).toBe("scheduled");
+    expect(db.rows("messages")).toHaveLength(1);
+    await S.runPlanChangesTick(db);
+    expect(change(db, changeId).billing_notice).toBeNull();
+    expect(db.rows("messages")).toHaveLength(1);
+    expect(emails).toHaveLength(1);
+  });
+
+  it("keeps another booked service and the assigned coach when cancelling only this plan", async () => {
+    const { db, sub, base } = setup();
+    db.rows("pt_sessions").push({ id: "pt", status: "Scheduled", client_id: "c-dev", starts_at: new Date((base + 3600) * 1000).toISOString() });
+    const { changeId } = await book(db, cancel);
+    vi.setSystemTime(base * 1000);
+    sub.status = "canceled";
+    await S.onPlanSubscriptionDeleted(db, sub, "test");
+    expect(change(db, changeId).status).toBe("applied");
+    expect(client(db)).toMatchObject({ service_tier: "coaching", assigned_coach_id: "coach-jared" });
+    expect(active(db)).toBeUndefined();
+    expect(db.rows("pt_sessions")[0].status).toBe("Scheduled");
   });
 });
