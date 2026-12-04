@@ -239,6 +239,24 @@ async function applyPayloadDiff(blockId: string, originalTree: any, current: any
   // Anything a client already trained stays: a logged week, workout or
   // exercise the coach removed goes back where it was (its history is never
   // deleted), so the rest of the save numbers around it.
+  // A draft may have been open when the client started this workout. Recheck
+  // every day whose exercise identity is changing before saving any row edits.
+  const originalDays = new Map<string, any>(origWeeks.flatMap((week) => week.days ?? []).map((day) => [day._dbId, day]));
+  const swapDayIds = curWeeks.flatMap((week) => week.days ?? []).filter((day) => {
+    const originalDay = originalDays.get(day._dbId);
+    return originalDay && (day.rows ?? []).some((row: any) => {
+      const old = originalDay.rows.find((originalRow: any) => row._dbId === originalRow._dbId);
+      return old && (row.exercise_id !== old.exercise_id || row.exercise_name_override !== old.exercise_name_override);
+    });
+  }).map((day) => day._dbId);
+  const lockedSwapDays = await loggedIds("day", swapDayIds, { strict: true });
+  if (lockedSwapDays.size) {
+    for (const day of curWeeks.flatMap((week) => week.days ?? [])) {
+      if (lockedSwapDays.has(day._dbId)) day.rows = originalDays.get(day._dbId).rows;
+    }
+    toast.warning("Kept logged workouts as recorded");
+  }
+
   const restored = await restoreLoggedParts(origWeeks, curWeeks);
   if (!current.weeks_data) current.weeks_data = curWeeks;
 

@@ -543,6 +543,7 @@ function IndividualView({
       void qc.invalidateQueries({ queryKey: formResponsesKey(data.form?.id ?? "") });
       void qc.invalidateQueries({ queryKey: ["form-library-stats"] });
       void qc.invalidateQueries({ queryKey: ["form-submissions"] });
+      void qc.invalidateQueries({ queryKey: ["client-forms-overview"] });
       void qc.invalidateQueries({ queryKey: ["chat-form-request-status"] });
       invalidateCompetitionForms(qc);
       // the dashboard's Check-ins to review, the Messages inbox and the Clients list too

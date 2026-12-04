@@ -16,6 +16,9 @@
  * only the same move, copy, swap or removal is made there.
  */
 
+import { notesForReplacement, replacementNoteParts, joinReplacementNotes } from "@/lib/exercise-replacement-notes";
+import { supersetPartner, withSuperset } from "@/lib/program-editor-superset";
+
 export type EditorRow = Record<string, any>;
 
 /** A coach's word for a back-off anywhere in a row's label. */
@@ -138,7 +141,7 @@ export type RowOp =
   /** remove exercise `unit` with its back-offs */
   | { kind: "remove"; unit: number }
   /** swap exercise `unit` (and its back-offs) for another, keeping every number */
-  | { kind: "swap"; unit: number; exerciseId: string | null; name: string | null }
+  | { kind: "swap"; unit: number; exerciseId: string | null; name: string | null; previousName?: string }
   /** add a new exercise at exercise position `at` (0 … the number of exercises) */
   | { kind: "add"; at: number; row: EditorRow }
   /** copy one row (a back-off) right under itself, inside its exercise */
@@ -193,9 +196,20 @@ export function applyRowOp(rows: EditorRow[], op: RowOp): RowOpResult | null {
     case "swap": {
       const u = units[op.unit];
       if (!u) return null;
-      const next = rows.map((r, i) =>
-        i >= u.start && i < u.end ? { ...r, exercise_id: op.exerciseId, exercise_name_override: op.name } : r,
-      );
+      const replacing = exerciseKeyOf(rows[u.start]) !== exerciseKeyOf({ exercise_id: op.exerciseId, exercise_name_override: op.name });
+      if (!replacing) return null;
+      const previousName = rows[u.start]?.exercise_name_override?.trim() || op.previousName;
+      const next = rows.map((r, i) => {
+        if (i >= u.start && i < u.end) return {
+          ...r, exercise_id: op.exerciseId, exercise_name_override: op.name,
+          movement_family: null, notes: notesForReplacement(r.notes),
+        };
+        const { active, review } = replacementNoteParts(r.notes);
+        if (previousName && op.name && supersetPartner(active)?.toLowerCase() === previousName.toLowerCase()) {
+          return { ...r, notes: joinReplacementNotes(withSuperset(active, op.name), review) };
+        }
+        return r;
+      });
       return { rows: next, added: [] };
     }
     case "copyRow": {
@@ -286,6 +300,26 @@ export function replayRowOp(
     return { ...w, days };
   });
   return { weeks: next, changed };
+}
+
+/** Restore only data changed by a swap, leaving prescription edits made afterward in place. */
+export function undoRowReplacement(current: EditorRow[], before: EditorRow[], after: EditorRow[]): EditorRow[] {
+  const fields = ["exercise_id", "exercise_name_override", "movement_family", "notes"] as const;
+  return current.map((row, index) => {
+    const id = row._dbId ?? row.id ?? row._k;
+    const at = id ? after.findIndex((r) => (r._dbId ?? r.id ?? r._k) === id) : index;
+    const expected = after[at];
+    const original = before[at];
+    if (!original || !expected || exerciseKeyOf(expected) !== exerciseKeyOf(row)) return row;
+    const changed = fields.filter((field) => expected[field] !== original[field]);
+    if (!changed.length || changed.some((field) => (row[field] ?? null) !== (expected[field] ?? null))) return row;
+    const restored = { ...row };
+    for (const field of changed) {
+      if (Object.hasOwn(original, field)) restored[field] = original[field];
+      else delete restored[field];
+    }
+    return restored;
+  });
 }
 
 /** "week 4", "weeks 4–8", "weeks 4–6, 8 and 10" from week numbers. */

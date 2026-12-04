@@ -1,5 +1,6 @@
 import { AccountOnboarding } from "@/components/account/account-onboarding";
-import { AccountAgreementStatus, useProfileMembershipAgreement } from "@/components/legal/account-agreement-status";
+import { useScrollRestoration } from "@/lib/scroll-restore";
+import { useProfileMembershipAgreement } from "@/components/legal/account-agreement-status";
 import { adminDeleteCopy, deletedToast } from "@/lib/recently-deleted";
 import { CardSkeleton, EmptyState, ErrorState, OfflineState, SlowNote } from "@/components/loading";
 import { PovAccessLogDialog } from "@/components/pov/pov-access-log";
@@ -40,26 +41,24 @@ import { COMMON_TIMEZONES } from "@/lib/pt-sessions";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { WORKSPACE_CONTAINER_CLASS, WORKSPACE_GRID_CLASS } from "@/components/workspace/workspace-container";
-import { ClientDriveFolderPanel } from "@/components/client-drive-folder-panel";
 import { profileChanges, rebaseProfileForm } from "@/lib/client-profile-form";
 import { clientAccountLabel, statusChoicesFor } from "@/lib/client-account-label";
 import { SETUP_INVITE_DAYS } from "@/lib/setup-invite";
 import { PowerlifterBadge, POWERLIFTER_BADGE_LABELS } from "@/components/powerlifter-badge";
 import { SocialHandlesEditor } from "@/components/social-handles-editor";
 import { SocialIcons } from "@/components/social-icons";
-import { ClientQuickLinksCard } from "@/components/client-quick-links-card";
 import { AppActivityCard } from "@/components/app-activity-card";
 import { ClientCalendarSyncStatus } from "@/components/admin/client-calendar-sync-status";
 import { ManualCheckInReviewComposer } from "@/components/manual-check-in-review-composer";
 import { ClientCheckInConversations } from "@/components/client-check-in-conversations";
 import { History, Send } from "lucide-react";
-import { FolderOpen, Eye, PauseCircle, Power, UserRound } from "lucide-react";
+import { Eye, PauseCircle, Power, UserRound } from "lucide-react";
 import { useEnterClientPov, clientWorkoutHref } from "@/components/clients/use-enter-client-pov";
 import { Checkbox } from "@/components/ui/checkbox";
 import { listForms as listNativeForms, type NfForm } from "@/lib/native-forms";
 import { replaceClientNativeFormAssignments } from "@/lib/native-forms.functions";
 import { ActionButton } from "@/components/action-button";
-import { IntakeAnswersBigButton } from "@/components/clients/intake-answers-dialog";
+import { IntakeAnswersDialog } from "@/components/clients/intake-answers-dialog";
 import { describeAccountAccess } from "@/lib/client-account-access";
 import { isBasicInfoComplete } from "@/lib/basic-info";
 import { isGoalsSetupComplete } from "@/lib/client-goals/schema";
@@ -77,7 +76,7 @@ import {
 } from "@/components/admin/client-profile/personal-info-cards";
 import { CoachNutritionOverrideCard } from "@/components/admin/coach-nutrition-override-card";
 import { ClientWorkspaceTabs, type WorkspaceTab } from "@/components/clients/client-workspace-tabs";
-import { LEGACY_WORKSPACE_TABS } from "@/components/clients/client-workspace-tab-model";
+import { CLIENT_WORKSPACE_MORE_TABS, CLIENT_WORKSPACE_PRIMARY_TABS, LEGACY_WORKSPACE_TABS } from "@/components/clients/client-workspace-tab-model";
 import { TAB_VALUES, type TabValue } from "@/components/clients/client-tab-values";
 import { getRouteApi as __getRouteApi } from "@tanstack/react-router";
 import { SectionErrorBoundary } from "@/components/section-error-boundary";
@@ -109,6 +108,7 @@ const ClientAnalyticsDashboard = lazyDefault(() => import("@/components/analytic
 const BasicInfoForm = lazyDefault(() => import("@/components/basic-info-form"), "BasicInfoForm");
 const ClientFileNotes = lazyDefault(() => import("@/components/clients/client-file-notes"), "ClientFileNotes");
 const GoalSummary = lazyDefault(() => import("@/components/goals/goal-summary"), "GoalSummary");
+const ClientSavedLinks = lazyDefault(() => import("@/components/client-saved-links"), "ClientSavedLinks");
 const ClientDocumentsPanel = lazyDefault(() => import("@/components/documents/documents-pages"), "ClientDocumentsPanel");
 const HealthCard = lazyDefault(() => import("@/components/health/HealthCard"), "HealthCard");
 const AccountHeadshotPanel = lazyDefault(() => import("@/components/headshots/headshot-admin"), "AccountHeadshotPanel");
@@ -146,18 +146,6 @@ function MembershipWorkspaceSection({ memberId, section, label }: { memberId: st
   </details>;
 }
 
-function SectionNav({ activeTab, onChange, heading, clientId, selfServe }: { activeTab: TabValue; onChange: (v: TabValue) => void; compact?: boolean; heading?: string; clientId?: string; selfServe?: boolean }) {
-  return (
-    <ClientWorkspaceTabs
-      activeTab={activeTab as WorkspaceTab}
-      clientId={clientId}
-      onChange={(next) => onChange(next as TabValue)}
-      heading={heading}
-      selfServe={selfServe}
-    />
-  );
-}
-
 function AssignedCoachSelect({ value, onChange }: { value: string | null; onChange: (v: string | null) => void }) {
   const { data: coaches = [] } = useQuery({
     queryKey: ["coaches-select"],
@@ -193,7 +181,7 @@ export function ClientDetailRoute() {
       clientId={id}
       initialTab={tab}
       onTabChange={(t) =>
-        navigate({ to: ".", params: { id }, search: { tab: t }, replace: true })
+        navigate({ to: ".", params: { id }, search: { tab: t }, replace: true, resetScroll: false })
       }
     />
   );
@@ -215,11 +203,14 @@ export function ClientProfileWorkspace({
   onTabChange?: (tab: TabValue) => void;
 }) {
   const id = clientId;
-  const [tabState, setTabState] = useState<TabValue | undefined>(initialTab);
+  const normalizeTab = (value?: TabValue) => value ? LEGACY_WORKSPACE_TABS[value] ?? value : undefined;
+  const [tabState, setTabState] = useState<TabValue | undefined>(() => normalizeTab(initialTab));
+  useEffect(() => { setTabState(normalizeTab(initialTab)); }, [initialTab, id]);
   const tab = tabState;
   const setTab = (t: TabValue) => {
-    setTabState(t);
-    onTabChange?.(t);
+    const next = normalizeTab(t)!;
+    setTabState(next);
+    onTabChange?.(next);
   };
   // Messaging is owned by the unified inbox — the workspace links out to the
   // client's thread instead of duplicating the whole thread inside a tab.
@@ -270,6 +261,8 @@ export function ClientProfileWorkspace({
     },
   });
   const { data } = clientQ;
+  useScrollRestoration({ key: embedded ? null : `client:${id}:${tab ?? "summary"}`, ready: !!form });
+  const serviceScope = useGoalsServiceScope(data?.id);
 
   // Every server refetch (a setup link sent, a login linked, a card that saved
   // itself) moves the fields the coach hasn't touched; the coach's own edits stay.
@@ -571,55 +564,47 @@ export function ClientProfileWorkspace({
     if (!needsLogin()) void pov.enter(id, { to: clientWorkoutHref(), fallbackName: form.full_name });
   };
 
-  // One ⋯ for both headers (the page and the overlay opened from Clients).
+  const selfServe = form.service_tier === "self_serve";
+  const secondaryTabs = CLIENT_WORKSPACE_PRIMARY_TABS.filter(({ value }) =>
+    selfServe && (value === "meetings" || value === "sessions" || value === "cardio"));
+  const preferredTabs: WorkspaceTab[] = serviceScope.nutritionOnly
+    ? ["summary", "nutrition", "documents"]
+    : [];
   const moreMenu = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm" aria-label="More actions" className="max-sm:h-10 max-sm:w-10 max-sm:px-0">
-          <MoreHorizontal className="h-4 w-4 sm:mr-2" /><span className="hidden sm:inline">More</span>
+        <Button variant="outline" size="sm" aria-label="More client actions" className="h-10 gap-1.5 px-2.5 sm:h-8">
+          <MoreHorizontal className="h-4 w-4" /> More
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-64">
-        <DropdownMenuLabel>Training</DropdownMenuLabel>
-        {canPov && (
-          <DropdownMenuItem disabled={pov.busy} onSelect={openTodaysWorkout}>
-            <Dumbbell className="mr-2 h-4 w-4" />Today's workout
-          </DropdownMenuItem>
-        )}
-        <DropdownMenuItem onSelect={() => navigate({ to: "/admin/clients/$id", params: { id: id }, search: { tab: "training" } as any })}>
-          <Dumbbell className="mr-2 h-4 w-4" />Training program
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => navigate({ to: "/admin/client-programs/$clientId/history", params: { clientId: id } })}>
-          <Calendar className="mr-2 h-4 w-4" />Program history
-        </DropdownMenuItem>
+      <DropdownMenuContent align="end" collisionPadding={12} className="max-h-[var(--radix-dropdown-menu-content-available-height)] w-64 overflow-y-auto overscroll-contain">
+        <DropdownMenuLabel>Client setup</DropdownMenuLabel>
+        {CLIENT_WORKSPACE_MORE_TABS.map(({ value, label }) => (
+          <DropdownMenuItem key={value} onSelect={() => setTab(value)}>{label}</DropdownMenuItem>
+        ))}
         <DropdownMenuSeparator />
-        <DropdownMenuLabel>Scheduling & Offers</DropdownMenuLabel>
+        <DropdownMenuLabel>Services and billing</DropdownMenuLabel>
         {(isAdminLogin || loginRole === "coach") && (
-          <DropdownMenuItem onSelect={() => setManageServicesOpen(true)}>Manage Services</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setManageServicesOpen(true)}>Manage services</DropdownMenuItem>
         )}
         {isAdminLogin && !viewOnly && (
           <DropdownMenuItem onSelect={() => setTab("purchases")} data-header-manage-plan>
-            <Tag className="mr-2 h-4 w-4" />Manage plan &amp; billing
+            <Tag className="mr-2 h-4 w-4" />Manage plan and billing
           </DropdownMenuItem>
         )}
+        <DropdownMenuItem onSelect={() => setPriceCardOpen(true)}><Tag className="mr-2 h-4 w-4" />Assign offer or pricing</DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>Scheduling</DropdownMenuLabel>
         <DropdownMenuItem onSelect={() => { setQuickBookCard(null); setQuickBookOpen(true); }}><Calendar className="mr-2 h-4 w-4" />Book 1:1</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => setBookingLinkOpen(true)}><Link2 className="mr-2 h-4 w-4" />Send booking link</DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => setPriceCardOpen(true)}><Tag className="mr-2 h-4 w-4" />Assign offer / price card</DropdownMenuItem>
-        {form.drive_folder_link && (
-          <DropdownMenuItem onSelect={() => window.open(form.drive_folder_link, "_blank", "noreferrer")}>
-            <FolderOpen className="mr-2 h-4 w-4" />Open Drive folder
-          </DropdownMenuItem>
-        )}
+        {secondaryTabs.map(({ value, label }) => (
+          <DropdownMenuItem key={value} onSelect={() => setTab(value)}>{label}</DropdownMenuItem>
+        ))}
         <DropdownMenuSeparator />
-        <DropdownMenuLabel>Account</DropdownMenuLabel>
+        <DropdownMenuLabel>Account management</DropdownMenuLabel>
         <DropdownMenuItem onSelect={() => { setHeadshotMounted(true); setHeadshotOpen(true); }} data-header-headshot>
           <UserRound className="mr-2 h-4 w-4" />Account headshot
         </DropdownMenuItem>
-        {form.status === "Deactivated" || form.deactivate_at ? (
-          <DropdownMenuItem onSelect={() => setReactivateOpen(true)}><Power className="mr-2 h-4 w-4" />{form.status === "Deactivated" ? "Reactivate" : "Cancel the deactivation"}</DropdownMenuItem>
-        ) : (
-          <DropdownMenuItem onSelect={() => setDeactivateOpen(true)}><PauseCircle className="mr-2 h-4 w-4" />Deactivate</DropdownMenuItem>
-        )}
         {(isAdminLogin || loginRole === "coach") && (
           <DropdownMenuItem onSelect={() => { setActivityMounted(true); setActivityOpen(true); }} data-header-activity>
             <History className="mr-2 h-4 w-4" />Activity history
@@ -628,10 +613,20 @@ export function ClientProfileWorkspace({
         {isAdminLogin && (
           <DropdownMenuItem onSelect={() => setAccessLogOpen(true)}><History className="mr-2 h-4 w-4" />Account access log</DropdownMenuItem>
         )}
-        <DropdownMenuItem onSelect={() => setArchiveOpen(true)}><Archive className="mr-2 h-4 w-4" />{form.archived ? "Restore" : "Archive"}</DropdownMenuItem>
-        <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setDeleteStep(1)}>
-          <Trash2 className="mr-2 h-4 w-4" />Delete client
-        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        {!viewOnly && (
+          <>
+          {form.status === "Deactivated" || form.deactivate_at ? (
+            <DropdownMenuItem onSelect={() => setReactivateOpen(true)}><Power className="mr-2 h-4 w-4" />{form.status === "Deactivated" ? "Reactivate" : "Cancel the deactivation"}</DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem onSelect={() => setDeactivateOpen(true)}><PauseCircle className="mr-2 h-4 w-4" />Deactivate</DropdownMenuItem>
+          )}
+          <DropdownMenuItem onSelect={() => setArchiveOpen(true)}><Archive className="mr-2 h-4 w-4" />{form.archived ? "Restore" : "Archive"}</DropdownMenuItem>
+          <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setDeleteStep(1)}>
+            <Trash2 className="mr-2 h-4 w-4" />Delete client
+          </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -654,7 +649,6 @@ export function ClientProfileWorkspace({
 
   const links = [
     ["Program Sheet", form.program_sheet_link],
-    ["Drive Folder", form.drive_folder_link],
     ["Agreement", form.agreement_link],
     ["Calendar", form.calendar_link],
     ["Stripe", form.stripe_link],
@@ -749,13 +743,12 @@ export function ClientProfileWorkspace({
         order keeps the nav first for every tab.
       */}
       <Tabs value={tab ?? "summary"} onValueChange={(v) => setTab(v as TabValue)}>
-        <SectionNav
-          activeTab={(tab ?? "summary") as TabValue}
+        <ClientWorkspaceTabs
+          activeTab={tab ?? "summary"}
           clientId={id}
-          onChange={(v) => setTab(v)}
-          compact={embedded}
-          heading={embedded ? "Workspace" : undefined}
-          selfServe={form.service_tier === "self_serve"}
+          onChange={setTab}
+          secondaryTabs={secondaryTabs.map(({ value }) => value)}
+          preferredTabs={preferredTabs}
         />
 
         <TabsContent value="summary" className={WORKSPACE_GRID_CLASS}>
@@ -843,24 +836,7 @@ export function ClientProfileWorkspace({
 
         <TabsContent value="goals-setup" className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)] gap-6">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <IntakeAnswersBigButton
-              clientId={id}
-              clientName={form.full_name ?? null}
-              subtitle="See every intake & in-app questionnaire this client filled out"
-            />
-            <Button
-              variant="outline"
-              className="min-h-[64px] w-full justify-start text-base"
-              onClick={form.info_update_requested ? clearUpdateRequest : requestUpdate}
-            >
-              <BellRing className="mr-3 h-5 w-5" />
-              {form.info_update_requested ? "Clear client update request" : "Request Client Update"}
-            </Button>
-            <Link to="/admin/clients/$id" params={{ id }} search={{ tab: "notes" }} className="block">
-              <Button variant="outline" className="min-h-[64px] w-full justify-start text-base">
-                <MessageSquare className="mr-3 h-5 w-5" /> Edit Coaching Notes
-              </Button>
-            </Link>
+            <Button variant="outline" className="w-fit" onClick={() => setTab("documents")}>Forms and intake history</Button>
           </div>
           <StartingMaxesCard form={form} />
           <Suspense fallback={<TabFallback />}>
@@ -880,6 +856,18 @@ export function ClientProfileWorkspace({
           (training days, maxes, warm-up) and their workout notes.
         */}
         <TabsContent value="training" className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)] gap-6">
+          <div className="flex flex-wrap gap-2">
+            {canPov && form.user_id && (
+              <Button variant="outline" size="sm" disabled={pov.busy} onClick={openTodaysWorkout}>
+                <Dumbbell className="mr-2 h-4 w-4" />Today’s workout
+              </Button>
+            )}
+            <Button asChild variant="ghost" size="sm">
+              <Link to="/admin/client-programs/$clientId/history" params={{ clientId: id }}>
+                <History className="mr-2 h-4 w-4" />Program history
+              </Link>
+            </Button>
+          </div>
           <Suspense fallback={<TabFallback />}>
             <ClientTrainingTab clientId={id} client={(data ?? form) as any} />
           </Suspense>
@@ -955,44 +943,20 @@ export function ClientProfileWorkspace({
           </Suspense>
         </TabsContent>
 
-        <TabsContent value="documents" className={WORKSPACE_GRID_CLASS}>
-          <div className="md:col-span-3">
-            <ClientQuickLinksCard
-              clientId={id}
-              driveFolderLink={form.drive_folder_link}
-              onChangeDriveFolderLink={(v) => set("drive_folder_link", v)}
-            />
-          </div>
-          <Card className="border-border bg-card p-6 md:col-span-3 space-y-4">
-            <div className="flex items-center justify-between gap-3 flex-wrap">
-              <div>
-                <h3 className="text-base font-semibold">Forms</h3>
-                <p className="text-xs text-muted-foreground mt-1">What's out with them, what came back, and Send a form to their chat.</p>
-              </div>
-              {/* A check-in response is written from Check-in conversations, just below. */}
-              <Button asChild variant="outline" size="sm"><Link to="/admin/forms" search={{ tab: "builder" } as any}>Form library</Link></Button>
-            </div>
-            <IntakeAnswersBigButton
-              clientId={id}
-              clientName={form.full_name ?? null}
-              completedOnly
-              label="View completed form responses"
-              subtitle="In-app forms and intake responses on this client’s record"
-            />
-            <ClientFormsOverview clientId={id} onOpenSetup={key=>setTab(key==="setup_goals"?"goals-setup":"competition")} firstName={(form as any).preferred_name || (form as any).first_name || String((form as any).full_name ?? "").split(" ")[0] || null} />
-            <details className="rounded-xl border border-border px-3 py-2">
-              <summary className="cursor-pointer text-[13px] font-semibold">Which forms they can open</summary>
-              <div className="pt-2">
-                <ClientNativeFormsAssignment clientId={id} />
-              </div>
-            </details>
-            <details className="rounded-xl border border-border px-3 py-2"><summary className="cursor-pointer text-[13px] font-semibold">Check-in settings</summary><div className="space-y-2 pt-2">
+        <TabsContent value="documents" className="min-w-0 space-y-5">
+          <ClientFormsOverview
+            clientId={id}
+            firstName={form.preferred_name || form.first_name || form.full_name?.split(" ")[0]}
+            onOpenSetup={(key) => setTab(key === "setup_goals" ? "goals-setup" : "competition")}
+            checkIns={(requests) => (
+              <ClientCheckInConversations clientId={id} requests={requests} onCompose={() => setCheckInResponseOpen(true)} settings={(
+                <FoldedSection title="Check-in settings">
             <div className="grid gap-3 md:grid-cols-2">
               <div>
                 <Label>Check-in due day</Label>
                 <Input value={form.checkin_due_day ?? ""} onChange={(e) => set("checkin_due_day", e.target.value)} placeholder="e.g. Every Sunday" />
               </div>
-              <div className="flex items-end gap-6">
+              <div className="flex flex-wrap items-end gap-3">
                 <label className="flex items-center gap-2 text-sm">
                   <Switch checked={form.checkin_allow_video !== false} onCheckedChange={(v) => set("checkin_allow_video", v)} />
                   Allow check-in video
@@ -1015,47 +979,35 @@ export function ClientProfileWorkspace({
                 <Textarea rows={2} value={form.checkin_notes_admin ?? ""} onChange={(e) => set("checkin_notes_admin", e.target.value)} placeholder="Internal only — never shown to the client." />
               </div>
             </div>
-            <p className="text-[11px] text-muted-foreground">Use the Save button at the top of the page to apply changes.</p>
-            </div></details>
-          </Card>
-
-          <ClientCheckInConversations clientId={id} onCompose={() => setCheckInResponseOpen(true)} />
-
-          {/* The in-app Coaching Agreement first; SignNow and the hand-set record fold away under it. */}
-          <div className="md:col-span-3">
-            <Suspense fallback={<TabFallback />}>
-              <ClientAgreementPanel clientId={id} clientName={form?.full_name} historicalOnly={form.service_tier === "self_serve"} />
-            </Suspense>
-          </div>
-          <OlderAgreements clientId={id} client={form} />
-          {/* The Drive folder is edited in Quick links above; these older links keep their fields here, folded. */}
-          <FoldedSection
-            title="Linked resources"
-            hint={(() => {
-              const n = links.filter(([name, v]) => name !== "Drive Folder" && v).length;
-              return n ? `${n} saved · program sheet, agreement, booking and Stripe links` : "Program sheet, agreement, booking and Stripe links";
-            })()}
-          >
-            <Card className="border-border bg-card p-6 space-y-3">
-              <p className="text-xs text-muted-foreground">Use the Save button at the top of the page to apply changes.</p>
-              <div className="grid gap-3 md:grid-cols-2">
-                <div><Label>Program sheet (Google Sheets)</Label><Input value={form.program_sheet_link ?? ""} onChange={(e) => set("program_sheet_link", e.target.value)} placeholder="https://sheets.google.com/…" /></div>
-                <div><Label>Agreement / contract</Label><Input value={form.agreement_link ?? ""} onChange={(e) => set("agreement_link", e.target.value)} /></div>
-                <div><Label>Calendar / booking link</Label><Input value={form.calendar_link ?? ""} onChange={(e) => set("calendar_link", e.target.value)} /></div>
-                <div><Label>Stripe payment link</Label><Input value={form.stripe_link ?? ""} onChange={(e) => set("stripe_link", e.target.value)} /></div>
-              </div>
-              {links.some(([name, v]) => name !== "Drive Folder" && v) && (
-                <div className="flex flex-wrap gap-1.5 pt-2">
-                  {links.filter(([name, v]) => name !== "Drive Folder" && v).map(([n, v]) => (
-                    <a key={n} href={v as string} target="_blank" rel="noreferrer">
-                      <Badge variant="outline" className="cursor-pointer hover:border-foreground/40">{n} <ExternalLink className="ml-1 h-3 w-3" /></Badge>
-                    </a>
-                  ))}
-                </div>
-              )}
-            </Card>
-          </FoldedSection>
+                </FoldedSection>
+              )} />
+            )}
+            replaceCoachingRequirement={!selfServe}
+            agreement={(
+              <Suspense fallback={null}>
+                <ClientAgreementPanel clientId={id} clientName={form.full_name} historicalOnly={selfServe} />
+                <OlderAgreements clientId={id} client={form} />
+              </Suspense>
+            )}
+            documents={(
+              <Suspense fallback={<TabFallback />}>
+                <ClientDocumentsPanel clientId={id} clientName={form.full_name} clientUserId={form.user_id ?? null} />
+                <IntakeAnswersDialog clientId={id} clientName={form.full_name} externalOnly trigger={
+                  <Button variant="outline" size="sm">Imported intake and forms</Button>
+                } />
+              </Suspense>
+            )}
+            settings={!viewOnly && (
+              <FoldedSection title="Form access settings">
+                <ClientNativeFormsAssignment clientId={id} />
+                <Button asChild variant="link" size="sm" className="w-fit px-0">
+                  <Link to="/admin/forms" search={{ tab: "builder" } as any}>Open form library</Link>
+                </Button>
+              </FoldedSection>
+            )}
+          />
         </TabsContent>
+
 
         {/*
           ONE canonical Sessions surface. The old split (PT sessions panel +
@@ -1079,12 +1031,6 @@ export function ClientProfileWorkspace({
             <ClientSalesTable clientId={id} />
           </Suspense>
           {memberLink.data && <MembershipWorkspaceSection memberId={memberLink.data.id} section="subscription" label={form.service_tier === "coaching" ? "App membership (separate from coaching)" : "Membership subscription"} />}
-        </TabsContent>
-
-        <TabsContent value="files" className={WORKSPACE_GRID_CLASS}>
-          <Suspense fallback={<TabFallback />}>
-            <ClientDocumentsPanel clientId={id} clientName={form.full_name} clientUserId={form.user_id ?? null} className="md:col-span-3" />
-          </Suspense>
         </TabsContent>
 
         <TabsContent value="notes" className={WORKSPACE_GRID_CLASS}>
@@ -1240,10 +1186,30 @@ export function ClientProfileWorkspace({
               </Button>
             </div>
           </Card>
+          <FoldedSection title="Saved links">
+            <Suspense fallback={null}>
+              <ClientSavedLinks clientId={id} />
+            </Suspense>
+            {links.some(([, value]) => value) && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {([
+                  ["Program sheet", "program_sheet_link"],
+                  ["Agreement", "agreement_link"],
+                  ["Calendar / booking", "calendar_link"],
+                  ["Stripe payment", "stripe_link"],
+                ] as const).map(([label, key]) => (
+                  <div key={key}>
+                    <Label htmlFor={key}>{label}</Label>
+                    <Input id={key} value={form[key] ?? ""} onChange={(e) => set(key, e.target.value)} />
+                    {form[key] && <a href={form[key]} target="_blank" rel="noreferrer" className="text-xs underline">Open {label.toLowerCase()}</a>}
+                  </div>
+                ))}
+              </div>
+            )}
+          </FoldedSection>
         </TabsContent>
 
         <TabsContent value="account" className={WORKSPACE_GRID_CLASS}>
-          <AccountAgreementStatus clientId={id} linked={!!form.user_id} />
           {memberLink.data && <MembershipWorkspaceSection memberId={memberLink.data.id} section="sms" label="Membership SMS history" />}
           {memberLink.data && <MembershipWorkspaceSection memberId={memberLink.data.id} section="summary" label="Advanced membership settings" />}
           {memberLink.data && <MembershipWorkspaceSection memberId={memberLink.data.id} section="access" label="Membership access and feature grants" />}
@@ -1365,6 +1331,7 @@ export function ClientProfileWorkspace({
           Sits above the mobile bottom nav with safe-area padding. */}
       {isDirty && (
         <div
+          data-client-save-bar
           className="phone-column fixed inset-x-0 z-40 border-t border-border bg-card/95 backdrop-blur shadow-[0_-8px_24px_-12px_rgba(0,0,0,0.4)]"
           style={{ bottom: 0, paddingBottom: "env(safe-area-inset-bottom)" }}
         >
@@ -2044,10 +2011,10 @@ function ClientSetupStatus({ form, clientId, onGoToTab, onSendSetup, onCopySetup
   const steps: Step[] = [
     { label: "Account access", state: form.portal_access_disabled || form.needs_admin_help ? "Needs review" : signedIn ? "Completed" : access.stage === "setup_expired" || (!invite && !form.user_id) ? "Not sent" : "Awaiting client", tab: "account" },
   ];
-  if (!coaching && membershipAgreement.data?.applicable) steps.push({ label: "Membership agreement", state: membershipAgreement.data.needsSigning ? "Awaiting client" : "Completed", tab: "account" });
-  if (!coaching && !!form.user_id && !membershipAgreement.data) steps.push({ label: "Membership agreement", state: "Check status", tab: "account" });
+  if (!coaching && membershipAgreement.data?.applicable) steps.push({ label: "Membership agreement", state: membershipAgreement.data.needsSigning ? "Awaiting client" : "Completed", tab: "documents" });
+  if (!coaching && !!form.user_id && !membershipAgreement.data) steps.push({ label: "Membership agreement", state: "Check status", tab: "documents" });
   if (!coaching && !scope.ready && memberSetup?.applies) steps.push({ label: "Membership setup", state: memberSetup.missing.length ? "Awaiting client" : "Completed", tab: "info" });
-  if (!coaching && !scope.ready && memberSetupUnknown && !memberSetup?.applies) steps.push({ label: "Membership setup", state: "Check status", tab: "account" });
+  if (!coaching && !scope.ready && memberSetupUnknown && !memberSetup?.applies) steps.push({ label: "Membership setup", state: "Check status", tab: "documents" });
   if (coaching) {
     const a = agreement.data;
     steps.push({ label: "Coaching agreement", state: !a ? "Check status" : a.state.state !== "needs_signature" ? "Completed" : !form.user_id ? "Not sent" : a.resignRequestedAt ? "Awaiting client" : "Not sent", tab: "documents" });
@@ -2070,7 +2037,7 @@ function ClientSetupStatus({ form, clientId, onGoToTab, onSendSetup, onCopySetup
     if (scope.requirements?.headshot) steps.push({ label: "Account photo", state: form.profile_picture_url ? "Completed" : "Awaiting client", tab: "info" });
   }
   if (!coaching && scope.requirements?.generalGoals) steps.push({ label: "Goals & setup", state: !goals.isSuccess ? "Check status" : isGoalsSetupComplete(goals.data, scope.nutritionOnly) ? "Completed" : "Awaiting client", tab: "goals-setup" });
-  if (!scope.ready && !coaching) steps.push({ label: "Service setup", state: "Check status", tab: "account" });
+  if (!scope.ready && !coaching) steps.push({ label: "Service setup", state: "Check status", tab: "documents" });
   for (const meet of scope.handlingMeets) {
     steps.push({ label: `Competition details · ${meet.name}`, state: meet.intakeDone ? "Completed" : "Awaiting client", tab: "competition" });
     steps.push({ label: `Handling terms · ${meet.name}`, state: meet.termsDone ? "Completed" : "Awaiting client", tab: "competition" });

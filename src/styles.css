@@ -1091,14 +1091,42 @@ html.jf-story-vt::view-transition-group(jf-story-card) {
   }
 }
 
-/* The confirmation pill (one system: sonner.tsx + toast-system.ts). Compact,
-   one line, a small icon, no coloured fill or border; dark translucent in dark
-   mode, light translucent in light mode. Sonner can report a zero inset during
-   the first standalone-PWA paint, so the top never sits above the status area. */
+/* Shared confirmations clear the home indicator, mobile navigation and the keyboard. */
 [data-sonner-toaster].toaster {
-  @variant max-sm {
-    top: calc(max(3.5rem, env(safe-area-inset-top)) + 0.75rem) !important;
+  --toast-controls: 0px;
+  --toast-bottom: calc(12px + max(env(safe-area-inset-bottom, 0px), var(--keyboard-layout-inset, 0px), var(--toast-controls)));
+  pointer-events: none;
+}
+
+@variant max-md {
+  html:not(:where([data-keyboard-open="true"], [data-program-builder], [data-coach-builder], [data-builder-focus])):has([data-mobile-bottom-nav]) .toaster {
+    --toast-controls: var(--mobile-bar-top);
   }
+}
+
+html:has([data-testid="story-bottom"]) .toaster {
+  --toast-controls: calc(64px + env(safe-area-inset-bottom, 0px));
+  @variant max-md {
+    --toast-controls: calc(64px + var(--mobile-bar-top));
+  }
+}
+
+html:has([data-set-keyboard-bar]) .toaster {
+  --toast-controls: calc(48px + var(--keyboard-layout-inset, 0px));
+}
+
+html:has([data-program-mobile-action]) .toaster {
+  @variant max-md {
+    --toast-controls: calc(60px + var(--mobile-bar-top));
+  }
+}
+
+html:has([data-client-save-bar]) .toaster {
+  --toast-controls: calc(72px + env(safe-area-inset-bottom, 0px));
+}
+
+[data-sonner-toaster].toaster [data-sonner-toast][data-front="false"] {
+  visibility: hidden;
 }
 
 [data-sonner-toaster].toaster [data-sonner-toast].jf-toast {

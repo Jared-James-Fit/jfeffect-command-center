@@ -1,13 +1,4 @@
 import { useEffect, useRef } from "react";
-import { ChevronDown } from "lucide-react";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import {
   CLIENT_WORKSPACE_MORE_TABS,
   CLIENT_WORKSPACE_PRIMARY_TABS,
@@ -26,7 +17,8 @@ interface ClientWorkspaceTabsProps {
   onChange: (tab: WorkspaceTab) => void;
   heading?: string;
   clientId?: string;
-  selfServe?: boolean;
+  secondaryTabs?: readonly WorkspaceTab[];
+  preferredTabs?: readonly WorkspaceTab[];
 }
 
 /**
@@ -37,12 +29,13 @@ interface ClientWorkspaceTabsProps {
  * the row, never sits off the edge). Every existing tab stays: the work you
  * do with a client in the row, profile and setup pages under More.
  */
-export function ClientWorkspaceTabs({ activeTab, onChange, heading, clientId, selfServe = false }: ClientWorkspaceTabsProps) {
+export function ClientWorkspaceTabs({ activeTab, onChange, heading, clientId, secondaryTabs = [], preferredTabs = [] }: ClientWorkspaceTabsProps) {
   const canAsk = useCleoAccess();
-  const primary = selfServe ? CLIENT_WORKSPACE_PRIMARY_TABS.filter(item => !["meetings", "sessions", "cardio"].includes(item.value)) : CLIENT_WORKSPACE_PRIMARY_TABS;
-  // Preserve historical tabs and deep links; move lower-frequency workflows under More.
-  const extra = selfServe ? [...CLIENT_WORKSPACE_MORE_TABS, ...CLIENT_WORKSPACE_PRIMARY_TABS.filter(item => !primary.includes(item))] : CLIENT_WORKSPACE_MORE_TABS;
-  const activeMore = extra.find((item) => item.value === activeTab);
+  const primary = CLIENT_WORKSPACE_PRIMARY_TABS
+    .filter(({ value }) => !secondaryTabs.includes(value))
+    .sort((a, b) => Number(preferredTabs.includes(b.value)) - Number(preferredTabs.includes(a.value)));
+  const secondary = [...CLIENT_WORKSPACE_MORE_TABS, ...CLIENT_WORKSPACE_PRIMARY_TABS]
+    .find(({ value }) => value === activeTab && !primary.some((item) => item.value === value));
   const rowRef = useRef<HTMLDivElement>(null);
 
   // Keep the tab you're on in view (centred when the row scrolls), without moving the page.
@@ -69,7 +62,7 @@ export function ClientWorkspaceTabs({ activeTab, onChange, heading, clientId, se
       <nav aria-label="Client workspace" className="border-b border-border">
         <div
           ref={rowRef}
-          className="-mb-px flex items-stretch overflow-x-auto [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="relative -mb-px flex items-stretch overflow-x-auto [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {primary.map((item) => {
             const isActive = activeTab === item.value;
@@ -93,39 +86,12 @@ export function ClientWorkspaceTabs({ activeTab, onChange, heading, clientId, se
               </button>
             );
           })}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                className={cn(
-                  "relative flex h-11 shrink-0 items-center gap-1 whitespace-nowrap px-3 text-[15px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                  activeMore ? "font-semibold text-foreground" : "text-muted-foreground hover:text-foreground",
-                )}
-                aria-current={activeMore ? "page" : undefined}
-                aria-label="Open additional client workspace sections"
-              >
-                {activeMore ? activeMore.label : "More"}
-                <ChevronDown className="h-4 w-4" />
-                <span
-                  aria-hidden
-                  className={cn("absolute inset-x-3 bottom-0 h-0.5 rounded-full", activeMore ? "bg-foreground" : "bg-transparent")}
-                />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-56">
-              <DropdownMenuLabel>Client workspace</DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              {extra.map((item) => (
-                <DropdownMenuItem
-                  key={item.value}
-                  onSelect={() => onChange(item.value)}
-                  className={activeTab === item.value ? "bg-secondary font-semibold" : undefined}
-                >
-                  {item.label}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          {secondary && (
+            <span aria-current="page" className="relative flex h-11 shrink-0 items-center whitespace-nowrap px-3 text-[15px] font-semibold">
+              {secondary.label}
+              <span aria-hidden className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-foreground" />
+            </span>
+          )}
         </div>
       </nav>
     </div>

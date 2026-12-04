@@ -24,7 +24,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { applySwap, getSwapImpact } from "@/lib/quick-swap.functions";
+import { applySwap, getSwapImpact, undoExerciseSwap } from "@/lib/quick-swap.functions";
 import { searchEligibleExercises } from "@/lib/exercise-search";
 import { resultsNote, useDescribedExercises, useWarmExerciseIndex } from "@/hooks/use-exercise-search";
 import { DescribedMatches } from "@/components/exercise-search/described-matches";
@@ -484,6 +484,7 @@ export function QuickSwapButton({
   const isMember = swapContext?.kind === "member";
   const getImpactFnClient = useServerFn(getSwapImpact);
   const applySwapFnClient = useServerFn(applySwap);
+  const undoSwapFn = useServerFn(undoExerciseSwap);
   const getImpactFnMember = useServerFn(getMemberSwapImpact);
   const applySwapFnMember = useServerFn(applyMemberSwap);
 
@@ -745,24 +746,44 @@ export function QuickSwapButton({
       }
       return applySwapFnClient({ data: { rowId, ...vars } });
     },
-    onSuccess: (res: { count: number; keptToday?: boolean }, vars) => {
-      toast.success(
-        vars.scope === "future"
-          ? `Swapped in ${res.count} workout${res.count === 1 ? "" : "s"}${res.keptToday ? " (today's logged sets stay)" : ""}`
-          : `Swapped for today`,
-      );
-      // Refresh any cached workout-day data so the new exercise appears
-      // immediately. We refetch (not just invalidate) so the row card
-      // re-renders before the sheet closes — otherwise users saw the old
-      // exercise name lingering and assumed the swap didn't apply.
-      qc.refetchQueries({
-        type: "active",
-        predicate: (q) => {
-          const k = q.queryKey?.[0];
-          return typeof k === "string" && k.startsWith("pl-");
-        },
-      });
+    onSuccess: (res: { count: number; keptToday?: boolean; undoToken?: string | null; notesNeedReview?: boolean; skipped?: number }, vars) => {
       setOpen(false);
+      const refresh = () => qc.invalidateQueries({
+        predicate: (q) => typeof q.queryKey[0] === "string" && (
+          q.queryKey[0].startsWith("pl-") || q.queryKey[0] === "quick-swap-impact"
+        ),
+      });
+      void refresh();
+      if (!res.count) {
+        toast.info("No eligible workouts changed");
+        return;
+      }
+      const summary = vars.scope === "future"
+        ? `Swapped in ${res.count} workout${res.count === 1 ? "" : "s"}`
+        : "Swapped for today";
+      const description = [res.keptToday && "Today’s logged work was kept.", res.notesNeedReview && "Old cues are held for coach review.", !!res.skipped && `${res.skipped} changed or unavailable rows were skipped.`].filter(Boolean).join(" ");
+      const token = res.undoToken;
+      toast.success(summary, {
+        description,
+        ...(token && {
+          id: `exercise-swap:${rowId}`,
+          action: { label: "Undo", onClick: async () => {
+            try {
+              const result = await undoSwapFn({ data: { token } });
+              void refresh();
+              if (result.skipped) {
+                toast.warning(result.restored ? "Swap partly undone" : "Swap could not be undone", {
+                  description: `${result.skipped} exercise rows changed or now have logged work.`,
+                });
+              } else {
+                toast.success("Exercise swap undone");
+              }
+            } catch (error) {
+              toast.error(error instanceof Error ? error.message : "Couldn’t undo the swap");
+            }
+          } },
+        }),
+      });
     },
     onError: (err: any) => {
       toast.error(err?.message ?? "Swap failed");

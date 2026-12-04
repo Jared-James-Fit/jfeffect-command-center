@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { useServerFn } from "@tanstack/react-start";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, Send } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -10,13 +11,17 @@ import { readinessLine } from "@/lib/form-checklist";
 import { FormPickerSheet } from "@/components/forms/form-picker-sheet";
 import { ChecklistAnswers, ReadinessSummary, relativeTime, useFormReadiness, verdictTone } from "@/components/forms/readiness-view";
 import { FormAnswersList, FormResponsesSheet } from "@/components/forms/form-responses";
-import { formPeople, type PersonState } from "@/lib/form-response-status";
-import { AccountFormRequirements } from "@/components/forms/staff-form-requirements";
+import { formPeople, isReviewed, type PersonState } from "@/lib/form-response-status";
+import { ClientRequirementsCard, useRequirementPerson } from "@/components/requirements/client-requirements-card";
+import { listFormTrackerFn } from "@/lib/form-requests.functions";
+import type { TrackedRequest } from "@/lib/form-requests";
+import { RequestActions } from "@/components/forms/request-actions";
+import { OpenInChatButton } from "@/components/forms/open-in-chat";
 import { ErrorState } from "@/components/loading";
 
 const db = supabase as any;
 
-type Sub = { id: string; status: string; submitted_at: string | null; answers_updated_at: string | null; created_at: string; updated_at?: string | null };
+type Sub = { id: string; status: string; submitted_at: string | null; answers_updated_at: string | null; created_at: string; updated_at?: string | null; reviewed_at?: string | null; competition_id?: string | null };
 
 type Item = {
   formId: string;
@@ -31,6 +36,7 @@ type Item = {
   /** Where it stands, on the library's and the responses viewer's rule (personState). */
   state: PersonState;
   older: number;
+  needsReview: number;
 };
 
 /**
@@ -39,8 +45,25 @@ type Item = {
  * Send a form. The same assignments and submissions the chat card and the
  * library read, never a copy.
  */
-export function ClientFormsOverview({ clientId, firstName, onOpenSetup }: { clientId: string; firstName?: string | null; onOpenSetup?: (key:string)=>void }) {
-  const { user } = useAuth();
+export function ClientFormsOverview({ clientId, firstName, onOpenSetup, checkIns, agreement, replaceCoachingRequirement, documents, settings }: {
+  clientId: string;
+  firstName?: string | null;
+  onOpenSetup?: (key: string) => void;
+  checkIns?: (requests: TrackedRequest[]) => ReactNode;
+  agreement?: ReactNode;
+  replaceCoachingRequirement?: boolean;
+  documents?: ReactNode;
+  settings?: ReactNode;
+}) {
+  const { user, role, viewOnly } = useAuth();
+  const canSend = !viewOnly && (role === "admin" || role === "coach");
+  const requirements = useRequirementPerson({ clientId }, role === "admin" || role === "coach");
+  const listRequests = useServerFn(listFormTrackerFn);
+  const tracker = useQuery({
+    queryKey: ["form-tracker", clientId],
+    queryFn: () => listRequests({ data: { clientId } }),
+    staleTime: 30_000,
+  });
   const qc = useQueryClient();
   const [picking, setPicking] = useState(false);
   const { data: items = [], isLoading, isError, error, isFetching, refetch } = useQuery({
@@ -48,10 +71,10 @@ export function ClientFormsOverview({ clientId, firstName, onOpenSetup }: { clie
     staleTime: 30_000,
     queryFn: async (): Promise<Item[]> => {
       const [{ data: asg, error: assignmentError }, { data: subs, error: submissionError }] = await Promise.all([
-        db.from("nf_assignments").select("form_id, client_id, created_at, updated_at, next_due_at, settings, form:form_id(title, allow_updates, archived)").eq("client_id", clientId),
+        db.from("nf_assignments").select("form_id, client_id, created_at, updated_at, last_sent_at, next_due_at, settings, form:form_id(title, allow_updates, archived)").eq("client_id", clientId),
         db
           .from("nf_submissions")
-          .select("id, form_id, client_id, status, submitted_at, answers_updated_at, created_at, updated_at, form:form_id(title, allow_updates, archived)")
+          .select("id, form_id, client_id, status, submitted_at, reviewed_at, answers_updated_at, competition_id, created_at, updated_at, form:form_id(title, allow_updates, archived)")
           .eq("client_id", clientId)
           .order("created_at", { ascending: false })
           .limit(200),
@@ -89,12 +112,13 @@ export function ClientFormsOverview({ clientId, firstName, onOpenSetup }: { clie
           formId,
           title: f.title,
           allowUpdates: f.allowUpdates,
-          askedAt: person.askedAt,
+          askedAt: person.lastSentAt ?? person.askedAt,
           dueAt: f.asg?.next_due_at ?? null,
           sub: sentSub,
           draft,
           state: person.state,
           older: Math.max(0, person.responses.length - 1),
+          needsReview: person.responses.filter((response) => !response.reviewed).length,
         });
       }
       const when = (i: Item) => String(i.sub?.answers_updated_at ?? i.sub?.submitted_at ?? i.draft?.created_at ?? i.askedAt ?? "");
@@ -102,32 +126,75 @@ export function ClientFormsOverview({ clientId, firstName, onOpenSetup }: { clie
     },
   });
 
-  const waiting = items.filter((i) => isWaiting(i));
-  const answered = items.filter((i) => !isWaiting(i));
+  const requests = tracker.data ?? [];
+  const openByForm = new Map<string, TrackedRequest>();
+  for (const request of requests) {
+    if (request.source === "form" && request.state === "open" && request.formId && !openByForm.has(request.formId)) {
+      openByForm.set(request.formId, request);
+    }
+  }
+  const additionalRequests = [...openByForm.values()].filter((request) => !items.some((item) => item.formId === request.formId));
+  const waiting = items.filter(isWaiting).length + additionalRequests.length;
+  const review = items.reduce((count, item) => count + item.needsReview, 0);
+  const completed = items.reduce((count, item) => count + (item.sub ? item.older + 1 - item.needsReview : 0), 0);
+  const missing = requirements.data?.row?.items.filter((r) => r.live && r.status === "outstanding").length;
+  const ordered = [...items].sort((a, b) => Number(!!b.needsReview) - Number(!!a.needsReview) || Number(isWaiting(b)) - Number(isWaiting(a)));
+  const [allForms, setAllForms] = useState(false);
+  const shownForms = allForms ? ordered : ordered.slice(0, 6);
 
   return (
-    <div className="space-y-3" data-client-forms>
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-[13px] text-muted-foreground">
-          {isLoading ? "Loading…" : isError ? "Couldn't load their forms" : `${waiting.length} outstanding ${waiting.length === 1 ? "request" : "requests"} · ${answered.length} answered`}
-        </p>
-        <Button size="sm" onClick={() => setPicking(true)} data-client-forms-send>
-          <Send className="mr-1.5 h-4 w-4" /> Send a form
-        </Button>
-      </div>
-      {/* Agreements and requirements (with the owner's actions) and the account file, from the one requirements engine. */}
-      <AccountFormRequirements clientId={clientId} onOpenSetup={onOpenSetup} />
-      {isError && <ErrorState error={error} what="their forms" size="inline" onRetry={() => refetch()} retrying={isFetching} />}
-      {waiting.length > 0 && (
-        <div><h4 className="mb-1 text-xs font-semibold text-muted-foreground">Outstanding requests</h4><ul className="divide-y divide-border rounded-xl border border-border">
-          {waiting.map((i) => <OverviewRow key={i.formId} item={i} clientId={clientId} />)}
-        </ul></div>
-      )}
-      {answered.length > 0 && (
-        <div><h4 className="mb-1 text-xs font-semibold text-muted-foreground">Completed submissions</h4><ul className="divide-y divide-border rounded-xl border border-border">
-          {answered.map((i) => <OverviewRow key={i.formId} item={i} clientId={clientId} />)}
-        </ul></div>
-      )}
+    <div className="space-y-5" data-client-forms>
+      <section className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-semibold">Overview</h2>
+          {canSend && <Button size="sm" onClick={() => setPicking(true)} data-client-forms-send>
+            <Send className="mr-1.5 h-4 w-4" /> Send form
+          </Button>}
+        </div>
+        <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted-foreground">
+          {!isLoading && !isError && !tracker.isError && !tracker.isLoading && <span><strong className="text-foreground">{waiting + requests.filter((r) => r.source === "checkin" && r.state === "open").length}</strong> Awaiting client response</span>}
+          {!isLoading && !isError && <span><strong className="text-foreground">{review}</strong> Forms to review</span>}
+          {!isLoading && !isError && <span><strong className="text-foreground">{completed}</strong> Forms completed</span>}
+          {!!missing && <span className="text-warning">{missing} Required items outstanding</span>}
+        </div>
+      </section>
+      <section className="space-y-2">
+        <h3 className="text-sm font-semibold">Form submissions</h3>
+        {isError && <ErrorState error={error} what="their forms" size="inline" onRetry={() => refetch()} retrying={isFetching} />}
+        {tracker.isError && <ErrorState error={tracker.error} what="sent forms" size="inline" onRetry={() => tracker.refetch()} retrying={tracker.isFetching} />}
+        {isLoading ? <p className="text-sm text-muted-foreground">Loading forms…</p> : (shownForms.length || additionalRequests.length) ? (
+          <ul className="divide-y divide-border rounded-xl border border-border">
+            {shownForms.map((i) => <OverviewRow key={i.formId} item={i} clientId={clientId} request={openByForm.get(i.formId)} canSend={canSend} />)}
+            {additionalRequests.map((request) => (
+              <li key={request.key} className="space-y-1 px-3 py-2">
+                <div className="text-sm font-semibold">{request.title}</div>
+                <div className="text-xs text-muted-foreground">Awaiting response · sent {formatDate(request.sentAt)}</div>
+                <RequestActions request={request} canResend={canSend} />
+              </li>
+            ))}
+          </ul>
+        ) : !isError && <p className="text-sm text-muted-foreground">No forms on record.</p>}
+        {ordered.length > 6 && <Button type="button" size="sm" variant="ghost" onClick={() => setAllForms(!allForms)}>{allForms ? "Show recent forms" : `Show all ${ordered.length} forms`}</Button>}
+        {requests.some((request) => request.source === "form" && request.state !== "open") && (
+          <details className="rounded-xl border border-border px-3 py-2">
+            <summary className="cursor-pointer text-sm font-medium">Sent form history</summary>
+            <ul className="mt-2 divide-y divide-border">
+              {requests.filter((request) => request.source === "form" && request.state !== "open").map((request) => (
+                <li key={request.key} className="space-y-1 py-2">
+                  <div className="text-sm font-medium">{request.title}</div>
+                  <div className="text-xs text-muted-foreground">
+                    Sent {formatDate(request.sentAt)} · {request.submittedAt ? `Submitted ${formatDate(request.submittedAt)}` : "Superseded"}
+                  </div>
+                  <RequestActions request={request} canResend={false} />
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        {settings}
+      </section>
+      {checkIns?.(requests)}
+      <ClientRequirementsCard clientId={clientId} onOpenSetup={onOpenSetup} coachingAgreement={agreement} replaceCoachingRequirement={replaceCoachingRequirement} documents={documents} workspace />
       <FormPickerSheet
         open={picking}
         onOpenChange={setPicking}
@@ -139,6 +206,7 @@ export function ClientFormsOverview({ clientId, firstName, onOpenSetup }: { clie
           await sendMessage({ clientId, senderId: user.id, senderRole: "admin", body, attachments: [att as any], messageType: "Form" });
           await qc.invalidateQueries({ queryKey: ["client-forms-overview", clientId] });
           await qc.invalidateQueries({ queryKey: ["messages", clientId] });
+          await qc.invalidateQueries({ queryKey: ["form-tracker"] });
         }}
       />
     </div>
@@ -150,7 +218,11 @@ function isWaiting(i: Item): boolean {
   return i.state !== "answered";
 }
 
-function OverviewRow({ item, clientId }: { item: Item; clientId: string }) {
+function formatDate(at: string) {
+  return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+function OverviewRow({ item, clientId, request, canSend }: { item: Item; clientId: string; request?: TrackedRequest; canSend: boolean }) {
   const [open, setOpen] = useState(false);
   const [viewing, setViewing] = useState(false);
   const overdue = item.state === "waiting" && !!item.dueAt && item.dueAt < new Date().toISOString();
@@ -167,21 +239,23 @@ function OverviewRow({ item, clientId }: { item: Item; clientId: string }) {
           ? "Overdue"
           : `${item.sub ? "Asked again" : "Sent"} ${relativeTime(item.askedAt) ?? ""}`.trim()
         : `Answered ${new Date(item.sub!.submitted_at ?? item.sub!.created_at).toLocaleDateString("en-CA", { month: "short", day: "numeric" })}`;
-  const canOpen = !!item.sub;
+  const canOpen = !!(item.sub || ready || request);
   return (
     <li>
-      <button type="button" disabled={!canOpen && !ready} onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex min-h-[52px] w-full items-center gap-3 px-3 py-2 text-left disabled:opacity-100">
+      <button type="button" disabled={!canOpen} onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex min-h-[52px] w-full items-center gap-3 px-3 py-2 text-left disabled:opacity-100">
         <div className="min-w-0 flex-1">
           <p className="truncate text-[14px] font-semibold">{item.title}</p>
           <p className={cn("truncate text-[13px]", overdue ? "text-destructive" : ready ? verdictTone(ready.readiness) : "text-muted-foreground")}>
             {line}
             {item.sub?.answers_updated_at ? ` · updated ${relativeTime(item.sub.answers_updated_at)}` : ""}
-            {item.older ? ` · ${item.older} earlier` : ""}
+            {item.sub && ` · ${isReviewed(item.sub) ? "Reviewed" : "Needs coach review"}`}
+            {item.askedAt && ` · Sent ${formatDate(item.askedAt)}`}
+            {isWaiting(item) && item.sub?.submitted_at && ` · Last response ${formatDate(item.sub.submitted_at)}`}
           </p>
         </div>
         {(canOpen || ready) && <ChevronDown className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} />}
       </button>
-      {open && (item.sub || ready) && (
+      {open && canOpen && (
         <div className="space-y-3 px-3 pb-3">
           {ready ? (
             <div className="space-y-2">
@@ -191,6 +265,13 @@ function OverviewRow({ item, clientId }: { item: Item; clientId: string }) {
           ) : item.sub ? (
             <FormAnswersList submissionId={item.sub.id} formId={item.formId} />
           ) : null}
+          {request && <RequestActions request={request} canResend={canSend && isWaiting(item)} />}
+          {!request && item.sub && (
+            <OpenInChatButton label="Open original conversation" size="sm" subRef={{
+              source: "native", id: item.sub.id, clientId, formId: item.formId,
+              submittedAt: item.sub.submitted_at, competitionId: item.sub.competition_id,
+            }} />
+          )}
           {item.sub && (
             <Button type="button" variant="outline" size="sm" className="h-10 w-full" onClick={() => setViewing(true)} data-client-form-responses>
               Open in responses{item.older ? ` · ${item.older + 1} from them` : ""}

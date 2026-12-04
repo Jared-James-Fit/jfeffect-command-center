@@ -104,27 +104,31 @@ export type RequestActionResult = { done: number; failed: Array<{ clientId: stri
  */
 export const listFormTrackerFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }): Promise<TrackedRequest[]> => {
+  .inputValidator((data: unknown) => z.object({ clientId: z.string().uuid().optional() }).optional().parse(data))
+  .handler(async ({ data, context }): Promise<TrackedRequest[]> => {
     const sb = context.supabase as any;
     const since = new Date(Date.now() - WINDOW_DAYS * 86_400_000).toISOString();
 
+    const checkinsQuery = sb
+      .from("messenger_checkins")
+      .select("id, client_id, request_message_id, status, submitted_at, created_at")
+      .eq("task_type", "weekly_checkin")
+      .in("status", ["pending", "completed", "superseded"])
+      .gte("created_at", since);
+    const messagesQuery = sb
+      .from("messages")
+      .select("id, client_id, created_at, read_by_client_at, attachments")
+      .contains("attachments", JSON.stringify([{ kind: "form_request" }]))
+      .is("deleted_at", null)
+      .eq("is_internal_note", false)
+      .gte("created_at", since);
+    if (data?.clientId) {
+      checkinsQuery.eq("client_id", data.clientId);
+      messagesQuery.eq("client_id", data.clientId);
+    }
     const [checkinsRes, formMsgsRes] = await Promise.all([
-      sb
-        .from("messenger_checkins")
-        .select("id, client_id, request_message_id, status, submitted_at, created_at")
-        .eq("task_type", "weekly_checkin")
-        .in("status", ["pending", "completed", "superseded"])
-        .gte("created_at", since)
-        .limit(5000),
-      sb
-        .from("messages")
-        .select("id, client_id, created_at, read_by_client_at, attachments")
-        .contains("attachments", JSON.stringify([{ kind: "form_request" }]))
-        .is("deleted_at", null)
-        .eq("is_internal_note", false)
-        .gte("created_at", since)
-        .order("created_at", { ascending: false })
-        .limit(5000),
+      checkinsQuery.limit(5000),
+      messagesQuery.order("created_at", { ascending: false }).limit(5000),
     ]);
     if (checkinsRes.error) throw new Error(checkinsRes.error.message);
     if (formMsgsRes.error) throw new Error(formMsgsRes.error.message);

@@ -7,15 +7,17 @@ installToastSystem();
 type ToasterProps = React.ComponentProps<typeof Sonner>;
 
 /**
- * The app's one toaster: a compact floating pill, top centre under the status
- * bar (the root passes the 72px offset; clear of the keyboard, the tab bar and the content). Look: `.toaster`
+ * The app's shared floating confirmation, positioned above bottom controls by the
+ * viewport offsets in styles.css. Look: `.toaster`
  * rules in styles.css. Behaviour (one at a time, dedupe, timing): toast-system.ts.
  */
 const Toaster = ({ ...props }: ToasterProps) => {
   return (
     <Sonner
       className="toaster group"
-      position="top-center"
+      position="bottom-center"
+      offset={{ bottom: "var(--toast-bottom)" }}
+      mobileOffset={{ bottom: "var(--toast-bottom)", left: "max(16px, env(safe-area-inset-left))", right: "max(16px, env(safe-area-inset-right))" }}
       visibleToasts={1}
       gap={8}
       icons={{
