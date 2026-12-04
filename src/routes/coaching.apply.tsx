@@ -411,6 +411,7 @@ function ApplicationQuestions({ preview }: { preview: boolean }) {
               dir === 1 ? "slide-in-from-right-2" : "slide-in-from-left-2",
             )}
           >
+            {preview && <input type="hidden" name="preview" value="1" />}
             <h1 className="text-[26px] font-semibold leading-tight tracking-[-0.02em] md:text-[30px]">
               <label htmlFor={`apply-${current.key}`}>{current.question}</label>
             </h1>
