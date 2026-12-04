@@ -43,19 +43,32 @@ export type RecapMusic = {
   stop: (immediate?: boolean) => void;
 };
 
-// Original four-bar progressions and syncopation for the workout arrangements.
+// Warm keyboard voicings with close voice leading for the workout loops.
+const WORKOUT_CHORDS = {
+  am9: { bass: 45, notes: [55, 59, 60, 64] },
+  dm9: { bass: 38, notes: [53, 57, 60, 64] },
+  em7: { bass: 40, notes: [55, 59, 62, 67] },
+  fMaj9: { bass: 41, notes: [52, 55, 57, 60] },
+  cMaj9: { bass: 36, notes: [52, 55, 59, 62] },
+  gm9: { bass: 43, notes: [53, 57, 58, 62] },
+  bbMaj7: { bass: 46, notes: [53, 57, 58, 62] },
+  g13: { bass: 43, notes: [53, 57, 59, 64] },
+  c9: { bass: 36, notes: [52, 55, 58, 62] },
+  bm7: { bass: 47, notes: [54, 57, 59, 62] },
+} as const;
+
 const WORKOUT_GROOVES = [
-  { roots: [29, 25, 32, 27], hits: [0, 1.5, 2.75], riff: [0, 7, 3] },
-  { roots: [30, 26, 28, 25], hits: [0, 0.75, 2.5, 3.5], riff: [0, 3, 10] },
-  { roots: [28, 31, 24, 26], hits: [0, 1.75, 3], riff: [7, 0, 3] },
-  { roots: [31, 27, 29, 26], hits: [0, 1.25, 2.75, 3.75], riff: [0, 10, 7] },
-  { roots: [34, 30, 25, 32], hits: [0, 0.5, 1.75, 3], riff: [3, 7, 0] },
-  { roots: [33, 29, 31, 28], hits: [0, 1.5, 2.5, 3.25], riff: [0, 3, 7] },
-  { roots: [27, 30, 23, 25], hits: [0, 0.75, 2.75], riff: [10, 7, 0] },
-  { roots: [35, 31, 33, 30], hits: [0, 1.25, 2.5, 3.5], riff: [7, 3, 10] },
-  { roots: [25, 28, 30, 27], hits: [0, 1.75, 2.75, 3.75], riff: [3, 0, 7] },
-  { roots: [32, 28, 30, 27], hits: [0, 0.5, 1.5, 3.25], riff: [10, 3, 0] },
-] as const;
+  ["am9", "fMaj9", "cMaj9", "em7"],
+  ["dm9", "g13", "cMaj9", "am9"],
+  ["em7", "bm7", "cMaj9", "g13"],
+  ["gm9", "c9", "fMaj9", "bbMaj7"],
+  ["fMaj9", "em7", "dm9", "g13"],
+  ["am9", "em7", "fMaj9", "gm9"],
+  ["dm9", "bbMaj7", "gm9", "c9"],
+  ["cMaj9", "em7", "fMaj9", "dm9"],
+  ["em7", "g13", "cMaj9", "bm7"],
+  ["gm9", "bbMaj7", "dm9", "c9"],
+] as const satisfies readonly (readonly (keyof typeof WORKOUT_CHORDS)[])[];
 
 export function workoutGroove(postId: string): number {
   let hash = 2166136261;
@@ -69,8 +82,8 @@ export type RecapMusicStyle = "lofi" | "strength" | "celebration" | "recovery";
 
 export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle = "lofi", priority = 2, grooveIndex = 0): RecapMusic | null {
   const workout = style !== "lofi";
-  const athletic = style === "strength" || style === "celebration";
-  const epic = style === "celebration";
+  const celebration = style === "celebration";
+  const recovery = style === "recovery";
   const groove = WORKOUT_GROOVES[grooveIndex] ?? WORKOUT_GROOVES[0];
   const BEAT = 60 / bpm;
   const BAR = BEAT * 4;
@@ -92,7 +105,7 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
   let releaseHold: (() => void) | null = null;
   let startVersion = 0;
   const routing: AudioNode[] = [];
-  const fxLevel = workout ? Math.min(0.55, volume * 1.8) : 0.55;
+  const fxLevel = workout ? Math.min(0.36, volume * 1.5) : 0.55;
 
   const output = () => appSoundBus(ctx!);
 
@@ -106,11 +119,11 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
     // Tape-ish tone: gentle low-pass + soft compression.
     const lp = ctx.createBiquadFilter();
     lp.type = "lowpass";
-    lp.frequency.value = epic ? 7200 : athletic ? 5900 : workout ? 4400 : 2600;
+    lp.frequency.value = celebration ? 4100 : workout ? 3300 : 2600;
     lp.Q.value = 0.5;
     const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -20;
-    comp.ratio.value = 3;
+    comp.threshold.value = workout ? -16 : -20;
+    comp.ratio.value = workout ? 2 : 3;
     bus = ctx.createGain();
     bus.gain.value = 1;
     bus.connect(lp).connect(comp).connect(master).connect(output());
@@ -145,9 +158,16 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
     const c = ctx!;
     const g = c.createGain();
     g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(vel, t + 0.03);
-    g.gain.exponentialRampToValueAtTime(vel * 0.45, t + 0.6);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    if (workout) {
+      // Legato keys with enough release to overlap the next chord.
+      g.gain.linearRampToValueAtTime(vel, t + 0.07);
+      g.gain.linearRampToValueAtTime(vel * 0.47, t + dur * 0.76);
+      g.gain.linearRampToValueAtTime(0, t + dur);
+    } else {
+      g.gain.linearRampToValueAtTime(vel, t + 0.03);
+      g.gain.exponentialRampToValueAtTime(vel * 0.45, t + 0.6);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    }
     const f = hz(midi);
     for (const [type, mult, detune, amp] of [["sine", 1, -4, 1], ["triangle", 1, 5, 0.35], ["sine", 2, 0, 0.12]] as const) {
       const o = c.createOscillator();
@@ -171,7 +191,12 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
     const g = c.createGain();
     g.gain.setValueAtTime(0, t);
     g.gain.linearRampToValueAtTime(level, t + 0.04);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    if (workout) {
+      g.gain.linearRampToValueAtTime(level * 0.72, t + dur * 0.76);
+      g.gain.linearRampToValueAtTime(0, t + dur);
+    } else {
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    }
     o.connect(g).connect(bus!);
     o.start(t);
     o.stop(t + dur + 0.05);
@@ -180,10 +205,11 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
   function kick(t: number) {
     const c = ctx!;
     const o = c.createOscillator();
-    o.frequency.setValueAtTime(120, t);
-    o.frequency.exponentialRampToValueAtTime(42, t + 0.18);
+    o.frequency.setValueAtTime(workout ? 76 : 120, t);
+    o.frequency.exponentialRampToValueAtTime(workout ? 48 : 42, t + 0.18);
     const g = c.createGain();
-    g.gain.setValueAtTime(0.55, t);
+    g.gain.setValueAtTime(workout ? 0 : 0.55, t);
+    if (workout) g.gain.linearRampToValueAtTime(celebration ? 0.25 : 0.21, t + 0.012);
     g.gain.exponentialRampToValueAtTime(0.0001, t + 0.32);
     o.connect(g).connect(bus!);
     o.start(t);
@@ -204,7 +230,8 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
     hp.frequency.value = freq;
     hp.Q.value = 0.8;
     const g = c.createGain();
-    g.gain.setValueAtTime(vel, t);
+    g.gain.setValueAtTime(workout ? 0 : vel, t);
+    if (workout) g.gain.linearRampToValueAtTime(vel, t + 0.006);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     s.connect(hp).connect(g).connect(bus!);
     s.start(t, Math.random() * Math.max(0, drumNoise.duration - dur), dur);
@@ -231,59 +258,29 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
     o.stop(t + 1.5); o2.stop(t + 1.5);
   }
 
-  // Original workout arrangements, using the same local audio graph and
-  // effects as the League recap. Start the groove immediately: these stories
-  // can finish in just a few seconds, before a long musical intro would land.
-  function athleticNote(t: number, midi: number, dur: number, vel: number) {
-    const c = ctx!;
-    const g = c.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(vel, t + 0.025);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    const o = c.createOscillator();
-    o.type = "sawtooth";
-    o.frequency.value = hz(midi);
-    const f = c.createBiquadFilter();
-    f.type = "lowpass";
-    f.frequency.value = epic ? 1350 : 820;
-    o.connect(f).connect(g).connect(bus!);
-    o.start(t);
-    o.stop(t + dur + 0.04);
-  }
+  function scheduleWorkoutBar(t: number, bar: number) {
+    const chord = WORKOUT_CHORDS[groove[bar % groove.length]!];
+    chord.notes.forEach((note, k) => keys(t + k * 0.014, note, BAR + 0.24, recovery ? 0.050 : 0.062));
+    bass(t, chord.bass, BAR + 0.08, recovery ? 0.13 : 0.18);
+    if (recovery) return;
 
-  function scheduleAthleticBar(t: number, bar: number) {
-    const root = groove.roots[bar % groove.roots.length]!;
-    const turnaround = bar % 4 === 3;
-    groove.hits.forEach((beat, index) => {
-      kick(t + beat * BEAT);
-      const until = groove.hits[index + 1] ?? 4;
-      bass(t + beat * BEAT, root, BEAT * (until - beat) * 0.94, epic ? 0.46 : 0.38);
-    });
-    // Half-time backbeat, restrained hats and a short roll on the turnaround.
-    noiseHit(t + 2 * BEAT, 0.17, 0.24, 1830);
-    for (const beat of turnaround ? [0.5, 1, 1.5, 2.5, 3, 3.5, 3.75] : [0.5, 1, 1.5, 2.5, 3.5]) {
-      noiseHit(t + beat * BEAT, 0.035, beat % 1 ? 0.042 : 0.027, 7400);
+    // A low kick and a soft backbeat leave space for the sustained keys.
+    kick(t);
+    if (celebration || bar % 2 === 1) kick(t + BEAT * 2.5);
+    noiseHit(t + BEAT, 0.12, 0.072, 1250);
+    noiseHit(t + BEAT * 3, 0.14, 0.082, 1250);
+    for (const beat of [0.56, 1.56, 2.56, 3.56]) {
+      noiseHit(t + BEAT * beat, 0.065, 0.023, 4600);
     }
-    athleticNote(t, root + 24, BAR * 0.89, 0.056);
-    athleticNote(t, root + 31, BAR * 0.82, 0.042);
-    if (epic) athleticNote(t, root + 27, BAR * 0.74, 0.045);
-    const beats = epic ? [0, 1.5, 3.25] : [0.75, 1.75, 3.5];
-    beats.forEach((beat, index) => {
-      const note = groove.riff[(index + bar) % groove.riff.length]!;
-      athleticNote(t + beat * BEAT, root + 24 + note, BEAT * (epic ? 0.75 : 0.39), 0.055);
-    });
+    // A brief Rhodes reply at the end of alternating bars.
+    if (celebration || bar % 2 === 1) {
+      keys(t + BEAT * 2.55, chord.notes[grooveIndex % chord.notes.length]! + 12, BEAT * 1.6, 0.034);
+    }
   }
 
   function scheduleBar(t: number, bar: number) {
-    if (athletic) { scheduleAthleticBar(t, bar); return; }
+    if (workout) { scheduleWorkoutBar(t, bar); return; }
     const ci = bar % 4;
-    if (style === "recovery") {
-      const chordIndex = (ci + grooveIndex) % CHORDS.length;
-      CHORDS[chordIndex].slice(0, 4).forEach((m, k) => keys(t + k * 0.06, m, BAR * 0.88, 0.055));
-      bass(t, BASS[chordIndex], BEAT * 2.5);
-      bell(t + BEAT * 1.5, CHORDS[chordIndex][2]! + 12);
-      return;
-    }
     const swing = BEAT * 0.08;
     // Chords: strum on 1, re-hit softly on the "and" of 3.
     CHORDS[ci].forEach((m, k) => keys(t + k * 0.018, m, BAR * 0.9, 0.07));
@@ -365,14 +362,12 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
     const p = o.pitch ?? 1;
     if (workout && (name === "fanfare" || name === "chime" || name === "thud")) {
       const impact = name === "fanfare" ? 1 : name === "thud" ? 0.65 : 0.5;
-      if (athletic) {
-        tone(t, 145, 0.3, 0.42 * v * impact, "sine", 48);
-        noise(t, 0.14, 0.13 * v * impact, "lowpass", 1600);
-      }
-      // Keep the impact in the current arrangement’s key.
-      const root = athletic ? hz(groove.roots[Math.max(0, barIndex - 1) % groove.roots.length]! + 24) : 261.63;
-      tone(t, root, 0.3, 0.12 * v * impact, "triangle");
-      tone(t + 0.025, root * 1.5, 0.4, 0.08 * v * impact, "sine");
+      const currentBar = Math.max(0, barIndex - (nextBar - t >= BAR ? 2 : 1));
+      const chordBass = WORKOUT_CHORDS[groove[currentBar % groove.length]!].bass;
+      const root = hz(chordBass + 12);
+      tone(t, root, 0.30, 0.16 * v * impact, "sine");
+      if (name !== "thud") tone(t + 0.025, root * 1.5, 0.44, 0.11 * v * impact, "sine");
+      if (name === "fanfare") tone(t + 0.055, root * 2, 0.60, 0.10 * v, "sine");
       return;
     }
     switch (name) {
@@ -391,7 +386,7 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
         break;
       }
       case "fanfare": {
-        const notes = athletic ? [0, 3, 7, 12] : [0, 4, 7, 12];
+        const notes = [0, 4, 7, 12];
         notes.forEach((st, i) => {
           const f = 523.25 * p * Math.pow(2, st / 12);
           tone(t + i * 0.09, f, i === 3 ? 1.4 : 0.3, 0.13 * v, "sawtooth");

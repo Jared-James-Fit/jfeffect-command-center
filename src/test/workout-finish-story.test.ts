@@ -214,8 +214,8 @@ describe("workout story gesture and soundtrack", () => {
   it("uses distinct original arrangements for strength, recovery and PRs", () => {
     const summary = computeWorkoutSummary(rows, [done("squat", 1)]);
     expect(workoutRecapSound({ summary, title: "Squat day" }).style).toBe("strength");
-    expect(workoutRecapSound({ summary, title: "Hypertrophy" })).toMatchObject({ style: "strength", bpm: 132 });
-    expect(workoutRecapSound({ summary, volumeRecord: "500 kg" })).toMatchObject({ style: "celebration", bpm: 144 });
+    expect(workoutRecapSound({ summary, title: "Hypertrophy" })).toMatchObject({ style: "strength", bpm: 88 });
+    expect(workoutRecapSound({ summary, volumeRecord: "500 kg" })).toMatchObject({ style: "celebration", bpm: 92 });
     expect(workoutRecapSound({ summary, title: "Deload lower" }).style).toBe("recovery");
     expect(workoutRecapSound({ summary, title: "Recovery day", record: {
       title: "Squat", detail: "Personal best", exceptional: true,

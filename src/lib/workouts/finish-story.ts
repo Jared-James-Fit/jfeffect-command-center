@@ -172,13 +172,13 @@ export function workoutSoundtrack({
   repsPerSet?: number;
   intense?: boolean;
 }): WorkoutSoundtrack {
-  if (pr) return { style: "celebration", bpm: 144, volume: 0.30 };
+  if (pr) return { style: "celebration", bpm: 92, volume: 0.26 };
   if (recovery || /\b(?:recovery|deload|mobility|rehab|rest day|easy cardio|light cardio|stretching)\b/i.test(title ?? "")) {
-    return { style: "recovery", bpm: 80, volume: 0.15 };
+    return { style: "recovery", bpm: 76, volume: 0.17 };
   }
   const upbeat = intense || (repsPerSet ?? 0) >= 8 ||
     /\b(?:hypertrophy|bodybuilding|pump|hiit|intervals|conditioning)\b/i.test(title ?? "");
-  return { style: "strength", bpm: upbeat ? 132 : 120, volume: 0.24 };
+  return { style: "strength", bpm: upbeat ? 88 : 82, volume: 0.24 };
 }
 
 export function workoutRecapSound(input: FinishStoryInput): WorkoutSoundtrack {

@@ -124,7 +124,9 @@ export function useCarouselMusic(
   return usePostMusic(profile, active && visible, sound, selectedPath);
 }
 
-const stopEvents = ["pause", "waiting", "seeking", "ended", "emptied", "error"] as const;
+const stopEvents = ["pause", "ended", "error"] as const;
+// A looping video can briefly wait while its first frame is presented again.
+const BUFFER_GRACE_MS = 240;
 
 export function useWorkoutVideoMusic(
   video: HTMLVideoElement | null,
@@ -147,33 +149,51 @@ export function useWorkoutVideoMusic(
     }
     if (!video || !source) return;
     let advancing = playing && video.readyState >= 3;
+    let bufferTimer: number | undefined;
     const sync = () => {
       if (video.getAttribute("src") !== source) return;
       const silent = readVideoSilence(video);
       if (silent === false) report(path, "quiet");
-      else if (silent && advancing && !video.paused && !video.seeking) report(path, "silent-video");
+      else if (advancing && !video.paused && !video.seeking) {
+        report(path, silent === true ? "silent-video" : "continue");
+      }
     };
     const resume = () => {
+      window.clearTimeout(bufferTimer);
       advancing = true;
-      if (readVideoSilence(video) !== false) report(path, "continue");
       sync();
     };
     const stop = () => {
-      if (!advancing || video.getAttribute("src") !== source) return;
+      window.clearTimeout(bufferTimer);
+      if (video.getAttribute("src") !== source) return;
       advancing = false;
       report(path, "quiet");
+    };
+    const onEmptied = () => {
+      if (advancing) stop();
+    };
+    const onBuffer = () => {
+      window.clearTimeout(bufferTimer);
+      bufferTimer = window.setTimeout(() => {
+        if (video.readyState < 3) stop();
+      }, BUFFER_GRACE_MS);
     };
     const afterSeek = () => {
       if (video.readyState >= 3 && !video.paused) resume();
     };
     for (const event of stopEvents) video.addEventListener(event, stop);
     video.addEventListener("playing", resume);
+    video.addEventListener("waiting", onBuffer);
+    video.addEventListener("emptied", onEmptied);
     video.addEventListener("seeked", afterSeek);
     video.addEventListener("timeupdate", sync);
     video.addEventListener("loadedmetadata", sync);
     sync();
     return () => {
+      window.clearTimeout(bufferTimer);
       video.removeEventListener("loadedmetadata", sync);
+      video.removeEventListener("waiting", onBuffer);
+      video.removeEventListener("emptied", onEmptied);
       video.removeEventListener("timeupdate", sync);
       video.removeEventListener("seeked", afterSeek);
       video.removeEventListener("playing", resume);
