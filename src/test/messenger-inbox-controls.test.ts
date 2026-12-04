@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { chatMenuItems, personState, type ChatMenuTarget } from "@/components/messages/inbox-parts";
 import { deletePatch, isHidden, pinnedKeys, toPrefMap, type ChatPref } from "@/lib/chat-prefs";
+import { coachThreadsByLogin, contactInboxKey, conversationInbox } from "@/lib/message-inboxes";
 import { waitingChatCount } from "@/lib/nav-badge-counts";
 import { friendlyError, type DirectThread } from "@/lib/direct-chats";
 
@@ -32,6 +33,29 @@ describe("hold a chat: iMessage's menu", () => {
   });
   it("staff group lists keep their real delete in Select, so no Delete here", () => {
     expect(chatMenuItems(target({ canDelete: false }))).toEqual(["pin", "unread", "mute"]);
+  });
+});
+
+describe("Work and Personal inboxes", () => {
+  it("uses verified login IDs for coaching aliases, independent of the contact name", () => {
+    const canonical = coachThreadsByLogin([
+      { client: { id: "coach-chat", user_id: "one-login" } },
+      { client: { id: "unlinked-client", user_id: null } },
+    ]);
+    expect(canonical.get("one-login")).toBe("coach-chat");
+    expect(canonical.has("another-login")).toBe(false);
+    expect(canonical.size).toBe(1);
+  });
+
+  it("keeps a contact's manual move across coaching and direct views until Undo restores automatic placement", () => {
+    const key = contactInboxKey("one-login");
+    const moved = toPrefMap([pref(key, { inbox: "Personal" })]);
+    expect(conversationInbox(moved, key, "Work")).toBe("Personal");
+    expect(conversationInbox(moved, key, "Personal")).toBe("Personal");
+    expect(conversationInbox(toPrefMap([pref(key, { inbox: null })]), key, "Work")).toBe("Work");
+    expect(chatMenuItems(target({ inbox: "Work", directHistory: "g1" }))).toContain("move-personal");
+    expect(chatMenuItems(target({ inbox: "Personal" }))).toContain("move-work");
+    expect(chatMenuItems(target({ inbox: "Work", directHistory: "g1" }))).toContain("direct-history");
   });
 });
 
@@ -97,7 +121,7 @@ describe("New message: a request first, never a cold DM", () => {
   });
   it("strangers are found by name, never listed", () => {
     const ui = read("src/components/messages/inbox-parts.tsx");
-    expect(ui).toContain("const shown = term ? everyone.filter((a) => a.name.toLowerCase().includes(term)).slice(0, 40) : suggested;");
+    expect(ui).toContain("const shown = term ? filterTargets(everyone, term).slice(0, 40) : suggested;");
     expect(ui).toContain("This goes to {to.name} as a message request.");
   });
   it("same rules as replying to a post: text only, 3 lines until they answer, 10 new people a day", () => {
