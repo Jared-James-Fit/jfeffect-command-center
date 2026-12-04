@@ -135,6 +135,31 @@ export function preferAmbientAudio() {
   setAudioSessionType("ambient");
 }
 
+// Foreground soundtracks share a single owner. Take the new background hold
+// before interrupting the old owner so Rankings cannot restart between them.
+let nativeAudio = 0;
+const nativeIdle = new Set<() => void>();
+
+export function onNativeAudioIdle(listener: () => void): () => void {
+  nativeIdle.add(listener);
+  return () => { nativeIdle.delete(listener); };
+}
+
+let foreground: { priority: number; stop: () => void } | null = null;
+
+export function claimForegroundSoundtrack(priority: number, stop: () => void): (() => void) | null {
+  if (nativeAudio || (foreground && foreground.priority > priority)) return null;
+  const previous = foreground;
+  const releaseBackground = holdBackgroundMusic();
+  const owner = { priority, stop };
+  foreground = owner;
+  previous?.stop();
+  return () => {
+    if (foreground === owner) foreground = null;
+    releaseBackground();
+  };
+}
+
 /** For tests. */
 export function playbackHolds() {
   return holds;
@@ -156,9 +181,29 @@ export function installMediaPlaybackSession(doc: Document | undefined = typeof d
   mediaWatchInstalled = true;
   const held = new WeakSet<HTMLMediaElement>();
   const audible = (el: HTMLMediaElement) => !el.paused && !el.ended && !el.muted && el.volume > 0;
+  const watched = new WeakSet<HTMLMediaElement>();
+  const watchNativeAudio = (el: HTMLMediaElement) => {
+    if (watched.has(el) || !audible(el) || el.readyState < 1 || clipIsSilent(el) === true) return;
+    watched.add(el);
+    nativeAudio++;
+    foreground?.stop();
+    const events = [...STOP_EVENTS, "timeupdate"];
+    const check = () => {
+      const currentSourceIsPlaying = audible(el) && el.readyState >= 1 && clipIsSilent(el) !== true;
+      if (currentSourceIsPlaying && !el.error) return;
+      events.forEach((event) => el.removeEventListener(event, check));
+      watched.delete(el);
+      if (--nativeAudio === 0) queueMicrotask(() => {
+        if (!nativeAudio) nativeIdle.forEach((listener) => listener());
+      });
+    };
+    events.forEach((event) => el.addEventListener(event, check));
+  };
   const start = (e: Event) => {
     const el = e.target as HTMLMediaElement | null;
-    if (!el || typeof (el as any).paused !== "boolean" || held.has(el) || !audible(el)) return;
+    if (!el || typeof (el as any).paused !== "boolean" || !audible(el)) return;
+    watchNativeAudio(el);
+    if (held.has(el)) return;
     if (el.hasAttribute?.("data-ambient-audio")) return;
     if (el.readyState === 0) {
       // nothing can be heard before the header's in, and then it says whether there's sound
@@ -171,13 +216,13 @@ export function installMediaPlaybackSession(doc: Document | undefined = typeof d
     // On the element itself: a player removed mid-play still fires its pause
     // here (a document listener never hears a detached element).
     const stop = () => {
-      if (audible(el)) return;
+      if (audible(el) && el.readyState >= 1 && !el.error) return;
       for (const type of STOP_EVENTS) el.removeEventListener(type, stop);
       held.delete(el);
       release();
     };
     for (const type of STOP_EVENTS) el.addEventListener(type, stop);
   };
-  for (const type of ["play", "playing", "volumechange"]) doc.addEventListener(type, start, true);
+  for (const type of ["play", "loadedmetadata", "playing", "volumechange"]) doc.addEventListener(type, start, true);
 }
-const STOP_EVENTS = ["pause", "ended", "emptied", "volumechange", "abort"] as const;
+const STOP_EVENTS = ["pause", "ended", "emptied", "volumechange", "abort", "error"] as const;

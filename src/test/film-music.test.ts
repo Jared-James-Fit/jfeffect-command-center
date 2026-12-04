@@ -7,7 +7,7 @@ import {
   readFilmSettings,
   saveFilmSettings,
 } from "@/lib/camera/film-settings";
-import { installMediaPlaybackSession } from "@/lib/audio-session";
+import { claimForegroundSoundtrack, installMediaPlaybackSession } from "@/lib/audio-session";
 import { setVideoLabel } from "@/lib/set-videos/label";
 
 const read = (p: string) => readFileSync(p, "utf8");
@@ -135,12 +135,19 @@ describe("watching back a clip with no sound never pauses their music", () => {
     const early = Object.assign(new EventTarget(), { paused: false, muted: false, ended: false, volume: 1, readyState: 0, audioTracks: { length: 0 } });
     fire("play", early);
     expect(session.type).toBe("ambient");
+    const stopRecap = vi.fn(() => releaseRecap?.());
+    const releaseRecap = claimForegroundSoundtrack(3, stopRecap);
     early.readyState = 1;
     early.audioTracks = { length: 1 };
     early.dispatchEvent(new Event("loadedmetadata"));
     expect(session.type).toBe("playback");
+    expect(stopRecap).toHaveBeenCalledOnce();
+    expect(claimForegroundSoundtrack(3, vi.fn())).toBeNull();
     early.paused = true;
     early.dispatchEvent(new Event("pause"));
     expect(session.type).toBe("ambient");
+    const release = claimForegroundSoundtrack(3, vi.fn());
+    expect(release).not.toBeNull();
+    release?.();
   });
 });

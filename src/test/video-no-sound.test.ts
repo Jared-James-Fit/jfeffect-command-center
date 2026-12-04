@@ -132,9 +132,10 @@ describe("where it shows", () => {
     expect(c).toContain("withSound(prev, !!prev.video?.muted) ?? prev");
   });
 
-  it("the feed: a silent clip has no speaker or Tap for sound, and a tap on its screen just says no sound", () => {
+  it("the feed keeps the speaker for silent workout clips with a soundtrack", () => {
     const v = read("components/community/inline-video.tsx");
-    expect(v).toContain("const askTap = sound && !silent && controls !== \"corner\" && (refused ? decodedNow : blocked);");
+    expect(v).toContain("const askTap = sound && !hasNoOriginalAudio && controls !== \"corner\" && (refused ? decodedNow : blocked);");
+    expect(v).toContain("const silent = hasNoOriginalAudio && !soundtrack;");
     expect(v).toContain("(auto || tapped) && !failed && !silent &&");
     expect(v).toContain('data-silent={silent ? "" : undefined}');
     const card = read("components/community/post-card.tsx");
