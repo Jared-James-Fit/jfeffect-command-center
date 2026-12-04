@@ -337,7 +337,7 @@ async function assertUnusedNativeForms(
   const ids = forms.map(form => form.id);
   const hasAutomaticDelivery = forms.some(form => {
     const settings = form.settings;
-    if (settings && (typeof settings !== "object" || Array.isArray(settings))) return true;
+    if (settings != null && (typeof settings !== "object" || Array.isArray(settings))) return true;
     return formConnections({ ...form, settings }).protect || form.recurrence !== "none" ||
       form.auto_assign_new_clients || form.popup_enabled || form.visibility === "all_active_clients";
   });
