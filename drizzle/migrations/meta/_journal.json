@@ -134,6 +134,13 @@
       "when": 1796335593659,
       "tag": "0018_external_activity_recovery",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796345484233,
+      "tag": "0019_messaging_inbox_preferences",
+      "breakpoints": true
     }
   ]
 }

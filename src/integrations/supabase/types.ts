@@ -6874,6 +6874,7 @@ export type Database = {
       chat_thread_prefs: {
         Row: {
           hidden_at: string | null
+          inbox: string | null
           muted: boolean
           pinned_at: string | null
           thread_key: string
@@ -6884,6 +6885,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           hidden_at?: string | null
+          inbox?: string | null
           muted?: boolean
           pinned_at?: string | null
           thread_key: string
@@ -6893,6 +6895,7 @@ export type Database = {
         }
         Update: {
           hidden_at?: string | null
+          inbox?: string | null
           muted?: boolean
           pinned_at?: string | null
           thread_key?: string
@@ -42922,6 +42925,10 @@ export type Database = {
         Returns: undefined
       }
       linked_client_id: { Args: Record<PropertyKey, never>; Returns: string }
+      linked_messaging_preference_peer: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
       linked_visible_pl_block_ids: {
         Args: Record<PropertyKey, never>
         Returns: string[]
@@ -43925,6 +43932,10 @@ export type Database = {
       run_payment_setup_reminders: {
         Args: { p_dry_run?: boolean }
         Returns: Json
+      }
+      save_messaging_thread_prefs: {
+        Args: { _changes: Json }
+        Returns: undefined
       }
       save_progress_bodyweight: {
         Args: {
