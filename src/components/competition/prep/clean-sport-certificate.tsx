@@ -7,18 +7,19 @@ import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useDocuments, useDocumentDownload } from "@/lib/documents/documents-queries";
 import { confirmCleanSportFn } from "@/lib/competition/handling.functions";
-import { CLEAN_SPORT_URL, isCleanSportProof, type CleanSportState } from "@/lib/competition/clean-sport";
+import { CLEAN_SPORT_URL, isCleanSportProof } from "@/lib/competition/clean-sport";
+import type { PrepRead } from "@/lib/competition/prep.server";
 
 export function CleanSportCertificate({ competitionId, clientId, certificate, onClose, onSaved }: {
   competitionId: string;
   clientId: string;
-  certificate: CleanSportState;
+  certificate: NonNullable<PrepRead["cleanSport"]>;
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const [fileId, setFileId] = useState(certificate.file?.id ?? "");
-  const [completedOn, setCompletedOn] = useState(certificate.file?.clean_sport?.completedOn ?? "");
-  const [validThrough, setValidThrough] = useState(certificate.file?.clean_sport?.validThrough ?? "");
+  const [fileId, setFileId] = useState(certificate.fileId ?? "");
+  const [completedOn, setCompletedOn] = useState(certificate.completedOn ?? "");
+  const [validThrough, setValidThrough] = useState(certificate.validThrough ?? "");
   const documents = useDocuments({ scope: "client", clientId });
   const download = useDocumentDownload();
   const confirm = useServerFn(confirmCleanSportFn);

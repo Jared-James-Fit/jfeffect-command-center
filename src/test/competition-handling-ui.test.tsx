@@ -75,7 +75,7 @@ const readiness = readinessOf(checklist, TODAY);
 const plan = draftGameplan({ rules: IPF_RULES, info, athlete: { name: "Ari Example", phone: null } });
 const prep = {
   today: TODAY,
-  finalPrep: null, cleanSport: undefined,
+  finalPrep: null, cleanSport: null,
   approvedPdfId: null,
   tz: "America/Winnipeg",
   competition: { id: "c1", name: "Provincials", meet_date: "2026-12-05", federation: "CPU", rules: null, location: "Winnipeg" },
