@@ -10,6 +10,15 @@ export type PlanScheduleInput = {
   priceCents?: number;
 };
 
+export type FreePlanCancellation = {
+  saleId: string;
+  endsOn: string;
+  status: "confirmed" | "ended" | "pending" | "mismatch" | "unavailable";
+  /** Null means Stripe confirms no renewal. Undefined means we can't tell. */
+  nextRenewalOn?: string | null;
+  hasOpenInvoice?: boolean;
+};
+
 /** Selecting Free in Change Plan uses the existing Stripe cancellation path.
  * An explicit Cancel Plan with a paid replacement retains its existing fallback semantics. */
 export function scheduledPlanAction(

@@ -751,12 +751,20 @@ describe("Admin scheduling through the existing Stripe subscription", () => {
     const { status, changeId } = await book(db, cancel);
     expect(status).toBe("scheduled");
     expect(sub.cancel_at).toBe(base);
+    expect(sub.cancel_at_period_end).toBe(false);
+    expect(await P.readFreePlanCancellation(change(db, changeId))).toEqual({
+      saleId: "sale-dev", endsOn: "2026-12-09", status: "confirmed", nextRenewalOn: null, hasOpenInvoice: false,
+    });
+    sub.latest_invoice = { status: "open", amount_remaining: 13650 };
+    expect(await P.readFreePlanCancellation(change(db, changeId))).toMatchObject({ status: "confirmed", hasOpenInvoice: true });
+    sub.latest_invoice = null;
     expect(db.rows("messages")[0].body).toContain("Dec 9, 2026");
     expect(active(db)?.package_id).toBe("p-comp");
     expect(client(db).service_tier).toBe("coaching");
     await S.onPlanSubscriptionUpdated(db, sub, "test");
     vi.setSystemTime(base * 1000);
     sub.status = "canceled";
+    expect(await P.readFreePlanCancellation(change(db, changeId))).toMatchObject({ status: "ended", nextRenewalOn: null });
     await S.onPlanSubscriptionDeleted(db, sub, "test");
     await S.onPlanSubscriptionDeleted(db, sub, "test");
     expect(change(db, changeId).status).toBe("applied");
@@ -775,10 +783,32 @@ describe("Admin scheduling through the existing Stripe subscription", () => {
     expect(db.rows("plan_changes")).toHaveLength(1);
     expect(sub.cancel_at).toBe(Date.parse("2027-02-08T18:00:00Z") / 1000);
     expect(sub.cancel_at_period_end).toBe(false);
+    expect(await P.readFreePlanCancellation(change(db, first.changeId))).toMatchObject({
+      status: "confirmed", endsOn: "2027-02-08", nextRenewalOn: "2026-12-08",
+    });
+    const plannedEnd = sub.cancel_at;
+    sub.cancel_at = null;
+    expect(await P.readFreePlanCancellation(change(db, first.changeId))).toMatchObject({ status: "mismatch" });
+    sub.cancel_at = plannedEnd;
     await S.undoChange(db, await S.loadPlanState(db, "c-dev"), first.changeId, "owner-user");
     expect(sub.cancel_at).toBeNull();
     expect(change(db, first.changeId).status).toBe("cancelled");
     expect(db.rows("coaching_package_enrollments")[0].contracted_price_cents).toBe(13000);
+  });
+
+  it("keeps the cancellation pending when Stripe doesn't echo the requested stop", async () => {
+    const { db, sub } = setup();
+    const fetchMock = vi.mocked(globalThis.fetch);
+    fetchMock.mockImplementation(async (input, init) => {
+      if (String(input).endsWith(`/subscriptions/${sub.id}`) && init?.method === "POST") {
+        return Response.json({ ...sub, cancel_at: null });
+      }
+      return stripe.handler(input, init);
+    });
+    const { status, changeId } = await book(db, cancel);
+    expect(status).toBe("processing");
+    expect(db.rows("messages")).toHaveLength(0);
+    expect(await P.readFreePlanCancellation(change(db, changeId))).toMatchObject({ status: "pending" });
   });
 
   it("reuses the customer for zero-charge authorization and waits for the new invoice to be paid", async () => {

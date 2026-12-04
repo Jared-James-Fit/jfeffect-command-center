@@ -40,6 +40,7 @@ import { SaleCard } from "@/components/admin/sale-card";
 import { AddSessionsDialog, RecordPaymentDialog, RefundDialog, VoidPaymentDialog } from "@/components/admin/sale-payment-dialogs";
 import { paymentReminderStatus, paymentLinkExpiryText } from "@/lib/payment-reminder-status";
 import { PaymentLinkExpiryDialog } from "@/components/admin/payment-link-expiry-dialog";
+import { useClientPlan } from "@/components/plans/use-client-plan";
 
 type ArchiveFilter = "current" | "archived" | "all";
 
@@ -94,7 +95,8 @@ export function ClientSalesTable({ clientId }: { clientId: string }) {
   const isLoading = recordsView.kind === "loading" || recordsView.kind === "offline";
 
   // Payments per sale and when what's left gets paid: the same read as the Billing overview above.
-  const { data: billing, payments: schedule } = useClientPayments(clientId);
+  const { data: plan } = useClientPlan(clientId);
+  const { data: billing, payments: schedule } = useClientPayments(clientId, plan?.cancellation);
 
   // Sessions per package (shared with the Sessions panel).
   const { data: sessionBalance = [] } = useQuery<any[]>({
@@ -119,10 +121,10 @@ export function ClientSalesTable({ clientId }: { clientId: string }) {
     return visible.map((raw) => {
       const own = ledger.filter((l) => l.purchase_id === raw.id);
       // The payments model's reading when it has one (a renewal auto-pay pays is billed, not "waiting").
-      const money = (!raw.archived_at && schedule?.money.get(raw.id)) || saleMoney(raw, own, rate, { sessionsUsed: (sessionsBySale.get(raw.id) as any)?.used });
+      const money = (!raw.archived_at && schedule?.money.get(raw.id)) || saleMoney(raw, own, rate, { sessionsUsed: (sessionsBySale.get(raw.id) as any)?.used, cancellation: plan?.cancellation });
       return { raw, money, status: saleStatus(raw, money), payments: salePayments(own) };
     });
-  }, [records, billing, archiveFilter, sessionsBySale, schedule]);
+  }, [records, billing, archiveFilter, sessionsBySale, schedule, plan?.cancellation]);
   const scheduleOf = useMemo(() => new Map((schedule?.balances ?? []).map((b) => [b.saleId, b])), [schedule]);
   // Renew is offered on the latest package only (a renewal copies it and follows on after it).
   const renewableId = useMemo(() => ((latestPackage((records ?? []) as any[])?.sale as any)?.id ?? null) as string | null, [records]);

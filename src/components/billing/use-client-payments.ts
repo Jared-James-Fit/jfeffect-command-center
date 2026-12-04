@@ -10,6 +10,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { getClientBillingOverview } from "@/lib/billing.functions";
 import { buildClientPayments, type ClientPayments } from "@/lib/payment-schedule";
 import { deviceTodayISO } from "@/lib/schedule-time";
+import type { FreePlanCancellation } from "@/lib/plans/scheduled-plan";
 
 export type ClientBillingOverview = {
   purchases: any[];
@@ -18,7 +19,7 @@ export type ClientBillingOverview = {
   session_balance: any[];
 };
 
-export function useClientPayments(clientId: string) {
+export function useClientPayments(clientId: string, cancellation?: FreePlanCancellation | null) {
   const overviewFn = useServerFn(getClientBillingOverview);
   const query = useQuery({
     queryKey: ["client-billing", clientId],
@@ -34,7 +35,8 @@ export function useClientPayments(clientId: string) {
       balance: d.session_balance ?? [],
       events: d.session_events ?? [],
       today,
+      cancellation,
     });
-  }, [query.data, today]);
+  }, [query.data, today, cancellation]);
   return { ...query, payments, today };
 }

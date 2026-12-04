@@ -46,6 +46,15 @@ describe("one sale's money, in the dollars the client pays", () => {
     expect(m).toMatchObject({ kind: "subscription", state: "renews", per: "month", priceCents: 13650, priceNote: "$130.00 + tax", leftCents: 0, next: { cents: 13650, date: "2026-11-06" } });
   });
 
+  it("shows a verified cancellation on the matching sale even while Stripe access is active", () => {
+    const cancellation = { saleId: monthly.id, endsOn: "2026-11-06", status: "confirmed", nextRenewalOn: null } as const;
+    expect(saleMoney({ ...monthly, next_billing_date: null }, [], null, { cancellation }))
+      .toMatchObject({ state: "cancelling", next: { cents: null, date: "2026-11-06" } });
+    expect(saleMoney({ ...monthly, id: "other" }, [], null, { cancellation }).state).toBe("renews");
+    expect(saleMoney(monthly, [], null, { cancellation: { ...cancellation, status: "unavailable" } }).state).toBe("renews");
+    expect(saleMoney(monthly, [], null, { cancellation: { ...cancellation, nextRenewalOn: "2026-11-05" } }).next?.date).toBe("2026-11-05");
+  });
+
   it("a cancelled monthly subscription has ended, with what came in", () => {
     const vicky = {
       id: "v", offer_name: "Online Coaching — Legacy $130", currency: "CAD", payment_status: "Cancelled", is_recurring: false,
