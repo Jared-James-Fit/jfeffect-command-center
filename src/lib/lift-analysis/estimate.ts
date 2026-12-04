@@ -192,7 +192,7 @@ export function stackTracks(samples: Frame[], minRun = 0, maxAspect = 5): BlobTr
 
 export type BoxSeed = { t: number; x: number; y: number; hw: number; hh: number; from: string };
 
-type Tpl = { w: number; h: number; z: Float32Array; norm: number };
+type Tpl = { w: number; h: number; step: number; z: Float32Array; norm: number };
 
 function makeTpl(f: Frame, cx: number, cy: number, hw: number, hh: number): Tpl | null {
   const x0 = Math.round(cx - hw);
@@ -200,17 +200,22 @@ function makeTpl(f: Frame, cx: number, cy: number, hw: number, hh: number): Tpl 
   const w = 2 * Math.round(hw) + 1;
   const h = 2 * Math.round(hh) + 1;
   if (x0 < 0 || y0 < 0 || x0 + w > f.w || y0 + h > f.h) return null;
-  const z = new Float32Array(w * h);
+  // Bound the work on large plate stacks while retaining their full spatial
+  // extent. Rim measurement and the timing pass still use the original pixels.
+  const step = Math.max(1, Math.ceil(Math.sqrt((w * h) / 900)));
+  const z = new Float32Array(Math.ceil(w / step) * Math.ceil(h / step));
   let s = 0;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) s += z[y * w + x] = f.px[(y0 + y) * f.w + x0 + x];
-  const mean = s / (w * h);
+  let k = 0;
+  for (let y = 0; y < h; y += step)
+    for (let x = 0; x < w; x += step) s += z[k++] = f.px[(y0 + y) * f.w + x0 + x];
+  const mean = s / z.length;
   let ss = 0;
   for (let i = 0; i < z.length; i++) {
     z[i] -= mean;
     ss += z[i] * z[i];
   }
   const norm = Math.sqrt(ss);
-  return norm > 1e-3 * w * h ? { w, h, z, norm } : null;
+  return norm > 1e-3 * z.length ? { w, h, step, z, norm } : null;
 }
 
 /** Normalised cross-correlation of a template centred at (cx, cy) (integer px). */
@@ -225,16 +230,16 @@ function nccAt(f: Frame, t: Tpl, cx: number, cy: number): number {
   const px = f.px;
   const z = t.z;
   let k = 0;
-  for (let y = 0; y < t.h; y++) {
+  for (let y = 0; y < t.h; y += t.step) {
     let o = (y0 + y) * W + x0;
-    for (let x = 0; x < t.w; x++, o++, k++) {
+    for (let x = 0; x < t.w; x += t.step, o += t.step, k++) {
       const v = px[o];
       s += v * z[k];
       si += v;
       si2 += v * v;
     }
   }
-  const n = t.w * t.h;
+  const n = z.length;
   const varI = si2 - (si * si) / n;
   if (varI <= 1e-6) return -2;
   return s / (Math.sqrt(varI) * t.norm);
@@ -256,20 +261,23 @@ function searchBox(
   sy: number,
   step: number,
 ): Match {
-  let best: Match = { x: px, y: py, s0: -2, sr: -2, score: -2 };
   const cx0 = Math.round(px);
   const cy0 = Math.round(py);
+  const rx = Math.ceil(sx);
+  const ry = Math.ceil(sy);
+  let best: Match = { x: cx0, y: cy0, s0: -2, sr: -2, score: -2 };
   const score = (x: number, y: number): Match => {
     const s0 = nccAt(f, bank[0], x, y);
     let sr = -2;
     for (let k = 1; k < bank.length; k++) sr = Math.max(sr, nccAt(f, bank[k], x, y));
     return { x, y, s0, sr, score: Math.max(s0, 0.97 * sr) };
   };
-  for (let dy = -sy; dy <= sy; dy += step)
-    for (let dx = -sx; dx <= sx; dx += step) {
+  for (let dy = -ry; dy <= ry; dy += step)
+    for (let dx = -rx; dx <= rx; dx += step) {
       const m = score(cx0 + dx, cy0 + dy);
       if (m.score > best.score) best = m;
     }
+  if (best.score <= -2) return best;
   if (step > 1) {
     const c = best;
     for (let dy = -step + 1; dy < step; dy++)
@@ -737,6 +745,7 @@ export type EstimateOptions = {
   extraSeeds?: BoxSeed[];
   /** The strict plate pass saw camera movement. An uncorrected estimate must not replace it. */
   cameraMoved?: boolean;
+  timingUncertain?: boolean;
   hiRes?: { frameAt: (t: number) => Frame | null; k: number };
   /** Called as each candidate is tried (the worker's progress). */
   onCandidate?: (i: number, n: number) => void;
@@ -1045,6 +1054,7 @@ export function estimateRead(frames: Frame[], opts: EstimateOptions): EstimateRe
       seed: { x: seed.x, y: seed.y, r: seed.hh, t: seed.t },
       frame: { w: frames[0].w, h: frames[0].h },
       dirHint: opts.dirHint,
+      timingUncertain: opts.timingUncertain,
       size,
       keepRaw: !offsets,
       movement: opts.movement,

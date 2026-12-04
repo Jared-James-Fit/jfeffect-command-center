@@ -324,6 +324,7 @@ async function processJob(job: WorkerJob, reader: BrowserReader, dir: string) {
       movement,
       expectedReps: job.reps,
       cameraMoved: phone.ok && phone.analysis.quality.notes.includes("camera_moved"),
+      timingUncertain: phone.clip?.timingUncertain,
       extraSeeds: circleSeeds(everyNth(d.frames, 4).slice(0, 40)),
     });
     if (est.ok && wouldLog(est.analysis, job)) {

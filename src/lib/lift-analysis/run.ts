@@ -98,6 +98,7 @@ export type ClipInfo = {
   h: number;
   fps: number;
   duration: number;
+  timingUncertain?: boolean;
   start: number;
   end: number;
 };
@@ -251,6 +252,7 @@ export async function analyzeVideo(input: RunInput): Promise<RunResult> {
       h,
       fps: stats?.averagePacketRate ?? 30,
       duration,
+      timingUncertain,
       start,
       end,
     };
