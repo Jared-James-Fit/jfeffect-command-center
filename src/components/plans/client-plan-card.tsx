@@ -18,7 +18,7 @@ import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { billingDay } from "@/lib/date-range";
-import { ScheduledPlanActions } from "./scheduled-plan-actions";
+import { PlanStripeLink, ScheduledPlanActions } from "./scheduled-plan-actions";
 import { useClientPlan } from "./use-client-plan";
 import { PlanManager, type PlanApi } from "@/components/plans/plan-manager";
 import {
@@ -147,6 +147,9 @@ export function ClientPlanCard({ clientId }: { clientId: string }) {
               {v && v.canChange && <AdminPlanActions clientId={clientId} view={v} onChanged={refresh} />}
               {v && <PlanManager view={v} api={api} who="admin" onChanged={refresh} />}
             </>
+          )}
+          {v?.stripeDashboard && !(v.open && v.canChange && v.canSchedule) && (
+            <PlanStripeLink subscription={v.stripeDashboard} />
           )}
           {v && !v.canChange && <p className="text-center text-[13px] text-muted-foreground">Only the admin changes a client's plan.</p>}
         </div>

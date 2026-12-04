@@ -119,6 +119,7 @@ describe("Free → coaching (checkout, applied once paid)", () => {
     const db = seed({ clients: [freeMember], approved: ["c-free"], members: [{ id: "m-1", user_id: "u-free", email: "fiona@example.com", account_type: "jf_member", status: "Active", subscription_status: "Free" }] });
     const state = await S.loadPlanState(db, "c-free");
     expect(state.current.managed).toBe("free");
+    expect(S.planStripeDashboardLink(state)).toBeNull();
 
     const preview = await S.previewChange(db, state, "complete");
     expect(preview.transition).toMatchObject({ kind: "start", action: "checkout" });
@@ -747,11 +748,19 @@ describe("Admin scheduling through the existing Stripe subscription", () => {
     const base = Date.parse("2026-12-09T05:30:00Z") / 1000;
     sub.items.data[0].current_period_end = base;
     const state = await S.loadPlanState(db, "c-dev");
+    expect(S.planStripeDashboardLink(state)).toEqual({
+      href: `https://dashboard.stripe.com/test/subscriptions/${sub.id}`, previous: false,
+    });
     expect(await P.previewScheduledPlan(db, state, cancel)).toMatchObject({ startDate: "2026-12-09" });
     const { status, changeId } = await book(db, cancel);
     expect(status).toBe("scheduled");
     expect(sub.cancel_at).toBe(base);
     expect(sub.cancel_at_period_end).toBe(false);
+    const scheduled = await S.loadPlanState(db, "c-dev");
+    expect(S.planStripeDashboardLink({
+      ...scheduled,
+      open: { ...scheduled.open, billing_schedule: { ...scheduled.open?.billing_schedule, mode: "live" } },
+    })).toEqual({ href: `https://dashboard.stripe.com/subscriptions/${sub.id}`, previous: false });
     expect(await P.readFreePlanCancellation(change(db, changeId))).toEqual({
       saleId: "sale-dev", endsOn: "2026-12-09", status: "confirmed", nextRenewalOn: null, hasOpenInvoice: false,
     });
@@ -768,6 +777,9 @@ describe("Admin scheduling through the existing Stripe subscription", () => {
     await S.onPlanSubscriptionDeleted(db, sub, "test");
     await S.onPlanSubscriptionDeleted(db, sub, "test");
     expect(change(db, changeId).status).toBe("applied");
+    expect(S.planStripeDashboardLink(await S.loadPlanState(db, "c-dev"))).toEqual({
+      href: `https://dashboard.stripe.com/test/subscriptions/${sub.id}`, previous: true,
+    });
     expect(active(db)).toBeUndefined();
     expect(client(db).service_tier).toBe("self_serve");
     expect(db.rows("purchase_records")).toHaveLength(1);

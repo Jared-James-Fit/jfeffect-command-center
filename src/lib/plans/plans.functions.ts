@@ -58,6 +58,7 @@ export type PlanView = {
   } | null;
   canSchedule?: boolean;
   cancellation?: FreePlanCancellation | null;
+  stripeDashboard?: { href: string; previous: boolean } | null;
   history: Array<{ id: string; title: string; detail: string; at: string; source: string | null }>;
   /** Packages listed (or someone's on) that can't be sold: the admin's to fix. Staff only. */
   configIssues: Array<{ slug: string; name: string; problem: string }>;
@@ -93,9 +94,9 @@ async function isAdmin(supabase: any, userId: string): Promise<boolean> {
   return !!data;
 }
 
-async function buildView(clientId: string, opts: { native?: boolean; staff?: boolean; preview?: boolean }): Promise<PlanView> {
+async function buildView(clientId: string, opts: { native?: boolean; staff?: boolean; preview?: boolean; stripeDashboard?: boolean }): Promise<PlanView> {
   const db = await admin();
-  const { loadPlanState, openChangeOf, stripeKeyFor } = await import("@/lib/plans/plans.server");
+  const { loadPlanState, openChangeOf, planStripeDashboardLink, stripeKeyFor } = await import("@/lib/plans/plans.server");
   const state = await loadPlanState(db, clientId);
   const open = openChangeOf(state.open);
   const base = baseFeatures(state.catalog);
@@ -148,6 +149,7 @@ async function buildView(clientId: string, opts: { native?: boolean; staff?: boo
     options: cards,
     canSchedule,
     cancellation,
+    ...(opts.stripeDashboard ? { stripeDashboard: planStripeDashboardLink(state) } : {}),
     open: state.open
       ? { id: state.open.id, status: state.open.status, kind: state.open.kind, toLabel: state.open.to_label, fromLabel: state.open.from_label, effectiveAt: state.open.effective_at, payUrl,
         schedule: schedule ? {
@@ -399,8 +401,9 @@ export const adminGetClientPlan = createServerFn({ method: "GET" })
     const { supabase, userId } = context as any;
     const { staffCanReachClient } = await import("@/lib/staff-client-access.server");
     if (!(await staffCanReachClient(supabase, userId, data.clientId))) throw new Error("Coach access required");
-    const view = await buildView(data.clientId, { staff: true });
-    return { ...view, canChange: view.canChange && (await isAdmin(supabase, userId)) };
+    const adminLogin = await isAdmin(supabase, userId);
+    const view = await buildView(data.clientId, { staff: true, stripeDashboard: adminLogin });
+    return { ...view, canChange: view.canChange && adminLogin };
   });
 
 export const adminChangeClientPlan = createServerFn({ method: "POST" })
