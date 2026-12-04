@@ -31,8 +31,14 @@ import type { BillingFrequency } from "@/lib/billing-frequency";
 import { billingCadencePhrase } from "@/lib/billing-frequency";
 
 export const BUSINESS_TZ = "America/Winnipeg";
+const BUSINESS_FIXED_OFFSET_FROM = Date.parse("2026-11-01T07:00:00Z");
 /** Charges are anchored at 09:00 business time, never midnight UTC (which shifts the day). */
 const BILLING_HOUR = "09:00";
+
+/** Manitoba keeps UTC−5 after the November 2026 change, even on older runtimes. */
+export function businessTimeZoneAt(date: Date): string {
+  return date.getTime() >= BUSINESS_FIXED_OFFSET_FROM ? "Etc/GMT+5" : BUSINESS_TZ;
+}
 
 export type FirstPaymentMode = "immediate" | "on_date";
 export type ServiceStartMode = "immediate" | "with_first_payment" | "on_date";
@@ -125,7 +131,7 @@ export function isDateString(v: unknown): v is string {
 /** Today's calendar date in the business timezone (no UTC day-shift). */
 export function businessToday(now: Date = new Date()): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: BUSINESS_TZ,
+    timeZone: businessTimeZoneAt(now),
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -135,8 +141,7 @@ export function businessToday(now: Date = new Date()): string {
 
 /** Unix seconds for 09:00 business time on the given calendar date. */
 export function businessEpochSeconds(date: string): number {
-  // Manitoba keeps UTC−5 after the November 2026 change, even on older runtimes.
-  const zone = date >= "2026-11-01" ? "Etc/GMT+5" : BUSINESS_TZ;
+  const zone = businessTimeZoneAt(new Date(`${date}T12:00:00Z`));
   return Math.floor(tzWallToUtcMs(date, BILLING_HOUR, zone) / 1000);
 }
 

@@ -3,7 +3,7 @@
  * optional payment link expiry date. Mirrors the database job
  * run_payment_setup_reminders / payment_sms_due (3 chat reminders + 1 text).
  */
-import { BUSINESS_TZ, businessEpochSeconds } from "@/lib/billing-schedule";
+import { businessEpochSeconds, businessTimeZoneAt, businessToday } from "@/lib/billing-schedule";
 
 export const MAX_PAYMENT_REMINDERS = 3;
 
@@ -22,7 +22,8 @@ type SaleLike = {
 };
 
 function shortDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-CA", { month: "short", day: "numeric", timeZone: BUSINESS_TZ });
+  const date = new Date(iso);
+  return date.toLocaleDateString("en-CA", { month: "short", day: "numeric", timeZone: businessTimeZoneAt(date) });
 }
 
 /** null when reminders don't apply (paid, archived, or no payment link yet). */
@@ -62,5 +63,5 @@ export function businessDateOf(iso: string | null | undefined): string {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  return new Intl.DateTimeFormat("en-CA", { timeZone: BUSINESS_TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+  return businessToday(d);
 }
