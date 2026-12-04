@@ -1,26 +1,15 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { onNativeAudioIdle } from "@/lib/audio-session";
-import { appAudioForeground, appSoundsEnabled, subscribeAppAudioForeground, subscribeAppSounds } from "@/lib/app-sounds";
-import { createRecapMusic, workoutGroove, type RecapMusic, type WorkoutSoundtrack } from "@/lib/recap-music";
+import { appAudioForeground, appSoundVolume, appSoundsEnabled, subscribeAppAudioForeground, subscribeAppSoundVolume, subscribeAppSounds } from "@/lib/app-sounds";
+import { createCrewTrack, crewTrackIndex, crewTrackRotation, type CrewTrackPlayer } from "@/lib/crew-workout-track";
 import type { CommunityPost } from "@/lib/community";
-import { workoutSoundtrack } from "@/lib/workouts/finish-story";
 import { readVideoSilence } from "@/lib/video-silent";
 
-export type CrewSoundtrack = WorkoutSoundtrack & { postId: string };
+export type CrewSoundtrack = { postId: string };
 
 export function crewWorkoutSoundtrack(post: CommunityPost): CrewSoundtrack | null {
   if (post.kind === "note" || !(post.completion_id || post.stats || post.film?.length)) return null;
-  const stats = post.stats;
-  return {
-    ...workoutSoundtrack({
-      title: [stats?.workout_name, stats?.workout_title, stats?.phase, post.session_title].filter(Boolean).join(" "),
-      pr: !!(stats?.pr_count || stats?.prs?.length),
-      repsPerSet: stats?.working_sets && stats.total_reps != null
-        ? stats.total_reps / stats.working_sets : stats?.top_lift?.reps,
-      intense: stats?.exercises?.some((exercise) => exercise.set_list?.some((set) => (set.rpe ?? 0) >= 9)),
-    }),
-    postId: post.id,
-  };
+  return { postId: post.id };
 }
 
 type SlideAudio = "silent-video" | "quiet" | "continue";
@@ -28,18 +17,18 @@ export type ReportSlideAudio = (path: string, status: SlideAudio) => void;
 type CrewPlayback = {
   postId: string;
   owner: symbol | null;
-  music: RecapMusic | null;
+  music: CrewTrackPlayer | null;
   started: boolean;
 };
 let crewPlayback: CrewPlayback | null = null;
-let lastTrack: { postId: string; groove: number } | null = null;
+let lastTrack: { postId: string; rotate: boolean; index: number } | null = null;
 
 /**
  * The post owns the music; its active slide only controls whether it can be heard.
  * A same-commit swipe hands off before the previous slide's cleanup stops it.
  */
 export function usePostMusic(profile: CrewSoundtrack | null, visible: boolean, sound: boolean, selectedPath: string | null) {
-  const { postId, style, bpm, volume } = profile ?? {};
+  const postId = profile?.postId;
   const selected = useRef({ postId, path: selectedPath });
   selected.current = { postId, path: selectedPath };
   const slide = useRef<{ postId: string | undefined; path: string; status: SlideAudio } | null>(null);
@@ -48,9 +37,9 @@ export function usePostMusic(profile: CrewSoundtrack | null, visible: boolean, s
   const syncPreference = useRef<() => void>(() => {});
 
   useLayoutEffect(() => {
-    if (!visible || !postId || !style || !bpm || !volume) return;
+    if (!visible || !postId) return;
     if (crewPlayback?.postId !== postId) {
-      crewPlayback?.music?.stop(true);
+      crewPlayback?.music?.pause();
       crewPlayback = { postId, owner: null, music: null, started: false };
     }
     const playback = crewPlayback;
@@ -61,38 +50,40 @@ export function usePostMusic(profile: CrewSoundtrack | null, visible: boolean, s
       const reported = slide.current;
       const status = reported && reported.postId === postId && reported.path === selected.current.path ? reported.status : "continue";
       if (status === "silent-video") playback.started = true;
-      if (!playback.started || status === "quiet" || !soundRef.current || !appSoundsEnabled() || !appAudioForeground()) {
-        playback.music?.setMuted(true);
+      if (!playback.started || status === "quiet" || !soundRef.current || !appSoundsEnabled() || appSoundVolume() <= 0 || !appAudioForeground()) {
+        playback.music?.pause();
         return;
       }
       if (!playback.music) {
-        const groove = lastTrack?.postId === postId
-          ? lastTrack.groove : workoutGroove(postId, lastTrack?.groove);
-        playback.music = createRecapMusic(volume, bpm, style, 1, groove);
-        if (playback.music) lastTrack = { postId, groove };
+        const rotate = crewTrackRotation();
+        const index = lastTrack?.postId === postId && lastTrack.rotate === rotate
+          ? lastTrack.index : crewTrackIndex(postId, rotate, lastTrack?.index);
+        playback.music = createCrewTrack(index);
+        lastTrack = { postId, rotate, index };
       }
-      playback.music?.setMuted(false);
-      void playback.music?.start();
+      playback.music.play();
     };
     syncPreference.current = sync;
     const unsubscribe = subscribeAppSounds(sync);
+    const volume = subscribeAppSoundVolume(sync);
     const onIdle = onNativeAudioIdle(sync);
     const visibility = subscribeAppAudioForeground(sync);
     sync();
     return () => {
       syncPreference.current = () => {};
       unsubscribe();
+      volume();
       onIdle();
       visibility();
       if (playback.owner !== owner) return;
       playback.owner = null;
       queueMicrotask(() => {
         if (playback.owner || crewPlayback !== playback) return;
-        playback.music?.stop(true);
+        playback.music?.pause();
         crewPlayback = null;
       });
     };
-  }, [visible, postId, style, bpm, volume]);
+  }, [visible, postId]);
 
   useLayoutEffect(() => syncPreference.current(), [sound, selectedPath]);
   return useCallback<ReportSlideAudio>((path, status) => {

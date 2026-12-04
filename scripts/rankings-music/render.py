@@ -329,10 +329,6 @@ CHORDS = [
 BASS = {48: 36, 44: 32, 41: 29, 43: 31}
 
 
-def chord_at(bar: int) -> dict:
-    return CHORDS[((bar - 1) % 8) // 2]
-
-
 # The horns' theme over one 8-bar phrase: (bar in phrase 1–8, beat, midi, beats)
 THEME = [
     (1, 0, 60, 2), (1, 2, 63, 1), (1, 3, 62, 1), (2, 0, 60, 3), (2, 3, 55, 1),
@@ -344,11 +340,48 @@ THEME = [
 VIOLINS = [(75, 72), (75, 72), (77, 72), (74, 71)]
 
 
+
+@dataclass(frozen=True)
+class CrewScore:
+    tonic: int
+    progression: tuple
+    kicks: tuple
+    ostinato: tuple
+    motif: tuple
+
+
+# New compositions for Crew, played with Main Event's chamber instruments and
+# half-time production. Steps are in sixteenths; each chord lasts two bars.
+CREW_SCORES = (
+    CrewScore(50, ((0, 3), (8, 4), (3, 4), (10, 4)), ((0, 6, 11), (0, 9, 14)), (0, 12, 0, 7, 0, 15, 7, 0), ((0, 2, 2), (2.5, 1, 1), (3.5, 0, 0.5))),
+    CrewScore(45, ((0, 3), (10, 4), (8, 4), (7, 4)), ((0, 10), (0, 3, 7, 13)), (0, 7, 12, 0, 7, 0, 12, 15), ((0.5, 0, 1), (1.75, 1, 1.25), (3, 2, 1))),
+    CrewScore(47, ((0, 3), (5, 3), (8, 4), (3, 4)), ((0, 4, 11), (0, 6, 12)), (0, 7, 15, 12, 0, 7, 12, 0), ((0, 1, 1.5), (1.75, 2, 0.75), (2.75, 0, 1.25))),
+    CrewScore(43, ((0, 3), (3, 4), (5, 3), (8, 4)), ((0, 5, 12), (0, 9, 15)), (0, 15, 7, 0, 12, 7, 0, 7), ((0, 0, 2.75), (3, 2, 0.75))),
+    CrewScore(51, ((0, 3), (10, 4), (5, 3), (7, 4)), ((0, 8, 14), (0, 4, 10)), (0, 7, 0, 12, 15, 7, 0, 12), ((0.25, 2, 1.25), (1.75, 0, 0.75), (2.75, 1, 1.25))),
+    CrewScore(46, ((0, 3), (8, 4), (10, 4), (5, 3)), ((0, 3, 12), (0, 6, 10, 14)), (0, 12, 7, 0, 15, 0, 7, 0), ((0, 0, 0.75), (1.25, 2, 1.25), (2.75, 2, 0.5), (3.5, 1, 0.5))),
+    CrewScore(49, ((0, 3), (5, 3), (3, 4), (7, 4)), ((0, 7, 12), (0, 3, 10, 15)), (0, 0, 15, 7, 12, 0, 7, 12), ((0, 1, 2), (2, 0, 1), (3, 2, 1))),
+    CrewScore(44, ((0, 3), (3, 4), (10, 4), (8, 4)), ((0, 9), (0, 6, 11, 14)), (0, 7, 12, 15, 0, 12, 7, 0), ((0.75, 2, 0.75), (2, 1, 1.25), (3.5, 0, 0.5))),
+    CrewScore(48, ((0, 3), (5, 3), (10, 4), (7, 4)), ((0, 6, 13), (0, 5, 9, 14)), (0, 15, 12, 0, 7, 12, 0, 7), ((0, 2, 1.25), (1.5, 0, 1.25), (3, 1, 1))),
+)
+
+
+def crew_chords(score: CrewScore) -> list[dict]:
+    chords = []
+    for interval, third in score.progression:
+        root = score.tonic + interval
+        if root > 51:
+            root -= 12
+        chords.append({"root": root, "triad": (root, root + third, root + 7)})
+    return chords
+
+
 def section(bar: int) -> str:
     return "A" if bar <= 8 else "B" if bar <= 16 else "C" if bar <= 24 else "D"
 
 
-def render(samples_root: str) -> np.ndarray:
+def render(samples_root: str, score: CrewScore | None = None) -> np.ndarray:
+    chords = crew_chords(score) if score else CHORDS
+    bass_notes = {chord["root"]: chord["root"] - 12 for chord in chords} if score else BASS
     V = "VSCO-2-CE"
     spic = scan(samples_root, f"{V}/Strings/Cello Section/spic", r"spic_(?P<n>[A-G]#?)(?P<o>\d)_v(?P<v>\d)_RR(?P<rr>\d)\.wav")
     cello = scan(samples_root, f"{V}/Strings/Cello Section/susvib", r"susvib_(?P<n>[A-G]#?)(?P<o>\d)_v(?P<v>\d)_(?P<rr>\d)\.wav")
@@ -368,9 +401,10 @@ def render(samples_root: str) -> np.ndarray:
         step = 2 ** (semis / 12) * 44100 / SR
         return signal.resample(x, int(len(x) / step), axis=0).astype(np.float32)
 
-    timp_g = fade(resamp(timp[: int(4 * 44100)], 1.54), 0.001, 1.2)
-    timp_g2 = fade(resamp(timp2[: int(4 * 44100)], 1.54), 0.001, 1.2)
-    timp_c = fade(resamp(timp[: int(4 * 44100)], 1.54 - 7), 0.001, 1.2)  # C2 under the impacts
+    tune = score.tonic - 48 if score else 0
+    timp_g = fade(resamp(timp[: int(4 * 44100)], 1.54 + tune), 0.001, 1.2)
+    timp_g2 = fade(resamp(timp2[: int(4 * 44100)], 1.54 + tune), 0.001, 1.2)
+    timp_c = fade(resamp(timp[: int(4 * 44100)], 1.54 - 7 + tune), 0.001, 1.2)  # C2 under the impacts
     # the concert bass drum's modes ring at 35.5 / 132.7 / 202 Hz (C♯, C, G♯): a semitone down
     # puts them on C1 and G, inside C minor
     boom = fade(resamp(bdrum[: int(5 * 44100)], -1), 0.001, 1.5)
@@ -386,7 +420,7 @@ def render(samples_root: str) -> np.ndarray:
 
     for bar in range(1, BARS + 1):
         sec = section(bar)
-        ch = chord_at(bar)
+        ch = chords[((bar - 1) % 8) // 2]
         root = ch["root"]
         t0 = t_of(bar)
         in_phrase = (bar - 1) % 8 + 1
@@ -401,6 +435,8 @@ def render(samples_root: str) -> np.ndarray:
             kicks = [0, 10] if first_of_chord else [0, 7, 10]
         else:
             kicks = [0, 10, 13] if first_of_chord else [0, 3, 7, 10]
+        if score and not thin:
+            kicks = score.kicks[0 if first_of_chord else 1]
         for k in kicks:
             v = 1.0 if k == 0 else 0.82
             place("kick", t0 + k * SIXTEENTH, K, v * (0.95 + 0.05 * rng.random()))
@@ -433,15 +469,16 @@ def render(samples_root: str) -> np.ndarray:
                 place("hats", t0 + 3.5 * BEAT, hat(0.16), 0.45, 0.25)
 
         # ── 808: the root on the kicks, held; a glide up the octave going into the next chord ──
-        b_root = BASS[root]  # C2, A♭1, F1, G1
+        b_root = bass_notes[root]  # C2, A♭1, F1, G1
         if first_of_chord:
             if thin:
                 place("b808", t0, b808(b_root, BAR * 2 - 0.05), 0.95)
             else:
-                place("b808", t0, b808(b_root, 10 * SIXTEENTH - 0.03), 1.0)
-                place("b808", t0 + 10 * SIXTEENTH, b808(b_root, 6 * SIXTEENTH + BAR - 0.03), 0.95)
+                lift = kicks[-1] if score else 10
+                place("b808", t0, b808(b_root, lift * SIXTEENTH - 0.03), 1.0)
+                place("b808", t0 + lift * SIXTEENTH, b808(b_root, (16 - lift) * SIXTEENTH + BAR - 0.03), 0.95)
         elif not thin:
-            nb = BASS[chord_at(bar + 1 if bar < BARS else 1)["root"]]
+            nb = bass_notes[chords[(bar % 8) // 2]["root"]]
             ks = kicks
             for i, k in enumerate(ks):
                 end = ks[i + 1] if i + 1 < len(ks) else 16
@@ -460,6 +497,8 @@ def render(samples_root: str) -> np.ndarray:
         low = triad[0] - 12 if triad[0] >= 46 else triad[0]
         third = triad[1] - triad[0]
         pattern8 = [low, low, low + 12, low, low + 7, low, low + third + 12, low + 7]
+        if score:
+            pattern8 = [low + (12 + third if step == 15 else step) for step in score.ostinato]
         if sec == "A" or (sec == "B"):
             for j, m in enumerate(pattern8):
                 accent = 1.0 if j in (0, 3, 6) else 0.7
@@ -480,7 +519,7 @@ def render(samples_root: str) -> np.ndarray:
             place("pad", t0, sampled(cello, root - 5, 1, dur, 0.6, attack=0.4), 0.45, 0.3)
             place("pad", t0, sampled(cello, triad[1] - 12 if triad[1] - 12 >= 48 else triad[1], 1, dur, 0.6, attack=0.5), 0.38, 0.1)
             if sec != "A" or bar >= 5:
-                bass = BASS[root]
+                bass = bass_notes[root]
                 place("brass", t0, sampled(tuba, bass, 2, dur, 0.5, attack=0.12), 0.7)
                 place("brass", t0, sampled(tbn, bass + 12, 2, dur * 0.55, 0.45, attack=0.06), 0.55, -0.2)
                 place("brass", t0, sampled(tbn, bass + 19, 2, dur * 0.55, 0.45, attack=0.06), 0.45, 0.2)
@@ -489,8 +528,15 @@ def render(samples_root: str) -> np.ndarray:
                     place("brass", t0, sampled(horn, triad[1] + 12 if triad[1] < 55 else triad[1], 1, dur, 0.6, attack=0.4), 0.3, 0.3)
 
         # ── the horns' theme (B and D), trombones an octave down; in D the horns double up an octave ──
+        if score and sec == "A" and first_of_chord:
+            # Establish the new melody during the first seconds of a lift.
+            for beat, tone, beats in score.motif:
+                note = triad[tone] + 12
+                place("theme", t0 + beat * BEAT, sampled(horn, note, 1, beats * BEAT, 0.23, attack=0.05), 0.42, -0.12)
         if sec in ("B", "D"):
-            for (pb, beat, m, beats) in THEME:
+            phrase = [(in_phrase, beat, triad[(tone + (not first_of_chord)) % 3] + 12, beats)
+                      for beat, tone, beats in score.motif] if score else THEME
+            for (pb, beat, m, beats) in phrase:
                 if pb != in_phrase:
                     continue
                 at = t0 + beat * BEAT
@@ -505,6 +551,8 @@ def render(samples_root: str) -> np.ndarray:
         # ── violins, high and sustained: the lift and the main event ──
         if sec in ("C", "D") and first_of_chord:
             a, b = VIOLINS[((bar - 1) % 8) // 2]
+            if score:
+                a, b = (note + 12 * math.ceil((70 - note) / 12) for note in (triad[1], triad[2]))
             vel = 1 if sec == "C" else 2
             g = 1.0 if sec == "C" else 0.45
             place("violins", t0, sampled(violin, a, vel, 2 * BAR, 0.7, attack=0.35), 0.6 * g, 0.25)
@@ -643,8 +691,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--samples", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--crew-score", type=int, choices=range(1, 10))
     a = ap.parse_args()
-    y = render(a.samples)
+    y = render(a.samples, CREW_SCORES[a.crew_score - 1] if a.crew_score else None)
     sf.write(a.out, y, SR, subtype="FLOAT")
     print(f"{a.out}: {len(y)} samples, {len(y) / SR:.3f} s, peak {20 * math.log10(np.abs(y).max()):.2f} dBFS")
 

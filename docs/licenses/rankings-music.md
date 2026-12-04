@@ -48,3 +48,21 @@ downloaded (OpenGameArt, FreePD) hold fantasy and game music, not the dark
 sports / walkout sound the brief describes; commercial libraries (Motion
 Array, PremiumBeat…) need an account and a paid licence. An original track
 from CC0 recordings meets the brief with no licence risk at all.
+
+## Crew companion tracks
+
+The nine files in `src/assets/music/crew/` are original companion scores for
+JF Effect, built with the same CC0 samples, instruments and synthesized drums
+listed above. Each has its own progression, cello pattern, drum pattern and
+melody. They are 32-bar loops at 144 BPM, AAC-LC stereo at 48 kHz and 96 kbps,
+with the same half-second rolls and codec-safe loop rotation as Main Event.
+
+To rebuild a companion, use the sample directory populated by `build.sh`:
+
+```sh
+python3 scripts/rankings-music/render.py --samples "$music_work/samples" --crew-score 1 --out "$music_work/crew-1.wav"
+python3 scripts/rankings-music/encode.py --in "$music_work/crew-1.wav" --out src/assets/music/crew/crew-1.m4a --bitrate 96k --title Overtime
+```
+
+Repeat for scores 1–9 using each file's title. Keep the encoder's
+`rotationSamples` in sync with the matching entry in `crew-workout-track.ts`.

@@ -87,6 +87,9 @@ let ctx = fakeContext();
 const wake = vi.fn();
 vi.mock("@/lib/app-sounds", () => ({
   appAudioContext: () => ctx.c,
+  appAudioForeground: () => true,
+  appSoundsEnabled: () => true,
+  appSoundVolume: () => 0.8,
   appSoundBus: () => ctx.c.destination,
   wakeAppAudio: () => wake(),
 }));
@@ -262,6 +265,63 @@ describe("the controller: one voice, gapless, faded", () => {
     setRankingsMusic(false);
     await flush();
     expect(ctx.sources).toHaveLength(0);
+  });
+});
+
+describe("Crew workout soundtracks", () => {
+  it("uses Main Event everywhere by default and rotates ten recordings when enabled", async () => {
+    const { crewTrackIndex } = await import("@/lib/crew-workout-track");
+    const ids = Array.from({ length: 80 }, (_, i) => `post-${i}`);
+    expect(new Set(ids.map((id) => crewTrackIndex(id, false))).size).toBe(1);
+    expect(crewTrackIndex(ids[0], false)).toBe(0);
+    expect(new Set(ids.map((id) => crewTrackIndex(id, true))).size).toBe(10);
+    const previous = crewTrackIndex(ids[0], true);
+    expect(crewTrackIndex(ids[0], true, previous)).not.toBe(previous);
+  });
+
+  it("uses Rankings' decoded recording, stays on one voice and resumes at the paused position", async () => {
+    const { createCrewTrack } = await import("@/lib/crew-workout-track");
+    setRankingsMusic(true);
+    await flush();
+    const player = createCrewTrack(0);
+    try {
+      const ranking = ctx.sources[0];
+      player.play();
+      await flush();
+      const crew = ctx.sources[1];
+      expect(ranking.stopped).toBe(true);
+      expect(crew.buffer).toBe(ranking.buffer);
+      expect(crew.started?.[1]).toBeCloseTo(fileTimeOf(0), 8);
+      expect(crew.loopStart).toBe(RANKINGS_TRACK.loopStart);
+      expect(crew.loopEnd).toBe(RANKINGS_TRACK.loopEnd);
+      expect(fetches).toBe(1);
+      expect(ctx.c.decodes).toBe(1);
+      player.play();
+      await flush();
+      expect(ctx.sources).toHaveLength(2);
+      ctx.c.currentTime = crew.started![0] + 2;
+      player.pause();
+      expect(crew.stopped).toBe(true);
+      player.play();
+      await flush();
+      expect(ctx.sources[2].started?.[1]).toBeCloseTo(loopPosition(crew.started![1], 2), 8);
+    } finally {
+      player.pause();
+    }
+  });
+
+  it("drops a request when the post goes inactive before its audio can start", async () => {
+    const { createCrewTrack } = await import("@/lib/crew-workout-track");
+    ctx = fakeContext("suspended");
+    const player = createCrewTrack(0);
+    player.play();
+    await flush();
+    expect(ctx.c.listenerCount()).toBe(1);
+    player.pause();
+    ctx.c.state = "running";
+    ctx.c.fire();
+    expect(ctx.sources).toHaveLength(0);
+    expect(ctx.c.listenerCount()).toBe(0);
   });
 });
 
