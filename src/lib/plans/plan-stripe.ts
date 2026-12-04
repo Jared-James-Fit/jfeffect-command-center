@@ -1,3 +1,5 @@
+import { BUSINESS_TZ, businessToday } from "@/lib/billing-schedule";
+
 /**
  * The Stripe side of a plan change, as data (pure, tested in plan-engine.test.ts).
  * plans.server.ts sends exactly these; nothing here calls Stripe.
@@ -65,12 +67,14 @@ export function subProblem(s: SubState): string | null {
   return null;
 }
 
-export function unixToDay(unix: number | null | undefined, tz = "America/Winnipeg"): string | null {
+export function unixToDay(unix: number | null | undefined, tz = BUSINESS_TZ): string | null {
   if (!unix) return null;
+  const date = new Date(unix * 1000);
   try {
-    return new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(unix * 1000));
+    if (tz === BUSINESS_TZ) return businessToday(date);
+    return new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
   } catch {
-    return new Date(unix * 1000).toISOString().slice(0, 10);
+    return date.toISOString().slice(0, 10);
   }
 }
 

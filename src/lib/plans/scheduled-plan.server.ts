@@ -635,6 +635,8 @@ export async function reconcileScheduledPlan(db: Db, row: Change, supplied?: Str
   }
 
   if (row.status === "processing" && now() < start) {
+    // If the client chose their saved card after opening Checkout, retire the old link.
+    if (cfg.paymentMethod) await cancelPendingSetup(row, apiKey);
     if (paid && (cfg.paymentMethod || cfg.input.action === "cancel")) {
       await writeStripeSchedule(db, row, cfg, raw, apiKey, !cfg.paymentMethod);
     } else if (cfg.input.action === "cancel") {
