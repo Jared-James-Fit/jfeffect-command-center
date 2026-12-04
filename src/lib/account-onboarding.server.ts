@@ -195,7 +195,7 @@ export async function saveContact(
     _phone: patch.phone,
     _first: ref.firstName ?? null,
     _last: ref.lastName || null,
-  });
+  } as never);
   if (error) throw new Error(error.message);
   return { revoked: changed && !!row.onboarding?.key };
 }
@@ -383,7 +383,7 @@ export async function emailSetupCode(token: string, typedEmail?: string) {
     _phone: null,
     _kind: ref.kind,
     _id: ref.id,
-  });
+  } as never);
   if (matchError) throw new Error(matchError.message);
   if (match) throw new Error("That email already belongs to an account. Contact JF Effect.");
 
