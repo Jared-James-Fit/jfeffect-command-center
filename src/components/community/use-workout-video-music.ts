@@ -67,7 +67,9 @@ export function usePostMusic(profile: CrewSoundtrack | null, visible: boolean, s
     const unsubscribe = subscribeAppSounds(sync);
     const volume = subscribeAppSoundVolume(sync);
     const onIdle = onNativeAudioIdle(sync);
-    const visibility = subscribeAppAudioForeground(sync);
+    const visibility = subscribeAppAudioForeground((foreground) => {
+      if (foreground) sync();
+    });
     sync();
     return () => {
       syncPreference.current = () => {};

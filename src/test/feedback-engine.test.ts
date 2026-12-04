@@ -225,6 +225,31 @@ describe("volume: one level for every sound, kept on the device", () => {
     await pending;
     expect(cue).not.toHaveBeenCalled();
   });
+
+  it("suspends the audio engine after exit, but never suspends it after a quick return", async () => {
+    vi.useFakeTimers();
+    try {
+      const b = fakeBrowser();
+      const { sounds } = await engines();
+      const context = sounds.appAudioContext()!;
+      const suspend = vi.spyOn(context, "suspend");
+      const resume = vi.spyOn(context, "resume");
+      b.window.dispatchEvent(new Event("pagehide"));
+      expect(suspend).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(50);
+      expect(suspend).toHaveBeenCalledTimes(1);
+      b.window.dispatchEvent(new Event("pageshow"));
+      expect(resume).toHaveBeenCalledTimes(1);
+
+      sounds.setNativeAudioActive(false);
+      sounds.setNativeAudioActive(true);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(suspend).toHaveBeenCalledTimes(1);
+      expect(resume).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("the cache: hot cues rendered once, played as one buffer", () => {

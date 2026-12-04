@@ -8,10 +8,10 @@ import track7 from "@/assets/music/crew/crew-7.m4a?url";
 import track8 from "@/assets/music/crew/crew-8.m4a?url";
 import track9 from "@/assets/music/crew/crew-9.m4a?url";
 import { claimForegroundSoundtrack } from "@/lib/audio-session";
-import { appAudioContext, appAudioForeground, appSoundVolume, appSoundsEnabled, wakeAppAudio } from "@/lib/app-sounds";
+import { appAudioContext, appAudioForeground, appSoundVolume, appSoundsEnabled, subscribeAppAudioForeground, wakeAppAudio } from "@/lib/app-sounds";
 import {
   RANKINGS_TRACK, decodeRecording, fileTimeOf, loadRankingsTrack, loopPosition, setRankingsMusic,
-  startRecordedLoop, stopRecordedLoop, type RecordedLoop, type RecordedTrack,
+  releaseRecordedLoop, startRecordedLoop, type RecordedLoop, type RecordedTrack,
 } from "@/lib/rankings-music";
 
 const companions = [
@@ -77,6 +77,7 @@ export function createCrewTrack(index: number): CrewTrackPlayer {
   let offset = fileTimeOf(0, track);
   let loop: RecordedLoop | null = null;
   let release: (() => void) | null = null;
+  let stopWatchingForeground: (() => void) | null = null;
   let stopWaiting: (() => void) | null = null;
   let pending = false;
   let generation = 0;
@@ -84,11 +85,13 @@ export function createCrewTrack(index: number): CrewTrackPlayer {
   function pause() {
     generation++;
     pending = false;
+    stopWatchingForeground?.();
+    stopWatchingForeground = null;
     stopWaiting?.();
     stopWaiting = null;
     if (loop) {
       offset = loopPosition(loop.offset, loop.c.currentTime - loop.startedAt, track.loopStart, loop.src.loopEnd);
-      stopRecordedLoop(loop);
+      releaseRecordedLoop(loop);
       loop = null;
     }
     release?.();
@@ -100,6 +103,9 @@ export function createCrewTrack(index: number): CrewTrackPlayer {
     const c = appAudioContext();
     if (!c) return;
     pending = true;
+    stopWatchingForeground = subscribeAppAudioForeground((active) => {
+      if (!active) pause();
+    });
     const requested = ++generation;
     void loadTrack(c, track).then(async (buffer) => {
       if (requested !== generation) return;
@@ -109,16 +115,16 @@ export function createCrewTrack(index: number): CrewTrackPlayer {
         buffer = await loadRankingsTrack(c);
         if (requested !== generation) return;
       }
-      if (!buffer || !canPlay()) { pending = false; return; }
+      if (!buffer || !canPlay()) { pause(); return; }
       const recording = buffer;
       const begin = () => {
         if (requested !== generation || c.state !== "running") return;
         stopWaiting?.();
         stopWaiting = null;
         pending = false;
-        if (!canPlay()) return;
+        if (!canPlay()) { pause(); return; }
         release = claimForegroundSoundtrack(1, pause);
-        if (!release) return;
+        if (!release) { pause(); return; }
         // Rankings normally fades away. For a soundtrack handoff, release its
         // source before ours starts so the same recording cannot overlap.
         setRankingsMusic(false, 0);
