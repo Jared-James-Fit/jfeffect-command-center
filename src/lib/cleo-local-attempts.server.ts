@@ -93,7 +93,7 @@ export async function localAttemptAnswer(sb: any, requester: string, clientId: s
   if (error) throw new Error("Could not read competitions");
   const all = (data ?? []) as any[];
   const today = todayWinnipeg();
-  const comp = [...all].filter(c => c.status === "upcoming" && String(c.meet_end_date ?? c.meet_date) >= today)
+  const comp = all.find(c => c.status === "upcoming" && c.is_primary) ?? [...all].filter(c => c.status === "upcoming" && String(c.meet_end_date ?? c.meet_date) >= today)
     .sort((a, b) => String(a.meet_date).localeCompare(String(b.meet_date)) || Number(b.is_primary) - Number(a.is_primary))[0]
     ?? all.find(c => c.status === "completed") ?? all.find(c => c.status === "upcoming")
     ?? all.find(c => c.status !== "archived") ?? all[0];
