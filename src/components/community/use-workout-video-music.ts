@@ -62,6 +62,9 @@ export function useWorkoutVideoMusic(
       advancing = false;
       pause();
     };
+    const afterSeek = () => {
+      if (video.readyState >= 3 && !video.paused) resume();
+    };
     for (const event of stopEvents) video.addEventListener(event, stop);
     video.addEventListener("playing", resume);
     video.addEventListener("seeked", afterSeek);
@@ -69,9 +72,6 @@ export function useWorkoutVideoMusic(
     document.addEventListener("visibilitychange", resumeIfAdvancing);
     const unsubscribe = subscribeAppSounds(resumeIfAdvancing);
     const onIdle = onNativeAudioIdle(resumeIfAdvancing);
-    function afterSeek() {
-      if (video.readyState >= 3 && !video.paused) resume();
-    }
     function resumeIfAdvancing() {
       if (eligible()) resume();
       else pause();
