@@ -26,20 +26,22 @@ export const listLinkedWorkChats = createServerFn({ method: "GET" })
     if (error) throw new Error("Could not load chats");
     const ids = (states ?? []).map((s: any) => s.client_id);
     if (!ids.length) return [];
-    const [{ data: clients }, { data: reads }, { data: dels }] = await Promise.all([
+    const [{ data: clients, error: clientError }, { data: reads, error: readError }, { data: dels, error: deletionError }] = await Promise.all([
       db.from("clients").select("id, full_name, first_name, last_name, user_id, archived").in("id", ids),
       db.from("conversation_staff_reads").select("client_id, last_read_at, manual_unread").eq("user_id", staff).in("client_id", ids),
-      db.from("account_deletions").select("client_id").eq("status", "pending").in("client_id", ids),
+      db.from("account_deletions").select("client_id, user_id").eq("status", "pending"),
     ]);
+    if (clientError || readError || deletionError) throw new Error("Could not verify chat access");
+    const deletingUsers = new Set((dels ?? []).map((d: any) => d.user_id).filter(Boolean));
     const byId = new Map((clients ?? []).map((c: any) => [c.id, c]));
     const readBy = new Map((reads ?? []).map((r: any) => [r.client_id, r]));
     const deleting = new Set((dels ?? []).map((d: any) => d.client_id));
     const out: LinkedWorkChat[] = [];
     for (const s of states ?? []) {
       const c: any = byId.get(s.client_id);
-      if (!c || c.archived || deleting.has(c.id) || c.user_id === staff || c.user_id === (context as any).userId) continue;
+      if (!c || c.archived || deleting.has(c.id) || deletingUsers.has(c.user_id) || c.user_id === staff || c.user_id === (context as any).userId) continue;
       const { data: last } = await db.from("messages").select("body, sender_role, created_at, attachments")
-        .eq("client_id", c.id).in("delivery_status", ["sent", "sending"]).eq("is_internal_note", false)
+        .eq("client_id", c.id).in("delivery_status", ["sent", "sending"]).eq("is_internal_note", false).is("deleted_at", null)
         .order("created_at", { ascending: false }).limit(1).maybeSingle();
       if (!last) continue;
       const r: any = readBy.get(c.id);
@@ -63,7 +65,7 @@ export const readLinkedWorkChat = createServerFn({ method: "GET" })
     const c = await assertWorkChat(db, data.clientId);
     const { data: who } = await db.from("clients").select("full_name").eq("id", c.id).maybeSingle();
     let q = db.from("messages").select("id, body, sender_role, created_at, is_internal_note, attachments, read_by_client_at")
-      .eq("client_id", c.id).in("delivery_status", ["sent", "sending"])
+      .eq("client_id", c.id).in("delivery_status", ["sent", "sending"]).is("deleted_at", null)
       .order("created_at", { ascending: false }).limit(50);
     if (data.before) q = q.lt("created_at", data.before);
     const { data: rows, error } = await q;
