@@ -1,3 +1,4 @@
+import { invalidateCompetitionForms } from "./attempt-confirmation";
 /**
  * Reviewing one submitted check-in or form, wherever it's opened from
  * (Forms → Submissions, the dashboard's Check-ins to review): the full
@@ -47,6 +48,7 @@ export async function markSubmissionReviewed(s: Pick<FormSubmission, "source" | 
 
 /** Every list that shows review state: the dashboard card, Forms → Submissions, Messages, Clients. */
 export function refreshAfterReview(qc: QueryClient, s?: Pick<FormSubmission, "source" | "id">) {
+  invalidateCompetitionForms(qc);
   refreshReviewQueries(qc, s?.source === "checkin" ? s.id : undefined);
   void qc.invalidateQueries({ queryKey: ["form-submissions"] });
   void qc.invalidateQueries({ queryKey: ["chat-form-request-status"] });

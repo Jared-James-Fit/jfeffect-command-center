@@ -1,3 +1,4 @@
+import { ATTEMPT_CONFIRMATION_FORM } from "@/lib/competition/attempt-confirmation";
 /**
  * Admin → Forms → Submissions: everything clients send in, newest first and
  * grouped by day. One chip per kind (weekly check-ins, Nutrition Updates,
@@ -230,7 +231,7 @@ function SubmissionRow({
   onOpen: () => void;
   onMark: () => void;
 }) {
-  const canMark = s.reviewed === false && (s.source === "checkin" || s.source === "native" || s.source === "fillout");
+  const canMark = s.formId !== ATTEMPT_CONFIRMATION_FORM && s.reviewed === false && (s.source === "checkin" || s.source === "native" || s.source === "fillout");
   return (
     <li className="flex items-center gap-3 px-3 py-2.5" data-submission={s.kind}>
       <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 text-left">
