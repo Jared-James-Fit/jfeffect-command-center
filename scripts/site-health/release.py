@@ -11,7 +11,8 @@ from pathlib import Path
 
 SITE = "https://jfeffect.com/"
 SHA = re.compile(r"[0-9a-f]{40}")
-SIGNED_DEPLOYMENT = re.compile(r"psr2\.([0-9a-f-]{36})\.[0-9]+\.[A-Za-z0-9_-]+")
+FINGERPRINT = re.compile(r"[0-9a-f]{64}")
+SIGNED_DEPLOYMENT = re.compile(r"(psr2\.[0-9a-f-]{36}\.[0-9]+)\.[A-Za-z0-9_-]+")
 
 
 class ReleaseMetadata(HTMLParser):
@@ -22,7 +23,7 @@ class ReleaseMetadata(HTMLParser):
     def handle_starttag(self, tag, attributes):
         if tag == "meta":
             meta = dict(attributes)
-            if meta.get("name") in {"jf-build", "jf-release-revision"}:
+            if meta.get("name") in {"jf-build", "jf-release-revision", "jf-release-source"}:
                 self.metadata[meta["name"]] = meta.get("content") or ""
 
 
@@ -37,16 +38,27 @@ def production():
             parser = ReleaseMetadata()
             parser.feed(response.read(4 * 1024 * 1024).decode("utf-8", errors="replace"))
             revision = parser.metadata.get("jf-release-revision", "")
+            source = parser.metadata.get("jf-release-source", "")
             deployment = response.headers.get("x-deployment-id", "")
             signed = SIGNED_DEPLOYMENT.fullmatch(deployment)
             return {
                 "revision": revision if SHA.fullmatch(revision) else None,
+                "source": source if FINGERPRINT.fullmatch(source) else None,
                 "build": parser.metadata.get("jf-build"),
                 "deployment": signed.group(1) if signed else deployment or None,
                 "cache_control": response.headers.get("cache-control"),
             }
     except (OSError, ValueError) as error:
         return {"error": str(error)}
+
+
+def matches_main(live, main_revision, main_source):
+    if live.get("revision") not in {None, main_revision}:
+        return False
+    # A Cloud build may come from a Git-free source archive.
+    if live.get("source") and main_source:
+        return live["source"] == main_source
+    return live.get("revision") == main_revision
 
 
 def read_record(path):
@@ -60,7 +72,9 @@ def write_record(path, record):
 def main():
     directory = Path(os.environ["RELEASE_REPORT_DIR"])
     main_revision = os.environ["GITHUB_MAIN_REVISION"]
+    main_source = os.environ.get("GITHUB_MAIN_SOURCE")
     live = production()
+    published = matches_main(live, main_revision, main_source)
     checked_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
     prior = read_record(directory / "prior" / "release.json") or {}
     attestation = prior.get("latest_operator_check")
@@ -74,13 +88,12 @@ def main():
             "checked_at": checked_at,
             "github_main": main_revision,
             "lovable_sync": lovable or None,
-            "production_revision": live.get("revision"),
+            "production_revision": main_revision if published else live.get("revision"),
             "backend": os.environ.get("BACKEND_STATUS", "unknown"),
             "migrations": os.environ.get("OUTSTANDING_MIGRATIONS", "").strip() or None,
             "smoke": os.environ.get("SMOKE_STATUS", "pending"),
         }
 
-    published = live.get("revision") == main_revision
     current = attestation and attestation["github_main"] == main_revision
     verified_checks = (
         current and published and live.get("build") not in {None, "", "dev"}
@@ -98,7 +111,7 @@ def main():
         or (attestation["migrations"] or "").lower() not in {"", "none"}
     )
     if verified_checks and last_verified and all(
-        last_verified["production"].get(key) == live.get(key) for key in ("revision", "build", "deployment")
+        last_verified["production"].get(key) == live.get(key) for key in ("revision", "source", "build", "deployment")
     ):
         status = "verified"
     elif blocked:
@@ -110,6 +123,7 @@ def main():
         "status": status,
         "checked_at": checked_at,
         "github_main": main_revision,
+        "expected_source_fingerprint": main_source,
         "production_matches_main": published,
         "production": live,
         "latest_operator_check": attestation,

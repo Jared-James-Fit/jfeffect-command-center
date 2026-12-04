@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 import { loadEnv } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
+import { fingerprintWorkingSource } from "./scripts/release/source-fingerprint.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -49,6 +50,9 @@ export default defineConfig({
     define: {
       __APP_BUILD_ID__: JSON.stringify(APP_BUILD_ID),
       __APP_RELEASE_REVISION__: JSON.stringify(releaseRevision()),
+      __JF_RELEASE_SOURCE__: JSON.stringify(
+        process.env.NODE_ENV === "production" ? fingerprintWorkingSource(__dirname) : null,
+      ),
     },
     build: {
       sourcemap: false,

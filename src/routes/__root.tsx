@@ -256,6 +256,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
       { name: "jf-build", content: RUNNING_BUILD },
       { name: "jf-release-revision", content: typeof __APP_RELEASE_REVISION__ === "undefined" ? "unknown" : __APP_RELEASE_REVISION__ },
+      { name: "jf-release-source", content: typeof __JF_RELEASE_SOURCE__ === "undefined" ? undefined : __JF_RELEASE_SOURCE__ ?? undefined },
       { title: "JF Effect" },
       { name: "description", content: "JF Effect is the training app built by Team Canada powerlifter Jared McIntyre: free to use, with 1:1 online coaching for strength, muscle, fat loss and powerlifting." },
       { name: "author", content: "Jared James Fit | JF Effect" },

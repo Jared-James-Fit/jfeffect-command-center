@@ -112,7 +112,10 @@ jobs:
           if [ -n "$run" ]; then
             gh run download "$run" --name jf-release-observation --dir "$RELEASE_REPORT_DIR/prior"
           fi
-          echo "GITHUB_MAIN_REVISION=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          revision=$(git rev-parse HEAD)
+          source=$(node scripts/release/preflight.mjs --since "$revision" --commit "$revision" | jq -er '.sourceFingerprint')
+          echo "GITHUB_MAIN_REVISION=$revision" >> "$GITHUB_ENV"
+          echo "GITHUB_MAIN_SOURCE=$source" >> "$GITHUB_ENV"
           echo "RELEASE_REPORT_DIR=$RELEASE_REPORT_DIR" >> "$GITHUB_ENV"
       - name: Compare production with main
         env:
