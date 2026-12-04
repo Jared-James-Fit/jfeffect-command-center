@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { AUDIO_BITRATE, planVideo, type SourceInfo } from "@/lib/video-edit/plan";
-import { clipIsSilent } from "@/lib/video-silent";
+import { clipIsSilent, readVideoSilence } from "@/lib/video-silent";
 import { withSound, type PickedMedia } from "@/lib/community-media";
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
@@ -105,6 +105,17 @@ describe("a clip with no sound reads as silent, never on a guess", () => {
     expect(clipIsSilent({ ...base, muted: true, currentTime: 3, webkitAudioDecodedByteCount: 0 })).toBeNull();
     expect(clipIsSilent({ ...base, currentTime: 1.5, webkitAudioDecodedByteCount: 0 })).toBe(true);
   });
+  it("keeps a confirmed silent video silent at the loop point and reprobes a reused player", () => {
+    const video = { ...base, currentSrc: "/silent.mp4", currentTime: 1.5, webkitAudioDecodedByteCount: 0 };
+    const read = () => readVideoSilence(video as unknown as HTMLVideoElement);
+    expect(read()).toBe(true);
+    video.currentTime = 0;
+    expect(read()).toBe(true);
+    video.currentSrc = "/original.mp4";
+    expect(read()).toBeNull();
+    video.webkitAudioDecodedByteCount = 1024;
+    expect(read()).toBe(false);
+  });
   it("nothing read yet, or nothing to go on: unknown", () => {
     expect(clipIsSilent({ ...base, readyState: 0, audioTracks: { length: 0 } })).toBeNull();
     expect(clipIsSilent(base)).toBeNull();
@@ -132,9 +143,10 @@ describe("where it shows", () => {
     expect(c).toContain("withSound(prev, !!prev.video?.muted) ?? prev");
   });
 
-  it("the feed: a silent clip has no speaker or Tap for sound, and a tap on its screen just says no sound", () => {
+  it("the feed keeps the speaker for silent workout clips with a soundtrack", () => {
     const v = read("components/community/inline-video.tsx");
-    expect(v).toContain("const askTap = sound && !silent && controls !== \"corner\" && (refused ? decodedNow : blocked);");
+    expect(v).toContain("const askTap = sound && !hasNoOriginalAudio && controls !== \"corner\" && (refused ? decodedNow : blocked);");
+    expect(v).toContain("const silent = hasNoOriginalAudio && !soundtrack;");
     expect(v).toContain("(auto || tapped) && !failed && !silent &&");
     expect(v).toContain('data-silent={silent ? "" : undefined}');
     const card = read("components/community/post-card.tsx");

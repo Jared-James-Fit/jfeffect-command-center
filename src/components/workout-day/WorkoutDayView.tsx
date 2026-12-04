@@ -1,3 +1,4 @@
+import { appSoundsEnabled, wakeAppAudio } from "@/lib/app-sounds";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { Component, Fragment, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -2296,6 +2297,7 @@ function WorkoutDay({
       }
       return true;
     }
+    if (appSoundsEnabled()) wakeAppAudio();
     const prepared = completionMethod === "automatic" ? reviewedFinish.current : null;
     reviewedFinish.current = null;
     const finish = prepared ?? prepareFinishWorkout(completionMethod);
@@ -3294,7 +3296,10 @@ function WorkoutDay({
               : null
           }
           actAsClientId={isImpersonating ? client.id : null}
-          onBeforeSubmit={() => { reviewedFinish.current = prepareFinishWorkout("automatic", true); }}
+          onBeforeSubmit={() => {
+            if (appSoundsEnabled()) wakeAppAudio();
+            reviewedFinish.current = prepareFinishWorkout("automatic", true);
+          }}
           onSaved={async () => {
             const finalized = await handleFinishWorkout("automatic", false);
             if (!finalized) {

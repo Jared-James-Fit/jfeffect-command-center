@@ -26,8 +26,10 @@ import { crewPreview, crewThreadsKey, isCrewUnread, useCrewThreads, type CrewThr
 import { CreateCrewSheet, CrewChatView, CrewFaces, CrewRow, crewOthers } from "@/components/crew-chat";
 import { listenChannel } from "@/lib/realtime-channel";
 import { CHAT_ROW_AVATAR, ChatListRow } from "@/components/messages/chat-list-row";
+import { LinkedWorkRow, LinkedWorkThread, useLinkedWorkChats } from "@/components/messages/linked-work-inbox";
+import { OWNER_PERSONAL_LOGIN } from "@/lib/message-inboxes";
 import { MessageInboxTabs } from "@/components/messages/inbox-tabs";
-import { contactInboxKey, conversationInbox, moveConversation, useLinkedMessageInboxes, type MessageInbox } from "@/lib/message-inboxes";
+import { coachThreadKey, contactInboxKey, conversationInbox, moveConversation, useLinkedMessageInboxes, type MessageInbox } from "@/lib/message-inboxes";
 import { InboxControls } from "@/components/messages/inbox-chips";
 import { GroupChatRow, GroupCover, GroupThreadPane } from "@/components/messages/group-thread-pane";
 import { groupPreview } from "@/lib/group-row";
@@ -254,8 +256,16 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
     ? allRows.filter((row) => conversationInbox(prefs, inboxKey(row), "Personal") === inbox)
     : allRows, [allRows, hasLinkedInboxes, inbox, prefs]);
   const showPersonal = !hasLinkedInboxes || inbox === "Personal";
+  // The coach login's coaching chats, through the verified owner link (server-checked).
+  const linkedQ = useLinkedWorkChats(hasLinkedInboxes && me === OWNER_PERSONAL_LOGIN);
+  const [linkedOpen, setLinkedOpen] = useState<string | null>(null);
+  const linkedRows = (linkedQ.data ?? []).filter((c) => hasLinkedInboxes
+    && conversationInbox(prefs, coachThreadKey(c.client_id), "Work") === inbox
+    && inPrimary({ kind: "direct", unread: c.unread }, filter) && matches(`${c.name} ${c.preview}`));
+  const linkedWorkUnread = (linkedQ.data ?? []).filter((c) => c.unread
+    && conversationInbox(prefs, coachThreadKey(c.client_id), "Work") === "Work").length;
   const workUnread = hasLinkedInboxes
-    ? allRows.filter((row) => row.unread && conversationInbox(prefs, inboxKey(row), "Personal") === "Work").length : 0;
+    ? allRows.filter((row) => row.unread && conversationInbox(prefs, inboxKey(row), "Personal") === "Work").length + linkedWorkUnread : 0;
   const allUnread = allRows.filter((row) => row.unread).length + pins.filter((p) => p.unread).length;
   const pinOrder = useMemo(() => pinnedKeys(prefs), [prefs]);
   const shownRows = useMemo(() => {
@@ -272,7 +282,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   const selected = groupRows.find((g) => g.id === selectedId);
   const selectedPin = pins.find((p) => p.id === selectedId);
   const pinnedSelected = !!selectedPin;
-  const anySelected = !!(selected || selectedDirect || selectedCrew || pinnedSelected || draftTo);
+  const anySelected = !!(linkedOpen || selected || selectedDirect || selectedCrew || pinnedSelected || draftTo);
   const othersReady = groupsFetched
     && (directsQ.isFetched || directsQ.fetchStatus === "idle")
     && (crewsQ.isFetched || crewsQ.fetchStatus === "idle");
@@ -313,6 +323,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
 
   const openChat = (key: string) => {
     setDraftTo(null);
+    setLinkedOpen(null);
     setSelectedId(key);
   };
   const closeChat = () => {
@@ -558,8 +569,12 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
             />
           )}
           {showPinned && !selectMode && pinRows}
+          {!selectMode && linkedRows.map((c) => (
+            <LinkedWorkRow key={`linked:${c.client_id}`} chat={c} selected={linkedOpen === c.client_id}
+              onOpen={() => { setSelectedId(null); setLinkedOpen(c.client_id); }} />
+          ))}
           {shownRows.length === 0 ? (
-            showPinned && !selectMode ? null : (
+            (showPinned || linkedRows.length > 0) && !selectMode ? null : (
               <div className="p-6 text-center text-sm text-muted-foreground">
                 {filtering ? "No chats match."
                   : pinned ? "Chats with other members show up here. Tap the pencil to message someone or start a group."
@@ -601,7 +616,9 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
 
       {/* Thread pane */}
       <section className={cn("flex min-w-0 flex-1 flex-col", anySelected ? "flex" : "hidden md:flex")}>
-        {draftTo ? (
+        {linkedOpen ? (
+          <LinkedWorkThread key={linkedOpen} clientId={linkedOpen} onBack={() => setLinkedOpen(null)} />
+        ) : draftTo ? (
           <NewRequestView
             key={draftTo.user_id}
             to={draftTo}

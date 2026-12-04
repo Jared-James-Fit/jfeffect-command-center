@@ -1,3 +1,5 @@
+import { useWorkoutVideoMusic } from "@/components/community/use-workout-video-music";
+import type { WorkoutSoundtrack } from "@/lib/recap-music";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Play, Volume2, VolumeX } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -20,7 +22,7 @@ import {
   startRefused,
   unmuteBlocked,
 } from "@/lib/video-pool";
-import { clipIsSilent, type SilentProbe } from "@/lib/video-silent";
+import { readVideoSilence } from "@/lib/video-silent";
 import { VideoScrubber } from "@/components/community/video-scrubber";
 import { ActivitySpinner } from "@/components/activity-spinner";
 import { keepPlaying } from "@/lib/video-keep-playing";
@@ -147,6 +149,7 @@ const POSTER_BETWEEN_BARS = {
  * `data-slide-path` says which clip.
  */
 export function InlineVideo({
+  soundtrack = null,
   path,
   poster,
   active = true,
@@ -158,6 +161,7 @@ export function InlineVideo({
   focusY = 0.5,
   warm,
 }: {
+  soundtrack?: WorkoutSoundtrack | null;
   path: string;
   poster: string | null;
   active?: boolean;
@@ -218,7 +222,7 @@ export function InlineVideo({
   // where the decoded clip is (a hold, a swipe away and back, the tap that hands it to the element carry on from here)
   const decodedAt = useRef(0);
   // no sound track (posted with no sound): no speaker, no "Tap for sound"
-  const [silent, setSilent] = useState(false);
+  const [hasNoOriginalAudio, setSilent] = useState(false);
   // a finger held on it (on a post's own screen): paused until it lets go
   const [holdPaused, setHoldPaused] = useState(false);
   const [el, setEl] = useState<HTMLVideoElement | null>(null);
@@ -284,7 +288,7 @@ export function InlineVideo({
     h.appendChild(v);
     setEl(v);
     const readSound = () => {
-      const s = clipIsSilent(v as unknown as SilentProbe);
+      const s = readVideoSilence(v);
       if (s != null) setSilent(s);
     };
     const handlers: [string, () => void][] = [
@@ -371,6 +375,7 @@ export function InlineVideo({
   }, [visible, active]);
 
   const shouldPlay = active && visible && !held && !holdPaused && !scrubbing && !!el && (auto || tapped) && !failed;
+  useWorkoutVideoMusic(el, soundtrack, shouldPlay, sound, playing && !buffering, url);
   const playingWanted = useRef(shouldPlay);
   playingWanted.current = shouldPlay;
   const soundRef = useRef(sound);
@@ -484,9 +489,10 @@ export function InlineVideo({
   // playing decoded right now (muted: its sound comes with the tap that hands it to the element)
   const decodedNow = lowPower && decodedOn && !decodeFailed;
 
-  const soundOn = sound && !blocked && !decodedNow;
+  const silent = hasNoOriginalAudio && !soundtrack;
+  const soundOn = sound && (!blocked || hasNoOriginalAudio) && !decodedNow;
   // the phone is holding its sound back until a tap: say so, plainly (TikTok's "Tap for sound")
-  const askTap = sound && !silent && controls !== "corner" && (refused ? decodedNow : blocked);
+  const askTap = sound && !hasNoOriginalAudio && controls !== "corner" && (refused ? decodedNow : blocked);
   // on a post's screen (controls up top), shown whole: between the bars
   const between = controls === "top" && fit === "contain";
   // shown whole there, a clip a little taller than the room fills its width instead of leaving black down both sides

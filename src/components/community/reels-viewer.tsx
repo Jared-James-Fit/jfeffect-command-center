@@ -1,3 +1,4 @@
+import { crewWorkoutSoundtrack, useWorkoutVideoMusic } from "@/components/community/use-workout-video-music";
 import { previewText } from "@/lib/caption-preview";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, Heart, MessageCircle, Play, Volume2, VolumeX } from "lucide-react";
@@ -7,7 +8,7 @@ import { ActivitySpinner } from "@/components/activity-spinner";
 import { StoryAvatar } from "@/components/community/story-ring";
 import { ReactionBurst, useBurst } from "@/components/community/reaction-button";
 import { useHoldToPause, useSoundFlash } from "@/components/community/clip-gestures";
-import { holdFeedVideos } from "@/components/community/inline-video";
+import { holdFeedVideos, setFeedSound, useFeedSound } from "@/components/community/inline-video";
 import { VideoScrubber } from "@/components/community/video-scrubber";
 import { inClipScrubBand } from "@/lib/video-scrub";
 import {
@@ -116,11 +117,11 @@ function Reels({
     items.findIndex((it) => it.key === activeKey),
   );
   const scroller = useRef<HTMLDivElement | null>(null);
-  // Reels play with sound (the tap that opened them allowed it); muted only when the phone says no
-  const [sound, setSound] = useState(true);
+  // Keep the Crew speaker preference when moving into and out of Reels.
+  const sound = useFeedSound();
 
   // the feed's own clips hold still underneath
-  useEffect(() => holdFeedVideos(), []);
+  useLayoutEffect(() => holdFeedVideos(), []);
 
   // open on the clip that was tapped, and stay on it if clips are added above it; a
   // refetch that moves nothing never touches the scroll (it would stop a swipe)
@@ -186,7 +187,7 @@ function Reels({
               loaded={reelLoaded(i, active)}
               slot={reelSlot(i)}
               sound={sound}
-              setSound={setSound}
+              setSound={setFeedSound}
               viewerIsStaff={viewerIsStaff}
               onOpenComments={onOpenComments}
               onOpenAuthor={(a) => {
@@ -257,6 +258,7 @@ function ReelPage({
   const [failed, setFailed] = useState(false);
   // the phone won't start it by itself, even muted (Low Power Mode): a play button until a tap
   const [needsTap, setNeedsTap] = useState(false);
+  const [soundBlocked, setSoundBlocked] = useState(false);
   // held down (Reels'): paused until the finger lets go
   const [paused, setPaused] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -292,6 +294,7 @@ function ReelPage({
           setShown(true);
           setWaiting(false);
           setNeedsTap(false);
+          if (!v.muted) setSoundBlocked(false);
         },
       ],
       ["pause", () => setPlaying(false)],
@@ -328,36 +331,35 @@ function ReelPage({
     if (active) return;
     setPaused(false);
     setNeedsTap(false);
+    setSoundBlocked(false);
     setExpanded(false);
     const v = vid.current;
     if (v && v.currentTime > 0) v.currentTime = 0;
   }, [active]);
 
   const shouldPlay = active && !!attached && !!url && !paused && !scrubbing && !failed;
+  useWorkoutVideoMusic(attached, crewWorkoutSoundtrack(post), shouldPlay, sound, playing && !waiting, url);
   const wanted = useRef(shouldPlay);
   wanted.current = shouldPlay;
   const soundNow = useRef(sound);
   soundNow.current = sound;
-  const setSoundRef = useRef(setSound);
-  setSoundRef.current = setSound;
   const playNow = useCallback((v: HTMLVideoElement) => {
     v.muted = !soundNow.current;
     const p = v.play() as Promise<void> | undefined;
     p?.catch?.((e: unknown) => {
       const notAllowed = (e as { name?: string } | null)?.name === "NotAllowedError";
       // refused even muted: the phone starts nothing by itself (Low Power Mode) until a tap
+      if (!wanted.current || !notAllowed) return;
       if (v.muted) {
-        if (notAllowed) {
-          setNeedsTap(true);
-          noteAutoplayRefused();
-        }
+        setNeedsTap(true);
+        noteAutoplayRefused();
         return;
       }
       // sound without a tap first: the phone said no, so it plays muted (the speaker turns it on)
-      setSoundRef.current(false);
+      setSoundBlocked(true);
       v.muted = true;
       void (v.play() as Promise<void> | undefined)?.catch?.((e2: unknown) => {
-        if ((e2 as { name?: string } | null)?.name === "NotAllowedError") {
+        if (wanted.current && (e2 as { name?: string } | null)?.name === "NotAllowedError") {
           setNeedsTap(true);
           noteAutoplayRefused();
         }
@@ -437,7 +439,8 @@ function ReelPage({
   };
 
   const toggleSound = (): boolean => {
-    const next = !sound;
+    const next = !sound || soundBlocked;
+    setSoundBlocked(false);
     if (next) {
       // inside the tap (which also lets every pooled clip make sound, video-pool.ts)
       const v = vid.current;
@@ -612,12 +615,12 @@ function ReelPage({
           <MessageCircle className="h-7 w-7 -scale-x-100" />
         </ReelButton>
         <ReelButton
-          label={sound ? "Mute" : "Turn sound on"}
-          pressed={sound}
+          label={sound && !soundBlocked ? "Mute" : "Turn sound on"}
+          pressed={sound && !soundBlocked}
           onClick={toggleSound}
           data-reel-sound
         >
-          {sound ? <Volume2 className="h-6 w-6" /> : <VolumeX className="h-6 w-6" />}
+          {sound && !soundBlocked ? <Volume2 className="h-6 w-6" /> : <VolumeX className="h-6 w-6" />}
         </ReelButton>
       </div>
 

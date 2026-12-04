@@ -303,7 +303,8 @@ describe("other sounds come first", () => {
 
   it("the Monthly Recap's music holds it while it plays", () => {
     const recap = read("src/lib/recap-music.ts");
-    expect(recap).toContain("releaseHold ??= holdBackgroundMusic();");
+    expect(recap).toContain("claimForegroundSoundtrack(priority, pause)");
+    expect(read("src/lib/audio-session.ts")).toContain("const releaseBackground = holdBackgroundMusic();");
     expect(recap).toContain("releaseHold?.();");
   });
 });

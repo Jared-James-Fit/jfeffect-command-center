@@ -28,3 +28,21 @@ export function clipIsSilent(v: SilentProbe): boolean | null {
   }
   return null;
 }
+
+const videoSound = new WeakMap<HTMLVideoElement, { source: string; silent: boolean }>();
+
+/** Keep a result through pauses, mute and loops, scoped to the pooled element's source. */
+export function readVideoSilence(video: HTMLVideoElement): boolean | null {
+  const source = video.currentSrc;
+  if (!source || video.readyState < 1) {
+    videoSound.delete(video);
+    return null;
+  }
+  const probe = clipIsSilent(video);
+  const saved = videoSound.get(video);
+  if (probe !== null) {
+    videoSound.set(video, { source, silent: probe });
+    return probe;
+  }
+  return saved?.source === source ? saved.silent : null;
+}

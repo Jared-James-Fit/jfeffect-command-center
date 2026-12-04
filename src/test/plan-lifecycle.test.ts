@@ -743,10 +743,15 @@ describe("Admin scheduling through the existing Stripe subscription", () => {
   }
 
   it("stops the next renewal and moves to free only once Stripe ends the term", async () => {
-    const { db, sub, base } = setup();
+    const { db, sub } = setup();
+    const base = Date.parse("2026-12-09T05:30:00Z") / 1000;
+    sub.items.data[0].current_period_end = base;
+    const state = await S.loadPlanState(db, "c-dev");
+    expect(await P.previewScheduledPlan(db, state, cancel)).toMatchObject({ startDate: "2026-12-09" });
     const { status, changeId } = await book(db, cancel);
     expect(status).toBe("scheduled");
     expect(sub.cancel_at).toBe(base);
+    expect(db.rows("messages")[0].body).toContain("Dec 9, 2026");
     expect(active(db)?.package_id).toBe("p-comp");
     expect(client(db).service_tier).toBe("coaching");
     await S.onPlanSubscriptionUpdated(db, sub, "test");
@@ -821,12 +826,13 @@ describe("Admin scheduling through the existing Stripe subscription", () => {
     stripe.prices.price_plus.product = "prod_stripe_plus";
     sub.default_payment_method = "pm_current";
     const { changeId } = await book(db, { ...upgrade, priceCents: 21900, startDate: "2026-12-01", billDate: "2026-12-14" });
+    await P.openPlanAuthorization(db, change(db, changeId), origin);
     const row = change(db, changeId);
     expect(await P.savedPlanCard(row)).toEqual({ id: "pm_current", label: "VISA •••• 4242" });
     await expect(P.authorizeSavedPlanCard(db, row, "VISA •••• 0000")).rejects.toThrow(/card on file changed/);
     await P.authorizeSavedPlanCard(db, row, "VISA •••• 4242");
     expect(change(db, changeId).consent_text).toContain("$219");
-    expect(Object.keys(stripe.sessions)).toHaveLength(0);
+    expect(Object.values(stripe.sessions).map((session) => session.status)).toEqual(["expired"]);
     const phase = stripe.schedules[sub.schedule].phases[1];
     expect(phase.trial_end).toBe(Date.parse("2026-12-14T14:00:00Z") / 1000);
     expect(Object.keys(stripe.invoices)).toHaveLength(0);

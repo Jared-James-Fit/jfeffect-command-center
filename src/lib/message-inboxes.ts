@@ -3,6 +3,8 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import type { ChatPrefPatch, ChatPrefs } from "@/lib/chat-prefs";
 
+export const OWNER_PERSONAL_LOGIN = "3d502a48-303a-48cd-97d6-fad7ca5cc7e3";
+
 export const MESSAGE_INBOXES = ["Work", "Personal"] as const;
 export type MessageInbox = typeof MESSAGE_INBOXES[number];
 

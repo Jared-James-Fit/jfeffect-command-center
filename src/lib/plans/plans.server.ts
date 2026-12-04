@@ -16,6 +16,7 @@
  * Every function here takes the service-role client; callers check who's asking.
  */
 import { stripeFetch, formEncode, getStripeKeyForMode, detectStripeKeyMode, type StripeMode } from "@/lib/stripe.server";
+import { businessTimeZoneAt } from "@/lib/billing-schedule";
 import { reconcileScheduledPlan, undoScheduledPlan } from "./scheduled-plan.server";
 import { compareVersions as compareVersion } from "@/lib/coaching-agreement/version";
 import {
@@ -1654,7 +1655,7 @@ function fmtDay(iso: string | null | undefined): string | null {
   if (!iso) return null;
   const d = new Date(iso.length === 10 ? `${iso}T12:00:00Z` : iso);
   if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleDateString("en-CA", { month: "short", day: "numeric", year: "numeric", timeZone: "America/Winnipeg" });
+  return d.toLocaleDateString("en-CA", { month: "short", day: "numeric", year: "numeric", timeZone: businessTimeZoneAt(d) });
 }
 
 /** What the client is told (push + email) and what the admin is told, for one change. */
