@@ -177,7 +177,7 @@ async function weeklyCheckinPush(admin: SupabaseClient, client: { id: string; us
     body: hook,
     url: `/portal/messages?msg=${card.request_message_id}`,
     tag: `coach-week:${due.id}`,
-    data: { kind: "weekly_checkin" },
+    data: { kind: "weekly_checkin", occurrenceId: due.id },
   }, {
     category: "check_ins", eventKey: `coach-week:${due.id}:${deadline ? "deadline" : "available"}`, priority: "normal",
   });

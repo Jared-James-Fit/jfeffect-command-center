@@ -157,79 +157,91 @@ async function createRequest(
     note?: string | null;
   },
 ) {
-  if (input.occurrenceId) {
-    const { data: existing } = await sb
-      .from("messenger_checkins")
-      .select("id,request_message_id,status")
-      .eq("occurrence_id", input.occurrenceId)
-      .maybeSingle();
-    if (existing) return existing;
+  async function readOccurrenceCard() {
+    const { data, error } = await sb.from("messenger_checkins")
+      .select("id,request_message_id,status").eq("client_id", input.clientId)
+      .eq("occurrence_id", input.occurrenceId).maybeSingle();
+    if (error) throw new Error(error.message);
+    return data;
   }
 
-  const { data: checkin, error: insErr } = await sb
-    .from("messenger_checkins")
-    .insert({
+  let checkin = input.occurrenceId ? await readOccurrenceCard() : null;
+  const recovering = !!checkin;
+  if (!checkin) {
+    const { data, error } = await sb.from("messenger_checkins").insert({
       client_id: input.clientId,
       occurrence_id: input.occurrenceId ?? null,
       task_type: input.taskType,
       status: "pending",
       ai_status: "pending",
-    })
-    .select("id,status")
-    .single();
-  if (insErr) {
-    if (input.occurrenceId && /duplicate|unique/i.test(insErr.message ?? "")) {
-      const { data: existing } = await sb
-        .from("messenger_checkins")
-        .select("id,request_message_id,status")
-        .eq("occurrence_id", input.occurrenceId)
-        .maybeSingle();
-      if (existing) return existing;
-    }
-    throw new Error(insErr.message);
+    }).select("id,request_message_id,status").single();
+    if (error && (!input.occurrenceId || error.code !== "23505")) throw new Error(error.message);
+    checkin = data ?? await readOccurrenceCard();
   }
+  if (!checkin) throw new Error("Could not open the weekly check-in request.");
+  if (checkin.request_message_id || checkin.status !== "pending") return checkin;
 
   const senderId = input.senderId ?? (await automationSenderId(sb, input.clientId));
   const meta = TASK_META[input.taskType];
   const requestBody = input.note?.trim()
     ? `${meta.body}\n\n${input.note.trim()}`
     : meta.body;
-  const { data: message, error: msgErr } = await sb
-    .from("messages")
-    .insert({
-      client_id: input.clientId,
-      sender_id: senderId,
-      sender_role: "admin",
-      body: requestBody,
-      attachments: [
-        {
-          type: "file",
-          url: "",
-          kind: "checkin_request",
-          checkin_submission_id: checkin.id,
-          checkin_occurrence_id: input.occurrenceId ?? null,
-          checkin_task_type: input.taskType,
-          request_title: meta.title,
-        },
-      ],
-      message_type: "Check-In",
-      is_internal_note: false,
-      delivery_status: "sent",
-      is_automated: !!input.occurrenceId && !input.senderId,
-      sent_at: new Date().toISOString(),
-      read_by_admin_at: new Date().toISOString(),
-    })
-    .select("id")
-    .single();
-  if (msgErr) {
-    await sb.from("messenger_checkins").delete().eq("id", checkin.id);
-    throw new Error(msgErr.message);
-  }
+  const attachment = { kind: "checkin_request", checkin_submission_id: checkin.id };
+  const now = new Date().toISOString();
+  const fields = {
+    client_id: input.clientId,
+    sender_id: senderId,
+    sender_role: "admin",
+    body: requestBody,
+    attachments: [{
+      ...attachment,
+      type: "file",
+      url: "",
+      checkin_occurrence_id: input.occurrenceId ?? null,
+      checkin_task_type: input.taskType,
+      request_title: meta.title,
+    }],
+    message_type: "Check-In",
+    is_internal_note: false,
+    delivery_status: "sent",
+    is_automated: !!input.occurrenceId && !input.senderId,
+    sent_at: now,
+    read_by_admin_at: now,
+  };
 
-  await sb
-    .from("messenger_checkins")
-    .update({ request_message_id: message.id, updated_at: new Date().toISOString() })
-    .eq("id", checkin.id);
+  let message: { id: string } | null = null;
+  if (recovering) {
+    const { data, error } = await sb.from("messages").select("id").eq("client_id", input.clientId)
+      .contains("attachments", [attachment]).eq("delivery_status", "sent").limit(1).maybeSingle();
+    if (error) throw new Error(error.message);
+    message = data;
+  }
+  if (!message && input.occurrenceId) {
+    // The occurrence's unique check-in and stable message ID make recovery
+    // safe even if two surfaces see the same unlinked request.
+    const { error } = await sb.from("messages").upsert(
+      { ...fields, id: input.occurrenceId }, { onConflict: "id", ignoreDuplicates: true },
+    );
+    if (error) throw new Error(error.message);
+    const { data, error: confirmError } = await sb.from("messages").select("id")
+      .eq("id", input.occurrenceId).eq("client_id", input.clientId)
+      .contains("attachments", [attachment]).eq("delivery_status", "sent").maybeSingle();
+    if (confirmError) throw new Error(confirmError.message);
+    message = data;
+  } else if (!message) {
+    const { data, error } = await sb.from("messages").insert(fields).select("id").single();
+    if (error) {
+      await sb.from("messenger_checkins").delete().eq("id", checkin.id);
+      throw new Error(error.message);
+    }
+    message = data;
+  }
+  if (!message) throw new Error("Could not confirm the Messenger request.");
+
+  const { error: linkError } = await sb.from("messenger_checkins").update({
+    request_message_id: message.id, updated_at: now,
+  }).eq("id", checkin.id).is("request_message_id", null);
+  if (linkError) throw new Error(linkError.message);
 
   return { ...checkin, request_message_id: message.id };
 }
@@ -292,10 +304,10 @@ export const ensureDueMessengerCheckins = createServerFn({ method: "POST" })
 
       const { data: existing } = await sb
         .from("messenger_checkins")
-        .select("id")
+        .select("id,status,request_message_id")
         .eq("occurrence_id", occ.id)
         .maybeSingle();
-      if (existing) continue;
+      if (existing?.request_message_id || (existing && existing.status !== "pending")) continue;
 
       const { data: prior } = await sb
         .from("messenger_checkins")
@@ -303,6 +315,7 @@ export const ensureDueMessengerCheckins = createServerFn({ method: "POST" })
         .eq("client_id", clientId)
         .eq("task_type", taskType)
         .neq("status", "superseded")
+        .not("request_message_id", "is", null)
         .gte("created_at", new Date(Date.now() - 40 * 86_400_000).toISOString());
       const priorDates = (prior ?? []).map((p: any) =>
         localDateOf(p.created_at, occ.client_tz || "UTC"),
