@@ -50,7 +50,7 @@ export function HandlingDirectory({ search = "", rows, filter, onFilter, renderC
         <Trophy className="h-4 w-4 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1">
           <span className="text-[14.5px] font-medium">Competition handling</span>
-          <span className="block truncate text-[12.5px] text-muted-foreground">{summary || "Nothing active"}</span>
+          <span className="block truncate text-[12.5px] text-muted-foreground">{summary || (counts.active ? `${counts.active} active` : "Nothing active")}</span>
         </span>
         <ChevronDown className={cn("h-4 w-4 text-muted-foreground transition-transform", expanded && "rotate-180")} />
       </button>

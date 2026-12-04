@@ -9,6 +9,7 @@ import {
   type OrganizationSettings,
 } from "./client-service-organization";
 import { organizationEvents, type SettingsEvent } from "./client-service-settings.server";
+import { handlingMeetFromCompetitions, type UpcomingHandlingMeet } from "./clients-directory-services";
 import type { HandlingStatus } from "@/lib/competition/handling";
 
 type Db = any;
@@ -29,7 +30,7 @@ export const ORGANIZATION_CLIENT_COLUMNS =
   "id, full_name, email, profile_picture_url, service_tier, status, archived, payment_status, timezone, user_id, coaching_type, coaching_package, billing_source, start_date, package_tracking_enabled, sessions_purchased, sessions_used, assigned_coach_id, account_status, created_at, updated_at, last_active_at, last_signed_in_at";
 
 export type HandlingDirectoryItem = {
-  status: HandlingStatus;
+  status: HandlingStatus | null;
   meet: string | null;
   date: string | null;
   active: boolean;
@@ -50,6 +51,7 @@ export type DirectoryServiceClassification = ReturnType<typeof classifyServices>
   client: OrganizationClient;
   label: string;
   assignments: HandlingDirectoryItem[];
+  handlingMeet?: HandlingDirectoryItem;
   revision: string | null;
   billing: Entitlements["billing"];
 };
@@ -73,6 +75,24 @@ async function batch<T>(ids: string[], make: (ids: string[]) => any, order = "id
     rows.push(...(await readOrganizationRows<T>(() => make(part), order)));
   }
   return rows;
+}
+
+function ifLegacyOrganizationTableMissing(error: { code?: string }) {
+  if (["42P01", "PGRST205"].includes(error?.code ?? "")) return [];
+  throw error;
+}
+
+/** Candidate IDs only. The latest override and effective service still decide placement. */
+export async function handlingOverrideClientIds(db: Db) {
+  const included = { overrides: { handling: true } };
+  const [events, legacy] = await Promise.all([
+    readOrganizationRows<{ client_id: string }>(() => organizationEvents(db)
+      .select("client_id").contains("details", { settings: included })),
+    readOrganizationRows<{ client_id: string }>(() => db.from("client_service_organization")
+      .select("client_id").contains("settings", included), "client_id")
+      .catch(ifLegacyOrganizationTableMissing),
+  ]);
+  return new Set([...events, ...legacy].map((r) => r.client_id));
 }
 
 function group<T>(rows: T[], key: (r: T) => string | null) {
@@ -182,11 +202,7 @@ export async function loadServiceOrganizations(
       (p) =>
         db.from("client_service_organization").select("client_id, settings").in("client_id", p),
       "client_id",
-    ).catch((error) => {
-      // Keep any overrides from deployments where the earlier migration was installed.
-      if (["42P01", "PGRST205"].includes(error?.code)) return [];
-      throw error;
-    }),
+    ).catch(ifLegacyOrganizationTableMissing),
     batch<Scoped<{ status: string; exempt_kind: string | null }>>(
       clientIds.filter((id) => !agreementByClient.has(id)),
       (p) =>
@@ -259,7 +275,7 @@ export async function loadServiceOrganizations(
       a.client_id,
       a.exempt_kind === "offline_signed" ? "offline_signed" : a.status,
     );
-  return new Map(
+  const records = new Map<string, DirectoryServiceClassification>(
     allClients.map((client) => {
       const today = winnipegToday(client.timezone ?? undefined);
       const rows = handlingByClient.get(client.id) ?? [];
@@ -331,4 +347,23 @@ export async function loadServiceOrganizations(
       ];
     }),
   );
+  const needsMeet = [...records.values()].filter((r) =>
+    r.organization.services.includes("handling") &&
+    !r.assignments.some((h) => h.active && h.meet && h.date));
+  if (needsMeet.length) {
+    const meets = await batch<Scoped<UpcomingHandlingMeet>>(needsMeet.map((r) => r.client.id), (p) =>
+      db.from("competitions")
+        .select("id, client_id, name, meet_date, is_primary, prep:pl_preps!competitions_prep_id_fkey(status, archived, start_date, end_date)")
+        .in("client_id", p)
+        .eq("status", "upcoming")
+        .eq("internal_test", false)
+        .order("meet_date"));
+    const byAthlete = byClient(meets);
+    for (const r of needsMeet) {
+      r.handlingMeet = handlingMeetFromCompetitions(
+        byAthlete.get(r.client.id) ?? [], winnipegToday(r.client.timezone ?? undefined),
+      );
+    }
+  }
+  return records;
 }

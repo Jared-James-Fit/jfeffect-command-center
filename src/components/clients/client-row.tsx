@@ -172,10 +172,11 @@ function IconTip({ label, children }: { label: string; children: ReactElement })
  * read-only, never leaving the page) and ⋯ (every other action, grouped).
  */
 export function ClientRow({
-  r, showCoach = false, onQuickView, onQuickViewIntent, starred = false, onToggleStar, memberAccount,
+  r, showCoach = false, showHandlingSetup = false, onQuickView, onQuickViewIntent, starred = false, onToggleStar, memberAccount,
 }: {
   r: DirectoryRow;
   showCoach?: boolean;
+  showHandlingSetup?: boolean;
   /** Opens the workout quick view on this client; without it the dumbbell opens client view on today's workout. */
   onQuickView?: (r: DirectoryRow) => void;
   /** A pointer or focus on the dumbbell: load the drawer's code ahead of the tap. */
@@ -231,6 +232,7 @@ export function ClientRow({
               aria-label={`Manage Services for ${who}. ${meta}`} aria-haspopup="dialog" onClick={() => setServicesOpen(true)}
               data-row-meta data-member-meta={memberAccount ? "" : undefined}>{meta}</button>
           ) : <div className="truncate text-xs text-muted-foreground" data-row-meta data-member-meta={memberAccount ? "" : undefined}>{meta}</div>)}
+          {showHandlingSetup && <span className="block text-[11px] text-muted-foreground">Handling setup required</span>}
         </div>
         {onToggleStar ? (
           <button
