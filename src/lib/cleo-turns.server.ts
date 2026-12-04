@@ -556,6 +556,20 @@ export async function runTurn(messageId: string, token: string): Promise<{ ok: b
     return { ok: false, status: "failed", reason: "no question" };
   }
 
+  let linkedCompetitionFiles = false;
+  if (!cleo.viewOnly && chat.client_id && questionRow.attachments?.length) {
+    const { assertStaffReachesClient } = await import("@/lib/staff-client-access.server");
+    const { importCompetitionChatFiles } = await import("@/lib/competition/cleo-attachment-intake.server");
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    linkedCompetitionFiles = await assertStaffReachesClient(own, userId, chat.client_id)
+      .then(() => importCompetitionChatFiles(supabaseAdmin, userId, chat.client_id, undefined, questionRow.id))
+      .then(files => files.length > 0)
+      .catch(error => {
+        console.warn("[cleo] competition attachment intake couldn't run", error instanceof Error ? error.message : "Unknown error");
+        return false;
+      });
+  }
+
   // Internal staff queries are independent of permission to send personal
   // data outside JF Effect. If external processing is unavailable, reuse the
   // existing authorized read tools instead of failing the whole conversation.
@@ -591,7 +605,10 @@ export async function runTurn(messageId: string, token: string): Promise<{ ok: b
           clientId: chat.client_id, coach: cleo.coach, question: questionRow.content,
           attachments: hasAttachments, intent,
         });
-        await own.from("summer_messages").update({ content: reply.text, choices: reply.choices ?? null, status: "done", progress: null, error: null }).eq("id", messageId).eq("status", "running");
+        const content = linkedCompetitionFiles && !consent.ok
+          ? `${reply.text}\n\nI linked the attachment to this competition. Document analysis is waiting for the athlete’s AI permission.`
+          : reply.text;
+        await own.from("summer_messages").update({ content, choices: reply.choices ?? null, status: "done", progress: null, error: null }).eq("id", messageId).eq("status", "running");
         return { ok: true, status: "done" };
       } catch {
         await fail("I couldn't access this client's records with your current staff permissions. Check the client profile or try again.");
@@ -626,14 +643,6 @@ export async function runTurn(messageId: string, token: string): Promise<{ ok: b
 
   const staff = !cleo.viewOnly;
   try {
-    if (staff && chat.client_id && questionRow.attachments?.length) {
-      const { assertStaffReachesClient } = await import("@/lib/staff-client-access.server");
-      const { importCompetitionChatFiles } = await import("@/lib/competition/cleo-attachment-intake.server");
-      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-      await assertStaffReachesClient(own, userId, chat.client_id)
-        .then(() => importCompetitionChatFiles(supabaseAdmin, userId, chat.client_id, undefined, questionRow.id))
-        .catch(error => console.warn("[cleo] competition attachment intake couldn't run", error instanceof Error ? error.message : "Unknown error"));
-    }
     const mem = await loadMemory(own, cleo.db, userId, chat as ChatRow, questionRow, turn.section ?? null, staff);
     const [{ cleoAnswer }, { tool }, { z }] = await Promise.all([import("@/lib/summer.server"), import("ai"), import("zod")]);
     const tools = { past_conversations: pastConversationsTool(own, userId, chat as ChatRow, tool, z) };
