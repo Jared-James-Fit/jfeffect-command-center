@@ -52,8 +52,8 @@ function LinkedAttachment({ att, messageId, clientId }: { att: MessageAttachment
   }, [att.url, mediaUrl]);
   const recover = () => { if (att.url !== mediaUrl) { setMediaUrl(att.url); issued.current = Date.now(); } };
   if (att.kind === "workout_note") return <WorkoutNoteCard att={att as unknown as WorkoutNoteCardAttachment} messageId={messageId} role="admin" clientId={clientId} snapshotOnly />;
-  if (att.kind === "cardio_plan") return <CardioPlanChatCard att={att as unknown as CardioMessageAttachment} staff clientId={clientId} />;
-  if (att.kind === "nutrition_plan") return <NutritionPlanChatCard att={att as unknown as PlanMessageAttachment} staff clientId={clientId} />;
+  if (att.kind === "cardio_plan") return <CardioPlanChatCard att={att as unknown as CardioMessageAttachment} staff clientId={clientId} snapshotOnly />;
+  if (att.kind === "nutrition_plan") return <NutritionPlanChatCard att={att as unknown as PlanMessageAttachment} staff clientId={clientId} snapshotOnly />;
   if (mediaUrl && att.type === "image") return <a href={mediaUrl} target="_blank" rel="noreferrer" className="block max-w-full"><img src={mediaUrl} onError={recover} alt={att.name || "Shared image"} loading="lazy" className="h-auto max-h-80 w-auto max-w-full rounded-xl object-contain" /></a>;
   if (mediaUrl && att.type === "video") return <video src={mediaUrl} onError={recover} controls playsInline preload="metadata" className="max-h-80 w-full max-w-full rounded-xl bg-black" />;
   if (mediaUrl && att.type === "audio") return <audio src={mediaUrl} onError={recover} controls preload="none" className="w-full max-w-full" />;
