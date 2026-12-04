@@ -193,3 +193,17 @@ export const setLinkedWorkReaction = createServerFn({ method: "POST" })
     }
     return { ok: true };
   });
+
+export const markLinkedWorkUnread = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d) => z.object({ clientId: z.string().uuid() }).parse(d))
+  .handler(async ({ data, context }) => {
+    const staff = await linkedStaffFor(context as any);
+    const db = await admin();
+    const c = await assertWorkChat(db, data.clientId);
+    const { error } = await db.from("conversation_staff_reads").upsert(
+      { client_id: c.id, user_id: staff, manual_unread: true, updated_at: new Date().toISOString() },
+      { onConflict: "client_id,user_id" });
+    if (error) throw new Error("Could not mark unread");
+    return { ok: true };
+  });
