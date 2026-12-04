@@ -123,6 +123,7 @@ describe("offline gameplan PDF", () => {
       expect(pdf.getPage(0).getHeight()).toBeCloseTo(short ? 841.89 : 792);
       const form = pdf.getForm();
       expect(form.getCheckBox("checklist_registration").isChecked()).toBe(true);
+      expect(form.getTextField("actual_squat_1").getMaxLength()).toBe(22);
       form.getCheckBox("warmup_squat_1").check();
       form.getTextField("adjustments_and_notes").setText("Move the final warm-up two minutes earlier.");
       const reopened = (await PDFDocument.load(await pdf.save())).getForm();

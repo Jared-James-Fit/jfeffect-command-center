@@ -54,17 +54,25 @@ export async function captureAttemptStrategy(sb: Db, competitionId: string, acto
   return { versionId: version.id, version: version.version, federation: comp.federation, rules: readRules(comp.rules, comp.federation), attempts, details, essentials };
 }
 
+export type CompetitionFormRow = {
+  id: string; title: string; sentAt: string | null; submissionId: string | null;
+  status: string; submittedAt: string | null; reviewedAt: string | null; allowUpdates: boolean;
+  messageId: string | null; settings: Record<string, boolean>; formType: string | null; canOpen: boolean;
+};
+
 export async function readAssignedCompetitionForms(sb: Db, competitionId: string, clientId: string) {
-  const [assigned, submitted] = await Promise.all([
+  const [assigned, submitted, messages] = await Promise.all([
     sb.from("nf_assignments").select("form_id,settings,last_sent_at,form:nf_forms(title,kind,allow_updates,archived,settings,form_type)")
       .eq("client_id", clientId)
       .or(`settings->>competition_id.eq.${competitionId},settings->prep_competitions->${competitionId}.not.is.null`),
     sb.from("nf_submissions").select("id,form_id,status,created_at,submitted_at,reviewed_at,answers_updated_at,form:nf_forms(title,kind,allow_updates,archived,settings,form_type)")
       .eq("client_id", clientId).eq("competition_id", competitionId),
+    sb.from("messages").select("id,created_at,attachments").eq("client_id", clientId)
+      .eq("is_internal_note", false).contains("attachments", JSON.stringify([{ kind: "form_request", competition_id: competitionId }]))
+      .order("created_at", { ascending: true }).order("id", { ascending: true }),
   ]);
-  if (assigned.error || submitted.error) throw new Error(assigned.error?.message || submitted.error?.message);
-  const result = new Map<string, { id: string; title: string; sentAt: string | null; submissionId: string | null;
-    status: string; submittedAt: string | null; reviewedAt: string | null; allowUpdates: boolean; messageId: string | null; settings: Record<string, boolean>; formType: string | null }>();
+  if (assigned.error || submitted.error || messages.error) throw new Error(assigned.error?.message || submitted.error?.message || messages.error?.message);
+  const result = new Map<string, CompetitionFormRow>();
   const connectionFlags = (raw: unknown): Record<string, boolean> =>
     Object.fromEntries(Object.entries(raw ?? {}).filter(([key, value]) => ["lift_request", "competition_cue_profile", "final_meet_prep", "system_setup", "attempt_confirmation"].includes(key) && typeof value === "boolean")) as Record<string, boolean>;
   for (const row of assigned.data ?? []) {
@@ -73,7 +81,7 @@ export async function readAssignedCompetitionForms(sb: Db, competitionId: string
     result.set(row.form_id, { id: row.form_id, title: row.form.title,
       sentAt: context?.sent_at ?? (row.settings?.competition_id === competitionId ? row.last_sent_at : null),
       submissionId: null, status: "awaiting", submittedAt: null, reviewedAt: null, allowUpdates: !!row.form.allow_updates,
-      messageId: context?.message_id ?? null, settings: connectionFlags(row.form.settings), formType: row.form.form_type });
+      messageId: context?.message_id ?? null, settings: connectionFlags(row.form.settings), formType: row.form.form_type, canOpen: true });
   }
   for (const row of submitted.data ?? []) {
     if (!row.form) continue;
@@ -81,19 +89,31 @@ export async function readAssignedCompetitionForms(sb: Db, competitionId: string
       && (!row.answers_updated_at || row.answers_updated_at <= (row.reviewed_at ?? row.submitted_at)) ? "reviewed" : "needs_review";
     result.set(row.form_id, { id: row.form_id, title: row.form.title, sentAt: result.get(row.form_id)?.sentAt ?? null,
       submissionId: row.id, status, submittedAt: row.submitted_at, reviewedAt: row.reviewed_at, allowUpdates: !!row.form.allow_updates,
-      messageId: result.get(row.form_id)?.messageId ?? null, settings: connectionFlags(row.form.settings), formType: row.form.form_type });
+      messageId: result.get(row.form_id)?.messageId ?? null, settings: connectionFlags(row.form.settings), formType: row.form.form_type, canOpen: true });
   }
-  if ([...result.values()].some(row => !row.messageId)) {
-    const { data: messages } = await sb.from("messages").select("id,created_at,attachments").eq("client_id", clientId)
-      .eq("is_internal_note", false).contains("attachments", JSON.stringify([{ kind: "form_request", competition_id: competitionId }]))
-      .order("created_at", { ascending: true }).limit(60);
-    for (const message of messages ?? []) for (const attachment of message.attachments ?? []) {
-      if (attachment.kind !== "form_request" || attachment.competition_id !== competitionId) continue;
-      const form = result.get(attachment.form_id);
-      if (form && !form.messageId) {
-        form.messageId = message.id;
-        form.sentAt ||= message.created_at;
-      }
+  const requests = new Map<string, { id: string; created_at: string }>();
+  for (const message of messages.data ?? []) for (const attachment of Array.isArray(message.attachments) ? message.attachments : []) {
+    if (attachment?.kind !== "form_request" || attachment.competition_id !== competitionId ||
+      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(attachment.form_id)) continue;
+    if (!requests.has(attachment.form_id)) requests.set(attachment.form_id, message);
+  }
+  for (const [id, message] of requests) {
+    const form = result.get(id);
+    if (form && !form.messageId) {
+      form.messageId = message.id;
+      form.sentAt ||= message.created_at;
+    }
+  }
+  const missing = [...requests.keys()].filter(id => !result.has(id));
+  if (missing.length) {
+    const { data: templates, error } = await sb.from("nf_forms").select("id,title,settings,form_type").in("id", missing);
+    if (error) throw new Error(error.message);
+    for (const template of templates ?? []) {
+      const message = requests.get(template.id)!;
+      // The original card proves delivery. Opening or updating a scoped response still needs a real assignment.
+      result.set(template.id, { id: template.id, title: template.title, sentAt: message.created_at, messageId: message.id,
+        status: "awaiting", submissionId: null, submittedAt: null, reviewedAt: null, allowUpdates: false,
+        settings: connectionFlags(template.settings), formType: template.form_type, canOpen: false });
     }
   }
   return [...result.values()];

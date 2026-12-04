@@ -5,7 +5,7 @@
  * is it, what's next and when, which lift is on, which attempts are coming,
  * which warm-up is next (weight and reps), the rack heights, and what changed.
  */
-import type { Timeline, TimelineEntry } from "./event-timeline";
+import type { StoredSchedule, Timeline, TimelineEntry } from "./event-timeline";
 import { rackText, type GameplanDoc } from "./gameplan";
 import type { Lift } from "./types";
 
@@ -22,6 +22,10 @@ export const STAGE_WORD: Record<MeetStage, string> = {
 };
 
 export type LoggedAttempt = { lift: Lift; attempt: number; kg: number | null; result: "good" | "no_lift" | "pending" };
+
+export function isMeetExecutionLive(schedule: StoredSchedule, hasAttempts: boolean, today: string, meetDate: string) {
+  return !!schedule.liveStartedAt || (hasAttempts || !!schedule.progress?.length) && today >= meetDate;
+}
 
 export type MeetDayView = {
   stage: MeetStage;

@@ -698,7 +698,6 @@ export const getMyMeetFn = createServerFn({ method: "POST" })
       const fresh = bw && ["kg", "lb"].includes(bw.weight_unit) && bw.logged_date >= new Date(Date.parse(prep.today) - 14 * 86400000).toISOString().slice(0, 10);
       info = prefillMeetInfo(info, { unit: me.intake_lift_unit ?? me.preferred_weight_unit, phone: me.phone, emergencyName: me.emergency_contact_name, emergencyPhone: me.emergency_contact_phone, bests, recent, bodyweightKg: fresh ? toKg(Number(bw.weight_value), bw.weight_unit) : undefined, bodyweightOn: fresh ? bw.logged_date : undefined });
     }
-    const { athleteGameplan } = await import("./briefing.server");
     const explicit = data.coachExecution ? data.executionVersionId : data.briefingId;
     let version = data.coachExecution ? prep.plans.approved : prep.plans.shared;
     if (explicit) {
@@ -707,7 +706,7 @@ export const getMyMeetFn = createServerFn({ method: "POST" })
       if (error) throw new Error(error.message);
       if (saved) version = saved;
     }
-    const { diffGameplans, readGameplan, planAttemptsTrio, planWarmupTimes } = await import("./gameplan");
+    const { athleteGameplan, diffGameplans, readGameplan, planAttemptsTrio, planWarmupTimes } = await import("./gameplan");
     const { buildTimeline, readSchedule, timelineInputFrom } = await import("./event-timeline");
     const visiblePlan = readGameplan(version?.plan);
     const suggestion = prep.plans.suggestion;

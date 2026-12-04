@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { ChevronDown, FileDown, History, Pencil, RefreshCw, Share2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -19,12 +20,14 @@ import { readRules } from "@/lib/competition/rules";
 import { gameplanExport } from "@/lib/competition/gameplan-export";
 import type { GameplanPdfInput } from "@/lib/competition/gameplan-pdf";
 import { useAuth } from "@/lib/auth";
+import { chatSearch } from "@/lib/submission-message";
 import type { PrepRead } from "@/lib/competition/prep.server";
 import { GameplanView } from "./gameplan-view";
 import { GameplanEditor } from "./gameplan-editor";
 import { dayWords } from "./prep-ui";
 
 const SOURCE: Record<string, string> = { cleo: "Cleo", coach: "You", athlete: "The athlete" };
+const formatStamp = (value: string) => new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 const STATUS: Record<string, string> = {
   draft: "Draft",
   approved: "Final",
@@ -50,6 +53,7 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
   const [proposal, setProposal] = useState<{ current: GameplanDoc; engine: GameplanDoc; versionId: string | null } | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [downloading, setDownloading] = useState(false);
+  const [failedDelivery, setFailedDelivery] = useState<string | null>(null);
   const downloadingRef = useRef(false);
   const comp = prep.competition;
   const rules = readRules(comp.rules, comp.federation);
@@ -103,13 +107,15 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
       setProposal(null);
       if (d.action === "restore") setHistory(false);
       if ("shareError" in result && typeof result.shareError === "string" && result.shareError) {
+        if ("id" in result && typeof result.id === "string") setFailedDelivery(result.id);
         toast.error(result.shareError);
         return;
       }
       if ("pdfError" in result && result.pdfError) toast.error("Briefing available. The PDF couldn’t be filed. Retry from Gameplan.");
       if (["approve", "approve_draft", "accept_suggestion", "share_final"].includes(d.action)) {
+        setFailedDelivery(null);
         setShowFinal(false);
-        toast.success(d.share === false ? "Gameplan finalized privately" :
+        toast.success(d.share === false ? "Gameplan approved privately" :
           prep.client.hasLogin ? "Meet Day Briefing shared" : "Briefing ready for athlete access");
       } else {
         const words: Record<string, string> = { record_discussion: "Discussion recorded", decline_suggestion: "Final gameplan kept",
@@ -176,6 +182,9 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
   const state = draft ? `Working strategy v${draft.version}${approved ? ` · Final v${approved.version} still in use` : ""}`
     : approved ? `Final strategy v${approved.version}` : "Working strategy · Unsaved";
   const publicLink = shared ? `https://jfeffect.com/portal/competition?meet=${comp.id}&briefing=${shared.id}` : null;
+  const delivery = prep.briefingDelivery;
+  const sharePending = run.isPending && ["approve", "approve_draft", "accept_suggestion", "share_final"].includes(run.variables?.action ?? "")
+    && run.variables?.share !== false;
   const finalize = (send: boolean) => run.mutate(draft
     ? { action: "approve_draft", versionId: draft.id, share: send }
     : { action: "approve", plan, share: send });
@@ -195,8 +204,8 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
           </ul>
           {suggestion.summary ? <p className="mt-1 text-[13px] text-muted-foreground">“{suggestion.summary}”</p> : null}
           <div className="mt-3 flex gap-2">
-            <Button size="sm" loading={run.isPending} onClick={() => run.mutate({ action: "accept_suggestion", versionId: suggestion.id })} data-accept-suggestion>
-              Accept
+            <Button size="sm" loading={run.isPending} onClick={() => run.mutate({ action: "accept_suggestion", versionId: suggestion.id, share: prep.client.hasLogin })} data-accept-suggestion>
+              {prep.client.hasLogin ? "Approve & share changes" : "Approve changes privately"}
             </Button>
             <Button size="sm" variant="outline" onClick={() => run.mutate({ action: "decline_suggestion", versionId: suggestion.id })}>
               Keep final strategy
@@ -207,26 +216,37 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
 
       <section className="space-y-1 border-b border-border pb-2">
         <p className="text-sm text-muted-foreground" data-gameplan-state>{state}</p>
-        {approved ? <p className="text-xs text-muted-foreground">
-          {shared?.id === approved.id ? (shared.briefing_message_id ? "Delivered in Messenger" : prep.client.hasLogin ? "Shared in the athlete portal" : "Ready for athlete login")
-            : shared ? `Final v${approved.version} is private · Athlete has v${shared.version}` : "Final strategy is private"}
-          {shared?.shared_at ? ` · ${new Date(shared.shared_at).toLocaleString()}` : ""}
-          {approved.discussed_at ? " · Discussed outside the app" : ""}
-          {shared?.athlete_confirmed_at ? " · Athlete reviewed" : ""}
-        </p> : null}
+        <p className="text-xs text-muted-foreground">
+          {[draft?.created_at && `Draft saved ${formatStamp(draft.created_at)}`,
+            approved?.approved_at && `Final v${approved.version} approved ${formatStamp(approved.approved_at)}`,
+            approved?.discussed_at && "Discussed outside the app"].filter(Boolean).join(" · ")}
+        </p>
+        {approved ? <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+          <p aria-live="polite">
+            {sharePending ? "Sharing briefing…" : approved.id === failedDelivery ? "Briefing delivery failed. Retry sharing." :
+              shared?.id === approved.id ? delivery ? `Briefing v${shared.version} sent ${formatStamp(delivery.created_at)}`
+                : prep.client.hasLogin ? `Briefing v${shared.version} available in the athlete portal` : "Delivery pending athlete login"
+              : shared ? `Final v${approved.version} is private · Athlete has v${shared.version}` : "Final strategy is private"}
+            {shared && shared.id !== approved.id && shared.shared_at ? ` · Shared ${formatStamp(shared.shared_at)}` : ""}
+            {delivery?.read_by_client_at ? ` · Message seen ${formatStamp(delivery.read_by_client_at)}` : ""}
+            {shared?.athlete_confirmed_at ? " · Athlete reviewed strategy" : ""}
+          </p>
+          {shared?.briefing_message_id ? <Link to="/admin/messages" search={chatSearch(comp.client_id, shared.briefing_message_id) as any}
+            className="inline-flex min-h-8 items-center text-primary underline-offset-2 hover:underline">View briefing in chat</Link> : null}
+        </div> : null}
         {draft && approved ? <Button size="sm" variant="ghost" onClick={() => setShowFinal(!showFinal)}>{showFinal ? "View working strategy" : "View final strategy"}</Button> : null}
         <div className="flex flex-wrap gap-1.5">
           {!readOnly ? <>
           <Button size="sm" variant="outline" onClick={() => { editVersion.current = active?.id ?? null; setEditing(true); }} disabled={run.isPending} data-edit-plan>
-            <Pencil className="h-4 w-4" /> Edit
+            <Pencil className="h-4 w-4" /> Edit strategy
           </Button>
           <Button size="sm" variant="outline" loading={refresh.isPending} disabled={run.isPending} onClick={() => refresh.mutate()}>
-            <RefreshCw className="h-4 w-4" /> Refresh with Cleo
+            <RefreshCw className="h-4 w-4" /> Review Cleo updates
           </Button>
           </> : null}
           <div className="inline-flex">
             <Button size="sm" variant="ghost" disabled={downloading || run.isPending} onClick={() => void pdf(viewed)} data-plan-pdf>
-              <FileDown className="h-4 w-4" /> {viewed?.approved_at ? "Final PDF" : "Draft PDF"}
+              <FileDown className="h-4 w-4" /> {viewed?.shared_at ? "Shared PDF" : viewed?.approved_at ? "Approved PDF" : "Draft PDF"}
             </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -257,23 +277,26 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
           {!readOnly && (draft || !approved) ? (
             <div className="inline-flex">
               <Button size="sm" loading={run.isPending} disabled={!!errors.length} onClick={() => finalize(prep.client.hasLogin)} data-approve-draft>
-                {prep.client.hasLogin ? "Finalize & Share" : "Finalize Gameplan"}
+                {prep.client.hasLogin ? shared ? "Approve & share update" : "Approve & share" : "Approve privately"}
               </Button>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild><Button size="sm" variant="ghost" aria-label="Finalization options"><ChevronDown className="h-4 w-4" /></Button></DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  <DropdownMenuItem disabled={!!errors.length || run.isPending} onSelect={() => finalize(false)}>Finalize privately</DropdownMenuItem>
+                  {prep.client.hasLogin ? <DropdownMenuItem disabled={!!errors.length || run.isPending} onSelect={() => finalize(false)}>Approve privately</DropdownMenuItem> : null}
                   {viewed?.id && !viewed.discussed_at ? <DropdownMenuItem onSelect={() => run.mutate({ action: "record_discussion", versionId: viewed.id })}>Record outside discussion</DropdownMenuItem> : null}
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
           ) : null}
           {!readOnly && approved && !draft ? <DropdownMenu>
-            <DropdownMenuTrigger asChild><Button size="sm" variant="outline" disabled={run.isPending}>Briefing <ChevronDown className="h-4 w-4" /></Button></DropdownMenuTrigger>
+            {!approved.shared_at ? <Button size="sm" loading={sharePending} disabled={run.isPending} onClick={() => run.mutate({ action: "share_final", versionId: approved.id })}>
+              {failedDelivery === approved.id ? "Retry briefing delivery" : !prep.client.hasLogin ? "Prepare briefing for athlete login" : shared ? "Share updated gameplan" : "Share gameplan with athlete"}
+            </Button> : null}
+            <DropdownMenuTrigger asChild><Button size="sm" variant="outline" disabled={run.isPending}>Briefing options <ChevronDown className="h-4 w-4" /></Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => run.mutate({ action: "share_final", versionId: approved.id })}>
-                {approved.shared_at ? "Share briefing updates" : "Share final briefing"}
-              </DropdownMenuItem>
+              {approved.shared_at ? <DropdownMenuItem onSelect={() => run.mutate({ action: "share_final", versionId: approved.id })}>
+                {prep.client.hasLogin && !approved.briefing_message_id ? "Send briefing in Messenger" : "Share briefing updates"}
+              </DropdownMenuItem> : null}
               {publicLink ? <DropdownMenuItem onSelect={() => void navigator.clipboard.writeText(publicLink).then(() => toast.success("Briefing link copied"))}>Copy briefing link</DropdownMenuItem> : null}
               {!approved.discussed_at ? <DropdownMenuItem onSelect={() => run.mutate({ action: "record_discussion", versionId: approved.id })}>Record outside discussion</DropdownMenuItem> : null}
             </DropdownMenuContent>

@@ -1,14 +1,9 @@
-import { diffGameplans, readGameplan, type GameplanDoc } from "./gameplan";
+import { athleteGameplan, diffGameplans } from "./gameplan";
 import type { PrepRead } from "./prep.server";
 import { zoneLabel, type Timeline } from "./event-timeline";
-import type { PrepItem } from "./prep-checklist";
+import { athleteBriefingChecklist, type PrepItem } from "./prep-checklist";
 import type { FederationRules } from "./rules";
 import { gameplanExport } from "./gameplan-export";
-
-export function athleteGameplan(raw: unknown): GameplanDoc {
-  const plan = readGameplan(raw);
-  return { ...plan, why: [] };
-}
 
 export type BriefingSnapshot = {
   event: {
@@ -37,7 +32,7 @@ export function briefingSnapshot(prep: PrepRead): BriefingSnapshot {
     },
     tz: prep.tz,
     timeline,
-    checklist: prep.checklist.filter(item => item.owner !== "coach" && item.key !== "terms" && item.key !== "payment"),
+    checklist: athleteBriefingChecklist(prep.checklist),
   };
 }
 
@@ -83,13 +78,13 @@ export async function shareFinalGameplan(sb: any, competitionId: string, version
   return { id: data.version_id as string, version: data.version_number as number, sharedAt: data.delivered_at as string, pdfError };
 }
 
-export function briefingExport(prep: PrepRead, version: { id: string; version: number; plan: unknown; approved_at: string; created_at: string; briefing_snapshot?: BriefingSnapshot | null }) {
+export function briefingExport(prep: PrepRead, version: { id: string; version: number; plan: unknown; approved_at: string; created_at: string; shared_at?: string | null; briefing_snapshot?: BriefingSnapshot | null }) {
   const base = gameplanExport(prep, version);
   const snapshot = version.briefing_snapshot;
-  if (!snapshot) return { ...base, outdatedBy: null, plan: athleteGameplan(version.plan) };
+  if (!snapshot) return { ...base, status: "shared" as const, outdatedBy: null, plan: athleteGameplan(version.plan) };
   const meet = snapshot.event;
   return {
-    ...base,
+    ...base, status: "shared" as const,
     meet: meet.name, date: meet.meet_date, location: meet.location, session: meet.session_label,
     sessionStart: meet.lifting_start, sessionConfirmed: meet.sessionConfirmed, flight: meet.flight, category: meet.division,
     weightClass: meet.weight_class, incrementKg: meet.rules.incrementKg,

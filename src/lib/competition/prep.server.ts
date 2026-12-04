@@ -143,6 +143,11 @@ export async function loadPrep(
   const approved = rows.find((v) => v.status === "approved") ?? null;
   const { data: shared } = await sb.from("competition_gameplans").select(PLAN_COLS).eq("competition_id", competitionId)
     .not("shared_at", "is", null).order("shared_at", { ascending: false }).order("version", { ascending: false }).limit(1).maybeSingle();
+  const briefingDelivery = opts.coach && shared?.briefing_message_id
+    ? (await sb.from("messages").select("id,created_at,read_by_client_at").eq("id", shared.briefing_message_id)
+      .eq("client_id", comp.client_id).eq("is_internal_note", false).maybeSingle()).data as
+      { id: string; created_at: string; read_by_client_at: string | null } | null
+    : null;
   const draft = rows.find((v) => v.status === "draft") ?? null;
   const suggestion = rows.find((v) => v.status === "suggested") ?? null;
   const approvedPdf = approved ? (await sb.from("documents").select("id").eq("linked_kind", "competition_gameplan")
@@ -301,6 +306,7 @@ export async function loadPrep(
   return {
     today,
     tz,
+    briefingDelivery,
     approvedPdfId: (approvedPdf?.id ?? null) as string | null,
     finalPrep: finalPrep && { status: finalPrep.status, submissionId: finalPrep.submissionId, responses: finalPrep.responses },
     competition: { ...comp, rules },
@@ -431,12 +437,12 @@ export async function formChecklistStates(sb: Db, clientId: string, competitionI
     const { data: forms } = await sb.from("nf_forms").select("id").eq("form_type", "meet_checklist").limit(5);
     const ids = ((forms ?? []) as any[]).map((f) => f.id);
     if (!ids.length) return {};
-    const { data: submissions } = await sb.from("nf_submissions")
-      .select("id,competition_id").in("form_id", ids).eq("client_id", clientId)
-      .or(`competition_id.eq.${competitionId},competition_id.is.null`).not("submitted_at", "is", null)
-      .gte("created_at", since.toISOString()).order("created_at", { ascending: false }).limit(20);
-    const attached = submissions?.find((row: any) => row.competition_id === competitionId);
-    const candidates = attached ? [attached] : submissions ?? [];
+    const completedChecklists = () => sb.from("nf_submissions").select("id").in("form_id", ids).eq("client_id", clientId)
+      .not("submitted_at", "is", null).order("submitted_at", { ascending: false });
+    const { data: attached, error } = await completedChecklists().eq("competition_id", competitionId).limit(1).maybeSingle();
+    if (error) return {};
+    const candidates = attached ? [attached] : (await completedChecklists().is("competition_id", null)
+      .gte("created_at", since.toISOString()).limit(20)).data ?? [];
     if (!candidates.length) return {};
     const { data: answers } = await sb.from("nf_answers")
       .select("submission_id,value_json,value_text,question:question_id(validation)").in("submission_id", candidates.map((row: any) => row.id));

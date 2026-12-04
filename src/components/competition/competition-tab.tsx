@@ -46,11 +46,18 @@ import { ForecastTable, Kg } from "./plan-views";
 import { cn } from "@/lib/utils";
 import { PrepOverview } from "./prep/prep-overview";
 import { CompetitionForms } from "./competition-forms";
+import { useCompetitionForms } from "./athlete-competition-forms";
 import { CleanSportCertificate } from "./prep/clean-sport-certificate";
 import { GameplanSection } from "./prep/gameplan-section";
 import { TimelineSection } from "./prep/timeline-section";
 import { ChecklistSection, applyChecklistChanges } from "./prep/checklist-section";
-import { addDays, readinessOf, type PrepItem } from "@/lib/competition/prep-checklist";
+import { FORM_KEY_FOR, readinessOf, type PrepItem } from "@/lib/competition/prep-checklist";
+import { competitionCommand, meetDayEntry } from "@/lib/competition/command-summary";
+import { nowInZone, readSchedule } from "@/lib/competition/event-timeline";
+import { LIFTS } from "@/lib/competition/gameplan";
+import type { PrepRead } from "@/lib/competition/prep.server";
+import { LIFT_LABEL } from "@/lib/competition/types";
+import { ReadinessWord } from "./prep/prep-ui";
 import { HandlingOpportunities } from "./prep/handling-opportunities";
 import { HandlingInviteSheet } from "./prep/handling-sheets";
 import { RecapCard } from "./prep/recap-card";
@@ -68,6 +75,7 @@ const SECTIONS = [
   ["forms", "Forms"],
   ["gameday", "Meet Day"],
 ] as const;
+const FORM_PREP_KEYS = new Set(Object.values(FORM_KEY_FOR));
 type Section = (typeof SECTIONS)[number][0];
 
 function sectionParam() {
@@ -80,9 +88,9 @@ function sectionParam() {
   return { section, requested };
 }
 
-function Details({ title, open, children }: { title: string; open?: boolean; children: React.ReactNode }) {
+function Details({ id, title, open, children }: { id?: string; title: string; open?: boolean; children: React.ReactNode }) {
   return (
-    <details className="border-t border-border py-2" open={open || undefined}>
+    <details id={id} className="border-t border-border py-2" open={open || undefined}>
       <summary className="cursor-pointer py-1 text-sm font-medium">{title}</summary>
       <div className="mt-2 space-y-3">{children}</div>
     </details>
@@ -151,6 +159,7 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
     queryFn: () => read({ data: { clientId, competitionId } }),
     staleTime: 30_000,
   });
+  const formsQuery = useCompetitionForms(q.data?.selected?.competition?.id);
   // a competition's target and date are also the goal ledger's (sync triggers): the Goals card reads again
   const invalidate = () => {
     const refresh = qc.invalidateQueries({ queryKey: ["competition-workspace", clientId] });
@@ -274,6 +283,36 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
   const sel = data.selected;
   const comp = sel.competition;
   const historical = comp.status !== "upcoming";
+  const prep: PrepRead | null = sel.prep;
+  const today = prep?.today ?? nowInZone(comp.timezone).date;
+  const schedule = readSchedule(comp.schedule);
+  const essentials = prep?.readiness.outstanding.filter(item => item.priority === "critical") ?? [];
+  const entryAction = meetDayEntry(comp, today, !!sel.meetLog.length);
+  const executionStrategy = comp.execution_plan_id
+    ? prep?.plans.versions.find(version => version.id === comp.execution_plan_id)
+    : entryAction.state === "live" ? null : prep?.plans.approved;
+  const executionPlan = executionStrategy?.plan;
+  const command = competitionCommand({ today, entry: entryAction.state, essentials, forms: formsQuery.data,
+    finalVersion: prep?.plans.approved?.version, sharedVersion: prep?.plans.shared?.version,
+    hasDraft: !!prep?.plans.draft, hasLogin: !!prep?.client.hasLogin });
+  const checklistForms = formsQuery.data?.filter(row => row.formType === "meet_checklist") ?? [];
+  const checklistStage = checklistForms.some(row => row.status === "needs_review") ? "Checklist response to review"
+    : checklistForms.some(row => row.status === "awaiting" || row.status === "in_progress") ? "Checklist awaiting athlete" : undefined;
+  const editMeet = () => setForm({ mode: "edit", initial: emptyCompetition({ ...comp, objective: comp.objective ?? null, rules: comp.rules }) });
+  const openTimeline = () => { setShowTimeline(true); setSection("gameplan"); };
+  const resolvePreparation = (item: PrepItem) => {
+    if (item.key === "clean_sport") return { label: "Verify certificate", open: () => setCertificateMeet(comp.id) };
+    if (["registered", "meet_details", "weight_class"].includes(item.key)) return { label: "Update meet details", open: editMeet };
+    if (["schedule", "weigh_in", "venue"].includes(item.key)) return { label: "Review schedule", open: openTimeline };
+    if (["openers", "rack_heights", "warm_ups", "gameplan"].includes(item.key)) return { label: "Review strategy", open: () => setSection("gameplan") };
+    if (["documents", "membership"].includes(item.key)) return { label: "View files", open: () => {
+      const files = document.getElementById("competition-prep-files");
+      if (files instanceof HTMLDetailsElement) {
+        files.open = true;
+        files.scrollIntoView({ block: "start" });
+      }
+    } };
+  };
   const brief = sel.brief;
   const assessments = sel.assessments as Array<
     AssessmentRow & { headline: string; coach_message: string | null; changes_note: string | null }
@@ -294,16 +333,21 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
           setSection("gameplan");
         }}
         onAdd={() => setForm({ mode: "create", initial: emptyCompetition() })}
-        onEdit={() =>
-          setForm({
-            mode: "edit",
-            initial: emptyCompetition({
-              ...comp,
-              objective: comp.objective ?? null,
-              rules: comp.rules,
-            }),
-          })
-        }
+        onEdit={editMeet}
+        summary={<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-border pt-2 text-sm" data-competition-command-summary>
+          <div className="min-w-0 space-y-0.5">
+            {!historical && prep ? <p><ReadinessWord verdict={prep.readiness.verdict} />
+              {essentials.length ? <span className="text-muted-foreground"> · {essentials.length} open {essentials.length === 1 ? "essential" : "essentials"}</span> : null}
+            </p> : null}
+            <p className="text-xs text-muted-foreground">{[prep ? command.plan : "Readiness unavailable",
+              formsQuery.isError ? "Forms unavailable" : formsQuery.isPending ? "Checking forms…"
+                : [command.review ? `${command.review} to review` : null, command.awaiting ? `${command.awaiting} awaiting athlete` : null].filter(Boolean).join(" · ") || "No forms pending",
+            ].filter(Boolean).join(" · ")}</p>
+          </div>
+          {command.next !== section ? command.next === "gameday" ? <Button variant="outline" size="sm" asChild>
+            <Link to="/admin/competition/$competitionId" params={{ competitionId: comp.id }}>{entryAction.label}</Link>
+          </Button> : <Button variant="outline" size="sm" onClick={() => setSection(command.next)}>{command.label}</Button> : null}
+        </div>}
       />
       {!historical && data.suggestions?.length ? (
         <Suggestions
@@ -344,29 +388,9 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
           </button>
         ))}
       </nav>
-      {sel.prep && !historical && section === "gameplan" ? (() => {
-        const prep = sel.prep;
-        const essentials = (prep.readiness.outstanding as PrepItem[]).filter(item => item.priority === "critical" && item.due <= addDays(prep.today, 7));
-        return essentials.length ? <details className="text-sm">
-          <summary className="cursor-pointer font-medium">{essentials.length} {essentials.length === 1 ? "essential due" : "essentials due"} this week</summary>
-          <ul className="mt-1 space-y-1">
-            {essentials.map(item => (
-              <li key={item.key}>
-                <button type="button" className="text-left text-primary underline-offset-4 hover:underline" onClick={() => {
-                  if (item.key === "clean_sport") setCertificateMeet(comp.id);
-                  else if (["registered", "meet_details", "weight_class"].includes(item.key)) setForm({ mode: "edit", initial: emptyCompetition({ ...comp, rules: comp.rules }) });
-                  else if (["schedule", "weigh_in", "venue"].includes(item.key)) { setShowTimeline(true); setSection("gameplan"); }
-                  else setSection("preparation");
-                }}>{item.label}</button>
-              </li>
-            ))}
-          </ul>
-        </details> : null;
-      })() : null}
-
       {historical ? <p className="text-sm text-muted-foreground">Historical competition · Read-only</p> : null}
       {sel.prep && section !== "gameday"
-        ? <CompetitionForms key={comp.id} prep={sel.prep} mode={section} readOnly={historical} /> : null}
+        ? <CompetitionForms key={comp.id} prep={sel.prep} mode={section} readOnly={historical} query={formsQuery} /> : null}
 
       {sel.briefError ? (
         <p className="rounded-xl border border-border p-3 text-[13px] text-muted-foreground">
@@ -474,18 +498,8 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
           readiness={sel.prep.readiness}
           today={sel.prep.today}
           who="coach"
-          resolve={(item) => {
-            if (item.key === "clean_sport") return { label: "Verify certificate", open: () => setCertificateMeet(comp.id) };
-            if (["registered", "meet_details", "weight_class"].includes(item.key)) return {
-              label: "Edit meet", open: () => setForm({ mode: "edit", initial: emptyCompetition({ ...comp, rules: comp.rules }) }),
-            };
-            if (["schedule", "weigh_in", "venue"].includes(item.key)) return {
-              label: "Schedule", open: () => { setShowTimeline(true); setSection("gameplan"); },
-            };
-            if (["openers", "rack_heights", "gameplan"].includes(item.key)) return {
-              label: "Gameplan", open: () => setSection("gameplan"),
-            };
-          }}
+          resolve={resolvePreparation}
+          formStage={item => FORM_PREP_KEYS.has(item.key) ? checklistStage : undefined}
           onTick={async (key, state) => {
             await tickChecklist({ data: { competitionId: comp.id, key, state } });
             const prefix = ["competition-workspace", clientId];
@@ -519,7 +533,7 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
               ) : null}
             </Details>
           ) : null}
-          <Details title="Files and resources" open={entry.requested === "resources"}>
+          <Details id="competition-prep-files" title="Files and resources" open={entry.requested === "resources"}>
             <CompetitionPrepLifts clientId={clientId} competitionId={comp.id} />
         <Resources
           clientId={clientId}
@@ -538,12 +552,36 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
         </fieldset>
       ) : null}
       {section === "gameday" ? (
-        <div className="space-y-3">
-          <Button asChild data-open-meet-day>
-            <Link to="/admin/competition/$competitionId" params={{ competitionId: comp.id }}>
-              Open Meet Day <ChevronRight className="h-4 w-4" />
-            </Link>
-          </Button>
+        <div className="space-y-3" data-meet-day-overview={entryAction.state}>
+          <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm sm:grid-cols-4">
+            <MeetFact label="Venue" value={comp.location} />
+            <MeetFact label="Weigh-in" value={comp.weigh_in_at && `${meetClock(comp.weigh_in_at)}${schedule.verified?.weigh_in_at ? "" : " · Unconfirmed"}`} />
+            <MeetFact label="Lifting" value={comp.lifting_start && `${meetClock(comp.lifting_start)}${schedule.verified?.lifting_start ? "" : " · Unconfirmed"}`} />
+            <MeetFact label="Session" value={[comp.session_label, comp.flight && `Flight ${comp.flight}${schedule.verified?.flight ? "" : " · Unconfirmed"}`].filter(Boolean).join(" · ")} />
+          </dl>
+          {historical && comp.results ? <p className="text-sm font-medium">Official total <Kg kg={comp.results.total} lb={false} /></p> : null}
+          {!historical && prep ? <div className="space-y-1 text-sm">
+            <p className="text-muted-foreground">{executionStrategy ? `${executionStrategy.approved_at ? "Final" : "Working"} v${executionStrategy.version} preferred openers` : "Select a strategy in Meet Day"}</p>
+            {executionPlan ? <p className="tabular-nums">{LIFTS.map(lift => {
+              const opener = executionPlan.attempts[lift]?.opener;
+              return `${LIFT_LABEL[lift]} ${opener == null ? "—" : `${opener} kg`}`;
+            }).join(" · ")}</p> : null}
+            {essentials.length ? <div className="pt-1">
+              <p className="font-medium">Outstanding essentials</p>
+              <ul className="text-muted-foreground">
+                {essentials.slice(0, 3).map(item => <li key={item.key}>{item.label} · {item.owner === "both" ? "Athlete and coach" : item.owner === "coach" ? "Coach" : "Athlete"}</li>)}
+              </ul>
+              <Button variant="link" size="sm" className="h-auto px-0" onClick={() => setSection("preparation")}>View preparation{essentials.length > 3 ? ` (${essentials.length})` : ""}</Button>
+            </div> : null}
+          </div> : null}
+          <div>
+            <Button asChild data-open-meet-day>
+              <Link to="/admin/competition/$competitionId" params={{ competitionId: comp.id }}>
+                {entryAction.label} <ChevronRight className="h-4 w-4" />
+              </Link>
+            </Button>
+            {(entryAction.state === "preview" || entryAction.state === "ready") ? <p className="mt-1 text-xs text-muted-foreground">Open the workspace to check the strategy. Start live logging when you’re ready.</p> : null}
+          </div>
           {sel.prep ? <fieldset disabled={historical}><RecapCard prep={sel.prep} onChanged={invalidate} /></fieldset> : null}
         </div>
       ) : null}
@@ -610,6 +648,10 @@ function meetClock(value: string): string {
     : value;
 }
 
+function MeetFact({ label, value }: { label: string; value?: string | null }) {
+  return <div><dt className="text-xs text-muted-foreground">{label}</dt><dd>{value || "To confirm"}</dd></div>;
+}
+
 function Header({
   competitions,
   selected,
@@ -617,6 +659,7 @@ function Header({
   onAdd,
   onEdit,
   onReopen,
+  summary,
 }: {
   competitions: any[];
   selected: any;
@@ -624,6 +667,7 @@ function Header({
   onAdd: () => void;
   onEdit: () => void;
   onReopen?: () => void;
+  summary: React.ReactNode;
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const current = competitions.find(c => c.status === "upcoming" && c.is_primary)
@@ -673,6 +717,7 @@ function Header({
         {onReopen ? <Button size="sm" variant="outline" onClick={onReopen}>Reopen competition</Button> :
           <Button size="sm" variant="outline" onClick={onEdit} aria-label="Edit competition"><Pencil className="h-4 w-4" /></Button>}
       </div>
+      <div className="basis-full">{summary}</div>
       <Sheet open={pickerOpen} onOpenChange={setPickerOpen}>
         <SheetContent side="bottom" className="max-h-[80dvh] overflow-y-auto rounded-t-2xl pb-[max(1.25rem,env(safe-area-inset-bottom))]">
           <SheetHeader>
