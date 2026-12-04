@@ -41859,6 +41859,46 @@ export type Database = {
         Args: { _limit?: number }
         Returns: number
       }
+      competition_gameplan_save: {
+        Args: {
+          _accept_suggestion?: string
+          _actor: string
+          _based_on: string
+          _check_version: boolean
+          _competition: string
+          _expected: string
+          _plan: Json
+          _source: string
+          _status: string
+          _summary: string
+        }
+        Returns: {
+          approved_at: string | null
+          approved_by: string | null
+          athlete_confirmed_at: string | null
+          athlete_confirmed_by: string | null
+          based_on: string | null
+          client_id: string
+          competition_id: string
+          created_at: string
+          created_by: string | null
+          decided_at: string | null
+          decided_by: string | null
+          decision_note: string | null
+          id: string
+          plan: NonNullable<Json>
+          source: string
+          status: string
+          summary: string | null
+          version: number
+        }
+        SetofOptions: {
+          from: "*"
+          to: "competition_gameplans"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       competition_handling_sale: {
         Args: {
           _actor: string
