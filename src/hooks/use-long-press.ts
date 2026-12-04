@@ -47,13 +47,14 @@ export function useLongPress(onLongPress: () => void, ms = 450) {
     },
     onPointerUp: clear,
     onPointerCancel: clear,
-    onPointerLeave: clear,
+    onPointerLeave: (e: PointerEvent) => { if (e.pointerType === "mouse") clear(); },
     onContextMenu: (e: MouseEvent) => {
       if (e.target instanceof Element && e.target.closest("[data-swipe-ignore]")) return;
       e.preventDefault();
       if (!fired.current) fire();
     },
     onClickCapture: (e: MouseEvent) => {
+      if (e.target instanceof Element && e.target.closest("[data-swipe-ignore]")) return;
       if (!fired.current) return;
       fired.current = false;
       e.preventDefault();
