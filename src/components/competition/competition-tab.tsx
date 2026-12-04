@@ -45,7 +45,7 @@ import { CompetitionField } from "./competition-field";
 import { ForecastTable, Kg } from "./plan-views";
 import { cn } from "@/lib/utils";
 import { PrepOverview } from "./prep/prep-overview";
-import { FinalMeetPrep } from "./prep/final-meet-prep";
+import { CompetitionForms } from "./competition-forms";
 import { CleanSportCertificate } from "./prep/clean-sport-certificate";
 import { GameplanSection } from "./prep/gameplan-section";
 import { TimelineSection } from "./prep/timeline-section";
@@ -65,6 +65,7 @@ export const competitionWorkspaceKey = (clientId: string, competitionId: string 
 const SECTIONS = [
   ["gameplan", "Gameplan"],
   ["preparation", "Preparation"],
+  ["forms", "Forms"],
   ["gameday", "Meet Day"],
 ] as const;
 type Section = (typeof SECTIONS)[number][0];
@@ -73,6 +74,7 @@ function sectionParam() {
   const requested = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("section");
   const section: Section =
     requested === "gameday" || requested === "meet-day" ? "gameday"
+      : requested === "forms" ? "forms"
       : ["preparation", "timeline", "checklist", "resources"].includes(requested ?? "") ? "preparation"
       : "gameplan";
   return { section, requested };
@@ -169,6 +171,12 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
   // what Cleo is writing right now, polled lightly while it's going (rewrite-progress.tsx)
   const rewrite = useRewriteProgress(q.data?.selected?.competition?.id, clientId, setAssessmentId);
 
+  const changeStatus = useServerFn(setCompetitionStatusFn);
+  const reopen = useMutation({
+    mutationFn: (id: string) => changeStatus({ data: { competitionId: id, status: "upcoming" } }),
+    onSuccess: invalidate,
+    onError: (error: Error) => toast.error(error.message),
+  });
   const create = useServerFn(createCompetitionFn);
   const update = useServerFn(updateCompetitionFn);
   const save = useMutation({
@@ -265,6 +273,7 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
 
   const sel = data.selected;
   const comp = sel.competition;
+  const historical = comp.status !== "upcoming";
   const brief = sel.brief;
   const assessments = sel.assessments as Array<
     AssessmentRow & { headline: string; coach_message: string | null; changes_note: string | null }
@@ -278,6 +287,7 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
       <Header
         competitions={data.competitions}
         selected={comp}
+        onReopen={historical ? () => reopen.mutate(comp.id) : undefined}
         onPick={(id) => {
           setAssessmentId(null);
           setCompetitionId(id);
@@ -295,7 +305,7 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
           })
         }
       />
-      {data.suggestions?.length ? (
+      {!historical && data.suggestions?.length ? (
         <Suggestions
           compact
           suggestions={data.suggestions}
@@ -317,14 +327,14 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
         />
       ) : null}
 
-      <nav className="flex gap-1 border-b border-border" aria-label="Competition sections">
+      <nav className="flex gap-1 overflow-x-auto border-b border-border" aria-label="Competition sections">
         {SECTIONS.map(([key, label]) => (
           <button
             key={key}
             type="button"
             onClick={() => setSection(key)}
             className={cn(
-              "min-h-10 border-b-2 px-3 text-sm",
+              "min-h-10 shrink-0 border-b-2 px-2 text-sm sm:px-3",
               section === key ? "border-primary font-semibold" : "border-transparent text-muted-foreground",
             )}
             aria-current={section === key ? "page" : undefined}
@@ -334,7 +344,7 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
           </button>
         ))}
       </nav>
-      {sel.prep && section !== "preparation" ? (() => {
+      {sel.prep && !historical && section === "gameplan" ? (() => {
         const prep = sel.prep;
         const essentials = (prep.readiness.outstanding as PrepItem[]).filter(item => item.priority === "critical" && item.due <= addDays(prep.today, 7));
         return essentials.length ? <details className="text-sm">
@@ -354,7 +364,9 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
         </details> : null;
       })() : null}
 
-      {sel.prep && section !== "gameday" ? <FinalMeetPrep prep={sel.prep} onChanged={invalidate} /> : null}
+      {historical ? <p className="text-sm text-muted-foreground">Historical competition · Read-only</p> : null}
+      {sel.prep && section !== "gameday"
+        ? <CompetitionForms key={comp.id} prep={sel.prep} mode={section} readOnly={historical} /> : null}
 
       {sel.briefError ? (
         <p className="rounded-xl border border-border p-3 text-[13px] text-muted-foreground">
@@ -369,8 +381,11 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
 
       {section === "gameplan" ? (
         <>
-          {sel.prep ? <GameplanSection key={comp.id} prep={sel.prep} onChanged={invalidate} onRefresh={async () => (await q.refetch()).data?.selected?.prep ?? null} openHistory={entry.requested === "history"} /> : null}
+          {sel.prep ? <GameplanSection key={comp.id} prep={sel.prep} readOnly={historical}
+            previousMeets={data.competitions.filter((c: any) => ["completed", "archived"].includes(c.status))}
+            onChanged={invalidate} onRefresh={async () => (await q.refetch()).data?.selected?.prep ?? null} openHistory={entry.requested === "history"} /> : null}
           {sel.prep ? <Details title="Competition timeline" open={showTimeline}>
+        <fieldset disabled={historical}>
         <TimelineSection
           timeline={sel.prep.timeline}
           tz={sel.prep.tz}
@@ -409,8 +424,10 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
           }
           onConfirmEntry={(key, at) => prepRun.mutate(() => saveSchedule({ data: { competitionId: comp.id, confirmEntry: { key, at } } }))}
         />
+        </fieldset>
           </Details> : null}
           <Details title="Projections, field and Cleo evidence" open={["field", "projections", "attempts", "warmups"].includes(entry.requested ?? "")}>
+            <fieldset disabled={historical} className="space-y-3">
             <ForecastTable forecast={brief?.forecast} showBasis />
             <GoalSummary clientId={clientId} competitionId={comp.id} compact hideWhenEmpty />
         <CompetitionField
@@ -434,9 +451,11 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
             rewrite.refetch();
           }}
         />
+            </fieldset>
           </Details>
           <Details title="Assessment and competition history">
         <History
+          readOnly={historical}
           clientId={clientId}
           sel={sel}
           competitions={data.competitions}
@@ -446,7 +465,7 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
         </>
       ) : null}
       {section === "preparation" ? (
-        <>
+        <fieldset disabled={historical} className="space-y-3">
           {sel.prep ? (
         <ChecklistSection
           key={comp.id}
@@ -516,7 +535,7 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
             )}
             <HandlingOpportunities clientId={clientId} />
           </Details>
-        </>
+        </fieldset>
       ) : null}
       {section === "gameday" ? (
         <div className="space-y-3">
@@ -525,11 +544,12 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
               Open Meet Day <ChevronRight className="h-4 w-4" />
             </Link>
           </Button>
-          {sel.prep ? <RecapCard prep={sel.prep} onChanged={invalidate} /> : null}
+          {sel.prep ? <fieldset disabled={historical}><RecapCard prep={sel.prep} onChanged={invalidate} /></fieldset> : null}
         </div>
       ) : null}
 
       <AssessmentSheet
+        readOnly={historical}
         assessmentId={assessmentId}
         clientId={clientId}
         rewrite={rewrite}
@@ -596,18 +616,22 @@ function Header({
   onPick,
   onAdd,
   onEdit,
+  onReopen,
 }: {
   competitions: any[];
   selected: any;
   onPick: (id: string) => void;
   onAdd: () => void;
   onEdit: () => void;
+  onReopen?: () => void;
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
+  const current = competitions.find(c => c.status === "upcoming" && c.is_primary)
+    ?? [...competitions].filter(c => c.status === "upcoming").sort((a, b) => String(a.meet_date).localeCompare(String(b.meet_date)))[0];
   const groups = [
-    { label: "Upcoming", items: competitions.filter((c) => c.status === "upcoming").sort((a, b) => String(a.meet_date).localeCompare(String(b.meet_date))) },
-    { label: "Past", items: competitions.filter((c) => c.status === "completed") },
-    { label: "Other competitions", items: competitions.filter((c) => !["upcoming", "completed"].includes(c.status)) },
+    { label: "Current competition", items: current ? [current] : [] },
+    { label: "Upcoming", items: competitions.filter(c => c.status === "upcoming" && c.id !== current?.id).sort((a, b) => String(a.meet_date).localeCompare(String(b.meet_date))) },
+    { label: "Previous competitions", items: competitions.filter(c => c.status !== "upcoming") },
   ];
   return (
     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -643,17 +667,11 @@ function Header({
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        {competitions.length > 1 ? (
-          <Button size="sm" variant="outline" onClick={() => setPickerOpen(true)} aria-label="Switch competition">
-            Switch meet <ChevronDown className="h-4 w-4" />
-          </Button>
-        ) : null}
-        <Button size="sm" variant="outline" onClick={onEdit} aria-label="Edit competition">
-          <Pencil className="h-4 w-4" />
+        <Button size="sm" variant="outline" onClick={() => setPickerOpen(true)} aria-label="Switch competition">
+          Competitions <ChevronDown className="h-4 w-4" />
         </Button>
-        <Button size="sm" variant="outline" onClick={onAdd}>
-          <Plus className="h-4 w-4" /> Add
-        </Button>
+        {onReopen ? <Button size="sm" variant="outline" onClick={onReopen}>Reopen competition</Button> :
+          <Button size="sm" variant="outline" onClick={onEdit} aria-label="Edit competition"><Pencil className="h-4 w-4" /></Button>}
       </div>
       <Sheet open={pickerOpen} onOpenChange={setPickerOpen}>
         <SheetContent side="bottom" className="max-h-[80dvh] overflow-y-auto rounded-t-2xl pb-[max(1.25rem,env(safe-area-inset-bottom))]">
@@ -679,6 +697,9 @@ function Header({
                 </div>
               </section>
             ))}
+            <Button size="sm" variant="outline" onClick={() => { setPickerOpen(false); onAdd(); }}>
+              <Plus className="h-4 w-4" /> Start new competition prep
+            </Button>
           </div>
         </SheetContent>
       </Sheet>
@@ -1045,11 +1066,13 @@ function History({
   sel,
   competitions,
   onOpen,
+  readOnly,
 }: {
   clientId: string;
   sel: any;
   competitions: any[];
   onOpen: (id: string) => void;
+  readOnly?: boolean;
 }) {
   const comp = sel.competition;
   const qc = useQueryClient();
@@ -1106,7 +1129,7 @@ function History({
             {comp.results.place ? ` · ${comp.results.place}` : ""}
           </p>
         ) : (
-          <div className="space-y-2">
+          <fieldset disabled={readOnly} className="space-y-2">
             <div className="grid grid-cols-5 gap-2">
               {(["squat", "bench", "deadlift", "place", "bodyweight"] as const).map((k) => (
                 <input
@@ -1138,7 +1161,7 @@ function History({
                 Use the meet-day log
               </Button>
             </div>
-          </div>
+          </fieldset>
         )}
       </Card>
       {debrief ? (

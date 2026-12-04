@@ -3,6 +3,7 @@
  * see). Shared by the Forms page and the chat's form picker so a star or a
  * new form shows in both at once.
  */
+import { useEffect, useId } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { formSuggestions, type LibraryForm, type RecentSend, type Suggestion } from "@/lib/form-library";
@@ -21,7 +22,7 @@ export function useLibraryForms(enabled = true) {
     queryFn: async (): Promise<LibraryForm[]> => {
       const { data, error } = await db
         .from("nf_forms")
-        .select("id, title, description, category, kind, active, archived, owner_id, shared, is_template, form_type, allow_updates, settings, created_at, updated_at")
+        .select("id, title, description, category, kind, active, archived, owner_id, shared, is_template, form_type, allow_updates, recurrence, visibility, settings, created_at, updated_at")
         .order("title");
       if (error) throw error;
       return (data ?? []) as LibraryForm[];
@@ -99,6 +100,18 @@ export type FormStats = {
 };
 
 export function useFormLibraryStats(enabled = true) {
+  const qc = useQueryClient();
+  const id = useId();
+  useEffect(() => {
+    if (!enabled) return;
+    const channel = supabase.channel(`forms-library-${id}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "nf_submissions" }, event => {
+        const row = (event.eventType === "DELETE" ? event.old : event.new) as { form_id?: string };
+        void qc.invalidateQueries({ queryKey: ["form-library-stats"] });
+        if (row.form_id) void qc.invalidateQueries({ queryKey: ["form-responses", row.form_id] });
+      }).subscribe();
+    return () => { void supabase.removeChannel(channel); };
+  }, [enabled, id, qc]);
   return useQuery({
     queryKey: ["form-library-stats"],
     enabled,

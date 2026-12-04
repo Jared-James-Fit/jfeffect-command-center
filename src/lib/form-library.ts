@@ -23,6 +23,8 @@ export const CATEGORY_SUGGESTIONS = [
 export const UNCATEGORIZED = "Custom Forms";
 
 export type LibraryForm = {
+  recurrence?: string;
+  visibility?: string;
   id: string;
   title: string;
   description?: string | null;

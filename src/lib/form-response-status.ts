@@ -45,6 +45,7 @@ export type SubmissionRow = {
   id: string;
   client_id: string;
   status: string;
+  competition_id?: string | null;
   submitted_at?: string | null;
   reviewed_at?: string | null;
   answers_updated_at?: string | null;
@@ -62,6 +63,7 @@ export type ResponseSummary = {
   reviewed: boolean;
   status: string;
   answersUpdatedAt: string | null;
+  competitionId?: string | null;
 };
 
 export type FormPerson = {
@@ -148,7 +150,8 @@ export function formPeople(assignments: AssignmentRow[], submissions: Submission
       state,
       askedAt,
       lastSentAt: e.asg?.last_sent_at ?? null,
-      responses: sent.map((s) => ({ id: s.id, at: responseAt(s), reviewed: isReviewed(s), status: s.status, answersUpdatedAt: s.answers_updated_at ?? null })),
+      responses: sent.map((s) => ({ id: s.id, at: responseAt(s), reviewed: isReviewed(s), status: s.status, competitionId: s.competition_id,
+        answersUpdatedAt: s.answers_updated_at ?? null })),
       draft: state === "in_progress" && drafts[0] ? { id: drafts[0].id, at: latestDraft! } : null,
       askedAgain: state === "waiting" && sent.length > 0,
       inactive: e.inactive,

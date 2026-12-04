@@ -1,3 +1,4 @@
+import { competitionFormContext } from "@/lib/competition/attempt-confirmation";
 import { isCompetitionForm } from "@/lib/competition/final-meet-prep";
 import { supabase } from "@/integrations/supabase/client";
 import { sentSinceAsked } from "@/lib/form-request-state";
@@ -147,6 +148,7 @@ export type NfSubmission = {
   client_id: string;
   status: NfSubmissionStatus;
   period_start: string | null;
+  competition_id?: string | null;
   started_at: string;
   submitted_at: string | null;
   reviewed_at: string | null;
@@ -505,16 +507,25 @@ function dayToNum(day: string): number {
 export function getOrCreateCurrentSubmission(form: NfForm, clientId: string): Promise<NfSubmission>;
 export function getOrCreateCurrentSubmission(form: NfForm, clientId: string, previewOnly: boolean, requestedCompetitionId?: string | null): Promise<NfSubmission | null>;
 export async function getOrCreateCurrentSubmission(form: NfForm, clientId: string, previewOnly = false, requestedCompetitionId?: string | null): Promise<NfSubmission | null> {
-  const period = form.recurrence === "none" ? null : currentPeriodStart(form.recurrence, form.recurrence_day);
-  const prepForm = isCompetitionForm(form.settings);
-  let competitionId: string | null = null;
-  if (prepForm) {
-    const { data: assignment, error } = await db.from("nf_assignments").select("settings").eq("form_id", form.id).eq("client_id", clientId).maybeSingle();
+  const { data: assignment, error: assignmentError } = await db.from("nf_assignments")
+    .select("created_at, updated_at, settings").eq("form_id", form.id).eq("client_id", clientId).maybeSingle();
+  if (assignmentError) throw assignmentError;
+  const settings = assignment?.settings ?? {};
+  const prepForm = isCompetitionForm(form.settings) || !!settings.competition_id || !!settings.prep_competitions;
+  const current = settings.competition_id ?? null;
+  const competitionId = prepForm ? requestedCompetitionId === undefined ? current : requestedCompetitionId : null;
+  if (requestedCompetitionId && requestedCompetitionId !== current &&
+      !Object.hasOwn(settings.prep_competitions ?? {}, requestedCompetitionId)) {
+    // The original response may still exist even if the general assignment was removed.
+    const { data: historical, error } = await db.from("nf_submissions").select("*").eq("form_id", form.id)
+      .eq("client_id", clientId).eq("competition_id", requestedCompetitionId).maybeSingle();
     if (error) throw error;
-    const settings = assignment?.settings ?? {};
-    const current = settings.competition_id ?? null;
-    if (requestedCompetitionId !== undefined && requestedCompetitionId !== current && !Object.prototype.hasOwnProperty.call(settings.prep_competitions ?? {}, requestedCompetitionId ?? "general")) throw new Error("This request was not assigned for that competition.");
-    competitionId = requestedCompetitionId === undefined ? current : requestedCompetitionId;
+    if (historical) return historical as NfSubmission;
+    throw new Error("This request was not assigned for that competition.");
+  }
+  const period = competitionId || form.recurrence === "none" ? null : currentPeriodStart(form.recurrence, form.recurrence_day);
+  const assignedVersion = competitionId ? competitionFormContext(settings, competitionId) : null;
+  if (prepForm) {
     if (competitionId) {
       const { data: existing, error: readError } = await db.from("nf_submissions").select("*").eq("form_id", form.id).eq("client_id", clientId).eq("competition_id", competitionId).maybeSingle();
       if (readError) throw readError;
@@ -526,12 +537,11 @@ export async function getOrCreateCurrentSubmission(form: NfForm, clientId: strin
   // A blank copy right after Submit read as "it didn't go through", so people
   // filled it in twice.
   if (!period && !competitionId) {
-    const [{ data: lastRows, error:lastErr }, { data: asked,error:askedErr }] = await Promise.all([
-      (prepForm ? db.from("nf_submissions").select("*").eq("form_id", form.id).eq("client_id", clientId).is("competition_id",null) : db.from("nf_submissions").select("*").eq("form_id", form.id).eq("client_id", clientId)).order("created_at", { ascending: false }).limit(1),
-      db.from("nf_assignments").select("created_at, updated_at, settings").eq("form_id", form.id).eq("client_id", clientId).maybeSingle(),
-    ]);
-    if(lastErr)throw lastErr;
-    if(askedErr)throw askedErr;
+    const { data: lastRows, error: lastErr } = await db.from("nf_submissions").select("*")
+      .eq("form_id", form.id).eq("client_id", clientId).is("competition_id", null)
+      .order("created_at", { ascending: false }).limit(1);
+    if (lastErr) throw lastErr;
+    const asked = assignment;
     const last = lastRows?.[0];
     if (last && last.status !== "in_progress") {
       // A form they keep updating (a meet checklist) stays the same copy when it's sent again
@@ -555,17 +565,13 @@ export async function getOrCreateCurrentSubmission(form: NfForm, clientId: strin
   if (previewOnly) return null;
 
   // Stamp current published form version (if any) onto the submission.
-  let formVersionId: string | null = null;
-  let formVersionNumber: number | null = null;
-  const { data: vrows } = await db
-    .from("nf_form_versions")
-    .select("id, version_number")
-    .eq("form_id", form.id)
-    .order("version_number", { ascending: false })
-    .limit(1);
-  if (vrows && vrows[0]) {
-    formVersionId = vrows[0].id;
-    formVersionNumber = vrows[0].version_number;
+  let formVersionId: string | null = assignedVersion?.version_id ?? null;
+  let formVersionNumber: number | null = assignedVersion?.version_number ?? null;
+  if (!formVersionId) {
+    const { data: versions } = await db.from("nf_form_versions").select("id, version_number")
+      .eq("form_id", form.id).order("version_number", { ascending: false }).limit(1);
+    formVersionId = versions?.[0]?.id ?? null;
+    formVersionNumber = versions?.[0]?.version_number ?? null;
   }
 
   const { data: created, error } = await db

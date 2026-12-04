@@ -442,9 +442,6 @@ export async function dailyRead(
         action: "results_in",
         detail: { source: "opl" },
       });
-    } else if (daysBetween(end, today) >= 14) {
-      // two weeks on and no results on record: the meet is done either way
-      await sb.from("competitions").update({ status: "completed" }).eq("id", competitionId);
     }
     return;
   }
