@@ -32,8 +32,7 @@
  *      community_daily_visual_post never posts a day that didn't fully pass
  *      until he approves it).
  *
- * The models are OpenAI's (text, vision and images); Lovable AI is used only
- * when the coach turns it on (community_series_settings.daily_visuals_lovable).
+ * The models are OpenAI's (text, vision and images).
  */
 import {
   CAPTION_FIX_PROMPT,
@@ -94,7 +93,7 @@ import {
   type Review,
   type VisualStat,
 } from "@/lib/daily-visuals";
-import { generatePicture, generatePictureWithRefs, storePicture, type Made, type RefImage } from "@/lib/post-pictures.server";
+import { generatePictureWithRefs, storePicture, type Made, type RefImage } from "@/lib/post-pictures.server";
 
 type Admin = any;
 type Entry = { path: string; type: string; width: number; height: number };
@@ -197,11 +196,11 @@ const OPENAI_TEXT_MODELS = ["gpt-5.1", "gpt-5", "gpt-4.1", "gpt-4o"];
 let openAiTextModel: string | null = null;
 
 type Maker = {
-  provider: "openai" | "lovable";
+  provider: "openai";
   /** A JSON answer, optionally looking at a picture (a data URL). */
   json: (system: string, prompt: string, o?: { images?: string[]; effort?: "low" | "medium" }) => Promise<{ text: string; model: string }>;
   /** A picture from the prompt, matching the style references when there are any (OpenAI only). */
-  picture: (prompt: string, refs?: RefImage[]) => Promise<Made>;
+  picture: (prompt: string, refs: RefImage[], referencePrompt: string) => Promise<Made>;
 };
 
 async function errorText(res: Response, who: string): Promise<string> {
@@ -260,44 +259,14 @@ async function openAiJson(key: string, system: string, prompt: string, o: { imag
   throw new Error(last);
 }
 
-const GATEWAY = "https://ai.gateway.lovable.dev/v1/chat/completions";
-async function lovableJson(key: string, system: string, prompt: string, o: { images?: string[] } = {}) {
-  const { DEFAULT_AI_MODEL } = await import("@/lib/ai-gateway.server");
-  const res = await fetch(GATEWAY, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "Lovable-API-Key": key, Authorization: `Bearer ${key}` },
-    body: JSON.stringify({
-      model: DEFAULT_AI_MODEL,
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: userContent(prompt, o.images) },
-      ],
-    }),
-    signal: AbortSignal.timeout(120_000),
-  });
-  if (!res.ok) throw new Error(await errorText(res, "Lovable AI"));
-  const text = (await res.json())?.choices?.[0]?.message?.content;
-  if (typeof text !== "string" || !text.trim()) throw new Error("Lovable AI answered with nothing");
-  return { text, model: `lovable:${DEFAULT_AI_MODEL}` };
-}
-
-/** OpenAI when there's a key; Lovable AI only if the coach allows it; else nothing (and why). */
-export function makerFor(allowLovable: boolean, env: Record<string, string | undefined> = process.env): Maker | { blocked: string } {
+export function makerFor(env: Record<string, string | undefined> = process.env): Maker | { blocked: string } {
   const openai = env.OPENAI_API_KEY;
-  if (openai)
-    return {
-      provider: "openai",
-      json: (s, p, o) => openAiJson(openai, s, p, o),
-      picture: (p, refs) => (refs?.length ? generatePictureWithRefs(p, refs, "daily_visual") : generatePicture(p, { lovable: false, tag: "daily_visual" })),
-    };
-  const lovable = allowLovable ? env.LOVABLE_API_KEY : undefined;
-  if (lovable)
-    return {
-      provider: "lovable",
-      json: (s, p, o) => lovableJson(lovable, s, p, o),
-      picture: (p) => generatePicture(p, { lovable: true }),
-    };
-  return { blocked: allowLovable ? "No AI key is set up (OPENAI_API_KEY or LOVABLE_API_KEY)." : "No OpenAI key (OPENAI_API_KEY) is set up, and Lovable AI is off for daily pictures." };
+  if (!openai) return { blocked: "No OpenAI key (OPENAI_API_KEY) is set up for Athlete Insights." };
+  return {
+    provider: "openai",
+    json: (s, p, o) => openAiJson(openai, s, p, o),
+    picture: (prompt, refs, referencePrompt) => generatePictureWithRefs(prompt, refs, referencePrompt),
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -328,7 +297,8 @@ async function saveCandidate(admin: Admin, r: DailyRow, c: Candidate) {
   const { error } = await admin
     .from("community_daily_visuals")
     .update({ candidate: c, attempts: 0, error: null, updated_at: new Date().toISOString() })
-    .eq("id", r.id);
+    .eq("id", r.id)
+    .eq("updated_at", r.updated_at);
   if (error) throw new Error(error.message);
 }
 
@@ -339,9 +309,11 @@ async function removeFile(admin: Admin, path: string | undefined | null) {
 /** The remake stops: a new day takes its best try if it has one, else what was there stays (or it's marked failed). */
 async function giveUp(admin: Admin, r: DailyRow, reason: string): Promise<string> {
   const best = r.candidate?.best;
-  if (best && !hasLive(r)) {
-    await applyMade(admin, r, best.concept, best.caption, best.entry, best.provider, best.review, r.candidate!, { passed: false, why: reason });
-    return "used its best try";
+  if (best && !hasLive(r) &&
+      !reviewVerdict(best.review, best.concept.typography, best.concept.visual).image.length &&
+      ["natural", "none"].includes(best.review.women)) {
+    const applied = await applyMade(admin, r, best.concept, best.caption, best.entry, best.provider, best.review, r.candidate!, { passed: false, why: reason });
+    return applied ? "used its best try" : "the day changed during review";
   }
   await removeFile(admin, best?.entry.path);
   const kept = hasLive(r);
@@ -357,7 +329,8 @@ async function giveUp(admin: Admin, r: DailyRow, reason: string): Promise<string
       status: kept || r.status === "posted" ? r.status : "failed",
       updated_at: new Date().toISOString(),
     })
-    .eq("id", r.id);
+    .eq("id", r.id)
+    .eq("updated_at", r.updated_at);
   return kept ? "kept the original" : "failed";
 }
 
@@ -369,14 +342,16 @@ async function fail(admin: Admin, r: DailyRow, error: string): Promise<string> {
     await admin
       .from("community_daily_visuals")
       .update({ attempts: Math.max(0, r.attempts - 1), error: `Waiting for AI: ${error}`.slice(0, 500), updated_at: new Date().toISOString() })
-      .eq("id", r.id);
+      .eq("id", r.id)
+      .eq("updated_at", r.updated_at);
     return "waiting for AI";
   }
   if (r.attempts >= MAX_ERRORS) return giveUp(admin, r, error);
   await admin
     .from("community_daily_visuals")
     .update({ error: error.slice(0, 500), updated_at: new Date().toISOString() })
-    .eq("id", r.id);
+    .eq("id", r.id)
+    .eq("updated_at", r.updated_at);
   return "will try again";
 }
 
@@ -657,6 +632,7 @@ async function applyMade(
   verdict: { passed: boolean; why?: string },
 ) {
   const patch: Record<string, unknown> = {
+    expected_updated_at: r.updated_at,
     picture: c.keepPicture ? undefined : entry,
     picture_provider: c.keepPicture ? undefined : provider,
     ai_line: c.keepCaption ? undefined : caption,
@@ -689,12 +665,12 @@ async function applyMade(
     review: { ...rev, score: reviewScore(rev), passed: verdict.passed, why: verdict.why ?? null, at: new Date().toISOString() },
     model: c.model,
     learned: c.learned,
-    // no verse under Sunday's any more (Nov 8 2026): a remake clears one an older post had
-    verse_ref: null,
-    verse_text: null,
+    verse_ref: c.keepCaption ? undefined : null,
+    verse_text: c.keepCaption ? undefined : null,
   };
-  const { error } = await admin.rpc("community_daily_visual_apply", { _id: r.id, _patch: JSON.parse(JSON.stringify(patch)) });
+  const { data, error } = await admin.rpc("community_daily_visual_apply", { _id: r.id, _patch: JSON.parse(JSON.stringify(patch)) });
   if (error) throw new Error(`Couldn't put it live: ${error.message}`);
+  return data?.status !== "superseded";
 }
 
 /**
@@ -724,14 +700,17 @@ async function drawAndReview(admin: Admin, r: DailyRow, maker: Maker, c: Candida
     provider = r.picture_provider ?? "";
     image = await pictureUrl(admin, r.picture.path);
   } else {
-    // the words alone: the house style is written out in full in every prompt (FILM_LOOK), and a reference frame would hand on its people and gym
-    const made = await maker.picture(picturePrompt(concept, { faith: r.faith, fix: c.fix }));
+    const { data: settings, error } = await admin.from("community_series_settings").select("author_user_id,daily_visuals_refs").maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!settings?.author_user_id) throw new Error("No account to post as yet");
+    const refPath = settings.daily_visuals_refs?.anime;
+    const ref = typeof refPath === "string" ? await bytesOf(admin, refPath).catch(() => null) : null;
+    const options = { faith: r.faith, fix: c.fix };
+    const made = await maker.picture(picturePrompt(concept, options), ref ? [ref] : [], picturePrompt(concept, { ...options, reference: true }));
     if (!made.ok) throw new Error(made.reason);
     const { width, height } = made.picture;
     if (Math.min(width, height) < MIN_SIDE) throw new Error(`The picture came back too small (${width}×${height})`);
     if (height <= width) throw new Error(`The picture came back wide, not tall (${width}×${height})`);
-    const { data: settings } = await admin.from("community_series_settings").select("author_user_id").maybeSingle();
-    if (!settings?.author_user_id) throw new Error("No account to post as yet");
     entry = await storePicture(admin, settings.author_user_id, name, made.picture);
     provider = made.picture.provider;
     image = await pictureUrl(admin, entry.path, made.picture);
@@ -739,7 +718,7 @@ async function drawAndReview(admin: Admin, r: DailyRow, maker: Maker, c: Candida
   }
 
   let rev = await review(maker, r, concept, caption, image);
-  let verdict = reviewVerdict(rev, concept.typography, concept.visual, { rendering: houseRendering(concept.rendering) });
+  let verdict = reviewVerdict(rev, concept.typography, concept.visual);
   // a caption the reviewer marked down gets one rewrite against this same picture
   if (!verdict.image.length && verdict.caption.length && !c.keepCaption) {
     const t = await maker.json(CAPTION_FIX_PROMPT, captionFixPrompt({ concept, caption, fix: verdict.caption }));
@@ -748,7 +727,7 @@ async function drawAndReview(admin: Admin, r: DailyRow, maker: Maker, c: Candida
     if (fixed && !captionProblems(fixed, { format: concept.format, pillar: concept.pillar, picture: concept.typography, names: crewNames ?? [] }).length) {
       caption = fixed;
       rev = await review(maker, r, concept, caption, image);
-      verdict = reviewVerdict(rev, concept.typography, concept.visual, { rendering: houseRendering(concept.rendering) });
+      verdict = reviewVerdict(rev, concept.typography, concept.visual);
     }
   }
   // one side of a one-side remake is the day's own, so only the other side is judged
@@ -773,18 +752,21 @@ async function pictureStep(admin: Admin, r: DailyRow, maker: Maker, c: Candidate
     await saveCandidate(admin, r, next);
     return "the image model turned the scene down, planning a new one";
   }
-  const { entry, provider, rev, verdict, caption, imageIssues, captionIssues, madeHere } = drawn;
+  const { entry, provider, rev, caption, imageIssues, captionIssues, madeHere } = drawn;
 
   if (!imageIssues.length && !captionIssues.length) {
-    await applyMade(admin, r, concept, caption, entry, provider, rev, c, { passed: true });
+    const applied = await applyMade(admin, r, concept, caption, entry, provider, rev, c, { passed: true });
+    if (!applied) {
+      if (madeHere) await removeFile(admin, entry.path);
+      return "the day changed during review";
+    }
     if (c.best && c.best.entry.path !== entry.path) await removeFile(admin, c.best.entry.path);
     return `made (${concept.style}, score ${reviewScore(rev)})`;
   }
 
-  // keep a new day's best try (nothing wrong with the picture itself: its words and no defects)
-  const hard = verdict.image.some((i) => /words|defect|finger|warp|garbled|misspel|watermark|artefact|artifact|reads as/i.test(i)) || rev.defects.length > 0 || (madeHere && (rev.physique === "exaggerated" || !["natural", "none"].includes(rev.women)));
+  // A new day's best try can miss a caption score, but must pass every image check.
   let best = c.best ?? null;
-  if (madeHere && !hasLive(r) && !hard && (!best || reviewScore(rev) > best.score)) {
+  if (madeHere && !hasLive(r) && !imageIssues.length && (!best || reviewScore(rev) > best.score)) {
     if (best) await removeFile(admin, best.entry.path);
     best = { entry, provider, caption, concept, review: rev, score: reviewScore(rev) };
   } else if (madeHere) await removeFile(admin, entry.path);
@@ -820,25 +802,26 @@ async function step(admin: Admin, r: DailyRow, maker: Maker, learned: DailyLearn
   return pictureStep(admin, r, maker, c);
 }
 
-async function queued(admin: Admin, today: string, now: number): Promise<DailyRow[]> {
-  const { data } = await admin
+async function queued(admin: Admin, today: string, now: number, id?: string): Promise<DailyRow[]> {
+  const query = admin
     .from("community_daily_visuals")
     .select(COLS)
     .not("regen", "is", null)
     .neq("status", "skipped")
     .gte("day", addDays(today, -BACK_DAYS))
     .lte("day", addDays(today, AHEAD_DAYS));
+  const { data, error } = await (id ? query.eq("id", id) : query);
+  if (error) throw new Error(error.message);
   return workOrder((data ?? []) as DailyRow[], today).filter((r) => isDue(r, now));
 }
 
 /** One run: plan, learn, then one step (two while the run is young), then wake the next run if there's more. */
-export async function runDailyVisualsTick(admin: Admin, now = Date.now()): Promise<Record<string, unknown>> {
+export async function runDailyVisualsTick(admin: Admin, now = Date.now(), id?: string): Promise<Record<string, unknown>> {
   const started = Date.now();
-  await admin.rpc("community_daily_visuals_plan", { _from: null, _days: PLAN_DAYS });
+  if (!id) await admin.rpc("community_daily_visuals_plan", { _from: null, _days: PLAN_DAYS });
   const today = localDay(new Date(now));
-  const { data: settings } = await admin.from("community_series_settings").select("daily_visuals_lovable").maybeSingle();
-  const maker = makerFor(!!settings?.daily_visuals_lovable);
-  const out: Record<string, unknown> = { today, openai: !!process.env.OPENAI_API_KEY, lovable: !!settings?.daily_visuals_lovable };
+  const maker = makerFor();
+  const out: Record<string, unknown> = { today, openai: !!process.env.OPENAI_API_KEY, lovable: false };
 
   const { data: stats, error: statsError } = await admin.rpc("community_daily_visual_stats", { _days: 120 });
   if (statsError) throw new Error(`Couldn't read how the pictures did: ${statsError.message}`);
@@ -853,7 +836,7 @@ export async function runDailyVisualsTick(admin: Admin, now = Date.now()): Promi
 
   const did: string[] = [];
   for (let i = 0; i < 2 && (i === 0 || Date.now() - started < SECOND_STEP_BEFORE_MS); i++) {
-    const row = (await queued(admin, today, now + (Date.now() - started)))[0];
+    const row = (await queued(admin, today, now + (Date.now() - started), id))[0];
     if (!row) break;
     const r = await claim(admin, row);
     if (!r) continue;
@@ -867,9 +850,9 @@ export async function runDailyVisualsTick(admin: Admin, now = Date.now()): Promi
   }
   out.did = did;
   if (!did.length) out.skipped = "nothing waiting";
-  await saveSetting(admin, STATUS_KEY, { at: new Date().toISOString(), ok: true, provider: maker.provider, did });
+  if (!id) await saveSetting(admin, STATUS_KEY, { at: new Date().toISOString(), ok: true, provider: maker.provider, did });
   // more waiting: the next run starts now (each step is its own run)
-  if (did.length) await admin.rpc("community_daily_visuals_kick", { _force: false });
+  if (did.length && !id) await admin.rpc("community_daily_visuals_kick", { _force: false });
   return out;
 }
 
@@ -908,8 +891,7 @@ export async function runDailyVisualTest(admin: Admin, spec: TestSpec): Promise<
   const audience: DailyAudience = "everyone";
   if (!(DAILY_THEME_KEYS as string[]).includes(spec.theme))
     return { error: `unknown theme "${spec.theme}": use one of ${DAILY_THEME_KEYS.join(", ")}` };
-  const { data: settings } = await admin.from("community_series_settings").select("daily_visuals_lovable").maybeSingle();
-  const maker = makerFor(!!settings?.daily_visuals_lovable);
+  const maker = makerFor();
   if ("blocked" in maker) return { blocked: maker.blocked };
   const { data: stats } = await admin.rpc("community_daily_visual_stats", { _days: 120 });
   const learned = learnDailyVisuals(Array.isArray(stats) ? (stats as VisualStat[]) : []);
