@@ -116,7 +116,7 @@ export function WorkoutNoteCard({ att, messageId, role, clientId, version }: {
   const impact = places.find((p) => p.impact === "stopped")?.impact ?? places.find((p) => p.impact)?.impact ?? null;
 
   return (
-    <div className="w-[min(78vw,320px)] overflow-hidden rounded-2xl border border-border/70 bg-background text-left text-foreground" data-workout-note={pain ? "pain" : source}>
+    <div className="w-[320px] max-w-full min-w-0 overflow-hidden [overflow-wrap:anywhere] rounded-2xl border border-border/70 bg-background text-left text-foreground" data-workout-note={pain ? "pain" : source}>
       {pain ? (
         <div className="flex items-center gap-3 px-3.5 pt-3" data-recovery-card>
           {lead ? <PlaceThumb place={lead} className="h-11 w-11" /> : null}
@@ -171,7 +171,7 @@ export function WorkoutNoteCard({ att, messageId, role, clientId, version }: {
           <NoteVersions noteId={sourceId} note={live.dates} open={versionsOpen} className="mt-1" />
         )}
       </div>
-      <div className="flex items-center gap-1 border-t border-border/60 px-2 py-1.5">
+      <div className="flex flex-wrap items-center gap-1 border-t border-border/60 px-2 py-1.5">
         {staff ? (
           <>
             <OpenWorkout clientId={clientId} dayId={att.day_id ?? null} rowId={att.row_id ?? null} />
