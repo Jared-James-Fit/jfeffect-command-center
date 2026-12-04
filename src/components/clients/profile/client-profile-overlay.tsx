@@ -4,6 +4,7 @@ import { Suspense, useEffect, useRef } from "react";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { restoreClientDirectoryPlace } from "@/lib/client-directory-place";
 import { useOverlayClientId, useCloseClientProfile, useSetOverlayClientTab } from "@/lib/open-client-profile";
+import { resolveClientWorkspaceTab } from "@/components/clients/client-workspace-tab-model";
 
 // Lazy-load the heavy workspace so it only ships when a client is opened.
 const ClientProfileWorkspace = lazyWithRetry(async () => {
@@ -116,7 +117,7 @@ export function ClientProfileOverlayMount() {
                 <ClientProfileWorkspace
                   key={clientId}
                   clientId={clientId}
-                  initialTab={clientTab as any}
+                  initialTab={resolveClientWorkspaceTab(clientTab)}
                   embedded
                   onClose={close}
                   // the tab rides in the address, so coming back from the
