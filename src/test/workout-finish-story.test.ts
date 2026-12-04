@@ -1,9 +1,12 @@
+import { recapHighlightCues, recapIntroCues, recapOutroCues } from "@/lib/recap-story-cues";
+import { workoutGroove } from "@/lib/recap-music";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { computeWorkoutSummary, type SummaryResult } from "@/lib/workout-summary";
 import {
   finishSlides,
   finishStoryGesture,
-  workoutRecapSound,
+  workoutSoundtrack,
+  workoutStoryCues,
   nearbyLeagueRows,
   readFinishStoryPreferences,
   saveFinishStoryPreferences,
@@ -211,15 +214,28 @@ describe("workout story gesture and soundtrack", () => {
     expect(finishStoryGesture(4, 8, 350, true)).toBe("none");
   });
 
-  it("uses distinct original arrangements for strength, recovery and PRs", () => {
-    const summary = computeWorkoutSummary(rows, [done("squat", 1)]);
-    expect(workoutRecapSound({ summary, title: "Squat day" }).style).toBe("strength");
-    expect(workoutRecapSound({ summary, title: "Hypertrophy" })).toMatchObject({ style: "strength", bpm: 88 });
-    expect(workoutRecapSound({ summary, volumeRecord: "500 kg" })).toMatchObject({ style: "celebration", bpm: 92 });
-    expect(workoutRecapSound({ summary, title: "Deload lower" }).style).toBe("recovery");
-    expect(workoutRecapSound({ summary, title: "Recovery day", record: {
-      title: "Squat", detail: "Personal best", exceptional: true,
-    } }).style).toBe("celebration");
-    expect(workoutRecapSound({ summary: computeWorkoutSummary(rows, []) }).style).toBe("recovery");
+  it("uses distinct Crew arrangements for strength, recovery and PRs", () => {
+    expect(workoutSoundtrack({ title: "Squat day" }).style).toBe("strength");
+    expect(workoutSoundtrack({ title: "Hypertrophy" })).toMatchObject({ style: "strength", bpm: 88 });
+    expect(workoutSoundtrack({ pr: true })).toMatchObject({ style: "celebration", bpm: 92 });
+    expect(workoutSoundtrack({ title: "Deload lower" }).style).toBe("recovery");
+    expect(workoutSoundtrack({ title: "Recovery day", pr: true }).style).toBe("celebration");
+    expect(workoutSoundtrack({ recovery: true }).style).toBe("recovery");
   });
+
+  it("uses the monthly recap opening, achievement and closing cues", () => {
+    const base = { title: "Bench", label: "", duration: 2600 } as const;
+    expect(workoutStoryCues({ ...base, id: "opening" }, 700)).toEqual(recapIntroCues(5, 700));
+    expect(workoutStoryCues({ ...base, id: "record", cue: "fanfare" }, 1100)).toEqual(recapHighlightCues());
+    expect(workoutStoryCues({ ...base, id: "finish" }, 0)).toEqual(recapOutroCues());
+  });
+});
+
+it("offers ten Crew grooves and avoids a repeat when two post IDs choose the same groove", () => {
+  const postIds = Array.from({ length: 64 }, (_, index) => `post-${index}`);
+  const first = workoutGroove(postIds[0]);
+  expect(new Set(postIds.map((id) => workoutGroove(id))).size).toBe(10);
+  const collision = postIds.slice(1).find((id) => workoutGroove(id) === first)!;
+  expect(workoutGroove(collision, first)).not.toBe(first);
+  expect(workoutGroove(collision)).toBe(first);
 });

@@ -71,6 +71,31 @@ export const DEFAULT_SOUND_VOLUME = 0.8;
 const listeners = new Set<(on: boolean) => void>();
 const volumeListeners = new Set<(v: number) => void>();
 let ctx: AudioContext | null = null;
+let pageAway = false;
+let nativeActive = true;
+let visibilityVersion = 0;
+const transientVoices = new Set<GainNode>();
+const foregroundListeners = new Set<(active: boolean) => void>();
+
+export function appAudioForeground(): boolean {
+  return nativeActive && !pageAway && (typeof document === "undefined" || (!document.hidden && document.visibilityState !== "hidden"));
+}
+
+export function subscribeAppAudioForeground(listener: (active: boolean) => void): () => void {
+  foregroundListeners.add(listener);
+  return () => { foregroundListeners.delete(listener); };
+}
+
+/** The native app can become inactive before WebKit sends visibilitychange. */
+export function setNativeAudioActive(active: boolean) {
+  nativeActive = active;
+  syncAudioVisibility();
+}
+
+/** Changes across a trip to the background, even if the app is visible again. */
+export function appAudioVisibilityVersion(): number {
+  return visibilityVersion;
+}
 const lastBy: Partial<Record<AppSound, number>> = {};
 const openThreads = new Set<string>();
 
@@ -174,7 +199,7 @@ function getCtx(): AudioContext | null {
 
 // ── the master bus ─────────────────────────────────────────────────────────
 
-let master: { c: AudioContext; gain: GainNode; input: AudioNode; makeup: number } | null = null;
+let master: { c: AudioContext; gain: GainNode; input: AudioNode; output: GainNode; makeup: number } | null = null;
 
 /** The safety limiter: only acts within a few dB of full scale. */
 const LIMITER = { threshold: -4, knee: 0, ratio: 20, attack: 0.001, release: 0.08 };
@@ -195,6 +220,9 @@ export function limiterMakeup(l: { threshold: number; knee: number; ratio: numbe
 function masterBus(c: AudioContext): AudioNode {
   if (master && master.c === c) return master.input;
   const gain = c.createGain();
+  const output = c.createGain();
+  output.gain.value = appAudioForeground() ? 1 : 0;
+  output.connect(c.destination);
   let makeup = 1;
   try {
     if (typeof c.createDynamicsCompressor === "function") {
@@ -204,16 +232,16 @@ function masterBus(c: AudioContext): AudioNode {
       lim.ratio.value = LIMITER.ratio;
       lim.attack.value = LIMITER.attack;
       lim.release.value = LIMITER.release;
-      gain.connect(lim).connect(c.destination);
+      gain.connect(lim).connect(output);
       makeup = limiterMakeup();
     } else {
-      gain.connect(c.destination);
+      gain.connect(output);
     }
   } catch {
-    try { gain.connect(c.destination); } catch { /* gone */ }
+    try { gain.connect(output); } catch { /* gone */ }
   }
   gain.gain.value = volumeToGain(appSoundVolume()) / makeup;
-  master = { c, gain, input: gain, makeup };
+  master = { c, gain, input: gain, output, makeup };
   return gain;
 }
 
@@ -251,7 +279,7 @@ function applyMasterVolume() {
  */
 let unlockInstalled = false;
 function wake(c: AudioContext) {
-  if (c.state === "running") return;
+  if (!appAudioForeground() || c.state === "running") return;
   void c.resume().catch(() => {});
   // Older iPhones only open the context once a sound actually starts inside the tap.
   try {
@@ -261,10 +289,44 @@ function wake(c: AudioContext) {
     src.start(0);
   } catch { /* fine */ }
 }
+function disconnectTransientVoice(voice: GainNode) {
+  if (!transientVoices.delete(voice)) return;
+  try { voice.disconnect(); } catch { /* gone */ }
+}
+
+let wasForeground = appAudioForeground();
+function syncAudioVisibility() {
+  const foreground = appAudioForeground();
+  if (foreground === wasForeground) return;
+  wasForeground = foreground;
+  visibilityVersion++;
+  if (foreground) {
+    // A suspended context can still have old cues waiting on its audio clock.
+    for (const voice of transientVoices) disconnectTransientVoice(voice);
+    ringing = null;
+    releaseFloor();
+  }
+  if (master) {
+    const now = master.c.currentTime;
+    const gain = master.output.gain;
+    try {
+      gain.cancelScheduledValues(now);
+      gain.setValueAtTime(foreground ? 0 : gain.value, now);
+      // Ramp at the final output so even the limiter's tail leaves without a click.
+      gain.linearRampToValueAtTime(foreground ? 1 : 0, now + (foreground ? 0.025 : 0.008));
+    } catch {
+      gain.value = foreground ? 1 : 0;
+    }
+  }
+  if (foreground && ctx) void ctx.resume().catch(() => {});
+  foregroundListeners.forEach((listener) => listener(foreground));
+}
+
 function installUnlock() {
   if (unlockInstalled || typeof window === "undefined") return;
   unlockInstalled = true;
   const unlock = () => {
+    if (!appAudioForeground()) return;
     const c = getCtx();
     if (c) {
       wake(c);
@@ -274,11 +336,9 @@ function installUnlock() {
   };
   // The events a browser accepts as "the person tapped" for starting audio.
   for (const type of ["touchend", "pointerup", "click", "keydown"]) window.addEventListener(type, unlock, true);
-  if (typeof document !== "undefined") {
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible" && ctx) void ctx.resume().catch(() => {});
-    });
-  }
+  if (typeof document !== "undefined") document.addEventListener("visibilitychange", syncAudioVisibility, true);
+  window.addEventListener("pagehide", () => { pageAway = true; syncAudioVisibility(); }, true);
+  window.addEventListener("pageshow", () => { pageAway = false; syncAudioVisibility(); }, true);
 }
 if (typeof window !== "undefined") {
   installUnlock();
@@ -304,6 +364,7 @@ const LATE_MS = 400;
  * context needed waking first, so the first sound after any pause never played.
  */
 function whenRunning(play: (c: AudioContext) => void): boolean {
+  if (!appAudioForeground()) return false;
   const c = getCtx();
   if (!c) return false;
   if (c.state === "running") {
@@ -311,10 +372,11 @@ function whenRunning(play: (c: AudioContext) => void): boolean {
     return true;
   }
   const asked = Date.now();
+  const requestedIn = visibilityVersion;
   wake(c);
   void c.resume().then(
     () => {
-      if (c.state === "running" && Date.now() - asked <= LATE_MS) play(c);
+      if (c.state === "running" && appAudioForeground() && requestedIn === visibilityVersion && Date.now() - asked <= LATE_MS) play(c);
     },
     () => {},
   );
@@ -663,10 +725,9 @@ function fadeOut(g: GainNode, c: AudioContext) {
  * switch and the spacing (the setting's own sample).
  */
 export function playAppSound(name: AppSound, opts: { force?: boolean } = {}) {
-  if (typeof window === "undefined") return;
+  if (typeof window === "undefined" || !appAudioForeground()) return;
   if (!opts.force) {
     if (!appSoundsEnabled()) return;
-    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
     if (appSoundVolume() <= 0) return;
     if (soundDecision(name, Date.now(), gate) === "drop") return;
   }
@@ -682,6 +743,7 @@ export function playAppSound(name: AppSound, opts: { force?: boolean } = {}) {
       const voice = c.createGain();
       voice.gain.value = 1;
       voice.connect(bus);
+      transientVoices.add(voice);
       const buf = cachedBuffer(c, name);
       if (buf) {
         const src = c.createBufferSource();
@@ -695,7 +757,7 @@ export function playAppSound(name: AppSound, opts: { force?: boolean } = {}) {
       }
       const until = Date.now() + SOUND_SECONDS[name] * 1000;
       if (!ringing || priority >= ringing.priority || Date.now() >= ringing.until) ringing = { gain: voice, priority, until, c };
-      window.setTimeout(() => { try { voice.disconnect(); } catch { /* gone */ } }, (SOUND_SECONDS[name] + 0.5) * 1000);
+      window.setTimeout(() => disconnectTransientVoice(voice), (SOUND_SECONDS[name] + 0.5) * 1000);
     } catch { /* never let a sound break the UI */ }
   });
 }
@@ -715,7 +777,7 @@ function releaseFloor() {
 }
 
 export function playSynth(build: (c: AudioContext, out: AudioNode, t: number) => number): () => void {
-  if (typeof window === "undefined" || !appSoundsEnabled() || document.visibilityState === "hidden" || appSoundVolume() <= 0) return () => {};
+  if (typeof window === "undefined" || !appSoundsEnabled() || !appAudioForeground() || appSoundVolume() <= 0) return () => {};
   let master: GainNode | null = null;
   let ctxUsed: AudioContext | null = null;
   let cancelled = false;
@@ -734,11 +796,12 @@ export function playSynth(build: (c: AudioContext, out: AudioNode, t: number) =>
       limiter.attack.value = 0.003;
       limiter.release.value = 0.15;
       m.connect(limiter).connect(masterBus(c));
+      transientVoices.add(m);
       master = m;
       const length = build(c, m, t);
       // the sting holds the floor: a lesser cue waits until it's done
       holdFloor(length);
-      window.setTimeout(() => { try { m.disconnect(); } catch { /* gone */ } }, (length + 1.5) * 1000);
+      window.setTimeout(() => disconnectTransientVoice(m), (length + 1.5) * 1000);
     } catch { /* never let a sound break the UI */ }
   });
   return () => {
@@ -746,14 +809,14 @@ export function playSynth(build: (c: AudioContext, out: AudioNode, t: number) =>
     const m = master;
     const c = ctxUsed;
     master = null;
-    if (!m || !c) return;
+    if (!m || !c || !transientVoices.has(m)) return;
     releaseFloor();
     try {
       const now = c.currentTime;
       m.gain.cancelScheduledValues(now);
       m.gain.setValueAtTime(m.gain.value, now);
       m.gain.linearRampToValueAtTime(0, now + 0.25);
-      window.setTimeout(() => { try { m.disconnect(); } catch { /* gone */ } }, 400);
+      window.setTimeout(() => disconnectTransientVoice(m), 400);
     } catch { /* gone */ }
   };
 }
@@ -904,23 +967,29 @@ export function thinkingMusic(c: BaseAudioContext, dest: AudioNode, t0: number, 
 
 export function startThinkingSound(): () => void {
   if (typeof window === "undefined" || !appSoundsEnabled()) return () => {};
+  if (!appAudioForeground()) return () => {};
   const c = getCtx();
   if (!c) return () => {};
   wake(c);
   let master: GainNode | null = null;
   let timer: number | undefined;
+  const requestedIn = visibilityVersion;
   const begin = window.setTimeout(() => {
-    if (c.state !== "running" || document.visibilityState === "hidden") return;
+    if (c.state !== "running" || !appAudioForeground() || requestedIn !== visibilityVersion) return;
     try {
       const t0 = c.currentTime + 0.05;
       master = c.createGain();
       master.gain.setValueAtTime(0, t0);
       master.gain.linearRampToValueAtTime(1, t0 + 1.2);
       master.connect(masterBus(c));
+      transientVoices.add(master);
       const music = thinkingMusic(c, master, t0);
       // Look ahead half a second, topped up every 150 ms.
       music.schedule(c.currentTime + 0.5);
-      timer = window.setInterval(() => music.schedule(c.currentTime + 0.5), 150);
+      timer = window.setInterval(() => {
+        if (requestedIn === visibilityVersion) music.schedule(c.currentTime + 0.5);
+        else window.clearInterval(timer);
+      }, 150);
     } catch { /* never let a sound break the UI */ }
   }, 350);
   let stopped = false;
@@ -938,7 +1007,7 @@ export function startThinkingSound(): () => void {
       m.gain.setValueAtTime(m.gain.value, t);
       m.gain.linearRampToValueAtTime(0, t + 0.6);
       // Notes already scheduled ring out under the fade, then everything is let go.
-      window.setTimeout(() => { try { m.disconnect(); } catch { /* gone */ } }, 800);
+      window.setTimeout(() => disconnectTransientVoice(m), 800);
     } catch { /* gone */ }
   };
 }

@@ -16,6 +16,7 @@
  * moment the phone allows it. The installed app (Capacitor) never asks, so
  * there clips have sound from the first one.
  */
+import { appAudioForeground } from "@/lib/app-sounds";
 import { REEL_SLOTS } from "@/lib/reels";
 
 /**
@@ -244,6 +245,7 @@ function isNotAllowed(e: unknown) {
  * anywhere gives it its sound (or its own speaker does).
  */
 export function playFeedVideo(v: HTMLVideoElement, sound: boolean) {
+  if (!appAudioForeground()) return;
   v.muted = !sound;
   if (!sound) setBlocked(v, false);
   const p = v.play() as Promise<void> | undefined;
@@ -256,7 +258,7 @@ export function playFeedVideo(v: HTMLVideoElement, sound: boolean) {
       }
     },
     (e: unknown) => {
-      if (!isNotAllowed(e)) return;
+      if (!isNotAllowed(e) || !appAudioForeground()) return;
       // refused even muted: the phone starts nothing by itself (Low Power Mode) until a tap
       if (v.muted) return setRefused(v, true);
       v.muted = true;
@@ -322,6 +324,7 @@ export function setSoundWanted(fn: () => boolean) {
  * speaker, `skip`, which decides for itself).
  */
 export function unlockVideoSound(skip?: Element | null, swipe = false) {
+  if (!appAudioForeground()) return;
   if (typeof document === "undefined") return;
   ensure();
   const swipeRefused = () => {

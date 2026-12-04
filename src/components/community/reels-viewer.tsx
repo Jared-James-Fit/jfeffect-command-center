@@ -1,3 +1,4 @@
+import { appAudioForeground, subscribeAppAudioForeground } from "@/lib/app-sounds";
 import { crewWorkoutSoundtrack, usePostMusic, useWorkoutVideoMusic, type ReportSlideAudio } from "@/components/community/use-workout-video-music";
 import { previewText } from "@/lib/caption-preview";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -351,12 +352,13 @@ function ReelPage({
   const soundNow = useRef(sound);
   soundNow.current = sound;
   const playNow = useCallback((v: HTMLVideoElement) => {
+    if (!appAudioForeground()) return;
     v.muted = !soundNow.current;
     const p = v.play() as Promise<void> | undefined;
     p?.catch?.((e: unknown) => {
       const notAllowed = (e as { name?: string } | null)?.name === "NotAllowedError";
       // refused even muted: the phone starts nothing by itself (Low Power Mode) until a tap
-      if (!wanted.current || !notAllowed) return;
+      if (!wanted.current || !appAudioForeground() || !notAllowed) return;
       if (v.muted) {
         setNeedsTap(true);
         noteAutoplayRefused();
@@ -389,11 +391,16 @@ function ReelPage({
   useEffect(() => {
     const v = attached;
     if (!v) return;
-    return keepPlaying(v, {
-      wanted: () => wanted.current,
+    const stopKeeping = keepPlaying(v, {
+      wanted: () => wanted.current && appAudioForeground(),
       resume: () => playNow(v),
       onFailed: () => setFailed(true),
     });
+    const stopVisibility = subscribeAppAudioForeground((foreground) => {
+      if (!foreground) v.pause();
+      else if (wanted.current) playNow(v);
+    });
+    return () => { stopVisibility(); stopKeeping(); };
   }, [attached, playNow]);
 
   useEffect(() => {

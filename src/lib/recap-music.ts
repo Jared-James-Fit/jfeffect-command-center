@@ -10,7 +10,7 @@
  */
 
 import { claimForegroundSoundtrack } from "@/lib/audio-session";
-import { appAudioContext, appSoundBus, appSoundsEnabled } from "@/lib/app-sounds";
+import { appAudioContext, appAudioForeground, appAudioVisibilityVersion, appSoundBus, appSoundsEnabled, subscribeAppAudioForeground } from "@/lib/app-sounds";
 
 // MIDI note numbers.
 const CHORDS: number[][] = [
@@ -57,35 +57,68 @@ const WORKOUT_CHORDS = {
   bm7: { bass: 47, notes: [54, 57, 59, 62] },
 } as const;
 
-const WORKOUT_GROOVES = [
-  ["am9", "fMaj9", "cMaj9", "em7"],
-  ["dm9", "g13", "cMaj9", "am9"],
-  ["em7", "bm7", "cMaj9", "g13"],
-  ["gm9", "c9", "fMaj9", "bbMaj7"],
-  ["fMaj9", "em7", "dm9", "g13"],
-  ["am9", "em7", "fMaj9", "gm9"],
-  ["dm9", "bbMaj7", "gm9", "c9"],
-  ["cMaj9", "em7", "fMaj9", "dm9"],
-  ["em7", "g13", "cMaj9", "bm7"],
-  ["gm9", "bbMaj7", "dm9", "c9"],
-] as const satisfies readonly (readonly (keyof typeof WORKOUT_CHORDS)[])[];
+const RECAP_GROOVE = ["am9", "fMaj9", "cMaj9", "em7"] as const;
 
-export function workoutGroove(postId: string): number {
+type Voice = {
+  attack: number;
+  sustain: number;
+  partials: readonly (readonly [OscillatorType, number, number, number])[];
+};
+const RHODES = { attack: 0.07, sustain: 0.47, partials: [["sine", 1, -4, 1], ["triangle", 1, 5, 0.35], ["sine", 2, 0, 0.12]] } as const satisfies Voice;
+const CREW_VOICES = {
+  electric: RHODES,
+  felt: { attack: 0.045, sustain: 0.24, partials: [["triangle", 1, -2, 0.89], ["sine", 2, 3, 0.24], ["sine", 3, 0, 0.045]] },
+  guitar: { attack: 0.027, sustain: 0.18, partials: [["sine", 1, 0, 0.92], ["triangle", 2, 0, 0.24], ["sine", 3, 0, 0.12]] },
+  pad: { attack: 0.21, sustain: 0.71, partials: [["sine", 1, -6, 0.75], ["sine", 1, 6, 0.56], ["sine", 2, 0, 0.06]] },
+  mallet: { attack: 0.045, sustain: 0.20, partials: [["sine", 1, 0, 0.95], ["sine", 2, 0, 0.16], ["sine", 4, -9, 0.04]] },
+} as const satisfies Record<string, Voice>;
+
+type CrewGroove = {
+  chords: readonly (keyof typeof WORKOUT_CHORDS)[];
+  voice: keyof typeof CREW_VOICES;
+  tempo: number;
+  spread: number;
+  kicks: readonly number[];
+  brushes: readonly number[];
+  /** Beat and chord-tone index for the opening phrase. */
+  motif: readonly (readonly [beat: number, note: number])[];
+};
+
+const CREW_GROOVES = [
+  { chords: ["am9", "fMaj9", "cMaj9", "em7"], voice: "electric", tempo: -2, spread: 0.04, kicks: [0, 2.6], brushes: [1, 3], motif: [[0.65, 3], [2.15, 1]] },
+  { chords: ["dm9", "g13", "cMaj9", "am9"], voice: "guitar", tempo: -5, spread: 0.16, kicks: [0, 2], brushes: [1.55, 3], motif: [[1.15, 0], [1.95, 2], [3.2, 3]] },
+  { chords: ["em7", "bm7", "cMaj9", "g13"], voice: "felt", tempo: 4, spread: 0.06, kicks: [0, 1.8, 3.1], brushes: [1, 3], motif: [[0.35, 2], [2.65, 0]] },
+  { chords: ["gm9", "c9", "fMaj9", "bbMaj7"], voice: "pad", tempo: -8, spread: 0.07, kicks: [0, 2.8], brushes: [2], motif: [[1.25, 1], [3, 3]] },
+  { chords: ["fMaj9", "em7", "dm9", "g13"], voice: "mallet", tempo: 1, spread: 0.10, kicks: [0, 1.6], brushes: [1.1, 3.15], motif: [[0.45, 0], [1.5, 3], [2.7, 2]] },
+  { chords: ["am9", "em7", "fMaj9", "gm9"], voice: "guitar", tempo: 6, spread: 0.12, kicks: [0, 2.35, 3.6], brushes: [1, 2.85], motif: [[0.15, 2], [1.15, 1], [3, 0]] },
+  { chords: ["dm9", "bbMaj7", "gm9", "c9"], voice: "pad", tempo: -4, spread: 0.03, kicks: [0, 2], brushes: [2.56, 3.6], motif: [[0.85, 0], [2.55, 2]] },
+  { chords: ["cMaj9", "em7", "fMaj9", "dm9"], voice: "electric", tempo: 3, spread: 0.06, kicks: [0, 2.4], brushes: [0.9, 3], motif: [[0.35, 1], [1.75, 3], [3.25, 2]] },
+  { chords: ["em7", "g13", "cMaj9", "bm7"], voice: "mallet", tempo: -6, spread: 0.19, kicks: [0, 1.7, 2.7], brushes: [2, 3.5], motif: [[0.7, 3], [1.45, 1]] },
+  { chords: ["gm9", "bbMaj7", "dm9", "c9"], voice: "felt", tempo: 0, spread: 0.08, kicks: [0, 2.7], brushes: [1.25, 3], motif: [[1, 2], [2, 0], [2.8, 1]] },
+] as const satisfies readonly CrewGroove[];
+
+export function workoutGroove(postId: string, previous?: number): number {
   let hash = 2166136261;
   for (let i = 0; i < postId.length; i++) hash = Math.imul(hash ^ postId.charCodeAt(i), 16777619);
-  return (hash >>> 0) % WORKOUT_GROOVES.length;
+  const index = (hash >>> 0) % CREW_GROOVES.length;
+  // Neighboring presets have different voices, including the wraparound.
+  return CREW_GROOVES[index]!.voice === CREW_GROOVES[previous ?? -1]?.voice
+    ? (index + 1) % CREW_GROOVES.length : index;
 }
 
-export type WorkoutSoundtrack = { style: RecapMusicStyle; bpm: number; volume: number; groove?: number };
+export type WorkoutSoundtrack = { style: RecapMusicStyle; bpm: number; volume: number };
 
+export const STORY_SOUNDTRACK_BPM = 78;
 export type RecapMusicStyle = "lofi" | "strength" | "celebration" | "recovery";
 
-export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle = "lofi", priority = 2, grooveIndex = 0): RecapMusic | null {
+export function createRecapMusic(volume = 0.32, bpm = STORY_SOUNDTRACK_BPM, style: RecapMusicStyle = "lofi", priority = 2, crewTrack?: number): RecapMusic | null {
   const workout = style !== "lofi";
   const celebration = style === "celebration";
   const recovery = style === "recovery";
-  const groove = WORKOUT_GROOVES[grooveIndex] ?? WORKOUT_GROOVES[0];
-  const BEAT = 60 / bpm;
+  const crew: CrewGroove | undefined = crewTrack === undefined ? undefined : CREW_GROOVES[crewTrack];
+  const groove = crew?.chords ?? RECAP_GROOVE;
+  const voice = crew ? CREW_VOICES[crew.voice] : RHODES;
+  const BEAT = 60 / (bpm + (crew?.tempo ?? 0));
   const BAR = BEAT * 4;
   if (typeof window === "undefined") return null;
   let ctx: AudioContext | null = null;
@@ -103,6 +136,7 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
   let crackle: AudioBufferSourceNode | null = null;
   let drumNoise: AudioBuffer | null = null;
   let releaseHold: (() => void) | null = null;
+  let releaseVisibility: (() => void) | null = null;
   let startVersion = 0;
   const routing: AudioNode[] = [];
   const fxLevel = workout ? Math.min(0.36, volume * 1.5) : 0.55;
@@ -154,14 +188,14 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
     crackle.start();
   }
 
-  function keys(t: number, midi: number, dur: number, vel: number) {
+  function keys(t: number, midi: number, dur: number, vel: number, instrument: Voice = RHODES) {
     const c = ctx!;
     const g = c.createGain();
     g.gain.setValueAtTime(0, t);
     if (workout) {
       // Legato keys with enough release to overlap the next chord.
-      g.gain.linearRampToValueAtTime(vel, t + 0.07);
-      g.gain.linearRampToValueAtTime(vel * 0.47, t + dur * 0.76);
+      g.gain.linearRampToValueAtTime(vel, t + instrument.attack);
+      g.gain.linearRampToValueAtTime(vel * instrument.sustain, t + dur * 0.76);
       g.gain.linearRampToValueAtTime(0, t + dur);
     } else {
       g.gain.linearRampToValueAtTime(vel, t + 0.03);
@@ -169,7 +203,7 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
       g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     }
     const f = hz(midi);
-    for (const [type, mult, detune, amp] of [["sine", 1, -4, 1], ["triangle", 1, 5, 0.35], ["sine", 2, 0, 0.12]] as const) {
+    for (const [type, mult, detune, amp] of instrument.partials) {
       const o = c.createOscillator();
       o.type = type;
       o.frequency.value = f * mult;
@@ -260,8 +294,20 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
 
   function scheduleWorkoutBar(t: number, bar: number) {
     const chord = WORKOUT_CHORDS[groove[bar % groove.length]!];
-    chord.notes.forEach((note, k) => keys(t + k * 0.014, note, BAR + 0.24, recovery ? 0.050 : 0.062));
+    chord.notes.forEach((note, k) =>
+      keys(t + k * (crew?.spread ?? 0.014), note, BAR + 0.24, recovery ? 0.050 : 0.062, voice));
     bass(t, chord.bass, BAR + 0.08, recovery ? 0.13 : 0.18);
+    if (crew) {
+      // Distinct first bars rather than variations that only emerge mid-loop.
+      for (const [beat, note] of crew.motif) {
+        keys(t + beat * BEAT, chord.notes[note]! + 12, BEAT * 1.25, recovery ? 0.024 : 0.033, voice);
+      }
+      if (recovery) return;
+      for (const beat of crew.kicks) kick(t + beat * BEAT);
+      for (const beat of crew.brushes) noiseHit(t + beat * BEAT, 0.14, 0.077, 1250);
+      for (const beat of [0.56, 2.56]) noiseHit(t + beat * BEAT, 0.065, 0.021, 4600);
+      return;
+    }
     if (recovery) return;
 
     // A low kick and a soft backbeat leave space for the sustained keys.
@@ -274,7 +320,7 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
     }
     // A brief Rhodes reply at the end of alternating bars.
     if (celebration || bar % 2 === 1) {
-      keys(t + BEAT * 2.55, chord.notes[grooveIndex % chord.notes.length]! + 12, BEAT * 1.6, 0.034);
+      keys(t + BEAT * 2.55, chord.notes[0] + 12, BEAT * 1.6, 0.034);
     }
   }
 
@@ -299,7 +345,7 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
   }
 
   function pump() {
-    if (!ctx || stopped || muted || document.hidden || !appSoundsEnabled()) return;
+    if (!ctx || stopped || muted || !appAudioForeground() || !appSoundsEnabled()) return;
     if (nextBar < ctx.currentTime) {
       const firstBeat = Math.ceil((ctx.currentTime + 0.035 - beatZero!) / BEAT);
       nextBar = beatZero! + firstBeat * BEAT;
@@ -356,7 +402,7 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
   }
 
   function playSfx(name: RecapSfx, o: { pitch?: number; gain?: number; dur?: number } = {}) {
-    if (!ctx || !fx || ctx.state !== "running" || muted || stopped || document.hidden || !appSoundsEnabled()) return;
+    if (!ctx || !fx || ctx.state !== "running" || muted || stopped || !appAudioForeground() || !appSoundsEnabled()) return;
     const t = ctx.currentTime + 0.01;
     const v = o.gain ?? 1;
     const p = o.pitch ?? 1;
@@ -411,37 +457,35 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
     fx = null;
     if (timer !== null) window.clearInterval(timer);
     timer = null;
-    window.removeEventListener("pagehide", pause);
-    document.removeEventListener("visibilitychange", onVisibility);
+    releaseVisibility?.();
+    releaseVisibility = null;
     releaseHold?.();
     releaseHold = null;
-  }
-
-  function onVisibility() {
-    if (document.hidden) pause();
   }
 
   return {
     sfx: playSfx,
     beatDelay(minimumMs) {
-      if (!workout || !ctx || muted || beatZero === null || stopped) return undefined;
+      if (!ctx || muted || beatZero === null || stopped) return undefined;
       const minTime = ctx.currentTime + minimumMs / 1000;
       const beat = Math.ceil((minTime - beatZero) / BEAT);
       return Math.max(minimumMs, Math.round((beatZero + beat * BEAT - ctx.currentTime) * 1000));
     },
     async start() {
-      if (stopped || muted || document.hidden || !appSoundsEnabled()) return false;
+      if (stopped || muted || !appAudioForeground() || !appSoundsEnabled()) return false;
       if (timer !== null) return true;
       const version = ++startVersion;
+      const requestedIn = appAudioVisibilityVersion();
       try {
         if (!ctx) setup();
         if (!ctx) return false;
         if (ctx.state !== "running") await ctx.resume();
-        if (version !== startVersion || stopped || muted || document.hidden || ctx.state !== "running") return false;
+        if (version !== startVersion || requestedIn !== appAudioVisibilityVersion() || stopped || muted || !appAudioForeground() || ctx.state !== "running") return false;
         releaseHold ??= claimForegroundSoundtrack(priority, pause);
         if (!releaseHold) return false;
-        window.addEventListener("pagehide", pause);
-        document.addEventListener("visibilitychange", onVisibility);
+        releaseVisibility = subscribeAppAudioForeground((active) => {
+          if (!active) pause();
+        });
         if (!fx) {
           fx = ctx.createGain();
           fx.gain.value = fxLevel;
@@ -451,7 +495,7 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
           if (beatZero === null) nextBar = beatZero = ctx.currentTime + 0.035;
           pump();
           timer = window.setInterval(pump, 250);
-          ramp(target(), workout ? 0.12 : 2.5);
+          ramp(target(), workout ? 0.12 : 0.42);
         }
         return true;
       } catch {

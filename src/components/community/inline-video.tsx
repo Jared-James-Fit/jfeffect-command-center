@@ -1,3 +1,4 @@
+import { appAudioForeground, subscribeAppAudioForeground } from "@/lib/app-sounds";
 import { useWorkoutVideoMusic, type CrewSoundtrack, type ReportSlideAudio } from "@/components/community/use-workout-video-music";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Play, Volume2, VolumeX } from "lucide-react";
@@ -387,17 +388,22 @@ export function InlineVideo({
   // connection: played again where it was, never left frozen on a frame (video-keep-playing.ts)
   useEffect(() => {
     if (!el) return;
-    return keepPlaying(el, {
-      wanted: () => playingWanted.current,
+    const stopKeeping = keepPlaying(el, {
+      wanted: () => playingWanted.current && appAudioForeground(),
       // with its sound when it had it: a phone that holds it back plays it muted with "Tap for sound" (playFeedVideo)
       resume: () => playFeedVideo(el, soundRef.current),
       onWaiting: setBuffering,
       onFailed: () => setFailed(true),
     });
+    const stopVisibility = subscribeAppAudioForeground((foreground) => {
+      if (!foreground) pauseFeedVideo(el);
+      else if (playingWanted.current) playFeedVideo(el, soundRef.current);
+    });
+    return () => { stopVisibility(); stopKeeping(); };
   }, [el]);
   useEffect(() => {
     if (!el) return;
-    if (!shouldPlay) {
+    if (!shouldPlay || !appAudioForeground()) {
       // no tap will start it while it isn't wanted
       pauseFeedVideo(el);
       return;
@@ -416,7 +422,7 @@ export function InlineVideo({
     // turned on by a tap a moment ago (after the double-tap window): should the phone stop a clip
     // it won't let make sound yet, it plays again muted with "Tap for sound" (playFeedVideo)
     const t = window.setTimeout(() => {
-      if (el.paused && playingWanted.current) playFeedVideo(el, true);
+      if (el.paused && playingWanted.current && appAudioForeground()) playFeedVideo(el, true);
     }, 0);
     return () => window.clearTimeout(t);
   }, [el, sound, mode]);

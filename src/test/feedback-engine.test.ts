@@ -45,22 +45,20 @@ function fakeBrowser(opts: { hidden?: boolean; offline?: boolean } = {}) {
     startRendering() { return Promise.resolve({ rendered: true, length: this.length }); }
   }
   const idleQueue: Array<() => void> = [];
-  const window: any = {
+  const window = Object.assign(new EventTarget(), {
     localStorage: { getItem: (k: string) => local.get(k) ?? null, setItem: (k: string, v: string) => void local.set(k, v), removeItem: (k: string) => void local.delete(k) },
     sessionStorage: { getItem: (k: string) => session.get(k) ?? null, setItem: (k: string, v: string) => void session.set(k, v), removeItem: (k: string) => void session.delete(k) },
-    addEventListener() {},
-    removeEventListener() {},
     setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms),
     clearTimeout: (id: any) => clearTimeout(id),
     matchMedia: () => ({ matches: false }),
     AudioContext: Ctx,
     requestIdleCallback: (fn: () => void) => { idleQueue.push(fn); return 1; },
-  };
-  if (!opts.offline) window.OfflineAudioContext = Offline;
+    OfflineAudioContext: opts.offline ? undefined : Offline,
+  });
   vi.stubGlobal("window", window);
-  vi.stubGlobal("document", { visibilityState: opts.hidden ? "hidden" : "visible", addEventListener() {} });
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: opts.hidden ? "hidden" : "visible" }));
   vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (X11; Linux x86_64)", maxTouchPoints: 0 });
-  return { local, session, rec, idleQueue, runIdle: async () => { while (idleQueue.length) { idleQueue.shift()!(); await new Promise((r) => setTimeout(r, 0)); } } };
+  return { local, session, rec, window, idleQueue, runIdle: async () => { while (idleQueue.length) { idleQueue.shift()!(); await new Promise((r) => setTimeout(r, 0)); } } };
 }
 
 async function engines() {
@@ -189,6 +187,43 @@ describe("volume: one level for every sound, kept on the device", () => {
     const { sounds } = await engines();
     sounds.playAppSound("set");
     expect(b.rec.oscillators).toBe(0);
+  });
+
+  it("discards ringing cues on page return and blocks forced sounds while away", async () => {
+    const b = fakeBrowser();
+    const { sounds } = await engines();
+    sounds.playAppSound("pr", { force: true });
+    expect(b.rec.started).toBeGreaterThan(0);
+    const before = b.rec.started;
+    const disconnected = b.rec.disconnected;
+    b.window.dispatchEvent(new Event("pagehide"));
+    sounds.playAppSound("timer", { force: true });
+    expect(b.rec.started).toBe(before);
+    expect(sounds.appAudioForeground()).toBe(false);
+    b.window.dispatchEvent(new Event("pageshow"));
+    expect(sounds.appAudioForeground()).toBe(true);
+    expect(b.rec.disconnected).toBeGreaterThan(disconnected);
+    expect(b.rec.started).toBe(before);
+    sounds.playAppSound("set", { force: true });
+    expect(b.rec.started).toBeGreaterThan(before);
+  });
+
+  it("drops a sound whose resume request crossed a native app switch", async () => {
+    fakeBrowser();
+    const { sounds } = await engines();
+    const ctx = sounds.appAudioContext()!;
+    Object.defineProperty(ctx, "state", { value: "suspended", configurable: true });
+    let resume!: () => void;
+    const pending = new Promise<void>((resolve) => { resume = resolve; });
+    vi.spyOn(ctx, "resume").mockReturnValue(pending);
+    const cue = vi.fn(() => 0);
+    sounds.playSynth(cue);
+    sounds.setNativeAudioActive(false);
+    sounds.setNativeAudioActive(true);
+    Object.defineProperty(ctx, "state", { value: "running" });
+    resume();
+    await pending;
+    expect(cue).not.toHaveBeenCalled();
   });
 });
 
@@ -332,11 +367,12 @@ describe("where each moment fires", () => {
     expect(sound).toBeLessThan(fail);
   });
 
-  it("the finish's sting plays for the workout just finished, once; 'View score' later is a silent reveal", () => {
+  it("the workout day leaves celebration audio to the workout story", () => {
     const recap = read("src/components/workout-submission-summary.tsx");
     expect(recap).toContain("if (!open || !celebrate || revealStage < 1 || stingPlayedRef.current) return;");
     expect(recap).toContain("if (!moment) return;");
-    expect(wdv).toContain("celebrate={recapFromSubmitRef.current}");
+    expect(wdv).toContain("celebrate={false}");
+    expect(wdv).toContain("storyOpen={finishStoryOpen}");
   });
 
   it("a failed action (an error toast) is heard as the soft warning; a success toast only felt", async () => {
