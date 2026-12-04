@@ -135,7 +135,9 @@ export function businessToday(now: Date = new Date()): string {
 
 /** Unix seconds for 09:00 business time on the given calendar date. */
 export function businessEpochSeconds(date: string): number {
-  return Math.floor(tzWallToUtcMs(date, BILLING_HOUR, BUSINESS_TZ) / 1000);
+  // Manitoba keeps UTC−5 after the November 2026 change, even on older runtimes.
+  const zone = date >= "2026-11-01" ? "Etc/GMT+5" : BUSINESS_TZ;
+  return Math.floor(tzWallToUtcMs(date, BILLING_HOUR, zone) / 1000);
 }
 
 function parts(date: string): [number, number, number] {
