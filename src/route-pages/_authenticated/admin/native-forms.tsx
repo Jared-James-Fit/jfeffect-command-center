@@ -144,7 +144,7 @@ export function AdminNativeForms({ embedded = false }: { embedded?: boolean } = 
         .sort((a, b) => Number(favorites.has(b.id)) - Number(favorites.has(a.id)) || usedAt(b).localeCompare(usedAt(a))),
     [forms, lastUsed, search, filter, favorites, user?.id, stats, requirements, connections, connectionFilter],
   );
-  const agreementConnectionMatches = (historical: boolean) => connectionFilter === "all" || connectionFilter === "system:Agreements"
+  const agreementConnectionMatches = (historical?: boolean) => connectionFilter === "all" || connectionFilter === "system:Agreements"
     || connectionFilter === (historical ? "inactive" : "connected");
   const matchingAgreements = (agreementQuery.data ?? []).filter(g => agreementConnectionMatches(g.historical)).filter(g => search.trim() ? (g.title + " agreements legal " + (g.source === "external" ? "signnow" : "in-app")).toLowerCase().includes(search.trim().toLowerCase()) : filter === "all" || filter === "cat:Agreements" || (filter === "waiting" && (requirements.some(r=>r.key===(g.source==="coaching"?"coaching":"legal:"+g.id) && !r.complete))) || (filter === "automatic" && g.purpose==="core"));
   const coreAgreements = matchingAgreements.filter(g=>!g.historical && g.purpose==="core");

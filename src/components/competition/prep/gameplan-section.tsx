@@ -18,7 +18,6 @@ import { checkGameplan, diffGameplans, gameplanRefreshChoices, readGameplan, typ
 import { readRules } from "@/lib/competition/rules";
 import { gameplanExport } from "@/lib/competition/gameplan-export";
 import type { GameplanPdfInput } from "@/lib/competition/gameplan-pdf";
-import { gameplanText } from "@/lib/competition/gameplan-text";
 import { useAuth } from "@/lib/auth";
 import type { PrepRead } from "@/lib/competition/prep.server";
 import { GameplanView } from "./gameplan-view";
@@ -103,7 +102,7 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
       setEditing(false);
       setProposal(null);
       if (d.action === "restore") setHistory(false);
-      if ("shareError" in result && result.shareError) {
+      if ("shareError" in result && typeof result.shareError === "string" && result.shareError) {
         toast.error(result.shareError);
         return;
       }
@@ -117,9 +116,13 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
           restore: "Restored as a working strategy", undo: "Gameplan change undone", redo: "Gameplan change redone" };
         toast.success(words[d.action] ?? "Working strategy saved");
       }
-
     },
     onError: (e: any) => toast.error(e?.message ?? "Couldn't save it"),
+  });
+  const file = useMutation({
+    mutationFn: (versionId: string) => filePlan({ data: { competitionId: comp.id, versionId } }),
+    onSuccess: async () => { await onChanged(); toast.success("Briefing PDF saved to Files"); },
+    onError: () => toast.error("Couldn’t save the PDF to Files. Try again."),
   });
   const shareRun = useMutation({
     mutationFn: (send: boolean) => share({ data: { competitionId: comp.id, send } }),

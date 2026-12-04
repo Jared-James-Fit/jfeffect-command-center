@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { z } from "zod";
 import { coachLabel } from "@/lib/push/notification-payload";
 import { ErrorState, OfflineState, ThreadSkeleton } from "@/components/loading";
 import { queryView } from "@/lib/loading/load-state";
@@ -44,12 +45,12 @@ import { SUPPORT_CHAT_NAME, SUPPORT_PIN_ID, supportRowFor, wantsSupportChat } fr
 import { SupportConversation, useSupportConversation } from "@/components/support/support-conversation";
 
 export const Route = createFileRoute("/_authenticated/portal/messages")({
-  validateSearch: (search: Record<string, unknown>): { msg?: string; chat?: "support"; tab?: "groups"; cleo?: string } => ({
-    msg: typeof search.msg === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(search.msg) ? search.msg : undefined,
-    chat: search.chat === "support" ? "support" : undefined,
-    tab: search.tab === "groups" ? "groups" : undefined,
-    cleo: search.cleo === "1" || search.cleo === 1 ? "1" : undefined,
-  }),
+  validateSearch: (search) => z.object({
+    msg: z.string().uuid().optional().catch(undefined),
+    chat: z.literal("support").optional().catch(undefined),
+    tab: z.literal("groups").optional().catch(undefined),
+    cleo: z.union([z.literal("1"), z.literal(1)]).optional().catch(undefined),
+  }).parse(search),
   component: ClientMessages,
 });
 
