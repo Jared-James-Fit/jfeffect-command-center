@@ -45,7 +45,7 @@ export function ScheduledPlanActions({
   const freePlan = choices.find((option) => option.family === "free");
   const nextPlan =
     choices.find((option) => option.family !== "free" && option.slug !== view.current.slug) ??
-    freePlan ?? choices[0];
+    choices.find((option) => option.family !== "free") ?? freePlan;
   const undoChange = async () => {
     if (!open || undoing) return;
     setUndoing(true);
