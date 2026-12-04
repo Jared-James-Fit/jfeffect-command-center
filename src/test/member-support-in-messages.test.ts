@@ -122,8 +122,9 @@ describe("Messages wiring", () => {
   const comm = read("src/routes/_authenticated/admin/communication.tsx");
 
   it("a member without coach history opens their personal chat, with Support separate", () => {
-    expect(page).toContain("clients.filter((c) => hasCoachChat(c, lastByClient, stateMap))");
-    expect(page).toContain("const selectedIsMember = !!selected && !hasCoachChat(selected, lastByClient, stateMap);");
+    expect(page).toContain("hasCoachChat(c, lastByClient, stateMap) &&");
+    expect(page).toContain("clients.filter(hasInboxCoachChat)");
+    expect(page).toContain("const selectedIsMember = !!selected && !hasInboxCoachChat(selected);");
     expect(page).toContain('const supportOpen = !!supportId;');
     expect(page).toContain('<DirectChatView key={openDirect.group_id}');
     expect(page).toContain('staffClientId={selected.id}');
