@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 
 const timer = readFileSync("src/components/workout-day/WorkoutTimer.tsx", "utf8");
+const shell = readFileSync("src/components/app-shell.tsx", "utf8");
 const logger = readFileSync("src/components/workout-day/WorkoutDayView.tsx", "utf8");
 const completion = readFileSync("src/lib/workout-completion.functions.ts", "utf8");
 
@@ -27,20 +28,20 @@ describe("workout timer lifecycle", () => {
   });
 
   it("keeps the runtime alive across visibility/focus/pagehide events", () => {
-    expect(logger).toContain("touchWorkoutSession(dayId)");
-    expect(logger).toContain('window.addEventListener("pagehide", touch)');
-    expect(logger).toContain('document.addEventListener("visibilitychange", onVisibility)');
-    expect(logger).toContain("5_000");
+    expect(shell).toContain("touchActiveWorkoutSession()");
+    expect(shell).toContain('window.addEventListener("pagehide", touch)');
+    expect(shell).toContain('document.addEventListener("visibilitychange", onVisibility)');
+    expect(shell).toContain("5_000");
   });
 
   it("shows a live workout clock in the normal logger and in Focus's top bar", () => {
     expect(logger).toContain("Workout time");
     expect(logger).toContain("<WorkoutTimer");
-    expect(logger).toContain("timer={!completion?.completed_at ? <FocusClock dayId={dayId} /> : undefined}");
+    expect(logger).toContain("timer={!completion?.completed_at ? <FocusClock dayId={clockScope} /> : undefined}");
   });
 
   it("persists the exact local wall-clock seconds instead of relying on server started_at", () => {
-    expect(logger).toContain("sessionDurationSeconds(dayId)");
+    expect(logger).toContain("sessionDurationSeconds(clockScope)");
     expect(logger).toContain("sessionElapsedSeconds: sessionSeconds");
     expect(completion).toContain("sessionElapsedSeconds: z.number().int().nonnegative()");
     expect(completion).toContain("? data.sessionElapsedSeconds");

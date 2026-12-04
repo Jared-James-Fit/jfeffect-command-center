@@ -64,6 +64,33 @@ export function useRestState(scopeKey: string): RestTimerState | null {
   return state;
 }
 
+/** One completion cue for the workout, even while its cards are parked. */
+export function WorkoutRestCue({ scopeKey }: { scopeKey: string }) {
+  useEffect(() => {
+    let timeout: number | undefined;
+    const schedule = () => {
+      window.clearTimeout(timeout);
+      const state = readRestTimer(scopeKey);
+      if (!state || state.pausedRemainingMs != null) return;
+      const remaining = state.endsAt - Date.now();
+      if (remaining > 0) {
+        timeout = window.setTimeout(schedule, remaining);
+      } else if (document.visibilityState === "visible" && remaining >= -3000 && claimRestDoneCue(scopeKey, state)) {
+        feedback("rest", { key: `${scopeKey}:${state.startedAt}:${state.endsAt}`, at: state.endsAt });
+      }
+    };
+    const unsubscribe = subscribeRestTimer(scopeKey, schedule);
+    document.addEventListener("visibilitychange", schedule);
+    schedule();
+    return () => {
+      unsubscribe();
+      window.clearTimeout(timeout);
+      document.removeEventListener("visibilitychange", schedule);
+    };
+  }, [scopeKey]);
+  return null;
+}
+
 /** Whether a rest starts by itself when a set is logged (this phone; on by default). */
 export function useRestAutoStart(): [boolean, (on: boolean) => void] {
   const on = useSyncExternalStore(subscribeRestAutoStart, readRestAutoStart, () => true);
@@ -110,15 +137,6 @@ export function RestLine({ seconds, auto = false, scopeKey, timerId, shows, idle
     const id = window.setInterval(() => tick((n) => n + 1), 1000);
     return () => window.clearInterval(id);
   }, [done]);
-
-  // The end of the rest: two gentle bells and a soft double tap, once per rest
-  // however many cards show it (and across a remount), and only when it ended
-  // while we're looking (a rest that ran out in the background stays quiet).
-  useEffect(() => {
-    if (!mine || !restFinished(mine)) return;
-    if (Date.now() - mine.endsAt > 3000) return;
-    if (claimRestDoneCue(scopeKey, mine)) feedback("rest", { key: `${scopeKey}:${mine.startedAt}:${mine.endsAt}`, at: mine.endsAt });
-  }, [mine, done, scopeKey]);
 
   const words = restWords(seconds);
   const start = () => {

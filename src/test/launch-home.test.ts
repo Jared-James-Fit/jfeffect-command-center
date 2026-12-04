@@ -61,6 +61,14 @@ describe("a fresh launch opens Crew; mid-workout it goes back to the workout", (
     expect(launchTarget("u1", "admin", "client")).toBe("/portal/workouts/day-1?instance=sw-9");
   });
 
+  it("recovers the active scheduled instance without resuming another copy of the same day", () => {
+    saveLastRoute("u1", "/portal/workouts/day-1", "?instance=sw-9");
+    logging("sw-9");
+    expect(resumableWorkoutRoute("u1")).toBe("/portal/workouts/day-1?instance=sw-9");
+    saveLastRoute("u1", "/portal/workouts/day-1", "?instance=sw-8");
+    expect(resumableWorkoutRoute("u1")).toBeNull();
+  });
+
   it("only an unfinished workout from the last 2 hours, and only the one they were on", () => {
     saveLastRoute("u1", "/portal/workouts/day-1");
     logging("day-1", Date.now() - RESUME_WORKOUT_WITHIN_MS - 60_000);

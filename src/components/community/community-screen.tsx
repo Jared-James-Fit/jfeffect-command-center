@@ -1,3 +1,4 @@
+import { usePortalTabPosition } from "@/lib/portal-tab-scroll";
 import { Fragment, Suspense, memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CrewPromoScreen, useCrewPromos } from "@/components/community/crew-promo";
 import { feedPostMounted } from "@/lib/feed-window";
@@ -187,7 +188,7 @@ export function CommunityScreen({
   // leaving Crew ends the visit on whatever post is on screen (an exit); a layout
   // cleanup, so it runs before the cards' own cleanups take them off screen
   useLayoutEffect(() => () => { if (!previewOnly) attentionExit(); }, [previewOnly]);
-  const [scope, setScope] = useState<Scope>(() => {
+  const [scope, setScope] = usePortalTabPosition<Scope>("crew.page", () => {
     const base = initialPageScope();
     // a push, the bell or a link (#post=…): straight onto the post's own screen, the feed under it for ‹ back
     const open = !hideTabs && typeof window !== "undefined" ? postOpenFromHash(window.location.hash) : null;

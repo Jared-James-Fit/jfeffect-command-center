@@ -137,24 +137,24 @@ function scrollsOnItsOwn(from: Element | null, slide: HTMLElement): boolean {
 
 const TYPING = 'input, textarea, select, [contenteditable="true"]';
 
-/** Where story view opens: the exercise you were looking at, or the next one not done yet after it. */
+/** Open on the list selection, or start initial logging at the first unfinished card. */
 export function pickStoryStart(order: string[], done: ReadonlySet<string>, from: string | null): number {
-  if (order.length === 0) return 0;
-  const start = Math.max(0, from ? order.indexOf(from) : 0);
-  if (!done.has(order[start])) return start;
-  for (let i = start + 1; i < order.length; i++) if (!done.has(order[i])) return i;
-  for (let i = 0; i < start; i++) if (!done.has(order[i])) return i;
-  return start;
+  const selected = from ? order.indexOf(from) : -1;
+  if (selected >= 0) return selected;
+  return Math.max(0, order.findIndex((id) => !done.has(id)));
 }
 
-/** The exercise card on screen in the list (null at the top of the page: start from the first). */
-export function exerciseInView(list: HTMLElement | null): string | null {
-  if (!list || typeof window === "undefined" || window.scrollY < 80) return null;
-  for (const el of Array.from(list.querySelectorAll<HTMLElement>("[data-story-slide]"))) {
-    // the first card still showing below the top bar
-    if (el.getBoundingClientRect().bottom > 160) return el.dataset.storySlide ?? null;
-  }
-  return null;
+/** Prefer a visible card the person used, then the one they are reading. */
+export function exerciseInView(list: HTMLElement | null, interacted: string | null = null): string | null {
+  if (!list || typeof window === "undefined") return null;
+  const cards = Array.from(list.querySelectorAll<HTMLElement>("[data-story-slide]"));
+  const visible = cards.filter((card) => {
+    const rect = card.getBoundingClientRect();
+    return rect.bottom > 88 && rect.top < window.innerHeight;
+  });
+  return visible.find((card) => card.dataset.storySlide === interacted)?.dataset.storySlide
+    ?? visible[0]?.dataset.storySlide
+    ?? null;
 }
 
 /** The card inside an exercise's slide (what glides between the list and the stage). */
@@ -248,10 +248,16 @@ export function WorkoutViewToggle({ view, onChange, className, hint = false }: {
 /** The workout clock as plain text for Focus's top bar: only while it's running (or paused). */
 export function FocusClock({ dayId }: { dayId: string }) {
   const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
+  useLayoutEffect(() => {
+    const tick = () => setNow(Date.now());
+    tick();
+    const id = window.setInterval(tick, 1000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [dayId]);
   const session = readWorkoutSession(dayId);
   if (!session || session.stoppedAt != null || isSessionAbandoned(session, now)) return null;
   const elapsed = formatElapsed(Math.floor(sessionElapsedMs(session, now) / 1000));
@@ -272,6 +278,7 @@ export type StoryFinish =
 
 /** Focus's top (progress bars, ← Workouts, ? and List, where you are) and bottom (‹ and Next ›) bars. */
 export function StoryChrome({
+  rowIds,
   names,
   cardioFrom,
   done,
@@ -286,6 +293,7 @@ export function StoryChrome({
   onHelp,
   back,
 }: {
+  rowIds: string[];
   /** Exercise names in order. */
   names: string[];
   /** Where the day's cardio starts (it's last): those cards say "Cardio", not "Exercise 9 of 9". */
@@ -313,8 +321,11 @@ export function StoryChrome({
   back: { label: string; onBack: () => void };
 }) {
   const count = names.length;
-  const [rawIndex, setIndex] = useState(initialIndex);
-  const index = Math.max(0, Math.min(rawIndex, count - 1));
+  const [selection, setSelection] = useState(() => ({ rowId: rowIds[initialIndex], index: initialIndex }));
+  const selectedIndex = rowIds.indexOf(selection.rowId);
+  const index = selectedIndex >= 0 ? selectedIndex : Math.max(0, Math.min(selection.index, count - 1));
+  const orderRef = useRef(rowIds);
+  orderRef.current = rowIds;
   const onIndexRef = useRef(onIndex);
   onIndexRef.current = onIndex;
   // Follow the row of screens here, so only these bars re-render as it moves.
@@ -322,14 +333,15 @@ export function StoryChrome({
     const el = listRef.current;
     if (!el) return;
     let raf = 0;
-    let current = -1;
+    let current = { index: -1, rowId: "" };
     const read = () => {
       raf = 0;
       if (!el.clientWidth) return;
       const i = Math.round(el.scrollLeft / el.clientWidth);
-      if (i === current) return;
-      current = i;
-      setIndex(i);
+      const rowId = orderRef.current[i];
+      if (!rowId || (i === current.index && rowId === current.rowId)) return;
+      current = { index: i, rowId };
+      setSelection(current);
       onIndexRef.current(i);
     };
     const onScroll = () => { if (!raf) raf = requestAnimationFrame(read); };
@@ -678,7 +690,7 @@ export function StoryChrome({
           <div className="flex gap-1" role="group" aria-label="Exercises">
             {names.map((name, i) => (
               <button
-                key={i}
+                key={rowIds[i]}
                 type="button"
                 onClick={() => onJump(i)}
                 aria-label={`${name}${done[i] ? ", done" : ""}`}
@@ -771,7 +783,7 @@ export function StoryChrome({
         ref={bottomRef}
         data-testid="story-bottom"
         className={cn(
-          "phone-column fixed inset-x-0 bottom-0 z-[41] border-t border-border/60 bg-background px-3 pb-[calc(env(safe-area-inset-bottom,0px)+10px)] pt-2.5",
+          "phone-column fixed inset-x-0 bottom-0 z-[41] border-t border-border/60 bg-background px-3 pb-[calc(env(safe-area-inset-bottom,0px)+10px)] pt-2.5 max-md:bottom-[var(--mobile-bar-top)] max-md:pb-2.5",
           anim,
         )}
       >

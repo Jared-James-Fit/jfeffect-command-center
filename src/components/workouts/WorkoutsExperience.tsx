@@ -1,3 +1,4 @@
+import { usePortalTabPosition } from "@/lib/portal-tab-scroll";
 import { useAuth } from "@/lib/auth";
 import { localDay } from "@/lib/pain/history";
 import { useEffect, useMemo, useRef, useState, Suspense } from "react";
@@ -197,7 +198,7 @@ export function WorkoutsExperience({
 
   // --- Selected date drives the calendar tab and header context. ----------
   const today = localStartOfToday();
-  const [selectedDate, setSelectedDate] = useState<Date>(today);
+  const [selectedDate, setSelectedDate] = usePortalTabPosition("workouts.date", () => today);
   const todayItems = byDate.get(toLocalISO(today)) ?? [];
   const todayPrimaryItems = todayItems.filter((it) => !isAtHomeBackupSessionBlock(it.block));
   const todayItem = todayPrimaryItems[0] ?? null;

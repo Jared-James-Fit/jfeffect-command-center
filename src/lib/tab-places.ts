@@ -132,26 +132,26 @@ export function restorePlace(y: number, { maxMs = TAB_PLACE_RESTORE_MS }: { maxM
  * a tab whose page is on its way never scrolls the page it's leaving. Returns
  * the bar's tap: call it before the bar navigates.
  */
-export function useTabPlaces(tabs: ReadonlySet<string>): (to: string) => void {
+export function useTabPlaces(tabs: ReadonlySet<string>, enabled = true): (to: string) => void {
   const pathname = useRouterState({ select: (r) => (r.resolvedLocation ?? r.location).pathname });
   const hash = useRouterState({ select: (r) => (r.resolvedLocation ?? r.location).hash });
   const pending = useRef<string | null>(null);
-  useEffect(() => watchPlace(pathname, hash, tabs), [pathname, hash, tabs]);
+  useEffect(() => enabled ? watchPlace(pathname, hash, tabs) : undefined, [enabled, pathname, hash, tabs]);
   useEffect(() => {
     const to = pending.current;
     pending.current = null;
-    if (to !== pathname || (hash && hash !== "#")) return;
+    if (!enabled || to !== pathname || (hash && hash !== "#")) return;
     const y = placeFor(pathname);
     return y == null ? undefined : restorePlace(y);
-  }, [pathname, hash]);
+  }, [enabled, pathname, hash]);
   return useCallback(
     (to: string) => {
       const dest = to.split(/[?#]/)[0];
       // the tab you're on: the retap's (back to the top), not a place to put back
-      if (dest === pathname) return;
+      if (!enabled || dest === pathname) return;
       keepPlaceNow(pathname, hash, tabs);
       pending.current = dest;
     },
-    [pathname, hash, tabs],
+    [enabled, pathname, hash, tabs],
   );
 }

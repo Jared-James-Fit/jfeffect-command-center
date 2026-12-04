@@ -1,3 +1,4 @@
+import { usePortalTabPosition } from "@/lib/portal-tab-scroll";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -113,7 +114,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   const { isImpersonating } = useClientImpersonation();
   const viewerId = usePortalUserId() ?? null;
   const qc = useQueryClient();
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = usePortalTabPosition<string | null>("messages.selected", () => null);
   const [selectMode, setSelectMode] = useState(false);
   const [checked, setChecked] = useState<Record<string, true>>({});
   // Pins, Hide Alerts, Delete, Mark as Unread and New message are the
@@ -122,7 +123,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   const { prefs } = useChatPrefs(canEdit, { live: true });
   const setPrefs = useSetChatPrefs();
   const hasLinkedInboxes = useLinkedMessageInboxes(user?.id, canEdit);
-  const [inbox, setInbox] = useState<MessageInbox>("Personal");
+  const [inbox, setInbox] = usePortalTabPosition<MessageInbox>("messages.inbox", () => "Personal");
   const [menu, setMenu] = useState<ChatMenuTarget | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<ChatMenuTarget[] | null>(null);
   const [composeOpen, setComposeOpen] = useState(false);
@@ -162,7 +163,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   const crewInvites = crews.filter((t) => t.status === "invited");
   const crewChats = crews.filter((t) => t.status === "joined");
   const [crewOpen, setCrewOpen] = useState(false);
-  const [showRequests, setShowRequests] = useState(false);
+  const [showRequests, setShowRequests] = usePortalTabPosition("messages.requests", () => false);
   const selectedDirect = directs.find((t) => t.group_id === selectedId) ?? null;
   const selectedCrew = crews.find((t) => t.group_id === selectedId) ?? null;
   const requestCount = requests.length + crewInvites.length;
@@ -264,7 +265,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   const linkedMarkRead = useServerFn(markLinkedWorkRead);
   const linkedMarkUnread = useServerFn(markLinkedWorkUnread);
   const linkedChats = canOpenLinkedWork && !linkedQ.isError ? (linkedQ.data ?? []) : [];
-  const [linkedOpen, setLinkedOpen] = useState<string | null>(null);
+  const [linkedOpen, setLinkedOpen] = usePortalTabPosition<string | null>("messages.linked-thread", () => null);
   const linkedRows = linkedChats.filter((c) => canOpenLinkedWork
     && conversationInbox(prefs, coachThreadKey(c.client_id), "Work") === inbox
     && inPrimary({ kind: "direct", unread: c.unread }, filter) && matches(`${c.name} ${c.preview}`));

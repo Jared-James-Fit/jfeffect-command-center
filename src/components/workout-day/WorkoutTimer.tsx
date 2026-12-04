@@ -433,10 +433,8 @@ export function WorkoutTimer({
       setNow(Date.now());
       sync(readWorkoutSession(dayId));
     };
-    const id = window.setInterval(() => {
-      setNow(Date.now());
-      reread();
-    }, 1000);
+    reread();
+    const id = window.setInterval(reread, 1000);
     window.addEventListener("focus", reread);
     window.addEventListener("pageshow", reread);
     document.addEventListener("visibilitychange", reread);

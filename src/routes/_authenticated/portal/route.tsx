@@ -1,5 +1,5 @@
-import { createFileRoute, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo } from "react";
+import { createFileRoute, useLocation, useNavigate } from "@tanstack/react-router";
+import { useEffect, useMemo, useRef } from "react";
 import { AgreementAccessScreen } from "@/components/legal/agreement-access-screen";
 import { AppShell } from "@/components/app-shell";
 import { clientNav, clientBottomNav, selfServeNav, selfServeBottomNav } from "@/lib/admin-nav";
@@ -27,6 +27,9 @@ import { MembershipPendingGate } from "@/components/member/membership-pending-ga
 import { TutorialGate } from "@/components/tutorials/tutorials";
 import { navForShell, useNativeShell } from "@/lib/native-purchases";
 import { isNative } from "@/platform";
+import { useAuth } from "@/lib/auth";
+import { PortalTabPositions } from "@/lib/portal-tab-scroll";
+import { usePortalTabSession } from "@/components/portal/portal-tab-session";
 
 const CREW_OWN_BAR = ["/portal/community"] as const;
 
@@ -44,6 +47,13 @@ function PortalLayout() {
 }
 
 function PortalContent() {
+  const { user } = useAuth();
+  const target = usePortalUserId();
+  const { isImpersonating } = useClientImpersonation();
+  return <PortalAccountContent key={JSON.stringify([user?.id, target, isImpersonating])} />;
+}
+
+function PortalAccountContent() {
   useActivityHeartbeat();
   const { isImpersonating } = useClientImpersonation();
   // Coaching client or JF member: one portal, the coach's screens only for coaching.
@@ -63,19 +73,21 @@ function PortalContent() {
     const base = isSelfServe ? selfServeBottomNav : clientBottomNav;
     return community?.enabled === false ? base.filter((i) => i.to !== "/portal/community") : base;
   }, [community?.enabled, isSelfServe]);
+  const tabs = usePortalTabSession(bottomNav);
+  const tabPositions = useRef(new Map<string, { key: string; value: unknown }>());
   // a login with no membership (not approved yet): where they stand, never empty screens
   if (noAccount) return <MembershipPendingGate />;
   return (
-    <>
+    <PortalTabPositions.Provider value={tabPositions.current}>
       <VerifiedHomeScreenTracker userId={portalUserId} preview={isImpersonating} />
       {/* Crew draws its own top bar (+ · JF Effect · heart · you), for a coach viewing as a client too (under the banner) */}
-      <AppShell items={navForShell(isSelfServe ? memberItems : clientNav, native)} bottomItems={bottomNav} title="JF Effect" moreInHeader simpleHeader ownTopBarOn={CREW_OWN_BAR}>
+      <AppShell items={navForShell(isSelfServe ? memberItems : clientNav, native)} bottomItems={bottomNav} title="JF Effect" moreInHeader simpleHeader ownTopBarOn={CREW_OWN_BAR} onBottomTabSwitch={tabs.switchTab}>
         {isSelfServe && <MemberGates hasHandling={hasHandling} hasHandlingAccess={hasHandlingAccess} scopeReady={serviceScope.ready} />}
         {/* Onboarding requirements (profile photo, basic info, training schedule,
             Goals & Setup) are surfaced as a non-blocking checklist on the Home
             page — they must never lock the portal. See
             <SetupChecklistBanner /> in /portal/index.tsx. */}
-        <Outlet />
+        {tabs.outlet}
         {/* The setup reminder uses the target account and existing read-only POV steps.
             Keep session-owned popup gates below excluded from client previews. */}
         {clientId && portalUserId && !tierLoading && <SetupChecklistBanner key={`${isImpersonating ? "pov" : "self"}:${clientId}:${portalUserId}`} clientId={clientId} userId={portalUserId} reminderOnly />}
@@ -97,7 +109,7 @@ function PortalContent() {
             gates (setup prompts, event/form popups). */}
         <ClientBirthdayCard />
       </AppShell>
-    </>
+    </PortalTabPositions.Provider>
   );
 }
 

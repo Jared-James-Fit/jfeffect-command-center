@@ -119,8 +119,8 @@ describe("the rest line over the sets", () => {
     expect(wdv).not.toContain("ActiveRestTimerProvider");
     expect(wdv).not.toContain("onSetCompleted");
     // with the set's own moment (feedback.ts: new and fresh), so a refetch's replay never restarts it
-    expect(wdv).toContain("if (moment && restAuto && restOrder && effectiveRest && effectiveRest > 0) startWorkoutRest(dayId, restRowId, effectiveRest);");
-    expect(wdv).toContain("clearRestTimer(dayId);");
+    expect(wdv).toContain("if (moment && restAuto && restOrder && effectiveRest && effectiveRest > 0) startWorkoutRest(clockScope, restRowId, effectiveRest);");
+    expect(wdv).toContain("clearRestTimer(clockScope);");
     expect(wdv).toContain("<RestLine");
     expect(wdv).toContain('data-testid="card-rest-auto"');
     // right above the set table
