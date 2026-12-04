@@ -58,7 +58,7 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
   const draft = prep.plans.draft;
   const suggestion = prep.plans.suggestion;
   const active = draft ?? approved;
-  const plan = active?.plan ?? prep.plan;
+  const plan: GameplanDoc = active?.plan ?? prep.plan;
   const recoveryKey = user?.id ? `gameplan-edit:${user.id}:${comp.id}:${active?.id ?? "new"}` : undefined;
   const clearRecovery = () => {
     if (!recoveryKey) return;

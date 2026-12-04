@@ -92,7 +92,7 @@ const prep = {
   timeline,
   checklist,
   readiness,
-  next: { label: "Approve the gameplan", when: "today", kind: "checklist" },
+  next: { label: "Approve the gameplan", when: "today", kind: "item" as const },
   recommendation: { action: "approve_plan", text: "Approve Cleo's gameplan so Ari can confirm it.", why: "Nothing is shown to her until you do." },
   meetLog: [],
 };
