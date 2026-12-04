@@ -56,6 +56,7 @@ describe("competition attempt confirmation", () => {
     ], meet);
     const targets = competitionTargets({ ...meet, records_note }, { ...rules, confirmed: true }, personal);
     expect(targets.find(target => target.id === "qualification")).toMatchObject({ status: "standard", required: 400 });
+    expect(targets.find(target => target.level === "provincial")).toMatchObject({ standardAttemptKg: 182.5 });
     expect(targets.filter(target => target.lift === "squat").map(target => [target.level, target.status, target.kg, target.required])).toEqual([
       ["provincial", "verified", 180, 180.5], ["national", "verified", 200, 200.5], ["world", "check", 250, null],
       [undefined, "logged", 167.5, 170],

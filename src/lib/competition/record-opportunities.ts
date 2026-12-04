@@ -34,7 +34,7 @@ export const competitionPriorities = z.array(priority).max(12)
 export type CompetitionPriority = z.infer<typeof priority>;
 export type CompetitionTarget = { id: string; kind: CompetitionPriority["kind"]; title: string; lift: RecordTarget["lift"];
   kg: number | null; required: number | null; status: "verified" | "standard" | "goal" | "check" | "logged"; source?: string;
-  level?: RecordTarget["level"] };
+  level?: RecordTarget["level"]; standardAttemptKg?: number };
 
 export function priorityLabel(goal: CompetitionPriority) {
   const title = goal.label || (goal.kind === "record" ? `${RECORD_LEVEL_LABEL[goal.level ?? "personal"]} ${goal.lift ?? "total"} record` :
@@ -48,6 +48,7 @@ export function targetLabel(target: CompetitionTarget) {
   const weight = target.kind === "record" && target.required != null && target.kg != null
     ? `${target.required} kg to exceed ${target.kg} kg` : target.kg != null ? `${target.kg} kg` : null;
   return [target.title, target.level && target.level !== "personal" ? RECORD_LEVEL_LABEL[target.level] : null, weight,
+    target.standardAttemptKg ? `${target.standardAttemptKg} kg with standard loading` : null,
     target.status === "verified" ? "Verified record" : target.status === "standard" ? "Qualifying standard" :
       target.status === "check" ? "Eligibility to verify" : target.status === "logged" ? "Logged meet result" : "Target"].filter(Boolean).join(" · ");
 }
@@ -60,7 +61,9 @@ export function competitionTargets(meet: TargetMeet, rules: FederationRules, per
   const references = readRecordReferences(meet.records_note).targets.flatMap((row, index): CompetitionTarget[] => {
     if (!row.title.trim() || row.kg == null) return [];
     const required = recordAttempt(row, eligibility, meet.meet_date, rules);
+    const standard = required != null && row.lift !== "total" ? ceilTo(required, rules.incrementKg) : null;
     return [{ id: `record-${index}`, kind: "record", title: row.title, lift: row.lift, kg: row.kg, required, level: row.level,
+      standardAttemptKg: standard != null && required != null && standard > required ? standard : undefined,
       status: required == null ? "check" : "verified", source: /^https:\/\//i.test(row.source) ? row.source : undefined }];
   });
   for (const lift of TARGET_LIFTS) {

@@ -36,7 +36,7 @@ export function Weight({ kg, className }: { kg: number | null | undefined; class
 export function GameplanView({ plan, compact = false, incrementKg = 2.5, feedback = [], opportunities = [] }: {
   plan: GameplanDoc; compact?: boolean; incrementKg?: number;
   feedback?: ReturnType<typeof reviewFeedback>;
-  opportunities?: { lift: string; title: string; required: number | null }[];
+  opportunities?: { id?: string; lift: string; title: string; required: number | null; standardAttemptKg?: number }[];
 }) {
   const totals = projectionDetails(plan, incrementKg);
   const lifts = LIFTS.filter((l) => plan.attempts[l] || plan.warmups[l]);
@@ -71,7 +71,9 @@ export function GameplanView({ plan, compact = false, incrementKg = 2.5, feedbac
                           {a?.source === "athlete" ? "Athlete-reported" : a?.status === "unconfirmed" || !a ? "Needs input" : SOURCE_WORD[a.source]}
                         </span>
                         {opportunities.filter(item => item.lift === lift && item.required != null).map(item =>
-                          <span key={item.title} className="block text-xs font-normal">{item.title} · {item.required} kg</span>)}
+                          <span key={item.id ?? item.title} className="block text-xs font-normal">
+                            {item.title} · {item.required} kg{item.standardAttemptKg ? ` (${item.standardAttemptKg} kg standard)` : ""}
+                          </span>)}
                       </th>
                     ) : null}
                     <td className="p-1.5"> {["Opener", "Second", "Third"][index]}
