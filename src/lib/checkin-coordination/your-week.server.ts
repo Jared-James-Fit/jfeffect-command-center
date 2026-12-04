@@ -47,8 +47,8 @@ export const hasWeeklyCoaching = createServerOnlyFn(async (db: any, clientId: st
   // Reuse the service directory's effective assignments, including overrides.
   const { loadServiceOrganizations } = await import("@/lib/client-service-organization.server");
   try {
-    const { services } = (await loadServiceOrganizations(db, [clientId])).get(clientId) ?? {};
-    return !services?.length || services.some((service) => service !== "handling");
+    const services = (await loadServiceOrganizations(db, [clientId])).get(clientId)?.organization.services;
+    return services ? services.some((service) => service !== "handling") : true;
   } catch {
     // Older databases don't have service organization yet. The caller still
     // applies the existing tier, account-status and schedule checks.

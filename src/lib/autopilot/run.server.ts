@@ -622,7 +622,7 @@ export async function checkOutcome(sb: Db, decisionId: string): Promise<void> {
   if (!dec || dec.outcome) return;
   const { loadWeightManagement } = await import("@/lib/weight-management/load.server");
   const loaded = await loadWeightManagement(sb, dec.client_id);
-  const t = await trainingRead(sb, dec.client_id, loaded.assessment.today);
+  const t = await trainingRead(sb, dec.client_id, loaded.assessment.today, null);
   const domains = dec.domains as Record<Domain, StoredDomain>;
   const changed = (["nutrition", "cardio", "training"] as Domain[]).filter((d) => domains[d]?.published && !domains[d].rolledBack);
   const outcome = judgeOutcome({ category: dec.category, changed, baseline: dec.settings?.baseline ?? null, now: snapshotOf(loaded, t) });
