@@ -8,7 +8,7 @@ const read = (path: string) => readFileSync(path, "utf8");
 describe("admin plan management entry points", () => {
   it("shows one expanded plan card before the payment history and app membership", () => {
     const profile = read("src/route-pages/_authenticated/admin/clients.$id.tsx");
-    const billing = profile.slice(profile.indexOf('<TabsContent value="purchases"'), profile.indexOf('<TabsContent value="files"'));
+    const billing = profile.slice(profile.indexOf('<TabsContent value="purchases"'), profile.indexOf('<TabsContent value="notes"'));
     expect(billing.indexOf("<ClientPlanCard")).toBeGreaterThan(-1);
     expect(billing.indexOf("<ClientPlanCard")).toBeLessThan(billing.indexOf("<ClientBillingPanel"));
     expect(billing.indexOf("<ClientPlanCard")).toBeLessThan(billing.indexOf("<MembershipWorkspaceSection"));

@@ -49,6 +49,7 @@ export type IntakeAnswersDialogProps = {
   clientId: string;
   clientName?: string | null;
   completedOnly?: boolean;
+  externalOnly?: boolean;
   trigger: ReactNode;
 };
 
@@ -62,6 +63,7 @@ export function IntakeAnswersDialog({
   clientId,
   clientName,
   completedOnly = false,
+  externalOnly = false,
   trigger,
 }: IntakeAnswersDialogProps) {
   const [open, setOpen] = useState(false);
@@ -85,8 +87,8 @@ export function IntakeAnswersDialog({
   });
 
   const { data: native = [], isLoading: nativeLoading, isError: nativeError } = useQuery({
-    queryKey: ["intake-native", clientId, completedOnly],
-    enabled: open && !!clientId,
+    queryKey: ["intake-native", clientId, completedOnly, externalOnly],
+    enabled: open && !!clientId && !externalOnly,
     queryFn: async () => {
       let query = (supabase as any)
         .from("nf_submissions")
@@ -115,7 +117,7 @@ export function IntakeAnswersDialog({
         responseJson: f.response_json,
       });
     }
-    for (const n of native) {
+    for (const n of externalOnly ? [] : native) {
       out.push({
         key: `n-${n.id}`,
         source: "native",
@@ -133,7 +135,7 @@ export function IntakeAnswersDialog({
       return db - da;
     });
     return out;
-  }, [fillout, native]);
+  }, [fillout, native, externalOnly]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -158,7 +160,7 @@ export function IntakeAnswersDialog({
             </div>
             <div className="min-w-0">
               <DialogTitle className="text-lg">
-                {completedOnly ? "Completed form responses" : "Intake & Form Answers"}
+                {externalOnly ? "Imported intake and forms" : completedOnly ? "Completed form responses" : "Intake & Form Answers"}
                 {clientName ? (
                   <span className="text-muted-foreground"> · {clientName}</span>
                 ) : null}

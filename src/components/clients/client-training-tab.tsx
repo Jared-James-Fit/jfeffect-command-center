@@ -30,7 +30,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format, parseISO } from "date-fns";
 import {
   AlertTriangle, Archive, Trash2, BookOpen, CalendarDays, CalendarPlus, ChevronDown, ChevronRight,
-  Download, Dumbbell, Flame, FlagOff, HeartPulse, FilePlus2, History, Layers, LineChart, Loader2, Medal, MoreHorizontal, Pencil, PenLine, Plus, SlidersHorizontal, Trophy,
+  Download, Dumbbell, Flame, FlagOff, HeartPulse, FilePlus2, Layers, LineChart, Loader2, Medal, MoreHorizontal, Pencil, PenLine, Plus, SlidersHorizontal, Trophy,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Card } from "@/components/ui/card";
@@ -390,9 +390,6 @@ function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId
               )}
               <DropdownMenuItem asChild>
                 <Link to="/admin/client-programs/$clientId/intelligence" params={{ clientId }} search={{ scope: "program", from: "", to: "", tab: "summary" }}><LineChart className="mr-2 h-4 w-4" /> Program Intelligence</Link>
-              </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <Link to="/admin/client-programs/$clientId/history" params={{ clientId }}><History className="mr-2 h-4 w-4" /> Program history</Link>
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => setArchiveOpen(true)}><Archive className="mr-2 h-4 w-4" /> Workout archive</DropdownMenuItem>
               <DropdownMenuItem onClick={() => setReportOpen(true)}>

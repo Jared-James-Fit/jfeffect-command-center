@@ -52,7 +52,7 @@ describe("JF members sign their own Membership Agreement, never the Coaching Agr
     expect(read("src/lib/membership-agreement.functions.ts")).toContain('headers.get("x-jf-pov-session")');
     expect(read("src/lib/legal.functions.ts")).toContain("getRequestHeader(POV_SESSION_HEADER)");
     expect(read("src/lib/legal.functions.ts")).toContain("if (evidence.pov) throw");
-    expect(read("src/route-pages/_authenticated/admin/clients.$id.tsx")).toContain("<AccountAgreementStatus clientId={id}");
+    expect(read("src/components/forms/client-forms-overview.tsx")).toContain("<ClientRequirementsCard clientId={clientId}");
   });
 
   it("the Coaching Agreement refuses a member wherever it can be reached (/setup, signing, a coach's request), unless the coach approved them for coaching", () => {

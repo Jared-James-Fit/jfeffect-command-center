@@ -64,6 +64,7 @@ export function useKeyboardOpen() {
       // bars can't be hidden by a bad reading.
       const open = inset > 120 && typingNow();
       root.style.setProperty("--keyboard-inset", `${open ? inset : 0}px`);
+      root.style.setProperty("--keyboard-layout-inset", `${open ? layoutInset : 0}px`);
       if (open) {
         root.style.setProperty("--vv-h", `${Math.round(vv.height)}px`);
         root.style.setProperty("--vv-top", `${Math.round(vv.offsetTop)}px`);
@@ -103,6 +104,7 @@ export function useKeyboardOpen() {
       vv.removeEventListener("scroll", schedule);
       root.removeAttribute("data-keyboard-open");
       root.style.removeProperty("--keyboard-inset");
+      root.style.removeProperty("--keyboard-layout-inset");
       root.style.removeProperty("--vv-h");
       root.style.removeProperty("--vv-top");
     };

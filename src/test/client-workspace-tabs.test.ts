@@ -20,7 +20,6 @@ const ALL_CLIENT_WORKSPACE_TABS = [
   "goals-setup",
   "coaching",
   "notes",
-  "files",
   "account",
 ] as const;
 
@@ -47,7 +46,7 @@ describe("client workspace tabs", () => {
       "sessions",
       "purchases",
     ]);
-    expect(CLIENT_WORKSPACE_MORE_TABS.map((tab) => tab.value)).toEqual(["info", "goals-setup", "coaching", "notes", "files", "account"]);
+    expect(CLIENT_WORKSPACE_MORE_TABS.map((tab) => tab.value)).toEqual(["info", "goals-setup", "coaching", "notes", "account"]);
   });
 
   it("redirects merged tabs to where their content lives now", () => {
@@ -56,6 +55,7 @@ describe("client workspace tabs", () => {
     // a check-in push (?tab=check-ins) and old ?tab=forms links open the Forms tab
     expect(LEGACY_WORKSPACE_TABS["check-ins"]).toBe("documents");
     expect(LEGACY_WORKSPACE_TABS.forms).toBe("documents");
+    expect(LEGACY_WORKSPACE_TABS.files).toBe("documents");
     expect(LEGACY_WORKSPACE_TABS["lift-videos"]).toBe("metrics");
     expect(LEGACY_WORKSPACE_TABS.agreements).toBe("documents");
     expect(LEGACY_WORKSPACE_TABS.billing).toBe("purchases");

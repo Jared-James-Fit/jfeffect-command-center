@@ -319,11 +319,14 @@ export type HistoryKind = "row" | "day" | "week" | "block";
  * editors keep them instead of failing. Empty when the check can't run (the
  * database guard still protects the history).
  */
-export async function loggedIds(kind: HistoryKind, ids: (string | null | undefined)[]): Promise<Set<string>> {
+export async function loggedIds(kind: HistoryKind, ids: (string | null | undefined)[], { strict = false } = {}): Promise<Set<string>> {
   const list = Array.from(new Set(ids.filter((id): id is string => !!id)));
   if (!list.length) return new Set();
   const { data, error } = await sb.rpc("pl_logged_ids", { _kind: kind, _ids: list });
-  if (error) return new Set();
+  if (error) {
+    if (strict) throw error;
+    return new Set();
+  }
   return new Set(((data ?? []) as any[]).map((r) => (typeof r === "string" ? r : r?.pl_logged_ids ?? r?.id)).filter(Boolean));
 }
 

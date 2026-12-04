@@ -49,15 +49,15 @@ describe("Forms oversight",()=>{
     expect(library).toContain("useFormLibraryStats");
     expect(library).toContain("RequirementCount");
     expect(read("src/components/forms/agreement-form-row.tsx")).toContain("Historical records");
-    expect(profile).toContain("AccountFormRequirements");
+    expect(profile).toContain("ClientRequirementsCard");
     expect(profile).toContain("FormResponsesSheet");
     expect(profile).toContain("FormPickerSheet");
-    expect(profile).toContain("Completed submissions");
+    expect(profile).toContain("Form submissions");
   });
   it("a client's Forms card shows their requirements and account file from the requirements engine",()=>{
-    const wrapper=read("src/components/forms/staff-form-requirements.tsx");
+    const wrapper=read("src/components/forms/client-forms-overview.tsx");
     const card=read("src/components/requirements/client-requirements-card.tsx");
-    expect(wrapper).toContain("<ClientRequirementsCard clientId={clientId} onOpenSetup={onOpenSetup} />");
+    expect(wrapper).toContain("<ClientRequirementsCard clientId={clientId} onOpenSetup={onOpenSetup}");
     expect(card).toContain('["requirement-people", user?.id, who.clientId]');
     expect(card).toContain("<PersonRequirements");
     expect(card).toContain("<AccountRecordsList");

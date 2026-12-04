@@ -52,7 +52,7 @@ function countWords({ needed, review }: { needed: number; review: number }): str
 }
 
 /** Shared by every requirements screen: they invalidate ["requirement-people"]. */
-function useRequirementPerson(who: Who, enabled: boolean) {
+export function useRequirementPerson(who: Who, enabled: boolean) {
   const { user } = useAuth();
   const fn = useServerFn(listRequirementPeople);
   return useQuery({
@@ -84,6 +84,10 @@ export function ClientRequirementsCard({
   userId,
   onOpenSetup,
   className,
+  coachingAgreement,
+  replaceCoachingRequirement = false,
+  documents,
+  workspace = false,
 }: {
   /** The client record (a client's Forms card). */
   clientId?: string | null;
@@ -92,6 +96,10 @@ export function ClientRequirementsCard({
   /** Goals & Setup, competition setup or the handling terms ("setup_goals", "setup_competition", "handling_terms"). */
   onOpenSetup?: (key: string) => void;
   className?: string;
+  coachingAgreement?: React.ReactNode;
+  replaceCoachingRequirement?: boolean;
+  documents?: React.ReactNode;
+  workspace?: boolean;
 }) {
   const { role } = useAuth();
   const qc = useQueryClient();
@@ -143,7 +151,7 @@ export function ClientRequirementsCard({
           data.row ? (
             <PersonRequirements
               person={{ userId: data.row.userId, clientId: data.row.clientId, name: data.row.name }}
-              items={data.row.items}
+              items={replaceCoachingRequirement ? data.row.items.filter((r) => r.source !== "coaching_agreement") : data.row.items}
               canManage={data.canManage}
               onChanged={refresh}
               onOpenItem={openItem}
@@ -157,7 +165,8 @@ export function ClientRequirementsCard({
           )
         }
       </QueryState>
-      <AccountFile who={who} clientId={clientId ?? null} />
+      {coachingAgreement}
+      <AccountFile who={who} clientId={clientId ?? null} documents={documents} workspace={workspace} />
       {submission && (
         <FormResponsesSheet
           formId={submission.formId}
@@ -173,7 +182,7 @@ export function ClientRequirementsCard({
 }
 
 /** Everything on their record, read-only and folded away until it's opened (only then is it read). */
-function AccountFile({ who, clientId }: { who: Who; clientId: string | null }) {
+function AccountFile({ who, clientId, documents, workspace }: { who: Who; clientId: string | null; documents?: React.ReactNode; workspace: boolean }) {
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const [submissionId, setSubmissionId] = useState<string | null>(null);
@@ -197,10 +206,7 @@ function AccountFile({ who, clientId }: { who: Who; clientId: string | null }) {
         className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left"
       >
         <span className="min-w-0 flex-1">
-          <span className="block text-sm font-semibold">Account file</span>
-          <span className="block text-xs text-muted-foreground">
-            Every acceptance, signature, form and consent on record
-          </span>
+          <span className="block text-sm font-semibold">{workspace ? "Documents and history" : "Account file"}</span>
         </span>
         <ChevronDown
           className={cn(
@@ -210,14 +216,15 @@ function AccountFile({ who, clientId }: { who: Who; clientId: string | null }) {
         />
       </button>
       {open && (
-        <div className="border-t border-border px-3 py-3">
+        <div className="space-y-3 border-t border-border p-3">
+          {documents}
           <QueryState
             query={records}
             what="their account file"
             errorSize="inline"
             skeleton={<ListSkeleton rows={3} avatar={false} />}
           >
-            {(rows) => <AccountRecordsList records={rows} onOpenForm={setSubmissionId} />}
+            {(rows) => <AccountRecordsList records={workspace ? rows.filter((row) => row.kind !== "document" && row.kind !== "coaching_signature") : rows} onOpenForm={setSubmissionId} />}
           </QueryState>
         </div>
       )}
