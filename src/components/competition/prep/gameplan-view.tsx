@@ -116,7 +116,13 @@ export function GameplanView({ plan, compact = false, incrementKg = 2.5, feedbac
                   <tbody>
                     {w.rows.map((r, i) => (
                       <tr key={i} className="border-t border-border first:border-0">
-                        <td className="py-1.5"><Weight kg={r.kg} /></td>
+                        <td className="py-1.5"><Weight kg={r.kg} />
+                          {feedback.filter(item => item.key === `${l}.warmup.${i}`).map(item =>
+                            <details key={item.key} id={`gameplan-feedback-${item.key}`} className="text-xs">
+                              <summary className="cursor-pointer text-warning">Athlete feedback</summary>
+                              <p>{[item.original && `Original ${item.original}`, item.requested && `Requested ${item.requested}`, item.note].filter(Boolean).join(" · ")}</p>
+                            </details>)}
+                        </td>
                         <td className="py-1.5 text-right font-semibold">×{r.reps}</td>
                         {!compact ? (
                           <td className="w-20 py-1.5 text-right text-[12px] text-muted-foreground">

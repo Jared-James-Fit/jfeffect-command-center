@@ -185,6 +185,21 @@ export const reviewAttemptConfirmationFn = createServerFn({ method: "POST" }).mi
     return { id: result.version_id as string, pdfError: false };
   });
 
+export const remindMeetReviewFn = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
+  .inputValidator(meetInput).handler(async ({ data, context }) => {
+    const { sb, comp } = await competitionAccess(context, data.competitionId, true);
+    const { data: id, error } = await sb.rpc("competition_remind_meet_review", { _competition: comp.id, _actor: context.userId });
+    if (error) throw new Error(error.message);
+    if (id) {
+      const { data: message } = await sb.from("messages").select("id,client_id,sender_id,sender_role,body,attachments,is_internal_note").eq("id", id).maybeSingle();
+      if (message) {
+        const { pushNewMessage } = await import("@/lib/push/message-push.server");
+        await pushNewMessage(sb, message).catch(() => undefined);
+      }
+    }
+    return { sent: !!id };
+  });
+
 export const requestMeetReviewDetailsFn = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
   .inputValidator(meetInput).handler(async ({ data, context }) => {
     const { sb, comp } = await competitionAccess(context, data.competitionId, true);

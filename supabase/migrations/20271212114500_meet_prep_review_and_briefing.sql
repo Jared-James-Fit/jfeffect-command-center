@@ -151,6 +151,39 @@ REVOKE ALL ON FUNCTION public.competition_suggest_shared_gameplan(uuid,uuid,uuid
 GRANT EXECUTE ON FUNCTION public.competition_suggest_shared_gameplan(uuid,uuid,uuid,jsonb,text),
   public.competition_accept_shared_suggestion(uuid,uuid,uuid,uuid,jsonb) TO service_role;
 
+CREATE OR REPLACE FUNCTION public.competition_remind_meet_review(_competition uuid, _actor uuid)
+RETURNS uuid LANGUAGE plpgsql SET search_path=public AS $$
+DECLARE
+  meet public.competitions;
+  assignment public.nf_assignments;
+  context jsonb;
+  message_id uuid;
+  form_key constant uuid := 'c0a1e7e0-5a7e-4c0d-9f00-000000000711';
+BEGIN
+  SELECT * INTO meet FROM public.competitions WHERE id=_competition AND status='upcoming' FOR UPDATE;
+  IF meet.id IS NULL OR NOT EXISTS (SELECT 1 FROM public.clients WHERE id=meet.client_id AND user_id IS NOT NULL AND NOT archived) THEN
+    RAISE EXCEPTION 'The athlete needs a login and an open competition.';
+  END IF;
+  SELECT * INTO assignment FROM public.nf_assignments WHERE form_id=form_key AND client_id=meet.client_id FOR UPDATE;
+  context := assignment.settings->'prep_competitions'->meet.id::text;
+  IF context->'strategy' IS NULL THEN RAISE EXCEPTION 'Send the gameplan review first.'; END IF;
+  IF EXISTS (SELECT 1 FROM public.nf_submissions WHERE form_id=form_key AND client_id=meet.client_id
+    AND competition_id=meet.id AND submitted_at IS NOT NULL) THEN RAISE EXCEPTION 'The athlete has already sent their review.'; END IF;
+  IF greatest((context->>'sent_at')::timestamptz,(context->>'review_reminder_at')::timestamptz) > now()-interval '24 hours' THEN
+    RETURN NULL;
+  END IF;
+  INSERT INTO public.messages(client_id,sender_id,sender_role,body,message_type,read_by_admin_at,attachments)
+  VALUES(meet.client_id,_actor,'admin','A reminder to review your gameplan for ' || meet.name
+    || E'.\n\nhttps://jfeffect.com/portal/check-ins/' || form_key || '?competition=' || meet.id,
+    'General',now(),'[]'::jsonb) RETURNING id INTO message_id;
+  UPDATE public.nf_assignments SET settings=jsonb_set(settings,ARRAY['prep_competitions',meet.id::text],
+    context || jsonb_build_object('review_reminder_at',now(),'review_reminder_message_id',message_id)) WHERE id=assignment.id;
+  RETURN message_id;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.competition_remind_meet_review(uuid,uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.competition_remind_meet_review(uuid,uuid) TO service_role;
+
 -- Keep the Meet Prep Review on the existing assignment, answer and submission.
 UPDATE public.nf_forms SET title='Meet Prep Review',
   description='Review competition details and your coach’s strategy. Share changes or leave details for later.',

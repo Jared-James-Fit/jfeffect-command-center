@@ -25,7 +25,7 @@ import { useLibraryForms } from "@/lib/form-library.queries";
 import { COMPETITION_FORM_ID } from "@/lib/competition-plan";
 import { MEET_CHECKLIST_FORM_ID } from "@/lib/meet-checklist";
 import { ATTEMPT_CONFIRMATION_FORM } from "@/lib/competition/attempt-confirmation";
-import type { competitionFormsFn } from "@/lib/competition/workspace-forms.functions";
+import { remindMeetReviewFn, type competitionFormsFn } from "@/lib/competition/workspace-forms.functions";
 import type { PrepRead } from "@/lib/competition/prep.server";
 
 const statusLabel: Record<string, string> = {
@@ -44,6 +44,12 @@ export function CompetitionForms({ prep, mode, readOnly, query: q }: {
   const qc = useQueryClient();
   const comp = prep.competition;
   const send = useServerFn(sendNativeFormFn);
+  const remind = useServerFn(remindMeetReviewFn);
+  const reminder = useMutation({
+    mutationFn: () => remind({ data: { competitionId: comp.id } }),
+    onSuccess: result => toast.success(result.sent ? "Review reminder sent in Messenger" : "This review was sent or reminded within the last day"),
+    onError: error => toast.error(error.message),
+  });
   const [previewReview, setPreviewReview] = useState(false);
   const [reviewNote, setReviewNote] = useState("");
   const request = useMutation({
@@ -127,6 +133,8 @@ export function CompetitionForms({ prep, mode, readOnly, query: q }: {
               {(row.sentAt || row.messageId) && row.submittedAt ? <DropdownMenuItem asChild>
                 <Link to="/admin/messages" search={chatSearch(comp.client_id, row.messageId) as any}>View in chat</Link>
               </DropdownMenuItem> : null}
+              {!readOnly && prep.client.hasLogin && row.id === ATTEMPT_CONFIRMATION_FORM && ["awaiting", "in_progress"].includes(row.status)
+                ? <DropdownMenuItem disabled={reminder.isPending} onSelect={() => reminder.mutate()}>Send review reminder</DropdownMenuItem> : null}
               {!readOnly && row.id !== ATTEMPT_CONFIRMATION_FORM ? <DropdownMenuItem onSelect={() => void view(row.id, true)}>Edit template</DropdownMenuItem> : null}
             </DropdownMenuContent>
           </DropdownMenu> : null}
