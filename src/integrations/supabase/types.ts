@@ -1440,7 +1440,6 @@ export type Database = {
       }
       app_members: {
         Row: {
-          onboarding: Json | null
           access_end_date: string | null
           access_restricted_at: string | null
           access_start_date: string | null
@@ -1464,7 +1463,7 @@ export type Database = {
           current_period_end: string | null
           date_of_birth: string | null
           dietary_preferences: string[]
-          email: string | null
+          email: string
           email_marketing_opt_in: boolean
           emergency_contact_name: string | null
           emergency_contact_phone: string | null
@@ -1496,6 +1495,7 @@ export type Database = {
           manual_access_override: boolean
           messaging_permission: string
           notifications_status: string | null
+          onboarding: Json | null
           paused_until: string | null
           payment_failed_at: string | null
           payment_recovered_at: string | null
@@ -1527,7 +1527,6 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
-          onboarding?: Json | null
           access_end_date?: string | null
           access_restricted_at?: string | null
           access_start_date?: string | null
@@ -1551,7 +1550,7 @@ export type Database = {
           current_period_end?: string | null
           date_of_birth?: string | null
           dietary_preferences?: string[]
-          email?: string | null
+          email: string
           email_marketing_opt_in?: boolean
           emergency_contact_name?: string | null
           emergency_contact_phone?: string | null
@@ -1583,6 +1582,7 @@ export type Database = {
           manual_access_override?: boolean
           messaging_permission?: string
           notifications_status?: string | null
+          onboarding?: Json | null
           paused_until?: string | null
           payment_failed_at?: string | null
           payment_recovered_at?: string | null
@@ -1613,7 +1613,6 @@ export type Database = {
           user_id?: string | null
         }
         Update: {
-          onboarding?: Json | null
           access_end_date?: string | null
           access_restricted_at?: string | null
           access_start_date?: string | null
@@ -1637,7 +1636,7 @@ export type Database = {
           current_period_end?: string | null
           date_of_birth?: string | null
           dietary_preferences?: string[]
-          email?: string | null
+          email?: string
           email_marketing_opt_in?: boolean
           emergency_contact_name?: string | null
           emergency_contact_phone?: string | null
@@ -1669,6 +1668,7 @@ export type Database = {
           manual_access_override?: boolean
           messaging_permission?: string
           notifications_status?: string | null
+          onboarding?: Json | null
           paused_until?: string | null
           payment_failed_at?: string | null
           payment_recovered_at?: string | null
@@ -9479,8 +9479,6 @@ export type Database = {
       }
       clients: {
         Row: {
-          onboarding: Json | null
-          prepared_member_id: string | null
           account_created_at: string | null
           account_status: string
           address: string | null
@@ -9608,6 +9606,7 @@ export type Database = {
           normalized_phone: string | null
           nutrition_notes: string | null
           onboarded_by_coach_id: string | null
+          onboarding: Json | null
           openpowerlifting_url: string | null
           other_social_handle: string | null
           other_social_label: string | null
@@ -9677,8 +9676,6 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
-          onboarding?: Json | null
-          prepared_member_id?: string | null
           account_created_at?: string | null
           account_status?: string
           address?: string | null
@@ -9806,6 +9803,7 @@ export type Database = {
           normalized_phone?: never
           nutrition_notes?: string | null
           onboarded_by_coach_id?: string | null
+          onboarding?: Json | null
           openpowerlifting_url?: string | null
           other_social_handle?: string | null
           other_social_label?: string | null
@@ -9874,8 +9872,6 @@ export type Database = {
           youtube?: string | null
         }
         Update: {
-          onboarding?: Json | null
-          prepared_member_id?: string | null
           account_created_at?: string | null
           account_status?: string
           address?: string | null
@@ -10003,6 +9999,7 @@ export type Database = {
           normalized_phone?: never
           nutrition_notes?: string | null
           onboarded_by_coach_id?: string | null
+          onboarding?: Json | null
           openpowerlifting_url?: string | null
           other_social_handle?: string | null
           other_social_label?: string | null
@@ -10648,18 +10645,18 @@ export type Database = {
       }
       coaches: {
         Row: {
-          onboarding: Json | null
           archived: boolean
           archived_at: string | null
           archived_by: string | null
           created_at: string
-          email: string | null
+          email: string
           first_name: string | null
           full_name: string
           id: string
           last_login_at: string | null
           last_name: string | null
           notes: string | null
+          onboarding: Json | null
           phone: string | null
           profile_picture_url: string | null
           start_date: string | null
@@ -10669,18 +10666,18 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
-          onboarding?: Json | null
           archived?: boolean
           archived_at?: string | null
           archived_by?: string | null
           created_at?: string
-          email?: string | null
+          email: string
           first_name?: string | null
           full_name: string
           id?: string
           last_login_at?: string | null
           last_name?: string | null
           notes?: string | null
+          onboarding?: Json | null
           phone?: string | null
           profile_picture_url?: string | null
           start_date?: string | null
@@ -10689,18 +10686,18 @@ export type Database = {
           user_id?: string | null
         }
         Update: {
-          onboarding?: Json | null
           archived?: boolean
           archived_at?: string | null
           archived_by?: string | null
           created_at?: string
-          email?: string | null
+          email?: string
           first_name?: string | null
           full_name?: string
           id?: string
           last_login_at?: string | null
           last_name?: string | null
           notes?: string | null
+          onboarding?: Json | null
           phone?: string | null
           profile_picture_url?: string | null
           start_date?: string | null
@@ -18251,6 +18248,49 @@ export type Database = {
           },
         ]
       }
+      league_personal_checkins: {
+        Row: {
+          client_id: string
+          focus: string
+          recovery: number
+          submitted_at: string
+          training: number
+          week_start: string
+        }
+        ComputedFields: never
+        Insert: {
+          client_id: string
+          focus: string
+          recovery: number
+          submitted_at?: string
+          training: number
+          week_start: string
+        }
+        Update: {
+          client_id?: string
+          focus?: string
+          recovery?: number
+          submitted_at?: string
+          training?: number
+          week_start?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "league_personal_checkins_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "league_personal_checkins_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "coaching_agreement_client_status"
+            referencedColumns: ["client_id"]
+          },
+        ]
+      }
       league_prescription_snapshots: {
         Row: {
           client_id: string
@@ -18308,6 +18348,22 @@ export type Database = {
             referencedColumns: ["client_id"]
           },
         ]
+      }
+      league_scoring_activation: {
+        Row: {
+          singleton: boolean
+          starts_on: string
+        }
+        ComputedFields: never
+        Insert: {
+          singleton?: boolean
+          starts_on: string
+        }
+        Update: {
+          singleton?: boolean
+          starts_on?: string
+        }
+        Relationships: []
       }
       league_week_snapshots: {
         Row: {
@@ -35959,7 +36015,6 @@ export type Database = {
       }
       staff_invites: {
         Row: {
-          onboarding: Json | null
           access: NonNullable<Json>
           code_attempts: number
           code_expires_at: string | null
@@ -35972,6 +36027,7 @@ export type Database = {
           delivery_client_id: string | null
           delivery_method: string | null
           email: string | null
+          expires_at: string | null
           first_name: string | null
           id: string
           last_name: string | null
@@ -35989,7 +36045,6 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
-          onboarding?: Json | null
           access?: NonNullable<Json>
           code_attempts?: number
           code_expires_at?: string | null
@@ -36002,6 +36057,7 @@ export type Database = {
           delivery_client_id?: string | null
           delivery_method?: string | null
           email?: string | null
+          expires_at?: string | null
           first_name?: string | null
           id?: string
           last_name?: string | null
@@ -36018,7 +36074,6 @@ export type Database = {
           updated_at?: string
         }
         Update: {
-          onboarding?: Json | null
           access?: NonNullable<Json>
           code_attempts?: number
           code_expires_at?: string | null
@@ -36031,6 +36086,7 @@ export type Database = {
           delivery_client_id?: string | null
           delivery_method?: string | null
           email?: string | null
+          expires_at?: string | null
           first_name?: string | null
           id?: string
           last_name?: string | null
@@ -38558,22 +38614,6 @@ export type Database = {
       }
     }
     Functions: {
-      activate_prepared_account: {
-        Args: { _kind: string; _id: string; _invite: string; _user: string }
-        Returns: undefined
-      }
-      prepare_account: {
-        Args: { _kind: string; _fields: Json; _actor: string }
-        Returns: Json
-      }
-      save_prepared_account_contact: {
-        Args: { _kind: string; _id: string; _expected: Json; _email: string | null; _phone: string | null; _first: string | null; _last: string | null }
-        Returns: undefined
-      }
-      prepared_account_match: {
-        Args: { _email: string | null; _phone: string | null; _kind: string; _id: string }
-        Returns: Json
-      }
       _account_deactivation_apply: { Args: { _client: string }; Returns: Json }
       _account_deletion_apply: {
         Args: { _id: string; _restore: boolean }
@@ -38904,6 +38944,7 @@ export type Database = {
           normalized_phone: string | null
           nutrition_notes: string | null
           onboarded_by_coach_id: string | null
+          onboarding: Json | null
           openpowerlifting_url: string | null
           other_social_handle: string | null
           other_social_label: string | null
@@ -39422,6 +39463,7 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: Json
       }
+      account_onboarding: { Args: { _user?: string }; Returns: Json }
       active_coach_id: { Args: Record<PropertyKey, never>; Returns: string }
       admin_access_log: {
         Args: {
@@ -41993,6 +42035,7 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: boolean
       }
+      complete_account_onboarding: { Args: { _step: string }; Returns: boolean }
       completion_workout_key: {
         Args: { _completion_id: string }
         Returns: string
@@ -42451,6 +42494,10 @@ export type Database = {
         Args: { _as_user?: string; _audience?: string }
         Returns: Json
       }
+      get_league_weekly_checkin: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       get_membership_cleanup_job_status: {
         Args: Record<PropertyKey, never>
         Returns: {
@@ -42532,6 +42579,57 @@ export type Database = {
           qualified: boolean
           rank: number
           total_points: number
+          workout_points: number
+          workouts_completed: number
+        }[]
+      }
+      get_performance_league_v2: {
+        Args: {
+          _as_user?: string
+          _audience?: string
+          _month?: string
+          _recap?: boolean
+        }
+        Returns: {
+          adherence_pct: number
+          atpr_lifts: number
+          avatar_url: string
+          block_pr_lifts: number
+          bodyweight_points: number
+          bodyweight_unit: string
+          bodyweight_value: number
+          boost_status: string
+          checkin_points: number
+          client_id: string
+          community_points: number
+          community_posts: number
+          completed_eligible: number
+          display_name: string
+          eligible_workouts: number
+          final_week_start: string
+          finalized: boolean
+          fully_logged: number
+          improvement_points: number
+          is_coach: boolean
+          is_final_week: boolean
+          is_me: boolean
+          last_record_at: string
+          logging_points: number
+          match_points: number
+          match_target: number
+          month_closed: boolean
+          month_start: string
+          needed_workouts: number
+          open_workouts: number
+          program_pr_lifts: number
+          projected_match: number
+          projected_total: number
+          qualified: boolean
+          rank: number
+          ranked_population: number
+          scoring_starts: string
+          total_points: number
+          water_points: number
           workout_points: number
           workouts_completed: number
         }[]
@@ -42739,6 +42837,7 @@ export type Database = {
           missing: string
         }[]
       }
+      get_workout_recap_league: { Args: { _completion: string }; Returns: Json }
       goal_intel_checkins_to_scan: {
         Args: { _limit?: number }
         Returns: string[]
@@ -42790,6 +42889,10 @@ export type Database = {
         Returns: Json
       }
       instant_to_local: { Args: { _at: string; _tz: string }; Returns: string }
+      invite_is_live: {
+        Args: { _accepted: string; _expires: string }
+        Returns: boolean
+      }
       ipf_gl_points: {
         Args: { _bw: number; _sex: string; _total: number }
         Returns: number
@@ -42851,9 +42954,29 @@ export type Database = {
       }
       jwt_session_id: { Args: Record<PropertyKey, never>; Returns: string }
       league_audience_is_all: { Args: { _audience: string }; Returns: boolean }
+      league_award_steps: {
+        Args: { _client?: string; _month: string; _now: string }
+        Returns: {
+          awarded_at: string
+          client_id: string
+          kind: string
+          lift_key: string
+          points: number
+          source_key: string
+          tier: number
+        }[]
+      }
       league_boost_start_month: {
         Args: Record<PropertyKey, never>
         Returns: string
+      }
+      league_checkin_steps: {
+        Args: { _client: string; _from: string; _now: string; _to: string }
+        Returns: {
+          awarded_at: string
+          client_id: string
+          week_start: string
+        }[]
       }
       league_current_prescriptions: {
         Args: { _month_end: string; _month_start: string }
@@ -42862,6 +42985,10 @@ export type Database = {
           day_id: string
           scheduled_date: string
         }[]
+      }
+      league_due_checkin: {
+        Args: { _client: string; _week: string }
+        Returns: string
       }
       league_excuse_session: {
         Args: {
@@ -42945,7 +43072,64 @@ export type Database = {
           workouts_completed: number
         }[]
       }
+      league_month_scores_with_habits: {
+        Args: { _month?: string; _now?: string }
+        Returns: {
+          adherence_pct: number
+          atpr_lifts: number
+          avatar_url: string
+          base_total: number
+          block_pr_lifts: number
+          bodyweight_logged_at: string
+          bodyweight_logs: number
+          bodyweight_points: number
+          bodyweight_unit: string
+          bodyweight_value: number
+          boost_possible: boolean
+          boost_qualified: boolean
+          boost_reason: string
+          boost_status: string
+          ceiling_points: number
+          checkin_points: number
+          client_id: string
+          community_points: number
+          community_posts: number
+          completed_eligible: number
+          coverage: number
+          display_name: string
+          eligible_workouts: number
+          final_week_start: string
+          finalized: boolean
+          fully_logged: number
+          improved_exercises: number
+          improvement_points: number
+          is_final_week: boolean
+          last_record_at: string
+          legit_workout_points: number
+          logging_points: number
+          match_points: number
+          match_target: number
+          month_closed: boolean
+          month_start: string
+          needed_workouts: number
+          open_workouts: number
+          program_pr_lifts: number
+          projected_match: number
+          projected_total: number
+          qualified: boolean
+          rank: number
+          total_points: number
+          user_id: string
+          water_points: number
+          workout_points: number
+          workouts_completed: number
+        }[]
+      }
       league_records_start_month: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      league_scoring_starts: {
         Args: Record<PropertyKey, never>
         Returns: string
       }
@@ -43814,6 +43998,10 @@ export type Database = {
         Returns: string[]
       }
       premium_active: { Args: { _user_id: string }; Returns: boolean }
+      prepare_account: {
+        Args: { _email: string; _expected_user?: string; _invitation?: Json }
+        Returns: Json
+      }
       program_ai_apply: {
         Args: { p_change_ids: string[]; p_edit_id: string; p_plan: Json }
         Returns: Json
@@ -44021,6 +44209,10 @@ export type Database = {
       run_payment_setup_reminders: {
         Args: { p_dry_run?: boolean }
         Returns: Json
+      }
+      save_league_personal_checkin: {
+        Args: { _focus: string; _recovery: number; _training: number }
+        Returns: boolean
       }
       save_messaging_thread_prefs: {
         Args: { _changes: Json }
