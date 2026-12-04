@@ -29,6 +29,8 @@ export function useVoiceCapture({ maxMs, constraints, onAutoEnd }: UseVoiceCaptu
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
+    // A parked workout keeps its React state when the recording UI is shown again.
+    setState("ready");
     return () => {
       alive.current = false;
       pending.current?.abort();
