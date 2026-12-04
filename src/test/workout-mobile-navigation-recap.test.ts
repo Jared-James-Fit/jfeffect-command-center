@@ -16,6 +16,20 @@ describe("workout mobile navigation and recap UX", () => {
     expect(dayView).not.toContain("onClick={() => navigate({ to: navigation.backTo })}");
   });
 
+  it("opens the story once after persistence from either logger and returns to Workouts", () => {
+    const persist = dayView.slice(dayView.indexOf("async function persistFinishedWorkout"));
+    expect(dayView.match(/await handleFinishWorkout\(\);/g)).toHaveLength(2);
+    expect(persist.indexOf("await completeWorkoutSrv(")).toBeLessThan(persist.indexOf("setSavedCompletionId(saved.id)"));
+    expect(persist).toContain('showSavedRecap();\n    void Promise.all([');
+    expect(dayView).toContain("if (submittedRecapOpened.current) return;");
+    expect(dayView).toContain("setFinishStoryOpen(!!recapViewer && !isImpersonating && !readonly);");
+    expect(dayView).not.toContain("readFinishStoryPreferences");
+    expect(dayView).toContain("navigate({ to: navigation.listPath, replace: true })");
+    expect(recap).toContain("const open = recapOpen && !storyOpen;");
+    const story = readFileSync("src/components/workout-day/workout-finish-story.tsx", "utf8");
+    expect(story).toContain('onClick={last ? closeNow : () => { exit(); onDetails(); }}');
+  });
+
   it("keeps completed detail state completed even when logging metadata is partial", () => {
     // One finished-workout card (status, review, View score) at the top of the log.
     const finished = readFileSync("src/components/workout/shared/completed-workout-actions.tsx", "utf8");

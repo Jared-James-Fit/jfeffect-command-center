@@ -62,6 +62,7 @@ import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { compLiftFromName } from "@/lib/analytics/sbd-split";
 import { Link } from "@tanstack/react-router";
 import { WorkoutFinishChapter } from "./workout-finish-chapter";
+import { NewAchievementReveal } from "@/components/portal/new-achievement-reveal";
 import { LeaguePersonalCheckin } from "@/components/portal/league-personal-checkin";
 
 export type { LeagueBefore } from "@/lib/workouts/recap-league";
@@ -648,6 +649,15 @@ export function WorkoutFinishStory({
               still={still}
               actions={stageAction}
             >
+              {last && (
+                <div className="mt-4 space-y-3">
+                  <button type="button" className={secondaryButton} onClick={() => { exit(); onDetails(); }}>
+                    Workout score · {summary.score}/100
+                  </button>
+                  {points && points.level.total > 0 && <p className="text-sm text-white/80">Logging Level · +{points.level.total} XP</p>}
+                  {fresh && league && !offline && clientId && <NewAchievementReveal clientId={clientId} />}
+                </div>
+              )}
               {slide.id === "standing" && <NearbyRows all={withoutBlocked(selected.rows, blocked.data)} />}
               {slide.id === "rival" && selectedRival && !blocked.data?.includes(selectedRival.rival.client_id) && <RivalFaces rival={selectedRival} />}
               {slide.id === "opportunity" && activeOpportunity && (
@@ -677,9 +687,9 @@ export function WorkoutFinishStory({
               <button
                 type="button"
                 className={`min-h-11 min-w-0 flex-1 rounded-xl px-2 text-center text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 sm:text-sm ${last ? "bg-white font-bold text-[#131318]" : "text-white/80 hover:text-white"}`}
-                onClick={() => { exit(); onDetails(); }}
+                onClick={last ? closeNow : () => { exit(); onDetails(); }}
               >
-                {last ? "Workout details" : "Skip to details"}
+                {last ? "Done" : "Workout details"}
               </button>
               {last ? (
                 <button type="button" className={iconButton} onClick={restart} aria-label="Replay">
@@ -784,15 +794,6 @@ export function WorkoutFinishStory({
           )}
           {sheet === "settings" && (
             <QuickView title="Recap settings" onClose={() => setSheet(null)}>
-              <label className="flex min-h-12 items-center justify-between gap-4 text-sm">
-                Play automatically after workouts
-                <input
-                  className="size-5 accent-red-500"
-                  type="checkbox"
-                  checked={prefs.auto}
-                  onChange={(e) => update({ auto: e.target.checked })}
-                />
-              </label>
               <label className="flex min-h-12 items-center justify-between gap-4 text-sm">
                 Reduce motion and advance manually
                 <input

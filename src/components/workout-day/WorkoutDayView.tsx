@@ -118,7 +118,6 @@ import { getSetVideoJobs, isActiveJob } from "@/lib/set-videos/jobs";
 import { queueFinishedWorkoutFilm } from "@/lib/offline/workout-completion-sync";
 import { FILM_REVIEW_WAIT_MS } from "@/lib/workout-film";
 import { clearOfflineCompletion, saveOfflineCompletion } from "@/lib/offline/workout-completion-store";
-import { readFinishStoryPreferences } from "@/lib/workouts/finish-story";
 import { DEFAULT_AUDIENCE, readStoredAudience } from "@/lib/rankings-audience";
 import { leagueToday } from "@/lib/league-boost";
 import type { PerformanceLeagueRow } from "@/lib/use-performance-league";
@@ -215,7 +214,7 @@ import {
   type LoadType,
 } from "@/lib/workout-load-type";
 import { SetTimerInput } from "@/components/workout-day/set-timer-input";
-import { WorkoutSubmissionSummary } from "@/components/workout-submission-summary";
+import { WorkoutSubmissionSummary, preloadWorkoutFinishStory } from "@/components/workout-submission-summary";
 import { computeWorkoutSummary, type WorkoutSummary } from "@/lib/workout-summary";
 import type { StrengthRow } from "@/lib/strength-board";
 import { collectSessionPRs, recapTrainingDiscovery } from "@/lib/workout-takeaways";
@@ -475,7 +474,7 @@ export function WorkoutDayView({
       <WorkoutAdapterContext.Provider value={adapter ?? null}>
         <WorkoutUndoProvider>
           <WorkoutToolsProvider scopeKey={dayId}>
-            <WorkoutDay dayId={dayId} search={search} adapter={adapter} navigation={navigation}>
+            <WorkoutDay key={`${dayId}:${search.instance ?? ""}`} dayId={dayId} search={search} adapter={adapter} navigation={navigation}>
               {children}
             </WorkoutDay>
           </WorkoutToolsProvider>
@@ -1135,6 +1134,7 @@ function WorkoutDay({
     const idle = (fn: () => void) => ((window as any).requestIdleCallback ? (window as any).requestIdleCallback(fn, { timeout: 3000 }) : window.setTimeout(fn, 0));
     const t = window.setTimeout(() => {
       void import("@/lib/achievement-music").then((m) => idle(() => m.warmUpStings())).catch(() => {});
+      idle(() => void preloadWorkoutFinishStory().catch(() => {}));
     }, 4000);
     return () => window.clearTimeout(t);
   }, [secondaryHydrationReady]);
@@ -1980,11 +1980,14 @@ function WorkoutDay({
   };
 
 
-  // Quick "Workout Complete" sheet state. The long review flow has been removed.
+  // The completed workout’s recap and its optional details sheet.
   const navigate = useNavigate();
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [finishStoryOpen, setFinishStoryOpen] = useState(false);
   const [finishOffline, setFinishOffline] = useState(false);
+  const [savedCompletionId, setSavedCompletionId] = useState<string | null>(null);
+  const finishingRef = useRef(false);
+  const finishSavedRef = useRef(false);
   const leagueBefore = useRef<LeagueBefore | null>(null);
   const strengthBefore = useRef<{ audience: LeagueBefore["audience"]; rows: StrengthRow[] } | null>(null);
   const [lastSummary, setLastSummary] = useState<WorkoutSummary | null>(null);
@@ -2092,11 +2095,7 @@ function WorkoutDay({
         minutes: cardioDayLog?.duration_minutes ?? null,
       }
     : null;
-  // After a successful completion via the Finish Workout flow, hand the
-  // athlete directly into the shared WorkoutReviewEditor (rendered inside
-  // <CompletedWorkoutActions/>) so the first review and Edit Review use the
-  // exact same form. Consumed once by CompletedWorkoutActions via its
-  // autoOpenReview prop.
+  // Review links can still open the shared editor on completed workouts.
   const [autoOpenReviewAfterFinish, setAutoOpenReviewAfterFinish] = useState(false);
   const [quickFinishReviewOpen, setQuickFinishReviewOpen] = useState(false);
   // Keeps the finish-by-review sheet mounted through its close animation:
@@ -2124,12 +2123,13 @@ function WorkoutDay({
   const recapParam = search.recap === 1;
   const autoOpenedRecapRef = useRef(false);
   const recapFromSubmitRef = useRef(false);
-  const pendingCompletionRecapRef = useRef(false);
+  const submittedRecapOpened = useRef(false);
   const recapViewer = !isImpersonating || (adminSurface && cleoAllowed) ? authUser?.id ?? null : null;
   const openSubmittedRecap = () => {
+    if (submittedRecapOpened.current) return;
+    submittedRecapOpened.current = true;
     recapFromSubmitRef.current = true;
-    pendingCompletionRecapRef.current = false;
-    setFinishStoryOpen(!!recapViewer && !isImpersonating && !readonly && readFinishStoryPreferences(recapViewer).auto);
+    setFinishStoryOpen(!!recapViewer && !isImpersonating && !readonly);
     setSummaryOpen(true);
   };
 
@@ -2155,7 +2155,7 @@ function WorkoutDay({
 
   useEffect(() => {
     if (!recapParam) { autoOpenedRecapRef.current = false; return; }
-    if (autoOpenedRecapRef.current) return;
+    if (autoOpenedRecapRef.current || finishingRef.current || finishSavedRef.current) return;
     if (!completion?.completed_at) return;
     if ((rows as any[]).length === 0) return;
     autoOpenedRecapRef.current = true;
@@ -2277,17 +2277,23 @@ function WorkoutDay({
   // Persistence and its follow-up work run before the recap can open.
   async function handleFinishWorkout(
     completionMethod: "manual" | "automatic" = "manual",
-    openReviewAfterFinish = true,
+    showRecap = true,
+  ): Promise<boolean> {
+    if (!client?.id || finishingRef.current) return false;
+    if (finishSavedRef.current || completion?.completed_at) return true;
+    finishingRef.current = true;
+    try {
+      return await persistFinishedWorkout(completionMethod, showRecap);
+    } finally {
+      finishingRef.current = false;
+    }
+  }
+
+  async function persistFinishedWorkout(
+    completionMethod: "manual" | "automatic",
+    showRecap: boolean,
   ): Promise<boolean> {
     if (!client?.id) return false;
-    if (completion?.completed_at) {
-      void qc.invalidateQueries({ queryKey: ["pl-day-completion", dayId] });
-      if (openReviewAfterFinish) {
-        pendingCompletionRecapRef.current = true;
-        setAutoOpenReviewAfterFinish(true);
-      }
-      return true;
-    }
     if (appSoundsEnabled()) wakeAppAudio();
     const prepared = completionMethod === "automatic" ? reviewedFinish.current : null;
     reviewedFinish.current = null;
@@ -2295,10 +2301,14 @@ function WorkoutDay({
     if (!finish) return false;
     const { payload, computed, staged, offlineKey, filmAfterFinish, isMember, resolvedDurationMin } = finish;
     setLastFinishedDurationMin(resolvedDurationMin);
+    const showSavedRecap = () => {
+      finishSavedRef.current = true;
+      setLastSummary(computed);
+      if (showRecap) openSubmittedRecap();
+    };
     const showSavedOffline = () => {
       setFinishOffline(true);
-      setLastSummary(computed);
-      if (openReviewAfterFinish) openSubmittedRecap();
+      showSavedRecap();
       toast.message("Workout saved offline", { description: "We'll sync it when you're back online." });
     };
     if (navigator.onLine === false && staged) {
@@ -2310,7 +2320,9 @@ function WorkoutDay({
     await metaSave.flush().catch(() => {});
     try {
       const saved = await completeWorkoutSrv({ data: payload });
-      if (filmAfterFinish && authUser?.id && saved.id) {
+      if (!saved.id) throw new Error("The workout was not finalized. Please try finishing again.");
+      setSavedCompletionId(saved.id);
+      if (filmAfterFinish && authUser?.id) {
         queueFinishedWorkoutFilm(saved.id, dayId, authUser.id,
           Date.now() + (completionMethod === "manual" ? FILM_REVIEW_WAIT_MS : 0));
       }
@@ -2341,28 +2353,22 @@ function WorkoutDay({
     setNotes("");
     setActualMin("");
     void qc.invalidateQueries({ queryKey: ["athlete-rankings-monthly-view"], refetchType: "none" });
-    await qc.refetchQueries({ queryKey: ["pl-day-completion", dayId] });
-    if (client?.id) {
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: ["my-workouts", client.id] }),
-        qc.invalidateQueries({ queryKey: ["workouts-experience-client", client.id] }),
-        qc.invalidateQueries({ queryKey: ["workouts-priority-rows", client.id] }),
-        qc.invalidateQueries({ queryKey: ["portal-workouts-client"] }),
-        qc.invalidateQueries({ queryKey: ["schedule"] }),
-        qc.invalidateQueries({ queryKey: ["resolved-client-days"] }),
-        qc.invalidateQueries({ queryKey: ["pl-workout-feedback", dayId, client.id] }),
-        // Finishing a workout makes today's sets history: the next workout's
-        // LAST TIME must show them (stale now, fetched on open; this one
-        // leaves its own session out, so the recap needn't wait on it).
-        qc.invalidateQueries({ queryKey: ["workout-previous-lifts"], refetchType: "none" }),
-        qc.invalidateQueries({ queryKey: ["exercise-history"] }),
-
-      ]);
-    }
-    setLastSummary(computed);
-    pendingCompletionRecapRef.current = openReviewAfterFinish;
-    recapFromSubmitRef.current = openReviewAfterFinish;
-    if (openReviewAfterFinish) setAutoOpenReviewAfterFinish(true);
+    showSavedRecap();
+    void Promise.all([
+      qc.invalidateQueries({ queryKey: ["pl-day-completion", dayId] }),
+      qc.invalidateQueries({ queryKey: ["my-workouts", client.id] }),
+      qc.invalidateQueries({ queryKey: ["workouts-experience-client", client.id] }),
+      qc.invalidateQueries({ queryKey: ["workouts-priority-rows", client.id] }),
+      qc.invalidateQueries({ queryKey: ["portal-workouts-client"] }),
+      qc.invalidateQueries({ queryKey: ["schedule"] }),
+      qc.invalidateQueries({ queryKey: ["resolved-client-days"] }),
+      qc.invalidateQueries({ queryKey: ["pl-workout-feedback", dayId, client.id] }),
+      // Finishing a workout makes today's sets history: the next workout's
+      // LAST TIME must show them (stale now, fetched on open; this one
+      // leaves its own session out, so the recap needn't wait on it).
+      qc.invalidateQueries({ queryKey: ["workout-previous-lifts"], refetchType: "none" }),
+      qc.invalidateQueries({ queryKey: ["exercise-history"] }),
+    ]);
     return true;
   }
 
@@ -2745,7 +2751,6 @@ function WorkoutDay({
               return;
             }
             await handleFinishWorkout();
-            refresh();
           },
         }
       : { kind: "done" };
@@ -2895,10 +2900,7 @@ function WorkoutDay({
             }}
             onViewScore={(rating) => {
               setLastSessionRating(rating);
-              void finishedSync.flush().finally(() => {
-                if (pendingCompletionRecapRef.current) openSubmittedRecap();
-                else openRecapSummary();
-              });
+              void finishedSync.flush().finally(openRecapSummary);
             }}
             autoOpenReview={autoOpenReviewAfterFinish}
             onAutoOpenReviewConsumed={() => setAutoOpenReviewAfterFinish(false)}
@@ -3196,7 +3198,6 @@ function WorkoutDay({
                 icon={<CheckCircle2 className="h-4 w-4" />}
                 onAction={async () => {
                   await handleFinishWorkout();
-                  refresh();
                 }}
               >
                 Finish Workout
@@ -3311,24 +3312,10 @@ function WorkoutDay({
             if (!finalized) {
               throw new Error("Your review saved, but the workout still needs to be finished.");
             }
-            await Promise.all([
-              qc.invalidateQueries({ queryKey: ["my-workouts", client.id] }),
-              qc.invalidateQueries({ queryKey: ["workouts-experience-client", client.id] }),
-              qc.invalidateQueries({ queryKey: ["pl-day-completion", dayId] }),
-            ]);
-            // The review is the final completion action. Build the recap from
-            // the already-present row/result snapshot and open it immediately;
-            // do not wait for the completion query to re-render the page.
-            const displayUnit: "kg" | "lb" =
-              ((client as any)?.preferred_weight_unit === "kg" ? "kg" : "lb");
-            setLastSummary(computeWorkoutSummary(rows as any[], results as any[], {
-              displayUnit,
-              hasNote: !!completion?.client_notes,
-            }));
-            recapFromSubmitRef.current = true;
           }}
           // The editor calls this only after its sheet has fully closed.
-          onViewScore={() => {
+          onViewScore={(rating) => {
+            setLastSessionRating(rating);
             setQuickFinishMounted(false);
             openSubmittedRecap();
           }}
@@ -3392,7 +3379,9 @@ function WorkoutDay({
           } : undefined}
           // Sharing is the athlete's own choice: not offered on membership
           // workouts, and never from a coach's "View as client" session.
-          completionId={isClientWorkout && !isImpersonating && completion?.completed_at ? completion.id ?? null : null}
+          completionId={isClientWorkout && !isImpersonating
+            ? (recapFromSubmitRef.current ? savedCompletionId : null) ?? (completion?.completed_at ? completion.id : null)
+            : null}
           dayId={dayId}
           // the celebration right after the review plays the sting; "View score" later is the silent reveal
           celebrate={false}
@@ -3408,7 +3397,7 @@ function WorkoutDay({
             // recap" deep link (?recap=1), keep the user on the workout page.
             if (recapFromSubmitRef.current) {
               recapFromSubmitRef.current = false;
-              navigate({ to: navigation.listPath });
+              void navigate({ to: navigation.listPath, replace: true });
             }
           }}
           // a number to fix: the recap closes onto this workout, its sets ready to change
