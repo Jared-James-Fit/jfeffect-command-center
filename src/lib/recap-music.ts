@@ -43,14 +43,35 @@ export type RecapMusic = {
   stop: (immediate?: boolean) => void;
 };
 
-export type WorkoutSoundtrack = { style: RecapMusicStyle; bpm: number; volume: number };
+// Original four-bar progressions and syncopation for the workout arrangements.
+const WORKOUT_GROOVES = [
+  { roots: [29, 25, 32, 27], hits: [0, 1.5, 2.75], riff: [0, 7, 3] },
+  { roots: [30, 26, 28, 25], hits: [0, 0.75, 2.5, 3.5], riff: [0, 3, 10] },
+  { roots: [28, 31, 24, 26], hits: [0, 1.75, 3], riff: [7, 0, 3] },
+  { roots: [31, 27, 29, 26], hits: [0, 1.25, 2.75, 3.75], riff: [0, 10, 7] },
+  { roots: [34, 30, 25, 32], hits: [0, 0.5, 1.75, 3], riff: [3, 7, 0] },
+  { roots: [33, 29, 31, 28], hits: [0, 1.5, 2.5, 3.25], riff: [0, 3, 7] },
+  { roots: [27, 30, 23, 25], hits: [0, 0.75, 2.75], riff: [10, 7, 0] },
+  { roots: [35, 31, 33, 30], hits: [0, 1.25, 2.5, 3.5], riff: [7, 3, 10] },
+  { roots: [25, 28, 30, 27], hits: [0, 1.75, 2.75, 3.75], riff: [3, 0, 7] },
+  { roots: [32, 28, 30, 27], hits: [0, 0.5, 1.5, 3.25], riff: [10, 3, 0] },
+] as const;
+
+export function workoutGroove(postId: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < postId.length; i++) hash = Math.imul(hash ^ postId.charCodeAt(i), 16777619);
+  return (hash >>> 0) % WORKOUT_GROOVES.length;
+}
+
+export type WorkoutSoundtrack = { style: RecapMusicStyle; bpm: number; volume: number; groove?: number };
 
 export type RecapMusicStyle = "lofi" | "strength" | "celebration" | "recovery";
 
-export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle = "lofi", priority = 2): RecapMusic | null {
+export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle = "lofi", priority = 2, grooveIndex = 0): RecapMusic | null {
   const workout = style !== "lofi";
   const athletic = style === "strength" || style === "celebration";
   const epic = style === "celebration";
+  const groove = WORKOUT_GROOVES[grooveIndex] ?? WORKOUT_GROOVES[0];
   const BEAT = 60 / bpm;
   const BAR = BEAT * 4;
   if (typeof window === "undefined") return null;
@@ -67,6 +88,7 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
   let stopped = false;
   let modulation: OscillatorNode | null = null;
   let crackle: AudioBufferSourceNode | null = null;
+  let drumNoise: AudioBuffer | null = null;
   let releaseHold: (() => void) | null = null;
   let startVersion = 0;
   const routing: AudioNode[] = [];
@@ -84,7 +106,7 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
     // Tape-ish tone: gentle low-pass + soft compression.
     const lp = ctx.createBiquadFilter();
     lp.type = "lowpass";
-    lp.frequency.value = epic ? 16000 : athletic ? 5500 : workout ? 4400 : 2600;
+    lp.frequency.value = epic ? 7200 : athletic ? 5900 : workout ? 4400 : 2600;
     lp.Q.value = 0.5;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -20;
@@ -141,14 +163,14 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
     g.connect(bus!);
   }
 
-  function bass(t: number, midi: number, dur: number) {
+  function bass(t: number, midi: number, dur: number, level = 0.32) {
     const c = ctx!;
     const o = c.createOscillator();
     o.type = "sine";
     o.frequency.value = hz(midi);
     const g = c.createGain();
     g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(0.32, t + 0.04);
+    g.gain.linearRampToValueAtTime(level, t + 0.04);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     o.connect(g).connect(bus!);
     o.start(t);
@@ -170,12 +192,13 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
 
   function noiseHit(t: number, dur: number, vel: number, freq: number) {
     const c = ctx!;
-    const len = Math.ceil(c.sampleRate * dur);
-    const buf = c.createBuffer(1, len, c.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    if (!drumNoise) {
+      drumNoise = c.createBuffer(1, Math.ceil(c.sampleRate * 0.25), c.sampleRate);
+      const samples = drumNoise.getChannelData(0);
+      for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+    }
     const s = c.createBufferSource();
-    s.buffer = buf;
+    s.buffer = drumNoise;
     const hp = c.createBiquadFilter();
     hp.type = "bandpass";
     hp.frequency.value = freq;
@@ -184,7 +207,7 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
     g.gain.setValueAtTime(vel, t);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     s.connect(hp).connect(g).connect(bus!);
-    s.start(t);
+    s.start(t, Math.random() * Math.max(0, drumNoise.duration - dur), dur);
   }
 
   function bell(t: number, midi: number) {
@@ -218,44 +241,47 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
     g.gain.exponentialRampToValueAtTime(vel, t + 0.025);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     const o = c.createOscillator();
-    o.type = epic ? "sawtooth" : "triangle";
+    o.type = "sawtooth";
     o.frequency.value = hz(midi);
     const f = c.createBiquadFilter();
     f.type = "lowpass";
-    f.frequency.value = epic ? 1800 : 1250;
+    f.frequency.value = epic ? 1350 : 820;
     o.connect(f).connect(g).connect(bus!);
     o.start(t);
     o.stop(t + dur + 0.04);
   }
 
   function scheduleAthleticBar(t: number, bar: number) {
-    // D minor: a driving pulse or wider cinematic chords over the same key.
-    const root = [38, 34, 41, 36][bar % 4]!;
-    const chord = [root + 12, root + 19, root + (bar % 4 === 0 ? 15 : 16) + 12];
-    for (const beat of epic ? [0, 2, 3.5] : [0, 1, 2, 3]) kick(t + beat * BEAT);
-    for (const beat of [1, 3]) noiseHit(t + beat * BEAT, epic ? 0.22 : 0.14, 0.17, 2100);
-    for (let h = 0; h < 8; h++) {
-      noiseHit(t + h * BEAT / 2, 0.045, h % 2 ? 0.024 : 0.045, 7600);
+    const root = groove.roots[bar % groove.roots.length]!;
+    const turnaround = bar % 4 === 3;
+    groove.hits.forEach((beat, index) => {
+      kick(t + beat * BEAT);
+      const until = groove.hits[index + 1] ?? 4;
+      bass(t + beat * BEAT, root, BEAT * (until - beat) * 0.94, epic ? 0.46 : 0.38);
+    });
+    // Half-time backbeat, restrained hats and a short roll on the turnaround.
+    noiseHit(t + 2 * BEAT, 0.17, 0.24, 1830);
+    for (const beat of turnaround ? [0.5, 1, 1.5, 2.5, 3, 3.5, 3.75] : [0.5, 1, 1.5, 2.5, 3.5]) {
+      noiseHit(t + beat * BEAT, 0.035, beat % 1 ? 0.042 : 0.027, 7400);
     }
-    for (const beat of epic ? [0, 2.5] : [0, 1.5, 2, 3.5]) {
-      bass(t + beat * BEAT, root, BEAT * 0.65);
-    }
-    if (epic) {
-      chord.forEach((m) => athleticNote(t, m, BAR * 0.85, 0.055));
-      [0, 1.5, 3].forEach((beat, i) => athleticNote(t + beat * BEAT, root + [24, 31, 24][i]!, BEAT * 0.72, 0.09));
-    } else {
-      [0, 0.75, 1.5, 2.5, 3.5].forEach((beat, i) =>
-        athleticNote(t + beat * BEAT, root + (i % 3 === 1 ? 19 : 12), BEAT * 0.42, 0.105));
-    }
+    athleticNote(t, root + 24, BAR * 0.89, 0.056);
+    athleticNote(t, root + 31, BAR * 0.82, 0.042);
+    if (epic) athleticNote(t, root + 27, BAR * 0.74, 0.045);
+    const beats = epic ? [0, 1.5, 3.25] : [0.75, 1.75, 3.5];
+    beats.forEach((beat, index) => {
+      const note = groove.riff[(index + bar) % groove.riff.length]!;
+      athleticNote(t + beat * BEAT, root + 24 + note, BEAT * (epic ? 0.75 : 0.39), 0.055);
+    });
   }
 
   function scheduleBar(t: number, bar: number) {
     if (athletic) { scheduleAthleticBar(t, bar); return; }
     const ci = bar % 4;
     if (style === "recovery") {
-      CHORDS[ci].slice(0, 4).forEach((m, k) => keys(t + k * 0.06, m, BAR * 0.88, 0.055));
-      bass(t, BASS[ci], BEAT * 2.5);
-      bell(t + BEAT * 1.5, CHORDS[ci][2]! + 12);
+      const chordIndex = (ci + grooveIndex) % CHORDS.length;
+      CHORDS[chordIndex].slice(0, 4).forEach((m, k) => keys(t + k * 0.06, m, BAR * 0.88, 0.055));
+      bass(t, BASS[chordIndex], BEAT * 2.5);
+      bell(t + BEAT * 1.5, CHORDS[chordIndex][2]! + 12);
       return;
     }
     const swing = BEAT * 0.08;
@@ -343,8 +369,8 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
         tone(t, 145, 0.3, 0.42 * v * impact, "sine", 48);
         noise(t, 0.14, 0.13 * v * impact, "lowpass", 1600);
       }
-      // The recorded track is in C minor; the strength synth is in D minor.
-      const root = epic ? 261.63 : 293.66;
+      // Keep the impact in the current arrangement’s key.
+      const root = athletic ? hz(groove.roots[Math.max(0, barIndex - 1) % groove.roots.length]! + 24) : 261.63;
       tone(t, root, 0.3, 0.12 * v * impact, "triangle");
       tone(t + 0.025, root * 1.5, 0.4, 0.08 * v * impact, "sine");
       return;

@@ -1,5 +1,4 @@
-import { useWorkoutVideoMusic } from "@/components/community/use-workout-video-music";
-import type { WorkoutSoundtrack } from "@/lib/recap-music";
+import { useWorkoutVideoMusic, type CrewSoundtrack, type ReportSlideAudio } from "@/components/community/use-workout-video-music";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Play, Volume2, VolumeX } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -90,7 +89,7 @@ export function holdFeedVideos(): () => void {
     heldListeners.forEach((l) => l());
   };
 }
-function useFeedHeld(): boolean {
+export function useFeedHeld(): boolean {
   return useSyncExternalStore(
     (l) => {
       heldListeners.add(l);
@@ -150,6 +149,7 @@ const POSTER_BETWEEN_BARS = {
  */
 export function InlineVideo({
   soundtrack = null,
+  reportSoundtrack,
   path,
   poster,
   active = true,
@@ -161,7 +161,8 @@ export function InlineVideo({
   focusY = 0.5,
   warm,
 }: {
-  soundtrack?: WorkoutSoundtrack | null;
+  soundtrack?: CrewSoundtrack | null;
+  reportSoundtrack?: ReportSlideAudio;
   path: string;
   poster: string | null;
   active?: boolean;
@@ -375,7 +376,8 @@ export function InlineVideo({
   }, [visible, active]);
 
   const shouldPlay = active && visible && !held && !holdPaused && !scrubbing && !!el && (auto || tapped) && !failed;
-  useWorkoutVideoMusic(el, soundtrack, shouldPlay, sound, playing && !buffering, url);
+  useWorkoutVideoMusic(el, soundtrack, active && visible && !held && (auto || tapped),
+    !holdPaused && !scrubbing && !failed, sound, playing && !buffering, url, path, reportSoundtrack);
   const playingWanted = useRef(shouldPlay);
   playingWanted.current = shouldPlay;
   const soundRef = useRef(sound);
