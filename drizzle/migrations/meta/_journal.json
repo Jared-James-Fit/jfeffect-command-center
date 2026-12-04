@@ -155,6 +155,13 @@
       "when": 1796351177615,
       "tag": "0021_competition_gameplan_workflow",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796357712480,
+      "tag": "0022_program_ai_apply_static_insert",
+      "breakpoints": true
     }
   ]
 }
