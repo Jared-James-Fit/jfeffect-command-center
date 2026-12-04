@@ -117,7 +117,7 @@ export function subscribeRankingsMusic(fn: (s: RankingsMusicStatus) => void): ()
 }
 
 /** Where a voice is in the file now, looped into the loop's range. */
-export function loopPosition(offset: number, elapsed: number, start = RANKINGS_TRACK.loopStart, end = RANKINGS_TRACK.loopEnd): number {
+export function loopPosition(offset: number, elapsed: number, start: number = RANKINGS_TRACK.loopStart, end: number = RANKINGS_TRACK.loopEnd): number {
   const p = offset + Math.max(0, elapsed);
   if (p < end) return p;
   const len = end - start;
