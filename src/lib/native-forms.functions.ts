@@ -439,6 +439,7 @@ export const draftFormWithAiFn = createServerFn({ method: "POST" })
           maxOutputTokens: route.maxOutputTokens,
           timeoutMs: 45_000,
           tag: "form_draft",
+          scope: { userId: context.userId },
         });
         draft = parseFormDraft(reply.text);
         if (draft) break;

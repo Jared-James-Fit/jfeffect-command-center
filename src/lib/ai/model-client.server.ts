@@ -13,6 +13,7 @@
  * and speed can be measured per stage. Server only.
  */
 
+import type { AiScope } from "@/lib/ai-consent/execution.server";
 import { AI_PRICES, callCost, priceKeyOf } from "./ai-usage";
 
 /**
@@ -36,6 +37,7 @@ export type ModelFile = { kind: "pdf" | "image"; name: string; mime: string; bas
 export type ModelRequest = {
   system: string;
   prompt: string;
+  scope: AiScope;
   /** PDFs and page photos the model reads (an `openai:` model; a gateway model is refused). */
   files?: ModelFile[];
   /** Reasoning effort for models that take one (OpenAI reasoning models, Claude thinking). */
@@ -55,6 +57,14 @@ export type ModelRequest = {
 
 const GATEWAY = "https://ai.gateway.lovable.dev/v1";
 const OPENAI = "https://api.openai.com/v1";
+
+async function authorizeModelRequest(ref: string, scope: AiScope) {
+  if (scope === null) return;
+  if (scope === undefined) throw new Error("AI data scope is missing.");
+  const { requireAiTransfer } = await import("@/lib/ai-consent/execution.server");
+  if (!ref.startsWith("openai:")) throw new Error("This model is unavailable for private records.");
+  await requireAiTransfer(scope);
+}
 
 export class ModelHttpError extends Error {
   constructor(public status: number, message: string) {
@@ -235,6 +245,7 @@ export async function submitBackground(ref: string, r: ModelRequest): Promise<{ 
   const m = parseModelRef(ref);
   if (m.via !== "openai") throw new Error(`${ref} can't run in background mode.`);
   if (!r.skipBreaker) await breaker(ref);
+  await authorizeModelRequest(ref, r.scope);
   const j = await post(`${OPENAI}/responses`, openaiHeaders(), openaiBody(m.id, r, true), 30_000);
   if (!j?.id) throw new Error("OpenAI didn't return a response id.");
   return { id: String(j.id) };
@@ -327,7 +338,8 @@ async function callModelOnce(ref: string, r: ModelRequest, t0: number): Promise<
         throw new Error(`${ref}: no answer within ${Math.round(limit / 1000)}s`);
       }
     }
-  } else if (r.files?.length) throw new Error(`${ref} can't read files; it needs an openai: model.`);
+  } else if (r.scope !== null) throw new Error("This model is unavailable for private records.");
+  else if (r.files?.length) throw new Error(`${ref} can't read files; it needs an openai: model.`);
   else if (m.family === "anthropic") out = await gatewayMessages(m.id, r);
   else out = await gatewayChat(m.id, r);
   return { ...out, model: ref, ms: Date.now() - t0 };
@@ -353,6 +365,7 @@ export async function callModelNow(ref: string, r: ModelRequest): Promise<ModelR
 
 async function callModelNowOnce(ref: string, r: ModelRequest, t0: number): Promise<ModelReply> {
   const m = parseModelRef(ref);
+  await authorizeModelRequest(ref, r.scope);
   const timeoutMs = r.timeoutMs ?? 30_000;
   let out: Omit<ModelReply, "model" | "ms">;
   if (m.via === "openai") {

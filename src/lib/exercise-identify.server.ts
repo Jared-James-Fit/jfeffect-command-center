@@ -27,12 +27,12 @@ export type IdentifyResult = {
   usage: { input: number | null; output: number | null };
 };
 
-export async function identifyExercise(description: string, sb?: unknown): Promise<IdentifyResult> {
+export async function identifyExercise(description: string, sb: unknown, userId: string): Promise<IdentifyResult> {
   const text = description.replace(/"""/g, "'").slice(0, 200);
   const reply = await askRoute(
     "exercise_identify",
     { system: IDENTIFY_SYSTEM, prompt: `Description: """${text}"""`, timeoutMs: 15_000 },
-    { sb },
+    { sb, scope: { userId } },
   );
   const parsed = parseIdentifyReply(reply.text);
   if (!parsed) throw new Error(`${reply.model}: answer wasn't readable`);

@@ -341,9 +341,9 @@ async function processReply(admin: any, item: Item, mode: string): Promise<TickR
   const { writePainDraft } = await import("@/lib/pain/pain-draft.server");
   const draft = await writePainDraft(admin, { clientId: client.id, voice, automatic: route === "send", feedbackId: item.source_id, route: "recovery_write" });
   let why: string | null = null;
-  if (route === "send" && draft.warnings.length) {
+  if (route === "send" && (draft.warnings.length || draft.model === "internal")) {
     route = "awaiting_approval";
-    why = `The draft needs a look before it goes (${draft.warnings.join(", ")}).`;
+    why = draft.warnings.length ? `The draft needs a look before it goes (${draft.warnings.join(", ")}).` : "Review the private draft before sending.";
   }
   const regions = [...new Set(focus.map((e) => e.region))];
   const { reportLine } = await import("@/lib/pain/report");
@@ -439,9 +439,9 @@ async function processFollowUp(admin: any, item: Item, mode: string): Promise<Ti
     followUp: { regions: item.regions, session, repliedOn: String(parent.sent_at).slice(0, 10) },
   });
   let why = verdict === "ask" ? "You've written to them yourself since the reply, so this waits for you." : null;
-  if (route === "send" && draft.warnings.length) {
+  if (route === "send" && (draft.warnings.length || draft.model === "internal")) {
     route = "awaiting_approval";
-    why = `The draft needs a look before it goes (${draft.warnings.join(", ")}).`;
+    why = draft.warnings.length ? `The draft needs a look before it goes (${draft.warnings.join(", ")}).` : "Review the private draft before sending.";
   }
   const next: Item = { ...item, mode, draft: draft.message, risk };
   const { data: kept } = await held(
@@ -621,9 +621,9 @@ async function routeDrafted(
   let route = routeItem(opts.mode as any, opts.risk);
   if (route === "off") return cancel(admin, item, "switched off");
   let why: string | null = null;
-  if (route === "send" && opts.ask) {
+  if (route === "send" && (opts.ask || opts.draft.model === "internal")) {
     route = "awaiting_approval";
-    why = opts.ask;
+    why = opts.ask || "Review the private draft before sending.";
   }
   if (opts.draft.warnings.length) {
     if (route === "send") route = "awaiting_approval";
@@ -727,10 +727,10 @@ async function processCheckinReply(admin: any, item: Item, mode: string): Promis
   // The recap's reply was written in the owner's voice: his, as it is (it's on his check-in card
   // already), unless it would go by itself and says something an automatic message can't.
   if (voice && suggested && (!automatic || autoMessageProblems(suggested).length === 0)) {
-    draft = { message: suggested.slice(0, 2000), model: "check-in recap", warnings: automatic ? autoMessageProblems(suggested) : [], firstName: first };
+    draft = { message: suggested.slice(0, 2000), model: analysis?.source === "in_app" || analysis?.reply_source === "in_app" ? "internal" : "check-in recap", warnings: automatic ? autoMessageProblems(suggested) : [], firstName: first };
   } else {
     const { writeCoachReply } = await import("@/lib/recovery-automation/reply-draft.server");
-    draft = await writeCoachReply(admin, { clientId: item.client_id, voice, automatic, kind: "checkin", facts, startFrom: voice && suggested ? suggested : null });
+    draft = await writeCoachReply(admin, { clientId: item.client_id, voice, automatic, kind: "checkin", facts, checkinAnswers: ci.answers ?? {}, startFrom: voice && suggested ? suggested : null });
   }
   return routeDrafted(admin, item, { mode, risk: read.risk, reasons: read.reasons, draft, context: { facts } });
 }

@@ -35,7 +35,7 @@ describe("routing", () => {
 
   it("askRoute tries the next model when one fails, and says which one answered", async () => {
     const { askRoute } = await import("@/lib/ai/route-call.server");
-    const r = await askRoute("coach_write", { system: "s", prompt: "p" }, { override: null });
+    const r = await askRoute("coach_write", { system: "s", prompt: "p" }, { override: null, scope: null });
     expect(calls).toEqual(["openai:gpt-5-mini", "openai:gpt-5.5"]);
     expect(r.model).toBe("openai:gpt-5.5");
   });

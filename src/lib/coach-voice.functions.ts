@@ -200,6 +200,6 @@ export const tryCoachVoiceFn = createServerFn({ method: "POST" })
       ].join("\n\n"),
       prompt: `CHECK-IN:\n${VOICE_SCENARIOS[data.scenario as VoiceScenario]}\n\nWrite the reply.`,
       timeoutMs: 40_000,
-    }, { sb });
+    }, { sb, scope: data.clientId ? { clientId: data.clientId } : { userId: context.userId } });
     return { text: casualize(result.text ?? "") };
   });

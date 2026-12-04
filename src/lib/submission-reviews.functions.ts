@@ -495,8 +495,6 @@ export const generateSubmissionDraft = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => GenerateInput.parse(d))
   .handler(async ({ data, context }) => {
     const { row } = await assertCanTouchReview(context.supabase, context.userId, data.reviewId);
-    // their answers go to OpenAI only with the client's permission (5.1.2(i), src/lib/ai-consent)
-    await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(row.client_id);
     const sb = await admin();
 
     // 1. Mark review as processing
@@ -656,7 +654,23 @@ export const generateSubmissionDraft = createServerFn({ method: "POST" })
       ].join("\n");
 
       // the coach_write route (routing.ts): GPT-5 mini, then GPT-5.5, on the OpenAI key
-      const result = await askRoute("coach_write", { system: systemPrompt + jsonInstruction, prompt: userPrompt, timeoutMs: 60_000 }, { sb });
+      const { withInternalAiFallback } = await import("@/lib/ai-consent/execution.server");
+      const result = await withInternalAiFallback(
+        async () => {
+          const r = await askRoute("coach_write", { system: systemPrompt + jsonInstruction, prompt: userPrompt, timeoutMs: 60_000 }, { sb, scope: { clientId: row.client_id } });
+          return { text: r.text, model: r.model, usage: r.usage as typeof r.usage | null };
+        },
+        () => ({
+          model: "internal",
+          usage: null,
+          text: JSON.stringify({
+            summary: `${formTitle} submitted. Review the answers and any attachments before replying.`,
+            wins: [], concerns: [], risks: [], recommendations: [], follow_up_questions: [], suggested_actions: [],
+            urgency: "normal",
+            client_response: "I've got your form. I'll go through the details and come back to you with the next step.",
+          }),
+        }),
+      );
 
       const stripped = (result.text ?? "")
         .replace(/^```(?:json)?\s*/i, "")

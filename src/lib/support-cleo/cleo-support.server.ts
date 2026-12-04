@@ -110,7 +110,7 @@ export async function runCleoSupportTurn(admin: Db, threadId: string, actorUserI
       system: SUPPORT_SYSTEM,
       prompt: supportPrompt({ tier: person.tier, firstName: person.firstName, history }),
       timeoutMs: 25_000,
-    }, { sb: admin, openaiOnly: true });
+    }, { sb: admin, scope: { userId: ownerId } });
     reply = parseCleoReply(r.text);
   } catch (e) {
     console.warn("[support] Cleo couldn't answer", (e as Error)?.message);

@@ -231,6 +231,7 @@ export async function runPlanEdit(sb: any, editId: string) {
       "edit_targets",
       REVISE_TARGETS_PROMPT,
       [reviseTargetsUserPrompt(before, row.instructions), intel, reference].filter(Boolean).join("\n\n"),
+      row.client_id,
     );
     const next = cleanAiText(t.text);
     const targetsText = revisionLooksRight("targets", before, next) ? next : before;
@@ -257,6 +258,7 @@ export async function runPlanEdit(sb: any, editId: string) {
       "edit_meals",
       MEAL_PLAN_PROMPT,
       mealPrompt,
+      row.client_id,
     );
     const answered = cleanAiText(m.text);
     if (!revisionLooksRight("meals", row.before_meal_plan_text, answered))
@@ -278,6 +280,7 @@ export async function runPlanEdit(sb: any, editId: string) {
           "edit_shelf",
           MEAL_PLAN_PROMPT,
           prompt,
+          row.client_id,
         ).then((r) => r.text),
       [...qas, { value: row.instructions }, ...(foodNotes ? [{ value: foodNotes }] : [])],
       food.allergens,

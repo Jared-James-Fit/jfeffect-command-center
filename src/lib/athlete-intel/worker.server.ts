@@ -292,7 +292,7 @@ async function readClaimed(sb: Db, row: any): Promise<TickResult> {
   let aiProblem: { status: "waiting_consent" | "waiting_ai" | "failed" | "queued"; error: string; retryMs?: number; attempts?: number } | null = null;
   if (wantsAi) {
     const { clientAllowsAi } = await import("@/lib/ai-consent/consent.server");
-    const consent = ctx.hasLogin ? await clientAllowsAi(row.client_id) : { ok: true, name: null };
+    const consent = await clientAllowsAi(row.client_id);
     if (!consent.ok) {
       const onlyMeetDetails = !needsAi && read.facts.length > 0;
       aiProblem = {
@@ -470,6 +470,7 @@ async function aiRead(sb: Db, row: any, o: { today: string; read: ReadResult; te
       state,
       key,
       route,
+      scope: { clientId: row.client_id },
       req: { system: INTEL_SYSTEM, prompt: p, effort: route.effort, maxOutputTokens: route.maxOutputTokens, files },
       save,
       tag: "athlete_intel",
@@ -555,7 +556,7 @@ export async function recheckConsent(sb: Db, o: { clientId?: string } = {}): Pro
     const ids = list.map((r) => r.id);
     const { data: client } = await sb.from("clients").select("user_id").eq("id", clientId).maybeSingle();
     // no login: nobody to ask (the worker reads it as allowed too)
-    const ok = !client?.user_id || (await clientAllowsAi(clientId)).ok;
+    const ok = !!client && (await clientAllowsAi(clientId)).ok;
     if (!ok) {
       await sb.from("athlete_intel_sources").update({ retry_at: new Date(now + CONSENT_RECHECK_MS).toISOString() }).in("id", ids).eq("status", "waiting_consent");
       continue;

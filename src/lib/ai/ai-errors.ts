@@ -16,6 +16,9 @@
  * that hit one must not burn an attempt, must never be replaced by a stand-in, and is redone
  * once the provider answers again. Pure.
  */
+/** The permitted model route could not produce a usable result. */
+export class AiRouteUnavailable extends Error {}
+
 export type AiFailureKind =
   | "credits"
   | "auth"

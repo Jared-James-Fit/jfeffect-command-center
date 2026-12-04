@@ -50,10 +50,10 @@ export function readExplanation(raw: string, facts: string): { summary: string; 
 }
 
 /** Write the words for a read; null when no model answered well. */
-export async function explainRead(sb: any, read: RoadmapRead, opts: { approved: boolean; firstName: string }): Promise<Explanation | null> {
+export async function explainRead(sb: any, read: RoadmapRead, opts: { approved: boolean; firstName: string; clientId: string }): Promise<Explanation | null> {
   const facts = `${roadmapText(read, opts)}\nAthlete: ${opts.firstName}`;
   try {
-    const reply = await askRoute("nutrition_roadmap", { system: SYSTEM, prompt: facts, timeoutMs: 30_000 }, { sb });
+    const reply = await askRoute("nutrition_roadmap", { system: SYSTEM, prompt: facts, timeoutMs: 30_000 }, { sb, scope: { clientId: opts.clientId } });
     const ok = readExplanation(reply.text ?? "", facts);
     return ok ? { ...ok, model: reply.model ?? "unknown" } : null;
   } catch (e) {

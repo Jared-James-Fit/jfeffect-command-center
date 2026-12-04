@@ -59,7 +59,7 @@ export async function polishOne(admin: Admin, row: HeadlineRow): Promise<Headlin
   let notes: string[] = [];
   let model: string | null = null;
   for (let attempt = 0; attempt < 3; attempt++) {
-    const reply = await askRoute("post_write", { system: HEADLINE_SYSTEM, prompt: headlinePrompt(deck, notes), timeoutMs: 60_000, tag: "post_write:headline" }, { sb: admin, openaiOnly: true });
+    const reply = await askRoute("post_write", { system: HEADLINE_SYSTEM, prompt: headlinePrompt(deck, notes), timeoutMs: 60_000, tag: "post_write:headline" }, { sb: admin, scope: null, openaiOnly: true });
     model = (reply as { model?: string }).model ?? model;
     const next = readHeadline(reply.text ?? "");
     notes = next ? headlineProblems(next, cover.title, source) : ["the answer wasn't the JSON asked for"];

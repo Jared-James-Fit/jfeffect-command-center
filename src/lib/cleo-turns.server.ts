@@ -362,7 +362,7 @@ async function loadMemory(own: Db, db: Db, userId: string, chat: ChatRow, questi
   if (chat.summary_through) q = q.gt("created_at", chat.summary_through);
   const { data: rows } = await q.order("created_at", { ascending: false }).limit(60);
   const since = ((rows ?? []) as Array<MemoryMessage & { attachments?: CleoAttachment[] | null }>).reverse();
-  const { recent, fold } = planMemory(since);
+  const { recent, fold } = planMemory(chat.client_id ? since : since.filter((m) => m.role === "user"));
 
   const name = chat.client_id ? await clientName(db, chat.client_id) : null;
   const client = chat.client_id ? { id: chat.client_id, name: name ?? "this client" } : null;
@@ -394,9 +394,9 @@ async function loadMemory(own: Db, db: Db, userId: string, chat: ChatRow, questi
     client,
     category: isCategory(chat.category) ? chat.category : null,
     section,
-    summary: chat.summary,
+    summary: chat.client_id ? chat.summary : null,
     related,
-    waiting,
+    waiting: chat.client_id ? waiting : [],
     clientBrief: brief,
   });
   const history = recent.map((m) => ({ role: m.role, content: clipText(m.content, PAST_MESSAGE_CHARS), attachments: (m as any).attachments ?? null }));
@@ -458,7 +458,7 @@ async function nameConversation(own: Db, db: Db, chat: ChatRow, question: string
   if (chat.title_source && chat.title_source !== "question") return;
   try {
     const { askRoute } = await import("@/lib/ai/route-call.server");
-    const reply = await askRoute("coach_write", { system: TITLE_SYSTEM, prompt: titlePrompt(question, answer, clientLabel), timeoutMs: 20_000, tag: "cleo_title" }, { sb: db, openaiOnly: true });
+    const reply = await askRoute("coach_write", { system: TITLE_SYSTEM, prompt: titlePrompt(question, answer, clientLabel), timeoutMs: 20_000, tag: "cleo_title" }, { sb: db, scope: chat.client_id ? { clientId: chat.client_id } : null, openaiOnly: true });
     const { title, category } = parseTitleReply(reply.text);
     const patch: Record<string, unknown> = {};
     const clean = cleanAiTitle(title);
@@ -478,7 +478,7 @@ async function foldSummary(own: Db, db: Db, chat: ChatRow, fold: MemoryMessage[]
   if (!fold.length) return;
   try {
     const { askRoute } = await import("@/lib/ai/route-call.server");
-    const reply = await askRoute("coach_write", { system: SUMMARY_SYSTEM, prompt: summaryPrompt(chat.summary, fold, clientLabel), timeoutMs: 45_000, tag: "cleo_memory" }, { sb: db, openaiOnly: true });
+    const reply = await askRoute("coach_write", { system: SUMMARY_SYSTEM, prompt: summaryPrompt(chat.summary, fold, clientLabel), timeoutMs: 45_000, tag: "cleo_memory" }, { sb: db, scope: chat.client_id ? { clientId: chat.client_id } : null, openaiOnly: true });
     const summary = cleanSummary(reply.text);
     if (!summary) return;
     let q = own.from("summer_chats").update({ summary, summary_through: fold[fold.length - 1].created_at, summary_count: (chat.summary_count ?? 0) + fold.length }).eq("id", chat.id);
@@ -559,14 +559,15 @@ export async function runTurn(messageId: string, token: string): Promise<{ ok: b
   // Internal staff queries are independent of permission to send personal
   // data outside JF Effect. If external processing is unavailable, reuse the
   // existing authorized read tools instead of failing the whole conversation.
-  if (chat.client_id) {
+  const localAnswer = async (onlyWhenPreferred: boolean): Promise<{ ok: boolean; status: string; reason?: string } | null> => {
+    if (!chat.client_id) return null;
     const { clientAllowsAi } = await import("@/lib/ai-consent/consent.server");
     const consent = await clientAllowsAi(chat.client_id);
     const hasAttachments = !!questionRow.attachments?.length;
     const { isLocalAttemptQuestion } = await import("@/lib/cleo-local-attempts.server");
     const setupQuestion = /^(review (account|coaching) setup|what (access issues are|is still) outstanding|(?:show|review|check) (?:(?:client|competition|meet|handling) )?(?:onboarding|intake|setup)(?: status)?|what(?:'s| is) (?:missing|left) (?:from|in) (?:onboarding|setup|intake))[?.!]*$/i.test(questionRow.content.trim());
     const attemptQuestion = isLocalAttemptQuestion(questionRow.content);
-    if (!cleo.viewOnly && (!consent.ok || (!hasAttachments && (attemptQuestion || setupQuestion)))) {
+    if (!cleo.viewOnly && (!onlyWhenPreferred || !consent.ok || (!hasAttachments && (attemptQuestion || setupQuestion)))) {
       try {
         const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
         const { localClientReply } = await import("@/lib/cleo-local-client.server");
@@ -597,13 +598,14 @@ export async function runTurn(messageId: string, token: string): Promise<{ ok: b
         return { ok: false, status: "failed", reason: "internal client read failed" };
       }
     }
-    // The finance view is not coaching access. Never send unapproved client
-    // data to an external provider, including chat history and attachments.
-    if (!consent.ok) {
-      await own.from("summer_messages").update({ content: "This conversation is limited to authorized internal coaching reads. Open the relevant client record in the app to review it.", status: "done", progress: null, error: null }).eq("id", messageId).eq("status", "running");
+    if (!consent.ok || !onlyWhenPreferred) {
+      await own.from("summer_messages").update({ content: "Open the relevant record in the app to review it with your current permissions.", status: "done", progress: null, error: null }).eq("id", messageId).eq("status", "running");
       return { ok: true, status: "done" };
     }
-  }
+    return null;
+  };
+  const preferred = await localAnswer(true);
+  if (preferred) return preferred;
 
   // Stop: the row says so (checked every couple of seconds), and it doubles as a heartbeat.
   const controller = new AbortController();
@@ -680,8 +682,8 @@ export async function runTurn(messageId: string, token: string): Promise<{ ok: b
     // after the answer is on screen: a name for a new conversation, and the summary when it's due
     const firstAnswer = !chat.summary_through && mem.history.length === 0;
     await Promise.all([
-      firstAnswer ? nameConversation(own, cleo.db, chat as ChatRow, questionRow.content || "(attachments)", res.text, mem.client?.name ?? null) : Promise.resolve(),
-      foldSummary(own, cleo.db, chat as ChatRow, mem.fold, mem.client?.name ?? null),
+      firstAnswer && chat.client_id ? nameConversation(own, cleo.db, chat as ChatRow, questionRow.content || "(attachments)", res.text, mem.client?.name ?? null) : Promise.resolve(),
+      chat.client_id ? foldSummary(own, cleo.db, chat as ChatRow, mem.fold, mem.client?.name ?? null) : Promise.resolve(),
     ]);
     return { ok: true, status: "done" };
   } catch (e: any) {
@@ -689,6 +691,11 @@ export async function runTurn(messageId: string, token: string): Promise<{ ok: b
     if (e?.name === "CleoStopped" || controller.signal.aborted) {
       await own.from("summer_messages").update({ status: "stopped", progress: null }).eq("id", messageId).eq("status", "running");
       return { ok: true, status: "stopped" };
+    }
+    const { aiFallbackReason } = await import("@/lib/ai-consent/execution.server");
+    if (aiFallbackReason(e)) {
+      const local = await localAnswer(false);
+      if (local) return local;
     }
     console.error("[cleo-turn] failed", e);
     await fail(friendlyError(e));

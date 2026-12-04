@@ -49,7 +49,6 @@ export const askProgramAiFn = createServerFn({ method: "POST" })
     const aboutClient = data.target.kind === "client" ? data.target.clientId : data.target.personalizeClientId ?? null;
     const consent = aboutClient ? await import("@/lib/ai-consent/consent.server") : null;
     const internal = data.internal || (!!aboutClient && !(await consent!.clientAllowsAi(aboutClient)).ok);
-    if (aboutClient && !internal) await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(aboutClient);
     let parentId: string | null = null;
     if (data.threadId) {
       const { data: last } = await sb

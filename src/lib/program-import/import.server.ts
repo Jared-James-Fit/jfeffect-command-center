@@ -137,6 +137,7 @@ export async function runQueuedImport(sb: Db, id: string | null): Promise<{ stat
       state,
       key,
       route,
+      scope: { userId: row.user_id },
       req: { system: IMPORT_SYSTEM, prompt: prompt + extra, effort: route.effort, maxOutputTokens: route.maxOutputTokens, files },
       save,
       log,

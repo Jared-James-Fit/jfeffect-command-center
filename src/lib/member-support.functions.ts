@@ -419,6 +419,6 @@ export const draftSupportReply = createServerFn({ method: "POST" })
       `HELP ANSWERS:\n${kbForPrompt(tier)}`,
       `CHAT (newest last):\n${convo}`,
     ].filter(Boolean).join("\n\n");
-    const r = await askRoute("coach_write", { system, prompt, tag: "coach_write:support" }, { sb: admin, openaiOnly: true });
+    const r = await askRoute("coach_write", { system, prompt, tag: "coach_write:support" }, { sb: admin, scope: client?.id ? { clientId: client.id } : { userId: member!.user_id } });
     return { draft: casualize(r.text.trim()) };
   });

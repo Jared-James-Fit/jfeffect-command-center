@@ -160,7 +160,7 @@ export async function explainActive(admin: any, clientId: string): Promise<{ sum
   const { clientAllowsAi } = await import("@/lib/ai-consent/consent.server");
   if (!(await clientAllowsAi(clientId)).ok) return null;
   const { read } = buildRoadmap(loaded.ctx);
-  const words = await explainRead(admin, read, { approved: true, firstName: loaded.firstName });
+  const words = await explainRead(admin, read, { approved: true, firstName: loaded.firstName, clientId });
   if (!words) return null;
   await admin.from("nutrition_roadmap_revisions").update({ explanation: words, explained_at: new Date().toISOString() }).eq("id", active.id);
   return { summary: words.summary, focus: words.focus };

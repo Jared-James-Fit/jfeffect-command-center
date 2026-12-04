@@ -210,7 +210,7 @@ describe("a dead key's other models are never asked", () => {
     fail = () => new Error('openai:gpt-5-mini: 429 {"error":{"type":"insufficient_quota"}}');
     const { askRoute, RouteExhausted } = await import("@/lib/ai/route-call.server");
     await expect(
-      askRoute("coach_write", { system: "s", prompt: "p" }, { override: null }),
+      askRoute("coach_write", { system: "s", prompt: "p" }, { override: null, scope: null }),
     ).rejects.toBeInstanceOf(RouteExhausted);
     expect(asked).toEqual(["openai:gpt-5-mini"]);
   });
@@ -219,7 +219,7 @@ describe("a dead key's other models are never asked", () => {
     fail = (m) =>
       m === "openai:gpt-5-mini" ? new Error("openai:gpt-5-mini: no answer within 45s") : null;
     const { askRoute } = await import("@/lib/ai/route-call.server");
-    const r = await askRoute("coach_write", { system: "s", prompt: "p" }, { override: null });
+    const r = await askRoute("coach_write", { system: "s", prompt: "p" }, { override: null, scope: null });
     expect(r.model).toBe("openai:gpt-5.5");
     expect(asked).toEqual(["openai:gpt-5-mini", "openai:gpt-5.5"]);
   });
@@ -228,7 +228,7 @@ describe("a dead key's other models are never asked", () => {
     fail = () => new AiUnavailableError("openai", "credits");
     const { askRoute } = await import("@/lib/ai/route-call.server");
     await expect(
-      askRoute("coach_write", { system: "s", prompt: "p" }, { override: null }),
+      askRoute("coach_write", { system: "s", prompt: "p" }, { override: null, scope: null }),
     ).rejects.toMatchObject({ name: "AiUnavailableError" });
     expect(asked).toEqual(["openai:gpt-5-mini"]);
   });
@@ -271,6 +271,7 @@ describe("a staged call after an outage", () => {
       task: "nutrition",
     } as any;
     const opts = {
+      scope: null,
       state,
       key: "targets",
       route,

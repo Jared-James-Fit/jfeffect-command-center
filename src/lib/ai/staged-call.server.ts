@@ -15,6 +15,8 @@
  * Nutrition Update AI (nutrition-ai-plans.server.ts, `nutrition_ai_plans.progress`).
  * Server only.
  */
+import { aiFallbackReason, requireAiTransfer, type AiScope } from "@/lib/ai-consent/execution.server";
+import { AiRouteUnavailable } from "./ai-errors";
 import type { Route } from "./routing";
 import type { Effort, ModelFile, ModelUsage } from "./model-client.server";
 
@@ -26,7 +28,7 @@ export class WaitingForModel extends Error {
 }
 
 /** Every model on the route failed. The caller words the message (`tried`, `errors`). */
-export class ModelsExhausted extends Error {
+export class ModelsExhausted extends AiRouteUnavailable {
   constructor(
     public tried: string[],
     public errors: string[],
@@ -67,6 +69,7 @@ export async function stagedCall(opts: {
   state: CallState;
   key: string;
   route: Route;
+  scope: AiScope;
   req: {
     system: string;
     prompt: string;
@@ -100,11 +103,11 @@ export async function stagedCall(opts: {
   /** A gateway (synchronous) call's limit. */
   syncTimeoutMs: number;
 }): Promise<{ text: string; model: string }> {
-  const { state, key, route, req, save, poll } = opts;
+  const { state, key, req, save, poll } = opts;
+  const route = opts.scope === null ? opts.route : { ...opts.route, models: opts.route.models.filter((model) => model.startsWith("openai:")) };
   const log = opts.log ?? (async () => undefined);
   state.calls = state.calls ?? {};
   state.pending = state.pending ?? {};
-  if (state.calls[key]) return state.calls[key];
   const mc = await import("./model-client.server");
   const { submitBackground, pollBackground, callModel, parseModelRef, ModelHttpError } = mc;
   // best effort: a response nobody will read is stopped so it isn't billed
@@ -115,6 +118,18 @@ export async function stagedCall(opts: {
       // nothing to do
     }
   };
+  try {
+    await requireAiTransfer(opts.scope);
+  } catch (error) {
+    const pending = state.pending[key];
+    await Promise.all([pending?.id, pending?.hedge?.id].filter((id): id is string => Boolean(id)).map(cancelBackground));
+    if (pending) {
+      delete state.pending[key];
+      await save();
+    }
+    throw error;
+  }
+  if (state.calls[key]) return state.calls[key];
   const { classifyAiError, isAccountFailure, isProviderFailure, AiUnavailableError } = await import("./ai-errors");
   const { recordAiCall } = await import("./ai-health.server");
   const tag = opts.tag ?? opts.route.task ?? key.split(":")[0];
@@ -221,9 +236,15 @@ export async function stagedCall(opts: {
         if (next) {
           try {
             const files = typeof req.files === "function" ? await req.files() : req.files;
-            const { id } = await submitBackground(next, { ...req, files, tag });
+            const { id } = await submitBackground(next, { ...req, files, tag, scope: opts.scope });
             backup = { id, model: next, at: Date.now() };
           } catch (e: any) {
+            if (aiFallbackReason(e) === "permission") {
+              await cancelBackground(live.id);
+              delete state.pending[key];
+              await save();
+              throw e;
+            }
             await noteFailure(next, 0, String(e?.message ?? e));
           }
         }
@@ -252,7 +273,7 @@ export async function stagedCall(opts: {
     try {
       if (parseModelRef(model).via === "openai") {
         const files = typeof req.files === "function" ? await req.files() : req.files;
-        const { id } = await submitBackground(model, { ...req, files, tag });
+        const { id } = await submitBackground(model, { ...req, files, tag, scope: opts.scope });
         state.pending[key] = { id, model, at: t0, failed: tried };
         await save();
         const st = await pollFor(id);
@@ -269,10 +290,10 @@ export async function stagedCall(opts: {
         throw new Error(st.error);
       }
       const files = typeof req.files === "function" ? await req.files() : req.files;
-      const r = await callModel(model, { ...req, files, timeoutMs: opts.syncTimeoutMs, tag });
+      const r = await callModel(model, { ...req, files, timeoutMs: opts.syncTimeoutMs, tag, scope: opts.scope });
       return done(r.text, model, r.usage, r.ms, false);
     } catch (e: any) {
-      if (e instanceof WaitingForModel) throw e;
+      if (e instanceof WaitingForModel || aiFallbackReason(e) === "permission") throw e;
       if (e instanceof ModelHttpError && e.status === 402)
         throw new Error(
           "Lovable AI credits are used up. Add credits in Lovable (workspace settings, usage), then tap Try again: finished steps aren't redone.",

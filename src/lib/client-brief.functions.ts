@@ -104,8 +104,6 @@ export const getClientBriefAi = createServerFn({ method: "POST" })
       .maybeSingle();
     if (clientError) throw clientError;
     if (!client) throw new Error("Client not found");
-    // their messages go to OpenAI only with the client's permission (5.1.2(i), src/lib/ai-consent)
-    await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(data.clientId);
     const firstName = (client.first_name || client.full_name || "Client").trim().split(/\s+/)[0];
 
     const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
@@ -162,15 +160,27 @@ export const getClientBriefAi = createServerFn({ method: "POST" })
 
     // the coach_write route (routing.ts): GPT-5 mini, then GPT-5.5, on the OpenAI key
     const { askRoute } = await import("@/lib/ai/route-call.server");
-    const result = await askRoute("coach_write", { system: SYSTEM, prompt, timeoutMs: 40_000 }, { sb: admin });
-    const ai = parseAi(result.text);
+    const { withInternalAiFallback } = await import("@/lib/ai-consent/execution.server");
+    const { ai, model } = await withInternalAiFallback(
+      async () => {
+        const result = await askRoute("coach_write", { system: SYSTEM, prompt, timeoutMs: 40_000 }, { sb: admin, scope: { clientId: data.clientId } });
+        return { ai: parseAi(result.text), model: result.model };
+      },
+      () => ({
+        ai: {
+          summary: [training, lastActive].join(". ") + ".",
+          next_step: data.waiting[0] ?? (transcript.length ? "Review the latest messages in this conversation." : null),
+        },
+        model: "internal",
+      }),
+    );
     const generated_at = new Date().toISOString();
-    await admin.from("inbox_client_briefs").upsert({
+    if (model !== "internal") await admin.from("inbox_client_briefs").upsert({
       client_id: data.clientId,
       input_hash: hash,
       summary: ai.summary,
       next_step: ai.next_step,
-      model: result.model,
+      model,
       generated_at,
     }, { onConflict: "client_id" });
     return { ...ai, generated_at, cached: false };

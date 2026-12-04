@@ -39,8 +39,8 @@ describe("AI consent rules (App Store 5.1.2(i))", () => {
     const names = AI_PROVIDERS.map((p) => p.name);
     expect(names).toContain("OpenAI");
     expect(names.some((n) => n.startsWith("Google"))).toBe(true);
-    expect(coachConsentMessage("Sam")).toContain("OpenAI");
-    expect(coachConsentMessage(null)).toMatch(/^This client/);
+    expect(coachConsentMessage("Sam")).toContain("External AI is off for Sam");
+    expect(coachConsentMessage(null)).toContain("this client");
   });
 
   it("tells a refusal the person can fix apart from one a coach reads", () => {
@@ -75,17 +75,17 @@ describe("AI consent is enforced on the server before data reaches a model", () 
     const gated: [string, string][] = [
       ["src/lib/program-intel/intel.functions.ts", "requireClientAiConsent(data.clientId)"],
       ["src/lib/program-intel/intel.functions.ts", "requireClientAiConsent(job.client_id)"],
-      ["src/lib/program-ai/program-ai.functions.ts", "requireClientAiConsent(aboutClient)"],
+      ["src/lib/program-ai/worker.server.ts", "scope: clientId ? { clientId } : null"],
       ["src/lib/nutrition-ai-plans.functions.ts", "requireClientAiConsent(clientId)"],
       ["src/lib/nutrition-ai-plans.functions.ts", "requireClientAiConsent(data.clientId)"],
       ["src/lib/nutrition-ai-plans.server.ts", "clientAllowsAi(subRow.client_id)"],
-      ["src/lib/cardio/cardio.functions.ts", "requireClientAiConsent(data.clientId)"],
-      ["src/lib/client-brief.functions.ts", "requireClientAiConsent(data.clientId)"],
-      ["src/lib/submission-reviews.functions.ts", "requireClientAiConsent(row.client_id)"],
-      ["src/lib/messenger-checkins.functions.ts", "clientAllowsAi(row.client_id)"],
-      ["src/lib/recovery-automation/reply-draft.server.ts", "requireClientAiConsent(input.clientId)"],
+      ["src/lib/cardio/cleo.server.ts", "scope: { clientId: x.clientId }"],
+      ["src/lib/client-brief.functions.ts", "scope: { clientId: data.clientId }"],
+      ["src/lib/submission-reviews.functions.ts", "scope: { clientId: row.client_id }"],
+      ["src/lib/messenger-checkins.functions.ts", "scope: { clientId }"],
+      ["src/lib/recovery-automation/reply-draft.server.ts", "scope: { clientId: client.id }"],
       ["src/lib/cleo-turns.server.ts", "clientAllowsAi(chat.client_id)"],
-      ["src/lib/voice-transcribe.functions.ts", "clientAllowsAi((msg as any).client_id)"],
+      ["src/lib/voice-transcribe.functions.ts", "await requireAiTransfer(speaker)"],
       ["src/lib/pain/describe.functions.ts", "userAllowsAi(userId)"],
     ];
     for (const [p, needle] of gated) expect(src(p), `${p} → ${needle}`).toContain(needle);
@@ -127,7 +127,7 @@ describe("AI consent is enforced on the server before data reaches a model", () 
 
   it("fails closed and is written only by the person", () => {
     const server = src("src/lib/ai-consent/consent.server.ts");
-    expect(server).toMatch(/if \(error\) \{[\s\S]*?return false;/);
+    expect(server).toContain("if (error || data !== true) return false;");
     const sql = src("supabase/migrations/20270527107000_ai_data_consent.sql");
     expect(sql).toContain("ENABLE ROW LEVEL SECURITY");
     expect(sql).toContain("user_id = (SELECT auth.uid())");

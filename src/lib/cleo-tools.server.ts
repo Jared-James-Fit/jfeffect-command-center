@@ -73,7 +73,7 @@ function answerText(v: unknown): string {
  * `money`: clients' sales and payments (the admin, the owner, the finance login; never a coach). Defaults to `books`.
  * `caller`: the signed-in login, so nothing one person's lookups learned is handed to another.
  */
-type ToolCtx = { db: any; tz: string; today: string; books?: boolean; money?: boolean; caller: string; analytics?: boolean; clientActions?: boolean; scopeClientId?: string };
+type ToolCtx = { db: any; tz: string; today: string; books?: boolean; money?: boolean; caller: string; analytics?: boolean; clientActions?: boolean; scopeClientId?: string; transferClients?: (ids: string[]) => Promise<Set<string>> };
 
 // Kept per login: the database decides who may see the list of tables (cleo_data_catalog answers
 // coaches with nothing), so one person's answer is never reused for anyone else's question.
@@ -250,6 +250,14 @@ export function cleoReadTools(ctx: ToolCtx) {
         const catalog = visibleCatalog(await loadCatalog(db, ctx.caller), { books, money: moneyAccess });
         const { table, columns, limit } = checkRead(catalog, req);
         let q = db.from(table.t).select(columns.join(","), { count: "exact" });
+        if (ctx.transferClients) {
+          const key = table.t === "clients" ? "id" : table.c.some(([column]) => column === "client_id") ? "client_id" : null;
+          const id = ctx.scopeClientId ?? req.filters?.find((f) => f.column === key && f.op === "eq")?.value;
+          if (key && id && (await ctx.transferClients([id])).has(id)) q = q.eq(key, id);
+          else if (!["exercises", "booking_cards", "coaching_packages", "pl_templates"].includes(table.t)) {
+            return "Open the relevant record in the app or use the client-specific reader.";
+          }
+        }
         for (const f of req.filters ?? []) {
           if (f.op === "in") q = q.in(f.column, f.values ?? []);
           else if (f.op === "is_null") q = q.is(f.column, null);
@@ -278,6 +286,10 @@ export function cleoReadTools(ctx: ToolCtx) {
         const result = await db.from("clients").select("id, full_name, preferred_name, first_name, last_name, email").ilike("full_name", clean).limit(30);
         if (result.error) throw new Error(result.error.message);
         const matches = result.data ?? [];
+        if (ctx.transferClients) {
+          const allowed = await ctx.transferClients(matches.map((c: { id: string }) => c.id));
+          if (matches.some((c: { id: string }) => !allowed.has(c.id))) return "Open the matching athlete profile to confirm the account and meet.";
+        }
         if (!matches.length) return "No exact visible account matches. Ask the coach to identify the athlete.";
         const lines = [matches.length > 1 ? "Multiple matching accounts: ask the coach which one; do not choose." : "One matching account:"];
         for (const c of matches) {
@@ -877,15 +889,16 @@ export function cleoReadTools(ctx: ToolCtx) {
         }
         if (!per.size) return `No workouts were scheduled from ${from} to yesterday.`;
         const ids = [...per.keys()];
+        const available = ctx.transferClients ? await ctx.transferClients(ids) : new Set(ids);
         const names = new Map<string, any>();
         for (let i = 0; i < ids.length; i += 150) {
           for (const r of rows<any>(await db.from("clients").select("id, full_name, preferred_name, first_name, last_name, email, archived, archived_at, deactivated_at").in("id", ids.slice(i, i + 150)), "clients")) names.set(r.id, r);
         }
         const list = [...per.entries()]
-          .filter(([id]) => { const c = names.get(id); return c && !(c.archived || c.archived_at || c.deactivated_at); })
+          .filter(([id]) => { const c = names.get(id); return available.has(id) && c && !(c.archived || c.archived_at || c.deactivated_at); })
           .sort((a, b) => b[1].missed.length - a[1].missed.length || a[1].done / a[1].total - b[1].done / b[1].total);
         return [
-          `Scheduled workouts ${from} to yesterday (current clients), most missed first:`,
+          `Scheduled workouts ${from} to yesterday (available client records), most missed first:`,
           ...list.map(([id, p]) => `- ${clientName(names.get(id))} (${id}) | logged ${p.done}/${p.total}${p.missed.length ? ` | missed ${p.missed.sort().join(", ")}` : " | none missed"}`),
         ].join("\n");
       }),
@@ -912,10 +925,11 @@ export function cleoReadTools(ctx: ToolCtx) {
           items.push({ at: c.submitted_at, client: c.client_id, text: `check-in: ${pain.join(" | ").slice(0, 300)}${c.reviewed_at ? "" : " (not reviewed)"}` });
         }
         if (!items.length) return `No pain flags in the last ${days} days.`;
-        const ids = [...new Set(items.map((i) => i.client).filter(Boolean))];
+        const ids = [...new Set(items.map((i) => i.client).filter(Boolean))] as string[];
+        const available = ctx.transferClients ? await ctx.transferClients(ids) : new Set(ids);
         const names = new Map<string, string>();
         for (const r of rows<any>(await db.from("clients").select("id, full_name, preferred_name, first_name, last_name, email").in("id", ids.slice(0, 200)), "clients")) names.set(r.id, clientName(r));
-        return items
+        return items.filter((i) => available.has(i.client))
           .sort((a, b) => String(b.at).localeCompare(String(a.at)))
           .map((i) => `- ${dayIn(i.at, tz)} | ${names.get(i.client) ?? "client"} (${i.client}) | ${i.text}`)
           .join("\n");
@@ -939,10 +953,11 @@ export function cleoReadTools(ctx: ToolCtx) {
           .filter((i) => i.at && dayIn(i.at, tz) >= from && dayIn(i.at, tz) <= to)
           .sort((a, b) => String(a.at).localeCompare(String(b.at)));
         if (!items.length) return `Nothing booked from ${from} to ${to}.`;
-        const ids = [...new Set(items.map((i) => i.client).filter(Boolean))];
+        const ids = [...new Set(items.map((i) => i.client).filter(Boolean))] as string[];
+        const available = ctx.transferClients ? await ctx.transferClients(ids) : new Set(ids);
         const names = new Map<string, string>();
         if (ids.length) for (const r of rows<any>(await db.from("clients").select("id, full_name, preferred_name, first_name, last_name, email").in("id", ids), "clients")) names.set(r.id, clientName(r));
-        return items
+        return items.filter((i) => !ctx.transferClients || available.has(i.client))
           .map((i) => `- ${new Date(i.at).toLocaleString("en-CA", { timeZone: tz, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} | ${i.what} | ${i.client ? `${names.get(i.client) ?? "client"} (${i.client})` : i.other ?? "-"} | ${i.status ?? ""}`)
           .join("\n");
       }),

@@ -12,6 +12,7 @@
  * about a video or progress photos is only ever a draft he sends himself, and
  * never says how anything looked (`eyesProblems`): that part is his.
  */
+import { internalCheckinReply } from "@/lib/autopilot/internal-reply";
 import type { AiTask } from "@/lib/ai/routing";
 
 export type ReplyKind = "workout" | "checkin" | "missed" | "video" | "progress";
@@ -23,6 +24,7 @@ export type ReplyInput = {
   kind: ReplyKind;
   /** What the records say, one line each (the only things the message may use). */
   facts: string[];
+  checkinAnswers?: Record<string, unknown>;
   /** A reply to start from (a check-in's suggested reply): kept close, fixed only where it must be. */
   startFrom?: string | null;
   route?: AiTask;
@@ -74,9 +76,6 @@ const parse = (text: string) => {
 };
 
 export async function writeCoachReply(sb: any, input: ReplyInput): Promise<ReplyDraft> {
-  // the client's report and records go to OpenAI only with their permission (5.1.2(i)): refused,
-  // the item fails with words for the coach, who writes this one by hand
-  await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(input.clientId);
   const { data: client } = await sb.from("clients").select("id, full_name, preferred_name").eq("id", input.clientId).maybeSingle();
   if (!client) throw new Error("Client not found.");
   const first = (client.preferred_name || client.full_name || "").trim().split(/\s+/)[0] || "them";
@@ -109,13 +108,46 @@ export async function writeCoachReply(sb: any, input: ReplyInput): Promise<Reply
   const eyes = input.kind === "video" || input.kind === "progress";
   const check = (m: string) => [...(input.automatic ? autoMessageProblems(m) : draftProblems(m)), ...(eyes ? eyesProblems(m) : [])];
   const tag = `${route}:${input.kind}`;
-  let reply = await askRoute(route, { system, prompt, timeoutMs: 45_000, tag }, { sb });
-  let message = casualize(String(parse(reply.text ?? "")?.message ?? "").trim());
-  const problems = message ? check(message) : ["empty"];
-  if (problems.length) {
-    reply = await askRoute(route, { system, prompt: `${prompt}\n\nYour last draft used words it must never use (${problems.join(", ")}). Write it again without them.`, timeoutMs: 45_000, tag }, { sb });
-    message = casualize(String(parse(reply.text ?? "")?.message ?? "").trim()) || message;
-  }
-  if (!message) throw new Error("Couldn't write a draft. Try again.");
-  return { message: message.slice(0, 2000), model: reply.model, warnings: check(message), firstName: first };
+  const { withInternalAiFallback } = await import("@/lib/ai-consent/execution.server");
+  return withInternalAiFallback(async () => {
+    let reply = await askRoute(route, { system, prompt, timeoutMs: 45_000, tag }, { sb, scope: { clientId: client.id } });
+    let message = casualize(String(parse(reply.text ?? "")?.message ?? "").trim());
+    const problems = message ? check(message) : ["empty"];
+    if (problems.length) {
+      reply = await askRoute(route, { system, prompt: `${prompt}\n\nYour last draft used words it must never use (${problems.join(", ")}). Write it again without them.`, timeoutMs: 45_000, tag }, { sb, scope: { clientId: client.id } });
+      message = casualize(String(parse(reply.text ?? "")?.message ?? "").trim()) || message;
+    }
+    if (!message) throw new Error("Couldn't write a draft. Try again.");
+    return { message: message.slice(0, 2000), model: reply.model, warnings: check(message), firstName: first };
+  }, async () => {
+    const fact = (prefix: string) => input.facts.find((f) => f.startsWith(prefix))?.slice(prefix.length).trim() || "";
+    const workout = fact("Workout: ");
+    const note = fact('What they wrote: "').replace(/"$/, "").slice(0, 110);
+    const pr = input.facts.find((f) => f.startsWith("Headline PR today"))?.split("): ")[1];
+    const average = fact("Bodyweight, 7-day average: ");
+    let message: string;
+    switch (input.kind) {
+      case "workout":
+        message = note ? `On your note about “${note}”, what would you change before the next session?`
+          : pr ? `Nice work on the PR, ${pr}. How much did you feel you had left on that set?`
+          : `How did ${workout || "that session"} feel by the last working set?`;
+        break;
+      case "video": {
+        const set = input.facts.find((f) => f.includes(" × ") && !f.startsWith("Workout: "))?.slice(0, 130);
+        message = set ? `I've got the clip for ${set}. I'll go through the set and send you my notes.` : "I've got the clips. I'll go through the sets and send you my notes.";
+        break;
+      }
+      case "progress":
+        message = average ? `Your 7-day average is ${average}. I'll review that alongside the photos before we decide what to focus on next.`
+          : note ? `I'll go through the progress update. Can you tell me a bit more about “${note}”?`
+          : "I've got the progress update. I'll go through it with your recent check-ins before we decide what to focus on next.";
+        break;
+      case "checkin":
+        message = internalCheckinReply({ answers: input.checkinAnswers ?? {} });
+        break;
+      case "missed":
+        message = `Did something come up for ${workout || "that session"}, or do you want to fit it in later this week?`;
+    }
+    return { message: casualize(message), model: "internal", warnings: check(message), firstName: first };
+  });
 }

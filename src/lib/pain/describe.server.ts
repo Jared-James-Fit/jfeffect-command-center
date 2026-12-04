@@ -35,12 +35,12 @@ Rules:
 Answer with JSON only, no other text:
 {"places":[{"region":"knee","site":null,"side":"both","symptom":null,"score":null,"feel":["ache"],"timing":["during"],"exercise":"squats","impact":null,"words":"both knees ache during squats"},{"region":"general","site":null,"side":null,"symptom":"dizziness","score":null,"feel":[],"timing":[],"exercise":null,"impact":null,"words":"felt dizzy after"}],"unclear":[]}`;
 
-export async function readDescription(text: string, exercises: WorkoutExercise[], sb?: unknown): Promise<{ result: DescribeResult; model: string }> {
+export async function readDescription(text: string, exercises: WorkoutExercise[], sb: unknown, userId: string): Promise<{ result: DescribeResult; model: string }> {
   const clean = text.replace(/"""/g, "'").slice(0, 600);
   // their lifts, so "my bench" reads as theirs (names only, never anything about them)
   const lifts = exercises.slice(0, 40).map((x) => x.name.replace(/"/g, "'")).join("; ");
   const prompt = `${lifts ? `Exercises they train: ${lifts}\n` : ""}Description: """${clean}"""`;
-  const reply = await askRoute("pain_describe", { system: SYSTEM, prompt, timeoutMs: 15_000 }, { sb, openaiOnly: true });
+  const reply = await askRoute("pain_describe", { system: SYSTEM, prompt, timeoutMs: 15_000 }, { sb, scope: { userId } });
   const stripped = (reply.text ?? "").replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
   let raw: unknown = null;
   try {

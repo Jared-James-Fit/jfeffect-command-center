@@ -60,7 +60,7 @@ export const identifyExerciseFn = createServerFn({ method: "POST" })
     if (!okShort || !okDay) return { ok: false, reason: "busy" };
 
     try {
-      const r = await identifyExercise(data.text, supabaseAdmin);
+      const r = await identifyExercise(data.text, supabaseAdmin, context.userId);
       const answer: Answer = { guesses: r.reply.guesses, vague: r.reply.vague, model: r.model };
       if (CACHE.size >= CACHE_MAX) {
         const oldest = CACHE.keys().next().value;

@@ -60,7 +60,7 @@ export const readPainDescriptionFn = createServerFn({ method: "POST" })
     try {
       const { readDescription } = await import("@/lib/pain/describe.server");
       const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-      const r = await readDescription(data.text, data.exercises ?? [], supabaseAdmin);
+      const r = await readDescription(data.text, data.exercises ?? [], supabaseAdmin, userId);
       console.log("[pain-describe]", { model: r.model, places: r.result.places.length });
       return { ok: true, ...r.result };
     } catch (e: any) {

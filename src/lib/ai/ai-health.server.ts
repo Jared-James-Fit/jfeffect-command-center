@@ -251,6 +251,7 @@ export async function probeOpenAi(): Promise<{
       maxOutputTokens: 64,
       timeoutMs: 20_000,
       tag: "probe",
+      scope: null,
       skipBreaker: true,
     });
     return { ok: true, kind: null, ms: Date.now() - t0 };

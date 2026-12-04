@@ -114,7 +114,6 @@ async function routeOverride(admin: Db, job: any): Promise<Partial<Record<AiTask
  * a background call in flight is resumed, not restarted (stagedCall, staged-call.server.ts).
  */
 async function ask(admin: Db, job: any, result: any, task: AiTask, key: string, system: string, prompt: string): Promise<{ text: string; model: string }> {
-  if (result.calls?.[key]) return result.calls[key];
   // never the Lovable gateway (no Lovable credits) unless a benchmark compares models on purpose
   const route = resolveRoute(task, await routeOverride(admin, job), { anyModel: !!job.options?.bench, openaiOnly: !job.options?.bench });
   // a benchmark run may compare a model at another effort (e.g. Claude at its own default, medium)
@@ -125,6 +124,7 @@ async function ask(admin: Db, job: any, result: any, task: AiTask, key: string, 
       state: result,
       key,
       route,
+      scope: { clientId: job.client_id },
       req,
       save: () => save(admin, job.id, { result }),
       log: (x) => logCall(admin, job, { stage: key, model: x.model, system, prompt, response: x.response, ok: x.ok, ms: x.ms, error: x.error, usage: x.usage }),
@@ -138,7 +138,8 @@ async function ask(admin: Db, job: any, result: any, task: AiTask, key: string, 
     });
   } catch (e) {
     if (!(e instanceof ModelsExhausted)) throw e;
-    throw new Error(
+    const { AiRouteUnavailable } = await import("@/lib/ai/ai-errors");
+    throw new AiRouteUnavailable(
       (route.strongOnly
         ? `The coaching model didn't answer (tried ${e.tried.join(", ")}). Coaching decisions aren't handed to a weaker model; try again in a few minutes.`
         : `No model answered (tried ${e.tried.join(", ")}). Try again in a few minutes.`) + (e.noOpenAiCredits ? OPENAI_CREDITS_HINT : ""),

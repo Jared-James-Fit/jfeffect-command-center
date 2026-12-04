@@ -1,3 +1,8 @@
+vi.mock("@/lib/ai-consent/consent.server", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/ai-consent/consent.server")>(),
+  requireClientAiConsent: async () => undefined,
+}));
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 
@@ -484,6 +489,7 @@ describe("routing: the targets are a coaching decision, the meal plan is writing
       key,
       "s",
       "p",
+      "client-1",
     );
 
   it("falls back to the next strong model, never to a weaker one, and says so when none answers", async () => {
@@ -533,10 +539,10 @@ describe("routing: the targets are a coaching decision, the meal plan is writing
   it("the plan writer runs staged on the shared helper, with no Lovable calls left", () => {
     const server = readFileSync("src/lib/nutrition-ai-plans.server.ts", "utf8");
     expect(server).toContain(
-      'nutritionCall(sb, progress, save, "nutrition", "targets", TARGETS_PROMPT, progress.targetsPrompt)',
+      'nutritionCall(sb, progress, save, "nutrition", "targets", TARGETS_PROMPT, progress.targetsPrompt, subRow.client_id)',
     );
     expect(server).toContain(
-      'nutritionCall(sb, progress, save, "nutrition_write", "meals", MEAL_PLAN_PROMPT, mealPrompt)',
+      'nutritionCall(sb, progress, save, "nutrition_write", "meals", MEAL_PLAN_PROMPT, mealPrompt, subRow.client_id)',
     );
     expect(server).toContain("loadNutritionAthlete(sb, sub.client_id)");
     // still thinking: back in line, never an error

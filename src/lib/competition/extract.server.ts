@@ -42,6 +42,7 @@ async function ask(
         maxOutputTokens: route.maxOutputTokens,
         timeoutMs: 60_000,
         tag: "competition_extract",
+        scope: null, // Public meet documents and public competition posts.
         files: image
           ? [
               "pdf" in image

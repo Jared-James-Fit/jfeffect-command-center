@@ -136,7 +136,7 @@ export class RoadmapOutOfTime extends Error {
 /** Below this, a model call isn't started: it would most likely be cut off. */
 const MIN_CALL_MS = 15_000;
 
-async function askCleo(admin: Admin, digest: ReturnType<typeof digestBlock>, meet: boolean, deadline = Infinity): Promise<RoadmapReply> {
+async function askCleo(admin: Admin, clientId: string, digest: ReturnType<typeof digestBlock>, meet: boolean, deadline = Infinity): Promise<RoadmapReply> {
   const { callModel } = await import("@/lib/ai/model-client.server");
   const { resolveRoute } = await import("@/lib/ai/routing");
   const { data: cfg } = await admin.from("app_settings").select("value").eq("key", "ai_routes").maybeSingle();
@@ -146,7 +146,7 @@ async function askCleo(admin: Admin, digest: ReturnType<typeof digestBlock>, mee
   } catch {
     override = null;
   }
-  const route = resolveRoute("roadmap", override);
+  const route = resolveRoute("roadmap", override, { openaiOnly: true });
   const ask = `${digest.text}\n\nWeeks to describe: ${digest.weekIndexes.join(", ")}.`;
   let lastText = "";
   let best: { reply: RoadmapReply; problems: number } | null = null;
@@ -170,6 +170,7 @@ async function askCleo(admin: Admin, digest: ReturnType<typeof digestBlock>, mee
           temperature: 0.3,
           timeoutMs: Math.min(90_000, left - 2_000),
           tag: "roadmap",
+          scope: { clientId },
         });
         lastText = r.text;
         const parsed = parseRoadmapReply(r.text, digest.weekIndexes);
@@ -279,7 +280,7 @@ export async function refreshBlockRoadmap(admin: Admin, blockId: string, opts: {
   // the client's program goes to OpenAI only with their permission (5.1.2(i), src/lib/ai-consent): without it
   // (or when it can't be read) no model is asked and the block keeps whatever words it has
   if (!twin && !(await (await import("@/lib/ai-consent/consent.server")).clientAllowsAi(block.client_id)).ok) return { blockId, outcome: "no_consent" };
-  const reply = twin ?? (await askCleo(admin, digest, loaded.meet, opts.deadline));
+  const reply = twin ?? (await askCleo(admin, block.client_id, digest, loaded.meet, opts.deadline));
 
   await writeNote(admin, key(null), { ai_label: reply.label || null, ai_summary: reply.purpose || null, ai_style: reply.style }, digest.hash);
   const byIndex = new Map(reply.weeks.map((w) => [w.week, w]));

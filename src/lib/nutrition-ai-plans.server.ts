@@ -364,17 +364,17 @@ export async function runPlan(
     }
 
     // The targets are the coaching decision (the strong tier); the meal plan is writing to them.
-    const t = await nutritionCall(sb, progress, save, "nutrition", "targets", TARGETS_PROMPT, progress.targetsPrompt);
+    const t = await nutritionCall(sb, progress, save, "nutrition", "targets", TARGETS_PROMPT, progress.targetsPrompt, subRow.client_id);
     const targetsText = cleanAiText(t.text);
     const mi = progress.meals;
     // The meal plan is the client's: the targets' COACH NOTES (reasoning, health flags) stay out of it.
     const mealPrompt = mealPlanUserPrompt(mi.qas, withoutCoachNotes(targetsText) ?? "", mi.phase ?? phaseFromText(targetsText.match(/^Goal:\s*(.+)$/m)?.[1]), mi.workoutMeals, mi.history, mi.previousMeals, mi.foodNotes, mi.foodRestrictions);
-    const m = await nutritionCall(sb, progress, save, "nutrition_write", "meals", MEAL_PLAN_PROMPT, mealPrompt);
+    const m = await nutritionCall(sb, progress, save, "nutrition_write", "meals", MEAL_PLAN_PROMPT, mealPrompt, subRow.client_id);
     let mealPlanText = await withPrepFix(
       cleanAiText(m.text),
       mealPrompt,
       // each round its own key, so a resumed run reuses the answers it already has
-      (prompt, round) => nutritionCall(sb, progress, save, "nutrition_write", round ? `fix${round + 1}` : "fix", MEAL_PLAN_PROMPT, prompt).then((r) => r.text),
+      (prompt, round) => nutritionCall(sb, progress, save, "nutrition_write", round ? `fix${round + 1}` : "fix", MEAL_PLAN_PROMPT, prompt, subRow.client_id).then((r) => r.text),
       parseAiTargets(targetsText),
       2,
       // a food the coach's notes name is theirs to use
@@ -540,8 +540,8 @@ export async function nutritionCall(
   key: string,
   system: string,
   prompt: string,
+  clientId: string,
 ): Promise<{ text: string; model: string }> {
-  if (state.calls?.[key]) return state.calls[key];
   const { resolveRoute } = await import("@/lib/ai/routing");
   const { data } = await sb.from("app_settings").select("value").eq("key", "ai_routes").maybeSingle();
   let override: any = null;
@@ -557,6 +557,7 @@ export async function nutritionCall(
       state,
       key,
       route,
+      scope: { clientId },
       req: { system, prompt, effort: route.effort, maxOutputTokens: route.maxOutputTokens, temperature: 0.3 },
       save,
       poll: nutritionPollConfig,
@@ -1008,7 +1009,7 @@ export async function runRevision(sb: any, submissionId: string, instructions: s
     const oldTargets = String(row.targets_text ?? "");
     let targetsText = oldTargets;
     if (oldTargets.trim()) {
-      const t = await nutritionCall(sb, progress, save, "nutrition_write", "update_targets", REVISE_TARGETS_PROMPT, reviseTargetsUserPrompt(oldTargets, instructions));
+      const t = await nutritionCall(sb, progress, save, "nutrition_write", "update_targets", REVISE_TARGETS_PROMPT, reviseTargetsUserPrompt(oldTargets, instructions), row.client_id);
       models.push(`targets ${t.model}`);
       const next = cleanAiText(t.text);
       if (revisionLooksRight("targets", oldTargets, next)) targetsText = next;
@@ -1025,7 +1026,7 @@ export async function runRevision(sb: any, submissionId: string, instructions: s
       foodNotes,
       foodRestrictions: food.restrictions,
     });
-    const m = await nutritionCall(sb, progress, save, "nutrition_write", "update_meals", MEAL_PLAN_PROMPT, mealPrompt);
+    const m = await nutritionCall(sb, progress, save, "nutrition_write", "update_meals", MEAL_PLAN_PROMPT, mealPrompt, row.client_id);
     models.push(`meals ${m.model}`);
     const modelId = `update · ${models.join(" · ")}`;
     const answered = cleanAiText(m.text);
@@ -1038,7 +1039,7 @@ export async function runRevision(sb: any, submissionId: string, instructions: s
       row.meal_plan_text,
       answered,
       mealPrompt,
-      (prompt) => nutritionCall(sb, progress, save, "nutrition_write", "update_shelf", MEAL_PLAN_PROMPT, prompt).then((r) => r.text),
+      (prompt) => nutritionCall(sb, progress, save, "nutrition_write", "update_shelf", MEAL_PLAN_PROMPT, prompt, row.client_id).then((r) => r.text),
       [...qas, { value: instructions }, ...(foodNotes ? [{ value: foodNotes }] : [])],
       food.allergens,
     ));

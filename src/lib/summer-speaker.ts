@@ -218,7 +218,7 @@ class SummerSpeaker {
   }
 
   /** Speak a reply. Resolves when finished or stopped. */
-  async speak(reply: string, prefs: SummerVoicePrefs, serverVoice: ServerVoice): Promise<void> {
+  async speak(reply: string, prefs: SummerVoicePrefs, serverVoice: ServerVoice | null): Promise<void> {
     this.stop();
     const turn = ++this.turn;
     const text = speechFromReply(reply);
@@ -229,7 +229,7 @@ class SummerSpeaker {
     const prevSession = setAudioSessionType("playback");
     try {
       const cleoVoice = serverVoiceOf(prefs.voice);
-      if (cleoVoice && !this.serverVoiceOff) {
+      if (serverVoice && cleoVoice && !this.serverVoiceOff) {
         const parts = leadAndRest(text);
         const ask = (i: number) =>
           Promise.race<ServerAudio>([
@@ -254,7 +254,7 @@ class SummerSpeaker {
         }
         return;
       }
-      await this.speakDevice(text, prefs);
+      await this.speakDevice(text, prefs, serverVoice === null);
     } finally {
       // Stopped or finished: put the session back and go idle. Superseded by
       // a newer reply that is already speaking: leave both to that one.
@@ -322,9 +322,10 @@ class SummerSpeaker {
     });
   }
 
-  private speakDevice(text: string, prefs: SummerVoicePrefs): Promise<void> {
+  private speakDevice(text: string, prefs: SummerVoicePrefs, localOnly = false): Promise<void> {
     if (!hasDeviceSpeech()) return Promise.resolve();
-    const voices = deviceVoices();
+    const voices = deviceVoices().filter((voice) => !localOnly || voice.localService);
+    if (localOnly && voices.length === 0) return Promise.resolve();
     const voice = voices.find((v) => v.voiceURI === prefs.voice) ?? fallbackVoice(voices);
     const parts = speechChunks(text);
     return new Promise((resolve) => {
