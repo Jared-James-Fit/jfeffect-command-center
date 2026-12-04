@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { StudioShell } from "@/components/community/studio-chunks";
 import { explainWorkoutScore, type WorkoutSummary } from "@/lib/workout-summary";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import type { WorkoutRecordMoment } from "@/lib/workouts/finish-story";
 import type { LeagueBefore } from "@/lib/workouts/recap-league";
 import type { StrengthRow } from "@/lib/strength-board";
 import type { PlanCheck } from "@/lib/workouts/plan-vs-actual";
@@ -41,6 +42,8 @@ import { feedback } from "@/lib/feedback";
 // The share studio (camera, cards, upload) is only fetched the first time
 // someone taps Share workout, so the recap itself stays light.
 const WorkoutShareStudio = lazyWithRetry(() => import("@/components/community/workout-share-studio").then((m) => ({ default: m.WorkoutShareStudio })));
+
+type RecapRecord = StoryRecord & { moment: WorkoutRecordMoment };
 
 type Props = {
   open: boolean;
@@ -232,41 +235,63 @@ export function WorkoutSubmissionSummary({ open: recapOpen, onOpenChange, summar
     : takeaways;
 
   // Instagram Story card (1080×1920, safe-zone aware) — see workout-story-card.
-  // a record in the unit its set was typed in, the other unit beside it ("315 lb (142.9 kg)")
-  const recordLoad = (kg: number, setId: string) => {
-    const d = recordedLoad(kg, setUnit?.(setId), displayUnit);
-    return `${d.primary} (${d.secondary})`;
-  };
-  const dualLoadTotalText = (kg: number, u: "kg" | "lb") => {
-    const t = dualTotal(kg, u);
-    return `${t.primary} (${t.secondary})`;
-  };
-  const storyRecords = (): StoryRecord[] => {
-    const out: StoryRecord[] = [];
+  const storyRecords = (): RecapRecord[] => {
+    const out: RecapRecord[] = [];
+    const liftRecord = (row: WorkoutRecords["records"][number], scope: RecapRecord["tier"], label: string, kind: "reps" | "weight") => {
+      const load = recordedLoad(row.load_kg, setUnit?.(row.set_id), displayUnit);
+      const priorKg = scope === "atpr" ? row.prev_all_kg : scope === "program_pr" ? row.prev_program_kg : row.prev_block_kg;
+      const previous = priorKg && priorKg < row.load_kg ? recordedLoad(priorKg, load.unit, displayUnit).primary : null;
+      const isWeight = kind === "weight";
+      out.push({
+        label, tier: scope, title: row.exercise_name,
+        detail: `${isWeight && scope === "atpr" ? "Heaviest ever · " : ""}${load.primary} (${load.secondary}) × ${row.reps}`,
+        moment: {
+          title: row.exercise_name, value: load.primary.slice(0, -(load.unit.length + 1)), unit: load.unit,
+          detail: [`${load.secondary} × ${row.reps}`, previous ? `Previous best ${previous}` : null].filter(Boolean).join(" · "),
+          scope, kind, exceptional: scope === "atpr" && bigMoment,
+        },
+      });
+    };
     if (records) {
-      const loads = new Map((records.load_records ?? []).map((l) => [l.set_id, l]));
+      const loads = new Map((records.load_records ?? []).map((r) => [r.set_id, r]));
       for (const r of records.records ?? []) {
         const scope = topScope(r);
         if (!scope) continue;
         const load = loads.get(r.set_id);
         const loadScope = load ? topScope(load) : null;
         if (load) loads.delete(r.set_id);
-        // Same set is a rep record and the heaviest ever → one row.
         const label = load && loadScope === scope ? `${r.reps}-REP + WEIGHT ${SCOPE_LABEL[scope]}` : repRecordLabel(r)!;
-        out.push({ label, tier: scope, title: r.exercise_name, detail: `${recordLoad(r.load_kg, r.set_id)} × ${r.reps}` });
-        if (load && loadScope && loadScope !== scope) {
-          out.push({ label: weightRecordLabel(load)!, tier: loadScope, title: load.exercise_name, detail: `Heaviest ever · ${recordLoad(load.load_kg, load.set_id)}` });
-        }
+        liftRecord(r, scope, label, "reps");
+        if (load && loadScope && loadScope !== scope) liftRecord(load, loadScope, weightRecordLabel(load)!, "weight");
       }
-      for (const l of loads.values()) {
-        const scope = topScope(l);
-        if (scope) out.push({ label: weightRecordLabel(l)!, tier: scope, title: l.exercise_name, detail: `Heaviest ever · ${recordLoad(l.load_kg, l.set_id)} × ${l.reps}` });
+      for (const load of loads.values()) {
+        const scope = topScope(load);
+        if (scope) liftRecord(load, scope, weightRecordLabel(load)!, "weight");
       }
-      const ton = tonnageRecordLabel(records.tonnage);
-      const tonScope = topScope(records.tonnage);
-      if (ton && tonScope) out.push({ label: ton.replace("WORKOUT ", ""), tier: tonScope, title: "Workout Tonnage", detail: dualLoadTotalText(records.tonnage_kg, displayUnit) });
-    } else if (prList[0]) {
-      prList.slice(0, 4).forEach((pr) => out.push({ label: "ALL-TIME PR", tier: "atpr", title: formatPR(pr), detail: "" }));
+      const label = tonnageRecordLabel(records.tonnage);
+      const scope = topScope(records.tonnage);
+      if (label && scope) {
+        const load = dualTotal(records.tonnage_kg, displayUnit);
+        out.push({
+          label: label.replace("WORKOUT ", ""), tier: scope, title: "Workout Tonnage", detail: `${load.primary} (${load.secondary})`,
+          moment: {
+            title: "Workout volume", value: load.primary.slice(0, -(load.unit.length + 1)), unit: load.unit,
+            detail: `${load.secondary} moved across your loaded working sets.`,
+            scope, kind: "volume", exceptional: scope === "atpr",
+          },
+        });
+      }
+    } else {
+      for (const pr of prList.slice(0, 4)) {
+        out.push({
+          label: "ALL-TIME PR", tier: "atpr", title: formatPR(pr), detail: "",
+          moment: {
+            title: pr.exerciseName, value: pr.assisted ? String(pr.amount) : `+${pr.amount}`, unit: pr.unit,
+            detail: pr.assisted ? `Less assistance at ${pr.reps} reps` : `Heavier at ${pr.reps} reps`,
+            scope: "atpr", kind: pr.assisted ? "assisted" : "reps", exceptional: bigMoment,
+          },
+        });
+      }
     }
     const rank = { atpr: 0, program_pr: 1, block_pr: 2 } as const;
     return out.sort((a, b) => rank[a.tier] - rank[b.tier]);
@@ -342,9 +367,11 @@ export function WorkoutSubmissionSummary({ open: recapOpen, onOpenChange, summar
     setShareOpen(true);
   };
   const highlights = showingStory ? storyRecords() : [];
-  const highlight = highlights.find((entry) => entry.tier === "atpr" && entry.title === lead?.exercise_name)
-    ?? highlights.find((entry) => entry.tier === "atpr" && entry.title !== "Workout Tonnage")
-    ?? highlights.find((entry) => entry.tier === "program_pr")
+  const mainLift = lead?.exercise_name ?? shareStats?.top_lift?.exercise_name;
+  const highlight = highlights.find((entry) => entry.tier === "atpr" && entry.moment.title === mainLift)
+    ?? highlights.find((entry) => entry.tier === "atpr" && entry.moment.kind !== "volume")
+    ?? highlights.find((entry) => entry.tier === "atpr")
+    ?? highlights.find((entry) => entry.moment.title === mainLift && entry.tier === highlights[0]?.tier)
     ?? highlights[0];
   const trend = useMemo(() => {
     const previous = shareStats?.prev;
@@ -353,18 +380,13 @@ export function WorkoutSubmissionSummary({ open: recapOpen, onOpenChange, summar
         previous.top_lift.reps !== shareStats.top_lift?.reps) return null;
     const change = progressVsLast(shareStats, displayUnit);
     if (!change) return null;
-    return { ...change, sub: `${change.sub} across a comparable logged session.` };
+    return {
+      ...change,
+      sub: `${change.sub} across a comparable logged session.`,
+      bars: change.headline.endsWith("%") ? change.bars.map((bar) => bar.today ? { ...bar, label: "This workout" } : bar) : [],
+    };
   }, [showingStory, recovery, shareStats, displayUnit]);
-  const storyRecord = useMemo(() => highlight ? {
-    title: highlight.title,
-    value: highlight.detail || undefined,
-    detail: highlight.title === "Workout Tonnage"
-      ? "Total weight moved across your loaded working sets."
-      : highlight.tier === "atpr" ? "A new best in your training history."
-      : highlight.tier === "program_pr" ? "Your best in this program."
-      : "Your best in this training block.",
-    exceptional: highlight.tier === "atpr" && (bigMoment || highlight.title === "Workout Tonnage"),
-  } : null, [highlight?.title, highlight?.label, highlight?.detail, highlight?.tier, bigMoment]);
+  const storyRecord = highlight?.moment ?? null;
   const filmRetry = async () => {
     const res = await film.postNow();
     if (res?.status === "posted") toast.success("Your film is in the feed");

@@ -1227,6 +1227,184 @@ html[data-keyboard-open="true"] .keyboard-aware-bottom-sheet {
 }
 
 /* League recap story */
+/* The workout story shares the recap clock and cues. The chapter determines the composition. */
+.jf-workout-story {
+  --jf-scene-accent: #ff8b91;
+  --jf-scene-glow: #79252c;
+  --jf-scene-glow-x: 15%;
+  --jf-scene-glow-y: 60%;
+  isolation: isolate;
+  background: #101014;
+}
+.jf-workout-story::before,
+.jf-workout-story::after {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  content: "";
+}
+.jf-workout-story::before {
+  background:
+    radial-gradient(ellipse at var(--jf-scene-glow-x) var(--jf-scene-glow-y), var(--jf-scene-glow), transparent 69%),
+    linear-gradient(155deg, #16161d, #0b0b0f 76%);
+}
+.jf-workout-story::after {
+  background: repeating-linear-gradient(127deg, transparent 0 57px, #fff 57px 58px, transparent 58px 114px);
+  mask-image: radial-gradient(ellipse at var(--jf-scene-glow-x) var(--jf-scene-glow-y), #000 5%, transparent 69%);
+  opacity: .065;
+}
+.jf-workout-story:is([data-chapter="record"], [data-chapter="volume"], [data-chapter="strength"]) {
+  --jf-scene-accent: #ffd69b;
+  --jf-scene-glow: #52331b;
+  --jf-scene-glow-x: 88%;
+  --jf-scene-glow-y: 36%;
+}
+.jf-workout-story:is([data-chapter="standing"], [data-chapter="rival"], [data-chapter="cardio"]) {
+  --jf-scene-accent: #b7d7fa;
+  --jf-scene-glow: #243c58;
+  --jf-scene-glow-x: 50%;
+  --jf-scene-glow-y: 42%;
+}
+.jf-workout-story:is([data-chapter="league"], [data-chapter="habits"], [data-chapter="opportunity"]) {
+  --jf-scene-accent: #bfe8ca;
+  --jf-scene-glow: #1c442e;
+  --jf-scene-glow-x: 98%;
+  --jf-scene-glow-y: 60%;
+}
+.jf-story-chapter {
+  width: min(100%, 34rem);
+  margin: auto;
+  padding-block: .4rem;
+  text-align: left;
+}
+.jf-story-label {
+  margin-bottom: clamp(.5rem, 2.1vh, 1rem);
+  color: var(--jf-scene-accent);
+  font-size: .7rem;
+  font-weight: 800;
+  letter-spacing: .145em;
+  text-transform: uppercase;
+}
+.jf-story-title {
+  overflow-wrap: anywhere;
+  font-size: clamp(1.95rem, 8.7vw, 3.65rem);
+  font-weight: 900;
+  letter-spacing: -.055em;
+  line-height: 1.01;
+  text-wrap: balance;
+}
+.jf-story-detail {
+  max-width: 36ch;
+  margin-top: .85rem;
+  color: rgb(255 255 255 / .78);
+  font-size: clamp(.875rem, 3.4vw, 1.05rem);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.jf-story-value {
+  margin-block: .55rem;
+  color: var(--jf-scene-accent);
+  overflow-wrap: anywhere;
+  font-size: clamp(3.45rem, 16vw, 8rem);
+  font-variant-numeric: tabular-nums;
+  font-weight: 900;
+  letter-spacing: -.07em;
+  line-height: .94;
+  text-wrap: balance;
+}
+.jf-story-unit {
+  display: inline-block;
+  margin-inline-start: .24em;
+  font-size: .36em;
+  letter-spacing: -.028em;
+  white-space: nowrap;
+}
+.jf-story-chapter[data-scene="opening"] .jf-story-title {
+  font-size: clamp(2.6rem, 11.9vw, 5.15rem);
+  letter-spacing: -.069em;
+  line-height: .98;
+}
+.jf-story-chapter[data-scene="opening"] .jf-story-label::before {
+  display: block;
+  width: 2rem;
+  height: .18rem;
+  margin-bottom: 1rem;
+  background: var(--jf-scene-accent);
+  content: "";
+}
+.jf-story-chapter[data-scene="opening"] .jf-story-detail {
+  max-width: 30ch;
+  margin-top: 1.25rem;
+}
+.jf-story-chapter:is([data-scene="standing"], [data-scene="rival"], [data-scene="strength"], [data-scene="finish"]) {
+  text-align: center;
+}
+.jf-story-chapter:is([data-scene="standing"], [data-scene="rival"], [data-scene="strength"], [data-scene="finish"]) .jf-story-detail {
+  margin-inline: auto;
+}
+.jf-story-chapter:is([data-scene="standing"], [data-scene="strength"]) .jf-story-title {
+  font-size: clamp(1.4rem, 6vw, 2.2rem);
+}
+.jf-story-chapter:is([data-scene="record"], [data-scene="volume"]) .jf-story-value {
+  font-size: clamp(3.25rem, 19vw, 8.6rem);
+}
+.jf-story-chapter:is([data-scene="league"], [data-scene="habits"], [data-scene="opportunity"]) .jf-story-title {
+  max-width: 17ch;
+  font-size: clamp(1.6rem, 7.4vw, 2.85rem);
+}
+.jf-story-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .42rem 1rem;
+  margin-top: .9rem;
+  color: rgb(255 255 255 / .8);
+  font-size: .8rem;
+}
+.jf-story-sources strong { color: var(--jf-scene-accent); }
+.jf-story-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem .7rem;
+  margin-top: .85rem;
+}
+.jf-story-chapter:is([data-scene="standing"], [data-scene="rival"], [data-scene="strength"], [data-scene="finish"]) .jf-story-actions {
+  justify-content: center;
+}
+.jf-story-comparison {
+  display: grid;
+  gap: .7rem;
+  max-width: 23rem;
+  margin-top: 1rem;
+  font-size: .79rem;
+}
+.jf-story-comparison > div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: .28rem .7rem;
+}
+.jf-story-comparison dd { font-weight: 700; }
+.jf-story-comparison-track {
+  grid-column: 1 / -1;
+  height: .32rem;
+  border-radius: 2rem;
+  background: rgb(255 255 255 / .095);
+  overflow: hidden;
+}
+.jf-story-comparison-track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: rgb(255 255 255 / .34);
+}
+.jf-story-comparison [data-current] .jf-story-comparison-track span { background: var(--jf-scene-accent); }
+@media (max-height: 670px) {
+  .jf-story-chapter[data-scene="standing"] .jf-story-value { font-size: clamp(3rem, 11vh, 4.75rem); }
+  .jf-story-chapter[data-scene="standing"] .jf-story-detail { margin-top: .4rem; }
+  .jf-story-actions { margin-top: .55rem; }
+}
+
 @keyframes jf-rc-rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
 @keyframes jf-rc-letter { from { opacity: 0; transform: translateY(40%) scale(0.9); } to { opacity: 1; transform: none; } }
 @keyframes jf-rc-pop { 0% { transform: scale(0.6); opacity: 0; } 60% { transform: scale(1.08); opacity: 1; } 100% { transform: scale(1); } }

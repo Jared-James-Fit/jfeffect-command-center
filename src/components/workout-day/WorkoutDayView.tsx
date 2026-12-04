@@ -2026,9 +2026,16 @@ function WorkoutDay({
   }, [results]);
   const isClientWorkout = adapter?.kind !== "member" && !!client?.id;
   const recapRecovery = /\b(deload|recovery|taper|rehab)\b/i.test([day?.title, day?.focus, week?.label, week?.phase, block?.name, block?.training_focus].filter(Boolean).join(" "));
-  const recapDiscovery = useMemo(() => summaryOpen && !recapRecovery
-    ? recapTrainingDiscovery((results as Parameters<typeof recapTrainingDiscovery>[0]), previousLiftByRow, week?.phase)
-    : null, [summaryOpen, recapRecovery, results, previousLiftByRow, week?.phase]);
+  const recapDiscovery = useMemo(() => {
+    if (!summaryOpen || recapRecovery) return null;
+    const finishedAt = Date.parse(completion?.completed_at ?? "");
+    const prior = Number.isFinite(finishedAt)
+      ? selectPreviousLifts(previousLiftIdentities, previousLiftLogs.filter((log) =>
+        !!log.occurredAt && Date.parse(log.occurredAt) < finishedAt), currentHistorySessionKey)
+      : previousLiftByRow;
+    return recapTrainingDiscovery(results as Parameters<typeof recapTrainingDiscovery>[0], prior, week?.phase);
+  }, [summaryOpen, recapRecovery, completion?.completed_at, previousLiftIdentities, previousLiftLogs,
+    currentHistorySessionKey, previousLiftByRow, results, week?.phase]);
   // Edit workout (the Workouts card's ⋯, the recap's pencil): the finished
   // card says it's being edited, with Done, until they leave.
   const [editingFinished, setEditingFinished] = useState(search.edit === 1);
@@ -3341,7 +3348,7 @@ function WorkoutDay({
           recapClientId={isClientWorkout ? client?.id : null}
           freshRecap={recapFromSubmitRef.current}
           recovery={recapRecovery}
-          discovery={recapFromSubmitRef.current ? recapDiscovery : null}
+          discovery={recapDiscovery}
           offline={finishOffline && !completion?.completed_at}
           onAskCleo={adminSurface && cleoAllowed ? () => {
             const detail = lastSummary.plan?.lines.map((line) => `${line.name}: ${line.text}`).join("\n");
