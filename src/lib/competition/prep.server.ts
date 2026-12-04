@@ -114,7 +114,7 @@ export type PrepRead = Awaited<ReturnType<typeof loadPrep>>;
 export async function loadPrep(
   sb: Db,
   competitionId: string,
-  opts: { brief?: Brief | null; coach?: boolean; now?: Date; readOnly?: boolean } = {},
+  opts: { brief?: Brief | null; coach?: boolean; now?: Date; readOnly?: boolean; athleteView?: boolean } = {},
 ) {
   const now = opts.now ?? new Date();
   const { data: storedMeet, error } = await sb.from("competitions").select(COMP_COLS).eq("id", competitionId).maybeSingle();
@@ -185,8 +185,9 @@ export async function loadPrep(
     athlete: { name: client?.full_name || firstOf(client), phone: client?.phone ?? null },
     existingCoach: handlingRow?.share_with_coach === "yes" && existing?.name ? { name: String(existing.name) } : null,
   });
-  const current = approved ?? draft ?? null;
-  const plan: GameplanDoc = current ? readGameplan(current.plan) : engineDraft;
+  const current = opts.athleteView ? shared : approved ?? draft;
+  const checklistFinal = opts.athleteView ? shared : approved;
+  const plan: GameplanDoc = current ? readGameplan(current.plan) : opts.athleteView ? readGameplan(null) : engineDraft;
   const problems = checkGameplan(plan, rules);
 
   const schedule = readSchedule(comp.schedule);
@@ -210,10 +211,10 @@ export async function loadPrep(
   const payment: PaymentState | null = handlingRow ? paymentFromSale(handlingRow.payment as PaymentState, sale) : null;
 
   const states: Record<string, ItemState> = { ...(await formChecklistStates(sb, comp.client_id, comp.id, String(comp.meet_date), comp.name)), ...readChecklistStates(comp.checklist) };
-  const liftPrep = await import("./prep-evidence.server").then(m=>m.readPrepRequestStatus(sb,comp.client_id,competitionId)).then(x=>({...x,cuesApproved:!!approved&&Object.values(plan.cues??{}).some(v=>v.length>0)})).catch(()=>undefined);
+  const liftPrep = await import("./prep-evidence.server").then(m=>m.readPrepRequestStatus(sb,comp.client_id,competitionId)).then(x=>({...x,cuesApproved:!!checklistFinal&&Object.values(plan.cues??{}).some(v=>v.length>0)})).catch(()=>undefined);
   const cleanSport = comp.sport === "powerlifting" && cleanSportApplies(comp.federation)
     ? cleanSportForMeet(await readCleanSportFiles(sb, [comp.client_id]), String(comp.meet_date)) : undefined;
-  const items = meetChecklist({ comp, client, info, plan, approved, today, schedule, timeline,
+  const items = meetChecklist({ comp, client, info, plan, approved: checklistFinal, today, schedule, timeline,
     handled, complete, termsAccepted: !!handlingRow?.terms_accepted_at, payment, states, liftPrep, cleanSport,
     bodyweightAverage: opts.brief?.inputs?.bodyweightAvg,
   });
@@ -293,7 +294,6 @@ export async function loadPrep(
     problems: problems.filter((p) => p.severity === "error").length,
     readiness,
     daysOut: daysFrom(today, String(comp.meet_date)),
-    infoComplete: complete,
     watchTop: opts.brief?.watch?.[0]?.text ?? null,
     timelineMissing: timeline.missing[0] ?? null,
   });
@@ -477,16 +477,18 @@ export function recommend(o: {
   problems: number;
   readiness: ReturnType<typeof readinessOf>;
   daysOut: number;
-  infoComplete: boolean;
   watchTop: string | null;
   timelineMissing: string | null;
 }): { text: string; action: "review_changes" | "review_suggestion" | "approve_plan" | "fix_plan" | "send_invite" | "checklist" | "schedule" | "none"; why: string | null } {
   const f = o.firstName;
-  if (o.suggestion) return { text: `${f} suggested a change to the gameplan. Review it: the approved plan stays until you accept it.`, action: "review_suggestion", why: null };
-  if (o.changes) return { text: `${f} changed ${o.changes === 1 ? "something" : `${o.changes} things`} that affects the plan. Review before approving anything else.`, action: "review_changes", why: null };
+  if (o.suggestion) return { text: `${f} suggested a change to the gameplan.`, action: "review_suggestion", why: null };
+  if (o.changes) return { text: `${f} updated meet details that could affect the gameplan.`, action: "review_changes", why: null };
   if (o.handling?.status === "invited" && !o.handling.invite.sentAt) return { text: `Send ${f} their link: their meet details shape everything else.`, action: "send_invite", why: null };
-  if (o.problems) return { text: "Fix the gameplan before approving it: an attempt or warm-up doesn't add up.", action: "fix_plan", why: null };
-  if (!o.approved && o.daysOut <= 14 && (o.infoComplete || !o.handling)) return { text: `Approve ${f}'s gameplan: attempts and warm-ups are drafted${o.draft ? "" : " from what's on file"}.`, action: "approve_plan", why: "The athlete sees the gameplan only once it's approved" };
+  if (o.problems) return { text: "Check the flagged attempts or warm-ups before finalizing the gameplan.", action: "fix_plan", why: null };
+  if ((!o.approved || o.draft) && o.daysOut <= 14) return {
+    text: o.approved ? `Review the working strategy to update ${f}'s final gameplan.` : `Review ${f}'s attempts and warm-ups before finalizing the gameplan.`,
+    action: "approve_plan", why: "Sharing delivers the final briefing to the athlete.",
+  };
   const top = o.readiness.outstanding[0];
   if (o.readiness.verdict === "at_risk" && top) return { text: `${top.label} is overdue and it's a must-have.`, action: "checklist", why: o.readiness.line };
   if (o.timelineMissing && o.daysOut <= 10) return { text: `${o.timelineMissing}: the timeline is an estimate until then.`, action: "schedule", why: null };

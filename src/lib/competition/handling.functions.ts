@@ -676,7 +676,8 @@ export const getMyMeetFn = createServerFn({ method: "POST" })
     const self = (own ?? []).some((c: any) => c.id === comp.client_id);
     if (!self || data.coachExecution) await reach(context, comp.client_id);
     const P = await import("./prep.server");
-    const prep = await P.loadPrep(sb, comp.id, { coach: false, readOnly: data.readOnly || !self || comp.status !== "upcoming" });
+    const prep = await P.loadPrep(sb, comp.id, { coach: false, athleteView: !data.coachExecution,
+      readOnly: data.readOnly || !self || comp.status !== "upcoming" });
     const { data: me } = await sb.from("clients").select("user_id, phone, emergency_contact_name, emergency_contact_phone, preferred_weight_unit, intake_lift_unit").eq("id", comp.client_id).maybeSingle();
     const { prefillMeetInfo, toKg } = await import("./athlete-info");
     let info = prep.info;
@@ -706,9 +707,14 @@ export const getMyMeetFn = createServerFn({ method: "POST" })
       if (error) throw new Error(error.message);
       if (saved) version = saved;
     }
-    const { readGameplan, planAttemptsTrio, planWarmupTimes } = await import("./gameplan");
+    const { diffGameplans, readGameplan, planAttemptsTrio, planWarmupTimes } = await import("./gameplan");
     const { buildTimeline, readSchedule, timelineInputFrom } = await import("./event-timeline");
     const visiblePlan = readGameplan(version?.plan);
+    const suggestion = prep.plans.suggestion;
+    const visibleSuggestion = suggestion && version && suggestion.based_on === version.id ? {
+      id: suggestion.id, version: suggestion.version, created_at: suggestion.created_at,
+      changes: diffGameplans(athleteGameplan(version.plan), athleteGameplan(suggestion.plan)),
+    } : null;
     const visibleTimeline = buildTimeline(timelineInputFrom(prep.competition, {
       attempts: planAttemptsTrio(visiblePlan), warmups: planWarmupTimes(visiblePlan),
       travelMinutes: prep.info.travel?.minutesToVenue ?? readSchedule(prep.competition.schedule).travelMinutes ?? null,
@@ -757,7 +763,7 @@ export const getMyMeetFn = createServerFn({ method: "POST" })
         : null,
       currentShared: !data.coachExecution && !!version && version.id === prep.plans.shared?.id,
       hasMeetReview,
-      mySuggestion: prep.plans.suggestion ? { id: prep.plans.suggestion.id, version: prep.plans.suggestion.version, created_at: prep.plans.suggestion.created_at, changes: prep.plans.suggestion.changes } : null,
+      mySuggestion: visibleSuggestion,
       timeline: visibleTimeline,
       checklist: prep.checklist,
       readiness: prep.readiness,

@@ -92,8 +92,8 @@ const prep = {
   timeline,
   checklist,
   readiness,
-  next: { label: "Approve the gameplan", when: "today", kind: "item" as const },
-  recommendation: { action: "approve_plan" as const, text: "Approve Cleo's gameplan so Ari can confirm it.", why: "Nothing is shown to her until you do." },
+  next: { label: "Finalize the gameplan", when: "today", kind: "item" as const },
+  recommendation: { action: "approve_plan" as const, text: "Review Ari's attempts and warm-ups before finalizing the gameplan.", why: "Sharing delivers the final briefing to the athlete." },
   meetLog: [],
 };
 
@@ -106,7 +106,7 @@ describe("competition preparation screens", () => {
     expect(html).toContain("Checklist readiness");
     expect(html).toContain("Review plan");
     expect(html).toContain(`data-readiness="${readiness.verdict}"`);
-    expect(html).toContain("Approve Cleo&#x27;s gameplan");
+    expect(html).toContain("before finalizing the gameplan");
     expect(html).toContain("Ari changed their meet details");
     expect(html).toContain("data-handling-strip");
     expect(html).not.toMatch(/\d+%/);

@@ -27,7 +27,7 @@ import { dayWords } from "./prep-ui";
 const SOURCE: Record<string, string> = { cleo: "Cleo", coach: "You", athlete: "The athlete" };
 const STATUS: Record<string, string> = {
   draft: "Draft",
-  approved: "Approved",
+  approved: "Final",
   suggested: "Suggested",
   accepted: "Accepted",
   declined: "Declined",
@@ -163,6 +163,7 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
         recoveryKey={recoveryKey}
         rules={rules}
         who="coach"
+        canShareWithAthlete={prep.client.hasLogin}
         onDraftCues={()=>draftCues({data:{competitionId:comp.id}})}
         saving={run.isPending}
         onCancel={() => { setEditing(false); void onChanged(); }}
@@ -185,7 +186,7 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
         <section className="rounded-2xl border border-warning/40 bg-warning/5 p-4" data-gameplan-suggestion>
           <h3 className="text-[15px] font-semibold">{prep.client.first} suggested a change</h3>
           <p className="text-[12.5px] text-muted-foreground">
-            The approved plan stays as it is until you accept it. {dayWords(suggestion.created_at?.slice(0, 10))}
+            Requested {dayWords(suggestion.created_at?.slice(0, 10))}
           </p>
           <ul className="mt-2 space-y-1 text-[14px]">
             {(suggestion.changes ?? []).map((c: any, i: number) => (
@@ -295,7 +296,7 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
         <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg">
           <SheetHeader>
             <SheetTitle>Cleo refresh</SheetTitle>
-            <SheetDescription>Choose changes to save as a new draft. The approved version remains available.</SheetDescription>
+          <SheetDescription>Choose changes to save as a new working strategy.</SheetDescription>
           </SheetHeader>
             {prep.finalPrep?.responses?.length ? (
               <details className="my-2 rounded-md border border-border p-2 text-sm">
@@ -372,13 +373,13 @@ function Versions({ prep, onRestore, onPdf, disabled, readOnly }: { prep: any; r
                 {current && v.status !== "approved" ? (
                   changes.length ? (
                     <ul className="text-[13px]">
-                      <li className="text-muted-foreground">Against the approved plan:</li>
+                      <li className="text-muted-foreground">Changes from the final strategy</li>
                       {changes.map((c, i) => (
                         <li key={i}>· {c.text}</li>
                       ))}
                     </ul>
                   ) : (
-                    <p className="text-[13px] text-muted-foreground">The same as the approved plan.</p>
+                    <p className="text-[13px] text-muted-foreground">Matches the final strategy.</p>
                   )
                 ) : null}
                 <div className="flex flex-wrap gap-2">
