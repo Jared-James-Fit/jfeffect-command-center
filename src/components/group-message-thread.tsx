@@ -1,3 +1,5 @@
+import { useServerFn } from "@tanstack/react-start";
+import { getLinkedDirect } from "@/lib/linked-direct.functions";
 import { guardNativeHold } from "@/lib/hold-guard";
 import { ErrorState, OfflineState, ThreadSkeleton } from "@/components/loading";
 import { queryView } from "@/lib/loading/load-state";
@@ -86,7 +88,7 @@ async function uploadGroupFile(
 }
 
 export function GroupMessageThread({
-  groupId, canPost, canManage, groupName, staffDirectClientId,
+  groupId, canPost, canManage, groupName, staffDirectClientId, linkedStaffId,
   canReact = true, textOnly = false, hidePresence = false, footer, placeholder, oneToOne = false, videoContext = "coach",
 }: {
   groupId: string;
@@ -94,6 +96,8 @@ export function GroupMessageThread({
   canManage: boolean;
   /** Authorized staff recipient in a personal DM; never grants group moderation. */
   staffDirectClientId?: string;
+  /** Verified linked account viewing the original staff direct-message history. */
+  linkedStaffId?: string;
   groupName: string;
   /** Direct chats before they're accepted: a heart would say "seen". */
   canReact?: boolean;
@@ -111,7 +115,8 @@ export function GroupMessageThread({
 }) {
   const { user, role: authRole } = useAuth();
   // Admins can silently delete any group message (no placeholder for anyone).
-  const isAdmin = authRole === "admin";
+  const isAdmin = authRole === "admin" && !linkedStaffId;
+  const displayUserId = linkedStaffId ?? user?.id;
   const qc = useQueryClient();
 
   // Composer state
@@ -187,39 +192,61 @@ export function GroupMessageThread({
 
   /* ---------------- Data ---------------- */
 
+  const readLinkedDirect = useServerFn(getLinkedDirect);
+  const linkedThreadQ = useQuery({
+    queryKey: ["messages-linked-direct-history", user?.id, groupId],
+    enabled: !!linkedStaffId,
+    queryFn: async () => {
+      const snapshot = await readLinkedDirect({ data: { history: true } });
+      if (snapshot.thread.group_id !== groupId || snapshot.thread.linkedStaffId !== linkedStaffId) {
+        throw new Error("Chat unavailable");
+      }
+      return snapshot;
+    },
+    refetchInterval: 45_000,
+  });
+  const linkedSnapshot = !linkedThreadQ.isError ? linkedThreadQ.data : undefined;
   const groupMessagesQ = useQuery({
     queryKey: ["group-messages", groupId],
     queryFn: () => listGroupMessages(groupId),
+    enabled: !linkedStaffId,
     // Cached history shows instantly; re-check because realtime for this
     // group only ran while it was open.
     refetchOnMount: "always",
     refetchInterval: 300_000,
   });
-  const rawMessages = useMemo(() => groupMessagesQ.data ?? [], [groupMessagesQ.data]);
+  const rawMessages = linkedStaffId ? linkedSnapshot?.messages : groupMessagesQ.data;
+  const messageQuery = linkedStaffId ? linkedThreadQ : groupMessagesQ;
   // A first open waits in the shape of a thread; a failed or offline one says so (never "say hi" over history that didn't load)
-  const groupMessagesState = queryView(groupMessagesQ as any).kind;
+  const groupMessagesState = queryView(messageQuery as any).kind;
 
   const { data: rawReactions = [] } = useQuery({
     queryKey: ["group-reactions", groupId],
     queryFn: () => listGroupReactions(groupId),
+    enabled: !linkedStaffId,
     refetchInterval: 45_000,
   });
 
   const { data: rawMembers = [] } = useQuery({
     queryKey: ["group-members", groupId],
     queryFn: () => listGroupMembers(groupId),
+    enabled: !linkedStaffId,
   });
 
   const { data: rawMemberProfiles = [] } = useQuery({
     queryKey: ["group-member-profiles", groupId],
     queryFn: () => listGroupMemberProfiles(groupId),
+    enabled: !linkedStaffId,
     staleTime: 5 * 60_000,
   });
   const messages = Array.isArray(rawMessages) ? rawMessages : [];
-  const reactions = Array.isArray(rawReactions) ? rawReactions : [];
+  const reactions = linkedStaffId ? linkedSnapshot?.reactions ?? [] : rawReactions;
   // Invitees haven't joined yet: they aren't "not seen" (and their read time is private anyway).
-  const members = (Array.isArray(rawMembers) ? rawMembers : []).filter((m: any) => m.status !== "invited");
-  const memberProfiles = Array.isArray(rawMemberProfiles) ? rawMemberProfiles : [];
+  const members = (linkedStaffId ? linkedSnapshot?.members ?? [] : rawMembers).filter((m: any) => m.status !== "invited");
+  const memberProfiles = linkedStaffId && linkedSnapshot ? [{
+    user_id: linkedSnapshot.thread.other.user_id, full_name: linkedSnapshot.thread.other.name,
+    avatar_url: linkedSnapshot.thread.other.avatar_url, role: "member",
+  }] : rawMemberProfiles;
 
   const { data: chatSettings } = useQuery({
     queryKey: ["chat-settings"],
@@ -243,6 +270,7 @@ export function GroupMessageThread({
   /* ---------------- Realtime ---------------- */
 
   const resyncGroup = () => {
+    if (linkedStaffId) { void linkedThreadQ.refetch(); return; }
     qc.invalidateQueries({ queryKey: ["group-messages", groupId] });
     qc.invalidateQueries({ queryKey: ["group-reactions", groupId] });
     qc.invalidateQueries({ queryKey: ["group-members", groupId] });
@@ -250,6 +278,7 @@ export function GroupMessageThread({
   useResyncOnResume(resyncGroup);
 
   useEffect(() => {
+    if (linkedStaffId) return;
     const ch = listenChannel(`group-thread:${groupId}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "group_messages", filter: `group_id=eq.${groupId}` }, () => {
         qc.invalidateQueries({ queryKey: ["group-messages", groupId] });
@@ -276,13 +305,13 @@ export function GroupMessageThread({
         qc.invalidateQueries({ queryKey: ["group-members", groupId] });
       }));
     return () => { supabase.removeChannel(ch); };
-  }, [groupId, qc]);
+  }, [groupId, qc, linkedStaffId]);
 
   // Mark read, but only while the thread is actually on screen: other members
   // see this as "Seen", so a group left open in a background tab mustn't count.
   const latestCreatedAt = messages[messages.length - 1]?.created_at ?? null;
   useEffect(() => {
-    if (!user || !latestCreatedAt || viewingAsClient) return;
+    if (!user || !latestCreatedAt || viewingAsClient || linkedStaffId) return;
     let cancelled = false;
     const run = () => {
       markGroupRead(groupId, user.id, readStampFor(latestCreatedAt)).then(() => {
@@ -303,7 +332,7 @@ export function GroupMessageThread({
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => { cancelled = true; document.removeEventListener("visibilitychange", onVisible); };
-  }, [groupId, user?.id, latestCreatedAt, qc, viewingAsClient]);
+  }, [groupId, user?.id, latestCreatedAt, qc, viewingAsClient, linkedStaffId]);
 
   // autoscroll: before paint, so the group never flashes at the top and then jumps down.
   useLayoutEffect(() => {
@@ -377,17 +406,17 @@ export function GroupMessageThread({
   const initialUnreadCapturedRef = useRef(false);
   useEffect(() => {
     if (initialUnreadCapturedRef.current) return;
-    if (!messages.length || !user) return;
+    if (!messages.length || !displayUserId) return;
     initialUnreadCapturedRef.current = true;
-    const myMembership = members.find((mb) => mb.user_id === user.id);
+    const myMembership = members.find((mb) => mb.user_id === displayUserId);
     const lastRead = myMembership?.last_read_at ? new Date(myMembership.last_read_at).getTime() : 0;
     const first = messages.find((m) =>
-      m.sender_id !== user.id &&
+      m.sender_id !== displayUserId &&
       !m.deleted_at &&
       new Date(m.created_at).getTime() > lastRead,
     );
     initialUnreadFirstIdRef.current = first?.id ?? null;
-  }, [messages, members, user?.id]);
+  }, [messages, members, displayUserId]);
   useEffect(() => {
     initialUnreadCapturedRef.current = false;
     initialUnreadFirstIdRef.current = null;
@@ -395,10 +424,10 @@ export function GroupMessageThread({
 
   const lastOwnMessageId = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].sender_id === user?.id && !messages[i].deleted_at) return messages[i].id;
+      if (messages[i].sender_id === displayUserId && !messages[i].deleted_at) return messages[i].id;
     }
     return null;
-  }, [messages, user?.id]);
+  }, [messages, displayUserId]);
 
   // "Seen by" shows under the newest message, and under my newest one when
   // others have posted since (so a coach can still see who read their post).
@@ -742,7 +771,7 @@ export function GroupMessageThread({
             {groupMessagesState === "offline" ? (
               <OfflineState what="this chat" />
             ) : (
-              <ErrorState error={groupMessagesQ.error} what="this chat" onRetry={() => groupMessagesQ.refetch()} retrying={groupMessagesQ.isFetching} />
+              <ErrorState error={messageQuery.error} what="this chat" onRetry={() => messageQuery.refetch()} retrying={messageQuery.isFetching} />
             )}
           </div>
         ) : messages.length === 0 ? (
@@ -750,7 +779,7 @@ export function GroupMessageThread({
             No messages yet — say hi 👋
           </div>
         ) : messages.map((m) => {
-          const mine = m.sender_id === user?.id;
+          const mine = m.sender_id === displayUserId;
           const isDeleted = !!m.deleted_at;
           const isEditing = editingId === m.id;
           // A reply to a story/post: its cover leads and the words sit under it (Instagram style).
@@ -759,7 +788,7 @@ export function GroupMessageThread({
           const pickedOnly = !m.deleted_at && !replyCard && !(m.body ?? "").trim()
             && (m.attachments ?? []).length > 0 && (m.attachments ?? []).every((a: any) => isPickedMedia(a));
           const isSelected = selectedIds.has(m.id);
-          const canModify = mine && !isDeleted;
+          const canModify = mine && !isDeleted && !linkedStaffId;
           const mem = m.sender_id ? memberById.get(m.sender_id) : undefined;
           const profile = m.sender_id ? profileById.get(m.sender_id) : undefined;
           const isManagerSender =
@@ -992,7 +1021,7 @@ export function GroupMessageThread({
                         mine ? "right-2" : "left-2",
                       )}>
                         {Array.from(groups.entries()).map(([emoji, rs]) => {
-                          const minePicked = rs.some((r) => r.user_id === user?.id);
+                          const minePicked = rs.some((r) => r.user_id === displayUserId);
                           // just double-tapped: the heart springs in (again on every double-tap)
                           const popN = likePops.pops[m.id];
                           const popping = !!popN && minePicked && emoji === defaultReaction;
@@ -1000,6 +1029,7 @@ export function GroupMessageThread({
                             <button
                               key={popping ? `${emoji}:${popN}` : emoji}
                               type="button"
+                              disabled={!canReact}
                               onClick={(e) => { e.stopPropagation(); void onToggleReaction(m.id, emoji); }}
                               className={cn(
                                 "inline-flex items-center gap-0.5 rounded-full border bg-background px-1.5 py-0.5 text-[13px] leading-none shadow-sm transition",
@@ -1052,7 +1082,7 @@ export function GroupMessageThread({
                           <DropdownMenuItem onClick={() => { setActionsForId(null); setSeenForId(m.id); }}>
                             <Eye className="mr-2 h-4 w-4" /> Seen by
                           </DropdownMenuItem>
-                          {mine && (m.body?.length ?? 0) > 0 && (
+                          {canModify && (m.body?.length ?? 0) > 0 && (
                             <>
                               <DropdownMenuSeparator />
                               <DropdownMenuItem
@@ -1400,8 +1430,8 @@ export function GroupMessageThread({
           {(() => {
             const m = messages.find((x) => x.id === sheetForId);
             if (!m) return null;
-            const mine = m.sender_id === user?.id;
-            const canEdit = mine && !m.deleted_at && (m.body?.length ?? 0) > 0;
+            const mine = m.sender_id === displayUserId;
+            const canEdit = mine && !linkedStaffId && !m.deleted_at && (m.body?.length ?? 0) > 0;
             const canDelete = deletableIds.has(m.id);
             const canReactHere = canReact && !m.deleted_at;
             return (

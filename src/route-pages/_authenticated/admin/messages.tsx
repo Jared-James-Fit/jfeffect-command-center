@@ -352,7 +352,14 @@ export function MessagesInbox({
     const c = clients.find((row) => row.user_id === t.other?.user_id);
     return c?.full_name ? { ...t, other: { ...t.other, name: c.full_name } } : t;
   }), [personalQ.data, clients]);
-  const directsByLogin = useMemo(() => new Map(personalThreads.map((t) => [t.other.user_id, t])), [personalThreads]);
+  const directsByLogin = useMemo(() => {
+    const byLogin = new Map<string, DirectThread>();
+    for (const thread of personalThreads) {
+      const existing = byLogin.get(thread.other.user_id);
+      if (!existing || (!existing.last && thread.last)) byLogin.set(thread.other.user_id, thread);
+    }
+    return byLogin;
+  }, [personalThreads]);
   const directIsUnread = useCallback((t: DirectThread) => isMarkedUnread(prefs, t.group_id) || directUnread(t, user?.id), [prefs, user?.id]);
   const visibleDirect = useCallback((t: DirectThread) => !isHidden(prefs, t.group_id, t.last_at), [prefs]);
   // The list's own read: a cold open waits in the shape of rows, a failed or offline one says so
@@ -751,11 +758,12 @@ export function MessagesInbox({
   // A conversation belongs to the person, never their plan: a self-serve account (a handling-only athlete,
   // a downgraded client) keeps the coach chat it already has; only accounts with no coach chat use personal DMs.
   // A form can create conversation_state without a single coaching message.
-  // For self-serve accounts, that placeholder must not displace an existing DM.
+  // A form-only row must not displace an existing DM, even if the client has coaching.
   // Preserve the underlying coaching/form records and the original direct thread.
   const hasInboxCoachChat = useCallback((c: (typeof clients)[number]) =>
     hasCoachChat(c, lastByClient, stateMap) &&
-    !(c.service_tier === "self_serve" && !lastByClient.has(c.id) &&
+    !((c.service_tier === "self_serve" || stateMap.get(c.id)?.workflow_reason === "form_submitted") &&
+      !lastByClient.has(c.id) && !stateMap.get(c.id)?.last_message_at &&
       !!c.user_id && !!directsByLogin.get(c.user_id)?.last),
     [lastByClient, stateMap, directsByLogin]);
   const allRows = useMemo(() => clients.filter(hasInboxCoachChat).map((c) => {

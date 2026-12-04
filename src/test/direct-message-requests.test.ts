@@ -52,7 +52,7 @@ describe("replying to a post in Messenger: a message request first", () => {
     expect(sql).toContain('CREATE POLICY "chat_request_reads_own" ON public.chat_request_reads FOR SELECT TO authenticated USING (user_id = auth.uid());');
     // the preview screen doesn't announce "active now" either
     expect(read("src/components/group-message-thread.tsx")).toContain("useGroupPresence(viewingAsClient || hidePresence ? null : groupId, myPresenceRole)");
-    expect(read("src/components/direct-chat.tsx")).toContain("hidePresence={!active}");
+    expect(read("src/components/direct-chat.tsx")).toContain("hidePresence={!active || !!thread.linkedStaffId}");
   });
 
   it("Delete and Block are silent: only you can see you did it, and their side doesn't change", () => {
