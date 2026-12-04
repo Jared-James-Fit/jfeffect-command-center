@@ -4,7 +4,7 @@ import { appSoundsEnabled, subscribeAppSounds } from "@/lib/app-sounds";
 import { createRecapMusic, type RecapMusic, type WorkoutSoundtrack } from "@/lib/recap-music";
 import type { CommunityPost } from "@/lib/community";
 import { workoutSoundtrack } from "@/lib/workouts/finish-story";
-import { clipIsSilent } from "@/lib/video-silent";
+import { readVideoSilence } from "@/lib/video-silent";
 
 export function crewWorkoutSoundtrack(post: CommunityPost): WorkoutSoundtrack | null {
   if (post.kind === "note" || !(post.completion_id || post.stats || post.film?.length)) return null;
@@ -41,12 +41,9 @@ export function useWorkoutVideoMusic(
     const pause = () => music.current?.setMuted(true);
     const eligible = () => advancing && video.getAttribute("src") === source &&
       !video.paused && !video.seeking && !document.hidden && appSoundsEnabled();
-    let confirmedSilent = false;
     const sync = () => {
       if (!eligible()) return;
-      const probe = clipIsSilent(video);
-      if (probe !== null) confirmedSilent = probe;
-      if (!confirmedSilent) {
+      if (readVideoSilence(video) !== true) {
         pause();
         return;
       }
@@ -56,7 +53,7 @@ export function useWorkoutVideoMusic(
     };
     const resume = () => {
       advancing = true;
-      if (music.current && eligible() && clipIsSilent(video) !== false) {
+      if (music.current && eligible() && readVideoSilence(video) === true) {
         music.current.setMuted(false);
         void music.current.start();
       } else sync();

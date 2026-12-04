@@ -11,7 +11,7 @@
  */
 
 import { holdBackgroundMusic } from "@/lib/music-hold";
-import { clipIsSilent } from "@/lib/video-silent";
+import { clipIsSilent, readVideoSilence } from "@/lib/video-silent";
 
 export type AudioSessionType = "auto" | "playback" | "transient" | "transient-solo" | "ambient" | "play-and-record";
 
@@ -181,15 +181,17 @@ export function installMediaPlaybackSession(doc: Document | undefined = typeof d
   mediaWatchInstalled = true;
   const held = new WeakSet<HTMLMediaElement>();
   const audible = (el: HTMLMediaElement) => !el.paused && !el.ended && !el.muted && el.volume > 0;
+  const silent = (el: HTMLMediaElement) =>
+    el.tagName === "VIDEO" ? readVideoSilence(el as HTMLVideoElement) : clipIsSilent(el);
   const watched = new WeakSet<HTMLMediaElement>();
   const watchNativeAudio = (el: HTMLMediaElement) => {
-    if (watched.has(el) || !audible(el) || el.readyState < 1 || clipIsSilent(el) === true) return;
+    if (watched.has(el) || !audible(el) || el.readyState < 1 || silent(el) === true) return;
     watched.add(el);
     nativeAudio++;
     foreground?.stop();
     const events = [...STOP_EVENTS, "timeupdate"];
     const check = () => {
-      const currentSourceIsPlaying = audible(el) && el.readyState >= 1 && clipIsSilent(el) !== true;
+      const currentSourceIsPlaying = audible(el) && el.readyState >= 1 && silent(el) !== true;
       if (currentSourceIsPlaying && !el.error) return;
       events.forEach((event) => el.removeEventListener(event, check));
       watched.delete(el);
@@ -210,7 +212,7 @@ export function installMediaPlaybackSession(doc: Document | undefined = typeof d
       el.addEventListener("loadedmetadata", () => start({ target: el } as unknown as Event), { once: true });
       return;
     }
-    if (clipIsSilent(el) === true) return;
+    if (silent(el) === true) return;
     held.add(el);
     const release = holdPlaybackSession();
     // On the element itself: a player removed mid-play still fires its pause

@@ -22,7 +22,7 @@ import {
   startRefused,
   unmuteBlocked,
 } from "@/lib/video-pool";
-import { clipIsSilent, type SilentProbe } from "@/lib/video-silent";
+import { readVideoSilence } from "@/lib/video-silent";
 import { VideoScrubber } from "@/components/community/video-scrubber";
 import { ActivitySpinner } from "@/components/activity-spinner";
 import { keepPlaying } from "@/lib/video-keep-playing";
@@ -288,7 +288,7 @@ export function InlineVideo({
     h.appendChild(v);
     setEl(v);
     const readSound = () => {
-      const s = clipIsSilent(v as unknown as SilentProbe);
+      const s = readVideoSilence(v);
       if (s != null) setSilent(s);
     };
     const handlers: [string, () => void][] = [
