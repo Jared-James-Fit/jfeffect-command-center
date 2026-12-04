@@ -2,13 +2,14 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { assertWorkChat, linkedStaffFor } from "./linked-inbox.server";
+import type { MessageAttachment } from "./messages";
 
 export type LinkedWorkChat = {
   client_id: string; name: string; last_at: string | null; preview: string; unread: boolean;
 };
 export type LinkedMessage = {
   id: string; body: string; sender_role: string; created_at: string;
-  is_internal_note: boolean; attachments: number; read_by_client_at: string | null;
+  is_internal_note: boolean; attachments: number; attachmentDetails: MessageAttachment[]; read_by_client_at: string | null;
 };
 
 async function admin() {
@@ -70,11 +71,33 @@ export const readLinkedWorkChat = createServerFn({ method: "GET" })
     if (data.before) q = q.lt("created_at", data.before);
     const { data: rows, error } = await q;
     if (error) throw new Error("Could not load messages");
+    // Only sign files belonging to this already-authorized coaching conversation.
+    // Never accept a storage path directly from the caller or sign another chat’s files.
+    const paths = new Set<string>();
+    const inChat = (path: unknown): path is string => typeof path === "string" && path.startsWith(`${c.id}/`) && !path.split("/").some((part) => part === ".." || part === ".");
+    for (const row of rows ?? []) {
+      for (const a of Array.isArray(row.attachments) ? row.attachments : []) {
+        if (inChat(a?.storage_path)) paths.add(a.storage_path);
+        if (inChat(a?.thumbnail_storage_path)) paths.add(a.thumbnail_storage_path);
+      }
+    }
+    const signed = new Map<string, string>();
+    if (paths.size) {
+      const { data: urls } = await db.storage.from("message-attachments").createSignedUrls([...paths], 900);
+      for (const item of urls ?? []) if (item.path && item.signedUrl) signed.set(item.path, item.signedUrl);
+    }
+    const safeUrl = (value: unknown) => typeof value === "string" && /^https:\/\//i.test(value) ? value : "";
     return {
       name: who?.full_name ?? "Client",
       messages: (rows ?? []).reverse().map((m: any) => ({
         id: m.id, body: m.body ?? "", sender_role: m.sender_role, created_at: m.created_at,
         is_internal_note: !!m.is_internal_note, attachments: Array.isArray(m.attachments) ? m.attachments.length : 0,
+        attachmentDetails: (Array.isArray(m.attachments) ? m.attachments : []).filter((a: any) => a && typeof a === "object").map((a: any) => ({
+          ...a,
+          url: a.storage_path ? (signed.get(a.storage_path) ?? "") : safeUrl(a.url),
+          storage_path: undefined,
+          thumbnail_storage_path: undefined,
+        })),
         read_by_client_at: m.read_by_client_at,
       })),
     };
