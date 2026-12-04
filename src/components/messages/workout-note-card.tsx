@@ -45,13 +45,15 @@ type Live = {
  * and that one takes over ("Updated below"). The coach can open that workout
  * or the client's whole notes log; the athlete sees it went to their coach.
  */
-export function WorkoutNoteCard({ att, messageId, role, clientId, version }: {
+export function WorkoutNoteCard({ att, messageId, role, clientId, version, snapshotOnly = false }: {
   att: WorkoutNoteCardAttachment;
   messageId: string;
   role: "admin" | "client";
   clientId: string;
   /** The message's last update: the card reads the note again when it moves. */
   version?: string | null;
+  /** Delegated inbox: show the sent snapshot, without cross-account queries or actions. */
+  snapshotOnly?: boolean;
 }) {
   const staff = role === "admin";
   const [log, setLog] = useState(false);
@@ -59,9 +61,9 @@ export function WorkoutNoteCard({ att, messageId, role, clientId, version }: {
   const [painOpen, setPainOpen] = useState(false);
   const source = att.source === "exercise" ? "exercise" : "review";
   const sourceId = source === "exercise" ? att.note_id : att.feedback_id;
-  const { data: live } = useQuery({
+  const { data: fetchedLive } = useQuery({
     queryKey: ["workout-note-card", source, sourceId ?? null, version ?? null],
-    enabled: !!sourceId,
+    enabled: !!sourceId && !snapshotOnly,
     staleTime: 30_000,
     // a newer version of the message reads the note again without blanking the card
     placeholderData: (prev) => prev,
@@ -94,6 +96,7 @@ export function WorkoutNoteCard({ att, messageId, role, clientId, version }: {
       };
     },
   });
+  const live = snapshotOnly ? null : fetchedLive;
   // what it said when it was sent, until the live note loads (or if it can't be read)
   const note = live ? live.note : att.note ?? null;
   const pain = live ? live.pain : att.pain ?? null;
@@ -171,7 +174,7 @@ export function WorkoutNoteCard({ att, messageId, role, clientId, version }: {
           <NoteVersions noteId={sourceId} note={live.dates} open={versionsOpen} className="mt-1" />
         )}
       </div>
-      <div className="flex flex-wrap items-center gap-1 border-t border-border/60 px-2 py-1.5">
+      {!snapshotOnly && <div className="flex flex-wrap items-center gap-1 border-t border-border/60 px-2 py-1.5">
         {staff ? (
           <>
             <OpenWorkout clientId={clientId} dayId={att.day_id ?? null} rowId={att.row_id ?? null} />
@@ -198,7 +201,7 @@ export function WorkoutNoteCard({ att, messageId, role, clientId, version }: {
             )}
           </>
         )}
-      </div>
+      </div>}
     </div>
   );
 }
