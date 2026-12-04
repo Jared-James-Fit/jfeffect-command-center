@@ -13,7 +13,7 @@ import { DeletedMessagesStrip, deletionsQueryKey } from "@/components/messages/d
 import { UserAvatar } from "@/components/user-avatar";
 import { LiveAvatar } from "@/components/live-indicator";
 import { Button } from "@/components/ui/button";
-import { AutoGrowTextarea } from "@/components/ui/auto-grow-textarea";
+import { AutoGrowTextarea, focusComposerAtEnd } from "@/components/ui/auto-grow-textarea";
 import { Badge } from "@/components/ui/badge";
 import {
   DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem,
@@ -59,7 +59,7 @@ import { MessengerCheckinRequestCard } from "@/components/messages/messenger-che
 import {
   Paperclip, Send, X, Image as ImageIcon, Camera, File as FileIcon,
   Mic, Trash2, Play, Pause, Square, Loader2, MoreHorizontal, Pencil, Check,
-  CheckCircle2, Circle, CheckSquare, Copy, Eye, ArrowDownToLine,
+  CheckCircle2, Circle, CheckSquare, Copy, Eye, ArrowDownToLine, Reply,
 } from "lucide-react";
 import { SaveMediaButton, useSaveMedia } from "@/components/messages/save-media";
 import { saveItemsOf, saveLabel, warmSave } from "@/lib/save-media";
@@ -116,6 +116,8 @@ export function GroupMessageThread({
 
   // Composer state
   const [body, setBody] = useState("");
+  const [replySource, setReplySource] = useState<GroupMessage | null>(null);
+  const replyComposer = useRef<HTMLTextAreaElement>(null);
   const [attachments, setAttachments] = useState<GroupAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const [sending, setSending] = useState(false);
@@ -487,6 +489,11 @@ export function GroupMessageThread({
     }
   };
 
+  const startReply = (m: GroupMessage) => {
+    if (!canPost || textOnly || m.deleted_at || m.id.startsWith("optimistic-")) return;
+    flushSync(() => { setSheetForId(null); setActionsForId(null); setReplySource(m); });
+    focusComposerAtEnd(replyComposer.current);
+  };
   const startLongPress = (id: string, x: number, y: number) => {
     if (longPressRef.current?.t) clearTimeout(longPressRef.current.t);
     const t = setTimeout(() => {
@@ -655,6 +662,8 @@ export function GroupMessageThread({
     const mediaCount = attachments.length + uploads.drafts.length;
     if (!(await povGuard.confirm(text || `${mediaCount} attachment${mediaCount === 1 ? "" : "s"}`))) return;
     const ready = attachments;
+    const source = replySource;
+    const reference: GroupAttachment[] = source ? [{ type: "link", kind: "message_reply", url: "", source_message_id: source.id }] : [];
     const drafts = uploads.take();
     const draftIds = drafts.map((d) => d.id);
     // Auto-detect plain URLs typed inline
@@ -667,6 +676,7 @@ export function GroupMessageThread({
       }
     }
     setBody("");
+    setReplySource(null);
     setAttachments([]);
     if (draftIds.length) setQueuedUploadIds((prev) => [...prev, ...draftIds]);
     setSending(!draftIds.length);
@@ -677,7 +687,7 @@ export function GroupMessageThread({
         senderId: user.id,
         senderRole: canManage ? "admin" : "member",
         body: text,
-        attachments: [...ready, ...uploaded, ...linkAtts],
+        attachments: [...reference, ...ready, ...uploaded, ...linkAtts],
       });
       // sent: the same tick and tap as the coach chat's
       feedback("send");
@@ -687,6 +697,7 @@ export function GroupMessageThread({
       drafts.forEach((d) => d.abort());
       // Nothing posted: hand the text back so it can be retried.
       if (text) setBody((b) => b || text);
+      if (source) setReplySource((current) => current ?? source);
       if (ready.length) setAttachments((a) => (a.length ? a : ready));
       feedback("error");
       toast.error(e?.message ?? "Failed to send");
@@ -758,6 +769,7 @@ export function GroupMessageThread({
                 </div>
               )}
               <div
+                id={`group-message-${m.id}`}
                 className={cn(
                   "relative flex w-full min-w-0 items-end gap-2 will-change-transform",
                   mine ? "justify-end" : "justify-start",
@@ -912,6 +924,13 @@ export function GroupMessageThread({
                     </div>
                   )}
 
+                  {!isDeleted && m.attachments?.some((a) => a.kind === "message_reply") && (() => {
+                    const id = m.attachments.find((a) => a.kind === "message_reply")?.source_message_id;
+                    const source = messages.find((item) => item.id === id && !item.deleted_at);
+                    return <button type="button" data-no-doubletap className="mb-2 block w-full rounded-lg border-l-2 border-current/40 bg-background/10 px-2 py-1 text-left text-xs" onClick={() => { if (source) document.getElementById(`group-message-${source.id}`)?.scrollIntoView({ block: "center" }); }}>
+                      <span className="block font-semibold opacity-80">Reply</span><span className="line-clamp-2">{source ? source.body || "Attachment" : "Original message unavailable"}</span>
+                    </button>;
+                  })()}
                   {isDeleted ? (
                     <div className="flex items-center gap-1.5 whitespace-pre-wrap break-words">
                       <Trash2 className="h-3 w-3 opacity-70" />
@@ -926,10 +945,10 @@ export function GroupMessageThread({
                     m.body && renderBodyWithMeet(m.body, mine)
                   )}
 
-                  {!isDeleted && !isEditing && m.attachments?.some((a) => a !== replyCard) && (
+                  {!isDeleted && !isEditing && m.attachments?.some((a) => a !== replyCard && a.kind !== "message_reply") && (
                     <div className="mt-2 space-y-2">
                       {m.attachments.map((a, i) => (
-                        a === replyCard ? null : a.kind === "checkin_request" && a.checkin_submission_id && a.checkin_task_type && a.client_id ? (
+                        a === replyCard || a.kind === "message_reply" ? null : a.kind === "checkin_request" && a.checkin_submission_id && a.checkin_task_type && a.client_id ? (
                           <MessengerCheckinRequestCard key={i} submissionId={a.checkin_submission_id} taskType={a.checkin_task_type}
                             clientId={a.client_id} role={authRole === "admin" || authRole === "coach" ? "admin" : "client"} />
                         ) : <AttachmentView key={i} att={a as SharedAttachment} mine={mine} messageId={m.id} />
@@ -1083,6 +1102,7 @@ export function GroupMessageThread({
             editingId && "pointer-events-none opacity-30",
           )}
         >
+          {replySource && <div className="flex items-center gap-2 rounded-lg bg-muted/50 px-3 py-2 text-xs"><Reply className="h-4 w-4 shrink-0 text-primary" /><span className="min-w-0 flex-1 truncate">{replySource.body || "Attachment"}</span><Button size="icon" variant="ghost" className="h-7 w-7" aria-label="Cancel reply" onClick={() => setReplySource(null)}><X className="h-4 w-4" /></Button></div>}
           {attachments.length > 0 && (
             <div className="flex flex-wrap gap-1.5 px-1">
               {attachments.map((a, i) => (
@@ -1259,6 +1279,7 @@ export function GroupMessageThread({
               )}
 
               <AutoGrowTextarea
+                ref={replyComposer}
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
                 onHeightChange={() => {
@@ -1399,6 +1420,7 @@ export function GroupMessageThread({
                   </div>
                 )}
                 <div className="mt-3 grid gap-1">
+                  {canPost && !textOnly && !m.deleted_at && !m.id.startsWith("optimistic-") && <Button type="button" variant="ghost" className="h-12 justify-start text-base" onClick={() => startReply(m)}><Reply className="mr-3 h-5 w-5" /> Reply</Button>}
                   {!m.deleted_at && (
                     <Button
                       type="button" variant="ghost" className="h-12 justify-start text-base"
