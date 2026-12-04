@@ -158,6 +158,7 @@ DECLARE
   assignment public.nf_assignments;
   context jsonb;
   message_id uuid;
+  originally_sent timestamptz;
   form_key constant uuid := 'c0a1e7e0-5a7e-4c0d-9f00-000000000711';
 BEGIN
   SELECT * INTO meet FROM public.competitions WHERE id=_competition AND status='upcoming' FOR UPDATE;
@@ -169,15 +170,19 @@ BEGIN
   IF context->'strategy' IS NULL THEN RAISE EXCEPTION 'Send the gameplan review first.'; END IF;
   IF EXISTS (SELECT 1 FROM public.nf_submissions WHERE form_id=form_key AND client_id=meet.client_id
     AND competition_id=meet.id AND submitted_at IS NOT NULL) THEN RAISE EXCEPTION 'The athlete has already sent their review.'; END IF;
-  IF greatest((context->>'sent_at')::timestamptz,(context->>'review_reminder_at')::timestamptz) > now()-interval '24 hours' THEN
+  SELECT created_at INTO originally_sent FROM public.messages WHERE id::text=context->>'message_id' AND client_id=meet.client_id;
+  IF coalesce(originally_sent,(context->>'sent_at')::timestamptz) > now()-interval '24 hours'
+    OR EXISTS (SELECT 1 FROM public.competition_events WHERE competition_id=meet.id
+      AND action='meet_review_reminder' AND at > now()-interval '24 hours') THEN
     RETURN NULL;
   END IF;
   INSERT INTO public.messages(client_id,sender_id,sender_role,body,message_type,read_by_admin_at,attachments)
   VALUES(meet.client_id,_actor,'admin','A reminder to review your gameplan for ' || meet.name
     || E'.\n\nhttps://jfeffect.com/portal/check-ins/' || form_key || '?competition=' || meet.id,
     'General',now(),'[]'::jsonb) RETURNING id INTO message_id;
-  UPDATE public.nf_assignments SET settings=jsonb_set(settings,ARRAY['prep_competitions',meet.id::text],
-    context || jsonb_build_object('review_reminder_at',now(),'review_reminder_message_id',message_id)) WHERE id=assignment.id;
+  INSERT INTO public.competition_events(competition_id,client_id,actor_id,actor,action,detail)
+    VALUES(meet.id,meet.client_id,_actor,'coach','meet_review_reminder',
+      jsonb_build_object('message_id',message_id,'original_message_id',context->>'message_id'));
   RETURN message_id;
 END;
 $$;
