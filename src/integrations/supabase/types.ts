@@ -1463,7 +1463,7 @@ export type Database = {
           current_period_end: string | null
           date_of_birth: string | null
           dietary_preferences: string[]
-          email: string
+          email: string | null
           email_marketing_opt_in: boolean
           emergency_contact_name: string | null
           emergency_contact_phone: string | null
@@ -1550,7 +1550,7 @@ export type Database = {
           current_period_end?: string | null
           date_of_birth?: string | null
           dietary_preferences?: string[]
-          email: string
+          email?: string | null
           email_marketing_opt_in?: boolean
           emergency_contact_name?: string | null
           emergency_contact_phone?: string | null
@@ -1636,7 +1636,7 @@ export type Database = {
           current_period_end?: string | null
           date_of_birth?: string | null
           dietary_preferences?: string[]
-          email?: string
+          email?: string | null
           email_marketing_opt_in?: boolean
           emergency_contact_name?: string | null
           emergency_contact_phone?: string | null
@@ -9625,6 +9625,7 @@ export type Database = {
           preferred_training_days: string[]
           preferred_training_time: string | null
           preferred_weight_unit: string
+          prepared_member_id: string | null
           profile_picture_needs_update: boolean
           profile_picture_needs_update_at: string | null
           profile_picture_needs_update_reason: string | null
@@ -9822,6 +9823,7 @@ export type Database = {
           preferred_training_days?: string[]
           preferred_training_time?: string | null
           preferred_weight_unit?: string
+          prepared_member_id?: string | null
           profile_picture_needs_update?: boolean
           profile_picture_needs_update_at?: string | null
           profile_picture_needs_update_reason?: string | null
@@ -10018,6 +10020,7 @@ export type Database = {
           preferred_training_days?: string[]
           preferred_training_time?: string | null
           preferred_weight_unit?: string
+          prepared_member_id?: string | null
           profile_picture_needs_update?: boolean
           profile_picture_needs_update_at?: string | null
           profile_picture_needs_update_reason?: string | null
@@ -10073,6 +10076,13 @@ export type Database = {
             columns: ["assigned_check_in_link_id"]
             isOneToOne: false
             referencedRelation: "check_in_links"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "clients_prepared_member_id_fkey"
+            columns: ["prepared_member_id"]
+            isOneToOne: false
+            referencedRelation: "app_members"
             referencedColumns: ["id"]
           },
           {
@@ -10649,7 +10659,7 @@ export type Database = {
           archived_at: string | null
           archived_by: string | null
           created_at: string
-          email: string
+          email: string | null
           first_name: string | null
           full_name: string
           id: string
@@ -10670,7 +10680,7 @@ export type Database = {
           archived_at?: string | null
           archived_by?: string | null
           created_at?: string
-          email: string
+          email?: string | null
           first_name?: string | null
           full_name: string
           id?: string
@@ -10690,7 +10700,7 @@ export type Database = {
           archived_at?: string | null
           archived_by?: string | null
           created_at?: string
-          email?: string
+          email?: string | null
           first_name?: string | null
           full_name?: string
           id?: string
@@ -36031,6 +36041,7 @@ export type Database = {
           first_name: string | null
           id: string
           last_name: string | null
+          onboarding: Json | null
           phone: string | null
           preset: string | null
           redeemed_at: string | null
@@ -36061,6 +36072,7 @@ export type Database = {
           first_name?: string | null
           id?: string
           last_name?: string | null
+          onboarding?: Json | null
           phone?: string | null
           preset?: string | null
           redeemed_at?: string | null
@@ -36090,6 +36102,7 @@ export type Database = {
           first_name?: string | null
           id?: string
           last_name?: string | null
+          onboarding?: Json | null
           phone?: string | null
           preset?: string | null
           redeemed_at?: string | null
@@ -38963,6 +38976,7 @@ export type Database = {
           preferred_training_days: string[]
           preferred_training_time: string | null
           preferred_weight_unit: string
+          prepared_member_id: string | null
           profile_picture_needs_update: boolean
           profile_picture_needs_update_at: string | null
           profile_picture_needs_update_reason: string | null
@@ -39443,6 +39457,7 @@ export type Database = {
         Args: { _client_id: string; _source?: string }
         Returns: boolean
       }
+      account_contact_phone: { Args: { _phone: string }; Returns: string }
       account_deactivations_due: {
         Args: Record<PropertyKey, never>
         Returns: number
@@ -39464,6 +39479,10 @@ export type Database = {
         Returns: Json
       }
       account_onboarding: { Args: { _user?: string }; Returns: Json }
+      activate_prepared_account: {
+        Args: { _id: string; _invite: string; _kind: string; _user: string }
+        Returns: undefined
+      }
       active_coach_id: { Args: Record<PropertyKey, never>; Returns: string }
       admin_access_log: {
         Args: {
@@ -43999,9 +44018,14 @@ export type Database = {
       }
       premium_active: { Args: { _user_id: string }; Returns: boolean }
       prepare_account: {
-        Args: { _email: string; _expected_user?: string; _invitation?: Json }
+        Args: { _actor: string; _fields: Json; _kind: string }
         Returns: Json
       }
+      prepared_account_match: {
+        Args: { _email: string; _id: string; _kind: string; _phone: string }
+        Returns: Json
+      }
+      prepared_account_table: { Args: { _kind: string }; Returns: unknown }
       program_ai_apply: {
         Args: { p_change_ids: string[]; p_edit_id: string; p_plan: Json }
         Returns: Json
@@ -44216,6 +44240,18 @@ export type Database = {
       }
       save_messaging_thread_prefs: {
         Args: { _changes: Json }
+        Returns: undefined
+      }
+      save_prepared_account_contact: {
+        Args: {
+          _email: string
+          _expected: Json
+          _first: string
+          _id: string
+          _kind: string
+          _last: string
+          _phone: string
+        }
         Returns: undefined
       }
       save_progress_bodyweight: {
