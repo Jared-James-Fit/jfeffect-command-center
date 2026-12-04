@@ -105,8 +105,8 @@ export const firstOf = (c: any) =>
 
 const COMP_COLS =
   "id, client_id, prep_id, name, meet_date, meet_end_date, federation, division, weight_class, location, level, objective, status, registration, lifting_start, weigh_in_at, flight, weigh_in_kg, rules, sport, timezone, session_label, equipment_event, flights_in_session, lifters_per_flight, platforms, lot_number, schedule, checklist, athlete_info, athlete_info_at, athlete_info_changes, prep_reminders, internal_test, results, target_total_kg, qualification_total_kg, records_note";
-export const PLAN_COLS =
-  "id, competition_id, client_id, version, source, status, based_on, plan, summary, created_by, created_at, approved_at, approved_by, athlete_confirmed_at, decided_at, decision_note, history_cursor, shared_at, shared_by, briefing_message_id, briefing_snapshot, discussed_at, discussed_by";
+// Read the stored versions on databases that have yet to install the optional briefing fields.
+export const PLAN_COLS = "*";
 
 export type PrepRead = Awaited<ReturnType<typeof loadPrep>>;
 
@@ -140,8 +140,11 @@ export async function loadPrep(
 
   const rows = (versions ?? []) as any[];
   const approved = rows.find((v) => v.status === "approved") ?? null;
-  const { data: shared } = await sb.from("competition_gameplans").select(PLAN_COLS).eq("competition_id", competitionId)
+  const sharedResult = await sb.from("competition_gameplans").select(PLAN_COLS).eq("competition_id", competitionId)
     .not("shared_at", "is", null).order("shared_at", { ascending: false }).order("version", { ascending: false }).limit(1).maybeSingle();
+  const legacyApproval = sharedResult.error?.code === "42703" && sharedResult.error.message?.includes("shared_at");
+  if (sharedResult.error && !legacyApproval) throw new Error(sharedResult.error.message);
+  const shared = legacyApproval && approved ? { ...approved, shared_at: approved.approved_at } : sharedResult.data;
   const briefingDelivery = opts.coach && shared?.briefing_message_id
     ? (await sb.from("messages").select("id,created_at,read_by_client_at").eq("id", shared.briefing_message_id)
       .eq("client_id", comp.client_id).eq("is_internal_note", false).maybeSingle()).data as
@@ -178,13 +181,13 @@ export async function loadPrep(
     console.warn("[competition] final prep couldn't be read", error?.message);
     return null;
   }) : null;
-  const meetReview = opts.coach && !opts.readOnly ? await import("./workspace-forms.server")
-    .then(({ readConfirmation }) => readConfirmation(sb, competitionId, comp.client_id)).then(async review => {
-      if (!review.answer || !review.response?.submitted_at || review.response.competition_review || review.response.status === "reviewed") return null;
-      const { reviewFeedback } = await import("./attempt-confirmation");
-      return { version: review.shared.version, items: reviewFeedback(review.shared, review.answer),
-        note: review.answer.note || (review.answer.discuss ? "Athlete requested a discussion." : null) };
-    }).catch(() => null) : null;
+  const athleteReview = opts.coach && !opts.readOnly ? await import("./workspace-forms.server")
+    .then(({ readMeetReviewToolbar }) => readMeetReviewToolbar(sb, comp, !!client?.user_id, approved?.approved_at ?? null))
+    .catch((error) => {
+      console.warn("[competition] athlete review status couldn't be read", (error as Error)?.message);
+      return { unavailable: { reason: "Couldn’t check the Meet Prep Review status.", recovery: "retry" as const }, review: null };
+    }) : null;
+  const meetReview = athleteReview?.review?.feedback ?? null;
   const engineDraft = draftGameplan({
     intel,
     rules,
@@ -316,6 +319,7 @@ export async function loadPrep(
     approvedPdfId: (approvedPdf?.id ?? null) as string | null,
     finalPrep: finalPrep && { status: finalPrep.status, submissionId: finalPrep.submissionId, responses: finalPrep.responses },
     meetReview,
+    athleteReview,
     competition: { ...comp, rules },
     client: {
       id: client?.id,
@@ -330,6 +334,7 @@ export async function loadPrep(
     changes,
     handling,
     plans: {
+      briefingAvailable: !legacyApproval,
       approved: approved ? { ...approved, plan: readGameplan(approved.plan) } : null,
       shared: shared ? { ...shared, plan: readGameplan(shared.plan) } : null,
       draft: draft ? { ...draft, plan: readGameplan(draft.plan) } : null,

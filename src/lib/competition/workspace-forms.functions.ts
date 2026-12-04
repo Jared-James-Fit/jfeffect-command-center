@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { applyReviewedWarmups, applyAttemptAlternatives, applyAttemptChoices, attemptAlternativesSchema, attemptChoicesSchema, ATTEMPTS,
+import { ATTEMPT_CONFIRMATION_FORM, applyReviewedWarmups, applyAttemptAlternatives, applyAttemptChoices, attemptAlternativesSchema, attemptChoicesSchema, ATTEMPTS,
   confirmationIssue, confirmationSchema, competitionFormContext, isAssignedToCompetition, LIFT_LABEL, missingReviewDetails, reviewFieldSchema, reviewNeedsAttention, REVIEW_FIELDS } from "./attempt-confirmation";
 import { checkGameplan, LIFTS, readGameplan, refreshEstimatedWarmups } from "./gameplan";
 import { readRules } from "./rules";
@@ -14,11 +14,12 @@ type SnapshotQuestion = Omit<NfQuestion, "validation"> & { validation: Record<st
 const uuid = z.string().uuid();
 const meetInput = z.object({ competitionId: uuid });
 const formInput = meetInput.extend({ formId: uuid });
+const selectionInput = z.object({ versionId: uuid.nullable(), workingPlan: z.unknown().optional() });
 
 async function competitionAccess(context: any, competitionId: string, requireStaff = false) {
   const { supabaseAdmin: sb } = await import("@/integrations/supabase/client.server");
   const { data: comp, error } = await sb.from("competitions")
-    .select("id,client_id,status,federation,rules,name,meet_date").eq("id", competitionId).maybeSingle();
+    .select("id,client_id,status,federation,rules,name,meet_date,sport,weight_class").eq("id", competitionId).maybeSingle();
   if (error || !comp) throw new Error("Competition not found");
   const { data: own } = await context.supabase.from("clients").select("id").eq("id", comp.client_id)
     .eq("user_id", context.userId).maybeSingle();
@@ -64,12 +65,32 @@ export const competitionFormSnapshotFn = createServerFn({ method: "POST" }).midd
     };
   });
 
+/** The registered system review uses the same native form sender and versioning as Forms. */
+export const sendMeetReviewFn = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
+  .inputValidator(meetInput.extend({ selection: selectionInput, note: z.string().trim().max(600).optional() }))
+  .handler(async ({ data, context }) => {
+    const { sb, comp } = await competitionAccess(context, data.competitionId, true);
+    const { data: athlete, error } = await sb.from("clients").select("user_id,archived").eq("id", comp.client_id).single();
+    if (error) throw new Error(error.message);
+    if (athlete.archived) throw new Error("Restore the athlete's account before sending a review.");
+    const { meetReviewAvailability, sendCompetitionNativeForm } = await import("./workspace-forms.server");
+    const unavailable = await meetReviewAvailability(sb, comp, !!athlete.user_id);
+    if (unavailable) throw new Error(unavailable.reason);
+    const sent = await sendCompetitionNativeForm(sb, {
+      competitionId: comp.id, clientId: comp.client_id, formId: ATTEMPT_CONFIRMATION_FORM,
+      actor: context.userId, selection: data.selection,
+      meet: { name: comp.name, date: comp.meet_date, weight_class: comp.weight_class },
+      chatNote: data.note || `Please review your preparation and strategy for ${comp.name}.`,
+    });
+    return { sent };
+  });
+
 export const readAttemptConfirmationFn = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
-  .inputValidator(meetInput.extend({ coach: z.boolean().optional(), preview: z.boolean().optional() })).handler(async ({ data, context }) => {
+  .inputValidator(meetInput.extend({ coach: z.boolean().optional(), preview: z.boolean().optional(), selection: selectionInput.optional() })).handler(async ({ data, context }) => {
     const { sb, comp, self } = await competitionAccess(context, data.competitionId, data.coach || data.preview);
     const { readConfirmation, captureAttemptStrategy, reviewIsOpen } = await import("./workspace-forms.server");
     if (data.preview) return { name: comp.name, date: comp.meet_date,
-      shared: await captureAttemptStrategy(sb, comp.id, context.userId, true), response: null, answer: null,
+      shared: await captureAttemptStrategy(sb, comp.id, context.userId, true, data.selection), response: null, answer: null,
       clientId: comp.client_id, canSubmit: false, canComplete: false, canRevise: false, canReview: false,
       rules: readRules(comp.rules, comp.federation), final: null, base: null };
     const confirmation = await readConfirmation(sb, comp.id, comp.client_id);

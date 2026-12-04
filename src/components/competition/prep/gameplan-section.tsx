@@ -6,13 +6,16 @@
  * Approving makes a new version; nothing here overwrites an approved one.
  */
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { ChevronDown, FileDown, History, Pencil, RefreshCw, Share2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { sendMeetReviewFn } from "@/lib/competition/workspace-forms.functions";
+import type { ReviewSelection } from "@/lib/competition/workspace-forms.server";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { gameplanActionFn, saveGameplanPdfFn, shareWithCoachFn, draftCompetitionCuesFn } from "@/lib/competition/handling.functions";
@@ -43,7 +46,9 @@ const STATUS: Record<string, string> = {
 export function GameplanSection({ prep, onChanged, onRefresh, openHistory = false, readOnly = false, previousMeets = [] }: {
   prep: PrepRead; onChanged: () => void | Promise<unknown>; onRefresh: () => Promise<PrepRead | null>; openHistory?: boolean; readOnly?: boolean; previousMeets?: { id: string; name: string }[];
 }) {
-  const { user } = useAuth();
+  const { user, viewOnly } = useAuth();
+  const qc = useQueryClient();
+  const sendReview = useServerFn(sendMeetReviewFn);
   const act = useServerFn(gameplanActionFn);
   const filePlan = useServerFn(saveGameplanPdfFn);
   const share = useServerFn(shareWithCoachFn);
@@ -52,6 +57,9 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
   const [showFinal, setShowFinal] = useState(false);
   const [history, setHistory] = useState(openHistory);
   const [reviewOpen, setReviewOpen] = useState(false);
+  const comparison = useRef<HTMLDetailsElement>(null);
+  const [reviewPreview, setReviewPreview] = useState<ReviewSelection | null>(null);
+  const [reviewNote, setReviewNote] = useState("");
   const [messageOpen, setMessageOpen] = useState(false);
   const [messageIntro, setMessageIntro] = useState("");
   const editVersion = useRef<string | null>(null);
@@ -93,6 +101,41 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
   const clearRecovery = () => {
     if (!recoveryKey) return;
     try { sessionStorage.removeItem(recoveryKey); } catch { /* best effort */ }
+  };
+  const reviewStatus = prep.athleteReview?.review;
+  const unavailable = prep.athleteReview?.unavailable;
+  const briefingAvailable = prep.plans.briefingAvailable !== false;
+  const hasWorking = !!draft || !approved;
+  const canPreviewReview = !readOnly && !viewOnly && hasWorking && (comp.sport ?? "powerlifting") === "powerlifting";
+  const canStartReview = canPreviewReview && !!prep.athleteReview && !unavailable && !reviewStatus;
+  const selection: ReviewSelection = active ? { versionId: active.id } : { versionId: null, workingPlan: plan };
+  const send = useMutation({
+    mutationFn: (snapshot: ReviewSelection) => sendReview({ data: { competitionId: comp.id, selection: snapshot, note: reviewNote.trim() || undefined } }),
+    onSuccess: async (result) => {
+      const { invalidateCompetitionForms } = await import("@/components/forms/attempt-confirmation");
+      setReviewPreview(null);
+      setReviewNote("");
+      invalidateCompetitionForms(qc);
+      void qc.invalidateQueries({ queryKey: ["messages", comp.client_id] });
+      await onChanged();
+      toast.success(result.sent ? "Meet Prep Review sent" : "Meet Prep Review already sent");
+    },
+  });
+  const recoverReview = useMutation({
+    mutationFn: async () => {
+      await onRefresh();
+      send.reset();
+      setReviewPreview(null);
+    },
+    onError: (error) => toast.error(error.message),
+  });
+  const openComparison = () => {
+    setShowFinal(false);
+    const panel = comparison.current;
+    if (!panel) return;
+    panel.open = true;
+    panel.querySelector("summary")?.focus({ preventScroll: true });
+    panel.scrollIntoView({ behavior: "smooth", block: "start" });
   };
   const errors = checkGameplan(plan, rules).filter(p => p.severity === "error");
   const choices = proposal ? gameplanRefreshChoices(proposal.current, proposal.engine) : [];
@@ -139,7 +182,7 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
         if (d.share !== false) setMessageIntro("");
         setFailedDelivery(null);
         setShowFinal(false);
-        toast.success(d.share === false ? "Gameplan approved privately" :
+        toast.success(d.share === false ? briefingAvailable ? "Gameplan approved privately" : "Gameplan finalized" :
           prep.client.hasLogin ? "Meet Day Briefing shared" : "Briefing ready for athlete access");
       } else {
         const words: Record<string, string> = { record_discussion: "Discussion recorded", decline_suggestion: "Final gameplan kept",
@@ -201,7 +244,8 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
         recoveryVersion={() => editVersion.current}
         rules={rules}
         who="coach"
-        canShareWithAthlete={prep.client.hasLogin}
+        canShareWithAthlete={prep.client.hasLogin && briefingAvailable}
+        approvalLabel={!briefingAvailable ? "Finalize strategy" : undefined}
         onDraftCues={()=>draftCues({data:{competitionId:comp.id}})}
         saving={run.isPending}
         onCancel={() => { setEditing(false); void onChanged(); }}
@@ -267,7 +311,19 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
             className="inline-flex min-h-8 items-center text-primary underline-offset-2 hover:underline">View briefing in chat</Link> : null}
         </div> : null}
         {draft && approved ? <Button size="sm" variant="ghost" onClick={() => setShowFinal(!showFinal)}>{showFinal ? "View working strategy" : "View final strategy"}</Button> : null}
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap gap-1.5" data-gameplan-toolbar>
+          {!readOnly && !viewOnly && (hasWorking || reviewStatus?.status === "awaiting" || reviewStatus?.status === "feedback") ? <>
+            {reviewStatus?.status === "feedback" ? <Button size="sm" onClick={openComparison} data-review-athlete-feedback>Review athlete feedback</Button>
+              : reviewStatus?.status === "awaiting" ? reviewStatus.messageId ?
+                <Button size="sm" variant="outline" asChild><Link to="/admin/messages" search={chatSearch(comp.client_id, reviewStatus.messageId) as any}>View review in chat</Link></Button>
+                : <Button size="sm" variant="outline" onClick={openComparison}>View athlete review</Button>
+              : !reviewStatus ? <Button size="sm" variant={canStartReview ? "default" : "outline"}
+                disabled={!canStartReview || run.isPending} loading={send.isPending} onClick={() => send.mutate(selection)} data-send-athlete-review>
+                Send athlete review
+              </Button> : null}
+            {canPreviewReview ? <Button size="sm" variant="ghost" disabled={run.isPending || send.isPending}
+              onClick={() => setReviewPreview(selection)} data-preview-athlete-review>Preview athlete review</Button> : null}
+          </> : null}
           {!readOnly ? <>
           <Button size="sm" variant="outline" onClick={startEditing} disabled={run.isPending} data-edit-plan>
             <Pencil className="h-4 w-4" /> Edit strategy
@@ -308,20 +364,22 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
           ) : null}
           {!readOnly && (draft || !approved) ? (
             <div className="inline-flex">
-              <Button size="sm" loading={run.isPending} disabled={!!errors.length} onClick={() => finalize(prep.client.hasLogin)} data-approve-draft>
-                {prep.client.hasLogin ? shared ? "Approve & share update" : "Approve & share" : "Approve privately"}
+              <Button size="sm" variant={canStartReview || ["awaiting", "feedback"].includes(reviewStatus?.status ?? "") ? "outline" : "default"}
+                loading={run.isPending} disabled={!!errors.length || send.isPending}
+                onClick={() => finalize(prep.client.hasLogin && briefingAvailable)} data-approve-draft>
+                {!briefingAvailable ? "Finalize strategy" : prep.client.hasLogin ? shared ? "Approve & share update" : "Approve & share" : "Approve privately"}
               </Button>
-              <DropdownMenu>
+              {briefingAvailable ? <DropdownMenu>
                 <DropdownMenuTrigger asChild><Button size="sm" variant="ghost" aria-label="Finalization options"><ChevronDown className="h-4 w-4" /></Button></DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                   {prep.client.hasLogin ? <DropdownMenuItem disabled={!!errors.length || run.isPending} onSelect={() => finalize(false)}>Approve privately</DropdownMenuItem> : null}
                   {prep.client.hasLogin ? <DropdownMenuItem onSelect={() => setMessageOpen(true)}>Personalize athlete message</DropdownMenuItem> : null}
                   {viewed?.id && !viewed.discussed_at ? <DropdownMenuItem onSelect={() => run.mutate({ action: "record_discussion", versionId: viewed.id })}>Record outside discussion</DropdownMenuItem> : null}
                 </DropdownMenuContent>
-              </DropdownMenu>
+              </DropdownMenu> : null}
             </div>
           ) : null}
-          {!readOnly && approved && !draft ? <DropdownMenu>
+          {!readOnly && approved && !draft && briefingAvailable ? <DropdownMenu>
             {!approved.shared_at ? <Button size="sm" loading={sharePending} disabled={run.isPending} onClick={() => run.mutate({ action: "share_final", versionId: approved.id, note: messageIntro.trim() || null })}>
               {failedDelivery === approved.id ? "Retry briefing delivery" : !prep.client.hasLogin ? "Prepare briefing for athlete login" : shared ? "Share updated gameplan" : "Share gameplan with athlete"}
             </Button> : null}
@@ -341,7 +399,39 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
             </Button>
           ) : null}
         </div>
+        {!readOnly && hasWorking && (unavailable || send.error) ? <div className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground" data-meet-review-unavailable>
+          <p role="status">{send.error?.message ?? unavailable?.reason}</p>
+          {unavailable?.recovery === "account" ? <Button size="sm" variant="ghost" asChild>
+            <Link to="/admin/clients/$id" params={{ id: comp.client_id }}>Open athlete profile</Link>
+          </Button> : send.error || unavailable?.recovery === "retry" ? <Button size="sm" variant="ghost" loading={recoverReview.isPending}
+            onClick={() => recoverReview.mutate()}>Check again</Button> : null}
+        </div> : null}
+        {!readOnly && reviewStatus && (reviewStatus.status !== "closed" || hasWorking) ? <p className="text-xs text-muted-foreground" role="status">
+          {reviewStatus.status === "closed" ? "Previous athlete review closed" : reviewStatus.status === "awaiting" ? "Awaiting athlete" :
+            reviewStatus.status === "feedback" ? "Athlete feedback to review" : "Athlete reviewed"} · Sent v{reviewStatus.version}
+        </p> : null}
       </section>
+
+      {reviewPreview ? <Dialog open onOpenChange={open => { if (!open && !send.isPending) setReviewPreview(null); }}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Preview athlete review</DialogTitle>
+            <DialogDescription>Try the athlete’s controls. Sending uses the working strategy.</DialogDescription>
+          </DialogHeader>
+          <Suspense fallback={<p className="text-sm text-muted-foreground">Loading athlete review…</p>}>
+            <ReviewComparison competitionId={comp.id} preview selection={reviewPreview} />
+          </Suspense>
+          {canStartReview ? <>
+            <Textarea maxLength={600} aria-label="Message to athlete" placeholder="Optional note to the athlete" value={reviewNote}
+              onChange={event => setReviewNote(event.target.value)} />
+            <Button loading={send.isPending} onClick={() => send.mutate(reviewPreview)}>Send athlete review</Button>
+          </> : <p className="text-sm text-muted-foreground">{unavailable?.reason ?? "The athlete already has a review for this meet."}</p>}
+          {send.error ? <div className="space-y-1 text-sm" role="alert">
+            <p>{send.error.message}</p>
+            <Button size="sm" variant="outline" loading={recoverReview.isPending} onClick={() => recoverReview.mutate()}>Refresh Gameplan</Button>
+          </div> : null}
+        </DialogContent>
+      </Dialog> : null}
 
       {messageOpen ? <div className="space-y-2 text-sm">
         <label className="block font-medium" htmlFor="briefing-message-intro">Optional message to {prep.client.first}</label>
@@ -367,8 +457,9 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
       </details> : null}
 
       <GameplanView plan={viewed?.plan ?? plan} incrementKg={rules.incrementKg} feedback={showFinal ? [] : prep.meetReview?.items} opportunities={opportunities} />
-      {!readOnly && prep.meetReview ? <details className="space-y-2 text-sm" id="meet-review-comparison" onToggle={event => setReviewOpen(event.currentTarget.open)}>
-        <summary className="cursor-pointer font-medium">Review athlete changes · Sent v{prep.meetReview.version}</summary>
+      {!readOnly && (prep.meetReview || reviewStatus?.status === "awaiting" && !reviewStatus.messageId) ? <details
+        ref={comparison} className="space-y-2 scroll-mt-20 text-sm" id="meet-review-comparison" onToggle={event => setReviewOpen(event.currentTarget.open)}>
+        <summary className="cursor-pointer font-medium">{prep.meetReview ? "Review athlete changes" : "Athlete review"} · Sent v{prep.meetReview?.version ?? reviewStatus?.version}</summary>
         {reviewOpen ? <Suspense fallback={<p className="text-muted-foreground">Loading athlete feedback…</p>}>
           <ReviewComparison competitionId={comp.id} coach />
         </Suspense> : null}

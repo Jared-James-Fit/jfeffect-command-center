@@ -15,6 +15,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn, createServerFn: () => ({}) }));
 vi.mock("@/lib/competition/handling.functions", () => ({ createHandlingFn: vi.fn(), handlingLinkFn: vi.fn(), markInviteSentFn: vi.fn(), handlingPaymentFn: vi.fn(), updateHandlingFn: vi.fn(), gameplanActionFn: vi.fn(), saveGameplanPdfFn: vi.fn(), saveScheduleFn: vi.fn(), meetProgressFn: vi.fn(), tickChecklistFn: vi.fn(), reviewChangesFn: vi.fn(), coachSaveInfoFn: vi.fn(), shareWithCoachFn: vi.fn(), handlingOpportunitiesFn: vi.fn(), listHandlingFn: vi.fn(), handlingRecapFn: vi.fn(), getMyMeetFn: vi.fn(), saveMyMeetInfoFn: vi.fn(), acceptMyTermsFn: vi.fn(), confirmMyGameplanFn: vi.fn(), suggestMyGameplanFn: vi.fn(), tickMyChecklistFn: vi.fn(), myHandlingPayUrlFn: vi.fn(), getHandlingInviteFn: vi.fn(), claimHandlingInviteFn: vi.fn(), getCompetitionPrepEvidenceFn: vi.fn(), getCompetitionPrepVideoFn: vi.fn(), draftCompetitionCuesFn: vi.fn(), reviewCompetitionPrepLiftFn: vi.fn(), }));
+vi.mock("@/lib/competition/workspace-forms.functions", () => ({ sendMeetReviewFn: vi.fn() }));
 vi.mock("@/lib/account-onboarding.functions", () => ({
   manageAccountInvitation: vi.fn(), readAccountOnboarding: vi.fn(), saveAccountContact: vi.fn(),
 }));
@@ -82,6 +83,7 @@ const prep = {
   approvedPdfId: null,
   briefingDelivery: null,
   meetReview: null,
+  athleteReview: { unavailable: null, review: null },
   tz: "America/Winnipeg",
   competition: { id: "c1", name: "Provincials", meet_date: "2026-12-05", federation: "CPU", rules: null, location: "Winnipeg" },
   client: { id: "cl1", first: "Ari", name: "Ari Example", hasLogin: true, tier: "self_serve" as const },
@@ -90,7 +92,7 @@ const prep = {
   infoComplete: true,
   changes: [{ key: "bodyweight", text: "Bodyweight 57 kg → 56.4 kg" }],
   handling: { id: "h1", status: "preparing", payment: "link", handler: "Jared", existingCoach: { name: "Shaina Sagar" }, shareWithCoach: "ask", invite: { state: "ok", sentAt: null, openedAt: null, expiresAt: null, name: "Ari", url: null } },
-  plans: { approved: null, shared: null, draft: null, suggestion: null, versions: [], engine: plan },
+  plans: { briefingAvailable: true, approved: null, shared: null, draft: null, suggestion: null, versions: [], engine: plan },
   plan,
   planSource: "cleo",
   problems: [],
@@ -122,7 +124,33 @@ describe("competition preparation screens", () => {
     expect(html).toContain("Working strategy · Unsaved");
     expect(html).toContain("Draft PDF");
     expect(html).toContain("data-approve-draft");
+    expect(html).toContain("Send athlete review");
+    expect(html).toContain("Preview athlete review");
     expect(html).toContain("data-gameplan-attempts");
+  });
+
+  it("exposes the registration blocker while leaving preview and finalization available", () => {
+    const unavailable = { reason: "Meet Prep Review is missing from the database.", recovery: "retry" as const };
+    const state = { ...prep, athleteReview: { unavailable, review: null }, plans: { ...prep.plans, briefingAvailable: false } };
+    const html = wrap(createElement(GameplanSection, { prep: state, onChanged: () => {}, onRefresh: async () => state }));
+    expect(html).toContain("data-meet-review-unavailable");
+    expect(html).toContain(unavailable.reason);
+    expect(html).toContain("Check again");
+    expect(html).toContain("Preview athlete review");
+    expect(html).toContain("Finalize strategy");
+  });
+
+  it("makes reviewing feedback the primary action and puts the note beside the attempt", () => {
+    const feedback = { version: 2, note: null, items: [{ key: "squat.second", label: "Squat second",
+      original: "125 kg", requested: "127.5 kg", note: "This fits the planned jump." }] };
+    const state = { ...prep, meetReview: feedback, athleteReview: { unavailable: null,
+      review: { status: "feedback" as const, version: 2, messageId: "msg", feedback } } };
+    const html = wrap(createElement(GameplanSection, { prep: state, onChanged: () => {}, onRefresh: async () => state }));
+    expect(html).toContain("data-review-athlete-feedback");
+    expect(html).toContain("gameplan-feedback-squat.second");
+    expect(html).toContain("127.5 kg");
+    expect(html).toContain("This fits the planned jump.");
+    expect(html).toContain("data-approve-draft");
   });
 
   it("the timeline labels every time and never presents an estimate as official", () => {
