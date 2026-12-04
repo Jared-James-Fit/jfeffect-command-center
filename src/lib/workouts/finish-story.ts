@@ -2,7 +2,7 @@ import { recapCountCues, recapHighlightCues, recapIntroCues, recapOutroCues, typ
 import type { RecapOpportunity, RecapLeagueActivity, recapRival, recapStanding } from "./recap-league";
 import { pointWindow } from "./recap-league";
 import type { WorkoutSummary } from "@/lib/workout-summary";
-import type { WorkoutPoints } from "@/lib/training-records";
+import type { RecordScope, WorkoutPoints } from "@/lib/training-records";
 import type { CardioTakeawayInput } from "@/lib/workout-takeaways";
 import type { RecapSfx } from "@/lib/recap-music";
 import { formatLeaguePoints } from "@/lib/league-points";
@@ -15,12 +15,24 @@ export type StoryMoment = {
   exceptional: boolean;
 };
 
+export type WorkoutRecordMoment = StoryMoment & {
+  scope: RecordScope;
+  kind: "reps" | "weight" | "volume" | "assisted";
+  unit?: string;
+};
+
+type ComparisonBar = { label: string; value: string; share: number; today: boolean };
+
 export type FinishSlide = {
   id: "opening" | "plan" | "record" | "trend" | "volume" | "cardio" | "league" | "habits" | "standing" | "rival" | "opportunity" | "strength" | "finish";
   label: string;
   title: string;
   value?: string;
   detail?: string;
+  unit?: string;
+  comparison?: ComparisonBar[];
+  sources?: { label: string; points: number }[];
+  payoff?: FinishSlide["id"];
   duration: number;
   cue?: RecapSfx;
 };
@@ -30,8 +42,8 @@ export type FinishStoryInput = {
   title?: string | null;
   athlete?: string | null;
   minutes?: number | null;
-  record?: StoryMoment | null;
-  trend?: { headline: string; sub: string } | null;
+  record?: WorkoutRecordMoment | null;
+  trend?: { headline: string; sub: string; bars?: ComparisonBar[] } | null;
   volumeRecord?: string | null;
   cardio?: CardioTakeawayInput | null;
   points?: WorkoutPoints | null;
@@ -44,6 +56,21 @@ export type FinishStoryInput = {
   strength?: StoryMoment | null;
   recovery?: boolean;
 };
+
+const RECORD_SCOPE = { atpr: "All-time PR", program_pr: "Program PR", block_pr: "Block PR" } as const;
+
+function recordHook(record: WorkoutRecordMoment) {
+  const scope = RECORD_SCOPE[record.scope];
+  if (record.kind === "volume") return `${scope} for workout volume`;
+  if (record.kind === "assisted") return `Less assistance on ${record.title}`;
+  return `${scope} on ${record.title}`;
+}
+
+/** Keep the displayed opener and its payoff together when other reads settle during the first slide. */
+export function keepOpening(slides: FinishSlide[], opening: FinishSlide, originalPayoff?: FinishSlide) {
+  const payoff = originalPayoff ?? slides.find((slide) => slide.id === opening.payoff);
+  return [opening, ...(payoff ? [payoff] : []), ...slides.slice(1).filter((slide) => slide.id !== payoff?.id)];
+}
 
 export function finishSlides({
   summary,
@@ -80,18 +107,20 @@ export function finishSlides({
   const isHabit = ({ kind }: { kind: string }) => ["water_logged", "bodyweight", "weekly_checkin", "community_post"].includes(kind);
   const habitAwards = todayAwards.some(isHabit) ? todayAwards : priorAwards;
   const hasHabits = !offline && leagueActivity?.current && habitAwards.some(isHabit);
-  const hook = offline ? null
-    : rival?.crossed ? { title: "You moved ahead", payoff: "rival" }
-    : strength?.exceptional ? { title: "You made a move in the Hall", payoff: "strength" }
-    : record?.exceptional ? { title: "You set a new personal best", payoff: "record" }
-    : standing?.reachedPodium ? { title: "You’re on the podium", payoff: "standing" }
-    : rival && rival.closed > 0 ? { title: "Your closest rival is within reach", payoff: "rival" }
-    : discovery && !recovery ? { title: "Your training is moving forward", payoff: "trend" }
+  const comparable = !recovery && !volumeRecord ? trend : null;
+  const hook: { title: string; payoff: FinishSlide["id"] } | null = offline ? null
+    : rival?.crossed ? { title: `You moved ahead of ${rival.rival.display_name}`, payoff: "rival" }
+    : strength?.exceptional ? { title: "You climbed the Hall of Strength", payoff: "strength" }
+    : record?.exceptional ? { title: recordHook(record), payoff: "record" }
+    : standing?.reachedPodium ? { title: "You broke into the top three", payoff: "standing" }
+    : rival && rival.closed > 0 ? { title: `You closed the gap on ${rival.rival.display_name}`, payoff: "rival" }
+    : discovery && !recovery ? { title: discovery.title, payoff: "trend" }
+    : record ? { title: recordHook(record), payoff: "record" }
+    : comparable ? { title: comparable.bars?.length ? "More work at the same set count" : "You beat your last matching session", payoff: "trend" }
     : hasHabits ? { title: "Your work outside the gym counted", payoff: "habits" }
     : standing?.podiumGap != null && standing.podiumGap > 0 && standing.podiumGap <= 15
       ? { title: "The podium is within reach", payoff: "standing" }
-    : opportunity ? { title: "You’ve got points within reach", payoff: "opportunity" }
-    : record ? { title: "A new mark for this training cycle", payoff: "record" }
+    : opportunity ? { title: "Your next points are within reach", payoff: "opportunity" }
     : null;
 
   slides.push({
@@ -103,7 +132,8 @@ export function finishSlides({
       : [logged > 0 ? `${logged} sets logged` : "", minutes && minutes > 0 ? `${minutes} min` : ""]
           .filter(Boolean)
           .join(" · ") || undefined,
-    duration: record?.exceptional ? 3400 : 2600,
+    payoff: hook?.payoff,
+    duration: hook ? 3400 : 2600,
     cue: record?.exceptional ? "rise" : undefined,
   });
 
@@ -141,13 +171,14 @@ export function finishSlides({
   }
   if (discovery && !recovery) {
     slides.push({ id: "trend", label: "Training progression", ...discovery, duration: 4500 });
-  } else if (trend && !volumeRecord && !recovery) {
+  } else if (comparable) {
     slides.push({
       id: "trend",
       label: "Same workout, last time",
-      title: "What changed",
-      value: trend.headline,
-      detail: trend.sub,
+      title: comparable.bars?.length ? "Training volume" : "The top set",
+      value: comparable.headline,
+      detail: comparable.sub,
+      comparison: comparable.bars,
       duration: 3900,
     });
   }
@@ -165,9 +196,10 @@ export function finishSlides({
   if (record) {
     slides.push({
       id: "record",
-      label: record.exceptional ? "Personal best" : "Training milestone",
+      label: RECORD_SCOPE[record.scope],
       title: record.title,
       value: record.value,
+      unit: record.unit,
       detail: record.detail,
       duration: record.exceptional ? 5800 : 4100,
       cue: record.exceptional ? "fanfare" : "chime",
@@ -188,9 +220,9 @@ export function finishSlides({
       label: "Performance League",
       title: "Earned this workout",
       value: `+${formatLeaguePoints(workoutPoints)}`,
-      detail: leagueActivity
-        ? workoutAwards.map(({ label, points }) => `${label} +${points}`).join(" · ")
-        : sources.length ? `Earned from ${sources.join(" · ")}` : undefined,
+      unit: "pts",
+      sources: workoutAwards,
+      detail: !leagueActivity && sources.length ? `Earned from ${sources.join(" · ")}` : undefined,
       duration: record?.exceptional ? 4600 : 3500,
       cue: "chime",
     });
@@ -200,7 +232,7 @@ export function finishSlides({
     slides.push({
       id: "habits", label: habitAwards === todayAwards ? "Other points today" : "Since your previous workout",
       title: "Away from the gym", value: `+${formatLeaguePoints(earned.reduce((sum, a) => sum + a.points, 0))}`,
-      detail: earned.map((a) => `${a.label} +${a.points}`).join(" · "), duration: 4100, cue: "chime",
+      unit: "pts", sources: earned, duration: 4100, cue: "chime",
     });
   }
   if (standing) {
@@ -227,12 +259,13 @@ export function finishSlides({
     slides.push({
       id: "opportunity", label: opportunity.conditional ? "Final Week Boost projection" : "Points within reach",
       title: opportunity.title, value: `+${formatLeaguePoints(opportunity.points)}`,
+      unit: "pts",
       detail: opportunity.conditional ? "Projected at month end" : "Available to earn",
       duration: 5000,
     });
   }
   const payoff = hook && slides.findIndex((step) => step.id === hook.payoff);
-  if (typeof payoff === "number" && payoff > 1 && (standing || rival || strength || discovery || opportunity || hasHabits)) {
+  if (typeof payoff === "number" && payoff > 1) {
     slides.splice(1, 0, slides.splice(payoff, 1)[0]);
   }
   slides.push({

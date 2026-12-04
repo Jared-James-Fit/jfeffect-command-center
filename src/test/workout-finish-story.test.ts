@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { computeWorkoutSummary, type SummaryResult } from "@/lib/workout-summary";
 import {
   finishSlides,
+  keepOpening,
   finishStoryGesture,
   workoutStoryCues,
   nearbyLeagueRows,
@@ -76,6 +77,8 @@ describe("workout story selection", () => {
         title: "Squat",
         value: "170 kg × 3",
         detail: "3-rep personal best",
+        scope: "atpr",
+        kind: "reps",
         exceptional: true,
       },
       volumeRecord: "5,240 kg",
@@ -95,15 +98,37 @@ describe("workout story selection", () => {
     });
     expect(slides.map((slide) => slide.id)).toEqual([
       "opening",
+      "record",
       "plan",
       "volume",
       "cardio",
-      "record",
       "league",
       "finish",
     ]);
     expect(slides.filter((slide) => slide.cue === "fanfare")).toHaveLength(1);
     expect(slides.find((slide) => slide.id === "league")?.value).toBe("+21");
+  });
+
+  it("leads a past workout with its exact lift and verified record scope", () => {
+    const summary = computeWorkoutSummary(rows, [done("squat", 1)]);
+    const slides = finishSlides({
+      summary,
+      title: "Secondary Squat + Primary Competition Bench",
+      record: {
+        title: "Competition Bench", value: "315", unit: "lb", detail: "142.9 kg × 3 · Previous best 305 lb",
+        scope: "block_pr", kind: "reps", exceptional: false,
+      },
+    });
+    expect(slides[0]).toMatchObject({ title: "Block PR on Competition Bench", payoff: "record" });
+    expect(slides[1]).toMatchObject({ id: "record", label: "Block PR", value: "315", unit: "lb" });
+  });
+
+  it("keeps the opening payoff when a standings read arrives during the intro", () => {
+    const summary = computeWorkoutSummary(rows, [done("squat", 1)]);
+    const first = finishSlides({ summary, discovery: { title: "Same work, less effort", value: "−2 RPE", detail: "Matched squat sets" } });
+    const newer = finishSlides({ summary, opportunity: { key: "water", title: "Log water", action: "Log", points: 5 } });
+    expect(keepOpening(newer, first[0], first[1]).map((chapter) => chapter.id))
+      .toEqual(["opening", "trend", "opportunity", "finish"]);
   });
 
   it("credits each required exercise once per set and keeps optional work visible", () => {

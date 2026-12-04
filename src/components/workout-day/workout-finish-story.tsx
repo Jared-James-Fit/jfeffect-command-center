@@ -32,6 +32,7 @@ import { useRecapStoryAudio } from "@/lib/use-recap-story-audio";
 import { appAudioForeground, appSoundsEnabled, subscribeAppAudioForeground, subscribeAppSounds, wakeAppAudio } from "@/lib/app-sounds";
 import {
   finishSlides,
+  keepOpening,
   finishStoryGesture,
   workoutStoryCues,
   nearbyLeagueRows,
@@ -59,6 +60,7 @@ import { recordWorkoutRecap } from "@/lib/app-pulse/telemetry";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { compLiftFromName } from "@/lib/analytics/sbd-split";
 import { Link } from "@tanstack/react-router";
+import { WorkoutFinishChapter } from "./workout-finish-chapter";
 import { LeaguePersonalCheckin } from "@/components/portal/league-personal-checkin";
 
 export type { LeagueBefore } from "@/lib/workouts/recap-league";
@@ -89,7 +91,7 @@ type Props = FinishStoryInput & {
 };
 
 const iconButton =
-  "grid size-11 shrink-0 place-items-center rounded-full bg-white/10 text-white hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2";
+  "grid size-11 shrink-0 place-items-center rounded-full text-white/90 hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2";
 const secondaryButton =
   "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-white/10 px-3 text-sm font-semibold hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2";
 
@@ -131,10 +133,10 @@ function QuickView({
 function NearbyRows({ all }: { all: Parameters<typeof recapStanding>[0] }) {
   const { rows } = nearbyLeagueRows(all);
   return (
-    <ol className="mx-auto mt-4 max-w-xs text-left" aria-label="Nearby ranked athletes">
+    <ol className="mx-auto mt-3 max-w-xs text-left" aria-label="Nearby ranked athletes">
       {rows.map((row) => (
         <li key={row.client_id} aria-current={row.is_me ? "true" : undefined}
-          className={`grid grid-cols-[2.5rem_minmax(0,1fr)_auto] gap-2 border-t border-white/10 px-2 py-1.5 text-sm tabular-nums ${row.is_me ? "font-bold text-white" : "text-white/75"}`}>
+          className={`grid grid-cols-[2.5rem_minmax(0,1fr)_auto] gap-2 rounded-md px-2.5 py-1 text-sm tabular-nums ${row.is_me ? "bg-white/12 font-bold text-white" : "text-white/75"}`}>
           <span>{row.rank == null ? "–" : `#${row.rank}`}</span>
           <span className="truncate">{row.is_me ? "You" : row.display_name}</span>
           <span>{formatLeaguePoints(row.total_points)}</span>
@@ -146,17 +148,19 @@ function NearbyRows({ all }: { all: Parameters<typeof recapStanding>[0] }) {
 
 function RivalFaces({ rival }: { rival: NonNullable<ReturnType<typeof recapRival>> }) {
   return (
-    <div className="mx-auto mt-5 grid max-w-xs grid-cols-2 gap-4">
+    <div className="mx-auto mt-4 grid max-w-sm grid-cols-[1fr_auto_1fr] items-center gap-3">
       {[rival.me, rival.rival].map((person) => (
-        <div key={person.client_id} className="min-w-0">
-          <Avatar className="mx-auto size-12">
+        <div key={person.client_id} className={`min-w-0 ${person.is_me ? "col-start-1" : "col-start-3"} row-start-1`}>
+          <Avatar className={`mx-auto size-[clamp(3rem,13vw,4.5rem)] ${person.is_me ? "ring-2 ring-[var(--jf-scene-accent)] ring-offset-2 ring-offset-[#1c2a3b]" : ""}`}>
             <AvatarPhoto src={person.avatar_url} alt="" />
             <AvatarFallback className="bg-white/15 text-white">{person.display_name.slice(0, 1)}</AvatarFallback>
           </Avatar>
           <div className="mt-2 truncate text-sm font-bold">{person.is_me ? "You" : person.display_name}</div>
-          <div className="text-xs tabular-nums text-white/80">#{person.rank} · {formatLeaguePoints(person.total_points)} pts</div>
+          <div className="mt-1 text-lg font-black tabular-nums">{formatLeaguePoints(person.total_points)} <span className="text-xs text-white/75">pts</span></div>
+          <div className="text-xs tabular-nums text-white/70">#{person.rank}</div>
         </div>
       ))}
+      <span aria-hidden="true" className="col-start-2 row-start-1 text-xs font-bold tracking-wider text-white/60">VS</span>
     </div>
   );
 }
@@ -229,15 +233,25 @@ export function WorkoutFinishStory({
   const snapshot = useMemo(() => ({ slides: candidates, rows: currentRows, rival, strength, opportunity: opportunities[0] }),
     [candidates, currentRows, rival, strength, opportunities]);
   const [sequence, setSequence] = useState<typeof snapshot | null>(null);
-  const [opening, setOpening] = useState<(typeof candidates)[number] | null>(null);
+  const [opening, setOpening] = useState<{
+    slide: (typeof candidates)[number];
+    payoff?: (typeof candidates)[number];
+    rival: typeof rival;
+  } | null>(null);
   const latest = useRef(snapshot);
   useLayoutEffect(() => { latest.current = snapshot; }, [snapshot]);
   useEffect(() => {
-    const timer = window.setTimeout(() => setOpening(latest.current.slides[0]), 400);
+    const timer = window.setTimeout(() => {
+      const [slide, ...chapters] = latest.current.slides;
+      setOpening({ slide, payoff: chapters.find((chapter) => chapter.id === slide.payoff), rival: latest.current.rival });
+    }, 400);
     return () => window.clearTimeout(timer);
   }, []);
   const selected = sequence ?? snapshot;
-  const slides = selected.slides;
+  const selectedRival = opening?.slide.payoff === "rival" ? opening.rival : selected.rival;
+  const slides = useMemo(() => !sequence && opening
+    ? keepOpening(selected.slides, opening.slide, opening.payoff) : selected.slides,
+    [selected.slides, sequence, opening]);
   const [index, setIndex] = useState(0);
   const [replay, setReplay] = useState(0);
   const [prefs, setPrefs] = useState(() => readFinishStoryPreferences(viewer));
@@ -263,9 +277,8 @@ export function WorkoutFinishStory({
   const [leaving, setLeaving] = useState(false);
   const exitTimer = useRef<number | null>(null);
   const closing = useRef(false);
-  const slide = index === 0 && opening ? opening : slides[index];
+  const slide = slides[index];
   const last = slide.id === "finish";
-  const exceptional = slides.some((step) => step.cue === "fanfare");
   const still = prefs.still || systemStill;
   const paused = held || userPaused || !!sheet || hidden || leaving || !!sharing;
   const playbackKey = `${slide.id}:${replay}`;
@@ -286,16 +299,16 @@ export function WorkoutFinishStory({
   const go = useCallback(
     (offset: number) => {
       if (closing.current) return;
-      setSequence((current) => current ?? { ...snapshot, slides: [opening ?? snapshot.slides[0], ...snapshot.slides.slice(1)] });
+      setSequence((current) => current ?? { ...snapshot, slides });
       setIndex((current) => Math.max(0, Math.min(current + offset, slides.length - 1)));
     },
-    [opening, snapshot, slides.length],
+    [snapshot, slides],
   );
   const restart = () => {
     if (soundsOn && !prefs.muted) wakeAppAudio();
     stopAudio();
     recordWorkoutRecap("replay");
-    setOpening(snapshot.slides[0]);
+    setOpening(null);
     setSequence(snapshot);
     setIndex(0);
     setReplay((n) => n + 1);
@@ -466,10 +479,31 @@ export function WorkoutFinishStory({
     const back = event.clientX - box.left < box.width / 2;
     if (back || !last) go(back ? -1 : 1);
   };
-  const warm = slide.id === "record" || slide.id === "volume" || slide.id === "strength";
-  const cool = ["league", "cardio", "standing", "rival", "habits", "opportunity"].includes(slide.id);
-  const animation = still ? "" : "jf-rc-rise";
-  const tone = warm ? "from-[#3b271d]" : cool ? "from-[#172c3e]" : "from-[#341b28]";
+  const opportunityEarned = slide.id === "opportunity" && selected.opportunity && confirmed.includes(selected.opportunity.key);
+  let stageAction: ReactNode;
+  switch (slide.id) {
+    case "standing":
+    case "rival":
+      stageAction = <button type="button" className={secondaryButton} onClick={openRankings}>Rankings <ChevronRight size={15} /></button>;
+      break;
+    case "strength":
+      stageAction = <button type="button" className={secondaryButton} onClick={() => setSheet("strength")}>Hall of Strength <ChevronRight size={15} /></button>;
+      break;
+    case "opportunity":
+      stageAction = <>
+        {activeOpportunity && <button type="button" className="min-h-11 rounded-xl bg-white px-4 text-sm font-bold text-[#131318] focus-visible:outline-2 focus-visible:outline-offset-2" onClick={() => openOpportunity(activeOpportunity)}>{activeOpportunity.action}</button>}
+        {opportunities.length > 1 && <button type="button" className={secondaryButton} onClick={() => setSheet("opportunities")}>More</button>}
+      </>;
+      break;
+    case "league":
+    case "habits":
+    case "finish":
+      if (league) stageAction = <button type="button" className={secondaryButton} onClick={() => setSheet("league")}>View League <ChevronRight size={15} /></button>;
+      break;
+    case "plan":
+      if (onAskCleo) stageAction = <button type="button" className={secondaryButton} onClick={onAskCleo}>Ask Cleo</button>;
+      break;
+  }
 
   return (
     <Dialog.Root
@@ -482,10 +516,11 @@ export function WorkoutFinishStory({
         <Dialog.Overlay className="fixed inset-0 z-[95] bg-black" style={{ opacity: 1 - dragProgress * 0.85, transition: dragging ? "none" : "opacity 190ms ease" }} />
         <Dialog.Content
           data-workout-finish-story
+          data-chapter={slide.id}
           onPointerUpCapture={() => retryAudio()}
           onKeyDownCapture={() => retryAudio()}
           aria-describedby={undefined}
-          className={`fixed inset-0 z-[96] flex flex-col overflow-hidden bg-gradient-to-b ${tone} via-[#15141c] to-[#0d0d12] text-white outline-none selection:bg-white/20`}
+          className="jf-workout-story fixed inset-0 z-[96] flex flex-col overflow-hidden text-white outline-none selection:bg-white/20"
           style={{
             transform: dragY > 0 ? `translate3d(0, ${dragY}px, 0) scale(${1 - dragProgress * 0.08})` : undefined,
             borderRadius: dragY > 0 ? Math.min(28, dragY / 4) : undefined,
@@ -530,13 +565,13 @@ export function WorkoutFinishStory({
                 </div>
               ))}
             </div>
-            <div className="mt-3 flex items-center justify-between gap-2">
+            <div className="mt-2 flex items-center justify-between gap-2">
               <img
                 src="/logo.png"
                 alt="JF Effect"
                 width="36"
                 height="36"
-                className="size-9 object-contain"
+                className="size-7 object-contain opacity-90"
               />
               <div className="flex gap-1.5">
                 {!still && !last && (
@@ -593,54 +628,31 @@ export function WorkoutFinishStory({
             className={`relative flex min-h-0 flex-1 select-none justify-center overflow-y-auto overscroll-contain px-6 py-4 sm:px-12 ${scrollable || still ? "touch-pan-y" : "touch-none"}`}
             onContextMenu={(event) => event.preventDefault()}
           >
-            <div
+            <WorkoutFinishChapter
               key={playbackKey}
-              className="m-auto w-full max-w-lg text-center"
-              aria-live="polite"
-              aria-atomic="true"
-              style={{ "--recap-play": paused ? "paused" : "running" } as React.CSSProperties}
+              slide={opportunityEarned ? { ...slide, detail: "Confirmed in your League points" } : slide}
+              revealAt={revealAt}
+              paused={paused}
+              still={still}
+              actions={stageAction}
             >
-              <p
-                className={`${animation} text-xs font-bold uppercase tracking-[.22em] ${warm ? "text-amber-200" : cool ? "text-sky-200" : "text-rose-200"}`}
-                style={{ animationPlayState: "var(--recap-play)" }}
-              >
-                {slide.label}
-              </p>
-              <h2
-                className={`${animation} mt-4 break-words text-[clamp(1.75rem,7.5vw,3.65rem)] font-black leading-[1.05] tracking-tight`}
-                style={{ animationDelay: slide.id === "opening" ? "400ms" : "85ms", animationPlayState: "var(--recap-play)" }}
-              >
-                {slide.title}
-              </h2>
-              {slide.value && (
-                <p
-                  className={`${exceptional && warm && !still ? "jf-rc-pop" : animation} mt-3 break-words text-[clamp(2rem,11vw,5.25rem)] font-black leading-none tracking-tight tabular-nums`}
-                  style={{ animationDelay: `${revealAt}ms`, animationPlayState: "var(--recap-play)" }}
-                >
-                  {slide.value}
-                </p>
-              )}
-              {slide.detail && (
-                <p
-                  className={`${animation} mx-auto mt-4 max-w-sm break-words text-sm leading-relaxed text-white/80 sm:text-base`}
-                  style={{ animationDelay: `${revealAt + 100}ms`, animationPlayState: "var(--recap-play)" }}
-                >
-                  {slide.id === "opportunity" && selected.opportunity && confirmed.includes(selected.opportunity.key)
-                  ? "Confirmed in your League points" : slide.detail}
-                </p>
-              )}
               {slide.id === "standing" && <NearbyRows all={withoutBlocked(selected.rows, blocked.data)} />}
-              {slide.id === "rival" && selected.rival && !blocked.data?.includes(selected.rival.rival.client_id) && <RivalFaces rival={selected.rival} />}
+              {slide.id === "rival" && selectedRival && !blocked.data?.includes(selectedRival.rival.client_id) && <RivalFaces rival={selectedRival} />}
               {slide.id === "opportunity" && activeOpportunity && (
-                <p className="mx-auto mt-2 max-w-xs text-xs leading-relaxed text-white/75">
+                <p className="mt-2 max-w-xs text-xs leading-relaxed text-white/75">
                   {opportunityImpact(selected.rows, selected.rows.find((row) => row.is_me), activeOpportunity)}
                 </p>
               )}
-            </div>
+            </WorkoutFinishChapter>
           </div>
 
-          <footer className="mx-auto w-full max-w-xl touch-none space-y-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6">
-            <div className="flex items-center justify-center gap-2">
+          <footer className="mx-auto w-full max-w-xl touch-none px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
+            {onLogCardio && last && (
+              <button type="button" className="mb-1 min-h-11 px-3 text-sm font-semibold text-white/90 hover:text-white" onClick={onLogCardio}>
+                Log cardio
+              </button>
+            )}
+            <div className="flex items-center gap-1 border-t border-white/15 pt-1">
               <button
                 type="button"
                 className={`${iconButton} disabled:invisible`}
@@ -650,73 +662,26 @@ export function WorkoutFinishStory({
               >
                 <ArrowLeft size={18} />
               </button>
-              {league && (slide.id === "league" || last) && (
-                <button
-                  type="button"
-                  className={secondaryButton}
-                  onClick={() => setSheet("league")}
-                >
-                  View League
-                </button>
-              )}
-              {(slide.id === "standing" || slide.id === "rival") && (
-                <button type="button" className={secondaryButton} onClick={openRankings}>Rankings</button>
-              )}
-              {slide.id === "strength" && (
-                <button type="button" className={secondaryButton} onClick={() => setSheet("strength")}>Hall of Strength</button>
-              )}
-              {slide.id === "opportunity" && activeOpportunity && (
-                <button type="button" className={secondaryButton} onClick={() => openOpportunity(activeOpportunity)}>{activeOpportunity.action}</button>
-              )}
-              {slide.id === "opportunity" && !activeOpportunity && selected.opportunity && confirmed.includes(selected.opportunity.key) && (
-                <p role="status" className="text-sm font-semibold text-emerald-200">Points earned</p>
-              )}
-              {slide.id === "opportunity" && opportunities.length > 1 && (
-                <button type="button" className={secondaryButton} onClick={() => setSheet("opportunities")}>More</button>
-              )}
-              {slide.id === "plan" && onAskCleo && (
-                <button type="button" className={secondaryButton} onClick={onAskCleo}>
-                  Ask Cleo
-                </button>
-              )}
-              {last ? (
-                <button type="button" className={secondaryButton} onClick={restart}>
-                  <RotateCcw size={16} />
-                  Replay
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className={iconButton}
-                  onClick={() => {
-                    retryAudio();
-                    go(1);
-                  }}
-                  aria-label="Next slide"
-                >
-                  <ArrowRight size={18} />
-                </button>
-              )}
-            </div>
-            <div className="grid grid-cols-[1fr_auto] gap-2">
               <button
                 type="button"
-                className="flex min-h-12 items-center justify-center gap-1 rounded-xl bg-white px-3 text-sm font-bold text-[#131318] focus-visible:outline-2 focus-visible:outline-offset-2"
+                className={`min-h-11 min-w-0 flex-1 rounded-xl px-2 text-center text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 sm:text-sm ${last ? "bg-white font-bold text-[#131318]" : "text-white/80 hover:text-white"}`}
                 onClick={() => { exit(); onDetails(); }}
               >
                 {last ? "Workout details" : "Skip to details"}
-                <ChevronRight size={16} />
               </button>
-              <button type="button" className={secondaryButton} onClick={onShare}>
-                <Share2 size={16} />
-                Share
+              {last ? (
+                <button type="button" className={iconButton} onClick={restart} aria-label="Replay">
+                  <RotateCcw size={18} />
+                </button>
+              ) : (
+                <button type="button" className={iconButton} onClick={() => { retryAudio(); go(1); }} aria-label="Next slide">
+                  <ArrowRight size={18} />
+                </button>
+              )}
+              <button type="button" className={iconButton} onClick={onShare} aria-label="Share workout">
+                <Share2 size={18} />
               </button>
             </div>
-            {onLogCardio && (
-              <button type="button" className={`${secondaryButton} w-full`} onClick={onLogCardio}>
-                Log cardio
-              </button>
-            )}
           </footer>
 
           {sheet === "league" && (
@@ -737,7 +702,7 @@ export function WorkoutFinishStory({
                 <p className="pb-3 text-sm">Earned this workout · +{formatLeaguePoints(points.league.total)} pts</p>
               )}
               {myRow && <p className="py-3 text-sm font-semibold">This month · {formatLeaguePoints(myRow.total_points)} pts</p>}
-              {live && <button type="button" className={secondaryButton} onClick={openRankings}>Open Rankings</button>}
+              {league && !offline && <button type="button" className={secondaryButton} onClick={openRankings}>Current Rankings</button>}
             </QuickView>
           )}
           {sheet === "rankings" && (
