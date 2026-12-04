@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   AUTO_PICTURE_KINDS,
   KIND_PICTURE,
@@ -11,10 +11,42 @@ import {
   postPicturePrompt,
   scenePicturePrompt,
 } from "@/lib/post-pictures";
-import { gatewayImage, libraryDaysInOrder } from "@/lib/post-pictures.server";
+import { gatewayImage, generatePictureWithRefs, libraryDaysInOrder } from "@/lib/post-pictures.server";
 import { SPIRIT_SCENE_KEYS } from "@/components/community/spirit-scenes";
 
+vi.mock("@/lib/ai/ai-health.server", () => ({
+  pausedReason: vi.fn(async () => null),
+  recordAiCall: vi.fn(async () => {}),
+  usageOf: vi.fn(),
+}));
+
 const read = (p: string) => readFileSync(p, "utf8");
+
+it("uses the OpenAI catalog and falls back from refused reference edits to generation", async () => {
+  const png = new Uint8Array(32);
+  png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 4, 0, 0, 0, 6, 0]);
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ data: [{ id: "gpt-image-2.5-test" }, { id: "gpt-5.1" }] }))
+    .mockResolvedValueOnce(Response.json({ error: { message: "Unsupported image input" } }, { status: 400 }))
+    .mockResolvedValueOnce(Response.json({ data: [{ b64_json: Buffer.from(png).toString("base64") }] }));
+  vi.stubGlobal("fetch", fetch);
+  vi.stubEnv("OPENAI_API_KEY", "test");
+  vi.stubEnv("OPENAI_IMAGE_MODEL", "gpt-image-unlisted");
+  try {
+    const made = await generatePictureWithRefs("anime", [{ bytes: png, mime: "image/png" }], "anime with reference");
+    expect(made.ok && made.picture.provider).toBe("openai:gpt-image-2.5-test");
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "https://api.openai.com/v1/models",
+      "https://api.openai.com/v1/images/edits",
+      "https://api.openai.com/v1/images/generations",
+    ]);
+    expect(fetch.mock.calls[1][1].body.get("prompt")).toBe("anime with reference");
+    expect(JSON.parse(fetch.mock.calls[2][1].body)).toMatchObject({ prompt: "anime", model: "gpt-image-2.5-test" });
+  } finally {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  }
+});
 
 describe("Saturday's scene as a real picture", () => {
   it("has a picture for every scene, asked for with no words in it", () => {

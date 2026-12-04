@@ -218,7 +218,7 @@ export const DAILY_TOPICS = {
   size_then_strength: { pillar: "hypertrophy", name: "Build, then express", idea: "a block focused on muscle before a strength block, and why bigger muscles give strength room to grow", picture: "a lifter doing a high-rep hack squat or leg press set in an off-season block" },
   stable_exercises: { pillar: "hypertrophy", name: "Stable exercises for growth", idea: "machines, cables and supported variations for growth work, so the muscle is the limit, not balance", picture: "a lifter on a stable machine (hack squat, chest press or cable row) doing slow, controlled reps" },
   attempt_selection: { pillar: "comp_prep", name: "Attempt selection", idea: "an opener you'd make on a bad day, a second that builds the total, a third that's earned in training", picture: "a powerlifter and coach talking through attempts beside the warm-up platform at a meet" },
-  commands: { pillar: "comp_prep", name: "Train with commands", idea: "practising squat, press and rack commands and the pause so meet day feels normal", picture: "a lifter holding a paused bench press on the chest while a coach, playing the judge, gives the command in training" },
+  commands: { pillar: "comp_prep", name: "Train with commands", idea: "practising squat, press and rack commands and the pause so meet day feels normal", picture: "a side view of a lifter holding a barbell motionless in contact with the lower chest, feet flat, thumbs wrapped and wrists above elbows, as the head referee calls Press; the lifter keeps the head, shoulders and glutes on the pad and the spotters keep their hands off the bar" },
   peaking: { pillar: "comp_prep", name: "Peaking", idea: "less fatigue, more specificity, heavy singles; the strength is built before the last weeks, the peak lets it show", picture: "a lifter taking a heavy single in competition gear in the last weeks before a meet, a coach watching" },
   weight_class: { pillar: "comp_prep", name: "Weight class", idea: "choosing a class you can make without a big cut, since a hard cut usually costs more than it gives", picture: "a powerlifter eating a planned meal after the meet weigh-in, kit bag and attempt notes beside them" },
   meet_day: { pillar: "comp_prep", name: "Meet day", idea: "warm-up timing, food and staying calm between attempts", picture: "a meet warm-up room: lifters warming up, a coach timing attempts on a clipboard" },
@@ -440,14 +440,7 @@ export function houseRendering(r: string | null | undefined): DailyRendering {
   return (HOUSE_RENDERINGS as string[]).includes(r ?? "") ? (r as DailyRendering) : "anime";
 }
 
-/**
- * Nov 25 2026 (athletic_v3): JF Effect's visual identity is premium athletic,
- * in the spirit of the best training brands, not one drawing style. Most
- * pictures are campaign photography of real training or a precise technical
- * illustration of the point; anime is one rare treatment among several
- * (DAILY_RENDERINGS, pickChoices), so the profile reads as a training brand,
- * never an anime feed.
- */
+/** The same drawn sports-anime identity across every Athlete Insight. */
 export const FILM_LOOK =
   "JF Effect's house style: a cinematic 2D sports anime frame, like a still from a beautifully animated powerlifting series. Crisp, clean line art, clean cel shading with soft shading, always drawn and never photorealistic. Bright, neutral daylight or clean even gym light, a neutral white balance, open shadows, no colour grade. One small touch of JF Effect red somewhere in the frame. People are adults (20s to 60s) with natural adult lifter proportions and their own faces, never childlike; equipment and technique drawn accurately (one straight bar, the same calibrated plates on both sides with collars, the lift's real grip, stance and bar position). Made for a phone screen: one clear subject that reads at a glance, an uncluttered background, generous clean space.";
 export const DAILY_RENDERINGS: Record<DailyRendering, { name: string; look: string; use: string }> = {
@@ -462,12 +455,12 @@ export const DAILY_RENDERINGS: Record<DailyRendering, { name: string; look: stri
     use: "a technical breakdown: bar path, positions, a cue, a comparison, how something works",
   },
   anime: {
-    name: "Anime key art (rare)",
+    name: "Anime key art",
     look: "Drawn as crisp anime key art: clean cel shading, expressive but grounded faces, a well-animated sports series on a bright day.",
-    use: "now and then for a character moment, never two posts running",
+    use: "competition, training, technical breakdowns and character moments",
   },
   soft_anime: {
-    name: "Soft anime (rare)",
+    name: "Soft anime",
     look: "Drawn in the airy, softly painted daylight look of a slice-of-life anime: light, fresh colour, gentle painted gradients in the background, the people still in clean line art.",
     use: "recovery, sleep, food, patience, a calm or reflective post",
   },
@@ -2117,7 +2110,7 @@ export const REVIEW_PROMPT = `You review one Athlete Insight for a powerlifting 
 
 Answer with JSON only:
 {
- "medium": "what the picture actually is: anime (a hand-drawn 2D Japanese anime frame: line art and cel shading), illustration (another clean drawn 2D style: a flat graphic or editorial illustration, manga ink with screen tones), painting (painterly, watercolour, oil, a generic digital painting), photo (a photograph, or photorealistic enough to pass as one), 3d_render (CGI, Pixar-like, video-game, plastic skin) or other",
+ "medium": "what the picture actually is: anime (a hand-drawn 2D Japanese sports anime frame with clean lines and cel shading, including unmistakable sports manga with ink and screen tones), illustration (another drawn 2D style: a generic cartoon, flat graphic or editorial illustration), painting (painterly, watercolour, oil, a generic digital painting), photo (a photograph, or photorealistic enough to pass as one), 3d_render (CGI, Pixar-like, video-game, plastic skin) or other",
  "maturity": "mature (adults in a grounded sports story) or childish (chibi, cutesy, moe, a kids' cartoon, giant eyes, comedic faces, anyone who looks under 20 or has a child's proportions (a head too big for the body, a small childlike build, from any angle, the back included), school uniforms, fanservice)",
  "description": "two sentences: what the picture shows and how it's drawn",
  "colour": "bright (well exposed and clear: a neutral white balance where whites read white, open shadows with detail, true colour), dark (underexposed or moody: large areas of deep shadow or black, a dim room, a spotlight in darkness), tinted (an orange, amber, golden, sepia, yellow or other single colour cast over the whole frame) or flat (washed-out, muddy, grey, lifeless)",
@@ -2289,7 +2282,7 @@ const IMAGE_SCORES = new Set<keyof Review["scores"]>(["aesthetic", "storytelling
  * bodies; then every score at its bar. Says which side failed, so only that
  * side is made again.
  */
-export function reviewVerdict(r: Review, typography: string, scene = "", o: { rendering?: string | null } = {}): { pass: boolean; image: string[]; caption: string[] } {
+export function reviewVerdict(r: Review, typography: string, scene = ""): { pass: boolean; image: string[]; caption: string[] } {
   const image: string[] = [];
   const caption: string[] = [];
   const want = letters(typography);
@@ -2304,12 +2297,8 @@ export function reviewVerdict(r: Review, typography: string, scene = "", o: { re
     .filter((w) => w && !planned.has(w) && !/^(\d+|am|pm|kg|kgs|lb|lbs)$/.test(w));
   if (want && !seen.includes(want)) image.push(`the words in the picture read "${r.text_seen || "nothing"}", not "${typography}"`);
   else if (stray.length) image.push(`${want ? "extra words" : "words that shouldn't be there"} in the picture: "${r.text_seen}"`);
-  // the house style: an anime frame, or a clean drawn illustration when that treatment was asked for; never a photo, a render or a painting
-  // the treatment asked for: a photograph is a photograph, a drawing a drawing; an older concept with no treatment is anime
-  // Dec 4 2026: never a photograph whatever the stored concept says; manga colour may read as a drawn illustration
-  const asked = "anime";
-  const drawnOk = r.medium === "anime" || (houseRendering(o.rendering) === "manga_colour" && r.medium === "illustration");
-  if (!drawnOk) image.push(`it reads as ${(r.medium || "something else").replace(/_/g, " ")}, not ${asked === "anime" ? "an anime frame" : asked}`);
+  if (r.medium !== "anime")
+    image.push(`it reads as ${(r.medium || "something else").replace(/_/g, " ")}, not an anime frame`);
   // serious and adult, never chibi, cutesy, teenage or fanservice
   if (r.maturity !== "mature") image.push(`it reads as ${r.maturity || "unclear"}, not a mature sports story`);
   // bright, true colour and clean linework, never dark, orange, muddy or smeared

@@ -16,10 +16,12 @@ export const Route = createFileRoute("/api/public/hooks/daily-visuals-tick")({
         const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
         const { runDailyVisualTest, runDailyVisualsTick } = await import("@/lib/daily-visuals.server");
         // { test: { theme, style? } } makes a test post for the coach's card, never a day or a post
-        const body = (await request.json().catch(() => null)) as { test?: any } | null;
+        const body = (await request.json().catch(() => null)) as { test?: any; dailyVisualId?: string } | null;
         try {
           if (body?.test?.theme) return Response.json(await runDailyVisualTest(supabaseAdmin as any, body.test));
-          return Response.json(await runDailyVisualsTick(supabaseAdmin as any));
+          if (body?.dailyVisualId !== undefined && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(body.dailyVisualId))
+            return Response.json({ error: "Invalid daily visual ID" }, { status: 400 });
+          return Response.json(await runDailyVisualsTick(supabaseAdmin as any, Date.now(), body?.dailyVisualId));
         } catch (e: any) {
           return Response.json({ error: String(e?.message ?? e) }, { status: 500 });
         }

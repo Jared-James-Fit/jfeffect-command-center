@@ -48,48 +48,89 @@ function picture(bytes: Uint8Array, provider: string): Made {
   return { ok: true, picture: { bytes, ...size, provider } };
 }
 
-/** OpenAI's image models, newest first: one this key can't use is skipped for the next. */
-const OPENAI_IMAGE_MODELS = ["gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst"];
+const OPENAI_API = "https://api.openai.com/v1";
+const OPENAI_IMAGE_MODELS = ["gpt-image-2", "gpt-image-1.5", "gpt-image-1", "gpt-image-1-mini"];
 
-function openAIImageModels(): string[] {
-  // Honour a configured model first, but don't let a retired or inaccessible
-  // model pin the image worker to a permanent failure.
+async function openAIImageModels(key: string): Promise<string[]> {
   const configured = process.env.OPENAI_IMAGE_MODEL?.trim();
-  return [...new Set([...(configured && configured !== "gpt-image-1" ? [configured] : []), ...OPENAI_IMAGE_MODELS])];
+  const preferred = [...new Set([...(configured ? [configured] : []), ...OPENAI_IMAGE_MODELS])];
+  try {
+    const res = await fetch(`${OPENAI_API}/models`, {
+      headers: { Authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (res.ok) {
+      const { data } = await res.json() as { data?: { id: string }[] };
+      const listed = (data ?? []).map((model) => model.id);
+      const imageModels = listed.filter((model) => /^gpt-image-\d+(?:\.\d+)?(?:-[a-z0-9-]+)?$/.test(model));
+      // Prefer stable models in the key's catalog, then try its newest image models.
+      const available = preferred.filter((model) => listed.includes(model));
+      const candidates = [...new Set([...available, ...imageModels.sort((a, b) => b.localeCompare(a, "en", { numeric: true }))])];
+      if (candidates.length) return candidates.slice(0, 6);
+    }
+  } catch {
+    // The list may be unavailable or scoped out while image generation still works.
+  }
+  return preferred;
 }
 
-async function viaOpenAI(key: string, prompt: string, tag = "post_picture"): Promise<Made> {
-  const models = openAIImageModels();
+async function viaOpenAI(key: string, prompt: string, tag = "post_picture", references?: { images: RefImage[]; prompt: string }): Promise<Made> {
   const { pausedReason, recordAiCall, usageOf } = await import("@/lib/ai/ai-health.server");
   const held = await pausedReason("openai");
   if (held) return { ok: false, reason: held };
+  const deadline = Date.now() + 165_000;
+  const models = await openAIImageModels(key);
+  const options = { size: "1024x1536", quality: "high", output_format: "jpeg", output_compression: 88, n: 1 };
   let last = "OpenAI didn't answer";
-  for (const model of models) {
-    const t0 = Date.now();
-    const res = await fetch("https://api.openai.com/v1/images/generations", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model, prompt, size: "1024x1536", quality: "high", output_format: "jpeg", output_compression: 88, n: 1 }),
-      signal: AbortSignal.timeout(170_000),
-    });
-    if (!res.ok) {
-      let msg = `OpenAI said no (${res.status})`;
-      try {
-        const j = await res.json();
-        if (j?.error?.message) msg = `OpenAI: ${String(j.error.message).slice(0, 160)}`;
-      } catch {
-        // keep the status
+
+  for (const refs of references ? [references, undefined] : [undefined]) {
+    for (const model of models) {
+      const t0 = Date.now();
+      if (deadline <= t0) return { ok: false, reason: "OpenAI image request timed out" };
+
+      const headers: Record<string, string> = { Authorization: `Bearer ${key}` };
+      let body: FormData | string;
+      if (refs) {
+        const form = new FormData();
+        for (const [name, value] of Object.entries({ ...options, model, prompt: refs.prompt })) form.append(name, String(value));
+        refs.images.forEach((r, i) => {
+          const ext = r.mime === "image/png" ? "png" : r.mime === "image/webp" ? "webp" : "jpg";
+          form.append("image[]", new Blob([r.bytes as BlobPart], { type: r.mime }), `reference-${i + 1}.${ext}`);
+        });
+        body = form;
+      } else {
+        headers["Content-Type"] = "application/json";
+        body = JSON.stringify({ ...options, model, prompt });
       }
-      last = msg;
-      await recordAiCall({ model: `openai:${model}`, task: tag, ok: false, error: `${res.status} ${msg}`, ms: Date.now() - t0 });
-      // a model this key doesn't have is worth trying the next; anything else isn't
-      if (res.status === 404 || (res.status === 400 && /model/i.test(msg)) || (res.status === 403 && /model|verif/i.test(msg))) continue;
-      return { ok: false, reason: msg };
+
+      const provider = `openai:${model}`;
+      const res = await fetch(`${OPENAI_API}/images/${refs ? "edits" : "generations"}`, {
+        method: "POST",
+        headers,
+        body,
+        signal: AbortSignal.timeout(deadline - t0),
+      });
+      const j = await res.json().catch(() => null);
+      if (!res.ok) {
+        const message = String(j?.error?.message ?? "").slice(0, 180);
+        const code = String(j?.error?.code ?? "");
+        last = `OpenAI ${model} (${res.status})${message ? `: ${message}` : ""}`;
+        await recordAiCall({ model: provider, task: tag, ok: false, error: last, ms: Date.now() - t0 });
+        const modelUnavailable = code === "model_not_found" || res.status === 404 ||
+          ([400, 403].includes(res.status) && /model|verif/i.test(message));
+        const referenceUnsupported = refs && res.status === 400 && /(?:image|input).*(?:unsupported|invalid|format|size)|(?:unsupported|invalid).*(?:image|input)/i.test(message);
+        if (modelUnavailable || referenceUnsupported) continue;
+        return { ok: false, reason: last };
+      }
+
+      const b64 = j?.data?.[0]?.b64_json;
+      const made = typeof b64 === "string" && /^[A-Za-z0-9+/]+={0,2}$/.test(b64) && b64.length % 4 !== 1
+        ? picture(fromBase64(b64), refs ? `${provider}+ref` : provider)
+        : { ok: false as const, reason: `${provider} didn't send a picture back` };
+      await recordAiCall({ model: provider, task: tag, ok: made.ok, usage: usageOf(j), error: made.ok ? undefined : made.reason, ms: Date.now() - t0 });
+      if (made.ok) return made;
+      last = made.reason;
     }
-    const j = await res.json();
-    await recordAiCall({ model: `openai:${model}`, task: tag, ok: true, usage: usageOf(j), ms: Date.now() - t0 });
-    const b64: string | undefined = j?.data?.[0]?.b64_json;
-    return b64 ? picture(fromBase64(b64), `openai:${model}`) : { ok: false, reason: "OpenAI didn't send a picture back" };
   }
   return { ok: false, reason: last };
 }
@@ -141,8 +182,7 @@ async function viaGateway(key: string, prompt: string): Promise<Made> {
 
 /**
  * One picture from the best image model the app has a key for. `use.lovable:
- * false` keeps it on OpenAI (the daily pictures, unless the coach allows
- * Lovable AI).
+ * false` keeps it on OpenAI.
  */
 export async function generatePicture(prompt: string, use: { lovable?: boolean; tag?: string } = {}): Promise<Made> {
   const openai = process.env.OPENAI_API_KEY;
@@ -170,56 +210,11 @@ export async function generatePicture(prompt: string, use: { lovable?: boolean; 
 
 export type RefImage = { bytes: Uint8Array; mime: string };
 
-/**
- * A picture drawn to match style references: OpenAI's image edits endpoint
- * with the references as its input images (gpt-image models take several).
- * Only OpenAI; the caller falls back to the prompt alone when it fails.
- */
-export async function generatePictureWithRefs(prompt: string, refs: RefImage[], tag = "daily_visual"): Promise<Made> {
+/** Try the coach's style reference first and keep the plain prompt available for OpenAI generation. */
+export async function generatePictureWithRefs(prompt: string, refs: RefImage[], referencePrompt: string, tag = "daily_visual"): Promise<Made> {
   const key = process.env.OPENAI_API_KEY;
   if (!key) return { ok: false, reason: "No OpenAI key (OPENAI_API_KEY) is set up." };
-  if (!refs.length) return { ok: false, reason: "No style reference" };
-  const models = openAIImageModels();
-  const { pausedReason, recordAiCall, usageOf } = await import("@/lib/ai/ai-health.server");
-  const held = await pausedReason("openai");
-  if (held) return { ok: false, reason: held };
-  let last = "OpenAI didn't answer";
-  for (const model of models) {
-    const t0 = Date.now();
-    const form = new FormData();
-    form.append("model", model);
-    form.append("prompt", prompt);
-    refs.forEach((r, i) => form.append("image[]", new Blob([r.bytes as BlobPart], { type: r.mime }), `reference-${i + 1}.${r.mime === "image/png" ? "png" : r.mime === "image/webp" ? "webp" : "jpg"}`));
-    form.append("size", "1024x1536");
-    form.append("quality", "high");
-    form.append("output_format", "jpeg");
-    form.append("output_compression", "88");
-    form.append("n", "1");
-    const res = await fetch("https://api.openai.com/v1/images/edits", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}` },
-      body: form,
-      signal: AbortSignal.timeout(170_000),
-    });
-    if (!res.ok) {
-      let msg = `OpenAI said no (${res.status})`;
-      try {
-        const j = await res.json();
-        if (j?.error?.message) msg = `OpenAI: ${String(j.error.message).slice(0, 160)}`;
-      } catch {
-        // keep the status
-      }
-      last = msg;
-      await recordAiCall({ model: `openai:${model}`, task: tag, ok: false, error: `${res.status} ${msg}`, ms: Date.now() - t0 });
-      if (res.status === 404 || (res.status === 400 && /model/i.test(msg)) || (res.status === 403 && /model|verif/i.test(msg))) continue;
-      return { ok: false, reason: msg };
-    }
-    const j = await res.json();
-    await recordAiCall({ model: `openai:${model}`, task: tag, ok: true, usage: usageOf(j), ms: Date.now() - t0 });
-    const b64: string | undefined = j?.data?.[0]?.b64_json;
-    return b64 ? picture(fromBase64(b64), `openai:${model}+ref`) : { ok: false, reason: "OpenAI didn't send a picture back" };
-  }
-  return { ok: false, reason: last };
+  return viaOpenAI(key, prompt, tag, refs.length ? { images: refs, prompt: referencePrompt } : undefined);
 }
 
 /** Saves a picture to the post photos bucket under its owner (so it edits like any photo of theirs). */

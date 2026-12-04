@@ -39,6 +39,7 @@ import {
   DAILY_THEME_KEYS,
   FILM_AVOID,
   FILM_LOOK,
+  STYLE_REFERENCE,
   DAILY_LIGHTS,
   DAILY_SETTINGS,
   DAILY_RENDERINGS,
@@ -794,13 +795,7 @@ describe("the review: concrete checks before any score", () => {
     expect(parseReview('{"medium": "anime", "maturity": "Mature, adult", "scores": {}}')?.maturity).toBe("mature");
     expect(parseReview('{"medium": "anime", "scores": {}}')?.maturity).toBe("mature");
     expect(REVIEW_PROMPT).toContain("childish (chibi, cutesy, moe, a kids' cartoon, giant eyes, comedic faces, anyone who looks under 20");
-    // a clean drawn illustration passes only when that treatment was asked for
-    expect(reviewVerdict(review({ medium: "illustration" }), "", "", { rendering: "graphic" }).pass).toBe(false);
-    expect(reviewVerdict(review({ medium: "photo" }), "", "", { rendering: "photo" }).pass).toBe(false);
-    expect(reviewVerdict(review(), "", "", { rendering: "photo" }).pass).toBe(true);
-    expect(reviewVerdict(review({ medium: "illustration" }), "", "", { rendering: "manga_colour" }).pass).toBe(true);
-    expect(reviewVerdict(review({ medium: "illustration" }), "", "", { rendering: "soft_anime" }).pass).toBe(false);
-    expect(reviewVerdict(review({ medium: "painting" }), "", "", { rendering: "graphic" }).image[0]).toBe("it reads as painting, not an anime frame");
+    expect(reviewVerdict(review({ medium: "painting" }), "").image[0]).toBe("it reads as painting, not an anime frame");
     expect(parseReview('{"medium": "flat graphic illustration", "scores": {}}')?.medium).toBe("illustration");
     expect(parseReview('{"medium": "manga ink", "scores": {}}')?.medium).toBe("illustration");
     // only a bright frame with a neutral white balance passes: dark, an orange cast, muddy all fail, and so does messy linework
@@ -912,13 +907,10 @@ describe("it learns what the crew likes, and never repeats itself", () => {
   });
 });
 
-describe("the maker: OpenAI, never Lovable AI unless the coach allows it", () => {
-  it("uses OpenAI when there's a key, Lovable only when allowed, and otherwise says why", () => {
-    expect((makerFor(false, { OPENAI_API_KEY: "k", LOVABLE_API_KEY: "l" }) as any).provider).toBe("openai");
-    expect(makerFor(false, { LOVABLE_API_KEY: "l" })).toEqual({ blocked: "No OpenAI key (OPENAI_API_KEY) is set up, and Lovable AI is off for daily pictures." });
-    expect((makerFor(true, { LOVABLE_API_KEY: "l" }) as any).provider).toBe("lovable");
-    expect(server).toContain('picture: (p, refs) => (refs?.length ? generatePictureWithRefs(p, refs, "daily_visual") : generatePicture(p, { lovable: false, tag: "daily_visual" })),');
-    expect(sql).toContain("ADD COLUMN IF NOT EXISTS daily_visuals_lovable boolean NOT NULL DEFAULT false;");
+describe("the Athlete Insights worker", () => {
+  it("uses the OpenAI key and blocks when only a Lovable key is configured", () => {
+    expect(makerFor({ OPENAI_API_KEY: "k", LOVABLE_API_KEY: "l" })).toMatchObject({ provider: "openai" });
+    expect(makerFor({ LOVABLE_API_KEY: "l" })).toEqual({ blocked: "No OpenAI key (OPENAI_API_KEY) is set up for Athlete Insights." });
   });
 
   it("does the days not out yet first, soonest first, then the ones already out, latest first", () => {
@@ -973,7 +965,7 @@ describe("nothing is lost, and a post that's out changes in place", () => {
     expect(sql).toContain("regen_reason = CASE WHEN ai_line IS NULL AND coach_line IS NULL AND picture IS NULL THEN 'new' ELSE 'rebuild' END,");
     expect(server).toContain("error: (kept ? `Kept what was there: ${reason}` : `Couldn't make it: ${reason}`).slice(0, 500),");
     // a remake is built on the side and never shown until it passes
-    expect(server).toContain('const { error } = await admin.rpc("community_daily_visual_apply", { _id: r.id, _patch: JSON.parse(JSON.stringify(patch)) });');
+    expect(server).toContain('await admin.rpc("community_daily_visual_apply", { _id: r.id, _patch: JSON.parse(JSON.stringify(patch)) });');
   });
 
   it("with no AI set up the job checks once an hour, and the hook and the coach's card are wired in", () => {
@@ -1077,11 +1069,12 @@ describe("the bright look: one house style, bright and true, real people, never 
     expect(server).toContain("setting: concept.setting ?? null,");
   });
 
-  it("a picture is made from the words alone: the house style written out in full, no reference frame to copy people or gyms from", () => {
-    expect(server).toContain("const made = await maker.picture(picturePrompt(concept, { faith: r.faith, fix: c.fix }));");
-    expect(server).not.toContain("seedStyleRefs(");
-    expect(server).not.toContain("styleReference(");
-    expect(readFileSync("src/components/community/daily-pictures-card.tsx", "utf8")).not.toContain("community_daily_visuals_set_ref");
+  it("uses the coach's existing anime reference and keeps the house style in the prompt", () => {
+    expect(server).toContain("settings.daily_visuals_refs?.anime");
+    const concept = { style: "medium_candid", visual: "a coach and athlete at a bench", typography: "", message: "pause with control" };
+    expect(picturePrompt(concept, { reference: true })).toContain(STYLE_REFERENCE);
+    expect(picturePrompt(concept)).toContain(FILM_LOOK);
+    expect(picturePrompt(concept)).not.toContain(STYLE_REFERENCE);
   });
 
   it("published posts move to the new look only when the coach approves it; upcoming ones get it, captions kept", () => {
