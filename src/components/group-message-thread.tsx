@@ -1,6 +1,10 @@
+import { uploadLiftFileToStorage } from "@/lib/lift-video-storage-upload";
+import { useChatOutbox } from "@/hooks/use-chat-outbox";
+import { chatDeliveryError } from "@/lib/chat-delivery";
+import { FailedMessageActions } from "@/components/messages/failed-message-actions";
 import { useServerFn } from "@tanstack/react-start";
 import { notifyNewGroupMessage } from "@/lib/push/events.functions";
-import { changeLinkedDirect, getLinkedDirect } from "@/lib/linked-direct.functions";
+import { changeLinkedDirect, getLinkedDirect, signLinkedDirectUpload } from "@/lib/linked-direct.functions";
 import { guardNativeHold } from "@/lib/hold-guard";
 import { ErrorState, OfflineState, ThreadSkeleton } from "@/components/loading";
 import { queryView } from "@/lib/loading/load-state";
@@ -49,7 +53,7 @@ import {
 } from "@/components/chat-shared";
 import { VoiceRecordingBar } from "@/components/voice/voice-recorder";
 import { micErrorMessage } from "@/lib/voice/voice-meter";
-import { useDraftUploads, releaseDraft } from "@/hooks/use-draft-uploads";
+import { useDraftUploads, releaseDraft, type DraftUpload } from "@/hooks/use-draft-uploads";
 import { useViewingAsClient } from "@/lib/client-impersonation";
 import { usePovSendGuard } from "@/components/pov/pov-send-guard";
 import { useResyncOnResume, onRealtimeRejoin } from "@/hooks/use-resync-on-resume";
@@ -125,8 +129,6 @@ export function GroupMessageThread({
   const [replySource, setReplySource] = useState<GroupMessage | null>(null);
   const replyComposer = useRef<HTMLTextAreaElement>(null);
   const [attachments, setAttachments] = useState<GroupAttachment[]>([]);
-  const [uploading, setUploading] = useState(false);
-  const [sending, setSending] = useState(false);
   // Picked media uploads in the background; Send clears the composer right
   // away and the message posts once its uploads land.
   const uploads = useDraftUploads<GroupAttachment>();
@@ -144,7 +146,7 @@ export function GroupMessageThread({
     onClip: (f) => void onPickFiles([f]),
     onLibrary: () => photoInputRef.current?.click(),
   });
-  const [queuedUploadIds, setQueuedUploadIds] = useState<string[]>([]);
+  const outbox = useChatOutbox<GroupMessage>([user?.id, "group", groupId, linkedStaffId]);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
@@ -156,7 +158,7 @@ export function GroupMessageThread({
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const [previewPlaying, setPreviewPlaying] = useState(false);
   useUnsavedWarning(
-    body.trim().length > 0 || sending || uploading || uploads.drafts.length > 0 || queuedUploadIds.length > 0,
+    body.trim().length > 0 || uploads.drafts.length > 0 || outbox.entries.some((entry) => entry.status === "sending"),
     { warnOnUnload: false },
   );
 
@@ -195,9 +197,22 @@ export function GroupMessageThread({
 
   const readLinkedDirect = useServerFn(getLinkedDirect);
   const changeDirect = useServerFn(changeLinkedDirect);
-  const refreshLinked = () => {
-    void qc.invalidateQueries({ queryKey: ["messages-linked-direct-history", user?.id, groupId] });
+  const signDirectUpload = useServerFn(signLinkedDirectUpload);
+  const upload = (file: File, onProgress?: (pct: number) => void, signal?: AbortSignal) => {
+    if (!linkedStaffId || !user) return uploadGroupFile(groupId, file, onProgress, signal, videoContext);
+    return uploadChatAttachment(`group/${groupId}`, file, onProgress, signal, videoContext, {
+      userId: user.id, groupId,
+      uploader: async (input) => {
+        if (!input.path) throw new Error("Missing attachment path");
+        const uploadSignature = await signDirectUpload({ data: { groupId, path: input.path } });
+        return uploadLiftFileToStorage({ ...input, uploadSignature });
+      },
+    }) as Promise<GroupAttachment>;
+  };
+
+  const refreshLinked = async () => {
     void qc.invalidateQueries({ queryKey: ["messages-linked-direct", user?.id] });
+    await qc.invalidateQueries({ queryKey: ["messages-linked-direct-history", user?.id, groupId] });
   };
   const removeGroupMessage = async (messageId: string) => {
     if (!linkedStaffId) return deleteGroupMessageForEveryone(messageId);
@@ -666,8 +681,8 @@ export function GroupMessageThread({
     if (!list.length) return;
     uploads.add(
       list,
-      (file, onProgress, signal) => uploadGroupFile(groupId, file, onProgress, signal, videoContext),
-      (d, e: any) => toast.error(`${d.name}: ${e?.message ?? "upload failed"}`),
+      upload,
+      (_draft, error) => toast.error(chatDeliveryError("upload", error)),
     );
   };
 
@@ -689,102 +704,89 @@ export function GroupMessageThread({
     setPreviewPlaying(false);
   };
 
+  const queueSend = (text: string, ready: GroupAttachment[], drafts: DraftUpload<GroupAttachment>[], source?: GroupMessage | null) => {
+    if (!user) return Promise.resolve(false);
+    const id = crypto.randomUUID();
+    const senderRole = canManage ? "admin" : "member";
+    const reference: GroupAttachment[] = source && !source.deleted_at
+      ? [{ type: "link", kind: "message_reply", url: "", source_message_id: source.id }] : [];
+    const message: GroupMessage = {
+      id, group_id: groupId, sender_id: displayUserId ?? user.id, sender_role: senderRole,
+      body: text, attachments: [...ready, ...drafts.map((draft) => ({
+        type: draft.kind, name: draft.name, url: draft.previewUrl ?? "", size: draft.file.size,
+      }))], created_at: new Date().toISOString(), edited_at: null, deleted_at: null,
+    };
+    return outbox.enqueue({
+      id, message, uploadIds: drafts.map((draft) => draft.id), progress: uploads.store,
+      dispose: () => window.setTimeout(() => drafts.forEach(releaseDraft), 5000),
+      run: async (atStage) => {
+        const uploaded = await Promise.all(drafts.map((draft) => draft.retry()));
+        await atStage("send");
+        if (linkedStaffId) {
+          const messageId = await changeDirect({ data: { groupId, change: {
+            action: "send", id, body: text, replyTo: source?.id, attachments: [...ready, ...uploaded],
+          } } });
+          if (messageId) void notifyNewGroupMessage({ data: { messageId } }).catch(() => {});
+          await refreshLinked();
+        } else {
+          const sent = await sendGroupMessage({
+            id, groupId, senderId: user.id, senderRole, body: text, attachments: [...reference, ...ready, ...uploaded],
+          });
+          qc.setQueryData<GroupMessage[]>(["group-messages", groupId], (prev) => {
+            const list = prev ?? [];
+            return list.some((row) => row.id === sent.id) ? list : [...list, sent];
+          });
+          void qc.invalidateQueries({ queryKey: ["chat-groups"] });
+        }
+        feedback("send");
+      },
+    });
+  };
+
+  const composerSending = useRef(false);
+  const confirmSend = async (summary: string) => {
+    if (composerSending.current) return false;
+    composerSending.current = true;
+    const allowed = await povGuard.confirm(summary).catch(() => false);
+    if (!allowed) composerSending.current = false;
+    return allowed;
+  };
+  const releaseComposer = () => {
+    window.requestAnimationFrame(() => { composerSending.current = false; });
+  };
+
   const sendPreview = async () => {
-    if (!preview || !user) return;
-    if (!(await povGuard.confirm("Voice message"))) return;
-    setUploading(true);
-    try {
-      const ext = preview.blob.type.includes("mp4") ? "m4a" : "webm";
-      const file = new File([preview.blob], `voice-${Date.now()}.${ext}`, { type: preview.blob.type });
-      const att = await uploadGroupFile(groupId, file);
-      att.type = "audio";
-      att.duration = preview.duration;
-      att.peaks = preview.peaks;
-      await sendGroupMessage({
-        groupId,
-        senderId: user.id,
-        senderRole: canManage ? "admin" : "member",
-        body: "",
-        attachments: [att],
-      });
-      URL.revokeObjectURL(preview.url);
-      setPreview(null);
-      setPreviewPlaying(false);
-      qc.invalidateQueries({ queryKey: ["group-messages", groupId] });
-    } catch (e: any) {
-      toast.error(e?.message ?? "Failed to send voice message");
-    } finally {
-      setUploading(false);
-    }
+    if (!preview || !user || !(await confirmSend("Voice message"))) return;
+    const take = preview;
+    const ext = take.blob.type.includes("mp4") ? "m4a" : "webm";
+    const file = new File([take.blob], `voice-${Date.now()}.${ext}`, { type: take.blob.type });
+    const draft = uploads.create(file, async (file, onProgress, signal) => ({
+      ...await upload(file, onProgress, signal), type: "audio", duration: take.duration, peaks: take.peaks,
+    }));
+    discardPreview();
+    releaseComposer();
+    await queueSend("", [], [draft]);
   };
 
   const doSend = async () => {
-    if (!user) return;
+    if (!user || !canPost) return;
     const text = body.trim();
-    if (linkedStaffId) {
-      if (!text || sending) return;
-      setSending(true);
-      try {
-        const messageId = await changeDirect({ data: { groupId, change: { action: "send", body: text, replyTo: replySource?.id } } });
-        if (messageId) void notifyNewGroupMessage({ data: { messageId } }).catch(() => {});
-        setBody("");
-        setReplySource(null);
-        feedback("send");
-        refreshLinked();
-      } catch (error) {
-        toast.error(error instanceof Error ? error.message : "Could not send the message");
-      } finally { setSending(false); }
-      return;
-    }
     if (!text && attachments.length === 0 && uploads.drafts.length === 0) return;
-    // View-as-client: ask first. Declining leaves the composer exactly as it was.
     const mediaCount = attachments.length + uploads.drafts.length;
-    if (!(await povGuard.confirm(text || `${mediaCount} attachment${mediaCount === 1 ? "" : "s"}`))) return;
-    const ready = attachments;
-    const source = replySource;
-    const reference: GroupAttachment[] = source && !source.deleted_at ? [{ type: "link", kind: "message_reply", url: "", source_message_id: source.id }] : [];
+    if (!(await confirmSend(text || `${mediaCount} attachment${mediaCount === 1 ? "" : "s"}`))) return;
+    const ready = [...attachments];
+    const source = replySource && !replySource.deleted_at ? replySource : null;
     const drafts = uploads.take();
-    const draftIds = drafts.map((d) => d.id);
-    // Auto-detect plain URLs typed inline
-    const linkAtts: GroupAttachment[] = [];
-    const matches = text.match(LINK_RE);
-    if (matches) {
-      for (const u of matches.slice(0, 3)) {
-        if (ready.some((a) => a.url === u)) continue;
-        linkAtts.push({ type: "link", url: u });
+    if (!textOnly) {
+      for (const url of (text.match(LINK_RE) ?? []).slice(0, 3)) {
+        if (!ready.some((a) => a.url === url)) ready.push({ type: "link", url });
       }
     }
     setBody("");
     setReplySource(null);
     setAttachments([]);
-    if (draftIds.length) setQueuedUploadIds((prev) => [...prev, ...draftIds]);
-    setSending(!draftIds.length);
-    try {
-      const uploaded = draftIds.length ? await Promise.all(drafts.map((d) => d.done)) : [];
-      await sendGroupMessage({
-        groupId,
-        senderId: user.id,
-        senderRole: canManage ? "admin" : "member",
-        body: text,
-        attachments: [...reference, ...ready, ...uploaded, ...linkAtts],
-      });
-      // sent: the same tick and tap as the coach chat's
-      feedback("send");
-      qc.invalidateQueries({ queryKey: ["group-messages", groupId] });
-      qc.invalidateQueries({ queryKey: ["chat-groups"] });
-    } catch (e: any) {
-      drafts.forEach((d) => d.abort());
-      // Nothing posted: hand the text back so it can be retried.
-      if (text) setBody((b) => b || text);
-      if (source) setReplySource((current) => current ?? source);
-      if (ready.length) setAttachments((a) => (a.length ? a : ready));
-      feedback("error");
-      toast.error(e?.message ?? "Failed to send");
-    } finally {
-      drafts.forEach(releaseDraft);
-      if (draftIds.length) setQueuedUploadIds((prev) => prev.filter((id) => !draftIds.includes(id)));
-      else setSending(false);
-    }
+    releaseComposer();
+    await queueSend(text, ready, drafts, source);
   };
 
   /* ---------------- Render ---------------- */
@@ -1162,7 +1164,7 @@ export function GroupMessageThread({
               </div>
               {!selectionMode && !isDeleted && (m.id === latestMessageId || m.id === lastOwnMessageId) && (
                 <GroupSeenByRow
-                  state={seenStateFor(m, members, user?.id)}
+                  state={seenStateFor(m, members, displayUserId)}
                   profileById={profileById}
                   align={mine ? "end" : "start"}
                   onOpen={() => setSeenForId(m.id)}
@@ -1171,6 +1173,26 @@ export function GroupMessageThread({
             </Fragment>
           );
         })}
+        {(!linkedStaffId || linkedSnapshot) && outbox.entries
+          .filter((entry) => !messages.some((message) => message.id === entry.id))
+          .map((entry) => (
+            <div key={entry.id} className="flex justify-end">
+              <div className="max-w-[85%]">
+                <div className="space-y-1 whitespace-pre-wrap break-words rounded-2xl bg-primary px-3 py-2 text-sm text-primary-foreground">
+                  {entry.message.body && <div>{entry.message.body}</div>}
+                  {entry.message.attachments.map((attachment, index) => (
+                    <AttachmentView key={index} att={attachment} mine />
+                  ))}
+                  {entry.status === "sending" && entry.progress && (
+                    <DraftUploadStatus store={entry.progress} ids={entry.uploadIds} />
+                  )}
+                </div>
+                {entry.status === "failed" ? (
+                  <FailedMessageActions error={entry.error} onRetry={() => outbox.retry(entry.id)} onDiscard={() => outbox.discard(entry.id)} />
+                ) : <p className="mt-0.5 text-right text-[10px] text-muted-foreground">Sending…</p>}
+              </div>
+            </div>
+          ))}
       </div>
 
       {(isAdmin || authRole === "coach") && <DeletedMessagesStrip groupId={groupId} />}
@@ -1196,11 +1218,6 @@ export function GroupMessageThread({
             </div>
           )}
 
-          {queuedUploadIds.length > 0 && (
-            <div className="px-1 text-primary">
-              <DraftUploadStatus store={uploads.store} ids={queuedUploadIds} />
-            </div>
-          )}
           <DraftUploadChips drafts={uploads.drafts} store={uploads.store} onRemove={uploads.cancel} />
           {trimmer.element}
           {filmCamera.element}
@@ -1248,7 +1265,7 @@ export function GroupMessageThread({
               <Button type="button" variant="ghost" size="sm" className="h-8 shrink-0 px-2 text-muted-foreground" onClick={discardPreview} title="Discard">
                 <Trash2 className="h-4 w-4" />
               </Button>
-              <Button type="button" size="sm" className="h-8 shrink-0 bg-primary" onClick={sendPreview} disabled={uploading}>
+              <Button type="button" size="sm" className="h-8 shrink-0 bg-primary" onClick={sendPreview}>
                 <Send className="mr-1 h-3.5 w-3.5" /> Send
               </Button>
             </div>
@@ -1262,7 +1279,7 @@ export function GroupMessageThread({
                 clientName={directClientId ? groupName.trim().split(/\s+/)[0] : null}
                 onCheckinCreated={directClientId ? deliverDirectRequest : undefined}
                 onInsertText={directClientId ? (text) => setBody((b) => (b ? `${b.replace(/\s+$/, "")} ${text}` : text)) : undefined}
-                disabled={sending}
+
                 canSendGifs={canSendGifs}
                 canSendSounds={canSendSounds}
                 onPickCamera={() => {
@@ -1290,71 +1307,25 @@ export function GroupMessageThread({
                     toast.error(e?.message ?? "Failed to send");
                   }
                 } : undefined}
-                onPickGif={async (m) => {
-                  if (!user) return;
-                  if (!(await povGuard.confirm(m.kind === "sticker" ? `Sticker: ${m.title}` : `GIF: ${m.title}`))) return;
-                  // optimistic: it's in the thread now; taken back with a retry if it can't send
-                  const att = mediaAttachment(m) as unknown as GroupAttachment;
-                  const tempId = `optimistic-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-                  const key = ["group-messages", groupId];
-                  qc.setQueryData<GroupMessage[]>(key, (prev) => [...(prev ?? []), {
-                    id: tempId, group_id: groupId, sender_id: user.id, sender_role: canManage ? "admin" : "member",
-                    body: "", attachments: [att], edited_at: null, deleted_at: null, created_at: new Date().toISOString(),
-                  }]);
-                  const attempt = async () => {
-                    try {
-                      const row = await sendGroupMessage({ groupId, senderId: user.id, senderRole: canManage ? "admin" : "member", body: "", attachments: [att] });
-                      feedback("send");
-                      qc.setQueryData<GroupMessage[]>(key, (prev) => {
-                        const list = prev ?? [];
-                        // realtime may have brought the real row already
-                        return row?.id && list.some((x) => x.id === row.id) ? list.filter((x) => x.id !== tempId) : list.map((x) => (x.id === tempId ? { ...x, ...(row ?? {}) } : x));
-                      });
-                      qc.invalidateQueries({ queryKey: ["chat-groups"] });
-                    } catch (e: any) {
-                      qc.setQueryData<GroupMessage[]>(key, (prev) => (prev ?? []).filter((x) => x.id !== tempId));
-                      feedback("error");
-                      toast.error(e?.message ?? "That didn't send", { action: { label: "Retry", onClick: () => {
-                        qc.setQueryData<GroupMessage[]>(key, (prev) => [...(prev ?? []), { id: tempId, group_id: groupId, sender_id: user.id, sender_role: canManage ? "admin" : "member", body: "", attachments: [att], edited_at: null, deleted_at: null, created_at: new Date().toISOString() }]);
-                        void attempt();
-                      } } });
-                    }
-                  };
-                  await attempt();
+                onPickGif={async (media) => {
+                  if (!user || !(await povGuard.confirm(media.kind === "sticker" ? `Sticker: ${media.title}` : `GIF: ${media.title}`))) return;
+                  const source = replySource;
+                  setReplySource(null);
+                  await queueSend("", [mediaAttachment(media)], [], source);
                 }}
-                onPickSound={!canSendSounds ? undefined : async (s) => {
-                  if (!user) return;
-                  if (!(await povGuard.confirm(`Sound: ${s.title}`))) return;
-                  setSending(true);
-                  try {
-                    await sendGroupMessage({
-                      groupId,
-                      senderId: user.id,
-                      senderRole: canManage ? "admin" : "member",
-                      body: "",
-                      attachments: [{
-                        type: "audio",
-                        kind: "sound",
-                        url: s.media_url,
-                        name: s.title,
-                        mime: s.mime,
-                        duration: s.duration_ms ? s.duration_ms / 1000 : undefined,
-                      }],
-                    });
-                    qc.invalidateQueries({ queryKey: ["group-messages", groupId] });
-                    try { await markSoundRecent(user.id, s.id); } catch {}
-                  } catch (e: any) {
-                    toast.error(e?.message ?? "Failed to send sound");
-                  } finally {
-                    setSending(false);
-                  }
+                onPickSound={!canSendSounds ? undefined : async (sound) => {
+                  if (!user || !(await povGuard.confirm(`Sound: ${sound.title}`))) return;
+                  const sent = await queueSend("", [{
+                    type: "audio", kind: "sound", url: sound.media_url, name: sound.title, mime: sound.mime,
+                    duration: sound.duration_ms ? sound.duration_ms / 1000 : undefined,
+                  }], []);
+                  if (sent) void markSoundRecent(user.id, sound.id).catch(() => {});
                 }}
               />}
 
               {canManage && (
                 <MeetQuickAction
-                  disabled={sending || uploading}
-                  onInsert={(text) =>
+                                    onInsert={(text) =>
                     setBody((b) => (b ? `${b.replace(/\s+$/, "")} ${text}` : text))
                   }
                 />
@@ -1392,17 +1363,11 @@ export function GroupMessageThread({
                 <Button
                   type="button"
                   onClick={doSend}
-                  disabled={sending || uploading}
-                  aria-busy={sending || uploading || undefined}
                   size="icon"
                   className="relative h-10 w-10 shrink-0 rounded-full bg-primary transition-transform active:scale-90"
                 >
-                  {sending || uploading ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Send className="h-4 w-4" />
-                  )}
-                  {!(sending || uploading) && <HapticTap />}
+                  <Send className="h-4 w-4" />
+                  <HapticTap />
                 </Button>
               ) : textOnly ? (
                 <Button type="button" size="icon" disabled className="h-10 w-10 shrink-0 rounded-full bg-primary" aria-label="Send">

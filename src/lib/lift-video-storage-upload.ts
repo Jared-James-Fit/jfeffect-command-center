@@ -87,7 +87,8 @@ export async function uploadLiftFileToStorage(
   const DIRECT_UPLOAD_MAX_BYTES =
     bucket === "message-attachments" && !args.resume ? 40 * 1024 * 1024 : 6 * 1024 * 1024;
   const startedAt = Date.now();
-  if (!args.uploadSignature && args.file.size <= DIRECT_UPLOAD_MAX_BYTES && typeof XMLHttpRequest !== "undefined") {
+  const directLimit = args.uploadSignature ? 6 * 1024 * 1024 : DIRECT_UPLOAD_MAX_BYTES;
+  if (args.file.size <= directLimit && typeof XMLHttpRequest !== "undefined") {
     await uploadDirectWithRetry({
       bucket,
       path,
@@ -96,6 +97,7 @@ export async function uploadLiftFileToStorage(
       token,
       anonKey: SUPABASE_ANON,
       supabaseUrl: SUPABASE_URL,
+      uploadSignature: args.uploadSignature,
       onProgress: args.onProgress,
       signal: args.signal,
     });
@@ -173,6 +175,7 @@ type DirectUploadArgs = {
   token: string;
   anonKey: string;
   supabaseUrl: string;
+  uploadSignature?: string;
   onProgress?: (pct: number) => void;
   signal?: AbortSignal;
 };
@@ -208,9 +211,12 @@ async function uploadDirectWithRetry(args: DirectUploadArgs): Promise<void> {
 async function uploadDirectWithProgress(args: DirectUploadArgs): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    const url =
-      `${args.supabaseUrl}/storage/v1/object/${encodeURIComponent(args.bucket)}/${encodeStoragePath(args.path)}`;
-    xhr.open("POST", url, true);
+    const base = `${args.supabaseUrl}/storage/v1/object`;
+    const object = `${encodeURIComponent(args.bucket)}/${encodeStoragePath(args.path)}`;
+    const url = args.uploadSignature
+      ? `${base}/upload/sign/${object}?token=${encodeURIComponent(args.uploadSignature)}`
+      : `${base}/${object}`;
+    xhr.open(args.uploadSignature ? "PUT" : "POST", url, true);
     xhr.setRequestHeader("Authorization", `Bearer ${args.token}`);
     xhr.setRequestHeader("apikey", args.anonKey);
     xhr.setRequestHeader("x-upsert", "false");
@@ -230,8 +236,12 @@ async function uploadDirectWithProgress(args: DirectUploadArgs): Promise<void> {
       clearInterval(watch);
       xhr.abort();
     }, 5000);
-    const done = () => clearInterval(watch);
-    xhr.upload.onload = done;
+    const onAbort = () => xhr.abort();
+    const done = () => {
+      clearInterval(watch);
+      args.signal?.removeEventListener("abort", onAbort);
+    };
+    xhr.upload.onload = () => { lastMove = Date.now(); };
     xhr.upload.onprogress = (e) => {
       lastMove = Date.now();
       if (!args.onProgress) return;
@@ -259,7 +269,6 @@ async function uploadDirectWithProgress(args: DirectUploadArgs): Promise<void> {
     };
 
     if (args.signal) {
-      const onAbort = () => xhr.abort();
       if (args.signal.aborted) {
         done();
         reject(new Error("Upload cancelled."));

@@ -82,9 +82,13 @@ describe("messenger composer", () => {
       expect(src).toContain("uploads.take()");
       expect(src).toContain("uploads.drafts.length > 0 ?");
     }
-    // The 1:1 thread awaits uploads inside the send, behind an optimistic bubble.
-    expect(thread).toContain("await Promise.all(drafts.map((d) => d.done))");
-    expect(thread).toContain("local_upload_ids");
+    // Both threads render upload progress while the outbox retains the files for a retry.
+    for (const src of [thread, groupThread]) {
+      expect(src).toContain("useChatOutbox");
+      expect(src).toContain("await Promise.all(drafts.map((draft) => draft.retry()))");
+      expect(src).toContain("DraftUploadStatus");
+      expect(src).toContain("FailedMessageActions");
+    }
   });
 
   it("drops composer media when switching conversations", () => {

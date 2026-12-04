@@ -33,6 +33,8 @@ export type VideoSendOptions = {
   stem: string;
   upload?: typeof uploadLiftFileToStorage;
   linkedWorkClientId?: string;
+  linkedDirectGroupId?: string;
+  supportUpload?: boolean;
   /** Posted with no sound: the audio track is left out. */
   muted?: boolean;
   /** A filter baked into the picture (media-grade.ts): always a re-encode. */
@@ -135,6 +137,8 @@ export function createVideoSend(o: VideoSendOptions) {
             path: uploadedPath!,
             context: o.context,
             linkedWorkClientId: o.linkedWorkClientId,
+            linkedDirectGroupId: o.linkedDirectGroupId,
+            supportUpload: o.supportUpload,
             client: {
               mode: rendered!.mode,
               reason: rendered!.reason.slice(0, 140),

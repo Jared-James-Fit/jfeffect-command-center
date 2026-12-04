@@ -1,3 +1,5 @@
+import { useAuth } from "@/lib/auth";
+import { SupportAttachments, SupportSendError, useSupportDelivery } from "./support-media";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -53,15 +55,23 @@ export function MemberSupportPane({
     queryFn: () => get({ data: threadId ? { threadId } : { clientId } }),
     staleTime: 5_000,
   });
-  const [pending, setPending] = useState<Msg[]>([]);
   const [text, setText] = useState("");
-  const [sending, setSending] = useState(false);
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
   const thread: any = data?.thread;
   const liveThreadId: string | undefined = thread?.id ?? threadId;
-  const messages: Msg[] = [...((data?.messages ?? []) as Msg[]), ...pending];
+  const { user } = useAuth();
+  const refresh = () => SUPPORT_REFRESH_KEYS.forEach((k) => qc.invalidateQueries({ queryKey: [...k] }));
+  const target = threadId ? { threadId } : { clientId };
+  const delivery = useSupportDelivery(user?.id, target, !!(clientId || threadId) && !error, async (content) => {
+    await reply({ data: { ...(liveThreadId ? { threadId: liveThreadId } : target), ...content } });
+    await qc.invalidateQueries({ queryKey: key });
+    refresh();
+  });
+  const saved = (data?.messages ?? []) as Msg[];
+  const pending = delivery.entries.filter((entry) => !saved.some((message) => message.id === entry.id));
+  const messages = [...saved, ...pending.map((entry) => entry.message)];
   const name = data?.person?.name ?? fallback?.name ?? "Member";
   const first = name.split(" ")[0];
   const avatar = fallback?.avatar ?? data?.person?.avatar ?? null;
@@ -72,7 +82,6 @@ export function MemberSupportPane({
   const state = thread ? supportQueueState({ done, handler: thread.handler ?? null, lastSenderRole: lastRole, unread: thread.unread_for_team ?? 0 }) : null;
   const tierLabel = data?.person?.tier === "coaching" ? "Coaching client" : "Free member";
 
-  const refresh = () => SUPPORT_REFRESH_KEYS.forEach((k) => qc.invalidateQueries({ queryKey: [...k] }));
 
   // Opening it read it: the row's dot and the badge go out.
   useEffect(() => {
@@ -102,25 +111,12 @@ export function MemberSupportPane({
     el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
   }, [text]);
 
-  const send = async () => {
+  const send = () => {
     const body = text.trim();
-    if (!body || sending) return;
-    const temp: Msg = { id: `pending-${Date.now()}`, sender_role: "team", body, created_at: new Date().toISOString(), pending: true };
-    setPending((p) => [...p, temp]);
+    if (!body && !delivery.hasFiles) return;
     setText("");
-    setSending(true);
-    try {
-      await reply({ data: liveThreadId ? { threadId: liveThreadId, body } : { clientId, body } });
-      await qc.invalidateQueries({ queryKey: key });
-      refresh();
-    } catch (e: any) {
-      setText(body);
-      toast.error(e?.message ?? "Your reply didn't send. Try again.");
-    } finally {
-      setPending((p) => p.filter((m) => m.id !== temp.id));
-      setSending(false);
-      boxRef.current?.focus();
-    }
+    void delivery.queue(body);
+    boxRef.current?.focus();
   };
 
   /** A reply in his saved voice, into the box only: he reads, edits and sends it himself. */
@@ -273,6 +269,7 @@ export function MemberSupportPane({
             )}
             <ul className="space-y-1.5">
               {messages.map((m, i) => {
+                const entry = pending.find((item) => item.id === m.id);
                 const mine = m.sender_role !== "member";
                 const cleo = m.sender_role === "cleo";
                 const next = messages[i + 1];
@@ -290,9 +287,11 @@ export function MemberSupportPane({
                         )}
                         data-support-sender={m.sender_role}
                       >
-                        {m.body}
+                        {(m.body !== "Attachment" || !m.attachments?.length) && m.body}
+                        <SupportAttachments message={m} mine={mine} entry={entry} />
                       </div>
-                      {lastOfRun && (
+                      <SupportSendError id={m.id} delivery={delivery} />
+                      {lastOfRun && entry?.status !== "failed" && (
                         <div className={cn("mt-0.5 flex items-center gap-1 px-1 text-[11px] text-muted-foreground", mine && "justify-end")}>
                           {cleo && <MessageCircle className="h-3 w-3" aria-hidden />}
                           {m.pending ? "Sending…" : `${cleo ? `${CLEO_SUPPORT_LABEL} · ` : ""}${timeLabel(m.created_at)}`}
@@ -310,7 +309,9 @@ export function MemberSupportPane({
       </div>
 
       <div className="border-t border-border bg-card px-2 pt-2 pb-[max(env(safe-area-inset-bottom),8px)] md:px-4">
+        {delivery.tray}
         <div className="flex items-end gap-2">
+          {delivery.controls}
           <textarea
             ref={boxRef}
             rows={1}
@@ -329,11 +330,11 @@ export function MemberSupportPane({
           <button
             type="button"
             onClick={() => void send()}
-            disabled={sending || !text.trim()}
+            disabled={!text.trim() && !delivery.hasFiles}
             aria-label="Send"
             className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground transition active:scale-95 disabled:opacity-40"
           >
-            {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-5 w-5" />}
+            <ArrowUp className="h-5 w-5" />
           </button>
         </div>
       </div>

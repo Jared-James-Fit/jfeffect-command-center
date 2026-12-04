@@ -34,8 +34,8 @@ export async function assertWorkChat(db: any, clientId: string) {
   return data;
 }
 
-export function isLinkedWorkUpload(path: string, clientId: string, actor: string): boolean {
-  const prefix = `${clientId}/linked-${actor}-`;
+export function isLinkedWorkUpload(path: string, folder: string, actor: string): boolean {
+  const prefix = `${folder}/linked-${actor}-`;
   return path.startsWith(prefix) && /^[0-9a-z-]+\.[0-9a-z]{1,12}$/i.test(path.slice(prefix.length));
 }
 

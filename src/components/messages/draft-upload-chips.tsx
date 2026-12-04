@@ -1,4 +1,4 @@
-import { File as FileIcon, Mic, Video, X } from "lucide-react";
+import { File as FileIcon, Mic, RotateCw, Video, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   useDraftProgress, type DraftProgressStore, type DraftUpload,
@@ -30,7 +30,8 @@ function DraftChip<A>({
   onRemove: () => void;
 }) {
   const pct = useDraftProgress(store, [draft.id]);
-  const uploading = pct < 100;
+  const failed = pct < 0;
+  const uploading = !failed && pct < 100;
   const media = draft.kind === "image" || draft.kind === "video";
   const Icon = draft.kind === "video" ? Video : draft.kind === "audio" ? Mic : FileIcon;
   return (
@@ -67,6 +68,12 @@ function DraftChip<A>({
           {pct}%
         </span>
       )}
+      {failed && (
+        <button type="button" onClick={() => { void draft.retry(); }} aria-label={`Retry ${draft.name}`}
+          className="absolute bottom-0.5 left-0.5 inline-flex h-6 items-center gap-1 rounded-full bg-destructive px-1.5 text-[10px] font-semibold text-destructive-foreground">
+          <RotateCw className="h-3 w-3" /> Retry
+        </button>
+      )}
       <button
         type="button"
         onClick={onRemove}
@@ -88,7 +95,7 @@ export function DraftUploadStatus({
   className?: string;
 }) {
   const pct = useDraftProgress(store, ids);
-  if (pct >= 100) return null;
+  if (pct < 0 || pct >= 100) return null;
   return (
     <div className={cn("mt-1.5 flex items-center gap-2 text-[11px] font-medium", className)}>
       <div className="h-1 flex-1 overflow-hidden rounded-full bg-current/25">

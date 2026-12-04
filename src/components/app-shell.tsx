@@ -1,3 +1,5 @@
+import { useHasPendingChatMessages } from "@/hooks/use-chat-outbox";
+import { useUnsavedWarning } from "@/hooks/use-unsaved-warning";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { GlobalStoryHost } from "@/components/community/global-story-host";
 import { Link, useRouterState, useNavigate, useRouter } from "@tanstack/react-router";
@@ -332,6 +334,7 @@ export function AppShell({
   useExerciseAliasIndex();
   useSalesRealtime();
   const { signOut, user, role } = useAuth();
+  useUnsavedWarning(useHasPendingChatMessages(user?.id));
   const { isImpersonating, client: povClient } = useClientImpersonation();
   const targetUserId = usePortalUserId();
   const viewerNameFallback = isImpersonating ? povClient?.full_name ?? "" : user?.email ?? "";

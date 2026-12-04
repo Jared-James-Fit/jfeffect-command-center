@@ -20,6 +20,8 @@ const Input = z.object({
   bucket: z.enum(BUCKETS),
   path: z.string().min(3).max(512),
   linkedWorkClientId: z.string().uuid().optional(),
+  linkedDirectGroupId: z.string().uuid().optional(),
+  supportUpload: z.boolean().optional(),
   context: z.enum(Object.keys(VIDEO_LIMITS) as [VideoContext, ...VideoContext[]]),
   /** What the phone did, for diagnosing real devices (never shown to anyone). */
   client: z
@@ -61,6 +63,15 @@ export const verifyVideoUploadFn = createServerFn({ method: "POST" })
       if (data.bucket !== "message-attachments" || data.context !== "coach" ||
           !isLinkedWorkUpload(data.path, data.linkedWorkClientId, userId))
         throw new Error("You can only check videos uploaded in this conversation.");
+    } else if (data.linkedDirectGroupId) {
+      if (data.bucket !== "message-attachments" || data.context !== "dm")
+        throw new Error("You can only check videos uploaded in this conversation.");
+      const { assertLinkedDirectUpload } = await import("./linked-direct.server");
+      await assertLinkedDirectUpload(context, data.linkedDirectGroupId, data.path);
+    } else if (data.supportUpload) {
+      const { isLinkedWorkUpload } = await import("./linked-inbox.server");
+      if (data.bucket !== "message-attachments" || data.context !== "dm" || !isLinkedWorkUpload(data.path, "support", userId))
+        throw new Error("You can only check videos you uploaded.");
     } else if (obj.owner !== userId) throw new Error("You can only post videos you uploaded.");
 
     const { data: signed, error: signErr } = await supabaseAdmin.storage.from(data.bucket).createSignedUrl(data.path, 300);

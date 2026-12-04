@@ -1,3 +1,6 @@
+import { useChatOutbox } from "@/hooks/use-chat-outbox";
+import { chatDeliveryError } from "@/lib/chat-delivery";
+import { FailedMessageActions } from "@/components/messages/failed-message-actions";
 import { flushSync } from "react-dom";
 import { ErrorState, OfflineState } from "@/components/loading";
 import { queryView } from "@/lib/loading/load-state";
@@ -90,7 +93,7 @@ import { runJob } from "@/lib/progress-jobs";
 import { toast } from "sonner";
 import { doubleTapAdds, useLikePops } from "@/lib/message-like";
 import { useUnsavedWarning } from "@/hooks/use-unsaved-warning";
-import { useDraftUploads, releaseDraft } from "@/hooks/use-draft-uploads";
+import { useDraftUploads, releaseDraft, type DraftUpload } from "@/hooks/use-draft-uploads";
 import { useChatSignedUrls } from "@/hooks/use-chat-signed-urls";
 import { useViewingAsClient } from "@/lib/client-impersonation";
 import { usePovSendGuard } from "@/components/pov/pov-send-guard";
@@ -781,7 +784,7 @@ export function MessageThread({
   const send = async (input: Parameters<typeof sendMessage>[0]) => {
     if (!linkedWork) return sendMessage(input);
     const saved = await sendLinked({ data: {
-      clientId, body: input.body,
+      id: input.id, clientId, body: input.body,
       attachments: input.attachments ?? [],
       replyTo: input.replyToMessageId,
       attachmentIndex: input.replyPreview?.attachment_index,
@@ -823,11 +826,9 @@ export function MessageThread({
   const replyAtt = reply?.att ?? null;
   const [flashMessageId, setFlashMessageId] = useState<string | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState<{ name: string; pct: number } | null>(null);
-  const uploadAbortRef = useRef<AbortController | null>(null);
   // Picked photos/videos/files upload in the background; Send never waits on them.
   const uploads = useDraftUploads<MessageAttachment>();
+  const outbox = useChatOutbox<Message>([user?.id, ...threadKey]);
   // a video longer than 10 minutes opens the trimmer before it becomes a chip
   const trimmer = useVideoTrimmer();
   // the + menu's Video: filmed in the app's own camera, then sent like a picked video (Library inside it)
@@ -844,8 +845,6 @@ export function MessageThread({
     onLibrary: () => photoInputRef.current?.click(),
   });
   // Messages already sent from the composer but still waiting on their media.
-  const [queuedUploadSends, setQueuedUploadSends] = useState(0);
-  const [sending, setSending] = useState(false);
   const [messageType, setMessageType] = useState("General");
   const [internalNote, setInternalNote] = useState(false);
   const [priority, setPriority] = useState<string>("Normal");
@@ -871,7 +870,7 @@ export function MessageThread({
   // Defer PWA updates while there's an in-flight composer draft. No unload prompt
   // — chat threads navigate freely and the draft is short-lived.
   useUnsavedWarning(
-    body.trim().length > 0 || !!replyingTo || sending || uploading || uploads.drafts.length > 0 || queuedUploadSends > 0,
+    body.trim().length > 0 || !!replyingTo || uploads.drafts.length > 0 || outbox.entries.some((entry) => entry.status === "sending"),
     { warnOnUnload: false },
   );
   const [preview, setPreview] = useState<{
@@ -968,7 +967,10 @@ export function MessageThread({
   const allMessages = useMemo(() => {
     const seen = new Set(messages.map((m) => m.id));
     const uniqueOlder = olderMessages.filter((m) => !seen.has(m.id));
-    const combined = olderMessages.length === 0 ? messages : [...uniqueOlder, ...messages];
+    const pending = messagesQ.isError && linkedWork ? [] : outbox.entries
+      .filter((entry) => !seen.has(entry.id))
+      .map((entry) => ({ ...entry.message, delivery_status: entry.status }));
+    const combined = [...uniqueOlder, ...messages, ...pending];
 
     // A completed messenger check-in creates a client submission bubble. Once
     // that exists, the original coach request should no longer render as a
@@ -994,7 +996,7 @@ export function MessageThread({
       );
       return !completedRequest;
     });
-  }, [olderMessages, messages]);
+  }, [olderMessages, messages, outbox.entries, messagesQ.isError, linkedWork]);
 
   const OLDER_PAGE = 50;
   // The first page is the latest 25; fewer means it's the whole history.
@@ -1293,21 +1295,6 @@ export function MessageThread({
           const existing = prev ?? [];
           // Deduplicate: skip if already in cache (e.g. our own optimistic send)
           if (existing.some((m) => m.id === newMsg.id)) return existing;
-          // If this is our own message that we optimistically appended (temp id),
-          // swap the temp row for the real one instead of appending a duplicate.
-          const tempIdx = existing.findIndex((m) =>
-            m.id.startsWith("optimistic-") &&
-            // Still uploading: can't be this row yet (two media-only sends share an empty body).
-            !(m as any).local_upload_ids &&
-            m.sender_id === newMsg.sender_id &&
-            m.sender_role === newMsg.sender_role &&
-            m.body === newMsg.body,
-          );
-          if (tempIdx >= 0) {
-            const copy = existing.slice();
-            copy[tempIdx] = keepReplyClip(newMsg, existing[tempIdx]);
-            return copy;
-          }
           return [...existing, newMsg];
         });
         if (newMsg.sender_role !== role && !(newMsg as any).is_internal_note) feedback("message");
@@ -1944,7 +1931,7 @@ export function MessageThread({
     uploads.add(
       list,
       upload,
-      (d, e: any) => toast.error(`${d.name}: ${e?.message ?? "upload failed"}`),
+      (_draft, error) => toast.error(chatDeliveryError("upload", error)),
     );
   };
 
@@ -1966,44 +1953,29 @@ export function MessageThread({
     setPreviewPlaying(false);
   };
 
+  const voiceSending = useRef(false);
   const sendPreview = async () => {
-    if (!preview) return;
-    if (!(await povGuard.confirm("Voice message"))) return;
-    setUploading(true);
-    try {
-      const ext = preview.blob.type.includes("mp4") ? "m4a" : "webm";
-      const file = new File([preview.blob], `voice-${Date.now()}.${ext}`, { type: preview.blob.type });
-      const controller = new AbortController();
-      uploadAbortRef.current = controller;
-      setUploadProgress({ name: "Voice message", pct: 0 });
-      const att = await upload(file, (pct) => setUploadProgress({ name: "Voice message", pct }), controller.signal);
-      att.type = "audio";
-      att.duration = preview.duration;
-      att.peaks = preview.peaks;
-      const sent = await doSend({ body: "", extraAttachments: [att], returnMessage: true, povConfirmed: true });
-      URL.revokeObjectURL(preview.url);
-      setPreview(null);
-      setPreviewPlaying(false);
-      // Fire and forget transcription
-      if (sent?.id && att.storage_path) {
-        transcribeFn({ data: { messageId: sent.id, storagePath: att.storage_path, mime: preview.blob.type } })
-          .then(() => qc.invalidateQueries({ queryKey: threadKey }))
-          .catch((e) => console.warn("transcription failed", e));
-      }
-    } catch (e: any) {
-      toast.error(e?.message ?? "Failed to send voice message");
-    } finally {
-      uploadAbortRef.current = null;
-      setUploadProgress(null);
-      setUploading(false);
-    }
+    if (!preview || !user || voiceSending.current) return;
+    voiceSending.current = true;
+    const confirmed = await povGuard.confirm("Voice message").catch(() => false);
+    voiceSending.current = false;
+    if (!confirmed) return;
+    const take = preview;
+    const ext = take.blob.type.includes("mp4") ? "m4a" : "webm";
+    const file = new File([take.blob], `voice-${Date.now()}.${ext}`, { type: take.blob.type });
+    const draft = uploads.create(file, async (file, onProgress, signal) => ({
+      ...await upload(file, onProgress, signal), type: "audio", duration: take.duration, peaks: take.peaks,
+    }));
+    discardPreview();
+    await doSend({ body: "", pickedDrafts: [draft], mediaOnly: true, povConfirmed: true, voiceMime: take.blob.type });
   };
 
   const composerSendingRef = useRef(false);
   const doSend = async (opts?: {
     body?: string;
     extraAttachments?: MessageAttachment[];
-    returnMessage?: boolean;
+    pickedDrafts?: DraftUpload<MessageAttachment>[];
+    voiceMime?: string;
     withDrafts?: boolean;
     povConfirmed?: boolean;
     /**
@@ -2028,7 +2000,7 @@ export function MessageThread({
     const atts = standalone ? [...(opts?.extraAttachments ?? [])] : [...attachments, ...(opts?.extraAttachments ?? [])];
     const sendType = (opts?.messageType ?? messageType) as typeof messageType;
     const asNote = role === "admin" && !cardOnly ? internalNote : false;
-    if (!text && atts.length === 0 && !(opts?.withDrafts && uploads.drafts.length)) return null;
+    if (!text && atts.length === 0 && !opts?.pickedDrafts?.length && !(opts?.withDrafts && uploads.drafts.length)) return null;
     // One composer send at a time until the composer has cleared: an Enter that
     // repeats or a double tap before the re-render would read the same words and
     // send them twice. Cards from the + menu (standalone) never touch the composer.
@@ -2055,7 +2027,7 @@ export function MessageThread({
     }
     // Media still uploading goes out with this message: the bubble shows
     // local previews + progress now, the insert happens once uploads land.
-    const drafts = opts?.withDrafts ? uploads.take() : [];
+    const drafts = opts?.pickedDrafts ?? (opts?.withDrafts ? uploads.take() : []);
     const draftPreviews: MessageAttachment[] = drafts.map((d) => ({
       type: d.kind,
       url: d.previewUrl ?? "",
@@ -2068,9 +2040,7 @@ export function MessageThread({
       : null;
     const replyClip = replyTarget ? replyAtt : null;
     const replyPreview = replyTarget ? makeReplyPreview(replyTarget, replyClip) : null;
-    
-    // Direct send — no ProgressDrawer popup for simple messages.
-    // The button spinner (Loader2) provides sufficient feedback.
+
     const linkAtts: MessageAttachment[] = [];
     const matches = text.match(LINK_RE);
     if (matches) {
@@ -2083,7 +2053,8 @@ export function MessageThread({
     // Immediately append a temporary bubble so the composer clears and the
     // message appears with no server round-trip. Replace with the real row
     // when the insert resolves; mark failed on error.
-    const tempId = `optimistic-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const id = crypto.randomUUID();
+    const tempId = `optimistic-${id}`;
     const nowIso = new Date().toISOString();
     const key = threadKey;
     const optimistic: Message = {
@@ -2103,9 +2074,7 @@ export function MessageThread({
       reply_to_message_id: replyTarget?.id ?? null,
       reply_preview: replyPreview,
       delivery_status: "sending",
-      ...(drafts.length ? { local_upload_ids: drafts.map((d) => d.id) } : {}),
     } as Message;
-    qc.setQueryData<Message[]>(key, (prev) => [...(prev ?? []), optimistic]);
     // Coach side: the inbox row (preview, time, order) reflects this send at once.
     const patchInbox = (fn: (prev: Message[] | undefined) => Message[] | undefined) => {
       if (role === "admin") qc.setQueryData<Message[] | undefined>(["last-messages"], fn);
@@ -2121,108 +2090,84 @@ export function MessageThread({
     }
     if (mediaOnly && replyTarget) setReply(null);
     broadcastTyping(true);
-    const releaseDrafts = () => {
-      // Give the swapped-in server row a moment to render before freeing blobs.
-      if (drafts.length) window.setTimeout(() => drafts.forEach(releaseDraft), 5000);
-    };
-    let uploaded: MessageAttachment[] = [];
-    if (drafts.length) {
-      setQueuedUploadSends((n) => n + 1);
-      try {
-        uploaded = await Promise.all(drafts.map((d) => d.done));
-      } catch (e: any) {
-        drafts.forEach((d) => d.abort());
-        qc.setQueryData<Message[]>(key, (prev) => (prev ?? []).filter((m) => m.id !== tempId));
-        patchInbox((prev) => resolveOptimistic(prev, tempId, null));
-        drafts.forEach(releaseDraft);
-        // Nothing was sent: put the caption back so the coach can re-attach and retry.
-        if (text) setBody((b) => b || text);
-        if (replyTarget) setReply((r) => r ?? { to: replyTarget, att: replyClip });
-        feedback("error");
-        toast.error(`Upload failed: ${e?.message ?? "try again"}`);
-        return null;
-      } finally {
-        setQueuedUploadSends((n) => n - 1);
-      }
-      // Uploads done: from here it's a normal optimistic row the realtime INSERT may claim.
-      qc.setQueryData<Message[]>(key, (prev) =>
-        (prev ?? []).map((m) => (m.id === tempId ? ({ ...m, local_upload_ids: undefined } as Message) : m)),
-      );
-    }
-    try {
-      const sent = await send({
-        clientId,
-        senderId: user.id,
-        senderRole: role,
-        body: text,
-        attachments: [...atts, ...uploaded, ...linkAtts],
-        messageType: sendType,
-        isInternalNote: asNote,
-        priority: role === "admin" ? priority : undefined,
-        replyToMessageId: replyTarget?.id ?? null,
-        replyPreview,
-      });
-      // sent: the quick "sent" tick and a light tap, once
-      feedback("send");
-      if (role === "admin" && !asNote && sent.id && replyTarget) {
-        const checkinId = replyTarget.attachments?.find((a) => a.kind === "checkin_submission")?.checkin_submission_id;
-        if (checkinId) {
-          refreshReviewQueries(qc, checkinId);
-          if (sent.delivery_status === "sent") recordWeeklyCheckin("response_sent", "messenger");
+    let delivered: Message | null = null;
+    await outbox.enqueue({
+      id,
+      message: optimistic,
+      uploadIds: drafts.map((draft) => draft.id),
+      progress: uploads.store,
+      dispose: () => window.setTimeout(() => drafts.forEach(releaseDraft), 5000),
+      run: async (atStage) => {
+        let uploaded: MessageAttachment[];
+        let sent: Message;
+        try {
+          uploaded = await Promise.all(drafts.map((draft) => draft.retry()));
+          await atStage("send");
+          sent = await send({
+            id, clientId, senderId: user.id, senderRole: role, body: text,
+            attachments: [...atts, ...uploaded, ...linkAtts], messageType: sendType,
+            isInternalNote: asNote, priority: role === "admin" ? priority : undefined,
+            replyToMessageId: replyTarget?.id ?? null, replyPreview,
+          });
+        } catch (error) {
+          patchInbox((prev) => resolveOptimistic(prev, tempId, null));
+          feedback("error");
+          throw error;
         }
-      }
-      patchInbox((prev) => resolveOptimistic(prev, tempId, sent));
-      // Swap the optimistic row for the persisted row (dedupe if realtime
-      // already delivered it via INSERT).
-      qc.setQueryData<Message[]>(key, (prev) => {
-        const list = prev ?? [];
-        const withoutTemp = list.filter((m) => m.id !== tempId);
-        // Realtime may have delivered the row first; the send's copy has the
-        // final quote (which clip was replied to).
-        if (withoutTemp.some((m) => m.id === sent.id)) {
-          return withoutTemp.map((m) => (m.id === sent.id ? { ...m, reply_preview: sent.reply_preview } : m));
+        delivered = sent;
+        // sent: the quick "sent" tick and a light tap, once
+        feedback("send");
+        if (role === "admin" && !asNote && sent.id && replyTarget) {
+          const checkinId = replyTarget.attachments?.find((a) => a.kind === "checkin_submission")?.checkin_submission_id;
+          if (checkinId) {
+            refreshReviewQueries(qc, checkinId);
+            if (sent.delivery_status === "sent") recordWeeklyCheckin("response_sent", "messenger");
+          }
         }
-        return [...withoutTemp, sent];
-      });
-      releaseDrafts();
-      // a client's video to their coach: read as a lift in the background (the file itself when it
-      // went as it was, else its link), never holding up the chat
-      if (role === "client") {
-        uploaded.forEach((a, i) => {
-          if (a.type !== "video" || !a.storage_path) return;
-          const d = drafts[i];
-          const same = d && a.size != null && d.file.size === a.size;
-          void import("@/lib/lift-analysis/chat-lift-run")
-            .then((m) =>
-              m.queueChatLift({
-                messageId: sent.id,
-                storagePath: a.storage_path!,
-                clientId,
-                caption: text,
-                sentAt: sent.created_at ?? new Date().toISOString(),
-                source: same ? d.file : undefined,
-                by: "athlete",
-              }),
-            )
-            .then(() => qc.invalidateQueries({ queryKey: ["messages", clientId] }))
-            .catch(() => {});
+        patchInbox((prev) => resolveOptimistic(prev, tempId, sent));
+        // Swap the optimistic row for the persisted row (dedupe if realtime
+        // already delivered it via INSERT).
+        qc.setQueryData<Message[]>(key, (prev) => {
+          const list = prev ?? [];
+          const withoutTemp = list.filter((m) => m.id !== tempId);
+          // Realtime may have delivered the row first; the send's copy has the
+          // final quote (which clip was replied to).
+          if (withoutTemp.some((m) => m.id === sent.id)) {
+            return withoutTemp.map((m) => (m.id === sent.id ? keepReplyClip(m, sent) : m));
+          }
+          return [...withoutTemp, sent];
         });
-      }
-      return sent;
-    } catch (e: any) {
-      patchInbox((prev) => resolveOptimistic(prev, tempId, null));
-      // Mark the optimistic bubble as failed so the user can see it didn't send.
-      qc.setQueryData<Message[]>(key, (prev) =>
-        (prev ?? []).map((m) => m.id === tempId
-          ? { ...m, delivery_status: "failed" as const, delivery_error: e?.message ?? "Failed to send" }
-          : m),
-      );
-      if (replyTarget) setReply({ to: replyTarget, att: replyClip });
-      feedback("error");
-      toast.error(e?.message ?? "Failed to send");
-      releaseDrafts();
-      return null;
-    }
+        const voicePath = opts?.voiceMime && uploaded[0]?.storage_path;
+        if (voicePath && opts?.voiceMime && !linkedWork) {
+          void transcribeFn({ data: { messageId: sent.id, storagePath: voicePath, mime: opts.voiceMime } })
+            .then(() => qc.invalidateQueries({ queryKey: key })).catch(() => {});
+        }
+        // a client's video to their coach: read as a lift in the background (the file itself when it
+        // went as it was, else its link), never holding up the chat
+        if (role === "client") {
+          uploaded.forEach((a, i) => {
+            if (a.type !== "video" || !a.storage_path) return;
+            const d = drafts[i];
+            const same = d && a.size != null && d.file.size === a.size;
+            void import("@/lib/lift-analysis/chat-lift-run")
+              .then((m) =>
+                m.queueChatLift({
+                  messageId: sent.id,
+                  storagePath: a.storage_path!,
+                  clientId,
+                  caption: text,
+                  sentAt: sent.created_at ?? new Date().toISOString(),
+                  source: same ? d.file : undefined,
+                  by: "athlete",
+                }),
+              )
+              .then(() => qc.invalidateQueries({ queryKey: ["messages", clientId] }))
+              .catch(() => {});
+          });
+        }
+      },
+    });
+    return delivered as Message | null;
   };
 
   const onSend = () => doSend({ withDrafts: true });
@@ -2316,6 +2261,7 @@ export function MessageThread({
               </div>
             );
           }
+          const pending = m.id.startsWith("optimistic-") ? outbox.entries.find((entry) => `optimistic-${entry.id}` === m.id) : undefined;
           const mine = m.sender_role === role;
           const isDeleted = !!m.deleted_at;
           // Admins: the words (and files) a deleted or edited message had, kept by the database.
@@ -2335,7 +2281,7 @@ export function MessageThread({
           const standaloneCard = !isDeleted && !m.is_internal_note && !replyCard
             && m.attachments?.length === 1
             && ["workout_note", "cardio_plan", "nutrition_plan"].includes(m.attachments[0]?.kind ?? "");
-          const canModify = mine && !isDeleted;
+          const canModify = mine && !isDeleted && !pending;
           const otherName = mine
             ? null
             : m.is_internal_note
@@ -2371,7 +2317,7 @@ export function MessageThread({
                 selectionMode && "cursor-pointer",
                 (() => {
                   const hasR = (reactionsByMsg.get(m.id)?.length ?? 0) > 0;
-                  const hasReceipt = mine && !isDeleted && !selectionMode &&
+                  const hasReceipt = mine && pending?.status !== "failed" && !isDeleted && !selectionMode &&
                     (m.id === lastOwnMessageId || m.id === lastReadOwnMessageId);
                   if (hasR && hasReceipt) return "pb-8";
                   if (hasR) return "pb-3";
@@ -2700,8 +2646,8 @@ export function MessageThread({
                         );
                       });
                     })()}
-                    {(m as any).local_upload_ids?.length > 0 && (
-                      <DraftUploadStatus store={uploads.store} ids={(m as any).local_upload_ids} />
+                    {pending?.status === "sending" && pending.progress && pending.uploadIds.length > 0 && (
+                      <DraftUploadStatus store={pending.progress} ids={pending.uploadIds} />
                     )}
                   </div>
                 )}
@@ -2779,14 +2725,15 @@ export function MessageThread({
                 })()}
                 {/* Read receipt, the same on both sides: under my latest message,
                     plus the latest one the other side has read. */}
-                {mine && (m.id === lastOwnMessageId || m.id === lastReadOwnMessageId) && !selectionMode && (() => {
+                {pending?.status === "failed" && !selectionMode && (
+                  <FailedMessageActions error={pending.error} onRetry={() => outbox.retry(pending.id)} onDiscard={() => outbox.discard(pending.id)} />
+                )}
+                {mine && pending?.status !== "failed" && (m.id === lastOwnMessageId || m.id === lastReadOwnMessageId) && !selectionMode && (() => {
                   const readAt = role === "admin" ? m.read_by_client_at : m.read_by_admin_at;
                   const hasReactions = (reactionsByMsg.get(m.id)?.length ?? 0) > 0;
                   const status = m.delivery_status;
                   const label = status === "sending"
                     ? "Sending…"
-                    : status === "failed"
-                    ? "Not delivered · tap to retry"
                     : readAt
                     ? formatReadReceipt(readAt)
                     : "Delivered · not read yet";
@@ -2797,13 +2744,12 @@ export function MessageThread({
                     <div className={cn(
                       "absolute right-1 whitespace-nowrap text-[10px] text-muted-foreground",
                       hasReactions ? "-bottom-8" : "-bottom-4",
-                      status === "failed" && "text-destructive",
                     )}>
                       {label}
                     </div>
                   );
                 })()}
-                {mine && !isDeleted && !isEditing && !selectionMode && (
+                {mine && !pending && !isDeleted && !isEditing && !selectionMode && (
                   <div className={cn(
                     "absolute -top-2 right-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100",
                     actionsForId === m.id && "opacity-100",
@@ -3013,29 +2959,6 @@ export function MessageThread({
           </div>
         )}
 
-        {uploadProgress && (
-          <div className="flex items-center gap-2 rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-xs">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-2">
-                <span className="truncate font-medium">{uploadProgress.pct <= 3 ? "Preparing" : "Uploading"} {uploadProgress.name}</span>
-                <span className="shrink-0 tabular-nums text-muted-foreground">{uploadProgress.pct}%</span>
-              </div>
-              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-primary/15">
-                <div className="h-full rounded-full bg-primary transition-[width] duration-150" style={{ width: `${uploadProgress.pct}%` }} />
-              </div>
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="h-9 shrink-0 px-2"
-              onClick={() => uploadAbortRef.current?.abort()}
-            >
-              Cancel
-            </Button>
-          </div>
-        )}
-
         {attachments.length > 0 && (
           <div className="flex flex-wrap gap-1.5 px-1">
             {attachments.map((a, i) => (
@@ -3104,7 +3027,7 @@ export function MessageThread({
             <Button type="button" variant="ghost" size="sm" className="h-8 shrink-0 px-2 text-muted-foreground" onClick={discardPreview} title="Discard">
               <Trash2 className="h-4 w-4" />
             </Button>
-            <Button type="button" size="sm" className="h-8 shrink-0 bg-primary" onClick={sendPreview} disabled={uploading}>
+            <Button type="button" size="sm" className="h-8 shrink-0 bg-primary" onClick={sendPreview}>
               <Send className="mr-1 h-3.5 w-3.5" /> Send
             </Button>
           </div>
@@ -3116,7 +3039,6 @@ export function MessageThread({
               clientIds={[clientId]}
               defaultClientId={clientId}
               clientName={peerName ? peerName.trim().split(/\s+/)[0] : null}
-              disabled={sending}
               canSendGifs={canSendGifs}
               canSendSounds={canSendSounds}
               onPickCamera={() => {
@@ -3149,38 +3071,13 @@ export function MessageThread({
                 // optimistic like any message: shows now, marked failed (with retry) if it can't send
                 await doSend({ body: "", extraAttachments: [mediaAttachment(m) as MessageAttachment], mediaOnly: true, povConfirmed: true });
               }}
-              onPickSound={!canSendSounds ? undefined : async (s) => {
-                if (!user) return;
-                if (!(await povGuard.confirm(`Sound: ${s.title}`))) return;
-                setSending(true);
-                try {
-                  await send({
-                    clientId,
-                    senderId: user.id,
-                    senderRole: role,
-                    body: "",
-                    attachments: [{
-                      type: "audio",
-                      kind: "sound",
-                      url: s.media_url,
-                      name: s.title,
-                      mime: s.mime,
-                      duration: s.duration_ms ? s.duration_ms / 1000 : undefined,
-                    }],
-                    messageType,
-                    isInternalNote: role === "admin" ? internalNote : false,
-                    priority: role === "admin" ? priority : undefined,
-                    replyToMessageId: replyingTo?.id ?? null,
-                    replyPreview: replyingTo ? makeReplyPreview(replyingTo, replyAtt) : null,
-                  });
-                  setReply(null);
-                  qc.invalidateQueries({ queryKey: threadKey });
-                  try { await markSoundRecent(user.id, s.id); } catch {}
-                } catch (e: any) {
-                  toast.error(e?.message ?? "Failed to send sound");
-                } finally {
-                  setSending(false);
-                }
+              onPickSound={!canSendSounds ? undefined : async (sound) => {
+                if (!user || !(await povGuard.confirm(`Sound: ${sound.title}`))) return;
+                const sent = await doSend({ body: "", mediaOnly: true, povConfirmed: true, extraAttachments: [{
+                  type: "audio", kind: "sound", url: sound.media_url, name: sound.title, mime: sound.mime,
+                  duration: sound.duration_ms ? sound.duration_ms / 1000 : undefined,
+                }] });
+                if (sent) void markSoundRecent(user.id, sound.id).catch(() => {});
               }}
             />
 
@@ -3228,24 +3125,17 @@ export function MessageThread({
                 <ScheduleButton
                   clientId={clientId}
                   body={body}
-                  disabled={sending || uploading}
-                  onScheduled={() => { setBody(""); }}
+                      onScheduled={() => { setBody(""); }}
                 />
               )}
               <Button
                 type="button"
                 onClick={onSend}
-                disabled={sending || uploading}
-                aria-busy={sending || uploading || undefined}
-                size="icon"
+                  size="icon"
                 className="relative h-9 w-9 shrink-0 rounded-full bg-primary transition-transform active:scale-90"
               >
-                {sending || uploading ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Send className="h-4 w-4" />
-                )}
-                {!(sending || uploading) && <HapticTap />}
+                <Send className="h-4 w-4" />
+                <HapticTap />
               </Button>
               </>
             ) : (

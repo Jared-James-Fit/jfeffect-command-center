@@ -1,3 +1,6 @@
+import { assertLinkedDirectUpload, directFor } from "./linked-direct.server";
+import { linkedChatAttachment } from "./linked-chat-attachment";
+import { insertChatMessage } from "./chat-delivery";
 import { createServerFn } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
 import { z } from "zod";
@@ -5,38 +8,20 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import type { CommunityAuthor } from "./community";
 import type { DirectThread } from "./direct-chats";
 import type { ChatGroupMember, GroupAttachment, GroupMessage, GroupReaction } from "./group-chats";
-import { linkedMessengerPeer } from "./linked-inbox.server";
+import { isLinkedWorkUpload, linkedMessengerPeer } from "./linked-inbox.server";
 import { GROUP_REACTION_EMOJIS } from "./group-chats";
 
 const id = z.string().uuid();
 
-async function directFor(
-  db: typeof import("@/integrations/supabase/client.server").supabaseAdmin,
-  groupId: string, actor: string, viewer: string,
-) {
-  const [group, members, actorAccess] = await Promise.all([
-    db.from("chat_groups").select("created_at").eq("id", groupId)
-      .eq("kind", "direct").eq("direct_status", "active").eq("archived", false).maybeSingle(),
-    db.from("chat_group_members").select("group_id,user_id,role,last_read_at,added_at,added_by,status").eq("group_id", groupId),
-    db.rpc("chat_can_see", { _group_id: groupId, _uid: actor }),
-  ]);
-  const membership = members.data ?? [];
-  const author = membership.find((member) => member.user_id === actor && member.status === "joined");
-  const recipient = membership.find((member) => member.user_id !== actor && member.status === "joined");
-  if (group.error || members.error || actorAccess.error || actorAccess.data !== true ||
-      !group.data || membership.length !== 2 || !author || !recipient || recipient.user_id === viewer)
-    return null;
-  const other = recipient.user_id;
-  const [access, blocks, deletes] = await Promise.all([
-    db.rpc("chat_can_see", { _group_id: groupId, _uid: other }),
-    db.from("chat_user_blocks").select("user_id")
-      .or(`and(user_id.eq.${other},blocked_user_id.in.(${actor},${viewer})),and(blocked_user_id.eq.${other},user_id.in.(${actor},${viewer}))`).limit(1),
-    db.from("account_deletions").select("id").eq("user_id", other).eq("status", "pending").limit(1),
-  ]);
-  if (access.error || access.data !== true || blocks.error || blocks.data?.length ||
-      deletes.error || deletes.data?.length) return null;
-  return { group: group.data, membership, author, other };
-}
+export const signLinkedDirectUpload = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(z.object({ groupId: id, path: z.string().max(512) }))
+  .handler(async ({ data, context }) => {
+    const db = await assertLinkedDirectUpload(context, data.groupId, data.path);
+    const { data: signed, error } = await db.storage.from("message-attachments").createSignedUploadUrl(data.path, { upsert: false });
+    if (error || !signed?.token) throw new Error("Could not start the upload");
+    return signed.token;
+  });
 
 async function directSummary(
   db: Parameters<typeof directFor>[0], groupId: string, actor: string, viewer: string,
@@ -121,11 +106,11 @@ export const getLinkedDirect = createServerFn({ method: "GET" })
       }
       // Use the ordinary attachment renderer with short-lived URLs scoped to
       // records already read above. Never accept a storage path from a caller.
-      const paths = messages.flatMap((message) => message.deleted_at ? [] : message.attachments.flatMap((attachment) => {
-        const path = attachment.storage_path;
-        return path?.startsWith(`group/${groupId}/`) && !/[\\%]/.test(path)
-          && !path.split("/").some((part) => part === "." || part === "..") ? [path] : [];
-      }));
+      const paths = messages.flatMap((message) => message.deleted_at ? [] : message.attachments.flatMap((attachment) => (
+        [attachment.storage_path, attachment.thumbnail_storage_path].filter((path): path is string =>
+          !!path?.startsWith(`group/${groupId}/`) && !/[\\%]/.test(path)
+          && path.split("/").every((part) => part && part !== "." && part !== ".."))
+      )));
       const signed = new Map<string, string>();
       if (paths.length) {
         const { data: urls, error } = await db.storage.from("message-attachments").createSignedUrls([...new Set(paths)], 900);
@@ -138,9 +123,10 @@ export const getLinkedDirect = createServerFn({ method: "GET" })
           message.attachments = [];
           continue;
         }
-        message.attachments = message.attachments.map(({ storage_path, thumb_path, ...attachment }) => ({
+        message.attachments = message.attachments.map(({ storage_path, thumbnail_storage_path, thumb_path, ...attachment }) => ({
           ...attachment,
           url: storage_path ? (signed.get(storage_path) ?? "") : attachment.url,
+          thumbnail_url: thumbnail_storage_path ? signed.get(thumbnail_storage_path) : undefined,
         }));
       }
     }
@@ -152,7 +138,10 @@ export const changeLinkedDirect = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator(z.object({ groupId: id, change: z.discriminatedUnion("action", [
     z.object({ action: z.literal("read") }),
-    z.object({ action: z.literal("send"), body: z.string().trim().min(1).max(2000), replyTo: id.optional() }),
+    z.object({
+      action: z.literal("send"), id: id.optional(), body: z.string().trim().max(4000),
+      replyTo: id.optional(), attachments: z.array(linkedChatAttachment).max(20).default([]),
+    }),
     z.object({ action: z.literal("edit"), messageId: id, body: z.string().trim().min(1).max(2000) }),
     z.object({ action: z.literal("delete"), messageId: id }),
     z.object({ action: z.literal("react"), messageId: id,
@@ -169,6 +158,13 @@ export const changeLinkedDirect = createServerFn({ method: "POST" })
         .eq("group_id", groupId).eq("user_id", actor).or(`last_read_at.is.null,last_read_at.lt.${now}`);
       if (error) throw new Error("Could not mark chat read");
     } else if (change.action === "send") {
+      if (!change.body && !change.attachments.length) throw new Error("Write a message or attach a file");
+      const paths = change.attachments.flatMap((attachment) => [attachment.storage_path, attachment.thumbnail_storage_path])
+        .filter((path): path is string => !!path);
+      if (paths.some((path) => !isLinkedWorkUpload(path, `group/${groupId}`, context.userId)))
+        throw new Error("Invalid attachment path");
+      const objects = await Promise.all(paths.map((path) => db.rpc("media_video_object", { _bucket: "message-attachments", _path: path })));
+      if (objects.some((object) => object.error || !object.data)) throw new Error("That attachment has not finished uploading");
       const attachments = [];
       if (change.replyTo) {
         const reply = await db.from("group_messages").select("id").eq("group_id", groupId)
@@ -176,11 +172,16 @@ export const changeLinkedDirect = createServerFn({ method: "POST" })
         if (reply.error || !reply.data) throw new Error("Original message is unavailable");
         attachments.push({ type: "link", kind: "message_reply", url: "", source_message_id: reply.data.id });
       }
-      const { error, data: saved } = await db.from("group_messages").insert({
-        group_id: groupId, sender_id: actor, sender_role: "member", body: change.body, attachments,
-      }).select("id").single();
-      if (error) throw new Error("Could not send the message");
-      return saved.id;
+      const { row } = await insertChatMessage(change.id,
+        () => db.from("group_messages").insert({
+          ...(change.id ? { id: change.id } : {}),
+          group_id: groupId, sender_id: actor, sender_role: "member", body: change.body,
+          attachments: [...attachments, ...change.attachments],
+        }).select("id").single(),
+        () => db.from("group_messages").select("id").eq("id", change.id!)
+          .eq("group_id", groupId).eq("sender_id", actor).single(),
+      );
+      return row.id;
     } else if (change.action === "react") {
       const target = await db.from("group_messages").select("id").eq("group_id", groupId)
         .eq("id", change.messageId).is("deleted_at", null).maybeSingle();
