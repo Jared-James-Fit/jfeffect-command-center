@@ -128,6 +128,25 @@ describe("Autopilot Re-create asks before the model reads the client's answers",
   });
 });
 
+describe("in-app reply refresh", () => {
+  it("writes distinct, grounded private drafts without model access or review changes", async () => {
+    h.allowClient = false;
+    const original = { source: "in_app", wins: ["Improved sleep"], goals: [], red_flags: [], suggested_response: "Thanks for checking in." };
+    const row = { id: "c1", client_id: "cl1", status: "completed", answers: { win: "Improved sleep", training_rating: 5, nutrition_rating: 4 }, ai_analysis: original, reviewed_at: null };
+    const d = fakeDb({ messenger_checkins: [row] });
+    const first = await recreateReply(d, { checkinId: "c1", style: "redo", userId: "coach" });
+    const second = await recreateReply(d, { checkinId: "c1", style: "redo", userId: "coach" });
+    expect(first.body).toContain("Improved sleep");
+    expect(first.body).toContain("training and nutrition");
+    expect(first.body).not.toBe(original.suggested_response);
+    expect(second.body).not.toBe(first.body);
+    expect(row.ai_analysis).toMatchObject({ ...original, suggested_response: second.body });
+    expect(row.reviewed_at).toBeNull();
+    expect(h.asked).toBe(0);
+    expect(d.log.every((l) => ["messenger_checkins", "autopilot_reply_versions"].includes(l.table))).toBe(true);
+  });
+});
+
 describe("check-in recaps work without external AI permission", () => {
   it.each(["pending", "failed"])("writes a private reply starter for a %s recap", async (aiStatus) => {
     h.allowClient = false;
