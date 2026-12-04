@@ -5,6 +5,10 @@ import { isLinkedLiftVideo, resolveLinkedLiftVideo } from "@/lib/form-lift-video
 import { readOriginalRecordingDate } from "@/lib/video-edit/recorded-date";
 import { useVideoTrimmer } from "@/components/video-trimmer";
 import { looksLikeVideo, pickVideo } from "@/lib/video-edit/pick";
+import { useServerFn } from "@tanstack/react-start";
+import { VoiceMicButton, VoiceStatusLine } from "@/components/voice/voice-recorder";
+import { useVoiceDictation } from "@/hooks/use-voice-dictation";
+import { transcribePainVoiceFn } from "@/lib/pain/describe.functions";
 import { useNavigate, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { askedQuestions } from "@/lib/coaching-sessions/questionnaire";
@@ -1265,6 +1269,19 @@ function isAnswered(q: NfQuestion, v: any, files: { question_id: string }[]): bo
   return v !== undefined && v !== null;
 }
 
+function MeetPrepDictation({ onText }: { onText: (text: string) => void }) {
+  const transcribe = useServerFn(transcribePainVoiceFn);
+  const voice = useVoiceDictation({
+    maxMs: 55_000,
+    transcribe: (audio, mime) => transcribe({ data: { audio, mime, purpose: "meet_prep" } }),
+    onText,
+  });
+  return <div className="flex items-center gap-2">
+    <VoiceMicButton state={voice.state} onClick={voice.toggle} size="sm" variant="quiet" />
+    <VoiceStatusLine voice={voice} className="flex-1" />
+  </div>;
+}
+
 function QuestionInput({
   q,
   value,
@@ -1365,6 +1382,9 @@ function QuestionInput({
             onBlur={onDone}
           />
         )}
+        {typeof v.meet_prep === "string" && !readOnly ? (
+          <MeetPrepDictation onText={words => onChange([text, words].filter(Boolean).join("\n"))} />
+        ) : null}
       </div>
     );
   }

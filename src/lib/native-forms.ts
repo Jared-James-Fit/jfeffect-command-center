@@ -1,3 +1,4 @@
+import { isCompetitionForm } from "@/lib/competition/final-meet-prep";
 import { supabase } from "@/integrations/supabase/client";
 import { sentSinceAsked } from "@/lib/form-request-state";
 import { conditionsPass, remapQuestionRefs } from "@/lib/form-logic";
@@ -505,7 +506,7 @@ export function getOrCreateCurrentSubmission(form: NfForm, clientId: string): Pr
 export function getOrCreateCurrentSubmission(form: NfForm, clientId: string, previewOnly: boolean, requestedCompetitionId?: string | null): Promise<NfSubmission | null>;
 export async function getOrCreateCurrentSubmission(form: NfForm, clientId: string, previewOnly = false, requestedCompetitionId?: string | null): Promise<NfSubmission | null> {
   const period = form.recurrence === "none" ? null : currentPeriodStart(form.recurrence, form.recurrence_day);
-  const prepForm = form.settings?.lift_request === true || form.settings?.competition_cue_profile === true;
+  const prepForm = isCompetitionForm(form.settings);
   let competitionId: string | null = null;
   if (prepForm) {
     const { data: assignment, error } = await db.from("nf_assignments").select("settings").eq("form_id", form.id).eq("client_id", clientId).maybeSingle();

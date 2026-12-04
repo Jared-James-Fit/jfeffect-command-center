@@ -41,6 +41,7 @@ export type Anchor =
   | `${Lift}_start`
   | `${Lift}_flight`
   | `${Lift}_${1 | 2 | 3}`
+  | `${Lift}_wu_${number}`
   | "weigh_in"
   | "finish";
 
@@ -616,7 +617,7 @@ export type StoredSchedule = {
   awards?: boolean;
 };
 
-const ANCHOR_RE = /^(session|weigh_in|finish|(squat|bench|deadlift)_(start|flight|[123]))$/;
+export const ANCHOR_RE = /^(session|weigh_in|finish|(squat|bench|deadlift)_(start|flight|[123]|wu_(?:[1-9]|1[0-4])))$/;
 
 export function readSchedule(raw: unknown): StoredSchedule {
   const r = raw && typeof raw === "object" ? (raw as Record<string, any>) : {};
@@ -630,7 +631,7 @@ export function readSchedule(raw: unknown): StoredSchedule {
     ? (r.progress as any[])
         .filter((p) => p && ANCHOR_RE.test(String(p.anchor)) && toMinutes(p.at) != null)
         .map((p) => ({ anchor: p.anchor as Anchor, at: hhmm(toMinutes(p.at)!), by: p.by, ts: p.ts }))
-        .slice(-40)
+        .slice(-72)
     : [];
   const num = (v: unknown, lo: number, hi: number) =>
     typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi ? v : null;

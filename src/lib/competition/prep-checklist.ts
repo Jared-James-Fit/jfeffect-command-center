@@ -48,6 +48,8 @@ export type PrepFacts = {
   bodyweightKg: number | null;
   scheduleKnown: boolean;
   weighInKnown: boolean;
+  venueKnown?: boolean;
+  contactKnown?: boolean;
   travel: "local" | "drive" | "fly" | null;
   travelMinutesKnown: boolean;
   rackHeights: { squat: boolean; bench: boolean };
@@ -100,6 +102,8 @@ const makingWeight = (f: PrepFacts) =>
 
 const DEFS: Def[] = [
   // early preparation
+  { key: "meet_contact", label: "Athlete contact available", stage: "early", priority: "critical", owner: "athlete", dueDays: 7, applies: f => f.contactKnown !== undefined, auto: f => f.contactKnown ?? null },
+  { key: "meet_details", label: "Federation and venue on file", stage: "early", priority: "critical", owner: "coach", dueDays: 14, applies: f => f.venueKnown !== undefined, auto: f => !!f.venueKnown && !!f.federation },
   { key: "registered", label: "Registered for the meet", stage: "early", priority: "critical", owner: "athlete", dueDays: 21, remind: [28, 14, 7], auto: (f) => (f.registration === "registered" ? true : null) },
   { key: "membership", label: "Federation membership current", stage: "early", priority: "critical", owner: "athlete", dueDays: 14, remind: [21, 10], applies: (f) => PL(f) && !!f.federation, help: "Printed or as a PDF; most federations check it at weigh-in" },
   { key: "intake", label: "Meet details shared", stage: "early", priority: "important", owner: "athlete", dueDays: 14, remind: [14, 7], applies: (f) => f.handled, auto: (f) => (f.intakeComplete ? true : null) },
@@ -108,23 +112,23 @@ const DEFS: Def[] = [
   { key: "weight_class", label: "Weight class confirmed", stage: "early", priority: "critical", owner: "both", dueDays: 14, remind: [21, 10], applies: PL, auto: (f) => (f.weightClass ? true : null) },
   { key: "bodyweight", label: "Bodyweight on track for the class", stage: "early", priority: "critical", owner: "both", dueDays: 7, remind: [14, 7, 3], applies: (f) => PL(f) && f.classLimitKg != null && f.bodyweightKg != null, auto: (f) => (makingWeight(f) ? null : true), help: "Never water or sodium tricks, saunas or a crash cut" },
   { key: "openers", label: "Openers set", stage: "early", priority: "critical", owner: "coach", dueDays: 7, applies: PL, auto: (f) => (f.openersSet ? true : null) },
-  { key: "gameplan", label: "Gameplan approved", stage: "early", priority: "important", owner: "coach", dueDays: 7, auto: (f) => (f.gameplanApproved ? true : null) },
+  { key: "gameplan", label: "Gameplan approved", stage: "early", priority: "critical", owner: "coach", dueDays: 7, auto: (f) => f.gameplanApproved },
   { key: "schedule", label: "Session, flight and weigh-in times known", stage: "early", priority: "critical", owner: "both", dueDays: 5, remind: [7, 3], auto: (f) => (f.scheduleKnown && f.weighInKnown ? true : null) },
   { key: "kit", label: "Gear on the federation's approved list", stage: "early", priority: "important", owner: "athlete", dueDays: 7, remind: [10], applies: PL },
   { key: "rules", label: "Rules and commands reviewed", stage: "early", priority: "optional", owner: "athlete", dueDays: 3, applies: PL },
 
-  { key: "prep_lifts", label: "Requested prep lifts submitted", stage: "early", priority: "important", owner: "athlete", dueDays: 7, applies: f=>PL(f)&&!!f.liftPrep?.requested, auto:f=>f.liftPrep?.submitted??null },
-  { key: "prep_lifts_review", label: "Prep lifts reviewed", stage: "early", priority: "important", owner: "coach", dueDays: 5, applies: f=>PL(f)&&!!f.liftPrep?.requested, auto:f=>f.liftPrep?.reviewed??null },
-  { key: "cue_profile", label: "Competition cue profile shared", stage: "early", priority: "important", owner: "athlete", dueDays: 5, applies: f=>PL(f)&&!!f.liftPrep?.cueRequested, auto:f=>f.liftPrep?.cueSubmitted??null },
-  { key: "prep_cue_review", label: "Athlete cue profile reviewed", stage: "early", priority: "important", owner: "coach", dueDays: 4, applies:f=>PL(f)&&!!f.liftPrep?.cueRequested, auto:f=>f.liftPrep?.cueReviewed??null },
-  { key: "prep_cues_approved", label: "Game Day cues approved", stage: "early", priority: "important", owner: "coach", dueDays: 2, applies:f=>PL(f)&&!!f.liftPrep?.cueRequested, auto:f=>f.liftPrep?.cuesApproved??null },
-  { key: "prep_references", label: "Game Day references prepared", stage: "early", priority: "important", owner: "coach", dueDays: 2, applies:f=>PL(f)&&!!f.liftPrep?.requested, auto:f=>f.liftPrep?.referencesPrepared??null },
+  { key: "prep_lifts", label: "Requested prep lifts submitted", stage: "early", priority: "optional", owner: "athlete", dueDays: 7, applies: f=>PL(f)&&!!f.liftPrep?.requested, auto:f=>f.liftPrep?.submitted??null },
+  { key: "prep_lifts_review", label: "Prep lifts reviewed", stage: "early", priority: "optional", owner: "coach", dueDays: 5, applies: f=>PL(f)&&!!f.liftPrep?.requested, auto:f=>f.liftPrep?.reviewed??null },
+  { key: "cue_profile", label: "Competition cue profile shared", stage: "early", priority: "optional", owner: "athlete", dueDays: 5, applies: f=>PL(f)&&!!f.liftPrep?.cueRequested, auto:f=>f.liftPrep?.cueSubmitted??null },
+  { key: "prep_cue_review", label: "Athlete cue profile reviewed", stage: "early", priority: "optional", owner: "coach", dueDays: 4, applies:f=>PL(f)&&!!f.liftPrep?.cueRequested, auto:f=>f.liftPrep?.cueReviewed??null },
+  { key: "prep_cues_approved", label: "Game Day cues approved", stage: "early", priority: "optional", owner: "coach", dueDays: 2, applies:f=>PL(f)&&!!f.liftPrep?.cueRequested, auto:f=>f.liftPrep?.cuesApproved??null },
+  { key: "prep_references", label: "Game Day references prepared", stage: "early", priority: "optional", owner: "coach", dueDays: 2, applies:f=>PL(f)&&!!f.liftPrep?.requested, auto:f=>f.liftPrep?.referencesPrepared??null },
   // travel and packing
   { key: "travel", label: "Travel booked", stage: "travel", priority: (f) => (f.travel === "fly" ? "critical" : "important"), owner: "athlete", dueDays: 21, remind: [28, 14], applies: (f) => f.travel === "fly" || f.travel === "drive" },
   { key: "accommodation", label: "Accommodation booked", stage: "travel", priority: "important", owner: "athlete", dueDays: 14, remind: [21, 10], applies: (f) => f.travel === "fly" || f.travel === "drive" },
   { key: "venue", label: "Venue and how long it takes to get there", stage: "travel", priority: "important", owner: "athlete", dueDays: 3, remind: [5], auto: (f) => (f.travelMinutesKnown ? true : null) },
-  { key: "rack_heights", label: "Rack heights recorded", stage: "travel", priority: "important", owner: "both", dueDays: 3, remind: [7, 2], applies: PL, auto: (f) => (f.rackHeights.squat && f.rackHeights.bench ? true : null) },
-  { key: "warm_ups", label: "Warm-ups confirmed", stage: "travel", priority: "important", owner: "athlete", dueDays: 3, remind: [5, 2], applies: PL, auto: (f) => (f.warmupsConfirmed ? true : null) },
+  { key: "rack_heights", label: "Rack heights recorded", stage: "travel", priority: "critical", owner: "both", dueDays: 3, remind: [7, 2], applies: PL, auto: (f) => f.rackHeights.squat && f.rackHeights.bench },
+  { key: "warm_ups", label: "Warm-ups confirmed", stage: "travel", priority: "optional", owner: "athlete", dueDays: 3, remind: [5, 2], applies: PL, auto: (f) => (f.warmupsConfirmed ? true : null) },
   { key: "nutrition", label: "Meet-day food and fluids planned", stage: "travel", priority: "important", owner: "athlete", dueDays: 2, remind: [3], auto: (f) => (f.nutritionPlanned ? true : null) },
   { key: "documents", label: "Photo ID and membership packed", stage: "travel", priority: "critical", owner: "athlete", dueDays: 1, remind: [2, 1], applies: PL },
   { key: "gear", label: "Singlet, belt, shoes, sleeves, wraps and socks packed", stage: "travel", priority: "critical", owner: "athlete", dueDays: 1, remind: [2, 1], applies: PL },
@@ -133,7 +137,7 @@ const DEFS: Def[] = [
   // the day before
   { key: "weigh_in", label: "Weigh-in time and place known", stage: "day_before", priority: "critical", owner: "both", dueDays: 1, remind: [2, 1], applies: PL, auto: (f) => (f.weighInKnown ? true : null) },
   { key: "attempts_written", label: "Openers and rack heights written down", stage: "day_before", priority: "important", owner: "athlete", dueDays: 1, applies: PL, auto: (f) => (f.openersSet && f.rackHeights.squat && f.rackHeights.bench ? true : null) },
-  { key: "plan_confirmed", label: "Gameplan read and confirmed", stage: "day_before", priority: "important", owner: "athlete", dueDays: 1, remind: [2, 1], auto: (f) => (f.athleteConfirmed ? true : null) },
+  { key: "plan_confirmed", label: "Gameplan read and confirmed", stage: "day_before", priority: "optional", owner: "athlete", dueDays: 1, remind: [2, 1], auto: (f) => (f.athleteConfirmed ? true : null) },
   { key: "bodyweight_check", label: "Bodyweight checked on the same scale", stage: "day_before", priority: "important", owner: "athlete", dueDays: 1, applies: (f) => PL(f) && makingWeight(f) },
   { key: "sleep", label: "Alarm set and the night planned", stage: "day_before", priority: "optional", owner: "athlete", dueDays: 1 },
 
@@ -180,14 +184,14 @@ export function buildChecklist(f: PrepFacts): PrepItem[] {
     if (d.applies && !d.applies(f)) continue;
     const auto = d.auto?.(f) ?? null;
     const ticked = f.states[d.key];
-    const state: ItemState = auto ? "done" : ticked === "done" || ticked === "na" ? ticked : "open";
+    const state: ItemState = auto === true ? "done" : auto === false ? "open" : ticked === "done" || ticked === "na" ? ticked : "open";
     out.push({
       key: d.key,
       label: d.label,
       stage: d.stage,
       priority: typeof d.priority === "function" ? d.priority(f) : d.priority,
       owner: d.owner,
-      auto: !!auto,
+      auto: auto != null,
       state,
       due: addDays(f.meetDate, -d.dueDays),
       remind: d.remind ?? [],
@@ -229,11 +233,11 @@ export function readinessOf(items: PrepItem[], today: string): Readiness {
   const overdue = (i: PrepItem) => i.due < today;
   const soon = (i: PrepItem) => daysFrom(today, i.due) <= 3;
   const outstanding = [...open]
-    .filter((i) => i.priority !== "optional" || overdue(i))
+    .filter((i) => i.priority !== "optional")
     .sort(
       (a, b) =>
-        Number(overdue(b)) - Number(overdue(a)) ||
         PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] ||
+        Number(overdue(b)) - Number(overdue(a)) ||
         a.due.localeCompare(b.due),
     );
   const openCritical = open.filter((i) => i.priority === "critical").length;

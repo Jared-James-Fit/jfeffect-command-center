@@ -32,6 +32,7 @@ import {
 } from "./event-timeline";
 import {
   checkGameplan,
+  LIFTS,
   diffGameplans,
   draftGameplan,
   planAttemptsTrio,
@@ -56,6 +57,7 @@ import { buildChecklist, daysFrom, dueReminders, FORM_KEY_FOR, nextAction, rackH
 import { logEvent } from "./release.server";
 import { readRules } from "./rules";
 import { classLimitKg } from "@/lib/weight-management/target";
+import { readFinalMeetPrep } from "./prep-evidence.server";
 import type { Brief } from "./brief";
 
 type Db = any;
@@ -138,6 +140,8 @@ export async function loadPrep(
   const approved = rows.find((v) => v.status === "approved") ?? null;
   const draft = rows.find((v) => v.status === "draft") ?? null;
   const suggestion = rows.find((v) => v.status === "suggested") ?? null;
+  const approvedPdf = approved ? (await sb.from("documents").select("id").eq("linked_kind", "competition_gameplan")
+    .eq("linked_id", approved.id).is("deleted_at", null).maybeSingle()).data : null;
 
   // what the plan reads as: the approved version, else the coach's draft, else Cleo's (not saved yet)
   let handler = handlingRow?.handler_user_id ? await coachOfUser(sb, handlingRow.handler_user_id) : null;
@@ -161,11 +165,15 @@ export async function loadPrep(
   } catch (e) {
     console.warn("[competition] athlete information couldn't be read", (e as Error)?.message);
   }
+  const finalPrep = opts.coach ? await readFinalMeetPrep(sb, comp.client_id, competitionId).catch(error => {
+    console.warn("[competition] final prep couldn't be read", error?.message);
+    return null;
+  }) : null;
   const engineDraft = draftGameplan({
     intel,
     rules,
     objective: comp.objective ?? null,
-    info,
+    info: finalPrep ? { ...info, recent: { ...finalPrep.recent, ...info.recent } } : info,
     recordsAttempts: opts.brief?.attempts ?? null,
     warmupHistory: opts.brief?.inputs?.warmups ?? {},
     handler: handler ? { name: handler.name, phone: handler.phone } : null,
@@ -196,35 +204,11 @@ export async function loadPrep(
   }
   const payment: PaymentState | null = handlingRow ? paymentFromSale(handlingRow.payment as PaymentState, sale) : null;
 
-  const limit = classLimitKg(comp.weight_class);
-  const bodyweight = info.bodyweightKg ?? (comp.weigh_in_kg != null ? Number(comp.weigh_in_kg) : null) ?? opts.brief?.inputs?.bodyweightAvg ?? null;
   const states: Record<string, ItemState> = { ...(await formChecklistStates(sb, comp.client_id, String(comp.meet_date))), ...readChecklistStates(comp.checklist) };
   const liftPrep = await import("./prep-evidence.server").then(m=>m.readPrepRequestStatus(sb,comp.client_id,competitionId)).then(x=>({...x,cuesApproved:!!approved&&Object.values(plan.cues??{}).some(v=>v.length>0)})).catch(()=>undefined);
-  const items = buildChecklist({
-    liftPrep,
-    today,
-    meetDate: String(comp.meet_date),
-    sport: comp.sport ?? "powerlifting",
-    registration: comp.registration ?? "unknown",
-    federation: comp.federation ?? null,
-    weightClass: comp.weight_class ?? null,
-    classLimitKg: limit && Number.isFinite(limit) ? limit : null,
-    bodyweightKg: bodyweight,
-    scheduleKnown: !!comp.lifting_start && (!!comp.flight || comp.flights_in_session === 1),
-    weighInKnown: !!comp.weigh_in_at || (!!comp.lifting_start && rules.confirmed),
-    travel: info.travel?.mode ?? null,
-    travelMinutesKnown: info.travel?.minutesToVenue != null || schedule.travelMinutes != null,
-    rackHeights: rackHeightsKnown(plan),
-    openersSet: ["squat", "bench", "deadlift"].every((l) => plan.attempts[l as "squat"]?.opener != null) && !!approved,
-    gameplanApproved: !!approved,
-    athleteConfirmed: !!approved?.athlete_confirmed_at,
-    warmupsConfirmed: !!approved?.athlete_confirmed_at && ["squat", "bench", "deadlift"].some((l) => (plan.warmups[l as "squat"]?.rows.length ?? 0) > 0),
-    nutritionPlanned: !!(info.nutrition?.afterWeighIn || info.nutrition?.snacks),
-    handled,
-    intakeComplete: complete,
-    termsAccepted: !!handlingRow?.terms_accepted_at,
-    payment,
-    states,
+  const items = meetChecklist({ comp, client, info, plan, approved, today, schedule, timeline,
+    handled, complete, termsAccepted: !!handlingRow?.terms_accepted_at, payment, states, liftPrep,
+    bodyweightAverage: opts.brief?.inputs?.bodyweightAvg,
   });
   const readiness = readinessOf(items, today);
   const nowLocal = nowInZone(tz, now);
@@ -310,6 +294,8 @@ export async function loadPrep(
   return {
     today,
     tz,
+    approvedPdfId: (approvedPdf?.id ?? null) as string | null,
+    finalPrep: finalPrep && { status: finalPrep.status, submissionId: finalPrep.submissionId },
     competition: { ...comp, rules },
     client: {
       id: client?.id,
@@ -351,6 +337,59 @@ export async function loadPrep(
     recommendation,
     meetLog: (log ?? []) as any[],
   };
+}
+
+// The same form and checklist facts feed the selected meet and the coach's roster.
+export function meetChecklist({
+  comp, client, info, plan, approved, today, schedule, timeline, handled, complete, termsAccepted,
+  payment, states, liftPrep, bodyweightAverage,
+}: {
+  comp: any;
+  client: any;
+  info: AthleteInfo;
+  plan: GameplanDoc;
+  approved: { athlete_confirmed_at?: string | null } | null;
+  today: string;
+  schedule: ReturnType<typeof readSchedule>;
+  timeline: Timeline;
+  handled: boolean;
+  complete: boolean;
+  termsAccepted: boolean;
+  payment: PaymentState | null;
+  states: Record<string, ItemState>;
+  liftPrep?: Parameters<typeof buildChecklist>[0]["liftPrep"];
+  bodyweightAverage?: number | null;
+}) {
+  const limit = classLimitKg(comp.weight_class);
+  return buildChecklist({
+    liftPrep,
+    today,
+    meetDate: String(comp.meet_date),
+    sport: comp.sport ?? "powerlifting",
+    registration: comp.registration ?? "unknown",
+    federation: comp.federation ?? null,
+    weightClass: comp.weight_class ?? null,
+    classLimitKg: limit && Number.isFinite(limit) ? limit : null,
+    bodyweightKg: info.bodyweightKg ?? (comp.weigh_in_kg != null ? Number(comp.weigh_in_kg) : null) ?? bodyweightAverage ?? null,
+    scheduleKnown: !!comp.lifting_start && !!schedule.verified?.lifting_start &&
+      (!!comp.flight && !!schedule.verified?.flight || comp.flights_in_session === 1 && !!schedule.verified?.flights),
+    weighInKnown: timeline.entries.some(e => e.key === "weigh_in" && e.status === "confirmed" && e.at != null),
+    venueKnown: !!comp.location,
+    contactKnown: !!(client?.phone || client?.user_id || info.meetDay?.phone),
+    travel: info.travel?.mode ?? null,
+    travelMinutesKnown: info.travel?.minutesToVenue != null || schedule.travelMinutes != null,
+    rackHeights: rackHeightsKnown(plan),
+    openersSet: !!approved && LIFTS.every(lift => plan.attempts[lift]?.opener != null),
+    gameplanApproved: !!approved,
+    athleteConfirmed: !!approved?.athlete_confirmed_at,
+    warmupsConfirmed: !!approved?.athlete_confirmed_at && Object.values(plan.warmups).some(lift => lift.rows.length > 0),
+    nutritionPlanned: !!(info.nutrition?.afterWeighIn || info.nutrition?.snacks || plan.day.afterWeighIn.length || plan.day.during.length),
+    handled,
+    intakeComplete: complete,
+    termsAccepted,
+    payment,
+    states,
+  });
 }
 
 /**
@@ -690,50 +729,29 @@ export async function ensureDraft(sb: Db, competitionId: string, actorUserId: st
   if ((any ?? []).length) return null;
   const prep = await loadPrep(sb, competitionId, { coach: true });
   if (!prep.plans.engine) return null;
-  return insertVersion(sb, prep.competition, prep.plans.engine, { source: "cleo", status: "draft", actorUserId, summary: "Cleo's first draft from the meet details" });
+  return insertVersion(sb, prep.competition, prep.plans.engine, { source: "cleo", status: "draft", actorUserId, expectedVersionId: null, summary: "Cleo's first draft from the meet details" });
 }
 
 export async function insertVersion(
   sb: Db,
   comp: { id: string; client_id: string },
   plan: GameplanDoc,
-  o: { source: "cleo" | "coach" | "athlete"; status: "draft" | "approved" | "suggested"; actorUserId: string | null; basedOn?: string | null; summary?: string | null },
+  o: { source: "cleo" | "coach" | "athlete"; status: "draft" | "approved" | "suggested"; actorUserId: string | null; basedOn?: string | null; summary?: string | null; expectedVersionId?: string | null; acceptSuggestion?: string },
 ) {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const { data: last } = await sb
-      .from("competition_gameplans")
-      .select("version")
-      .eq("competition_id", comp.id)
-      .order("version", { ascending: false })
-      .limit(1);
-    const version = ((last?.[0]?.version as number) ?? 0) + 1;
-    const nowIso = new Date().toISOString();
-    if (o.status === "approved") {
-      await sb.from("competition_gameplans").update({ status: "superseded" }).eq("competition_id", comp.id).eq("status", "approved");
-      // a draft the approval replaces is done with
-      await sb.from("competition_gameplans").update({ status: "superseded" }).eq("competition_id", comp.id).eq("status", "draft");
-    }
-    if (o.status === "draft") await sb.from("competition_gameplans").update({ status: "superseded" }).eq("competition_id", comp.id).eq("status", "draft");
-    const { data, error } = await sb
-      .from("competition_gameplans")
-      .insert({
-        competition_id: comp.id,
-        client_id: comp.client_id,
-        version,
-        source: o.source,
-        status: o.status,
-        based_on: o.basedOn ?? null,
-        plan,
-        summary: o.summary?.slice(0, 600) ?? null,
-        created_by: o.actorUserId,
-        ...(o.status === "approved" ? { approved_at: nowIso, approved_by: o.actorUserId } : {}),
-      })
-      .select(PLAN_COLS)
-      .single();
-    if (!error) return data;
-    if (error.code !== "23505") throw new Error(error.message);
-  }
-  throw new Error("Couldn't save the gameplan: try again");
+  const { data, error } = await sb.rpc("competition_gameplan_save", {
+    _competition: comp.id,
+    _plan: plan,
+    _source: o.source,
+    _status: o.status,
+    _actor: o.actorUserId,
+    _based_on: o.basedOn ?? null,
+    _summary: o.summary ?? null,
+    _check_version: o.expectedVersionId !== undefined,
+    _expected: o.expectedVersionId ?? null,
+    _accept_suggestion: o.acceptSuggestion ?? null,
+  });
+  if (error) throw new Error(error.message);
+  return data;
 }
 
 /* ------------------------------------------------------------------ */
@@ -890,7 +908,8 @@ export async function logProgress(sb: Db, competitionId: string, actorUserId: st
   const s = (comp.schedule ?? {}) as Record<string, any>;
   const progress = Array.isArray(s.progress) ? s.progress.filter((p: any) => p.anchor !== anchor) : [];
   progress.push({ anchor, at, by: actorUserId, ts: new Date().toISOString() });
-  await sb.from("competitions").update({ schedule: { ...s, progress: progress.slice(-40) } }).eq("id", competitionId);
+  const { error } = await sb.from("competitions").update({ schedule: { ...s, progress: progress.slice(-72) } }).eq("id", competitionId);
+  if (error) throw new Error(error.message);
   await logEvent(sb, { competitionId, clientId: comp.client_id, actorId: actorUserId, actor: "coach", action: "meet_progress", detail: { anchor, at } });
 }
 

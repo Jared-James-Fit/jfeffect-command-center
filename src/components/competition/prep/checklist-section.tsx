@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { Check, Minus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
+  addDays,
   STAGES,
   readinessOf,
   STAGE_LABEL,
@@ -34,6 +35,7 @@ export function ChecklistSection({
   today,
   onTick,
   who,
+  resolve,
 }: {
   items: PrepItem[];
   readiness: Readiness;
@@ -41,6 +43,7 @@ export function ChecklistSection({
   today: string;
   onTick?: (key: string, state: ItemState) => Promise<unknown>;
   who: "coach" | "athlete";
+  resolve?: (item: PrepItem) => { label: string; open: () => void } | undefined;
 }) {
   const mutationKey = ["prep-checklist-tick", competitionId, who];
   const save = useMutation({
@@ -61,37 +64,34 @@ export function ChecklistSection({
   const items = onTick ? applyChecklistChanges(serverItems, pending) : serverItems;
   const readiness = items === serverItems ? serverReadiness : readinessOf(items, today);
   const tick = onTick ? (key: string, state: ItemState) => save.mutate({ key, state }) : undefined;
+  const due = items.filter(item => item.state === "open" && item.priority === "critical" && item.due <= addDays(today, 7));
+  const upcoming = items.filter(item => item.state === "open" && item.priority === "critical" && !due.includes(item));
+  const other = items.filter(item => item.state === "open" && item.priority !== "critical");
+  const done = items.filter(item => item.state !== "open");
+  const rows = (list: PrepItem[]) => STAGES.map(stage => {
+    const stageItems = list.filter(item => item.stage === stage).sort((a, b) => a.due.localeCompare(b.due));
+    return stageItems.length ? (
+      <section key={stage} data-stage={stage}>
+        <h4 className="border-b border-border px-2 py-1.5 text-xs font-medium text-muted-foreground">{STAGE_LABEL[stage]}</h4>
+        <ul className="divide-y divide-border">
+          {stageItems.map(item => <Row key={item.key} item={item} today={today} onTick={tick} who={who} action={resolve?.(item)} />)}
+        </ul>
+      </section>
+    ) : null;
+  });
   return (
-    <div className="space-y-3" data-prep-checklist>
-      <div className="rounded-2xl border border-border bg-card p-4">
-        <p className="text-[15px]">
-          <ReadinessWord verdict={readiness.verdict} /> <span className="text-muted-foreground">· {readiness.line}</span>
-        </p>
-        <p className="mt-0.5 text-[12.5px] text-muted-foreground">
-          Readiness weighs what's missing by how much it matters and when it's due, not a percentage.
-        </p>
-      </div>
-      {STAGES.map((stage) => {
-        const list = items.filter((i) => i.stage === stage);
-        if (!list.length) return null;
-        const open = list.filter((i) => i.state === "open");
-        return (
-          <section key={stage} className="rounded-2xl border border-border bg-card" data-stage={stage}>
-            <header className="flex items-baseline justify-between gap-2 px-4 pt-3">
-              <h3 className="text-[15px] font-semibold">{STAGE_LABEL[stage]}</h3>
-              <span className="text-[12.5px] text-muted-foreground">
-                {open.length ? `${open.length} to do` : "All done"}
-              </span>
-            </header>
-            <ul className="mt-1 divide-y divide-border">
-              {list.map((i) => (
-                <Row key={i.key} item={i} today={today} onTick={tick} who={who} />
-              ))}
-            </ul>
-            <div className="h-1" />
-          </section>
-        );
-      })}
+    <div className="space-y-2" data-prep-checklist>
+      <p className="text-sm"><ReadinessWord verdict={readiness.verdict} /> <span className="text-muted-foreground">· {readiness.line}</span></p>
+      {due.length ? rows(due) : null}
+      {upcoming.length ? <details className="border-t border-border py-2" open={!due.length || undefined}>
+        <summary className="cursor-pointer text-sm font-medium">Upcoming essentials ({upcoming.length})</summary>{rows(upcoming)}
+      </details> : null}
+      {other.length ? <details className="border-t border-border py-2">
+        <summary className="cursor-pointer text-sm font-medium">Recommended and conditional ({other.length})</summary>{rows(other)}
+      </details> : null}
+      {done.length ? <details className="border-t border-border py-2">
+        <summary className="cursor-pointer text-sm font-medium">Completed and not applicable ({done.length})</summary>{rows(done)}
+      </details> : null}
     </div>
   );
 }
@@ -101,10 +101,12 @@ function Row({
   today,
   onTick,
   who,
+  action,
 }: {
   item: PrepItem;
   today: string;
   onTick?: (key: string, state: ItemState) => void;
+  action?: { label: string; open: () => void };
   who: "coach" | "athlete";
 }) {
   const late = item.state === "open" && item.due < today;
@@ -112,7 +114,7 @@ function Row({
   const done = item.state === "done";
   const na = item.state === "na";
   return (
-    <li className="flex items-start gap-3 px-4 py-2.5" data-item={item.key} data-state={item.state}>
+    <li className="flex items-start gap-3 px-2 py-2" data-item={item.key} data-state={item.state}>
       <button
         type="button"
         disabled={!canTick}
@@ -131,13 +133,14 @@ function Row({
           {item.label}
         </p>
         <p className="text-[12px] text-muted-foreground">
-          {item.priority === "critical" ? <span className="font-medium text-foreground">Must-have · </span> : item.priority === "optional" ? "Optional · " : null}
+          {item.priority === "critical" ? <span className="font-medium text-foreground">Must-have · </span> : item.priority === "optional" ? "Optional · " : "Recommended · "}
           {done ? (item.auto ? "Done (on file)" : "Done") : na ? "Doesn't apply" : late ? <span className="text-destructive">Overdue · was due {dayWords(item.due)}</span> : `By ${dayWords(item.due)}`}
-          {item.owner === "coach" ? " · Coach" : item.owner === "both" && !done ? " · Both" : ""}
+          {item.owner === "coach" ? " · Coach" : item.owner === "both" ? " · Athlete and coach" : " · Athlete"}
         </p>
         {item.help && !done ? <p className="text-[12px] text-muted-foreground">{item.help}</p> : null}
       </div>
-      {canTick && item.state === "open" ? (
+      {action && item.state === "open" ? <button type="button" onClick={action.open} className="text-xs text-primary underline-offset-2 hover:underline">{action.label}</button> : null}
+      {canTick && item.state === "open" && item.priority !== "critical" ? (
         <button
           type="button"
           className="mt-0.5 text-[12px] text-muted-foreground underline-offset-2 hover:underline"

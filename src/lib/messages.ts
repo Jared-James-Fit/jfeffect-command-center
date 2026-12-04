@@ -75,6 +75,9 @@ export type MessageAttachment = {
   status?: string;
   // chat request kinds:
   form_id?: string;
+  competition_id?: string | null;
+  competition_name?: string | null;
+  competition_date?: string | null;
   template_id?: string;
   recipe_id?: string;
   agreement_ids?: string[];

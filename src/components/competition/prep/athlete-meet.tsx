@@ -1,15 +1,3 @@
-/**
- * The athlete's side of meet preparation (Nov 26 2026), under their meet on
- * the Competition page: onboarding until it's done (then "Update my meet
- * details" any time), and four compact sections, Overview · Gameplan ·
- * Timeline · Checklist. The gameplan is only ever the version their handler or
- * coach approved: they confirm it, or suggest a change to their warm-ups,
- * racks and gear, which waits for approval and never changes the approved
- * plan. On the meet's day Meet-Day Mode leads. The read stays on the phone
- * (the app's saved queries), so it opens at a venue without signal, and the
- * PDF is made on the phone from it. A coach previewing them sees the page and
- * changes nothing.
- */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -26,6 +14,8 @@ import {
 import { readGameplan } from "@/lib/competition/gameplan";
 import { readRules } from "@/lib/competition/rules";
 import { zoneLabel } from "@/lib/competition/event-timeline";
+import { getDocumentFile } from "@/lib/documents/documents.functions";
+import { fetchDocumentFile } from "@/lib/documents/documents-queries";
 import { cn } from "@/lib/utils";
 import { MeetOnboarding } from "./meet-onboarding";
 import { MeetDayNow, myMeetKey } from "./meet-day-now";
@@ -34,14 +24,13 @@ import { GameplanEditor } from "./gameplan-editor";
 import { TimelineSection } from "./timeline-section";
 import { ChecklistSection, applyChecklistChanges } from "./checklist-section";
 import { readinessOf } from "@/lib/competition/prep-checklist";
-import { ReadinessWord, countdown, dayWords } from "./prep-ui";
+import { dayWords } from "./prep-ui";
 
-type Tab = "overview" | "gameplan" | "timeline" | "checklist";
+type Tab = "gameplan" | "preparation" | "gameday";
 const TABS: Array<[Tab, string]> = [
-  ["overview", "Overview"],
   ["gameplan", "Gameplan"],
-  ["timeline", "Timeline"],
-  ["checklist", "Checklist"],
+  ["preparation", "Preparation"],
+  ["gameday", "Meet Day"],
 ];
 
 export function AthleteMeet({
@@ -56,13 +45,14 @@ export function AthleteMeet({
   startOnboarding?: boolean;
 }) {
   const read = useServerFn(getMyMeetFn);
+  const getFile = useServerFn(getDocumentFile);
   const confirm = useServerFn(confirmMyGameplanFn);
   const suggest = useServerFn(suggestMyGameplanFn);
   const tickFn = useServerFn(tickMyChecklistFn);
   const qc = useQueryClient();
   const key = myMeetKey(competitionId, clientId);
   const q = useQuery({ queryKey: key, queryFn: () => read({ data: { competitionId, clientId } }), staleTime: 60_000 });
-  const [tab, setTab] = useState<Tab>("overview");
+  const [tab, setTab] = useState<Tab>(startOnboarding ? "preparation" : "gameplan");
   const [editing, setEditing] = useState(false);
   const [onboarding, setOnboarding] = useState<boolean>(!!startOnboarding);
   const refresh = () => { void qc.invalidateQueries({ queryKey: ["my-meet", competitionId] }); void qc.invalidateQueries({ queryKey: ["goals-service-scope"] }); };
@@ -87,23 +77,37 @@ export function AthleteMeet({
   const pdf = async () => {
     if (!plan) return;
     const { makeAndDeliverPdf } = await import("@/lib/pdf/deliver");
-    const { buildGameplanPdf } = await import("@/lib/competition/gameplan-pdf");
-    await makeAndDeliverPdf("Gameplan", () =>
-      buildGameplanPdf({
+    const { buildGameplanPdf, gameplanFileName } = await import("@/lib/competition/gameplan-pdf");
+    await makeAndDeliverPdf("Gameplan", async () => {
+      const input = {
         athlete: m.client.name,
         meet: c.name,
         date: String(c.meet_date),
         location: c.location ?? null,
-        zone: zoneLabel(m.tz, new Date(`${c.meet_date}T12:00:00Z`)),
+        session: c.session_label,
+        sessionStart: c.lifting_start,
+        sessionConfirmed: c.schedule?.verified?.lifting_start,
+        flight: c.flight,
+        category: c.division,
+        weightClass: c.weight_class,
+        incrementKg: rules.incrementKg,
+        zone: c.timezone ? zoneLabel(m.tz, new Date(`${c.meet_date}T12:00:00Z`)) : "Venue time zone to confirm",
         version: m.plan.version,
-        status: "approved",
+        status: "approved" as const,
         approvedAt: m.plan.approvedAt,
         updatedAt: m.plan.approvedAt,
         plan,
         timeline: m.timeline,
         checklist: m.checklist,
-      }),
-    );
+      };
+      if (m.approvedPdfId && navigator.onLine) {
+        try {
+          const saved = await getFile({ data: { id: m.approvedPdfId, download: true } });
+          if (saved.ok) return await fetchDocumentFile(saved.url, gameplanFileName(input), saved.mime);
+        } catch { /* The same version is available locally. */ }
+      }
+      return buildGameplanPdf(input);
+    });
   };
 
   if (showWizard)
@@ -121,7 +125,6 @@ export function AthleteMeet({
 
   return (
     <div className="space-y-3" data-athlete-meet>
-      {meetDay ? <MeetDayNow competitionId={competitionId} clientId={clientId} who="athlete" /> : null}
 
       <nav className="flex gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Meet preparation">
         {TABS.map(([k, label]) => (
@@ -140,57 +143,19 @@ export function AthleteMeet({
         ))}
       </nav>
 
-      {tab === "overview" ? (
-        <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-2">
-            <div className="rounded-2xl border border-border bg-card p-4">
-              <p className="text-[12px] text-muted-foreground">Countdown</p>
-              <p className="text-[20px] font-semibold leading-tight">{countdown(today, String(c.meet_date))}</p>
-              <p className="text-[12px] text-muted-foreground">{dayWords(String(c.meet_date))}</p>
-            </div>
-            <button type="button" onClick={() => setTab("checklist")} className="rounded-2xl border border-border bg-card p-4 text-left">
-              <p className="text-[12px] text-muted-foreground">Readiness</p>
-              <ReadinessWord verdict={m.readiness.verdict} className="text-[20px] leading-tight" />
-              <p className="text-[12px] text-muted-foreground">{m.readiness.line}</p>
-            </button>
-          </div>
-          {m.next ? (
-            <p className="rounded-2xl border border-border bg-card p-4 text-[14.5px]" data-athlete-next>
-              <span className="text-muted-foreground">Next: </span>
-              {m.next.label} · {m.next.when}
-            </p>
-          ) : null}
-          {plan && !m.plan.confirmedAt ? (
-            <button
-              type="button"
-              onClick={() => setTab("gameplan")}
-              className="w-full rounded-2xl border border-border bg-card p-4 text-left text-[14.5px]"
-            >
-              Your gameplan is ready. Have a look and confirm it.
-            </button>
-          ) : null}
-          {c.status === "upcoming" && (!m.infoComplete || needsOnboarding) ? (
-            <button
-              type="button"
-              onClick={() => setOnboarding(true)}
-              className="w-full rounded-2xl border border-border bg-card p-4 text-left"
-              data-start-meet-info
-            >
-              <p className="text-[14.5px] font-medium">Add your meet details</p>
-              <p className="text-[12.5px] text-muted-foreground">A few minutes: your lifts, warm-ups, racks and travel. Your plan is built from them.</p>
-            </button>
-          ) : c.status === "upcoming" ? (
-            <Button variant="outline" className="w-full" onClick={() => setOnboarding(true)} data-update-meet-info>
-              <Pencil className="h-4 w-4" /> Update my meet details
-            </Button>
-          ) : null}
-          {m.handling?.handler ? (
-            <p className="text-center text-[12.5px] text-muted-foreground">
-              {m.handling.handler} is handling you at this meet
-              {m.handling.existingCoachName ? ` · ${m.handling.existingCoachName} still writes your training` : ""}
-            </p>
-          ) : null}
+      {tab === "preparation" && c.status === "upcoming" ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {m.next ? <p className="flex-1 text-sm" data-athlete-next>{m.next.label} · {m.next.when}</p> : null}
+          <Button size="sm" variant="outline" onClick={() => setOnboarding(true)} data-update-meet-info>
+            <Pencil className="h-4 w-4" /> {m.infoComplete ? "Update meet details" : "Add meet details"}
+          </Button>
         </div>
+      ) : null}
+      {tab === "gameday" ? (
+        <>
+          {meetDay ? <MeetDayNow competitionId={competitionId} clientId={clientId} who="athlete" /> : null}
+          <TimelineSection timeline={m.timeline} tz={m.tz} today={today} />
+        </>
       ) : null}
 
       {tab === "gameplan" ? (
@@ -216,7 +181,7 @@ export function AthleteMeet({
                 Version {m.plan.version} · approved {dayWords(String(m.plan.approvedAt).slice(0, 10))}
               </p>
               <Button size="sm" variant="ghost" onClick={() => void pdf()} aria-label="Download PDF" data-athlete-pdf>
-                <FileDown className="h-4 w-4" />
+                <FileDown className="h-4 w-4" /> Download PDF
               </Button>
               {!previewing && c.status === "upcoming" ? (
                 <Button size="sm" variant="ghost" onClick={() => setEditing(true)} data-suggest-change>
@@ -229,7 +194,7 @@ export function AthleteMeet({
                 Your suggested change is waiting for approval: {(m.mySuggestion.changes ?? []).map((x: any) => x.text).slice(0, 2).join("; ")}
               </p>
             ) : null}
-            <GameplanView plan={plan} compact />
+            <GameplanView plan={plan} incrementKg={rules.incrementKg} compact />
             {m.plan.confirmedAt ? (
               <p className="flex items-center justify-center gap-1 text-[13px] text-success">
                 <Check className="h-4 w-4" /> You confirmed this version
@@ -259,9 +224,7 @@ export function AthleteMeet({
         )
       ) : null}
 
-      {tab === "timeline" ? <TimelineSection timeline={m.timeline} tz={m.tz} today={today} /> : null}
-
-      {tab === "checklist" ? (
+      {tab === "preparation" ? (
         <ChecklistSection
           key={competitionId}
           competitionId={competitionId}

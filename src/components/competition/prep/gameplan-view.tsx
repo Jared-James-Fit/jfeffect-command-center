@@ -6,7 +6,7 @@
  * lb beside it, in the same order on every screen and in the PDF.
  */
 import { cn } from "@/lib/utils";
-import { LIFTS, rackText, SOURCE_WORD, type GameplanDoc, type PlanStatus } from "@/lib/competition/gameplan";
+import { attemptOptions, LIFTS, projectedTotals, rackText, SOURCE_WORD, type GameplanDoc, type PlanStatus } from "@/lib/competition/gameplan";
 import { toLb } from "@/lib/competition/rules";
 import type { Lift } from "@/lib/competition/types";
 import { StatusWord } from "./prep-ui";
@@ -24,54 +24,56 @@ export function Weight({ kg, className }: { kg: number | null | undefined; class
   );
 }
 
-export function GameplanView({ plan, compact = false }: { plan: GameplanDoc; compact?: boolean }) {
+export function GameplanView({ plan, compact = false, incrementKg = 2.5 }: { plan: GameplanDoc; compact?: boolean; incrementKg?: number }) {
+  const totals = projectedTotals(plan, incrementKg);
   const lifts = LIFTS.filter((l) => plan.attempts[l] || plan.warmups[l]);
   return (
     <div className="space-y-3" data-gameplan-view>
-      <section className="rounded-2xl border border-border bg-card p-4" data-gameplan-attempts>
-        <h3 className="text-[15px] font-semibold">Attempts</h3>
-        <table className="mt-2 w-full text-[15px]">
-          <thead>
-            <tr className="text-left text-[12px] text-muted-foreground">
-              <th className="py-1 font-medium">Lift</th>
-              <th className="py-1 font-medium">Opener</th>
-              <th className="py-1 font-medium">Second</th>
-              <th className="py-1 font-medium">Third</th>
+      <section className="space-y-2" data-gameplan-attempts>
+        <div className="flex items-baseline justify-between gap-2">
+          <h3 className="font-semibold">Attempt strategy</h3>
+          <span className="text-xs text-muted-foreground">All weights in kg</span>
+        </div>
+        <table className="w-full text-sm tabular-nums">
+          <thead className="bg-muted text-xs text-muted-foreground">
+            <tr>
+              <th scope="col" className="p-1.5 text-left font-medium">Lift</th>
+              <th scope="col" className="p-1.5 text-left font-medium">Attempt</th>
+              <th scope="col" className="p-1.5 text-right font-medium"><abbr title="Conservative" className="no-underline sm:hidden">Cons.</abbr><span className="hidden sm:inline">Conservative</span></th>
+              <th scope="col" className="p-1.5 text-right font-medium">Preferred</th>
+              <th scope="col" className="p-1.5 text-right font-medium"><abbr title="Aggressive" className="no-underline sm:hidden">Aggr.</abbr><span className="hidden sm:inline">Aggressive</span></th>
             </tr>
           </thead>
-          <tbody>
-            {LIFTS.map((l) => {
-              const a = plan.attempts[l];
-              return (
-                <tr key={l} className="border-t border-border align-top" data-attempt-row={l}>
-                  <td className="py-2 pr-2">
-                    <span className="font-medium">{WORD[l]}</span>
-                    {a ? (
-                      <span className="block">
-                        <StatusWord status={asTiming(a.status)} />
-                        <span className="text-[11px] text-muted-foreground"> · {SOURCE_WORD[a.source]}</span>
-                      </span>
+          {LIFTS.map((lift) => {
+            const a = plan.attempts[lift];
+            return (
+              <tbody key={lift} className="border-t border-border">
+                {attemptOptions(a, incrementKg).map((row, index) => (
+                  <tr key={index} className="even:bg-muted/30" data-attempt-row={index === 0 ? lift : undefined}>
+                    {index === 0 ? (
+                      <th scope="rowgroup" rowSpan={3} className="p-1.5 text-left align-top">
+                        {WORD[lift]}
+                        <span className="block max-w-32 text-xs font-normal text-muted-foreground" title={a?.note ?? undefined}>
+                          {a?.source === "athlete" ? "Athlete-reported" : a?.status === "unconfirmed" || !a ? "Needs input" : SOURCE_WORD[a.source]}
+                        </span>
+                      </th>
                     ) : null}
-                  </td>
-                  <td className="py-2 pr-2"><Weight kg={a?.opener} /></td>
-                  <td className="py-2 pr-2">
-                    <Weight kg={a?.second} />
-                    {a?.secondRange && !compact ? (
-                      <span className="block text-[11px] text-muted-foreground">{a.secondRange[0]}–{a.secondRange[1]}</span>
-                    ) : null}
-                  </td>
-                  <td className="py-2">
-                    <Weight kg={a?.third} />
-                    {a?.thirdRange && !compact ? (
-                      <span className="block text-[11px] text-muted-foreground">{a.thirdRange[0]}–{a.thirdRange[1]}</span>
-                    ) : null}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
+                    <td className="p-1.5"> {["Opener", "Second", "Third"][index]}</td>
+                    <td className="p-1.5 text-right">{row.conservative ?? "–"}</td>
+                    <td className="bg-muted/60 p-1.5 text-right font-semibold text-primary">{row.preferred ?? "–"}</td>
+                    <td className="p-1.5 text-right">{row.aggressive ?? "–"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            );
+          })}
         </table>
-        <p className="mt-1 text-[12px] text-muted-foreground">Seconds and thirds are decided on the day from how each attempt moves.</p>
+        <dl className="flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums">
+          {([["Opening total", totals.opening], ["Projected conservative", totals.conservative], ["Projected preferred", totals.preferred], ["Projected aggressive", totals.aggressive]] as const).filter(([, kg]) => kg != null).map(([label, kg]) => (
+            <div key={label} className="flex gap-1.5"><dt className="text-muted-foreground">{label}</dt><dd className="font-semibold">{kg}</dd></div>
+          ))}
+        </dl>
+        {totals.preferred != null ? <p className="text-xs text-muted-foreground">Projections assume the selected sequence is made. Adjust the next attempt after each result.</p> : null}
       </section>
 
       {lifts.some((l) => plan.warmups[l]?.rows.length) ? (
@@ -80,7 +82,7 @@ export function GameplanView({ plan, compact = false }: { plan: GameplanDoc; com
             const w = plan.warmups[l];
             if (!w?.rows.length) return null;
             return (
-              <div key={l} className="rounded-2xl border border-border bg-card p-4" data-warmup-lift={l}>
+              <div key={l} className="border-t border-border py-3" data-warmup-lift={l}>
                 <div className="flex items-baseline justify-between gap-2">
                   <h3 className="text-[15px] font-semibold">{WORD[l]} warm-ups</h3>
                   <StatusWord status={asTiming(w.status)} />
@@ -101,7 +103,7 @@ export function GameplanView({ plan, compact = false }: { plan: GameplanDoc; com
                     {plan.attempts[l]?.opener != null ? (
                       <tr className="border-t border-border">
                         <td className="py-1.5 text-[13px] text-muted-foreground">Opener</td>
-                        <td className="py-1.5 text-right"><Weight kg={plan.attempts[l]!.opener} /></td>
+                        <td className="py-1.5 text-right"><span className="font-semibold text-primary">{plan.attempts[l]!.opener} kg</span></td>
                         {!compact ? <td /> : null}
                       </tr>
                     ) : null}
@@ -113,7 +115,7 @@ export function GameplanView({ plan, compact = false }: { plan: GameplanDoc; com
         </section>
       ) : null}
 
-      <section className="rounded-2xl border border-border bg-card p-4" data-gameplan-equipment>
+      <section className="border-t border-border py-3" data-gameplan-equipment>
         <div className="flex items-baseline justify-between gap-2">
           <h3 className="text-[15px] font-semibold">Racks and equipment</h3>
           <StatusWord status={asTiming(plan.equipment.status)} />
@@ -133,7 +135,7 @@ export function GameplanView({ plan, compact = false }: { plan: GameplanDoc; com
       </section>
 
       {(["squat", "bench", "deadlift"] as const).some((l) => plan.cues?.[l]?.length) || plan.instructions?.length ? (
-        <section className="rounded-2xl border border-border bg-card p-4" data-gameplan-cues>
+        <section className="border-t border-border py-3" data-gameplan-cues>
           <h3 className="text-[15px] font-semibold">Cues and their coach's notes</h3>
           <dl className="mt-1 grid grid-cols-[5.5rem_1fr] gap-y-1 text-[14.5px]">
             {(["squat", "bench", "deadlift"] as const)
@@ -155,7 +157,7 @@ export function GameplanView({ plan, compact = false }: { plan: GameplanDoc; com
         </section>
       ) : null}
 
-      <section className="rounded-2xl border border-border bg-card p-4" data-gameplan-day>
+      {plan.day.afterWeighIn.length || plan.day.during.length || plan.day.caffeine || plan.day.notes.length ? <section className="border-t border-border py-3" data-gameplan-day>
         <h3 className="text-[15px] font-semibold">Food, fluids and the day</h3>
         <ul className="mt-1 space-y-1 text-[14.5px]">
           {[...plan.day.afterWeighIn, ...plan.day.during].map((t, i) => (
@@ -166,11 +168,10 @@ export function GameplanView({ plan, compact = false }: { plan: GameplanDoc; com
             <li key={`n${i}`} className="text-muted-foreground">{t}</li>
           ))}
         </ul>
-        <p className="mt-1 text-[12px] text-muted-foreground">Never water or sodium tricks, saunas or a crash cut.</p>
-      </section>
+      </section> : null}
 
       {plan.contacts.length ? (
-        <section className="rounded-2xl border border-border bg-card p-4" data-gameplan-contacts>
+        <section className="border-t border-border py-3" data-gameplan-contacts>
           <h3 className="text-[15px] font-semibold">Who does what</h3>
           <ul className="mt-1 space-y-1.5 text-[14.5px]">
             {plan.contacts.map((c, i) => (

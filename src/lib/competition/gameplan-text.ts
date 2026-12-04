@@ -15,10 +15,10 @@ export function gameplanText(o: { athlete: string; meet: string; date: string; p
   const lines: string[] = [`${o.athlete} · ${o.meet} · ${o.date}`, ""];
   const att = LIFTS.filter((l) => o.plan.attempts[l]?.opener != null);
   if (att.length) {
-    lines.push("Attempts (kg / lb)");
+    lines.push("Attempt strategy · all weights in kg");
     for (const l of att) {
       const a = o.plan.attempts[l]!;
-      lines.push(`${WORD[l]}: ${kg(a.opener)} / ${kg(a.second)} / ${kg(a.third)}`);
+      lines.push(`${WORD[l]}: ${a.opener ?? "–"} / ${a.second ?? "–"} / ${a.third ?? "–"}`);
     }
     lines.push("");
   }
