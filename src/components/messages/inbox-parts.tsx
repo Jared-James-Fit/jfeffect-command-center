@@ -10,7 +10,7 @@
  */
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  Bell, BellOff, Loader2, Mail, MailOpen, Pin, PinOff, Search, Send, ShieldOff, Trash2, Users, X,
+  Archive, Bell, BellOff, BriefcaseBusiness, Check, FolderInput, Loader2, Mail, MailOpen, MessagesSquare, Pin, PinOff, Search, Send, ShieldOff, Trash2, Users, X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -31,10 +31,12 @@ import { useBlockedPeople, useBlockPerson, useStartDirect, type DirectThread } f
 import { useFollowState } from "@/lib/community-social";
 import type { CrewThread } from "@/lib/crew-chats";
 import { TallSheet } from "@/components/crew-chat";
+import type { MessageInbox } from "@/lib/message-inboxes";
 
 /* ------------------------------ hold menu ------------------------------ */
 
-export type ChatMenuAction = "pin" | "unpin" | "unread" | "read" | "mute" | "unmute" | "delete";
+export type ChatMenuAction = "pin" | "unpin" | "unread" | "read" | "mute" | "unmute" | "delete" |
+  "move-work" | "move-personal" | "archive" | "unarchive" | "done" | "direct-history";
 
 export type ChatMenuTarget = {
   key: string;
@@ -49,6 +51,11 @@ export type ChatMenuTarget = {
   canPin: boolean;
   canMute: boolean;
   canDelete: boolean;
+  inbox?: MessageInbox;
+  inboxKey?: string;
+  archived?: boolean;
+  canMarkDone?: boolean;
+  directHistory?: string;
 };
 
 /** What a held (or right-clicked) chat offers, in iMessage's order. */
@@ -57,6 +64,10 @@ export function chatMenuItems(t: ChatMenuTarget): ChatMenuAction[] {
   if (t.canPin && !t.fixed) out.push(t.pinned ? "unpin" : "pin");
   out.push(t.unread ? "read" : "unread");
   if (t.canMute && !t.fixed) out.push(t.muted ? "unmute" : "mute");
+  if (t.inbox) out.push(t.inbox === "Work" ? "move-personal" : "move-work");
+  if (t.directHistory) out.push("direct-history");
+  if (t.canMarkDone) out.push("done");
+  if (t.archived !== undefined) out.push(t.archived ? "unarchive" : "archive");
   if (t.canDelete && !t.fixed) out.push("delete");
   return out;
 }
@@ -69,6 +80,12 @@ const MENU: Record<ChatMenuAction, { label: string; icon: ReactNode; danger?: bo
   mute: { label: "Hide Alerts", icon: <BellOff className="h-5 w-5" /> },
   unmute: { label: "Show Alerts", icon: <Bell className="h-5 w-5" /> },
   delete: { label: "Delete", icon: <Trash2 className="h-5 w-5" />, danger: true },
+  "move-work": { label: "Move to Work", icon: <BriefcaseBusiness className="h-5 w-5" /> },
+  "move-personal": { label: "Move to Personal", icon: <FolderInput className="h-5 w-5" /> },
+  "direct-history": { label: "View direct message history", icon: <MessagesSquare className="h-5 w-5" /> },
+  archive: { label: "Archive", icon: <Archive className="h-5 w-5" /> },
+  unarchive: { label: "Unarchive", icon: <Archive className="h-5 w-5" /> },
+  done: { label: "Mark Done", icon: <Check className="h-5 w-5" /> },
 };
 
 export function ChatActionsSheet({
@@ -157,11 +174,12 @@ export function swipeActionsFor(t: ChatMenuTarget, run: (a: ChatMenuAction) => v
 
 /** A row in the list: hold or right-click for the menu, swipe for quick actions. */
 export function ChatRowShell({
-  children, onHold, swipe,
+  children, onHold, swipe, leadingSwipe,
 }: {
   children: ReactNode;
   onHold?: () => void;
   swipe?: SwipeAction[];
+  leadingSwipe?: SwipeAction[];
 }) {
   const press = useLongPress(() => onHold?.());
   const body = (
@@ -169,8 +187,14 @@ export function ChatRowShell({
       {children}
     </div>
   );
-  if (!swipe?.length) return body;
-  return <SwipeableRow actions={swipe}>{body}</SwipeableRow>;
+  if (!swipe?.length && !leadingSwipe?.length) return body;
+  return <SwipeableRow actions={swipe ?? []} leadingActions={leadingSwipe}>{body}</SwipeableRow>;
+}
+
+export function pinSwipeFor(t: ChatMenuTarget, run: (action: ChatMenuAction) => void): SwipeAction[] {
+  if (!t.canPin || t.fixed) return [];
+  const key = t.pinned ? "unpin" : "pin";
+  return [{ key, label: MENU[key].label, icon: MENU[key].icon, color: "muted", onSelect: () => run(key) }];
 }
 
 /* ------------------------------ new message ------------------------------ */

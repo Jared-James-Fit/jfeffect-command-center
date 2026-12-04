@@ -20,7 +20,7 @@ describe("staff personal messaging", () => {
     expect(admin).toContain("<DirectRow");
     expect(admin).toContain("<DirectChatView");
     expect(admin).toContain("staffClientId={selected.id}");
-    expect(admin).toContain("personalUnread");
+    expect(admin).toContain('const personalCount = unreadIn("Personal");');
     expect(read("src/lib/direct-chats.ts")).toContain('db.rpc("chat_staff_direct_start"');
   });
   it("offers admins a recipient picker that reuses the normal conversation route", () => {
