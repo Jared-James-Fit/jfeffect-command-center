@@ -125,6 +125,14 @@ const NOTE: Record<QualityNote, { title: string; tip: string }> = {
     title: "The plate's edge was hard to see",
     tip: "A dark plate against a dark rack or wall: its size, the ruler for every speed, is less certain, so speeds are estimates. Something lighter behind the plate, or more light, fixes it.",
   },
+  clip_truncated: {
+    title: "Partial clip",
+    tip: "The analysis covers part of this clip.",
+  },
+  rep_count_mismatch: {
+    title: "Partial set",
+    tip: "The visible repetitions differ from the logged set.",
+  },
   timing_uncertain: {
     title: "Original timing unavailable",
     tip: "This clip may have been exported in slow motion. Use the original recording for speed.",
@@ -171,6 +179,8 @@ export function shownNotes(a: LiftAnalysis): QualityNote[] {
     "camera_moved",
     "camera_stabilized",
     "timing_uncertain",
+    "rep_count_mismatch",
+    "clip_truncated",
     "rep_boundary_hidden",
     "tracking_gaps",
     "plate_hidden",

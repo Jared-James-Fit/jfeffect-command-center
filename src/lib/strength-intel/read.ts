@@ -21,7 +21,7 @@ const FAMILIES = ["squat", "bench", "deadlift"];
 
 /** The pl_row_results columns the engine reads (with the row and the exercise behind each set). */
 export const STRENGTH_RESULT_SELECT =
-  "id, set_index, actual_load, actual_load_unit, entered_value, entered_unit, normalized_lb, normalized_kg, actual_reps, actual_rpe, actual_rir, mean_concentric_velocity_mps, velocity_excluded, velocity_quality, velocity_uncertainty, completed_at, load_type, is_bodyweight, pl_exercise_rows!inner(id, day_id, sort_order, purpose_label, percentage_basis, tempo, notes, exercise_name_override, movement_family, exercise_id, exercises!inner(name, equipment, competition_lift_type, is_competition_lift, movement_family))";
+  "id, set_index, actual_load, actual_load_unit, entered_value, entered_unit, normalized_lb, normalized_kg, actual_reps, actual_rpe, actual_rir, mean_concentric_velocity_mps, velocity_excluded, velocity_source, velocity_quality, velocity_uncertainty, completed_at, load_type, is_bodyweight, pl_exercise_rows!inner(id, day_id, sort_order, purpose_label, percentage_basis, tempo, notes, exercise_name_override, movement_family, exercise_id, exercises!inner(name, equipment, competition_lift_type, is_competition_lift, movement_family))";
 
 /** One pl_row_results row (STRENGTH_RESULT_SELECT) in getClientResults' shape: load in lb. */
 export function strengthRowFromResult(r: any): any {
@@ -54,7 +54,10 @@ export function strengthRowFromResult(r: any): any {
     competition_lift_type: ex.competition_lift_type ?? null,
     is_competition_lift: ex.is_competition_lift === true,
     exercise_movement_family: ex.movement_family ?? null,
-    velocity_mps: !r.velocity_excluded && r.mean_concentric_velocity_mps != null ? Number(r.mean_concentric_velocity_mps) : null,
+    velocity_mps: !r.velocity_excluded && r.mean_concentric_velocity_mps != null &&
+      (r.velocity_source !== "video" || r.velocity_quality === "measured")
+      ? Number(r.mean_concentric_velocity_mps)
+      : null,
     velocity_quality: r.velocity_quality ?? null,
     velocity_uncertainty: r.velocity_uncertainty ?? null,
   };

@@ -564,6 +564,8 @@ export type RepInput = {
   dirHint?: "lower_first" | "lift_first";
   /** Smallest move that counts as a rep (series units). */
   minRom: number;
+  /** The secondary pass uses a local displacement floor when setup distorts the clip's range. */
+  localReversal?: boolean;
   /**
    * Rises the athlete said aren't reps ("Not a rep"): each by when its
    * concentric started (s). Left out before anything about the set is read.
@@ -613,7 +615,7 @@ export function analyzeReps(input: RepInput): RepMetrics[] {
   const ys = s.y.filter((v, i) => s.ok[i] && Number.isFinite(v)).sort((a, b) => a - b);
   if (ys.length < 10) return [];
   const range = ys[Math.floor(ys.length * 0.98)] - ys[Math.floor(ys.length * 0.02)];
-  const min = Math.max(input.minRom, 0.3 * range);
+  const min = Math.max(input.minRom, input.localReversal ? 0 : 0.3 * range);
   const allLegs = legs(s.y, s.ok, min);
   if (!allLegs.length) return [];
   // the velocity noise: from the smoothing's own variance where the bar is tracked
@@ -636,7 +638,17 @@ export function analyzeReps(input: RepInput): RepMetrics[] {
     .map((l, k) => ({ l, k }))
     .filter(
       (x) =>
-        x.l.dir === "up" && (dir !== "lower_first" || (x.k > 0 && allLegs[x.k - 1].dir === "down")),
+        x.l.dir === "up" &&
+        (dir !== "lower_first" || (x.k > 0 && allLegs[x.k - 1].dir === "down")) &&
+        // A decoded timestamp jump has no intermediate motion evidence.
+        s.t.slice(x.l.from + 1, x.l.to + 1).every(
+          (time, i) => time - s.t[x.l.from + i] <= Math.max(0.15, 3 / fps),
+        ) &&
+        (!input.localReversal || (
+          s.y[x.l.to] - s.y[x.l.from] >= min &&
+          s.t[x.l.to] - s.t[x.l.from] >= 0.22 &&
+          (dir !== "lower_first" || s.t[x.l.from] - s.t[allLegs[x.k - 1].from] >= 0.22)
+        )),
     );
   const riseOf = (l: Leg) => s.y[l.to] - s.y[l.from];
   const typical = [...cands.map((x) => riseOf(x.l))].sort((a, b) => a - b)[cands.length >> 1] ?? 0;

@@ -5,13 +5,18 @@
  * of reading the clip on the phone (pose-pack.ts `storedPoseCovers`).
  */
 import { useQuery } from "@tanstack/react-query";
+import type { Json } from "@/integrations/supabase/types";
 import { supabase } from "@/integrations/supabase/client";
+import { useServerFn } from "@tanstack/react-start";
+import { useAuth } from "@/lib/auth";
+import { useLinkedVideoAccess } from "../linked-video";
+import { readLinkedVideoPose } from "../linked-video.functions";
 import type { PoseWindow } from "@/lib/lift-analysis/pose/pose-pack";
 
 export type StoredPose = {
   status: "queued" | "running" | "done" | "no_body" | "failed" | "cancelled";
   window: PoseWindow | null;
-  track: unknown;
+  track: Json;
   engine: string | null;
   updated_at: string;
 };
@@ -22,8 +27,12 @@ export const storedPoseKey = (setVideoId: string | null | undefined) => [
 ];
 
 export function useStoredPose(setVideoId: string | null | undefined, enabled = true) {
+  const linked = useLinkedVideoAccess();
+  const access = linked?.videoId === setVideoId ? linked : null;
+  const { user } = useAuth();
+  const read = useServerFn(readLinkedVideoPose);
   return useQuery({
-    queryKey: storedPoseKey(setVideoId),
+    queryKey: [...storedPoseKey(setVideoId), ...(access ? [user?.id, access.messageId] : [])],
     enabled: !!setVideoId && enabled,
     // asked again every time Technique opens (the server may have read it since), and every 15 s while
     // the server is still reading, so a read that lands mid-way takes over from the phone's
@@ -33,6 +42,7 @@ export function useStoredPose(setVideoId: string | null | undefined, enabled = t
       return s === "queued" || s === "running" ? 15_000 : false;
     },
     queryFn: async (): Promise<StoredPose | null> => {
+      if (access) return read({ data: access });
       const { data, error } = await (supabase.from as any)("pl_set_video_poses")
         .select(
           "status, window_start, window_end, window_whole, clip_seconds, track, engine, updated_at",

@@ -5,6 +5,7 @@
  * cleo-actions.server.ts). Recipients are resolved here from the thread, never
  * picked by a caller. Server-only.
  */
+import { linkedPushPeer, OWNER_STAFF } from "@/lib/linked-inbox.server";
 import { buildNotificationPayload, coachLabel, type AttachmentLike } from "@/lib/push/notification-payload";
 
 type Msg = {
@@ -65,12 +66,27 @@ export async function pushNewMessage(supabaseAdmin: any, msg: Msg): Promise<{ re
     }
     const { data: admins } = await supabaseAdmin.from("user_roles").select("user_id").eq("role", "admin");
     (admins ?? []).forEach((a: any) => a.user_id && recipients.add(a.user_id));
+    const linked = recipients.has(OWNER_STAFF)
+      ? await linkedPushPeer(supabaseAdmin, OWNER_STAFF, msg.sender_id).catch(() => null)
+      : null;
+    const mute = await supabaseAdmin.from("chat_thread_prefs").select("user_id")
+      .eq("thread_key", `client:${msg.client_id}`).eq("muted", true);
+    const muted = new Set((mute.data ?? []).map((row: { user_id: string }) => row.user_id));
     for (const uid of recipients) {
+      if (muted.has(uid)) continue;
       const n = normalized(uid, "admin", clientName);
       const r = await sendWebPushToUser(supabaseAdmin, uid,
         { title: n.title, body: n.body, url: n.url, tag: n.tag, data: n.data },
         { category: n.category, eventKey: n.eventKey });
       results.push({ recipient: uid, ...r });
+    }
+    if (linked && !mute.error && !muted.has(linked)) {
+      const n = normalized(linked, "admin", clientName);
+      const url = `/portal/messages?work=${msg.client_id}`;
+      const r = await sendWebPushToUser(supabaseAdmin, linked,
+        { title: n.title, body: n.body, url, tag: n.tag, data: { ...n.data, url } },
+        { category: n.category, eventKey: n.eventKey });
+      results.push({ recipient: linked, ...r });
     }
   }
   return { results };

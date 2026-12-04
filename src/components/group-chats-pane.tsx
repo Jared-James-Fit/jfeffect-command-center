@@ -2,7 +2,7 @@ import { usePortalTabPosition } from "@/lib/portal-tab-scroll";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { getLinkedDirect } from "@/lib/linked-direct.functions";
+import { changeLinkedDirect, listLinkedDirect } from "@/lib/linked-direct.functions";
 import { markLinkedWorkRead, markLinkedWorkUnread, type LinkedWorkChat } from "@/lib/linked-inbox.functions";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
@@ -153,19 +153,19 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   // Member-to-member chats (and requests). Private to the two people, so
   // never in "View as client".
   const directsQ = useDirectThreads(!isImpersonating);
-  const readLinkedDirect = useServerFn(getLinkedDirect);
+  const readLinkedDirect = useServerFn(listLinkedDirect);
+  const changeDirect = useServerFn(changeLinkedDirect);
   const linkedDirectQ = useQuery({
     queryKey: ["messages-linked-direct", user?.id],
     enabled: canOpenLinkedWork,
-    queryFn: () => readLinkedDirect({ data: { history: false } }),
+    queryFn: () => readLinkedDirect(),
     refetchInterval: 15_000,
   });
-  const linkedDirect = canOpenLinkedWork && !linkedDirectQ.isError ? linkedDirectQ.data?.thread : undefined;
   const directs = useMemo(() => {
     const own = Array.isArray(directsQ.data) ? directsQ.data : [];
-    return linkedDirect && !own.some((thread) => thread.group_id === linkedDirect.group_id)
-      ? [...own, linkedDirect] : own;
-  }, [directsQ.data, linkedDirect]);
+    const linked = canOpenLinkedWork && !linkedDirectQ.isError ? linkedDirectQ.data ?? [] : [];
+    return [...own, ...linked.filter((candidate) => !own.some((thread) => thread.group_id === candidate.group_id))];
+  }, [directsQ.data, canOpenLinkedWork, linkedDirectQ.data, linkedDirectQ.isError]);
   const requests = directs.filter((t) => t.incoming);
   const directChats = directs.filter((t) => !t.incoming);
   const me = viewerId ?? user?.id ?? null;
@@ -269,7 +269,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   // Pinned chats lead (in the order they were pinned), then the rest newest first.
   const inboxKey = (row: Row) => row.direct ? contactInboxKey(row.direct.other.user_id) : row.key;
   const rowsInInbox = useMemo(() => hasLinkedInboxes
-    ? allRows.filter((row) => conversationInbox(prefs, inboxKey(row), row.direct?.linkedStaffId ? "Work" : "Personal") === inbox)
+    ? allRows.filter((row) => conversationInbox(prefs, inboxKey(row), "Personal") === inbox)
     : allRows, [allRows, hasLinkedInboxes, inbox, prefs]);
   const showPersonal = !hasLinkedInboxes || inbox === "Personal";
   // The coach login's coaching chats, through the verified owner link (server-checked).
@@ -278,14 +278,32 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   const linkedMarkUnread = useServerFn(markLinkedWorkUnread);
   const linkedChats = canOpenLinkedWork && !linkedQ.isError ? (linkedQ.data ?? []) : [];
   const [linkedOpen, setLinkedOpen] = usePortalTabPosition<string | null>("messages.linked-thread", () => null);
-  const linkedRows = linkedChats.filter((c) => canOpenLinkedWork
+  const linkedChat = linkedChats.find((chat) => chat.client_id === linkedOpen);
+  const openedWorkLink = useRef(false);
+  useEffect(() => {
+    if (!canOpenLinkedWork || !linkedQ.isSuccess || openedWorkLink.current) return;
+    openedWorkLink.current = true;
+    const work = new URLSearchParams(window.location.search).get("work");
+    if (!work || !linkedChats.some((chat) => chat.client_id === work)) return;
+    setInbox(conversationInbox(prefs, coachThreadKey(work), "Work"));
+    setSelectedId(null);
+    setLinkedOpen(work);
+  }, [canOpenLinkedWork, linkedQ.isSuccess, linkedChats, prefs, setInbox, setSelectedId, setLinkedOpen]);
+
+  const linkedRows = linkedChats.filter((c) => canOpenLinkedWork && !c.archived
     && conversationInbox(prefs, coachThreadKey(c.client_id), "Work") === inbox
-    && inPrimary({ kind: "direct", unread: c.unread }, filter) && matches(`${c.name} ${c.preview}`));
-  const linkedWorkUnread = linkedChats.filter((c) => c.unread
+    && inPrimary({ kind: "direct", unread: c.unread }, filter) && matches(`${c.name} ${c.preview}`))
+    .sort((a, b) => {
+      const pinA = prefs.get(coachThreadKey(a.client_id))?.pinned_at;
+      const pinB = prefs.get(coachThreadKey(b.client_id))?.pinned_at;
+      return (pinA && pinB ? pinA.localeCompare(pinB) : Number(!!pinB) - Number(!!pinA))
+        || (b.last_at ?? "").localeCompare(a.last_at ?? "");
+    });
+  const linkedWorkUnread = linkedChats.filter((c) => c.unread && !c.archived
     && conversationInbox(prefs, coachThreadKey(c.client_id), "Work") === "Work").length;
   const workUnread = hasLinkedInboxes
-    ? allRows.filter((row) => row.unread && conversationInbox(prefs, inboxKey(row), row.direct?.linkedStaffId ? "Work" : "Personal") === "Work").length + linkedWorkUnread : 0;
-  const allUnread = allRows.filter((row) => row.unread).length + pins.filter((p) => p.unread).length + linkedChats.filter((c) => c.unread).length;
+    ? allRows.filter((row) => row.unread && conversationInbox(prefs, inboxKey(row), "Personal") === "Work").length + linkedWorkUnread : 0;
+  const allUnread = allRows.filter((row) => row.unread).length + pins.filter((p) => p.unread).length + linkedChats.filter((c) => c.unread && !c.archived).length;
   const pinOrder = useMemo(() => pinnedKeys(prefs), [prefs]);
   const shownRows = useMemo(() => {
     const rows = rowsInInbox.filter((row) => inPrimary(row, filter) && matches(row.search));
@@ -301,7 +319,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   const selected = groupRows.find((g) => g.id === selectedId);
   const selectedPin = pins.find((p) => p.id === selectedId);
   const pinnedSelected = !!selectedPin;
-  const anySelected = !!((canOpenLinkedWork && linkedOpen) || selected || selectedDirect || selectedCrew || pinnedSelected || draftTo);
+  const anySelected = !!(linkedChat || selected || selectedDirect || selectedCrew || pinnedSelected || draftTo);
   const othersReady = groupsFetched
     && (directsQ.isFetched || directsQ.fetchStatus === "idle")
     && (crewsQ.isFetched || crewsQ.fetchStatus === "idle");
@@ -376,7 +394,9 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   const linkedTarget = (c: LinkedWorkChat): ChatMenuTarget => ({
     key: coachThreadKey(c.client_id), inboxKey: coachThreadKey(c.client_id), title: c.name,
     avatar: <UserAvatar name={c.name} size={44} expandable={false} />, preview: c.preview,
-    pinned: false, muted: false, unread: c.unread, canPin: false, canMute: false, canDelete: false,
+    pinned: !!prefs.get(coachThreadKey(c.client_id))?.pinned_at,
+    muted: !!prefs.get(coachThreadKey(c.client_id))?.muted,
+    unread: c.unread, canPin: true, canMute: true, canDelete: false,
     inbox: conversationInbox(prefs, coachThreadKey(c.client_id), "Work"),
   });
   const pinTarget = (p: PinnedChat): ChatMenuTarget => ({
@@ -402,7 +422,12 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   /** Read it for real (the other side's "Seen" moves, as it would by opening it). */
   const markRowRead = async (key: string) => {
     const row = allRows.find((r) => r.key === key);
-    if (!row || row.direct?.linkedStaffId || !me || !(row.group?.unread || (row.direct && isUnread(row.direct, me)) || (row.crew && isCrewUnread(row.crew, me)))) return;
+    if (row?.direct?.linkedStaffId) {
+      await changeDirect({ data: { groupId: key, change: { action: "read" } } });
+      await linkedDirectQ.refetch();
+      return;
+    }
+    if (!row || !me || !(row.group?.unread || (row.direct && isUnread(row.direct, me)) || (row.crew && isCrewUnread(row.crew, me)))) return;
     try {
       await markGroupRead(key, me);
     } finally {
@@ -606,7 +631,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
             const t = linkedTarget(c);
             return <ChatRowShell key={`linked:${c.client_id}`} onHold={() => setMenu(t)}
               swipe={swipeActionsFor(t, (a) => void runAction(a, t))}>
-              <LinkedWorkRow chat={c} selected={linkedOpen === c.client_id}
+              <LinkedWorkRow chat={c} pinned={t.pinned} muted={t.muted} selected={linkedOpen === c.client_id}
                 onOpen={() => { setDraftTo(null); setSelectedId(null); setLinkedOpen(c.client_id); }} />
             </ChatRowShell>;
           })}
@@ -653,8 +678,8 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
 
       {/* Thread pane */}
       <section className={cn("flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden", anySelected ? "flex" : "hidden md:flex")}>
-        {canOpenLinkedWork && linkedOpen && me ? (
-          <LinkedWorkThread key={linkedOpen} clientId={linkedOpen} userId={me} onBack={() => setLinkedOpen(null)} />
+        {canOpenLinkedWork && linkedChat ? (
+          <LinkedWorkThread key={linkedChat.client_id} chat={linkedChat} onBack={() => setLinkedOpen(null)} />
         ) : draftTo ? (
           <NewRequestView
             key={draftTo.user_id}

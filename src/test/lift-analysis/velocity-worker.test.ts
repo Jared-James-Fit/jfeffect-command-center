@@ -94,8 +94,8 @@ describe("velocity worker: what goes on the set", () => {
     expect(wouldLog(read({ units: "px" }), job)).toBe(false);
     expect(wouldLog(read({ reps: [{ complete: true }, { complete: false }, { complete: true }] }), job)).toBe(false);
   });
-  it("needs the reps to match the logged reps within one", () => {
-    expect(wouldLog(read(), { ...job, reps: 4 })).toBe(true);
+  it("needs the reps to match the logged reps", () => {
+    expect(wouldLog(read(), { ...job, reps: 4 })).toBe(false);
     expect(wouldLog(read(), { ...job, reps: 5 })).toBe(false);
     expect(wouldLog(read(), { ...job, reps: null })).toBe(false);
     expect(wouldLog(read(), { ...job, reps: 0 })).toBe(false);
