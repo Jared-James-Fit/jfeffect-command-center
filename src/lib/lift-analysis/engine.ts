@@ -264,12 +264,7 @@ export function viewsFor(
 }
 
 export function rimNeverMeasured(a: LiftAnalysis, source: "auto" | "tap"): boolean {
-  return (
-    source === "auto" &&
-    !a.calibration.ok &&
-    a.calibration.why === "too_few_frames" &&
-    (a.quality.tracked < 0.8 || !a.reps.some((r) => r.complete))
-  );
+  return source === "auto" && !a.calibration.ok && a.calibration.why === "too_few_frames";
 }
 
 export { lostStretches };
