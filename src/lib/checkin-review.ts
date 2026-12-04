@@ -2,8 +2,7 @@
  * "Reviewed" state for chat check-ins and the Clients page's Review Due badge.
  *
  * A staff reply in the chat closes a client's open check-ins automatically (database
- * trigger). These helpers are the manual one-tap paths: the card's "Mark reviewed",
- * "Use reply", and the Clients badge's "Mark reviewed".
+ * trigger). The card and Clients badge also offer an explicit "Mark reviewed" action.
  */
 import type { QueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";

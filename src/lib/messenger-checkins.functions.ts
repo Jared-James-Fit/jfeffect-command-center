@@ -8,6 +8,8 @@ import { isCoachConsentMessage } from "@/lib/ai-consent/consent";
 import { internalCheckinReply } from "@/lib/autopilot/internal-reply";
 import { fitReply, replyKindFor, replyLengthRule } from "@/lib/autopilot/reply";
 import { voicePromptForClient } from "@/lib/coach-voice.functions";
+import { requestWindow } from "@/lib/checkin-coordination/your-week";
+import { localDateISO, localHour } from "@/lib/schedule-time";
 import { PROGRAM_CONTEXT_RULES, programContextText, publicProgramContext } from "@/lib/program-context";
 
 export type MessengerCheckinTaskType = "weekly_checkin";
@@ -32,6 +34,8 @@ const taskSchema = z.enum(["weekly_checkin"]);
 const ANSWER_LABELS: Record<MessengerCheckinTaskType, Record<string, string>> = {
   weekly_checkin: {
     week_rating: "Overall week",
+    recovery_rating: "Recovery",
+    weekly_note: "Weekly note",
     training_rating: "Training rating (1–5)",
     nutrition_rating: "Nutrition consistency rating (1–5)",
     recovery_flags: "Recovery / issues",
@@ -51,24 +55,12 @@ const ANSWER_LABELS: Record<MessengerCheckinTaskType, Record<string, string>> = 
 const TASK_META: Record<MessengerCheckinTaskType, { title: string; body: string }> = {
   weekly_checkin: {
     title: "Weekly Check-In",
-    body: "Quick 60-second weekly check-in 👇",
+    body: "Your week is ready. See what you logged and send your coach a quick update.",
   },
 };
 
 function localDateInTimeZone(tz: string): string {
-  try {
-    const parts = new Intl.DateTimeFormat("en-CA", {
-      timeZone: tz || "UTC",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).formatToParts(new Date());
-    const map: Record<string, string> = {};
-    for (const p of parts) map[p.type] = p.value;
-    return `${map.year}-${map.month}-${map.day}`;
-  } catch {
-    return new Date().toISOString().slice(0, 10);
-  }
+  return localDateISO(new Date(), tz);
 }
 
 /**
@@ -88,16 +80,7 @@ export function automatedRequestAlreadySent(
 }
 
 function localDateOf(iso: string, tz: string): string {
-  try {
-    return new Intl.DateTimeFormat("en-CA", {
-      timeZone: tz || "UTC",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(new Date(iso));
-  } catch {
-    return iso.slice(0, 10);
-  }
+  return localDateISO(new Date(iso), tz);
 }
 
 function dayDiff(fromIso: string, toIso: string): number {
@@ -174,78 +157,91 @@ async function createRequest(
     note?: string | null;
   },
 ) {
-  if (input.occurrenceId) {
-    const { data: existing } = await sb
-      .from("messenger_checkins")
-      .select("id,request_message_id,status")
-      .eq("occurrence_id", input.occurrenceId)
-      .maybeSingle();
-    if (existing) return existing;
+  async function readOccurrenceCard() {
+    const { data, error } = await sb.from("messenger_checkins")
+      .select("id,request_message_id,status").eq("client_id", input.clientId)
+      .eq("occurrence_id", input.occurrenceId).maybeSingle();
+    if (error) throw new Error(error.message);
+    return data;
   }
 
-  const { data: checkin, error: insErr } = await sb
-    .from("messenger_checkins")
-    .insert({
+  let checkin = input.occurrenceId ? await readOccurrenceCard() : null;
+  const recovering = !!checkin;
+  if (!checkin) {
+    const { data, error } = await sb.from("messenger_checkins").insert({
       client_id: input.clientId,
       occurrence_id: input.occurrenceId ?? null,
       task_type: input.taskType,
       status: "pending",
       ai_status: "pending",
-    })
-    .select("id,status")
-    .single();
-  if (insErr) {
-    if (input.occurrenceId && /duplicate|unique/i.test(insErr.message ?? "")) {
-      const { data: existing } = await sb
-        .from("messenger_checkins")
-        .select("id,request_message_id,status")
-        .eq("occurrence_id", input.occurrenceId)
-        .maybeSingle();
-      if (existing) return existing;
-    }
-    throw new Error(insErr.message);
+    }).select("id,request_message_id,status").single();
+    if (error && (!input.occurrenceId || error.code !== "23505")) throw new Error(error.message);
+    checkin = data ?? await readOccurrenceCard();
   }
+  if (!checkin) throw new Error("Could not open the weekly check-in request.");
+  if (checkin.request_message_id || checkin.status !== "pending") return checkin;
 
   const senderId = input.senderId ?? (await automationSenderId(sb, input.clientId));
   const meta = TASK_META[input.taskType];
   const requestBody = input.note?.trim()
     ? `${meta.body}\n\n${input.note.trim()}`
     : meta.body;
-  const { data: message, error: msgErr } = await sb
-    .from("messages")
-    .insert({
-      client_id: input.clientId,
-      sender_id: senderId,
-      sender_role: "admin",
-      body: requestBody,
-      attachments: [
-        {
-          type: "file",
-          url: "",
-          kind: "checkin_request",
-          checkin_submission_id: checkin.id,
-          checkin_occurrence_id: input.occurrenceId ?? null,
-          checkin_task_type: input.taskType,
-          request_title: meta.title,
-        },
-      ],
-      message_type: "Check-In",
-      is_internal_note: false,
-      delivery_status: "sent",
-      sent_at: new Date().toISOString(),
-      read_by_admin_at: new Date().toISOString(),
-    })
-    .select("id")
-    .single();
-  if (msgErr) {
-    await sb.from("messenger_checkins").delete().eq("id", checkin.id);
-    throw new Error(msgErr.message);
-  }
+  const attachment = { kind: "checkin_request", checkin_submission_id: checkin.id };
+  const now = new Date().toISOString();
+  const fields = {
+    client_id: input.clientId,
+    sender_id: senderId,
+    sender_role: "admin",
+    body: requestBody,
+    attachments: [{
+      ...attachment,
+      type: "file",
+      url: "",
+      checkin_occurrence_id: input.occurrenceId ?? null,
+      checkin_task_type: input.taskType,
+      request_title: meta.title,
+    }],
+    message_type: "Check-In",
+    is_internal_note: false,
+    delivery_status: "sent",
+    is_automated: !!input.occurrenceId && !input.senderId,
+    sent_at: now,
+    read_by_admin_at: now,
+  };
 
-  await sb
-    .from("messenger_checkins")
-    .update({ request_message_id: message.id, updated_at: new Date().toISOString() })
-    .eq("id", checkin.id);
+  let message: { id: string } | null = null;
+  if (recovering) {
+    const { data, error } = await sb.from("messages").select("id").eq("client_id", input.clientId)
+      .contains("attachments", [attachment]).eq("delivery_status", "sent").limit(1).maybeSingle();
+    if (error) throw new Error(error.message);
+    message = data;
+  }
+  if (!message && input.occurrenceId) {
+    // The occurrence's unique check-in and stable message ID make recovery
+    // safe even if two surfaces see the same unlinked request.
+    const { error } = await sb.from("messages").upsert(
+      { ...fields, id: input.occurrenceId }, { onConflict: "id", ignoreDuplicates: true },
+    );
+    if (error) throw new Error(error.message);
+    const { data, error: confirmError } = await sb.from("messages").select("id")
+      .eq("id", input.occurrenceId).eq("client_id", input.clientId)
+      .contains("attachments", [attachment]).eq("delivery_status", "sent").maybeSingle();
+    if (confirmError) throw new Error(confirmError.message);
+    message = data;
+  } else if (!message) {
+    const { data, error } = await sb.from("messages").insert(fields).select("id").single();
+    if (error) {
+      await sb.from("messenger_checkins").delete().eq("id", checkin.id);
+      throw new Error(error.message);
+    }
+    message = data;
+  }
+  if (!message) throw new Error("Could not confirm the Messenger request.");
+
+  const { error: linkError } = await sb.from("messenger_checkins").update({
+    request_message_id: message.id, updated_at: now,
+  }).eq("id", checkin.id).is("request_message_id", null);
+  if (linkError) throw new Error(linkError.message);
 
   return { ...checkin, request_message_id: message.id };
 }
@@ -270,8 +266,13 @@ export const ensureDueMessengerCheckins = createServerFn({ method: "POST" })
     }
     if (!clientId) return { ok: false as const, created: 0 };
     // check-ins come from a coach: none for a JF member
-    const { data: tierRow } = await context.supabase.from("clients").select("service_tier").eq("id", clientId).maybeSingle();
-    if ((tierRow as any)?.service_tier === "self_serve") return { ok: false as const, created: 0 };
+    const { data: tierRow } = await context.supabase.from("clients").select("service_tier, archived, archived_at, deactivated_at, portal_access_disabled, status")
+      .eq("id", clientId).maybeSingle();
+    if (!tierRow || tierRow.service_tier !== "coaching" || tierRow.archived || tierRow.archived_at
+      || tierRow.deactivated_at || tierRow.portal_access_disabled
+      || /^(archived|deactivated|deleted|pending deletion|paused)$/i.test(tierRow.status ?? "")) {
+      return { ok: false as const, created: 0 };
+    }
 
     const actor = await resolveClientAccess(context.supabase, context.userId, clientId);
     if (actor !== "client" && actor !== "admin" && actor !== "coach") {
@@ -288,29 +289,33 @@ export const ensureDueMessengerCheckins = createServerFn({ method: "POST" })
       .order("due_at_utc", { ascending: true })
       .limit(8);
 
+    const { hasWeeklyCoaching, onCheckinVacation } = await import("@/lib/checkin-coordination/your-week.server");
     let created = 0;
+    let weeklyAllowed: boolean | undefined;
     for (const occ of occurrences ?? []) {
       const taskType = occ.task_type as MessengerCheckinTaskType;
       const today = localDateInTimeZone(occ.client_tz || "UTC");
-      const daysUntil = dayDiff(today, occ.due_local_date);
       // Never backfill old/overdue requests. Weekly check-ins are due Sunday
       // night but surface on Friday so clients have the full weekend to submit.
-      const dueNow = daysUntil >= 0 && daysUntil <= 2;
+      const dueNow = requestWindow(occ.due_local_date, today, localHour(new Date(), occ.client_tz || "UTC"));
       if (!dueNow) continue;
+      weeklyAllowed ??= await hasWeeklyCoaching(sb, clientId);
+      if (!weeklyAllowed || await onCheckinVacation(sb, clientId, today)) continue;
 
       const { data: existing } = await sb
         .from("messenger_checkins")
-        .select("id")
+        .select("id,status,request_message_id")
         .eq("occurrence_id", occ.id)
         .maybeSingle();
-      if (existing) continue;
+      if (existing?.request_message_id || (existing && existing.status !== "pending")) continue;
 
       const { data: prior } = await sb
         .from("messenger_checkins")
         .select("created_at")
         .eq("client_id", clientId)
         .eq("task_type", taskType)
-        .not("occurrence_id", "is", null)
+        .neq("status", "superseded")
+        .not("request_message_id", "is", null)
         .gte("created_at", new Date(Date.now() - 40 * 86_400_000).toISOString());
       const priorDates = (prior ?? []).map((p: any) =>
         localDateOf(p.created_at, occ.client_tz || "UTC"),
@@ -374,6 +379,10 @@ export const getMessengerCheckin = createServerFn({ method: "POST" })
     if (error) throw new Error(error.message);
     if (!row) throw new Error("Check-in not found.");
     const actor = await resolveClientAccess(context.supabase, context.userId, row.client_id);
+    if (actor === "client") {
+      const { id, client_id, status, answers, submitted_at } = row;
+      return { id, client_id, status, answers, submitted_at, ai_analysis: null, ai_status: null };
+    }
     // Old permission failures can be opened immediately, without a retry or a bulk rewrite.
     if (
       (actor === "admin" || actor === "coach") &&
@@ -384,6 +393,19 @@ export const getMessengerCheckin = createServerFn({ method: "POST" })
       return { ...row, ...inAppRecap(row.task_type, row.answers ?? {}) };
     }
     return row;
+  });
+
+export const getMessengerYourWeek = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: { submissionId: string }) => z.object({ submissionId: z.string().uuid() }).parse(d))
+  .handler(async ({ data, context }) => {
+    const { data: row, error } = await context.supabase.from("messenger_checkins")
+      .select("client_id,occurrence_id,created_at").eq("id", data.submissionId).maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!row) return null;
+    await resolveClientAccess(context.supabase, context.userId, row.client_id);
+    const { loadYourWeek } = await import("@/lib/checkin-coordination/your-week.server");
+    return loadYourWeek(context.supabase, row);
   });
 
 function isoDateAdd(date: string, days: number): string {
@@ -423,6 +445,7 @@ async function buildContextSnapshot(
   const contextDate = localDateInTimeZone(opts?.clientTz || client.timezone || "UTC");
   const periodEnd = opts?.dueLocalDate || contextDate;
   const periodStart = isoWeekMonday(periodEnd);
+  const periodThrough = contextDate < periodEnd ? contextDate : periodEnd;
 
   // Weight context can include a same-day weigh-in submitted after the formal
   // check-in deadline; workout adherence still stops at the due date above.
@@ -454,7 +477,7 @@ async function buildContextSnapshot(
       .select("id,source_day_id,scheduled_date")
       .eq("client_id", clientId)
       .gte("scheduled_date", periodStart)
-      .lte("scheduled_date", periodEnd)
+      .lte("scheduled_date", periodThrough)
       .order("scheduled_date", { ascending: true }),
   ]);
 
@@ -488,7 +511,7 @@ async function buildContextSnapshot(
     const scheduledDate = row.scheduled_workout_id
       ? scheduledDateById.get(row.scheduled_workout_id)
       : dayDateById.get(row.day_id);
-    if (!scheduledDate || scheduledDate < periodStart || scheduledDate > periodEnd) continue;
+    if (!scheduledDate || scheduledDate < periodStart || scheduledDate > periodThrough) continue;
     completedKeys.add(
       row.scheduled_workout_id
         ? `sw:${row.scheduled_workout_id}`
@@ -532,7 +555,7 @@ async function buildContextSnapshot(
             .select("id,scheduled_date")
             .in("week_id", weekIds)
             .gte("scheduled_date", periodStart)
-            .lte("scheduled_date", periodEnd);
+            .lte("scheduled_date", periodThrough);
           plannedWorkouts = new Set((days ?? []).map((r: any) => r.id)).size;
           if (plannedWorkouts > 0) scheduleSource = "legacy";
         }
@@ -541,7 +564,7 @@ async function buildContextSnapshot(
   }
 
   // Last-resort context only. We never use this to overwrite a real schedule.
-  if (plannedWorkouts === 0 && Number(client.committed_training_frequency) > 0) {
+  if (periodThrough === periodEnd && plannedWorkouts === 0 && Number(client.committed_training_frequency) > 0) {
     plannedWorkouts = Number(client.committed_training_frequency);
     scheduleSource = "committed-frequency";
   }
@@ -574,6 +597,7 @@ async function buildContextSnapshot(
     client_name: client.full_name ?? null,
     checkin_period_start: periodStart,
     checkin_period_end: periodEnd,
+    checkin_data_through: periodThrough,
     planned_workouts_this_checkin_period: plannedWorkouts || null,
     completed_workouts_this_checkin_period: completedKeys.size,
     workout_adherence_this_checkin_period:
@@ -641,7 +665,8 @@ function fallbackAnalysis(
   }
   const goal = answers.next_week_goal || answers.goal;
   if (goal) goals.push(String(goal));
-  const help = answers.help || answers.hardest || answers.food_changes;
+  const help = answers.help || answers.hardest || answers.food_changes || answers.weekly_note;
+  if (answers.recovery_rating === "Struggling") focus.push("Recovery needs attention.");
   if (help) focus.push(String(help));
 
   return {
@@ -742,7 +767,8 @@ async function generateAnalysis(
       "You help a strength and nutrition coach review a client check-in.",
       "Use only the supplied answers and app context. Do not invent facts.",
       "Workout counts in APP CONTEXT are authoritative. Never infer a workout count from a 1–5 rating or from qualitative text like 'all my workouts'.",
-      "For weekly check-ins, summarize only checkin_period_start through checkin_period_end. Do not use a rolling 7-day interpretation.",
+      "Absent ratings or flags are unknown. A symptom selected without details is still a client-reported concern.",
+      "Summarize only checkin_period_start through checkin_data_through (or checkin_period_end if no through date). Do not treat later scheduled sessions as missed.",
       "If planned_workouts_this_checkin_period and completed_workouts_this_checkin_period are present, use those exact numbers. Never substitute committed_training_frequency for a real scheduled count.",
       "A training_rating of 5 means the client rated training 5/5; it does NOT mean five workouts.",
       "bodyweight_latest versus bodyweight_7d_average is not a trend. Only call weight up/down if bodyweight_7d_average_change is explicitly present.",
@@ -787,7 +813,7 @@ async function generateAnalysis(
     ].join("\n");
 
     // the coach_write route (routing.ts): GPT-5 mini, then GPT-5.5, on the OpenAI key
-    const result = await askRoute("coach_write", { system, prompt, timeoutMs: 45_000, tag: "checkin_recap" }, { sb, scope: { clientId } });
+    const result = await askRoute("coach_write", { system, prompt, timeoutMs: 45_000, tag: "checkin_recap" }, { sb, scope: { clientId }, openaiOnly: true });
     const read = readRecapAnswer(result.text ?? "");
     const usage = { input: result.usage?.input ?? null, output: result.usage?.output ?? null };
     if ("failure" in read) return { analysis: fallback, failure: { kind: "answer", words: aiFailureWords("answer") }, model: result.model, usage };
@@ -828,43 +854,89 @@ export const submitMessengerCheckin = createServerFn({ method: "POST" })
 
     const actor = await resolveClientAccess(context.supabase, context.userId, row.client_id);
     if (actor !== "client") throw new Error("This check-in must be submitted by the client.");
-    if (row.status === "completed") return row;
+    const alreadySubmitted = row.status === "completed";
     if (row.status === "superseded") {
       throw new Error("This check-in was replaced by a newer one — use the latest check-in in your chat.");
     }
 
     const taskType = row.task_type as MessengerCheckinTaskType;
     const { data: occurrence } = row.occurrence_id
-      ? await sb
-          .from("client_task_occurrences")
-          .select("*")
-          .eq("id", row.occurrence_id)
-          .maybeSingle()
+      ? await sb.from("client_task_occurrences").select("*").eq("id", row.occurrence_id).maybeSingle()
       : { data: null };
-    // Save instantly with the rule-based recap; the AI recap (slow) runs in
-    // analyzeMessengerCheckin right after, so the client isn't kept waiting.
-    const analysis = fallbackAnalysis(taskType, data.answers as any);
-    const now = new Date().toISOString();
+    const analysis = fallbackAnalysis(taskType, data.answers);
+    const submittedAt = new Date().toISOString();
+    let saved = row;
+    let first = false;
+    if (!alreadySubmitted) {
+      const { data: updated, error: saveError } = await sb.from("messenger_checkins")
+        .update({
+          answers: data.answers,
+          ai_analysis: analysis,
+          ai_status: "pending",
+          ai_error: null,
+          status: "completed",
+          submitted_at: submittedAt,
+          updated_at: submittedAt,
+        })
+        .eq("id", row.id)
+        .eq("status", "pending")
+        .select("id, client_id, status, answers, submitted_at, nutrition_submission_id")
+        .maybeSingle();
+      if (saveError) throw new Error(saveError.message);
+      first = !!updated;
+      saved = updated;
+      if (!saved) {
+        const { data: persisted, error: readError } = await sb.from("messenger_checkins")
+          .select("id, client_id, status, answers, submitted_at, nutrition_submission_id")
+          .eq("id", row.id).maybeSingle();
+        if (readError) throw new Error(readError.message);
+        saved = persisted;
+      }
+    }
+    if (saved?.status !== "completed" || !saved.submitted_at) {
+      throw new Error("This check-in is no longer open. Open the latest check-in in Messenger.");
+    }
+    const now = saved.submitted_at;
+    const answers = saved.answers ?? {};
 
-    await sb
-      .from("messenger_checkins")
-      .update({
-        answers: data.answers,
-        ai_analysis: analysis,
-        ai_status: "pending",
-        ai_error: null,
-        status: "completed",
-        submitted_at: now,
-        updated_at: now,
-      })
-      .eq("id", row.id);
+    // Older submissions can have a different message ID. A new one uses the
+    // check-in's UUID so that an interrupted request or concurrent retry can
+    // confirm the same message without inserting another copy.
+    const attachment = { kind: "checkin_submission", checkin_submission_id: row.id };
+    const { data: priorMessage, error: readMessageError } = !first
+      ? await sb.from("messages").select("id").eq("client_id", row.client_id)
+        .contains("attachments", [attachment]).limit(1).maybeSingle()
+      : { data: null, error: null };
+    if (readMessageError) throw new Error(readMessageError.message);
+    const meta = TASK_META[taskType];
+    const message = priorMessage ?? await (async () => {
+      const { error: messageError } = await sb.from("messages").upsert({
+        id: row.id,
+        client_id: row.client_id,
+        sender_id: context.userId,
+        sender_role: "client",
+        body: `${meta.title} complete`,
+        attachments: [{ ...attachment, type: "file", url: "", checkin_task_type: taskType, request_title: meta.title }],
+        message_type: "Check-In",
+        is_internal_note: false,
+        delivery_status: "sent",
+        sent_at: now,
+        read_by_client_at: now,
+      }, { onConflict: "id", ignoreDuplicates: true });
+      if (messageError) throw new Error(messageError.message);
+      const { data: confirmed, error: confirmError } = await sb.from("messages").select("id")
+        .eq("id", row.id).eq("client_id", row.client_id).eq("delivery_status", "sent")
+        .contains("attachments", [attachment]).maybeSingle();
+      if (confirmError || !confirmed) throw new Error("Your answers were saved. Try sending the update to your coach again.");
+      return confirmed;
+    })();
 
     // A check-in sent by hand counts as this week's: it completes the open weekly occurrence
     // due within 3 days either side, so the automated one never follows it.
     let weekOccurrence = occurrence;
     if (!weekOccurrence && taskType === "weekly_checkin") {
       const { data: cl } = await sb.from("clients").select("timezone").eq("id", row.client_id).maybeSingle();
-      const today = localDateInTimeZone(cl?.timezone || "America/Winnipeg");
+      const today = localDateISO(new Date(now), cl?.timezone);
       const { data: open } = await sb
         .from("client_task_occurrences")
         .select("*")
@@ -878,9 +950,12 @@ export const submitMessengerCheckin = createServerFn({ method: "POST" })
         .maybeSingle();
       weekOccurrence = open ?? null;
     }
-    if (weekOccurrence && !["completed", "skipped"].includes(weekOccurrence.status)) {
+    if (weekOccurrence && (
+      !["completed", "skipped"].includes(weekOccurrence.status) ||
+      (row.occurrence_id && ["missed_never_sent", "superseded_unsubmitted"].includes(weekOccurrence.payload_ref?.skip_reason))
+    )) {
       const occurrence = weekOccurrence;
-      await sb
+      const { error: completeError } = await sb
         .from("client_task_occurrences")
         .update({
           status: "completed",
@@ -891,7 +966,9 @@ export const submitMessengerCheckin = createServerFn({ method: "POST" })
             messenger_checkin_id: row.id,
           },
         })
-        .eq("id", occurrence.id);
+        .eq("id", occurrence.id)
+        .eq("status", occurrence.status);
+      if (completeError) throw new Error(completeError.message);
       try {
         // Seed from just after this occurrence's due time, not from "now".
         // Otherwise an early Friday submission can recreate another check-in
@@ -908,11 +985,11 @@ export const submitMessengerCheckin = createServerFn({ method: "POST" })
     // what they typed under "where does it hurt" goes into the one pain history (pain_reports,
     // read by recovery, the coach's sheet, Cleo and programming) through the same reader as the
     // review's voice. Best effort: a check-in never fails because of it, and its text stays readable.
-    if (taskType === "weekly_checkin") {
+    if (first && taskType === "weekly_checkin") {
       try {
         const { checkinPainReports } = await import("@/lib/pain/checkin-pain");
         const { reportsForOlderSchema } = await import("@/lib/pain/report");
-        const reports = checkinPainReports((data.answers as any)?.pain_details as string | undefined);
+        const reports = checkinPainReports(answers.pain_details as string | undefined);
         if (reports.length) {
           let { error: painError } = await sb.rpc("pain_reports_save" as any, { _feedback_id: null, _checkin_id: row.id, _reports: reports } as any);
           if (painError && ["23514", "23502"].includes((painError as any).code)) {
@@ -926,72 +1003,40 @@ export const submitMessengerCheckin = createServerFn({ method: "POST" })
       }
     }
 
-    // This month's Nutrition Update answered inside the check-in: the form's submission, and its AI plan queued.
-    let nutritionSubmissionId: string | null = null;
-    if (taskType === "weekly_checkin") {
-      const { foldNutritionUpdate } = await import("@/lib/checkin-coordination/nutrition-fold.server");
-      nutritionSubmissionId = await foldNutritionUpdate(sb, row, data.answers as Record<string, unknown>);
-      // the one optional profile question it carried: saved to their profile, or rested when skipped
-      const { applyCheckinProfileAnswer } = await import("@/lib/checkin-coordination/plan.server");
-      await applyCheckinProfileAnswer(sb, row, data.answers as Record<string, unknown>);
+    let nutritionSubmissionId: string | null = saved.nutrition_submission_id ?? null;
+    if (first) {
+      try {
+        const { foldNutritionUpdate } = await import("@/lib/checkin-coordination/nutrition-fold.server");
+        nutritionSubmissionId = await foldNutritionUpdate(sb, row, answers);
+        const { applyCheckinProfileAnswer } = await import("@/lib/checkin-coordination/plan.server");
+        await applyCheckinProfileAnswer(sb, row, answers);
+      } catch (e: any) {
+        console.warn("[checkin] optional follow-up not saved", e?.message);
+      }
+      try {
+        // The confirmed client message owns needs-response status. Only raise
+        // priority here when the recorded answers warrant it.
+        if (analysis.urgency === "urgent" || analysis.urgency === "high") {
+          await sb.from("conversation_state").upsert(
+            { client_id: row.client_id, priority: "Important" }, { onConflict: "client_id" },
+          );
+        }
+        const { notifyAppEvent } = await import("@/lib/push/app-events.server");
+        await notifyAppEvent(sb, "checkin_submitted", {
+          clientId: row.client_id, sourceId: row.id, actorUserId: context.userId,
+        });
+      } catch (e: any) {
+        console.warn("[checkin] post-submit notification unavailable", e?.message);
+      }
     }
 
-    const meta = TASK_META[taskType];
-    const { data: sentMessage } = await sb
-      .from("messages")
-      .insert({
-        client_id: row.client_id,
-        sender_id: context.userId,
-        sender_role: "client",
-        body: `${meta.title} complete`,
-        attachments: [
-          {
-            type: "file",
-            url: "",
-            kind: "checkin_submission",
-            checkin_submission_id: row.id,
-            checkin_task_type: taskType,
-            request_title: meta.title,
-          },
-        ],
-        message_type: "Check-In",
-        is_internal_note: false,
-        delivery_status: "sent",
-        sent_at: now,
-        read_by_client_at: now,
-      })
-      .select("id")
-      .single();
-
-    await sb
-      .from("conversation_state")
-      .upsert(
-        {
-          client_id: row.client_id,
-          status: "needs_response",
-          // "Needs Response" is the workflow status (set by the message trigger),
-          // not a priority. Only genuinely urgent answers raise priority.
-          ...(analysis.urgency === "urgent" || analysis.urgency === "high" ? { priority: "Important" } : {}),
-          last_message_at: now,
-        },
-        { onConflict: "client_id" },
-      );
-
-    const { notifyAppEvent } = await import("@/lib/push/app-events.server");
-    await notifyAppEvent(sb, "checkin_submitted", {
-      clientId: row.client_id,
-      sourceId: row.id,
-      actorUserId: context.userId,
-    });
-
     return {
-      ...row,
-      answers: data.answers,
-      ai_analysis: analysis,
-      ai_status: "pending",
-      status: "completed",
+      id: row.id,
+      client_id: row.client_id,
+      answers,
+      status: "completed" as const,
       submitted_at: now,
-      submission_message_id: sentMessage?.id ?? null,
+      submission_message_id: message.id,
       nutrition_submission_id: nutritionSubmissionId,
     };
   });
@@ -1021,11 +1066,26 @@ export const analyzeMessengerCheckin = createServerFn({ method: "POST" })
     const redo = !!data.force && (actor === "admin" || actor === "coach");
     if (row.status !== "completed" || (row.ai_status === "ready" && !redo)) return { status: row.ai_status };
 
-    const out = await recapCheckin(sb, row);
+    const claimed = await claimCheckinRecap(sb, row);
+    if (!claimed) return { status: row.ai_status };
+    const out = await recapCheckin(sb, claimed);
     // "Redo" that couldn't write anything new says so (the recap they had is kept)
     if (out.failure && redo) throw new Error(`Couldn't write a new recap: ${out.failure.words}. Try again in a minute.`);
     return { status: out.status };
   });
+
+/** Claim the current input before an interactive request and the scheduled retry can both write it. */
+export async function claimCheckinRecap(sb: any, row: any) {
+  const now = new Date();
+  const previous = Date.parse(row.context_snapshot?.recap_claimed_at ?? "");
+  if (now.getTime() - previous < 180_000) return null;
+  const { data, error } = await sb.from("messenger_checkins").update({
+    context_snapshot: { ...(row.context_snapshot ?? {}), recap_claimed_at: now.toISOString() },
+    updated_at: now.toISOString(),
+  }).eq("id", row.id).eq("updated_at", row.updated_at).select("*").maybeSingle();
+  if (error) throw new Error(error.message);
+  return data;
+}
 
 /**
  * Runs the weekly assessments and saves a recap and an editable reply. When the
@@ -1108,7 +1168,7 @@ export async function recapCheckin(sb: any, row: any): Promise<{ status: "ready"
     try {
       const { runAssessment } = await import("@/lib/autopilot/run.server");
       const { assessmentForReply } = await import("@/lib/autopilot/assess");
-      const r = await runAssessment(sb, row.client_id, { trigger: "checkin", checkinId: row.id, loaded: autopilotLoaded, draft: false });
+      const r = await runAssessment(sb, row.client_id, { trigger: "checkin", checkinId: row.id, loaded: autopilotLoaded, draft: false, weekOf: periodStart ? isoWeekMonday(periodStart) : undefined });
       if (r) {
         const guard = r.assessment.protections.length ? `\nPROTECTED: ${r.assessment.protections.map((p) => p.text).join("; ")}` : "";
         autopilot = { decisionId: r.decisionId, text: assessmentForReply(r.assessment) + guard };
@@ -1130,19 +1190,24 @@ export async function recapCheckin(sb: any, row: any): Promise<{ status: "ready"
   const had = row.ai_analysis && !isStandInRecap(row.ai_analysis) ? row.ai_analysis : null;
   if (failure && had) {
     // a Redo that failed never replaces a real recap with the stand-in
-    await sb.from("messenger_checkins").update({ ai_error: failure.words, updated_at: new Date().toISOString() }).eq("id", row.id);
+    await sb.from("messenger_checkins").update({ context_snapshot: snapshot, ai_error: failure.words, updated_at: new Date().toISOString() }).eq("id", row.id);
     return { status: "ready", failure };
   }
-  await sb
-    .from("messenger_checkins")
+  const update = sb.from("messenger_checkins")
     .update({
       context_snapshot: snapshot,
       ai_analysis: analysis,
       ai_status: failure ? "failed" : "ready",
       ai_error: failure ? failure.words : null,
       updated_at: new Date().toISOString(),
-    })
-    .eq("id", row.id);
+    }).eq("id", row.id);
+  if (row.context_snapshot?.recap_claimed_at) {
+    const { data: written, error } = await update.eq("updated_at", row.updated_at).select("id").maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!written) return { status: "ready", failure: null };
+  } else {
+    await update;
+  }
   if (analysis.urgency === "urgent" || analysis.urgency === "high") {
     await sb
       .from("conversation_state")

@@ -30,6 +30,7 @@ import { applyCardioStep } from "@/lib/autopilot/cardio-step";
 import { judgeOutcome, type OutcomeSnapshot } from "@/lib/autopilot/outcome";
 import { AUTOPILOT_MESSAGE_KIND, publishWindow, systemCard, type PublishedChange } from "@/lib/autopilot/publish";
 import type { AutopilotAssessment, Bucket, Domain, StoredDomain } from "@/lib/autopilot/types";
+import { localDateISO } from "@/lib/schedule-time";
 import type { LoadedWeightManagement } from "@/lib/weight-management/load.server";
 
 export const AUTOPILOT_TAG = "[Autopilot]";
@@ -85,18 +86,17 @@ export async function settingsFor(sb: Db, clientId: string, today: string): Prom
 /* ------------------------------------------------------------------ */
 /* Reads (all existing systems)                                        */
 
-async function trainingRead(sb: Db, clientId: string, today: string): Promise<TrainingRead> {
+async function trainingRead(sb: Db, clientId: string, today: string, answers: Record<string, unknown> | null): Promise<TrainingRead> {
   const from = isoAdd(today, -14);
   const { loadProgramContext } = await import("@/lib/program-context.server");
-  const [ctx, sched, done, checkin, version] = await Promise.all([
+  const [ctx, sched, done, version] = await Promise.all([
     loadProgramContext(sb, clientId).catch(() => null),
     sb.from("pl_scheduled_workouts").select("id", { count: "exact", head: true }).eq("client_id", clientId).gte("scheduled_date", from).lt("scheduled_date", today),
     sb.from("pl_day_completions").select("id", { count: "exact", head: true }).eq("client_id", clientId).not("completed_at", "is", null).gte("completed_at", `${from}T00:00:00Z`),
-    sb.from("messenger_checkins").select("answers, submitted_at").eq("client_id", clientId).eq("task_type", "weekly_checkin").eq("status", "completed").gte("submitted_at", `${isoAdd(today, -10)}T00:00:00Z`).order("submitted_at", { ascending: false }).limit(1).maybeSingle(),
     sb.from("pl_program_versions").select("created_at").eq("client_id", clientId).order("created_at", { ascending: false }).limit(1).maybeSingle(),
   ]);
   const w = ctx?.this_week ?? null;
-  const rating = Number((checkin as any)?.data?.answers?.training_rating);
+  const rating = Number(answers?.training_rating);
   const lastChange = (version as any)?.data?.created_at as string | undefined;
   const endsInDays = w?.end ? daysBetween(today, w.end) + Math.max(0, (w.weeks_in_block ?? w.week) - w.week) * 7 : null;
   return {
@@ -177,8 +177,10 @@ export async function gatherInput(sb: Db, clientId: string, x: { trigger: Assess
   const today = loaded.assessment.today;
   const view = await loadCardioWorkspace(sb, clientId, { loaded }).catch(() => null);
   const rec = consolidate(loaded.assessment.recommendation, view?.read ?? null);
+  const { data: checkin } = x.checkinId ? await sb.from("messenger_checkins").select("answers")
+    .eq("id", x.checkinId).eq("client_id", clientId).eq("status", "completed").maybeSingle() : { data: null };
   const [training, pain, meet, drafts] = await Promise.all([
-    trainingRead(sb, clientId, today),
+    trainingRead(sb, clientId, today, checkin?.answers ?? null),
     painRead(sb, clientId, loaded.client.tz),
     meetDaysOut(sb, clientId, today),
     coachDrafts(sb, clientId, view?.draft ?? null),
@@ -188,6 +190,7 @@ export async function gatherInput(sb: Db, clientId: string, x: { trigger: Assess
     today,
     trigger: x.trigger,
     checkinId: x.checkinId,
+    recovery: checkin?.answers?.recovery_rating ?? null,
     direction: loaded.assessment.direction,
     wm: loaded.assessment.recommendation,
     wmCardioPlan: wmCardio && wmCardio.kind === "cardio" ? wmCardio.plan : null,
@@ -231,7 +234,7 @@ export type RunResult = { decisionId: string; assessment: AutopilotAssessment; b
 export async function runAssessment(
   sb: Db,
   clientId: string,
-  x: { trigger: AssessInput["trigger"]; checkinId?: string | null; loaded?: LoadedWeightManagement | null; draft?: boolean },
+  x: { trigger: AssessInput["trigger"]; checkinId?: string | null; loaded?: LoadedWeightManagement | null; draft?: boolean; weekOf?: string; repeatedMiss?: boolean },
 ): Promise<RunResult> {
   try {
     if (!(await autopilotAvailable(sb))) return null;
@@ -249,9 +252,17 @@ export async function runAssessment(
     const { routes, bucket } = routeAssessment(assessment, settings);
     const hash = assessmentHash(assessment, loaded.assessment.hash);
 
-    // a scheduled run that would say the same as the open one records nothing new
-    const { data: prev } = await sb.from("autopilot_decisions").select("id, version, input_hash, status").eq("client_id", clientId).order("version", { ascending: false }).limit(1).maybeSingle();
-    if (x.trigger === "scheduled" && prev && prev.input_hash === hash && ["open", "approved", "deferred", "publishing"].includes(prev.status)) return null;
+    const weekOf = x.weekOf ?? isoMonday(input.today);
+    const { data: prev } = await sb.from("autopilot_decisions").select("id, version, input_hash, status, week_of")
+      .eq("client_id", clientId).order("version", { ascending: false }).limit(1).maybeSingle();
+    const { data: weekly } = x.trigger !== "manual" ? await sb.from("autopilot_decisions")
+      .select("id,status").eq("client_id", clientId).eq("week_of", weekOf)
+      .order("version", { ascending: false }).limit(1).maybeSingle() : { data: null };
+    if (x.trigger === "scheduled" && weekly) return null;
+    // A late check-in gets an immutable update for its week. An approval, a
+    // publish already underway or a newer week stays in force.
+    const protectedReview = !!(prev?.week_of > weekOf ||
+      (weekly && ["approved", "publishing", "published"].includes(weekly.status)));
 
     const [nutBefore, cardBefore] = await Promise.all([
       nutritionWords(sb, loaded.refs.planId),
@@ -274,10 +285,10 @@ export async function runAssessment(
     const row = {
       client_id: clientId,
       version: (prev?.version ?? 0) + 1,
-      supersedes_id: prev?.id ?? null,
+      supersedes_id: weekly?.id ?? (!protectedReview ? prev?.id : null) ?? null,
       trigger: x.trigger,
       checkin_id: x.checkinId ?? null,
-      week_of: isoMonday(input.today),
+      week_of: weekOf,
       category: assessment.category,
       headline: assessment.headline,
       rationale: assessment.rationale,
@@ -285,12 +296,12 @@ export async function runAssessment(
       reassess_on: assessment.reassessOn,
       evidence: assessment.evidence,
       protected: assessment.protections,
-      missing: assessment.missing,
+      missing: x.repeatedMiss ? [...assessment.missing, "Two consecutive weekly updates outstanding"] : assessment.missing,
       domains,
-      bucket,
-      status: "open",
+      bucket: protectedReview ? "requires_attention" : bucket,
+      status: protectedReview ? "deferred" : "open",
       shadow: settings.shadow,
-      settings: { resolved: settings, baseline: snapshotOf(loaded, training), wm_hash: loaded.assessment.hash },
+      settings: { resolved: settings, baseline: snapshotOf(loaded, training), wm_hash: loaded.assessment.hash, ...(x.repeatedMiss ? { repeated_miss: true } : {}) },
       input_hash: hash,
     };
     const { data: ins, error } = await sb.from("autopilot_decisions").insert(row).select("id").single();
@@ -298,10 +309,12 @@ export async function runAssessment(
       console.warn("[autopilot] decision not recorded", error?.message);
       return null;
     }
-    // the newest decision is the one in force
-    await sb.from("autopilot_decisions").update({ status: "superseded" }).eq("client_id", clientId).in("status", ["open", "deferred"]).neq("id", ins.id);
-    if (x.draft !== false) await createDrafts(sb, ins.id).catch((e) => console.warn("[autopilot] drafts", e?.message));
-    return { decisionId: ins.id, assessment, bucket };
+    if (!protectedReview) {
+      await sb.from("autopilot_decisions").update({ status: "superseded" }).eq("client_id", clientId)
+        .in("status", ["open", "deferred"]).lte("week_of", weekOf).neq("id", ins.id);
+      if (x.draft !== false) await createDrafts(sb, ins.id).catch((e) => console.warn("[autopilot] drafts", e?.message));
+    }
+    return { decisionId: ins.id, assessment, bucket: protectedReview ? "requires_attention" : bucket };
   } catch (e: any) {
     console.warn("[autopilot] assessment not run", e?.message ?? e);
     return null;
@@ -609,7 +622,7 @@ export async function checkOutcome(sb: Db, decisionId: string): Promise<void> {
   if (!dec || dec.outcome) return;
   const { loadWeightManagement } = await import("@/lib/weight-management/load.server");
   const loaded = await loadWeightManagement(sb, dec.client_id);
-  const t = await trainingRead(sb, dec.client_id, loaded.assessment.today);
+  const t = await trainingRead(sb, dec.client_id, loaded.assessment.today, null);
   const domains = dec.domains as Record<Domain, StoredDomain>;
   const changed = (["nutrition", "cardio", "training"] as Domain[]).filter((d) => domains[d]?.published && !domains[d].rolledBack);
   const outcome = judgeOutcome({ category: dec.category, changed, baseline: dec.settings?.baseline ?? null, now: snapshotOf(loaded, t) });
@@ -671,32 +684,47 @@ export async function scanAutopilot(sb: Db, opts: { budgetMs?: number } = {}): P
     out.outcomes++;
   }
 
-  // 3. a week without a check-in: the scheduled assessment (deterministic, no model)
-  const weekAgo = new Date(Date.now() - 7 * 86_400_000).toISOString();
-  const { data: clients } = await sb
-    .from("clients")
-    .select("id, user_id, archived, archived_at, status, deactivated_at")
-    .eq("archived", false)
-    .is("archived_at", null)
-    .not("user_id", "is", null)
-    .limit(1000);
-  const active = (clients ?? []).filter((c: any) => !["Archived", "Deactivated"].includes(String(c.status ?? "")) && !c.deactivated_at);
-  if (active.length) {
-    const ids = active.map((c: any) => c.id);
-    const recent = new Set<string>();
-    for (let i = 0; i < ids.length; i += 150) {
-      const { data } = await sb.from("autopilot_decisions").select("client_id").in("client_id", ids.slice(i, i + 150)).gte("created_at", weekAgo);
-      for (const r of data ?? []) recent.add(r.client_id);
+  // 3. Assess each due coaching period after its local deadline, including
+  // weeks with no submission. Use the occurrence's week even if the run or
+  // the reply lands on Monday. An existing decision is the weekly receipt.
+  const now = new Date();
+  const floor = isoAdd(localDateISO(now, "UTC"), -7);
+  const { data: occurrences } = await sb.from("client_task_occurrences")
+    .select("id,client_id,client_tz,due_local_date,due_at_utc,payload_ref,clients!inner(user_id,service_tier,status,archived,archived_at,deactivated_at,portal_access_disabled)")
+    .eq("task_type", "weekly_checkin").gte("due_local_date", floor).lt("due_at_utc", now.toISOString())
+    .eq("clients.service_tier", "coaching").eq("clients.archived", false)
+    .is("clients.archived_at", null).is("clients.deactivated_at", null)
+    .order("due_at_utc", { ascending: false }).limit(300);
+  const { hasWeeklyCoaching, onCheckinVacation } = await import("@/lib/checkin-coordination/your-week.server");
+  for (const occ of occurrences ?? []) {
+    if (Date.now() > stop) break;
+    const c = occ.clients;
+    if (!c?.user_id || c.portal_access_disabled || /^(archived|deactivated|deleted|pending deletion|paused)$/i.test(c.status ?? "")) continue;
+    const weekOf = isoMonday(occ.due_local_date);
+    if (localDateISO(now, occ.client_tz) <= occ.due_local_date) continue;
+    const { data: existing } = await sb.from("autopilot_decisions")
+      .select("id").eq("client_id", occ.client_id).eq("week_of", weekOf).limit(1);
+    if (existing?.length) continue;
+    if (!await hasWeeklyCoaching(sb, occ.client_id) || await onCheckinVacation(sb, occ.client_id, occ.due_local_date)) continue;
+    const completed = sb.from("messenger_checkins").select("id").eq("status", "completed").eq("client_id", occ.client_id);
+    const { data: checkin } = await (occ.payload_ref?.messenger_checkin_id ?
+      completed.eq("id", occ.payload_ref.messenger_checkin_id) : completed.eq("occurrence_id", occ.id)).maybeSingle();
+    let repeatedMiss = false;
+    if (!checkin) {
+      const { data: requested } = await sb.from("messenger_checkins")
+        .select("status,occurrence_id,client_task_occurrences!inner(due_local_date),messages!messenger_checkins_request_message_id_fkey!inner(delivery_status)")
+        .eq("client_id", occ.client_id).eq("task_type", "weekly_checkin").eq("messages.delivery_status", "sent")
+        .gte("client_task_occurrences.due_local_date", isoAdd(weekOf, -7))
+        .lte("client_task_occurrences.due_local_date", occ.due_local_date).limit(8);
+      repeatedMiss = [weekOf, isoAdd(weekOf, -7)].every((week) => {
+        const cards = (requested ?? []).filter((m: any) => isoMonday(m.client_task_occurrences.due_local_date) === week);
+        return cards.length > 0 && cards.every((m: any) => m.status !== "completed");
+      });
     }
-    for (const c of active) {
-      if (Date.now() > stop) break;
-      if (recent.has(c.id)) continue;
-      // a check-in still open from the last 2 days is given its chance first
-      const { data: open } = await sb.from("messenger_checkins").select("id").eq("client_id", c.id).eq("task_type", "weekly_checkin").neq("status", "completed").gte("created_at", new Date(Date.now() - 2 * 86_400_000).toISOString()).limit(1);
-      if (open?.length) continue;
-      const r = await runAssessment(sb, c.id, { trigger: "scheduled", checkinId: null });
-      if (r) out.assessed++;
-    }
+    const r = await runAssessment(sb, occ.client_id, {
+      trigger: checkin ? "checkin" : "scheduled", checkinId: checkin?.id ?? null, weekOf, repeatedMiss,
+    });
+    if (r) out.assessed++;
   }
   return out;
 }

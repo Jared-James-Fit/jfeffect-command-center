@@ -49,6 +49,9 @@ const DO_NOT_PERSIST_PREFIXES = [
   // made the phone show an outdated (or empty) list after a desktop edit.
   "tasks",
   "messages",
+  "messenger-checkin",
+  "messenger-your-week",
+  "checkin-plan",
   "thread",
   // Unread state behind the nav badges. Keys aren't per-user and a disk
   // snapshot is up to 24h old, so a restored copy could light a badge for

@@ -142,7 +142,7 @@ export async function recreateReply(sb: Db, x: { checkinId: string; style: Reply
     ]
       .filter(Boolean)
       .join("\n\n");
-    const result = await askRoute("coach_write", { system, prompt, timeoutMs: 45_000, tag: "checkin_recreate" }, { sb, scope: { clientId: row.client_id } });
+    const result = await askRoute("coach_write", { system, prompt, timeoutMs: 45_000, tag: "checkin_recreate" }, { sb, scope: { clientId: row.client_id }, openaiOnly: true });
     const body = fitReply(casualize(String(result.text ?? "").replace(/^["']|["']$/g, "").trim()), kind);
     if (!body || body === current) throw new AiRouteUnavailable("No new wording came back.");
     return { body, model: result.model, usage: { input: result.usage?.input ?? null, output: result.usage?.output ?? null } };

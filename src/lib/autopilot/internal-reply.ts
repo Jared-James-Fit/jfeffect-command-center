@@ -18,15 +18,21 @@ type CheckinReply = {
   style?: ReplyStyle;
   custom?: string | null;
   voice?: VoiceProfile;
+  missed?: { firstName?: string };
 };
 
 /** Text a coach can edit and send. Facts come from the submitted answers, never another draft. */
-export function internalCheckinReply({ answers, current, style, custom, voice }: CheckinReply): string {
+export function internalCheckinReply({ answers, current, style, custom, voice, missed }: CheckinReply): string {
+  if (missed) {
+    const greeting = missed.firstName ? `Hey ${missed.firstName}, ` : "Hey, ";
+    return casualize(greeting + "I haven’t heard how the last couple of weeks have gone. How are training and recovery, and is there anything making it harder to check in?");
+  }
   const win = answer(answers.win);
   const goal = answer(answers.next_week_goal) || answer(answers.goal);
   const pain = answer(answers.pain_details);
   const flags = Array.isArray(answers.recovery_flags) ? answers.recovery_flags : [];
   const help = answer(answers.help) || answer(answers.hardest) || answer(answers.food_changes);
+  const weeklyNote = answer(answers.weekly_note);
   const cardio = answer(answers.cardio_issue);
   const water = answer(answers.water_issue);
   const training = Number(answers.training_rating);
@@ -57,6 +63,10 @@ export function internalCheckinReply({ answers, current, style, custom, voice }:
       [winLine || strengthLine, `What would make ${quote(issue)} easier to deal with this week?`, goalLine],
       [`I saw your note about ${quote(issue)}. When did it get most in the way?`, goalLine || winLine],
     ];
+  } else if (answers.recovery_rating === "Struggling") {
+    options = [["Where are you feeling the recovery issues most, in your sessions or outside the gym?"]];
+  } else if (weeklyNote) {
+    options = [[`You mentioned ${quote(weeklyNote)}. What would help most with that going into next week?`]];
   } else {
     options = [
       [winLine || strengthLine, trainingFocus || nutritionFocus || goalLine || "What made the biggest difference this week?"],

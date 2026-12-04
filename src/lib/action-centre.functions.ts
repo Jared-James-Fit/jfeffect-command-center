@@ -53,6 +53,7 @@ export type ActionCentreItem = {
   chip: StatusChip;
   priority: number;
   metadata: Record<string, string | number | boolean | null>;
+  messenger_checkin_id?: string;
 };
 
 // ============================================================
@@ -290,7 +291,30 @@ export const listActionCentre = createServerFn({ method: "GET" })
     if (error) throw new Error(error.message);
 
     const now = new Date();
-    const items = (rows ?? []).map((r: any) => ({ ...r, chip: chipForOccurrence(r, now) })) as ActionCentreItem[];
+    const weekly = (rows ?? []).filter((r) => r.task_type === "weekly_checkin");
+    const { data: cards } = weekly.length ? await context.supabase.from("messenger_checkins")
+      .select("id,occurrence_id,created_at")
+      .eq("client_id", clientId).eq("task_type", "weekly_checkin").eq("status", "pending")
+      .gte("created_at", new Date(now.getTime() - 9 * 86_400_000).toISOString())
+      .order("created_at", { ascending: false })
+      .limit(10) : { data: null };
+    const { localDateISO, addDaysISO } = await import("@/lib/schedule-time");
+    const items: ActionCentreItem[] = [];
+    for (const row of rows ?? []) {
+      const item = { ...row, chip: chipForOccurrence(row, now) } as ActionCentreItem;
+      if (item.task_type === "weekly_checkin") {
+        const today = localDateISO(now, item.client_tz);
+        const card = cards?.find((c) => c.occurrence_id === item.id) ??
+          cards?.find((c) => {
+            if (c.occurrence_id) return false;
+            const sent = localDateISO(new Date(c.created_at), item.client_tz);
+            return sent >= addDaysISO(item.due_local_date, -3) && sent <= item.due_local_date;
+          });
+        if (card && today >= addDaysISO(item.due_local_date, -3)) item.messenger_checkin_id = card.id;
+        else if (!item.metadata?.form_id) continue;
+      }
+      items.push(item);
+    }
 
     return items.sort((a, b) => {
       const rank = (it: ActionCentreItem) => {

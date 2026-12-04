@@ -43,6 +43,7 @@ import {
 } from "@/lib/workouts/finish-story";
 import { resumeSlideClock } from "@/lib/workouts/finish-story-clock";
 import { usePerformanceLeague } from "@/lib/use-performance-league";
+import { useActionCentre } from "@/lib/action-centre.queries";
 import { useServiceTier } from "@/lib/service-tier";
 import { useRankingsAudience } from "@/lib/use-rankings-audience";
 import { leagueToday } from "@/lib/league-boost";
@@ -69,7 +70,7 @@ const FullRankings = lazyWithRetry(() => import("@/components/portal/athlete-lev
 const HallOfStrength = lazyWithRetry(() => import("@/components/portal/strength-board").then((m) => ({ default: m.HallOfStrength })));
 const WaterTracker = lazyWithRetry(() => import("@/components/progress/water-tracker-card").then((m) => ({ default: m.WaterTrackerCard })));
 const Bodyweight = lazyWithRetry(() => import("@/components/log-bodyweight-card").then((m) => ({ default: m.LogBodyweightCard })));
-const CoachCheckin = lazyWithRetry(() => import("@/components/messages/messenger-checkin-card").then((m) => ({ default: m.MessengerCheckinRequestCard })));
+const CoachCheckin = lazyWithRetry(() => import("@/components/messages/messenger-checkin-card").then((m) => ({ default: m.CheckinWizard })));
 
 type Props = FinishStoryInput & {
   viewer: string;
@@ -194,7 +195,9 @@ export function WorkoutFinishStory({
 }: Props) {
   const { summary, title, athlete, minutes, record, trend, volumeRecord, cardio, points, offline, discovery, recovery } = input;
   const { stored, audience: defaultAudience } = useRankingsAudience();
-  const { isSelfServe } = useServiceTier();
+  const { isSelfServe, isCoaching } = useServiceTier();
+  const { data: actions } = useActionCentre(fresh && !offline && isCoaching ? clientId : null);
+  const ownCheckinId = actions?.find((item) => item.messenger_checkin_id)?.messenger_checkin_id;
   const audience = !stored && isSelfServe ? "community" : defaultAudience;
   const live = !!fresh && league && !offline;
   const standings = usePerformanceLeague("current", audience, live, true, true);
@@ -223,8 +226,8 @@ export function WorkoutFinishStory({
   }, [activity.data, activity.isError, activity.isPaused, fresh]);
   const myRow = currentRows.find((r) => r.is_me);
   const opportunities = useMemo(() => live && activity.isFetchedAfterMount
-    ? recapOpportunities(activityData, myRow)
-    : [], [live, activity.isFetchedAfterMount, activityData, myRow]);
+    ? recapOpportunities(activityData, myRow).filter((item) => item.key !== "personal-checkin" || isSelfServe)
+    : [], [live, activity.isFetchedAfterMount, activityData, myRow, isSelfServe]);
   const candidates = useMemo(() => finishSlides({
     summary, title, athlete, minutes, record, trend, volumeRecord, cardio, points, offline, discovery, recovery,
     leagueActivity: activityData, standing, rival, strength: strength?.moment, opportunity: opportunities[0],
@@ -261,6 +264,7 @@ export function WorkoutFinishStory({
   const [hidden, setHidden] = useState(() => !appAudioForeground());
   const [held, setHeld] = useState(false);
   const [userPaused, setUserPaused] = useState(false);
+  const [weekCheckinId, setWeekCheckinId] = useState<string | null>(null);
   const [sheet, setSheet] = useState<"league" | "rankings" | "opportunities" | "strength" | "settings" | RecapOpportunity["key"] | null>(null);
   const [confirmed, setConfirmed] = useState<RecapOpportunity["key"][]>([]);
   const wasShared = useRef(shared ?? 0);
@@ -397,6 +401,7 @@ export function WorkoutFinishStory({
     } else if (opportunity.key === "boost") {
       openRankings();
     } else {
+      if (opportunity.key === "coach-checkin") setWeekCheckinId(activityData?.opportunities?.checkinId ?? null);
       setSheet(opportunity.key);
     }
   };
@@ -497,8 +502,15 @@ export function WorkoutFinishStory({
       break;
     case "league":
     case "habits":
-    case "finish":
       if (league) stageAction = <button type="button" className={secondaryButton} onClick={() => setSheet("league")}>View League <ChevronRight size={15} /></button>;
+      break;
+    case "finish":
+      if (ownCheckinId && !opportunities.some((item) => item.key === "coach-checkin")) {
+        stageAction = <button type="button" className={secondaryButton} onClick={() => {
+          setWeekCheckinId(ownCheckinId);
+          setSheet("coach-checkin");
+        }}>Your Week <ChevronRight size={15} /></button>;
+      } else if (league) stageAction = <button type="button" className={secondaryButton} onClick={() => setSheet("league")}>View League <ChevronRight size={15} /></button>;
       break;
     case "plan":
       if (onAskCleo) stageAction = <button type="button" className={secondaryButton} onClick={onAskCleo}>Ask Cleo</button>;
@@ -752,13 +764,12 @@ export function WorkoutFinishStory({
               </Suspense>
             </QuickView>
           )}
-          {sheet === "coach-checkin" && clientId && activityData?.opportunities?.checkinId && (
-            <QuickView title="Weekly check-in" onClose={() => setSheet(null)}>
-              <Suspense fallback={<p role="status">Opening check-in…</p>}>
-                <CoachCheckin submissionId={activityData.opportunities.checkinId} taskType="weekly_checkin" clientId={clientId}
-                  role="client" onSubmitted={() => void earned("coach-checkin")} />
-              </Suspense>
-            </QuickView>
+          {sheet === "coach-checkin" && clientId && weekCheckinId && (
+            <Suspense fallback={<p role="status">Opening check-in…</p>}>
+              <CoachCheckin open entry="workout" submissionId={weekCheckinId} taskType="weekly_checkin" clientId={clientId}
+                onOpenChange={(value) => { if (!value) setSheet(null); }}
+                onSubmitted={() => void earned("coach-checkin", false)} />
+            </Suspense>
           )}
           {sheet === "personal-checkin" && (
             <QuickView title="Weekly check-in" onClose={() => setSheet(null)}>

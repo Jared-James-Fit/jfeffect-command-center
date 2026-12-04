@@ -29,7 +29,7 @@ export async function runWeeklyRecaps(admin: SupabaseClient, now = new Date()): 
   if (!userIds.length) return { written: 0 };
   const [{ data: prefs }, { data: clients }] = await Promise.all([
     db.from("push_notification_preferences").select("user_id, timezone").in("user_id", userIds),
-    db.from("clients").select("id, user_id, timezone, archived").in("user_id", userIds),
+    db.from("clients").select("id, user_id, timezone, archived, service_tier").in("user_id", userIds),
   ]);
   const tzOf = new Map(((prefs ?? []) as any[]).map((p) => [p.user_id, p.timezone]));
   const clientOf = new Map(((clients ?? []) as any[]).filter((c) => !c.archived).map((c) => [c.user_id, c]));
@@ -67,6 +67,14 @@ export async function runWeeklyRecaps(admin: SupabaseClient, now = new Date()): 
       .select("id");
     if (error || !(saved ?? []).length) continue; // already written this week
     written++;
+    if (client.service_tier === "coaching") {
+      const { data: coachingWeek } = await db.from("messenger_checkins")
+        .select("id,client_task_occurrences!inner(due_local_date)").eq("client_id", client.id)
+        .not("request_message_id", "is", null)
+        .gte("client_task_occurrences.due_local_date", lastMonday)
+        .lt("client_task_occurrences.due_local_date", thisMonday).limit(1);
+      if (coachingWeek?.length) continue;
+    }
     await sendWebPushToUser(
       admin,
       uid,

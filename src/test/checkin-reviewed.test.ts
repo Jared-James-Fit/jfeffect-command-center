@@ -33,10 +33,13 @@ describe("check-in reviewed state", () => {
     expect(sql).toContain("interval '30 days'");
   });
 
-  it("card: Mark reviewed button, Use reply marks reviewed, shows who/when with Undo", () => {
+  it("keeps review separate from inserting a reply into the composer", () => {
     const card = read("src/components/messages/messenger-checkin-card.tsx");
     expect(card).toContain("Mark reviewed");
-    expect(card).toContain('markReviewed("use_reply")');
+    expect(card).not.toContain('markReviewed("use_reply")');
+    const thread = read("src/components/message-thread.tsx");
+    expect(thread).toContain("setReply({ to: message, att: null })");
+    expect(thread.indexOf("refreshReviewQueries(qc, checkinId)")).toBeGreaterThan(thread.indexOf("const sent = await send("));
     expect(card).toContain("reopen");
     expect(card).toContain("reviewedViaLabel");
   });

@@ -4,6 +4,8 @@
  * same number of days just before it. Pure.
  */
 
+import { localDateISO, localHour } from "@/lib/schedule-time";
+
 export const BI_TZ = "America/Winnipeg";
 
 export const PERIOD_PRESETS = [
@@ -21,14 +23,12 @@ const DAY = 86_400_000;
 
 /** Today on the business's clock, "YYYY-MM-DD". */
 export function businessDay(at: Date = new Date(), tz = BI_TZ): string {
-  const p = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(at);
-  const get = (t: string) => p.find((x) => x.type === t)?.value ?? "";
-  return `${get("year")}-${get("month")}-${get("day")}`;
+  return localDateISO(at, tz);
 }
 
 /** The hour (0–23) on the business's clock. */
 export function businessHour(at: Date = new Date(), tz = BI_TZ): number {
-  return Number(new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", hourCycle: "h23" }).format(at)) % 24;
+  return localHour(at, tz);
 }
 
 /** Monday at `hour` on the business's clock: when the weekly business summary goes out. */

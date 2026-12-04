@@ -1,6 +1,6 @@
 import { isCompetitionForm } from "@/lib/competition/final-meet-prep";
 import { CompetitionPlanSummary } from "@/components/forms/competition-plan-summary";
-import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useNavigate } from "@tanstack/react-router";
 import type { FormPresentation, FormHistoryGroup as FormHistoryGroupData } from "@/lib/form-message-presentation";
@@ -8,13 +8,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Progress } from "@/components/ui/progress";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import {
   CalendarRange,
   CheckCircle2,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   CircleDashed,
   ClipboardCheck,
@@ -25,6 +23,8 @@ import {
   RotateCcw,
   Target,
   Trophy,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { CheckinFootageLine } from "@/components/clients/filming-accountability-card";
@@ -37,6 +37,7 @@ import {
   isStandInRecap,
   getCheckinPlan,
   getMessengerCheckin,
+  getMessengerYourWeek,
   submitMessengerCheckin,
   type MessengerCheckinTaskType,
 } from "@/lib/messenger-checkins.functions";
@@ -57,8 +58,20 @@ import { ReplyRecreate } from "@/components/autopilot/reply-recreate";
 import { CHANGE_FOLLOW_UPS, NU } from "@/lib/checkin-coordination/nutrition-fold";
 import { MEAL_CHOICE } from "@/lib/nutrition-history";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
+import { recordWeeklyCheckin } from "@/lib/app-pulse/telemetry";
+import type { CheckinEntry } from "@/lib/bi/events";
 import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
+import { DEFAULT_WEEK_HOOK } from "@/lib/checkin-coordination/your-week";
+import { weekRange } from "@/lib/league-week";
+import { formatLeaguePoints, LEAGUE_RULES } from "@/lib/league-points";
+import { useLeagueWeeklyCheckin, useRefreshRecapLeague } from "@/lib/workouts/recap-league.queries";
+import { useRecapStoryAudio } from "@/lib/use-recap-story-audio";
+import { readRecapMuted, writeRecapMuted } from "@/lib/recap-music";
+import { recapOutroCues, scheduleRecapCues } from "@/lib/recap-story-cues";
+import { VoiceMicButton, VoiceStatusLine } from "@/components/voice/voice-recorder";
+import { useVoiceDictation } from "@/hooks/use-voice-dictation";
+import { transcribePainVoiceFn } from "@/lib/pain/describe.functions";
 
 type Role = "admin" | "client";
 
@@ -95,10 +108,15 @@ const FOLLOW_UPS: Record<string, string[]> = {
 const WEEKLY: Q[] = [
   {
     key: "week_rating",
-    prompt: "How did this week go overall?",
-    helper: "Tap a number. 1 = really rough · 5 = amazing.",
+    prompt: "How was your week?",
     type: "rating",
-    scale: ["Rough", "Meh", "Okay", "Good", "Amazing"],
+    scale: ["Rough", "Hard", "Okay", "Good", "Great"],
+  },
+  {
+    key: "recovery_rating",
+    prompt: "How are you recovering?",
+    type: "single",
+    options: ["Struggling", "Normal", "Great"],
   },
   {
     key: "training_rating",
@@ -116,11 +134,14 @@ const WEEKLY: Q[] = [
   },
   {
     key: "recovery_flags",
-    prompt: "Anything bugging you this week?",
-    helper: "Tap everything that applies — or “All good” if nothing’s wrong.",
+    prompt: "Anything we should address?",
     type: "multi",
     options: [
       "All good",
+      "Training",
+      "Nutrition",
+      "Schedule",
+      "Other",
       "Sleep",
       "Stress",
       "Energy",
@@ -194,23 +215,9 @@ const WEEKLY: Q[] = [
     askedIf: "Water / hydration",
   },
   {
-    key: "win",
-    prompt: "What’s one win you’re proud of this week?",
-    helper: "Anything counts — a PR, hitting your steps, better sleep. Optional.",
-    type: "text",
-    optional: true,
-  },
-  {
-    key: "help",
-    prompt: "Anything you need help with or want changed?",
-    helper: "Workouts, meals, schedule — just tell me. Optional.",
-    type: "text",
-    optional: true,
-  },
-  {
-    key: "next_week_goal",
-    prompt: "What’s your #1 focus for next week?",
-    helper: "Keep it simple, e.g. “Hit 8k steps every day.” Optional.",
+    key: "weekly_note",
+    prompt: "Anything else for your coach?",
+    helper: "Share a win, ask for help, or tell your coach what’s ahead.",
     type: "text",
     optional: true,
   },
@@ -228,6 +235,8 @@ export function withPlanSteps(base: Q[], plan: CheckinPlan | null): Q[] {
 const LABELS: Record<MessengerCheckinTaskType, Record<string, string>> = {
   weekly_checkin: {
     week_rating: "Overall week",
+    recovery_rating: "Recovery",
+    weekly_note: "Weekly note",
     training_rating: "Training",
     nutrition_rating: "Nutrition",
     recovery_flags: "Recovery / issues",
@@ -311,6 +320,8 @@ export function MessengerCheckinRequestCard({
     staleTime: 15_000,
   });
   const [open, setOpen] = useState(false);
+  const [skipRecap, setSkipRecap] = useState(false);
+  const recap = useYourWeek(submissionId, role === "client" && data?.status === "pending");
 
   const done = data?.status === "completed";
   const superseded = data?.status === "superseded";
@@ -326,20 +337,23 @@ export function MessengerCheckinRequestCard({
             {done ? <CheckCircle2 className="h-5 w-5" /> : <ClipboardCheck className="h-5 w-5" />}
           </span>
           <div className="min-w-0 flex-1">
-            <div className="text-sm font-bold">{titleFor(taskType)}</div>
+            <div className="text-sm font-bold">{role === "client" ? "Your Week" : titleFor(taskType)}</div>
             <div className={cn("mt-0.5 text-xs", FORM_MUTED)}>
-              {isLoading ? "Loading…" : done ? "Submitted" : superseded ? "Replaced by a newer check-in" : durationFor(taskType)}
+              {isLoading ? "Loading…" : done ? "Submitted" : superseded ? "Replaced by a newer check-in" : role === "client" ? recap?.hook ?? DEFAULT_WEEK_HOOK : durationFor(taskType)}
             </div>
           </div>
         </div>
 
-        {!isLoading && !done && !superseded && role === "client" && (
-          <Button
-            className="mt-3 h-10 w-full bg-blue-600 font-semibold text-white hover:bg-blue-700"
-            onClick={() => setOpen(true)}
-          >
-            Start check-in <ChevronRight className="ml-1 h-4 w-4" />
-          </Button>
+        {!isLoading && data && role === "client" && (
+          <div className="mt-3 grid gap-1">
+            <Button className="h-11 w-full bg-blue-600 font-semibold text-white hover:bg-blue-700"
+              onClick={() => { setSkipRecap(false); setOpen(true); }}>
+              {done || superseded ? "View recap" : "Reveal my week"} <ChevronRight className="ml-1 h-4 w-4" />
+            </Button>
+            {!done && !superseded && <Button variant="ghost" className="min-h-11" onClick={() => { setSkipRecap(true); setOpen(true); }}>
+              Go straight to check-in
+            </Button>}
+          </div>
         )}
         {!isLoading && !done && !superseded && role === "admin" && (
           <div className="mt-3 rounded-xl bg-blue-600/10 px-3 py-2 text-xs font-medium text-blue-700 dark:bg-blue-400/15 dark:text-blue-200">
@@ -373,14 +387,16 @@ export function MessengerCheckinRequestCard({
         />
       )}
 
-      {role === "client" && (
+      {role === "client" && open && data && (
         <CheckinWizard
           open={open}
           onOpenChange={setOpen}
           submissionId={submissionId}
           taskType={taskType}
           clientId={clientId}
-          initialAnswers={(data?.answers ?? {}) as Record<string, any>}
+          initialAnswers={(data.answers ?? {}) as Record<string, any>}
+          initialStage={skipRecap ? "checkin" : "recap"}
+          alreadySubmitted={done || superseded}
           onSubmitted={onSubmitted}
         />
       )}
@@ -425,13 +441,43 @@ function AdminCompletedCheckinSheet({
   );
 }
 
+type WeekStage = "recap" | "checkin" | "reward";
+
+export function useYourWeek(submissionId: string | null | undefined, enabled = true) {
+  const get = useServerFn(getMessengerYourWeek);
+  return useQuery({
+    queryKey: ["messenger-your-week", submissionId],
+    queryFn: () => get({ data: { submissionId: submissionId! } }),
+    enabled: enabled && !!submissionId,
+    staleTime: 60_000,
+    retry: false,
+  }).data;
+}
+
+function readDraft(key: string): Record<string, any> {
+  try {
+    const answers = JSON.parse(localStorage.getItem(key) ?? "null");
+    return answers && typeof answers === "object" && !Array.isArray(answers) ? answers : {};
+  } catch {
+    return {};
+  }
+}
+
+export function YourWeekHook({ submissionId }: { submissionId: string }) {
+  const recap = useYourWeek(submissionId);
+  return <span>{recap?.hook ?? DEFAULT_WEEK_HOOK}</span>;
+}
+
 export function CheckinWizard({
   open,
   onOpenChange,
   submissionId,
   taskType,
   clientId,
-  initialAnswers,
+  initialAnswers = {},
+  initialStage = "recap",
+  alreadySubmitted = false,
+  entry = "messenger",
   onSubmitted,
 }: {
   open: boolean;
@@ -440,361 +486,302 @@ export function CheckinWizard({
   taskType: MessengerCheckinTaskType;
   clientId: string;
   onSubmitted?: () => void;
-  initialAnswers: Record<string, any>;
+  initialAnswers?: Record<string, any>;
+  initialStage?: "recap" | "checkin";
+  alreadySubmitted?: boolean;
+  entry?: CheckinEntry;
 }) {
+  const { user } = useAuth();
+  const key = `jf:weekly-checkin:${user?.id ?? clientId}:${submissionId}`;
   const qc = useQueryClient();
-  const submit = useServerFn(submitMessengerCheckin);
   const navigate = useNavigate();
+  const submit = useServerFn(submitMessengerCheckin);
   const analyze = useServerFn(analyzeMessengerCheckin);
-  const [answers, setAnswers] = useState<Record<string, any>>(initialAnswers);
-  const [step, setStep] = useState(0);
-  const [saving, setSaving] = useState(false);
-
-  // This week's plan (what it adds and why), worked out once on the server and kept on the check-in.
   const readPlan = useServerFn(getCheckinPlan);
+  const recap = useYourWeek(submissionId, open);
+  const refreshLeague = useRefreshRecapLeague();
+  const league = useLeagueWeeklyCheckin(user?.id, open && !alreadySubmitted).data;
+  const eligiblePoints = league?.checkinId === submissionId && !league.earned
+    ? LEAGUE_RULES.find((rule) => rule.key === "checkin")?.points ?? 0 : 0;
+  const [progressAction, setProgressAction] = useState<{ key: string; action: NonNullable<Q["action"]>; since: string } | null>(null);
+  const progressCtx = useQuery({
+    queryKey: ["checkin-progress-ctx", clientId],
+    enabled: !!progressAction && !!user?.id,
+    queryFn: async () => {
+      const { data } = await supabase.from("clients").select("id,preferred_weight_unit,assigned_coach_id").eq("id", clientId).maybeSingle();
+      return data;
+    },
+  }).data;
+  const [stage, setStage] = useState<WeekStage>(initialStage);
+  const [answers, setAnswers] = useState(() => ({ ...initialAnswers, ...readDraft(key) }));
+  const [extras, setExtras] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const startedAt = useRef<number | null>(null);
+  const observed = useRef(false);
+  useEffect(() => {
+    if (observed.current || !open || (initialStage === "recap" && !recap)) return;
+    observed.current = true;
+    if (initialStage === "recap") recordWeeklyCheckin("recap_open", entry, recap?.kind);
+    else {
+      startedAt.current = Date.now();
+      recordWeeklyCheckin("start", entry);
+    }
+    if (!alreadySubmitted && Object.keys(readDraft(key)).length) recordWeeklyCheckin("draft_recovered", entry, recap?.kind);
+  }, [open, initialStage, recap, entry, alreadySubmitted, key]);
+  const [reward, setReward] = useState(0);
+  const [muted, setMuted] = useState(readRecapMuted);
+  const audio = useRecapStoryAudio(open, !muted && stage !== "checkin");
+  useEffect(() => {
+    const music = audio.music.current;
+    if (!open || !audio.ready || !music || muted || stage === "checkin") return;
+    if (stage === "recap") {
+      return scheduleRecapCues([[music.beatDelay?.(80) ?? 80, "chime", { gain: 0.65 }]], 0, music.sfx);
+    }
+    const stopCues = scheduleRecapCues(recapOutroCues(), 0, music.sfx);
+    const timer = window.setTimeout(audio.stop, 900);
+    return () => { stopCues(); window.clearTimeout(timer); };
+  }, [open, audio.ready, audio.music, audio.stop, muted, stage]);
   const planQ = useQuery({
     queryKey: ["checkin-plan", submissionId],
     queryFn: () => readPlan({ data: { submissionId } }),
-    enabled: open && taskType === "weekly_checkin",
+    enabled: open && !alreadySubmitted && stage !== "reward",
     staleTime: 5 * 60_000,
+    retry: false,
   });
   const plan = (planQ.data?.plan ?? null) as CheckinPlan | null;
-  // a Nutrition Update they've never sent is the form itself; one they have is answered right here (inline)
   const nutritionWaiting = !!plan?.extras.some((e) => e.key === "nutrition_update" && !e.inline);
-  const visible = useMemo(
-    () => withPlanSteps(taskQuestions(taskType), plan).filter((q) => !q.showWhen || q.showWhen(answers)),
-    [taskType, answers, plan],
-  );
-  const [progressAction, setProgressAction] = useState<null | { key: string; action: "photo" | "measure" | "weight" }>(null);
-  const { user } = useAuth();
-  const progressCtxQ = useQuery({
-    queryKey: ["checkin-progress-ctx", clientId],
-    enabled: !!progressAction && !!user?.id,
-    staleTime: 5 * 60_000,
-    queryFn: async () => {
-      const { data } = await supabase.from("clients").select("id, preferred_weight_unit, assigned_coach_id").eq("id", clientId).maybeSingle();
-      return data as { id: string; preferred_weight_unit: string | null; assigned_coach_id: string | null } | null;
-    },
+  const visible = withPlanSteps(taskQuestions(taskType), plan).filter((q) => {
+    if (q.showWhen && !q.showWhen(answers)) return false;
+    if (q.key === "training_rating") return flagged("Training")(answers) ||
+      (Number(answers.week_rating) <= 2 && !!recap?.cards.some((card) => card.key === "workouts"));
+    if (q.key === "nutrition_rating") return flagged("Nutrition")(answers) ||
+      !!plan?.extras.some((e) => e.key === "nutrition_update" && e.inline || e.key === "roadmap");
+    return true;
   });
-  /** After the entry closes: did it actually land in their records today? */
-  async function afterProgressAction(key: string, action: "photo" | "measure" | "weight") {
-    setProgressAction(null);
-    if (!user?.id) return;
-    const since = new Date(Date.now() - 2 * 3600_000).toISOString();
-    const table = action === "photo" ? "progress_submissions" : action === "measure" ? "progress_measurements" : "progress_bodyweight";
-    const { count } = await (supabase as any).from(table).select("id", { count: "exact", head: true }).eq("user_id", user.id).gte("created_at", since);
-    if ((count ?? 0) > 0) {
-      setAnswer(true, true);
-      void qc.invalidateQueries({ queryKey: ["checkin-plan", submissionId] });
-    } else {
-      toast("Nothing saved. You can add it later from Progress.");
-    }
-    void key;
-  }
-  const q = visible[Math.min(step, Math.max(0, visible.length - 1))];
-  const current = q ? answers[q.key] : undefined;
-  const isLast = step >= visible.length - 1;
-  const answered =
-    q?.optional ||
-    (q?.type === "multi"
-      ? Array.isArray(current) && current.length > 0
-      : current !== undefined && current !== null && String(current).trim() !== "");
+  const isOptional = (q: Q) => !!q.optional || q.type === "text" || q.type === "action";
+  const coreKeys = ["week_rating", "recovery_rating", "recovery_flags"];
+  const core = [
+    ...coreKeys.flatMap((name) => visible.filter((q) => q.key === name)),
+    ...visible.filter((q) => !isOptional(q) && !coreKeys.includes(q.key)),
+  ];
+  const optional = visible.filter(isOptional);
+  const contextQuestions = optional.filter((q) => q.showWhen);
+  const later = optional.filter((q) => q.key !== "weekly_note" && !q.showWhen);
+  const canSubmit = core.every((q) => {
+    const value = answers[q.key];
+    return Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null && value !== "";
+  });
 
-  function setAnswer(value: any, autoAdvance = false) {
-    setAnswers((prev) => {
-      let next = { ...prev, [q.key]: value };
-      if (q.key === "recovery_flags" && Array.isArray(value)) {
-        if (value.includes("All good") && value.length > 1) next = { ...next, recovery_flags: ["All good"] };
-        const flags: string[] = next.recovery_flags ?? [];
-        for (const [flag, keys] of Object.entries(FOLLOW_UPS)) {
-          if (!flags.includes(flag)) for (const k of keys) next = { ...next, [k]: undefined };
-        }
+  function setAnswer(question: Q, value: unknown) {
+    const next = { ...answers, [question.key]: value };
+    if (question.key === "recovery_flags") {
+      const flags = Array.isArray(value) ? value : [];
+      for (const [flag, keys] of Object.entries(FOLLOW_UPS)) {
+        if (!flags.includes(flag)) for (const hidden of keys) delete next[hidden];
       }
-      // the monthly nutrition section: a change unticked drops its answer, and so does a swap that isn't one any more
-      if (q.key === NU.changed && Array.isArray(value)) {
-        for (const [change, keys] of Object.entries(CHANGE_FOLLOW_UPS)) {
-          if (!value.includes(change)) for (const k of keys) next = { ...next, [k]: undefined };
-        }
-      }
-      if (q.key === NU.meals && value !== MEAL_CHOICE.swap) next = { ...next, [NU.swap]: undefined };
-      return next;
-    });
-    if (autoAdvance) {
-      window.setTimeout(() => setStep((s) => Math.min(s + 1, visible.length - 1)), 120);
     }
+    if (question.key === NU.changed) {
+      const choices = Array.isArray(value) ? value : [];
+      for (const [choice, keys] of Object.entries(CHANGE_FOLLOW_UPS)) {
+        if (!choices.includes(choice)) for (const hidden of keys) delete next[hidden];
+      }
+    }
+    setAnswers(next);
+    try { localStorage.setItem(key, JSON.stringify(next)); } catch { /* Keep the in-memory draft. */ }
   }
 
   async function finish() {
+    if (!canSubmit || savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     try {
-      const sent = (await submit({ data: { submissionId, answers } })) as { nutrition_submission_id?: string | null } | null;
+      // Keep recorded answers across temporary plan lookup failures. Omit hidden
+      // follow-ups that are no longer relevant when the plan was loaded.
+      const hidden = new Set(withPlanSteps(taskQuestions(taskType), plan)
+        .filter((q) => q.showWhen && !q.showWhen(answers)).map((q) => q.key));
+      const payload = Object.fromEntries(Object.entries(answers).filter(([name]) => !hidden.has(name)));
+      const sent = await submit({ data: { submissionId, answers: payload } });
+      if (sent?.status !== "completed") throw new Error("The check-in wasn’t confirmed. Please try again.");
+      try { localStorage.removeItem(key); } catch { /* The submitted record is authoritative. */ }
       feedback("success");
-      // Close right away — refresh and the AI recap happen in the background.
-      onOpenChange(false);
-      setStep(0);
-      if (sent?.nutrition_submission_id) {
-        // this month's Nutrition Update went with it: one submit, one confirmation
-        toast.success("Sent to your coach ✅ Your nutrition update is in too.", { duration: 6000 });
-        void qc.invalidateQueries({ queryKey: ["nf-submissions-for-client", clientId] });
-      } else {
-        // Photos go in the progress library (one place, never uploaded twice); offered, never required.
-        toast.success("Sent to your coach ✅", {
-          action: { label: "Add progress photos", onClick: () => void navigate({ to: "/portal/progress", search: { action: "photo" } as never }) },
-          duration: 8000,
-        });
-      }
+      setStage("reward");
+      recordWeeklyCheckin("submitted", entry, recap?.kind, startedAt.current ? Date.now() - startedAt.current : undefined);
+      qc.setQueryData(["messenger-checkin", submissionId], sent);
       void qc.invalidateQueries({ queryKey: ["messenger-checkin", submissionId] });
       void qc.invalidateQueries({ queryKey: ["messages", clientId, "client"] });
       void qc.invalidateQueries({ queryKey: ["action-centre", clientId] });
-      void qc.invalidateQueries({ queryKey: ["athlete-rankings-monthly-view"] });
-      void qc.invalidateQueries({ queryKey: ["workout-recap-league"] });
-      onSubmitted?.();
+      if (sent.nutrition_submission_id) void qc.invalidateQueries({ queryKey: ["nf-submissions-for-client", clientId] });
+      void refreshLeague();
       void analyze({ data: { submissionId } }).catch(() => {});
+      if (eligiblePoints > 0) {
+        void (supabase as any).rpc("get_league_weekly_checkin").then(({ data: after }: any) => {
+          if (after?.earned === true && after.clientId === clientId) {
+            setReward(eligiblePoints);
+          }
+        }, () => {});
+      }
     } catch (e: any) {
-      toast.error(e?.message ?? "Couldn't send — check your connection and try again.");
+      toast.error(e?.message ?? "Couldn’t send. Your answers are saved here.");
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
 
-  function toggleOption(option: string) {
-    const arr: string[] = Array.isArray(current) ? current : [];
-    const solo = q?.exclusive ?? "All good";
-    if (option === solo) {
-      setAnswer(arr.includes(solo) ? [] : [solo]);
-      return;
-    }
-    const withoutAllGood = arr.filter((x) => x !== solo);
-    setAnswer(
-      withoutAllGood.includes(option)
-        ? withoutAllGood.filter((x) => x !== option)
-        : [...withoutAllGood, option],
-    );
+  function changeOpen(value: boolean) {
+    if (!value && stage === "reward") onSubmitted?.();
+    if (!value && stage === "checkin" && !savingRef.current) recordWeeklyCheckin("abandon", entry, recap?.kind);
+    onOpenChange(value);
   }
 
-  if (!q) return null;
-  const pct = Math.round(((step + 1) / visible.length) * 100);
+  function toggleSound() {
+    const next = !muted;
+    setMuted(next);
+    writeRecapMuted(next);
+    if (!next) audio.retry(true);
+  }
+
+  function render(q: Q) {
+    const value = answers[q.key];
+    return <div key={q.key} role="group" aria-label={q.prompt} className="space-y-2">
+      <h3 className="text-sm font-semibold">{q.prompt}</h3>
+      {q.helper && <p className="text-xs text-muted-foreground">{q.helper}</p>}
+      {q.type === "rating" && <div className="grid grid-cols-5 gap-1.5">
+        {[1, 2, 3, 4, 5].map((n) => <button key={n} type="button" aria-pressed={value === n}
+          onClick={() => setAnswer(q, n)} className={choiceClass(value === n)}>
+          {q.scale?.[n - 1] ?? n}
+        </button>)}
+      </div>}
+      {(q.type === "single" || q.type === "multi") && <div className="flex flex-wrap gap-1.5">
+        {(q.options ?? []).map((option) => {
+          const selected = q.type === "single" ? value === option : (Array.isArray(value) && value.includes(option));
+          return <button key={option} type="button" aria-pressed={selected} className={choiceClass(selected)}
+            onClick={() => {
+              if (q.type === "single") return setAnswer(q, option);
+              const solo = q.exclusive ?? "All good";
+              const current = Array.isArray(value) ? value : [];
+              const next = selected ? current.filter((v) => v !== option) :
+                option === solo ? [solo] : [...current.filter((v) => v !== solo), option];
+              setAnswer(q, next);
+            }}>{option}</button>;
+        })}
+      </div>}
+      {q.type === "text" && <Textarea aria-label={q.prompt} rows={2} maxLength={4000}
+        value={typeof value === "string" ? value : ""} onChange={(e) => setAnswer(q, e.target.value)} />}
+      {q.key === "weekly_note" && <CheckinDictation onText={(words) => setAnswer(q, [value, words].filter(Boolean).join("\n"))} />}
+      {q.type === "action" && q.action && <Button type="button" variant="outline"
+        onClick={() => setProgressAction({ key: q.key, action: q.action!, since: new Date().toISOString() })}>
+        Open Progress
+      </Button>}
+    </div>;
+  }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent
-        side="bottom"
-        hideCloseButton
-        className="max-h-[92dvh] rounded-t-3xl p-0"
-      >
-        <div className="mx-auto max-w-lg">
-          <SheetHeader className="min-h-0 space-y-0 border-b border-border px-5 pb-4 pt-4 text-left">
-            <div className="mb-3 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3">
-              <SheetClose
-                aria-label="Back"
-                className="inline-flex h-10 min-w-[78px] shrink-0 items-center justify-center gap-1 rounded-full border border-border bg-background/95 px-3 text-sm font-semibold text-foreground shadow-sm transition hover:bg-secondary active:bg-secondary/80 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
-              >
-                <ChevronLeft className="h-4 w-4" />
-                <span>Back</span>
-              </SheetClose>
-              <SheetTitle className="min-w-0 truncate text-base">
-                {titleFor(taskType)}
-              </SheetTitle>
-              <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                {step + 1} / {visible.length}
-              </span>
-            </div>
-            <Progress value={pct} className="h-1.5" />
-          </SheetHeader>
-
-          <div className="px-5 py-6">
-            <div className="min-h-[230px]">
-              <h3 className="text-xl font-bold leading-tight">{q.prompt}</h3>
-              {q.helper && <p className="mt-2 text-sm text-muted-foreground">{q.helper}</p>}
-
-              {q.type === "rating" && (
-                <div className="mt-7 grid grid-cols-5 gap-2">
-                  {[1, 2, 3, 4, 5].map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      onClick={() => setAnswer(n, true)}
-                      className={cn(
-                        "flex min-h-16 flex-col items-center justify-center gap-0.5 rounded-2xl border px-0.5 transition active:scale-95",
-                        current === n
-                          ? "border-primary bg-primary text-primary-foreground"
-                          : "border-border bg-card hover:bg-secondary/50",
-                      )}
-                    >
-                      <span className="text-lg font-bold leading-none">{n}</span>
-                      {q.scale && (
-                        <span className={cn(
-                          "text-[10px] font-semibold leading-tight",
-                          current === n ? "text-primary-foreground/90" : "text-muted-foreground",
-                        )}>
-                          {q.scale[n - 1]}
-                        </span>
-                      )}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {q.type === "single" && (
-                <div className="mt-6 space-y-2">
-                  {(q.options ?? []).map((o) => (
-                    <button
-                      key={o}
-                      type="button"
-                      onClick={() => setAnswer(o, true)}
-                      className={cn(
-                        "flex min-h-14 w-full items-center justify-between rounded-2xl border px-4 text-left text-sm font-semibold transition active:scale-[0.99]",
-                        current === o
-                          ? "border-primary bg-primary/10 text-primary"
-                          : "border-border bg-card",
-                      )}
-                    >
-                      {o}
-                      <ChevronRight className="h-4 w-4 text-muted-foreground" />
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {q.type === "multi" && (() => {
-                const picked: string[] = Array.isArray(current) ? current : [];
-                const solo = q.exclusive ?? "All good";
-                const flags = picked.filter((x) => x !== solo);
-                return (
-                  <div className="mt-6 space-y-2" data-no-doubletap>
-                    <div className="grid grid-cols-2 gap-2">
-                      {(q.options ?? []).map((o) => {
-                        const selected = picked.includes(o);
-                        const isAllGood = o === solo;
-                        return (
-                          <button
-                            key={o}
-                            type="button"
-                            aria-pressed={selected}
-                            onClick={() => toggleOption(o)}
-                            className={cn(
-                              "relative flex min-h-14 touch-manipulation select-none items-center justify-center gap-1.5 rounded-2xl border px-3 py-2 text-sm font-semibold transition active:scale-[0.98]",
-                              isAllGood && "col-span-2",
-                              selected
-                                ? isAllGood
-                                  ? "border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                                  : "border-primary bg-primary/10 text-primary"
-                                : "border-border bg-card",
-                            )}
-                          >
-                            {selected && <CheckCircle2 className="h-4 w-4 shrink-0" />}
-                            {o === "All good" ? "All good — nothing to flag" : o}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <p className="text-center text-xs text-muted-foreground">
-                      {flags.length > 0
-                        ? `${flags.length} selected · tap more to add`
-                        : picked.includes(solo)
-                          ? solo === "All good" ? "Nothing to flag this week 👍" : "Nothing else to update 👍"
-                          : "Tap every one that applies"}
-                    </p>
-                  </div>
-                );
-              })()}
-
-              {q.type === "action" && q.action && (
-                <div className="mt-6 space-y-3" data-checkin-action={q.action}>
-                  {current === true ? (
-                    <div className="flex items-center gap-2 rounded-2xl border border-success/40 px-4 py-3 text-sm font-semibold text-success">
-                      <CheckCircle2 className="h-4 w-4" /> Saved
-                    </div>
-                  ) : (
-                    <Button type="button" variant="outline" className="h-12 w-full rounded-2xl text-base" onClick={() => setProgressAction({ key: q.key, action: q.action! })}>
-                      {q.action === "photo" ? "Add photos" : q.action === "measure" ? "Add measurements" : "Log weight"}
-                    </Button>
-                  )}
-                  <p className="text-center text-xs text-muted-foreground">Optional. Tap Next to skip.</p>
-                </div>
-              )}
-
-              {q.type === "text" && (
-                <Textarea
-                  autoFocus
-                  rows={4}
-                  value={current ?? ""}
-                  onChange={(e) => setAnswer(e.target.value)}
-                  placeholder="Type here…"
-                  className="mt-6 min-h-[130px] resize-none rounded-2xl text-base"
-                />
-              )}
-            </div>
-
-            {isLast && nutritionWaiting && (
-              <button
-                type="button"
-                onClick={() => { onOpenChange(false); void navigate({ to: "/portal/check-ins/$formId", params: { formId: NUTRITION_FORM_ID } as never }); }}
-                className="mt-4 w-full rounded-2xl bg-muted/60 px-4 py-3 text-left text-xs text-muted-foreground"
-                data-checkin-nutrition-waiting
-              >
-                Your Nutrition Update is waiting too, and this is the only reminder. <span className="font-semibold text-foreground">Open it ›</span>
-              </button>
-            )}
-
-            <div className="mt-5 flex gap-2">
-              {step > 0 && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="h-12 px-5"
-                  onClick={() => setStep((s) => Math.max(0, s - 1))}
-                  disabled={saving}
-                >
-                  Back
-                </Button>
-              )}
-              <Button
-                type="button"
-                className="h-12 flex-1 font-bold"
-                disabled={!answered || saving}
-                onClick={() => {
-                  if (isLast) void finish();
-                  else setStep((s) => Math.min(s + 1, visible.length - 1));
-                }}
-              >
-                {saving ? (
-                  <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Sending…</>
-                ) : isLast ? (
-                  "Send to Coach"
-                ) : q.optional && !current ? (
-                  "Skip"
-                ) : (
-                  "Next"
-                )}
+    <Sheet open={open} onOpenChange={changeOpen}>
+      <SheetContent side="bottom" swipeToClose className="mx-auto flex max-h-[92dvh] max-w-lg flex-col gap-0 rounded-t-3xl p-0">
+        <SheetHeader className={cn("shrink-0 px-5 pb-4 pt-5 text-left", stage === "recap" && "rounded-t-3xl bg-gradient-to-br from-primary/15 to-transparent")}>
+          <SheetTitle>{stage === "reward" ? "Week complete" : stage === "checkin" ? "Quick check-in" : "Your Week"}</SheetTitle>
+          <SheetDescription>
+            {stage === "reward" ? "Your coach has your weekly update." : stage === "checkin" ? "Tell your coach how things went." :
+              recap ? `${weekRange(recap.start, recap.end)}${recap.inProgress ? " · Week so far" : ""}` : "Your training recap"}
+          </SheetDescription>
+        </SheetHeader>
+        {stage === "recap" && (
+          <div className="overflow-y-auto px-5 pb-6">
+            <div className="flex items-start justify-between gap-2">
+              <h3 className="text-balance text-2xl font-bold tracking-tight">{recap?.hook ?? DEFAULT_WEEK_HOOK}</h3>
+              <Button type="button" variant="ghost" size="icon" aria-label={muted ? "Unmute recap" : "Mute recap"} onClick={toggleSound}>
+                {muted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
               </Button>
             </div>
+            <div className="my-4 grid grid-cols-2 gap-2">
+              {recap?.cards.map((card) => <div key={card.key} className="min-w-0 rounded-2xl border bg-card p-3">
+                <strong className="block text-xl tabular-nums">{card.value}</strong>
+                <span className="text-xs font-medium">{card.label}</span>
+                {card.sub && <p className="mt-1 text-xs text-muted-foreground">{card.sub}</p>}
+              </div>)}
+            </div>
+            {!alreadySubmitted && <Button type="button" className="h-12 w-full" onClick={() => {
+              audio.stop();
+              startedAt.current = Date.now();
+              recordWeeklyCheckin("start", entry, recap?.kind);
+              setStage("checkin");
+            }}>Quick check-in{eligiblePoints > 0 && ` · +${formatLeaguePoints(eligiblePoints)} pts`} <ChevronRight className="ml-1 h-4 w-4" /></Button>}
           </div>
-        </div>
+        )}
+        {stage === "checkin" && (
+          <>
+            <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain border-y px-5 py-4">
+              {core.map(render)}
+              {contextQuestions.map(render)}
+              <details open={extras} onToggle={(event) => setExtras(event.currentTarget.open)}>
+                <summary className="flex min-h-11 cursor-pointer items-center justify-between rounded-xl border px-3 text-sm font-semibold">
+                  Add a note or more details <ChevronDown className="h-4 w-4" />
+                </summary>
+                <div className="mt-3 space-y-4">
+                  {optional.filter((q) => q.key === "weekly_note").map(render)}
+                  {later.map(render)}
+                  {nutritionWaiting && <Button variant="outline" onClick={() => {
+                    changeOpen(false);
+                    void navigate({ to: "/portal/check-ins/$formId", params: { formId: NUTRITION_FORM_ID } as never });
+                  }}>Open your Nutrition Update</Button>}
+                </div>
+              </details>
+            </div>
+            <div className="shrink-0 px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
+              <Button type="button" className="h-12 w-full font-bold" disabled={!canSubmit || saving}
+                onClick={() => void finish()}>
+                {saving ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Sending…</> : "Send to coach"}
+              </Button>
+            </div>
+          </>
+        )}
+        {stage === "reward" && <div className="space-y-4 px-5 pb-6">
+          {reward > 0 && <p className="flex items-center gap-2 text-lg font-bold text-primary">
+            <Trophy className="h-5 w-5" /> +{formatLeaguePoints(reward)} League points
+          </p>}
+          <Button type="button" className="h-12 w-full" onClick={() => changeOpen(false)}>Done</Button>
+        </div>}
       </SheetContent>
-      {/* The Progress page's own entry, over the check-in: saved to the same records, never uploaded twice. */}
-      {progressAction && user?.id && progressCtxQ.data && (
-        <Suspense fallback={null}>
-          <ProgressSectionLazy
-            actionOnly
-            initialAction={progressAction.action}
-            onActionClose={() => void afterProgressAction(progressAction.key, progressAction.action)}
-            ctx={{
-              userId: user.id,
-              ownerType: "client",
-              clientId: progressCtxQ.data.id,
-              memberId: null,
-              assignedCoachId: progressCtxQ.data.assigned_coach_id ?? null,
-              viewerRole: "owner",
-              preferredWeightUnit: (progressCtxQ.data.preferred_weight_unit as "kg" | "lb" | null) ?? "lb",
-              canRequestReview: true,
-            }}
-          />
-        </Suspense>
-      )}
+      {progressAction && progressCtx && user?.id && <Suspense fallback={null}>
+        <ProgressSectionLazy actionOnly initialAction={progressAction.action}
+          onActionClose={async () => {
+            setProgressAction(null);
+            const table = progressAction.action === "photo" ? "progress_submissions"
+              : progressAction.action === "measure" ? "progress_measurements" : "progress_bodyweight";
+            const { count } = await (supabase as any).from(table).select("id", { count: "exact", head: true })
+              .eq("user_id", user.id).gte("created_at", progressAction.since);
+            const question = visible.find((q) => q.key === progressAction.key);
+            if (count && question) setAnswer(question, true);
+          }}
+          ctx={{ userId: user.id, ownerType: "client", clientId: progressCtx.id, memberId: null,
+            assignedCoachId: progressCtx.assigned_coach_id, viewerRole: "owner",
+            preferredWeightUnit: progressCtx.preferred_weight_unit === "kg" ? "kg" : "lb", canRequestReview: true }}
+        />
+      </Suspense>}
     </Sheet>
   );
 }
+
+function choiceClass(selected: boolean) {
+  return cn("min-h-11 rounded-xl border px-2 py-1.5 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+    selected ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card hover:bg-muted");
+}
+
+function CheckinDictation({ onText }: { onText: (text: string) => void }) {
+  const transcribe = useServerFn(transcribePainVoiceFn);
+  const voice = useVoiceDictation({
+    maxMs: 55_000,
+    transcribe: (audio, mime) => transcribe({ data: { audio, mime, purpose: "weekly_checkin" } }),
+    onText,
+  });
+  return <div className="flex items-center gap-2">
+    <VoiceMicButton state={voice.state} onClick={voice.toggle} size="sm" variant="quiet" />
+    <VoiceStatusLine voice={voice} className="flex-1" />
+  </div>;
+}
+
 
 const ProgressSectionLazy = lazyWithRetry(() => import("@/components/progress/progress-section").then((m) => ({ default: m.ProgressSection })));
 
@@ -885,7 +872,7 @@ export function MessengerCheckinSubmissionCard({
   };
 
   // Reviewed state. A staff reply in the chat closes it automatically (database trigger);
-  // these are the one-tap paths: "Mark reviewed" and "Use reply".
+  // A draft in the composer stays in the review queue until a reply is sent or marked reviewed.
   const reviewedAt = ((data as any)?.reviewed_at ?? null) as string | null;
   const reviewedVia = (data as any)?.reviewed_via as string | null | undefined;
   const setReviewedLocally = (iso: string | null, via: string | null) =>
@@ -895,7 +882,8 @@ export function MessengerCheckinSubmissionCard({
     if (reviewedAt) return;
     setReviewedLocally(new Date().toISOString(), via);
     try {
-      await markCheckinReviewed(submissionId, via);
+      const reviewed = await markCheckinReviewed(submissionId, via);
+      if (reviewed) recordWeeklyCheckin("reviewed", "messenger");
       refreshReviewQueries(qc, submissionId);
       if (via === "manual") toast.success("Marked reviewed");
     } catch (e: any) {
@@ -1062,7 +1050,6 @@ export function MessengerCheckinSubmissionCard({
                 size="sm"
                 className="mt-3 w-full"
                 onClick={() => {
-                  if (!inAppRecap) void markReviewed("use_reply");
                   onUseReply(String(analysis.suggested_response));
                 }}
               >

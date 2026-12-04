@@ -75,7 +75,7 @@ export const transcribePainVoiceFn = createServerFn({ method: "POST" })
     z.object({
       audio: z.string().min(16).max(6_000_000),
       mime: z.string().max(80),
-      purpose: z.literal("meet_prep").optional(),
+      purpose: z.enum(["meet_prep", "weekly_checkin"]).optional(),
     }).parse(d),
   )
   .handler(async ({ data, context }): Promise<{ ok: true; text: string } | { ok: false; reason: string; consent?: boolean }> => {
@@ -88,8 +88,10 @@ export const transcribePainVoiceFn = createServerFn({ method: "POST" })
     try {
       const { openAiTranscriber, transcribePainAudio } = await import("@/lib/pain/describe.server");
       const key = process.env.OPENAI_API_KEY;
-      const hint = "Powerlifting meet preparation. Dictation may mention squat, bench press, deadlift, rack heights, kg, pounds, RPE, sets, reps, weigh-in and attempt weights. Transcribe only what was said.";
-      const transcribers = data.purpose === "meet_prep"
+      const hint = data.purpose === "weekly_checkin"
+        ? "Weekly coaching check-in. Dictation may mention training, workouts, nutrition, sleep, pain, stress or schedule. Transcribe only what was said."
+        : "Powerlifting meet preparation. Dictation may mention squat, bench press, deadlift, rack heights, kg, pounds, RPE, sets, reps, weigh-in and attempt weights. Transcribe only what was said.";
+      const transcribers = data.purpose
         ? key ? [openAiTranscriber(key, "gpt-4o-mini-transcribe", hint), openAiTranscriber(key, "whisper-1", hint)] : []
         : undefined;
       const r = await transcribePainAudio(data.audio, data.mime, transcribers);

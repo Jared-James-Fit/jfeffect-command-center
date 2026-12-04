@@ -118,13 +118,13 @@ function PortalHome() {
   useEffect(() => {
     // check-ins are the coach's: never seeded for a member
     if (!client?.id || !coaching) return;
-    // Seed the recurring task first, then turn any due Weekly Check-In /
-    // Nutrition Review into a Messenger reminder. No Home-page form card.
+    // Seed the recurring occurrence, then let each surface use its Messenger card.
     void bootstrapOcc({ data: { clientId: client.id } })
       .then(() => ensureMessengerCheckins({ data: { clientId: client.id } }))
       .then((res) => {
         if (res?.created) {
           qc.invalidateQueries({ queryKey: ["messages", client.id, "client"] });
+          qc.invalidateQueries({ queryKey: ["action-centre", client.id] });
         }
       })
       .catch(() => {});

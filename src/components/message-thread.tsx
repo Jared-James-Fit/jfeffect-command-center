@@ -11,6 +11,8 @@ import { SessionConfirmCard } from "@/components/schedule/session-confirm-card";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useAuth } from "@/lib/auth";
+import { recordWeeklyCheckin } from "@/lib/app-pulse/telemetry";
+import { refreshReviewQueries } from "@/lib/checkin-review";
 import { supabase } from "@/integrations/supabase/client";
 import {
   listMessages, sendMessage, markRead, dismissMessageBadges, setConversationStatus, setConversationPriority,
@@ -1687,12 +1689,17 @@ export function MessageThread({
     if (el.scrollHeight - el.scrollTop - el.clientHeight < 160) el.scrollTop = el.scrollHeight;
   }, []);
 
-  const useSuggestedReply = useCallback((text: string) => {
+  const useSuggestedReply = useCallback((text: string, message: Message) => {
+    if (body.trim() && body.trim() !== text.trim()) {
+      toast("The composer already has a draft. Send or clear it first.");
+      return;
+    }
+    setReply({ to: message, att: null });
     setBody(text);
     // Focus inside the tap so iOS opens the keyboard; the composer sizes
     // itself to the inserted text on the next layout pass.
     focusComposerAtEnd(composerRef.current);
-  }, []);
+  }, [body]);
 
   // "Reply about this workout" (coach's workout peek) drops a lead-in into this
   // client's composer, after whatever is already typed.
@@ -2157,6 +2164,13 @@ export function MessageThread({
       });
       // sent: the quick "sent" tick and a light tap, once
       feedback("send");
+      if (role === "admin" && !asNote && sent.id && replyTarget) {
+        const checkinId = replyTarget.attachments?.find((a) => a.kind === "checkin_submission")?.checkin_submission_id;
+        if (checkinId) {
+          refreshReviewQueries(qc, checkinId);
+          if (sent.delivery_status === "sent") recordWeeklyCheckin("response_sent", "messenger");
+        }
+      }
       patchInbox((prev) => resolveOptimistic(prev, tempId, sent));
       // Swap the optimistic row for the persisted row (dedupe if realtime
       // already delivered it via INSERT).
@@ -2654,7 +2668,7 @@ export function MessageThread({
                             message={m}
                             role={role}
                             clientId={clientId}
-                            onUseReply={useSuggestedReply}
+                            onUseReply={(text) => useSuggestedReply(text, m)}
                           />
                         );
                         const k = clipAt.get(i);

@@ -218,7 +218,7 @@ async function redoRecaps(
     .lte("submitted_at", new Date(Date.now() - 10 * 60_000).toISOString())
     .order("submitted_at", { ascending: true })
     .limit(50);
-  const { isStandInRecap, recapCheckin } = await import("@/lib/messenger-checkins.functions");
+  const { claimCheckinRecap, isStandInRecap, recapCheckin } = await import("@/lib/messenger-checkins.functions");
   const { isProviderFailureWords } = await import("./ai-errors");
   // never ran, failed for the provider's fault, or a stand-in from before Nov 23: never one whose
   // answer couldn't be used (the coach's Try again), so nothing here is retried forever
@@ -232,7 +232,9 @@ async function redoRecaps(
   let failed = 0;
   for (const row of todo.slice(0, limit)) {
     try {
-      const out = await recapCheckin(db, row);
+      const claimed = await claimCheckinRecap(db, row);
+      if (!claimed) continue;
+      const out = await recapCheckin(db, claimed);
       if (out.failure) {
         failed += 1;
         // the provider is down again: stop here, the rest waits for the next recovery

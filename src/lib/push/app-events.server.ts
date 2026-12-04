@@ -286,8 +286,8 @@ export const APP_EVENTS: Record<AppEvent, EventSpec> = {
   },
   checkin_requested: {
     to: "client", category: "check_ins",
-    title: () => "Check-in time",
-    body: (coach) => `${coach} sent your check-in. It only takes a few minutes.`,
+    title: () => "Your Week",
+    body: (coach) => `Your weekly recap and a quick update for ${coach} are ready.`,
     url: () => "/portal/messages", rateMinutes: 360,
   },
   nutrition_requested: {

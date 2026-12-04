@@ -32,9 +32,10 @@ export const BUCKET_LABEL: Record<Bucket, string> = {
 };
 
 /** Why a decision always goes to the coach, whatever the autonomy settings say. */
-export type ProtectedReason = "injury" | "medical" | "unsafe_weight" | "restructure" | "competition" | "coach_draft";
+export type ProtectedReason = "injury" | "recovery" | "medical" | "unsafe_weight" | "restructure" | "competition" | "coach_draft";
 export const PROTECTED_WORD: Record<ProtectedReason, string> = {
   injury: "Pain or injury",
+  recovery: "Recovery needs attention",
   medical: "A health concern",
   unsafe_weight: "Weight target needs a safer plan",
   restructure: "A bigger program change",
