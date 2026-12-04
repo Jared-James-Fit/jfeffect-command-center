@@ -5,10 +5,9 @@ import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/app-shell";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
+import { AddTeamAccountDialog } from "@/components/account/add-team-account-dialog";
+import { onboardingSummary, type PreparedAccount } from "@/lib/account-onboarding";
 import { Plus, Users, MessageCircle, Video, ClipboardCheck, Mail } from "lucide-react";
 import { toast } from "sonner";
 import { useServerFn } from "@tanstack/react-start";
@@ -37,12 +36,6 @@ export function CoachesPage({ embedded = false, openAddCoach = false, onAddCoach
   const { role } = useAuth();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
-  const [creating, setCreating] = useState(false);
-
   const inviteFn = useServerFn(inviteCoach);
   const linkFn = useServerFn(getCoachSetupLink);
 
@@ -91,43 +84,6 @@ export function CoachesPage({ embedded = false, openAddCoach = false, onAddCoach
     };
   };
 
-  const createCoach = async () => {
-    if (!firstName.trim() || !email.trim()) {
-      toast.error("First name and email are required");
-      return;
-    }
-    setCreating(true);
-    try {
-      const full = `${firstName.trim()} ${lastName.trim()}`.trim();
-      const { data: row, error } = await supabase.from("coaches").insert({
-        first_name: firstName.trim(),
-        last_name: lastName.trim() || null,
-        full_name: full,
-        email: email.trim().toLowerCase(),
-        phone: phone.trim() || null,
-        status: "Pending Invite",
-      }).select().single();
-      if (error) throw error;
-
-      // Try to send the email invite. Falls back gracefully if no email domain is set up.
-      try {
-        await inviteFn({ data: { coachId: row.id, redirectTo: `${window.location.origin}/setup` } });
-        toast.success("Coach created and invite sent");
-      } catch (e: any) {
-        toast.success("Coach created", {
-          description: "Couldn't send email invite — use 'Copy setup link' from the coach row.",
-        });
-      }
-      setOpen(false);
-      setFirstName(""); setLastName(""); setEmail(""); setPhone("");
-      qc.invalidateQueries({ queryKey: ["coaches"] });
-    } catch (e: any) {
-      toast.error(e?.message ?? "Failed to create coach");
-    } finally {
-      setCreating(false);
-    }
-  };
-
   const copyLink = async (coachId: string) => {
     const t = toast.loading("Generating setup link…");
     try {
@@ -150,34 +106,12 @@ export function CoachesPage({ embedded = false, openAddCoach = false, onAddCoach
   };
 
   const addCoachAction = (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button className="bg-primary"><Plus className="mr-2 h-4 w-4" />Add coach</Button>
-      </DialogTrigger>
-      <DialogContent>
-        <DialogHeader><DialogTitle>Add a new coach</DialogTitle></DialogHeader>
-        <div className="grid grid-cols-2 gap-3">
-          <div><Label>First name</Label><Input value={firstName} onChange={(e) => setFirstName(e.target.value)} /></div>
-          <div><Label>Last name</Label><Input value={lastName} onChange={(e) => setLastName(e.target.value)} /></div>
-          <div className="col-span-2"><Label>Email</Label><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
-          <div className="col-span-2"><Label>Phone</Label><Input value={phone} onChange={(e) => setPhone(e.target.value)} /></div>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          An invite email will be sent automatically. If your email domain isn't set up yet,
-          you can copy a setup link from the coach row instead.
-        </p>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-          <Button disabled={creating} onClick={createCoach} className="bg-primary">
-            {creating ? "Creating…" : "Create & invite"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <Button className="bg-primary" onClick={() => setOpen(true)}><Plus className="mr-2 h-4 w-4" />Add coach</Button>
   );
 
   return (
     <>
+      <AddTeamAccountDialog kind="coach" open={open} onOpenChange={setOpen} onCreated={() => { void qc.invalidateQueries({ queryKey: ["coaches"] }); }} />
       {!embedded && <PageHeader
         title="Coaches"
         subtitle="Manage your coaching team. Only the owner can access this section."
@@ -197,6 +131,12 @@ export function CoachesPage({ embedded = false, openAddCoach = false, onAddCoach
           </Card>
         ) : coaches.map((c) => {
           const w = workloadFor(c.id);
+          const setup = c.onboarding as PreparedAccount | null;
+          const { status: onboarding } = onboardingSummary({
+            kind: "coach", email: c.email, phone: c.phone,
+            active: !!(setup?.activatedAt || (c.user_id && c.status !== "Pending Invite")),
+            pending: !!(setup?.key || (!setup && c.status === "Pending Invite")),
+          });
           return (
             <Card key={c.id} className="flex flex-col gap-4 p-5 md:flex-row md:items-center md:justify-between">
               <div className="flex items-start gap-4">
@@ -208,6 +148,7 @@ export function CoachesPage({ embedded = false, openAddCoach = false, onAddCoach
                     <Link to="/admin/coaches/$id" params={{ id: c.id }} className="text-sm font-bold hover:underline">{c.full_name}</Link>
                     <Badge variant="outline" className={statusTone(c.status)}>{c.status}</Badge>
                     {c.archived ? <Badge variant="outline">Archived</Badge> : null}
+                    {onboarding !== "Active" && <Badge variant="outline">{onboarding}</Badge>}
                   </div>
                   <div className="text-xs text-muted-foreground">{c.email}{c.phone ? ` · ${c.phone}` : ""}</div>
                 </div>
@@ -226,7 +167,7 @@ export function CoachesPage({ embedded = false, openAddCoach = false, onAddCoach
                   <div className="uppercase tracking-wider text-muted-foreground">Attention</div>
                 </div>
                 <div className="flex gap-2">
-                  {c.status === "Pending Invite" || !c.user_id ? (
+                  {!setup && c.status === "Pending Invite" ? (
                     <>
                       <Button size="sm" variant="outline" onClick={() => resendInvite(c.id)}>
                         <Mail className="mr-2 h-3 w-3" />Send invite
@@ -235,7 +176,7 @@ export function CoachesPage({ embedded = false, openAddCoach = false, onAddCoach
                     </>
                   ) : null}
                   <Link to="/admin/coaches/$id" params={{ id: c.id }}>
-                    <Button size="sm">Manage</Button>
+                    <Button size="sm">Manage account</Button>
                   </Link>
                 </div>
               </div>

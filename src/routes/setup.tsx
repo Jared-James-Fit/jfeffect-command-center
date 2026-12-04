@@ -15,6 +15,7 @@ import { requestNewSetupLink } from "@/lib/clients.functions";
 import { FileSignature } from "lucide-react";
 import { getAgreementSigningContext } from "@/lib/coaching-agreement.functions";
 import { shareMeta } from "@/lib/share-meta";
+import { ActivateAccountInvitation } from "@/components/account/activate-account-invitation";
 import { SetupInviteStep } from "@/components/setup-invite-step";
 import { cleanInviteParam } from "@/lib/setup-invite";
 import type { User } from "@supabase/supabase-js";
@@ -27,11 +28,19 @@ const AgreementSignFlow = lazyWithRetry(() =>
 );
 
 export const Route = createFileRoute("/setup")({
-  head: () => ({ meta: [{ title: "Set up your account — JF Effect" }, ...shareMeta({ title: "Set up your JF Effect account", description: "Finish setting up your account to get started." })] }),
+  head: () => ({ meta: [{ title: "Set up your account — JF Effect" }, { name: "robots", content: "noindex" }, { name: "referrer", content: "no-referrer" }, ...shareMeta({ title: "Set up your JF Effect account", description: "Finish setting up your account to get started." })] }),
   component: SetupPage,
 });
 
 function SetupPage() {
+  const [accountToken, setAccountToken] = useState<string | null | undefined>(undefined);
+  useEffect(() => setAccountToken(new URLSearchParams(window.location.search).get("access")), []);
+  if (accountToken === undefined) return <Shell><SlowLoadHint /></Shell>;
+  if (accountToken) return <Shell><ActivateAccountInvitation token={accountToken} /></Shell>;
+  return <LegacySetupPage />;
+}
+
+function LegacySetupPage() {
   const navigate = useNavigate();
   const [phase, setPhase] = useState<
     "loading" | "invite" | "confirm" | "ready" | "agreement" | "expired" | "done"

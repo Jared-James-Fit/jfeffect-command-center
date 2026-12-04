@@ -1,6 +1,8 @@
-import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { createAppMember } from "@/lib/members.functions";
+import { prepareAccount } from "@/lib/account-onboarding.functions";
+import { CREATE_ACCOUNT_LABEL, CREATE_AND_INVITE_LABEL } from "@/lib/account-onboarding";
+import { SendInvitationToggle, invitationContactError, useOpenPreparedAccount, useSendAfterCreation } from "@/components/account/account-onboarding";
 import { PageHeader } from "@/components/app-shell";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -17,8 +19,12 @@ import { ACCOUNT_TYPES, type AccountType } from "@/lib/membership";
 export const Route = createFileRoute("/_authenticated/admin/members/new")({ component: NewMember });
 
 function NewMember() {
-  const navigate = useNavigate();
-  const create = useServerFn(createAppMember);
+  const openAccount = useOpenPreparedAccount();
+  const create = useServerFn(prepareAccount);
+  const sendInvitation = useSendAfterCreation();
+  const [requestId] = useState(() => crypto.randomUUID());
+  const [phone, setPhone] = useState("");
+  const [sendNow, setSendNow] = useState(false);
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [accountType, setAccountType] = useState<AccountType>("jf_member");
@@ -36,35 +42,29 @@ function NewMember() {
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const contactError = sendNow && invitationContactError("member", email, phone);
+    if (contactError) return toast.error(contactError);
     setBusy(true);
     try {
-      // initial_access_keys = explicit extras the admin checked, minus any defaults the admin overrode.
-      const extras = Array.from(selected).filter((k) => !overrides.has(k));
-      const res = await create({ data: {
-        email, full_name: name, account_type: accountType,
-        initial_access_keys: extras,
-        apply_defaults: true,
+      const result = await create({ data: {
+        kind: "member", id: requestId, name, email, phone, accountType,
+        extraAccess: Array.from(selected).filter((key) => !overrides.has(key)),
+        excludedAccess: Array.from(overrides),
       } });
-      // If the admin unchecked any default rows, revoke them right after creation.
-      if (overrides.size > 0) {
-        const memberId = res.member.id;
-        await supabase.from("member_access")
-          .update({ active: false })
-          .eq("member_id", memberId)
-          .in("access_level_key", Array.from(overrides));
-      }
-      toast.success("Member created");
-      navigate({ to: "/admin/members/$memberId", params: { memberId: res.member.id } });
+      if (result.existing) toast.message("This person already has an account. Opening it for you.");
+      else await sendInvitation({ kind: "member", id: result.id }, sendNow);
+      void openAccount(result);
     } catch (e: any) { toast.error(e?.message ?? "Couldn't create"); }
     finally { setBusy(false); }
   };
 
   return (
     <div className="space-y-5">
-      <PageHeader title="New App Member" subtitle="Create a member manually. You can send the setup link after." />
+      <PageHeader title="New App Member"  />
       <form onSubmit={onSubmit}>
         <Card className="space-y-4 p-6">
-          <div><Label>Email</Label><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></div>
+          <div><Label>Email (optional)</Label><Input type="text" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
+          <div><Label>Mobile (optional)</Label><Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} /></div>
           <div><Label>Full name</Label><Input value={name} onChange={(e) => setName(e.target.value)} required /></div>
           <div>
             <Label>Account type</Label>
@@ -95,8 +95,9 @@ function NewMember() {
               ))}
             </div>
           </div>
+          <SendInvitationToggle checked={sendNow} onChange={setSendNow} />
           <div className="flex gap-2">
-            <Button type="submit" disabled={busy}>{busy ? "Creating…" : "Create member"}</Button>
+            <Button type="submit" disabled={busy}>{busy ? "Creating…" : sendNow ? CREATE_AND_INVITE_LABEL : CREATE_ACCOUNT_LABEL}</Button>
             <Link to="/admin/members"><Button type="button" variant="ghost">Cancel</Button></Link>
           </div>
         </Card>

@@ -127,7 +127,8 @@ export async function fireAutomationTrigger(supabaseAdmin: any, ctx: AutomationC
 
     if (ctx.memberId) {
       const { data: m } = await supabaseAdmin
-        .from("app_members").select("id, user_id, full_name, email, phone, sms_opt_out").eq("id", ctx.memberId).maybeSingle();
+        .from("app_members").select("id, user_id, full_name, email, phone, sms_opt_out, onboarding").eq("id", ctx.memberId).maybeSingle();
+      if (m?.onboarding && !m.user_id) return { fired: 0, reason: "private_account" };
       if (m?.user_id) {
         coachRow = await assignedCoachOf(supabaseAdmin, { userId: m.user_id });
       }
@@ -140,7 +141,8 @@ export async function fireAutomationTrigger(supabaseAdmin: any, ctx: AutomationC
       }
     } else if (ctx.clientId) {
       const { data: c } = await supabaseAdmin
-        .from("clients").select("id, first_name, full_name, phone, sms_opt_out, assigned_coach_id").eq("id", ctx.clientId).maybeSingle();
+        .from("clients").select("id, user_id, first_name, full_name, phone, sms_opt_out, assigned_coach_id, onboarding").eq("id", ctx.clientId).maybeSingle();
+      if (c?.onboarding && !c.user_id) return { fired: 0, reason: "private_account" };
       if (c) {
         coachRow = await coachById(supabaseAdmin, (c as any).assigned_coach_id);
         if (!toPhone) toPhone = normalizePhone(c.phone);

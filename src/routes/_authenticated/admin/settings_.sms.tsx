@@ -14,7 +14,7 @@ import { updateSmsSettings, sendTestSms, runReminderSweepNow, deleteSmsAutomatio
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { toast } from "sonner";
 import { Plus, Trash2, Send, RefreshCw, Search, UserPlus, Zap, MessageSquare, Pencil } from "lucide-react";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { AddClientDialog } from "@/components/clients/add-client-dialog";
 import { Link } from "@tanstack/react-router";
 import { useAutosave } from "@/hooks/use-autosave";
 import { SaveStatus } from "@/components/save-status";
@@ -408,47 +408,10 @@ function SmsSettings() {
         </div>
       </Card>
 
-      <AddSmsContact open={addOpen} onOpenChange={setAddOpen} onCreated={() => qc.invalidateQueries({ queryKey: ["sms-recipients"] })} />
+      <AddClientDialog contactOnly open={addOpen} onOpenChange={setAddOpen} onCreated={() => qc.invalidateQueries({ queryKey: ["sms-recipients"] })} />
       <SmsPersonalDialog open={personalOpen} onOpenChange={setPersonalOpen} />
       <SmsAutomationDialog open={autoOpen} onOpenChange={setAutoOpen} initial={autoEditing}
         onSaved={() => qc.invalidateQueries({ queryKey: ["sms-automations"] })} />
     </div>
-  );
-}
-
-function AddSmsContact({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (v: boolean) => void; onCreated: () => void; }) {
-  const empty = { first_name: "", last_name: "", email: "", phone: "" };
-  const [f, setF] = useState<any>(empty);
-  const [busy, setBusy] = useState(false);
-  const save = async () => {
-    if (!f.first_name || !f.email) return toast.error("First name and email required");
-    setBusy(true);
-    const full_name = `${f.first_name} ${f.last_name}`.trim();
-    const { error } = await supabase.from("clients").insert({
-      first_name: f.first_name, last_name: f.last_name || null, full_name,
-      email: f.email.toLowerCase().trim(), phone: f.phone || null, status: "Active",
-    } as any);
-    setBusy(false);
-    if (error) return toast.error(error.message);
-    toast.success("Contact added"); onOpenChange(false); onCreated(); setF(empty);
-  };
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader><DialogTitle>Add SMS contact</DialogTitle></DialogHeader>
-        <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-2">
-            <div><Label>First name *</Label><Input value={f.first_name} onChange={(e) => setF({ ...f, first_name: e.target.value })} /></div>
-            <div><Label>Last name</Label><Input value={f.last_name} onChange={(e) => setF({ ...f, last_name: e.target.value })} /></div>
-          </div>
-          <div><Label>Email *</Label><Input type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></div>
-          <div><Label>Phone</Label><Input value={f.phone} placeholder="+15551234567" onChange={(e) => setF({ ...f, phone: e.target.value })} /></div>
-        </div>
-        <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button onClick={save} disabled={busy}>{busy ? "Saving…" : "Add"}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }

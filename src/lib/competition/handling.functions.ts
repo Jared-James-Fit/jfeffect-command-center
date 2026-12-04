@@ -1,3 +1,4 @@
+import { accessContact, type AccountRef } from "@/lib/account-onboarding";
 /**
  * Competition handling and preparation's server functions (Nov 26 2026).
  * Staff ones check that the signed-in staff member reaches the client (the
@@ -6,8 +7,8 @@
  * the signed-in athlete's own account (a coach previewing them reads, never
  * writes). The invite page reads a link by its hash and shows only the
  * athlete's first name and the meet until they're signed in as that athlete.
- * Nothing here contacts anyone: links and messages go out from the coach's own
- * device, or on his tap.
+ * Creating a handling account is private by default. Invitations go out on
+ * the coach’s explicit action.
  */
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
@@ -72,12 +73,14 @@ export const createHandlingFn = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) =>
     z
       .object({
+        requestId: uuid.optional(),
+        sendInvitation: z.boolean().default(false),
         clientId: uuid.nullable().optional(),
         person: z
           .object({
             first: z.string().trim().min(1).max(60),
             last: z.string().trim().max(60).nullable().optional(),
-            email: z.string().trim().email().max(254).nullable().optional().or(z.literal("")),
+            email: z.string().trim().max(254).nullable().optional(),
             phone: z.string().trim().max(30).nullable().optional(),
           })
           .nullable()
@@ -99,27 +102,51 @@ export const createHandlingFn = createServerFn({ method: "POST" })
     if (data.referrerClientId) await reach(context, data.referrerClientId);
     if (data.copyFromCompetitionId) await reachCompetition(context, data.copyFromCompetitionId);
     if (data.competitionId) await reachCompetition(context, data.competitionId);
-    // linking someone else's existing account by their email is the admin's
-    const person = data.person ? { ...data.person, email: isAdmin ? data.person.email || null : null } : null;
-    if (data.person?.email && !isAdmin) {
-      const sb0 = await admin();
-      const { data: hit } = await sb0.from("clients").select("id").ilike("email", data.person.email.trim().toLowerCase()).limit(1);
-      if (hit?.[0]) throw new Error("That email already has a JF Effect account. Ask the admin to set up the handling on it.");
-      (person as any).email = data.person.email || null;
-    }
     const sb = await admin();
     const { createHandling, handlingPaymentLink } = await import("./prep.server");
-    const r = await createHandling(sb, context.userId, { ...data, person });
+    const { changeAccountInvitation, contactValues } = await import("@/lib/account-onboarding.server");
+    let clientId = data.clientId;
+    let placeholder = false;
+    if (!clientId) {
+      if (!data.person?.first) throw new Error("Enter the athlete’s first name.");
+      const { first, last, email, phone } = data.person;
+      if (data.sendInvitation && !accessContact("client", email, phone)) throw new Error("Enter a valid email or mobile number.");
+      const { data: result, error } = await sb.rpc("prepare_account", {
+        _kind: "client", _actor: context.userId,
+        _fields: { id: data.requestId ?? crypto.randomUUID(), name: [first, last].filter(Boolean).join(" "),
+          firstName: first, lastName: last, ...contactValues({ email: email ?? undefined, phone: phone ?? undefined }),
+          handling: true },
+      });
+      if (error) throw new Error(error.message);
+      const account = result as (AccountRef | { kind: "team"; id: string }) & { existing: boolean; ownRequest?: boolean };
+      if (account.existing && !account.ownRequest) {
+        if (!isAdmin) {
+          if (account.kind !== "client") throw new Error("This person already has an account. Ask the admin to open it.");
+          await reach(context, account.id);
+        }
+        return { existingAccount: account };
+      }
+      clientId = account.id;
+      placeholder = true;
+    }
+    const r = await createHandling(sb, context.userId, { ...data, clientId, placeholder });
+    let inviteSent = false;
+    if (placeholder && data.sendInvitation) {
+      try {
+        const result = await changeAccountInvitation({ kind: "client", id: clientId }, "send");
+        inviteSent = !!result.sent;
+      } catch { /* The prepared account and handling remain available. */ }
+    }
     let payUrl: string | null = null;
     let payError: string | null = null;
-    if (data.priceCents) {
+    if (!placeholder && data.priceCents) {
       try {
         payUrl = (await handlingPaymentLink(sb, context.supabase, context.userId, r.handlingId, data.priceCents)).url;
       } catch (e: any) {
         payError = e?.message ?? "The payment link couldn't be made";
       }
     }
-    return { ...r, payUrl, payError };
+    return { ...r, payUrl, payError, inviteSent, placeholder };
   });
 
 /** The invite link and a message to send it with (the coach sends it from his own device). */
@@ -129,6 +156,18 @@ export const handlingLinkFn = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { sb, h } = await reachHandling(context, data.handlingId);
     const P = await import("./prep.server");
+    const { data: athlete, error } = await sb.from("clients")
+      .select("email, phone, user_id, onboarding").eq("id", h.client_id).single();
+    if (error) throw new Error(error.message);
+    if (athlete.onboarding && !athlete.user_id) {
+      const { changeAccountInvitation } = await import("@/lib/account-onboarding.server");
+      const ref = { kind: "client" as const, id: h.client_id as string };
+      if (data.renew && athlete.onboarding.key) await changeAccountInvitation(ref, "revoke");
+      const { link } = await changeAccountInvitation(ref, "copy");
+      if (!link) throw new Error("Could not prepare a setup link.");
+      return { url: link, email: athlete.email, phone: athlete.phone,
+        message: "Your JF Effect account is ready. Open this link to set up access: " + link };
+    }
     let nonce = h.invite_nonce as string | null;
     if (data.renew || !nonce) {
       nonce = P.newNonce();

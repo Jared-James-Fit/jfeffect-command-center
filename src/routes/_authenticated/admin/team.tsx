@@ -24,9 +24,13 @@ const LAST_TAB_KEY = "jf-admin-team-last-tab";
 const isTab = (v: unknown): v is TabKey => typeof v === "string" && TABS.some((t) => t.value === v);
 
 export const Route = createFileRoute("/_authenticated/admin/team")({
-  validateSearch: (raw: Record<string, unknown>): { tab: TabKey; addCoach?: boolean } => {
+  validateSearch: (raw: Record<string, unknown>): { tab: TabKey; addCoach?: boolean; staffDraft?: string; teamUserId?: string } => {
     const t = raw?.tab;
-    if (isTab(t)) return { tab: t, ...(t === "people" && raw.addCoach === true ? { addCoach: true } : {}) };
+    if (isTab(t)) return { tab: t,
+      ...(t === "people" && raw.addCoach === true ? { addCoach: true } : {}),
+      ...(t === "staff-media" && typeof raw.staffDraft === "string" ? { staffDraft: raw.staffDraft } : {}),
+      ...(typeof raw.teamUserId === "string" ? { teamUserId: raw.teamUserId } : {}),
+    };
     if (typeof t === "undefined" && typeof window !== "undefined") {
       try { const s = window.localStorage.getItem(LAST_TAB_KEY); if (isTab(s)) return { tab: s }; } catch {}
     }
@@ -36,7 +40,7 @@ export const Route = createFileRoute("/_authenticated/admin/team")({
 });
 
 function TeamWorkspace() {
-  const { tab, addCoach } = Route.useSearch();
+  const { tab, addCoach, staffDraft } = Route.useSearch();
   const navigate = useNavigate();
   useMemo(() => { try { window.localStorage.setItem(LAST_TAB_KEY, tab); } catch {} }, [tab]);
   const setTab = (n: TabKey) => navigate({ to: "/admin/team", search: { tab: n } });
@@ -59,7 +63,7 @@ function TeamWorkspace() {
       <div>
         <Suspense fallback={<TabFallback />}>
           {tab === "people" && <CoachesPage embedded openAddCoach={addCoach} onAddCoachHandled={clearAddCoach} />}
-          {tab === "staff-media" && <StaffPage embedded />}
+          {tab === "staff-media" && <StaffPage embedded staffDraft={staffDraft} />}
         </Suspense>
       </div>
     </>

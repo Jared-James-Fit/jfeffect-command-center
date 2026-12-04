@@ -1,3 +1,4 @@
+import { AccountOnboarding } from "@/components/account/account-onboarding";
 import { createFileRoute, Link, useParams } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ClientNameLink } from "@/components/clients/client-name-link";
@@ -153,6 +154,12 @@ function CoachDetailPage() {
         }
       />
       <div className="grid gap-4 p-6 md:grid-cols-3 md:p-8">
+        <Card className="p-5 md:col-span-3">
+          <AccountOnboarding kind="coach" id={id} onChanged={() => {
+            void qc.invalidateQueries({ queryKey: ["coach", id] });
+            void qc.invalidateQueries({ queryKey: ["coaches"] });
+          }} />
+        </Card>
         <Card className="p-5">
           <h3 className="text-xs uppercase tracking-widest text-muted-foreground">Profile</h3>
           <div className="mt-3 flex items-center gap-3">

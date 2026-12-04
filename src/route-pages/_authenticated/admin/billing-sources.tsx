@@ -1,4 +1,6 @@
-;
+import { prepareAccount } from "@/lib/account-onboarding.functions";
+import { CREATE_ACCOUNT_LABEL, CREATE_AND_INVITE_LABEL } from "@/lib/account-onboarding";
+import { SendInvitationToggle, invitationContactError, useOpenPreparedAccount, useSendAfterCreation } from "@/components/account/account-onboarding";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -274,7 +276,12 @@ export function BillingSourcesPage() {
 function InviteLegacyDialog({
   open, onClose, onSaved,
 }: { open: boolean; onClose: () => void; onSaved: () => void }) {
-  const inviteFn = useServerFn(inviteLegacyClientFn);
+  const configure = useServerFn(inviteLegacyClientFn);
+  const create = useServerFn(prepareAccount);
+  const openAccount = useOpenPreparedAccount();
+  const sendInvitation = useSendAfterCreation();
+  const [sendNow, setSendNow] = useState(false);
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -286,35 +293,47 @@ function InviteLegacyDialog({
   const [notes, setNotes] = useState("");
 
   const m = useMutation({
-    mutationFn: () =>
-      inviteFn({
-        data: {
-          full_name: name.trim(),
-          email: email.trim(),
-          phone: phone || null,
-          accessTier: tier || null,
-          legacyBilling: planName || amount || trainerizeRef ? {
-            plan_name: planName || null,
-            amount_cents: amount ? Math.round(parseFloat(amount) * 100) : null,
-            currency: "usd",
-            billing_interval: interval || null,
-            trainerize_customer_ref: trainerizeRef || null,
-            status: "active",
-            notes: notes || null,
-          } : null,
-        },
-      }),
-    onSuccess: () => {
-      toast.success("Legacy client added with app access. No new charge created.");
+    mutationFn: async () => {
+      const contactError = sendNow && invitationContactError("client", email, phone);
+      if (contactError) throw new Error(contactError);
+      const result = await create({ data: { kind: "client", id: requestId, name, email, phone } });
+      if (result.existing) {
+        toast.message("This person already has an account. Opening it for you.");
+        return result;
+      }
+      try {
+        await configure({
+          data: {
+            clientId: result.id,
+            full_name: name.trim(),
+            email: email.trim(),
+            accessTier: tier || null,
+            legacyBilling: planName || amount || trainerizeRef ? {
+              plan_name: planName || null,
+              amount_cents: amount ? Math.round(parseFloat(amount) * 100) : null,
+              currency: "usd", billing_interval: interval || null,
+              trainerize_customer_ref: trainerizeRef || null, status: "active", notes: notes || null,
+            } : null,
+          },
+        });
+        await sendInvitation({ kind: "client", id: result.id }, sendNow);
+      } catch {
+        toast.warning("Account created. Review its Trainerize details before inviting.");
+      }
+      return result;
+    },
+    onSuccess: (result) => {
       onSaved();
       onClose();
+      setRequestId(crypto.randomUUID()); setSendNow(false);
       setName(""); setEmail(""); setPhone(""); setTier(""); setPlanName(""); setAmount(""); setTrainerizeRef(""); setNotes("");
+      void openAccount(result);
     },
     onError: (e: any) => toast.error(e.message ?? "Failed"),
   });
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+    <Dialog open={open} onOpenChange={(o) => { if (!o && !m.isPending) { setSendNow(false); onClose(); } }}>
       <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Add Existing Legacy Client</DialogTitle>
@@ -328,8 +347,8 @@ function InviteLegacyDialog({
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <div><Label>Full name</Label><Input value={name} onChange={(e) => setName(e.target.value)} /></div>
-            <div><Label>Email</Label><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
-            <div><Label>Phone</Label><Input value={phone} onChange={(e) => setPhone(e.target.value)} /></div>
+            <div><Label>Email (optional)</Label><Input type="text" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
+            <div><Label>Phone (optional)</Label><Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} /></div>
             <div><Label>Coaching tier</Label><Input value={tier} onChange={(e) => setTier(e.target.value)} placeholder="e.g. 1:1, Hybrid" /></div>
           </div>
 
@@ -360,10 +379,11 @@ function InviteLegacyDialog({
           </div>
         </div>
 
+        <SendInvitationToggle checked={sendNow} onChange={setSendNow} />
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button onClick={() => m.mutate()} disabled={!name || !email || m.isPending}>
-            {m.isPending ? "Saving…" : "Add Legacy Client"}
+          <Button variant="outline" disabled={m.isPending} onClick={() => { setSendNow(false); onClose(); }}>Cancel</Button>
+          <Button onClick={() => m.mutate()} disabled={!name.trim() || m.isPending}>
+            {m.isPending ? "Saving…" : sendNow ? CREATE_AND_INVITE_LABEL : CREATE_ACCOUNT_LABEL}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -16,7 +16,7 @@ import { LinkHeadsUp } from './link-heads-up'
 interface InviteEmailProps {
   siteName: string
   siteUrl: string
-  confirmationUrl: string
+  confirmationUrl?: string
   /** The 6-digit code, for the setup page when they added their own email there. */
   token?: string
 }
@@ -36,15 +36,15 @@ export const InviteEmail = ({
         <BrandHeader />
         <Heading style={h1}>Your {siteName} account is ready</Heading>
         <Text style={text}>
-          Tap below and pick a password. That's it, you're in.
+          {confirmationUrl ? "Open the link to finish setting up your account." : "Enter this code on the setup page to verify your email."}
         </Text>
-        <Button style={button} href={confirmationUrl}>
-          Set up my account
-        </Button>
-        <LinkHeadsUp />
+        {confirmationUrl && <>
+          <Button style={button} href={confirmationUrl}>Set up my account</Button>
+          <LinkHeadsUp />
+        </>}
         {token ? (
           <>
-            <Text style={codeLabel}>Or enter this code on the setup page:</Text>
+            {confirmationUrl && <Text style={codeLabel}>Or enter this code on the setup page:</Text>}
             <Text style={code}>{token}</Text>
           </>
         ) : null}

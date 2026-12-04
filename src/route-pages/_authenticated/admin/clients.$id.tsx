@@ -1,3 +1,4 @@
+import { AccountOnboarding } from "@/components/account/account-onboarding";
 import { AccountAgreementStatus, useProfileMembershipAgreement } from "@/components/legal/account-agreement-status";
 import { adminDeleteCopy, deletedToast } from "@/lib/recently-deleted";
 import { CardSkeleton, EmptyState, ErrorState, OfflineState, SlowNote } from "@/components/loading";
@@ -306,7 +307,7 @@ export function ClientProfileWorkspace({
   const isAdminLogin = loginRole === "admin";
   const [manageServicesOpen, setManageServicesOpen] = useState(false);
   const readMember = useServerFn(getClientMemberLinkFn);
-  const memberLink = useQuery({ queryKey: ["client-member-link", id], enabled: isAdminLogin && !!data?.user_id, queryFn: () => readMember({ data: { clientId: id } }) });
+  const memberLink = useQuery({ queryKey: ["client-member-link", id], enabled: isAdminLogin && !!(data?.user_id || data?.prepared_member_id), queryFn: () => readMember({ data: { clientId: id } }) });
 
   if (!form) {
     // A client that isn't there (deleted, a wrong link), a failed read or offline: said, with a way back,
@@ -563,7 +564,7 @@ export function ClientProfileWorkspace({
     return true;
   };
   const enterPov = () => {
-    if (!needsLogin()) void pov.enter(id, { fallbackName: form.full_name });
+    void pov.enter(id, { fallbackName: form.full_name });
   };
   // Mid-session: today's workout as they see it, to log sets or move it.
   const openTodaysWorkout = () => {
@@ -758,6 +759,11 @@ export function ClientProfileWorkspace({
         />
 
         <TabsContent value="summary" className={WORKSPACE_GRID_CLASS}>
+          {isAdminLogin && !viewOnly && !form.user_id && (!form.invite_sent_at || form.onboarding) && <Card className="p-4 md:col-span-3">
+            <AccountOnboarding kind={form.prepared_member_id ? "member" : "client"} id={form.prepared_member_id || id} onChanged={() => {
+              void qc.invalidateQueries({ queryKey: ["client", id] });
+            }} />
+          </Card>}
           <ClientSetupStatus form={data ?? form} clientId={id} onGoToTab={setTab} onSendSetup={sendSetup} onCopySetup={copySetupLink} onTextSetup={smsLink("setup")} memberSetup={memberLink.data} memberSetupUnknown={memberLink.isError} />
           {memberLink.data && form.service_tier === "self_serve" && <Card className="md:col-span-3 p-4 flex items-center justify-between gap-3"><div><p className="text-xs text-muted-foreground">Membership</p><p className="text-sm font-semibold">{memberLink.data.type === "jf_member" ? "JF Membership" : memberLink.data.type === "program_only" ? "Program-only" : "App account"}</p><p className="text-xs text-muted-foreground">{memberLink.data.subscription || memberLink.data.status} · Membership access {memberLink.data.accessActive ? "on" : "off"}</p></div><Button size="sm" variant="outline" onClick={() => setTab("account")}>Manage</Button></Card>}
           {memberLink.isError && form.service_tier === "self_serve" && <Card className="md:col-span-3 p-4 text-sm">Membership details couldn’t load. <button className="underline" onClick={() => memberLink.refetch()}>Retry</button></Card>}
@@ -1254,7 +1260,10 @@ export function ClientProfileWorkspace({
                 <Field label="Last sign-in" value={fmtDate(form.last_signed_in_at)} />
                 <Field label="Service access" value={form.status === "Deactivated" ? "Deactivated" : "Active"} />
               </div>
-              {(() => {
+              {isAdminLogin && !viewOnly && <AccountOnboarding kind={form.prepared_member_id ? "member" : "client"} id={form.prepared_member_id || id} onChanged={() => {
+                void qc.invalidateQueries({ queryKey: ["client", id] });
+              }} />}
+              {(!form.onboarding && (form.invite_sent_at || form.user_id) || form.user_id) && (() => {
                 const access = describeAccountAccess(form);
                 // Only a client who has actually signed in gets "reset password";
                 // everyone else gets the setup flow (works for invited accounts too).
@@ -1342,7 +1351,7 @@ export function ClientProfileWorkspace({
             </div>
             <div className="space-y-3 rounded-md border border-border bg-secondary/20 p-4">
               <div className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">Advanced</div>
-              <Button className="min-h-[44px] w-full justify-start" variant="outline" onClick={() => { setPwValue(""); setPwOpen(true); }}><KeyRound className="mr-2 h-4 w-4" />Set password manually</Button>
+              {(!form.onboarding || form.user_id) && <Button className="min-h-[44px] w-full justify-start" variant="outline" onClick={() => { setPwValue(""); setPwOpen(true); }}><KeyRound className="mr-2 h-4 w-4" />Set password manually</Button>}
               <Button className="min-h-[44px] w-full justify-start" variant={form.needs_admin_help ? "default" : "outline"} onClick={toggleNeedsHelp}><AlertCircle className="mr-2 h-4 w-4" />{form.needs_admin_help ? "Clear help flag" : "Flag access issue"}</Button>
               <p className="text-[11px] text-muted-foreground">Account authentication is separate from coaching, billing, and feature access.</p>
             </div>
@@ -2029,7 +2038,7 @@ function ClientSetupStatus({ form, clientId, onGoToTab, onSendSetup, onCopySetup
     } finally { setBatchBusy(false); }
   };
   const access = describeAccountAccess(form);
-  const invite = form.invite_last_resent_at || form.invite_sent_at;
+  const invite = form.onboarding?.key || form.invite_last_resent_at || form.invite_sent_at;
   const signedIn = !!form.last_signed_in_at;
   type Step = { label: string; state: "Completed" | "Not sent" | "Awaiting client" | "Needs review" | "Check status"; tab: TabValue };
   const steps: Step[] = [
@@ -2077,7 +2086,7 @@ function ClientSetupStatus({ form, clientId, onGoToTab, onSendSetup, onCopySetup
         </div>
         <a href={PACKAGES_PAGE_URL} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-muted-foreground underline underline-offset-4">Compare packages</a>
       </div>
-      {!signedIn && !form.portal_access_disabled && (
+      {!form.onboarding && !signedIn && !form.portal_access_disabled && (
         <div className="flex flex-wrap items-center gap-2">
           {form.email && <ActionButton variant="outline" size="sm" onAction={onSendSetup} loadingLabel="Sending…" successLabel="Sent" successToast={false} errorToast={false} icon={<Mail className="h-4 w-4" />}>
             {invite ? "Resend setup email" : "Send setup email"}
@@ -2181,7 +2190,7 @@ function ClientOverviewSnapshot({
   // off) sit in the same list as the missing fields: one short "Missing" card,
   // shown only when something is. The details live on Login & access.
   const access = describeAccountAccess(form);
-  const loginIssue = !form.user_id || access.needsAttention;
+  const loginIssue = !form.onboarding && (!form.user_id || access.needsAttention);
 
   return (
     <div className="md:col-span-3 space-y-6">
