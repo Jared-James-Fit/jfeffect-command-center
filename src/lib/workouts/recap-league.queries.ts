@@ -21,9 +21,9 @@ export function useRecapLeagueActivity(viewer: string, completionId: string | nu
 
 export function useRefreshRecapLeague() {
   const cache = useQueryClient();
-  return async () => {
+  return async (refreshActivity = true) => {
     await Promise.all([
-      cache.invalidateQueries({ queryKey: ["workout-recap-league"] }),
+      refreshActivity ? cache.invalidateQueries({ queryKey: ["workout-recap-league"] }) : undefined,
       cache.invalidateQueries({ queryKey: ["athlete-rankings-monthly-view"] }),
       cache.invalidateQueries({ queryKey: ["athlete-rankings-monthly"] }),
       cache.invalidateQueries({ queryKey: ["league-week-spotlight"] }),

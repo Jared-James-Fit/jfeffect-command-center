@@ -49,7 +49,7 @@ import { formatLeaguePoints } from "@/lib/league-points";
 import { useLeagueWeekBaseline } from "@/lib/league-week.queries";
 import { useBlockedClientIds, withoutBlocked } from "@/lib/crew-safety";
 import { useRecapLeagueActivity, useRefreshRecapLeague } from "@/lib/workouts/recap-league.queries";
-import { recapStanding, recapRival, recapOpportunities, pointWindow, opportunityImpact, type LeagueBefore, type RecapOpportunity } from "@/lib/workouts/recap-league";
+import { recapStanding, recapRival, recapOpportunities, pointWindow, opportunityImpact, type LeagueBefore, type RecapOpportunity, type RecapPointSource } from "@/lib/workouts/recap-league";
 import { recapStrength } from "@/lib/workouts/recap-strength";
 import { useStrengthBoard } from "@/components/portal/strength-board";
 import { formatLoad, formatMultiple, type StrengthRow } from "@/lib/strength-board";
@@ -160,6 +160,14 @@ function RivalFaces({ rival }: { rival: NonNullable<ReturnType<typeof recapRival
     </div>
   );
 }
+
+const OPPORTUNITY_SOURCE: Partial<Record<RecapOpportunity["key"], RecapPointSource>> = {
+  water: "water_logged",
+  bodyweight: "bodyweight",
+  crew: "community_post",
+  "coach-checkin": "weekly_checkin",
+  "personal-checkin": "weekly_checkin",
+};
 
 export function WorkoutFinishStory({
   viewer,
@@ -350,13 +358,11 @@ export function WorkoutFinishStory({
   const exit = () => { if (!last) recordWorkoutRecap("slide_exit", index + 1); };
   const earned = async (key: RecapOpportunity["key"], close = true) => {
     if (close) setSheet(null);
-    await refresh();
-    const result = await activity.refetch();
-    const updated = result.data?.opportunities;
-    if (!updated || result.isError) return;
-    const remaining = key === "coach-checkin" || key === "personal-checkin" ? updated.checkin
-      : key === "boost" ? null : updated[key];
-    if (remaining === 0) {
+    const source = OPPORTUNITY_SOURCE[key];
+    const previous = source ? activityData?.sources[source]?.other_today ?? 0 : 0;
+    const [result] = await Promise.all([activity.refetch(), refresh(false)]);
+    const next = source ? result.data?.sources[source]?.other_today ?? 0 : 0;
+    if (!result.isError && result.data?.current && result.data.month === activityData?.month && next > previous) {
       setConfirmed((items) => items.includes(key) ? items : [...items, key]);
       recordWorkoutRecap("opportunity_completed");
     }
@@ -375,8 +381,10 @@ export function WorkoutFinishStory({
     if (opportunity.key === "crew") {
       setSheet(null);
       onShare();
+    } else if (opportunity.key === "boost") {
+      openRankings();
     } else {
-      setSheet(opportunity.key === "boost" ? "rankings" : opportunity.key);
+      setSheet(opportunity.key);
     }
   };
   const activeOpportunity = selected.opportunity && opportunities.find((x) => x.key === selected.opportunity?.key);
