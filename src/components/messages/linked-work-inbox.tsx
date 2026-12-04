@@ -16,9 +16,9 @@ import { cn } from "@/lib/utils";
 const POLL_MS = 15_000;
 
 /** The staff login's coaching chats, read through the verified owner link. */
-export function useLinkedWorkChats(enabled: boolean) {
+export function useLinkedWorkChats(enabled: boolean, userId: string | null) {
   const list = useServerFn(listLinkedWorkChats);
-  return useQuery({ queryKey: ["linked-work-chats"], enabled, queryFn: () => list(), refetchInterval: POLL_MS, staleTime: 5_000 });
+  return useQuery({ queryKey: ["messages-linked-work-chats", userId], enabled: enabled && !!userId, queryFn: () => list(), refetchInterval: POLL_MS, staleTime: 5_000 });
 }
 
 export function LinkedWorkRow({ chat, onOpen, selected }: { chat: LinkedWorkChat; onOpen: () => void; selected?: boolean }) {
@@ -35,7 +35,7 @@ export function LinkedWorkRow({ chat, onOpen, selected }: { chat: LinkedWorkChat
   );
 }
 
-export function LinkedWorkThread({ clientId, onBack }: { clientId: string; onBack: () => void }) {
+export function LinkedWorkThread({ clientId, userId, onBack }: { clientId: string; userId: string; onBack: () => void }) {
   const qc = useQueryClient();
   const read = useServerFn(readLinkedWorkChat);
   const send = useServerFn(sendLinkedWorkMessage);
@@ -44,25 +44,26 @@ export function LinkedWorkThread({ clientId, onBack }: { clientId: string; onBac
   const [text, setText] = useState("");
   const end = useRef<HTMLDivElement>(null);
   const thread = useQuery({
-    queryKey: ["linked-work-thread", clientId],
+    queryKey: ["messages-linked-work-thread", userId, clientId],
     queryFn: () => read({ data: { clientId } }),
     refetchInterval: POLL_MS,
   });
   useEffect(() => {
-    void mark({ data: { clientId } }).then(() => qc.invalidateQueries({ queryKey: ["linked-work-chats"] }), () => {});
-  }, [clientId, thread.data?.messages.length]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!thread.isSuccess || thread.isError || !thread.data?.messages.length) return;
+    void mark({ data: { clientId } }).then(() => qc.invalidateQueries({ queryKey: ["messages-linked-work-chats", userId] }), () => {});
+  }, [clientId, thread.isSuccess, thread.isError, thread.data?.messages.at(-1)?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [thread.data?.messages.length]);
   const sending = useMutation({
     mutationFn: (body: string) => send({ data: { clientId, body } }),
     onSuccess: async (saved) => {
       setText("");
       void notify({ data: { messageId: saved.id } }).catch(() => {});
-      await qc.invalidateQueries({ queryKey: ["linked-work-thread", clientId] });
-      void qc.invalidateQueries({ queryKey: ["linked-work-chats"] });
+      await qc.invalidateQueries({ queryKey: ["messages-linked-work-thread", userId, clientId] });
+      void qc.invalidateQueries({ queryKey: ["messages-linked-work-chats", userId] });
     },
     onError: (e: Error) => toast.error(e.message || "Message not sent"),
   });
-  const submit = () => { const b = text.trim(); if (b && !sending.isPending) sending.mutate(b); };
+  const submit = () => { const b = text.trim(); if (b && thread.isSuccess && !thread.isError && !sending.isPending) sending.mutate(b); };
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex items-center gap-2 border-b border-border px-3 py-2">
@@ -74,7 +75,7 @@ export function LinkedWorkThread({ clientId, onBack }: { clientId: string; onBac
       </header>
       <div className="flex-1 space-y-2 overflow-y-auto px-3 py-3">
         {thread.isError && <p className="text-center text-sm text-muted-foreground">This chat couldn't be opened from this login.</p>}
-        {thread.data?.messages.map((m) => {
+        {!thread.isError && thread.data?.messages.map((m) => {
           const mine = m.sender_role !== "client";
           return (
             <div key={m.id} className={cn("flex", mine ? "justify-end" : "justify-start")}>
@@ -101,7 +102,7 @@ export function LinkedWorkThread({ clientId, onBack }: { clientId: string; onBac
           placeholder="Message"
           className="max-h-32 min-h-10 flex-1 resize-none rounded-2xl border border-border bg-background px-3 py-2 text-base"
         />
-        <Button size="icon" className="h-10 w-10 rounded-full" disabled={!text.trim()} loading={sending.isPending} onClick={submit} aria-label="Send">
+        <Button size="icon" className="h-10 w-10 rounded-full" disabled={!text.trim() || !thread.isSuccess || thread.isError} loading={sending.isPending} onClick={submit} aria-label="Send">
           <Send className="h-4 w-4" />
         </Button>
       </div>
