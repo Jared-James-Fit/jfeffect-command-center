@@ -52,7 +52,7 @@ export function AthleteMeet({
   const qc = useQueryClient();
   const key = myMeetKey(competitionId, clientId);
   const q = useQuery({ queryKey: key, queryFn: () => read({ data: { competitionId, clientId } }), staleTime: 60_000 });
-  const [tab, setTab] = useState<Tab>(startOnboarding ? "preparation" : "gameplan");
+  const [selectedTab, setTab] = useState<Tab | null>(null);
   const [editing, setEditing] = useState(false);
   const [onboarding, setOnboarding] = useState<boolean>(!!startOnboarding);
   const refresh = () => { void qc.invalidateQueries({ queryKey: ["my-meet", competitionId] }); void qc.invalidateQueries({ queryKey: ["goals-service-scope"] }); };
@@ -69,6 +69,7 @@ export function AthleteMeet({
   const c = m.competition;
   const today: string = m.today;
   const meetDay = c.status === "upcoming" && today >= String(c.meet_date) && today <= String(c.meet_end_date ?? c.meet_date);
+  const tab = selectedTab ?? (meetDay ? "gameday" : startOnboarding ? "preparation" : "gameplan");
   const needsOnboarding = !!m.handling && m.handling.status !== "cancelled" && (!m.infoComplete || !m.handling.termsAcceptedAt);
   const showWizard = (onboarding || (!previewing && needsOnboarding)) && c.status === "upcoming";
   const plan = m.plan ? readGameplan(m.plan.doc) : null;

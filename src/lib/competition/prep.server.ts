@@ -727,7 +727,11 @@ export async function saveInfo(
 export async function ensureDraft(sb: Db, competitionId: string, actorUserId: string | null) {
   const { data: any } = await sb.from("competition_gameplans").select("id").eq("competition_id", competitionId).limit(1);
   if ((any ?? []).length) return null;
-  const prep = await loadPrep(sb, competitionId, { coach: true });
+  const brief = await import("./load.server")
+    .then(({ loadCompetitionContext }) => loadCompetitionContext(sb, competitionId))
+    .then(async ({ ctx }) => (await import("./brief")).buildBrief(ctx))
+    .catch(() => null);
+  const prep = await loadPrep(sb, competitionId, { brief, coach: true });
   if (!prep.plans.engine) return null;
   return insertVersion(sb, prep.competition, prep.plans.engine, { source: "cleo", status: "draft", actorUserId, expectedVersionId: null, summary: "Cleo's first draft from the meet details" });
 }
