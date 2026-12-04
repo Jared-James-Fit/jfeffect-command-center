@@ -2102,7 +2102,7 @@ export function MessageThread({
     <SignedUrlContext.Provider value={signedUrls}>
     {povGuard.dialog}
     <div className={cn(
-      "flex flex-col",
+      "flex min-w-0 max-w-full flex-col",
       fullBleed
         ? "relative isolate h-full min-h-0 flex-1 overflow-hidden bg-background"
         : "h-[min(80vh,640px)] rounded-md border border-border bg-card",
@@ -2113,7 +2113,7 @@ export function MessageThread({
       <div
         ref={scrollerRef}
         className={cn(
-          "flex-1 min-h-0 space-y-3 overflow-y-auto overflow-x-hidden overscroll-contain [-webkit-overflow-scrolling:touch]",
+          "flex-1 min-h-0 min-w-0 max-w-full space-y-3 overflow-y-auto overflow-x-hidden overscroll-contain [-webkit-overflow-scrolling:touch]",
           fullBleed ? "px-3 py-4 sm:px-6" : "p-3 sm:p-4",
         )}
         data-editing-thread={editingId ? "" : undefined}
@@ -2320,7 +2320,7 @@ export function MessageThread({
                 className={cn(
                   "group relative select-none touch-manipulation",
                   isEditing && "hidden",
-                  "max-w-[80%] rounded-2xl text-sm transition-shadow",
+                  "min-w-0 max-w-[80%] break-words rounded-2xl text-sm transition-shadow [overflow-wrap:anywhere]",
                   replyCard || pickedOnly
                     ? "text-foreground"
                     : m.is_internal_note
@@ -2499,7 +2499,7 @@ export function MessageThread({
                   m.body && !m.attachments?.some((a: any) => a?.kind === "session_request" || a?.kind === "session_change" || a?.kind === "session_booked" || (a?.kind === "session_confirm" && !m.attachments?.some((x: any) => x?.kind === "form_request")) || a?.kind === "workout_note" || formCardSaysIt(m.body, a)) && renderBodyWithMeet(m.body, mine)
                 )}
                 {!isDeleted && !isEditing && m.attachments?.some((a) => a !== replyCard) && (
-                  <div className={cn("mt-2 space-y-2", m.body ? "" : "")}>
+                  <div className={cn("mt-2 min-w-0 max-w-full space-y-2 [&>*]:max-w-full", m.body ? "" : "")}>
                     {(() => {
                       // Several photos/videos sent at once: each one can be
                       // replied to on its own (hold it, or the hover button).
@@ -2554,7 +2554,7 @@ export function MessageThread({
                   </div>
                 )}
                 <div className={cn(
-                  "mt-1 flex items-center gap-2 text-[10px]",
+                  "mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px]",
                   replyCard || pickedOnly ? cn("px-1 text-muted-foreground", mine && "justify-end") : mine ? "text-primary-foreground/70" : "text-muted-foreground",
                 )}>
                   <span>{fmtTime(m.created_at)}</span>

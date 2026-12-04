@@ -505,10 +505,10 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   });
 
   return (
-    <div className="flex h-full min-h-0 w-full">
+    <div className="flex h-full min-h-0 min-w-0 w-full max-w-full overflow-hidden">
       {/* Sidebar list */}
       <aside className={cn(
-        "flex w-full flex-col border-r border-border bg-card md:w-[380px] md:shrink-0",
+        "flex min-w-0 w-full max-w-full flex-col overflow-hidden border-r border-border bg-card md:w-[380px] md:shrink-0",
         anySelected ? "hidden md:flex" : "flex",
       )}>
         {showRequests ? (
@@ -562,7 +562,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
           onFilter={setFilter}
           unread={unreadCount}
         />
-        <div className="flex-1 overflow-y-auto">
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
           {showPersonal && requestCount > 0 && !selectMode && !filtering && (
             <RequestsEntry
               count={requestCount}
@@ -573,12 +573,12 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
           {showPinned && !selectMode && pinRows}
           {!selectMode && linkedRows.map((c) => (
             <LinkedWorkRow key={`linked:${c.client_id}`} chat={c} selected={linkedOpen === c.client_id}
-              onOpen={() => { setSelectedId(null); setLinkedOpen(c.client_id); }} />
+              onOpen={() => { setDraftTo(null); setSelectedId(null); setLinkedOpen(c.client_id); }} />
           ))}
           {shownRows.length === 0 ? (
             (showPinned || linkedRows.length > 0) && !selectMode ? null : (
               <div className="p-6 text-center text-sm text-muted-foreground">
-                {canOpenLinkedWork && inbox === "Work" && linkedQ.isError ? "Work chats could not load. Try again." : canOpenLinkedWork && inbox === "Work" && linkedQ.isLoading ? "Loading work chats…" : filtering ? "No chats match."
+                {canOpenLinkedWork && inbox === "Work" && linkedQ.isError ? <><p>Work chats could not load.</p><Button variant="ghost" onClick={() => void linkedQ.refetch()}>Try again</Button></> : canOpenLinkedWork && inbox === "Work" && linkedQ.isLoading ? "Loading work chats…" : filtering ? "No chats match."
                   : pinned ? "Chats with other members show up here. Tap the pencil to message someone or start a group."
                     : "No chats yet. Start a group, or tap the send icon on someone's post to message them."}
               </div>
@@ -617,7 +617,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
       </aside>
 
       {/* Thread pane */}
-      <section className={cn("flex min-w-0 flex-1 flex-col", anySelected ? "flex" : "hidden md:flex")}>
+      <section className={cn("flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden", anySelected ? "flex" : "hidden md:flex")}>
         {canOpenLinkedWork && linkedOpen && me ? (
           <LinkedWorkThread key={linkedOpen} clientId={linkedOpen} userId={me} onBack={() => setLinkedOpen(null)} />
         ) : draftTo ? (

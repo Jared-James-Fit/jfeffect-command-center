@@ -2,13 +2,14 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { assertWorkChat, linkedStaffFor } from "./linked-inbox.server";
+import type { MessageAttachment } from "./messages";
 
 export type LinkedWorkChat = {
   client_id: string; name: string; last_at: string | null; preview: string; unread: boolean;
 };
 export type LinkedMessage = {
   id: string; body: string; sender_role: string; created_at: string;
-  is_internal_note: boolean; attachments: number; read_by_client_at: string | null;
+  is_internal_note: boolean; attachments: number; attachmentDetails: MessageAttachment[]; read_by_client_at: string | null;
 };
 
 async function admin() {
@@ -37,21 +38,28 @@ export const listLinkedWorkChats = createServerFn({ method: "GET" })
     const readBy = new Map((reads ?? []).map((r: any) => [r.client_id, r]));
     const deleting = new Set((dels ?? []).map((d: any) => d.client_id));
     const out: LinkedWorkChat[] = [];
-    for (const s of states ?? []) {
+    const eligibleStates = (states ?? []).filter((s: any) => {
       const c: any = byId.get(s.client_id);
-      if (!c || c.archived || deleting.has(c.id) || deletingUsers.has(c.user_id) || c.user_id === staff || c.user_id === (context as any).userId) continue;
-      const { data: last } = await db.from("messages").select("body, sender_role, created_at, attachments")
+      return c && !c.archived && !deleting.has(c.id) && !deletingUsers.has(c.user_id) && c.user_id !== staff && c.user_id !== (context as any).userId;
+    });
+    // Bounded parallel reads avoid a slow serial request for every client.
+    for (let i = 0; i < eligibleStates.length; i += 12) {
+      const batch = await Promise.all(eligibleStates.slice(i, i + 12).map(async (s: any): Promise<LinkedWorkChat | null> => {
+      const c: any = byId.get(s.client_id);
+      const { data: last, error: lastError } = await db.from("messages").select("body, sender_role, created_at, attachments")
         .eq("client_id", c.id).in("delivery_status", ["sent", "sending"]).eq("is_internal_note", false).is("deleted_at", null)
         .order("created_at", { ascending: false }).limit(1).maybeSingle();
-      if (!last) continue;
+      if (lastError) throw new Error("Could not load conversation preview");
+      if (!last) return null;
       const r: any = readBy.get(c.id);
       const unread = !!r?.manual_unread || (last.sender_role === "client" && (!r?.last_read_at || r.last_read_at < last.created_at));
       const preview = last.body?.trim() || (Array.isArray(last.attachments) && last.attachments.length ? "Attachment" : "");
-      out.push({
+      return {
         client_id: c.id, name: c.full_name || [c.first_name, c.last_name].filter(Boolean).join(" ") || "Client",
         last_at: last.created_at, preview: `${last.sender_role === "client" ? "" : "You: "}${preview}`, unread,
-      });
-      if (out.length >= 60) break;
+      };
+      }));
+      out.push(...batch.filter((chat): chat is LinkedWorkChat => chat !== null));
     }
     return out;
   });
@@ -70,11 +78,33 @@ export const readLinkedWorkChat = createServerFn({ method: "GET" })
     if (data.before) q = q.lt("created_at", data.before);
     const { data: rows, error } = await q;
     if (error) throw new Error("Could not load messages");
+    // Only sign files belonging to this already-authorized coaching conversation.
+    // Never accept a storage path directly from the caller or sign another chat’s files.
+    const paths = new Set<string>();
+    const inChat = (path: unknown): path is string => typeof path === "string" && path.startsWith(`${c.id}/`) && !/[\\%]/.test(path) && !path.split("/").some((part) => part === ".." || part === ".");
+    for (const row of rows ?? []) {
+      for (const a of Array.isArray(row.attachments) ? row.attachments : []) {
+        if (inChat(a?.storage_path)) paths.add(a.storage_path);
+        if (inChat(a?.thumbnail_storage_path)) paths.add(a.thumbnail_storage_path);
+      }
+    }
+    const signed = new Map<string, string>();
+    if (paths.size) {
+      const { data: urls } = await db.storage.from("message-attachments").createSignedUrls([...paths], 900);
+      for (const item of urls ?? []) if (item.path && item.signedUrl) signed.set(item.path, item.signedUrl);
+    }
+    const safeUrl = (value: unknown) => typeof value === "string" && /^https:\/\//i.test(value) ? value : "";
     return {
       name: who?.full_name ?? "Client",
       messages: (rows ?? []).reverse().map((m: any) => ({
         id: m.id, body: m.body ?? "", sender_role: m.sender_role, created_at: m.created_at,
         is_internal_note: !!m.is_internal_note, attachments: Array.isArray(m.attachments) ? m.attachments.length : 0,
+        attachmentDetails: (Array.isArray(m.attachments) ? m.attachments : []).filter((a: any) => a && typeof a === "object").map((a: any) => ({
+          ...a,
+          url: a.storage_path ? (signed.get(a.storage_path) ?? "") : safeUrl(a.url),
+          storage_path: undefined,
+          thumbnail_storage_path: undefined,
+        })),
         read_by_client_at: m.read_by_client_at,
       })),
     };

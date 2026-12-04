@@ -9,7 +9,7 @@ import { ChevronRight, Utensils } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { CLIENT_PLAN_URL, kcalChange, type PlanMessageAttachment } from "@/lib/nutrition-targets/plan-message";
 
-export function NutritionPlanChatCard({ att, staff, clientId }: { att: PlanMessageAttachment; staff: boolean; clientId: string }) {
+export function NutritionPlanChatCard({ att, staff, clientId, snapshotOnly = false }: { att: PlanMessageAttachment; staff: boolean; clientId: string; snapshotOnly?: boolean }) {
   const days = Array.isArray(att.days) ? att.days : [];
   const link = staff
     ? { to: "/admin/clients/$id" as const, params: { id: clientId }, search: { tab: "nutrition" } }
@@ -52,13 +52,13 @@ export function NutritionPlanChatCard({ att, staff, clientId }: { att: PlanMessa
           })}
         </ul>
       )}
-      <Link
+      {!snapshotOnly && <Link
         {...(link as any)}
         className="flex items-center justify-between border-t border-border px-3.5 py-2.5 text-sm font-bold text-primary hover:bg-secondary/40"
       >
         {staff ? "Open their plan" : "Open my plan"}
         <ChevronRight className="h-4 w-4" />
-      </Link>
+      </Link>}
     </div>
   );
 }
