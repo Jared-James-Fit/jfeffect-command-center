@@ -230,9 +230,10 @@ export const gameplanActionFn = createServerFn({ method: "POST" })
     z
       .object({
         competitionId: uuid,
-        action: z.enum(["save_generated", "save_draft", "approve", "restore", "accept_suggestion", "decline_suggestion", "approve_draft"]),
+        action: z.enum(["save_generated", "save_draft", "approve", "restore", "accept_suggestion", "decline_suggestion", "approve_draft", "undo", "redo", "copy_strategy"]),
         plan: anyObj.optional(),
         versionId: uuid.optional(),
+        fromCompetitionId: uuid.optional(),
         expectedVersionId: uuid.nullable().optional(),
         summary: z.string().max(600).nullable().optional(),
         note: z.string().max(600).nullable().optional(),
@@ -244,7 +245,8 @@ export const gameplanActionFn = createServerFn({ method: "POST" })
     const P = await import("./prep.server");
     const { readGameplan, checkGameplan, diffGameplans } = await import("./gameplan");
     const { readRules } = await import("./rules");
-    const { data: full } = await sb.from("competitions").select("id, client_id, rules, federation").eq("id", comp.id).single();
+    const { data: full } = await sb.from("competitions").select("id, client_id, rules, federation, status").eq("id", comp.id).single();
+    if (full?.status !== "upcoming") throw new Error("Reopen this competition to change its gameplan.");
     const rules = readRules(full.rules, full.federation);
     const { logEvent } = await import("./release.server");
     const { notifyAppEvent } = await import("@/lib/push/app-events.server");
@@ -271,6 +273,24 @@ export const gameplanActionFn = createServerFn({ method: "POST" })
       }
     };
 
+    if (data.action === "copy_strategy") {
+      if (!data.fromCompetitionId || data.fromCompetitionId === comp.id) throw new Error("Choose a previous competition.");
+      const { data: priorMeet } = await sb.from("competitions").select("name")
+        .eq("id", data.fromCompetitionId).eq("client_id", comp.client_id).in("status", ["completed", "archived"]).maybeSingle();
+      if (!priorMeet) throw new Error("Previous competition not found for this athlete.");
+      const [{ data: prior }, { data: working }] = await Promise.all([
+        sb.from("competition_gameplans").select("plan").eq("competition_id", data.fromCompetitionId).eq("status", "approved").maybeSingle(),
+        sb.from("competition_gameplans").select("id,plan,status").eq("competition_id", comp.id).in("status", ["draft", "approved"]),
+      ]);
+      if (!prior) throw new Error("There is no approved strategy for that competition.");
+      const base = working?.find((row: any) => row.status === "draft") ?? working?.find((row: any) => row.status === "approved");
+      const next = { ...readGameplan(base?.plan), attempts: readGameplan(prior.plan).attempts };
+      const saved = await P.insertVersion(sb, full, next, { source: "coach", status: "draft", actorUserId: context.userId,
+        expectedVersionId: data.expectedVersionId, basedOn: base?.id ?? null, summary: `Attempt strategy copied from ${priorMeet.name}` });
+      await logEvent(sb, { competitionId: comp.id, clientId: comp.client_id, actorId: context.userId,
+        actor: "coach", action: "gameplan_strategy_copied", detail: { fromCompetitionId: data.fromCompetitionId, version: saved.version } });
+      return { id: saved.id, version: saved.version };
+    }
     if (data.action === "save_generated" || data.action === "save_draft" || data.action === "approve") {
       if (!data.plan) throw new Error("No plan");
       const plan = readGameplan(data.plan);
@@ -299,11 +319,15 @@ export const gameplanActionFn = createServerFn({ method: "POST" })
       await notifyAppEvent(sb, "gameplan_approved", { clientId: comp.client_id, sourceId: nv.id, actorUserId: context.userId });
       return { version: nv.version, id: nv.id, pdfError: await fileApproved(nv.id) };
     }
-    if (data.action === "restore") {
-      const v = await getV(data.versionId!);
-      const nv = await P.insertVersion(sb, full, readGameplan(v.plan), { source: "coach", status: "draft", actorUserId: context.userId, basedOn: v.id, expectedVersionId: data.expectedVersionId, summary: `Restored from version ${v.version}` });
-      await logEvent(sb, { competitionId: comp.id, clientId: comp.client_id, actorId: context.userId, actor: "coach", action: "gameplan_restored", detail: { from: v.version, version: nv.version } });
-      return { version: nv.version, id: nv.id };
+    if (data.action === "restore" || data.action === "undo" || data.action === "redo") {
+      const { data: nv, error } = await sb.rpc("competition_gameplan_history", {
+        _competition: comp.id, _expected: data.expectedVersionId ?? null, _actor: context.userId,
+        _action: data.action, _target: data.versionId ?? null,
+      });
+      if (error) throw new Error(error.message);
+      await logEvent(sb, { competitionId: comp.id, clientId: comp.client_id, actorId: context.userId, actor: "coach",
+        action: `gameplan_${data.action}`, detail: { sourceVersionId: data.versionId ?? nv.based_on, version: nv.version } });
+      return { version: nv.version, id: nv.id, pdfError: nv.status === "approved" ? await fileApproved(nv.id) : false };
     }
     // the athlete's suggestion
     const v = await getV(data.versionId!);
@@ -630,13 +654,13 @@ export const getMyMeetFn = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => z.object({ competitionId: uuid, clientId: uuid.nullable().optional(), readOnly: z.boolean().optional() }).parse(d))
   .handler(async ({ data, context }) => {
     const sb = await admin();
-    const { data: comp } = await sb.from("competitions").select("id, client_id").eq("id", data.competitionId).maybeSingle();
+    const { data: comp } = await sb.from("competitions").select("id, client_id, status").eq("id", data.competitionId).maybeSingle();
     if (!comp) throw new Error("Competition not found");
     const { data: own } = await context.supabase.from("clients").select("id").eq("user_id", context.userId).limit(5);
     const self = (own ?? []).some((c: any) => c.id === comp.client_id);
     if (!self) await reach(context, comp.client_id);
     const P = await import("./prep.server");
-    const prep = await P.loadPrep(sb, comp.id, { coach: false, readOnly: data.readOnly || !self });
+    const prep = await P.loadPrep(sb, comp.id, { coach: false, readOnly: data.readOnly || !self || comp.status !== "upcoming" });
     const { data: me } = await sb.from("clients").select("user_id, phone, emergency_contact_name, emergency_contact_phone, preferred_weight_unit, intake_lift_unit").eq("id", comp.client_id).maybeSingle();
     const { prefillMeetInfo, toKg } = await import("./athlete-info");
     let info = prep.info;
@@ -688,7 +712,7 @@ export const getMyMeetFn = createServerFn({ method: "POST" })
       terms,
       approvedPdfId: prep.approvedPdfId,
       plan: prep.plans.approved
-        ? { id: prep.plans.approved.id, version: prep.plans.approved.version, approvedAt: prep.plans.approved.approved_at, confirmedAt: prep.plans.approved.athlete_confirmed_at, doc: prep.plans.approved.plan }
+        ? { id: prep.plans.approved.id, version: prep.plans.approved.version, approvedAt: prep.plans.approved.approved_at, confirmedAt: prep.plans.approved.athlete_confirmed_at, doc: { ...prep.plans.approved.plan, why: [] } }
         : null,
       mySuggestion: prep.plans.suggestion ? { id: prep.plans.suggestion.id, version: prep.plans.suggestion.version, created_at: prep.plans.suggestion.created_at, changes: prep.plans.suggestion.changes } : null,
       timeline: prep.timeline,

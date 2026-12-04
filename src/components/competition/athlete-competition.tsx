@@ -9,8 +9,8 @@
  * signal. A coach previewing them sees the page but never opens or
  * acknowledges anything for them.
  */
-import { useEffect, useMemo } from "react";
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { Check, Trophy } from "lucide-react";
@@ -25,6 +25,7 @@ import { AttemptsView, GameDayView, WarmupsView } from "./plan-views";
 import { AthleteMeet } from "./prep/athlete-meet";
 import { myMeetKey } from "./prep/meet-day-now";
 import { getMyMeetFn } from "@/lib/competition/handling.functions";
+import { AthleteCompetitionForms } from "./athlete-competition-forms";
 import { cn } from "@/lib/utils";
 
 const fmt = (iso: string | null | undefined) =>
@@ -76,20 +77,19 @@ export function AthleteCompetition({
   const upcoming = comps
     .filter((c) => c.status === "upcoming")
     .sort((a, b) => String(a.meet_date).localeCompare(String(b.meet_date)));
-  const past = comps.filter((c) => c.status !== "upcoming");
-  const ordered = [...upcoming, ...past];
-  // the meet preparation for each upcoming meet (the same reads AthleteMeet makes, shared by key):
-  // once a gameplan is approved, its numbers are the ones shown, never a second set
-  const meets = useQueries({
-    queries: upcoming.map((c) => ({
-      queryKey: myMeetKey(c.id, clientId),
-      queryFn: () => readMeet({ data: { competitionId: c.id, clientId } }),
-      staleTime: 60_000,
-    })),
+  const past = comps.filter(c => c.status !== "upcoming");
+  const current = upcoming.find(c => c.is_primary) ?? upcoming[0];
+  const [selectedMeet, setSelectedMeet] = useState<string | null>(null);
+  const all = [...upcoming, ...past];
+  const selected = all.find(c => c.id === (selectedMeet ?? focusMeet))
+    ?? (focusUpdate ? all.find(c => c.updates.some((u: any) => u.id === focusUpdate)) : null) ?? current ?? past[0];
+  const ordered = selected ? [selected] : [];
+  const meet = useQuery({
+    queryKey: myMeetKey(selected?.id ?? "", clientId),
+    queryFn: () => readMeet({ data: { competitionId: selected.id, clientId, readOnly: selected.status !== "upcoming" } }),
+    enabled: !!selected, staleTime: 60_000,
   });
-  const approvedFor = new Set(
-    upcoming.filter((_c, i) => !!(meets[i]?.data as any)?.plan).map((c) => c.id),
-  );
+  const approvedFor = !!meet.data?.plan;
 
   // opening the page with an update on screen counts as opening it (never in a preview)
   const toOpen = useMemo(() => {
@@ -128,6 +128,15 @@ export function AthleteCompetition({
 
   return (
     <div className="space-y-6" data-athlete-competition>
+      {all.length > 1 ? <label className="block text-sm">
+        <span className="sr-only">Competition history</span>
+        <select className="min-h-10 w-full rounded-lg border bg-background px-3 sm:w-auto"
+          value={selected.id} onChange={event => setSelectedMeet(event.target.value)}>
+          {current ? <optgroup label="Current competition"><option value={current.id}>{current.name}</option></optgroup> : null}
+          {upcoming.some(c => c.id !== current?.id) ? <optgroup label="Upcoming">{upcoming.filter(c => c.id !== current?.id).map(c => <option key={c.id} value={c.id}>{c.name} · {c.meet_date}</option>)}</optgroup> : null}
+          {past.length ? <optgroup label="Previous competitions">{past.map(c => <option key={c.id} value={c.id}>{c.name} · {c.meet_date}</option>)}</optgroup> : null}
+        </select>
+      </label> : null}
       {ordered.map((c) => {
         const days = daysBetween(today, String(c.meet_date));
         const plan = c.updates.find((u: any) => u.id === c.currentPlanId) ?? null;
@@ -142,7 +151,7 @@ export function AthleteCompetition({
           <section key={c.id} className="space-y-3">
             <div className="rounded-2xl border border-border bg-card p-4">
               <p className="text-[12px] text-muted-foreground">
-                {c.status === "upcoming" ? countdownWords(days) : "Completed"}
+                {c.status === "upcoming" ? countdownWords(days) : c.status === "archived" ? "Archived" : "Completed"}
               </p>
               <h2 className="text-[20px] font-semibold leading-tight">{c.name}</h2>
               <p className="mt-0.5 text-[14px] text-muted-foreground">
@@ -173,14 +182,13 @@ export function AthleteCompetition({
               ) : null}
             </div>
 
-            {c.status === "upcoming" ? (
+            <AthleteCompetitionForms competitionId={c.id} historical={c.status !== "upcoming"} />
               <AthleteMeet
                 competitionId={c.id}
                 clientId={clientId}
                 previewing={previewing}
                 startOnboarding={!!onboard && focusMeet === c.id}
               />
-            ) : null}
 
             {plan ? (
               <div
@@ -222,7 +230,7 @@ export function AthleteCompetition({
                     ))}
                   </ul>
                 ) : null}
-                {plan.athlete?.plan && !approvedFor.has(c.id) ? (
+                {plan.athlete?.plan && !approvedFor ? (
                   <>
                     <div>
                       <h4 className="mb-2 text-[15px] font-semibold">Attempts</h4>

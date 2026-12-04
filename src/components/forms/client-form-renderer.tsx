@@ -1,3 +1,6 @@
+import { ATTEMPT_CONFIRMATION_FORM } from "@/lib/competition/attempt-confirmation";
+import { competitionFormSnapshotFn } from "@/lib/competition/workspace-forms.functions";
+import { AttemptConfirmation, invalidateCompetitionForms } from "./attempt-confirmation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { groupLiftQuestions, liftQuestionMeta, liftRequestHint, liftRequestInstructions, finalPrepView, visibleFinalPrepItems } from "@/lib/lift-request-template";
 import { ExistingLiftPicker } from "./existing-lift-picker";
@@ -93,7 +96,36 @@ function isUnitValue(v: unknown): v is UnitValue {
 }
 const todayLocal = () => new Date().toLocaleDateString("en-CA");
 
-export function ClientFormRenderer({ formId, competitionId, clientId, embedded = false, onClose }: ClientFormRendererProps) {
+export function ClientFormRenderer(props: ClientFormRendererProps) {
+  const portalUserId = usePortalUserId();
+  const { client: previewClient } = useClientImpersonation();
+  const targetClientId = props.clientId ?? previewClient?.id;
+  const resolveScope = props.competitionId === undefined && !!portalUserId;
+  const scope = useQuery({
+    queryKey: ["form-default-competition", props.formId, portalUserId, targetClientId],
+    enabled: resolveScope,
+    queryFn: async () => {
+      const db = supabase as any;
+      const clientRead = db.from("clients").select("id").eq("user_id", portalUserId).eq("archived", false);
+      const { data: client, error } = await (targetClientId ? clientRead.eq("id", targetClientId) : clientRead).maybeSingle();
+      if (error) throw error;
+      if (!client) return null;
+      const { data, error: assignmentError } = await db.from("nf_assignments").select("settings")
+        .eq("client_id", client.id).eq("form_id", props.formId).maybeSingle();
+      if (assignmentError) throw assignmentError;
+      return typeof data?.settings?.competition_id === "string" ? data.settings.competition_id as string : null;
+    },
+  });
+  if (resolveScope && scope.isPending) return <p className="p-4 text-sm text-muted-foreground">Loading form…</p>;
+  if (scope.isError) return <p className="p-4 text-sm">Couldn’t load this form. <button className="underline" onClick={() => void scope.refetch()}>Try again</button></p>;
+  const competitionId = props.competitionId === undefined ? scope.data ?? undefined : props.competitionId;
+  if (props.formId === ATTEMPT_CONFIRMATION_FORM) return competitionId
+    ? <AttemptConfirmation competitionId={competitionId} />
+    : <p className="p-4 text-sm">Open Final Attempt Confirmation from your competition or your coach’s message.</p>;
+  return <NativeClientForm {...props} competitionId={competitionId} />;
+}
+
+function NativeClientForm({ formId, competitionId, clientId, embedded = false, onClose }: ClientFormRendererProps) {
   const portalUserId = usePortalUserId();
   const {loading:authLoading}=useAuth();
   const {client:povClient,isImpersonating}=useClientImpersonation();
@@ -129,14 +161,22 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
     refetchOnMount: "always", retry: 1,
   });
   const { data: accessibleForms = [], isSuccess: formsFetched } = formsQuery;
-  const form = useMemo<NfForm | undefined>(() => accessibleForms.find((item) => item.id === formId), [accessibleForms, formId]);
+  const readSnapshot = useServerFn(competitionFormSnapshotFn);
+  const scope = useQuery({
+    queryKey: ["competition-form-snapshot", competitionId, formId],
+    enabled: !!competitionId && !!client?.id,
+    queryFn: () => readSnapshot({ data: { competitionId: competitionId!, formId } }),
+  });
+  const live = useMemo<NfForm | undefined>(() => accessibleForms.find((item) => item.id === formId), [accessibleForms, formId]);
+  const form = scope.data?.form ? { ...live, ...scope.data.form, id: formId, recurrence: "none" } as NfForm
+    : competitionId ? undefined : live;
 
   const questionsQuery = useQuery({
     queryKey: ["nf-questions", formId],
     queryFn: () => listQuestions(formId),
-    enabled: !!form && form.kind !== "external", retry: 1,
+    enabled: !!form && form.kind !== "external" && !scope.data?.questions, retry: 1,
   });
-  const allQuestions = questionsQuery.data ?? NO_QUESTIONS;
+  const allQuestions = scope.data?.questions ?? questionsQuery.data ?? NO_QUESTIONS;
   // A send can ask only some of a form's questions (a coaching session's pre-call
   // questions: the assignment's settings.ask_keys, coaching-sessions/questionnaire.ts).
   const keyed = useMemo(() => allQuestions.some((q) => typeof (q.validation as any)?.session_key === "string"), [allQuestions]);
@@ -183,7 +223,7 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
   const submissionQuery = useQuery({
     queryKey: ["nf-current-submission",formId,client?.id,competitionId===undefined?"default":competitionId,previewOnly?"preview":"edit"],
     enabled: !!form && !!client?.id,
-    queryFn: () => getOrCreateCurrentSubmission(form!, client!.id, previewOnly, competitionId),
+    queryFn: () => getOrCreateCurrentSubmission(form!, client!.id, previewOnly || !!scope.data?.readOnly, competitionId),
     retry: false, refetchOnMount: "always",
   });
   const submission = submissionQuery.data;
@@ -251,8 +291,8 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
   }, [answersRaw]);
 
   // A form the coach lets them keep updating (a meet checklist) stays open after it's sent.
-  const updating = !previewOnly && !!submission && submission.status !== "in_progress" && !!form?.allow_updates;
-  const readOnly = previewOnly || (!!submission && submission.status !== "in_progress" && !form?.allow_updates);
+  const updating = !previewOnly && !scope.data?.readOnly && !!submission && submission.status !== "in_progress" && !!form?.allow_updates;
+  const readOnly = previewOnly || !!scope.data?.readOnly || (!!submission && submission.status !== "in_progress" && !form?.allow_updates);
 
   // Typed answers save a beat after the last key (and when the box is left),
   // and each question's writes go one at a time, so an older keystroke can
@@ -385,7 +425,7 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
   const seeded = useRef(new Set<string>());
   const [carried, setCarried] = useState(false);
   useEffect(() => {
-    if (previewOnly || !submission || submission.status !== "in_progress" || !answersData) return;
+    if (readOnly || !submission || submission.status !== "in_progress" || !answersData) return;
     if (prefillQs.length && !prefillFetched) return;
     if (rememberQs.length && !lastFetched) return;
     let any = false;
@@ -403,7 +443,7 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
     if (any) setCarried(true);
     // saveAnswer is recreated each render; the inputs below decide when to seed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewOnly, submission, answersData, prefillProfile, prefillFetched, lastAnswers, lastFetched, questions, prefillQs, rememberQs, answersMap]);
+  }, [readOnly, submission, answersData, prefillProfile, prefillFetched, lastAnswers, lastFetched, questions, prefillQs, rememberQs, answersMap]);
 
   const [busyQ, setBusyQ] = useState<Record<string, "uploading" | "removing" | "replacing" | undefined>>({});
 
@@ -555,15 +595,16 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
     feedback("success");
     // tells the coach, and (a Nutrition Update Request) writes the AI targets + meal plan on the server
     fireAppEvent("form_submitted", submission.id);
+    if (competitionId || submission.competition_id) invalidateCompetitionForms(qc);
     qc.invalidateQueries({ queryKey: ["nf-current-submission", formId, client?.id] });
     qc.invalidateQueries({ queryKey: ["nf-submissions-for-client", client?.id] });
   }
 
-  const loadFailed = clientQuery.isError || formsQuery.isError || submissionQuery.isError ||
+  const loadFailed = clientQuery.isError || formsQuery.isError || scope.isError || submissionQuery.isError ||
     questionsQuery.isError || askQuery.isError || answersQuery.isError || filesQuery.isError;
   const noClient = !authLoading && (!portalUserId || (clientQuery.isSuccess && !client));
-  const loadingForm = !form || (!submission && !(previewOnly && submissionQuery.isSuccess)) ||
-    (form.kind !== "external" && !questionsQuery.isSuccess) || waitingOnAsk ||
+  const loadingForm = !form || (!submission && !((previewOnly || scope.data?.readOnly) && submissionQuery.isSuccess)) ||
+    (form.kind !== "external" && !scope.data?.questions && !questionsQuery.isSuccess) || waitingOnAsk ||
     (!!submission?.id && (!answersQuery.isSuccess || !filesQuery.isSuccess));
   const [slow, setSlow] = useState(false);
   useEffect(() => {
@@ -583,7 +624,7 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
             <p className="mt-1 text-muted-foreground">{noClient ? "This form is not linked to your current account." : "Something went wrong while loading the form. Please try again."}</p>
             <div className="mt-4 flex flex-wrap gap-2">
               {!noClient && <Button onClick={() => {
-                for (const query of [clientQuery, formsQuery, questionsQuery, askQuery, submissionQuery, answersQuery, filesQuery]) {
+                for (const query of [clientQuery, formsQuery, scope, questionsQuery, askQuery, submissionQuery, answersQuery, filesQuery]) {
                   if (query.isError) void query.refetch();
                 }
               }}>Try again</Button>}
@@ -594,7 +635,7 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
       </>
     );
   }
-  if (client?.id && formsFetched && !formsQuery.isFetching && !form) {
+  if (client?.id && formsFetched && !formsQuery.isFetching && !scope.isFetching && !form) {
     return (
       <>
         {!embedded && (

@@ -123,7 +123,7 @@ export const getPlanEventsFn = createServerFn({ method: "POST" })
       .from("competitions")
       .select("id,name,meet_date,status,is_primary")
       .eq("client_id", data.clientId)
-      .in("status", ["upcoming", "completed"])
+      .in("status", ["upcoming", "completed", "archived"])
       .or("internal_test.eq.false,name.not.ilike.Validation rehearsal:*")
       .order("meet_date", { ascending: false });
     if (error) throw new Error(error.message);

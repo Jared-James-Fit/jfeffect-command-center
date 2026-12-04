@@ -142,7 +142,9 @@ export const APP_EVENTS: Record<AppEvent, EventSpec> = {
     to: "staff", category: "check_ins",
     title: (n) => `Form from ${n}`,
     body: () => "Submitted a form. Tap to view.",
-    url: (id) => `/admin/clients/${id}?tab=documents`, rateMinutes: 60,
+    url: (id, _source, competitionId) => competitionId
+      ? `/admin/clients/${id}?tab=competition&section=forms&competition=${encodeURIComponent(competitionId)}`
+      : `/admin/clients/${id}?tab=documents`, rateMinutes: 60,
   },
   // A new coaching application, once its AI read and text are written
   // (coaching-leads.server.ts). Opens the lead with the text to copy.

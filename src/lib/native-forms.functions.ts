@@ -1,3 +1,4 @@
+import { ATTEMPT_CONFIRMATION_FORM } from "@/lib/competition/attempt-confirmation";
 import { isCompetitionForm } from "@/lib/competition/final-meet-prep";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
@@ -297,6 +298,7 @@ const SendSchema = z.object({
   formId: z.string().uuid(),
   clientIds: z.array(z.string().uuid()).min(1).max(1000),
   competitionId: z.string().uuid().nullable().optional(),
+  competitionChatNote: z.string().trim().max(1200).optional(),
   /** The meet a checklist is for (picked when sending). */
   meet: z
     .object({
@@ -338,21 +340,14 @@ export const sendNativeFormFn = createServerFn({ method: "POST" })
     if (!form || form.archived) throw new Error("That form isn't in your library.");
     const admin = supabaseAdmin as any;
     const prepForm = isCompetitionForm(form.settings);
-    if (form.settings?.final_meet_prep === true && !data.competitionId) throw new Error("Choose a competition for this form.");
+    if ((form.settings?.final_meet_prep === true || form.id === ATTEMPT_CONFIRMATION_FORM) && !data.competitionId) throw new Error("Choose a competition for this form.");
     let competition: any = null;
     if (data.competitionId) {
-      if (!prepForm || clientIds.length !== 1) throw new Error("Choose one athlete for this competition.");
       const {data: row, error} = await admin.from("competitions").select("id,client_id,name,meet_date,weight_class,federation,sport,location,session_label").eq("id",data.competitionId).eq("client_id",clientIds[0]).maybeSingle();
       if (error || !row) throw new Error("Competition not found for this athlete.");
       const { verifiedMeet } = await import("@/lib/competition/verified-meet");
       competition = verifiedMeet(row);
     }
-    // A draft is switched on when it's sent: a client can't open an inactive form.
-    if (!form.active) {
-      const { error } = await admin.from("nf_forms").update({ active: true }).eq("id", form.id);
-      if (error) throw new Error(error.message);
-    }
-
     const now = new Date().toISOString();
     let cleanSportNeeded = false;
     if (competition?.sport === "powerlifting" && form.settings?.final_meet_prep === true) {
@@ -363,6 +358,30 @@ export const sendNativeFormFn = createServerFn({ method: "POST" })
       }
     }
     const meet = competition ? {name:competition.name,date:competition.meet_date,weight_class:competition.weight_class ?? null, clean_sport_needed: cleanSportNeeded} : data.meet && (data.meet.name || data.meet.date) ? { name: data.meet.name ?? null, date: data.meet.date ?? null, weight_class: data.meet.weight_class ?? null } : null;
+    if (competition) {
+      const { captureAttemptStrategy } = await import("@/lib/competition/workspace-forms.server");
+      const strategy = form.id === ATTEMPT_CONFIRMATION_FORM ? await captureAttemptStrategy(admin, competition.id) : null;
+      const { data: delivery, error } = await admin.rpc("competition_send_native_form", {
+        _competition: competition.id, _client: clientIds[0], _form: form.id, _actor: context.userId,
+        _meet: meet, _reminders: data.reminders ?? null, _strategy: strategy, _chat_note: data.competitionChatNote ?? null,
+      }).single();
+      if (error) throw new Error(error.message);
+      if (delivery.message_id) {
+        const { data: posted } = await admin.from("messages")
+          .select("id,client_id,sender_id,sender_role,body,attachments,is_internal_note").eq("id", delivery.message_id).maybeSingle();
+        if (posted) {
+          const { pushNewMessage } = await import("@/lib/push/message-push.server");
+          await pushNewMessage(admin, posted).catch(() => undefined);
+        }
+      }
+      return { ok: true, count: delivery.sent ? 1 : 0, freshCopies: delivery.sent ? 1 : 0, title: form.title as string };
+    }
+    // A draft is switched on when it's sent: a client can't open an inactive form.
+    if (!form.active) {
+      const { error } = await admin.from("nf_forms").update({ active: true }).eq("id", form.id);
+      if (error) throw new Error(error.message);
+    }
+
     const [{ data: existing }, { data: lastSubs }, { data: qs }] = await Promise.all([
       admin.from("nf_assignments").select("client_id, settings").eq("form_id", form.id).in("client_id", clientIds),
       form.allow_updates
@@ -383,10 +402,10 @@ export const sendNativeFormFn = createServerFn({ method: "POST" })
         const history: Record<string,unknown> = {...((settings.prep_competitions ?? {}) as Record<string,unknown>)};
         const previous = typeof settings.competition_id === "string" ? settings.competition_id : "general";
         if (settingsBy.has(clientId) && !(previous in history)) history[previous] = settings.meet ?? null;
-        history[competition?.id ?? "general"] = meet;
+        history.general = meet;
         settings.prep_competitions = history;
-        if (competition) settings.competition_id = competition.id;
-        else { delete settings.competition_id; delete settings.meet; }
+        delete settings.competition_id;
+        delete settings.meet;
       }
       if (meet) settings.meet = meet;
       if (typeof data.reminders === "boolean") settings.reminders = data.reminders;

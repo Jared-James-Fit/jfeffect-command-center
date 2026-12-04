@@ -107,7 +107,7 @@ export const firstOf = (c: any) =>
 const COMP_COLS =
   "id, client_id, prep_id, name, meet_date, meet_end_date, federation, division, weight_class, location, level, objective, status, registration, lifting_start, weigh_in_at, flight, weigh_in_kg, rules, sport, timezone, session_label, equipment_event, flights_in_session, lifters_per_flight, platforms, lot_number, schedule, checklist, athlete_info, athlete_info_at, athlete_info_changes, prep_reminders, internal_test, results, target_total_kg";
 export const PLAN_COLS =
-  "id, competition_id, client_id, version, source, status, based_on, plan, summary, created_by, created_at, approved_at, approved_by, athlete_confirmed_at, decided_at, decision_note";
+  "id, competition_id, client_id, version, source, status, based_on, plan, summary, created_by, created_at, approved_at, approved_by, athlete_confirmed_at, decided_at, decision_note, history_cursor";
 
 export type PrepRead = Awaited<ReturnType<typeof loadPrep>>;
 
@@ -322,6 +322,8 @@ export async function loadPrep(
         id: r.id,
         version: r.version,
         source: r.source,
+        based_on: r.based_on,
+        history_cursor: r.history_cursor,
         status: r.status,
         summary: r.summary,
         created_at: r.created_at,

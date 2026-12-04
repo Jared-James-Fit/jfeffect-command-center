@@ -1,3 +1,5 @@
+import { ATTEMPT_CONFIRMATION_FORM } from "@/lib/competition/attempt-confirmation";
+import { invalidateCompetitionForms } from "./attempt-confirmation";
 import { isCompetitionForm } from "@/lib/competition/final-meet-prep";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -57,14 +59,22 @@ export function FormPickerSheet({
   onOpenChange,
   clientIds,
   clientName,
+  fixedCompetition,
+  excludedForms,
+  initialFormId,
   onAttach,
+  onCompetitionSent,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   clientIds: string[];
   /** The client's first name (one client), for "Copy for Marc". */
   clientName?: string | null;
-  onAttach: (att: ChatSendAttachment, body: string) => void | Promise<void>;
+  fixedCompetition?: { id: string; name: string; meet_date: string };
+  excludedForms?: string[];
+  initialFormId?: string;
+  onCompetitionSent?: () => void;
+  onAttach?: (att: ChatSendAttachment, body: string) => void | Promise<void>;
 }) {
   const { user } = useAuth();
   const qc = useQueryClient();
@@ -79,7 +89,7 @@ export function FormPickerSheet({
 
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<PickerTab | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialFormId ?? null);
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
   const sendLock=useRef(false);
@@ -95,16 +105,19 @@ export function FormPickerSheet({
 
   const recentIds = useMemo(() => new Set(recent.map((r) => r.form_id)), [recent]);
   const suggestedIds = suggestions.map((s) => s.formId);
-  const shownTab: PickerTab = tab ?? startTab({ suggested: suggestedIds.length, favorites: favorites.size, recent: recentIds.size });
+  const shownTab: PickerTab = tab ?? (fixedCompetition ? "all" : startTab({ suggested: suggestedIds.length, favorites: favorites.size, recent: recentIds.size }));
   const list = useMemo(
-    () => pickerList(forms, { tab: shownTab, query, favorites, recent, suggested: suggestions.map((s) => s.formId) }),
-    [forms, shownTab, query, favorites, recent, suggestions],
+    () => pickerList(fixedCompetition ? forms.filter(form => form.kind === "native" &&
+      form.recurrence === "none" && form.visibility === "selected" && !excludedForms?.includes(form.id)) : forms, { tab: shownTab, query, favorites, recent, suggested: suggestions.map((s) => s.formId) }),
+    [forms, shownTab, query, favorites, recent, suggestions, fixedCompetition, excludedForms],
   );
   const categories = useMemo(() => libraryCategories(forms), [forms]);
   const selected = forms.find((f) => f.id === selectedId) ?? (createdLift?.id===selectedId?createdLift:null);
   const isMeet = selected?.form_type === MEET_CHECKLIST_FORM_TYPE;
-  const prepForm = isCompetitionForm(selected?.settings);
-  const {data:competitions=[],isLoading:loadingCompetitions}=usePrepCompetitions(single,open&&prepForm);
+  const confirmation = selected?.id === ATTEMPT_CONFIRMATION_FORM;
+  const prepForm = isCompetitionForm(selected?.settings) || isMeet;
+  const selectedCompetitionId = fixedCompetition?.id || competitionId;
+  const {data:competitions=[],isLoading:loadingCompetitions}=usePrepCompetitions(single,open && !!selected && selected.kind === "native" && selected.recurrence === "none" && !fixedCompetition);
   useEffect(()=>{setCompetitionId("");},[selectedId,single,open]);
   const { data: meets = [] } = useUpcomingMeets(single, open && isMeet);
 
@@ -113,14 +126,14 @@ export function FormPickerSheet({
     if (!open) {
       setQuery("");
       setTab(null);
-      setSelectedId(null);
+      setSelectedId(initialFormId ?? null);
       setCreatedLift(null);
       setSendError(null);
       setNote("");
       setMeetPick(null);
       setReminders(true);
     }
-  }, [open]);
+  }, [open, initialFormId]);
   useEffect(() => {
     if (isMeet && !meetPick && meets.length) setMeetPick(meets[0]);
   }, [isMeet, meets, meetPick]);
@@ -154,6 +167,7 @@ export function FormPickerSheet({
 
   async function handleSend() {
     if (!selected || sendLock.current) return;
+    if (confirmation && !selectedCompetitionId) { setSendError("Choose a competition for this form."); return; }
     sendLock.current=true;
     setSendError(null);
     setSending(true);
@@ -164,18 +178,26 @@ export function FormPickerSheet({
           clientIds,
           meet: isMeet && meetPick ? meetPick : null,
           reminders: isMeet ? reminders : undefined,
-          competitionId: prepForm && single && competitionId ? competitionId : undefined,
+          competitionId: single && selectedCompetitionId ? selectedCompetitionId : undefined,
+          competitionChatNote: fixedCompetition ? note.trim() : undefined,
         },
       });
-      const chosenMeet = competitions.find(c=>c.id===competitionId);
-      await onAttach(
+      const chosenMeet = fixedCompetition ?? competitions.find(c=>c.id===selectedCompetitionId);
+      if (selectedCompetitionId) invalidateCompetitionForms(qc);
+      if (selectedCompetitionId && !r.count) {
+        onOpenChange(false);
+        toast.info("This form is already assigned for this competition.");
+        return;
+      }
+      if (fixedCompetition) onCompetitionSent?.();
+      else await onAttach?.(
         {
           kind: "form_request",
           type: "link",
           // Through the portal page so a Fillout link gets the client's identity (buildFilloutUrl).
-          url: `/portal/check-ins/${selected.id}${prepForm ? `?competition=${encodeURIComponent(competitionId||"general")}` : ""}`,
+          url: `/portal/check-ins/${selected.id}${(prepForm || selectedCompetitionId) ? `?competition=${encodeURIComponent(selectedCompetitionId || "general")}` : ""}`,
           form_id: selected.id,
-          ...(prepForm ? {competition_id: competitionId||null, competition_name:chosenMeet?.name??null,competition_date:chosenMeet?.meet_date??null}:{}),
+          ...((prepForm || selectedCompetitionId) ? {competition_id: selectedCompetitionId || null, competition_name:chosenMeet?.name??null,competition_date:chosenMeet?.meet_date??null}:{}),
           assignment_client_ids: clientIds,
           request_title: selected.title,
           request_note: note.trim() || undefined,
@@ -315,8 +337,8 @@ export function FormPickerSheet({
 
           {selected && (
             <div className="space-y-3 border-t border-border bg-background px-4 pb-[max(env(safe-area-inset-bottom),0.75rem)] pt-3" data-form-picker-send>
-              {prepForm && single && <label className="block space-y-1 text-sm font-medium">Competition (optional)<select className="w-full min-h-11 rounded-lg border bg-background px-3 text-base" value={competitionId} onChange={e=>setCompetitionId(e.target.value)}><option value="">{loadingCompetitions?"Loading competitions…":"General coaching"}</option>{competitions.map(c=><option key={c.id} value={c.id}>{c.name}{c.meet_date?" · "+c.meet_date:""}</option>)}</select></label>}
-              {isMeet && single && (
+              {single && !fixedCompetition && selected.kind === "native" && selected.recurrence === "none" && selected.visibility === "selected" && <label className="block space-y-1 text-sm font-medium">Competition (optional)<select className="w-full min-h-11 rounded-lg border bg-background px-3 text-base" value={competitionId} onChange={e=>setCompetitionId(e.target.value)}><option value="">{loadingCompetitions?"Loading competitions…":"General coaching"}</option>{competitions.map(c=><option key={c.id} value={c.id}>{c.name}{c.meet_date?" · "+c.meet_date:""}</option>)}</select></label>}
+              {isMeet && single && !selectedCompetitionId && (
                 <div className="space-y-2">
                   <p className="text-[13px] font-semibold">Which meet is it for?</p>
                   <div className="flex flex-wrap gap-2">

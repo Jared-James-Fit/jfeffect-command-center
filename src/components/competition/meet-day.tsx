@@ -353,6 +353,7 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
     );
 
   const comp = data.competition;
+  const historical = comp.status !== "upcoming";
   const schedule = readSchedule(comp.schedule);
   const localNow = nowInZone(comp.timezone);
   const existingExecution = Boolean(schedule.progress?.length || merged.size);
@@ -494,14 +495,14 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
             who="coach"
             live={live}
             busy={busy}
-            onProgress={(anchor, at) => void changeExecution({ action: "progress", anchor, at }, at ? "Timing saved" : "Timing cleared")}
-            onTask={(key, done) => void changeExecution({ action: "task", key, done }, "Task updated")}
+            onProgress={historical ? undefined : (anchor, at) => void changeExecution({ action: "progress", anchor, at }, at ? "Timing saved" : "Timing cleared")}
+            onTask={historical ? undefined : (key, done) => void changeExecution({ action: "task", key, done }, "Task updated")}
             logged={[...merged.values()]
               .filter((e) => e.entrant === "us" && e.result)
               .map((e) => ({ lift: e.lift, attempt: e.attempt, kg: e.kg, result: e.result }))}
           />
           <div className="flex flex-wrap items-center justify-between gap-2">
-            {live ? <span className="text-sm font-medium">Live execution</span> : (
+            {historical ? <span className="text-sm text-muted-foreground">Historical meet · Read-only</span> : live ? <span className="text-sm font-medium">Live execution</span> : (
               <Button size="sm" disabled={busy || !online} onClick={start}>Start live Meet Day</Button>
             )}
             <Button size="sm" variant="outline" disabled={busy || !online} onClick={() => { void q.refetch(); void qc.invalidateQueries({ queryKey: ["my-meet", competitionId] }); }}>Refresh</Button>
@@ -512,7 +513,7 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
               {history.map(event => (
                 <li key={event.id} className="flex flex-wrap items-center justify-between gap-2 py-1">
                   <span>{new Date(event.at).toLocaleString()} · {event.operation} {event.lift ?? event.anchor?.replaceAll("_", " ") ?? event.task?.replaceAll("_", " ")} {event.attempt}</span>
-                  <Button size="sm" variant="ghost" disabled={!online || busy || !!pendingCount} onClick={() => {
+                  <Button size="sm" variant="ghost" disabled={historical || !online || busy || !!pendingCount} onClick={() => {
                     if (window.confirm("Restore the execution state from before this action? Later entries will be preserved in history.")) {
                       void changeExecution({ action: "restore", stateId: event.id, expectedEvent: latest }, "Execution restored");
                     }
@@ -521,7 +522,7 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
               ))}
               {!history.length ? <li className="py-2 text-muted-foreground">{existingExecution ? "Earlier execution entries are on file. Reset saves a recovery snapshot first." : "No execution changes recorded yet."}</li> : null}
             </ul>
-            {live || existingExecution ? <Button size="sm" variant="outline" disabled={!online || busy || !!pendingCount} onClick={() => {
+            {live || existingExecution ? <Button size="sm" variant="outline" disabled={historical || !online || busy || !!pendingCount} onClick={() => {
               if (window.confirm("Reset saved Meet Day attempts, timing and tasks? This state can be restored from history.")) {
                 void changeExecution({ action: "reset", expectedEvent: latest }, "Meet Day reset");
               }
@@ -582,7 +583,7 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
               </div>
             )}
             {conflict ? <p className="mt-2 text-xs text-warning" role="status">A saved attempt follows a gap or conflicts with a corrected weight. Review the affected rows. Later results are still saved.</p> : null}
-            {live ? <div className="mt-3 space-y-2">
+            {(live || historical) ? <div className="mt-3 space-y-2">
               {[1, 2, 3].map(n => {
                 const entry = merged.get(`us|${lift}|${n}`) ?? null;
                 return (
@@ -591,9 +592,9 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
                     n={n}
                     entry={entry}
                     suggested={n === nextIndex + 1 ? next.kg : null}
-                    editable={!busy && entry?.source !== "official" && (entry != null || n === nextIndex + 1)}
+                    editable={!historical && !busy && entry?.source !== "official" && (entry != null || n === nextIndex + 1)}
                     onSave={value => record({ entrant: "us", lift, attempt: n, ...value })}
-                    onClear={entry ? () => void changeExecution({ action: "clear", entrant: "us", lift, attempt: n, expectedKey: entry.clientKey }, "Attempt cleared") : undefined}
+                    onClear={entry && !historical ? () => void changeExecution({ action: "clear", entrant: "us", lift, attempt: n, expectedKey: entry.clientKey }, "Attempt cleared") : undefined}
                   />
                 );
               })}

@@ -101,7 +101,7 @@ export function PrepLiftReview({ form, submissionId, clientId }: { form: FormMet
 /**
  * The athlete's Final Prep Lift Review on their competition file: the response
  * itself (read where it lives, never copied), the newest one sent for this meet
- * or with no meet named, with every lift and its videos. Hidden when there's none.
+ * with every lift and its videos. Hidden when there's none.
  */
 export function CompetitionPrepLifts({ clientId, competitionId }: { clientId: string; competitionId: string }) {
   const query = useQuery({
@@ -113,13 +113,12 @@ export function CompetitionPrepLifts({ clientId, competitionId }: { clientId: st
         .select("id, submitted_at, competition_id, form:form_id(id, title, description, settings)")
         .eq("client_id", clientId)
         .neq("status", "in_progress")
-        .or(`competition_id.eq.${competitionId},competition_id.is.null`)
+        .eq("competition_id", competitionId)
         .order("submitted_at", { ascending: false, nullsFirst: false })
         .limit(20);
       if (error) throw error;
       const rows = (data ?? []).filter((r: any) => r.form?.settings?.lift_request === true);
-      // this meet's response first, else the newest with no meet named
-      return rows.find((r: any) => r.competition_id === competitionId) ?? rows[0] ?? null;
+      return rows[0] ?? null;
     },
   });
   const row = query.data as { id: string; submitted_at: string | null; form: FormMeta } | null | undefined;

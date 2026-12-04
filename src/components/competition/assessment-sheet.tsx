@@ -85,6 +85,7 @@ export function AssessmentSheet({
   onOpen,
   onClose,
   newerReleased = false,
+  readOnly = false,
 }: {
   assessmentId: string | null;
   clientId: string;
@@ -94,6 +95,7 @@ export function AssessmentSheet({
   onOpen?: (id: string) => void;
   onClose: () => void;
   newerReleased?: boolean;
+  readOnly?: boolean;
 }) {
   const read = useServerFn(getAssessmentFn);
   const act = useServerFn(assessmentActionFn);
@@ -108,7 +110,7 @@ export function AssessmentSheet({
   }>(null);
   const q = useQuery({
     queryKey: ["competition-assessment", assessmentId],
-    queryFn: () => read({ data: { assessmentId: assessmentId!, markOpened: true } }),
+    queryFn: () => read({ data: { assessmentId: assessmentId!, markOpened: !readOnly } }),
     enabled: !!assessmentId,
     staleTime: 15_000,
   });
@@ -191,7 +193,7 @@ export function AssessmentSheet({
   const polled = rewrite?.liveFor(assessmentId) ?? null;
   const live = polled ?? (justSent && a?.status === "changes_requested" ? justSent : null);
   const landed = rewrite?.doneFor(assessmentId) ?? null;
-  const actions = (row ? coachActions(row) : []).filter(
+  const actions = (row && !readOnly ? coachActions(row) : []).filter(
     (x) => !(x === "request_changes" && live),
   );
   const busy = run.isPending;

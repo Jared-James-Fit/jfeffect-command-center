@@ -1,3 +1,7 @@
+import { useServerFn } from "@tanstack/react-start";
+import { AttemptConfirmation, invalidateCompetitionForms } from "./attempt-confirmation";
+import { competitionFormSnapshotFn } from "@/lib/competition/workspace-forms.functions";
+import { isAssignedToCompetition, competitionFormContext, ATTEMPT_CONFIRMATION_FORM } from "@/lib/competition/attempt-confirmation";
 /**
  * A form's responses, Google Forms' way: Summary (each question once, counted
  * and charted), Question (one question across people), Individual (one person's full response, large and readable,
@@ -68,24 +72,31 @@ async function readAll<T>(build: (from: number, to: number) => any): Promise<T[]
   }
 }
 
-async function loadFormResponses(formId: string): Promise<FormResponsesData> {
-  const [{ data: form }, questions, assignments, submissions] = await Promise.all([
+async function loadFormResponses(formId: string, scope?: { competitionId: string; clientId: string }): Promise<FormResponsesData> {
+  const [{ data: form }, questions, allAssignments, submissions] = await Promise.all([
     db.from("nf_forms").select("id, title, form_type, allow_updates, kind, description, settings").eq("id", formId).maybeSingle(),
     readAll<QuestionRow>((a, b) =>
       db.from("nf_questions").select("id, label, order_index, question_type, options, validation, archived_at").eq("form_id", formId).order("order_index").range(a, b),
     ),
     readAll<AssignmentRow>((a, b) =>
-      db.from("nf_assignments").select("client_id, created_at, updated_at, last_sent_at, settings, client:client_id(full_name, archived)").eq("form_id", formId).range(a, b),
+      (scope ? db.from("nf_assignments").select("client_id, created_at, updated_at, last_sent_at, settings, client:client_id(full_name, archived)")
+        .eq("client_id", scope.clientId) : db.from("nf_assignments").select("client_id, created_at, updated_at, last_sent_at, settings, client:client_id(full_name, archived)"))
+        .eq("form_id", formId).range(a, b),
     ),
-    readAll<SubmissionRow>((a, b) =>
-      db
+    readAll<SubmissionRow>((a, b) => {
+      const filtered = db
         .from("nf_submissions")
-        .select("id, client_id, status, submitted_at, reviewed_at, answers_updated_at, created_at, updated_at, client:client_id(full_name, archived)")
+        .select("id, client_id, competition_id, status, submitted_at, reviewed_at, answers_updated_at, created_at, updated_at, client:client_id(full_name, archived)")
         .eq("form_id", formId)
-        .order("created_at", { ascending: false })
-        .range(a, b),
-    ),
+      return (scope ? filtered.eq("client_id", scope.clientId).eq("competition_id", scope.competitionId) : filtered)
+        .order("created_at", { ascending: false }).range(a, b);
+    }),
   ]);
+  const assignments = scope ? allAssignments.filter(row => isAssignedToCompetition(row.settings, scope.competitionId))
+    .map(row => {
+      const sent = competitionFormContext(row.settings, scope.competitionId)?.sent_at ?? row.created_at;
+      return { ...row, last_sent_at: sent, updated_at: sent, settings: null };
+    }) : allAssignments;
   const sentIds = submissions.filter((s) => s.status !== "in_progress").map((s) => s.id);
   const answers: Array<FormAnswerRow & { submission_id: string }> = [];
   for (let i = 0; i < sentIds.length; i += 150) {
@@ -121,12 +132,12 @@ async function loadFormResponses(formId: string): Promise<FormResponsesData> {
   };
 }
 
-export function useFormResponses(formId: string | null | undefined, enabled = true) {
+export function useFormResponses(formId: string | null | undefined, enabled = true, scope?: { competitionId: string; clientId: string }) {
   return useQuery({
-    queryKey: formResponsesKey(formId ?? ""),
+    queryKey: scope ? [...formResponsesKey(formId ?? ""), scope.competitionId, scope.clientId] : formResponsesKey(formId ?? ""),
     enabled: !!formId && enabled,
     staleTime: 30_000,
-    queryFn: () => loadFormResponses(formId!),
+    queryFn: () => loadFormResponses(formId!, scope),
   });
 }
 
@@ -170,6 +181,8 @@ export function FormResponsesView({
   submissionId,
   clientId,
   initialView,
+  competitionId,
+  readOnly,
   onLeave,
 }: {
   formId: string;
@@ -177,10 +190,12 @@ export function FormResponsesView({
   /** Open on this person (a client's profile), whether or not they've sent it. */
   clientId?: string | null;
   initialView?: View;
+  competitionId?: string;
+  readOnly?: boolean;
   /** Called as "Open in chat" leaves for the chat (the sheet closes itself). */
   onLeave?: () => void;
 }) {
-  const { data, isLoading, isError, refetch } = useFormResponses(formId);
+  const { data, isLoading, isError, refetch } = useFormResponses(formId, true, competitionId && clientId ? { competitionId, clientId } : undefined);
   const [view, setView] = useState<View | null>(initialView ?? (submissionId || clientId ? "individual" : null));
   const [focus, setFocus] = useState<{ clientId: string; submissionId: string | null } | null>(null);
 
@@ -258,7 +273,7 @@ export function FormResponsesView({
       {view === "summary" && data && <SummaryView data={data} onOpen={open} />}
       {view === "question" && data && <QuestionView data={data} onOpen={open} />}
       {view === "individual" && data && focus && (
-        <IndividualView data={data} focus={focus} onFocus={setFocus} onLeave={onLeave} />
+        <IndividualView readOnly={readOnly} data={data} focus={focus} onFocus={setFocus} onLeave={onLeave} />
       )}
       {view === "table" && data && <TableView data={data} onOpen={open} />}
     </div>
@@ -452,11 +467,13 @@ function IndividualView({
   focus,
   onFocus,
   onLeave,
+  readOnly,
 }: {
   data: FormResponsesData;
   focus: { clientId: string; submissionId: string | null };
   onFocus: (f: { clientId: string; submissionId: string | null }) => void;
   onLeave?: () => void;
+  readOnly?: boolean;
 }) {
   const qc = useQueryClient();
   const { user } = useAuth();
@@ -467,6 +484,15 @@ function IndividualView({
   const idx = Math.max(0, found);
   const person = found >= 0 ? people[found] : null;
   const response = person?.responses.find((r) => r.id === focus.submissionId) ?? person?.responses[0] ?? null;
+  const isConfirmation = data.form?.id === ATTEMPT_CONFIRMATION_FORM;
+  const readSnapshot = useServerFn(competitionFormSnapshotFn);
+  const { data: snapshot } = useQuery({
+    queryKey: ["competition-response-snapshot", response?.id],
+    enabled: !!response?.competitionId && !!data.form?.id && !isConfirmation,
+    queryFn: () => readSnapshot({ data: { formId: data.form!.id, competitionId: response!.competitionId!, submissionId: response!.id } }),
+  });
+  const responseQuestions = snapshot?.questions ?? data.questions;
+  const immutable = readOnly || snapshot?.readOnly || isConfirmation;
   const keepsUpdating = !!data.form?.allow_updates;
   const isLiftRequest = data.form?.settings?.lift_request === true;
   const hasChecklist = data.questions.some((q) => q.question_type === "checklist" && !q.archived_at);
@@ -518,6 +544,7 @@ function IndividualView({
       void qc.invalidateQueries({ queryKey: ["form-library-stats"] });
       void qc.invalidateQueries({ queryKey: ["form-submissions"] });
       void qc.invalidateQueries({ queryKey: ["chat-form-request-status"] });
+      invalidateCompetitionForms(qc);
       // the dashboard's Check-ins to review, the Messages inbox and the Clients list too
       refreshReviewQueries(qc);
     } catch (e: any) {
@@ -595,7 +622,7 @@ function IndividualView({
           )}
         </p>
         <div className="flex items-center gap-1.5">
-          {response && !response.reviewed && (
+          {response && !immutable && !response.reviewed && (
             <Button size="sm" className="h-10" onClick={markReviewed} disabled={marking} data-mark-reviewed>
               <Check className="mr-1.5 h-4 w-4" /> Mark reviewed
             </Button>
@@ -627,7 +654,7 @@ function IndividualView({
                   <User className="mr-2 h-4 w-4" /> Open profile
                 </Link>
               </DropdownMenuItem>
-              {response && (
+              {response && !immutable && (
                 <DropdownMenuItem onClick={() => setEditing((v) => !v)}>
                   <Pencil className="mr-2 h-4 w-4" /> {editing ? "Done editing" : "Fix an answer"}
                 </DropdownMenuItem>
@@ -657,6 +684,8 @@ function IndividualView({
         <p className="rounded-xl bg-muted/60 p-4 text-[15px] text-muted-foreground">
           {person.state === "in_progress" ? "They've started it and haven't sent it yet." : "Nothing from them yet."}
         </p>
+      ) : isConfirmation && response.competitionId ? (
+        <AttemptConfirmation competitionId={response.competitionId} coach />
       ) : editing ? (
         <NativeAnswers submissionId={response.id} formId={data.form?.id ?? null} />
       ) : isLiftRequest && data.form ? (
@@ -676,7 +705,7 @@ function IndividualView({
             formTitle={data.form?.title ?? "form"}
             personName={person.name}
             submittedAt={response.at}
-            questions={ready ? data.questions.filter((q) => q.question_type !== "checklist" || q.archived_at) : data.questions}
+            questions={ready ? responseQuestions.filter((q) => q.question_type !== "checklist" || q.archived_at) : responseQuestions}
             answers={data.answersBySubmission.get(response.id) ?? []}
             previous={previousResponse ? data.answersBySubmission.get(previousResponse.id) ?? null : null}
           />
@@ -809,6 +838,8 @@ export function FormResponsesSheet({
   submissionId,
   clientId,
   initialView,
+  competitionId,
+  readOnly,
   open,
   onOpenChange,
 }: {
@@ -817,10 +848,12 @@ export function FormResponsesSheet({
   submissionId?: string | null;
   clientId?: string | null;
   initialView?: View;
+  competitionId?: string;
+  readOnly?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { data } = useFormResponses(formId, open);
+  const { data } = useFormResponses(formId, open && !title, competitionId && clientId ? { competitionId, clientId } : undefined);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -838,7 +871,7 @@ export function FormResponsesSheet({
           </div>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] pt-4">
-          <FormResponsesView key={`${formId}:${submissionId ?? ""}:${clientId ?? ""}`} formId={formId} submissionId={submissionId} clientId={clientId} initialView={initialView} onLeave={() => onOpenChange(false)} />
+          <FormResponsesView key={`${formId}:${submissionId ?? ""}:${clientId ?? ""}`} formId={formId} submissionId={submissionId} clientId={clientId} initialView={initialView} competitionId={competitionId} readOnly={readOnly} onLeave={() => onOpenChange(false)} />
         </div>
       </DialogContent>
     </Dialog>

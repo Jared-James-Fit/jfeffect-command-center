@@ -36,8 +36,8 @@ const STATUS: Record<string, string> = {
   superseded: "Replaced",
 };
 
-export function GameplanSection({ prep, onChanged, onRefresh, openHistory = false }: {
-  prep: PrepRead; onChanged: () => void | Promise<unknown>; onRefresh: () => Promise<PrepRead | null>; openHistory?: boolean;
+export function GameplanSection({ prep, onChanged, onRefresh, openHistory = false, readOnly = false, previousMeets = [] }: {
+  prep: PrepRead; onChanged: () => void | Promise<unknown>; onRefresh: () => Promise<PrepRead | null>; openHistory?: boolean; readOnly?: boolean; previousMeets?: { id: string; name: string }[];
 }) {
   const { user } = useAuth();
   const act = useServerFn(gameplanActionFn);
@@ -57,7 +57,10 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
   const approved = prep.plans.approved;
   const draft = prep.plans.draft;
   const suggestion = prep.plans.suggestion;
-  const active = draft ?? approved;
+  const active = readOnly ? approved ?? draft : draft ?? approved;
+  const logical = prep.plans.versions.find(version => version.id === active?.history_cursor?.target) ?? active;
+  const original = [...prep.plans.versions].reverse().find(version => version.source === "cleo" && !version.based_on)
+    ?? [...prep.plans.versions].reverse().find(version => version.source !== "athlete");
   const plan: GameplanDoc = active?.plan ?? prep.plan;
   const recoveryKey = user?.id ? `gameplan-edit:${user.id}:${comp.id}:${active?.id ?? "new"}` : undefined;
   const clearRecovery = () => {
@@ -78,11 +81,11 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
   });
 
   useEffect(() => {
-    if (seedAttempted.current || active || editing || !plan || !Object.values(plan.attempts).some(line => line?.opener != null)) return;
+    if (readOnly || seedAttempted.current || active || editing || !plan || !Object.values(plan.attempts).some(line => line?.opener != null)) return;
     seedAttempted.current = true;
     void act({ data: { competitionId: comp.id, action: "save_generated", plan, expectedVersionId: null, summary: "Cleo draft from available meet evidence" } })
       .then(onChanged).catch(() => undefined);
-  }, [act, active, comp.id, editing, onChanged, plan]);
+  }, [act, active, comp.id, editing, onChanged, plan, readOnly]);
 
   async function autosave(plan: GameplanDoc) {
     const saved = await act({ data: { competitionId: comp.id, action: "save_draft", plan, expectedVersionId: editVersion.current } });
@@ -90,7 +93,7 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
   }
 
   const run = useMutation({
-    mutationFn: (d: { action: string; plan?: GameplanDoc; versionId?: string; summary?: string | null; note?: string | null; expectedVersionId?: string | null }) =>
+    mutationFn: (d: { action: string; plan?: GameplanDoc; versionId?: string; fromCompetitionId?: string; summary?: string | null; note?: string | null; expectedVersionId?: string | null }) =>
       act({ data: { competitionId: comp.id, expectedVersionId: active?.id ?? null, ...d } as any }),
     onSuccess: async (result, d) => {
       if (editing) clearRecovery();
@@ -108,6 +111,8 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
               ? "Kept the approved plan"
               : d.action === "restore"
                 ? "Restored as a draft"
+                : d.action === "undo" ? "Gameplan change undone"
+                : d.action === "redo" ? "Gameplan change redone"
                 : "Draft saved",
       );
     },
@@ -190,7 +195,7 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
 
   return (
     <div className="space-y-3" data-gameplan-section>
-      {suggestion ? (
+      {suggestion && !readOnly ? (
         <section className="rounded-2xl border border-warning/40 bg-warning/5 p-4" data-gameplan-suggestion>
           <h3 className="text-[15px] font-semibold">{prep.client.first} suggested a change</h3>
           <p className="text-[12.5px] text-muted-foreground">
@@ -216,14 +221,16 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
       <section className="space-y-1 border-b border-border pb-2">
         <p className="text-sm text-muted-foreground" data-gameplan-state>{state}</p>
         <div className="flex flex-wrap gap-1.5">
+          {!readOnly ? <>
           <Button size="sm" variant="outline" onClick={() => { editVersion.current = active?.id ?? null; setEditing(true); }} disabled={run.isPending} data-edit-plan>
             <Pencil className="h-4 w-4" /> Edit
           </Button>
           <Button size="sm" variant="outline" loading={refresh.isPending} disabled={run.isPending} onClick={() => refresh.mutate()}>
             <RefreshCw className="h-4 w-4" /> Refresh with Cleo
           </Button>
+          </> : null}
           <div className="inline-flex">
-            <Button size="sm" variant="ghost" disabled={downloading || run.isPending} onClick={() => void pdf()} data-plan-pdf>
+            <Button size="sm" variant="ghost" disabled={downloading || run.isPending} onClick={() => void pdf(approved ?? active)} data-plan-pdf>
               <FileDown className="h-4 w-4" /> Download PDF
             </Button>
             <DropdownMenu>
@@ -233,20 +240,29 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => void pdf(active, "a4")}>Download A4</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => void pdf(active, "letter", true)}>Download Letter with warm-up lb</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => void pdf(active, "a4", true)}>Download A4 with warm-up lb</DropdownMenuItem>
-                {approved && !prep.approvedPdfId ? <DropdownMenuItem disabled={file.isPending} onSelect={() => file.mutate(approved.id)}>Save approved PDF to Files</DropdownMenuItem> : null}
+                <DropdownMenuItem onSelect={() => void pdf(approved ?? active, "a4")}>Download A4</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void pdf(approved ?? active, "letter", true)}>Download Letter with warm-up lb</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void pdf(approved ?? active, "a4", true)}>Download A4 with warm-up lb</DropdownMenuItem>
+                {!readOnly && approved && !prep.approvedPdfId ? <DropdownMenuItem disabled={file.isPending} onSelect={() => file.mutate(approved.id)}>Save approved PDF to Files</DropdownMenuItem> : null}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
+          {!readOnly && previousMeets.length ? <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="sm" variant="ghost" disabled={run.isPending}>Copy previous strategy <ChevronDown className="h-4 w-4" /></Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {previousMeets.map(meet => <DropdownMenuItem key={meet.id} onSelect={() =>
+                run.mutate({ action: "copy_strategy", fromCompetitionId: meet.id })}>{meet.name}</DropdownMenuItem>)}
+            </DropdownMenuContent>
+          </DropdownMenu> : null}
           {prep.plans.versions.length ? (
             <Button size="sm" variant="ghost" onClick={() => setHistory(true)} data-plan-history><History className="h-4 w-4" /> Versions</Button>
           ) : null}
-          {draft || !approved ? (
+          {!readOnly && (draft || !approved) ? (
             <Button size="sm" loading={run.isPending} disabled={!!errors.length} onClick={() => run.mutate(draft ? { action: "approve_draft", versionId: draft.id } : { action: "approve", plan })} data-approve-draft>Approve</Button>
           ) : null}
-          {canShare ? (
+          {canShare && !readOnly ? (
             <Button size="sm" variant="ghost" onClick={() => shareRun.mutate(!!prep.handling?.existingCoach?.clientId)} aria-label="Share with their coach" data-share-coach>
               <Share2 className="h-4 w-4" />
             </Button>
@@ -254,7 +270,7 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
         </div>
       </section>
 
-      {prep.client.hasLogin && (draft || !approved) && Object.values(plan.attempts).some(line => line?.opener != null) ? (
+      {!readOnly && prep.client.hasLogin && (draft || !approved) && Object.values(plan.attempts).some(line => line?.opener != null) ? (
         <Button size="sm" variant="ghost" loading={shareDraft.isPending} onClick={() => shareDraft.mutate()}>Share proposed strategy</Button>
       ) : null}
       {errors.length ? <ul className="space-y-1 text-sm text-destructive">
@@ -306,14 +322,19 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
             <SheetTitle>Gameplan versions</SheetTitle>
             <SheetDescription>Every version is kept. Restoring one makes it a new draft to review.</SheetDescription>
           </SheetHeader>
-          <Versions prep={prep} onRestore={(id) => run.mutate({ action: "restore", versionId: id })} onPdf={(v) => void pdf(v)} disabled={downloading || run.isPending} />
+          {!readOnly ? <div className="mt-3 flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" disabled={!logical?.based_on || run.isPending} onClick={() => run.mutate({ action: "undo" })}>Undo</Button>
+            <Button size="sm" variant="outline" disabled={!active?.history_cursor?.redo?.length || run.isPending} onClick={() => run.mutate({ action: "redo" })}>Redo</Button>
+            {original && original.id !== active?.id ? <Button size="sm" variant="ghost" disabled={run.isPending} onClick={() => run.mutate({ action: "restore", versionId: original.id })}>Restore original recommendation</Button> : null}
+          </div> : null}
+          <Versions prep={prep} readOnly={readOnly} onRestore={(id) => run.mutate({ action: "restore", versionId: id })} onPdf={(v) => void pdf(v)} disabled={downloading || run.isPending} />
         </SheetContent>
       </Sheet>
     </div>
   );
 }
 
-function Versions({ prep, onRestore, onPdf, disabled }: { prep: any; onRestore: (id: string) => void; onPdf: (v: any) => void; disabled: boolean }) {
+function Versions({ prep, onRestore, onPdf, disabled, readOnly }: { prep: any; readOnly: boolean; onRestore: (id: string) => void; onPdf: (v: any) => void; disabled: boolean }) {
   const [open, setOpen] = useState<string | null>(null);
   const current = prep.plans.approved?.plan ? readGameplan(prep.plans.approved.plan) : null;
   return (
@@ -349,7 +370,7 @@ function Versions({ prep, onRestore, onPdf, disabled }: { prep: any; onRestore: 
                   )
                 ) : null}
                 <div className="flex flex-wrap gap-2">
-                  {v.status !== "approved" ? (
+                  {!readOnly && v.status !== "suggested" ? (
                     <Button size="sm" variant="outline" disabled={disabled} onClick={() => onRestore(v.id)} data-restore-version>
                       Restore as a draft
                     </Button>

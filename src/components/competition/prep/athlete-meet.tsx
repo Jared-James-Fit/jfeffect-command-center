@@ -51,7 +51,7 @@ export function AthleteMeet({
   const tickFn = useServerFn(tickMyChecklistFn);
   const qc = useQueryClient();
   const key = myMeetKey(competitionId, clientId);
-  const q = useQuery({ queryKey: key, queryFn: () => read({ data: { competitionId, clientId } }), staleTime: 60_000 });
+  const q = useQuery({ queryKey: key, queryFn: () => read({ data: { competitionId, clientId, readOnly: previewing } }), staleTime: 60_000 });
   const [selectedTab, setTab] = useState<Tab | null>(null);
   const [editing, setEditing] = useState(false);
   const [onboarding, setOnboarding] = useState<boolean>(!!startOnboarding);
@@ -200,7 +200,7 @@ export function AthleteMeet({
               <p className="flex items-center justify-center gap-1 text-[13px] text-success">
                 <Check className="h-4 w-4" /> You confirmed this version
               </p>
-            ) : (
+            ) : c.status === "upcoming" ? (
               <Button
                 className="w-full"
                 loading={act.isPending}
@@ -215,7 +215,7 @@ export function AthleteMeet({
               >
                 {previewing ? "They confirm it here" : "Looks good, confirm"}
               </Button>
-            )}
+            ) : null}
             <p className="text-center text-[12px] text-muted-foreground">Saved on this phone, so it opens at the venue without signal.</p>
           </div>
         ) : (
@@ -233,7 +233,7 @@ export function AthleteMeet({
           readiness={m.readiness}
           today={today}
           who="athlete"
-          onTick={previewing ? undefined : async (k, state) => {
+          onTick={previewing || c.status !== "upcoming" ? undefined : async (k, state) => {
             await tickFn({ data: { competitionId, key: k, state } });
             const prefix = ["my-meet", competitionId];
             await qc.cancelQueries({ queryKey: prefix });

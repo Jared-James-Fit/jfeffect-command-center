@@ -187,8 +187,8 @@ describe("competition preparation screens", () => {
 
 describe("wiring", () => {
   const tab = readFileSync("src/components/competition/competition-tab.tsx", "utf8");
-  it("opens Gameplan first with Preparation and Meet Day alongside it", () => {
-    expect(tab).toMatch(/\["gameplan", "Gameplan"\],\s*\["preparation", "Preparation"\],\s*\["gameday", "Meet Day"\]/);
+  it("opens Gameplan first with Preparation, Forms and Meet Day alongside it", () => {
+    expect(tab).toMatch(/\["gameplan", "Gameplan"\],\s*\["preparation", "Preparation"\],\s*\["forms", "Forms"\],\s*\["gameday", "Meet Day"\]/);
   });
   it("the meeting's outcome offers the handling it agreed to", () => {
     expect(readFileSync("src/components/coaching-sessions/session-after.tsx", "utf8")).toContain("<HandlingOpportunities sessionId={s.id} />");

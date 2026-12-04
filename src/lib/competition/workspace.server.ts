@@ -148,6 +148,7 @@ export async function loadWorkspace(sb: Db, clientId: string, competitionId: str
   const today = todayWinnipeg();
   const pick =
     (competitionId && list.find((c) => c.id === competitionId)) ||
+    list.find(c => c.status === "upcoming" && c.is_primary) ||
     [...list]
       .filter((c) => c.status === "upcoming" && String(c.meet_end_date ?? c.meet_date) >= today)
       .sort((a, b) => String(a.meet_date).localeCompare(String(b.meet_date)) || Number(b.is_primary) - Number(a.is_primary))[0] ||
@@ -240,7 +241,7 @@ export async function loadWorkspace(sb: Db, clientId: string, competitionId: str
   let prepError: string | null = null;
   try {
     const { loadPrep } = await import("./prep.server");
-    prep = await loadPrep(sb, pick.id, { brief, coach: true });
+    prep = await loadPrep(sb, pick.id, { brief, coach: true, readOnly: pick.status !== "upcoming" });
   } catch (e: any) {
     prepError = String(e?.message ?? e);
   }
