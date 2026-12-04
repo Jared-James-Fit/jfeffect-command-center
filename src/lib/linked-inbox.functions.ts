@@ -38,21 +38,28 @@ export const listLinkedWorkChats = createServerFn({ method: "GET" })
     const readBy = new Map((reads ?? []).map((r: any) => [r.client_id, r]));
     const deleting = new Set((dels ?? []).map((d: any) => d.client_id));
     const out: LinkedWorkChat[] = [];
-    for (const s of states ?? []) {
+    const eligibleStates = (states ?? []).filter((s: any) => {
       const c: any = byId.get(s.client_id);
-      if (!c || c.archived || deleting.has(c.id) || deletingUsers.has(c.user_id) || c.user_id === staff || c.user_id === (context as any).userId) continue;
-      const { data: last } = await db.from("messages").select("body, sender_role, created_at, attachments")
+      return c && !c.archived && !deleting.has(c.id) && !deletingUsers.has(c.user_id) && c.user_id !== staff && c.user_id !== (context as any).userId;
+    });
+    // Bounded parallel reads avoid a slow serial request for every client.
+    for (let i = 0; i < eligibleStates.length; i += 12) {
+      const batch = await Promise.all(eligibleStates.slice(i, i + 12).map(async (s: any): Promise<LinkedWorkChat | null> => {
+      const c: any = byId.get(s.client_id);
+      const { data: last, error: lastError } = await db.from("messages").select("body, sender_role, created_at, attachments")
         .eq("client_id", c.id).in("delivery_status", ["sent", "sending"]).eq("is_internal_note", false).is("deleted_at", null)
         .order("created_at", { ascending: false }).limit(1).maybeSingle();
-      if (!last) continue;
+      if (lastError) throw new Error("Could not load conversation preview");
+      if (!last) return null;
       const r: any = readBy.get(c.id);
       const unread = !!r?.manual_unread || (last.sender_role === "client" && (!r?.last_read_at || r.last_read_at < last.created_at));
       const preview = last.body?.trim() || (Array.isArray(last.attachments) && last.attachments.length ? "Attachment" : "");
-      out.push({
+      return {
         client_id: c.id, name: c.full_name || [c.first_name, c.last_name].filter(Boolean).join(" ") || "Client",
         last_at: last.created_at, preview: `${last.sender_role === "client" ? "" : "You: "}${preview}`, unread,
-      });
-      if (out.length >= 60) break;
+      };
+      }));
+      out.push(...batch.filter((chat): chat is LinkedWorkChat => chat !== null));
     }
     return out;
   });
@@ -74,7 +81,7 @@ export const readLinkedWorkChat = createServerFn({ method: "GET" })
     // Only sign files belonging to this already-authorized coaching conversation.
     // Never accept a storage path directly from the caller or sign another chat’s files.
     const paths = new Set<string>();
-    const inChat = (path: unknown): path is string => typeof path === "string" && path.startsWith(`${c.id}/`) && !path.split("/").some((part) => part === ".." || part === ".");
+    const inChat = (path: unknown): path is string => typeof path === "string" && path.startsWith(`${c.id}/`) && !/[\\%]/.test(path) && !path.split("/").some((part) => part === ".." || part === ".");
     for (const row of rows ?? []) {
       for (const a of Array.isArray(row.attachments) ? row.attachments : []) {
         if (inChat(a?.storage_path)) paths.add(a.storage_path);
