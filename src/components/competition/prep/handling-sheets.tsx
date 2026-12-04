@@ -6,7 +6,7 @@
  * the coach's own phone (copy, text, email, share) on his tap.
  */
 import { useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { Copy, Mail, MessageSquare, Share2 } from "lucide-react";
@@ -107,6 +107,11 @@ export function LinkActions({ handlingId, onSent }: { handlingId: string; onSent
 /** Managing an existing handling. */
 export function HandlingSheet({ open, onClose, prep, onChanged }: { open: boolean; onClose: () => void; prep: any; onChanged: () => void }) {
   const h = prep.handling;
+  const qc = useQueryClient();
+  const refreshDirectory = () => {
+    void qc.invalidateQueries({ queryKey: ["clients-directory"] });
+    void qc.invalidateQueries({ queryKey: ["service-organization", prep.competition.client_id] });
+  };
   const pay = useServerFn(handlingPaymentFn);
   const upd = useServerFn(updateHandlingFn);
   const [price, setPrice] = useState(h?.priceCents ? String(h.priceCents / 100) : "");
@@ -117,6 +122,7 @@ export function HandlingSheet({ open, onClose, prep, onChanged }: { open: boolea
     mutationFn: (waive: boolean) => pay({ data: { handlingId: h.id, priceCents: waive ? null : dollars(price), waive } }),
     onSuccess: (r) => {
       onChanged();
+      refreshDirectory();
       setPayUrl(r.url);
       toast.success(r.payment === "waived" ? "No charge for this handling" : "Payment link ready");
     },
@@ -126,6 +132,7 @@ export function HandlingSheet({ open, onClose, prep, onChanged }: { open: boolea
     mutationFn: (d: any) => upd({ data: { handlingId: h.id, ...d } }),
     onSuccess: (_r, d) => {
       onChanged();
+      refreshDirectory();
       toast.success(d.action === "cancel" ? "Handling cancelled. Their account stays as it is." : d.action === "complete" ? "Handling completed. Their account and history stay." : "Saved");
       if (d.action) onClose();
     },
@@ -250,6 +257,7 @@ export function HandlingInviteSheet({
   onCreated?: (r: { handlingId: string; clientId: string; competitionId: string }) => void;
 }) {
   const create = useServerFn(createHandlingFn);
+  const qc = useQueryClient();
   const parts = (opportunity?.athleteName ?? defaults?.first ?? "").split(" ");
   const [first, setFirst] = useState(parts[0] ?? "");
   const [last, setLast] = useState(parts.slice(1).join(" ") || defaults?.last || "");
@@ -277,6 +285,7 @@ export function HandlingInviteSheet({
         } as any,
       }),
     onSuccess: (r) => {
+      void qc.invalidateQueries({ queryKey: ["clients-directory"] });
       setMade(r);
       onCreated?.(r);
       toast.success(r.created ? "Handling is set up. Send the link when you're ready." : "They already have handling for this meet");

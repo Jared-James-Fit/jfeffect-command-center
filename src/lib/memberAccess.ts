@@ -35,13 +35,13 @@ function toMs(v: string | Date | null | undefined): number | null {
 
 export function isMemberAccessActive(
   member: MemberAccessInput | null | undefined,
+  now = Date.now(),
 ): boolean {
   if (!member) return false;
 
   // 1. Admin kill switch — always wins.
   if (member.manual_access_disabled === true) return false;
 
-  const now = Date.now();
   const endMs = toMs(member.access_end_date ?? null);
   const accessExpired = endMs !== null && endMs <= now;
 

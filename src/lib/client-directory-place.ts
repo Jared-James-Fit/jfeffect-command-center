@@ -11,7 +11,7 @@ const OVERLAY_PARAMS = ["clientId", "clientTab", "teamUserId", "memberId", "memb
 // The directory's validated defaults may be written to the URL on navigation.
 const DIRECTORY_DEFAULTS = {
   search: "", status: "all", flags: "", coachingType: "all", sort: "name",
-  page: "1", size: "15", lifecycle: "active", kind: "clients",
+  service: "all", handlingView: "active", page: "1", size: "15", lifecycle: "active", kind: "clients",
 };
 
 export function clientDirectoryPlaceKey(pathname: string, search: string): string | null {

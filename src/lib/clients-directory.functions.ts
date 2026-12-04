@@ -12,7 +12,10 @@ import {
 } from "@/lib/clients-directory-filters";
 import type { ExemptKind, RosterStatus } from "@/lib/coaching-agreement/rules";
 import { readClientFor, rpcRead } from "@/lib/permissions.server";
-import { NUTRITION_PACKAGE_SLUG, organizeDirectoryServices } from "@/lib/clients-directory-services";
+import { organizeDirectoryServices } from "@/lib/clients-directory-services";
+import { SERVICE_FILTERS } from "@/lib/client-service-organization";
+import { HANDLING_STATUSES } from "@/lib/competition/handling";
+import type { HandlingDirectoryItem } from "@/lib/client-service-organization.server";
 import { readWholeDirectory } from "@/lib/clients-directory-starred";
 
 export type { DirectoryCounts };
@@ -33,7 +36,9 @@ export type DirectoryNextAction = {
 export type DirectoryRow = {
   id: string;
   service_kind?: "nutrition";
-  /** What they receive, from their purchases and access (entitlements.ts): "Complete Online Coaching", "Personal training · 6 left". */
+  program_expected?: boolean;
+  handling?: HandlingDirectoryItem[];
+  /** Primary directory classification, with the existing package or session label where applicable. */
   service_label?: string | null;
   full_name: string | null;
   email: string | null;
@@ -100,11 +105,14 @@ export type DirectoryResult = {
   total: number;
   counts: DirectoryCounts;
   nutritionRows?: DirectoryRow[];
+  handlingRows?: DirectoryRow[];
 };
 
 const InputSchema = z.object({
   search: z.string().optional().default(""),
   separateNutrition: z.boolean().optional().default(false),
+  service: z.enum(SERVICE_FILTERS).default("all"),
+  handlingView: z.enum(["active", ...HANDLING_STATUSES]).default("active"),
   // The filters picked; `match` says whether a client needs any of them or all of them.
   flags: z
     .array(z.enum(DIRECTORY_FILTER_KEYS))
@@ -130,61 +138,41 @@ export const listClientsDirectoryFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => InputSchema.parse(input))
   .handler(async ({ data, context }): Promise<DirectoryResult> => {
-    const offset = (data.page - 1) * data.size;
-    // A view-only login (finance) reads the admin's list: a read-only call, so
-    // the admin view applies (admin_clients_directory is STABLE).
-    const { db, viewOnly } = await readClientFor(context as any);
-    const { withServiceLabels } = await import("@/lib/entitlements/directory-labels.server");
-    const call = (fn: string, args: Record<string, unknown>) =>
-      viewOnly ? rpcRead(db, fn, args) : context.supabase.rpc(fn as any, args as any);
-    // Only the exact active Nutrition Coaching enrollment changes scope. Read
-    // through the caller's RLS, never a service-role query. No specialty clients:
-    // the existing paginated directory continues on its unchanged fast path.
-    const specialty = await db.from("coaching_package_enrollments")
-      .select("client_id, coaching_packages!inner(slug)")
-      .eq("status", "active")
-      .eq("coaching_packages.slug", NUTRITION_PACKAGE_SLUG)
-      .lte("starts_on", new Date().toISOString().slice(0, 10))
-      .limit(1000);
-    const nutritionIds = new Set<string>((specialty.data ?? []).map((r: { client_id: string }) => r.client_id));
-    if (!specialty.error && nutritionIds.size > 0 && nutritionIds.size < 1000) {
-      const all = await readWholeDirectory<DirectoryRow, DirectoryCounts>(async (page, size) => {
-        const result = await call("admin_clients_directory", {
-          p_search: data.search || null, p_coaching_type: data.coachingType, p_coach_id: data.coachId ?? null,
+    const { db, viewOnly } = await readClientFor(context);
+    const { loadServiceOrganizations } = await import("@/lib/client-service-organization.server");
+    const { readAdditionalMemberRows } = await import("@/lib/clients-directory-members.server");
+    const call = (args: Record<string, unknown>) =>
+      viewOnly ? rpcRead(db, "admin_clients_directory", args) : context.supabase.rpc("admin_clients_directory", args as any);
+    const read = async (coachingType: string, search: string) => {
+      const result = await readWholeDirectory<DirectoryRow, DirectoryCounts>(async (page, size) => {
+        const { data: rpc, error } = await call({
+          p_search: search || null, p_coaching_type: coachingType, p_coach_id: data.coachId ?? null,
           p_sort: data.sort, p_limit: size, p_offset: (page - 1) * size,
           p_lifecycle: data.lifecycle, p_flags: [], p_match: "any",
         });
-        if (result.error) throw new Error(result.error.message);
-        const payload = (result.data ?? {}) as any;
-        return { rows: (payload.rows ?? []) as DirectoryRow[], total: Number(payload.total ?? 0), counts: { ...emptyCounts(), ...payload.counts } };
+        if (error) throw new Error(error.message);
+        const payload = (rpc ?? {}) as Partial<DirectoryResult>;
+        return { rows: payload.rows ?? [], total: Number(payload.total ?? 0), counts: { ...emptyCounts(), ...payload.counts } };
       });
-      // Do not silently publish a partial list if the existing directory cap is reached.
-      if (all.rows.length === all.total && all.rows.some((r) => nutritionIds.has(r.id))) {
-        return withServiceLabels(db, organizeDirectoryServices(all.rows, nutritionIds, data));
-      }
-    }
-
-    const { data: rpc, error } = await call(
-      "admin_clients_directory",
-      {
-        p_search: data.search || null,
-        p_coaching_type: data.coachingType,
-        p_coach_id: data.coachId ?? null,
-        p_sort: data.sort,
-        p_limit: data.size,
-        p_offset: offset,
-        p_lifecycle: data.lifecycle,
-        p_flags: data.flags,
-        p_match: data.match,
-      } as any,
-    );
-    if (error) throw new Error(error.message);
-    const payload = (rpc ?? {}) as any;
-    return withServiceLabels(db, {
-      rows: (payload.rows ?? []) as DirectoryRow[],
-      total: Number(payload.total ?? 0),
-      // Fill every key, so a database that predates a filter shows 0 rather than blank.
-      counts: { ...emptyCounts(), ...((payload.counts ?? {}) as Partial<DirectoryCounts>) },
-    });
+      if (result.rows.length !== result.total) throw new Error("Couldn't read the complete client roster");
+      return result.rows;
+    };
+    const handlingType = "Competition Handling";
+    const [main, handling] = await Promise.all([
+      read(data.coachingType, data.search),
+      data.coachingType === "all" || data.coachingType === handlingType
+        ? read(handlingType, "") : Promise.resolve([]),
+    ]);
+    const existing = new Map([...handling, ...main].map((r) => [r.id, r]));
+    const memberScope = data.service !== "all" && data.coachingType === "all"
+      ? await readAdditionalMemberRows(context, db, viewOnly, data, new Set(existing.keys()))
+      : { rows: [], clients: [] };
+    const rows = [...existing.values(), ...memberScope.rows];
+    const classified = await loadServiceOrganizations(db, rows.map((r) => r.id), [...existing.values()], memberScope.clients);
+    const needle = data.search.trim().toLowerCase();
+    const mainIds = new Set(main.map((r) => r.id));
+    const scoped = rows.filter((r) => mainIds.has(r.id) || !needle ||
+      [r.full_name, r.email, ...(classified.get(r.id)?.assignments.map((h) => h.meet) ?? [])]
+        .some((part) => part?.toLowerCase().includes(needle)));
+    return organizeDirectoryServices(scoped, classified, { ...data, mainIds });
   });
-

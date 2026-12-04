@@ -10,6 +10,7 @@ import { serializeFilterKeys, toggleFilterKey, type DirectoryFilterKey } from "@
 import { ClientFilterRail, ActiveFilterSummary } from "./client-filter-rail";
 import { ClientFilterSheet } from "./client-filter-sheet";
 import type { FilterMatch } from "./clients-status";
+import { SERVICE_KEYS, SERVICE_NAMES, type ServiceFilter } from "@/lib/client-service-organization";
 import type { StarredMode } from "@/lib/clients-directory-starred";
 
 export type Lifecycle = "active" | "archived" | "deactivated";
@@ -32,6 +33,9 @@ const SORTS: { v: string; label: string }[] = [
 type Props = {
   search: string;
   coachingType: string;
+  service: ServiceFilter;
+  onServicePreference: (value: ServiceFilter) => void;
+  onClear: () => void;
   coachId: string | null;
   coaches: { id: string; full_name: string | null }[];
   sort: string;
@@ -54,7 +58,7 @@ type Props = {
 };
 
 export function ClientToolbar({
-  search, coachingType, coachId, coaches, sort, isAdmin, resultLabel, flags, match, lifecycle, counts, total, loading,
+  search, coachingType, service, onServicePreference, onClear, coachId, coaches, sort, isAdmin, resultLabel, flags, match, lifecycle, counts, total, loading,
   starred = null, starredCount = null,
 }: Props) {
   const navigate = useNavigate({ from: "/admin/clients/" });
@@ -97,10 +101,10 @@ export function ClientToolbar({
 
   // The chips have their own Clear in the line under them; this one is for everything else.
   const hasFilters =
-    !!search || (coachingType && coachingType !== "all") || !!coachId || sort !== "name";
+    service !== "all" || !!search || (coachingType && coachingType !== "all") || !!coachId || sort !== "name";
 
   const activeCount =
-    flags.length + (coachingType && coachingType !== "all" ? 1 : 0) + (coachId ? 1 : 0) + (starred ? 1 : 0);
+    flags.length + (service !== "all" ? 1 : 0) + (coachingType && coachingType !== "all" ? 1 : 0) + (coachId ? 1 : 0) + (starred ? 1 : 0);
   const setStarred = (m: StarredMode | null) => set({ starred: m ?? undefined });
   const starChip =
     starredCount != null ? (
@@ -150,10 +154,10 @@ export function ClientToolbar({
         </div>
 
         {/* Compact filter row — one horizontal line, no wrapping unless it must */}
-        <div className="flex w-full items-center gap-1.5 overflow-x-auto sm:w-auto sm:gap-2 sm:overflow-visible">
+        <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto sm:gap-2">
           <Select value={lifecycle} onValueChange={(v) => setLifecycle(v as Lifecycle)}>
             <SelectTrigger
-              className={cn("h-11 w-[124px] shrink-0 font-semibold", lifecycle !== "active" && "border-foreground/40")}
+              className={cn("h-11 w-20 shrink-0 font-semibold sm:w-[124px]", lifecycle !== "active" && "border-foreground/40")}
               aria-label="Which clients"
             >
               <SelectValue />
@@ -164,7 +168,7 @@ export function ClientToolbar({
           </Select>
 
           <Select value={sort} onValueChange={(v) => set({ sort: v })}>
-            <SelectTrigger className="h-11 w-[160px] shrink-0 sm:w-[190px]" aria-label="Sort by">
+            <SelectTrigger className="h-11 w-24 shrink-0 sm:w-[190px]" aria-label="Sort by">
               <ArrowUpDown className="mr-2 hidden h-4 w-4 sm:inline" aria-hidden />
               <SelectValue />
             </SelectTrigger>
@@ -190,15 +194,26 @@ export function ClientToolbar({
             )}
           </Button>
 
+          <Select value={service} onValueChange={(v: ServiceFilter) => {
+            onServicePreference(v);
+            void set({ service: v === "all" ? undefined : v });
+          }}>
+            <SelectTrigger className={cn("h-11 w-24 shrink-0 gap-1 sm:w-auto sm:max-w-48", service !== "all" && "border-foreground/40")} aria-label="Filter by service">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All services</SelectItem>
+              <SelectItem value="free">Free Membership</SelectItem>
+              {SERVICE_KEYS.map((key) => <SelectItem key={key} value={key}>{SERVICE_NAMES[key]}</SelectItem>)}
+            </SelectContent>
+          </Select>
+
           {hasFilters && (
             <Button
               variant="ghost"
               size="sm"
               className="h-11 shrink-0 px-2"
-              onClick={() =>
-                // Back to the default view, but stay on the same tab (Active / Archived / Deactivated).
-                navigate({ search: (prev: any) => ({ lifecycle: prev.lifecycle }), resetScroll: false })
-              }
+              onClick={onClear}
             >
               Clear
             </Button>
@@ -250,7 +265,10 @@ export function ClientToolbar({
       onChange={set}
       starred={starredCount != null ? starred : undefined}
       onStarred={setStarred}
-      onClearAll={() => set({ flags: undefined, status: undefined, match: undefined, coachingType: undefined, coachId: undefined, starred: undefined })}
+      onClearAll={() => {
+        onServicePreference("all");
+        void set({ flags: undefined, status: undefined, match: undefined, coachingType: undefined, coachId: undefined, starred: undefined, service: undefined });
+      }}
     />
     </>
   );

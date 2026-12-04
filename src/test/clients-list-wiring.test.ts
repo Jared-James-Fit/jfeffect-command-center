@@ -86,8 +86,9 @@ describe("the filters reach the database", () => {
     expect(server).toContain("p_lifecycle: data.lifecycle,");
   });
 
-  it("sends the filters as a list and no longer sends the single status", () => {
-    expect(server).toContain("p_flags: data.flags");
+  it("applies the operational filters after reading the arrangements", () => {
+    expect(server).toContain("p_flags: []");
+    expect(server).toContain("organizeDirectoryServices(scoped, classified, { ...data, mainIds })");
     expect(server).not.toContain("p_status");
     expect(server).toMatch(/flags: z\s*\.array\(z\.enum\(DIRECTORY_FILTER_KEYS\)\)/);
   });
@@ -105,7 +106,7 @@ describe("the filters reach the database", () => {
   });
 
   it("clears back to the default view without dropping the tab you are on", () => {
-    expect(toolbar).toContain("({ lifecycle: prev.lifecycle })");
+    expect(toolbar).toContain("onClick={onClear}");
     expect(page).toContain("({ lifecycle: prev.lifecycle })");
     expect(toolbar).not.toMatch(/navigate\(\{ search: \(\) => \(\{\}\)/);
     expect(page).not.toMatch(/navigate\(\{ search: \(\) => \(\{\}\)/);
@@ -142,7 +143,7 @@ describe("shared client card across categories", () => {
     expect(page).toContain("rows.map(renderClientRow)");
     expect(page.match(/<ClientRow\s/g)).toHaveLength(1);
     expect(handling).toContain(".map(renderClientRow)");
-    expect(handling).toContain("coachingType: \"Competition Handling\"");
+    expect(server).toContain('const handlingType = "Competition Handling"');
     expect(handling).not.toContain("params={{ id: r.client_id }}");
   });
 });

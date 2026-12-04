@@ -35,7 +35,10 @@ const latest = (a: string | null, b: string | null) =>
 
 // Actual member billing and account status come from the account directory.
 // Self-serve access never implies missing coaching payment, contract or program.
-export function memberDirectoryRow(account: AccountRow, facts: MemberTrainingFacts): DirectoryRow {
+type MemberDirectoryAccount = Pick<AccountRow, "name" | "avatar_url" | "email" | "last_seen_at" |
+  "last_sign_in_at" | "lifecycle" | "billing_issue"> & Partial<Pick<AccountRow, "account_class" | "plan_label">>;
+
+export function memberDirectoryRow(account: MemberDirectoryAccount, facts: MemberTrainingFacts): DirectoryRow {
   const { current, next, today } = facts;
   const plan = planWords(account);
   const label = facts.serviceLabel && facts.serviceLabel !== plan ? plan + " · " + facts.serviceLabel : plan;
