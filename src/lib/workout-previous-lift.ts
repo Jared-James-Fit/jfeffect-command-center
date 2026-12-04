@@ -58,6 +58,9 @@ export type PreviousLiftLog = {
   distanceM?: number | null;
   /** The athlete_equipment the set was done on, when it was stamped. */
   equipmentId?: string | null;
+  velocity?: number | null;
+  velocitySource?: "device" | "video" | null;
+  phase?: string | null;
 };
 
 /** Last time for an exercise done for time. */

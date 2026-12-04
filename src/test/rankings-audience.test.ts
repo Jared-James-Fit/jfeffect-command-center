@@ -135,7 +135,7 @@ describe("Rankings: the switch and the wiring", () => {
   });
 
   it("every board and query follows the audience, each cached on its own", () => {
-    expect(perf).toContain('queryKey: ["athlete-rankings-monthly-view", view, viewerId, audience]');
+    expect(perf).toContain('queryKey: ["athlete-rankings-monthly-view", view, viewerId, audience,');
     expect(perf).toContain("_audience: audience");
     expect(week).toContain('queryKey: ["league-week-spotlight", viewerId, audience]');
     expect(week).toContain('queryKey: ["league-week-movement", viewerId, audience]');
@@ -150,7 +150,7 @@ describe("Rankings: the switch and the wiring", () => {
 
   it("old callers keep the board they had (Community is every hook's default)", () => {
     expect(perf).toContain('audience: RankingsAudience = "community"');
-    expect(strength).toContain('export function useStrengthBoard(audience: RankingsAudience = "community")');
+    expect(strength).toContain('export function useStrengthBoard(audience: RankingsAudience = "community",');
     expect(strength).toContain('export function useMeetBoard(audience: RankingsAudience = "community")');
   });
 

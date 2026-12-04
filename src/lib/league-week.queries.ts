@@ -25,11 +25,11 @@ export function useLeagueWeek(enabled = true, audience: RankingsAudience = "comm
 }
 
 /** Where the board stood when this week began (Monday 00:00), for its ▲ / ▼. Empty the week a month starts. */
-export function useLeagueWeekBaseline(audience: RankingsAudience = "community") {
+export function useLeagueWeekBaseline(audience: RankingsAudience = "community", enabled = true) {
   const viewerId = usePortalUserId() ?? null;
   return useQuery({
     queryKey: ["league-week-movement", viewerId, audience],
-    enabled: !!viewerId,
+    enabled: enabled && !!viewerId,
     staleTime: 10 * 60_000,
     queryFn: async (): Promise<WeekBaseline[]> => {
       const { data, error } = await db.rpc("get_league_week_movement", { ...(viewerId ? { _as_user: viewerId } : {}), _audience: audience });

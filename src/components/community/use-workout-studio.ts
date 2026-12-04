@@ -26,7 +26,7 @@ export function postedToast(visibility: CommunityVisibility, lockIn: boolean, up
  * and posting to it (editing the post if there already is one). Shared by
  * Community "+ Share" and the workout recap's Share, so both feel the same.
  */
-export function useWorkoutStudio(target: StudioWorkout | null, unit: "kg" | "lb", enabled: boolean, draftCaption?: string, initialRecapLook = false) {
+export function useWorkoutStudio(target: StudioWorkout | null, unit: "kg" | "lb", enabled: boolean, draftCaption?: string, initialRecapLook = false, onCrewPosted?: () => void) {
   const { user } = useAuth();
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -76,6 +76,7 @@ export function useWorkoutStudio(target: StudioWorkout | null, unit: "kg" | "lb"
         onPost: async (a) => {
           if (!user?.id) throw new Error("Sign in again to post");
           await shareToCommunity(qc, { userId: user.id, completionId: target.completion_id, caption: a.caption, visibility: a.visibility, hideLoads: a.hideLoads, photo: a.photo, existing, extras: a.extras, attach: a.attach });
+          if (a.visibility === "community") onCrewPosted?.();
           const t = postedToast(a.visibility, false, !!existing);
           toast.success(t.title, { description: t.description, action: a.visibility === "community" ? { label: "View", onClick: () => navigate({ to: "/portal/community", hash: "feed" }) } : undefined });
         },

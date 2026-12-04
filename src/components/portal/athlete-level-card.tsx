@@ -10,7 +10,7 @@ import { AvatarPhoto } from "@/components/user-avatar";
 import { cn } from "@/lib/utils";
 import { useBadgeCatalog, useMyAchievements, usePublicAchievements, type AchievementMetrics } from "@/lib/athlete-achievements";
 import { AchievementCelebrations, MyAchievementsRow, PublicAchievements } from "@/components/portal/achievements-card";
-import { LEAGUE_RULES, LEAGUE_RECORDS_NOTE, formatLeaguePoints } from "@/lib/league-points";
+import { leagueRulesFor, LEAGUE_RECORDS_NOTE, formatLeaguePoints } from "@/lib/league-points";
 import { formatWeightLifted } from "@/lib/weight-lifted";
 import { useWeightUnit } from "@/lib/use-weight-unit";
 import { isFinalWeek, leagueToday } from "@/lib/league-boost";
@@ -19,6 +19,7 @@ import { VerifiedBadge } from "@/components/verified-badge";
 import { CoachFocus, PointsBar, PointsLegend, VsCard } from "@/components/portal/league-insights";
 import { inRecapWindow, monthName, previousLeagueMonth } from "@/lib/league-recap";
 import { LeagueRecapButton } from "@/components/portal/league-recap";
+import { LeagueWeeklyCheckin } from "@/components/portal/league-weekly-checkin";
 import { LiveMark } from "@/components/live-indicator";
 import { LEAGUE_ONE_LINER, TIEBREAK_NOTE, boostProgress, monthClockLabel, rankedRows, standingOf, standingText } from "@/lib/league-standing";
 import { usePerformanceLeague, type PerformanceLeagueRow } from "@/lib/use-performance-league";
@@ -191,7 +192,8 @@ export function AthleteLevelCard({ clientId, openPrevious = false, audience = "c
             {prevName} final standings <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
           </button>
           {clientId && <MyAchievementsRow catalog={catalog} earned={earned} metrics={stats} variant="row" />}
-          <HowPointsWork />
+          {clientId && <LeagueWeeklyCheckin enabled={!!me?.scoring_starts && monthStart >= me.scoring_starts} />}
+          <HowPointsWork month={monthStart} starts={me?.scoring_starts ?? rows[0]?.scoring_starts} />
         </section>
       </div>
 
@@ -320,7 +322,7 @@ function BoardRow({ row: r, finalWeek, move, onOpen }: { row: Row; finalWeek: bo
 }
 
 /** The rules, folded: open when you want them. */
-function HowPointsWork() {
+function HowPointsWork({ month, starts }: { month?: string; starts?: string | null }) {
   return (
     <details className="group px-4 py-1">
       <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between text-[14px] font-medium [&::-webkit-details-marker]:hidden">
@@ -328,7 +330,7 @@ function HowPointsWork() {
         <ChevronRight className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-90" />
       </summary>
       <ul className="space-y-1.5 pb-1">
-        {LEAGUE_RULES.map((rule) => (
+        {leagueRulesFor(month, starts).map((rule) => (
           <li key={rule.key} className="flex items-baseline justify-between gap-3 text-[13px]">
             <span>{rule.label}{"note" in rule && rule.note ? <span className="text-muted-foreground"> · {rule.note}</span> : null}</span>
             <span className="shrink-0 font-semibold tabular-nums">+{rule.points}</span>

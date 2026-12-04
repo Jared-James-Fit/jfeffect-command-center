@@ -38,6 +38,8 @@ export type LeagueWeek = {
     workouts: number;
     fully_logged: number;
     bodyweight_logs: number;
+    water_days?: number;
+    checkins?: number;
     posts: number;
     prs: WeekPr[];
   };
@@ -133,6 +135,8 @@ export function weekFacts(me: LeagueWeek["me"]): string[] {
   if (me.workouts > 0) out.push(plural(me.workouts, "workout"));
   if (me.fully_logged > 0) out.push(me.fully_logged === me.workouts ? "all fully logged" : `${me.fully_logged} fully logged`);
   if (me.bodyweight_logs > 0) out.push(`bodyweight ${plural(me.bodyweight_logs, "day")}`);
+  if (me.water_days) out.push(`water ${plural(me.water_days, "day")}`);
+  if (me.checkins) out.push(plural(me.checkins, "check-in"));
   if (me.posts > 0) out.push(plural(me.posts, "Crew post"));
   return out;
 }

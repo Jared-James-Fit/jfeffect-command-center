@@ -29,6 +29,8 @@ import { todayLocalISO } from "@/lib/today";
 interface Props {
   clientId: string;
   defaultUnit?: WeightUnit;
+  recap?: boolean;
+  onConfirmed?: () => void;
 }
 
 const COMPACT_RANGES: { value: RangeValue; label: string }[] = [
@@ -37,7 +39,7 @@ const COMPACT_RANGES: { value: RangeValue; label: string }[] = [
   { value: "90", label: "90D" },
 ];
 
-export function LogBodyweightCard({ clientId, defaultUnit = "lb" }: Props) {
+export function LogBodyweightCard({ clientId, defaultUnit = "lb", recap = false, onConfirmed }: Props) {
   const qc = useQueryClient();
   const { user } = useAuth();
   const [weight, setWeight] = useState("");
@@ -89,7 +91,7 @@ export function LogBodyweightCard({ clientId, defaultUnit = "lb" }: Props) {
     setSaving(true);
     try {
       if (!user?.id) throw new Error("Not signed in.");
-      await logBodyweight({
+      const saved = await logBodyweight({
         user_id: user.id,
         weight_value: v,
         weight_unit: unit,
@@ -111,6 +113,10 @@ export function LogBodyweightCard({ clientId, defaultUnit = "lb" }: Props) {
       qc.invalidateQueries({ queryKey: ["athlete-rankings-monthly"] });
       qc.invalidateQueries({ queryKey: ["athlete-rankings-monthly-raw"] });
       qc.invalidateQueries({ queryKey: ["athlete-rankings-monthly-view"] });
+      if (!saved?.id?.startsWith("pending-")) {
+        void qc.invalidateQueries({ queryKey: ["workout-recap-league"] });
+        onConfirmed?.();
+      }
       qc.refetchQueries({ queryKey: ["athlete-rankings-monthly-raw"], type: "active" });
       qc.refetchQueries({ queryKey: ["athlete-rankings-monthly-view"], type: "active" });
     } finally {
@@ -146,7 +152,7 @@ export function LogBodyweightCard({ clientId, defaultUnit = "lb" }: Props) {
       </div>
 
       {/* Mini sparkline + range toggle */}
-      <div className="space-y-2">
+      {!recap && <div className="space-y-2">
         <div className="flex items-center justify-between">
           <span className="text-[10px] uppercase tracking-widest text-muted-foreground">Trend</span>
           <div className="flex items-center gap-1 rounded-full border border-border bg-secondary/40 p-0.5">
@@ -209,7 +215,7 @@ export function LogBodyweightCard({ clientId, defaultUnit = "lb" }: Props) {
             </div>
           )}
         </div>
-      </div>
+      </div>}
 
       <div className="grid gap-2 sm:grid-cols-[1fr_80px_auto]">
         <div>

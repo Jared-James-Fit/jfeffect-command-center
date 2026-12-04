@@ -1,5 +1,6 @@
 import { holdFeedVideos } from "@/components/community/inline-video";
 import {
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -41,22 +42,44 @@ import {
 } from "@/lib/workouts/finish-story";
 import { resumeSlideClock } from "@/lib/workouts/finish-story-clock";
 import { usePerformanceLeague } from "@/lib/use-performance-league";
+import { useServiceTier } from "@/lib/service-tier";
 import { useRankingsAudience } from "@/lib/use-rankings-audience";
 import { leagueToday } from "@/lib/league-boost";
 import { formatLeaguePoints } from "@/lib/league-points";
-import { boostLine, standingOf, standingText } from "@/lib/league-standing";
-import type { RankingsAudience } from "@/lib/rankings-audience";
+import { useLeagueWeekBaseline } from "@/lib/league-week.queries";
+import { useBlockedClientIds, withoutBlocked } from "@/lib/crew-safety";
+import { useRecapLeagueActivity, useRefreshRecapLeague } from "@/lib/workouts/recap-league.queries";
+import { recapStanding, recapRival, recapOpportunities, pointWindow, opportunityImpact, type LeagueBefore, type RecapOpportunity } from "@/lib/workouts/recap-league";
+import { recapStrength } from "@/lib/workouts/recap-strength";
+import { useStrengthBoard } from "@/components/portal/strength-board";
+import { formatLoad, formatMultiple, type StrengthRow } from "@/lib/strength-board";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { AvatarPhoto } from "@/components/user-avatar";
+import { recordWorkoutRecap } from "@/lib/app-pulse/telemetry";
+import { lazyWithRetry } from "@/lib/lazy-chunk";
+import { compLiftFromName } from "@/lib/analytics/sbd-split";
+import { Link } from "@tanstack/react-router";
+import { LeaguePersonalCheckin } from "@/components/portal/league-personal-checkin";
 
-export type LeagueBefore = {
-  audience: RankingsAudience;
-  month: string;
-  rank: number | null;
-  fetchedAt: number;
-};
+export type { LeagueBefore } from "@/lib/workouts/recap-league";
+
+const FullRankings = lazyWithRetry(() => import("@/components/portal/athlete-level-card").then((m) => ({ default: m.AthleteLevelCard })));
+const HallOfStrength = lazyWithRetry(() => import("@/components/portal/strength-board").then((m) => ({ default: m.HallOfStrength })));
+const WaterTracker = lazyWithRetry(() => import("@/components/progress/water-tracker-card").then((m) => ({ default: m.WaterTrackerCard })));
+const Bodyweight = lazyWithRetry(() => import("@/components/log-bodyweight-card").then((m) => ({ default: m.LogBodyweightCard })));
+const CoachCheckin = lazyWithRetry(() => import("@/components/messages/messenger-checkin-card").then((m) => ({ default: m.MessengerCheckinRequestCard })));
+
 type Props = FinishStoryInput & {
   viewer: string;
   league: boolean;
   leagueBefore?: LeagueBefore | null;
+  strengthBefore?: { audience: LeagueBefore["audience"]; rows: StrengthRow[] } | null;
+  completionId?: string | null;
+  clientId?: string | null;
+  completionDate?: string;
+  fresh?: boolean;
+  sharing?: boolean;
+  shared?: number;
   onClose: () => void;
   onDetails: () => void;
   onShare: () => void;
@@ -90,7 +113,7 @@ function QuickView({
         <Dialog.Overlay className="fixed inset-0 z-[109] bg-black/70" />
         <Dialog.Content
           aria-describedby={undefined}
-          className="fixed inset-x-0 bottom-0 z-[110] mx-auto max-h-[85dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-3xl border border-white/15 bg-[#17171b] px-5 pt-4 text-white outline-none pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+          className="fixed inset-x-0 bottom-0 z-[110] mx-auto max-h-[85dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-3xl border border-white/15 dark bg-[#17171b] px-5 pt-4 text-white outline-none pb-[max(1.25rem,env(safe-area-inset-bottom))]"
         >
           <div className="mb-4 flex items-center justify-between gap-3">
             <Dialog.Title className="text-lg font-bold">{title}</Dialog.Title>
@@ -105,82 +128,36 @@ function QuickView({
   );
 }
 
-function LeagueQuickView({
-  points,
-  before,
-  onClose,
-}: {
-  points: Props["points"];
-  before: Props["leagueBefore"];
-  onClose: () => void;
-}) {
-  const { audience } = useRankingsAudience();
-  const standings = usePerformanceLeague("current", audience, true, true);
-  const all = standings.data ?? [];
-  const { rows, me, gap } = nearbyLeagueRows(all);
-  const successfulRefresh = !standings.isFetching && !standings.isError && !standings.isPaused;
-  const month = leagueToday().slice(0, 7);
-  const comparable =
-    successfulRefresh &&
-    before?.audience === audience &&
-    before.month === month &&
-    standings.dataUpdatedAt > before.fetchedAt;
-  const movement =
-    comparable && me?.rank != null && before.rank != null ? before.rank - me.rank : 0;
-  const boost = successfulRefresh ? boostLine(me) : null;
+function NearbyRows({ all }: { all: Parameters<typeof recapStanding>[0] }) {
+  const { rows } = nearbyLeagueRows(all);
   return (
-    <QuickView title="Performance League" onClose={onClose}>
-      {points && points.league.total > 0 && (
-        <div className="mb-4 flex items-baseline justify-between rounded-xl bg-white/10 px-4 py-3">
-          <span className="text-sm text-white/75">Earned this workout</span>
-          <strong className="text-xl tabular-nums">
-            +{formatLeaguePoints(points.league.total)} pts
-          </strong>
+    <ol className="mx-auto mt-4 max-w-xs text-left" aria-label="Nearby ranked athletes">
+      {rows.map((row) => (
+        <li key={row.client_id} aria-current={row.is_me ? "true" : undefined}
+          className={`grid grid-cols-[2.5rem_minmax(0,1fr)_auto] gap-2 border-t border-white/10 px-2 py-1.5 text-sm tabular-nums ${row.is_me ? "font-bold text-white" : "text-white/75"}`}>
+          <span>{row.rank == null ? "–" : `#${row.rank}`}</span>
+          <span className="truncate">{row.is_me ? "You" : row.display_name}</span>
+          <span>{formatLeaguePoints(row.total_points)}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function RivalFaces({ rival }: { rival: NonNullable<ReturnType<typeof recapRival>> }) {
+  return (
+    <div className="mx-auto mt-5 grid max-w-xs grid-cols-2 gap-4">
+      {[rival.me, rival.rival].map((person) => (
+        <div key={person.client_id} className="min-w-0">
+          <Avatar className="mx-auto size-12">
+            <AvatarPhoto src={person.avatar_url} alt="" />
+            <AvatarFallback className="bg-white/15 text-white">{person.display_name.slice(0, 1)}</AvatarFallback>
+          </Avatar>
+          <div className="mt-2 truncate text-sm font-bold">{person.is_me ? "You" : person.display_name}</div>
+          <div className="text-xs tabular-nums text-white/80">#{person.rank} · {formatLeaguePoints(person.total_points)} pts</div>
         </div>
-      )}
-      {movement !== 0 && (
-        <p className="pb-3 text-sm font-semibold">
-          {movement > 0 ? "Up" : "Down"} {Math.abs(movement)}{" "}
-          {Math.abs(movement) === 1 ? "place" : "places"} since your last standings.
-        </p>
-      )}
-      {comparable && me?.rank != null && before.rank == null && (
-        <p className="pb-3 text-sm font-semibold">You joined the rankings at #{me.rank}.</p>
-      )}
-      {comparable && me?.rank != null && me.rank <= 3 && before.rank != null && before.rank > 3 && (
-        <p className="pb-3 text-sm font-semibold text-amber-200">You reached the top three.</p>
-      )}
-      {boost && <p className="pb-3 text-sm text-amber-200">{boost.text}</p>}
-      {rows.length > 0 ? (
-        <ol className="space-y-1.5" aria-label="Nearby competitors">
-          {rows.map((row) => (
-            <li
-              key={row.client_id}
-              aria-current={row.is_me ? "true" : undefined}
-              className={`grid grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-2 rounded-xl px-3 py-2.5 text-sm ${row.is_me ? "bg-red-500/20 font-bold ring-1 ring-inset ring-red-400/65" : "bg-white/5"}`}
-            >
-              <span className="tabular-nums">{row.rank == null ? "–" : `#${row.rank}`}</span>
-              <span className="truncate">{row.is_me ? "You" : row.display_name}</span>
-              <span className="tabular-nums">{formatLeaguePoints(row.total_points)} pts</span>
-            </li>
-          ))}
-        </ol>
-      ) : (
-        <p role="status" className="py-3 text-sm text-white/75">
-          {standings.isFetching
-            ? "Loading standings…"
-            : standings.isError || standings.isPaused
-              ? "Standings are unavailable right now."
-              : "There are no standings for your account yet."}
-        </p>
-      )}
-      {rows.length > 0 && (standings.isError || standings.isPaused) && (
-        <p className="mt-3 text-sm text-white/70">Showing your last available standings.</p>
-      )}
-      {successfulRefresh && me && (
-        <p className="mt-3 text-sm text-white/80">{gap ?? standingText(standingOf(all, me))}</p>
-      )}
-    </QuickView>
+      ))}
+    </div>
   );
 }
 
@@ -188,6 +165,13 @@ export function WorkoutFinishStory({
   viewer,
   league,
   leagueBefore,
+  strengthBefore,
+  completionId,
+  clientId,
+  completionDate,
+  fresh,
+  sharing,
+  shared,
   onClose,
   onDetails,
   onShare,
@@ -196,26 +180,56 @@ export function WorkoutFinishStory({
   onAskCleo,
   ...input
 }: Props) {
-  const { summary, title, athlete, minutes, record, trend, volumeRecord, cardio, points, offline } =
-    input;
-  const candidates = useMemo(
-    () =>
-      finishSlides({
-        summary,
-        title,
-        athlete,
-        minutes,
-        record,
-        trend,
-        volumeRecord,
-        cardio,
-        points,
-        offline,
-      }),
-    [summary, title, athlete, minutes, record, trend, volumeRecord, cardio, points, offline],
-  );
-  const [sequence, setSequence] = useState<typeof candidates | null>(null);
-  const slides = sequence ?? candidates;
+  const { summary, title, athlete, minutes, record, trend, volumeRecord, cardio, points, offline, discovery, recovery } = input;
+  const { stored, audience: defaultAudience } = useRankingsAudience();
+  const { isSelfServe } = useServiceTier();
+  const audience = !stored && isSelfServe ? "community" : defaultAudience;
+  const live = !!fresh && league && !offline;
+  const standings = usePerformanceLeague("current", audience, live, true, true);
+  const activity = useRecapLeagueActivity(viewer, completionId, league && !offline);
+  const baseline = useLeagueWeekBaseline(audience, live);
+  const blocked = useBlockedClientIds(live);
+  const refresh = useRefreshRecapLeague();
+  const month = leagueToday().slice(0, 7);
+  const currentRows = useMemo(() => live && blocked.isSuccess && standings.isFetchedAfterMount && !standings.isError && !standings.isPaused
+    ? (standings.data ?? []).filter((row) => row.month_start.slice(0, 7) === month)
+    : [], [live, blocked.isSuccess, standings.isFetchedAfterMount, standings.isError, standings.isPaused, standings.data, month]);
+  const before = leagueBefore?.audience === audience && leagueBefore.month === month &&
+    standings.dataUpdatedAt > leagueBefore.fetchedAt ? leagueBefore.rows : undefined;
+  const comparison = before?.length ? before : baseline.data;
+  const standing = useMemo(() => recapStanding(currentRows, comparison), [currentRows, comparison]);
+  const rival = useMemo(() => recapRival(currentRows, comparison, baseline.data), [currentRows, comparison, baseline.data]);
+  const strongLift = live && !!record?.exceptional && !!compLiftFromName(record.title);
+  const hall = useStrengthBoard(audience, strongLift, true);
+  const strength = useMemo(() => strongLift && blocked.isSuccess && hall.isFetchedAfterMount && !hall.isError && !hall.isPaused
+    ? recapStrength(hall.data ?? [], strengthBefore?.audience === audience ? withoutBlocked(strengthBefore.rows, blocked.data) : undefined,
+      record?.title, completionDate, summary.displayUnit)
+    : null, [strongLift, blocked.isSuccess, blocked.data, hall.isFetchedAfterMount, hall.isError, hall.isPaused, hall.data, strengthBefore, audience, record?.title, completionDate, summary.displayUnit]);
+  const activityData = useMemo(() => {
+    if (activity.isError || activity.isPaused || !activity.data) return null;
+    return fresh ? activity.data : { ...activity.data, current: false, opportunities: null };
+  }, [activity.data, activity.isError, activity.isPaused, fresh]);
+  const myRow = currentRows.find((r) => r.is_me);
+  const opportunities = useMemo(() => live && activity.isFetchedAfterMount
+    ? recapOpportunities(activityData, myRow)
+    : [], [live, activity.isFetchedAfterMount, activityData, myRow]);
+  const candidates = useMemo(() => finishSlides({
+    summary, title, athlete, minutes, record, trend, volumeRecord, cardio, points, offline, discovery, recovery,
+    leagueActivity: activityData, standing, rival, strength: strength?.moment, opportunity: opportunities[0],
+  }), [summary, title, athlete, minutes, record, trend, volumeRecord, cardio, points, offline, discovery, recovery,
+    activityData, standing, rival, strength, opportunities]);
+  const snapshot = useMemo(() => ({ slides: candidates, rows: currentRows, rival, strength, opportunity: opportunities[0] }),
+    [candidates, currentRows, rival, strength, opportunities]);
+  const [sequence, setSequence] = useState<typeof snapshot | null>(null);
+  const [opening, setOpening] = useState<(typeof candidates)[number] | null>(null);
+  const latest = useRef(snapshot);
+  useLayoutEffect(() => { latest.current = snapshot; }, [snapshot]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setOpening(latest.current.slides[0]), 400);
+    return () => window.clearTimeout(timer);
+  }, []);
+  const selected = sequence ?? snapshot;
+  const slides = selected.slides;
   const [index, setIndex] = useState(0);
   const [replay, setReplay] = useState(0);
   const [prefs, setPrefs] = useState(() => readFinishStoryPreferences(viewer));
@@ -225,7 +239,9 @@ export function WorkoutFinishStory({
   const [hidden, setHidden] = useState(() => !appAudioForeground());
   const [held, setHeld] = useState(false);
   const [userPaused, setUserPaused] = useState(false);
-  const [sheet, setSheet] = useState<"league" | "settings" | null>(null);
+  const [sheet, setSheet] = useState<"league" | "rankings" | "opportunities" | "strength" | "settings" | RecapOpportunity["key"] | null>(null);
+  const [confirmed, setConfirmed] = useState<RecapOpportunity["key"][]>([]);
+  const wasShared = useRef(shared ?? 0);
   const elapsed = useRef(0);
   const activeClock = useRef("");
   const press = useRef<{
@@ -239,11 +255,11 @@ export function WorkoutFinishStory({
   const [leaving, setLeaving] = useState(false);
   const exitTimer = useRef<number | null>(null);
   const closing = useRef(false);
-  const slide = slides[index];
+  const slide = index === 0 && opening ? opening : slides[index];
   const last = slide.id === "finish";
   const exceptional = slides.some((step) => step.cue === "fanfare");
   const still = prefs.still || systemStill;
-  const paused = held || userPaused || !!sheet || hidden || leaving;
+  const paused = held || userPaused || !!sheet || hidden || leaving || !!sharing;
   const playbackKey = `${slide.id}:${replay}`;
   const soundsOn = useSyncExternalStore(subscribeAppSounds, appSoundsEnabled, () => true);
   const audioEligible = soundsOn && !prefs.muted && !paused;
@@ -262,15 +278,17 @@ export function WorkoutFinishStory({
   const go = useCallback(
     (offset: number) => {
       if (closing.current) return;
-      setSequence((current) => current ?? candidates);
+      setSequence((current) => current ?? { ...snapshot, slides: [opening ?? snapshot.slides[0], ...snapshot.slides.slice(1)] });
       setIndex((current) => Math.max(0, Math.min(current + offset, slides.length - 1)));
     },
-    [candidates, slides.length],
+    [opening, snapshot, slides.length],
   );
   const restart = () => {
     if (soundsOn && !prefs.muted) wakeAppAudio();
     stopAudio();
-    setSequence(candidates);
+    recordWorkoutRecap("replay");
+    setOpening(snapshot.slides[0]);
+    setSequence(snapshot);
     setIndex(0);
     setReplay((n) => n + 1);
     setUserPaused(false);
@@ -328,9 +346,45 @@ export function WorkoutFinishStory({
     };
   }, [playbackKey, paused, still, audioEligible, duration, slide, revealAt, go, music]);
 
+  useEffect(() => { if (last) recordWorkoutRecap("completed"); }, [last, replay]);
+  const exit = () => { if (!last) recordWorkoutRecap("slide_exit", index + 1); };
+  const earned = async (key: RecapOpportunity["key"], close = true) => {
+    if (close) setSheet(null);
+    await refresh();
+    const result = await activity.refetch();
+    const updated = result.data?.opportunities;
+    if (!updated || result.isError) return;
+    const remaining = key === "coach-checkin" || key === "personal-checkin" ? updated.checkin
+      : key === "boost" ? null : updated[key];
+    if (remaining === 0) {
+      setConfirmed((items) => items.includes(key) ? items : [...items, key]);
+      recordWorkoutRecap("opportunity_completed");
+    }
+  };
+  useEffect(() => {
+    if ((shared ?? 0) > wasShared.current) {
+      wasShared.current = shared ?? 0;
+      void earned("crew", false);
+    }
+  }, [shared]);
+  const openRankings = () => {
+    recordWorkoutRecap("rankings_open");
+    setSheet("rankings");
+  };
+  const openOpportunity = (opportunity: RecapOpportunity) => {
+    if (opportunity.key === "crew") {
+      setSheet(null);
+      onShare();
+    } else {
+      setSheet(opportunity.key === "boost" ? "rankings" : opportunity.key);
+    }
+  };
+  const activeOpportunity = selected.opportunity && opportunities.find((x) => x.key === selected.opportunity?.key);
+
   const closeNow = () => {
     if (closing.current) return;
     closing.current = true;
+    exit();
     stopAudio();
     onClose();
   };
@@ -387,6 +441,7 @@ export function WorkoutFinishStory({
       if (tap && finishStoryGesture(event.clientX - start.x, distance, performance.now() - start.time, start.canDismiss, velocity) === "dismiss") {
         closing.current = true;
         setLeaving(true);
+        exit();
         stopAudio();
         setDragY(window.innerHeight);
         exitTimer.current = window.setTimeout(onClose, 190);
@@ -403,8 +458,8 @@ export function WorkoutFinishStory({
     const back = event.clientX - box.left < box.width / 2;
     if (back || !last) go(back ? -1 : 1);
   };
-  const warm = slide.id === "record" || slide.id === "volume";
-  const cool = slide.id === "league" || slide.id === "cardio";
+  const warm = slide.id === "record" || slide.id === "volume" || slide.id === "strength";
+  const cool = ["league", "cardio", "standing", "rival", "habits", "opportunity"].includes(slide.id);
   const animation = still ? "" : "jf-rc-rise";
   const tone = warm ? "from-[#3b271d]" : cool ? "from-[#172c3e]" : "from-[#341b28]";
 
@@ -545,7 +600,7 @@ export function WorkoutFinishStory({
               </p>
               <h2
                 className={`${animation} mt-4 break-words text-[clamp(1.75rem,7.5vw,3.65rem)] font-black leading-[1.05] tracking-tight`}
-                style={{ animationDelay: "85ms", animationPlayState: "var(--recap-play)" }}
+                style={{ animationDelay: slide.id === "opening" ? "400ms" : "85ms", animationPlayState: "var(--recap-play)" }}
               >
                 {slide.title}
               </h2>
@@ -562,7 +617,15 @@ export function WorkoutFinishStory({
                   className={`${animation} mx-auto mt-4 max-w-sm break-words text-sm leading-relaxed text-white/80 sm:text-base`}
                   style={{ animationDelay: `${revealAt + 100}ms`, animationPlayState: "var(--recap-play)" }}
                 >
-                  {slide.detail}
+                  {slide.id === "opportunity" && selected.opportunity && confirmed.includes(selected.opportunity.key)
+                  ? "Confirmed in your League points" : slide.detail}
+                </p>
+              )}
+              {slide.id === "standing" && <NearbyRows all={withoutBlocked(selected.rows, blocked.data)} />}
+              {slide.id === "rival" && selected.rival && !blocked.data?.includes(selected.rival.rival.client_id) && <RivalFaces rival={selected.rival} />}
+              {slide.id === "opportunity" && activeOpportunity && (
+                <p className="mx-auto mt-2 max-w-xs text-xs leading-relaxed text-white/75">
+                  {opportunityImpact(selected.rows, selected.rows.find((row) => row.is_me), activeOpportunity)}
                 </p>
               )}
             </div>
@@ -587,6 +650,21 @@ export function WorkoutFinishStory({
                 >
                   View League
                 </button>
+              )}
+              {(slide.id === "standing" || slide.id === "rival") && (
+                <button type="button" className={secondaryButton} onClick={openRankings}>Rankings</button>
+              )}
+              {slide.id === "strength" && (
+                <button type="button" className={secondaryButton} onClick={() => setSheet("strength")}>Hall of Strength</button>
+              )}
+              {slide.id === "opportunity" && activeOpportunity && (
+                <button type="button" className={secondaryButton} onClick={() => openOpportunity(activeOpportunity)}>{activeOpportunity.action}</button>
+              )}
+              {slide.id === "opportunity" && !activeOpportunity && selected.opportunity && confirmed.includes(selected.opportunity.key) && (
+                <p role="status" className="text-sm font-semibold text-emerald-200">Points earned</p>
+              )}
+              {slide.id === "opportunity" && opportunities.length > 1 && (
+                <button type="button" className={secondaryButton} onClick={() => setSheet("opportunities")}>More</button>
               )}
               {slide.id === "plan" && onAskCleo && (
                 <button type="button" className={secondaryButton} onClick={onAskCleo}>
@@ -616,7 +694,7 @@ export function WorkoutFinishStory({
               <button
                 type="button"
                 className="flex min-h-12 items-center justify-center gap-1 rounded-xl bg-white px-3 text-sm font-bold text-[#131318] focus-visible:outline-2 focus-visible:outline-offset-2"
-                onClick={onDetails}
+                onClick={() => { exit(); onDetails(); }}
               >
                 {last ? "Workout details" : "Skip to details"}
                 <ChevronRight size={16} />
@@ -634,7 +712,91 @@ export function WorkoutFinishStory({
           </footer>
 
           {sheet === "league" && (
-            <LeagueQuickView points={points} before={leagueBefore} onClose={() => setSheet(null)} />
+            <QuickView title="Performance League" onClose={() => setSheet(null)}>
+              {(activityData?.current ? [
+                ["This workout", "workout"], ["Other points today", "other_today"],
+                ...(activityData.previousKnown ? [["Since the previous workout", "since_previous"] as const] : []),
+                ["This League week", "this_week"],
+              ] as const : [["This workout", "workout"]] as const).map(([label, period]) => {
+                const earned = pointWindow(activityData, period);
+                if (!earned.length) return null;
+                return <div key={period} className="border-b border-white/10 py-3 text-sm">
+                  <div className="flex justify-between gap-3 font-semibold"><span>{label}</span><span>+{formatLeaguePoints(earned.reduce((sum, entry) => sum + entry.points, 0))}</span></div>
+                  <p className="mt-1 text-xs text-white/75">{earned.map((a) => `${a.label} +${a.points}`).join(" · ")}</p>
+                </div>;
+              })}
+              {!activityData && points && points.league.total > 0 && (
+                <p className="pb-3 text-sm">Earned this workout · +{formatLeaguePoints(points.league.total)} pts</p>
+              )}
+              {myRow && <p className="py-3 text-sm font-semibold">This month · {formatLeaguePoints(myRow.total_points)} pts</p>}
+              {live && <button type="button" className={secondaryButton} onClick={openRankings}>Open Rankings</button>}
+            </QuickView>
+          )}
+          {sheet === "rankings" && (
+            <QuickView title="Rankings" onClose={() => setSheet(null)}>
+              <Suspense fallback={<p role="status">Loading Rankings…</p>}>
+                <FullRankings audience={audience} clientId={clientId ?? null} />
+              </Suspense>
+            </QuickView>
+          )}
+          {sheet === "strength" && selected.strength && (
+            <QuickView title="Hall of Strength" onClose={() => setSheet(null)}>
+              {selected.strength.next && (
+                <p className="mb-3 text-sm text-white/80">
+                  Next rank · {selected.strength.next.display_name} · {selected.strength.mode === "absolute"
+                    ? formatLoad(selected.strength.next.kg, selected.strength.unit)
+                    : `${formatMultiple(selected.strength.next.bw_multiple)} bodyweight`}
+                </p>
+              )}
+              <Suspense fallback={<p role="status">Loading Hall of Strength…</p>}>
+                <HallOfStrength audience={audience} initialMode={selected.strength.mode}
+                  initialDivision={selected.strength.division} initialLift={selected.strength.lift} />
+              </Suspense>
+            </QuickView>
+          )}
+          {sheet === "opportunities" && (
+            <QuickView title="Points within reach" onClose={() => setSheet(null)}>
+              <ul className="space-y-2">
+                {opportunities.map((option) => <li key={option.key}>
+                  <button type="button" className={`${secondaryButton} w-full justify-between text-left`} onClick={() => openOpportunity(option)}>
+                    <span>{option.title}</span><span className="shrink-0">{option.conditional ? "Up to " : ""}+{formatLeaguePoints(option.points)}</span>
+                  </button>
+                </li>)}
+              </ul>
+            </QuickView>
+          )}
+          {sheet === "water" && (
+            <QuickView title="Log water already consumed" onClose={() => setSheet(null)}>
+              <Suspense fallback={<p role="status">Opening water log…</p>}>
+                <WaterTracker userId={viewer} currentUserId={viewer} viewerRole="owner" compact onConfirmed={() => void earned("water")} />
+              </Suspense>
+            </QuickView>
+          )}
+          {sheet === "bodyweight" && clientId && (
+            <QuickView title="Log today’s bodyweight" onClose={() => setSheet(null)}>
+              <Suspense fallback={<p role="status">Opening bodyweight log…</p>}>
+                <Bodyweight clientId={clientId} defaultUnit={summary.displayUnit} recap onConfirmed={() => void earned("bodyweight")} />
+              </Suspense>
+            </QuickView>
+          )}
+          {sheet === "coach-checkin" && clientId && activityData?.opportunities?.checkinId && (
+            <QuickView title="Weekly check-in" onClose={() => setSheet(null)}>
+              <Suspense fallback={<p role="status">Opening check-in…</p>}>
+                <CoachCheckin submissionId={activityData.opportunities.checkinId} taskType="weekly_checkin" clientId={clientId}
+                  role="client" onSubmitted={() => void earned("coach-checkin")} />
+              </Suspense>
+            </QuickView>
+          )}
+          {sheet === "personal-checkin" && (
+            <QuickView title="Weekly check-in" onClose={() => setSheet(null)}>
+              <LeaguePersonalCheckin onSaved={() => void earned("personal-checkin")} />
+            </QuickView>
+          )}
+          {sheet === "workout" && (
+            <QuickView title="Prescribed workouts" onClose={() => setSheet(null)}>
+              <p className="mb-3 text-sm text-white/80">Complete your next session as scheduled.</p>
+              <Link to="/portal/workouts" className={secondaryButton}>Open workouts</Link>
+            </QuickView>
           )}
           {sheet === "settings" && (
             <QuickView title="Recap settings" onClose={() => setSheet(null)}>
