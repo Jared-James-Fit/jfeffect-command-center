@@ -1,3 +1,4 @@
+import { insertChatMessage } from "./chat-delivery";
 import { supabase } from "@/integrations/supabase/client";
 import { isViewingAsClient } from "@/lib/pov-guard";
 
@@ -425,6 +426,7 @@ export async function listPendingMessages(clientId: string) {
 }
 
 export async function sendMessage(input: {
+  id?: string;
   clientId: string;
   senderId: string;
   senderRole: SenderRole;
@@ -439,6 +441,7 @@ export async function sendMessage(input: {
   isAutomated?: boolean;
 }) {
   const row: Record<string, unknown> = {
+    ...(input.id ? { id: input.id } : {}),
     client_id: input.clientId,
     sender_id: input.senderId,
     sender_role: input.senderRole,
@@ -456,12 +459,15 @@ export async function sendMessage(input: {
   } else {
     row.read_by_client_at = new Date().toISOString();
   }
-  const { data, error } = await db.from("messages").insert(row).select().single();
-  if (error) throw error;
+  const { row: data, inserted } = await insertChatMessage<Message>(input.id,
+    () => db.from("messages").insert(row).select().single(),
+    () => db.from("messages").select("*").eq("id", input.id).eq("client_id", input.clientId)
+      .eq("sender_id", input.senderId).eq("sender_role", input.senderRole).single(),
+  );
   let saved = data as Message;
   // If the admin replies, the conversation no longer "needs response".
   // Bookkeeping, not part of delivery: don't make the send wait on it.
-  if (input.senderRole === "admin") {
+  if (inserted && input.senderRole === "admin") {
     void db
       .from("conversation_state")
       .update({ status: "open" })
@@ -469,7 +475,8 @@ export async function sendMessage(input: {
       .eq("status", "needs_response")
       .then(() => {}, () => {});
   }
-  // Fire-and-forget push notification. Never block the send on push failures.
+  // Push is deduplicated by message ID. A recovered insert still needs its notification.
+  // Never block the send on push failures.
   if (data?.id) {
     void (async () => {
       try {

@@ -1,4 +1,8 @@
+import { insertChatMessage } from "@/lib/chat-delivery";
+import { linkedChatAttachment } from "@/lib/linked-chat-attachment";
+import { isLinkedWorkUpload } from "@/lib/linked-inbox.server";
 import { createServerFn } from "@tanstack/react-start";
+import { setResponseHeader } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { avatarFor } from "@/lib/member-support";
@@ -17,7 +21,51 @@ import { avatarFor } from "@/lib/member-support";
  * so the coach's list never fills with empty chats.
  */
 
-const Body = z.string().trim().min(1).max(4000);
+const supportContent = z.object({
+  id: z.string().uuid().optional(),
+  body: z.string().trim().max(4000),
+  attachments: z.array(linkedChatAttachment).max(20).default([]),
+});
+
+const messageColumns = "id, sender_role, sender_user_id, category, body, attachments, created_at, read_at";
+
+async function signSupportMedia(admin: any, messages: any[]) {
+  const paths = messages.flatMap((message) => (Array.isArray(message.attachments) ? message.attachments : [])
+    .flatMap((attachment: any) => [attachment?.storage_path, attachment?.thumbnail_storage_path])
+    .filter((path: unknown): path is string => typeof path === "string" && !!message.sender_user_id &&
+      isLinkedWorkUpload(path, "support", message.sender_user_id)));
+  const unique = [...new Set<string>(paths)];
+  const signed = new Map<string, string>();
+  for (let offset = 0; offset < unique.length; offset += 100) {
+    const result = await admin.storage.from("message-attachments").createSignedUrls(unique.slice(offset, offset + 100), 900);
+    if (result.error) {
+      console.warn("[messenger] support attachment signing failed");
+      continue;
+    }
+    for (const item of result.data ?? []) if (item.path && item.signedUrl) signed.set(item.path, item.signedUrl);
+  }
+  return messages.map((message) => ({
+    ...message,
+    attachments: (Array.isArray(message.attachments) ? message.attachments : []).filter(Boolean)
+      .map(({ storage_path, thumbnail_storage_path, ...attachment }: any) => ({
+        ...attachment,
+        url: storage_path
+          ? isLinkedWorkUpload(storage_path, "support", message.sender_user_id) ? signed.get(storage_path) ?? "" : ""
+          : attachment.url,
+        thumbnail_url: thumbnail_storage_path && isLinkedWorkUpload(thumbnail_storage_path, "support", message.sender_user_id)
+          ? signed.get(thumbnail_storage_path) : undefined,
+      })),
+  }));
+}
+
+async function verifySupportAttachments(admin: any, userId: string, attachments: z.infer<typeof linkedChatAttachment>[]) {
+  const paths = attachments.flatMap((attachment) => [attachment.storage_path, attachment.thumbnail_storage_path])
+    .filter((path): path is string => !!path);
+  if (paths.some((path) => !isLinkedWorkUpload(path, "support", userId))) throw new Error("Invalid attachment path");
+  const objects = await Promise.all(paths.map((path) => admin.rpc("media_video_object", { _bucket: "message-attachments", _path: path })));
+  if (objects.some((object) => object.error || !object.data?.id)) throw new Error("That attachment has not finished uploading");
+}
+
 
 /** The member's own client record (every member has one), for pushes. */
 async function clientIdForUser(admin: any, userId: string | null | undefined): Promise<string | null> {
@@ -89,44 +137,59 @@ async function ensureMyThread(p: Person): Promise<any> {
 export const getMySupportThread = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
+    setResponseHeader("Cache-Control", "private, no-store");
     const p = await myPerson(context.userId);
     const thread = await findMyThread(p);
     if (!thread) return { thread: null, messages: [] as any[], tier: p.tier };
-    const { data: messages } = await p.admin
+    const { data: messages, error } = await p.admin
       .from("member_support_messages")
-      .select("id, sender_role, body, created_at, read_at")
+      .select(messageColumns)
       .eq("thread_id", thread.id)
       .order("created_at", { ascending: true });
-    return { thread, messages: messages ?? [], tier: p.tier };
+    if (error) throw new Error("Could not load Support messages");
+    return { thread, messages: await signSupportMedia(p.admin, messages ?? []), tier: p.tier };
   });
 
 /** Member or client: send a message (makes the chat on the first one) and push the team. */
 export const sendSupportMessage = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((i: unknown) =>
-    z.object({
-      body: Body,
+    supportContent.extend({
       category: z.enum(["question", "bug", "suggestion"]).default("question"),
-    }).parse(i),
+    }).refine((input) => !!input.body || !!input.attachments.length).parse(i),
   )
   .handler(async ({ data, context }) => {
     const { userId } = context;
     const p = await myPerson(userId);
     if (!p.memberId && !p.clientId) throw new Error("Support is for JF Effect members and clients.");
+    await verifySupportAttachments(p.admin, userId, data.attachments);
     const thread = await ensureMyThread(p);
-    const { data: msg, error } = await p.admin.from("member_support_messages").insert({
+    const hasMedia = data.attachments.length > 0;
+    if (hasMedia && (thread.handler !== "human" || thread.status === "closed")) {
+      const { error } = await p.admin.from("member_support_threads")
+        .update({ handler: "human", status: "open", resolved_at: null, resolved_by: null })
+        .eq("id", thread.id);
+      if (error) throw new Error("Could not route the attachment to the team");
+    }
+    const row = {
+      ...(data.id ? { id: data.id } : {}),
       thread_id: thread.id,
       member_id: thread.member_id ?? p.memberId,
       sender_user_id: userId,
       sender_role: "member",
       category: data.category,
-      body: data.body,
-    }).select("id, sender_role, body, created_at").single();
-    if (error) throw new Error(error.message);
-
+      body: data.body || "Attachment",
+      attachments: data.attachments,
+    };
+    const { row: msg, inserted } = await insertChatMessage<any>(data.id,
+      () => p.admin.from("member_support_messages").insert(row).select(messageColumns).single(),
+      () => p.admin.from("member_support_messages").select(messageColumns).eq("id", data.id)
+        .eq("thread_id", thread.id).eq("sender_user_id", userId).eq("sender_role", "member").single(),
+    );
+    if (!inserted) return { ok: true, threadId: thread.id as string, message: msg };
     // Cleo answers first (a resolved chat that gets a new message goes back to Cleo):
     // inside this send, so the answer is there when it returns; never fails the send.
-    const cleoHasIt = thread.status === "closed" || thread.handler === "cleo";
+    const cleoHasIt = !hasMedia && (thread.status === "closed" || thread.handler === "cleo");
     if (cleoHasIt) {
       try {
         const { runCleoSupportTurn } = await import("@/lib/support-cleo/cleo-support.server");
@@ -255,20 +318,37 @@ async function resolveMember(ctx: any, who: Who) {
   return { admin, memberId, clientId, thread, member, client };
 }
 
+export const signSupportUpload = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((data) => z.object({
+    path: z.string().max(512), staff: WhoSchema.optional(),
+  }).parse(data))
+  .handler(async ({ data, context }) => {
+    if (!isLinkedWorkUpload(data.path, "support", context.userId)) throw new Error("Invalid attachment path");
+    const person = data.staff ? await resolveMember(context, data.staff) : await myPerson(context.userId);
+    if (!person.memberId && !person.clientId) throw new Error("Support is for JF Effect members and clients.");
+    const { data: signed, error } = await person.admin.storage.from("message-attachments")
+      .createSignedUploadUrl(data.path, { upsert: false });
+    if (error || !signed?.token) throw new Error("Could not start the upload");
+    return signed.token as string;
+  });
+
 /** Staff: one member's support chat, by its thread or by their client record. Opening it reads it. */
 export const getMemberSupport = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator((i: unknown) => WhoSchema.parse(i))
   .handler(async ({ data, context }) => {
+    setResponseHeader("Cache-Control", "private, no-store");
     const { admin, thread, member, client } = await resolveMember(context, data);
     let messages: any[] = [];
     if (thread) {
-      const { data: rows } = await admin
+      const { data: rows, error } = await admin
         .from("member_support_messages")
-        .select("id, sender_role, sender_user_id, category, body, created_at, read_at")
+        .select(messageColumns)
         .eq("thread_id", thread.id)
         .order("created_at", { ascending: true });
-      messages = rows ?? [];
+      if (error) throw new Error("Could not load Support messages");
+      messages = await signSupportMedia(admin, rows ?? []);
       if ((thread.unread_for_team ?? 0) > 0) {
         await admin.from("member_support_threads").update({ unread_for_team: 0 }).eq("id", thread.id);
         thread.unread_for_team = 0;
@@ -296,14 +376,15 @@ export const getMemberSupport = createServerFn({ method: "GET" })
 /** Staff: answer a member (starts their chat if there isn't one) and push them. */
 export const replyMemberSupport = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((i: unknown) => z.object({
+  .inputValidator((i: unknown) => supportContent.extend({
     threadId: z.string().uuid().optional(),
     clientId: z.string().uuid().optional(),
-    body: Body,
-  }).refine((w) => !!w.threadId || !!w.clientId, "Pick a chat").parse(i))
+  }).refine((w) => !!w.threadId || !!w.clientId, "Pick a chat")
+    .refine((input) => !!input.body || !!input.attachments.length).parse(i))
   .handler(async ({ data, context }) => {
     const resolved = await resolveMember(context, data);
     const { admin, memberId, clientId: resolvedClientId, member, client } = resolved;
+    await verifySupportAttachments(admin, context.userId, data.attachments);
     let thread = resolved.thread;
     if (!thread) {
       const ins = await admin.from("member_support_threads").insert({ member_id: memberId, client_id: resolvedClientId }).select("*").single();
@@ -317,15 +398,23 @@ export const replyMemberSupport = createServerFn({ method: "POST" })
       }
     }
     // As the coach (RLS: admin, or their coach), so the row says who wrote it.
-    const { data: msg, error } = await context.supabase.from("member_support_messages").insert({
+    const row = {
+      ...(data.id ? { id: data.id } : {}),
       thread_id: thread.id,
       member_id: thread.member_id ?? memberId,
       sender_user_id: context.userId,
       sender_role: "team",
       category: "reply",
-      body: data.body,
-    }).select("id, sender_role, sender_user_id, category, body, created_at").single();
-    if (error) throw new Error(error.message);
+      body: data.body || "Attachment",
+      attachments: data.attachments,
+    };
+    const db = context.supabase as any;
+    const { row: msg, inserted } = await insertChatMessage<any>(data.id,
+      () => db.from("member_support_messages").insert(row).select(messageColumns).single(),
+      () => db.from("member_support_messages").select(messageColumns).eq("id", data.id)
+        .eq("thread_id", thread.id).eq("sender_user_id", context.userId).eq("sender_role", "team").single(),
+    );
+    if (!inserted) return { ok: true, threadId: thread.id as string, message: msg };
     // A person answered: the chat is theirs now, and Cleo stays quiet in it.
     if (thread.handler !== "human" || !thread.owner_user_id) {
       await admin.from("member_support_threads")

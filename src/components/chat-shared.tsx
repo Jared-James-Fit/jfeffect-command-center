@@ -1,3 +1,4 @@
+import { chatAttachmentMime } from "@/lib/chat-attachment-mime";
 import { Suspense, useMemo, useRef, useState, type ReactNode } from "react";
 import { useVoiceCapture } from "@/hooks/use-voice-capture";
 import type { VoiceMeter } from "@/lib/voice/voice-capture";
@@ -45,6 +46,7 @@ export type SharedAttachment = {
   duration?: number;
   storage_path?: string;
   thumbnail_storage_path?: string;
+  thumbnail_url?: string;
   /** Videos: how the upload went on the sender's phone (compressed or not, why, timings). */
   transfer?: Record<string, string | number | null>;
   width?: number;
@@ -205,7 +207,7 @@ export function fmtDuration(s?: number) {
 }
 
 export function fileToAttachmentType(file: File): SharedAttachment["type"] {
-  const m = file.type.toLowerCase();
+  const m = chatAttachmentMime(file);
   if (m.startsWith("image/")) return "image";
   if (m.startsWith("video/")) return "video";
   if (m.startsWith("audio/")) return "audio";
@@ -256,10 +258,12 @@ export async function uploadChatAttachment(
   onProgress?: (pct: number) => void,
   signal?: AbortSignal,
   videoContext: VideoContext = "dm",
-  linked?: { uploader: typeof uploadLiftFileToStorage; userId: string },
+  linked?: { uploader: typeof uploadLiftFileToStorage; userId: string; groupId?: string; support?: boolean },
 ): Promise<SharedAttachment> {
   onProgress?.(1);
-  let uploadFile = file;
+  const mime = chatAttachmentMime(file);
+  let uploadFile = mime === file.type || !mime
+    ? file : new File([file], file.name, { type: mime, lastModified: file.lastModified });
   if (file.type.startsWith("image/") && file.type !== "image/gif") {
     try {
       const compressed = await compressImage(file, {
@@ -299,14 +303,14 @@ export async function uploadChatAttachment(
   if (!isVideo) {
     onProgress?.(3);
     const path = pathFor(uploadFile);
-    await put(uploadFile, path, (pct) => onProgress?.(Math.round(3 + (pct * 97) / 100)), signal);
+    const result = await put(uploadFile, path, (pct) => onProgress?.(Math.round(3 + (pct * 97) / 100)), signal);
     const att: SharedAttachment = {
       type: fileToAttachmentType(uploadFile),
       url: "",
       storage_path: path,
       name: file.name,
       size: uploadFile.size,
-      mime: uploadFile.type || file.type,
+      mime: result.mimeType,
     };
     if (!linked && att.type === "image" && typeof URL !== "undefined") {
       // The sender sees their picture without waiting for a signed URL.
@@ -338,7 +342,7 @@ export async function uploadChatAttachment(
     }
   });
 
-  const send = createVideoSend({ file, info: picked.info, canEncode: picked.canEncode, trim: picked.trim, context: picked.context, bucket: "message-attachments", userId: folder, stem, upload: linked?.uploader, linkedWorkClientId: linked ? folder : undefined });
+  const send = createVideoSend({ file, info: picked.info, canEncode: picked.canEncode, trim: picked.trim, context: picked.context, bucket: "message-attachments", userId: folder, stem, upload: linked?.uploader, linkedWorkClientId: linked && !linked.groupId && !linked.support ? folder : undefined, linkedDirectGroupId: linked?.groupId, supportUpload: linked?.support });
   let sent;
   try {
     sent = await send.run((pct) => onProgress?.(Math.max(2, Math.min(99, pct))), signal);
@@ -514,13 +518,14 @@ function ImageAttachment({ att, messageId }: { att: SharedAttachment; messageId?
 
 function VideoAttachment({ att }: { att: SharedAttachment }) {
   const signed = useSignedUrl(att.storage_path);
-  const poster = useSignedUrl(att.thumbnail_storage_path);
+  const signedPoster = useSignedUrl(att.thumbnail_storage_path);
+  const poster = signedPoster ?? att.thumbnail_url;
   const src = att.storage_path ? signed : att.url;
   return (
     <ChatVideoTile
       src={src}
       poster={poster}
-      expectPoster={!!att.thumbnail_storage_path}
+      expectPoster={!!(att.thumbnail_storage_path || att.thumbnail_url)}
       width={att.width}
       height={att.height}
       duration={att.duration}
@@ -649,19 +654,39 @@ function FileAttachment({ att, mine }: { att: SharedAttachment; mine: boolean })
   const signed = useSignedUrl(att.storage_path);
   const src = att.storage_path ? signed : att.url;
   const Icon = attachIcon(att.type);
+  const name = att.name || "Attachment";
+  let download = src;
+  if (src && /^https?:/i.test(src)) {
+    try {
+      const url = new URL(src);
+      if (url.pathname.includes("/storage/v1/object/sign/") && url.searchParams.has("token")) {
+        url.searchParams.set("download", name);
+        download = url.toString();
+      }
+    } catch {
+      download = undefined;
+    }
+  }
   return (
-    <a href={src} target="_blank" rel="noreferrer" download={att.name}
-      className={cn(
-        "flex max-w-[280px] items-center gap-2 rounded-md border px-2 py-1.5 text-xs hover:bg-foreground/5",
-        mine ? "border-primary-foreground/30" : "border-border bg-background/60",
-      )}>
-      <Icon className="h-4 w-4 shrink-0" />
-      <div className="min-w-0 flex-1">
-        <div className="truncate font-medium">{att.name ?? att.url}</div>
-        <div className="text-[10px] opacity-70">{att.type.toUpperCase()}{att.size ? ` · ${fmtBytes(att.size)}` : ""}</div>
-      </div>
-      <Download className="h-3 w-3 shrink-0 opacity-70" />
-    </a>
+    <div className={cn(
+      "flex max-w-[280px] items-center gap-1 rounded-md border text-xs",
+      mine ? "border-primary-foreground/30" : "border-border bg-background/60",
+    )}>
+      <a href={src || undefined} target="_blank" rel="noreferrer" aria-disabled={!src}
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 hover:bg-foreground/5">
+        <Icon className="h-4 w-4 shrink-0" />
+        <div className="min-w-0">
+          <div className="truncate font-medium">{name}</div>
+          <div className="text-[10px] opacity-70">{att.type.toUpperCase()}{att.size ? ` · ${fmtBytes(att.size)}` : ""}</div>
+        </div>
+      </a>
+      {download && (
+        <a href={download} target="_blank" rel="noreferrer" download={name} aria-label={`Download ${name}`}
+          className="grid h-8 w-8 shrink-0 place-items-center rounded-md opacity-70 hover:bg-foreground/5">
+          <Download className="h-3 w-3" />
+        </a>
+      )}
+    </div>
   );
 }
 

@@ -149,7 +149,7 @@ export const SUPPORT_CHAT_NAME = "JF Effect Support";
 export const SUPPORT_CHAT_PATH = "/portal/messages?chat=support";
 export const SUPPORT_PIN_ID = "jf-support";
 
-export type SupportMsg = { id: string; sender_role: string; body: string; created_at: string; read_at?: string | null; pending?: boolean };
+export type SupportMsg = { id: string; sender_role: string; body: string; created_at: string; read_at?: string | null; pending?: boolean; attachments?: import("@/components/chat-shared").SharedAttachment[] };
 
 /** The person's newest message, if the team has read it: where "Seen" goes (Instagram's read receipt). */
 export function supportSeenLine(messages: SupportMsg[]): SupportMsg | null {

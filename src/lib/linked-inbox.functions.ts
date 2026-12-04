@@ -1,3 +1,5 @@
+import { linkedChatAttachment } from "./linked-chat-attachment";
+import { insertChatMessage } from "./chat-delivery";
 import { createServerFn } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
 import { z } from "zod";
@@ -137,20 +139,6 @@ export const signLinkedWorkMedia = createServerFn({ method: "GET" })
     ));
   });
 
-const attachment = z.object({
-  url: z.string().max(2048).refine((url) => url === "" || /^https?:\/\//i.test(url)),
-  type: z.enum(["link", "image", "video", "audio", "pdf", "file", "drive", "sheets", "youtube"]),
-  name: z.string().max(255).optional(),
-  storage_path: z.string().max(512).optional(),
-  thumbnail_storage_path: z.string().max(512).optional(),
-  mime: z.string().max(255).optional(),
-  size: z.number().nonnegative().optional(),
-  width: z.number().positive().optional(),
-  height: z.number().positive().optional(),
-  duration: z.number().nonnegative().optional(),
-  peaks: z.array(z.number()).max(100).optional(),
-  kind: z.enum(["gif", "sticker", "sound"]).optional(),
-}).refine((value) => !!value.url || !!value.storage_path);
 
 export const signLinkedWorkUpload = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -168,8 +156,9 @@ export const signLinkedWorkUpload = createServerFn({ method: "POST" })
 export const sendLinkedWorkMessage = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) => workChat.extend({
+    id: uuid.optional(),
     body: z.string().trim().max(4000),
-    attachments: z.array(attachment).max(20).default([]),
+    attachments: z.array(linkedChatAttachment).max(20).default([]),
     replyTo: uuid.nullish(),
     attachmentIndex: z.number().int().min(0).max(19).nullish(),
     internal: z.boolean().optional(),
@@ -196,14 +185,19 @@ export const sendLinkedWorkMessage = createServerFn({ method: "POST" })
       if (error || !source) throw new Error("Original message is no longer available");
       replyPreview = makeReplyPreview(source, data.attachmentIndex ?? null);
     }
-    const { data: saved, error } = await db.from("messages").insert({
+    const row = {
+      ...(data.id ? { id: data.id } : {}),
       client_id: c.id, sender_id: staff, sender_role: "admin", body: data.body, attachments: data.attachments,
       message_type: MESSAGE_TYPES.find((type) => type === data.messageType) ?? "General",
       is_internal_note: data.internal ?? false, read_by_admin_at: new Date().toISOString(),
       priority: PRIORITIES.find((priority) => priority === data.priority) ?? null,
       reply_to_message_id: data.replyTo ?? null, reply_preview: replyPreview,
-    }).select("*").single();
-    if (error || !saved) throw new Error("Message not sent");
+    };
+    const { row: saved, inserted } = await insertChatMessage<any>(data.id,
+      () => db.from("messages").insert(row).select("*").single(),
+      () => db.from("messages").select("*").eq("id", data.id).eq("client_id", c.id).eq("sender_id", staff).single(),
+    );
+    if (!inserted) return saved;
     if (!data.internal) {
       // The original send path reopens the conversation on a staff reply.
       await db.from("conversation_state").update({ status: "open" })

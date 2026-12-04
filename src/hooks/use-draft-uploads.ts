@@ -21,6 +21,7 @@ export type DraftUpload<A> = {
   previewUrl?: string;
   /** Resolves with the uploaded attachment; rejects on failure/abort. */
   done: Promise<A>;
+  retry: () => Promise<A>;
   abort: () => void;
 };
 
@@ -68,6 +69,10 @@ export class ProgressStore {
     this.pct.set(id, next);
     this.subs.forEach((fn) => fn());
   }
+  reset(id: string, progress: number) {
+    this.pct.set(id, progress);
+    this.subs.forEach((fn) => fn());
+  }
   get(id: string) {
     return this.pct.get(id) ?? 0;
   }
@@ -84,7 +89,8 @@ export function useDraftProgress(store: DraftProgressStore, ids: string[]): numb
   const key = ids.join("|");
   const read = useCallback(() => {
     if (!ids.length) return 100;
-    return Math.round(ids.reduce((sum, id) => sum + store.get(id), 0) / ids.length);
+    if (ids.length === 1) return store.get(ids[0]);
+    return Math.round(ids.reduce((sum, id) => sum + Math.max(0, store.get(id)), 0) / ids.length);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store, key]);
   return useSyncExternalStore(store.subscribe, read, read);
@@ -115,39 +121,46 @@ export function useDraftUploads<A>() {
   }, []);
 
   /** Start uploading `files` now. `upload` is bound per call so it always sees the current thread. */
-  const add = useCallback((files: File[], upload: UploadFn<A>, onError?: (d: DraftUpload<A>, e: unknown) => void) => {
-    if (!files.length) return;
-    const created: DraftUpload<A>[] = files.map((file) => {
-      const id = `draft-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      const kind = kindOf(file);
-      const controller = new AbortController();
-      const previewUrl = URL.createObjectURL(file);
-      store.set(id, 1);
+  const create = useCallback((file: File, upload: UploadFn<A>, onError?: (d: DraftUpload<A>, e: unknown) => void) => {
+    const id = `draft-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const kind = kindOf(file);
+    const controller = new AbortController();
+    const previewUrl = URL.createObjectURL(file);
+    let failed = false;
+    const startUpload = () => {
+      failed = false;
+      store.reset(id, 1);
       const done = queue.run(async () => {
-        const res = await upload(file, (pct) => store.set(id, Math.min(99, pct)), controller.signal);
+        const result = await upload(file, (pct) => store.set(id, Math.min(99, pct)), controller.signal);
         store.set(id, 100);
-        return res;
+        return result;
       }, controller.signal);
-      const draft: DraftUpload<A> = {
-        id, file, name: file.name, kind, previewUrl, done,
-        abort: () => controller.abort(),
-      };
-      // Failures are surfaced to whoever owns the draft at the time: the
-      // composer (still a chip) or doSend (already queued in a bubble).
-      done.catch((e) => {
+      void done.catch((error) => {
+        failed = true;
         if (controller.signal.aborted) return;
-        if (draftsRef.current.some((d) => d.id === id)) {
-          remove(id);
-          releaseDraft(draft);
-          onError?.(draft, e);
-        }
+        store.reset(id, -1);
+        if (draftsRef.current.some((d) => d.id === id)) onError?.(draft, error);
       });
-      return draft;
-    });
+      return done;
+    };
+    const draft: DraftUpload<A> = {
+      id, file, name: file.name, kind, previewUrl,
+      done: startUpload(),
+      retry: () => {
+        if (failed) draft.done = startUpload();
+        return draft.done;
+      },
+      abort: () => controller.abort(),
+    };
+    return draft;
+  }, [queue, store]);
+
+  const add = useCallback((files: File[], upload: UploadFn<A>, onError?: (d: DraftUpload<A>, e: unknown) => void) => {
+    const created = files.map((file) => create(file, upload, onError));
     // Keep the ref ahead of the render so an immediate take() sees them.
     draftsRef.current = [...draftsRef.current, ...created];
     setDrafts((prev) => [...prev, ...created]);
-  }, [queue, remove, store]);
+  }, [create]);
 
   /** User removed a chip: stop the upload and drop it. */
   const cancel = useCallback((id: string) => {
@@ -177,5 +190,5 @@ export function useDraftUploads<A>() {
     for (const d of draftsRef.current) { d.abort(); releaseDraft(d); }
   }, []);
 
-  return { drafts, add, cancel, take, reset, store };
+  return { drafts, create, add, cancel, take, reset, store };
 }

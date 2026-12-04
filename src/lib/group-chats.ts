@@ -1,3 +1,4 @@
+import { insertChatMessage } from "./chat-delivery";
 import { supabase } from "@/integrations/supabase/client";
 import { isViewingAsClient } from "@/lib/pov-guard";
 
@@ -40,6 +41,8 @@ export type GroupAttachment = {
   post_id?: string;
   reply?: boolean;
   thumb_path?: string;
+  thumbnail_storage_path?: string;
+  thumbnail_url?: string;
   category?: string;
   purchase_id?: string;
   payment_url?: string;
@@ -153,6 +156,7 @@ export async function listMyGroupMemberships(userId: string): Promise<ChatGroupM
 }
 
 export async function sendGroupMessage(input: {
+  id?: string;
   groupId: string;
   senderId: string;
   senderRole: string;
@@ -160,18 +164,22 @@ export async function sendGroupMessage(input: {
   attachments?: GroupAttachment[];
 }) {
   const row = {
+    ...(input.id ? { id: input.id } : {}),
     group_id: input.groupId,
     sender_id: input.senderId,
     sender_role: input.senderRole,
     body: input.body,
     attachments: input.attachments ?? [],
   };
-  const { data, error } = await db.from("group_messages").insert(row).select().single();
-  if (error) throw error;
+  const { row: data, inserted } = await insertChatMessage<GroupMessage>(input.id,
+    () => db.from("group_messages").insert(row).select().single(),
+    () => db.from("group_messages").select("*").eq("id", input.id).eq("group_id", input.groupId)
+      .eq("sender_id", input.senderId).single(),
+  );
   // Bump group updated_at for sort order, without making the sender wait for it.
-  void db.from("chat_groups").update({ updated_at: new Date().toISOString() }).eq("id", input.groupId)
+  if (inserted) void db.from("chat_groups").update({ updated_at: new Date().toISOString() }).eq("id", input.groupId)
     .then(() => {}, () => {});
-  // Fire-and-forget push. Never block the send on push failures.
+  // Push is deduplicated by message ID, including after recovering a committed insert.
   if (data?.id) {
     void (async () => {
       try {

@@ -1,3 +1,5 @@
+import { useAuth } from "@/lib/auth";
+import { SupportAttachments, SupportSendError, useSupportDelivery } from "./support-media";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -69,12 +71,17 @@ export function SupportConversation({ onBack }: { onBack?: () => void }) {
   const send = useServerFn(sendSupportMessage);
   const askPerson = useServerFn(askForPerson);
   const markRead = useServerFn(markMyThreadRead);
-  const { key, previewing, thread, messages: saved, isLoading } = useSupportConversation();
-  const [pending, setPending] = useState<SupportMsg[]>([]);
-  const messages: SupportMsg[] = [...saved, ...pending];
+  const { key, previewing, thread, messages: saved, isLoading, isError, refetch } = useSupportConversation();
+  const { user } = useAuth();
+  const delivery = useSupportDelivery(user?.id, undefined, !previewing, async (content) => {
+    await send({ data: content });
+    await qc.invalidateQueries({ queryKey: key });
+  });
+  const pending = delivery.entries.filter((entry) => !saved.some((message) => message.id === entry.id));
+  const messages: SupportMsg[] = [...saved, ...pending.map((entry) => entry.message)];
 
   const [body, setBody] = useState("");
-  const [busy, setBusy] = useState(false);
+  const busy = pending.some((entry) => entry.status === "sending" && !entry.message.attachments?.length);
   const [asking, setAsking] = useState(false);
   // Cleo answers first on a new chat, or one Cleo has (never once the team has it)
   const cleoFirst = !thread || thread.handler === "cleo" || thread.status === "closed";
@@ -102,27 +109,12 @@ export function SupportConversation({ onBack }: { onBack?: () => void }) {
     return () => { supabase.removeChannel(ch); };
   }, [thread?.id, qc]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const submit = async () => {
-    const message = body.trim();
-    if (!message || busy) return;
-    if (previewing) {
-      toast(PREVIEW_ONLY_MESSAGE);
-      return;
-    }
-    const temp: SupportMsg = { id: `pending-${Date.now()}`, sender_role: "member", body: message, created_at: new Date().toISOString(), pending: true };
-    setPending((p) => [...p, temp]);
+  const submit = () => {
+    const text = body.trim();
+    if (!text && !delivery.hasFiles) return;
+    if (previewing) { toast(PREVIEW_ONLY_MESSAGE); return; }
     setBody("");
-    setBusy(true);
-    try {
-      await send({ data: { body: message } });
-      await qc.invalidateQueries({ queryKey: key });
-    } catch (e: any) {
-      setBody(message);
-      toast.error(e?.message ?? "Your message didn't send. Try again.");
-    } finally {
-      setPending((p) => p.filter((m) => m.id !== temp.id));
-      setBusy(false);
-    }
+    void delivery.queue(text);
   };
 
   const talkToPerson = async () => {
@@ -161,6 +153,11 @@ export function SupportConversation({ onBack }: { onBack?: () => void }) {
       <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 sm:px-4">
         {isLoading ? (
           <div className="grid h-24 place-items-center text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin" /></div>
+        ) : isError && messages.length === 0 ? (
+          <div className="grid h-full min-h-48 place-content-center justify-items-center gap-3 text-center">
+            <p>Couldn’t load this conversation.</p>
+            <Button variant="secondary" onClick={() => { void refetch(); }}>Retry</Button>
+          </div>
         ) : messages.length === 0 ? (
           <div className="grid h-full min-h-48 place-items-center px-8 text-center" data-support-empty>
             <div>
@@ -175,6 +172,7 @@ export function SupportConversation({ onBack }: { onBack?: () => void }) {
         ) : (
           <ul className="space-y-1.5">
             {messages.map((m, i) => {
+              const entry = pending.find((item) => item.id === m.id);
               const mine = m.sender_role === "member";
               const cleo = m.sender_role === "cleo";
               const next = messages[i + 1];
@@ -192,9 +190,11 @@ export function SupportConversation({ onBack }: { onBack?: () => void }) {
                       )}
                       data-support-sender={m.sender_role}
                     >
-                      {mine ? m.body : <SupportBody body={m.body} />}
+                      {(m.body !== "Attachment" || !m.attachments?.length) && (mine ? m.body : <SupportBody body={m.body} />)}
+                      <SupportAttachments message={m} mine={mine} entry={entry} />
                     </div>
-                    {lastOfRun && (
+                    <SupportSendError id={m.id} delivery={delivery} />
+                    {lastOfRun && entry?.status !== "failed" && (
                       <div className={cn("mt-0.5 flex items-center gap-1 px-1 text-[11px] text-muted-foreground", mine && "justify-end")}>
                         {cleo && <MessageCircle className="h-3 w-3" aria-hidden />}
                         {m.pending ? "Sending…" : `${mine ? "" : cleo ? `${CLEO_SUPPORT_LABEL} · ` : "JF Effect · "}${timeLabel(m.created_at)}`}
@@ -240,7 +240,9 @@ export function SupportConversation({ onBack }: { onBack?: () => void }) {
             <LifeBuoy className="h-3.5 w-3.5" /> Help & Tutorials
           </Link>
         </div>
+        {delivery.tray}
         <div className="flex items-end gap-2">
+          {delivery.controls}
           <AutoGrowTextarea
             value={body}
             onChange={(e) => setBody(e.target.value)}
@@ -257,7 +259,7 @@ export function SupportConversation({ onBack }: { onBack?: () => void }) {
           <button
             type="button"
             onClick={() => void submit()}
-            disabled={busy || !body.trim()}
+            disabled={!body.trim() && !delivery.hasFiles}
             aria-label="Send"
             className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground transition active:scale-95 disabled:opacity-40"
           >
