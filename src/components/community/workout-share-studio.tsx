@@ -20,6 +20,7 @@ export function WorkoutShareStudio({
   unit,
   draftCaption,
   initialRecapLook,
+  onCrewPosted,
 }: {
   open: boolean;
   onClose: () => void;
@@ -30,9 +31,10 @@ export function WorkoutShareStudio({
   /** A caption they already started (the recap's caption box), for a new post. */
   draftCaption?: string;
   initialRecapLook?: boolean;
+  onCrewPosted?: () => void;
 }) {
   const target = useMemo<StudioWorkout>(() => ({ completion_id: completionId, title: workoutTitle || "Workout", athlete_name: athleteName ?? null }), [completionId, workoutTitle, athleteName]);
-  const w = useWorkoutStudio(target, unit, open, draftCaption, initialRecapLook);
+  const w = useWorkoutStudio(target, unit, open, draftCaption, initialRecapLook, onCrewPosted);
   const [video, setVideo] = useState<File | null>(null);
   return (
     <>
@@ -67,6 +69,7 @@ export function WorkoutShareStudio({
             workoutTitle={workoutTitle}
             unit={unit}
             initialFile={video}
+            onCrewPosted={onCrewPosted}
           />
         </StudioShell>
       )}

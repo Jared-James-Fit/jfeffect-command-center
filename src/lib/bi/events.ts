@@ -14,8 +14,11 @@
  * rule for its label.
  */
 
-export const BI_EVENT_NAMES = ["web_vital", "js_error", "request_failed", "page_not_found"] as const;
+export const BI_EVENT_NAMES = ["web_vital", "js_error", "request_failed", "page_not_found", "workout_recap"] as const;
 export type BiEventName = (typeof BI_EVENT_NAMES)[number];
+
+export const RECAP_EVENTS = ["completed", "slide_exit", "replay", "rankings_open", "opportunity_completed", "crew_shared"] as const;
+export type RecapEvent = (typeof RECAP_EVENTS)[number];
 
 export const VITALS = ["LCP", "INP", "CLS", "FCP", "TTFB"] as const;
 export type Vital = (typeof VITALS)[number];
@@ -132,6 +135,13 @@ export function cleanEvent(raw: unknown): BiEvent | null {
       label = cleanArea(r.label);
       const k = String(r.rating ?? "other");
       rating = (FAILURE_KINDS as readonly string[]).includes(k) ? k : "other";
+      break;
+    }
+    case "workout_recap": {
+      const action = String(r.label ?? "");
+      if (!(RECAP_EVENTS as readonly string[]).includes(action)) return null;
+      label = action;
+      if (action === "slide_exit" && Number.isInteger(num) && num > 0 && num < 20) value = num;
       break;
     }
     case "page_not_found":

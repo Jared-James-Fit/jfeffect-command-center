@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { LEAGUE_COMMUNITY_POINTS, LEAGUE_COMMUNITY_WEEKLY_CAP, LEAGUE_RECORD_CAP, LEAGUE_RECORDS_START, LEAGUE_RULES, formatLeaguePoints, leaguePointsFromEncoded } from "@/lib/league-points";
+import { LEAGUE_COMMUNITY_POINTS, LEAGUE_COMMUNITY_WEEKLY_CAP, LEAGUE_RECORD_CAP, LEAGUE_RECORDS_START, LEAGUE_RULES, leagueRulesFor, formatLeaguePoints, leaguePointsFromEncoded } from "@/lib/league-points";
 
 describe("league point display", () => {
   it.each([
@@ -40,7 +40,8 @@ describe("league rules stay in sync", () => {
   const ui = readFileSync("src/components/portal/athlete-level-card.tsx", "utf8");
 
   it("uses the simple point values everywhere", () => {
-    expect(LEAGUE_RULES.map((r) => r.points)).toEqual([10, 5, 5, 10, 5, 3, 15]);
+    expect(leagueRulesFor("2026-12-01", "2027-01-01").map((r) => r.points)).toEqual([10, 5, 5, 10, 5, 3, 15]);
+    expect(leagueRulesFor("2027-01-01", "2027-01-01").map((r) => r.points)).toEqual([10, 5, 10, 5, 15, 10, 5, 3, 15]);
     expect(sql).toContain("a.workouts_completed*10 workout_points");
     expect(sql).toContain("a.fully_logged*5 logging_points");
     expect(sql).toContain("a.bw_logs*5 bodyweight_points");

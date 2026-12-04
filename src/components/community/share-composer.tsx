@@ -32,6 +32,7 @@ import {
 } from "@/lib/workout-share-card";
 
 type Props = {
+  onCrewPosted?: () => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** pl_day_completions.id of the finished workout. */
@@ -61,7 +62,7 @@ const SHARE_GRADIENT = "bg-primary";
  * independent: nothing leaves the phone until a button is tapped. Every
  * number comes from the canonical completion via RPC.
  */
-export function ShareComposer({ open, onOpenChange, completionId, athleteName, workoutTitle, unit, initialFile, initialTemplate, videoContext = "workout" }: Props) {
+export function ShareComposer({ open, onOpenChange, completionId, athleteName, workoutTitle, unit, initialFile, initialTemplate, videoContext = "workout", onCrewPosted }: Props) {
   const { user } = useAuth();
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -368,6 +369,7 @@ export function ShareComposer({ open, onOpenChange, completionId, athleteName, w
         return null;
       });
       if (visibility === "community") {
+        onCrewPosted?.();
         const earned = pointsHint?.tone === "earn" ? ` +${pointsStatus?.points} league points` : "";
         toast.success(existing ? "Post updated 🔥" : `You're in the feed 🔥${earned}`, {
           action: { label: "View", onClick: () => navigate({ to: "/portal/community", hash: "feed" }) },

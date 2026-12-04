@@ -25,11 +25,13 @@ export function WaterTrackerCard({
   currentUserId,
   viewerRole,
   compact = false,
+  onConfirmed,
 }: {
   userId: string;
   currentUserId: string;
   viewerRole: "owner" | "admin" | "coach";
   compact?: boolean;
+  onConfirmed?: () => void;
 }) {
   const qc = useQueryClient();
   const [customOpen, setCustomOpen] = useState(false);
@@ -60,11 +62,16 @@ export function WaterTrackerCard({
     if (busy) return;
     setBusy(true);
     try {
-      await addWaterEntry({
+      const added = await addWaterEntry({
         userId, amountMl, source, createdByUserId: currentUserId,
       });
       qc.invalidateQueries({ queryKey: ["water-today", userId] });
       qc.invalidateQueries({ queryKey: ["water-history", userId] });
+      if (!added.id.startsWith("pending-water-")) {
+        void qc.invalidateQueries({ queryKey: ["athlete-rankings-monthly-view"] });
+        void qc.invalidateQueries({ queryKey: ["workout-recap-league"] });
+        onConfirmed?.();
+      }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Couldn't log water");
     } finally {
