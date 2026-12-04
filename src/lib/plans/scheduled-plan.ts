@@ -10,6 +10,15 @@ export type PlanScheduleInput = {
   priceCents?: number;
 };
 
+/** Selecting Free in Change Plan uses the existing Stripe cancellation path.
+ * An explicit Cancel Plan with a paid replacement retains its existing fallback semantics. */
+export function scheduledPlanAction(
+  requested: PlanScheduleInput["action"],
+  targetFamily?: string,
+): PlanScheduleInput["action"] {
+  return targetFamily === "free" ? "cancel" : requested;
+}
+
 export type PlanScheduleQuote = {
   from: string;
   to: string;
