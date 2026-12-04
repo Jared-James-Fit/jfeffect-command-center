@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { applyReviewedWarmups, applyAttemptAlternatives, applyAttemptChoices, attemptAlternativesSchema, attemptChoicesSchema, ATTEMPTS,
+import { ATTEMPT_CONFIRMATION_FORM, applyReviewedWarmups, applyAttemptAlternatives, applyAttemptChoices, attemptAlternativesSchema, attemptChoicesSchema, ATTEMPTS,
   confirmationIssue, confirmationSchema, competitionFormContext, isAssignedToCompetition, LIFT_LABEL, missingReviewDetails, reviewFieldSchema, reviewNeedsAttention, REVIEW_FIELDS } from "./attempt-confirmation";
 import { checkGameplan, LIFTS, readGameplan, refreshEstimatedWarmups } from "./gameplan";
 import { readRules } from "./rules";

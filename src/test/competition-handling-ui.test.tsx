@@ -92,7 +92,7 @@ const prep = {
   infoComplete: true,
   changes: [{ key: "bodyweight", text: "Bodyweight 57 kg → 56.4 kg" }],
   handling: { id: "h1", status: "preparing", payment: "link", handler: "Jared", existingCoach: { name: "Shaina Sagar" }, shareWithCoach: "ask", invite: { state: "ok", sentAt: null, openedAt: null, expiresAt: null, name: "Ari", url: null } },
-  plans: { approved: null, shared: null, draft: null, suggestion: null, versions: [], engine: plan },
+  plans: { briefingAvailable: true, approved: null, shared: null, draft: null, suggestion: null, versions: [], engine: plan },
   plan,
   planSource: "cleo",
   problems: [],
