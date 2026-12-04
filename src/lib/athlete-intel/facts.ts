@@ -33,7 +33,9 @@ export function dedupeKey(f: Pick<Fact, "kind" | "lift" | "date" | "data" | "sco
     }
     case "attempt_plan": {
       const a = d as AttemptPlanData;
-      return ["a", meet, f.lift, r05(a.opener), r05(a.second), r05(a.third)].join("|");
+      const alternatives = [a.openerAlternative, a.openerHigher, ...(a.secondRange ?? [null, null]), ...(a.thirdRange ?? [null, null])];
+      return ["a", meet, f.lift, r05(a.opener), r05(a.second), r05(a.third),
+        ...(alternatives.some(kg => kg != null) ? alternatives.map(r05) : [])].join("|");
     }
     case "warmup":
       return ["w", f.lift, (d.rows ?? []).map((x: any) => `${r05(x.kg)}${x.pct ?? ""}x${x.reps}`).join(",")].join("|");
@@ -87,13 +89,13 @@ const dayGap = (a: string, b: string) => Math.round((Date.parse(`${a}T12:00:00Z`
  * same answer said in pieces, never a conflict.
  */
 const PART_FIELDS: Partial<Record<FactKind, string[]>> = {
-  attempt_plan: ["opener", "second", "third"],
+  attempt_plan: ["opener", "second", "third", "openerAlternative", "openerHigher", "secondRange", "thirdRange"],
   equipment: ["rackHeight", "safety", "footBlocks"],
 };
 const partValue = (kind: FactKind, d: any, k: string): string => {
   const v = d?.[k];
   if (v == null || v === "") return "";
-  return kind === "attempt_plan" ? r05(Number(v)) : String(v).trim().toLowerCase();
+  return kind === "attempt_plan" ? Array.isArray(v) ? v.map(r05).join(",") : r05(Number(v)) : String(v).trim().toLowerCase();
 };
 const stated = (f: Fact) => (PART_FIELDS[f.kind] ?? []).filter((k) => partValue(f.kind, f.data, k)).length;
 

@@ -299,7 +299,7 @@ export async function loadCompetitionContext(
 
   const { data: client } = await sb
     .from("clients")
-    .select("id, full_name, first_name, preferred_name, timezone, user_id, sex, assigned_coach_id")
+    .select("id, full_name, first_name, preferred_name, timezone, user_id, sex, assigned_coach_id, source")
     .eq("id", clientId)
     .maybeSingle();
   const since = addDays(today, -7 * 160);
@@ -319,6 +319,8 @@ export async function loadCompetitionContext(
     enrollment,
     checks,
     strategies,
+    handlingContext,
+    recentMessages,
   ] = await Promise.all([
     safe(() => compSets(sb, clientId, addDays(today, -7 * 120)), [] as any[]),
     safe(
@@ -490,6 +492,10 @@ export async function loadCompetitionContext(
         .eq("competition_id", competitionId).in("status", ["draft", "approved"]).order("version", { ascending: false }).limit(2);
       return data ?? [];
     }, [] as { plan: unknown; status: string }[]),
+    safe(async () => (await sb.from("competition_handling").select("existing_coach").eq("competition_id", competitionId)
+      .eq("client_id", clientId).maybeSingle()).data, null),
+    safe(async () => (await sb.from("messages").select("body,sender_role,created_at").eq("client_id", clientId)
+      .eq("is_internal_note", false).gte("created_at", addDays(today, -70)).order("created_at", { ascending: false }).limit(50)).data ?? [], []),
   ]);
 
   // uploaded athlete information (athlete-intel): completed competition-standard sets,
@@ -507,6 +513,16 @@ export async function loadCompetitionContext(
   }, null as null | { facts: import("@/lib/athlete-intel/types").Fact[]; ready: number; conflicts: any[] });
   const E = await import("@/lib/athlete-intel/engine-input");
   const intelFacts = intel?.facts ?? [];
+  const primaryName = handlingContext?.existing_coach?.name;
+  facts.handlingOnly = !!primaryName && (client?.source === "competition_handling" || !client?.assigned_coach_id);
+  const coaching = E.gameplanIntel(intelFacts, competitionId, facts.handlingOnly);
+  facts.primaryCoach = facts.handlingOnly && typeof primaryName === "string"
+    ? { name: primaryName, instructions: E.gameplanIntel(intelFacts.filter(fact => fact.provider === "primary_coach"), competitionId).instructions }
+    : null;
+  const messages = (recentMessages as { body: string | null; sender_role: string; created_at: string }[])
+    .filter(message => message.body && /\b(?:comp(?:etition)?|meet|warm[- ]?up|opener|qualif|weigh[- ]?in|rack heights?)\b/i.test(message.body))
+    .slice(0, 6).map((message, index) => ({ id: `MSG-${index + 1}`, kind: "intel" as const, lift: null,
+      date: message.created_at.slice(0, 10), text: `Client conversation (${message.sender_role === "client" ? "athlete" : "staff"}) · ${message.body!.slice(0, 420)}` }));
   const allSets = [...sets, ...E.strengthRows(intelFacts, sets)];
   const allMeetRows = [...meetRows, ...E.meetRows(intelFacts, meetRows)];
   const strategy = strategies.find((row: { status: string }) => row.status === "draft") ?? strategies[0];
@@ -803,7 +819,7 @@ export async function loadCompetitionContext(
       ? { expectedTotal: previous.internal?.engine?.forecast?.total?.expected ?? null }
       : null,
     checks: forecastChecks,
-    cues: E.gameplanIntel(intelFacts, competitionId).cues,
+    cues: coaching.cues,
     sessions,
     classOptions: Array.isArray(comp.research?.alternatives) ? comp.research.alternatives : [],
     // the goal ledger's targets at this meet (approved, the athlete's own, how they want to approach it)
@@ -823,14 +839,15 @@ export async function loadCompetitionContext(
           preference: g.kind === "preference" ? (g.approved_text ?? g.client_text ?? null) : null,
         }));
     }, []),
-    intel: intel
+    intel: intel || messages.length
       ? {
           retrieved: [
-            ...E.retrievedLines(intelFacts, intel.ready),
+            ...E.retrievedLines(intelFacts, intel?.ready ?? 0),
             ...(uploadedBw ? [`Bodyweight ${uploadedBw.kg} kg on ${uploadedBw.date} (uploaded)`] : []),
+            ...(messages.length ? [`${messages.length} relevant client conversation excerpts`] : []),
           ],
-          evidence: E.intelEvidence(intelFacts, today),
-          conflicts: [...new Set(intel.conflicts.filter((c) => c.kind === "attempt_plan" && c.lift).map((c) => c.lift as Lift))],
+          evidence: [...E.intelEvidence(intelFacts, today), ...messages],
+          conflicts: [...new Set((intel?.conflicts ?? []).filter((c) => c.kind === "attempt_plan" && c.lift).map((c) => c.lift as Lift))],
         }
       : null,
   };

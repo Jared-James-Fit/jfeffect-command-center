@@ -86,7 +86,7 @@ export function strengthRows(facts: Fact[], appSets: any[] = []): any[] {
       reps: t.reps,
       rpe: t.rpe,
       rir: t.rir,
-      velocity_mps: null,
+      velocity_mps: t.velocityMps ?? null,
       counts_load: true,
       est_1rm: lb * (1 + t.reps / 30),
       is_competition_lift: true,
@@ -173,8 +173,8 @@ export function meetRows(facts: Fact[], existing: Array<{ meet_date: string }> =
   return out;
 }
 
-export type CoachAttempts = Partial<Record<Lift, { opener: number | null; second: number | null; third: number | null; by: Provider; label: string; factId: string; basis: Fact["basis"] }>>;
-export type CoachWarmups = Partial<Record<Lift, { rows: Array<{ kg: number | null; pct: number | null; reps: number }>; by: Provider; label: string }>>;
+export type CoachAttempts = Partial<Record<Lift, AttemptPlanData & { by: Provider; label: string; factId: string; basis: Fact["basis"] }>>;
+export type CoachWarmups = Partial<Record<Lift, WarmupData & { by: Provider; label: string }>>;
 
 export type GameplanIntel = {
   attempts: CoachAttempts;
@@ -191,22 +191,32 @@ const RACK_PARTS = ["rackHeight", "safety", "footBlocks"] as const;
 type RackPart = (typeof RACK_PARTS)[number];
 
 /** What the gameplan draft takes from the current facts for one competition. */
-export function gameplanIntel(facts: Fact[], competitionId: string | null): GameplanIntel {
+export function gameplanIntel(facts: Fact[], competitionId: string | null, preferPrimaryCoach = false): GameplanIntel {
   const g: GameplanIntel = { attempts: {}, warmups: {}, racks: {}, gear: [], cues: {}, generalCues: [], instructions: [] };
-  // two attempt plans or warm-up ladders nothing tells apart: neither is used (the draft falls back and says so)
-  const disputed = disputedSlots(facts);
+  const scoped = facts.filter(f => f.competition_id == null || f.competition_id === competitionId);
+  const disputed = disputedSlots(scoped);
+  const primary = preferPrimaryCoach ? scoped.filter(f => f.provider === "primary_coach") : [];
+  const disputedPrimary = disputedSlots(primary);
+  const directed = new Set(primary.filter(f => f.lift && (f.kind === "attempt_plan" || f.kind === "warmup")
+    && !isDisputed(disputedPrimary, f)).map(f => `${f.kind}:${f.lift}`));
+  // A disagreement with someone else's suggestion doesn't erase an unambiguous head-coach plan.
+  // Two conflicting instructions from that coach still need review.
+  const ordered = preferPrimaryCoach ? [...scoped].sort((a, b) => Number(b.provider === "primary_coach") - Number(a.provider === "primary_coach")) : scoped;
   // rack settings are put together part by part (rack 9 on one line, safeties 4 on the next);
   // a part the current facts disagree on is left out rather than guessed
   const rack: Partial<Record<Lift, Record<RackPart, Map<string, string>>>> = {};
-  for (const f of facts) {
-    if ((f.kind === "attempt_plan" || f.kind === "warmup") && isDisputed(disputed, f)) continue;
+  for (const f of ordered) {
+    if (f.kind === "attempt_plan" || f.kind === "warmup") {
+      const coachDirected = directed.has(`${f.kind}:${f.lift}`);
+      if (coachDirected ? f.provider !== "primary_coach" || isDisputed(disputedPrimary, f) : isDisputed(disputed, f)) continue;
+    }
     if (f.kind === "attempt_plan" && f.lift && (f.competition_id === competitionId || f.competition_id == null)) {
       const a = f.data as AttemptPlanData;
       const prev = g.attempts[f.lift];
       if (!prev || f.competition_id === competitionId)
-        g.attempts[f.lift] = { opener: a.opener, second: a.second, third: a.third, by: f.provider, label: who(f), factId: f.id, basis: f.basis };
+        g.attempts[f.lift] = { ...a, by: f.provider, label: who(f), factId: f.id, basis: f.basis };
     }
-    if (f.kind === "warmup" && f.lift) {
+    if (f.kind === "warmup" && f.lift && (f.competition_id === competitionId || !g.warmups[f.lift])) {
       const w = f.data as WarmupData;
       if (w.rows?.length >= 2) g.warmups[f.lift] = { rows: w.rows, by: f.provider, label: who(f) };
     }

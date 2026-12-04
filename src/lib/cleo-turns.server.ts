@@ -626,6 +626,14 @@ export async function runTurn(messageId: string, token: string): Promise<{ ok: b
 
   const staff = !cleo.viewOnly;
   try {
+    if (staff && chat.client_id && questionRow.attachments?.length) {
+      const { assertStaffReachesClient } = await import("@/lib/staff-client-access.server");
+      const { importCompetitionChatFiles } = await import("@/lib/competition/cleo-attachment-intake.server");
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      await assertStaffReachesClient(own, userId, chat.client_id)
+        .then(() => importCompetitionChatFiles(supabaseAdmin, userId, chat.client_id, undefined, questionRow.id))
+        .catch(error => console.warn("[cleo] competition attachment intake couldn't run", error instanceof Error ? error.message : "Unknown error"));
+    }
     const mem = await loadMemory(own, cleo.db, userId, chat as ChatRow, questionRow, turn.section ?? null, staff);
     const [{ cleoAnswer }, { tool }, { z }] = await Promise.all([import("@/lib/summer.server"), import("ai"), import("zod")]);
     const tools = { past_conversations: pastConversationsTool(own, userId, chat as ChatRow, tool, z) };

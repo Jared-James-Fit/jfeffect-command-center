@@ -82,6 +82,7 @@ export type TrainingData = {
   pct: number | null;
   rpe: number | null;
   rir: number | null;
+  velocityMps?: number | null;
   completion: Completion;
   /** what was prescribed when the source shows both (completed sets keep their plan beside them) */
   planned?: { sets: number | null; reps: number | null; loadKg: number | null; rpe: number | null } | null;
@@ -104,8 +105,10 @@ export type MeetData = {
   attempts: { s: Array<number | null>; b: Array<number | null>; d: Array<number | null> } | null;
 };
 
-export type AttemptPlanData = { opener: number | null; second: number | null; third: number | null };
-export type WarmupData = { rows: Array<{ kg: number | null; pct: number | null; reps: number }> };
+export type AttemptPlanData = { opener: number | null; second: number | null; third: number | null;
+  openerAlternative?: number | null; openerHigher?: number | null;
+  secondRange?: [number | null, number | null]; thirdRange?: [number | null, number | null] };
+export type WarmupData = { rows: Array<{ kg: number | null; pct: number | null; reps: number; minutesBefore?: number | null }> };
 export type TextData = { text: string; meetLogistics?: { field: string; value: string } };
 export type EquipmentData = {
   rackHeight?: string | null;

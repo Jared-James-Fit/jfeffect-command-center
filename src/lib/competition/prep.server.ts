@@ -164,6 +164,7 @@ export async function loadPrep(
     if (co) handler = { first: String(co.first_name || ""), name: String(co.full_name || co.first_name || ""), phone: co.phone ?? null };
   }
   const existing = handlingRow?.existing_coach ?? {};
+  const preferPrimaryCoach = !!existing?.name && (client?.source === "competition_handling" || !client?.assigned_coach_id);
   // uploaded athlete information (athlete-intel): their coach's attempts and warm-ups, racks, cues, notes
   let intel: Parameters<typeof draftGameplan>[0]["intel"] = null;
   try {
@@ -173,7 +174,7 @@ export async function loadPrep(
     const facts = (await loadFacts(sb, comp.client_id)).filter((f) => f.competition_id == null || f.competition_id === competitionId);
     if (facts.length)
       intel = {
-        ...gameplanIntel(facts, competitionId),
+        ...gameplanIntel(facts, competitionId, preferPrimaryCoach),
         conflicts: [...new Set(resolveFacts(facts).conflicts.filter((c) => c.kind === "attempt_plan" && c.lift).map((c) => c.lift!))],
       };
   } catch (e) {
@@ -192,6 +193,7 @@ export async function loadPrep(
   const meetReview = athleteReview?.review?.feedback ?? null;
   const engineDraft = draftGameplan({
     intel,
+    preferPrimaryCoach,
     rules,
     objective: comp.objective ?? null,
     info: finalPrep ? { ...info, recent: { ...finalPrep.recent, ...info.recent } } : info,

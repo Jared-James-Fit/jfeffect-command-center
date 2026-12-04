@@ -237,8 +237,9 @@ export type Recommendation = {
 };
 
 type PlanLike = {
-  attempts: Partial<Record<Lift, { opener: number | null; second: number | null; third: number | null; source?: string } | undefined>>;
-  warmups: Partial<Record<Lift, { rows: Array<{ kg: number; reps: number }> } | undefined>>;
+  attempts: Partial<Record<Lift, { opener: number | null; second: number | null; third: number | null; source?: string;
+    openerAlternative?: number | null; openerHigher?: number | null; secondRange?: [number | null, number | null] | null; thirdRange?: [number | null, number | null] | null } | undefined>>;
+  warmups: Partial<Record<Lift, { rows: Array<{ kg: number; reps: number; minutesBefore?: number | null }> } | undefined>>;
   equipment: { racks: Partial<Record<Lift, { height: string | null; safety: string | null; footBlocks?: string | null } | undefined>>; gear: string[] };
   cues?: Partial<Record<Lift, string[]>>;
   instructions?: string[];
@@ -256,7 +257,9 @@ export function buildRecommendations(intel: GameplanIntel, approved: PlanLike | 
   for (const lift of LIFTS) {
     const c = intel.attempts[lift];
     const a = approved.attempts[lift];
-    if (c && c.opener != null && (!a || a.opener !== c.opener || (c.second != null && a.second !== c.second) || (c.third != null && a.third !== c.third)) && (c.by === "primary_coach" || c.by === "athlete")) {
+    const fieldChanged = c && (["opener", "second", "third", "openerAlternative", "openerHigher", "secondRange", "thirdRange"] as const)
+      .some(key => c[key] != null && JSON.stringify(c[key]) !== JSON.stringify(a?.[key]));
+    if (c && c.opener != null && fieldChanged && (c.by === "primary_coach" || c.by === "athlete")) {
       out.push({
         key: `attempts:${lift}`,
         area: "attempts",
@@ -266,7 +269,11 @@ export function buildRecommendations(intel: GameplanIntel, approved: PlanLike | 
       });
     }
     const w = intel.warmups[lift];
-    if (w && w.rows.length >= 2 && !(approved.warmups[lift]?.rows.length) && w.rows.every((r) => r.kg != null)) {
+    const currentWarmups = approved.warmups[lift]?.rows ?? [];
+    const differs = w && (w.rows.length !== currentWarmups.length || w.rows.some((r, i) =>
+      r.kg !== currentWarmups[i]?.kg || r.reps !== currentWarmups[i]?.reps || r.minutesBefore != null && r.minutesBefore !== currentWarmups[i]?.minutesBefore));
+    if (w && w.rows.length >= 2 && (!currentWarmups.length || w.by === "primary_coach" && differs)
+      && w.rows.every(r => r.kg != null) && (a?.opener == null || (w.rows.at(-1)?.kg ?? Infinity) < a.opener)) {
       out.push({ key: `warmups:${lift}`, area: "warmups", lift, text: `Use ${w.label}'s ${lift} warm-ups`, detail: w.rows.map((r) => `${r.kg}×${r.reps}`).join(", ") });
     }
     const rk = intel.racks[lift as "squat" | "bench"];
