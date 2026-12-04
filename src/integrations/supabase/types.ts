@@ -1440,7 +1440,6 @@ export type Database = {
       }
       app_members: {
         Row: {
-          onboarding: Json | null
           access_end_date: string | null
           access_restricted_at: string | null
           access_start_date: string | null
@@ -1464,7 +1463,7 @@ export type Database = {
           current_period_end: string | null
           date_of_birth: string | null
           dietary_preferences: string[]
-          email: string | null
+          email: string
           email_marketing_opt_in: boolean
           emergency_contact_name: string | null
           emergency_contact_phone: string | null
@@ -1527,7 +1526,6 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
-          onboarding?: Json | null
           access_end_date?: string | null
           access_restricted_at?: string | null
           access_start_date?: string | null
@@ -1551,7 +1549,7 @@ export type Database = {
           current_period_end?: string | null
           date_of_birth?: string | null
           dietary_preferences?: string[]
-          email?: string | null
+          email: string
           email_marketing_opt_in?: boolean
           emergency_contact_name?: string | null
           emergency_contact_phone?: string | null
@@ -1613,7 +1611,6 @@ export type Database = {
           user_id?: string | null
         }
         Update: {
-          onboarding?: Json | null
           access_end_date?: string | null
           access_restricted_at?: string | null
           access_start_date?: string | null
@@ -1637,7 +1634,7 @@ export type Database = {
           current_period_end?: string | null
           date_of_birth?: string | null
           dietary_preferences?: string[]
-          email?: string | null
+          email?: string
           email_marketing_opt_in?: boolean
           emergency_contact_name?: string | null
           emergency_contact_phone?: string | null
@@ -9479,8 +9476,6 @@ export type Database = {
       }
       clients: {
         Row: {
-          onboarding: Json | null
-          prepared_member_id: string | null
           account_created_at: string | null
           account_status: string
           address: string | null
@@ -9677,8 +9672,6 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
-          onboarding?: Json | null
-          prepared_member_id?: string | null
           account_created_at?: string | null
           account_status?: string
           address?: string | null
@@ -9874,8 +9867,6 @@ export type Database = {
           youtube?: string | null
         }
         Update: {
-          onboarding?: Json | null
-          prepared_member_id?: string | null
           account_created_at?: string | null
           account_status?: string
           address?: string | null
@@ -10648,12 +10639,11 @@ export type Database = {
       }
       coaches: {
         Row: {
-          onboarding: Json | null
           archived: boolean
           archived_at: string | null
           archived_by: string | null
           created_at: string
-          email: string | null
+          email: string
           first_name: string | null
           full_name: string
           id: string
@@ -10669,12 +10659,11 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
-          onboarding?: Json | null
           archived?: boolean
           archived_at?: string | null
           archived_by?: string | null
           created_at?: string
-          email?: string | null
+          email: string
           first_name?: string | null
           full_name: string
           id?: string
@@ -10689,12 +10678,11 @@ export type Database = {
           user_id?: string | null
         }
         Update: {
-          onboarding?: Json | null
           archived?: boolean
           archived_at?: string | null
           archived_by?: string | null
           created_at?: string
-          email?: string | null
+          email?: string
           first_name?: string | null
           full_name?: string
           id?: string
@@ -35959,7 +35947,6 @@ export type Database = {
       }
       staff_invites: {
         Row: {
-          onboarding: Json | null
           access: NonNullable<Json>
           code_attempts: number
           code_expires_at: string | null
@@ -35989,7 +35976,6 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
-          onboarding?: Json | null
           access?: NonNullable<Json>
           code_attempts?: number
           code_expires_at?: string | null
@@ -36018,7 +36004,6 @@ export type Database = {
           updated_at?: string
         }
         Update: {
-          onboarding?: Json | null
           access?: NonNullable<Json>
           code_attempts?: number
           code_expires_at?: string | null
@@ -38558,22 +38543,6 @@ export type Database = {
       }
     }
     Functions: {
-      activate_prepared_account: {
-        Args: { _kind: string; _id: string; _invite: string; _user: string }
-        Returns: undefined
-      }
-      prepare_account: {
-        Args: { _kind: string; _fields: Json; _actor: string }
-        Returns: Json
-      }
-      save_prepared_account_contact: {
-        Args: { _kind: string; _id: string; _expected: Json; _email: string | null; _phone: string | null; _first: string | null; _last: string | null }
-        Returns: undefined
-      }
-      prepared_account_match: {
-        Args: { _email: string | null; _phone: string | null; _kind: string; _id: string }
-        Returns: Json
-      }
       _account_deactivation_apply: { Args: { _client: string }; Returns: Json }
       _account_deletion_apply: {
         Args: { _id: string; _restore: boolean }
