@@ -2196,6 +2196,11 @@ export function MessageThread({
           // a GIF / sticker on its own sits on the thread, not in a coloured bubble (like Instagram)
           const pickedOnly = !isDeleted && !m.is_internal_note && !replyCard && !(m.body ?? "").trim()
             && (m.attachments ?? []).length > 0 && (m.attachments ?? []).every((a: any) => isPickedMedia(a));
+          // Structured cards are their own surface, not a card inside a padded bubble.
+          // Explicit width gives nested percentage constraints a definite containing block.
+          const standaloneCard = !isDeleted && !m.is_internal_note && !replyCard
+            && m.attachments?.length === 1
+            && ["workout_note", "cardio_plan", "nutrition_plan"].includes(m.attachments[0]?.kind ?? "");
           const canModify = mine && !isDeleted;
           const otherName = mine
             ? null
@@ -2321,14 +2326,16 @@ export function MessageThread({
                   "group relative select-none touch-manipulation",
                   isEditing && "hidden",
                   "min-w-0 max-w-[80%] break-words rounded-2xl text-sm transition-shadow [overflow-wrap:anywhere]",
-                  replyCard || pickedOnly
+                  standaloneCard
+                    ? "w-[320px] text-foreground"
+                    : replyCard || pickedOnly
                     ? "text-foreground"
                     : m.is_internal_note
                     ? "border border-warning/40 bg-warning/10 px-3 py-2 shadow-sm"
                     : mine
                     ? "bg-primary text-primary-foreground rounded-br-md px-3 py-2 shadow-sm"
                     : "bg-secondary text-foreground px-3 py-2 shadow-sm",
-                  !mine && !m.is_internal_note && !replyCard && !pickedOnly && "rounded-bl-md",
+                  !mine && !m.is_internal_note && !replyCard && !pickedOnly && !standaloneCard && "rounded-bl-md",
                   isDeleted && cn("italic", !keptShown && "opacity-70"),
                   selectionMode && isSelected && "ring-2 ring-primary ring-offset-2 ring-offset-background",
                 )}
@@ -2496,10 +2503,12 @@ export function MessageThread({
                   </>
                 ) : (
                   // A session request's (or workout note's) card says it all; its text is for inbox previews.
-                  m.body && !m.attachments?.some((a: any) => a?.kind === "session_request" || a?.kind === "session_change" || a?.kind === "session_booked" || (a?.kind === "session_confirm" && !m.attachments?.some((x: any) => x?.kind === "form_request")) || a?.kind === "workout_note" || formCardSaysIt(m.body, a)) && renderBodyWithMeet(m.body, mine)
+                  m.body && !m.attachments?.some((a: any) => a?.kind === "session_request" || a?.kind === "session_change" || a?.kind === "session_booked" || (a?.kind === "session_confirm" && !m.attachments?.some((x: any) => x?.kind === "form_request")) || a?.kind === "workout_note" || formCardSaysIt(m.body, a)) && (standaloneCard
+                    ? <div className={cn("mb-2 w-fit max-w-full rounded-2xl px-3 py-2", mine ? "ml-auto bg-primary text-primary-foreground" : "bg-secondary text-foreground")}>{renderBodyWithMeet(m.body, mine)}</div>
+                    : renderBodyWithMeet(m.body, mine))
                 )}
                 {!isDeleted && !isEditing && m.attachments?.some((a) => a !== replyCard) && (
-                  <div className={cn("mt-2 min-w-0 max-w-full space-y-2 [&>*]:max-w-full", m.body ? "" : "")}>
+                  <div className={cn("min-w-0 max-w-full space-y-2 [&>*]:max-w-full", standaloneCard ? "w-full [&>*]:w-full" : "mt-2")}>
                     {(() => {
                       // Several photos/videos sent at once: each one can be
                       // replied to on its own (hold it, or the hover button).
@@ -2555,7 +2564,7 @@ export function MessageThread({
                 )}
                 <div className={cn(
                   "mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px]",
-                  replyCard || pickedOnly ? cn("px-1 text-muted-foreground", mine && "justify-end") : mine ? "text-primary-foreground/70" : "text-muted-foreground",
+                  replyCard || pickedOnly || standaloneCard ? cn("px-1 text-muted-foreground", mine && "justify-end") : mine ? "text-primary-foreground/70" : "text-muted-foreground",
                 )}>
                   <span>{fmtTime(m.created_at)}</span>
                   {m.edited_at && !isDeleted && (priorVersions?.length ? (
