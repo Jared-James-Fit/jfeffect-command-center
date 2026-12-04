@@ -302,6 +302,7 @@ export function ClientRow({
           r={r}
           onAssignProgram={openAssign}
           showMessage={!viewOnly && (memberAccount?.canMessage ?? !["Archived", "Deactivated", "Deleted"].includes(r.client_status ?? ""))}
+          showBilling={isAdmin && !viewOnly}
           extraItems={memberAccount?.menuItems}
           trigger={
             <Button variant="ghost" size="icon" className="h-10 w-10 shrink-0" aria-label="More account actions">

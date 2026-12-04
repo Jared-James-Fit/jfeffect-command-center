@@ -118,6 +118,7 @@ const ClientAgreementPanel = lazyDefault(() => import("@/components/coaching-agr
 const ClientSalesTable = lazyDefault(() => import("@/components/admin/client-sales-table"), "ClientSalesTable");
 const PriceCardPickerDialog = lazyDefault(() => import("@/components/price-card-picker-dialog"), "PriceCardPickerDialog");
 const AgreementsPanel = lazyDefault(() => import("@/components/agreements-panel"), "AgreementsPanel");
+const ClientPlanCard = lazyDefault(() => import("@/components/plans/client-plan-card"), "ClientPlanCard");
 const ClientBillingPanel = lazyDefault(() => import("@/components/admin/client-billing-panel"), "ClientBillingPanel");
 const ClientPackageSnapshot = lazyDefault(() => import("@/components/billing/package-snapshot"), "ClientPackageSnapshot");
 const ClientServicesCard = lazyDefault(() => import("@/components/clients/client-services-card"), "ClientServicesCard");
@@ -300,7 +301,7 @@ export function ClientProfileWorkspace({
   const [headshotOpen, setHeadshotOpen] = useState(false);
   const [headshotMounted, setHeadshotMounted] = useState(false);
   // the access record is the admin's alone (the database refuses anyone else too)
-  const { role: loginRole } = useAuth();
+  const { role: loginRole, viewOnly } = useAuth();
   const isAdminLogin = loginRole === "admin";
   const readMember = useServerFn(getClientMemberLinkFn);
   const memberLink = useQuery({ queryKey: ["client-member-link", id], enabled: isAdminLogin && !!data?.user_id, queryFn: () => readMember({ data: { clientId: id } }) });
@@ -590,6 +591,11 @@ export function ClientProfileWorkspace({
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuLabel>Scheduling & Offers</DropdownMenuLabel>
+        {isAdminLogin && !viewOnly && (
+          <DropdownMenuItem onSelect={() => setTab("purchases")} data-header-manage-plan>
+            <Tag className="mr-2 h-4 w-4" />Manage plan &amp; billing
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onSelect={() => { setQuickBookCard(null); setQuickBookOpen(true); }}><Calendar className="mr-2 h-4 w-4" />Book 1:1</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => setBookingLinkOpen(true)}><Link2 className="mr-2 h-4 w-4" />Send booking link</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => setPriceCardOpen(true)}><Tag className="mr-2 h-4 w-4" />Assign offer / price card</DropdownMenuItem>
@@ -1055,11 +1061,12 @@ export function ClientProfileWorkspace({
 
 
         <TabsContent value="purchases" className={WORKSPACE_GRID_CLASS}>
-          {memberLink.data && <MembershipWorkspaceSection memberId={memberLink.data.id} section="subscription" label="Membership subscription" />}
           <Suspense fallback={<TabFallback />}>
+            <div className="min-w-0 md:col-span-3"><ClientPlanCard clientId={id} key={id} /></div>
             <ClientBillingPanel clientId={id} onOpenSessions={() => setTab("sessions")} />
             <ClientSalesTable clientId={id} />
           </Suspense>
+          {memberLink.data && <MembershipWorkspaceSection memberId={memberLink.data.id} section="subscription" label={form.service_tier === "coaching" ? "App membership (separate from coaching)" : "Membership subscription"} />}
         </TabsContent>
 
         <TabsContent value="files" className={WORKSPACE_GRID_CLASS}>
