@@ -2,6 +2,7 @@ import { usePortalTabPosition } from "@/lib/portal-tab-scroll";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { getLinkedDirect } from "@/lib/linked-direct.functions";
 import { markLinkedWorkRead, markLinkedWorkUnread, type LinkedWorkChat } from "@/lib/linked-inbox.functions";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
@@ -123,6 +124,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   const { prefs } = useChatPrefs(canEdit, { live: true });
   const setPrefs = useSetChatPrefs();
   const hasLinkedInboxes = useLinkedMessageInboxes(user?.id, canEdit);
+  const canOpenLinkedWork = hasLinkedInboxes && (viewerId ?? user?.id) === OWNER_PERSONAL_LOGIN;
   const [inbox, setInbox] = usePortalTabPosition<MessageInbox>("messages.inbox", () => "Personal");
   const [menu, setMenu] = useState<ChatMenuTarget | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<ChatMenuTarget[] | null>(null);
@@ -151,8 +153,19 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   // Member-to-member chats (and requests). Private to the two people, so
   // never in "View as client".
   const directsQ = useDirectThreads(!isImpersonating);
-  const rawDirects = directsQ.data;
-  const directs = Array.isArray(rawDirects) ? rawDirects : [];
+  const readLinkedDirect = useServerFn(getLinkedDirect);
+  const linkedDirectQ = useQuery({
+    queryKey: ["messages-linked-direct", user?.id],
+    enabled: canOpenLinkedWork,
+    queryFn: () => readLinkedDirect({ data: { history: false } }),
+    refetchInterval: 15_000,
+  });
+  const linkedDirect = canOpenLinkedWork && !linkedDirectQ.isError ? linkedDirectQ.data?.thread : undefined;
+  const directs = useMemo(() => {
+    const own = Array.isArray(directsQ.data) ? directsQ.data : [];
+    return linkedDirect && !own.some((thread) => thread.group_id === linkedDirect.group_id)
+      ? [...own, linkedDirect] : own;
+  }, [directsQ.data, linkedDirect]);
   const requests = directs.filter((t) => t.incoming);
   const directChats = directs.filter((t) => !t.incoming);
   const me = viewerId ?? user?.id ?? null;
@@ -194,7 +207,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   const { data: lastMsgByGroup = {} as Record<string, any> } = useGroupLastMessages(groupRows.map((g) => g.id));
 
   const resyncGroups = () => {
-    for (const k of ["chat-groups", "group-memberships", "group-last-messages", "group-unread", "direct-threads", "crew-threads", "chat-thread-prefs"]) {
+    for (const k of ["chat-groups", "group-memberships", "group-last-messages", "group-unread", "direct-threads", "crew-threads", "chat-thread-prefs", "messages-linked-direct"]) {
       qc.invalidateQueries({ queryKey: [k] });
     }
   };
@@ -256,11 +269,10 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   // Pinned chats lead (in the order they were pinned), then the rest newest first.
   const inboxKey = (row: Row) => row.direct ? contactInboxKey(row.direct.other.user_id) : row.key;
   const rowsInInbox = useMemo(() => hasLinkedInboxes
-    ? allRows.filter((row) => conversationInbox(prefs, inboxKey(row), "Personal") === inbox)
+    ? allRows.filter((row) => conversationInbox(prefs, inboxKey(row), row.direct?.linkedStaffId ? "Work" : "Personal") === inbox)
     : allRows, [allRows, hasLinkedInboxes, inbox, prefs]);
   const showPersonal = !hasLinkedInboxes || inbox === "Personal";
   // The coach login's coaching chats, through the verified owner link (server-checked).
-  const canOpenLinkedWork = hasLinkedInboxes && me === OWNER_PERSONAL_LOGIN;
   const linkedQ = useLinkedWorkChats(canOpenLinkedWork, me);
   const linkedMarkRead = useServerFn(markLinkedWorkRead);
   const linkedMarkUnread = useServerFn(markLinkedWorkUnread);
@@ -272,7 +284,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   const linkedWorkUnread = linkedChats.filter((c) => c.unread
     && conversationInbox(prefs, coachThreadKey(c.client_id), "Work") === "Work").length;
   const workUnread = hasLinkedInboxes
-    ? allRows.filter((row) => row.unread && conversationInbox(prefs, inboxKey(row), "Personal") === "Work").length + linkedWorkUnread : 0;
+    ? allRows.filter((row) => row.unread && conversationInbox(prefs, inboxKey(row), row.direct?.linkedStaffId ? "Work" : "Personal") === "Work").length + linkedWorkUnread : 0;
   const allUnread = allRows.filter((row) => row.unread).length + pins.filter((p) => p.unread).length + linkedChats.filter((c) => c.unread).length;
   const pinOrder = useMemo(() => pinnedKeys(prefs), [prefs]);
   const shownRows = useMemo(() => {
@@ -390,7 +402,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   /** Read it for real (the other side's "Seen" moves, as it would by opening it). */
   const markRowRead = async (key: string) => {
     const row = allRows.find((r) => r.key === key);
-    if (!row || !me || !(row.group?.unread || (row.direct && isUnread(row.direct, me)) || (row.crew && isCrewUnread(row.crew, me)))) return;
+    if (!row || row.direct?.linkedStaffId || !me || !(row.group?.unread || (row.direct && isUnread(row.direct, me)) || (row.crew && isCrewUnread(row.crew, me)))) return;
     try {
       await markGroupRead(key, me);
     } finally {

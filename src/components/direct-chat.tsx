@@ -48,6 +48,7 @@ export function DirectChatView({ thread, onBack, staffClientId, senderLabel }: {
   const { data: messages = [] } = useQuery({
     queryKey: ["group-messages", thread.group_id],
     queryFn: () => listGroupMessages(thread.group_id),
+    enabled: !thread.linkedStaffId,
   });
   const mineCount = messages.filter((m) => m.sender_id === user?.id).length;
   const left = thread.outgoing ? Math.max(0, REQUEST_CAP - mineCount) : null;
@@ -83,11 +84,12 @@ export function DirectChatView({ thread, onBack, staffClientId, senderLabel }: {
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-bold">{name}</div>
           {senderLabel && <div className="truncate text-[11px] text-muted-foreground" title={senderLabel}>{senderLabel}</div>}
+          {thread.linkedStaffId && <div className="truncate text-[11px] text-muted-foreground">Read-only history</div>}
           {!active && (
             <div className="truncate text-[11px] text-muted-foreground">{thread.incoming ? "Message request" : "Request sent"}</div>
           )}
         </div>
-        {!thread.incoming && (
+        {!thread.incoming && !thread.linkedStaffId && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="icon" className="h-9 w-9" aria-label="Chat options">
@@ -132,12 +134,13 @@ export function DirectChatView({ thread, onBack, staffClientId, senderLabel }: {
           videoContext="dm"
           groupName={name}
           placeholder={`Message ${name}…`}
-          canPost={!thread.incoming && left !== 0}
+          canPost={!thread.linkedStaffId && !thread.incoming && left !== 0}
           canManage={false}
           staffDirectClientId={active ? staffClientId : undefined}
-          canReact={active}
+          canReact={active && !thread.linkedStaffId}
           textOnly={thread.outgoing}
-          hidePresence={!active}
+          hidePresence={!active || !!thread.linkedStaffId}
+          linkedStaffId={thread.linkedStaffId}
           oneToOne
           footer={footer}
         />

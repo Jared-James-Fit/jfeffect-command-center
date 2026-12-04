@@ -15,6 +15,8 @@ const db = supabase as any;
 
 export type DirectThread = {
   group_id: string;
+  /** Present only when the verified linked account is viewing recovered history. */
+  linkedStaffId?: string;
   status: "request" | "active";
   /** A request to me that I haven't answered. */
   incoming: boolean;
@@ -38,7 +40,7 @@ export async function listDirectThreads(): Promise<DirectThread[]> {
 
 /** New since I last looked (my own messages never count). */
 export function isUnread(t: DirectThread, me: string | null | undefined) {
-  if (!t.last || t.last.sender_id === me) return false;
+  if (!t.last || t.last.sender_id === (t.linkedStaffId ?? me)) return false;
   return !t.read_at || new Date(t.last.created_at).getTime() > new Date(t.read_at).getTime();
 }
 
@@ -48,7 +50,7 @@ export function previewLine(t: DirectThread, me: string | null | undefined) {
   if (!l) return "No messages yet";
   // a reply always has words, so a card on its own is a post sent from the share sheet
   const text = l.body?.trim() || (l.card ? "Sent a post" : l.media ? "Sent an attachment" : "Message");
-  return l.sender_id === me ? `You: ${text}` : text;
+  return l.sender_id === (t.linkedStaffId ?? me) ? `You: ${text}` : text;
 }
 
 export function useDirectThreads(enabled = true) {
