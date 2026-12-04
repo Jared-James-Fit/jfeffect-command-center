@@ -27,7 +27,7 @@ import { cn } from "@/lib/utils";
 
 type Style = Exclude<ReplyStyle, "initial">;
 
-export function ReplyRecreate({ checkinId, current }: { checkinId: string; current: string }) {
+export function ReplyRecreate({ checkinId, current, inAppStarter = false }: { checkinId: string; current: string; inAppStarter?: boolean }) {
   const qc = useQueryClient();
   const recreate = useServerFn(recreateReplyFn);
   const listVersions = useServerFn(replyVersionsFn);
@@ -48,6 +48,7 @@ export function ReplyRecreate({ checkinId, current }: { checkinId: string; curre
     ]);
   };
   const run = async (style: Style, note?: string) => {
+    if (busy) return;
     setBusy(style);
     try {
       await recreate({ data: { checkinId, style, custom: note ?? null } });
@@ -66,35 +67,36 @@ export function ReplyRecreate({ checkinId, current }: { checkinId: string; curre
         type="button"
         onClick={() => void run("redo")}
         disabled={!!busy}
-        className="inline-flex items-center gap-1 rounded-l-full px-2 py-0.5 text-[10px] font-semibold text-primary hover:bg-primary/10 disabled:opacity-60"
-        title="New wording from the same assessment"
+        className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-primary hover:bg-primary/10 disabled:opacity-60"
+        aria-label="Regenerate reply"
+        title={inAppStarter ? "Write a different reply starter from the check-in answers" : "New wording from the same assessment"}
       >
-        <RotateCcw className={cn("h-3 w-3", busy && "animate-spin")} /> {busy ? "Writing…" : "Re-create"}
+        <RotateCcw className={cn("h-3 w-3", busy && "animate-spin")} /> {busy ? "Writing…" : "Redo"}
       </button>
-      <DropdownMenu>
+      {(!inAppStarter || list.length > 1) && <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <button type="button" disabled={!!busy} className="rounded-r-full px-1.5 py-0.5 text-primary hover:bg-primary/10 disabled:opacity-60" aria-label="Re-create options">
+          <button type="button" disabled={!!busy} className="min-h-9 min-w-8 rounded-lg text-primary hover:bg-primary/10 disabled:opacity-60" aria-label="Re-create options">
             <ChevronDown className="h-3 w-3" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-52">
           <DropdownMenuLabel className="text-xs">Re-create</DropdownMenuLabel>
-          {(["shorter", "like_me", "direct", "supportive"] as const).map((s) => (
+          {!inAppStarter && (["shorter", "like_me", "direct", "supportive"] as const).map((s) => (
             <DropdownMenuItem key={s} onSelect={() => void run(s)}>
               {STYLE_LABEL[s]}
             </DropdownMenuItem>
           ))}
-          <DropdownMenuItem onSelect={() => setCustom("")}>{STYLE_LABEL.custom}…</DropdownMenuItem>
+          {!inAppStarter && <DropdownMenuItem onSelect={() => setCustom("")}>{STYLE_LABEL.custom}…</DropdownMenuItem>}
           {list.length > 1 && (
             <>
-              <DropdownMenuSeparator />
+              {!inAppStarter && <DropdownMenuSeparator />}
               <DropdownMenuItem onSelect={() => setShowVersions((v) => !v)}>
                 <History className="mr-2 h-3.5 w-3.5" /> Versions ({list.length})
               </DropdownMenuItem>
             </>
           )}
         </DropdownMenuContent>
-      </DropdownMenu>
+      </DropdownMenu>}
       {custom != null && (
         <div className="fixed inset-x-3 bottom-3 z-50 flex gap-2 rounded-xl border border-border bg-background p-2 shadow-lg sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-6 sm:w-80" data-reply-custom>
           <Input autoFocus value={custom} maxLength={400} placeholder="e.g. mention the deadlift PR first" onChange={(e) => setCustom(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && custom.trim()) void run("custom", custom); if (e.key === "Escape") setCustom(null); }} />
@@ -112,6 +114,7 @@ export function ReplyRecreate({ checkinId, current }: { checkinId: string; curre
                 <button
                   type="button"
                   className={cn("w-full rounded-lg p-2 text-left text-[13px] normal-case tracking-normal hover:bg-muted", v.body === current && "bg-muted")}
+                  disabled={!!busy}
                   onClick={async () => {
                     try {
                       await pick({ data: { checkinId, versionId: v.id } });
