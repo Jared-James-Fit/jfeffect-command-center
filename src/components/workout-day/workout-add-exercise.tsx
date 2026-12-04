@@ -176,6 +176,8 @@ export function WorkoutAddExercise({
       setOpen(false);
       setSearch("");
       setGroup(null);
+    } catch {
+      // The workout reports the error. Leave the picker open for a retry.
     } finally {
       setAddingId(null);
     }

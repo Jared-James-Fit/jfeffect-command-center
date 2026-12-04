@@ -16,9 +16,9 @@ describe("story view: where it opens", () => {
     expect(pickStoryStart(order, new Set(["squat"]), null)).toBe(1);
     expect(pickStoryStart(order, new Set(), null)).toBe(0);
   });
-  it("looking at a done one: the next unfinished after it, then any unfinished, then where you were", () => {
-    expect(pickStoryStart(order, new Set(["bench"]), "bench")).toBe(2);
-    expect(pickStoryStart(order, new Set(["row", "calf"]), "row")).toBe(0);
+  it("keeps the current exercise even when it is done", () => {
+    expect(pickStoryStart(order, new Set(["bench"]), "bench")).toBe(1);
+    expect(pickStoryStart(order, new Set(["row", "calf"]), "row")).toBe(2);
     expect(pickStoryStart(order, new Set(order), "row")).toBe(2);
   });
   it("an exercise that's gone, or none at all", () => {
@@ -175,9 +175,9 @@ describe("story view: the same cards as the list, never a second copy", () => {
     expect(story).not.toContain("<Rows3 className=\"h-4 w-4\" /> Back to the list");
     expect(day).toContain('onExit={() => chooseWorkoutView("list")}');
   });
-  it("pull-to-refresh stays out of it, the bottom bar hides, and the card keeps its swipe to delete", () => {
+  it("pull-to-refresh stays out of it, the navigation bars clear one another, and the card keeps its swipe to delete", () => {
     expect(day).toContain('data-no-pull-refresh={storyOpen ? "" : undefined}');
-    expect(day).toContain('document.querySelectorAll<HTMLElement>("[data-mobile-bottom-nav]")');
+    expect(story).toContain("max-md:bottom-[var(--mobile-bar-top)]");
     const swipe = read("src/components/workout-day/swipe-to-reveal.tsx");
     expect(swipe).toContain('className={cn("relative bg-background touch-pan-y",');
     expect(swipe).not.toContain("paused");
@@ -258,13 +258,13 @@ describe("Focus view (stored as story): easy to read, sets by the thumb", () => 
     expect(story).toContain("{focusPlaceLabel(index, count, cardioFrom ?? count)}");
     expect(story).toContain("if (!session || session.stoppedAt != null || isSessionAbandoned(session, now)) return null;");
     expect(story).toContain("border-b border-border/60 bg-background");
-    expect(day).toContain("timer={!completion?.completed_at ? <FocusClock dayId={dayId} /> : undefined}");
+    expect(day).toContain("timer={!completion?.completed_at ? <FocusClock dayId={clockScope} /> : undefined}");
   });
-  it("the card sits at its own height under the top bar, no gap in it; adding exercises stays in the list", () => {
+  it("the card sits at its own height under the top bar; the inline picker is shared", () => {
     expect(css).not.toContain("data-story-fill");
     expect(day).not.toContain("data-focus-spacer");
     expect(day).not.toContain("data-story-fill");
-    expect(day).toContain("{canEditWorkoutStructure && !storyOpen && !cardioRow && (");
+    expect(day).toContain("{canEditWorkoutStructure && !readonly && (!cardioRow || storyOpen) && (");
   });
   it("starts under the notch; the View as client banner steps aside while it's open (the red frame stays), no blank band", () => {
     expect(css).toContain(":root { --focus-top: env(safe-area-inset-top, 0px); }");

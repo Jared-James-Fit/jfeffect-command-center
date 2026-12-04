@@ -17,9 +17,10 @@ describe("workout logger lifecycle", () => {
     const source = loggerSource();
     const startCalls = source.match(/await startWorkoutSrv\(\{ data: startData/g) ?? [];
 
-    // One call is markInProgress() after actual logging; the other guarantees
-    // a completion row immediately before the explicit Finish Workout action.
-    expect(startCalls).toHaveLength(2);
+    // markInProgress follows an actual logging action. Finish writes via the
+    // completion endpoint, which can also create the completion row.
+    expect(startCalls).toHaveLength(1);
+    expect(source).toContain("await completeWorkoutSrv({");
     expect(source).toContain("const markInProgress = async () => {");
     expect(source).toContain("beginSessionOnAction();\n    markInProgress();");
     expect(source).toContain('completionMethod: "manual" | "automatic" = "manual"');

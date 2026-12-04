@@ -1,3 +1,4 @@
+import { usePortalTabPosition } from "@/lib/portal-tab-scroll";
 /**
  * Client Nutrition — single container that owns ONE canonical selected-day
  * state. The selected day type synchronously drives the hero, targets
@@ -143,7 +144,7 @@ function PortalNutrition() {
   // Today's plan day is the one the coach set for today's kind of day and
   // weekday (pickPlanDayForDate: "Training Day (Friday Only)" on a training
   // Friday). The client can still pick any saved day by its stable ID.
-  const [manualPlanId, setManualPlanId] = useState<string | null>(null);
+  const [manualPlanId, setManualPlanId] = usePortalTabPosition<string | null>("nutrition.plan", () => null);
   const selection = resolvePlanDaySelection(
     days,
     { dayType: resolution.dayType, baseType: resolution.baseType, weekday: weekdayForISO(todayISO) },

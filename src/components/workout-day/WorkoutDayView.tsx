@@ -6,6 +6,7 @@ import { flushSync } from "react-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { usePortalUserId } from "@/lib/client-impersonation";
 import { PageHeader, usePageBack } from "@/components/app-shell";
+import { restoredPortalTab } from "@/lib/portal-tab-scroll";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, OfflineState, SlowNote } from "@/components/loading";
@@ -259,7 +260,6 @@ import {
   sessionDurationMin,
   sessionDurationSeconds,
   estimateDurationFromLogs,
-  touchWorkoutSession,
 } from "@/components/workout-day/WorkoutTimer";
 import { listenChannel } from "@/lib/realtime-channel";
 import { feedback, primeFeedback } from "@/lib/feedback";
@@ -830,16 +830,21 @@ function WorkoutDay({
   const removeExerciseSrv = useServerFn(removeExerciseFromWorkout);
   const restoreExerciseSrv = useServerFn(restoreExerciseToWorkout);
   const listRemovedSrv = useServerFn(listRemovedExercises);
+  const clockScope = scheduledWorkoutId ?? search.instance ?? dayId;
   const canEditWorkoutStructure = adapter?.kind !== "member" && /^[0-9a-f-]{36}$/i.test(dayId);
 
+  const addingExerciseRef = useRef(false);
   const addExerciseNow = async (
     exercise: { id: string; name: string },
     // the end of the lifting: the day's cardio stays after it
     insertAt = liftRows,
   ) => {
-    if (!canEditWorkoutStructure) return;
+    if (!canEditWorkoutStructure || addingExerciseRef.current) return;
+    addingExerciseRef.current = true;
+    let inserted = false;
     try {
       const created = await addExerciseSrv({ data: { dayId, exerciseId: exercise.id } });
+      inserted = true;
       const ordered = (rows as any[]).map((row) => row.id as string);
       const target = Math.max(0, Math.min(ordered.length, insertAt));
       ordered.splice(target, 0, created.rowId);
@@ -855,8 +860,14 @@ function WorkoutDay({
       toast.success(`${exercise.name} added`);
     } catch (error: any) {
       await qc.refetchQueries({ queryKey: ["pl-day-rows", dayId] });
+      if (inserted) {
+        toast.error(`${exercise.name} was added. Check its position in the workout.`);
+        return;
+      }
       toast.error(error?.message ?? "Could not add exercise");
       throw error;
+    } finally {
+      addingExerciseRef.current = false;
     }
   };
 
@@ -1521,31 +1532,9 @@ function WorkoutDay({
   const beginSessionOnAction = useCallback(() => {
     if (readonly || isImpersonating) return;
     if (completion?.completed_at) return;
-    beginWorkoutSession(dayId);
-  }, [dayId, readonly, isImpersonating, completion?.completed_at]);
+    beginWorkoutSession(clockScope);
+  }, [clockScope, readonly, isImpersonating, completion?.completed_at]);
 
-  // Keep the local workout-session runtime alive independently of the route
-  // repaint interval. Navigation inside the PWA and switching to another app
-  // must never pause the clock. visibility/pagehide only record the last known
-  // alive instant so a later full PWA relaunch can exclude time spent closed.
-  useEffect(() => {
-    if (readonly || isImpersonating || completion?.completed_at) return;
-    const touch = () => { touchWorkoutSession(dayId); };
-    const onVisibility = () => touch();
-    touch();
-    const id = window.setInterval(() => {
-      if (document.visibilityState === "visible") touch();
-    }, 5_000);
-    window.addEventListener("focus", touch);
-    window.addEventListener("pagehide", touch);
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      window.clearInterval(id);
-      window.removeEventListener("focus", touch);
-      window.removeEventListener("pagehide", touch);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [dayId, readonly, isImpersonating, completion?.completed_at]);
   // Ping shape depends on the mounted adapter: members address workouts by
   // (enrollmentId, weekIndex, dayIndex) tuples (the member adapter encodes
   // these into the `"week:day"` dayId), so the heartbeat must report the
@@ -1809,11 +1798,11 @@ function WorkoutDay({
   const [storyAnim, setStoryAnim] = useState<"in" | "back" | null>(null);
   // Which exercise Focus is on. A ref, not state: the bars (StoryChrome) track
   // the swipe themselves, so swiping never re-renders the whole logger.
-  const storyIndexRef = useRef(0);
+  const storyRowRef = useRef<string | null>(null);
   const storyListRef = useRef<HTMLDivElement | null>(null);
   // the slide to land on when it opens / the exercise to land on in the list when it closes
-  const storyStartRef = useRef<number | null>(null);
   const storyReturnRef = useRef<string | null>(null);
+  const listInteractionRef = useRef<string | null>(null);
   // Focus lands here when this exercise appears (one just put back with Undo / Restore)
   const storyLandRowRef = useRef<string | null>(null);
   // the workout the saved choice was already applied to (it opens story view once per workout)
@@ -1829,25 +1818,11 @@ function WorkoutDay({
     setWorkoutBodyError(false);
   }, [dayId]);
   
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!storyOpen) return;
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    // Hide the mobile bottom nav while in story view so it can't
-    // overlap controls and so opened Sheets (z-50) are not trapped behind it.
-    document.body.setAttribute("data-workout-focus", "1");
-    const navEls = document.querySelectorAll<HTMLElement>("[data-mobile-bottom-nav]");
-    const restores: Array<() => void> = [];
-    navEls.forEach((el) => {
-      const prevDisplay = el.style.display;
-      el.style.display = "none";
-      restores.push(() => { el.style.display = prevDisplay; });
-    });
-    return () => {
-      document.body.style.overflow = prev;
-      document.body.removeAttribute("data-workout-focus");
-      restores.forEach((fn) => fn());
-    };
+    return () => { document.body.style.overflow = prev; };
   }, [storyOpen]);
 
   // Restore any unsynced draft for this workout's notes/duration before render.
@@ -2234,8 +2209,8 @@ function WorkoutDay({
       .map((x: any) => x?.completed_at)
       .filter(Boolean)
       .sort()[0] ?? null;
-    const sessionSeconds = sessionDurationSeconds(dayId);
-    const sessionMin = sessionDurationMin(dayId);
+    const sessionSeconds = sessionDurationSeconds(clockScope);
+    const sessionMin = sessionDurationMin(clockScope);
     const fallbackMin = estimateDurationFromLogs(firstLogAt);
     // The workout-session clock is the source of truth. A hydrated/stale
     // actualMin draft must never override a valid running timer. Only fall
@@ -2345,7 +2320,8 @@ function WorkoutDay({
     clearHeartbeatTimestamps(completion?.id ?? null);
     // Session is finished — drop the local clock so reopening the completed
     // workout to edit logs can never overwrite the stored duration.
-    clearWorkoutSession(dayId);
+    clearWorkoutSession(clockScope);
+    clearRestTimer(clockScope);
     setNotes("");
     setActualMin("");
     void qc.invalidateQueries({ queryKey: ["athlete-rankings-monthly-view"], refetchType: "none" });
@@ -2451,7 +2427,7 @@ function WorkoutDay({
         reviewPromptedRef.current = promptKey;
         setQuickFinishReviewOpen(true);
         // nothing left to rest for: no countdown or beep over the review
-        clearRestTimer(dayId);
+        clearRestTimer(clockScope);
         // never waits on the network: the session's start is stamped behind it
         void markInProgress();
       }, wait);
@@ -2482,10 +2458,10 @@ function WorkoutDay({
   const openStory = useCallback((animate: boolean) => {
     window.clearTimeout(storyTimerRef.current);
     const list = storyListRef.current;
-    const start = pickStoryStart(storyRowIds, storyDoneRef.current, exerciseInView(list));
+    const from = animate ? exerciseInView(list, listInteractionRef.current) : null;
+    const start = pickStoryStart(storyRowIds, storyDoneRef.current, from);
     const update = () => {
-      storyStartRef.current = start;
-      storyIndexRef.current = start;
+      storyRowRef.current = storyRowIds[start] ?? null;
       setStoryAnim(null);
       setStoryOpen(true);
     };
@@ -2497,7 +2473,8 @@ function WorkoutDay({
 
   const closeStory = useCallback(() => {
     window.clearTimeout(storyTimerRef.current);
-    const id = storyRowIds[storyIndexRef.current] ?? null;
+    const id = storyRowRef.current;
+    listInteractionRef.current = id;
     storyReturnRef.current = id;
     (document.activeElement as HTMLElement | null)?.blur?.();
     const update = () => {
@@ -2509,7 +2486,7 @@ function WorkoutDay({
     update();
     setStoryAnim("back");
     storyTimerRef.current = window.setTimeout(() => setStoryAnim(null), 260);
-  }, [storyRowIds]);
+  }, []);
 
   // The List / Story switch: saved to the account, and the view follows.
   const chooseWorkoutView = useCallback((next: "list" | "story") => {
@@ -2523,7 +2500,8 @@ function WorkoutDay({
   // Focus's ← Workouts: leaves the workout like the list page's back button,
   // and Focus stays the saved view. A number still being typed commits first
   // (its set saves on the commit), then the page goes.
-  const pageBack = usePageBack(navigation.backTo);
+  const resumedTab = useRouterState({ select: (state) => !!restoredPortalTab(state.location) });
+  const pageBack = usePageBack(navigation.backTo, resumedTab);
   const leaveFromStory = () => {
     (document.activeElement as HTMLElement | null)?.blur?.();
     requestAnimationFrame(() => requestAnimationFrame(pageBack));
@@ -2539,14 +2517,6 @@ function WorkoutDay({
     el.scrollTo({ left: n * el.clientWidth, behavior: opts?.instant || storyReduced() ? "auto" : "smooth" });
   }, [storyRowIds.length]);
 
-  // Opening: land on the right exercise before the first frame shows.
-  useLayoutEffect(() => {
-    const el = storyListRef.current;
-    if (!storyOpen || !el || storyStartRef.current == null) return;
-    el.scrollLeft = storyStartRef.current * el.clientWidth;
-    storyStartRef.current = null;
-  }, [storyOpen]);
-
   // Closing: the list picks up at the exercise story view was on.
   useLayoutEffect(() => {
     const id = storyReturnRef.current;
@@ -2556,21 +2526,22 @@ function WorkoutDay({
     if (card) window.scrollTo({ top: Math.max(0, card.getBoundingClientRect().top + window.scrollY - 88), behavior: "auto" });
   }, [storyOpen]);
 
-  // An exercise added, removed or moved while in story view: stay on the same one.
+  // Use the row ID when cards move, and restore Focus before paint when
+  // React shows the parked workout again (its scroll container was hidden).
   const storyPrevIdsRef = useRef(storyRowIds);
   useLayoutEffect(() => {
     const prev = storyPrevIdsRef.current;
     storyPrevIdsRef.current = storyRowIds;
     const el = storyListRef.current;
-    if (!storyOpen || prev === storyRowIds || !el || storyRowIds.length === 0) return;
-    const was = prev[storyIndexRef.current];
-    const land = storyLandRowRef.current;
-    const landAt = land ? storyRowIds.indexOf(land) : -1;
+    if (!storyOpen || !el || storyRowIds.length === 0) return;
+    const landAt = storyLandRowRef.current ? storyRowIds.indexOf(storyLandRowRef.current) : -1;
     if (landAt >= 0) storyLandRowRef.current = null;
-    const at = landAt >= 0 ? landAt : was ? storyRowIds.indexOf(was) : -1;
-    const target = at >= 0 ? at : Math.min(storyIndexRef.current, storyRowIds.length - 1);
+    const current = storyRowRef.current;
+    const at = current ? storyRowIds.indexOf(current) : -1;
+    const oldIndex = current ? prev.indexOf(current) : 0;
+    const target = landAt >= 0 ? landAt : at >= 0 ? at : Math.max(0, Math.min(oldIndex, storyRowIds.length - 1));
+    storyRowRef.current = storyRowIds[target];
     el.scrollLeft = target * el.clientWidth;
-    storyIndexRef.current = target;
   }, [storyRowIds, storyOpen]);
 
   // The saved choice opens story view once per workout, for logging: not on a
@@ -2802,6 +2773,7 @@ function WorkoutDay({
     <WorkoutRecordsContext.Provider value={recordsContextValue}>
       <PageHeader
         backTo={navigation.backTo}
+        onBack={pageBack}
         backLabel="Workouts"
         /* The workout's name is the title (the name they tapped on Workouts);
            how far through it they are rides on the back button's row. */
@@ -2836,7 +2808,7 @@ function WorkoutDay({
                 <span className="inline-flex items-center gap-1.5" aria-label="Workout time">
                   <span aria-hidden>·</span>
                   <WorkoutTimer
-                    dayId={dayId}
+                    dayId={clockScope}
                     completedAt={null}
                     savedDurationMin={null}
                     readonly
@@ -3000,6 +2972,15 @@ function WorkoutDay({
           <div
             ref={storyListRef}
             data-testid="workout-exercise-list"
+            data-scroll-restoration-id={`workout-exercise-list:${clockScope}`}
+            onPointerDownCapture={(e) => {
+              if (!storyOpen) listInteractionRef.current = e.target instanceof Element
+                ? e.target.closest<HTMLElement>("[data-story-slide]")?.dataset.storySlide ?? null
+                : null;
+            }}
+            onFocusCapture={(e) => {
+              if (!storyOpen) listInteractionRef.current = e.target.closest<HTMLElement>("[data-story-slide]")?.dataset.storySlide ?? null;
+            }}
             data-view={storyOpen ? "story" : "list"}
             data-anim={storyOpen && storyAnim === "in" ? "in" : undefined}
             data-no-pull-refresh={storyOpen ? "" : undefined}
@@ -3035,7 +3016,7 @@ function WorkoutDay({
                 ])}
               />
             ) : null}
-            {canEditWorkoutStructure && rowsLoaded && liftRows === 0 && (
+            {canEditWorkoutStructure && !readonly && !storyOpen && rowsLoaded && liftRows === 0 && (
               <div className="lg:col-span-2">
                 <WorkoutAddExercise onAdd={(exercise) => addExerciseNow(exercise, 0)} disabled={rowsFetching} clientId={client?.id ?? null} />
               </div>
@@ -3056,6 +3037,7 @@ function WorkoutDay({
               )}
               <div
                 data-story-slide={r.id}
+                data-scroll-restoration-id={`workout-slide:${clockScope}:${r.id}`}
                 className="min-w-0"
                 aria-label={storyOpen ? focusPlaceLabel(rowIndex, (rows as any[]).length, liftRows) : undefined}
                 aria-roledescription={storyOpen ? "slide" : undefined}
@@ -3076,6 +3058,7 @@ function WorkoutDay({
                     dayIndex={day?.day_index ?? null}
                     clientId={client?.id}
                     setScope={setScope}
+                    clockScope={clockScope}
                     previousLift={previousLiftByRow.get(r.id) ?? null}
                       warmedUp={warmedUpRowIds.has(r.id)}
                       firstHeavySet={firstHeavyRowIds.has(r.id)}
@@ -3122,16 +3105,22 @@ function WorkoutDay({
                     onMoveDown={() => void moveExerciseNow(r.id, 1)}
                     onMoveTo={(position) => void moveExerciseTo(r.id, position)}
                     onRemove={canEditWorkoutStructure && !readonly ? () => void removeExerciseNow(r.id, r.exercises?.name ?? r.exercise_name_override ?? "Exercise") : undefined}
-                    onAddAfter={canEditWorkoutStructure && !readonly ? (exercise) => addExerciseNow(exercise, rowIndex + 1) : undefined}
+                    onAddAfter={canEditWorkoutStructure && !readonly ? (exercise) => addExerciseNow(exercise, Math.min(rowIndex + 1, liftRows)) : undefined}
+                    restoreActions={storyOpen && !readonly ? removedExercises.slice(0, 3).map((item) => (
+                      <CardMenuItem key={item.trashId} onSelect={() => void restoreExerciseNow(item.trashId, item.name)} className="rounded-lg">
+                        <RotateCcw className="mr-2 h-4 w-4 shrink-0" />
+                        <span className="truncate">Restore {item.name}</span>
+                      </CardMenuItem>
+                    )) : undefined}
                   />
                 )}
-                {/* Adding exercises lives in the list; Focus is for logging.
-                    New exercises go with the lifting, never after the cardio. */}
-                {canEditWorkoutStructure && !storyOpen && !cardioRow && (
+                {/* The same insertion control in either view; on a cardio card,
+                    insert at the end of the lifting. */}
+                {canEditWorkoutStructure && !readonly && (!cardioRow || storyOpen) && (
                   <WorkoutAddExercise
                     subtle
                     clientId={client?.id ?? null}
-                    onAdd={(exercise) => addExerciseNow(exercise, rowIndex + 1)}
+                    onAdd={(exercise) => addExerciseNow(exercise, Math.min(rowIndex + 1, liftRows))}
                     disabled={rowsFetching}
                   />
                 )}
@@ -3216,6 +3205,7 @@ function WorkoutDay({
 
       {storyOpen && storyRowIds.length > 0 && (
         <StoryChrome
+          rowIds={storyRowIds}
           names={focusNames((rows as any[]).map((r) => ({
             name: r.exercises?.name ?? r.exercise_name_override ?? "Exercise",
             purposeLabel: r.purpose_label ?? null,
@@ -3226,10 +3216,10 @@ function WorkoutDay({
           cardioFrom={liftRows}
           done={(rows as any[]).map((r) => statusSummary.doneRowIds.has(String(r.id)))}
           listRef={storyListRef}
-          initialIndex={Math.min(storyIndexRef.current, storyRowIds.length - 1)}
-          onIndex={(i) => { storyIndexRef.current = i; }}
+          initialIndex={Math.max(0, storyRowIds.indexOf(storyRowRef.current ?? ""))}
+          onIndex={(i) => { storyRowRef.current = storyRowIds[i] ?? null; }}
           title={cleanDayTitle(day.title, day.day_index)}
-          timer={!completion?.completed_at ? <FocusClock dayId={dayId} /> : undefined}
+          timer={!completion?.completed_at ? <FocusClock dayId={clockScope} /> : undefined}
           finish={storyFinish}
           onJump={jumpStory}
           onExit={() => chooseWorkoutView("list")}
@@ -3355,7 +3345,7 @@ function WorkoutDay({
             // on Finish.
             recapFromSubmitRef.current
               ? (lastFinishedDurationMin ?? completion?.actual_duration_min ?? null)
-              : (completion?.actual_duration_min ?? sessionDurationMin(dayId) ?? null)
+              : (completion?.actual_duration_min ?? sessionDurationMin(clockScope) ?? null)
           }
           workoutDate={completion?.completed_at ?? scheduledDate ?? null}
           prs={sessionPRs}
@@ -3647,7 +3637,7 @@ function PreviousLiftChip({ data, displayUnit, onOpen, otherOn = null }: {
   );
 }
 
-function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, setScope = null, startsWorkout = true, existingResults, restOrder = null, resultsReady = false, topSetBasis = null, previousLift = null, lastWeekSwap = null, warmedUp = false, firstHeavySet = true, followsSameExercise = false, dayRead = null, backoffsFollow = false, suggestNudge = null, onSuggestEligible, repMaxBests = null, assistedBests = null, loadHistory = null, strengthRefs = null, maxesAt = null, e1rmPending = false, bodyweightKg = null, readiness = NEUTRAL_READINESS, existingNote, notesLoading = false, readonly = false, unit = "kg", onUnitChange, focusMode = false, weekIndex = null, onChange, onNoteChange, purposeLabel = null, swapContext = undefined, canMoveUp = false, canMoveDown = false, position, movePosition, moveCount, onMoveUp, onMoveDown, onMoveTo, onRemove, onAddAfter }: { row: any; dayId: string; dayTitle: string; dayIndex?: number | null; clientId: string | undefined; blockId?: string | null; /** This client and workout instance: where the card's added / skipped sets are kept (set-session.ts). */ setScope?: string | null; /** Logging here starts the workout's clock (false: the day's cardio, done any time). */ startsWorkout?: boolean; existingResults: any[]; /** The workout's lifting in order, open while a card has sets to log (where a rest shows, restHosts); null on the cardio. */ restOrder?: ReadonlyArray<{ id: string; open: boolean }> | null; /** Logged sets loaded and settled (no fetch in flight). */ resultsReady?: boolean; topSetBasis?: TopSetBasis | null; previousLift?: PreviousLift | null; /** Last week's slot held a different exercise (see previous-week-slot.ts). */ lastWeekSwap?: LastWeekSwap | null; warmedUp?: boolean; /** The day's first heavy set of a barbell main lift: its card may offer a few weights to choose from (firstHeavyCards). */ firstHeavySet?: boolean; /** An earlier card today holds the same exercise: this card is its back-offs. */ followsSameExercise?: boolean; dayRead?: DayRead | null; /** A later card today holds the same exercise (its back-offs). */ backoffsFollow?: boolean; suggestNudge?: (() => void) | null; onSuggestEligible?: (rowId: string, eligible: boolean) => void; repMaxBests?: Map<number, PreviousLiftLog> | null; assistedBests?: Map<number, PreviousLiftLog> | null; loadHistory?: PreviousLiftLog[] | null; /** what a "% of …" reads from the strength read (strength-intel/planning.ts), on this workout's day */ strengthRefs?: StrengthRefs | null; /** a finished workout's moment: its % of a max reads the maxes as they stood then (listClientMaxesAsOf) */ maxesAt?: string | null; /** those estimates are still loading */ e1rmPending?: boolean; bodyweightKg?: number | null; readiness?: Readiness; existingNote?: any; notesLoading?: boolean; readonly?: boolean; unit?: "kg" | "lb"; onUnitChange?: (u: "kg" | "lb", opts?: { relabel?: boolean }) => void; focusMode?: boolean; /** The program week this workout is in (a generated note's "Week 1: …" line shows only in week 1). */ weekIndex?: number | null; onChange: () => void; onNoteChange: () => void; purposeLabel?: string | null; swapContext?: { kind: "client" } | { kind: "member"; enrollmentId: string; weekIndex: number; dayIndex: number; exerciseIndex: number } | undefined; canMoveUp?: boolean; canMoveDown?: boolean; position?: number; movePosition?: number; moveCount?: number; onMoveUp?: () => void; onMoveDown?: () => void; onMoveTo?: (position: number) => void; /** Remove from this workout only (reversible: Undo / Restore). */ onRemove?: () => void; /** Add an exercise right after this one (a swap of an exercise already logged today). */ onAddAfter?: (exercise: { id: string; name: string; muscle_group: string | null; equipment: string | null; category: string | null }) => Promise<void> }) {
+function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, setScope = null, clockScope, startsWorkout = true, existingResults, restOrder = null, resultsReady = false, topSetBasis = null, previousLift = null, lastWeekSwap = null, warmedUp = false, firstHeavySet = true, followsSameExercise = false, dayRead = null, backoffsFollow = false, suggestNudge = null, onSuggestEligible, repMaxBests = null, assistedBests = null, loadHistory = null, strengthRefs = null, maxesAt = null, e1rmPending = false, bodyweightKg = null, readiness = NEUTRAL_READINESS, existingNote, notesLoading = false, readonly = false, unit = "kg", onUnitChange, focusMode = false, weekIndex = null, onChange, onNoteChange, purposeLabel = null, swapContext = undefined, canMoveUp = false, canMoveDown = false, position, movePosition, moveCount, onMoveUp, onMoveDown, onMoveTo, onRemove, onAddAfter, restoreActions }: { row: any; dayId: string; dayTitle: string; dayIndex?: number | null; clientId: string | undefined; blockId?: string | null; /** This client and workout instance: where the card's added / skipped sets are kept (set-session.ts). */ setScope?: string | null; clockScope: string; /** Logging here starts the workout's clock (false: the day's cardio, done any time). */ startsWorkout?: boolean; existingResults: any[]; /** The workout's lifting in order, open while a card has sets to log (where a rest shows, restHosts); null on the cardio. */ restOrder?: ReadonlyArray<{ id: string; open: boolean }> | null; /** Logged sets loaded and settled (no fetch in flight). */ resultsReady?: boolean; topSetBasis?: TopSetBasis | null; previousLift?: PreviousLift | null; /** Last week's slot held a different exercise (see previous-week-slot.ts). */ lastWeekSwap?: LastWeekSwap | null; warmedUp?: boolean; /** The day's first heavy set of a barbell main lift: its card may offer a few weights to choose from (firstHeavyCards). */ firstHeavySet?: boolean; /** An earlier card today holds the same exercise: this card is its back-offs. */ followsSameExercise?: boolean; dayRead?: DayRead | null; /** A later card today holds the same exercise (its back-offs). */ backoffsFollow?: boolean; suggestNudge?: (() => void) | null; onSuggestEligible?: (rowId: string, eligible: boolean) => void; repMaxBests?: Map<number, PreviousLiftLog> | null; assistedBests?: Map<number, PreviousLiftLog> | null; loadHistory?: PreviousLiftLog[] | null; /** what a "% of …" reads from the strength read (strength-intel/planning.ts), on this workout's day */ strengthRefs?: StrengthRefs | null; /** a finished workout's moment: its % of a max reads the maxes as they stood then (listClientMaxesAsOf) */ maxesAt?: string | null; /** those estimates are still loading */ e1rmPending?: boolean; bodyweightKg?: number | null; readiness?: Readiness; existingNote?: any; notesLoading?: boolean; readonly?: boolean; unit?: "kg" | "lb"; onUnitChange?: (u: "kg" | "lb", opts?: { relabel?: boolean }) => void; focusMode?: boolean; /** The program week this workout is in (a generated note's "Week 1: …" line shows only in week 1). */ weekIndex?: number | null; onChange: () => void; onNoteChange: () => void; purposeLabel?: string | null; swapContext?: { kind: "client" } | { kind: "member"; enrollmentId: string; weekIndex: number; dayIndex: number; exerciseIndex: number } | undefined; canMoveUp?: boolean; canMoveDown?: boolean; position?: number; movePosition?: number; moveCount?: number; onMoveUp?: () => void; onMoveDown?: () => void; onMoveTo?: (position: number) => void; /** Remove from this workout only (reversible: Undo / Restore). */ onRemove?: () => void; /** Add an exercise right after this one (a swap of an exercise already logged today). */ onAddAfter?: (exercise: { id: string; name: string; muscle_group: string | null; equipment: string | null; category: string | null }) => Promise<void>; restoreActions?: ReactNode }) {
   // What the card says of the coach's note (coach-notes.ts): a coach's words as written, a generated note without its boilerplate.
   const athleteNote = exerciseNoteForAthlete(row?.notes, weekIndex);
   const adapter = useOptionalAdapter();
@@ -4082,7 +4072,14 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, setS
   // watcher below hears every way one is), unless turned off in the ⋯.
   const [restAuto, setRestAuto] = useRestAutoStart();
   const restRowId = String(row.id ?? exerciseId ?? name);
-  const restShows = (owner: string) => restHosts(restOrder ?? [], owner).includes(restRowId);
+  const restShows = (owner: string) => {
+    if (!restOrder) return false;
+    // If the exercise was removed while resting, keep the countdown reachable.
+    if (!restOrder.some((row) => row.id === owner)) {
+      return (restOrder.find((row) => row.open) ?? restOrder[0])?.id === restRowId;
+    }
+    return restHosts(restOrder, owner).includes(restRowId);
+  };
 
   // A finished workout reads its maxes as they stood when it was done, so a max
   // changed since never re-prices what was prescribed (maxesAsOf).
@@ -4433,7 +4430,7 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, setS
       at: newestCompleted.completed_at,
     });
     // a working set in: its rest starts (warm-ups never count; the cardio has none)
-    if (moment && restAuto && restOrder && effectiveRest && effectiveRest > 0) startWorkoutRest(dayId, restRowId, effectiveRest);
+    if (moment && restAuto && restOrder && effectiveRest && effectiveRest > 0) startWorkoutRest(clockScope, restRowId, effectiveRest);
   }, [completedSetCount, resultsReady, readonly, setCount]);
 
   // For the finished card's "why": the last working weight and how the sets felt.
@@ -4706,7 +4703,7 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, setS
     const token = ++cascadeTokenRef.current;
     setCascade({ token, targets, ...payload });
     // 2) Batch persistence through the canonical row-results path.
-    if (startsWorkout) beginWorkoutSession(dayId);
+    if (startsWorkout) beginWorkoutSession(clockScope);
     const loadNum = bodyweight ? 0 : Number(payload.load);
     const srcReps = payload.reps ? parseInt(payload.reps, 10) : null;
     const srcRpe = payload.rpe || null;
@@ -4874,7 +4871,7 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, setS
 
   const applyToRemaining = async (fromSetIndex: number, payload: { load: string; reps: string; rpe: string; unit: "kg" | "lb"; loadType?: LoadType }) => {
     if (!clientId) return;
-    if (startsWorkout) beginWorkoutSession(dayId);
+    if (startsWorkout) beginWorkoutSession(clockScope);
     const fillLoadType: LoadType = payload.loadType ?? "external";
     const loadNum = payload.load ? Number(payload.load) : null;
     const repsNum = payload.reps ? parseInt(payload.reps, 10) : null;
@@ -5091,6 +5088,7 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, setS
               <span className="text-[11px] text-muted-foreground">Only this workout. You can undo it.</span>
             </span>
           </CardMenuItem>
+          {restoreActions}
         </>
       )}
     </>
@@ -5388,12 +5386,12 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, setS
       <RestLine
         seconds={restOrder && !readonly ? effectiveRest ?? null : null}
         auto={!restIsExplicit}
-        scopeKey={dayId}
+        scopeKey={clockScope}
         timerId={restRowId}
         shows={restShows}
         // before the sets are all in; a finished card shows a rest only while it runs
         idle={!readonly && openSetCount > 0}
-        onStart={() => { if (startsWorkout) beginWorkoutSession(dayId); }}
+        onStart={() => { if (startsWorkout) beginWorkoutSession(clockScope); }}
       >
         {quickActions}
       </RestLine>
@@ -5563,6 +5561,7 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, setS
               prOn={cardSetup?.prOn ?? null}
               rowId={row.id}
               workoutId={dayId}
+              clockScope={clockScope}
               startsWorkout={startsWorkout}
               exerciseId={exerciseId ?? null}
               exerciseName={name}
@@ -6100,7 +6099,7 @@ const UNIT_PICK_WAIT_MS = 5000;
 type SetRowHandle = { logAt: (load: number) => Promise<number> };
 
 function SetRow({
-  rowId, workoutId, startsWorkout = true, exerciseId, exerciseName, clientId, setIndex, existing, prevExisting,
+  rowId, workoutId, clockScope, startsWorkout = true, exerciseId, exerciseName, clientId, setIndex, existing, prevExisting,
   targetReps, targetRpe, targetRir, suggestedWeight, loadHint = null, quickLoad = null, lastTimeWeight,
   repTarget, rpeTarget, rirTarget,
   repMaxBests = null,
@@ -6132,6 +6131,7 @@ function SetRow({
   onSwitchUnit?: (u: "kg" | "lb") => void;
   rowId: string;
   workoutId?: string | null;
+  clockScope: string;
   /** Logging starts the workout's clock (false: the day's cardio, done any time that day). */
   startsWorkout?: boolean;
   exerciseId?: string | null;
@@ -6754,7 +6754,7 @@ function SetRow({
       if (!clientId) return;
       if (!load && !reps && !rpe && !velocity && !calories && !distance && !bw && !existing) return;
       // Auto-start the Workout Session clock on the first meaningful log (never the day's cardio).
-      if (startsWorkout) beginWorkoutSession(workoutId ?? null);
+      if (startsWorkout) beginWorkoutSession(clockScope);
       // Validate numerics; silently skip persistence for invalid values (input stays).
       const displayLoadNum = bw ? 0 : load ? Number(load) : null;
       const repsNum = reps ? parseInt(reps, 10) : null;
@@ -6792,7 +6792,7 @@ function SetRow({
         && (!reps || reps === prescribedRepsStr) && (!rpe || rpe === prescribedRpeStr);
       if (onlyPlan && !existing) return;
       if (autoDuration) {
-        if (startsWorkout) beginWorkoutSession(workoutId ?? null);
+        if (startsWorkout) beginWorkoutSession(clockScope);
         setDurationSec(autoDuration);
       }
       const payload = withMemberWorkoutIndexes({
@@ -7152,7 +7152,7 @@ function SetRow({
       toast.error(isTimeKind ? "Enter a time first" : hideWeight ? "Enter reps before marking complete" : "Enter reps and weight before marking complete (use 0 for bodyweight)");
       return 0;
     }
-    if (nextCompletedAt && startsWorkout) beginWorkoutSession(workoutId ?? null);
+    if (nextCompletedAt && startsWorkout) beginWorkoutSession(clockScope);
     let payload: Record<string, any> = {
         load_type: loadType,
         row_id: rowId,
@@ -7393,7 +7393,7 @@ function SetRow({
   }) => {
     // Allow saving even when prescribedSec is null (e.g. reps_text-detected time exercises)
     if (readonly || !clientId) return;
-    if (startsWorkout) beginWorkoutSession(workoutId ?? null);
+    if (startsWorkout) beginWorkoutSession(clockScope);
     const nowIso = opts.completedAt ?? new Date().toISOString();
     setDurationSec(completedSeconds);
     const repsNumNow = reps ? parseInt(reps, 10) : null;

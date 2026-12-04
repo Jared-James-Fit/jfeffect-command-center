@@ -163,12 +163,12 @@ describe("each tab keeps your place (tab-places.ts)", () => {
 
   it("the shell keeps a place on the bar's tap and puts it back only on the tab the bar went to", () => {
     const shell = read("src/components/app-shell.tsx");
-    expect(shell).toContain("const tabTap = useTabPlaces(barTabs);");
+    expect(shell).toContain("const tabTap = useTabPlaces(barTabs, !onBottomTabSwitch);");
     expect(shell).toContain("tabTap(to);");
     const src = read("src/lib/tab-places.ts");
     // the page on screen, never one still loading
     expect(src).toContain("(r.resolvedLocation ?? r.location).pathname");
     // the tab you're on is the retap's: back to the top
-    expect(src).toContain("if (dest === pathname) return;");
+    expect(src).toContain("if (!enabled || dest === pathname) return;");
   });
 });

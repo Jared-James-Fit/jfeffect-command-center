@@ -98,5 +98,7 @@ export function resumableWorkoutRoute(userId: string, now: number = Date.now()):
   const path = saved.split("?")[0];
   const day = WORKOUT_DAY.exec(path)?.[1];
   if (!day || NOT_A_DAY.has(day)) return null;
-  return inProgressWorkoutDay(now) === decodeURIComponent(day) ? saved : null;
+  const instance = new URLSearchParams(saved.split("?")[1]).get("instance");
+  const active = inProgressWorkoutDay(now);
+  return active && (active === instance || active === decodeURIComponent(day)) ? saved : null;
 }

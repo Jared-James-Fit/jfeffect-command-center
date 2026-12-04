@@ -2,6 +2,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
 import { routeTree } from "./routeTree.gen";
 import { RouterErrorFallback } from "./components/router-error-fallback";
+import { portalTabScrollKey } from "./lib/portal-tab-scroll";
 import { RoutePending } from "./components/route-pending";
 import { queryRetryDelay, shouldRetryQuery } from "./lib/loading/load-state";
 
@@ -34,6 +35,7 @@ export const getRouter = () => {
     routeTree,
     context: { queryClient },
     scrollRestoration: true,
+    getScrollRestorationKey: portalTabScrollKey,
     // Preload the next route's code + loader data the moment a user
     // hovers or touch-starts a link. This is the single biggest win for
     // "toggling between pages feels slow" — by the time they actually

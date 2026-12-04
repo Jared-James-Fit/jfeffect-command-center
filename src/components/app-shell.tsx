@@ -295,6 +295,7 @@ export function AppShell({
   moreInHeader = false,
   simpleHeader = false,
   ownTopBarOn,
+  onBottomTabSwitch,
   cleo = false,
 }: {
   items: NavItem[];
@@ -319,6 +320,7 @@ export function AppShell({
    * one bar, not two; their ☰ opens More through OPEN_MORE_EVENT.
    */
   ownTopBarOn?: readonly string[];
+  onBottomTabSwitch?: (to: string) => boolean;
   /** Whoever has Cleo: a Cleo button beside search in the desktop sidebar (a phone's bar has no room; Messages' Cleo row is its way in). */
   cleo?: boolean;
 }) {
@@ -528,7 +530,7 @@ export function AppShell({
   const barPages = useMemo(() => new Set(barItems.map((i) => i.to)), [barItems]);
   // Each tab keeps your place: back on a tab from the bar is where you left it (tab-places.ts).
   const barTabs = useMemo(() => new Set(barItems.map((i) => i.to).filter((to) => to.startsWith("/"))), [barItems]);
-  const tabTap = useTabPlaces(barTabs);
+  const tabTap = useTabPlaces(barTabs, !onBottomTabSwitch);
   // The tabs people flip between: their code is fetched ahead of the first tap
   // (pages only; bar actions like Search or More aren't routes).
   usePreloadTabs(bottomItems.map((i) => i.to).filter((to) => to.startsWith("/")));
@@ -1082,6 +1084,7 @@ export function AppShell({
             if (!isImpersonating) markNavSeen(user?.id, to);
           }}
           onRetap={retapTab}
+          onSwitch={onBottomTabSwitch}
           moreOpen={moreOpen}
           onOpenMore={() => setMoreOpen(true)}
         />
@@ -1609,7 +1612,7 @@ function TabletFlyoutRow({
  * buttons clear. Over Crew's paged feed it's black whatever the theme, like
  * TikTok's over its videos.
  */
-export function MobileBottomBar({ items, pathname, search, hash = "", navBadges, onNavigate, onRetap, moreOpen, onOpenMore }: {
+export function MobileBottomBar({ items, pathname, search, hash = "", navBadges, onNavigate, onRetap, onSwitch, moreOpen, onOpenMore }: {
   /** Already resolved to the visible slots (resolveVisibleBarItems). */
   items: NavItem[];
   pathname: string;
@@ -1620,6 +1623,7 @@ export function MobileBottomBar({ items, pathname, search, hash = "", navBadges,
   onNavigate: (to: string) => void;
   /** The tab you're on, tapped again: back to the top and refresh. */
   onRetap?: (to: string) => void;
+  onSwitch?: (to: string) => boolean;
   moreOpen: boolean;
   onOpenMore: () => void;
 }) {
@@ -1657,6 +1661,7 @@ export function MobileBottomBar({ items, pathname, search, hash = "", navBadges,
               navBadges={navBadges}
               onNavigate={onNavigate}
               onRetap={onRetap}
+              onSwitch={onSwitch}
               dense={dense}
               prefixActive={prefixTo === item.to}
             />
@@ -1693,7 +1698,7 @@ function BottomNavBadge({ badge }: { badge?: { count?: number; dot?: boolean } }
   return null;
 }
 
-function BottomNavSlot({ item, pathname, search, hash = "", navBadges, onNavigate, onRetap, dense, prefixActive }: {
+function BottomNavSlot({ item, pathname, search, hash = "", navBadges, onNavigate, onRetap, onSwitch, dense, prefixActive }: {
   item: NavItem;
   pathname: string;
   search?: Record<string, unknown>;
@@ -1701,6 +1706,7 @@ function BottomNavSlot({ item, pathname, search, hash = "", navBadges, onNavigat
   navBadges: Record<string, { count?: number; dot?: boolean }>;
   onNavigate: (to: string) => void;
   onRetap?: (to: string) => void;
+  onSwitch?: (to: string) => boolean;
   /** True when 6 columns share the bar — tightens icon/label sizing. */
   dense?: boolean;
   /** This tab is the deepest prefix of the current page (see barPrefixMatch). */
@@ -1772,6 +1778,7 @@ function BottomNavSlot({ item, pathname, search, hash = "", navBadges, onNavigat
         // page read as Home to a screen reader; the tab says it's current only when `active` does
         activeOptions={{ exact: true, includeSearch: false }}
         onClick={(e) => {
+          if (onSwitch && (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) return;
           // Tapping the tab you're already on goes back to the top and refreshes
           // the page, like every app with a feed. With nothing in the URL to clear
           // (Crew's #rankings is), the router stays out of it, so its own scroll
@@ -1796,6 +1803,8 @@ function BottomNavSlot({ item, pathname, search, hash = "", navBadges, onNavigat
               return;
             }
             lastTopTapRef.current = 0;
+          } else if (!active && onSwitch?.(item.to)) {
+            e.preventDefault();
           }
           onNavigate(item.to);
         }}
@@ -1976,11 +1985,11 @@ function MoreNavSlot({ active, onOpenMore, dense }: { active: boolean; onOpenMor
  * `backTo` (opened from a link, a refresh or a notification). The fallback
  * replaces, so a later back never returns to the page that was left.
  */
-export function usePageBack(backTo?: string): () => void {
+export function usePageBack(backTo?: string, preferParent = false): () => void {
   const navigate = useNavigate();
   const router = useRouter();
   return () => {
-    if (router.history.canGoBack()) {
+    if (!preferParent && router.history.canGoBack()) {
       router.history.back();
       return;
     }
@@ -2021,6 +2030,7 @@ export function PageHeader({
   actions,
   backTo,
   backLabel,
+  onBack,
   breadcrumbs,
   actionsInline = false,
 }: {
@@ -2037,6 +2047,7 @@ export function PageHeader({
   backTo?: string;
   /** Label shown on the back button. Defaults to "Back". */
   backLabel?: string;
+  onBack?: () => void;
   /** Optional compact breadcrumb trail (hidden on mobile). */
   breadcrumbs?: Crumb[];
 }) {
@@ -2059,7 +2070,7 @@ export function PageHeader({
     <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5 border-b border-border/60 bg-background px-4 py-2 md:grid-cols-[minmax(0,1fr)_minmax(0,auto)] md:gap-x-3 md:px-5 xl:px-6 xl:py-3">
       {showBack && (
         <div className="col-start-1 row-start-1 flex min-w-0 items-center gap-2">
-          <HeaderAction className="max-w-[48vw] [&>span]:truncate" label={backLabel} onClick={handleBack} />
+          <HeaderAction className="max-w-[48vw] [&>span]:truncate" label={backLabel} onClick={onBack ?? handleBack} />
           {breadcrumbs && breadcrumbs.length > 0 && (
             <nav aria-label="Breadcrumb" className="hidden min-w-0 items-center gap-1 text-xs text-muted-foreground md:flex">
               {breadcrumbs.map((c, i) => (
