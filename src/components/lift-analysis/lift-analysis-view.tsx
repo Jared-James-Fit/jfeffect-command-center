@@ -34,7 +34,7 @@ import {
 } from "@/components/lift-analysis/technique-panel";
 import { useFilmNotes } from "@/lib/lift-analysis/film-notes";
 import { FilmingGuide } from "@/components/lift-analysis/filming-guide";
-import { LoadVelocityChart, RepSpeedCurve } from "@/components/lift-analysis/velocity-charts";
+import { LoadVelocityChart, RepSpeedBars, RepSpeedCurve } from "@/components/lift-analysis/velocity-charts";
 import { useClientWeightUnit } from "@/hooks/use-client-weight-unit";
 import type { LiftAnalysis } from "@/lib/lift-analysis/analyze";
 import {
