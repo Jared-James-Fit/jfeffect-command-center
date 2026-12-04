@@ -111,7 +111,8 @@ const DEFS: Def[] = [
   // early preparation
   { key: "meet_contact", label: "Athlete contact available", stage: "early", priority: "important", owner: "athlete", dueDays: 3, applies: f => f.contactKnown !== undefined, auto: f => f.contactKnown ?? null },
   { key: "meet_details", label: "Federation and venue on file", stage: "early", priority: "important", owner: "coach", dueDays: 3, applies: f => f.venueKnown !== undefined, auto: f => !!f.venueKnown && !!f.federation },
-  { key: "registered", label: "Registered for the meet", stage: "early", priority: "critical", owner: "athlete", dueDays: 1, remind: [28, 14, 7, 2], auto: (f) => (f.registration === "registered" ? true : null) },
+  { key: "registered", label: "Registered for the meet", stage: "early", priority: "critical", owner: "athlete", dueDays: 1,
+    remind: [28, 14, 7, 2], auto: f => f.registration === "unknown" ? null : f.registration === "registered" },
   { key: "membership", label: "Federation membership current", stage: "early", priority: (f) => f.cleanSport ? "critical" : "important", owner: "athlete", dueDays: 1, remind: [21, 10, 2], applies: (f) => PL(f) && !!f.federation, help: "Printed or as a PDF; most federations check it at weigh-in" },
   { key: "clean_sport", label: "Clean Sport certificate valid for this meet", stage: "early", priority: "critical",
     owner: "athlete", dueDays: 1, remind: [21, 10, 2], applies: f => !!f.cleanSport,
@@ -178,6 +179,10 @@ export const FORM_KEY_FOR: Record<string, string> = {
   schedule: "schedule",
   sleep: "sleep",
 };
+
+export function athleteBriefingChecklist(items: PrepItem[]) {
+  return items.filter(item => item.owner !== "coach" && !isHandlingAdministration(item.key));
+}
 
 export function addDays(iso: string, days: number): string {
   const d = new Date(`${iso.slice(0, 10)}T12:00:00Z`);

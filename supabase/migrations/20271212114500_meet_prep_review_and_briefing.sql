@@ -35,12 +35,14 @@ BEGIN
   IF meet.id IS NULL OR meet.status <> 'upcoming' THEN RAISE EXCEPTION 'Open a current competition to share its briefing.'; END IF;
   SELECT * INTO final FROM public.competition_gameplans WHERE competition_id=meet.id AND status='approved';
   IF final.id IS NULL OR final.id IS DISTINCT FROM _expected THEN RAISE EXCEPTION 'The final gameplan changed. Reload it before sharing.'; END IF;
-  IF final.shared_at IS NOT NULL AND final.briefing_snapshot = _snapshot THEN
+  SELECT user_id INTO client_user FROM public.clients WHERE id=meet.client_id AND NOT archived;
+  IF final.shared_at IS NOT NULL AND final.briefing_snapshot = _snapshot
+    AND (final.briefing_message_id IS NOT NULL OR client_user IS NULL) THEN
     -- Return the existing delivery record without requesting a duplicate push.
     RETURN QUERY SELECT final.id, final.version, NULL::uuid, final.shared_at;
     RETURN;
   END IF;
-  IF final.shared_at IS NOT NULL THEN
+  IF final.shared_at IS NOT NULL AND final.briefing_snapshot IS DISTINCT FROM _snapshot THEN
     UPDATE public.competition_gameplans SET status='superseded' WHERE id=final.id;
     INSERT INTO public.competition_gameplans
       (competition_id,client_id,version,source,status,based_on,plan,summary,created_by,approved_at,approved_by,
@@ -51,7 +53,6 @@ BEGIN
     FROM public.competition_gameplans g WHERE g.competition_id=meet.id RETURNING * INTO final;
   END IF;
   link := 'https://jfeffect.com/portal/competition?meet=' || meet.id || '&briefing=' || final.id;
-  SELECT user_id INTO client_user FROM public.clients WHERE id=meet.client_id AND NOT archived;
   IF client_user IS NOT NULL THEN
     INSERT INTO public.messages(client_id,sender_id,sender_role,body,message_type,read_by_admin_at,attachments)
     VALUES (meet.client_id,_actor,'admin',
@@ -60,7 +61,7 @@ BEGIN
       'General',now(),'[]'::jsonb) RETURNING id INTO message_key;
     UPDATE public.conversation_state SET status='open' WHERE client_id=meet.client_id AND status='needs_response';
   END IF;
-  UPDATE public.competition_gameplans SET shared_at=now(),shared_by=_actor,briefing_message_id=message_key,
+  UPDATE public.competition_gameplans SET shared_at=coalesce(final.shared_at,now()),shared_by=_actor,briefing_message_id=message_key,
     briefing_snapshot=_snapshot WHERE id=final.id RETURNING * INTO final;
   RETURN QUERY SELECT final.id, final.version, message_key, final.shared_at;
 END;

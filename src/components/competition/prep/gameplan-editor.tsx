@@ -243,7 +243,7 @@ export function GameplanEditor({
           />
         </label>
         <label className="mt-2 block text-[13px] text-muted-foreground">
-          Coaching instructions
+          {coach ? "Instructions shared with the athlete" : "Notes for your coach"}
           <Textarea
             className="mt-1"
             rows={2}
@@ -251,6 +251,11 @@ export function GameplanEditor({
             onChange={(e) => setP((x) => coach ? ({ ...x, instructions: lines(e.target.value) }) : ({ ...x, day: { ...x.day, notes: lines(e.target.value) } }))}
           />
         </label>
+        {coach ? <label className="mt-2 block text-[13px] text-muted-foreground">
+          Private coaching notes
+          <Textarea className="mt-1" rows={2} value={(p.coachNotes ?? []).join("\n")}
+            onChange={e => setP(x => ({ ...x, coachNotes: lines(e.target.value) }))} />
+        </label> : null}
       </section>
 
       {coach ? (
@@ -308,10 +313,10 @@ export function GameplanEditor({
               Save draft
             </Button>
             <Button loading={saving} disabled={!!errors.length || autosaveState === "saving"} onClick={() => onSave(clean(p), canShareWithAthlete ? "approve" : "finalize_private")} data-approve-plan>
-              {canShareWithAthlete ? "Finalize & Share" : "Finalize Gameplan"}
+              {canShareWithAthlete ? "Approve & share" : "Approve privately"}
             </Button>
             {canShareWithAthlete ? <Button variant="ghost" disabled={saving || !!errors.length || autosaveState === "saving"} onClick={() => onSave(clean(p), "finalize_private")}>
-              Finalize privately
+              Approve privately
             </Button> : null}
           </>
         ) : (

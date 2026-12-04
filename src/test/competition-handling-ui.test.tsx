@@ -77,6 +77,7 @@ const prep = {
   today: TODAY,
   finalPrep: null, cleanSport: null,
   approvedPdfId: null,
+  briefingDelivery: null,
   tz: "America/Winnipeg",
   competition: { id: "c1", name: "Provincials", meet_date: "2026-12-05", federation: "CPU", rules: null, location: "Winnipeg" },
   client: { id: "cl1", first: "Ari", name: "Ari Example", hasLogin: true, tier: "self_serve" as const },

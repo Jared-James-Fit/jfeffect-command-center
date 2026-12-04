@@ -6,11 +6,12 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { competitionFormsFn } from "@/lib/competition/workspace-forms.functions";
 
-export function useCompetitionForms(competitionId: string) {
+export function useCompetitionForms(competitionId: string | undefined) {
   const read = useServerFn(competitionFormsFn);
   const qc = useQueryClient();
   const id = useId();
   useEffect(() => {
+    if (!competitionId) return;
     const channel = supabase.channel(`meet-forms-${id}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "nf_submissions", filter: `competition_id=eq.${competitionId}` }, () => {
         void qc.invalidateQueries({ queryKey: ["competition-forms", competitionId] });
@@ -18,7 +19,7 @@ export function useCompetitionForms(competitionId: string) {
       }).subscribe();
     return () => { void supabase.removeChannel(channel); };
   }, [competitionId, id, qc]);
-  return useQuery({ queryKey: ["competition-forms", competitionId], queryFn: () => read({ data: { competitionId } }),
+  return useQuery({ queryKey: ["competition-forms", competitionId], enabled: !!competitionId, queryFn: () => read({ data: { competitionId: competitionId! } }),
     refetchOnMount: "always", refetchInterval: 30_000 });
 }
 
@@ -35,9 +36,9 @@ export function AthleteCompetitionForms({ competitionId, historical }: { competi
         <p className="text-xs text-muted-foreground">{row.submittedAt ? row.reviewedAt ? "Reviewed" : "Submitted" : row.status === "in_progress" ? "In progress" : "Ready to fill in"}</p>
       </div>
       {row.messageId ? <Button size="sm" variant="ghost" asChild><Link to="/portal/messages" search={{ msg: row.messageId }}>View in chat</Link></Button> : null}
-      {(!historical || row.submittedAt) ? <Button size="sm" variant={row.submittedAt ? "ghost" : "outline"} asChild>
+      {row.canOpen && (!historical || row.submittedAt) ? <Button size="sm" variant={row.submittedAt ? "ghost" : "outline"} asChild>
         <Link to="/portal/check-ins/$formId" params={{ formId: row.id }} search={{ competition: competitionId }}>
-          {row.submittedAt ? "View" : row.status === "in_progress" ? "Continue" : "Open"}
+          {row.submittedAt ? "View response" : row.status === "in_progress" ? "Continue form" : "Fill in form"}
         </Link>
       </Button> : null}
     </div>)}

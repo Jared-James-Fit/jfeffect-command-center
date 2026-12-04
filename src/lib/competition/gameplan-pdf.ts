@@ -23,7 +23,7 @@ export type GameplanPdfInput = {
   location: string | null;
   zone: string;
   version: number | null;
-  status: "approved" | "draft" | "cleo";
+  status: "shared" | "approved" | "draft" | "cleo";
   approvedAt: string | null;
   updatedAt: string | null;
   outdatedBy?: number | null;
@@ -42,7 +42,7 @@ export type GameplanPdfInput = {
   checklist: PrepItem[];
 };
 
-type Cell = { text: string; bold?: boolean; ink?: RGB; fill?: RGB; check?: { name: string; checked: boolean } };
+type Cell = { text: string; bold?: boolean; ink?: RGB; fill?: RGB; check?: { name: string; checked: boolean }; record?: string };
 type Column = { title: string; width: number; align?: "left" | "right" | "center" };
 
 function timing(entry: TimelineEntry | undefined, meetDate: string) {
@@ -73,10 +73,10 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
     doc.addFont(file, "Inter", style);
   }
   const generated = input.generatedAt ?? new Date().toISOString();
-  const status = input.version ? `Version ${input.version} · ${input.status === "approved" ? "Approved" : "Draft"}` : "Unsaved draft";
+  const status = input.version ? `Version ${input.version} · ${{ shared: "Shared", approved: "Approved privately", draft: "Draft", cleo: "Draft" }[input.status]}` : "Unsaved draft";
   doc.setProperties({ title: `${athlete} – ${meet} Gameplan`, author: "JF Effect", subject: status });
   let y = MARGIN;
-  const fields: { page: number; name: string; x: number; y: number; width: number; height: number; checked?: boolean }[] = [];
+  const fields: { page: number; name: string; x: number; y: number; width: number; height: number; checked?: boolean; singleLine?: boolean }[] = [];
 
   function font(size: number, bold = false, ink = color.ink) {
     doc.setFont("Inter", bold ? "bold" : "normal");
@@ -87,7 +87,7 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
   function newPage() {
     doc.addPage(format);
     font(8, true);
-    const label = doc.splitTextToSize(pdfText(`${athlete} · ${meet}`), inner - 100)[0];
+    const label = doc.splitTextToSize(pdfText(`${athlete} · ${meet}`), inner - 155)[0];
     doc.text(label, MARGIN, MARGIN);
     font(8, false, color.body);
     doc.text(pdfText(status), width - MARGIN, MARGIN, { align: "right" });
@@ -174,6 +174,13 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
             doc.rect(x, y, col.width, h, "F");
           }
           if (cell.check) checkbox(cell.check.name, cell.check.checked, x + (col.width - 9) / 2, y + (h - 9) / 2);
+          if (cell.record) {
+            doc.setDrawColor(...color.muted);
+            doc.setLineWidth(0.35);
+            doc.line(x + 6, y + h - 2, x + col.width - 6, y + h - 2);
+            fields.push({ page: doc.getCurrentPageInfo().pageNumber - 1, name: cell.record, x: x + 6,
+              y: height - y - h + 2, width: col.width - 12, height: h - 3, singleLine: true });
+          }
           font(size, cell.bold, cell.ink);
           doc.text(cell.lines, col.align === "right" ? x + col.width - 6 : col.align === "center" ? x + col.width / 2 : x + 6, y + size + 1, { align: col.align ?? "left", lineHeightFactor: 1.17 });
           x += col.width;
@@ -217,7 +224,8 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
 
   const optionColumns: Column[] = [
     { title: "Lift", width: 76 }, { title: "Attempt", width: 65 },
-    ...["Conservative", "Preferred", "Aggressive"].map(title => ({ title, width: (inner - 141) / 3, align: "center" as const })),
+    ...["Conservative", "Preferred", "Aggressive"].map(title => ({ title, width: (inner - 223) / 3, align: "center" as const })),
+    { title: "Actual kg / result", width: 82 },
   ];
   table("Attempt strategy  ·  All weights in kg", optionColumns, LIFTS.map(lift => {
     const rows = attemptOptions(plan.attempts[lift], step);
@@ -231,6 +239,7 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
           bold: path === "preferred", ink: kg == null ? color.muted : color.ink,
           fill: path === "preferred" ? color.surfaceStrong : undefined };
       }),
+      { text: "", record: `actual_${lift}_${index + 1}` },
     ]);
   }), 10.5, true);
   const totals = projectionDetails(plan, step);
@@ -354,6 +363,7 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
     ...plan.contacts.filter(contact => contact.phone).map(contact => [contact.role, contact.name, contact.phone].join(" · ")),
   ];
   table("Coaching instructions", [{ title: "", width: inner }], instructions.map((text) => [[text]]));
+  if (input.status !== "shared") table("Private coaching notes", [{ title: "", width: inner }], (plan.coachNotes ?? []).map(note => [[note]]));
 
   if (y + 55 > bottom && timelineEnd.y + 55 <= bottom && timelineEnd.page !== doc.getCurrentPageInfo().pageNumber) {
     doc.setPage(timelineEnd.page);
@@ -373,7 +383,7 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
   const pdf = await PDFDocument.load(doc.output("arraybuffer"));
   const form = pdf.getForm();
   const textFont = await pdf.embedFont(StandardFonts.Helvetica);
-  for (const { page, name, checked, x, y, width, height } of fields) {
+  for (const { page, name, checked, x, y, width, height, singleLine } of fields) {
     const dimensions = { x, y, width, height, borderWidth: 0 };
     if (checked !== undefined) {
       const field = form.createCheckBox(name);
@@ -382,8 +392,8 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
       field.defaultUpdateAppearances();
     } else {
       const field = form.createTextField(name);
-      field.enableMultiline();
-      field.setMaxLength(450);
+      if (!singleLine) field.enableMultiline();
+      field.setMaxLength(singleLine ? 22 : 450);
       field.addToPage(pdf.getPage(page), { ...dimensions, font: textFont });
       field.setFontSize(10);
     }

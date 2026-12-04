@@ -7,7 +7,7 @@ import { FormConnectionIndicator } from "@/components/forms/form-connection-indi
 import { formConnections } from "@/lib/form-connections";
 import { sendNativeFormFn } from "@/lib/native-forms.functions";
 import { chatSearch } from "@/lib/submission-message";
-import { useCompetitionForms } from "./athlete-competition-forms";
+import type { useCompetitionForms } from "./athlete-competition-forms";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Ellipsis, Plus } from "lucide-react";
@@ -38,10 +38,11 @@ type FormItem = Awaited<ReturnType<typeof competitionFormsFn>>[number];
 type Mode = "gameplan" | "preparation" | "forms";
 
 
-export function CompetitionForms({ prep, mode, readOnly }: { prep: PrepRead; mode: Mode; readOnly: boolean }) {
+export function CompetitionForms({ prep, mode, readOnly, query: q }: {
+  prep: PrepRead; mode: Mode; readOnly: boolean; query: ReturnType<typeof useCompetitionForms>;
+}) {
   const qc = useQueryClient();
   const comp = prep.competition;
-  const q = useCompetitionForms(comp.id);
   const send = useServerFn(sendNativeFormFn);
   const [previewReview, setPreviewReview] = useState(false);
   const [reviewNote, setReviewNote] = useState("");
@@ -57,7 +58,7 @@ export function CompetitionForms({ prep, mode, readOnly }: { prep: PrepRead; mod
     },
     onError: (error: Error) => toast.error(error.message),
   });
-  const { data: library } = useLibraryForms(!readOnly);
+  const { data: library } = useLibraryForms(!readOnly && q.isSuccess);
   const [picker, setPicker] = useState<{ formId?: string } | null>(null);
   const [response, setResponse] = useState<FormItem | null>(null);
   const [preview, setPreview] = useState<{ form: NfForm; questions: NfQuestion[] } | null>(null);
@@ -74,7 +75,7 @@ export function CompetitionForms({ prep, mode, readOnly }: { prep: PrepRead; mod
   }
   const ready = (library ?? []).filter(form => recommendations.has(form.id) && !currentIds.has(form.id) && !form.archived)
     .map(form => ({ id: form.id, title: form.title, messageId: null, settings: form.settings ?? null, formType: form.form_type ?? null, status: "ready", submissionId: null, sentAt: null,
-      submittedAt: null, reviewedAt: null, allowUpdates: false }));
+      submittedAt: null, reviewedAt: null, allowUpdates: false, canOpen: false }));
   const rows = [...current, ...ready].filter(row => mode === "forms" ||
     (mode === "gameplan" ? row.id === ATTEMPT_CONFIRMATION_FORM : row.id !== ATTEMPT_CONFIRMATION_FORM) &&
     (["needs_review", "ready", "in_progress", "awaiting"].includes(row.status) || mode === "gameplan" && row.status === "reviewed"))
@@ -90,11 +91,11 @@ export function CompetitionForms({ prep, mode, readOnly }: { prep: PrepRead; mod
       toast.error(error instanceof Error ? error.message : "Couldn't open the form");
     }
   };
-  if (mode !== "forms" && !rows.length) return null;
   if (mode === "forms" && q.isError) return <p className="text-sm text-muted-foreground">Couldn’t load competition forms. <button className="underline" onClick={() => void q.refetch()}>Try again</button></p>;
+  if (mode !== "forms" && !rows.length) return null;
   return <section className={mode === "forms" ? "space-y-3" : "space-y-1"} aria-label="Competition forms">
     {mode === "forms" && !readOnly ? <div className="flex justify-end">
-      <Button size="sm" variant="outline" onClick={() => setPicker({})} disabled={!prep.client.hasLogin}><Plus className="h-4 w-4" /> Add Form</Button>
+      <Button size="sm" variant="outline" onClick={() => setPicker({})} disabled={!prep.client.hasLogin || !q.isSuccess}><Plus className="h-4 w-4" /> Choose form to send</Button>
     </div> : null}
     {mode === "forms" && !rows.length ? <p className="text-sm text-muted-foreground">{q.isPending ? "Loading forms…" : "No forms for this competition yet."}</p> : null}
     <div className={mode === "forms" ? "grid gap-3 sm:grid-cols-2 xl:grid-cols-3" : "space-y-1"}>
@@ -107,13 +108,13 @@ export function CompetitionForms({ prep, mode, readOnly }: { prep: PrepRead; mod
             {mode === "forms" ? <FormConnectionIndicator info={formConnections({
               id: row.id, form_type: row.formType, active: true, settings: row.settings,
             }, { competition: true, verified: true })} location={`/admin/clients/${comp.client_id}?tab=competition&section=forms&competition=${comp.id}`} /> : null}
-            {mode === "forms" && (row.reviewedAt || row.submittedAt || row.sentAt) ?
-              <p className="text-xs text-muted-foreground" title={[row.sentAt && `Sent ${sentTime(row.sentAt)}`, row.submittedAt && `Submitted ${sentTime(row.submittedAt)}`, row.reviewedAt && `Reviewed ${sentTime(row.reviewedAt)}`].filter(Boolean).join(" · ")}>
-                {row.reviewedAt ? `Reviewed ${sentTime(row.reviewedAt)}` : row.submittedAt ? `Submitted ${sentTime(row.submittedAt)}` : `Sent ${sentTime(row.sentAt)}`}
+            {(row.reviewedAt || row.submittedAt || row.sentAt) ?
+              <p className="text-xs text-muted-foreground">
+                {[row.sentAt && `Sent ${sentTime(row.sentAt)}`, row.submittedAt && `Submitted ${sentTime(row.submittedAt)}`, row.reviewedAt && `Reviewed ${sentTime(row.reviewedAt)}`].filter(Boolean).join(" · ")}
               </p> : null}
           </div>
           {row.status === "ready" ? <Button size="sm" variant="outline" disabled={!prep.client.hasLogin} onClick={() => row.id === ATTEMPT_CONFIRMATION_FORM ? request.mutate() : setPicker({ formId: row.id })}
-            loading={row.id === ATTEMPT_CONFIRMATION_FORM && request.isPending}>{row.id === ATTEMPT_CONFIRMATION_FORM ? "Send athlete review" : "Send"}</Button>
+            loading={row.id === ATTEMPT_CONFIRMATION_FORM && request.isPending}>{row.id === ATTEMPT_CONFIRMATION_FORM ? "Send athlete review" : row.id === MEET_CHECKLIST_FORM_ID ? "Send prep checklist" : "Prepare to send"}</Button>
             : row.submissionId && row.submittedAt ? <Button size="sm" variant="outline" onClick={() => setResponse(row)}>{row.status === "needs_review" ? row.id === ATTEMPT_CONFIRMATION_FORM ? "Review requested changes" : "Review response" : "View response"}</Button>
               : row.sentAt || row.messageId ? <Button size="sm" variant="ghost" asChild><Link to="/admin/messages" search={chatSearch(comp.client_id, row.messageId) as any}>View in chat</Link></Button> : null}
           {mode === "gameplan" && row.status === "ready" && row.id === ATTEMPT_CONFIRMATION_FORM ?

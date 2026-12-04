@@ -70,6 +70,7 @@ export type GameplanDoc = {
   cues: Partial<Record<Lift, string[]>>;
   /** their own coach's instructions for the meet, attributed ("Coach Sarah: …") */
   instructions: string[];
+  coachNotes?: string[];
   /** why the numbers are what they are (shown folded) */
   why: string[];
 };
@@ -164,8 +165,17 @@ export function readGameplan(raw: unknown): GameplanDoc {
     if (c.length) g.cues[l] = c;
   }
   g.instructions = lines(r.instructions).slice(0, 8);
+  const coachNotes = lines(r.coachNotes).slice(0, 8);
+  if (coachNotes.length) g.coachNotes = coachNotes;
   g.why = lines(r.why);
   return g;
+}
+
+export function athleteGameplan(raw: unknown): GameplanDoc {
+  const plan = readGameplan(raw);
+  delete plan.coachNotes;
+  plan.why = [];
+  return plan;
 }
 
 const WARMUP_STYLE: Record<"fewer" | "standard" | "more", { sets: number; why: string }> = {
@@ -489,7 +499,8 @@ export function diffGameplans(a: GameplanDoc, b: GameplanDoc): PlanChange[] {
   if (JSON.stringify(a.day) !== JSON.stringify(b.day)) out.push({ area: "day", text: "Meet-day food and fluids changed" });
   if (JSON.stringify(a.contacts) !== JSON.stringify(b.contacts)) out.push({ area: "contacts", text: "Contacts changed" });
   if (JSON.stringify(a.cues ?? {}) !== JSON.stringify(b.cues ?? {})) out.push({ area: "day", text: "Technical cues changed" });
-  if ((a.instructions ?? []).join("|") !== (b.instructions ?? []).join("|")) out.push({ area: "day", text: "Their coach's notes changed" });
+  if ((a.instructions ?? []).join("|") !== (b.instructions ?? []).join("|")) out.push({ area: "day", text: "Athlete instructions changed" });
+  if ((a.coachNotes ?? []).join("|") !== (b.coachNotes ?? []).join("|")) out.push({ area: "day", text: "Private coaching notes changed" });
   return out;
 }
 

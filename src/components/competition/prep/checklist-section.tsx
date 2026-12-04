@@ -37,6 +37,7 @@ export function ChecklistSection({
   onTick,
   who,
   resolve,
+  formStage,
 }: {
   items: PrepItem[];
   readiness: Readiness;
@@ -45,6 +46,7 @@ export function ChecklistSection({
   onTick?: (key: string, state: ItemState) => Promise<unknown>;
   who: "coach" | "athlete";
   resolve?: (item: PrepItem) => { label: string; open: () => void } | undefined;
+  formStage?: (item: PrepItem) => string | undefined;
 }) {
   const mutationKey = ["prep-checklist-tick", competitionId, who];
   const save = useMutation({
@@ -67,9 +69,10 @@ export function ChecklistSection({
   const administration = allItems.filter(item => isHandlingAdministration(item.key));
   const readiness = allItems === serverItems ? serverReadiness : readinessOf(items, today);
   const tick = onTick ? (key: string, state: ItemState) => save.mutate({ key, state }) : undefined;
-  const due = items.filter(item => item.state === "open" && item.priority !== "optional" && item.due <= addDays(today, 7));
+  const due = items.filter(item => item.state === "open" && item.priority === "critical" && item.due <= addDays(today, 7));
   const upcoming = items.filter(item => item.state === "open" && item.priority === "critical" && !due.includes(item));
-  const other = items.filter(item => item.state === "open" && item.priority === "important" && !due.includes(item));
+  const usefulSoon = items.filter(item => item.state === "open" && item.priority === "important" && item.due <= addDays(today, 7));
+  const other = items.filter(item => item.state === "open" && item.priority === "important" && !usefulSoon.includes(item));
   const optional = items.filter(item => item.state === "open" && item.priority === "optional");
   const done = items.filter(item => item.state !== "open");
   const rows = (list: PrepItem[]) => PREP_GROUPS.map(([group]) => {
@@ -78,7 +81,7 @@ export function ChecklistSection({
       <section key={group} data-stage={group}>
         <h4 className="border-b border-border px-2 py-1.5 text-xs font-medium text-muted-foreground">{group}</h4>
         <ul className="divide-y divide-border">
-          {stageItems.map(item => <Row key={item.key} item={item} today={today} onTick={tick} who={who} action={resolve?.(item)} />)}
+          {stageItems.map(item => <Row key={item.key} item={item} today={today} onTick={tick} who={who} action={resolve?.(item)} formStage={formStage?.(item)} />)}
         </ul>
       </section>
     ) : null;
@@ -90,6 +93,7 @@ export function ChecklistSection({
       {upcoming.length ? <details className="border-t border-border py-2" >
         <summary className="cursor-pointer text-sm font-medium">Upcoming essentials ({upcoming.length})</summary>{rows(upcoming)}
       </details> : null}
+      {usefulSoon.length ? rows(usefulSoon) : null}
       {other.length ? <details className="border-t border-border py-2">
         <summary className="cursor-pointer text-sm font-medium">Recommended and conditional ({other.length})</summary>{rows(other)}
       </details> : null}
@@ -110,11 +114,13 @@ function Row({
   onTick,
   who,
   action,
+  formStage,
 }: {
   item: PrepItem;
   today: string;
   onTick?: (key: string, state: ItemState) => void;
   action?: { label: string; open: () => void };
+  formStage?: string;
   who: "coach" | "athlete";
 }) {
   const late = item.state === "open" && item.priority === "critical" && item.due < today;
@@ -126,7 +132,7 @@ function Row({
       <button
         type="button"
         disabled={!canTick}
-        aria-label={done ? `Mark "${item.label}" not done` : `Mark "${item.label}" done`}
+        aria-label={done || na ? `Reopen ${item.label}` : `Confirm ${item.label}`}
         onClick={() => onTick?.(item.key, done || na ? "open" : "done")}
         className={cn(
           "mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border",
@@ -142,21 +148,22 @@ function Row({
         </p>
         <p className="text-[12px] text-muted-foreground">
           {item.priority === "critical" ? <span className="font-medium text-foreground">Must-have · </span> : item.priority === "optional" ? "Optional · " : "Recommended · "}
-          {done ? (item.auto ? "Done (on file)" : "Done") : na ? "Doesn't apply" : late ? <span className="text-destructive">Overdue · was due {dayWords(item.due)}</span> : item.priority === "optional" ? "When useful" : item.due < today ? "Still open" : `By ${dayWords(item.due)}`}
+          {done ? (item.auto ? "Confirmed on file" : "Marked complete") : na ? "Not applicable" : late ? <span className="text-destructive">Overdue · was due {dayWords(item.due)}</span> : item.priority === "optional" ? "When useful" : item.due < today ? "Still open" : `By ${dayWords(item.due)}`}
           {item.state === "open" && item.evidence ? ` · ${item.evidence[0].toUpperCase()}${item.evidence.slice(1)}` : ""}
+          {item.state === "open" && formStage ? ` · ${formStage}` : ""}
           {item.state === "open" && item.priority !== "optional" && item.due > today ? " · Not yet due" : ""}
           {item.owner === "coach" ? " · Coach" : item.owner === "both" ? " · Athlete and coach" : " · Athlete"}
         </p>
         {item.help && !done ? <p className="text-[12px] text-muted-foreground">{item.help}</p> : null}
       </div>
-      {action && item.state === "open" ? <button type="button" onClick={action.open} className="text-xs text-primary underline-offset-2 hover:underline">{action.label}</button> : null}
+      {action && item.state === "open" ? <button type="button" onClick={action.open} className="min-h-8 text-xs text-primary underline-offset-2 hover:underline">{action.label}</button> : null}
       {canTick && item.state === "open" && item.priority !== "critical" ? (
         <button
           type="button"
-          className="mt-0.5 text-[12px] text-muted-foreground underline-offset-2 hover:underline"
+          className="min-h-8 text-[12px] text-muted-foreground underline-offset-2 hover:underline"
           onClick={() => onTick?.(item.key, "na")}
         >
-          N/A
+          Not applicable
         </button>
       ) : null}
     </li>

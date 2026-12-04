@@ -14,7 +14,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { Button } from "@/components/ui/button";
 import { getMyMeetFn } from "@/lib/competition/handling.functions";
 import { clock, hhmm, nowInZone, readSchedule } from "@/lib/competition/event-timeline";
-import { meetDayView, STAGE_WORD, type LoggedAttempt } from "@/lib/competition/meet-day-mode";
+import { isMeetExecutionLive, meetDayView, STAGE_WORD, type LoggedAttempt } from "@/lib/competition/meet-day-mode";
 import { readGameplan } from "@/lib/competition/gameplan";
 import { cn } from "@/lib/utils";
 import { PrepReferences } from "./prep-references";
@@ -75,13 +75,14 @@ export function MeetDayNow({
     const byKey = new Map<string, LoggedAttempt>();
     for (const r of [...server, ...(extraLogged ?? [])]) byKey.set(`${r.lift}|${r.attempt}`, r);
     const schedule = readSchedule(data.competition?.schedule);
+    const now = nowInZone(data.tz);
     return meetDayView({
       timeline: data.timeline,
       plan: data.plan?.doc ? readGameplan(data.plan.doc) : null,
-      now: nowInZone(data.tz),
+      now,
       logged: [...byKey.values()],
       completedWarmups: schedule.progress?.map(row => row.anchor),
-      active: live ?? Boolean(schedule.liveStartedAt || schedule.progress?.length || byKey.size),
+      active: live ?? isMeetExecutionLive(schedule, !!byKey.size, now.date, data.competition.meet_date),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, extraLogged, tick, live]);

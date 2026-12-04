@@ -36,6 +36,7 @@ import { readRules } from "@/lib/competition/rules";
 import { ordinal } from "@/lib/competition/landscape";
 import { cn } from "@/lib/utils";
 import { nextGameplanAttempt } from "@/lib/competition/gameplan";
+import { isMeetExecutionLive } from "@/lib/competition/meet-day-mode";
 import { MeetDayNow } from "./prep/meet-day-now";
 import { nowInZone, readSchedule, toMinutes } from "@/lib/competition/event-timeline";
 import { toast } from "sonner";
@@ -355,11 +356,12 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
     );
 
   const comp = data.competition;
+  const privateNotes: string[] | undefined = data.approvedPlan?.doc.coachNotes;
   const historical = comp.status !== "upcoming";
   const schedule = readSchedule(comp.schedule);
   const localNow = nowInZone(comp.timezone);
   const existingExecution = Boolean(schedule.progress?.length || merged.size);
-  const live = Boolean(schedule.liveStartedAt || existingExecution && localNow.date >= comp.meet_date);
+  const live = isMeetExecutionLive(schedule, !!merged.size, localNow.date, comp.meet_date);
   const history: NonNullable<typeof q.data>["executionHistory"] = data.executionHistory ?? [];
   const latest = history[0]?.id ?? null;
   const clockStart = toMinutes(comp.weigh_in_at ?? comp.lifting_start);
@@ -470,7 +472,7 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
         <Link
           to="/admin/clients/$id"
           params={{ id: comp.client_id }}
-          search={{ tab: "competition" } as any}
+          search={{ tab: "competition", competition: competitionId, section: "gameday" }}
           className="grid h-10 w-10 place-items-center rounded-lg hover:bg-muted"
           aria-label="Back"
         >
@@ -502,6 +504,12 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
 
       <div className="flex-1 overflow-y-auto px-3 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
         <div className="mx-auto max-w-2xl space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            {historical ? <p className="font-medium">{comp.results?.total != null ? `Official total ${comp.results.total} kg` : "Historical meet"} · Read-only</p>
+              : live ? <p className="font-medium">Live execution</p>
+              : <Button size="sm" disabled={busy || !online} onClick={start}>Start live attempt logging</Button>}
+            {comp.weigh_in_kg != null ? <p className="text-muted-foreground">Weigh-in {comp.weigh_in_kg} kg</p> : null}
+          </div>
           {/* what's on now and next (the timeline, the gameplan's warm-ups and racks, what's logged) */}
           <MeetDayNow
             competitionId={competitionId}
@@ -516,12 +524,12 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
               .filter((e) => e.entrant === "us" && e.result)
               .map((e) => ({ lift: e.lift, attempt: e.attempt, kg: e.kg, result: e.result }))}
           />
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            {historical ? <span className="text-sm text-muted-foreground">Historical meet · Read-only</span> : live ? <span className="text-sm font-medium">Live execution</span> : (
-              <Button size="sm" disabled={busy || !online} onClick={start}>Start live Meet Day</Button>
-            )}
-            <Button size="sm" variant="outline" disabled={busy || !online} onClick={() => { void q.refetch(); void qc.invalidateQueries({ queryKey: ["my-meet", competitionId] }); }}>Refresh</Button>
-          </div>
+          {privateNotes?.length ? <details className="text-sm">
+            <summary className="cursor-pointer font-medium">Private coaching notes</summary>
+            <ul className="mt-1 list-inside list-disc text-muted-foreground">
+              {privateNotes.map((note, index) => <li key={index}>{note}</li>)}
+            </ul>
+          </details> : null}
           {!historical && [data.finalStrategy, data.workingStrategy].some(item => item && item.id !== data.approvedPlan?.id) ? <details className="text-sm">
             <summary className="cursor-pointer text-muted-foreground">Change execution strategy</summary>
             <div className="mt-2 flex flex-wrap gap-2">
@@ -551,6 +559,7 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
                 void changeExecution({ action: "reset", expectedEvent: latest }, "Meet Day reset");
               }
             }}>Reset Meet Day execution</Button> : null}
+            <Button size="sm" variant="ghost" disabled={busy || !online} onClick={() => { void q.refetch(); void qc.invalidateQueries({ queryKey: ["my-meet", competitionId] }); }}>Reload saved meet data</Button>
           </details>
           <div className="grid grid-cols-3 gap-1 rounded-xl bg-secondary p-1" role="tablist">
             {LIFTS.map((l) => (
@@ -574,9 +583,9 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
             <div className="flex items-baseline justify-between">
               <h2 className="text-[16px] font-semibold">{LIFT_LABEL[lift]}</h2>
               <p className="text-[13px] text-muted-foreground">
-                Total so far{" "}
+                {historical && comp.results?.total != null ? "Official total " : "Recorded total "}
                 <span className="font-semibold text-foreground tabular-nums">
-                  {us?.subtotal ?? 0} kg
+                  {historical && comp.results?.total != null ? comp.results.total : us?.subtotal ?? 0} kg
                 </span>
                 {us?.place ? ` · ${ordinal(us.place)}` : ""}
               </p>

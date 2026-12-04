@@ -1,15 +1,16 @@
 import { buildTimeline, readSchedule, timelineInputFrom, zoneLabel } from "./event-timeline";
-import { planAttemptsTrio, planWarmupTimes, readGameplan } from "./gameplan";
+import { athleteGameplan, planAttemptsTrio, planWarmupTimes, readGameplan } from "./gameplan";
 import type { GameplanPdfInput } from "./gameplan-pdf";
 import type { PrepRead } from "./prep.server";
 import type { BriefingSnapshot } from "./briefing.server";
+import { athleteBriefingChecklist } from "./prep-checklist";
 
-export function gameplanExport(prep: PrepRead, version: (Pick<NonNullable<PrepRead["plans"]["approved"]>, "id" | "version" | "plan" | "approved_at" | "created_at"> & { briefing_snapshot?: BriefingSnapshot | null }) | null, paper: GameplanPdfInput["paper"] = "letter"): GameplanPdfInput {
+export function gameplanExport(prep: PrepRead, version: (Pick<NonNullable<PrepRead["plans"]["approved"]>, "id" | "version" | "plan" | "approved_at" | "created_at"> & { shared_at?: string | null; briefing_snapshot?: BriefingSnapshot | null }) | null, paper: GameplanPdfInput["paper"] = "letter"): GameplanPdfInput {
   const { competition, client, tz, plans, checklist } = prep;
   const snapshot = version?.briefing_snapshot;
   const event = snapshot?.event ?? competition;
   const schedule = readSchedule(competition.schedule);
-  const plan = version ? readGameplan(version.plan) : prep.plan;
+  const plan = version?.shared_at ? athleteGameplan(version.plan) : version ? readGameplan(version.plan) : prep.plan;
   const timeline = buildTimeline(timelineInputFrom(
     { ...competition, schedule: { ...schedule, progress: [] } },
     { attempts: planAttemptsTrio(plan), warmups: planWarmupTimes(plan), travelMinutes: prep.info.travel?.minutesToVenue ?? schedule.travelMinutes ?? null },
@@ -22,7 +23,7 @@ export function gameplanExport(prep: PrepRead, version: (Pick<NonNullable<PrepRe
     location: event.location ?? null,
     zone: event.timezone ? zoneLabel(snapshot?.tz ?? tz, new Date(`${event.meet_date}T12:00:00Z`)) : "Venue time zone to confirm",
     version: version?.version ?? null,
-    status: version?.approved_at ? "approved" : version ? "draft" : "cleo",
+    status: version?.shared_at ? "shared" : version?.approved_at ? "approved" : version ? "draft" : "cleo",
     approvedAt: version?.approved_at ?? null,
     updatedAt: version?.created_at ?? null,
     outdatedBy: version?.approved_at && plans.approved?.id !== version.id ? plans.approved?.version ?? null : null,
@@ -36,6 +37,6 @@ export function gameplanExport(prep: PrepRead, version: (Pick<NonNullable<PrepRe
     flight: event.flight,
     plan,
     timeline: snapshot?.timeline ?? timeline,
-    checklist: snapshot?.checklist ?? checklist,
+    checklist: snapshot?.checklist ?? (version?.shared_at ? athleteBriefingChecklist(checklist) : checklist),
   };
 }

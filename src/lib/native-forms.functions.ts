@@ -372,6 +372,10 @@ export const sendNativeFormFn = createServerFn({ method: "POST" })
     }
     const meet = competition ? {name:competition.name,date:competition.meet_date,weight_class:competition.weight_class ?? null, clean_sport_needed: cleanSportNeeded} : data.meet && (data.meet.name || data.meet.date) ? { name: data.meet.name ?? null, date: data.meet.date ?? null, weight_class: data.meet.weight_class ?? null } : null;
     if (competition) {
+      const priorRequest = await admin.from("messages").select("id").eq("client_id", competition.client_id).eq("is_internal_note", false)
+        .contains("attachments", JSON.stringify([{ kind: "form_request", form_id: form.id, competition_id: competition.id }])).limit(1).maybeSingle();
+      if (priorRequest.error) throw new Error(priorRequest.error.message);
+      if (priorRequest.data) return { ok: true, count: 0, freshCopies: 0, title: form.title as string };
       const { captureAttemptStrategy } = await import("@/lib/competition/workspace-forms.server");
       const strategy = form.id === ATTEMPT_CONFIRMATION_FORM ? await captureAttemptStrategy(admin, competition.id, context.userId) : null;
       const { data: delivery, error } = await admin.rpc("competition_send_native_form", {

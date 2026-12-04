@@ -98,7 +98,7 @@ export function AthleteMeet({
         incrementKg: event.rules?.incrementKg ?? rules.incrementKg,
         zone: event.timezone ? zoneLabel(saved?.tz ?? m.tz, new Date(`${event.meet_date}T12:00:00Z`)) : "Venue time zone to confirm",
         version: m.plan.version,
-        status: "approved" as const,
+        status: "shared" as const,
         approvedAt: m.plan.approvedAt,
         updatedAt: m.plan.approvedAt,
         plan,
