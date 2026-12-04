@@ -19,9 +19,10 @@ describe("client profile shell cleanup", () => {
   });
 
   it("renders the workspace nav exactly once, directly inside Tabs", () => {
-    expect(SHELL.match(/<SectionNav/g)?.length).toBe(1);
+    expect(SHELL.match(/<ClientWorkspaceTabs/g)?.length).toBe(1);
     const tabsIdx = SHELL.indexOf("<Tabs value={tab");
-    const navIdx = SHELL.indexOf("<SectionNav");
+    const navIdx = SHELL.indexOf("<ClientWorkspaceTabs");
+    expect(navIdx).toBeGreaterThan(tabsIdx);
     expect(SHELL.slice(tabsIdx, navIdx)).not.toContain("<Card");
   });
 
