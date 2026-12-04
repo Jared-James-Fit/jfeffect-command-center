@@ -835,7 +835,7 @@ export function MessageThread({
   const suppressClickRef = useRef(false);
   // iMessage-style swipe-left to reveal exact per-message timestamps.
   const [swipeX, setSwipeX] = useState(0);
-  const swipeRef = useRef<{ x: number; y: number; decided: boolean; horizontal: boolean } | null>(null);
+  const swipeRef = useRef<{ x: number; y: number; decided: boolean; horizontal: boolean; replyId?: string; dx?: number } | null>(null);
 
   // Safety net for the well-known Radix Dialog/Sheet quirk on iOS where
   // `body { pointer-events: none }` (and stale aria-hidden) can stick after
@@ -1736,7 +1736,11 @@ export function MessageThread({
     if (fromPortal(e)) return;
     if (e.touches.length !== 1) return;
     const t = e.touches[0];
-    swipeRef.current = { x: t.clientX, y: t.clientY, decided: false, horizontal: false };
+    const target = e.target instanceof Element ? e.target : null;
+    if (target?.closest("textarea,input,select,audio,video[controls],[data-swipe-ignore]")) return;
+    const replyId = t.clientX > 24 && t.clientX < window.innerWidth - 24
+      ? target?.closest<HTMLElement>("[data-swipe-reply]")?.dataset.swipeReply : undefined;
+    swipeRef.current = { x: t.clientX, y: t.clientY, decided: false, horizontal: false, replyId };
   };
   const onSwipeTouchMove = (e: React.TouchEvent) => {
     const s = swipeRef.current;
@@ -1749,19 +1753,25 @@ export function MessageThread({
       // The hold already opened the actions: a drift of the finger isn't a swipe.
       if (longPressRef.current?.fired) { swipeRef.current = null; return; }
       // Only activate for a clear leftward horizontal drag.
-      s.horizontal = dx < -6 && Math.abs(dx) > Math.abs(dy) * 1.4;
+      s.horizontal = (dx < -6 || (!!s.replyId && dx > 6)) && Math.abs(dx) > Math.abs(dy) * 1.4;
       s.decided = true;
       if (s.horizontal) { cancelLongPress(); suppressClickRef.current = true; }
     }
     if (s.horizontal) {
-      const clamped = Math.max(-72, Math.min(0, dx));
+      s.dx = dx;
+      const clamped = Math.max(-72, Math.min(s.replyId ? 64 : 0, dx));
       setSwipeX(clamped);
     }
   };
   const onSwipeTouchEnd = () => {
-    if (!swipeRef.current) return;
+    const gesture = swipeRef.current;
+    if (!gesture) return;
     swipeRef.current = null;
     setSwipeX(0);
+    if (gesture.horizontal && gesture.replyId && (gesture.dx ?? 0) > 48) {
+      const source = visibleMessages.find((m) => m.id === gesture.replyId);
+      if (source) startReply(source);
+    }
   };
 
   const canDeleteMessage = useCallback(
@@ -2122,7 +2132,7 @@ export function MessageThread({
         onTouchStart={onSwipeTouchStart}
         onTouchMove={onSwipeTouchMove}
         onTouchEnd={onSwipeTouchEnd}
-        onTouchCancel={onSwipeTouchEnd}
+        onTouchCancel={() => { swipeRef.current = null; setSwipeX(0); }}
       >
         {!canLoadOlder && visibleMessages.length > 0 && allMessages[0] && (
           // Nothing older exists: say so, instead of a button that loads nothing.
@@ -2258,7 +2268,7 @@ export function MessageThread({
                 style={{
                   right: -64,
                   width: 56,
-                  opacity: Math.min(1, Math.abs(swipeX) / 48),
+                  opacity: Math.min(1, Math.max(0, -swipeX) / 48),
                   transition: swipeX === 0 ? "opacity 220ms ease" : "none",
                 }}
               >
@@ -2344,6 +2354,7 @@ export function MessageThread({
                   WebkitTouchCallout: "none",
                   WebkitTapHighlightColor: "transparent",
                 }}
+                data-swipe-reply={!selectionMode && !isDeleted && !isEditing && !m.is_internal_note && !m.id.startsWith("optimistic-") ? m.id : undefined}
                 onContextMenu={(e) => {
                   if (isDeleted || isEditing || fromPortal(e) || (e.target as HTMLElement).closest("textarea,input,select,audio,video[controls],[data-clip-reply]")) return;
                   e.preventDefault();
