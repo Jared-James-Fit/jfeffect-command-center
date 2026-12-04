@@ -43,11 +43,13 @@ const fmtWhen = (iso: string | null | undefined) =>
 export function AthleteCompetition({
   focusUpdate,
   focusMeet,
+  briefingId,
   onboard,
 }: {
   focusUpdate?: string | null;
   /** a competition to open (a handling invite lands here) */
   focusMeet?: string | null;
+  briefingId?: string | null;
   /** open its meet-details steps */
   onboard?: boolean;
 }) {
@@ -187,6 +189,7 @@ export function AthleteCompetition({
                 competitionId={c.id}
                 clientId={clientId}
                 previewing={previewing}
+                briefingId={focusMeet === c.id ? briefingId : null}
                 startOnboarding={!!onboard && focusMeet === c.id}
               />
 

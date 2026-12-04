@@ -19,7 +19,7 @@ const db = supabase as any;
 
 export type SubmissionRef =
   | { source: "checkin"; id: string; clientId: string }
-  | { source: "native"; id: string; clientId: string; formId: string; submittedAt: string | null };
+  | { source: "native"; id: string; clientId: string; formId: string; submittedAt: string | null; competitionId?: string | null };
 
 /** The request card a form submission answers (pure, tested). */
 export function pickRequestMessage(
@@ -52,11 +52,12 @@ export async function findSubmissionMessage(ref: SubmissionRef): Promise<string 
     const { data: row } = await db.from("messenger_checkins").select("request_message_id").eq("id", ref.id).maybeSingle();
     return (row?.request_message_id as string | null) ?? null;
   }
+  const scope = ref.competitionId ? { competition_id: ref.competitionId } : {};
   const { data } = await db
     .from("messages")
     .select("id, created_at")
     .eq("client_id", ref.clientId)
-    .contains("attachments", contains([{ kind: "form_request", form_id: ref.formId }]))
+    .contains("attachments", contains([{ kind: "form_request", form_id: ref.formId, ...scope }]))
     .order("created_at", { ascending: false })
     .limit(50);
   return pickRequestMessage((data ?? []) as Array<{ id: string; created_at: string }>, ref.submittedAt);
@@ -65,7 +66,7 @@ export async function findSubmissionMessage(ref: SubmissionRef): Promise<string 
 /** Read as soon as the submission is on screen, so the tap is instant. */
 export function useSubmissionMessage(ref: SubmissionRef | null) {
   return useQuery({
-    queryKey: ["submission-message", ref?.source, ref?.id],
+    queryKey: ["submission-message", ref?.source, ref?.id, ref?.source === "native" ? ref.competitionId : null],
     enabled: !!ref,
     staleTime: 5 * 60_000,
     queryFn: () => findSubmissionMessage(ref!),

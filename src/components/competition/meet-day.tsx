@@ -1,3 +1,4 @@
+import { selectMeetStrategyFn } from "@/lib/competition/competition.functions";
 /**
  * The meet-day command centre (Nov 24 2026): a handler's screen, full screen,
  * one-handed. Our athlete's attempts logged in two taps (weight, good or no
@@ -118,6 +119,7 @@ export function nextFromPlan(
 export function MeetDayCommandCentre({ competitionId }: { competitionId: string }) {
   const read = useServerFn(getMeetDayFn);
   const execute = useServerFn(meetExecutionFn);
+  const selectStrategy = useServerFn(selectMeetStrategyFn);
   const qc = useQueryClient();
   const queue = useQueue(competitionId);
   const q = useQuery({
@@ -368,6 +370,18 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
     void changeExecution({ action: "start" }, "Live Meet Day started");
   };
   const plan = data.plan;
+  const chooseStrategy = async (versionId: string) => {
+    if (!online || historical) return;
+    if (live && !window.confirm("Switch the strategy for future attempts? Recorded attempts will stay in place.")) return;
+    try {
+      await selectStrategy({ data: { competitionId, versionId } });
+      await q.refetch();
+      void qc.invalidateQueries({ queryKey: ["my-meet", competitionId] });
+      toast.success("Meet Day strategy selected");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Couldn’t switch strategies.");
+    }
+  };
   const table = standings(entrants);
   const us = table.find((s) => s.id === "us");
   const highDl = plan?.forecast?.lifts?.deadlift?.range?.high ?? null;
@@ -467,7 +481,7 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
             {data.athlete} · {comp.name}
           </p>
           <p className="truncate text-[12px] text-muted-foreground">
-            {data.approvedPlan ? `Approved gameplan v${data.approvedPlan.version}` : plan
+            {data.approvedPlan ? `${data.approvedPlan.final ? "Final" : "Working"} strategy v${data.approvedPlan.version}` : plan
               ? plan.confirmed
                 ? `Confirmed game plan v${plan.version}`
                 : `Game plan v${plan.version}, not approved yet`
@@ -493,6 +507,7 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
             competitionId={competitionId}
             clientId={comp.client_id ?? null}
             who="coach"
+            executionVersionId={data.approvedPlan?.id}
             live={live}
             busy={busy}
             onProgress={historical ? undefined : (anchor, at) => void changeExecution({ action: "progress", anchor, at }, at ? "Timing saved" : "Timing cleared")}
@@ -507,6 +522,15 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
             )}
             <Button size="sm" variant="outline" disabled={busy || !online} onClick={() => { void q.refetch(); void qc.invalidateQueries({ queryKey: ["my-meet", competitionId] }); }}>Refresh</Button>
           </div>
+          {!historical && [data.finalStrategy, data.workingStrategy].some(item => item && item.id !== data.approvedPlan?.id) ? <details className="text-sm">
+            <summary className="cursor-pointer text-muted-foreground">Change execution strategy</summary>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {data.finalStrategy && data.finalStrategy.id !== data.approvedPlan?.id ? <Button size="sm" variant="outline" disabled={!online || busy}
+                onClick={() => void chooseStrategy(data.finalStrategy!.id)}>Use final v{data.finalStrategy.version}</Button> : null}
+              {data.workingStrategy && data.workingStrategy.id !== data.approvedPlan?.id ? <Button size="sm" variant="outline" disabled={!online || busy}
+                onClick={() => void chooseStrategy(data.workingStrategy!.id)}>Use working v{data.workingStrategy.version}</Button> : null}
+            </div>
+          </details> : null}
           <details className="text-sm">
             <summary className="cursor-pointer text-muted-foreground">Execution history and recovery</summary>
             <ul className="mt-2 divide-y divide-border">

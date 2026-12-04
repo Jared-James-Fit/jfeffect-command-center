@@ -19,9 +19,37 @@ export const attemptChoicesSchema = z.object({
   deadlift: attemptChoiceSchema.optional(),
 }).strict();
 
+export const REVIEW_FIELDS = {
+  weight_class: "Weight class",
+  division: "Division",
+  venue: "Venue",
+  session: "Session or flight",
+  weigh_in: "Weigh-in time",
+  bodyweight: "Recent bodyweight (kg)",
+  rack_squat: "Squat rack height",
+  rack_bench: "Bench rack height",
+  warmups: "Warm-up preference",
+  recovery: "Training, recovery or pain concerns",
+  logistics: "Travel or equipment concerns",
+} as const;
+
+export const reviewFieldSchema = z.enum(["weight_class", "division", "venue", "session", "weigh_in", "bodyweight",
+  "rack_squat", "rack_bench", "warmups", "recovery", "logistics"]);
+export type ReviewField = z.infer<typeof reviewFieldSchema>;
+export type ReviewPrompt = { key: ReviewField; value: string | null; essential: boolean };
+const detailResponse = z.object({
+  state: z.enum(["provided", "later", "unknown", "na"]),
+  value: z.string().trim().max(240).optional(),
+}).strict().refine(detail => detail.state !== "provided" || !!detail.value, "Enter the detail or choose a status.");
+const attemptNotes = z.object({ opener: z.string().trim().max(240).optional(), second: z.string().trim().max(240).optional(),
+  third: z.string().trim().max(240).optional() }).strict();
+
 export const confirmationSchema = z.object({
   choices: attemptChoicesSchema,
   note: z.string().trim().max(600).optional(),
+  details: z.record(reviewFieldSchema, detailResponse).optional(),
+  reasons: z.object({ squat: attemptNotes.optional(), bench: attemptNotes.optional(), deadlift: attemptNotes.optional() }).strict().optional(),
+  discuss: z.boolean().optional(),
 }).strict();
 
 export type AttemptChoices = z.infer<typeof attemptChoicesSchema>;
@@ -32,6 +60,9 @@ export type SharedAttempts = {
   federation: string | null;
   rules: FederationRules;
   attempts: GameplanDoc["attempts"];
+  details?: ReviewPrompt[];
+  essentials?: { key: string; label: string; state: "done" | "open" | "na" }[];
+
 };
 export type CompetitionFormContext = {
   name: string;
@@ -39,6 +70,7 @@ export type CompetitionFormContext = {
   weight_class: string | null;
   clean_sport_needed?: boolean;
   sent_at?: string;
+  message_id?: string;
   version_id?: string;
   version_number?: number;
   strategy?: SharedAttempts;
@@ -52,6 +84,16 @@ export function competitionFormContext(settings: any, competitionId: string): Co
 
 export function isAssignedToCompetition(settings: any, competitionId: string) {
   return settings?.competition_id === competitionId || Object.hasOwn(settings?.prep_competitions ?? {}, competitionId);
+}
+
+export function missingReviewDetails(shared: SharedAttempts, answer?: AttemptConfirmation | null) {
+  return (shared.details ?? []).filter(item => item.essential && !item.value && answer?.details?.[item.key]?.state !== "provided");
+}
+
+export function reviewNeedsAttention(shared: SharedAttempts, answer: AttemptConfirmation) {
+  return !!(answer.discuss || answer.note || missingReviewDetails(shared, answer).length ||
+    Object.values(answer.details ?? {}).some(detail => detail?.state === "provided") ||
+    LIFTS.some(lift => ATTEMPTS.some(key => answer.choices[lift]?.[key] != null && answer.choices[lift]?.[key] !== shared.attempts[lift]?.[key])));
 }
 
 export function applyAttemptChoices(plan: GameplanDoc, choices: AttemptChoices): GameplanDoc {

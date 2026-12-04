@@ -107,7 +107,7 @@ export const firstOf = (c: any) =>
 const COMP_COLS =
   "id, client_id, prep_id, name, meet_date, meet_end_date, federation, division, weight_class, location, level, objective, status, registration, lifting_start, weigh_in_at, flight, weigh_in_kg, rules, sport, timezone, session_label, equipment_event, flights_in_session, lifters_per_flight, platforms, lot_number, schedule, checklist, athlete_info, athlete_info_at, athlete_info_changes, prep_reminders, internal_test, results, target_total_kg";
 export const PLAN_COLS =
-  "id, competition_id, client_id, version, source, status, based_on, plan, summary, created_by, created_at, approved_at, approved_by, athlete_confirmed_at, decided_at, decision_note, history_cursor";
+  "id, competition_id, client_id, version, source, status, based_on, plan, summary, created_by, created_at, approved_at, approved_by, athlete_confirmed_at, decided_at, decision_note, history_cursor, shared_at, shared_by, briefing_message_id, briefing_snapshot, discussed_at, discussed_by";
 
 export type PrepRead = Awaited<ReturnType<typeof loadPrep>>;
 
@@ -141,6 +141,8 @@ export async function loadPrep(
 
   const rows = (versions ?? []) as any[];
   const approved = rows.find((v) => v.status === "approved") ?? null;
+  const { data: shared } = await sb.from("competition_gameplans").select(PLAN_COLS).eq("competition_id", competitionId)
+    .not("shared_at", "is", null).order("shared_at", { ascending: false }).order("version", { ascending: false }).limit(1).maybeSingle();
   const draft = rows.find((v) => v.status === "draft") ?? null;
   const suggestion = rows.find((v) => v.status === "suggested") ?? null;
   const approvedPdf = approved ? (await sb.from("documents").select("id").eq("linked_kind", "competition_gameplan")
@@ -316,6 +318,7 @@ export async function loadPrep(
     handling,
     plans: {
       approved: approved ? { ...approved, plan: readGameplan(approved.plan) } : null,
+      shared: shared ? { ...shared, plan: readGameplan(shared.plan) } : null,
       draft: draft ? { ...draft, plan: readGameplan(draft.plan) } : null,
       suggestion: suggestion ? { ...suggestion, plan: readGameplan(suggestion.plan), changes: diffGameplans(readGameplan(approved?.plan ?? draft?.plan ?? engineDraft), readGameplan(suggestion.plan)) } : null,
       versions: rows.map((r) => ({
@@ -328,9 +331,10 @@ export async function loadPrep(
         summary: r.summary,
         created_at: r.created_at,
         approved_at: r.approved_at,
+        shared_at: r.shared_at,
         athlete_confirmed_at: r.athlete_confirmed_at,
         decided_at: r.decided_at,
-        ...(opts.coach ? { plan: readGameplan(r.plan) } : {}),
+        ...(opts.coach ? { plan: readGameplan(r.plan), briefing_snapshot: r.briefing_snapshot } : {}),
       })),
       engine: opts.coach ? engineDraft : null,
     },
@@ -398,12 +402,14 @@ export function meetChecklist({
     rackHeights: rackHeightsKnown(plan),
     rackStatus: plan.equipment.status,
     openersSet: LIFTS.every(lift => {
-      const attempt = plan.attempts[lift];
-      return attempt?.opener != null && attempt.opener > 0 && (!!approved || attempt.status === "confirmed");
+      const opener = plan.attempts[lift]?.opener;
+      const step = readRules(comp.rules, comp.federation).incrementKg;
+      return opener != null && opener >= step && Math.abs(opener / step - Math.round(opener / step)) < 1e-6;
     }),
     gameplanApproved: !!approved,
     athleteConfirmed: !!approved?.athlete_confirmed_at,
-    warmupsConfirmed: !!approved?.athlete_confirmed_at && Object.values(plan.warmups).some(lift => lift.rows.length > 0),
+    warmupsConfirmed: LIFTS.every(lift => !plan.attempts[lift]?.opener || !!plan.warmups[lift]?.rows.length) &&
+      Object.values(plan.warmups).some(lift => lift.rows.length > 0),
     nutritionPlanned: !!(info.nutrition?.afterWeighIn || info.nutrition?.snacks || plan.day.afterWeighIn.length || plan.day.during.length),
     handled,
     intakeComplete: complete,

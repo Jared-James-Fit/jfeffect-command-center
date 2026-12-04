@@ -287,6 +287,19 @@ export const deleteNativeForms = createServerFn({ method: "POST" })
       if (!adminRole) throw new Error("Only admins can delete forms.");
 
       const formIds = Array.from(new Set(data.formIds));
+      const db = supabaseAdmin as any;
+      const { formConnections } = await import("@/lib/form-connections");
+      const [forms, responses, linked] = await Promise.all([
+        db.from("nf_forms").select("id,kind,form_type,settings").in("id", formIds),
+        db.from("nf_submissions").select("id").in("form_id", formIds).limit(1),
+        db.from("coaching_session_forms").select("id").in("form_id", formIds).neq("status", "cancelled").limit(1),
+      ]);
+      if (forms.error || responses.error) throw new Error(forms.error?.message ?? responses.error?.message);
+      if ((forms.data ?? []).some((form: Parameters<typeof formConnections>[0]) => formConnections(form).protect) ||
+        responses.data?.length || linked.data?.length) {
+        throw new Error("These forms have connected workflows or saved responses. Preserve the original forms and their history.");
+      }
+      if (linked.error && !["42P01", "PGRST205"].includes(linked.error.code)) throw new Error(linked.error.message);
       const { error } = await supabaseAdmin.from("nf_forms").delete().in("id", formIds);
       if (error) throw new Error(error.message);
       return { ok: true, count: formIds.length, error: null as string | null };
@@ -360,7 +373,7 @@ export const sendNativeFormFn = createServerFn({ method: "POST" })
     const meet = competition ? {name:competition.name,date:competition.meet_date,weight_class:competition.weight_class ?? null, clean_sport_needed: cleanSportNeeded} : data.meet && (data.meet.name || data.meet.date) ? { name: data.meet.name ?? null, date: data.meet.date ?? null, weight_class: data.meet.weight_class ?? null } : null;
     if (competition) {
       const { captureAttemptStrategy } = await import("@/lib/competition/workspace-forms.server");
-      const strategy = form.id === ATTEMPT_CONFIRMATION_FORM ? await captureAttemptStrategy(admin, competition.id) : null;
+      const strategy = form.id === ATTEMPT_CONFIRMATION_FORM ? await captureAttemptStrategy(admin, competition.id, context.userId) : null;
       const { data: delivery, error } = await admin.rpc("competition_send_native_form", {
         _competition: competition.id, _client: clientIds[0], _form: form.id, _actor: context.userId,
         _meet: meet, _reminders: data.reminders ?? null, _strategy: strategy, _chat_note: data.competitionChatNote ?? null,

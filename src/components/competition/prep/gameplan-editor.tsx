@@ -41,7 +41,7 @@ export function GameplanEditor({
   rules: FederationRules;
   who: "coach" | "athlete";
   saving?: boolean;
-  onSave: (plan: GameplanDoc, mode: "draft" | "approve" | "suggest", note?: string) => void;
+  onSave: (plan: GameplanDoc, mode: "draft" | "approve" | "finalize_private" | "suggest", note?: string) => void;
   onCancel: () => void;
 }) {
   const [p, setP] = useState<GameplanDoc>(() => {
@@ -306,7 +306,10 @@ export function GameplanEditor({
               Save draft
             </Button>
             <Button loading={saving} disabled={!!errors.length || autosaveState === "saving"} onClick={() => onSave(clean(p), "approve")} data-approve-plan>
-              Approve
+              Finalize &amp; Share
+            </Button>
+            <Button variant="ghost" disabled={saving || !!errors.length || autosaveState === "saving"} onClick={() => onSave(clean(p), "finalize_private")}>
+              Finalize privately
             </Button>
           </>
         ) : (

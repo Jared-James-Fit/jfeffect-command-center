@@ -24,7 +24,7 @@ export function useCompetitionForms(competitionId: string) {
 
 export function AthleteCompetitionForms({ competitionId, historical }: { competitionId: string; historical: boolean }) {
   const q = useCompetitionForms(competitionId);
-  const rows = (q.data ?? []).filter(row => !historical || row.submittedAt)
+  const rows = (q.data ?? []).filter(row => !historical || row.submittedAt || row.messageId)
     .sort((a, b) => Number(!!a.submittedAt) - Number(!!b.submittedAt));
   if (!rows.length) return null;
   return <section className="space-y-1 rounded-xl border bg-card p-3" aria-label="Competition forms">
@@ -34,11 +34,12 @@ export function AthleteCompetitionForms({ competitionId, historical }: { competi
         <p className="font-medium">{row.title}</p>
         <p className="text-xs text-muted-foreground">{row.submittedAt ? row.reviewedAt ? "Reviewed" : "Submitted" : row.status === "in_progress" ? "In progress" : "Ready to fill in"}</p>
       </div>
-      <Button size="sm" variant={row.submittedAt ? "ghost" : "outline"} asChild>
+      {row.messageId ? <Button size="sm" variant="ghost" asChild><Link to="/portal/messages" search={{ msg: row.messageId }}>View in chat</Link></Button> : null}
+      {(!historical || row.submittedAt) ? <Button size="sm" variant={row.submittedAt ? "ghost" : "outline"} asChild>
         <Link to="/portal/check-ins/$formId" params={{ formId: row.id }} search={{ competition: competitionId }}>
           {row.submittedAt ? "View" : row.status === "in_progress" ? "Continue" : "Open"}
         </Link>
-      </Button>
+      </Button> : null}
     </div>)}
   </section>;
 }

@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { applyAttemptAlternatives, applyAttemptChoices, attemptAlternativesSchema, attemptChoicesSchema, ATTEMPTS,
-  confirmationIssue, confirmationSchema, competitionFormContext, isAssignedToCompetition, LIFT_LABEL } from "./attempt-confirmation";
+  confirmationIssue, confirmationSchema, competitionFormContext, isAssignedToCompetition, LIFT_LABEL, missingReviewDetails, reviewFieldSchema, reviewNeedsAttention, REVIEW_FIELDS } from "./attempt-confirmation";
 import { checkGameplan, LIFTS, readGameplan } from "./gameplan";
 import { readRules } from "./rules";
 import type { GameplanDoc } from "./gameplan";
@@ -18,7 +18,7 @@ const formInput = meetInput.extend({ formId: uuid });
 async function competitionAccess(context: any, competitionId: string, requireStaff = false) {
   const { supabaseAdmin: sb } = await import("@/integrations/supabase/client.server");
   const { data: comp, error } = await sb.from("competitions")
-    .select("id,client_id,status,federation,rules").eq("id", competitionId).maybeSingle();
+    .select("id,client_id,status,federation,rules,name,meet_date").eq("id", competitionId).maybeSingle();
   if (error || !comp) throw new Error("Competition not found");
   const { data: own } = await context.supabase.from("clients").select("id").eq("id", comp.client_id)
     .eq("user_id", context.userId).maybeSingle();
@@ -65,54 +65,81 @@ export const competitionFormSnapshotFn = createServerFn({ method: "POST" }).midd
   });
 
 export const readAttemptConfirmationFn = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
-  .inputValidator(meetInput.extend({ coach: z.boolean().optional() })).handler(async ({ data, context }) => {
-    const { sb, comp, self } = await competitionAccess(context, data.competitionId, data.coach);
-    const { readConfirmation } = await import("./workspace-forms.server");
+  .inputValidator(meetInput.extend({ coach: z.boolean().optional(), preview: z.boolean().optional() })).handler(async ({ data, context }) => {
+    const { sb, comp, self } = await competitionAccess(context, data.competitionId, data.coach || data.preview);
+    const { readConfirmation, captureAttemptStrategy } = await import("./workspace-forms.server");
+    if (data.preview) return { name: comp.name, date: comp.meet_date,
+      shared: await captureAttemptStrategy(sb, comp.id, context.userId, true), response: null, answer: null,
+      clientId: comp.client_id, canSubmit: false, canComplete: false, canReview: false,
+      rules: readRules(comp.rules, comp.federation), final: null, base: null };
     const confirmation = await readConfirmation(sb, comp.id, comp.client_id);
     const finalId = confirmation.response?.competition_review?.final_version_id;
-    const loadFinal = finalId ? sb.from("competition_gameplans").select("id,version,plan").eq("id", finalId)
-      .eq("competition_id", comp.id).maybeSingle() : Promise.resolve({ data: null });
+    const finalQuery = finalId ? sb.from("competition_gameplans").select("id,version,plan").eq("id", finalId)
+      .eq("competition_id", comp.id) : null;
+    const loadFinal = finalQuery ? (data.coach ? finalQuery : finalQuery.not("shared_at", "is", null)).maybeSingle() : Promise.resolve({ data: null });
     const loadWorking = data.coach ? sb.from("competition_gameplans").select("id,version,status,plan")
       .eq("competition_id", comp.id).in("status", ["draft", "approved"]) : Promise.resolve({ data: [] });
     const [final, working] = await Promise.all([loadFinal, loadWorking]);
     if (final.error || working.error) throw new Error(final.error?.message || working.error?.message);
     const base = working.data?.find((row: any) => row.status === "draft") ?? working.data?.find((row: any) => row.status === "approved");
-    return { ...confirmation, clientId: comp.client_id, canSubmit: self && comp.status === "upcoming",
+    const canComplete = !!confirmation.response?.submitted_at && !confirmation.response.competition_review &&
+      missingReviewDetails(confirmation.shared, confirmation.answer).length > 0;
+    return { ...confirmation,
+      response: !data.coach && !final.data && confirmation.response
+        ? { ...confirmation.response, competition_review: null } : confirmation.response,
+      clientId: comp.client_id, canSubmit: self && comp.status === "upcoming", canComplete,
       canReview: !!data.coach && comp.status === "upcoming", rules: readRules(comp.rules, comp.federation),
       final: final.data ? { id: final.data.id as string, version: final.data.version as number, attempts: readGameplan(final.data.plan).attempts } : null,
       base: base ? { id: base.id as string, version: base.version as number, plan: readGameplan(base.plan) } : null };
   });
 
 export const submitAttemptConfirmationFn = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
-  .inputValidator(meetInput.extend({ confirmation: confirmationSchema })).handler(async ({ data, context }) => {
+  .inputValidator(meetInput.extend({ confirmation: confirmationSchema, draft: z.boolean().optional(), expected: z.string().nullable().optional() }))
+  .handler(async ({ data, context }) => {
     const { sb, comp, self } = await competitionAccess(context, data.competitionId);
-    if (!self) throw new Error("Only this athlete can submit these recommendations.");
+    if (!self) throw new Error("Only this athlete can submit the review.");
     const { readConfirmation } = await import("./workspace-forms.server");
-    const { shared } = await readConfirmation(sb, comp.id, comp.client_id);
-    const issue = confirmationIssue(shared, data.confirmation.choices);
+    const { shared, response, answer } = await readConfirmation(sb, comp.id, comp.client_id);
+    const completion = !!response?.submitted_at;
+    const unresolved = missingReviewDetails(shared, answer);
+    const allowed = new Set((completion ? unresolved : shared.details ?? []).map(field => field.key));
+    const details = Object.fromEntries(Object.entries(data.confirmation.details ?? {}).filter(([key]) => allowed.has(key as keyof typeof REVIEW_FIELDS)));
+    const merged = completion && answer
+      ? { ...answer, details: { ...answer.details, ...details } }
+      : { ...data.confirmation, details };
+    const issue = data.draft ? null : confirmationIssue(shared, merged.choices);
     if (issue) throw new Error(issue);
     const lines = LIFTS.flatMap(lift => ATTEMPTS.flatMap(key => {
-      const weight = data.confirmation.choices[lift]?.[key];
-      return weight != null && weight !== shared.attempts[lift]?.[key] ? [`${LIFT_LABEL[lift]} ${key} · ${weight} kg`] : [];
+      const weight = merged.choices[lift]?.[key];
+      if (weight == null || weight === shared.attempts[lift]?.[key]) return [];
+      const reason = merged.reasons?.[lift]?.[key];
+      return [`${LIFT_LABEL[lift]} ${key} · ${weight} kg${reason ? ` · ${reason}` : ""}`];
     }));
-    const summary = [lines.length ? lines.join("\n") : "Agreed with the proposed attempts.", data.confirmation.note].filter(Boolean).join("\n");
-    const { data: result, error } = await sb.rpc("competition_submit_attempt_confirmation", {
-      _competition: comp.id, _client: comp.client_id, _answer: data.confirmation, _summary: summary,
+    const detailLines = Object.entries(merged.details ?? {}).flatMap(([key, item]) => item
+      ? [`${REVIEW_FIELDS[key as keyof typeof REVIEW_FIELDS]} · ${item.value ?? item.state}`] : []);
+    const summary = [lines.length ? lines.join("\n") : "Agreed with the proposed attempts.", ...detailLines,
+      merged.discuss ? "Would like to discuss the plan." : null, merged.note].filter(Boolean).join("\n");
+    const needsReview = reviewNeedsAttention(shared, merged);
+    const { data: result, error } = await sb.rpc("competition_save_meet_review", {
+      _competition: comp.id, _client: comp.client_id, _actor: context.userId, _answer: merged, _summary: summary,
+      _submit: !data.draft, _needs_review: needsReview, _expected: data.expected ?? null,
+      _can_complete_details: unresolved.length > 0,
     }).single();
     if (error) throw new Error(error.message);
-    if (result.submitted) {
+    if (result.submitted && result.needs_review) {
       const { notifyAppEvent } = await import("@/lib/push/app-events.server");
       await notifyAppEvent(sb, "form_submitted", { clientId: comp.client_id, sourceId: result.saved_submission, actorUserId: context.userId, target: comp.id });
     }
-    return { id: result.saved_submission as string };
+    return { id: result.saved_submission as string, needsReview };
   });
 
 export const reviewAttemptConfirmationFn = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
   .inputValidator(meetInput.extend({ expected: uuid, choices: attemptChoicesSchema, alternatives: attemptAlternativesSchema,
-    note: z.string().trim().max(600).optional() })).handler(async ({ data, context }) => {
+    note: z.string().trim().max(600).optional(), acceptDetails: z.array(reviewFieldSchema).max(11).optional(),
+    expectedResponse: z.string(), share: z.boolean().optional() })).handler(async ({ data, context }) => {
     const { sb, comp } = await competitionAccess(context, data.competitionId, true);
     const { readConfirmation } = await import("./workspace-forms.server");
-    const { shared, response } = await readConfirmation(sb, comp.id, comp.client_id);
+    const { shared, response, answer } = await readConfirmation(sb, comp.id, comp.client_id);
     if (!response?.submitted_at) throw new Error("Wait for the athlete to submit their recommendations.");
     const { data: version, error: readError } = await sb.from("competition_gameplans").select("plan")
       .eq("id", data.expected).eq("competition_id", comp.id).in("status", ["draft", "approved"]).maybeSingle();
@@ -124,23 +151,55 @@ export const reviewAttemptConfirmationFn = createServerFn({ method: "POST" }).mi
     }
     const withSelections: GameplanDoc = applyAttemptChoices(original, data.choices);
     const plan = applyAttemptAlternatives(withSelections, data.alternatives, rules);
-    const issue = checkGameplan(plan, rules).find(problem => problem.severity === "error");
-    if (issue) throw new Error(issue.text);
-    const { data: result, error } = await sb.rpc("competition_review_attempt_confirmation", {
-      _competition: comp.id, _submission: response.id, _expected: data.expected, _shared: shared.versionId,
-      _actor: context.userId, _plan: plan, _note: data.note ?? null,
-    }).single();
-    if (error) throw new Error(error.message);
-    let pdfError = false;
-    if (result.approved) {
-      const { notifyAppEvent } = await import("@/lib/push/app-events.server");
-      await notifyAppEvent(sb, "gameplan_approved", { clientId: comp.client_id, sourceId: result.version_id, actorUserId: context.userId });
-      try {
-        const { fileApprovedGameplan } = await import("./gameplan-files.server");
-        await fileApprovedGameplan(sb, comp.id, result.version_id, context.userId);
-      } catch {
-        pdfError = true;
+    for (const [key, lift] of [["rack_squat", "squat"], ["rack_bench", "bench"]] as const) {
+      const detail = answer?.details?.[key];
+      if (data.acceptDetails?.includes(key) && detail?.state === "provided" && detail.value) {
+        plan.equipment.racks[lift] = { height: detail.value.slice(0, 40), safety: plan.equipment.racks[lift]?.safety ?? null,
+          footBlocks: plan.equipment.racks[lift]?.footBlocks };
       }
     }
-    return { id: result.version_id as string, pdfError };
+    const issue = checkGameplan(plan, rules).find(problem => problem.severity === "error");
+    if (issue) throw new Error(issue.text);
+    const { data: result, error } = await sb.rpc("competition_review_meet_prep", {
+      _competition: comp.id, _submission: response.id, _expected: data.expected, _shared: shared.versionId,
+      _actor: context.userId, _plan: plan, _note: data.share === false ? null : data.note ?? null, _response_at: data.expectedResponse, _accept: data.acceptDetails ?? [],
+    }).single();
+    if (error) throw new Error(error.message);
+    if (data.share === false && data.note) {
+      const { logEvent } = await import("./release.server");
+      await logEvent(sb, { competitionId: comp.id, clientId: comp.client_id, actorId: context.userId, actor: "coach",
+        action: "meet_review_private_decision", detail: { version_id: result.version_id, note: data.note } });
+    }
+    if (data.share !== false) {
+      try {
+        const { shareFinalGameplan } = await import("./briefing.server");
+        return await shareFinalGameplan(sb, comp.id, result.version_id, context.userId);
+      } catch (error) {
+        return { id: result.version_id as string, pdfError: false,
+          shareError: error instanceof Error ? error.message : "Couldn’t share the briefing." };
+      }
+    }
+    return { id: result.version_id as string, pdfError: false };
+  });
+
+export const requestMeetReviewDetailsFn = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
+  .inputValidator(meetInput).handler(async ({ data, context }) => {
+    const { sb, comp } = await competitionAccess(context, data.competitionId, true);
+    const { readConfirmation } = await import("./workspace-forms.server");
+    const { shared, response, answer } = await readConfirmation(sb, comp.id, comp.client_id);
+    const remaining = missingReviewDetails(shared, answer).map(field => REVIEW_FIELDS[field.key].toLowerCase());
+    if (!remaining.length || !response?.submitted_at) throw new Error("There are no remaining details to request.");
+    const { data: id, error } = await sb.rpc("competition_request_review_details", {
+      _competition: comp.id, _submission: response.id, _actor: context.userId, _expected: response.updated_at, _fields: remaining,
+    });
+    if (error) throw new Error(error.message);
+    if (id) {
+      const { data: posted } = await sb.from("messages").select("id,client_id,sender_id,sender_role,body,attachments,is_internal_note")
+        .eq("id", id).maybeSingle();
+      if (posted) {
+        const { pushNewMessage } = await import("@/lib/push/message-push.server");
+        await pushNewMessage(sb, posted).catch(() => undefined);
+      }
+    }
+    return { sent: !!id };
   });

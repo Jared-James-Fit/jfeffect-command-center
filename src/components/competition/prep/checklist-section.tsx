@@ -10,9 +10,10 @@ import { Check, Minus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   addDays,
-  STAGES,
+  PREP_GROUPS,
+  prepGroup,
+  isHandlingAdministration,
   readinessOf,
-  STAGE_LABEL,
   type ItemState,
   type PrepItem,
   type Readiness,
@@ -61,19 +62,21 @@ export function ChecklistSection({
   });
   // Pending mutations include queued taps. Keep their newest intent visible
   // until each write and its cache reconciliation finish, even on tab changes.
-  const items = onTick ? applyChecklistChanges(serverItems, pending) : serverItems;
-  const readiness = items === serverItems ? serverReadiness : readinessOf(items, today);
+  const allItems = onTick ? applyChecklistChanges(serverItems, pending) : serverItems;
+  const items = allItems.filter(item => item.stage !== "meet_day" && !isHandlingAdministration(item.key));
+  const administration = allItems.filter(item => isHandlingAdministration(item.key));
+  const readiness = allItems === serverItems ? serverReadiness : readinessOf(items, today);
   const tick = onTick ? (key: string, state: ItemState) => save.mutate({ key, state }) : undefined;
-  const due = items.filter(item => item.state === "open" && item.priority === "critical" && item.due <= addDays(today, 7));
+  const due = items.filter(item => item.state === "open" && item.priority !== "optional" && item.due <= addDays(today, 7));
   const upcoming = items.filter(item => item.state === "open" && item.priority === "critical" && !due.includes(item));
-  const other = items.filter(item => item.state === "open" && item.priority === "important");
+  const other = items.filter(item => item.state === "open" && item.priority === "important" && !due.includes(item));
   const optional = items.filter(item => item.state === "open" && item.priority === "optional");
   const done = items.filter(item => item.state !== "open");
-  const rows = (list: PrepItem[]) => STAGES.map(stage => {
-    const stageItems = list.filter(item => item.stage === stage).sort((a, b) => a.due.localeCompare(b.due));
+  const rows = (list: PrepItem[]) => PREP_GROUPS.map(([group]) => {
+    const stageItems = list.filter(item => prepGroup(item.key) === group).sort((a, b) => a.due.localeCompare(b.due));
     return stageItems.length ? (
-      <section key={stage} data-stage={stage}>
-        <h4 className="border-b border-border px-2 py-1.5 text-xs font-medium text-muted-foreground">{STAGE_LABEL[stage]}</h4>
+      <section key={group} data-stage={group}>
+        <h4 className="border-b border-border px-2 py-1.5 text-xs font-medium text-muted-foreground">{group}</h4>
         <ul className="divide-y divide-border">
           {stageItems.map(item => <Row key={item.key} item={item} today={today} onTick={tick} who={who} action={resolve?.(item)} />)}
         </ul>
@@ -84,7 +87,7 @@ export function ChecklistSection({
     <div className="space-y-2" data-prep-checklist>
       <p className="text-sm"><ReadinessWord verdict={readiness.verdict} /> <span className="text-muted-foreground">· {readiness.line}</span></p>
       {due.length ? rows(due) : null}
-      {upcoming.length ? <details className="border-t border-border py-2" open={!due.length || undefined}>
+      {upcoming.length ? <details className="border-t border-border py-2" >
         <summary className="cursor-pointer text-sm font-medium">Upcoming essentials ({upcoming.length})</summary>{rows(upcoming)}
       </details> : null}
       {other.length ? <details className="border-t border-border py-2">
@@ -93,6 +96,7 @@ export function ChecklistSection({
       {optional.length ? <details className="border-t border-border py-2">
         <summary className="cursor-pointer text-sm font-medium">Optional preparation ({optional.length})</summary>{rows(optional)}
       </details> : null}
+      {administration.length ? <details className="border-t border-border py-2"><summary className="cursor-pointer text-sm font-medium">Handling terms and payment</summary>{rows(administration)}</details> : null}
       {done.length ? <details className="border-t border-border py-2">
         <summary className="cursor-pointer text-sm font-medium">Completed and not applicable ({done.length})</summary>{rows(done)}
       </details> : null}
@@ -113,7 +117,7 @@ function Row({
   action?: { label: string; open: () => void };
   who: "coach" | "athlete";
 }) {
-  const late = item.state === "open" && item.due < today;
+  const late = item.state === "open" && item.priority === "critical" && item.due < today;
   const canTick = !!onTick && !item.auto && (who === "coach" || item.owner !== "coach");
   const done = item.state === "done";
   const na = item.state === "na";
@@ -138,9 +142,9 @@ function Row({
         </p>
         <p className="text-[12px] text-muted-foreground">
           {item.priority === "critical" ? <span className="font-medium text-foreground">Must-have · </span> : item.priority === "optional" ? "Optional · " : "Recommended · "}
-          {done ? (item.auto ? "Done (on file)" : "Done") : na ? "Doesn't apply" : late ? <span className="text-destructive">Overdue · was due {dayWords(item.due)}</span> : `By ${dayWords(item.due)}`}
+          {done ? (item.auto ? "Done (on file)" : "Done") : na ? "Doesn't apply" : late ? <span className="text-destructive">Overdue · was due {dayWords(item.due)}</span> : item.priority === "optional" ? "When useful" : item.due < today ? "Still open" : `By ${dayWords(item.due)}`}
           {item.state === "open" && item.evidence ? ` · ${item.evidence[0].toUpperCase()}${item.evidence.slice(1)}` : ""}
-          {item.state === "open" && item.due > today ? " · Not yet due" : ""}
+          {item.state === "open" && item.priority !== "optional" && item.due > today ? " · Not yet due" : ""}
           {item.owner === "coach" ? " · Coach" : item.owner === "both" ? " · Athlete and coach" : " · Athlete"}
         </p>
         {item.help && !done ? <p className="text-[12px] text-muted-foreground">{item.help}</p> : null}

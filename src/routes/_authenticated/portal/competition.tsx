@@ -15,6 +15,7 @@ export const Route = createFileRoute("/_authenticated/portal/competition")({
       .object({
         update: z.string().uuid().optional(),
         meet: z.string().uuid().optional(),
+        briefing: z.string().uuid().optional(),
         onboard: z.coerce.boolean().optional(),
       })
       .catch({})
@@ -23,12 +24,12 @@ export const Route = createFileRoute("/_authenticated/portal/competition")({
 });
 
 function CompetitionPage() {
-  const { update, meet, onboard } = Route.useSearch();
+  const { update, meet, onboard, briefing } = Route.useSearch();
   return (
     <div className="mx-auto w-full max-w-2xl space-y-4 pb-8">
       <PageHeader title="Competition" backTo="/portal" />
       <div className="px-4 md:px-5">
-        <AthleteCompetition focusUpdate={update ?? null} focusMeet={meet ?? null} onboard={!!onboard} />
+        <AthleteCompetition focusUpdate={update ?? null} focusMeet={meet ?? null} briefingId={briefing ?? null} onboard={!!onboard} />
       </div>
     </div>
   );

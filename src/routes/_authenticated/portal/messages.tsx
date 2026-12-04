@@ -44,6 +44,12 @@ import { SUPPORT_CHAT_NAME, SUPPORT_PIN_ID, supportRowFor, wantsSupportChat } fr
 import { SupportConversation, useSupportConversation } from "@/components/support/support-conversation";
 
 export const Route = createFileRoute("/_authenticated/portal/messages")({
+  validateSearch: (search: Record<string, unknown>): { msg?: string; chat?: "support"; tab?: "groups"; cleo?: string } => ({
+    msg: typeof search.msg === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(search.msg) ? search.msg : undefined,
+    chat: search.chat === "support" ? "support" : undefined,
+    tab: search.tab === "groups" ? "groups" : undefined,
+    cleo: search.cleo === "1" || search.cleo === 1 ? "1" : undefined,
+  }),
   component: ClientMessages,
 });
 
@@ -60,6 +66,7 @@ const supportFace = () => (typeof window !== "undefined" ? new URL("/icon-192.pn
  * `?chat=support` (the Support push, Help, old Support links) opens Support.
  */
 function ClientMessages() {
+  const { msg } = Route.useSearch();
   const portalUserId = usePortalUserId();
   const { isSelfServe, loading: tierLoading } = useServiceTier();
   const support = useSupportConversation();
@@ -184,6 +191,7 @@ function ClientMessages() {
     unread: coachUnread,
     markUnread: markCoachUnread,
     onOpenChange: setCoachChatOpen,
+    openOnArrival: !!msg,
     markRead: async () => {
       if (!client?.id) return;
       await markRead(client.id, "client");
@@ -267,7 +275,7 @@ function ClientMessages() {
             </Card>
           </div>
         ) : (
-          <MessageThread clientId={client.id} role="client" fullBleed peerAvatarPath={coach?.photo ?? null} />
+          <MessageThread clientId={client.id} role="client" fullBleed peerAvatarPath={coach?.photo ?? null} focusMessageId={msg ?? null} />
         )}
       </>
     ),

@@ -112,9 +112,10 @@ describe("competition preparation screens", () => {
     expect(html).not.toMatch(/\d+%/);
   });
 
-  it("the gameplan says what it is before it's approved, with Cleo's draft approvable as is", () => {
+  it("the gameplan labels the working strategy and offers finalization", () => {
     const html = wrap(createElement(GameplanSection, { prep, onChanged: () => {}, onRefresh: async () => prep }));
-    expect(html).toContain("Cleo draft · unsaved");
+    expect(html).toContain("Working strategy · Unsaved");
+    expect(html).toContain("Draft PDF");
     expect(html).toContain("data-approve-draft");
     expect(html).toContain("data-gameplan-attempts");
   });
@@ -138,7 +139,7 @@ describe("competition preparation screens", () => {
       const complete = items.map((item) => ({ ...item, state: "done" as const }));
       const completedHtml = wrap(createElement(ChecklistSection, { competitionId: "c1", items: complete, readiness: readinessOf(complete, TODAY), today: TODAY, who }));
       expect(completedHtml).toContain("Completed and not applicable");
-      expect(completedHtml.match(/data-state="done"/g)).toHaveLength(complete.length);
+      expect(completedHtml.match(/data-state="done"/g)).toHaveLength(complete.filter(item => item.stage !== "meet_day").length);
     }
   });
 

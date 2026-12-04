@@ -1410,7 +1410,7 @@ export function FormRequestChatCard({
       ]);
       const subs = (data ?? []) as Array<{ id: string; status: string; submitted_at: string | null; reviewed_at: string | null; created_at: string; answers_updated_at: string | null }>;
       const keepsUpdating = !!form?.allow_updates;
-      const sub=keepsUpdating ? updatingCardSubmission(subs) : requestCardSubmission(subs, sentAt);
+      const sub = keepsUpdating || competitionId ? updatingCardSubmission(subs) : requestCardSubmission(subs, sentAt);
       const liftRequest=form?.settings?.lift_request===true;
       const prepForm = isCompetitionForm(form?.settings);
       let liftProgress:{done:number;total:number;expandable:boolean}|null=null;

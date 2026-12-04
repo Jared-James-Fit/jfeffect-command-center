@@ -630,7 +630,7 @@ function IndividualView({
           {response ? (
             // the chat, on the card this response sits on (scrolled to and highlighted)
             <OpenInChatButton
-              subRef={{ source: "native", id: response.id, clientId: person.clientId, formId: data.form?.id ?? "", submittedAt: response.at }}
+              subRef={{ source: "native", id: response.id, clientId: person.clientId, formId: data.form?.id ?? "", submittedAt: response.at, competitionId: response.competitionId }}
               onLeave={onLeave}
               size="sm"
               className="h-10"
