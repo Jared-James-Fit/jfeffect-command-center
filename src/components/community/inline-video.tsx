@@ -377,7 +377,7 @@ export function InlineVideo({
 
   const shouldPlay = active && visible && !held && !holdPaused && !scrubbing && !!el && (auto || tapped) && !failed;
   useWorkoutVideoMusic(el, soundtrack, active && visible && !held && (auto || tapped),
-    !holdPaused && !scrubbing && !failed, sound, playing && !buffering, url, path, reportSoundtrack);
+    !holdPaused && !scrubbing && !failed, sound, playing, url, path, reportSoundtrack);
   const playingWanted = useRef(shouldPlay);
   playingWanted.current = shouldPlay;
   const soundRef = useRef(sound);

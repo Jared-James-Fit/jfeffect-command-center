@@ -345,7 +345,7 @@ function ReelPage({
   }, [active]);
 
   const shouldPlay = active && !!attached && !!url && !paused && !scrubbing && !failed;
-  useWorkoutVideoMusic(attached, crewWorkoutSoundtrack(post), active, !paused && !scrubbing && !failed, sound, playing && !waiting, url, item.slide.path, reportSoundtrack);
+  useWorkoutVideoMusic(attached, crewWorkoutSoundtrack(post), active, !paused && !scrubbing && !failed, sound, playing, url, item.slide.path, reportSoundtrack);
   const wanted = useRef(shouldPlay);
   wanted.current = shouldPlay;
   const soundNow = useRef(sound);
