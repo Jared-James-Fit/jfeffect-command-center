@@ -743,10 +743,15 @@ describe("Admin scheduling through the existing Stripe subscription", () => {
   }
 
   it("stops the next renewal and moves to free only once Stripe ends the term", async () => {
-    const { db, sub, base } = setup();
+    const { db, sub } = setup();
+    const base = Date.parse("2026-12-09T05:30:00Z") / 1000;
+    sub.items.data[0].current_period_end = base;
+    const state = await S.loadPlanState(db, "c-dev");
+    expect(await P.previewScheduledPlan(db, state, cancel)).toMatchObject({ startDate: "2026-12-09" });
     const { status, changeId } = await book(db, cancel);
     expect(status).toBe("scheduled");
     expect(sub.cancel_at).toBe(base);
+    expect(db.rows("messages")[0].body).toContain("Dec 9, 2026");
     expect(active(db)?.package_id).toBe("p-comp");
     expect(client(db).service_tier).toBe("coaching");
     await S.onPlanSubscriptionUpdated(db, sub, "test");
