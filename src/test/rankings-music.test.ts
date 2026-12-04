@@ -269,8 +269,12 @@ describe("the controller: one voice, gapless, faded", () => {
 });
 
 describe("Crew workout soundtracks", () => {
-  it("uses Main Event everywhere by default and rotates ten recordings when enabled", async () => {
-    const { crewTrackIndex } = await import("@/lib/crew-workout-track");
+  it("rotates ten recordings by default and keeps Main Event everywhere when turned off", async () => {
+    const { crewTrackIndex, crewTrackRotation, setCrewTrackRotation } = await import("@/lib/crew-workout-track");
+    expect(crewTrackRotation()).toBe(true);
+    setCrewTrackRotation(false);
+    expect(crewTrackRotation()).toBe(false);
+    setCrewTrackRotation(true);
     const ids = Array.from({ length: 80 }, (_, i) => `post-${i}`);
     expect(new Set(ids.map((id) => crewTrackIndex(id, false))).size).toBe(1);
     expect(crewTrackIndex(ids[0], false)).toBe(0);

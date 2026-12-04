@@ -33,7 +33,7 @@ let rotation: boolean | null = null;
 
 export function crewTrackRotation(): boolean {
   if (rotation !== null) return rotation;
-  try { return localStorage.getItem(ROTATION_KEY) === "1"; } catch { return false; }
+  try { return localStorage.getItem(ROTATION_KEY) !== "0"; } catch { return true; }
 }
 
 export function setCrewTrackRotation(on: boolean) {
