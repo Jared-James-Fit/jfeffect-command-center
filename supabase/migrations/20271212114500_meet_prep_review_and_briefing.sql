@@ -40,7 +40,7 @@ BEGIN
     RETURN QUERY SELECT final.id, final.version, NULL::uuid, final.shared_at;
     RETURN;
   END IF;
-  IF final.briefing_snapshot IS NOT NULL THEN
+  IF final.shared_at IS NOT NULL THEN
     UPDATE public.competition_gameplans SET status='superseded' WHERE id=final.id;
     INSERT INTO public.competition_gameplans
       (competition_id,client_id,version,source,status,based_on,plan,summary,created_by,approved_at,approved_by,
