@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { ArrowLeft, Send } from "lucide-react";
+import { ArrowLeft, Send, FileText } from "lucide-react";
+import type { MessageAttachment } from "@/lib/messages";
+import { WorkoutNoteCard } from "@/components/messages/workout-note-card";
+import type { WorkoutNoteCardAttachment } from "@/lib/workout-notes";
+import { CardioPlanChatCard } from "@/components/messages/cardio-plan-chat-card";
+import type { CardioMessageAttachment } from "@/lib/cardio/plan-message";
+import { NutritionPlanChatCard } from "@/components/messages/nutrition-plan-chat-card";
+import type { PlanMessageAttachment } from "@/lib/nutrition-targets/plan-message";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { CHAT_ROW_AVATAR, ChatListRow } from "@/components/messages/chat-list-row";
@@ -35,6 +42,28 @@ export function LinkedWorkRow({ chat, onOpen, selected }: { chat: LinkedWorkChat
   );
 }
 
+function LinkedAttachment({ att, messageId, clientId }: { att: MessageAttachment; messageId: string; clientId: string }) {
+  const [mediaUrl, setMediaUrl] = useState(att.url);
+  const issued = useRef(Date.now());
+  useEffect(() => {
+    if (att.url && (!mediaUrl || Date.now() - issued.current > 12 * 60_000)) {
+      setMediaUrl(att.url); issued.current = Date.now();
+    }
+  }, [att.url, mediaUrl]);
+  const recover = () => { if (att.url !== mediaUrl) { setMediaUrl(att.url); issued.current = Date.now(); } };
+  if (att.kind === "workout_note") return <WorkoutNoteCard att={att as unknown as WorkoutNoteCardAttachment} messageId={messageId} role="admin" clientId={clientId} snapshotOnly />;
+  if (att.kind === "cardio_plan") return <CardioPlanChatCard att={att as unknown as CardioMessageAttachment} staff clientId={clientId} />;
+  if (att.kind === "nutrition_plan") return <NutritionPlanChatCard att={att as unknown as PlanMessageAttachment} staff clientId={clientId} />;
+  if (mediaUrl && att.type === "image") return <a href={mediaUrl} target="_blank" rel="noreferrer" className="block max-w-full"><img src={mediaUrl} onError={recover} alt={att.name || "Shared image"} loading="lazy" className="h-auto max-h-80 w-auto max-w-full rounded-xl object-contain" /></a>;
+  if (mediaUrl && att.type === "video") return <video src={mediaUrl} onError={recover} controls playsInline preload="metadata" className="max-h-80 w-full max-w-full rounded-xl bg-black" />;
+  if (mediaUrl && att.type === "audio") return <audio src={mediaUrl} onError={recover} controls preload="none" className="w-full max-w-full" />;
+  const label = att.request_title || att.title || att.name || (att.kind ? att.kind.replace(/_/g, " ") : "Attachment");
+  return <div className="flex min-w-0 max-w-full items-center gap-2 rounded-xl border border-border bg-card p-2.5 text-card-foreground">
+    <FileText className="h-4 w-4 shrink-0" />
+    {mediaUrl ? <a href={mediaUrl} target="_blank" rel="noreferrer" className="min-w-0 flex-1 break-words text-sm underline [overflow-wrap:anywhere]">{label}</a> : <span className="min-w-0 flex-1 break-words text-sm capitalize [overflow-wrap:anywhere]">{label}</span>}
+  </div>;
+}
+
 export function LinkedWorkThread({ clientId, userId, onBack }: { clientId: string; userId: string; onBack: () => void }) {
   const qc = useQueryClient();
   const read = useServerFn(readLinkedWorkChat);
@@ -42,7 +71,8 @@ export function LinkedWorkThread({ clientId, userId, onBack }: { clientId: strin
   const mark = useServerFn(markLinkedWorkRead);
   const notify = useServerFn(notifyNewMessage);
   const [text, setText] = useState("");
-  const end = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const followBottom = useRef(true);
   const thread = useQuery({
     queryKey: ["messages-linked-work-thread", userId, clientId],
     queryFn: () => read({ data: { clientId } }),
@@ -52,7 +82,7 @@ export function LinkedWorkThread({ clientId, userId, onBack }: { clientId: strin
     if (!thread.isSuccess || thread.isError || !thread.data?.messages.length) return;
     void mark({ data: { clientId } }).then(() => qc.invalidateQueries({ queryKey: ["messages-linked-work-chats", userId] }), () => {});
   }, [clientId, thread.isSuccess, thread.isError, thread.data?.messages.at(-1)?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [thread.data?.messages.length]);
+  useEffect(() => { const el = scroller.current; if (el && followBottom.current) el.scrollTop = el.scrollHeight; }, [thread.data?.messages.length, thread.data?.messages.at(-1)?.id]);
   const sending = useMutation({
     mutationFn: (body: string) => send({ data: { clientId, body } }),
     onSuccess: async (saved) => {
@@ -65,44 +95,45 @@ export function LinkedWorkThread({ clientId, userId, onBack }: { clientId: strin
   });
   const submit = () => { const b = text.trim(); if (b && thread.isSuccess && !thread.isError && !sending.isPending) sending.mutate(b); };
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <header className="flex items-center gap-2 border-b border-border px-3 py-2">
-        <Button size="icon" variant="ghost" className="h-9 w-9" onClick={onBack} aria-label="Back"><ArrowLeft className="h-5 w-5" /></Button>
+    <div className="flex h-full min-h-0 min-w-0 w-full max-w-full flex-col overflow-hidden">
+      <header className="flex min-w-0 shrink-0 items-center gap-2 border-b border-border px-3 py-2">
+        <Button size="icon" variant="ghost" className="h-9 w-9 shrink-0" onClick={onBack} aria-label="Back"><ArrowLeft className="h-5 w-5" /></Button>
         <div className="min-w-0">
           <div className="truncate font-semibold">{thread.data?.name ?? "Chat"}</div>
-          <div className="text-xs text-muted-foreground">Work · sent as your coach account</div>
+          <div className="truncate text-xs text-muted-foreground">Work · sent as your coach account</div>
         </div>
       </header>
-      <div className="flex-1 space-y-2 overflow-y-auto px-3 py-3">
-        {thread.isError && <p className="text-center text-sm text-muted-foreground">This chat couldn't be opened from this login.</p>}
+      <div ref={scroller} onScroll={() => { const el = scroller.current; if (el) followBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100; }} className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden overscroll-contain px-3 py-3">
+        {thread.isError && <div className="text-center text-sm text-muted-foreground"><p>This chat couldn't be opened from this login.</p><Button variant="ghost" onClick={() => void thread.refetch()}>Try again</Button></div>}
+        {thread.isLoading && <p className="text-center text-sm text-muted-foreground">Loading messages…</p>}
         {!thread.isError && thread.data?.messages.map((m) => {
           const mine = m.sender_role !== "client";
           return (
-            <div key={m.id} className={cn("flex", mine ? "justify-end" : "justify-start")}>
-              <div className={cn("max-w-[80%] whitespace-pre-wrap rounded-2xl px-3 py-2 text-[15px]",
+            <div key={m.id} className={cn("flex w-full min-w-0", mine ? "justify-end" : "justify-start")}>
+              <div className={cn("min-w-0 max-w-[80%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-[15px] [overflow-wrap:anywhere]",
                 m.is_internal_note ? "border border-dashed border-border bg-muted text-muted-foreground"
                   : mine ? "bg-primary text-primary-foreground" : "bg-muted")}>
                 {m.is_internal_note && <div className="text-[11px] font-medium">Internal note</div>}
-                {m.body || null}
-                {m.attachments > 0 && (
-                  <div className="mt-1 text-xs opacity-80">{m.attachments} attachment{m.attachments > 1 ? "s" : ""} · open in the coach inbox to view</div>
-                )}
+                {!m.attachmentDetails?.some((a) => a.kind === "workout_note") && (m.body || null)}
+                {!!m.attachmentDetails?.length && <div className="mt-1 min-w-0 max-w-full space-y-2 [&>*]:max-w-full">
+                  {m.attachmentDetails.map((a, i) => <LinkedAttachment key={i} att={a} messageId={m.id} clientId={clientId} />)}
+                </div>}
+                <div className="mt-1 text-[11px] opacity-70">{new Date(m.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</div>
               </div>
             </div>
           );
         })}
-        <div ref={end} />
       </div>
-      <div className="flex items-end gap-2 border-t border-border p-2 pb-[max(env(safe-area-inset-bottom),0.5rem)]">
+      <div className="flex min-w-0 shrink-0 items-end gap-2 border-t border-border p-2 pb-[max(env(safe-area-inset-bottom),0.5rem)]">
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }}
           rows={1}
           placeholder="Message"
-          className="max-h-32 min-h-10 flex-1 resize-none rounded-2xl border border-border bg-background px-3 py-2 text-base"
+          className="max-h-32 min-h-10 min-w-0 flex-1 resize-none rounded-2xl border border-border bg-background px-3 py-2 text-base"
         />
-        <Button size="icon" className="h-10 w-10 rounded-full" disabled={!text.trim() || !thread.isSuccess || thread.isError} loading={sending.isPending} onClick={submit} aria-label="Send">
+        <Button size="icon" className="h-10 w-10 shrink-0 rounded-full" disabled={!text.trim() || !thread.isSuccess || thread.isError} loading={sending.isPending} onClick={submit} aria-label="Send">
           <Send className="h-4 w-4" />
         </Button>
       </div>
