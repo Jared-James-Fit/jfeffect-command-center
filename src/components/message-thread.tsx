@@ -835,7 +835,7 @@ export function MessageThread({
   const suppressClickRef = useRef(false);
   // iMessage-style swipe-left to reveal exact per-message timestamps.
   const [swipeX, setSwipeX] = useState(0);
-  const swipeRef = useRef<{ x: number; y: number; decided: boolean; horizontal: boolean } | null>(null);
+  const swipeRef = useRef<{ x: number; y: number; decided: boolean; horizontal: boolean; replyId?: string; dx?: number } | null>(null);
 
   // Safety net for the well-known Radix Dialog/Sheet quirk on iOS where
   // `body { pointer-events: none }` (and stale aria-hidden) can stick after
@@ -1736,7 +1736,11 @@ export function MessageThread({
     if (fromPortal(e)) return;
     if (e.touches.length !== 1) return;
     const t = e.touches[0];
-    swipeRef.current = { x: t.clientX, y: t.clientY, decided: false, horizontal: false };
+    const target = e.target instanceof Element ? e.target : null;
+    if (target?.closest("textarea,input,select,audio,video[controls],[data-swipe-ignore]")) return;
+    const replyId = t.clientX > 24 && t.clientX < window.innerWidth - 24
+      ? target?.closest<HTMLElement>("[data-swipe-reply]")?.dataset.swipeReply : undefined;
+    swipeRef.current = { x: t.clientX, y: t.clientY, decided: false, horizontal: false, replyId };
   };
   const onSwipeTouchMove = (e: React.TouchEvent) => {
     const s = swipeRef.current;
@@ -1749,19 +1753,25 @@ export function MessageThread({
       // The hold already opened the actions: a drift of the finger isn't a swipe.
       if (longPressRef.current?.fired) { swipeRef.current = null; return; }
       // Only activate for a clear leftward horizontal drag.
-      s.horizontal = dx < -6 && Math.abs(dx) > Math.abs(dy) * 1.4;
+      s.horizontal = (dx < -6 || (!!s.replyId && dx > 6)) && Math.abs(dx) > Math.abs(dy) * 1.4;
       s.decided = true;
-      if (s.horizontal) cancelLongPress();
+      if (s.horizontal) { cancelLongPress(); suppressClickRef.current = true; }
     }
     if (s.horizontal) {
-      const clamped = Math.max(-72, Math.min(0, dx));
+      s.dx = dx;
+      const clamped = Math.max(-72, Math.min(s.replyId ? 64 : 0, dx));
       setSwipeX(clamped);
     }
   };
   const onSwipeTouchEnd = () => {
-    if (!swipeRef.current) return;
+    const gesture = swipeRef.current;
+    if (!gesture) return;
     swipeRef.current = null;
     setSwipeX(0);
+    if (gesture.horizontal && gesture.replyId && (gesture.dx ?? 0) > 48) {
+      const source = visibleMessages.find((m) => m.id === gesture.replyId);
+      if (source) startReply(source);
+    }
   };
 
   const canDeleteMessage = useCallback(
@@ -2113,7 +2123,7 @@ export function MessageThread({
       <div
         ref={scrollerRef}
         className={cn(
-          "flex-1 min-h-0 min-w-0 max-w-full space-y-3 overflow-y-auto overflow-x-hidden overscroll-contain [-webkit-overflow-scrolling:touch]",
+          "flex-1 min-h-0 min-w-0 max-w-full space-y-3 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch]",
           fullBleed ? "px-3 py-4 sm:px-6" : "p-3 sm:p-4",
         )}
         data-editing-thread={editingId ? "" : undefined}
@@ -2122,7 +2132,7 @@ export function MessageThread({
         onTouchStart={onSwipeTouchStart}
         onTouchMove={onSwipeTouchMove}
         onTouchEnd={onSwipeTouchEnd}
-        onTouchCancel={onSwipeTouchEnd}
+        onTouchCancel={() => { swipeRef.current = null; setSwipeX(0); }}
       >
         {!canLoadOlder && visibleMessages.length > 0 && allMessages[0] && (
           // Nothing older exists: say so, instead of a button that loads nothing.
@@ -2258,7 +2268,7 @@ export function MessageThread({
                 style={{
                   right: -64,
                   width: 56,
-                  opacity: Math.min(1, Math.abs(swipeX) / 48),
+                  opacity: Math.min(1, Math.max(0, -swipeX) / 48),
                   transition: swipeX === 0 ? "opacity 220ms ease" : "none",
                 }}
               >
@@ -2323,7 +2333,7 @@ export function MessageThread({
               )}
               <div
                 className={cn(
-                  "group relative select-none touch-manipulation",
+                  "group relative select-none touch-pan-y",
                   isEditing && "hidden",
                   "min-w-0 max-w-[80%] break-words rounded-2xl text-sm transition-shadow [overflow-wrap:anywhere]",
                   standaloneCard
@@ -2344,13 +2354,22 @@ export function MessageThread({
                   WebkitTouchCallout: "none",
                   WebkitTapHighlightColor: "transparent",
                 }}
-                onContextMenu={(e) => { if (!isDeleted && !fromPortal(e)) e.preventDefault(); }}
+                data-swipe-reply={!selectionMode && !isDeleted && !isEditing && !m.is_internal_note && !m.id.startsWith("optimistic-") ? m.id : undefined}
+                onContextMenu={(e) => {
+                  if (isDeleted || isEditing || fromPortal(e) || (e.target as HTMLElement).closest("textarea,input,select,audio,video[controls],[data-clip-reply]")) return;
+                  e.preventDefault();
+                  if (longPressRef.current?.fired || sheetForId === m.id) return;
+                  const tile = (e.target as HTMLElement).closest<HTMLElement>("[data-media-index]");
+                  cancelLongPress(); suppressClickRef.current = true;
+                  if (selectionMode) toggleSelected(m.id);
+                  else { setSheetClip(tile ? Number(tile.dataset.mediaIndex) : null); setSheetForId(m.id); }
+                }}
                 onPointerDown={(e) => {
                   // A new press is a new gesture: a long-press whose release
                   // never produced a click must not eat this tap (e.g. play).
                   if (!fromPortal(e)) suppressClickRef.current = false;
                   if (isEditing || (isDeleted && !isAdmin) || fromPortal(e)) return;
-                  if (e.pointerType === "mouse" && e.button !== 0) return;
+                  if (!e.isPrimary || (e.pointerType === "mouse" && e.button !== 0)) return;
                   const target = e.target as HTMLElement;
                   // Holding works on every part of a message, the same way: text,
                   // photos, videos, links, the reply quote. Tapping them still does
@@ -2369,11 +2388,11 @@ export function MessageThread({
                 onPointerMove={onPointerMoveDuringHold}
                 onPointerUp={cancelLongPress}
                 onPointerCancel={cancelLongPress}
-                onPointerLeave={cancelLongPress}
+                onPointerLeave={(e) => { if (e.pointerType === "mouse") cancelLongPress(); }}
                 onTouchEnd={(e) => {
                   if (isDeleted || isEditing || selectionMode || fromPortal(e)) return;
                   const lp = longPressRef.current;
-                  if (lp) return; // long-press handler owns this gesture
+                  if (lp || suppressClickRef.current || swipeRef.current?.horizontal) return; // hold or swipe owns this gesture
                   const t = e.changedTouches[0];
                   if (!t) return;
                   if ((t.target as HTMLElement).closest("a,button,textarea,input,audio,video,img,[data-no-doubletap]")) return;

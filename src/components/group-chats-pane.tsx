@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { markLinkedWorkRead, markLinkedWorkUnread, type LinkedWorkChat } from "@/lib/linked-inbox.functions";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { useClientImpersonation, usePortalUserId } from "@/lib/client-impersonation";
@@ -259,6 +261,8 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   // The coach login's coaching chats, through the verified owner link (server-checked).
   const canOpenLinkedWork = hasLinkedInboxes && me === OWNER_PERSONAL_LOGIN;
   const linkedQ = useLinkedWorkChats(canOpenLinkedWork, me);
+  const linkedMarkRead = useServerFn(markLinkedWorkRead);
+  const linkedMarkUnread = useServerFn(markLinkedWorkUnread);
   const linkedChats = canOpenLinkedWork && !linkedQ.isError ? (linkedQ.data ?? []) : [];
   const [linkedOpen, setLinkedOpen] = useState<string | null>(null);
   const linkedRows = linkedChats.filter((c) => canOpenLinkedWork
@@ -356,6 +360,12 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
     inboxKey: inboxKey(r),
     inbox: hasLinkedInboxes ? conversationInbox(prefs, inboxKey(r), "Personal") : undefined,
   });
+  const linkedTarget = (c: LinkedWorkChat): ChatMenuTarget => ({
+    key: coachThreadKey(c.client_id), inboxKey: coachThreadKey(c.client_id), title: c.name,
+    avatar: <UserAvatar name={c.name} size={44} expandable={false} />, preview: c.preview,
+    pinned: false, muted: false, unread: c.unread, canPin: false, canMute: false, canDelete: false,
+    inbox: conversationInbox(prefs, coachThreadKey(c.client_id), "Work"),
+  });
   const pinTarget = (p: PinnedChat): ChatMenuTarget => ({
     key: p.id,
     title: p.name,
@@ -392,6 +402,14 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   const runAction = async (a: ChatMenuAction, t: ChatMenuTarget) => {
     setMenu(null);
     const now = new Date().toISOString();
+    const linked = linkedChats.find((c) => coachThreadKey(c.client_id) === t.key);
+    if (linked && (a === "read" || a === "unread")) {
+      try {
+        await (a === "read" ? linkedMarkRead : linkedMarkUnread)({ data: { clientId: linked.client_id } });
+        await linkedQ.refetch();
+      } catch (e) { toast.error(e instanceof Error ? e.message : "Could not update chat"); }
+      return;
+    }
     if (t.fixed) {
       const pin = pins.find((p) => p.id === t.key);
       try {
@@ -571,10 +589,14 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
             />
           )}
           {showPinned && !selectMode && pinRows}
-          {!selectMode && linkedRows.map((c) => (
-            <LinkedWorkRow key={`linked:${c.client_id}`} chat={c} selected={linkedOpen === c.client_id}
-              onOpen={() => { setDraftTo(null); setSelectedId(null); setLinkedOpen(c.client_id); }} />
-          ))}
+          {!selectMode && linkedRows.map((c) => {
+            const t = linkedTarget(c);
+            return <ChatRowShell key={`linked:${c.client_id}`} onHold={() => setMenu(t)}
+              swipe={swipeActionsFor(t, (a) => void runAction(a, t))}>
+              <LinkedWorkRow chat={c} selected={linkedOpen === c.client_id}
+                onOpen={() => { setDraftTo(null); setSelectedId(null); setLinkedOpen(c.client_id); }} />
+            </ChatRowShell>;
+          })}
           {shownRows.length === 0 ? (
             (showPinned || linkedRows.length > 0) && !selectMode ? null : (
               <div className="p-6 text-center text-sm text-muted-foreground">

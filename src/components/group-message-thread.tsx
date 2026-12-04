@@ -13,7 +13,7 @@ import { DeletedMessagesStrip, deletionsQueryKey } from "@/components/messages/d
 import { UserAvatar } from "@/components/user-avatar";
 import { LiveAvatar } from "@/components/live-indicator";
 import { Button } from "@/components/ui/button";
-import { AutoGrowTextarea } from "@/components/ui/auto-grow-textarea";
+import { AutoGrowTextarea, focusComposerAtEnd } from "@/components/ui/auto-grow-textarea";
 import { Badge } from "@/components/ui/badge";
 import {
   DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem,
@@ -59,7 +59,7 @@ import { MessengerCheckinRequestCard } from "@/components/messages/messenger-che
 import {
   Paperclip, Send, X, Image as ImageIcon, Camera, File as FileIcon,
   Mic, Trash2, Play, Pause, Square, Loader2, MoreHorizontal, Pencil, Check,
-  CheckCircle2, Circle, CheckSquare, Copy, Eye, ArrowDownToLine,
+  CheckCircle2, Circle, CheckSquare, Copy, Eye, ArrowDownToLine, Reply,
 } from "lucide-react";
 import { SaveMediaButton, useSaveMedia } from "@/components/messages/save-media";
 import { saveItemsOf, saveLabel, warmSave } from "@/lib/save-media";
@@ -116,6 +116,8 @@ export function GroupMessageThread({
 
   // Composer state
   const [body, setBody] = useState("");
+  const [replySource, setReplySource] = useState<GroupMessage | null>(null);
+  const replyComposer = useRef<HTMLTextAreaElement>(null);
   const [attachments, setAttachments] = useState<GroupAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const [sending, setSending] = useState(false);
@@ -164,11 +166,11 @@ export function GroupMessageThread({
   const [confirmDelete, setConfirmDelete] = useState<{ ids: string[]; label: string } | null>(null);
 
   // Long-press + swipe gesture
-  const longPressRef = useRef<{ id: string; t: any; x: number; y: number } | null>(null);
+  const longPressRef = useRef<{ id: string; t: any; x: number; y: number; fired?: boolean } | null>(null);
   const suppressClickRef = useRef(false);
   const likePops = useLikePops();
   const [swipeX, setSwipeX] = useState(0);
-  const swipeRef = useRef<{ x: number; y: number; decided: boolean; horizontal: boolean } | null>(null);
+  const swipeRef = useRef<{ x: number; y: number; decided: boolean; horizontal: boolean; replyId?: string; dx?: number } | null>(null);
 
   // Pointer-events safety net (Radix Sheet quirk)
   useEffect(() => {
@@ -487,9 +489,15 @@ export function GroupMessageThread({
     }
   };
 
+  const startReply = (m: GroupMessage) => {
+    if (!canPost || textOnly || m.deleted_at || m.id.startsWith("optimistic-")) return;
+    flushSync(() => { setSheetForId(null); setActionsForId(null); setReplySource(m); });
+    focusComposerAtEnd(replyComposer.current);
+  };
   const startLongPress = (id: string, x: number, y: number) => {
     if (longPressRef.current?.t) clearTimeout(longPressRef.current.t);
     const t = setTimeout(() => {
+      if (longPressRef.current) longPressRef.current.fired = true;
       suppressClickRef.current = true;
       feedback("press");
       if (selectionMode) toggleSelected(id);
@@ -516,9 +524,13 @@ export function GroupMessageThread({
   const exitSelection = () => { setSelectionMode(false); setSelectedIds(new Set()); };
 
   const onSwipeTouchStart = (e: React.TouchEvent) => {
-    if (e.touches.length !== 1) return;
+    if (!(e.currentTarget as Node).contains(e.target as Node) || e.touches.length !== 1) return;
     const t = e.touches[0];
-    swipeRef.current = { x: t.clientX, y: t.clientY, decided: false, horizontal: false };
+    const target = e.target instanceof Element ? e.target : null;
+    if (target?.closest("textarea,input,select,audio,video[controls],[data-swipe-ignore]")) return;
+    const replyId = t.clientX > 24 && t.clientX < window.innerWidth - 24
+      ? target?.closest<HTMLElement>("[data-swipe-reply]")?.dataset.swipeReply : undefined;
+    swipeRef.current = { x: t.clientX, y: t.clientY, decided: false, horizontal: false, replyId };
   };
   const onSwipeTouchMove = (e: React.TouchEvent) => {
     const s = swipeRef.current;
@@ -528,16 +540,24 @@ export function GroupMessageThread({
     const dy = t.clientY - s.y;
     if (!s.decided) {
       if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
-      s.horizontal = dx < -6 && Math.abs(dx) > Math.abs(dy) * 1.4;
+      if (longPressRef.current?.fired) { swipeRef.current = null; return; }
+      s.horizontal = (dx < -6 || (!!s.replyId && dx > 6)) && Math.abs(dx) > Math.abs(dy) * 1.4;
       s.decided = true;
-      if (s.horizontal) cancelLongPress();
+      if (s.horizontal) { cancelLongPress(); suppressClickRef.current = true; }
     }
     if (s.horizontal) {
-      const clamped = Math.max(-72, Math.min(0, dx));
+      s.dx = dx;
+      const clamped = Math.max(-72, Math.min(s.replyId ? 64 : 0, dx));
       setSwipeX(clamped);
     }
   };
-  const onSwipeTouchEnd = () => { swipeRef.current = null; setSwipeX(0); };
+  const onSwipeTouchEnd = () => {
+    const gesture = swipeRef.current; swipeRef.current = null; setSwipeX(0);
+    if (gesture?.horizontal && gesture.replyId && (gesture.dx ?? 0) > 48) {
+      const source = messages.find((m) => m.id === gesture.replyId);
+      if (source) startReply(source);
+    }
+  };
 
   const myIds = useMemo(
     () => new Set(messages.filter((m) => m.sender_id === user?.id && !m.deleted_at).map((m) => m.id)),
@@ -653,6 +673,8 @@ export function GroupMessageThread({
     const mediaCount = attachments.length + uploads.drafts.length;
     if (!(await povGuard.confirm(text || `${mediaCount} attachment${mediaCount === 1 ? "" : "s"}`))) return;
     const ready = attachments;
+    const source = replySource;
+    const reference: GroupAttachment[] = source && !source.deleted_at ? [{ type: "link", kind: "message_reply", url: "", source_message_id: source.id }] : [];
     const drafts = uploads.take();
     const draftIds = drafts.map((d) => d.id);
     // Auto-detect plain URLs typed inline
@@ -665,6 +687,7 @@ export function GroupMessageThread({
       }
     }
     setBody("");
+    setReplySource(null);
     setAttachments([]);
     if (draftIds.length) setQueuedUploadIds((prev) => [...prev, ...draftIds]);
     setSending(!draftIds.length);
@@ -675,7 +698,7 @@ export function GroupMessageThread({
         senderId: user.id,
         senderRole: canManage ? "admin" : "member",
         body: text,
-        attachments: [...ready, ...uploaded, ...linkAtts],
+        attachments: [...reference, ...ready, ...uploaded, ...linkAtts],
       });
       // sent: the same tick and tap as the coach chat's
       feedback("send");
@@ -685,6 +708,7 @@ export function GroupMessageThread({
       drafts.forEach((d) => d.abort());
       // Nothing posted: hand the text back so it can be retried.
       if (text) setBody((b) => b || text);
+      if (source) setReplySource((current) => current ?? source);
       if (ready.length) setAttachments((a) => (a.length ? a : ready));
       feedback("error");
       toast.error(e?.message ?? "Failed to send");
@@ -703,13 +727,13 @@ export function GroupMessageThread({
       {/* Messages */}
       <div
         ref={scrollerRef}
-        className="flex-1 min-h-0 space-y-3 overflow-y-auto overflow-x-hidden overscroll-contain [-webkit-overflow-scrolling:touch] px-3 py-4 sm:px-6"
+        className="flex-1 min-h-0 space-y-3 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] px-3 py-4 sm:px-6"
         data-editing-thread={editingId ? "" : undefined}
         onClick={() => { if (editingId && !editSaving) cancelEdit(); }}
         onTouchStart={onSwipeTouchStart}
         onTouchMove={onSwipeTouchMove}
         onTouchEnd={onSwipeTouchEnd}
-        onTouchCancel={onSwipeTouchEnd}
+        onTouchCancel={() => { swipeRef.current = null; setSwipeX(0); }}
       >
         {messages.length === 0 && groupMessagesState === "loading" ? (
           <ThreadSkeleton className="h-full justify-end" />
@@ -756,6 +780,7 @@ export function GroupMessageThread({
                 </div>
               )}
               <div
+                id={`group-message-${m.id}`}
                 className={cn(
                   "relative flex w-full min-w-0 items-end gap-2 will-change-transform",
                   mine ? "justify-end" : "justify-start",
@@ -778,7 +803,7 @@ export function GroupMessageThread({
                   className="pointer-events-none absolute top-1/2 -translate-y-1/2 text-[10px] tabular-nums text-muted-foreground"
                   style={{
                     right: -64, width: 56,
-                    opacity: Math.min(1, Math.abs(swipeX) / 48),
+                    opacity: Math.min(1, Math.max(0, -swipeX) / 48),
                     transition: swipeX === 0 ? "opacity 220ms ease" : "none",
                   }}
                 >
@@ -825,9 +850,9 @@ export function GroupMessageThread({
                 )}
                 <div
                   className={cn(
-                    "group relative select-none touch-manipulation",
+                    "group relative select-none touch-pan-y",
                     isEditing && "hidden",
-                    "max-w-[80%] rounded-2xl text-sm transition-shadow",
+                    "min-w-0 max-w-[80%] break-words rounded-2xl text-sm transition-shadow [overflow-wrap:anywhere]",
                     replyCard || pickedOnly
                       ? "text-foreground"
                       : mine
@@ -841,21 +866,30 @@ export function GroupMessageThread({
                     WebkitTouchCallout: "none",
                     WebkitTapHighlightColor: "transparent",
                   }}
-                  onContextMenu={(e) => { if (!isDeleted) e.preventDefault(); }}
+                  data-swipe-reply={canPost && !textOnly && !selectionMode && !isDeleted && !isEditing ? m.id : undefined}
+                  onContextMenu={(e) => {
+                    if (isDeleted || isEditing || !(e.currentTarget as Node).contains(e.target as Node) || (e.target as HTMLElement).closest("textarea,input,select,audio,video[controls]")) return;
+                    e.preventDefault();
+                    if (longPressRef.current?.fired || sheetForId === m.id) return;
+                    cancelLongPress(); suppressClickRef.current = true;
+                    if (selectionMode) toggleSelected(m.id); else setSheetForId(m.id);
+                  }}
                   onPointerDown={(e) => {
-                    if (isEditing || (isDeleted && !isAdmin)) return;
-                    if ((e.target as HTMLElement).closest("a,button,textarea,input,audio,video")) return;
+                    if (!(e.currentTarget as Node).contains(e.target as Node)) return;
+                    suppressClickRef.current = false;
+                    if (!e.isPrimary || (e.pointerType === "mouse" && e.button !== 0) || isEditing || (isDeleted && !isAdmin)) return;
+                    if ((e.target as HTMLElement).closest("textarea,input,select,audio,video[controls],[data-swipe-ignore]")) return;
                     if (e.pointerType !== "mouse") guardNativeHold();
                     startLongPress(m.id, e.clientX, e.clientY);
                   }}
                   onPointerMove={onPointerMoveDuringHold}
                   onPointerUp={cancelLongPress}
                   onPointerCancel={cancelLongPress}
-                  onPointerLeave={cancelLongPress}
+                  onPointerLeave={(e) => { if (e.pointerType === "mouse") cancelLongPress(); }}
                   onTouchEnd={(e) => {
                     if (isDeleted || isEditing || selectionMode) return;
                     const lp = longPressRef.current;
-                    if (lp) return;
+                    if (lp || suppressClickRef.current || swipeRef.current?.horizontal) return;
                     const t = e.changedTouches[0];
                     if (!t) return;
                     if ((t.target as HTMLElement).closest("a,button,textarea,input,audio,video,img,[data-no-doubletap]")) return;
@@ -880,7 +914,7 @@ export function GroupMessageThread({
                     onDoubleTapLike(m.id);
                   }}
                   onClickCapture={(e) => {
-                    if (suppressClickRef.current) {
+                    if (suppressClickRef.current && (e.currentTarget as Node).contains(e.target as Node)) {
                       suppressClickRef.current = false;
                       e.stopPropagation();
                       e.preventDefault();
@@ -902,6 +936,13 @@ export function GroupMessageThread({
                     </div>
                   )}
 
+                  {!isDeleted && m.attachments?.some((a) => a.kind === "message_reply") && (() => {
+                    const id = m.attachments.find((a) => a.kind === "message_reply")?.source_message_id;
+                    const source = messages.find((item) => item.id === id && !item.deleted_at);
+                    return <button type="button" data-no-doubletap className="mb-2 block w-full rounded-lg border-l-2 border-current/40 bg-background/10 px-2 py-1 text-left text-xs" onClick={() => { if (source) document.getElementById(`group-message-${source.id}`)?.scrollIntoView({ block: "center" }); }}>
+                      <span className="block font-semibold opacity-80">Reply</span><span className="line-clamp-2">{source ? source.body || "Attachment" : "Original message unavailable"}</span>
+                    </button>;
+                  })()}
                   {isDeleted ? (
                     <div className="flex items-center gap-1.5 whitespace-pre-wrap break-words">
                       <Trash2 className="h-3 w-3 opacity-70" />
@@ -916,10 +957,10 @@ export function GroupMessageThread({
                     m.body && renderBodyWithMeet(m.body, mine)
                   )}
 
-                  {!isDeleted && !isEditing && m.attachments?.some((a) => a !== replyCard) && (
-                    <div className="mt-2 space-y-2">
+                  {!isDeleted && !isEditing && m.attachments?.some((a) => a !== replyCard && a.kind !== "message_reply") && (
+                    <div className="mt-2 min-w-0 max-w-full space-y-2 [&>*]:max-w-full">
                       {m.attachments.map((a, i) => (
-                        a === replyCard ? null : a.kind === "checkin_request" && a.checkin_submission_id && a.checkin_task_type && a.client_id ? (
+                        a === replyCard || a.kind === "message_reply" ? null : a.kind === "checkin_request" && a.checkin_submission_id && a.checkin_task_type && a.client_id ? (
                           <MessengerCheckinRequestCard key={i} submissionId={a.checkin_submission_id} taskType={a.checkin_task_type}
                             clientId={a.client_id} role={authRole === "admin" || authRole === "coach" ? "admin" : "client"} />
                         ) : <AttachmentView key={i} att={a as SharedAttachment} mine={mine} messageId={m.id} />
@@ -1073,6 +1114,7 @@ export function GroupMessageThread({
             editingId && "pointer-events-none opacity-30",
           )}
         >
+          {replySource && <div className="flex items-center gap-2 rounded-lg bg-muted/50 px-3 py-2 text-xs"><Reply className="h-4 w-4 shrink-0 text-primary" /><span className="min-w-0 flex-1 truncate">{replySource.body || "Attachment"}</span><Button size="icon" variant="ghost" className="h-7 w-7" aria-label="Cancel reply" onClick={() => setReplySource(null)}><X className="h-4 w-4" /></Button></div>}
           {attachments.length > 0 && (
             <div className="flex flex-wrap gap-1.5 px-1">
               {attachments.map((a, i) => (
@@ -1249,6 +1291,7 @@ export function GroupMessageThread({
               )}
 
               <AutoGrowTextarea
+                ref={replyComposer}
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
                 onHeightChange={() => {
@@ -1389,6 +1432,7 @@ export function GroupMessageThread({
                   </div>
                 )}
                 <div className="mt-3 grid gap-1">
+                  {canPost && !textOnly && !m.deleted_at && !m.id.startsWith("optimistic-") && <Button type="button" variant="ghost" className="h-12 justify-start text-base" onClick={() => startReply(m)}><Reply className="mr-3 h-5 w-5" /> Reply</Button>}
                   {!m.deleted_at && (
                     <Button
                       type="button" variant="ghost" className="h-12 justify-start text-base"
