@@ -313,8 +313,8 @@ it("keeps each week's programming and pairing while holding old exercise cues fo
   ];
   const operation = { kind: "swap", unit: 0, exerciseId: RDL, name: "RDL", previousName: "Squat" } as const;
   const after = applyRowOp(original, operation)!.rows;
-  expect(after[0]).toMatchObject({ exercise_id: RDL, sets: original[0].sets, rpe: original[0].rpe, rest_seconds: 180 });
-  expect(after[1]).toMatchObject({ exercise_id: RDL, percentage: original[1].percentage });
+  expect(after[0]).toMatchObject({ exercise_id: RDL, sets: squatTop.sets, rpe: squatTop.rpe, rest_seconds: 180 });
+  expect(after[1]).toMatchObject({ exercise_id: RDL, percentage: squatBack.percentage });
   expect(exerciseNoteForAthlete(after[0].notes)).toContain("Keep RPE under 8");
   expect(exerciseNoteForAthlete(after[0].notes)).not.toContain("squat.mp4");
   expect(replacementNoteParts(after[0].notes).review).toContain("Set the bar on your rear delts");
