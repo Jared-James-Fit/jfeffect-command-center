@@ -9,6 +9,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import { toast } from "sonner";
+import { CompetitionPriorities } from "./competition-priorities";
 import { dualLoad, inputKg, roundUpWeight, weightNumber, kgIn, type WeightUnit } from "@/lib/dual-weight";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -289,6 +290,8 @@ export function GameplanEditor({
           <Textarea className="mt-1" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
         </label>
       )}
+
+      <CompetitionPriorities values={p.priorities ?? []} onChange={priorities => setP(plan => ({ ...plan, priorities }))} />
 
       {problems.length ? (
         <ul className="space-y-1 text-[13px]" data-plan-problems>

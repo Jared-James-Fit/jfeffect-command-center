@@ -26,7 +26,8 @@ import { readRules, LB_PER_KG } from "./rules";
 import type { Lift, MeetRecord, MilestoneKind, Objective, Observation } from "./types";
 import { warmupHistory, type WarmupHistory } from "./warmups";
 import { liftForPlace } from "./watch";
-import { recordReferenceText } from "./record-opportunities";
+import { competitionTargets, personalMeetBests, recordReferenceText } from "./record-opportunities";
+import { readGameplan } from "./gameplan";
 import { classLimitKg } from "@/lib/weight-management/target";
 
 type Db = any;
@@ -317,6 +318,7 @@ export async function loadCompetitionContext(
     calls,
     enrollment,
     checks,
+    strategies,
   ] = await Promise.all([
     safe(() => compSets(sb, clientId, addDays(today, -7 * 120)), [] as any[]),
     safe(
@@ -483,6 +485,11 @@ export async function loadCompetitionContext(
         ).data ?? [],
       [] as any[],
     ),
+    safe(async () => {
+      const { data } = await sb.from("competition_gameplans").select("plan,status")
+        .eq("competition_id", competitionId).in("status", ["draft", "approved"]).order("version", { ascending: false }).limit(2);
+      return data ?? [];
+    }, [] as { plan: unknown; status: string }[]),
   ]);
 
   // uploaded athlete information (athlete-intel): completed competition-standard sets,
@@ -502,6 +509,9 @@ export async function loadCompetitionContext(
   const intelFacts = intel?.facts ?? [];
   const allSets = [...sets, ...E.strengthRows(intelFacts, sets)];
   const allMeetRows = [...meetRows, ...E.meetRows(intelFacts, meetRows)];
+  const strategy = strategies.find((row: { status: string }) => row.status === "draft") ?? strategies[0];
+  facts.goals = strategy ? readGameplan(strategy.plan).priorities : undefined;
+  facts.targets = competitionTargets(comp, facts.rules, personalMeetBests(meetRows, comp));
 
   // the strength line per lift (the analytics' own read), meets as lifted
   const meets = allMeetRows.map(meetFromRow);

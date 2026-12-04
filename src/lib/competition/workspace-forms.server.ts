@@ -132,6 +132,7 @@ export async function captureAttemptStrategy(sb: Db, competitionId: string, acto
   const arrival = prep.timeline.entries.find(entry => entry.key === "arrive");
   const arrivalText = arrival?.at == null ? null : `${clock(arrival.status === "confirmed" ? arrival.at : Math.min(1439, Math.round(arrival.at / 5) * 5))}${arrival.status === "confirmed" ? "" : " (estimated)"}`;
   return { versionId: version.id, version: version.version, federation: comp.federation, rules: readRules(comp.rules, comp.federation), attempts, details, essentials,
+    priorities: plan.priorities, targets: prep.targets,
     preparation: { warmups: plan.warmups, equipment: plan.equipment.gear, arrival: arrivalText,
       nutrition: [...plan.day.afterWeighIn, ...plan.day.during], instructions: plan.instructions,
       goals: OBJECTIVE_LABEL[meet.objective as keyof typeof OBJECTIVE_LABEL] ?? null } };

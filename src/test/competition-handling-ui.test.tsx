@@ -81,6 +81,7 @@ const prep = {
   today: TODAY,
   finalPrep: null, cleanSport: null,
   approvedPdfId: null,
+  targets: [],
   briefingDelivery: null,
   meetReview: null,
   athleteReview: { unavailable: null, review: null },

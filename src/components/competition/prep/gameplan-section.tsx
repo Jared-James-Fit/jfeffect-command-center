@@ -25,7 +25,8 @@ import { gameplanExport } from "@/lib/competition/gameplan-export";
 import type { GameplanPdfInput } from "@/lib/competition/gameplan-pdf";
 import { useAuth } from "@/lib/auth";
 import { chatSearch } from "@/lib/submission-message";
-import { readRecordReferences, recordAttempt, recordEligibilityKey } from "@/lib/competition/record-opportunities";
+import { competitionTargets, RECORD_LEVEL_LABEL, type CompetitionTarget } from "@/lib/competition/record-opportunities";
+import { CompetitionPriorities } from "./competition-priorities";
 import type { PrepRead } from "@/lib/competition/prep.server";
 import { GameplanView } from "./gameplan-view";
 import { GameplanEditor } from "./gameplan-editor";
@@ -71,9 +72,6 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
   const downloadingRef = useRef(false);
   const comp = prep.competition;
   const rules = readRules(comp.rules, comp.federation);
-  const records = readRecordReferences(comp.records_note);
-  const opportunities = records.targets.map(target => ({ ...target,
-    required: recordAttempt(target, recordEligibilityKey(comp), String(comp.meet_date), rules) }));
   const approved = prep.plans.approved;
   const draft = prep.plans.draft;
   const suggestion = prep.plans.suggestion;
@@ -84,6 +82,9 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
   const plan: GameplanDoc = active?.plan ?? prep.plan;
   const shared = prep.plans.shared;
   const viewed = showFinal && approved ? approved : active;
+  const targets: CompetitionTarget[] = viewed?.briefing_snapshot?.targets ?? prep.targets ?? competitionTargets(comp, rules);
+  const opportunities = targets.filter(target => target.kind === "record").map(target => ({
+    ...target, title: target.level ? `${target.title} · ${RECORD_LEVEL_LABEL[target.level]}` : target.title }));
   const recoveryKey = user?.id ? `gameplan-edit:${user.id}:${comp.id}:working` : undefined;
   const startEditing = () => {
     editVersion.current = active?.id ?? null;
@@ -445,16 +446,8 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
         {errors.map(p => <li key={p.text}>{p.text}</li>)}
       </ul> : null}
 
-      {records.note || opportunities.length || prep.competition.qualification_total_kg ? <details className="text-sm">
-        <summary className="cursor-pointer font-medium">Qualifying and record opportunities</summary>
-        {prep.competition.qualification_total_kg ? <p>Qualifying total {prep.competition.qualification_total_kg} kg</p> : null}
-        {records.note ? <p className="whitespace-pre-wrap text-muted-foreground">{records.note}</p> : null}
-        {opportunities.map(target => <p key={target.lift}>
-          {target.title || target.lift}{target.kg ? ` · Current ${target.kg} kg` : ""}{target.required ? ` · Requires ${target.required} kg` : " · Verify eligibility and rules"}
-          {target.verifiedOn ? ` · Checked ${target.verifiedOn}` : ""}
-          {/^https:\/\//i.test(target.source) ? <> · <a href={target.source} target="_blank" rel="noreferrer" className="underline">Official source</a></> : null}
-        </p>)}
-      </details> : null}
+      {targets.length || (viewed?.plan ?? plan).priorities?.length ? <CompetitionPriorities
+        values={(viewed?.plan ?? plan).priorities ?? []} targets={targets} /> : null}
 
       <GameplanView plan={viewed?.plan ?? plan} incrementKg={rules.incrementKg} feedback={showFinal ? [] : prep.meetReview?.items} opportunities={opportunities} />
       {!readOnly && (prep.meetReview || reviewStatus?.status === "awaiting" && !reviewStatus.messageId) ? <details

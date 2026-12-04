@@ -5,6 +5,7 @@ import { Link } from "@tanstack/react-router";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { competitionFormsFn } from "@/lib/competition/workspace-forms.functions";
+import { ATTEMPT_CONFIRMATION_FORM } from "@/lib/competition/attempt-confirmation";
 
 export function useCompetitionForms(competitionId: string | undefined) {
   const read = useServerFn(competitionFormsFn);
@@ -39,7 +40,9 @@ export function AthleteCompetitionForms({ competitionId, historical }: { competi
       {row.messageId ? <Button size="sm" variant="ghost" asChild><Link to="/portal/messages" search={{ msg: row.messageId }}>View in chat</Link></Button> : null}
       {row.canOpen && (!historical || row.submittedAt) ? <Button size="sm" variant={row.submittedAt ? "ghost" : "outline"} asChild>
         <Link to="/portal/check-ins/$formId" params={{ formId: row.id }} search={{ competition: competitionId }}>
-          {row.submittedAt ? "View response" : row.status === "in_progress" ? "Continue form" : "Fill in form"}
+          {row.id === ATTEMPT_CONFIRMATION_FORM
+            ? row.submittedAt ? "View review" : row.status === "in_progress" ? "Continue review" : "Review gameplan"
+            : row.submittedAt ? "View response" : row.status === "in_progress" ? "Continue form" : "Fill in form"}
         </Link>
       </Button> : null}
     </div>)}

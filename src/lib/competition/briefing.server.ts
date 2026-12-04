@@ -6,6 +6,7 @@ import { LIFTS } from "./gameplan";
 import { athleteBriefingChecklist, type PrepItem } from "./prep-checklist";
 import type { FederationRules } from "./rules";
 import { gameplanExport } from "./gameplan-export";
+import { priorityLabel, type CompetitionTarget } from "./record-opportunities";
 
 export type BriefingSnapshot = {
   event: {
@@ -18,6 +19,7 @@ export type BriefingSnapshot = {
   tz: string;
   timeline: Timeline;
   checklist: PrepItem[];
+  targets?: CompetitionTarget[];
 };
 
 export function briefingSnapshot(prep: PrepRead): BriefingSnapshot {
@@ -37,6 +39,7 @@ export function briefingSnapshot(prep: PrepRead): BriefingSnapshot {
     tz: prep.tz,
     timeline,
     checklist: athleteBriefingChecklist(prep.checklist),
+    targets: prep.targets.filter(target => target.status !== "check"),
   };
 }
 
@@ -57,7 +60,8 @@ export async function shareFinalGameplan(sb: any, competitionId: string, version
   const planChanges = previous ? diffGameplans(athleteGameplan(previous.plan), athleteGameplan(approved.plan)).map(change => change.text) : [];
   const infoChanged = previous?.briefing_snapshot && (
     comparable(previous.briefing_snapshot.event) !== comparable(snapshot.event) ||
-    comparable(previous.briefing_snapshot.timeline) !== comparable(snapshot.timeline)
+    comparable(previous.briefing_snapshot.timeline) !== comparable(snapshot.timeline) ||
+    comparable(previous.briefing_snapshot.targets) !== comparable(snapshot.targets)
   );
   const strategy = athleteGameplan(approved.plan);
   const times = ["arrive", "weigh_in", "session"].flatMap(key => {
@@ -76,6 +80,7 @@ export async function shareFinalGameplan(sb: any, competitionId: string, version
     [snapshot.event.location, snapshot.event.flight && `Flight ${snapshot.event.flight}`, ...times].filter(Boolean).join(" · "),
     openers.length ? `Planned openers: ${openers.join(", ")}.` : null,
     objective ? `Priority: ${objective}.` : null,
+    strategy.priorities?.length ? `Goals: ${[...strategy.priorities].sort((a, b) => Number(!!b.important) - Number(!!a.important)).slice(0, 2).map(priorityLabel).join(", ")}.` : null,
     outstanding.length ? `Before the meet: ${outstanding.map(item => item.label).join("; ")}.` : null,
     [strategy.day.afterWeighIn[0], strategy.day.during[0], strategy.instructions[0]].filter(Boolean).join(" "),
   ].filter(Boolean).join("\n");

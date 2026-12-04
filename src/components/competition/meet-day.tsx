@@ -33,7 +33,7 @@ import {
 } from "@/lib/competition/scenarios";
 import { LIFT_LABEL, type Lift } from "@/lib/competition/types";
 import { readRules } from "@/lib/competition/rules";
-import { readRecordReferences, recordAttempt, recordEligibilityKey } from "@/lib/competition/record-opportunities";
+import { competitionTargets, priorityLabel, targetLabel, type CompetitionTarget } from "@/lib/competition/record-opportunities";
 import { ordinal } from "@/lib/competition/landscape";
 import { cn } from "@/lib/utils";
 import { nextGameplanAttempt } from "@/lib/competition/gameplan";
@@ -388,6 +388,15 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
   const table = standings(entrants);
   const us = table.find((s) => s.id === "us");
   const highDl = plan?.forecast?.lifts?.deadlift?.range?.high ?? null;
+  const liveTargets: CompetitionTarget[] = data.targets ?? competitionTargets(comp, rules);
+  const priorities = [...(data.approvedPlan?.doc.priorities ?? [])].sort((a, b) => Number(!!b.important) - Number(!!a.important));
+  const places = [...new Set([1, 2, 3, ...priorities.flatMap(goal => goal.kind === "placing" && goal.place ? [goal.place] : [])])];
+  const extraTotals = [
+    ...liveTargets.flatMap(target => target.lift === "total" && target.kind === "record" && target.required != null
+      ? [{ id: target.id, title: targetLabel(target), kg: target.required }] : []),
+    ...priorities.flatMap(goal => (goal.kind === "qualifying" || goal.kind === "record" && (goal.lift ?? "total") === "total") && goal.kg
+      ? [{ id: `goal-${goal.id}`, title: priorityLabel(goal), kg: goal.kg }] : []),
+  ];
   const need = (() => {
     if (goal.startsWith("place:"))
       return deadliftForPlace({
@@ -423,6 +432,9 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
         goal: "Target total",
         ourHighDeadlift: highDl,
       });
+    const additional = extraTotals.find(target => goal === `total:${target.id}`);
+    if (additional) return deadliftForTotal({ entrant: entrants[0], target: additional.kg, rules,
+      goal: additional.title, ourHighDeadlift: highDl });
     if (goal === "custom" && Number(customTotal) > 0)
       return deadliftForTotal({
         entrant: entrants[0],
@@ -454,8 +466,7 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
     .slice(0, 5).map(session => session.rpe!).sort((a, b) => a - b);
   const referenceRpe = similarRpes.length >= 2 ? similarRpes[Math.floor(similarRpes.length / 2)] : null;
   const advised = nextGameplanAttempt(plannedLine, taken, lastRpe, rules.incrementKg, referenceRpe);
-  const liveRecord = readRecordReferences(comp.records_note).targets.find(target => target.lift === lift);
-  const recordKg = liveRecord ? recordAttempt(liveRecord, recordEligibilityKey(comp), String(comp.meet_date), rules) : null;
+  const liveRecords = liveTargets.filter(target => target.lift === lift && target.kind === "record" && target.required != null);
   const bestRecorded = bestMade(attempts);
   const objectiveKg = lift === "deadlift" && nextIndex === 2 && taken.at(-1)?.result === "good" && need?.possible === true
     && advised.options.includes(need.deadlift ?? 0) ? need.deadlift : null;
@@ -594,10 +605,11 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
                 {us?.place ? ` · ${ordinal(us.place)}` : ""}
               </p>
             </div>
-            {liveRecord && recordKg != null ? <p className="text-xs text-muted-foreground">
-              {liveRecord.title} · {bestRecorded != null && bestRecorded >= recordKg
-                ? "Above the record reference · Awaiting official verification" : `${recordKg} kg to exceed the record`}
-            </p> : null}
+            {liveRecords.length ? <details className="text-xs text-muted-foreground">
+              <summary className="cursor-pointer">Record opportunities · {liveRecords.length}</summary>
+              {liveRecords.map(record => <p key={record.id}>{bestRecorded != null && record.required != null && bestRecorded >= record.required
+                ? `${record.title} · Threshold met in the live log` : targetLabel(record)}</p>)}
+            </details> : null}
             {next.kg == null && next.why === "All three taken" ? (
               <div className="mt-3 rounded-xl bg-muted/60 p-3" data-lift-done>
                 <p className="text-[12px] text-muted-foreground">{LIFT_LABEL[lift]} done</p>
@@ -744,7 +756,7 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
               onChange={(e) => setGoal(e.target.value)}
             >
               <option value="">Choose a goal</option>
-              {[1, 2, 3].map((p) => (
+              {places.map((p) => (
                 <option key={p} value={`place:${p}`}>
                   {ordinal(p)} place
                 </option>
@@ -760,6 +772,7 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
               {comp.target_total_kg ? (
                 <option value="target">Target total ({comp.target_total_kg} kg)</option>
               ) : null}
+              {extraTotals.map(target => <option key={target.id} value={`total:${target.id}`}>{target.title}</option>)}
               <option value="custom">A total…</option>
             </select>
             {goal === "custom" ? (

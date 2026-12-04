@@ -4,7 +4,7 @@ import type { GameplanPdfInput } from "./gameplan-pdf";
 import type { PrepRead } from "./prep.server";
 import type { BriefingSnapshot } from "./briefing.server";
 import { athleteBriefingChecklist } from "./prep-checklist";
-import { readRecordReferences, recordReferenceText, recordAttempt, recordEligibilityKey } from "./record-opportunities";
+import { competitionTargets, readRecordReferences, targetLabel } from "./record-opportunities";
 import { OBJECTIVE_LABEL } from "./types";
 
 export function gameplanExport(prep: PrepRead, version: (Pick<NonNullable<PrepRead["plans"]["approved"]>, "id" | "version" | "plan" | "approved_at" | "created_at"> & { shared_at?: string | null; briefing_snapshot?: BriefingSnapshot | null }) | null, paper: GameplanPdfInput["paper"] = "letter"): GameplanPdfInput {
@@ -13,6 +13,7 @@ export function gameplanExport(prep: PrepRead, version: (Pick<NonNullable<PrepRe
   const event = snapshot?.event ?? competition;
   const schedule = readSchedule(competition.schedule);
   const plan = version?.shared_at ? athleteGameplan(version.plan) : version ? readGameplan(version.plan) : prep.plan;
+  const targets = version?.shared_at ? snapshot?.targets ?? [] : prep.targets ?? competitionTargets(competition, event.rules);
   const timeline = buildTimeline(timelineInputFrom(
     { ...competition, schedule: { ...schedule, progress: [] } },
     { attempts: planAttemptsTrio(plan), warmups: planWarmupTimes(plan), travelMinutes: prep.info.travel?.minutesToVenue ?? schedule.travelMinutes ?? null },
@@ -38,13 +39,10 @@ export function gameplanExport(prep: PrepRead, version: (Pick<NonNullable<PrepRe
     sessionConfirmed: snapshot?.event.sessionConfirmed ?? schedule.verified?.lifting_start,
     flight: event.flight,
     review: !version?.approved_at ? prep.meetReview : null,
-    qualificationKg: version?.shared_at ? null : competition.qualification_total_kg,
+    qualificationKg: targets.find(target => target.kind === "qualifying" && target.status === "standard")?.required ?? null,
     goal: OBJECTIVE_LABEL[(snapshot ? snapshot.event.objective : competition.objective) as keyof typeof OBJECTIVE_LABEL] ?? null,
-    recordReference: version?.shared_at ? null : [recordReferenceText(competition.records_note),
-      ...readRecordReferences(competition.records_note).targets.flatMap(target => {
-        const required = recordAttempt(target, recordEligibilityKey(event), String(event.meet_date), event.rules);
-        return required == null ? [] : [`${target.title} requires ${required} kg`];
-      })].filter(Boolean).join("\n"),
+    recordReference: [version?.shared_at ? null : readRecordReferences(competition.records_note).note,
+      ...targets.filter(target => target.kind !== "qualifying").map(targetLabel)].filter(Boolean).join("\n") || null,
     plan,
     timeline: snapshot?.timeline ?? timeline,
     checklist: snapshot?.checklist ?? (version?.shared_at ? athleteBriefingChecklist(checklist) : checklist),
