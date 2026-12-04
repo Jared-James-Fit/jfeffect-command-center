@@ -17,6 +17,7 @@
  */
 import { stripeFetch, formEncode, getStripeKeyForMode, detectStripeKeyMode, type StripeMode } from "@/lib/stripe.server";
 import { businessTimeZoneAt } from "@/lib/billing-schedule";
+import { stripeSubscriptionUrl } from "@/lib/stripe-links";
 import { reconcileScheduledPlan, undoScheduledPlan } from "./scheduled-plan.server";
 import { compareVersions as compareVersion } from "@/lib/coaching-agreement/version";
 import {
@@ -253,6 +254,23 @@ function modeOf(sale: { stripe_mode?: string | null } | null | undefined): Strip
   const m = String(sale?.stripe_mode ?? "").toLowerCase();
   if (m === "test" || m === "live") return m;
   return detectStripeKeyMode(process.env.STRIPE_SECRET_KEY) ?? "live";
+}
+
+export function planStripeDashboardLink(state: Pick<PlanState, "open" | "current" | "sale" | "history">) {
+  // During a pending change, link to the exact subscription the change is on.
+  const change = state.open?.stripe_subscription_id ? state.open : null;
+  const current = stripeSubscriptionUrl(
+    change?.stripe_subscription_id ?? state.current.subscriptionId,
+    modeOf({ stripe_mode: change?.billing_schedule?.mode ?? state.sale?.stripe_mode }),
+  );
+  if (current) return { href: current, previous: false };
+
+  const ended = state.history.find((row) =>
+    row.status === "applied" && row.kind === "cancel" && row.to_family === "free" &&
+    row.stripe_subscription_id && row.billing_schedule?.mode,
+  );
+  const previous = stripeSubscriptionUrl(ended?.stripe_subscription_id, ended?.billing_schedule?.mode);
+  return previous ? { href: previous, previous: true } : null;
 }
 
 export function stripeKeyFor(sale?: { stripe_mode?: string | null } | null): string {

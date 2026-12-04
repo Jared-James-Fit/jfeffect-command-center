@@ -36,6 +36,12 @@ describe("admin plan management entry points", () => {
     expect(overlay).toContain("initialTab={resolveClientWorkspaceTab(clientTab)}");
     expect(route).toContain("tab: resolveClientWorkspaceTab(parsed.tab)");
   });
+  it("opens the Stripe Dashboard in a new tab from the admin billing controls", () => {
+    const actions = read("src/components/plans/scheduled-plan-actions.tsx");
+    expect(actions).toContain('target="_blank" rel="noopener noreferrer"');
+    expect(actions).toMatch(/"Check Stripe"[\s\S]*<PlanStripeLink subscription=\{view\.stripeDashboard\}/);
+    expect(read("src/lib/plans/plans.functions.ts")).toContain("{ staff: true, stripeDashboard: adminLogin }");
+  });
 });
 
 describe("Free app in the plan picker", () => {

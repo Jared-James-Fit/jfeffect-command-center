@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { Loader2 } from "lucide-react";
+import { ExternalLink, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,6 +27,17 @@ const date = (value?: string | null) => {
   const day = value.length === 10 ? value : businessToday(new Date(value));
   return billingDay(day) ?? day;
 };
+
+export function PlanStripeLink({ subscription }: { subscription: NonNullable<PlanView["stripeDashboard"]> }) {
+  return (
+    <Button variant="ghost" size="sm" asChild>
+      <a href={subscription.href} target="_blank" rel="noopener noreferrer">
+        {subscription.previous ? "View last subscription in Stripe" : "View in Stripe"}
+        <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+      </a>
+    </Button>
+  );
+}
 
 export function ScheduledPlanActions({
   view,
@@ -109,7 +120,7 @@ export function ScheduledPlanActions({
               Moves to free membership if authorization is incomplete.
             </p>
           )}
-          {(canEdit || cancellation) && (
+          {(canEdit || cancellation || view.stripeDashboard) && (
             <div className="flex flex-wrap gap-2">
               {canEdit && schedule && status !== "ended" && (
                 <Button
@@ -127,6 +138,7 @@ export function ScheduledPlanActions({
               {cancellation && <Button size="sm" variant="ghost" onClick={onCheckStripe} disabled={checkingStripe}>
                 {checkingStripe ? "Checking Stripe…" : "Check Stripe"}
               </Button>}
+              {view.stripeDashboard && <PlanStripeLink subscription={view.stripeDashboard} />}
             </div>
           )}
         </section>
