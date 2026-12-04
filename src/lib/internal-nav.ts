@@ -4,7 +4,7 @@
  * One menu row per page. The rows, in order:
  *
  *   Dashboard · Tasks
- *   Messages · Clients · Crew · Calendar · Coaching · Sales · Insights · Membership · Team
+ *   Messages · Clients · Crew · Calendar · Coaching · Forms & Workflows · Sales · Insights · Membership · Team
  *   Settings
  *
  * A row with several pages opens a flyout (desktop) or a submenu (phone More).
@@ -58,6 +58,7 @@ export type WorkspaceKey =
   | "Crew"
   | "Calendar"
   | "Coaching"
+  | "Forms & Workflows"
   | "Sales"
   | "Insights"
   | "Membership"
@@ -65,7 +66,7 @@ export type WorkspaceKey =
   | "Settings";
 
 export const WORKSPACE_ORDER: WorkspaceKey[] = [
-  "Overview", "Messages", "Clients", "Crew", "Calendar", "Coaching", "Sales",
+  "Overview", "Messages", "Clients", "Crew", "Calendar", "Coaching", "Forms & Workflows", "Sales",
   "Insights", "Membership", "Team", "Settings",
 ];
 
@@ -103,9 +104,7 @@ const REGISTRY: Entry[] = [
   // ── CLIENTS ──────────────────────────────────────────────────────────
   { to: "/admin/clients", label: "Clients", icon: Contact, group: "Clients",
     visibleTo: ["admin", "coach", "assistant_coach", "sales", "support"] },
-  { to: "/admin/coaching-agreements", label: "Coaching Agreements", icon: FileSignature, group: "Clients",
-    visibleTo: ["admin"],
-    keywords: ["agreement", "contract", "waiver", "liability", "signed", "unsigned", "e-sign", "sign", "remind", "resend"] },
+
 
   // ── CREW ─────────────────────────────────────────────────────────────
   { to: "/admin/community", label: "Crew", icon: UsersRound, group: "Crew",
@@ -136,33 +135,9 @@ const REGISTRY: Entry[] = [
     visibleTo: ["admin", "coach", "sales"], keywords: ["google calendar", "booking links", "sync", "availability"] },
 
   // ── COACHING ─────────────────────────────────────────────────────────
-  // Two pages: Forms (Submissions · Requests · Forms · Applications ·
-  // Agreements) and Programs (Programs · Exercises · Cardio · Warm-Ups ·
-  // Recipes). The Coaching Hub is gone (Nov 19 2026): its address redirects
-  // (Training Intel / Management → Clients by attention, Progress → Forms →
-  // Submissions, Schedules → Forms → Check-in schedules).
-  { to: "/admin/forms", label: "Forms", icon: FileEdit, group: "Coaching",
-    visibleTo: ["admin", "coach"],
-    keywords: ["submissions", "check-ins", "check-in reviews", "requests", "form builder", "applications", "agreements", "responses", "progress photos", "check-in schedules", "coaching hub"] },
   { to: "/admin/programming", label: "Programs", icon: BookOpen, group: "Coaching",
     visibleTo: COACHING_STAFF,
     keywords: ["programming", "program library", "templates", "membership programs", "exercises", "cardio", "warm-ups", "recipes"] },
-  { to: "/admin/check-in-reviews", label: "Check-In Reviews", icon: ClipboardCheck, group: "Coaching", searchOnly: true,
-    visibleTo: COACHING_STAFF, keywords: ["weekly check in", "submissions", "reviews"] },
-  { to: "/admin/native-forms", label: "Check-Ins & Forms", icon: FileEdit, group: "Coaching", searchOnly: true,
-    visibleTo: COACHING_STAFF },
-  { to: "/admin/fillout-submissions", label: "Fillout Submissions", icon: ClipboardList, group: "Coaching", searchOnly: true,
-    visibleTo: ["admin", "coach"] },
-  { to: "/admin/agreements", label: "SignNow Agreements (old)", icon: FileSignature, group: "Coaching", searchOnly: true,
-    visibleTo: ["admin", "coach"] },
-  // Legal documents are a view of Forms → Agreements (Dec 2 2026); the old Settings → Legal
-  // (/admin/legal) only redirects there.
-  { to: "/admin/forms?tab=requirements&view=documents", label: "Legal documents", icon: FileSignature, group: "Coaching", searchOnly: true,
-    visibleTo: ["admin"],
-    keywords: ["legal", "terms", "privacy", "policy", "disclaimers", "waiver", "team agreement", "contractor agreement", "publish", "versions", "acceptances"] },
-  // A coach finds applications under Forms → Applications; admins also have them under Sales.
-  { to: "/admin/sales/coaching-applications", label: "Coaching Applications", icon: ClipboardList, group: "Coaching", searchOnly: true,
-    visibleTo: ["coach"] },
   { to: "/admin/program-library", label: "Program Library", icon: Library, group: "Coaching", searchOnly: true,
     visibleTo: COACHING_STAFF },
   { to: "/admin/exercises", label: "Exercise Library", icon: Dumbbell, group: "Coaching", searchOnly: true,
@@ -173,6 +148,33 @@ const REGISTRY: Entry[] = [
     visibleTo: COACHING_STAFF },
   { to: "/admin/recipes", label: "Recipe Library", icon: ChefHat, group: "Coaching", searchOnly: true,
     visibleTo: COACHING_STAFF },
+
+  // The workspace is one sidebar row. Its sections stay inside the page.
+  { to: "/admin/forms", label: "Forms & Workflows", icon: FileEdit, group: "Forms & Workflows",
+    visibleTo: ["admin", "coach"],
+    keywords: ["submissions", "check-ins", "check-in reviews", "requests", "form builder", "applications", "agreements", "responses", "progress photos", "check-in schedules", "coaching hub"] },
+  { to: "/admin/check-in-reviews", label: "Check-In Reviews", icon: ClipboardCheck, group: "Forms & Workflows", searchOnly: true,
+    visibleTo: COACHING_STAFF, keywords: ["weekly check in", "submissions", "reviews"] },
+  { to: "/admin/native-forms", label: "Check-Ins & Forms", icon: FileEdit, group: "Forms & Workflows", searchOnly: true,
+    visibleTo: COACHING_STAFF },
+  { to: "/admin/fillout-submissions", label: "Fillout Submissions", icon: ClipboardList, group: "Forms & Workflows", searchOnly: true,
+    visibleTo: ["admin", "coach"] },
+  { to: "/admin/agreements", label: "External agreements", icon: FileSignature, group: "Forms & Workflows", searchOnly: true,
+    visibleTo: ["admin", "coach"] },
+  // Legal documents are a view of Forms → Agreements (Dec 2 2026); the old Settings → Legal
+  // (/admin/legal) only redirects there.
+  { to: "/admin/forms?tab=requirements&view=documents", label: "Legal documents", icon: FileSignature, group: "Forms & Workflows", searchOnly: true,
+    visibleTo: ["admin"],
+    keywords: ["legal", "terms", "privacy", "policy", "disclaimers", "waiver", "team agreement", "contractor agreement", "publish", "versions", "acceptances"] },
+  { to: "/admin/sales/coaching-applications", label: "Coaching Applications", icon: ClipboardList, group: "Forms & Workflows", searchOnly: true,
+    visibleTo: ["coach"] },
+  { to: "/admin/coaching-agreements", label: "Coaching Agreements", icon: FileSignature, group: "Forms & Workflows", searchOnly: true,
+    visibleTo: ["admin"],
+    keywords: ["agreement", "contract", "waiver", "liability", "signed", "unsigned", "e-sign", "sign", "remind", "resend"] },
+  { to: "/admin/automations", label: "Automations", icon: RefreshCw, group: "Forms & Workflows", searchOnly: true,
+    visibleTo: ["admin", "coach"], keywords: ["scheduled actions", "notifications", "reminders", "automated messages"] },
+  { to: "/admin/forms?tab=schedules", label: "Check-in schedules", icon: Calendar, group: "Forms & Workflows", searchOnly: true,
+    visibleTo: ["admin", "coach"], keywords: ["weekly check-in", "recurring", "schedule"] },
 
   // ── SALES ────────────────────────────────────────────────────────────
   // The Sales page holds Products · Transactions · Taxes & Books · Discount
@@ -309,8 +311,6 @@ const REGISTRY: Entry[] = [
     visibleTo: ["admin", "coach", "assistant_coach", "sales", "support", "operations", "staff"],
     keywords: ["app settings", "email sender", "drive", "archive", "signnow"] },
   { to: "/admin/voice", label: "My Voice", icon: MessageSquareQuote, group: "Settings",
-    visibleTo: ["admin", "coach"] },
-  { to: "/admin/automations", label: "Automations", icon: RefreshCw, group: "Settings",
     visibleTo: ["admin", "coach"] },
   { to: "/admin/apps", label: "Integrations", icon: Layers, group: "Settings",
     visibleTo: ["admin"], keywords: ["add-ons", "apps", "gmail", "google", "stripe"] },

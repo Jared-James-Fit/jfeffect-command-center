@@ -1,4 +1,4 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate, useLocation } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -80,9 +80,15 @@ const DRAFT_SAVE_MS = 1200;
  * never happens.
  */
 function QuestionFlow() {
+  const preview = useLocation({ select: location => new URLSearchParams(location.searchStr).get("preview") === "1" });
+  return <ApplicationQuestions key={preview ? "preview" : "live"} preview={preview} />;
+}
+
+function ApplicationQuestions({ preview }: { preview: boolean }) {
   const submit = useServerFn(submitCoachingApplication);
   const saveDraft = useServerFn(saveApplicationDraft);
   const [answers, setAnswers] = useState<ApplyAnswers>(EMPTY_ANSWERS);
+  const [previewComplete, setPreviewComplete] = useState(false);
   const [step, setStep] = useState(0);
   const [dir, setDir] = useState<1 | -1>(1);
   const [error, setError] = useState<string | null>(null);
@@ -126,6 +132,7 @@ function QuestionFlow() {
   const last = step === total - 1;
 
   useEffect(() => {
+    if (preview) return;
     const saved = loadSavedApply();
     const params = new URLSearchParams(window.location.search);
     const linkedGoal = goalFromLink(params.get("goal"));
@@ -146,7 +153,7 @@ function QuestionFlow() {
     if (/^[a-z0-9]+(-[a-z0-9]+)*$/.test(linkedPackage) && linkedPackage.length <= 48) setPackageSlug(linkedPackage);
     trackSite("coaching_apply_start", linkedPackage || "none");
     ready.current = true;
-  }, [total]);
+  }, [preview, total]);
 
   // Each question reached counts once a day (anonymous): where people stop is where the form needs work.
   useEffect(() => {
@@ -222,6 +229,11 @@ function QuestionFlow() {
   });
 
   if (result) return <PostSubmit result={result} pkg={pkg} />;
+  if (previewComplete) return (
+    <SalesPageShell hideMarketingNav>
+      <Block><p role="status" className="py-12 text-center">Preview complete. The live application now offers a discovery call.</p></Block>
+    </SalesPageShell>
+  );
 
   const fail = (message: string) => {
     setError(message);
@@ -251,7 +263,8 @@ function QuestionFlow() {
     }
     if (draftTimer.current) clearTimeout(draftTimer.current);
     setError(null);
-    mutation.mutate();
+    if (preview) setPreviewComplete(true);
+    else mutation.mutate();
   };
   const back = () => step > 0 && goTo(step - 1, -1);
   const set = (v: string) => {
@@ -384,6 +397,7 @@ function QuestionFlow() {
             </div>
           )}
 
+          {preview && <p className="mb-3 text-center text-sm font-medium text-muted-foreground">Application preview · sample answers only</p>}
           <form
             key={step}
             noValidate
@@ -397,6 +411,7 @@ function QuestionFlow() {
               dir === 1 ? "slide-in-from-right-2" : "slide-in-from-left-2",
             )}
           >
+            {preview && <input type="hidden" name="preview" value="1" />}
             <h1 className="text-[26px] font-semibold leading-tight tracking-[-0.02em] md:text-[30px]">
               <label htmlFor={`apply-${current.key}`}>{current.question}</label>
             </h1>
@@ -483,7 +498,7 @@ function QuestionFlow() {
                 {mutation.isPending ? (
                   <><Loader2 className="h-5 w-5 animate-spin" aria-hidden /> Sending…</>
                 ) : last ? (
-                  "Send application"
+                  preview ? "Finish preview" : "Send application"
                 ) : (
                   "Next"
                 )}

@@ -34,9 +34,9 @@ export const WEBSITE_FORMS: WebsiteForm[] = [
   },
 ];
 
-/** Live URL for a website form, with an optional test marker. */
-export function websiteFormUrl(form: WebsiteForm, opts: { test?: boolean } = {}) {
+/** Live URL for a website form, with an optional read-only preview. */
+export function websiteFormUrl(form: WebsiteForm, opts: { preview?: boolean } = {}) {
   const params = new URLSearchParams({ from: form.from });
-  if (opts.test) params.set("test", "1");
+  if (opts.preview) params.set("preview", "1");
   return `${form.path}?${params.toString()}`;
 }

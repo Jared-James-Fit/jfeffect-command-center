@@ -1,9 +1,9 @@
 import { FormConnectionIndicator } from "@/components/forms/form-connection-indicator";
 import { formConnections, matchesFormConnection, hasProtectedMapping, type FormConnections } from "@/lib/form-connections";
 import { useFormConnectionEvidence } from "@/lib/form-library.queries";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { quickAnswers, quickExclusive } from "@/lib/form-quick";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { PageHeader } from "@/components/app-shell";
@@ -27,13 +27,13 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { countsLine } from "@/lib/form-response-status";
 import { supabase } from "@/integrations/supabase/client";
 import {
-  listForms, listFormLastUsed, upsertForm, duplicateForm, archiveForm,
+  listForms, listFormLastUsed, upsertForm, duplicateForm,
   listQuestions, upsertQuestion, deleteQuestion, reorderQuestions,
   listAssignments,
   NF_QUESTION_TYPES, NF_QUESTION_TYPE_LABEL,
-  type NfForm, type NfQuestion, type NfQuestionType, type NfRecurrence, type NfKind, type NfOpenStyle,
+  type NfForm, type NfQuestion, type NfQuestionType, type NfRecurrence, type NfOpenStyle,
 } from "@/lib/native-forms";
-import { deleteNativeForms, replaceNativeFormAssignments, updateNativeFormAccess } from "@/lib/native-forms.functions";
+import { changeNativeFormArchive, deleteNativeForms, replaceNativeFormAssignments, updateNativeFormAccess } from "@/lib/native-forms.functions";
 import { syncFilloutForms } from "@/lib/fillout-sync.functions";
 import { useBulkSelection } from "@/hooks/use-bulk-selection";
 import { FORM_UNUSED_DAYS } from "@/lib/form-submissions";
@@ -48,7 +48,6 @@ import { CATEGORY_SUGGESTIONS, categoryOf, libraryCategories, matchesSearch, own
 import { FORM_LIBRARY_KEY, useFormFavorites, useFormLibraryStats, useToggleFavorite, type FormStats } from "@/lib/form-library.queries";
 import { NewFormFlow } from "@/components/forms/new-form-flow";
 import { useAuth } from "@/lib/auth";
-import { AgreementFormRow, useAgreementFormGroups } from "@/components/forms/agreement-form-row";
 import { formDeliveryLabel, formDeliveryMatches, formPurpose } from "@/lib/form-library";
 import { RequirementCount, useStaffFormRequirements } from "@/components/forms/staff-form-requirements";
 import type { StaffFormRequirement } from "@/lib/staff-form-requirements.functions";
@@ -63,16 +62,25 @@ export function NativeFormsRedirect() {
   return null;
 }
 
-export function AdminNativeForms({ embedded = false }: { embedded?: boolean } = {}) {
+export function AdminNativeForms({ embedded = false, initialFormId, createRequested = false }: {
+  embedded?: boolean;
+  initialFormId?: string;
+  createRequested?: boolean;
+} = {}) {
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const { user, accountRole } = useAuth();
-  const agreementQuery = useAgreementFormGroups();
   const requirementsQuery = useStaffFormRequirements();
   const requirements: StaffFormRequirement[] = requirementsQuery.data ?? EMPTY_ARRAY;
   const [editing, setEditing] = useState<NfForm | null>(null);
   const [editTab, setEditTab] = useState<EditorTab>("settings");
-  const [creating, setCreating] = useState<NfKind | null>(null);
   const [newNative, setNewNative] = useState(false);
+  useEffect(() => {
+    if (!createRequested) return;
+    setNewStart("blank");
+    setNewNative(true);
+    void navigate({ to: "/admin/forms", search: { tab: "builder" }, replace: true });
+  }, [createRequested, navigate]);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<string>("all");
   const [connectionFilter, setConnectionFilter] = useState("all");
@@ -85,6 +93,11 @@ export function AdminNativeForms({ embedded = false }: { embedded?: boolean } = 
   const { data: favorites = new Set<string>() } = useFormFavorites(user?.id);
   const toggleFavorite = useToggleFavorite(user?.id);
   const deleteFormsFn = useServerFn(deleteNativeForms);
+  const changeArchive = useServerFn(changeNativeFormArchive);
+  const [archiving, setArchiving] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
+  const [selecting, setSelecting] = useState(false);
+  const handledForm = useRef<string | undefined>(undefined);
   const syncFilloutFn = useServerFn(syncFilloutForms);
   const [syncing, setSyncing] = useState(false);
 
@@ -105,7 +118,22 @@ export function AdminNativeForms({ embedded = false }: { embedded?: boolean } = 
     }
   }
 
-  const { data: forms = [] } = useQuery({ queryKey: ["nf-forms"], queryFn: () => listForms({ includeArchived: true }) });
+  const formsQuery = useQuery({ queryKey: ["nf-forms"], queryFn: () => listForms({ includeArchived: true }) });
+  const forms = formsQuery.data ?? EMPTY_ARRAY as NfForm[];
+  const focusedForm = forms.find(form => form.id === initialFormId);
+  useEffect(() => {
+    if (!initialFormId) { handledForm.current = undefined; return; }
+    if (handledForm.current === initialFormId || !focusedForm) return;
+    handledForm.current = initialFormId;
+    if (focusedForm.archived) {
+      setShowArchived(true);
+      setConnectionFilter("all");
+      setSearch(focusedForm.title);
+    } else {
+      setEditTab(focusedForm.kind === "native" ? "questions" : "settings");
+      setEditing(focusedForm);
+    }
+  }, [focusedForm, initialFormId]);
   const { data: connectionEvidence } = useFormConnectionEvidence(forms.map(form => form.id));
   const connections = useMemo(() => new Map(forms.map(form => [form.id, formConnections(form, connectionEvidence?.get(form.id))])), [forms, connectionEvidence]);
   const connectedSystems = [...new Set([...connections.values()].flatMap(info => info.connections.map(item => item.system)))].sort();
@@ -125,10 +153,6 @@ export function AdminNativeForms({ embedded = false }: { embedded?: boolean } = 
             ? true
             : filter === "favorites"
               ? favorites.has(f.id)
-              : filter === "review"
-                ? (stats.get(f.id)?.to_review ?? 0) > 0
-                : filter === "waiting"
-                ? f.settings?.system_setup ? requirements.some(r=>(r.key===f.form_type || (f.form_type==="setup_competition" && r.key==="handling_terms")) && !r.complete) : ((stats.get(f.id)?.waiting ?? 0) + (stats.get(f.id)?.in_progress ?? 0) > 0)
                 : filter === "recent"
                 ? !!lastUsed.get(f.id) && Date.now() - new Date(lastUsed.get(f.id)!).getTime() < RECENT_DAYS * 864e5
                 : filter === "drafts"
@@ -142,70 +166,79 @@ export function AdminNativeForms({ embedded = false }: { embedded?: boolean } = 
                   : true,
         )
         .sort((a, b) => Number(favorites.has(b.id)) - Number(favorites.has(a.id)) || usedAt(b).localeCompare(usedAt(a))),
-    [forms, lastUsed, search, filter, favorites, user?.id, stats, requirements, connections, connectionFilter],
+    [forms, lastUsed, search, filter, favorites, user?.id, connections, connectionFilter],
   );
-  const agreementConnectionMatches = (historical?: boolean) => connectionFilter === "all" || connectionFilter === "system:Agreements"
-    || connectionFilter === (historical ? "inactive" : "connected");
-  const matchingAgreements = (agreementQuery.data ?? []).filter(g => agreementConnectionMatches(g.historical)).filter(g => search.trim() ? (g.title + " agreements legal " + (g.source === "external" ? "signnow" : "in-app")).toLowerCase().includes(search.trim().toLowerCase()) : filter === "all" || filter === "cat:Agreements" || (filter === "waiting" && (requirements.some(r=>r.key===(g.source==="coaching"?"coaching":"legal:"+g.id) && !r.complete))) || (filter === "automatic" && g.purpose==="core"));
-  const coreAgreements = matchingAgreements.filter(g=>!g.historical && g.purpose==="core");
-  const agreementGroups = matchingAgreements.filter(g => !g.historical && g.purpose!=="core");
-  const historicalAgreements = matchingAgreements.filter(g => g.historical);
-  const coachAgreementGroups = useMemo(() => {
-    if(accountRole !== "coach" || !agreementConnectionMatches(false)) return [];
-    const grouped = new Map<string,StaffFormRequirement[]>();
-    for(const item of requirements) if(item.key==="coaching" || item.key.startsWith("legal:")) grouped.set(item.key,[...(grouped.get(item.key)??[]),item]);
-    return [...grouped.entries()].filter(([,items])=>search.trim()?items[0].title.toLowerCase().includes(search.trim().toLowerCase()):filter==="all"||filter==="cat:Agreements"||(filter==="waiting"&&items.some(r=>!r.complete)));
-  },[accountRole,requirements,filter,search,connectionFilter]);
   const coreForms = liveForms.filter(f => formPurpose(f) === "core");
   const serviceForms = liveForms.filter(f => formPurpose(f) === "service");
   const otherForms = liveForms.filter(f => formPurpose(f) === "other");
   const thumbs = useFormThumbs(useMemo(() => forms.filter((f) => !f.archived && f.kind === "native").map((f) => f.id), [forms]), view === "grid");
-  const toReviewForms = forms.filter((f) => !f.archived && (stats.get(f.id)?.to_review ?? 0) > 0).length;
   const archivedForms = useMemo(() => forms.filter((f) => f.archived && matchesFormConnection(connections.get(f.id)!, connectionFilter)).sort((a, b) => (b.archived_at ?? b.updated_at).localeCompare(a.archived_at ?? a.updated_at)), [forms, connections, connectionFilter]);
-  const [showArchived, setShowArchived] = useState(false);
-  const formSelection = useBulkSelection(useMemo(() => forms.filter((form) => !connections.get(form.id)?.protect && !form.settings?.system_setup).map((form) => form.id), [forms, connections]));
+  const archiveResults = archivedForms.filter(form => matchesSearch(form, search));
+  const canManage = (form: NfForm) => accountRole === "admin" || form.owner_id === user?.id;
+  const canArchive = (form: NfForm) => canManage(form) && !connections.get(form.id)?.protect &&
+    !form.settings?.system_setup && form.recurrence === "none" && !form.popup_enabled &&
+    !form.auto_assign_new_clients && form.visibility !== "all_active_clients" &&
+    !(stats.get(form.id)?.sent) && !(stats.get(form.id)?.in_progress) &&
+    !connectionEvidence?.get(form.id)?.fillout;
+  const formSelection = useBulkSelection(liveForms.filter(canArchive).map(form => form.id));
 
-  async function deleteSelectedForms() {
-    if (formSelection.count === 0) return;
-    if (!confirm(`Delete ${formSelection.count} selected form${formSelection.count === 1 ? "" : "s"}? This cannot be undone.`)) return;
+  function refreshLibrary() {
+    for (const queryKey of [["nf-forms"], ["nf-forms-for-client"], ["form-connection-evidence"], ["form-library-stats"], FORM_LIBRARY_KEY]) {
+      void qc.invalidateQueries({ queryKey });
+    }
+  }
+
+  async function changeFormsArchive(formIds: string[], archived: boolean) {
+    if (archiving || !formIds.length) return;
+    setArchiving(true);
     try {
-      const result = await deleteFormsFn({ data: { formIds: formSelection.selectedIds } });
-      if (!result.ok) {
-        toast.error(result.error ?? "Forms could not be deleted");
-        return;
-      }
+      const result = await changeArchive({ data: { formIds, archived } });
+      if (result.count !== result.expected) toast.error("Some forms changed before this action finished. Review the updated library.");
+      else toast.success(archived ? `Archived ${result.count} ${result.count === 1 ? "form" : "forms"}` : "Restored as a draft. Turn it on when ready.");
       formSelection.clear();
-      await qc.invalidateQueries({ queryKey: ["nf-forms"] });
-      await qc.invalidateQueries({ queryKey: ["nf-forms-for-client"] });
-      toast.success(`Deleted ${result.count} form${result.count === 1 ? "" : "s"}`);
-    } catch (e: any) {
-      toast.error(e?.message ?? "Forms could not be deleted");
+      setSelecting(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not update the archive");
+    } finally {
+      refreshLibrary();
+      setArchiving(false);
     }
   }
 
-  async function handleCreate(kind: NfKind) {
-    if (kind === "native") {
-      // blank, drafted with AI, or a copy of a template
-      setCreating(null);
-      setNewNative(true);
-      return;
+  async function removeArchivedForm(form: NfForm) {
+    if (!confirm(`Permanently delete “${form.title}”? This cannot be undone.`)) return;
+    try {
+      const result = await deleteFormsFn({ data: { formIds: [form.id] } });
+      if (!result.ok || result.count !== 1) throw new Error(result.error ?? "The form changed. Refresh and try again.");
+      toast.success("Form deleted");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not delete the form");
+    } finally {
+      refreshLibrary();
     }
-    const id = await upsertForm({
-      title: kind === "external" ? "Untitled External Form" : "Untitled Form",
-      form_type: "check_in",
-      recurrence: "none",
-      active: false,
-      kind,
-      open_style: "embed",
-      visibility: "selected",
-    });
-    qc.invalidateQueries({ queryKey: ["nf-forms"] });
-    const created = await listForms({ includeArchived: true });
-    setEditing(created.find((f) => f.id === id) ?? null);
-    setCreating(null);
   }
 
-  const [selecting, setSelecting] = useState(false);
+  async function createExternalForm() {
+    try {
+      const id = await upsertForm({
+        title: "Untitled External Form",
+        form_type: "check_in",
+        recurrence: "none",
+        active: false,
+        kind: "external",
+        open_style: "embed",
+        visibility: "selected",
+      });
+      const updated = await listForms({ includeArchived: true });
+      qc.setQueryData(["nf-forms"], updated);
+      void qc.invalidateQueries({ queryKey: FORM_LIBRARY_KEY });
+      setEditTab("settings");
+      setEditing(updated.find(form => form.id === id) ?? null);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not create the form");
+    }
+  }
+
   const [responsesFor, setResponsesFor] = useState<NfForm | null>(null);
   const [responsesSummary, setResponsesSummary] = useState(false);
   const rowProps = (f: NfForm) => ({
@@ -219,6 +252,10 @@ export function AdminNativeForms({ embedded = false }: { embedded?: boolean } = 
     onResponses: () => { setResponsesSummary(false); setResponsesFor(f); },
     onWaiting: () => { setResponsesSummary(true); setResponsesFor(f); },
     selecting,
+    selectable: canArchive(f),
+    onArchive: canManage(f) && (f.archived ? !connections.get(f.id)?.protect : canArchive(f)) ? () => void changeFormsArchive([f.id], !f.archived) : undefined,
+    onDelete: accountRole === "admin" && f.archived && f.kind === "native" && !f.is_template &&
+      canArchive(f) && !stats.get(f.id)?.responses ? () => void removeArchivedForm(f) : undefined,
     selected: formSelection.isSelected(f.id),
     onSelect: (checked: boolean) => formSelection.setOne(f.id, checked),
     onEdit: () => { setEditTab(f.kind === "native" ? "questions" : "settings"); setEditing(f); },
@@ -254,58 +291,41 @@ export function AdminNativeForms({ embedded = false }: { embedded?: boolean } = 
               </button>
             ))}
           </div>
+          {!showArchived && <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="sm" className="h-11 shrink-0"><Plus className="mr-1 h-4 w-4" />Create</Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onClick={() => { setNewStart("blank"); setNewNative(true); }}><FileEdit className="mr-2 h-4 w-4" />Blank form</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setGallery(true)}><LayoutTemplate className="mr-2 h-4 w-4" />From template</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => { setNewStart("ai"); setNewNative(true); }}><PenLine className="mr-2 h-4 w-4" />Describe it</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void createExternalForm()}><ExternalLink className="mr-2 h-4 w-4" />External form</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="icon" className="h-11 w-11 shrink-0" aria-label="More">
+              <Button variant="outline" size="icon" className="h-11 w-11 shrink-0" aria-label="Library actions">
                 <MoreHorizontal className="h-5 w-5" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => void handleCreate("external")}>
-                <ExternalLink className="mr-2 h-4 w-4" /> Link an external form
+              <DropdownMenuItem onClick={() => { setShowArchived(!showArchived); setConnectionFilter("all"); setSelecting(false); formSelection.clear(); }}>
+                <Archive className="mr-2 h-4 w-4" />{showArchived ? "Active library" : "Archive"}
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => { setSelecting(true); }} disabled={!forms.length}>
-                <CheckSquare className="mr-2 h-4 w-4" /> Select forms
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={handleSyncFillout} disabled={syncing}>
+              {!showArchived && <DropdownMenuItem onClick={() => setSelecting(true)} disabled={!liveForms.some(canArchive)}>
+                <CheckSquare className="mr-2 h-4 w-4" />Select forms to archive
+              </DropdownMenuItem>}
+              {accountRole === "admin" && <DropdownMenuItem onClick={handleSyncFillout} disabled={syncing}>
                 <ExternalLink className="mr-2 h-4 w-4" /> {syncing ? "Syncing from Fillout…" : "Sync from Fillout"}
-              </DropdownMenuItem>
+              </DropdownMenuItem>}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
 
-        {/* Start a form in one tap: blank, from a template, or described in a sentence. */}
-        {!search.trim() && !selecting && (
-          <div className="grid grid-cols-3 gap-2" data-form-quick-create>
-            {([
-              ["blank", "Blank form", Plus, () => { setNewStart("blank"); setNewNative(true); }],
-              ["templates", "Templates", LayoutTemplate, () => setGallery(true)],
-              ["ai", "Describe it", PenLine, () => { setNewStart("ai"); setNewNative(true); }],
-            ] as const).map(([k, label, Icon, go]) => (
-              <button
-                key={k}
-                type="button"
-                onClick={go}
-                className={cn(
-                  "flex min-h-[60px] items-center justify-center gap-2 rounded-xl border px-2 text-[14px] font-semibold sm:justify-start sm:px-4",
-                  k === "blank" ? "border-transparent bg-primary text-primary-foreground" : "border-border bg-card hover:bg-muted/50",
-                )}
-                data-quick-create={k}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span className="truncate">{label}</span>
-              </button>
-            ))}
-          </div>
-        )}
-
-        {(forms.length > 0 || accountRole === "admin") && !search.trim() && (
+        {!showArchived && forms.length > 0 && !search.trim() && (
           <div className="-mx-4 flex items-center gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] md:mx-0 md:flex-wrap md:px-0" data-form-library-filters>
             {[
               { key: "all", label: "All" },
-              // only while something's waiting on the coach (unreviewed, last 30 days)
-              ...(toReviewForms || filter === "review" ? [{ key: "review", label: `To review · ${toReviewForms}` }] : []),
-              { key: "waiting", label: "Awaiting responses" },
               { key: "favorites", label: `Favorites${favorites.size ? ` · ${favorites.size}` : ""}` },
               { key: "recent", label: "Recent" },
               { key: "drafts", label: "Drafts" },
@@ -330,7 +350,7 @@ export function AdminNativeForms({ embedded = false }: { embedded?: boolean } = 
                 <SelectItem value="standalone">Standalone</SelectItem>
                 <SelectItem value="inactive">Inactive connections</SelectItem>
                 <SelectItem value="unverified">Unverified connections</SelectItem>
-                {[...new Set([...connectedSystems, ...((agreementQuery.data?.length || accountRole === "coach") ? ["Agreements"] : [])])].map(system =>
+                {connectedSystems.map(system =>
                   <SelectItem key={system} value={`system:${system}`}>{system}</SelectItem>)}
               </SelectContent>
             </Select>
@@ -341,7 +361,7 @@ export function AdminNativeForms({ embedded = false }: { embedded?: boolean } = 
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="none">Any category</SelectItem>
-                {Array.from(new Set([...categories, ...((accountRole === "admin" || accountRole === "coach") ? ["Agreements"] : [])])).map((c) => (
+                {categories.map((c) => (
                   <SelectItem key={c} value={`cat:${c}`}>{c}</SelectItem>
                 ))}
                 <SelectItem value="manual">Sent by hand</SelectItem>
@@ -362,8 +382,9 @@ export function AdminNativeForms({ embedded = false }: { embedded?: boolean } = 
               {formSelection.count > 0 ? `${formSelection.count} selected` : "Select all"}
             </label>
             <div className="ml-auto flex gap-2">
-              <Button variant="destructive" size="sm" className="h-10" onClick={deleteSelectedForms} disabled={formSelection.count === 0}>
-                <Trash2 className="mr-1 h-4 w-4" /> Delete
+              <Button size="sm" className="h-10" disabled={archiving || formSelection.count === 0}
+                onClick={() => void changeFormsArchive(formSelection.selectedIds, true)}>
+                <Archive className="mr-1 h-4 w-4" /> {archiving ? "Archiving…" : "Archive"}
               </Button>
               <Button variant="outline" size="sm" className="h-10" onClick={() => { formSelection.clear(); setSelecting(false); }}>
                 Done
@@ -371,69 +392,38 @@ export function AdminNativeForms({ embedded = false }: { embedded?: boolean } = 
             </div>
           </div>
         )}
-        {forms.length === 0 && !agreementGroups.length && !coreAgreements.length && !historicalAgreements.length && !coachAgreementGroups.length && (
-          <div className="rounded-xl border border-dashed border-border p-8 text-center text-[15px] text-muted-foreground">
-            No forms yet. Make one built in the app, or link one from Fillout, Typeform or Google Forms.
-          </div>
-        )}
-        {forms.length > 0 && liveForms.length === 0 && agreementGroups.length === 0 && coreAgreements.length === 0 && historicalAgreements.length === 0 && coachAgreementGroups.length === 0 && (
-          <p className="py-6 text-center text-[15px] text-muted-foreground">{search ? "No form matches that." : filter === "favorites" ? "Star a form to keep it here." : filter === "review" ? "Nothing waiting on you." : "Nothing here yet."}</p>
-        )}
-        <div className="space-y-3" data-form-library-list>
-          {(coreForms.length > 0 || (!selecting && coreAgreements.length > 0)) && <section>
-            <h2 className="mb-1 px-1 text-xs font-semibold text-muted-foreground">Core account forms</h2>
-            <FormGroup grid={view === "grid" && !selecting} forms={coreForms.map(f => <FormRow key={f.id} {...rowProps(f)} />)}>
-              {!selecting && coreAgreements.map(group => <AgreementFormRow key={group.id} group={group} requirements={requirements.filter(r=>r.key==="legal:"+group.id)} />)}
-            </FormGroup>
-          </section>}
-          {(serviceForms.length > 0 || (!selecting && agreementGroups.length > 0)) && <section>
-            <h2 className="mb-1 px-1 text-xs font-semibold text-muted-foreground">Service forms & agreements</h2>
-            <FormGroup grid={view === "grid" && !selecting} forms={serviceForms.map(f => <FormRow key={f.id} {...rowProps(f)} />)}>
-              {!selecting && agreementGroups.map(group => <AgreementFormRow key={group.id} group={group} requirements={requirements.filter(r=>r.key==="legal:"+group.id)} />)}
-            </FormGroup>
-          </section>}
-          {!selecting && coachAgreementGroups.length > 0 && <section>
-            <h2 className="mb-1 px-1 text-xs font-semibold text-muted-foreground">Agreements · assigned accounts</h2>
-            <ul className="divide-y divide-border rounded-xl border border-border bg-card">
-              {coachAgreementGroups.map(([key,items])=><li key={key} className="flex items-center justify-between gap-2 px-3 py-2">
-                <div className="min-w-0"><p className="text-sm font-medium">{items[0].title}</p><p className="text-xs text-muted-foreground">{items.filter(r=>r.complete).length} completed · {items.length} applicable</p></div>
-                <RequirementCount title={items[0].title} requirements={items}/>
-              </li>)}
-            </ul>
-          </section>}
-          {otherForms.length > 0 && <section>
-            <h2 className="mb-1 px-1 text-xs font-semibold text-muted-foreground">Other forms</h2>
-            <FormGroup grid={view === "grid" && !selecting} forms={otherForms.map(f => <FormRow key={f.id} {...rowProps(f)} />)} />
-          </section>}
-        </div>
-        {accountRole === "admin" && (filter === "all" || filter === "cat:Agreements") && agreementQuery.isError && <div role="alert" className="rounded-xl border border-border p-3 text-sm">Agreement records could not be loaded. <Button variant="outline" size="sm" onClick={() => agreementQuery.refetch()}>Retry</Button></div>}
-        {requirementsQuery.isError && <button type="button" className="text-xs text-muted-foreground underline" onClick={()=>void requirementsQuery.refetch()}>Could not check account requirements · Retry</button>}
-        {accountRole === "admin" && agreementQuery.isLoading && <p className="text-sm text-muted-foreground">Loading agreement records…</p>}
-        {(archivedForms.length > 0 || historicalAgreements.length > 0) && (
-          <div className="pt-1">
-            <button
-              type="button"
-              onClick={() => setShowArchived((v) => !v)}
-              className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-lg px-1 text-left text-[14px] font-medium text-muted-foreground hover:text-foreground"
-              aria-expanded={showArchived}
-            >
-              <span>Archived & historical · {archivedForms.length + historicalAgreements.length}</span>
-              <span className="flex items-center gap-1 text-[13px] font-normal">
-                {showArchived ? "Hide" : "Show"}
-                <ChevronDown className={`h-4 w-4 transition-transform ${showArchived ? "rotate-180" : ""}`} />
-              </span>
-            </button>
-            {(showArchived || !!search.trim()) && (
-              <>
-                <p className="px-1 pb-2 text-[13px] text-muted-foreground">Forms nobody's used in {FORM_UNUSED_DAYS / 30} months archive themselves. Their responses stay.</p>
-                <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-                  {archivedForms.filter(f => matchesSearch(f as unknown as LibraryForm, search)).map((f) => <FormRow key={f.id} {...rowProps(f)} layout="row" />)}
-                  {!selecting && historicalAgreements.map(group => <AgreementFormRow key={group.id} group={group} />)}
-                </ul>
-              </>
+        {formsQuery.isPending && <p className="py-4 text-sm text-muted-foreground">Loading forms…</p>}
+        {formsQuery.isError && <button type="button" className="text-sm underline" onClick={() => void formsQuery.refetch()}>Could not load forms. Retry</button>}
+        {initialFormId && formsQuery.isSuccess && !focusedForm && <p role="status" className="text-sm text-muted-foreground">This form is unavailable in your library.</p>}
+        {showArchived ? (
+          <section className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold">Archived forms</h2>
+              <Button size="sm" variant="ghost" onClick={() => { setSearch(""); setShowArchived(false); }}>Back to library</Button>
+            </div>
+            <p className="text-sm text-muted-foreground">Responses stay available. Restoring brings the form back as a draft.</p>
+            {archiveResults.length > 0
+              ? <FormGroup grid={false} forms={archiveResults.map(form => <FormRow key={form.id} {...rowProps(form)} layout="row" />)} />
+              : <p className="py-4 text-sm text-muted-foreground">No archived forms match.</p>}
+          </section>
+        ) : (
+          <div className="space-y-3" data-form-library-list>
+            {[
+              { title: "Core account forms", matches: coreForms },
+              { title: "Service forms", matches: serviceForms },
+              { title: "Other forms", matches: otherForms },
+            ].filter(section => section.matches.length > 0).map(section => (
+              <section key={section.title}>
+                <h2 className="mb-1 px-1 text-xs font-semibold text-muted-foreground">{section.title}</h2>
+                <FormGroup grid={view === "grid" && !selecting} forms={section.matches.map(form => <FormRow key={form.id} {...rowProps(form)} />)} />
+              </section>
+            ))}
+            {formsQuery.isSuccess && liveForms.length === 0 && (
+              <p className="py-6 text-center text-sm text-muted-foreground">{search ? "No forms match that search." : filter === "favorites" ? "Star a form to keep it here." : "No forms in this view."}</p>
             )}
           </div>
         )}
+        {requirementsQuery.isError && <button type="button" className="text-xs text-muted-foreground underline" onClick={() => void requirementsQuery.refetch()}>Could not check account requirements. Retry</button>}
       </div>
 
       {responsesFor && (
@@ -444,7 +434,6 @@ export function AdminNativeForms({ embedded = false }: { embedded?: boolean } = 
         <FormEditorDialog form={editing} open onClose={() => setEditing(null)} initialTab={editTab} />
       )}
 
-      <NewFormDialog open={!!creating} onPick={handleCreate} onClose={() => setCreating(null)} />
       {gallery && (
         <TemplateGallery
           open
@@ -476,45 +465,10 @@ export function AdminNativeForms({ embedded = false }: { embedded?: boolean } = 
   );
 }
 
-/** A section's forms: cards in the grid view (agreements stay rows under them), rows in the list. */
-function FormGroup({ grid, forms, children }: { grid: boolean; forms: ReactNode[]; children?: ReactNode }) {
-  const rows = Array.isArray(children) ? children.filter(Boolean) : children ? [children] : [];
-  if (!grid) {
-    return (
-      <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-        {forms}
-        {children}
-      </ul>
-    );
-  }
-  return (
-    <div className="space-y-2">
-      {forms.length > 0 && <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" data-form-grid>{forms}</ul>}
-      {rows.length > 0 && <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">{children}</ul>}
-    </div>
-  );
-}
-
-function NewFormDialog({ open, onPick, onClose }: { open: boolean; onPick: (k: NfKind) => void; onClose: () => void }) {
-  return (
-    <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="max-w-md">
-        <DialogHeader><DialogTitle>Create a form</DialogTitle></DialogHeader>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <button onClick={() => onPick("native")} className="rounded-lg border border-border bg-card p-4 text-left hover:border-primary hover:bg-secondary/30">
-            <FileEdit className="mb-2 h-5 w-5 text-primary" />
-            <div className="font-bold">Native Form</div>
-            <div className="mt-1 text-xs text-muted-foreground">Build questions inside the app. Answers tracked in-app.</div>
-          </button>
-          <button onClick={() => onPick("external")} className="rounded-lg border border-border bg-card p-4 text-left hover:border-primary hover:bg-secondary/30">
-            <ExternalLink className="mb-2 h-5 w-5 text-primary" />
-            <div className="font-bold">External / Embedded</div>
-            <div className="mt-1 text-xs text-muted-foreground">Paste a Fillout, Typeform, Google Forms link. Opens inside the app.</div>
-          </button>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
+function FormGroup({ grid, forms }: { grid: boolean; forms: ReactNode[] }) {
+  return grid
+    ? <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" data-form-grid>{forms}</ul>
+    : <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">{forms}</ul>;
 }
 
 function FormRow({
@@ -528,7 +482,10 @@ function FormRow({
   onResponses,
   onWaiting,
   selecting,
+  selectable,
   selected,
+  onArchive,
+  onDelete,
   onSelect,
   onEdit,
   onSettings,
@@ -548,6 +505,9 @@ function FormRow({
   onResponses: () => void;
   onWaiting: () => void;
   selecting: boolean;
+  selectable: boolean;
+  onArchive?: () => void;
+  onDelete?: () => void;
   selected: boolean;
   onSelect: (checked: boolean) => void;
   onEdit: () => void;
@@ -563,17 +523,18 @@ function FormRow({
   const qc = useQueryClient();
   // Only a preview loads the questions (the list's counts come from the stats).
   const [preview, setPreview] = useState(false);
-  const { data: questions = [] } = useQuery({
+  const previewQuery = useQuery({
     queryKey: ["nf-questions", form.id],
     queryFn: () => listQuestions(form.id),
     enabled: form.kind === "native" && preview,
   });
 
+  const questions = previewQuery.data;
   const systemSetup = form.settings?.system_setup === true;
   const sentCount = stats?.sent ?? 0;
   const hasAudience = form.visibility === "all_active_clients" || sentCount > 0;
   const native = form.kind !== "external";
-  const status = libraryStatus(form, stats);
+  const status = form.archived ? { text: "Archived", tone: "muted" } : libraryStatus(form, stats);
   const unanswered = form.archived || systemSetup ? 0 : (stats?.waiting ?? 0) + (stats?.in_progress ?? 0);
   const toReview = stats?.to_review ?? 0;
   const meta = [
@@ -591,7 +552,7 @@ function FormRow({
 
   const star = selecting ? (
     <span className="grid h-10 w-10 shrink-0 place-items-center">
-      <Checkbox checked={selected} disabled={systemSetup} onCheckedChange={(checked) => onSelect(checked === true)} aria-label={`Select ${form.title}`} />
+      <Checkbox checked={selected} disabled={!selectable} onCheckedChange={(checked) => onSelect(checked === true)} aria-label={`Select ${form.title}`} />
     </span>
   ) : (
     <button
@@ -605,7 +566,8 @@ function FormRow({
     </button>
   );
 
-  const open = systemSetup ? onResponses : selecting ? () => onSelect(!selected) : onEdit;
+  const open = selecting ? () => { if (selectable) onSelect(!selected); } :
+    form.archived || systemSetup ? native && form.archived ? () => setPreview(true) : onResponses : onEdit;
 
   const responsesButton = native && !selecting && !systemSetup ? (
     <Button variant="ghost" size="sm" className="h-10 shrink-0 px-2" onClick={unanswered ? onWaiting : onResponses} aria-label={unanswered ? `Awaiting ${unanswered} responses to ${form.title}` : `Responses to ${form.title}`} data-form-responses-open>
@@ -621,10 +583,13 @@ function FormRow({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem onClick={onEdit}><FileEdit className="mr-2 h-4 w-4" /> Edit</DropdownMenuItem>
-        <DropdownMenuItem onClick={onSend}><Send className="mr-2 h-4 w-4" /> Share with clients</DropdownMenuItem>
+        {!form.archived && <DropdownMenuItem onClick={onEdit}><FileEdit className="mr-2 h-4 w-4" /> Edit</DropdownMenuItem>}
+        {!form.archived && <DropdownMenuItem onClick={onSend}><Send className="mr-2 h-4 w-4" /> Share with clients</DropdownMenuItem>}
         {native && <DropdownMenuItem onClick={() => setPreview(true)}><Eye className="mr-2 h-4 w-4" /> Preview</DropdownMenuItem>}
-        <DropdownMenuItem onClick={onSettings}><Settings2 className="mr-2 h-4 w-4" /> Settings</DropdownMenuItem>
+        {!form.archived && <DropdownMenuItem onClick={onSettings}><Settings2 className="mr-2 h-4 w-4" /> Settings</DropdownMenuItem>}
+        {form.archived && !native && form.external_url && <DropdownMenuItem asChild>
+          <a href={form.external_url} target="_blank" rel="noreferrer"><ExternalLink className="mr-2 h-4 w-4" />Open provider link</a>
+        </DropdownMenuItem>}
         {!form.archived && !form.active && hasAudience && (
           <DropdownMenuItem
             onClick={async () => {
@@ -636,7 +601,7 @@ function FormRow({
             <Check className="mr-2 h-4 w-4" /> Switch it on
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem
+        {!form.archived && <DropdownMenuItem
           onClick={async () => {
             try {
               await duplicateForm(form.id);
@@ -648,8 +613,8 @@ function FormRow({
           }}
         >
           <Copy className="mr-2 h-4 w-4" /> Duplicate
-        </DropdownMenuItem>
-        {native && canTemplate && !systemSetup && (
+        </DropdownMenuItem>}
+        {!form.archived && native && canTemplate && !systemSetup && (
           <DropdownMenuItem
             onClick={async () => {
               try {
@@ -666,17 +631,13 @@ function FormRow({
             <LayoutTemplate className="mr-2 h-4 w-4" /> {form.is_template ? "Remove from templates" : "Save as template"}
           </DropdownMenuItem>
         )}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          disabled={!form.archived && connection.protect}
-          onClick={async () => {
-            await archiveForm(form.id, !form.archived);
-            refresh();
-            toast.success(form.archived ? "Back in your forms" : "Archived. Its responses stay.");
-          }}
-        >
-          <Archive className="mr-2 h-4 w-4" /> {form.archived ? "Unarchive" : "Archive"}
-        </DropdownMenuItem>
+        {(onArchive || onDelete) && <DropdownMenuSeparator />}
+        {onArchive && <DropdownMenuItem onClick={onArchive}>
+          <Archive className="mr-2 h-4 w-4" />{form.archived ? "Restore as draft" : "Archive"}
+        </DropdownMenuItem>}
+        {onDelete && <DropdownMenuItem className="text-destructive" onClick={onDelete}>
+          <Trash2 className="mr-2 h-4 w-4" />Delete permanently
+        </DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
   ) : null;
@@ -690,7 +651,12 @@ function FormRow({
   );
 
   const previewDialog = preview && native ? (
-    <NativeFormPreviewDialog open={preview} onClose={() => setPreview(false)} form={form} questions={questions} />
+    questions ? <NativeFormPreviewDialog open onClose={() => setPreview(false)} form={form} questions={questions} />
+      : <Dialog open onOpenChange={setPreview}><DialogContent>
+        <DialogHeader><DialogTitle>{form.title}</DialogTitle></DialogHeader>
+        <p className="text-sm text-muted-foreground">{previewQuery.isError ? "Could not load the preview." : "Loading preview…"}</p>
+        {previewQuery.isError && <Button variant="outline" onClick={() => void previewQuery.refetch()}>Retry</Button>}
+      </DialogContent></Dialog>
   ) : null;
 
   if (layout === "card") {
@@ -826,7 +792,6 @@ export function FormEditorDialog({ form, open, onClose, initialTab = "settings" 
       recurrence: local.recurrence,
       recurrence_day: local.recurrence_day,
       active: local.active,
-      archived: local.archived,
       kind: local.kind,
       external_url: local.external_url,
       button_label: local.button_label,
@@ -897,6 +862,15 @@ export function FormEditorDialog({ form, open, onClose, initialTab = "settings" 
         </header>
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] pt-4">
 
+          {integration.connections.some(connection => connection.location) && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-muted px-3 py-2 text-sm">
+              <FormConnectionIndicator info={integration} />
+              {integration.connections.some(connection => connection.label === "Check-in schedules") && <>
+                <Link className="font-medium text-primary hover:underline" to="/admin/forms" search={{ tab: "schedules" }} onClick={onClose}>Schedule</Link>
+                <Link className="font-medium text-primary hover:underline" to="/admin/forms" search={{ tab: "automations" }} onClick={onClose}>Automated actions</Link>
+              </>}
+            </div>
+          )}
           {!canEdit && (
             <p className="rounded-lg bg-muted px-3 py-2 text-[13px]" data-form-read-only>
               {form.is_template ? "This is a team template." : "This is a team form."} You can send it, preview it and see its answers. To change it, make a copy from your library: the copy is yours.
