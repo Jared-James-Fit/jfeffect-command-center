@@ -321,9 +321,8 @@ export function nearbyLeagueRows<T extends StandingRow>(rows: T[]) {
   };
 }
 
-export type RecapPreferences = { auto: boolean; muted: boolean; still: boolean };
+export type RecapPreferences = { muted: boolean; still: boolean };
 export const DEFAULT_RECAP_PREFERENCES: RecapPreferences = {
-  auto: true,
   muted: false,
   still: false,
 };
@@ -332,7 +331,7 @@ const preferenceKey = (viewer: string) => `jf:workout-story:${viewer}`;
 export function readFinishStoryPreferences(viewer: string): RecapPreferences {
   try {
     const saved = JSON.parse(localStorage.getItem(preferenceKey(viewer)) ?? "{}");
-    return { auto: saved.auto !== false, muted: saved.muted === true, still: saved.still === true };
+    return { muted: saved.muted === true, still: saved.still === true };
   } catch {
     return DEFAULT_RECAP_PREFERENCES;
   }

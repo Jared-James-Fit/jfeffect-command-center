@@ -185,9 +185,9 @@ describe("workout story selection", () => {
       getItem: (key: string) => items.get(key),
       setItem: (key: string, value: string) => items.set(key, value),
     });
-    saveFinishStoryPreferences("a", { auto: false, muted: true, still: true });
-    expect(readFinishStoryPreferences("a")).toEqual({ auto: false, muted: true, still: true });
-    expect(readFinishStoryPreferences("b")).toEqual({ auto: true, muted: false, still: false });
+    saveFinishStoryPreferences("a", { muted: true, still: true });
+    expect(readFinishStoryPreferences("a")).toEqual({ muted: true, still: true });
+    expect(readFinishStoryPreferences("b")).toEqual({ muted: false, still: false });
   });
 });
 

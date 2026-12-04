@@ -1,8 +1,7 @@
 import { appSoundsEnabled, wakeAppAudio } from "@/lib/app-sounds";
-import { NewAchievementReveal } from "@/components/portal/new-achievement-reveal";
-import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { importWithRetry } from "@/lib/chunk-import";
-import type { WorkoutFinishStory as FinishStory } from "@/components/workout-day/workout-finish-story";
+import { flagUpdateAvailable } from "@/lib/pwa/register-sw";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -42,6 +41,19 @@ import { feedback } from "@/lib/feedback";
 // The share studio (camera, cards, upload) is only fetched the first time
 // someone taps Share workout, so the recap itself stays light.
 const WorkoutShareStudio = lazyWithRetry(() => import("@/components/community/workout-share-studio").then((m) => ({ default: m.WorkoutShareStudio })));
+
+type FinishStory = typeof import("@/components/workout-day/workout-finish-story").WorkoutFinishStory;
+let loadedStory: FinishStory | null = null;
+let loadingStory: Promise<FinishStory> | null = null;
+
+export function preloadWorkoutFinishStory() {
+  return loadingStory ??= importWithRetry(() => import("@/components/workout-day/workout-finish-story"), flagUpdateAvailable)
+    .then(({ WorkoutFinishStory }) => loadedStory = WorkoutFinishStory)
+    .catch((error) => {
+      loadingStory = null;
+      throw error;
+    });
+}
 
 type RecapRecord = StoryRecord & { moment: WorkoutRecordMoment };
 
@@ -114,15 +126,16 @@ type Props = {
 export function WorkoutSubmissionSummary({ open: recapOpen, onOpenChange, summary, workoutTitle, durationMin, workoutDate, sessionRating, sessionRpe, pain, prs, records, points, athleteName, displayUnit = "lb", setUnit, cardio, onLogCardio, completionId, dayId, onClose, onEdit, celebrate = false, storyViewer, storyOpen = false, onStoryChange, leagueBefore, strengthBefore, recapClientId, freshRecap, recovery, discovery, offline, onAskCleo }: Props) {
   const open = recapOpen && !storyOpen;
   const showingStory = recapOpen && storyOpen && !!storyViewer;
-  const [Story, setStory] = useState<ComponentType<React.ComponentProps<typeof FinishStory>> | null>(null);
+  const [Story, setStory] = useState<FinishStory | null>(() => loadedStory);
+  const [storyLoadFailed, setStoryLoadFailed] = useState(false);
   useEffect(() => {
-    if (!showingStory || Story) return;
+    if (!showingStory || Story || storyLoadFailed) return;
     let current = true;
-    void importWithRetry(() => import("@/components/workout-day/workout-finish-story"))
-      .then(({ WorkoutFinishStory }) => { if (current) setStory(() => WorkoutFinishStory); })
-      .catch(() => { if (current) onStoryChange?.(false); });
+    void preloadWorkoutFinishStory()
+      .then((loaded) => { if (current) setStory(() => loaded); })
+      .catch(() => { if (current) setStoryLoadFailed(true); });
     return () => { current = false; };
-  }, [showingStory, Story, onStoryChange]);
+  }, [showingStory, Story, storyLoadFailed]);
   // Client workouts use the scope-aware server records; the legacy session PR
   // list only remains for surfaces without them (memberships).
   const usesRecords = records !== undefined;
@@ -423,7 +436,6 @@ export function WorkoutSubmissionSummary({ open: recapOpen, onOpenChange, summar
         if (completionId) {
           openStudio("", true);
         } else {
-          onStoryChange?.(false);
           void shareWorkout();
         }
       }}
@@ -431,10 +443,10 @@ export function WorkoutSubmissionSummary({ open: recapOpen, onOpenChange, summar
       onLogCardio={onLogCardio}
       onAskCleo={onAskCleo}
     />}
-    {showingStory && !Story && <Dialog open onOpenChange={(v) => { if (!v) close(); }}>
+    {showingStory && !Story && storyLoadFailed && <Dialog open onOpenChange={(v) => { if (!v) close(); }}>
       <DialogContent className="max-w-sm rounded-2xl">
-        <DialogHeader><DialogTitle>Workout complete</DialogTitle></DialogHeader>
-        <Button type="button" onClick={() => onStoryChange?.(false)}>Workout details</Button>
+        <DialogHeader><DialogTitle>Couldn’t load the workout recap</DialogTitle></DialogHeader>
+        <Button type="button" onClick={() => setStoryLoadFailed(false)}>Try again</Button>
         <Button type="button" variant="ghost" onClick={close}>Exit recap</Button>
       </DialogContent>
     </Dialog>}
@@ -554,7 +566,6 @@ export function WorkoutSubmissionSummary({ open: recapOpen, onOpenChange, summar
               </section>
             )}
 
-            <NewAchievementReveal open={open} />
 
             {/* how it went against the plan, only when it strayed (the line above says when it didn't) */}
             {summary.plan && summary.plan.setsPlanned > 0 ? (

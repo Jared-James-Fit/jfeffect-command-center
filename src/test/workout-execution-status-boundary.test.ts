@@ -29,7 +29,7 @@ describe("workout execution status boundary", () => {
     // finish, so it takes how it was finished (manual by default) and whether to
     // open the review after
     expect(executionViewSource).toMatch(
-      /async function handleFinishWorkout\(\s*completionMethod: "manual" \| "automatic" = "manual",\s*openReviewAfterFinish = true,\s*\): Promise<boolean> \{/,
+      /async function handleFinishWorkout\(\s*completionMethod: "manual" \| "automatic" = "manual",\s*showRecap = true,\s*\): Promise<boolean> \{/,
     );
     expect(executionViewSource).toContain("await completeWorkoutSrv({");
     expect(executionViewSource).toContain("await handleFinishWorkout();");

@@ -238,7 +238,8 @@ describe("sharing stays optional", () => {
   });
 
   it("is not offered to memberships or to a coach in View-as-client", () => {
-    expect(dayView).toContain("isClientWorkout && !isImpersonating && completion?.completed_at");
+    expect(dayView).toContain("completionId={isClientWorkout && !isImpersonating");
+    expect(dayView).toContain("(completion?.completed_at ? completion.id : null)");
   });
 
   it("keeps community posting and external sharing independent", () => {
