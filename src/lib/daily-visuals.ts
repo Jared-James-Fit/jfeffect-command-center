@@ -430,7 +430,15 @@ export const relevanceOf = (o: { pillar?: string | null; topic?: string | null }
  * marks which days are in this look (concept.look); `anime_v1` was the
  * look before it, `photo_v1` the one before that.
  */
-export const FILM_LOOK_VERSION = "athletic_v3";
+export const FILM_LOOK_VERSION = "anime_v3";
+
+/** The treatments Athlete Insights may be drawn in (Dec 4 2026: anime only; the photo and drawn-diagram looks are retired). */
+export const HOUSE_RENDERINGS: DailyRendering[] = ["anime", "soft_anime", "manga_colour"];
+
+/** A stored concept's treatment as it's drawn now: anything outside the anime house style (an old photo, technical or graphic concept) becomes anime key art. */
+export function houseRendering(r: string | null | undefined): DailyRendering {
+  return (HOUSE_RENDERINGS as string[]).includes(r ?? "") ? (r as DailyRendering) : "anime";
+}
 
 /**
  * Nov 25 2026 (athletic_v3): JF Effect's visual identity is premium athletic,
@@ -441,9 +449,7 @@ export const FILM_LOOK_VERSION = "athletic_v3";
  * never an anime feed.
  */
 export const FILM_LOOK =
-  "JF Effect's visual identity: premium athletic imagery in the spirit of the best training brands, serious about strength and made for adults. Clean, bright and uncluttered, a restrained palette of black, off-white, graphite and steel grey with true colour on people and plates, and one small touch of JF Effect red somewhere in the frame. The frame is bright and evenly exposed: natural daylight or clean, even indoor light, a neutral white balance (whites read white, steel reads grey, skin reads as skin), shadows that keep their detail, no colour grade over it. People are adults (20s to 60s) with realistic adult proportions and their own faces, never childlike, from any angle. Made for a phone screen: one clear subject that reads at a glance, strong separation between the subject and the background, generous clean space, nothing important near the edges.";
-
-/** The house look in four treatments, one shared identity (clean line art, bright true colour, no words, a JF red accent). */
+  "JF Effect's house style: a cinematic 2D sports anime frame, like a still from a beautifully animated powerlifting series. Crisp, clean line art, clean cel shading with soft shading, always drawn and never photorealistic. Bright, neutral daylight or clean even gym light, a neutral white balance, open shadows, no colour grade. One small touch of JF Effect red somewhere in the frame. People are adults (20s to 60s) with natural adult lifter proportions and their own faces, never childlike; equipment and technique drawn accurately (one straight bar, the same calibrated plates on both sides with collars, the lift's real grip, stance and bar position). Made for a phone screen: one clear subject that reads at a glance, an uncluttered background, generous clean space.";
 export const DAILY_RENDERINGS: Record<DailyRendering, { name: string; look: string; use: string }> = {
   photo: {
     name: "Athletic photography",
@@ -595,9 +601,8 @@ export const FILM_AVOID =
   "Avoid: an orange, amber, golden, sepia or yellow colour cast over the frame; dark or moody lighting, large black areas, heavy shadows, a spotlight in darkness, hanging lamps over a dim room, bloom, haze, smoke or a dramatic cinematic grade; photorealism or anything that reads as a photograph; 3D render, CGI, Pixar-like or video-game looks; a generic AI-art sheen (over-smoothed skin, everything glowing, random particles, melted details); exaggerated muscles, oversized arms or shoulders, visible vein maps, bodybuilder size on an everyday lifter, or every person in a black t-shirt; a woman drawn with a man's frame or a bodybuilder's upper body (broad or bulky shoulders, big traps, defined delts, biceps or back, visible abs) or a hard, masculine face; muscle mapped out muscle by muscle; chibi, cutesy, moe, kids' cartoon or western-cartoon proportions, giant eyes or exaggerated comedic faces; anyone who looks under 20, school uniforms, fanservice or sexualized poses; a muddy brown or grey palette or washed-out colour; a busy frame where the subject gets lost at phone size; a motivational-poster composition or a character posing for the viewer; lifestyle scenes with no training in them (beaches, brunch, parties, a stroll in the park); equipment where it couldn't be (a rack or barbell in a kitchen or a living room that isn't set up for training); stock-photo staging; brand names, logos, readable text, subtitles, speech bubbles or watermarks.";
 
 /** The avoid list for a treatment: a photograph must not look drawn or rendered, everything else must not look like a photograph. */
-export function filmAvoid(rendering: string | null | undefined): string {
-  if (rendering !== "photo") return FILM_AVOID;
-  return FILM_AVOID.replace("photorealism or anything that reads as a photograph; ", "a cartoon, illustration, painting or anything that reads as drawn; glossy stock-fitness gloss, oiled skin, posed models or a showroom gym; ");
+export function filmAvoid(_rendering?: string | null): string {
+  return FILM_AVOID;
 }
 
 export const DAILY_STYLES: Record<DailyStyle, { name: string; look: string }> = {
@@ -958,7 +963,9 @@ export function pickChoices(
   const usedRenderings = new Set(lastPictures(o.recent, o.day, 3).map((r) => r.rendering).filter(Boolean) as string[]);
   const ANIME = new Set<string>(["anime", "soft_anime", "manga_colour"]);
   const lastWasAnime = lastPictures(o.recent, o.day, 1).some((r) => !r.rendering || ANIME.has(r.rendering));
-  const renderings = DAILY_RENDERING_KEYS.filter((k) => k === "photo" || k === "technical" || (!usedRenderings.has(k) && !(ANIME.has(k) && lastWasAnime)));
+  // Dec 4 2026: anime is the medium every day; only the anime treatment varies (key art always, a softer or manga take when not in the last three)
+  void ANIME; void lastWasAnime;
+  const renderings = HOUSE_RENDERINGS.filter((k) => k === "anime" || !usedRenderings.has(k));
   return {
     pillar,
     topics,
@@ -1154,7 +1161,7 @@ WORK IT OUT IN THIS ORDER
 5. Three different captions, three takes on the point, each labelled with its form, and different in how they're written too (one a quick one-paragraph thought, another a few short lines; their length and capitals vary, and at least one is typed the casual way of his first example: lowercase starts, a run-on, nothing tidied). Pick the one that sounds most like him and is most useful first, not the most dramatic or the most polished.
 
 THE PICTURE
-- JF Effect's visual identity: premium athletic imagery, clean, bright and uncluttered, black, off-white, graphite and one touch of red (the identity is fixed; you choose the treatment, the direction, the shot, the light, the palette, the place and who's in it). Athletic photography for most posts, a technical illustration when the post explains a position or a path, an illustrated or anime treatment only now and then. It teaches the post's point: an athlete who only saw the picture should be able to guess what the post is about.
+- JF Effect's house style: cinematic 2D sports anime, clean cel shading, crisp line art, bright neutral daylight and one touch of red (the identity is fixed; you choose the treatment, the direction, the shot, the light, the palette, the place and who's in it). Every picture is a cinematic 2D sports anime frame (never a photograph): anime key art most days, a softer slice-of-life anime or manga colour now and then; vary the composition, never the medium. It teaches the post's point: an athlete who only saw the picture should be able to guess what the post is about.
 - Bright and clear, made for a phone: daylight or clean, even indoor light, a neutral white balance, open shadows, true colour. Never dark, moody, orange, amber or golden, never a dim gym under hanging lamps, never a spotlight in darkness. One clear subject that reads at a glance.
 - Start from the angle's own picture brief (given with each angle) and make it specific to the point. For example: fatigue management, an athlete resting between heavy squat sets; deadlift technique, a clean side-on view of the setup; small jumps, a pair of hands sliding small plates on; eating to train, the meal containers by the gym bag. Don't reach for the same props every time: a training log or a phone only when the post is about logging or video.
 - Real places to train, drawn accurately and not always the same kind: a bright club, a commercial gym, a garage, a university room, a performance gym, a community gym, a home setup, an open-air yard, a recovery corner, the meet. Equipment drawn accurately: power racks, monolifts, competition benches, deadlift platforms, calibrated plates (red 25, blue 20, yellow 15, green 10) or bumper plates, belts, knee sleeves, lifting shoes. Equipment and technique correct: one straight barbell, the same plates on both sides with collars, the grip, stance and bar position that lift really uses.
@@ -1276,7 +1283,7 @@ export function conceptPrompt(o: {
     `WHO'S IN IT, as "cast" (pick who the post is about, the first ones not in the last two pictures; "no_people" or "hands" whenever the read says people aren't needed): ${(o.choices.casts ?? DAILY_CAST_KEYS).map((k) => `${k} = ${DAILY_CASTS[k].look}`).join("; ")}`,
     o.lead ? `THE PERSON THE POST IS ABOUT IS A ${o.lead.toUpperCase()}: write them as one in "visual".` : null,
     womenLine(o.choices.casts ?? DAILY_CAST_KEYS, o.day),
-    `TREATMENT, as "rendering" (athletic photography for most posts, technical illustration for a breakdown; another only when the read calls for it): ${(o.choices.renderings ?? DAILY_RENDERING_KEYS).map((k) => `${k} = ${DAILY_RENDERINGS[k].name}, for ${DAILY_RENDERINGS[k].use}`).join("; ")}`,
+    `TREATMENT, as "rendering" (anime key art for most posts; a softer anime or manga colour only when the read calls for it; never a photograph): ${(o.choices.renderings ?? DAILY_RENDERING_KEYS).map((k) => `${k} = ${DAILY_RENDERINGS[k].name}, for ${DAILY_RENDERINGS[k].use}`).join("; ")}`,
     o.art
       ? `DIRECTION, as "art": ${o.art} (${ART_STYLES[o.art].name})`
       : `DIRECTION, as "art" (pick the one that shows the point best): ${DAILY_ART_KEYS.map((k) => `${k} = ${ART_STYLES[k].name}, for ${ART_STYLES[k].use}`).join("; ")}`,
@@ -1385,7 +1392,7 @@ export function parseConcept(
       // any real place goes (a meet angle can go back to the meet), else the first one offered
       setting: isKey(DAILY_SETTING_KEYS, j.setting) ? j.setting : (allowed.settings?.[0] ?? DAILY_SETTING_KEYS[0]),
       art: allowed.art ?? (isKey(DAILY_ART_KEYS, j.art) ? j.art : artForPillar(pillar)),
-      rendering: isKey(DAILY_RENDERING_KEYS, j.rendering) && (!allowed.renderings || allowed.renderings.includes(j.rendering)) ? j.rendering : (allowed.renderings?.[0] ?? "photo"),
+      rendering: isKey(DAILY_RENDERING_KEYS, j.rendering) && (!allowed.renderings || allowed.renderings.includes(j.rendering)) ? j.rendering : (allowed.renderings?.[0] ?? "anime"),
       palette: isKey(DAILY_PALETTE_KEYS, j.palette) ? j.palette : (allowed.palettes?.[0] ?? DAILY_PALETTE_KEYS[0]),
       read: parseRead(j.read),
       cast: castFor(j.cast, parseRead(j.read), allowed.casts ?? DAILY_CAST_KEYS),
@@ -2042,7 +2049,7 @@ export function peopleLine(cast: DailyCast | string | null | undefined, womanBui
   if (cast === "no_people") return "No people in the frame: the objects and the place tell it.";
   const who = cast && cast in DAILY_CASTS ? `Who's in it: ${DAILY_CASTS[cast as DailyCast].look}. ` : "";
   const build = womanBuild && womanBuild in WOMAN_BUILDS ? `A woman in it is ${WOMAN_BUILDS[womanBuild as WomanBuild]}. ` : "";
-  return `${who}${build}People look like real lifters: realistic, natural human proportions that fit who they are, natural arm and shoulder size, no veins mapped across the skin, never exaggerated or bodybuilding-show muscle. ${WOMEN_LOOK} ${MEN_LOOK} ${BODY_RENDER[rendering === "photo" ? "photo" : rendering === "technical" || rendering === "graphic" ? "line" : "anime"]} Adults drawn with correct joints and proportions, five fingers on each hand, their own faces, hair and skin tones, training clothes in real colours that suit the palette (a plain black t-shirt at most once in a frame, never on the main person), natural expressions, caught mid-moment, never posing for the viewer.`;
+  return `${who}${build}People look like real lifters: realistic, natural human proportions that fit who they are, natural arm and shoulder size, no veins mapped across the skin, never exaggerated or bodybuilding-show muscle. ${WOMEN_LOOK} ${MEN_LOOK} ${BODY_RENDER["anime"]} Adults drawn with correct joints and proportions, five fingers on each hand, their own faces, hair and skin tones, training clothes in real colours that suit the palette (a plain black t-shirt at most once in a frame, never on the main person), natural expressions, caught mid-moment, never posing for the viewer.`;
 }
 
 /** The image model's prompt: the house style and its treatment, the direction, the read, the shot, the light, the palette, the place, the moment and who's in it, the words in it (exactly) or none, and what it must never look like. */
@@ -2064,7 +2071,7 @@ export function picturePrompt(
   const light = DAILY_LIGHTS[(c.light && c.light in DAILY_LIGHTS ? c.light : "big_windows") as DailyLight];
   const art = ART_STYLES[(c.art && c.art in ART_STYLES ? c.art : "key_frame") as DailyArt];
   // a concept made before the treatments (Nov 2026) was anime; anything new names its own
-  const rendering = DAILY_RENDERINGS[(c.rendering && c.rendering in DAILY_RENDERINGS ? c.rendering : "anime") as DailyRendering];
+  const rendering = DAILY_RENDERINGS[houseRendering(c.rendering)];
   const palette = c.palette && c.palette in DAILY_PALETTES ? DAILY_PALETTES[c.palette as DailyPalette] : null;
   const place = c.setting && c.setting in DAILY_SETTINGS ? DAILY_SETTINGS[c.setting as DailySetting] : null;
   const mood = c.mood && c.mood in MOOD_LOOK ? MOOD_LOOK[c.mood as DailyMood] : null;
@@ -2106,7 +2113,7 @@ export function picturePrompt(
 /*  The review                                                         */
 /* ------------------------------------------------------------------ */
 
-export const REVIEW_PROMPT = `You review one Athlete Insight for a powerlifting coach's community feed before it goes out: a picture and its caption, made together for one training idea. The feed is for people serious about getting stronger, not a fitness motivation page. Every picture is meant to be in JF Effect's visual identity: premium athletic imagery, clean, bright and uncluttered (most are athletic campaign photography or a precise technical illustration; now and then a flat graphic illustration, anime or manga colour), with bright, even light, a neutral white balance, real people built like who they are, and one clear subject that reads on a phone. Be an honest art director and a powerlifting coach checking the technique. Look closely at the picture.
+export const REVIEW_PROMPT = `You review one Athlete Insight for a powerlifting coach's community feed before it goes out: a picture and its caption, made together for one training idea. The feed is for people serious about getting stronger, not a fitness motivation page. Every picture is meant to be in JF Effect's visual identity: its house style: a cinematic 2D sports anime frame (anime key art, now and then a softer anime or manga colour; never a photograph or photorealistic), with bright, even light, a neutral white balance, real people built like who they are, and one clear subject that reads on a phone. Be an honest art director and a powerlifting coach checking the technique. Look closely at the picture.
 
 Answer with JSON only:
 {
@@ -2169,7 +2176,7 @@ export function reviewPrompt(o: {
 }): string {
   const art = o.concept.art && o.concept.art in ART_STYLES ? ART_STYLES[o.concept.art as DailyArt] : null;
   const pillar = o.concept.pillar && o.concept.pillar in DAILY_PILLARS ? DAILY_PILLARS[o.concept.pillar as DailyPillar] : null;
-  const rendering = DAILY_RENDERINGS[(o.concept.rendering && o.concept.rendering in DAILY_RENDERINGS ? o.concept.rendering : "anime") as DailyRendering];
+  const rendering = DAILY_RENDERINGS[houseRendering(o.concept.rendering)];
   const cast = o.concept.cast && o.concept.cast in DAILY_CASTS ? DAILY_CASTS[o.concept.cast as DailyCast] : null;
   const palette = o.concept.palette && o.concept.palette in DAILY_PALETTES ? DAILY_PALETTES[o.concept.palette as DailyPalette] : null;
   const womanBuild = o.concept.cast !== "no_people" && o.concept.womanBuild && o.concept.womanBuild in WOMAN_BUILDS ? WOMAN_BUILDS[o.concept.womanBuild as WomanBuild] : null;
@@ -2272,7 +2279,7 @@ export const REVIEW_BARS: Review["scores"] = { relatable: 3, original: 3, writin
 const IMAGE_SCORES = new Set<keyof Review["scores"]>(["aesthetic", "storytelling", "match", "uplift", "on_topic", "teaches", "technique", "readable"]);
 
 /** Treatments drawn outside anime key art, where a clean drawn illustration is the right answer. */
-const ILLUSTRATED = new Set<string>(["graphic", "manga_colour", "technical"]);
+
 
 /**
  * Pass or fail, on concrete checks first: the words read off the picture are
@@ -2299,9 +2306,10 @@ export function reviewVerdict(r: Review, typography: string, scene = "", o: { re
   else if (stray.length) image.push(`${want ? "extra words" : "words that shouldn't be there"} in the picture: "${r.text_seen}"`);
   // the house style: an anime frame, or a clean drawn illustration when that treatment was asked for; never a photo, a render or a painting
   // the treatment asked for: a photograph is a photograph, a drawing a drawing; an older concept with no treatment is anime
-  const asked = o.rendering === "photo" ? "photo" : ILLUSTRATED.has(o.rendering ?? "") ? "illustration" : "anime";
-  const drawnOk = r.medium === asked || (asked === "illustration" && r.medium === "anime" && o.rendering === "manga_colour");
-  if (!drawnOk) image.push(`it reads as ${(r.medium || "something else").replace(/_/g, " ")}, not ${asked === "photo" ? "a photograph" : asked === "illustration" ? "a clean 2D illustration" : "an anime frame"}`);
+  // Dec 4 2026: never a photograph whatever the stored concept says; manga colour may read as a drawn illustration
+  const asked = "anime";
+  const drawnOk = r.medium === "anime" || (houseRendering(o.rendering) === "manga_colour" && r.medium === "illustration");
+  if (!drawnOk) image.push(`it reads as ${(r.medium || "something else").replace(/_/g, " ")}, not ${asked === "anime" ? "an anime frame" : asked}`);
   // serious and adult, never chibi, cutesy, teenage or fanservice
   if (r.maturity !== "mature") image.push(`it reads as ${r.maturity || "unclear"}, not a mature sports story`);
   // bright, true colour and clean linework, never dark, orange, muddy or smeared

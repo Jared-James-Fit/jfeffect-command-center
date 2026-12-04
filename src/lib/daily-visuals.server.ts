@@ -50,6 +50,7 @@ import {
   EDITOR_PROMPT,
   EDITOR_SCORES,
   FILM_LOOK_VERSION,
+  houseRendering,
   REVIEW_BARS,
   REVIEW_PROMPT,
   captionFixPrompt,
@@ -673,7 +674,7 @@ async function applyMade(
       light: concept.light,
       art: concept.art,
       setting: concept.setting ?? null,
-      rendering: concept.rendering ?? null,
+      rendering: houseRendering(concept.rendering),
       cast: concept.cast ?? null,
       woman_build: concept.womanBuild ?? null,
       palette: concept.palette ?? null,
@@ -738,7 +739,7 @@ async function drawAndReview(admin: Admin, r: DailyRow, maker: Maker, c: Candida
   }
 
   let rev = await review(maker, r, concept, caption, image);
-  let verdict = reviewVerdict(rev, concept.typography, concept.visual, { rendering: concept.rendering ?? null });
+  let verdict = reviewVerdict(rev, concept.typography, concept.visual, { rendering: houseRendering(concept.rendering) });
   // a caption the reviewer marked down gets one rewrite against this same picture
   if (!verdict.image.length && verdict.caption.length && !c.keepCaption) {
     const t = await maker.json(CAPTION_FIX_PROMPT, captionFixPrompt({ concept, caption, fix: verdict.caption }));
@@ -747,7 +748,7 @@ async function drawAndReview(admin: Admin, r: DailyRow, maker: Maker, c: Candida
     if (fixed && !captionProblems(fixed, { format: concept.format, pillar: concept.pillar, picture: concept.typography, names: crewNames ?? [] }).length) {
       caption = fixed;
       rev = await review(maker, r, concept, caption, image);
-      verdict = reviewVerdict(rev, concept.typography, concept.visual, { rendering: concept.rendering ?? null });
+      verdict = reviewVerdict(rev, concept.typography, concept.visual, { rendering: houseRendering(concept.rendering) });
     }
   }
   // one side of a one-side remake is the day's own, so only the other side is judged
@@ -986,7 +987,7 @@ export async function runDailyVisualTest(admin: Admin, spec: TestSpec): Promise<
     light: concept.light,
     art: concept.art,
     setting: concept.setting ?? null,
-    rendering: concept.rendering ?? null,
+    rendering: houseRendering(concept.rendering),
     cast: concept.cast ?? null,
     palette: concept.palette ?? null,
     read: concept.read ?? null,
