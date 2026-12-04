@@ -750,7 +750,15 @@ export function MessagesInbox({
   // Coaching workflows stay in their established chat; uncoached accounts use personal DMs.
   // A conversation belongs to the person, never their plan: a self-serve account (a handling-only athlete,
   // a downgraded client) keeps the coach chat it already has; only accounts with no coach chat use personal DMs.
-  const allRows = useMemo(() => clients.filter((c) => hasCoachChat(c, lastByClient, stateMap)).map((c) => {
+  // A form can create conversation_state without a single coaching message.
+  // For self-serve accounts, that placeholder must not displace an existing DM.
+  // Preserve the underlying coaching/form records and the original direct thread.
+  const hasInboxCoachChat = useCallback((c: (typeof clients)[number]) =>
+    hasCoachChat(c, lastByClient, stateMap) &&
+    !(c.service_tier === "self_serve" && !lastByClient.has(c.id) &&
+      !!c.user_id && !!directsByLogin.get(c.user_id)?.last),
+    [lastByClient, stateMap, directsByLogin]);
+  const allRows = useMemo(() => clients.filter(hasInboxCoachChat).map((c) => {
     const state = stateMap.get(c.id);
     const last = lastByClient.get(c.id);
     const linkedDirect = c.user_id ? directsByLogin.get(c.user_id) : undefined;
@@ -787,7 +795,7 @@ export function MessagesInbox({
       priority: state?.priority,
     });
     return { client: c, state, last, unread, liftReview, workflow, signals, tags, ...status };
-  }), [clients, stateMap, lastByClient, unreadByClient, liftReviewsByClient, inboxByClient, requestsByClient,
+  }), [clients, hasInboxCoachChat, stateMap, lastByClient, unreadByClient, liftReviewsByClient, inboxByClient, requestsByClient,
     reviewByClient, mediaByClient, painByClient, sessionRequestsByClient, programGaps.byClient, directsByLogin, directIsUnread, visibleDirect]);
 
   const coachByLogin = useMemo(() => coachThreadsByLogin(allRows), [allRows]);
@@ -854,7 +862,7 @@ export function MessagesInbox({
     conversationInbox(prefs, contactInboxKey(t.other.user_id), coachByLogin.has(t.other.user_id) ? "Work" : "Personal"),
     [prefs, coachByLogin]);
   const selected = clients.find((c) => c.id === selectedId);
-  const selectedIsMember = !!selected && !hasCoachChat(selected, lastByClient, stateMap);
+  const selectedIsMember = !!selected && !hasInboxCoachChat(selected);
   const selectedPeer = recipientId ?? (selectedIsMember ? selected.user_id : null);
   const selectedDirect = directId ? personalThreads.find((t) => t.group_id === directId)
     : selectedPeer ? directsByLogin.get(selectedPeer) : undefined;
