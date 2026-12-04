@@ -161,6 +161,7 @@ export async function recreateReply(sb: Db, x: { checkinId: string; style: Reply
     "You rewrite a strength and nutrition coach's reply to a client's check-in. Wording only: keep every fact, number and decision exactly as given, add nothing new.",
     replyLengthRule(kind),
     styleInstruction(x.style, x.custom),
+    "Use the client’s actual wins, concerns and goals when available; avoid generic praise or questions they already answered. Write a genuinely different draft from the current wording without inventing facts.",
     "Never diagnose. Never promise a plan change the assessment doesn't say was published.",
     voice,
     "Return only the reply text, no quotes, no preamble.",
