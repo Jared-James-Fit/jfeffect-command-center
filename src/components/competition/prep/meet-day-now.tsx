@@ -52,7 +52,7 @@ export function MeetDayNow({
   const read = useServerFn(getMyMeetFn);
   const q = useQuery({
     queryKey: myMeetKey(competitionId, clientId),
-    queryFn: () => read({ data: { competitionId, clientId } }),
+    queryFn: () => read({ data: { competitionId, clientId, readOnly: true } }),
     staleTime: 10_000,
     refetchInterval: 30_000,
   });

@@ -114,7 +114,7 @@ export type PrepRead = Awaited<ReturnType<typeof loadPrep>>;
 export async function loadPrep(
   sb: Db,
   competitionId: string,
-  opts: { brief?: Brief | null; coach?: boolean; now?: Date } = {},
+  opts: { brief?: Brief | null; coach?: boolean; now?: Date; readOnly?: boolean } = {},
 ) {
   const now = opts.now ?? new Date();
   const { data: storedMeet, error } = await sb.from("competitions").select(COMP_COLS).eq("id", competitionId).maybeSingle();
@@ -235,7 +235,7 @@ export async function loadPrep(
       athleteConfirmed: !!approved?.athlete_confirmed_at,
       openCritical: readiness.openCritical,
     });
-    if (status !== handlingRow.status) {
+    if (!opts.readOnly && status !== handlingRow.status) {
       await sb
         .from("competition_handling")
         .update({
@@ -244,7 +244,7 @@ export async function loadPrep(
           ...(payment && payment !== handlingRow.payment ? { payment } : {}),
         })
         .eq("id", handlingRow.id);
-    } else if (payment && payment !== handlingRow.payment) {
+    } else if (!opts.readOnly && payment && payment !== handlingRow.payment) {
       await sb.from("competition_handling").update({ payment }).eq("id", handlingRow.id);
     }
     handling = {
@@ -710,16 +710,15 @@ export async function saveInfo(
   const changes = actor.who === "athlete" && (prev.completedAt || prev.steps) ? [...infoChanges(prev, next), ...proposed] : proposed;
   const waiting = Array.isArray(comp.athlete_info_changes) ? comp.athlete_info_changes : [];
   const merged = [...waiting.filter((w: any) => !changes.some((c) => c.key === w.key)), ...changes.map((c) => ({ ...c, at: nowIso, proposed: c.key.startsWith("event_") ? input.event : undefined }))].slice(-30);
-  const { error: uErr } = await sb
-    .from("competitions")
-    .update({
-      ...patch,
-      athlete_info: next,
-      athlete_info_at: nowIso,
-      athlete_info_changes: merged,
-    })
-    .eq("id", competitionId);
-  if (uErr) throw new Error(uErr.message);
+  let update = sb.from("competitions").update({
+    ...patch,
+    athlete_info: next,
+    athlete_info_at: nowIso,
+    athlete_info_changes: merged,
+  }).eq("id", competitionId);
+  if (patch.schedule) update = update.eq("schedule", JSON.stringify(comp.schedule ?? {}));
+  const { data: saved, error: uErr } = await update.select("id").maybeSingle();
+  if (uErr || !saved) throw new Error(uErr?.message ?? "The meet schedule changed. Refresh and try again.");
   // their own coach may be told anything only when they say so
   if (next.shareWithCoach) {
     await sb

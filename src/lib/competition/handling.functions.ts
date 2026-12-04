@@ -627,7 +627,7 @@ export const handlingRecapFn = createServerFn({ method: "POST" })
 /** Their meet: event, their details, the approved plan (never a draft), timeline, checklist. A coach previewing reads the same. */
 export const getMyMeetFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: unknown) => z.object({ competitionId: uuid, clientId: uuid.nullable().optional() }).parse(d))
+  .inputValidator((d: unknown) => z.object({ competitionId: uuid, clientId: uuid.nullable().optional(), readOnly: z.boolean().optional() }).parse(d))
   .handler(async ({ data, context }) => {
     const sb = await admin();
     const { data: comp } = await sb.from("competitions").select("id, client_id").eq("id", data.competitionId).maybeSingle();
@@ -636,7 +636,7 @@ export const getMyMeetFn = createServerFn({ method: "POST" })
     const self = (own ?? []).some((c: any) => c.id === comp.client_id);
     if (!self) await reach(context, comp.client_id);
     const P = await import("./prep.server");
-    const prep = await P.loadPrep(sb, comp.id, { coach: false });
+    const prep = await P.loadPrep(sb, comp.id, { coach: false, readOnly: data.readOnly || !self });
     const { data: me } = await sb.from("clients").select("user_id, phone, emergency_contact_name, emergency_contact_phone, preferred_weight_unit, intake_lift_unit").eq("id", comp.client_id).maybeSingle();
     const { prefillMeetInfo, toKg } = await import("./athlete-info");
     let info = prep.info;
