@@ -13,13 +13,13 @@ import { transcribeCoachVoiceFn } from "@/lib/program-ai/voice.functions";
 import { useVoiceDictation } from "@/hooks/use-voice-dictation";
 import { VoiceMicButton, VoiceStatusLine } from "@/components/voice/voice-recorder";
 
-export function useCoachVoice(onText: (text: string) => void, feature: "program_edit" | "program_notes" | "client_context" = "program_edit") {
+export function useCoachVoice(onText: (text: string) => void, feature: "program_edit" | "program_notes" | "client_context" | "meeting" = "program_edit", clientId?: string) {
   const hearFn = useServerFn(transcribeCoachVoiceFn);
   const voice = useVoiceDictation({
     maxMs: 120_000,
     onText,
     transcribe: async (audio, mime) => {
-      const r = await hearFn({ data: { audio, mime, feature } });
+      const r = await hearFn({ data: { audio, mime, feature, clientId } });
       return r.ok ? { ok: true, text: r.text } : { ok: false, reason: r.reason };
     },
   });

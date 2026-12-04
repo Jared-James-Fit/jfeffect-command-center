@@ -1,8 +1,7 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { PageHeader } from "@/components/app-shell";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { ArrowLeft } from "lucide-react";
 import { ClientFormRenderer } from "@/components/forms/client-form-renderer";
 
 // One form, on its own page (`check-ins_`: not nested under /portal/check-ins,
@@ -36,9 +35,6 @@ function FormRouteError({ error, reset }: { error: Error; reset: () => void }) {
           </div>
           <div className="mt-4 flex gap-2">
             <Button onClick={() => reset()} className="bg-primary font-semibold">Try again</Button>
-            <Button variant="outline" asChild>
-              <Link to="/portal/messages"><ArrowLeft className="mr-2 h-4 w-4" /> Back to Messages</Link>
-            </Button>
           </div>
         </Card>
       </div>
@@ -53,11 +49,6 @@ function FormRouteNotFound() {
       <div className="mx-auto max-w-2xl p-4 md:p-8">
         <Card className="border-border bg-card p-6 text-sm text-muted-foreground">
           This form isn't available. It may have been removed or unassigned.
-          <div className="mt-4">
-            <Button variant="outline" asChild>
-              <Link to="/portal/messages"><ArrowLeft className="mr-2 h-4 w-4" /> Back to Messages</Link>
-            </Button>
-          </div>
         </Card>
       </div>
     </>

@@ -10,8 +10,10 @@
  */
 import { isTrainingSessionType } from "@/lib/booking-types";
 import { agendaChanges, mergeAgenda, normalizeAgenda } from "./prepare";
+import { refreshFocusedAgenda } from "./meeting-draft";
 import { appointmentState, SELF_BOOKED_VIA, type AppointmentState } from "./lifecycle";
 import { methodOf, type MeetingMethod, type PhoneDirection } from "./methods";
+import { CALLS_MEETINGS_RELEASED, meetingProjection } from "./release";
 
 type Db = any;
 
@@ -44,7 +46,7 @@ export async function coachUserOf(db: Db, clientId: string): Promise<string | nu
  * assigned coach's (coachUserOf). Null when neither has a login.
  */
 export async function coachUserOfBooking(db: Db, ptSessionId: string | null | undefined, clientId: string): Promise<string | null> {
-  if (ptSessionId) {
+  if (ptSessionId && CALLS_MEETINGS_RELEASED) {
     const { data: pt } = await db.from("pt_sessions").select("host_coach_id").eq("id", ptSessionId).maybeSingle();
     const host = (pt as any)?.host_coach_id as string | null | undefined;
     if (host) {
@@ -220,7 +222,7 @@ export async function refreshMeeting(
   let changed: string[] = [];
   // the coach's presentation follows the plan too, merged in the same write (deck.ts mergeDeck:
   // their edits stay, an edited slide gets an update to review); only when there's one on file
-  const deckOps = s.deck ? await import("./deck.ops.server") : null;
+  const deckOps = CALLS_MEETINGS_RELEASED && s.deck ? await import("./deck.ops.server") : null;
   const deckIn = deckOps ? await deckOps.deckInputs(sb, s).catch(() => null) : null;
   // merged into the plan as it is when written (a coach's tap meanwhile is kept, never undone)
   const { writeFresh } = await import("./fresh-write.server");
@@ -240,7 +242,7 @@ export async function refreshMeeting(
       }
       if (!same) {
         const prev = normalizeAgenda(row.agenda);
-        const merged = mergeAgenda(prev, prepared.agenda, now);
+        const merged = prev?.guide ? refreshFocusedAgenda(prev, prepared.agenda) : mergeAgenda(prev, prepared.agenda, now);
         changed = agendaChanges(prev, merged);
         patch.prep = prepared.prep;
         patch.agenda = merged;
@@ -258,6 +260,7 @@ export async function refreshMeeting(
           );
           if (
             meaningful &&
+            !row.live?.draft_request &&
             row.write_up_status !== "running" &&
             row.write_up_status !== "queued" &&
             Date.now() - last > 12 * 3_600_000 &&
@@ -328,9 +331,9 @@ export async function appointmentFor(
   const [{ data: p }, { data: req }] = await Promise.all([
     db
       .from("pt_sessions")
-      .select(
+      .select(meetingProjection(
         "id, client_id, title, session_type, starts_at, ends_at, timezone, location, meet_link, join_url, meeting_method, wants_meet, phone_direction, host_coach_id, booking_card_id, status, booked_via, client_confirmed_at, confirmation_requested_at",
-      )
+      ))
       .eq("id", ptSessionId)
       .maybeSingle(),
     db

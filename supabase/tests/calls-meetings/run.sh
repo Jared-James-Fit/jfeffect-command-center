@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# The Calls & Meetings migration's database tests (20271208090000_calls_and_meetings.sql) on a local Postgres 16.
+# The Calls & Meetings migration's database tests (20271210103000_calls_and_meetings.sql) on a local Postgres 16.
 # Usage: PSQL="psql -h /tmp/pgcm -p 54341 -U postgres" supabase/tests/calls-meetings/run.sh
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 PSQL=${PSQL:-psql}
 DB=${DB:-calls_meetings}
 T=supabase/tests/calls-meetings
-M=supabase/migrations/20271208090000_calls_and_meetings.sql
+M=supabase/migrations/20271210103000_calls_and_meetings.sql
 
 $PSQL -q -c "drop database if exists $DB" -c "create database $DB"
 run() {

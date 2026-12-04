@@ -1,5 +1,23 @@
 # Roadmap
 
+## Partial production release — Dec 3 2026
+- [x] Inspect missing Calls & Meetings runtime dependencies and deploy migration behavior; PR #1468, billing and migration files unchanged.
+- [x] Add reversible guards only for deferred extensions; preserve legacy meeting preparation, presentation, confirmations and calendar bookings.
+- [x] Verify 48 focused compatibility/billing tests and automatic build OK; signed-in browser verification stopped at two-step sign-in (no bypass or text). Release safeguards recorded in docs/partial-release-2026-12-03.md; no publish.
+
+## Production release maintenance — synchronized main 455d293506ab8c3319192115480b73df0fe8e933
+- [x] Inspect the exact release SQL, live prerequisites, grants/RLS and migration history without replaying history.
+- [x] Apply and verify `20271210100000_external_activity_recovery.sql` byte-for-byte through the supported migration tool.
+- [x] Verify `20270216110000_program_ai_block_metadata.sql` already matches both live function bodies; do not replay it.
+- [ ] Apply synchronized PR #1483's exact `20271210103000_calls_and_meetings.sql` from main `30eef9098d02579c4ff2b4cd2204a9d011b908bc`; supported tool refused with `Agent access to secrets is not allowed.` because the exact SQL includes the scheduled hook's secret lookup. No approval was requested; no schema, job or ledger entry was added. Requires a supported authorized exact-file application path; do not alter the source or bypass the refusal.
+- [x] Record the Calls & Meetings refusal and verify all eight prerequisite tables' row counts/content fingerprints and both migration ledgers unchanged; source and existing tracked migration files byte-unchanged. No publish.
+- [x] Record schema and ledger verification in `docs/release-maintenance-2026-12-03.md`; no publish or unmerged Stripe change.
+
+## Build memory failure (current request)
+- [x] Diagnose the exit-134 failure from the build diagnostics and V8 heap report.
+- [x] Align the preview build's heap allowance with the existing production build.
+- [x] Focused memory regression test passed; automatic build reported build OK after both changes. Not published.
+
 ## Automatic set-video velocity (current request)
 - [x] Audit upload/scanner/logger/analytics/permissions and stored screenshot reads; remote GitHub synchronization unavailable.
 - [x] Extend existing analysis with durable bounded jobs, Web Worker decoding and correction-safe canonical writeback.

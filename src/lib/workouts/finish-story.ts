@@ -1,7 +1,7 @@
 import type { WorkoutSummary } from "@/lib/workout-summary";
 import type { WorkoutPoints } from "@/lib/training-records";
 import type { CardioTakeawayInput } from "@/lib/workout-takeaways";
-import type { RecapSfx } from "@/lib/recap-music";
+import type { RecapMusicStyle, RecapSfx } from "@/lib/recap-music";
 import { formatLeaguePoints } from "@/lib/league-points";
 import { rankedRows, standingOf, type StandingRow } from "@/lib/league-standing";
 
@@ -160,6 +160,24 @@ export function finishSlides({
     duration: 0,
   });
   return slides;
+}
+
+/** Choose a musical arrangement from actual session context, not a score. */
+export function workoutRecapSound(input: FinishStoryInput): { style: RecapMusicStyle; bpm: number; volume: number } {
+  if (input.record?.exceptional || input.volumeRecord) return { style: "celebration", bpm: 144, volume: 0.30 };
+  const recovery = /\b(?:recovery|deload|mobility|rehab|rest day|easy cardio|light cardio|stretching)\b/i.test(input.title ?? "");
+  const cardioOnly = input.summary.totalLifted === 0 && input.summary.totalReps === 0;
+  if (recovery || cardioOnly) return { style: "recovery", bpm: 80, volume: 0.15 };
+  const hypertrophy = /\b(?:hypertrophy|bodybuilding|pump)\b/i.test(input.title ?? "") ||
+    (input.summary.completedSets > 0 && input.summary.totalReps / input.summary.completedSets >= 8);
+  return { style: "strength", bpm: hypertrophy ? 132 : 120, volume: 0.24 };
+}
+
+/** Match the Rankings story's deliberate downward distance/flick thresholds. */
+export function finishStoryGesture(dx: number, dy: number, elapsedMs: number, canDismiss: boolean, velocity = dy / Math.max(1, elapsedMs)): "dismiss" | "tap" | "none" {
+  if (canDismiss && dy > Math.abs(dx) * 1.2 && (dy > 120 || (dy > 40 && velocity > 0.5))) return "dismiss";
+  if (elapsedMs < 220 && Math.hypot(dx, dy) <= 14) return "tap";
+  return "none";
 }
 
 export function nearbyLeagueRows<T extends StandingRow>(rows: T[]) {

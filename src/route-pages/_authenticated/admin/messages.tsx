@@ -9,7 +9,7 @@ import { MemberApplicationsInboxRow } from "@/components/applications/member-app
 import { OpenIpfInboxRow } from "@/components/openipf/openipf-review";
 import { useProgramGaps } from "@/components/program-gaps/use-program-gaps";
 import { CLIENT_VIEW_HOME } from "@/lib/launch-home";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ClientNameLink } from "@/components/clients/client-name-link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
@@ -31,7 +31,7 @@ import {
 } from "@/lib/messages";
 import { AlertTriangle, CalendarClock, ChevronDown, Clock, Hourglass, Image as ImageIcon, ClipboardCheck, Search, ChevronLeft, MoreHorizontal, Phone, MessageSquare, MailOpen, Mail, Trash2, Archive, Eye, NotebookPen } from "lucide-react";
 import { ClientNotesSheet } from "@/components/messages/client-notes-log";
-import { SwipeableRow } from "@/components/ui/swipeable-row";
+import type { SwipeAction } from "@/components/ui/swipeable-row";
 import { toast } from "sonner";
 import { SendSmsDialog } from "@/components/send-sms-dialog";
 import { cn } from "@/lib/utils";
@@ -40,16 +40,22 @@ import { LiveAvatar, LiveMark } from "@/components/live-indicator";
 import { useGroupLastMessages, useGroupListRealtime, groupUnread } from "@/components/group-chats-pane";
 import { GroupChatRow, GroupThreadPane } from "@/components/messages/group-thread-pane";
 import { DirectChatView, DirectRow } from "@/components/direct-chat";
-import { NewRequestView } from "@/components/messages/inbox-parts";
+import {
+  ChatActionsSheet, ChatRowShell, NewRequestView, pinSwipeFor, swipeActionsFor,
+  type ChatMenuAction, type ChatMenuTarget,
+} from "@/components/messages/inbox-parts";
+import { isHidden, isMarkedUnread, isMuted, isPinned, useChatPrefs, useSetChatPrefs, type ChatPrefPatch } from "@/lib/chat-prefs";
+import { coachThreadKey, coachThreadsByLogin, contactInboxKey, conversationInbox, moveConversation, type MessageInbox as Inbox } from "@/lib/message-inboxes";
 import { TallSheet } from "@/components/crew-chat";
 import { SquarePen } from "lucide-react";
 import { useAccountDirectory } from "@/components/members/members-directory";
 import { canMessageAccount } from "@/lib/accounts/account-directory";
-import { directThreadsKey, isUnread as directUnread, useDirectThreads, type DirectThread } from "@/lib/direct-chats";
+import { directThreadsKey, isUnread as directUnread, previewLine, useDirectThreads, type DirectThread } from "@/lib/direct-chats";
 import { CreateGroupDialog } from "@/components/create-group-dialog";
+import { MessageInboxTabs } from "@/components/messages/inbox-tabs";
 import { InboxControls } from "@/components/messages/inbox-chips";
 import { inPrimary, type PrimaryFilter } from "@/lib/inbox-filters";
-import { listAllGroupsForAdmin, listMyGroupMemberships } from "@/lib/group-chats";
+import { listAllGroupsForAdmin, listMyGroupMemberships, markGroupRead } from "@/lib/group-chats";
 import { useAdminNavBadgeCounts } from "@/hooks/use-admin-nav-badges";
 import { MassMessageDialog } from "@/components/mass-message-dialog";
 import { HelpCircle, Megaphone, SlidersHorizontal, Users as UsersIcon, X, Zap } from "lucide-react";
@@ -87,9 +93,6 @@ import {
   SUPPORT_QUEUE_DEFAULT, SUPPORT_QUEUE_FILTERS, SUPPORT_QUEUE_HELP, inSupportQueue, supportQueueCounts, supportStateLine,
   type SupportQueueFilter,
 } from "@/lib/support-cleo/queue";
-
-const INBOXES = ["Work", "Personal"] as const;
-type Inbox = typeof INBOXES[number];
 
 function restoreInbox(key: string | null): Inbox {
   try {
@@ -326,6 +329,10 @@ export function MessagesInbox({
     refetchInterval: 60_000,
   });
   const clients = useMemo(() => clientsQ.data ?? [], [clientsQ.data]);
+  const canEditInbox = (role === "admin" || role === "coach") && !viewOnly && !clientPov.isImpersonating;
+  const { prefs } = useChatPrefs(canEditInbox, { live: true });
+  const setPrefs = useSetChatPrefs();
+  const [chatMenu, setChatMenu] = useState<ChatMenuTarget | null>(null);
   const canCompose = accountRole === "admin" && !viewOnly && !clientPov.isImpersonating;
   const senderLabel = canCompose && user?.email ? `Sending as ${user.email}` : undefined;
   const inboxKey = canCompose && user?.id ? `messages-inbox:${user.id}` : null;
@@ -339,14 +346,15 @@ export function MessagesInbox({
   const accountsQ = useAccountDirectory(canCompose && (composeOpen || !!recipientId));
   const unlinked = (accountsQ.data?.rows ?? []).filter((r) => !r.client_id && r.user_id !== user?.id && canMessageAccount(r));
   const recipient = canCompose && recipientId ? unlinked.find((r) => r.user_id === recipientId) : undefined;
-  const unlinkedMatches = unlinked.filter((r) => `${r.name} ${r.email ?? ""}`.toLowerCase().includes(composeSearch.trim().toLowerCase()));
   // Staff see only direct chats they personally participate in, not other members’ private conversations.
   const personalQ = useDirectThreads((role === "admin" || role === "coach") && !clientPov.isImpersonating);
   const personalThreads = useMemo(() => (personalQ.data ?? []).map((t) => {
     const c = clients.find((row) => row.user_id === t.other?.user_id);
     return c?.full_name ? { ...t, other: { ...t.other, name: c.full_name } } : t;
   }), [personalQ.data, clients]);
-  const personalUnread = personalThreads.filter((t) => directUnread(t, user?.id)).length;
+  const directsByLogin = useMemo(() => new Map(personalThreads.map((t) => [t.other.user_id, t])), [personalThreads]);
+  const directIsUnread = useCallback((t: DirectThread) => isMarkedUnread(prefs, t.group_id) || directUnread(t, user?.id), [prefs, user?.id]);
+  const visibleDirect = useCallback((t: DirectThread) => !isHidden(prefs, t.group_id, t.last_at), [prefs]);
   // The list's own read: a cold open waits in the shape of rows, a failed or offline one says so
   // (never "No conversations." over chats that didn't load).
   const clientsState = queryView(clientsQ as any).kind;
@@ -415,10 +423,11 @@ export function MessagesInbox({
         group,
         last,
         at: (last?.created_at ?? group.updated_at ?? "") as string,
-        unread: !group.archived && readAt.has(group.id) && groupUnread(last, readAt.get(group.id) ?? null, user?.id),
+        unread: !group.archived && (isMarkedUnread(prefs, group.id)
+          || (readAt.has(group.id) && groupUnread(last, readAt.get(group.id) ?? null, user?.id))),
       };
     });
-  }, [staffGroups, groupLast, myMemberships, user?.id]);
+  }, [staffGroups, groupLast, myMemberships, user?.id, prefs]);
 
   const { data: lastMessages = [] } = useQuery({
     queryKey: ["last-messages"],
@@ -744,7 +753,9 @@ export function MessagesInbox({
   const allRows = useMemo(() => clients.filter((c) => hasCoachChat(c, lastByClient, stateMap)).map((c) => {
     const state = stateMap.get(c.id);
     const last = lastByClient.get(c.id);
-    const unread = unreadByClient.get(c.id) ?? 0;
+    const linkedDirect = c.user_id ? directsByLogin.get(c.user_id) : undefined;
+    const aliasUnread = linkedDirect && visibleDirect(linkedDirect) && directIsUnread(linkedDirect);
+    const unread = (unreadByClient.get(c.id) ?? 0) + (aliasUnread ? 1 : 0);
     const liftReview = liftReviewsByClient.get(c.id) ?? null;
     const server = inboxByClient.get(c.id);
     const workflow = deriveInboxWorkflow({
@@ -777,7 +788,9 @@ export function MessagesInbox({
     });
     return { client: c, state, last, unread, liftReview, workflow, signals, tags, ...status };
   }), [clients, stateMap, lastByClient, unreadByClient, liftReviewsByClient, inboxByClient, requestsByClient,
-    reviewByClient, mediaByClient, painByClient, sessionRequestsByClient, programGaps.byClient]);
+    reviewByClient, mediaByClient, painByClient, sessionRequestsByClient, programGaps.byClient, directsByLogin, directIsUnread, visibleDirect]);
+
+  const coachByLogin = useMemo(() => coachThreadsByLogin(allRows), [allRows]);
 
   const conversations = useMemo(() => {
     const items = allRows
@@ -833,37 +846,67 @@ export function MessagesInbox({
   }, [allRows, supportChats]);
   const supportCounts = useMemo(() => supportQueueCounts(supportChats), [supportChats]);
 
-  const workUnread = allRows.filter((it) => it.unread > 0 && (it.state?.status ?? "open") !== "archived").length;
-  const unreadGroups = groupItems.filter((g) => g.unread).length;
-  const personalCount = supportNewChats(supportChats) + personalUnread + unreadGroups;
+  const clientInbox = useCallback((client: (typeof clients)[number]) =>
+    conversationInbox(prefs, client.user_id ? contactInboxKey(client.user_id) : coachThreadKey(client.id), "Work"), [prefs]);
+  const supportInbox = useCallback((id: string) => conversationInbox(prefs, `support:${id}`, "Personal"), [prefs]);
+  const groupInbox = useCallback((id: string) => conversationInbox(prefs, id, "Personal"), [prefs]);
+  const directInbox = useCallback((t: DirectThread) =>
+    conversationInbox(prefs, contactInboxKey(t.other.user_id), coachByLogin.has(t.other.user_id) ? "Work" : "Personal"),
+    [prefs, coachByLogin]);
   const selected = clients.find((c) => c.id === selectedId);
   const selectedIsMember = !!selected && !hasCoachChat(selected, lastByClient, stateMap);
+  const selectedPeer = recipientId ?? (selectedIsMember ? selected.user_id : null);
+  const selectedDirect = directId ? personalThreads.find((t) => t.group_id === directId)
+    : selectedPeer ? directsByLogin.get(selectedPeer) : undefined;
   // Deep links show their conversation's inbox without changing the saved preference.
-  const selectedInbox = supportId || directId || groupId || recipientId || selectedIsMember ? "Personal"
-    : selectedId || queueLink ? "Work" : null;
+  const selectedInbox = supportId ? supportInbox(supportId)
+    : selectedDirect ? directInbox(selectedDirect)
+    : groupId ? groupInbox(groupId)
+    : directId || recipientId || selectedIsMember ? "Personal"
+    : selected ? clientInbox(selected) : queueLink ? "Work" : null;
   const inbox = selectedInbox ?? (inboxChoice?.key === inboxKey ? inboxChoice?.inbox : undefined)
     ?? (view === "groups" ? "Personal" : savedInbox);
-  const showWork = !canCompose || inbox === "Work";
-  const showPersonal = !canCompose || inbox === "Personal";
+  const inVisibleInbox = useCallback((value: Inbox) => !canCompose || inbox === value, [canCompose, inbox]);
+  const showWork = inVisibleInbox("Work");
+  const showPersonal = inVisibleInbox("Personal");
+  const standaloneDirects = useMemo(() => personalThreads.filter((t) => !coachByLogin.has(t.other.user_id) && visibleDirect(t)),
+    [personalThreads, coachByLogin, visibleDirect]);
+
+  const unlinkedMatches = composeOpen ? unlinked.filter((r) => {
+    if (!r.user_id || !`${r.name} ${r.email ?? ""}`.toLowerCase().includes(composeSearch.trim().toLowerCase())) return false;
+    const thread = directsByLogin.get(r.user_id);
+    return inVisibleInbox(thread ? directInbox(thread) : "Personal");
+  }) : [];
   const composePeople = useMemo(() => {
+    if (!composeOpen) return [];
     const term = composeSearch.trim().toLowerCase();
-    const directsByPeer = new Map(personalThreads.map((thread) => [thread.other.user_id, thread.group_id]));
-    return clients.flatMap((c): Array<typeof c & { direct?: string }> => {
+    return clients.flatMap((c): Array<typeof c & { direct?: string; coaching: boolean }> => {
       if (!c.user_id || c.user_id === user?.id || c.archived || ["archived", "inactive", "deactivated"].includes((c.status ?? "").toLowerCase())) return [];
       if (term && !`${c.full_name ?? ""} ${c.email ?? ""}`.toLowerCase().includes(term)) return [];
-      const coaching = hasCoachChat(c, lastByClient, stateMap);
-      const direct = directsByPeer.get(c.user_id);
-      if (showWork && coaching) return [{ ...c, direct: undefined }];
-      if (showPersonal && (!coaching || direct)) return [{ ...c, direct }];
-      return [];
+      const coach = coachByLogin.get(c.user_id);
+      if (coach) return coach === c.id && inVisibleInbox(clientInbox(c)) ? [{ ...c, coaching: true }] : [];
+      const direct = directsByLogin.get(c.user_id);
+      return inVisibleInbox(direct ? directInbox(direct) : "Personal") ? [{ ...c, direct: direct?.group_id, coaching: false }] : [];
     });
-  }, [clients, composeSearch, lastByClient, personalThreads, showPersonal, showWork, stateMap, user?.id]);
+  }, [composeOpen, composeSearch, clients, user?.id, coachByLogin, directsByLogin, inVisibleInbox, clientInbox, directInbox]);
+
+  const unreadIn = (tab: Inbox) =>
+    allRows.filter((it) => it.unread > 0 && it.state?.status !== "archived" && clientInbox(it.client) === tab).length
+    + supportNewChats(supportChats.filter((c) => supportInbox(c.threadId) === tab))
+    + groupItems.filter((g) => g.unread && groupInbox(g.group.id) === tab).length
+    + standaloneDirects.filter((t) => directInbox(t) === tab && directIsUnread(t)).length;
+  const workUnread = unreadIn("Work");
+  const personalCount = unreadIn("Personal");
   const newChats = (showWork ? workUnread : 0) + (showPersonal ? personalCount : 0);
-  const visibleFilterCounts = canCompose
-    ? showWork
-      ? { ...filterCounts, Support: undefined, Archived: allRows.filter((row) => inFilter(row, "Archived")).length }
-      : { Support: filterCounts.Support, Archived: supportChats.filter((chat) => chat.done).length }
-    : filterCounts;
+  const inboxCoachRows = canCompose ? allRows.filter((row) => inVisibleInbox(clientInbox(row.client))) : allRows;
+  const inboxSupportChats = canCompose ? supportChats.filter((row) => inVisibleInbox(supportInbox(row.threadId))) : supportChats;
+  const visibleFilterCounts = canCompose ? {
+    ...Object.fromEntries(COUNTED.map((f) => [f, inboxCoachRows.filter((row) => inFilter(row, f)).length])),
+    Support: supportQueueCounts(inboxSupportChats).needs_me,
+    Archived: inboxCoachRows.filter((row) => inFilter(row, "Archived")).length
+      + inboxSupportChats.filter((c) => c.done).length
+      + groupItems.filter((g) => g.group.archived && inVisibleInbox(groupInbox(g.group.id))).length,
+  } : filterCounts;
 
   // Members' Support chats this filter shows, then one list with the coach chats, newest first.
   const supportVisible = useMemo(
@@ -885,8 +928,8 @@ export function MessagesInbox({
   // chats, narrowed by All · Unread · Groups · 1:1 Chats.
   const listRows = useMemo(() => {
     const direct = mergeByRecency(
-      showWork ? conversations : [], (it) => latestOf(it.last?.created_at, it.liftReview?.latestAt),
-      showPersonal ? supportVisible : [], (c) => c.at,
+      conversations.filter((r) => inVisibleInbox(clientInbox(r.client))), (it) => latestOf(it.last?.created_at, it.liftReview?.latestAt),
+      supportVisible.filter((c) => inVisibleInbox(supportInbox(c.threadId))), (c) => c.at,
     );
     type ListRow = (typeof direct)[number] | { kind: "group"; item: (typeof groupsVisible)[number] } | { kind: "personal"; item: DirectThread } | { kind: "member"; item: (typeof clients)[number] };
     const at = (r: ListRow) => r.kind === "group" ? r.item.at
@@ -894,7 +937,7 @@ export function MessagesInbox({
       : r.kind === "personal" ? r.item.last_at
       : r.kind === "member" ? ""
         : latestOf(r.item.last?.created_at, r.item.liftReview?.latestAt);
-    const groups = showPersonal ? groupsVisible : [];
+    const groups = groupsVisible.filter((g) => inVisibleInbox(groupInbox(g.group.id)));
     const merged: ListRow[] = [];
     let i = 0;
     let j = 0;
@@ -904,24 +947,30 @@ export function MessagesInbox({
       else if (newestFirst(groups[j].at, at(direct[i])) < 0) merged.push({ kind: "group", item: groups[j++] });
       else merged.push(direct[i++]);
     }
-    if (showPersonal && filter === "Inbox") {
+    if (filter === "Inbox") {
       const term = search.trim().toLowerCase();
-      for (const t of personalThreads) {
-        if (!term || `${t.other?.name ?? ""} ${t.last?.body ?? ""}`.toLowerCase().includes(term)) merged.push({ kind: "personal", item: t });
+      for (const t of standaloneDirects) {
+        if (inVisibleInbox(directInbox(t)) && (!term || `${t.other?.name ?? ""} ${t.other?.username ? `@${t.other.username}` : ""} ${t.last?.body ?? ""}`.toLowerCase().includes(term))) merged.push({ kind: "personal", item: t });
       }
       // Searching for a member starts a personal chat on the first send, without creating empty Support tickets.
-      if (term && personalQ.isSuccess) {
+      if (showPersonal && term && personalQ.isSuccess) {
         for (const c of clients) {
           if (c.service_tier === "self_serve" && c.user_id && c.user_id !== user?.id && !c.archived && !["Archived", "Inactive", "Deactivated"].includes(c.status ?? "") &&
-            !personalThreads.some((t) => t.other?.user_id === c.user_id) && `${c.full_name ?? ""} ${c.email ?? ""}`.toLowerCase().includes(term)) merged.push({ kind: "member", item: c });
+            !coachByLogin.has(c.user_id) && !directsByLogin.has(c.user_id) && `${c.full_name ?? ""} ${c.email ?? ""}`.toLowerCase().includes(term)) merged.push({ kind: "member", item: c });
         }
       }
     }
-    return merged.sort((a, b) => newestFirst(at(a), at(b))).filter((r) => inPrimary({
+    const threadKey = (r: ListRow) => r.kind === "group" ? r.item.group.id
+      : r.kind === "support" ? `support:${r.item.threadId}`
+      : r.kind === "personal" ? r.item.group_id : coachThreadKey(r.kind === "member" ? r.item.id : r.item.client.id);
+    return merged.sort((a, b) => Number(isPinned(prefs, threadKey(b))) - Number(isPinned(prefs, threadKey(a)))
+      || newestFirst(at(a), at(b))).filter((r) => inPrimary({
       kind: r.kind === "group" ? "group" : "direct",
-      unread: r.kind === "group" ? r.item.unread : r.kind === "personal" ? directUnread(r.item, user?.id) : r.kind === "member" ? false : r.item.unread > 0,
+      unread: r.kind === "group" ? r.item.unread : r.kind === "personal" ? directIsUnread(r.item) : r.kind === "member" ? false : r.item.unread > 0,
     }, primary));
-  }, [conversations, supportVisible, groupsVisible, primary, filter, search, personalThreads, personalQ.isSuccess, clients, user?.id, showWork, showPersonal]);
+  }, [conversations, supportVisible, groupsVisible, primary, filter, search, standaloneDirects, personalQ.isSuccess,
+    clients, user?.id, inVisibleInbox, showPersonal, clientInbox, supportInbox, groupInbox, directInbox, directIsUnread,
+    coachByLogin, directsByLogin, prefs]);
   // Cleo and the coaching queues: the top of All with nothing narrowing it.
   const pinnedSystem = primary === "all" && filter === "Inbox" && !search;
 
@@ -961,6 +1010,7 @@ export function MessagesInbox({
     ? clients.find((c) => c.user_id === openDirect.other.user_id && c.user_id !== user?.id && !c.archived &&
         !["archived", "inactive", "deactivated"].includes((c.status ?? "").toLowerCase()))
     : undefined;
+  const directHistory = selected?.user_id ? directsByLogin.get(selected.user_id) : undefined;
   const openGroup = groupId ? staffGroups.find((g) => g.id === groupId) ?? null : null;
   const paneOpen = !!selected || !!supportId || !!openGroup || !!directId || !!recipientId;
   const { peerLive: selectedClientLive } = useChatPresence(selectedId, "admin", !openGroup && !!selected && !selectedIsMember);
@@ -1040,6 +1090,102 @@ export function MessagesInbox({
       toast.error(e?.message ?? "Couldn't update this chat");
     }
   };
+
+  const savePref = async (key: string, patch: ChatPrefPatch) => {
+    await setPrefs.mutateAsync([{ key, patch }]);
+  };
+
+  const runChatAction = async (action: ChatMenuAction, target: ChatMenuTarget) => {
+    if (!canEditInbox) return;
+    setChatMenu(null);
+    const { key } = target;
+    const now = new Date().toISOString();
+    try {
+      if (action === "move-work" || action === "move-personal") {
+        const next = action === "move-work" ? "Work" : "Personal";
+        await moveConversation(savePref, prefs, target.inboxKey ?? key, next);
+      } else if (action === "pin" || action === "unpin") {
+        await savePref(key, { pinned_at: action === "pin" ? now : null });
+      } else if (action === "mute" || action === "unmute") {
+        await savePref(key, { muted: action === "mute" });
+      } else if (action === "direct-history" && target.directHistory) {
+        selectDirect(target.directHistory);
+      } else if (key.startsWith("client:")) {
+        const id = key.slice("client:".length);
+        const row = allRows.find((r) => r.client.id === id);
+        if (action === "done") {
+          await changeWorkflow(id, "done", { undoFrom: row?.workflow.state as WorkflowStatus | undefined });
+        } else if (action === "archive" || action === "unarchive") {
+          await setConversationStatus(id, action === "archive" ? "archived" : "open");
+          toast.success(action === "archive" ? "Conversation archived" : "Conversation restored");
+        } else if (action === "read") {
+          await markRead(id, "admin");
+          if (target.directHistory && user?.id) {
+            await markGroupRead(target.directHistory, user.id);
+            if (isMarkedUnread(prefs, target.directHistory)) await savePref(target.directHistory, { unread_at: null });
+            void qc.invalidateQueries({ queryKey: directThreadsKey });
+          }
+        } else if (action === "unread") {
+          await markUnread(id, "admin");
+        }
+        refreshInbox();
+      } else if (key.startsWith("support:")) {
+        const id = key.slice("support:".length);
+        if (action === "read" || action === "unread") {
+          await supportAction(id, { read: action === "read" }, action === "read" ? "Marked read" : "Marked unread");
+        } else if (action === "done" || action === "unarchive") {
+          await supportAction(id, { status: action === "done" ? "closed" : "open" },
+            action === "done" ? "Resolved. If they write again, Cleo answers first." : "Back in your Inbox");
+        }
+      } else if (action === "unread") {
+        await savePref(key, { unread_at: now });
+        if (openDirect?.group_id === key || groupId === key) clearSelection();
+      } else if (action === "read" && user?.id) {
+        if (isMarkedUnread(prefs, key)) await savePref(key, { unread_at: null });
+        await markGroupRead(key, user.id);
+        void qc.invalidateQueries({ queryKey: directThreadsKey });
+        void qc.invalidateQueries({ queryKey: ["group-memberships"] });
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Couldn't update this chat");
+    }
+  };
+
+  const chatTarget = (key: string, title: string, avatarUrl: string | null | undefined, unread: boolean, automatic: Inbox, canMute = false, inboxKey = key): ChatMenuTarget => ({
+    key, title, unread,
+    avatar: <UserAvatar src={avatarUrl} name={title} size={44} expandable={false} />,
+    inboxKey,
+    inbox: canCompose ? conversationInbox(prefs, inboxKey, automatic) : undefined,
+    pinned: isPinned(prefs, key),
+    muted: isMuted(prefs, key),
+    canPin: true,
+    canMute,
+    canDelete: false,
+  });
+
+  const rowShell = (target: ChatMenuTarget, child: ReactNode, extra: SwipeAction[] = []) => {
+    const run = (action: ChatMenuAction) => void runChatAction(action, target);
+    return (
+      <ChatRowShell key={target.key}
+        onHold={canEditInbox ? () => setChatMenu(target) : undefined}
+        swipe={canEditInbox ? [...swipeActionsFor(target, run), ...extra] : undefined}
+        leadingSwipe={canEditInbox ? pinSwipeFor(target, run) : undefined}>
+        {child}
+      </ChatRowShell>
+    );
+  };
+
+  const workflowSwipe = (target: ChatMenuTarget): SwipeAction[] => [
+    ...(target.canMarkDone ? [{
+      key: "done", label: "Done", color: "primary" as const, icon: <Check className="h-4 w-4" />,
+      onSelect: () => runChatAction("done", target),
+    }] : []),
+    ...(target.archived !== undefined ? [{
+      key: "archive", label: target.archived ? "Unarchive" : "Archive", color: "destructive" as const,
+      icon: target.archived ? <Archive className="h-4 w-4" /> : <Trash2 className="h-4 w-4" />,
+      onSelect: () => runChatAction(target.archived ? "unarchive" : "archive", target),
+    }] : []),
+  ];
 
   const enterSelectedClientPov = () => {
     if (!selected) return;
@@ -1136,36 +1282,22 @@ export function MessagesInbox({
               : { paddingTop: "max(env(safe-area-inset-top), 0.5rem)" }
           }
         >
-          {canCompose && (
-            <div role="group" aria-label="Inbox" className="mx-3 mb-2 flex gap-1 rounded-lg bg-muted p-1">
-              {INBOXES.map((name) => {
-                const count = name === "Work" ? workUnread : personalCount;
-                return (
-                  <button key={name} type="button" aria-pressed={inbox === name}
-                    aria-label={count ? `${name}, ${count} unread conversations` : name}
-                    className={cn("flex min-h-8 flex-1 items-center justify-center gap-1.5 rounded-md px-2 text-sm font-semibold focus-visible:outline focus-visible:outline-primary", inbox === name ? "bg-card text-foreground shadow-sm" : "text-muted-foreground")}
-                    onClick={() => pickInbox(name)}>
-                    {name}
-                    {count > 0 && <span aria-hidden className="rounded-full bg-primary/10 px-1.5 text-[11px] tabular-nums text-primary">{count > 99 ? "99+" : count}</span>}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          {canCompose && <MessageInboxTabs inbox={inbox} counts={{ Work: workUnread, Personal: personalCount }} onPick={pickInbox} />}
           <InboxControls
             className="pb-2.5 pt-0"
             query={search}
             onQuery={setSearch}
             placeholder={canCompose ? `Search ${inbox.toLowerCase()} chats` : "Search"}
             filter={primary}
-            onFilter={(f) => { if (canCompose && f === "groups" && !showPersonal) pickInbox("Personal"); setPrimary(f); if (f === "groups" && filter !== "Inbox" && filter !== "Archived") setFilter("Inbox"); }}
+            onFilter={(f) => { setPrimary(f); if (f === "groups" && filter !== "Inbox" && filter !== "Archived") setFilter("Inbox"); }}
             unread={newChats}
             actions={<>
               {canCompose && <Button variant="ghost" size="icon" className="h-10 w-10 shrink-0" aria-label="New message" title="New message" onClick={() => { setComposeSearch(""); setComposeOpen(true); }} data-admin-compose><SquarePen className="h-5 w-5" /></Button>}
               <FilterMenu
                 filter={filter}
                 counts={visibleFilterCounts}
-                inbox={canCompose ? inbox : undefined}
+                hasCoaching={showWork || inboxCoachRows.length > 0}
+                hasSupport={showPersonal || inboxSupportChats.length > 0}
                 onPick={(f) => { setFilter(f); if (f !== "Inbox" && f !== "Archived" && primary === "groups") setPrimary("all"); }}
               />
               <InboxMoreMenu
@@ -1324,72 +1456,51 @@ export function MessagesInbox({
               {filter === "Support" && supportQueue === "needs_me" ? "Nothing needs you in Support. Cleo hands chats to you here."
                 : primary === "unread" ? "You're all caught up." : primary === "groups" ? "No group chats yet. Start one from ⋯." : "No conversations."}
             </div>
-          ) : listRows.map((row) => row.kind === "group" ? (
-            <GroupChatRow
-              key={`group:${row.item.group.id}`}
-              group={row.item.group}
-              last={row.item.last}
-              unread={row.item.unread}
-              selected={groupId === row.item.group.id}
-              onClick={() => selectGroup(row.item.group.id)}
-            />
-          ) : row.kind === "personal" ? (
-            <DirectRow key={`personal:${row.item.group_id}`} thread={row.item} me={user?.id} selected={openDirect?.group_id === row.item.group_id} onClick={() => selectDirect(row.item.group_id)} />
-          ) : row.kind === "member" ? (
-            <ChatListRow key={`member:${row.item.id}`} onClick={() => selectClient(row.item.id)} selected={selectedId === row.item.id} avatar={<UserAvatar src={row.item.profile_picture_url} name={row.item.full_name ?? "Member"} size={CHAT_ROW_AVATAR} expandable={false} />} name={row.item.full_name ?? "Member"} preview="New message" />
-          ) : row.kind === "support" ? (
-            <SupportChatRow
-              key={`support:${row.item.threadId}`}
-              chat={row.item}
-              selected={supportId === row.item.threadId}
-              onOpen={() => selectSupport(row.item.threadId)}
-              onAction={supportAction}
-            />
-          ) : (({ client, state, last, unread, liftReview, workflow, signals, tags }) => (
-            <SwipeableRow
-              key={client.id}
-              actions={[
-                {
-                  key: "unread",
-                  label: unread > 0 ? "Read" : "Unread",
-                  color: "primary",
-                  icon: unread > 0 ? <MailOpen className="h-4 w-4" /> : <Mail className="h-4 w-4" />,
-                  onSelect: async () => {
-                    if (unread > 0) {
-                      await markRead(client.id, "admin");
-                    } else {
-                      await markUnread(client.id, "admin");
-                    }
-                    refreshInbox();
-                  },
-                },
-                // Clear a chat that needs nothing more from either side (a reply of mine, or a closer nobody needs to answer).
-                ...(workflow.state === "needs_response" || workflow.state === "waiting_on_client" ? [{
-                  key: "done",
-                  label: "Done",
-                  color: "primary" as const,
-                  icon: <Check className="h-4 w-4" />,
-                  onSelect: () => changeWorkflow(client.id, "done", { undoFrom: workflow.state as WorkflowStatus }),
-                }] : []),
-                {
-                  key: "archive",
-                  label: state?.status === "archived" ? "Unarchive" : "Archive",
-                  color: "destructive",
-                  icon: state?.status === "archived" ? <Archive className="h-4 w-4" /> : <Trash2 className="h-4 w-4" />,
-                  onSelect: async () => {
-                    const next = state?.status === "archived" ? "open" : "archived";
-                    await setConversationStatus(client.id, next);
-                    qc.invalidateQueries({ queryKey: ["conversation-states"] });
-                    toast.success(next === "archived" ? "Conversation archived" : "Conversation restored");
-                  },
-                },
-              ]}
-            >
+          ) : listRows.map((row) => {
+            if (row.kind === "group") {
+              const { group, last, unread } = row.item;
+              const target = chatTarget(group.id, group.name, undefined, unread, "Personal", true);
+              return rowShell(target, <GroupChatRow group={group} last={last} unread={unread}
+                muted={target.muted} pinned={target.pinned} selected={groupId === group.id}
+                onClick={() => selectGroup(group.id)} />);
+            }
+            if (row.kind === "personal") {
+              const t = row.item;
+              const target = { ...chatTarget(t.group_id, t.other.name, t.other.avatar_url, directIsUnread(t), "Personal", true, contactInboxKey(t.other.user_id)),
+                preview: previewLine(t, user?.id) };
+              return rowShell(target, <DirectRow thread={t} me={user?.id} unread={target.unread}
+                muted={target.muted} pinned={target.pinned} selected={openDirect?.group_id === t.group_id}
+                onClick={() => selectDirect(t.group_id)} />);
+            }
+            if (row.kind === "member") {
+              const c = row.item;
+              return <ChatListRow key={`member:${c.id}`} onClick={() => selectClient(c.id)} selected={selectedId === c.id}
+                avatar={<UserAvatar src={c.profile_picture_url} name={c.full_name ?? "Member"} size={CHAT_ROW_AVATAR} expandable={false} />}
+                name={c.full_name ?? "Member"} preview="New message" />;
+            }
+            if (row.kind === "support") {
+              const chat = row.item;
+              const target = { ...chatTarget(`support:${chat.threadId}`, chat.name, chat.avatar, chat.unread > 0, "Personal"),
+                preview: chat.preview, canMarkDone: !chat.done, archived: chat.done ? true : undefined };
+              return rowShell(target, <SupportChatRow chat={chat} pinned={target.pinned}
+                selected={supportId === chat.threadId} onOpen={() => selectSupport(chat.threadId)} />, workflowSwipe(target));
+            }
+            const { client, state, last, unread, liftReview, workflow, signals, tags } = row.item;
+            const target = {
+              ...chatTarget(coachThreadKey(client.id), client.full_name ?? "Client", client.profile_picture_url, unread > 0, "Work", false,
+                client.user_id ? contactInboxKey(client.user_id) : undefined),
+              preview: last ? messagePreviewText(last.body, last.attachments) : undefined,
+              directHistory: client.user_id ? directsByLogin.get(client.user_id)?.group_id : undefined,
+              archived: state?.status === "archived",
+              canMarkDone: workflow.state === "needs_response" || workflow.state === "waiting_on_client",
+            };
+            return rowShell(target,
             <ChatListRow
               as="div"
               onPointerDown={() => prefetchThread(client.id)}
               onClick={() => selectClient(client.id)}
               selected={selectedId === client.id}
+              pinned={target.pinned}
               unread={unread > 0}
               unreadLabel={`${unread} unread message${unread === 1 ? "" : "s"}`}
               at={(liftReview?.latestAt ?? "") > (last?.created_at ?? "") ? liftReview!.latestAt : last?.created_at}
@@ -1398,6 +1509,7 @@ export function MessagesInbox({
                 <button
                   type="button"
                   data-open-brief
+                  data-swipe-ignore
                   aria-label={`Brief: ${client.full_name ?? "client"}${waitingCount(signals) ? `, ${waitingCount(signals)} waiting` : ""}`}
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => { e.stopPropagation(); setBriefFor(client.id); }}
@@ -1431,6 +1543,7 @@ export function MessagesInbox({
                   <button
                     type="button"
                     data-open-brief-line
+                    data-swipe-ignore
                     aria-label={`Brief: ${client.full_name ?? "client"}. ${tags.map((t) => t.label).join(", ")}`}
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => { e.stopPropagation(); setBriefFor(client.id); }}
@@ -1442,6 +1555,8 @@ export function MessagesInbox({
                   {workflow.state === "needs_response" && (
                     <span
                       role="button"
+                      data-swipe-ignore
+                      onPointerDown={(e) => e.stopPropagation()}
                       tabIndex={0}
                       aria-label={`Mark ${client.full_name ?? "conversation"} done`}
                       title="No reply needed: mark done"
@@ -1454,9 +1569,8 @@ export function MessagesInbox({
                   )}
                 </span>
               )}
-            />
-            </SwipeableRow>
-          ))(row.item))}
+            />, workflowSwipe(target));
+          })}
         </div>
       </aside>
 
@@ -1606,6 +1720,9 @@ export function MessagesInbox({
                   ) : null}
                   <DropdownMenuSeparator />
                   <DropdownMenuLabel className="text-xs">Conversation</DropdownMenuLabel>
+                  {directHistory && <DropdownMenuItem onClick={() => selectDirect(directHistory.group_id)}>
+                    <MessageSquare className="mr-2 h-4 w-4" /> View direct message history
+                  </DropdownMenuItem>}
                   <DropdownMenuItem onClick={handleMarkUnread}>
                     <Mail className="mr-2 h-4 w-4" /> Mark as unread
                   </DropdownMenuItem>
@@ -1674,10 +1791,10 @@ export function MessagesInbox({
               : clientsQ.isPending ? <ListSkeleton rows={5} className="p-2" label="Loading recipients" />
               : composePeople.map((c) => <button key={c.id} type="button" className="flex min-h-14 w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-secondary/60 focus-visible:outline focus-visible:outline-primary" onClick={() => { setComposeOpen(false); setComposeSearch(""); setSearch(""); setFilter("Inbox"); setPrimary("all"); if (c.direct) selectDirect(c.direct); else selectClient(c.id); }}>
                 <UserAvatar src={c.profile_picture_url} name={c.full_name ?? "Member"} size={40} expandable={false} />
-                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{c.full_name ?? c.email ?? "Member"}</span><span className="block truncate text-xs text-muted-foreground">{inbox === "Work" ? "Coaching chat" : "Direct message"}</span></span>
+                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{c.full_name ?? c.email ?? "Member"}</span><span className="block truncate text-xs text-muted-foreground">{c.coaching ? "Coaching chat" : "Direct message"}</span></span>
                 <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
               </button>)}
-            {showPersonal && (accountsQ.isError ? <div className="p-4 text-center"><p className="mb-2 text-sm text-muted-foreground">Could not load additional accounts.</p><Button onClick={() => accountsQ.refetch()}>Retry</Button></div>
+            {(showPersonal || unlinkedMatches.length > 0) && (accountsQ.isError ? <div className="p-4 text-center"><p className="mb-2 text-sm text-muted-foreground">Could not load additional accounts.</p><Button onClick={() => accountsQ.refetch()}>Retry</Button></div>
               : accountsQ.isPending ? <ListSkeleton rows={3} className="p-2" label="Loading accounts" />
               : unlinkedMatches.map((r) => (
                 <button key={r.user_id} type="button" className="flex min-h-14 w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-secondary/60 focus-visible:outline focus-visible:outline-primary" onClick={() => { setComposeOpen(false); setComposeSearch(""); setSearch(""); setFilter("Inbox"); setPrimary("all"); selectRecipient(r.user_id!); }}>
@@ -1690,6 +1807,8 @@ export function MessagesInbox({
               <p className="p-4 text-center text-sm text-muted-foreground">No matching accounts.</p>}
           </div>
         </TallSheet>}
+        <ChatActionsSheet target={canEditInbox ? chatMenu : null} onClose={() => setChatMenu(null)}
+          onAction={(action, target) => void runChatAction(action, target)} />
         <MassMessageDialog open={massOpen} onOpenChange={setMassOpen} />
         <InboxGuideSheet open={guideOpen} onOpenChange={setGuideOpen} filters={GUIDE_FILTERS} />
       <ClientBriefSheet
@@ -1720,47 +1839,22 @@ export function MessagesInbox({
 
 /** A Support chat in the list: their face, the latest message, the blue dot, "JF member · Support" (or "Client · JF Effect Support"). */
 function SupportChatRow({
-  chat, selected, onOpen, onAction,
+  chat, pinned, selected, onOpen,
 }: {
   chat: SupportChat;
+  pinned: boolean;
   selected: boolean;
   onOpen: () => void;
-  onAction: (threadId: string, patch: { status?: "open" | "closed"; read?: boolean; handler?: "cleo" | "human" }, ok: string) => Promise<void>;
 }) {
   const unread = chat.unread > 0;
   const state = supportStateLine(chat);
   return (
-    <SwipeableRow
-      actions={[
-        {
-          key: "unread",
-          label: unread ? "Read" : "Unread",
-          color: "primary",
-          icon: unread ? <MailOpen className="h-4 w-4" /> : <Mail className="h-4 w-4" />,
-          onSelect: () => onAction(chat.threadId, { read: unread }, unread ? "Marked read" : "Marked unread"),
-        },
-        chat.done
-          ? {
-              key: "reopen",
-              label: "Inbox",
-              color: "primary" as const,
-              icon: <Archive className="h-4 w-4" />,
-              onSelect: () => onAction(chat.threadId, { status: "open" }, "Back in your Inbox"),
-            }
-          : {
-              key: "done",
-              label: "Done",
-              color: "primary" as const,
-              icon: <Check className="h-4 w-4" />,
-              onSelect: () => onAction(chat.threadId, { status: "closed" }, "Resolved. If they write again, Cleo answers first."),
-            },
-      ]}
-    >
       <ChatListRow
         data-support-row={chat.threadId}
         onClick={onOpen}
         selected={selected}
         dim={chat.done}
+        pinned={pinned}
         unread={unread}
         unreadLabel={`${chat.unread} new message${chat.unread === 1 ? "" : "s"}`}
         at={chat.at}
@@ -1770,7 +1864,6 @@ function SupportChatRow({
         extra={<span className="mt-0.5 block truncate text-[13px] leading-[18px] text-muted-foreground" data-support-line>{chat.line} · <span data-support-state>{state}</span></span>}
         label={`${chat.name}, Support chat${unread ? ", new message" : ""}`}
       />
-    </SwipeableRow>
   );
 }
 
@@ -1827,10 +1920,16 @@ const FILTER_GROUPS: { label: string; filters: Filter[] }[] = [
  * session requests, program data and Archived, each with how many chats are
  * in it. On one, the chip says which, and the menu's first line clears it.
  */
-function FilterMenu({ filter, counts, onPick, inbox }: { filter: Filter; counts: Partial<Record<Filter, number>>; onPick: (f: Filter) => void; inbox?: Inbox }) {
+function FilterMenu({ filter, counts, onPick, hasCoaching, hasSupport }: {
+  filter: Filter;
+  counts: Partial<Record<Filter, number>>;
+  onPick: (f: Filter) => void;
+  hasCoaching: boolean;
+  hasSupport: boolean;
+}) {
   const groups = FILTER_GROUPS.map((group) => ({
     ...group,
-    filters: group.filters.filter((f) => !inbox || f === "Archived" || (inbox === "Personal" ? f === "Support" : f !== "Support")),
+    filters: group.filters.filter((f) => f === "Archived" || (f === "Support" ? hasSupport : hasCoaching)),
   })).filter((group) => group.filters.length);
   const on = filter !== "Inbox";
   const waiting = FILTERS.some((f) => f !== "Inbox" && !!FILTER_BADGE[f] && (counts[f] ?? 0) > 0);

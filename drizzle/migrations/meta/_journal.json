@@ -127,6 +127,13 @@
       "when": 1795627758369,
       "tag": "0017_bind_agreement_versions_and_documents_reads",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796335593659,
+      "tag": "0018_external_activity_recovery",
+      "breakpoints": true
     }
   ]
 }

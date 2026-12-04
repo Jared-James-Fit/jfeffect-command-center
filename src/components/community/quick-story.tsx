@@ -262,7 +262,8 @@ export function QuickStorySheet({
     <>
       <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
         <DialogContent
-          className="dark left-0 top-0 flex h-[100dvh] max-h-none w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-0 bg-black p-0 text-white sm:left-1/2 sm:top-1/2 sm:h-[min(100dvh,900px)] sm:max-w-[480px] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl [&>button]:hidden"
+          showBackButton={false}
+          className="dark left-0 top-0 flex h-[100dvh] max-h-none w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-0 bg-black p-0 text-white sm:left-1/2 sm:top-1/2 sm:h-[min(100dvh,900px)] sm:max-w-[480px] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl"
           data-quick-story
           onOpenAutoFocus={(e) => e.preventDefault()}
         >

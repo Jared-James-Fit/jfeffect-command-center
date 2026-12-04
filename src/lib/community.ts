@@ -343,7 +343,7 @@ export function activityPeople(people: readonly ActivityPerson[], f: ActivityFil
 
 /** The line under someone's name, only when it says more than their photo's badge: it's you, they shared it or reposted it. */
 export function activityNote(p: ActivityPerson): string | null {
-  if (p.is_me) return p.username ? `@${p.username} · You` : "You";
+  if (p.is_me) return "You";
   if (p.shared_at) return "Shared to their story";
   if (p.reposted_at) return "Reposted";
   return null;
@@ -575,10 +575,10 @@ export function mentionQuery(value: string, caret: number): { query: string; sta
 
 /** People who fit what's typed after "@", best first (name or @username starts with it, then any word of the name does). */
 export function suggestMentions<T extends { name: string; username?: string | null }>(people: T[], query: string, max = 6): T[] {
-  const q = query.trim().toLowerCase();
+  const q = query.trim().replace(/^@+/, "").trim().replace(/\s+/g, " ").toLowerCase();
   if (!q) return people.slice(0, max);
   const starts = people.filter((p) => p.name.toLowerCase().startsWith(q) || !!p.username?.toLowerCase().startsWith(q));
-  const words = people.filter((p) => !starts.includes(p) && p.name.toLowerCase().split(/\s+/).some((w) => w.startsWith(q)));
+  const words = people.filter((p) => !starts.includes(p) && ` ${p.name.toLowerCase()}`.includes(` ${q}`));
   return [...starts, ...words].slice(0, max);
 }
 
@@ -770,6 +770,7 @@ export type CommunityComment = {
   author: CommunityAuthor;
   /** Who a reply is to, when it isn't the writer replying to themself. */
   reply_to?: string | null;
+  reply_to_username?: string | null;
   media?: CommentMedia | null;
   likes?: number;
   liked?: boolean;
@@ -2287,4 +2288,9 @@ export function namesLine(people: Pick<CommunityAuthor, "name">[]): string {
   if (first.length <= 2) return first.join(" and ");
   const rest = first.length - 2;
   return `${first[0]}, ${first[1]} and ${rest} ${rest === 1 ? "other" : "others"}`;
+}
+
+/** The recipient of a reply, keyed on the server by the original comment author's ID. */
+export function commentReplyLabel(comment: Pick<CommunityComment, "reply_to" | "reply_to_username">): string | null {
+  return comment.reply_to_username ? `@${comment.reply_to_username}` : comment.reply_to ?? null;
 }

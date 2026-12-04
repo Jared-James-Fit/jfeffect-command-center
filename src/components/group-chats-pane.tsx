@@ -26,6 +26,8 @@ import { crewPreview, crewThreadsKey, isCrewUnread, useCrewThreads, type CrewThr
 import { CreateCrewSheet, CrewChatView, CrewFaces, CrewRow, crewOthers } from "@/components/crew-chat";
 import { listenChannel } from "@/lib/realtime-channel";
 import { CHAT_ROW_AVATAR, ChatListRow } from "@/components/messages/chat-list-row";
+import { MessageInboxTabs } from "@/components/messages/inbox-tabs";
+import { contactInboxKey, conversationInbox, moveConversation, useLinkedMessageInboxes, type MessageInbox } from "@/lib/message-inboxes";
 import { InboxControls } from "@/components/messages/inbox-chips";
 import { GroupChatRow, GroupCover, GroupThreadPane } from "@/components/messages/group-thread-pane";
 import { groupPreview } from "@/lib/group-row";
@@ -37,7 +39,7 @@ import {
 } from "@/lib/chat-prefs";
 import { newestFirst } from "@/lib/recency";
 import {
-  BlockedPeopleSheet, ChatActionsSheet, ChatRowShell, NewMessageSheet, NewRequestView, swipeActionsFor,
+  BlockedPeopleSheet, ChatActionsSheet, ChatRowShell, NewMessageSheet, NewRequestView, pinSwipeFor, swipeActionsFor,
   type ChatMenuAction, type ChatMenuTarget,
 } from "@/components/messages/inbox-parts";
 
@@ -115,6 +117,8 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   const canEdit = !isImpersonating;
   const { prefs } = useChatPrefs(canEdit, { live: true });
   const setPrefs = useSetChatPrefs();
+  const hasLinkedInboxes = useLinkedMessageInboxes(user?.id, canEdit);
+  const [inbox, setInbox] = useState<MessageInbox>("Personal");
   const [menu, setMenu] = useState<ChatMenuTarget | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<ChatMenuTarget[] | null>(null);
   const [composeOpen, setComposeOpen] = useState(false);
@@ -226,7 +230,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
     for (const t of directChats) {
       add({
         key: t.group_id, at: t.last_at, title: t.other?.name ?? "Member", preview: previewLine(t, me), kind: "direct",
-        search: `${t.other?.name ?? ""} ${t.last?.body ?? ""}`, direct: t, natural: isUnread(t, me),
+        search: `${t.other?.name ?? ""} ${t.other?.username ? `@${t.other.username}` : ""} ${t.last?.body ?? ""}`, direct: t, natural: isUnread(t, me),
       });
     }
     for (const t of crewChats) {
@@ -245,17 +249,25 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   const matches = (text: string) => !q || text.toLowerCase().includes(q);
   const filtering = !!q || filter !== "all";
   // Pinned chats lead (in the order they were pinned), then the rest newest first.
+  const inboxKey = (row: Row) => row.direct ? contactInboxKey(row.direct.other.user_id) : row.key;
+  const rowsInInbox = useMemo(() => hasLinkedInboxes
+    ? allRows.filter((row) => conversationInbox(prefs, inboxKey(row), "Personal") === inbox)
+    : allRows, [allRows, hasLinkedInboxes, inbox, prefs]);
+  const showPersonal = !hasLinkedInboxes || inbox === "Personal";
+  const workUnread = hasLinkedInboxes
+    ? allRows.filter((row) => row.unread && conversationInbox(prefs, inboxKey(row), "Personal") === "Work").length : 0;
+  const allUnread = allRows.filter((row) => row.unread).length + pins.filter((p) => p.unread).length;
   const pinOrder = useMemo(() => pinnedKeys(prefs), [prefs]);
   const shownRows = useMemo(() => {
-    const rows = allRows.filter((row) => inPrimary(row, filter) && matches(row.search));
+    const rows = rowsInInbox.filter((row) => inPrimary(row, filter) && matches(row.search));
     const pins = pinOrder.map((k) => rows.find((r) => r.key === k && r.pinned)).filter((r): r is Row => !!r);
     return [...pins, ...rows.filter((r) => !r.pinned)];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allRows, filter, q, pinOrder]);
+  }, [rowsInInbox, filter, q, pinOrder]);
   // The fixed chats are 1:1s, always first.
-  const shownPins = pins.filter((p) => inPrimary({ kind: "direct", unread: !!p.unread }, filter) && matches(p.searchText ?? ""));
+  const shownPins = showPersonal ? pins.filter((p) => inPrimary({ kind: "direct", unread: !!p.unread }, filter) && matches(p.searchText ?? "")) : [];
   const showPinned = shownPins.length > 0;
-  const unreadCount = allRows.filter((r) => r.unread).length + pins.filter((p) => p.unread).length;
+  const unreadCount = showPersonal ? allUnread - workUnread : workUnread;
 
   const selected = groupRows.find((g) => g.id === selectedId);
   const selectedPin = pins.find((p) => p.id === selectedId);
@@ -328,6 +340,8 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
     canPin: true,
     canMute: true,
     canDelete: true,
+    inboxKey: inboxKey(r),
+    inbox: hasLinkedInboxes ? conversationInbox(prefs, inboxKey(r), "Personal") : undefined,
   });
   const pinTarget = (p: PinnedChat): ChatMenuTarget => ({
     key: p.id,
@@ -376,6 +390,16 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
       return;
     }
     switch (a) {
+      case "move-work":
+      case "move-personal":
+        try {
+          await moveConversation(async (key, patch) => {
+            await setPrefs.mutateAsync([{ key, patch }]);
+          }, prefs, t.inboxKey ?? t.key, a === "move-work" ? "Work" : "Personal");
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : "That didn't save. Try again.");
+        }
+        return;
       case "pin":
         if (pinOrder.length >= MAX_PINS) { toast.message(`You can pin up to ${MAX_PINS} chats. Unpin one first.`); return; }
         save([{ key: t.key, patch: { pinned_at: now, hidden_at: null } }]);
@@ -416,7 +440,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
 
   const selectedRows = allRows.filter((r) => checked[r.key]);
   const readSelected = async () => {
-    const rows = selectedRows.length ? selectedRows : allRows.filter((r) => r.unread);
+    const rows = selectedRows.length ? selectedRows : rowsInInbox.filter((r) => r.unread);
     const marked = rows.filter((r) => isMarkedUnread(prefs, r.key));
     if (marked.length) save(marked.map((r) => ({ key: r.key, patch: { unread_at: null } })));
     await Promise.all(rows.map((r) => markRowRead(r.key)));
@@ -496,7 +520,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
                   <Button size="sm" variant="ghost" className="h-9 px-2 font-semibold text-primary">Edit</Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" className="w-48">
-                  <DropdownMenuItem onClick={() => { setSelectMode(true); setChecked({}); }} disabled={allRows.length === 0}>
+                  <DropdownMenuItem onClick={() => { setSelectMode(true); setChecked({}); }} disabled={rowsInInbox.length === 0}>
                     <CheckSquare className="mr-2 h-4 w-4" /> Select Chats
                   </DropdownMenuItem>
                   <DropdownMenuItem onClick={() => setBlockedOpen(true)}>
@@ -515,6 +539,8 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
             )}
           </div>
         </header>
+        {hasLinkedInboxes && <MessageInboxTabs inbox={inbox} counts={{ Work: workUnread, Personal: allUnread - workUnread }}
+          onPick={(next) => { setInbox(next); setSelectedId(null); setChecked({}); setSelectMode(false); }} />}
         <InboxControls
           query={query}
           onQuery={setQuery}
@@ -524,7 +550,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
           unread={unreadCount}
         />
         <div className="flex-1 overflow-y-auto">
-          {requestCount > 0 && !selectMode && !filtering && (
+          {showPersonal && requestCount > 0 && !selectMode && !filtering && (
             <RequestsEntry
               count={requestCount}
               fresh={requests.some((t) => isUnread(t, me)) || crewInvites.some((t) => isCrewUnread(t, me))}
@@ -547,6 +573,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
                 key={r.key}
                 onHold={canEdit && !selectMode ? () => setMenu(t) : undefined}
                 swipe={canEdit && !selectMode ? swipeActionsFor(t, (a) => void runAction(a, t)) : undefined}
+                leadingSwipe={canEdit && !selectMode ? pinSwipeFor(t, (a) => void runAction(a, t)) : undefined}
               >
                 {rowView(r)}
               </ChatRowShell>

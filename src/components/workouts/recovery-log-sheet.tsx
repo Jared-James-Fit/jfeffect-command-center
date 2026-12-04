@@ -3,7 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { HeaderAction } from "@/components/ui/header-action";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { AiConsentInline, useMyAiConsent } from "@/components/ai-consent/ai-consent";
 import { PainReporter } from "@/components/pain/pain-reporter";
 import { VoiceMicButton, VoiceStatusLine } from "@/components/voice/voice-recorder";
@@ -275,14 +276,24 @@ export default function RecoveryLogSheet({
         side="bottom"
         className="mx-auto max-h-[90dvh] max-w-xl overflow-y-auto rounded-t-2xl px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-5"
       >
-        <SheetTitle className="pr-10">
-          {kind === "symptom" ? "Report symptom" : history ? "Activity history" : "Log activity"}
-        </SheetTitle>
-        <SheetDescription className="sr-only">
-          {kind === "symptom"
-            ? "Describe a symptom or update an existing report."
-            : "Log activity outside your training plan."}
-        </SheetDescription>
+        <SheetHeader navigation={kind === "activity" && history ? (
+          <HeaderAction
+            label="Back to logging"
+            onClick={() => {
+              editRequest.current++;
+              setHistory(false);
+            }}
+          />
+        ) : undefined}>
+          <SheetTitle>
+            {kind === "symptom" ? "Report symptom" : history ? "Activity history" : "Log activity"}
+          </SheetTitle>
+          <SheetDescription className="sr-only">
+            {kind === "symptom"
+              ? "Describe a symptom or update an existing report."
+              : "Log activity outside your training plan."}
+          </SheetDescription>
+        </SheetHeader>
         <div className="mt-3 space-y-3">
           {kind === "symptom" ? (
             <>
@@ -354,16 +365,6 @@ export default function RecoveryLogSheet({
             </>
           ) : history ? (
             <>
-              <button
-                type="button"
-                className={link}
-                onClick={() => {
-                  editRequest.current++;
-                  setHistory(false);
-                }}
-              >
-                Back to logging
-              </button>
               {activities.isPending && (
                 <p role="status" className="text-sm">
                   Loading activities…
@@ -732,12 +733,15 @@ function ActivityVoice({
   }
   return (
     <div className="space-y-2">
+      <p className="text-sm text-muted-foreground">
+        Describe or record activity outside your workouts to help estimate muscle fatigue and recovery.
+      </p>
       <div className="flex items-start gap-2">
         <textarea
           className={control + " min-h-20 py-2"}
           rows={2}
           aria-label="Describe your activity"
-          placeholder="Played soccer yesterday for 90 minutes, pretty intense…"
+          placeholder="e.g. Went hiking yesterday for 2 hours, moderate effort."
           value={text}
           maxLength={600}
           onChange={(e) => setText(e.target.value)}
@@ -768,7 +772,7 @@ function ActivityVoice({
       )}
       {needsReview && text.trim() && (
         <Button variant="outline" onClick={() => interpret(text)}>
-          Review description
+          Review activity
         </Button>
       )}
     </div>

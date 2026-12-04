@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Bell, BellOff, Check, ChevronLeft, Flag, Loader2, LogOut, MoreHorizontal, Pencil, Search, UserPlus, Users, X } from "lucide-react";
+import { Bell, BellOff, Check, Flag, Loader2, LogOut, MoreHorizontal, Pencil, Search, UserPlus, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { markGroupRead } from "@/lib/group-chats";
 import { Button } from "@/components/ui/button";
+import { HeaderAction } from "@/components/ui/header-action";
 import { Input } from "@/components/ui/input";
 import { UserAvatar } from "@/components/user-avatar";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -22,6 +23,7 @@ import { CHAT_ROW_AVATAR, ChatListRow } from "@/components/messages/chat-list-ro
 import { GroupAvatarCluster } from "@/components/messages/group-avatar";
 import { groupDisplayName } from "@/lib/group-row";
 import { useCommunityMembers } from "@/lib/community.queries";
+import { filterTargets } from "@/lib/post-share";
 import type { CommunityAuthor } from "@/lib/community";
 import { isMuted, useChatPrefs, useSetChatPrefs } from "@/lib/chat-prefs";
 import {
@@ -87,7 +89,7 @@ function PeoplePicker({ exclude, room, picked, onChange }: { exclude: Set<string
     () => members.map((m) => m.author).filter((a) => !a.is_coach && !exclude.has(a.user_id)),
     [members, exclude],
   );
-  const shown = q.trim() ? people.filter((a) => a.name.toLowerCase().includes(q.trim().toLowerCase())) : people;
+  const shown = q.trim() ? filterTargets(people, q) : people;
   const toggle = (id: string) => {
     if (picked.includes(id)) onChange(picked.filter((x) => x !== id));
     else if (picked.length < room) onChange([...picked, id]);
@@ -97,7 +99,7 @@ function PeoplePicker({ exclude, room, picked, onChange }: { exclude: Set<string
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="relative px-4 pb-2">
         <Search className="pointer-events-none absolute left-7 top-1/2 h-4 w-4 -translate-y-[60%] text-muted-foreground" />
-        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search people" className="h-10 rounded-xl pl-9 text-base sm:text-sm" />
+        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name or @username" className="h-10 rounded-xl pl-9 text-base sm:text-sm" />
       </div>
       {picked.length > 0 && (
         <div className="flex flex-wrap gap-1.5 px-4 pb-2">
@@ -379,9 +381,7 @@ export function CrewChatView({ thread, onBack }: { thread: CrewThread; onBack: (
   return (
     <>
       <header className="flex items-center gap-2 border-b border-border bg-card/80 px-3 py-2 backdrop-blur md:px-4">
-        <Button variant="ghost" size="icon" className="h-8 w-8 md:hidden" onClick={onBack} aria-label="Back">
-          <ChevronLeft className="h-5 w-5" />
-        </Button>
+        <HeaderAction iconOnly onClick={onBack} className="md:hidden" />
         <button type="button" onClick={() => setPeopleOpen(true)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
           <CrewFaces faces={thread.faces} total={crewOthers(thread)} size={40} />
           <span className="min-w-0 flex-1">

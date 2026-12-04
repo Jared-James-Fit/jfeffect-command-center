@@ -120,6 +120,7 @@ export function ChatListRow({
       }}
       className="shrink-0 rounded-full active:scale-95"
       aria-label={`Watch ${storyName ?? "their"}${storyName ? "'s" : ""} story${story.state === "seen" ? "" : ", new"}`}
+      data-swipe-ignore
       data-story-avatar={story.state}
     >
       <StoryRing state={story.state} size={CHAT_ROW_AVATAR}>

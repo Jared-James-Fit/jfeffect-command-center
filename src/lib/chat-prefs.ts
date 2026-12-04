@@ -1,9 +1,8 @@
 /**
  * Your own settings for each chat, iMessage style: Pin, Hide Alerts, Delete
  * (off your list until someone writes again) and Mark as Unread.
- * Stored in chat_thread_prefs (20261121090000_messenger_inbox_controls.sql):
- * only you can read or write your rows, so nobody can tell you pinned, muted
- * or deleted their chat. Mark as Unread never touches your read marker, so
+ * Stored in chat_thread_prefs, private to the account and its verified
+ * messaging peer, if configured. Mark as Unread never touches your read marker, so
  * the other side's "Seen" doesn't change either.
  *
  * Keys are the chat's id (chat_groups.id). The client's chat with their coach
@@ -15,6 +14,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { usePovCrewRead } from "@/lib/pov/pov-crew-read";
 import { listenChannel } from "@/lib/realtime-channel";
+import { onRealtimeRejoin, useResyncOnResume } from "@/hooks/use-resync-on-resume";
 import { friendlyError } from "@/lib/direct-chats";
 
 const db = supabase as any;
@@ -24,6 +24,7 @@ export const MAX_PINS = 8;
 
 export type ChatPref = {
   thread_key: string;
+  inbox?: "Work" | "Personal" | null;
   pinned_at: string | null;
   muted: boolean;
   hidden_at: string | null;
@@ -38,7 +39,9 @@ const EMPTY: ChatPrefs = new Map();
 export async function listChatPrefs(): Promise<ChatPref[]> {
   const { data, error } = await db
     .from("chat_thread_prefs")
-    .select("thread_key, pinned_at, muted, hidden_at, unread_at");
+    .select("*")
+    .order("updated_at", { ascending: true })
+    .order("user_id", { ascending: false });
   // Not there yet (or offline): every chat just has no settings.
   if (error) return [];
   return Array.isArray(data) ? (data as ChatPref[]) : [];
@@ -94,14 +97,14 @@ export function useChatPrefs(enabled = true, { live = false }: { live?: boolean 
     },
     staleTime: 60_000,
   });
-  // Pins and mutes follow you across devices.
+  const resync = () => { void qc.invalidateQueries({ queryKey: chatPrefsKey }); };
+  useResyncOnResume(resync, on && live && !pov.isPov);
+  // Pins, mutes and categories follow you across devices.
   useEffect(() => {
     if (!on || !live || !user || pov.isPov) return;
     const ch = listenChannel(`chat-prefs-${user.id}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "chat_thread_prefs", filter: `user_id=eq.${user.id}` }, () => {
-        qc.invalidateQueries({ queryKey: chatPrefsKey });
-      })
-      .subscribe();
+      .on("postgres_changes", { event: "*", schema: "public", table: "chat_thread_prefs", filter: `user_id=eq.${user.id}` }, resync)
+      .subscribe(onRealtimeRejoin(resync));
     return () => { supabase.removeChannel(ch); };
   }, [on, live, user, qc, pov.isPov]);
   const rows = on && Array.isArray(q.data) ? q.data : null;
@@ -118,8 +121,13 @@ export function useSetChatPrefs() {
     mutationFn: async (changes: Array<{ key: string; patch: ChatPrefPatch }>) => {
       if (isPov) throw new Error("Chat preferences are read-only in POV.");
       if (!user) throw new Error("Not signed in");
-      const rows = changes.map(({ key, patch }) => ({ user_id: user.id, thread_key: key, ...patch }));
-      const { error } = await db.from("chat_thread_prefs").upsert(rows, { onConflict: "user_id,thread_key" });
+      const { error } = await db.rpc("save_messaging_thread_prefs", { _changes: changes });
+      if (error?.code === "PGRST202" && changes.every(({ patch }) => !("inbox" in patch))) {
+        const rows = changes.map(({ key, patch }) => ({ user_id: user.id, thread_key: key, ...patch }));
+        const legacy = await db.from("chat_thread_prefs").upsert(rows, { onConflict: "user_id,thread_key" });
+        if (legacy.error) throw new Error(friendlyError(legacy.error.message));
+        return;
+      }
       if (error) throw new Error(friendlyError(error.message));
     },
     onMutate: async (changes) => {

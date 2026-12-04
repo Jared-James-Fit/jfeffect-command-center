@@ -25,7 +25,7 @@
 -- Clients read none of the new tables. Staff read their own clients' rows
 -- (coached_client_ids()), admins all; every write is the server's.
 
-SET lock_timeout = '10s';
+SET LOCAL lock_timeout = '10s';
 
 -- 1. Suggestions first (coaching_sessions points at them) ---------------------
 CREATE TABLE IF NOT EXISTS public.meeting_suggestions (
@@ -425,6 +425,11 @@ CREATE TRIGGER coach_meeting_settings_touch BEFORE UPDATE ON public.coach_meetin
   FOR EACH ROW EXECUTE FUNCTION public.tg_coaching_sessions_touch();
 
 -- 8. Access: staff read their own clients'; a coach reads their own settings ----
+-- Supabase's default table grants include TRUNCATE, which bypasses row policies.
+REVOKE ALL ON public.coaching_sessions FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.coaching_sessions TO authenticated;
+GRANT ALL ON public.coaching_sessions TO service_role;
+
 DO $$
 DECLARE t text;
 BEGIN
@@ -469,3 +474,6 @@ BEGIN
     $cmd$
   );
 END $$;
+
+-- Release the new relations and columns to the API on commit.
+NOTIFY pgrst, 'reload schema';

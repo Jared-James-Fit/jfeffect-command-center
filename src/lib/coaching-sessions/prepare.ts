@@ -639,6 +639,8 @@ export type Agenda = {
   /** the coach wrote the objective: a refresh keeps it */
   objectiveEdited?: boolean;
   nextObjective: string | null;
+  /** Private speaking cues for a focused meeting, keyed by presentation stage. */
+  guide?: Partial<Record<SectionKey, string>>;
   sections: AgendaSection[];
   /** clarifications to settle, kept apart from the talking points */
   clarify: TalkingPoint[];

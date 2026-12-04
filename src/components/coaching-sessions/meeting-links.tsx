@@ -10,8 +10,13 @@ import { Presentation } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
+import { CALLS_MEETINGS_RELEASED } from "@/lib/coaching-sessions/release";
 
 export type MeetingFormCount = { linked: number; answered: number; updates: number };
+
+// The generated types can lag this table's migration; read it untyped.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type UntypedDb = { from: (t: string) => any };
 
 /** Under the client's meetings key, so anything that refreshes their meetings refreshes this too. */
 export const meetingFormCountsKey = (clientId: string) =>
@@ -21,9 +26,10 @@ export const meetingFormCountsKey = (clientId: string) =>
 export function useMeetingFormCounts(clientId: string) {
   return useQuery({
     queryKey: meetingFormCountsKey(clientId),
+    enabled: CALLS_MEETINGS_RELEASED,
     staleTime: 60_000,
     queryFn: async () => {
-      const { data, error } = await supabase
+      const { data, error } = await (supabase as unknown as UntypedDb)
         .from("coaching_session_forms")
         .select("session_id, status, updates_available")
         .eq("client_id", clientId)
@@ -60,6 +66,7 @@ export function formCountWords(c: MeetingFormCount | null | undefined): string |
 
 /** The meeting's slides, as an icon button beside its row (never inside the row's own button). */
 export function SlidesLink({ sessionId, className }: { sessionId: string; className?: string }) {
+  if (!CALLS_MEETINGS_RELEASED) return null;
   return (
     <Button asChild variant="ghost" className={cn("h-10 w-10 shrink-0 p-0", className)}>
       <Link

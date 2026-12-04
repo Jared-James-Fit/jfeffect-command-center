@@ -4,7 +4,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   Plus,
-  X,
   ImagePlus,
   Loader2,
   ChevronDown,
@@ -14,8 +13,9 @@ import {
   CheckCircle2,
   Info,
 } from "lucide-react";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { HeaderAction } from "@/components/ui/header-action";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -666,26 +666,19 @@ export default function NewProductModal({
   return (
     <Dialog open={open} onOpenChange={(o) => !o && !submitting && onClose()}>
       <DialogContent
+        showBackButton={false}
         className="max-w-[1080px] w-[95vw] p-0 gap-0 max-h-[95vh] flex flex-col overflow-hidden"
       >
         {/* Sticky header */}
-        {/* Left space (pl-24) reserved for the Dialog's auto "Back" pill */}
-        <div className="flex items-center gap-3 border-b border-border pl-24 pr-4 py-3 sm:pr-5 min-h-[3.5rem] sticky top-0 bg-background z-10">
+        <header className="sticky top-0 z-10 flex min-h-[3.5rem] shrink-0 items-center gap-3 border-b border-border bg-background px-4 py-3 sm:px-5">
           <div className="min-w-0 flex-1">
-            <h2 className="text-base sm:text-lg font-bold leading-tight">Add Product</h2>
+            <DialogTitle className="text-base font-bold leading-tight sm:text-lg">Add Product</DialogTitle>
             <p className="text-[11px] sm:text-xs text-muted-foreground truncate">
               Create the offer, pricing, and checkout in one step.
             </p>
           </div>
-          <button
-            type="button"
-            aria-label="Close"
-            onClick={() => !submitting && onClose()}
-            className="shrink-0 rounded-md p-2 hover:bg-muted"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+          <HeaderAction action="close" iconOnly disabled={submitting} onClick={onClose} />
+        </header>
 
         <div className="grid md:grid-cols-[minmax(0,1fr)_300px] flex-1 overflow-hidden">
           {/* Scrolling form column */}

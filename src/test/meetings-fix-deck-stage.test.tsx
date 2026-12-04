@@ -1,9 +1,3 @@
-/**
- * Present from the command centre's Prepare stage (the presentation card) goes
- * through the command centre's own Present (#22): it opens the slides, starts
- * the meeting and so moves the screen to Connect, where the timer, live notes
- * and recorder are, instead of leaving it in Prepare with "Start meeting".
- */
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -46,31 +40,6 @@ vi.mock("@/integrations/supabase/client", () => ({
     auth: { getUser: async () => ({ data: { user: null } }) },
   },
 }));
-const seen = vi.hoisted(() => ({
-  onPresent: null as null | (() => Promise<unknown>),
-  opened: [] as any[],
-  status: [] as string[],
-}));
-vi.mock("@/components/coaching-sessions/deck-summary-card", () => ({
-  DeckSummaryCard: (p: { onPresent?: () => Promise<unknown> }) => {
-    seen.onPresent = p.onPresent ?? null;
-    return null;
-  },
-  usePresentWindow: () => async (opts: any) => {
-    seen.opened.push(opts);
-    opts?.onOpen?.();
-    return true;
-  },
-  useEnsureDeckStored: () => async () => true,
-}));
-vi.mock("@/lib/coaching-sessions/sessions.functions", async (orig) => ({
-  ...((await orig()) as object),
-  updateSessionFn: async ({ data }: any) => {
-    if (data.status) seen.status.push(data.status);
-    return {};
-  },
-}));
-
 const { planAgenda } = await import("@/lib/coaching-sessions/prepare");
 const { MeetingCommandCentre } = await import("@/components/coaching-sessions/command-centre");
 const { sessionKey } = await import("@/components/coaching-sessions/keys");
@@ -99,8 +68,8 @@ const agenda = planAgenda(
   { minutes: 30, format: "call", firstName: "Marc", now: NOW },
 );
 
-describe("Present from Prepare (#22)", () => {
-  it("is the command centre's own Present: the slides open in their window, the meeting starts and the screen goes to Connect", async () => {
+describe("Meeting workspace stages", () => {
+  it("offers Start from Prepare and Present from Meet", () => {
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: Infinity } },
     });
@@ -146,12 +115,15 @@ describe("Present from Prepare (#22)", () => {
       ),
     );
     expect(html).toContain('data-stage="prepare"');
-    expect(typeof seen.onPresent).toBe("function");
-    await seen.onPresent!();
-    // the shared screen opens (in this tab if the window was blocked) with the deck stored first
-    expect(seen.opened).toHaveLength(1);
-    expect(seen.opened[0].inTab).toBe(true);
-    // and the meeting goes live: the same status change that moves the command centre to Connect on success
-    await vi.waitFor(() => expect(seen.status).toEqual(["live"]));
+    expect(html).toContain("data-start-meeting");
+    expect(html).not.toContain("data-present=");
+    const prepared = qc.getQueryData(sessionKey("m1")) as any;
+    qc.setQueryData(sessionKey("m1"), { ...prepared, session: { ...prepared.session, status: "live" } });
+    const live = renderToStaticMarkup(
+      createElement(QueryClientProvider, { client: qc }, createElement(MeetingCommandCentre, { sessionId: "m1" })),
+    );
+    expect(live).toContain('data-stage="connect"');
+    expect(live).toContain("data-present");
+    expect(live).toContain("data-end-meeting");
   });
 });

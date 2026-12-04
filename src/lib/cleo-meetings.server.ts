@@ -21,6 +21,7 @@
  *   work itself (the meeting).
  */
 import { BUSINESS_TZ } from "@/lib/billing-schedule";
+import { CALLS_MEETINGS_RELEASED, MEETINGS_UNAVAILABLE, meetingProjection, requireMeetingRelease } from "@/lib/coaching-sessions/release";
 import { localDateISO, wallTimeToUtc } from "@/lib/schedule-time";
 import type { ActionLink, ActorCtx } from "@/lib/cleo-actions.server";
 import type { Caller } from "@/lib/coaching-sessions/sessions.ops.server";
@@ -176,6 +177,7 @@ export function meetingActionLinkAtPropose(kind: MeetingActionKind, p: any): Act
 /* ─────────────────────────────── Cards: the words, from the database ─────────────────────────────── */
 
 export async function describeMeetingAction(db: Db, kind: MeetingActionKind, p: any, requester: string): Promise<string> {
+  requireMeetingRelease();
   switch (kind) {
     case "prepare_meeting":
       return describePrepare(db, p, requester);
@@ -406,6 +408,7 @@ export async function executeMeetingAction(
   p: any,
   ctx: { actionId: string | null },
 ): Promise<{ result: string; link: ActionLink; made: MeetingMade }> {
+  requireMeetingRelease();
   const admin = await service();
   const c = await callerFor(actor);
   // one key per card: a retry of the same card never makes a second meeting
@@ -601,6 +604,7 @@ export type MeetingsReadArgs = {
 
 export async function readMeetings(ctx: MeetingsReadCtx, args: MeetingsReadArgs): Promise<string> {
   const mode = args.mode ?? "done";
+  if (!CALLS_MEETINGS_RELEASED && mode !== "done" && mode !== "detail") return MEETINGS_UNAVAILABLE;
   const scope = ctx.scopeClientId ?? null;
   // a client's conversation only ever reads that client
   if (scope && args.client_id && args.client_id !== scope) throw new Error("This conversation is restricted to its selected client.");
@@ -629,7 +633,7 @@ async function doneText(c: Caller, clientId: string, limit: number): Promise<str
   const cl = await clientOf(db, clientId);
   const res = await db
     .from("coaching_sessions")
-    .select("id, event, purpose, scheduled_at, created_at, analysis, analysis_status")
+    .select(meetingProjection("id, event, purpose, scheduled_at, created_at, analysis, analysis_status"))
     .eq("client_id", clientId)
     .eq("status", "done")
     .order("created_at", { ascending: false })

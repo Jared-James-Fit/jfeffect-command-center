@@ -11,6 +11,7 @@
  * the coach chooses to share a line.
  */
 import type { Caller } from "./sessions.ops.server";
+import { CALLS_MEETINGS_RELEASED, requireMeetingRelease } from "./release";
 import { admin, assertReach } from "./sessions.server";
 import {
   answeredAt,
@@ -74,6 +75,7 @@ async function readerFor(c: Caller, sb: Db) {
 
 /** The meeting, checked for this caller (the same check as every meeting screen). */
 async function reachMeeting(c: Caller, sessionId: string) {
+  requireMeetingRelease();
   const sb = await admin();
   const db = await readerFor(c, sb);
   const { data: s, error } = await db.from("coaching_sessions").select("*").eq("id", sessionId).maybeSingle();
@@ -85,6 +87,7 @@ async function reachMeeting(c: Caller, sessionId: string) {
 
 /** A link, through its meeting. */
 async function reachLink(c: Caller, linkId: string) {
+  requireMeetingRelease();
   const sb = await admin();
   const db = await readerFor(c, sb);
   const { data: link, error } = await db.from("coaching_session_forms").select("*").eq("id", linkId).maybeSingle();
@@ -95,6 +98,7 @@ async function reachLink(c: Caller, linkId: string) {
 }
 
 async function reachClientOnly(c: Caller, clientId: string) {
+  requireMeetingRelease();
   if (!c.trusted) await assertReach(c.supabase, c.userId, clientId);
 }
 
@@ -110,6 +114,7 @@ export async function ensurePreCallLink(
   s: any,
   x: { sentAt: string; messageId?: string | null; sentBy?: string | null; note?: string | null; refresh?: boolean },
 ): Promise<any | null> {
+  if (!CALLS_MEETINGS_RELEASED) return null;
   const { data: existing } = await sb
     .from("coaching_session_forms")
     .select("*")
@@ -173,6 +178,7 @@ export async function ensurePreCallLink(
  * changed). Service role: the caller is checked before this.
  */
 export async function syncMeetingForms(sb: Db, s: any): Promise<{ links: MeetingFormLink[] }> {
+  requireMeetingRelease();
   const { data: rows, error } = await sb.from("coaching_session_forms").select("*").eq("session_id", s.id).order("created_at");
   if (error) throw new Error(error.message);
   const links = [...((rows ?? []) as any[])];
@@ -1087,6 +1093,7 @@ export async function notifyMeetingFormAnswered(
   opts: { actorUserId?: string | null; push?: boolean } = {},
 ): Promise<{ notified: string[]; sessions: string[] }> {
   const none = { notified: [] as string[], sessions: [] as string[] };
+  if (!CALLS_MEETINGS_RELEASED) return none;
   try {
     const { data: sub } = await sb.from("nf_submissions").select("id, client_id, form_id, status").eq("id", submissionId).maybeSingle();
     if (!sub || (sub as any).status === "in_progress") return none;

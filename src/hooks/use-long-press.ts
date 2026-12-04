@@ -34,7 +34,8 @@ export function useLongPress(onLongPress: () => void, ms = 450) {
   return {
     onPointerDown: (e: PointerEvent) => {
       fired.current = false;
-      if (e.pointerType === "mouse" && e.button !== 0) return;
+      if (!e.isPrimary || (e.pointerType === "mouse" && e.button !== 0)) return;
+      if (e.target instanceof Element && e.target.closest("[data-swipe-ignore]")) return;
       clear();
       if (e.pointerType !== "mouse") guardNativeHold();
       start.current = { x: e.clientX, y: e.clientY };
@@ -48,6 +49,7 @@ export function useLongPress(onLongPress: () => void, ms = 450) {
     onPointerCancel: clear,
     onPointerLeave: clear,
     onContextMenu: (e: MouseEvent) => {
+      if (e.target instanceof Element && e.target.closest("[data-swipe-ignore]")) return;
       e.preventDefault();
       if (!fired.current) fire();
     },

@@ -14,7 +14,7 @@ import { useAuth } from "@/lib/auth";
 import { useClientImpersonation } from "@/lib/client-impersonation";
 import { followLabel, useFollow, useFollowState } from "@/lib/community-social";
 import { cn } from "@/lib/utils";
-import { COMMENT_MAX, compactNumber, pinnedFirst, postTimeLabel, threadComments, type CommunityAuthor, type CommunityComment, type CommunityPost } from "@/lib/community";
+import { COMMENT_MAX, commentReplyLabel, compactNumber, pinnedFirst, postTimeLabel, threadComments, type CommunityAuthor, type CommunityComment, type CommunityPost } from "@/lib/community";
 import { QUICK_COMMENT_EMOJI, insertAtCursor } from "@/lib/comment-composer";
 import { pickMedia, releasePicked, type PickedMedia } from "@/lib/community-media";
 import { useVideoTrimmer } from "@/components/video-trimmer";
@@ -91,7 +91,7 @@ export function CommentsSheet({ post, viewerIsStaff, onClose, onOpenAuthor, open
   );
 }
 
-type ReplyTarget = { id: string; threadId: string; name: string; mine: boolean };
+type ReplyTarget = Pick<CommunityAuthor, "name" | "username"> & { id: string; threadId: string; mine: boolean };
 
 /**
  * Comment list + composer. Comments and likes sync live; hold any comment for
@@ -195,7 +195,7 @@ export function CommentThread({ post, viewerIsStaff, inline = false, onOpenAutho
         body,
         parentId: to?.id ?? null,
         threadId: to?.threadId ?? null,
-        replyTo: to && !to.mine ? to.name : null,
+        replyTo: to && !to.mine ? { name: to.name, username: to.username } : null,
         media,
         gif: g,
         voice: v,
@@ -238,7 +238,7 @@ export function CommentThread({ post, viewerIsStaff, inline = false, onOpenAutho
   };
 
   const startReply = (c: CommunityComment) => {
-    setReplyTo({ id: c.id, threadId: c.parent_id ?? c.id, name: c.author.name, mine: !!c.is_mine });
+    setReplyTo({ id: c.id, threadId: c.parent_id ?? c.id, name: c.author.name, username: c.author.username, mine: !!c.is_mine });
     requestAnimationFrame(() => inputRef.current?.focus());
   };
   const addEmoji = (emoji: string) => {
@@ -728,7 +728,7 @@ function CommentRow({
         </div>
         {(c.body || c.reply_to) && (
           <p className="mt-0.5 whitespace-pre-line break-words text-[14px] leading-[1.45]" data-comment-body>
-            {c.reply_to && <span className="font-semibold">@{c.reply_to} </span>}
+            {c.reply_to && <span className="font-semibold">{commentReplyLabel(c)} </span>}
             {c.body}
           </p>
         )}

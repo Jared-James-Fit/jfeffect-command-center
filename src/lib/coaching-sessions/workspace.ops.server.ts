@@ -15,6 +15,7 @@ import { NOT_TRAINING_FILTER, isTrainingSessionType } from "@/lib/booking-types"
 import { appointmentState, SELF_BOOKED_VIA, type AppointmentState } from "./lifecycle";
 import { sharedMeetingTitle, snoozeUntil as snoozeDate, type Evidence } from "./suggestions";
 import type { Caller } from "./sessions.ops.server";
+import { requireMeetingRelease } from "./release";
 
 const DAY = 86_400_000;
 export const HISTORY_PAGE = 25;
@@ -123,6 +124,7 @@ export function callMethodOf(pt: { meeting_method?: string | null; wants_meet?: 
 }
 
 async function staffOf(c: Caller): Promise<{ isAdmin: boolean; coachId: string | null }> {
+  requireMeetingRelease();
   const [{ data: admin }, { data: coach }, { data: coachId }] = await Promise.all([
     c.supabase.rpc("has_role", { _user_id: c.userId, _role: "admin" }),
     c.supabase.rpc("has_role", { _user_id: c.userId, _role: "coach" }),
@@ -177,7 +179,6 @@ export async function getMeetingsWorkspace(c: Caller, data: { coachUserId?: stri
   const sb = c.supabase;
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
-  const sixtyAgo = new Date(now - 60 * DAY).toISOString();
   const thirtyAgo = new Date(now - 30 * DAY).toISOString();
   const in30 = new Date(now + 30 * DAY).toISOString();
   const scoped = <Q,>(q: any, col: "coach_user_id" | "host_coach_id", val: string | null): Q => (scope ? q.or(scopeOr(scope, col, val)) : q);
@@ -197,8 +198,7 @@ export async function getMeetingsWorkspace(c: Caller, data: { coachUserId?: stri
       sb
         .from("coaching_sessions")
         .select("id, client_id, coach_user_id, status, format, scheduled_at, created_at, updated_at, minutes, event, purpose, pt_session_id, deck_updated_at, suggestion_id, auto_prepared, coach_reviewed_at, changes, form_updates_at, clients(full_name, first_name, preferred_name)")
-        .in("status", ["preparing", "ready", "live"])
-        .gte("created_at", new Date(now - 120 * DAY).toISOString()),
+        .in("status", ["preparing", "ready", "live"]),
       "coach_user_id",
       scope?.userId ?? null,
     )
@@ -375,10 +375,9 @@ export async function getMeetingsWorkspace(c: Caller, data: { coachUserId?: stri
   }
   upcoming.sort((a, b) => a.at.localeCompare(b.at));
 
-  // Presentations: meetings with a deck, or not booked yet (the ones still being suggested are Suggested's)
+  // Unscheduled meetings outside Suggested stay discoverable as drafts.
   const presentations: PresentationItem[] = sessions
-    .filter((s) => !builtAhead(s) && s.status !== "live" && (s.deck_updated_at || (!s.scheduled_at && !s.pt_session_id && Date.parse(s.created_at) >= Date.parse(sixtyAgo))))
-    .filter((s) => !(s.scheduled_at && Date.parse(s.scheduled_at) < pastCutoff))
+    .filter((s) => !builtAhead(s) && s.status !== "live" && !s.scheduled_at && !s.pt_session_id)
     .map((s) => ({
       sessionId: s.id,
       clientId: s.client_id,
@@ -567,6 +566,7 @@ export async function getMeetingsHistory(c: Caller, data: { coachUserId?: string
 /* A suggestion, decided                                               */
 
 async function reachSuggestion(c: Caller, id: string) {
+  requireMeetingRelease();
   const { data: s, error } = await c.supabase.from("meeting_suggestions").select("*").eq("id", id).maybeSingle();
   if (error) throw new Error(error.message);
   if (!s) throw new Error("That suggestion isn't there any more.");
@@ -662,6 +662,7 @@ export async function decideSuggestion(
  * their open suggestion. Light: no meeting prep is built here.
  */
 export async function clientMeetingOptions(c: Caller, data: { clientId: string }) {
+  requireMeetingRelease();
   const { assertReach, todayIn, bodyweightGoalOf } = await import("./sessions.server");
   await assertReach(c.supabase, c.userId, data.clientId);
   const sb = c.supabase;

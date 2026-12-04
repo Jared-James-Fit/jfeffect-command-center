@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { meetingOverrides } from "./meeting-draft";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
 /**
@@ -75,6 +76,15 @@ export const getSessionFn = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const ops = await import("./sessions.ops.server");
     return ops.getSession(callerOf(context), data);
+  });
+
+/** Preview pre-call questions only when the coach opens that section. */
+export const getMeetingQuestionsFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((d: unknown) => z.object({ sessionId: uuid }).parse(d))
+  .handler(async ({ data, context }) => {
+    const ops = await import("./sessions.ops.server");
+    return ops.getMeetingQuestions(callerOf(context), data);
   });
 
 /** The coach's edits: notes, priorities, length, what's noted in the call, its status. Autosaved. */
@@ -461,4 +471,19 @@ export const meetingsBoardFn = createServerFn({ method: "POST" })
   .handler(async ({ context }) => {
     const ops = await import("./sessions.ops.server");
     return ops.meetingsBoard(callerOf(context));
+  });
+
+/** Build and store the meeting in one operation. The client keeps the same id when retrying. */
+export const createMeetingFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) => z.object({
+    clientId: uuid,
+    requestId: uuid,
+    regenerateId: uuid.optional(),
+    direction: z.string().trim().min(2).max(4000),
+    overrides: meetingOverrides.optional(),
+  }).parse(d))
+  .handler(async ({ data, context }) => {
+    const ops = await import("./sessions.ops.server");
+    return ops.createMeeting(callerOf(context), data);
   });

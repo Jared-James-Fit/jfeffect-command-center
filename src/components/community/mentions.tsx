@@ -80,12 +80,13 @@ export function MentionSuggestBar({
   const q = caret == null ? null : mentionQuery(value, caret);
   const { data: members = [] } = useCommunityMembers(!!q || value.includes("@"));
   const people = useMemo(() => members.map((m) => m.author), [members]);
-  const picks = q ? suggestMentions(people, q.query) : [];
+  const picks = q ? suggestMentions(people.filter((p) => !!p.username), q.query) : [];
   if (!q || !picks.length) return null;
 
   const pick = (a: CommunityAuthor) => {
     const end = q.start + 1 + q.query.length;
-    const handle = a.username || a.name;
+    const handle = a.username;
+    if (!handle) return;
     const next = `${value.slice(0, q.start)}@${handle} ${value.slice(end).replace(/^ /, "")}`;
     onChange(next);
     const at = q.start + handle.length + 2;
