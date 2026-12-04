@@ -190,6 +190,13 @@
       "when": 1796420676397,
       "tag": "0026_private_account_onboarding_reconcile",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796421122910,
+      "tag": "0027_repair_league_migration_drift",
+      "breakpoints": true
     }
   ]
 }
