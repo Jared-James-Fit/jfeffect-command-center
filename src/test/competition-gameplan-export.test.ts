@@ -4,9 +4,11 @@ import { PDFDocument } from "pdf-lib";
 import { describe, expect, it } from "vitest";
 import { buildTimeline } from "@/lib/competition/event-timeline";
 import { buildGameplanPdf, type GameplanPdfInput } from "@/lib/competition/gameplan-pdf";
-import { attemptOptions, draftGameplan, emptyGameplan, gameplanRefreshChoices, LIFTS, nextGameplanAttempt, projectedTotals, type GameplanDoc } from "@/lib/competition/gameplan";
+import { attemptCondition, attemptOptions, draftGameplan, emptyGameplan, gameplanRefreshChoices, LIFTS, nextGameplanAttempt, projectedTotals, projectionDetails, type GameplanDoc } from "@/lib/competition/gameplan";
 import { reportedPrepSingles } from "@/lib/competition/final-meet-prep";
 import { rulesFor } from "@/lib/competition/rules";
+import { cleanSportApplies, cleanSportForMeet } from "@/lib/competition/clean-sport";
+import { meetDayView } from "@/lib/competition/meet-day-mode";
 import type { PrepItem } from "@/lib/competition/prep-checklist";
 
 const plan = emptyGameplan();
@@ -58,6 +60,33 @@ describe("competition plan decisions", () => {
     expect(nextGameplanAttempt(line, [{ kg: 235, result: "good" }], 7, 2.5).kg).toBeNull();
     expect(nextGameplanAttempt(line, [{ kg: 230, result: "no_lift" }], null, 2.5).kg).toBe(230);
     expect(nextGameplanAttempt(line, [{ kg: 210, result: "good" }], 7, 2.5).kg).toBe(235);
+  });
+
+  it("shows conditional ceilings and excludes an invalid all-aggressive path", () => {
+    const changed = structuredClone(plan);
+    changed.attempts.squat!.secondRange = [222.5, 240];
+    const rows = attemptOptions(changed.attempts.squat, 2.5);
+    expect(attemptCondition(rows, 2, rows[2].preferred, 2.5)).toBe("After making ≤ 235 kg");
+    expect(projectionDetails(changed, 2.5).aggressive.kg).toBeNull();
+    expect(nextGameplanAttempt(changed.attempts.squat, [{ kg: 227.5, result: "no_lift", note: "Equipment: bar loaded incorrectly" }], null, 2.5).why).toMatch(/referee/);
+  });
+
+  it("keeps the schedule available without starting execution", () => {
+    const preview = meetDayView({ timeline, plan, active: false, now: { date: "2026-12-05", minutes: 540 } });
+    expect(preview.stage).toBe("preview");
+    expect(preview.lift).toBeNull();
+    expect(preview.next).not.toBeNull();
+  });
+
+  it("uses one Clean Sport requirement and checks expiry on the meet date", () => {
+    const file = { id: "certificate", client_id: "athlete", title: "CCES True Sport Clean", clean_sport: {
+      completedOn: "2026-02-02", validThrough: "2027-02-02", confirmedAt: "2026-02-04",
+    } };
+    expect(cleanSportApplies("CanPL / Manitoba Powerlifting Association")).toBe(true);
+    expect(cleanSportApplies("British Powerlifting")).toBe(false);
+    expect(cleanSportForMeet([file], "2027-02-02").status).toBe("confirmed");
+    expect(cleanSportForMeet([file], "2027-02-03").status).toBe("expired");
+    expect(cleanSportForMeet([{ ...file, clean_sport: null }], "2026-12-05").status).toBe("unconfirmed");
   });
 
   it("previews selective changes while protecting coach warm-ups and other lifts", () => {

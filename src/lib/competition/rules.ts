@@ -8,8 +8,8 @@
  * USAPL's successor Powerlifting America, British Powerlifting…) run them:
  *  - every attempt is a multiple of 2.5 kg, and a lifter can never ask for less
  *    than their previous attempt (a miss is repeated at the same weight or
- *    more); a 4th attempt for a record may be in 0.5 kg steps and never counts
- *    toward the total;
+ *    more); eligible record attempts may use 0.5 kg increments. A referee-
+ *    authorized repeat for a platform error is a separate ruling;
  *  - the next attempt is declared within 1 minute of the last one finishing;
  *    the third deadlift may be changed twice;
  *  - equal totals: the lighter lifter at weigh-in places higher, then whoever

@@ -6,7 +6,7 @@
  * the approved plan. Numbers are kilograms; a typed attempt off the
  * federation's increment is pointed out, not silently changed.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import { dualLoad, inputKg, roundUpWeight, weightNumber, kgIn, type WeightUnit } from "@/lib/dual-weight";
 import { Button } from "@/components/ui/button";
@@ -27,6 +27,7 @@ export function GameplanEditor({
   initial,
   recoveryKey,
   onDraftCues,
+  onAutosave,
   rules,
   who,
   saving,
@@ -36,6 +37,7 @@ export function GameplanEditor({
   initial: GameplanDoc;
   recoveryKey?: string;
   onDraftCues?:()=>Promise<Record<Lift,string[]>>;
+  onAutosave?: (plan: GameplanDoc) => Promise<void>;
   rules: FederationRules;
   who: "coach" | "athlete";
   saving?: boolean;
@@ -54,6 +56,25 @@ export function GameplanEditor({
     try { sessionStorage.setItem(recoveryKey, JSON.stringify(clean(p))); }
     catch { /* Explicit save remains available. */ }
   }, [initial, p, recoveryKey]);
+  const lastSaved = useRef(JSON.stringify(clean(initial)));
+  const saveDraft = useRef(onAutosave);
+  saveDraft.current = onAutosave;
+  const [autosaveState, setAutosaveState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
+  const currentDraft = useMemo(() => JSON.stringify(clean(p)), [p]);
+  useEffect(() => {
+    if (!saveDraft.current || saving || currentDraft === lastSaved.current || autosaveState === "saving" || autosaveState === "failed") return;
+    const timer = window.setTimeout(async () => {
+      setAutosaveState("saving");
+      try {
+        await saveDraft.current?.(readGameplan(JSON.parse(currentDraft)));
+        lastSaved.current = currentDraft;
+        setAutosaveState("saved");
+      } catch {
+        setAutosaveState("failed");
+      }
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [currentDraft, autosaveState, saving]);
   const [note, setNote] = useState("");
   const [cueText,setCueText]=useState(()=>Object.fromEntries(LIFTS.map(l=>[l,(p.cues[l]??[]).join("\n")])) as Record<Lift,string>);
   const [drafting,setDrafting]=useState(false);
@@ -126,13 +147,14 @@ export function GameplanEditor({
               const line = p.attempts[lift];
               const choices = [
                 ["Lower opener", line?.openerAlternative ?? null],
+                ["Higher opener", line?.openerHigher ?? null],
                 ["Conservative second", line?.secondRange?.[0] ?? null],
                 ["Aggressive second", line?.secondRange?.[1] ?? null],
                 ["Conservative third", line?.thirdRange?.[0] ?? null],
                 ["Aggressive third", line?.thirdRange?.[1] ?? null],
               ] as const;
               return (
-                <fieldset key={lift} className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5">
+                <fieldset key={lift} className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-6">
                   <legend className="text-sm font-medium">{WORD[lift]}</legend>
                   {choices.map(([label, weight], index) => (
                     <label key={label} className="text-xs text-muted-foreground">
@@ -144,9 +166,9 @@ export function GameplanEditor({
                           const a = old.attempts[lift] ?? { opener: null, second: null, third: null, status: "unconfirmed", source: "coach" };
                           const second: [number | null, number | null] = [...(a.secondRange ?? [null, null])];
                           const third: [number | null, number | null] = [...(a.thirdRange ?? [null, null])];
-                          if (index === 1 || index === 2) second[index - 1] = kg;
-                          if (index === 3 || index === 4) third[index - 3] = kg;
-                          return { ...old, attempts: { ...old.attempts, [lift]: { ...a, source: "coach", openerAlternative: index === 0 ? kg : a.openerAlternative, secondRange: second, thirdRange: third } } };
+                          if (index === 2 || index === 3) second[index - 2] = kg;
+                          if (index === 4 || index === 5) third[index - 4] = kg;
+                          return { ...old, attempts: { ...old.attempts, [lift]: { ...a, source: "coach", openerAlternative: index === 0 ? kg : a.openerAlternative, openerHigher: index === 1 ? kg : a.openerHigher, secondRange: second, thirdRange: third } } };
                         });
                       }} />
                     </label>
@@ -269,15 +291,18 @@ export function GameplanEditor({
       ) : null}
 
       <div className="sticky bottom-[calc(var(--bottom-nav-clearance,0px)+0.5rem)] flex flex-wrap justify-end gap-2 rounded-2xl border border-border bg-background/95 p-2">
-        <Button variant="ghost" onClick={onCancel}>
-          Cancel
+        {coach && onAutosave ? <p role="status" className="mr-auto self-center text-xs text-muted-foreground">
+          {autosaveState === "saving" ? "Saving draft…" : autosaveState === "failed" ? "Changes on this device. Retry Save draft." : currentDraft !== lastSaved.current ? "Unsaved draft" : autosaveState === "saved" ? "Draft saved" : ""}
+        </p> : null}
+        <Button variant="ghost" disabled={autosaveState === "saving" || saving} onClick={onCancel}>
+          {coach && onAutosave ? "Close" : "Cancel"}
         </Button>
         {coach ? (
           <>
-            <Button variant="outline" loading={saving} onClick={() => onSave(clean(p), "draft")} data-save-draft>
+            <Button variant="outline" loading={saving} disabled={autosaveState === "saving"} onClick={() => onSave(clean(p), "draft")} data-save-draft>
               Save draft
             </Button>
-            <Button loading={saving} disabled={!!errors.length} onClick={() => onSave(clean(p), "approve")} data-approve-plan>
+            <Button loading={saving} disabled={!!errors.length || autosaveState === "saving"} onClick={() => onSave(clean(p), "approve")} data-approve-plan>
               Approve
             </Button>
           </>

@@ -9,10 +9,12 @@ import type { Timeline, TimelineEntry } from "./event-timeline";
 import { rackText, type GameplanDoc } from "./gameplan";
 import type { Lift } from "./types";
 
-export type MeetStage = "before" | "weigh_in" | Lift | "done";
+export type MeetStage = "preview" | "before" | "weigh_in" | "between" | Lift | "done";
 export const STAGE_WORD: Record<MeetStage, string> = {
+  preview: "Live execution hasn’t started",
   before: "Before weigh-in",
   weigh_in: "Weigh-in",
+  between: "Between lifts",
   squat: "Squat",
   bench: "Bench",
   deadlift: "Deadlift",
@@ -45,6 +47,7 @@ export function meetDayView(input: {
   now: { date: string; minutes: number };
   logged?: LoggedAttempt[];
   completedWarmups?: string[];
+  active?: boolean;
 }): MeetDayView {
   const { now } = input;
   const timed = input.timeline.entries.filter((e) => e.at != null);
@@ -54,31 +57,31 @@ export function meetDayView(input: {
   const future = timed.filter((e) => key(e) > nowKey);
   const logged = input.logged ?? [];
 
-  // the lift: the one with attempts still to do once its flight has started, by what's logged first
-  let lift: Lift | null = null;
-  for (const l of ["squat", "bench", "deadlift"] as Lift[]) {
-    const done = logged.filter((x) => x.lift === l && x.result !== "pending").length;
-    const started = past.some((e) => liftOf(e) === l && (e.kind === "flight" || e.kind === "warmup" || e.kind === "warmup_set" || e.kind === "attempt"));
-    if (done > 0 && done < 3) {
-      lift = l;
-      break;
-    }
-    if (started && done < 3) {
-      lift = l;
-      break;
-    }
-  }
-  const allDone = (["squat", "bench", "deadlift"] as Lift[]).every(
-    (l) => logged.filter((x) => x.lift === l && x.result !== "pending").length >= 3,
-  );
+  const active = input.active ?? true;
+  const anchors = input.completedWarmups ?? [];
+  const lifts = ["squat", "bench", "deadlift"] as const;
+  const madeOrMissed = (l: Lift) => logged.filter(x => x.lift === l && x.attempt <= 3 && x.result !== "pending").length;
+  const evidence = (l: Lift) => madeOrMissed(l) > 0 || anchors.some(key => key.startsWith(`${l}_`))
+    || input.active === undefined && past.some(entry => liftOf(entry) === l);
+  const latestLift = active ? [...lifts].reverse().find(evidence) : undefined;
+  const lift = latestLift && madeOrMissed(latestLift) < 3 ? latestLift : null;
   const lastPast = past[past.length - 1] ?? null;
-  let stage: MeetStage;
-  if (allDone || lastPast?.kind === "finish" || lastPast?.kind === "awards") stage = "done";
-  else if (lift) stage = lift;
-  else if (past.some((e) => e.kind === "weigh_in") || (future[0]?.kind === "weigh_in" && (future[0].at! - now.minutes) <= 30 && future[0].date === now.date)) stage = "weigh_in";
-  else stage = "before";
+  const allDone = lifts.every(l => madeOrMissed(l) >= 3);
+  const stage: MeetStage = !active ? "preview" : allDone || anchors.includes("finish") ? "done" : lift
+    ?? (latestLift ? "between" : anchors.includes("weigh_in") || input.active === undefined && past.some(entry => entry.kind === "weigh_in") ? "weigh_in" : "before");
 
-  const next = future.find((e) => e.kind !== "warmup_set" || liftOf(e) === lift) ?? null;
+  const requiredIndex = lift ? [1, 2, 3].find(n => !logged.some(record => record.lift === lift && record.attempt === n && record.result !== "pending")) : null;
+  const nextLift = latestLift && !lift ? lifts[lifts.indexOf(latestLift) + 1] : null;
+  const pending = new Set(anchors);
+  const next = stage === "done" ? null
+    : lift
+      ? input.timeline.entries.find(entry => liftOf(entry) === lift && entry.kind === "warmup_set"
+          && !pending.has(entry.key) && madeOrMissed(lift) === 0 && (input.active !== undefined || key(entry) >= nowKey))
+        ?? input.timeline.entries.find(entry => entry.key === `${lift}_${requiredIndex}`) ?? null
+      : nextLift
+        ? input.timeline.entries.find(entry => liftOf(entry) === nextLift && entry.kind === "warmup") ?? null
+        : future.find(entry => entry.kind !== "warmup_set" && !pending.has(entry.key))
+          ?? (stage === "preview" ? input.timeline.entries.find(entry => entry.key === "weigh_in") ?? null : null);
   const nextInMinutes = next && next.date === now.date && next.at != null ? next.at - now.minutes : null;
 
   const plan = input.plan;
@@ -95,13 +98,13 @@ export function meetDayView(input: {
     : [];
 
   let nextWarmup: MeetDayView["nextWarmup"] = null;
-  const wuLift = lift ?? (stage === "before" || stage === "weigh_in" ? "squat" : null);
-  if (wuLift && !logged.some((x) => x.lift === wuLift)) {
+  const wuLift = lift ?? nextLift ?? (stage === "preview" || stage === "before" || stage === "weigh_in" ? "squat" : null);
+  if (wuLift && !logged.some((x) => x.lift === wuLift && x.result !== "pending")) {
     const sets = timed.filter((e) => e.kind === "warmup_set" && liftOf(e) === wuLift);
     const idx = sets.findIndex((e) => key(e) >= nowKey);
     const rows = plan?.warmups[wuLift]?.rows ?? [];
     const completed = new Set(input.completedWarmups ?? []);
-    const startFrom = idx >= 0 ? idx : sets.length ? -1 : 0;
+    const startFrom = input.active === true ? 0 : idx >= 0 ? idx : sets.length ? -1 : 0;
     const lastCompleted = rows.reduce((last, _, index) => completed.has(`${wuLift}_wu_${index + 1}`) ? index : last, -1);
     const i = lastCompleted >= 0 ? lastCompleted + 1 : startFrom;
     if (i >= 0 && rows[i]) nextWarmup = {
@@ -122,7 +125,7 @@ export function meetDayView(input: {
     .map((e) => `${e.label}: the estimate now differs from the confirmed time`);
   return {
     stage,
-    current: lastPast,
+    current: active ? lastPast : null,
     next,
     nextInMinutes,
     lift,

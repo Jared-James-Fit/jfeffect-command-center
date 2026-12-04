@@ -9,6 +9,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { ANCHOR_RE, toMinutes } from "./event-timeline";
 
 async function admin(): Promise<any> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -808,7 +809,7 @@ export const getMeetDayFn = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => z.object({ competitionId: uuid }).parse(d))
   .handler(async ({ data, context }) => {
     const { sb, clientId } = await reachCompetition(context, data.competitionId);
-    const [{ data: comp }, { data: log }, { data: field }, { data: plan }, { data: client }, version] =
+    const [{ data: comp }, { data: log }, { data: field }, { data: plan }, { data: client }, version, history] =
       await Promise.all([
         sb.from("competitions").select("*").eq("id", data.competitionId).maybeSingle(),
         sb
@@ -838,17 +839,21 @@ export const getMeetDayFn = createServerFn({ method: "POST" })
           .eq("id", clientId)
           .maybeSingle(),
         sb.from("competition_gameplans").select("id,version,plan").eq("competition_id", data.competitionId).eq("status", "approved").maybeSingle(),
+        sb.from("competition_events").select("id,at,operation:detail->>operation,lift:detail->>lift,attempt:detail->>attempt,anchor:detail->>anchor,task:detail->>task")
+          .eq("competition_id", data.competitionId).eq("action", "meet_execution").order("id", { ascending: false }).limit(30),
       ]);
     const { readRules } = await import("./rules");
     const confirmed =
       (plan ?? []).find((p: any) => p.approved_at || p.released_at) ?? (plan ?? [])[0] ?? null;
     const brief = confirmed?.internal?.engine ?? null;
-    if (version.error) throw new Error(version.error.message);
+    if (version.error || history.error) throw new Error((version.error ?? history.error).message);
     const { readGameplan } = await import("./gameplan");
     const approvedPlan = version.data ? { version: version.data.version, doc: readGameplan(version.data.plan) } : null;
+    const { verifiedMeet } = await import("./verified-meet");
+    const meet = comp ? verifiedMeet(comp) : comp;
     // the field's projections from the plan, for the standings before they lift
     return {
-      competition: { ...comp, rules: readRules(comp?.rules, comp?.federation) },
+      competition: { ...meet, rules: readRules(meet?.rules, meet?.federation) },
       athlete: client?.preferred_name || client?.first_name || client?.full_name || "Athlete",
       log: log ?? [],
       field: (field ?? []).map((f: any) => ({
@@ -858,6 +863,7 @@ export const getMeetDayFn = createServerFn({ method: "POST" })
         projection: brief?.competitors?.find((x: any) => x.id === f.id)?.read?.projection ?? null,
       })),
       approvedPlan,
+      executionHistory: (history.data ?? []) as { id: number; at: string; operation: string; lift: string | null; attempt: string | null; anchor: string | null; task: string | null }[],
       plan: confirmed
         ? {
             id: confirmed.id,
@@ -869,68 +875,58 @@ export const getMeetDayFn = createServerFn({ method: "POST" })
             gameDay: brief?.gameDay ?? null,
             forecast: brief?.forecast ?? null,
             objective: comp?.objective ?? null,
+            training: brief?.inputs?.sessions ?? {},
           }
         : null,
       serverTime: new Date().toISOString(),
     };
   });
 
-export const logAttemptFn = createServerFn({ method: "POST" })
+const executionAttempt = z.object({
+  entrant: z.string().regex(/^(us|[0-9a-f-]{36})$/i),
+  lift: z.enum(["squat", "bench", "deadlift"]),
+  attempt: z.number().int().min(1).max(4),
+  expectedKey: z.string().max(80).nullable().optional(),
+});
+
+const meetExecutionOperation = z.discriminatedUnion("action", [
+  executionAttempt.extend({
+    action: z.literal("attempt"),
+    kg: z.number().positive().max(600),
+    result: z.enum(["good", "no_lift", "pending"]),
+    rpe: z.number().min(1).max(10).nullable().optional(),
+    velocity: z.number().min(0).max(3).nullable().optional(),
+    note: z.string().trim().max(500).nullable().optional(),
+    clientKey: z.string().max(80),
+  }),
+  executionAttempt.extend({ action: z.literal("clear") }),
+  z.object({ action: z.literal("start") }),
+  z.object({ action: z.literal("progress"), anchor: z.string().regex(ANCHOR_RE),
+    at: z.string().refine(at => toMinutes(at) != null).nullable() }),
+  z.object({ action: z.literal("task"), key: z.enum(["md_weighed_in","md_handed_in","md_ate","md_warmup_room"]), done: z.boolean() }),
+  z.object({ action: z.literal("reset"), expectedEvent: z.number().int().nullable() }),
+  z.object({ action: z.literal("restore"), stateId: z.number().int(), expectedEvent: z.number().int().nullable() }),
+  z.object({ action: z.literal("undo"), stateId: z.number().int(), expectedEvent: z.number().int() }),
+]);
+export type MeetExecutionOperation = z.infer<typeof meetExecutionOperation>;
+
+export const meetExecutionFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: unknown) =>
-    z
-      .object({
-        competitionId: uuid,
-        entrant: z.string().min(2).max(40),
-        lift: z.enum(["squat", "bench", "deadlift"]),
-        attempt: z.number().int().min(1).max(4),
-        kg: z.number().min(0).max(600).nullable(),
-        result: z.enum(["good", "no_lift", "pending"]),
-        rpe: z.number().min(1).max(10).nullable().optional(),
-        velocity: z.number().min(0).max(3).nullable().optional(),
-        note: z.string().trim().max(500).nullable().optional(),
-        clientKey: z.string().max(80).nullable().optional(),
-        bodyweight: z.number().min(25).max(300).nullable().optional(),
-      })
-      .parse(d),
-  )
+  .inputValidator((d: unknown) => z.object({
+    competitionId: uuid,
+    operation: meetExecutionOperation,
+  }).parse(d))
   .handler(async ({ data, context }) => {
-    const { sb, clientId } = await reachCompetition(context, data.competitionId);
-    if (data.entrant !== "us" && !/^[0-9a-f-]{36}$/i.test(data.entrant))
-      throw new Error("Unknown lifter");
-    const row = {
-      competition_id: data.competitionId,
-      client_id: clientId,
-      entrant: data.entrant,
-      lift: data.lift,
-      attempt: data.attempt,
-      kg: data.kg,
-      result: data.result,
-      rpe: data.rpe ?? null,
-      velocity: data.velocity ?? null,
-      note: data.note ?? null,
-      client_key: data.clientKey ?? null,
-      logged_by: context.userId,
-      source: "manual",
-    };
-    // the same attempt is one row: a re-send from a phone that lost signal updates it
-    const { error } = await sb
-      .from("competition_meet_log")
-      .upsert(row, { onConflict: "competition_id,entrant,lift,attempt" });
-    if (error) throw new Error(error.message);
-    if (data.bodyweight != null) {
-      if (data.entrant === "us")
-        await sb
-          .from("competitions")
-          .update({ weigh_in_kg: data.bodyweight })
-          .eq("id", data.competitionId);
-      else
-        await sb
-          .from("competition_competitors")
-          .update({ bodyweight_kg: data.bodyweight })
-          .eq("id", data.entrant);
+    const { sb } = await reachCompetition(context, data.competitionId);
+    const { action, ...payload } = data.operation;
+    const { data: saved, error } = await sb.rpc("competition_meet_execution", {
+      _competition: data.competitionId, _actor: context.userId, _action: action, _payload: payload,
+    });
+    if (error) {
+      if (error.code === "40001") return { conflict: error.message, event: null };
+      throw new Error(error.message);
     }
-    return { ok: true };
+    return { conflict: null, event: saved == null ? null : Number(saved) };
   });
 
 /** The meet's results (typed, or taken from the meet-day log), which schedules the debrief. */

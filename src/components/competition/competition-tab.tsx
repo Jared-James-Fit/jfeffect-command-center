@@ -46,10 +46,11 @@ import { ForecastTable, Kg } from "./plan-views";
 import { cn } from "@/lib/utils";
 import { PrepOverview } from "./prep/prep-overview";
 import { FinalMeetPrep } from "./prep/final-meet-prep";
+import { CleanSportCertificate } from "./prep/clean-sport-certificate";
 import { GameplanSection } from "./prep/gameplan-section";
 import { TimelineSection } from "./prep/timeline-section";
 import { ChecklistSection, applyChecklistChanges } from "./prep/checklist-section";
-import { readinessOf } from "@/lib/competition/prep-checklist";
+import { addDays, readinessOf, type PrepItem } from "@/lib/competition/prep-checklist";
 import { HandlingOpportunities } from "./prep/handling-opportunities";
 import { HandlingInviteSheet } from "./prep/handling-sheets";
 import { RecapCard } from "./prep/recap-card";
@@ -135,6 +136,7 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
   const [entry] = useState(sectionParam);
   const [section, setSection] = useState<Section>(entry.section);
   const [handlingNew, setHandlingNew] = useState(false);
+  const [certificateMeet, setCertificateMeet] = useState<string | null>(null);
   const [showTimeline, setShowTimeline] = useState(entry.requested === "timeline");
   const [form, setForm] = useState<null | {
     mode: "create" | "edit";
@@ -332,13 +334,27 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
           </button>
         ))}
       </nav>
-      {sel.prep?.readiness.openCritical > 0 && section !== "preparation" ? (
-        <button type="button" className="text-left text-sm text-primary underline-offset-4 hover:underline" onClick={() => setSection("preparation")}>
-          {sel.prep.readiness.openCritical} outstanding {sel.prep.readiness.openCritical === 1 ? "essential" : "essentials"}
-          {sel.prep.readiness.outstanding.find((item: { priority: string }) => item.priority === "critical")?.label
-            ? ` · ${sel.prep.readiness.outstanding.find((item: { priority: string }) => item.priority === "critical").label}` : ""}
-        </button>
-      ) : null}
+      {sel.prep && section !== "preparation" ? (() => {
+        const prep = sel.prep;
+        const essentials = (prep.readiness.outstanding as PrepItem[]).filter(item => item.priority === "critical" && item.due <= addDays(prep.today, 7));
+        return essentials.length ? <details className="text-sm">
+          <summary className="cursor-pointer font-medium">{essentials.length} {essentials.length === 1 ? "essential due" : "essentials due"} this week</summary>
+          <ul className="mt-1 space-y-1">
+            {essentials.map(item => (
+              <li key={item.key}>
+                <button type="button" className="text-left text-primary underline-offset-4 hover:underline" onClick={() => {
+                  if (item.key === "clean_sport") setCertificateMeet(comp.id);
+                  else if (["registered", "meet_details", "weight_class"].includes(item.key)) setForm({ mode: "edit", initial: emptyCompetition({ ...comp, rules: comp.rules }) });
+                  else if (["schedule", "weigh_in", "venue"].includes(item.key)) { setShowTimeline(true); setSection("gameplan"); }
+                  else setSection("preparation");
+                }}>{item.label}</button>
+              </li>
+            ))}
+          </ul>
+        </details> : null;
+      })() : null}
+
+      {sel.prep && section !== "gameday" ? <FinalMeetPrep prep={sel.prep} onChanged={invalidate} /> : null}
 
       {sel.briefError ? (
         <p className="rounded-xl border border-border p-3 text-[13px] text-muted-foreground">
@@ -431,7 +447,6 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
       ) : null}
       {section === "preparation" ? (
         <>
-          {sel.prep ? <FinalMeetPrep prep={sel.prep} onChanged={invalidate} /> : null}
           {sel.prep ? (
         <ChecklistSection
           key={comp.id}
@@ -441,6 +456,7 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
           today={sel.prep.today}
           who="coach"
           resolve={(item) => {
+            if (item.key === "clean_sport") return { label: "Verify certificate", open: () => setCertificateMeet(comp.id) };
             if (["registered", "meet_details", "weight_class"].includes(item.key)) return {
               label: "Edit meet", open: () => setForm({ mode: "edit", initial: emptyCompetition({ ...comp, rules: comp.rules }) }),
             };
@@ -530,6 +546,10 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
           onClose={() => setHandlingNew(false)}
           onCreated={() => invalidate()}
         />
+      ) : null}
+      {certificateMeet === comp.id && sel.prep?.cleanSport ? (
+        <CleanSportCertificate competitionId={comp.id} clientId={clientId} certificate={sel.prep.cleanSport}
+          onSaved={invalidate} onClose={() => setCertificateMeet(null)} />
       ) : null}
       {formSheet}
     </div>

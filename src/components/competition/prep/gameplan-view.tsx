@@ -6,7 +6,7 @@
  * lb beside it, in the same order on every screen and in the PDF.
  */
 import { cn } from "@/lib/utils";
-import { attemptOptions, LIFTS, projectedTotals, rackText, SOURCE_WORD, type GameplanDoc, type PlanStatus } from "@/lib/competition/gameplan";
+import { attemptCondition, attemptOptions, LIFTS, projectionDetails, rackText, SOURCE_WORD, type GameplanDoc, type PlanStatus } from "@/lib/competition/gameplan";
 import { toLb } from "@/lib/competition/rules";
 import type { Lift } from "@/lib/competition/types";
 import { StatusWord } from "./prep-ui";
@@ -25,7 +25,7 @@ export function Weight({ kg, className }: { kg: number | null | undefined; class
 }
 
 export function GameplanView({ plan, compact = false, incrementKg = 2.5 }: { plan: GameplanDoc; compact?: boolean; incrementKg?: number }) {
-  const totals = projectedTotals(plan, incrementKg);
+  const totals = projectionDetails(plan, incrementKg);
   const lifts = LIFTS.filter((l) => plan.attempts[l] || plan.warmups[l]);
   return (
     <div className="space-y-3" data-gameplan-view>
@@ -46,9 +46,10 @@ export function GameplanView({ plan, compact = false, incrementKg = 2.5 }: { pla
           </thead>
           {LIFTS.map((lift) => {
             const a = plan.attempts[lift];
+            const rows = attemptOptions(a, incrementKg);
             return (
               <tbody key={lift} className="border-t border-border">
-                {attemptOptions(a, incrementKg).map((row, index) => (
+                {rows.map((row, index) => (
                   <tr key={index} className="even:bg-muted/30" data-attempt-row={index === 0 ? lift : undefined}>
                     {index === 0 ? (
                       <th scope="rowgroup" rowSpan={3} className="p-1.5 text-left align-top">
@@ -59,9 +60,16 @@ export function GameplanView({ plan, compact = false, incrementKg = 2.5 }: { pla
                       </th>
                     ) : null}
                     <td className="p-1.5"> {["Opener", "Second", "Third"][index]}</td>
-                    <td className="p-1.5 text-right">{row.conservative ?? "–"}</td>
-                    <td className="bg-muted/60 p-1.5 text-right font-semibold text-primary">{row.preferred ?? "–"}</td>
-                    <td className="p-1.5 text-right">{row.aggressive ?? "–"}</td>
+                    {(["conservative", "preferred", "aggressive"] as const).map(path => {
+                      const kg = row[path];
+                      const condition = attemptCondition(rows, index, kg, incrementKg);
+                      return (
+                        <td key={path} className={cn("p-1.5 text-right align-top", path === "preferred" && "bg-muted/60 font-semibold", path === "preferred" && index === 0 && "text-primary")}>
+                          {kg ?? <span className="text-muted-foreground" aria-label="No supported option">–</span>}
+                          {condition ? <span className="block text-[10px] font-normal text-muted-foreground">≤ {kg! - incrementKg} prior</span> : null}
+                        </td>
+                      );
+                    })}
                   </tr>
                 ))}
               </tbody>
@@ -69,11 +77,16 @@ export function GameplanView({ plan, compact = false, incrementKg = 2.5 }: { pla
           })}
         </table>
         <dl className="flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums">
-          {([["Opening total", totals.opening], ["Projected conservative", totals.conservative], ["Projected preferred", totals.preferred], ["Projected aggressive", totals.aggressive]] as const).filter(([, kg]) => kg != null).map(([label, kg]) => (
-            <div key={label} className="flex gap-1.5"><dt className="text-muted-foreground">{label}</dt><dd className="font-semibold">{kg}</dd></div>
-          ))}
+          {([["Opening total", totals.opening, false], ["Conservative", totals.conservative.kg, totals.conservative.usesPreferred],
+            ["Preferred", totals.preferred.kg, false], ["Aggressive", totals.aggressive.kg, totals.aggressive.usesPreferred]] as const)
+            .filter(([, kg]) => kg != null).map(([label, kg, fallback]) => (
+              <div key={label} className="flex gap-1.5"><dt className="text-muted-foreground">{label}</dt><dd className="font-semibold">{kg} kg{fallback ? "*" : ""}</dd></div>
+            ))}
         </dl>
-        {totals.preferred != null ? <p className="text-xs text-muted-foreground">Projections assume the selected sequence is made. Adjust the next attempt after each result.</p> : null}
+        <p className="text-xs text-muted-foreground">
+          Use conservative after a hard make, preferred when it moves as planned, and aggressive after a clean, easy make. After a miss, repeat and correct the cause. A dash means there is no supported weight.
+          {totals.conservative.usesPreferred || totals.aggressive.usesPreferred ? " *Totals use preferred weights where that path has no alternative." : ""}
+        </p>
       </section>
 
       {lifts.some((l) => plan.warmups[l]?.rows.length) ? (
@@ -171,8 +184,8 @@ export function GameplanView({ plan, compact = false, incrementKg = 2.5 }: { pla
       </section> : null}
 
       {plan.contacts.length ? (
-        <section className="border-t border-border py-3" data-gameplan-contacts>
-          <h3 className="text-[15px] font-semibold">Who does what</h3>
+        <details className="border-t border-border py-3" data-gameplan-contacts>
+          <summary className="cursor-pointer text-sm font-medium">Meet contacts</summary>
           <ul className="mt-1 space-y-1.5 text-[14.5px]">
             {plan.contacts.map((c, i) => (
               <li key={i}>
@@ -186,7 +199,7 @@ export function GameplanView({ plan, compact = false, incrementKg = 2.5 }: { pla
               </li>
             ))}
           </ul>
-        </section>
+        </details>
       ) : null}
 
       {plan.why.length && !compact ? (

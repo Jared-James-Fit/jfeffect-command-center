@@ -342,9 +342,10 @@ export const sendNativeFormFn = createServerFn({ method: "POST" })
     let competition: any = null;
     if (data.competitionId) {
       if (!prepForm || clientIds.length !== 1) throw new Error("Choose one athlete for this competition.");
-      const {data: row, error} = await admin.from("competitions").select("id,client_id,name,meet_date,weight_class").eq("id",data.competitionId).eq("client_id",clientIds[0]).maybeSingle();
+      const {data: row, error} = await admin.from("competitions").select("id,client_id,name,meet_date,weight_class,federation,sport,location,session_label").eq("id",data.competitionId).eq("client_id",clientIds[0]).maybeSingle();
       if (error || !row) throw new Error("Competition not found for this athlete.");
-      competition = row;
+      const { verifiedMeet } = await import("@/lib/competition/verified-meet");
+      competition = verifiedMeet(row);
     }
     // A draft is switched on when it's sent: a client can't open an inactive form.
     if (!form.active) {
@@ -353,7 +354,15 @@ export const sendNativeFormFn = createServerFn({ method: "POST" })
     }
 
     const now = new Date().toISOString();
-    const meet = competition ? {name:competition.name,date:competition.meet_date,weight_class:competition.weight_class ?? null} : data.meet && (data.meet.name || data.meet.date) ? { name: data.meet.name ?? null, date: data.meet.date ?? null, weight_class: data.meet.weight_class ?? null } : null;
+    let cleanSportNeeded = false;
+    if (competition?.sport === "powerlifting" && form.settings?.final_meet_prep === true) {
+      const { cleanSportApplies, cleanSportForMeet } = await import("@/lib/competition/clean-sport");
+      if (cleanSportApplies(competition.federation)) {
+        const { readCleanSportFiles } = await import("@/lib/competition/clean-sport.server");
+        cleanSportNeeded = cleanSportForMeet(await readCleanSportFiles(admin, [competition.client_id]), competition.meet_date).status !== "confirmed";
+      }
+    }
+    const meet = competition ? {name:competition.name,date:competition.meet_date,weight_class:competition.weight_class ?? null, clean_sport_needed: cleanSportNeeded} : data.meet && (data.meet.name || data.meet.date) ? { name: data.meet.name ?? null, date: data.meet.date ?? null, weight_class: data.meet.weight_class ?? null } : null;
     const [{ data: existing }, { data: lastSubs }, { data: qs }] = await Promise.all([
       admin.from("nf_assignments").select("client_id, settings").eq("form_id", form.id).in("client_id", clientIds),
       form.allow_updates

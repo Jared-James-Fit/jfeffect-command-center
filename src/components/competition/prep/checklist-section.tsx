@@ -66,7 +66,8 @@ export function ChecklistSection({
   const tick = onTick ? (key: string, state: ItemState) => save.mutate({ key, state }) : undefined;
   const due = items.filter(item => item.state === "open" && item.priority === "critical" && item.due <= addDays(today, 7));
   const upcoming = items.filter(item => item.state === "open" && item.priority === "critical" && !due.includes(item));
-  const other = items.filter(item => item.state === "open" && item.priority !== "critical");
+  const other = items.filter(item => item.state === "open" && item.priority === "important");
+  const optional = items.filter(item => item.state === "open" && item.priority === "optional");
   const done = items.filter(item => item.state !== "open");
   const rows = (list: PrepItem[]) => STAGES.map(stage => {
     const stageItems = list.filter(item => item.stage === stage).sort((a, b) => a.due.localeCompare(b.due));
@@ -88,6 +89,9 @@ export function ChecklistSection({
       </details> : null}
       {other.length ? <details className="border-t border-border py-2">
         <summary className="cursor-pointer text-sm font-medium">Recommended and conditional ({other.length})</summary>{rows(other)}
+      </details> : null}
+      {optional.length ? <details className="border-t border-border py-2">
+        <summary className="cursor-pointer text-sm font-medium">Optional preparation ({optional.length})</summary>{rows(optional)}
       </details> : null}
       {done.length ? <details className="border-t border-border py-2">
         <summary className="cursor-pointer text-sm font-medium">Completed and not applicable ({done.length})</summary>{rows(done)}
@@ -135,6 +139,8 @@ function Row({
         <p className="text-[12px] text-muted-foreground">
           {item.priority === "critical" ? <span className="font-medium text-foreground">Must-have · </span> : item.priority === "optional" ? "Optional · " : "Recommended · "}
           {done ? (item.auto ? "Done (on file)" : "Done") : na ? "Doesn't apply" : late ? <span className="text-destructive">Overdue · was due {dayWords(item.due)}</span> : `By ${dayWords(item.due)}`}
+          {item.state === "open" && item.evidence ? ` · ${item.evidence[0].toUpperCase()}${item.evidence.slice(1)}` : ""}
+          {item.state === "open" && item.due > today ? " · Not yet due" : ""}
           {item.owner === "coach" ? " · Coach" : item.owner === "both" ? " · Athlete and coach" : " · Athlete"}
         </p>
         {item.help && !done ? <p className="text-[12px] text-muted-foreground">{item.help}</p> : null}

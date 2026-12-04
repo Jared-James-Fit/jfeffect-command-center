@@ -9,11 +9,10 @@
  * venue, and refreshes every half minute.
  */
 import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { getMyMeetFn, meetProgressFn } from "@/lib/competition/handling.functions";
+import { getMyMeetFn } from "@/lib/competition/handling.functions";
 import { clock, hhmm, nowInZone, readSchedule } from "@/lib/competition/event-timeline";
 import { meetDayView, STAGE_WORD, type LoggedAttempt } from "@/lib/competition/meet-day-mode";
 import { readGameplan } from "@/lib/competition/gameplan";
@@ -35,16 +34,22 @@ export function MeetDayNow({
   clientId,
   who,
   logged: extraLogged,
+  live,
+  busy,
+  onProgress,
+  onTask,
 }: {
   competitionId: string;
   clientId: string | null;
   who: "coach" | "athlete";
   /** attempts logged on this phone and not on the server yet */
   logged?: LoggedAttempt[];
+  live?: boolean;
+  busy?: boolean;
+  onProgress?: (anchor: string, at: string | null) => void;
+  onTask?: (key: "md_weighed_in" | "md_handed_in" | "md_ate" | "md_warmup_room", done: boolean) => void;
 }) {
   const read = useServerFn(getMyMeetFn);
-  const progress = useServerFn(meetProgressFn);
-  const qc = useQueryClient();
   const q = useQuery({
     queryKey: myMeetKey(competitionId, clientId),
     queryFn: () => read({ data: { competitionId, clientId } }),
@@ -56,18 +61,6 @@ export function MeetDayNow({
     const t = window.setInterval(() => setTick((x) => x + 1), 30_000);
     return () => window.clearInterval(t);
   }, []);
-  const mark = useMutation({
-    mutationFn: (anchor: string) => {
-      const tz = (q.data as any)?.tz ?? null;
-      return progress({ data: { competitionId, anchor, at: hhmm(nowInZone(tz).minutes) } });
-    },
-    onSuccess: (_result, anchor) => {
-      void qc.invalidateQueries({ queryKey: ["my-meet", competitionId] });
-      if (!anchor.includes("_wu_")) toast.success("Later times moved to match");
-    },
-    onError: (e: any) => toast.error(e?.message ?? "Couldn't save that"),
-  });
-
   const data = q.data as any;
   const view = useMemo(() => {
     if (!data) return null;
@@ -79,25 +72,30 @@ export function MeetDayNow({
     }));
     const byKey = new Map<string, LoggedAttempt>();
     for (const r of [...server, ...(extraLogged ?? [])]) byKey.set(`${r.lift}|${r.attempt}`, r);
+    const schedule = readSchedule(data.competition?.schedule);
     return meetDayView({
       timeline: data.timeline,
       plan: data.plan?.doc ? readGameplan(data.plan.doc) : null,
       now: nowInZone(data.tz),
       logged: [...byKey.values()],
-      completedWarmups: readSchedule(data.competition?.schedule).progress?.map(row => row.anchor),
+      completedWarmups: schedule.progress?.map(row => row.anchor),
+      active: live ?? Boolean(schedule.liveStartedAt || schedule.progress?.length || byKey.size),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, extraLogged, tick]);
+  }, [data, extraLogged, tick, live]);
 
   if (!data || !view) return null;
   const nextIn = view.nextInMinutes;
+  const schedule = readSchedule(data.competition?.schedule);
+  const mark = (anchor: string) => onProgress?.(anchor, hhmm(nowInZone(data.tz).minutes));
+  const essentials = (data.readiness?.outstanding ?? []).filter((item: { priority: string; due: string }) => item.priority === "critical" && item.due <= data.today);
   return (
     <section className="space-y-3 rounded-2xl border border-border bg-card p-4" data-meet-day-now>
       <div className="flex items-baseline justify-between gap-2">
         <p className="text-[12px] font-medium uppercase tracking-wide text-muted-foreground">Now</p>
         <p className="text-[12px] text-muted-foreground">{clock(nowInZone(data.tz).minutes)}</p>
       </div>
-      <p className="text-[24px] font-semibold leading-tight" data-meet-stage={view.stage}>
+      <p className="text-base font-semibold leading-tight" data-meet-stage={view.stage}>
         {STAGE_WORD[view.stage]}
       </p>
       {view.next ? (
@@ -120,10 +118,10 @@ export function MeetDayNow({
             Next warm-up · {view.nextWarmup.index} of {view.nextWarmup.of}
             {view.nextWarmup.at != null ? ` · ~${clock(view.nextWarmup.at)}` : ""}
           </p>
-          <p className="text-[30px] font-semibold leading-tight tabular-nums">
+          <p className="text-lg font-semibold leading-tight tabular-nums">
             {view.nextWarmup.kg} kg × {view.nextWarmup.reps}
           </p>
-          {who === "coach" ? <Button className="mt-1" size="sm" variant="outline" loading={mark.isPending} onClick={() => mark.mutate(view.nextWarmup!.key)}>Mark warm-up done</Button> : null}
+          {live && onProgress ? <Button className="mt-1" size="sm" variant="outline" disabled={busy} onClick={() => mark(view.nextWarmup!.key)}>Mark warm-up done</Button> : null}
         </div>
       ) : null}
 
@@ -162,7 +160,13 @@ export function MeetDayNow({
           <span className="block space-y-1">{cuesFor(data, view.lift).map((cue,i)=><span className="block" key={i}>· {cue}</span>)}</span>
         </p>
       ) : null}
-      {who === "coach" && <PrepReferences key={competitionId} competitionId={competitionId} />}
+      {who === "coach" && live && <details><summary className="cursor-pointer text-sm text-muted-foreground">Lift references</summary><PrepReferences key={competitionId} competitionId={competitionId} /></details>}
+      {!live && who === "coach" && essentials.length ? (
+        <details className="text-sm">
+          <summary className="cursor-pointer">{essentials.length} essentials due</summary>
+          <ul className="mt-1 list-inside list-disc">{essentials.map((item: { key: string; label: string }) => <li key={item.key}>{item.label}</li>)}</ul>
+        </details>
+      ) : null}
       {view.changes.length ? (
         <ul className="space-y-0.5 text-[13px] text-warning" data-meet-changes>
           {view.changes.map((c, i) => (
@@ -171,21 +175,38 @@ export function MeetDayNow({
         </ul>
       ) : null}
 
-      {who === "coach" ? (
-        <div className="flex flex-wrap gap-1.5 border-t border-border pt-3" data-meet-progress>
+      {live && onProgress ? (
+        <div className="flex flex-wrap gap-1.5 border-t border-border pt-2" data-meet-progress>
           <span className="w-full text-[12px] text-muted-foreground">Mark what just started (later times move with it)</span>
           {view.stage === "before" || view.stage === "weigh_in" ? (
-            <Button size="sm" variant="outline" loading={mark.isPending} onClick={() => mark.mutate("weigh_in")}>
-              Weigh-in
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => mark("weigh_in")}>
+              Weigh-in started
             </Button>
           ) : null}
           {(["squat", "bench", "deadlift"] as const).map((l) =>
-            view.lift === l || (!view.lift && l === "squat") || (view.lift === "squat" && l === "bench") || (view.lift === "bench" && l === "deadlift") ? (
-              <Button key={l} size="sm" variant="outline" loading={mark.isPending} onClick={() => mark.mutate(`${l}_flight`)}>
+            view.lift === l || (!view.lift && (view.next?.lift ?? "squat") === l) || (view.lift === "squat" && l === "bench") || (view.lift === "bench" && l === "deadlift") ? (
+              <Button key={l} size="sm" variant="outline" disabled={busy} onClick={() => mark(`${l}_flight`)}>
                 {LIFT_WORD[l]} flight started
               </Button>
             ) : null,
           )}
+          <details className="w-full text-sm">
+            <summary className="cursor-pointer text-muted-foreground">Timing and meet-day tasks</summary>
+            {(schedule.progress ?? []).map(event => (
+              <label key={event.anchor} className="flex flex-wrap items-center gap-2 py-1">
+                <span className="flex-1">{event.anchor.replaceAll("_", " ")}</span>
+                <input type="time" key={event.at} defaultValue={event.at} disabled={busy} onBlur={change => {
+                  if (change.target.value && change.target.value !== event.at) onProgress(event.anchor, change.target.value);
+                }} />
+                <Button size="sm" variant="ghost" disabled={busy} onClick={() => onProgress(event.anchor, null)}>Clear timing</Button>
+              </label>
+            ))}
+            {(["md_weighed_in", "md_handed_in", "md_ate", "md_warmup_room"] as const).map(key => {
+              const item = (data.checklist ?? []).find((row: { key: string }) => row.key === key);
+              return item ? <label key={key} className="flex items-center gap-2 py-1"><input type="checkbox" checked={item.state === "done"} disabled={busy}
+                onChange={event => onTask?.(key, event.target.checked)} />{item.label}</label> : null;
+            })}
+          </details>
         </div>
       ) : null}
     </section>

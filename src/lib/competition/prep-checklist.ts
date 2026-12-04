@@ -24,6 +24,8 @@
 import type { Lift } from "./types";
 import type { Timeline, TimelineEntry } from "./event-timeline";
 
+import { CLEAN_SPORT_PROOF, type CleanSportState } from "./clean-sport";
+
 export type Stage = "early" | "travel" | "day_before" | "meet_day";
 export const STAGES: Stage[] = ["early", "travel", "day_before", "meet_day"];
 export const STAGE_LABEL: Record<Stage, string> = {
@@ -49,6 +51,9 @@ export type PrepFacts = {
   scheduleKnown: boolean;
   weighInKnown: boolean;
   venueKnown?: boolean;
+  cleanSport?: CleanSportState;
+  rackStatus?: "confirmed" | "estimated" | "unconfirmed" | "recommended";
+  venueTimeZoneKnown?: boolean;
   contactKnown?: boolean;
   travel: "local" | "drive" | "fly" | null;
   travelMinutesKnown: boolean;
@@ -81,6 +86,7 @@ export type PrepItem = {
   /** days before the meet a reminder goes when it's still open */
   remind: number[];
   help?: string;
+  evidence?: "missing" | "unconfirmed" | "estimated" | "confirmed" | "expired";
 };
 
 type Def = {
@@ -93,7 +99,8 @@ type Def = {
   remind?: number[];
   applies?: (f: PrepFacts) => boolean;
   auto?: (f: PrepFacts) => boolean | null;
-  help?: string;
+  help?: string | ((facts: PrepFacts) => string | undefined);
+  evidence?: (facts: PrepFacts) => PrepItem["evidence"];
 };
 
 const PL = (f: PrepFacts) => f.sport === "powerlifting";
@@ -106,6 +113,9 @@ const DEFS: Def[] = [
   { key: "meet_details", label: "Federation and venue on file", stage: "early", priority: "critical", owner: "coach", dueDays: 14, applies: f => f.venueKnown !== undefined, auto: f => !!f.venueKnown && !!f.federation },
   { key: "registered", label: "Registered for the meet", stage: "early", priority: "critical", owner: "athlete", dueDays: 21, remind: [28, 14, 7], auto: (f) => (f.registration === "registered" ? true : null) },
   { key: "membership", label: "Federation membership current", stage: "early", priority: "critical", owner: "athlete", dueDays: 14, remind: [21, 10], applies: (f) => PL(f) && !!f.federation, help: "Printed or as a PDF; most federations check it at weigh-in" },
+  { key: "clean_sport", label: "Clean Sport certificate valid for this meet", stage: "early", priority: "critical",
+    owner: "athlete", dueDays: 14, remind: [21, 10], applies: f => !!f.cleanSport,
+    auto: f => f.cleanSport?.status === "confirmed", evidence: f => f.cleanSport?.status, help: f => f.cleanSport?.help },
   { key: "intake", label: "Meet details shared", stage: "early", priority: "important", owner: "athlete", dueDays: 14, remind: [14, 7], applies: (f) => f.handled, auto: (f) => (f.intakeComplete ? true : null) },
   { key: "terms", label: "Handling terms accepted", stage: "early", priority: "critical", owner: "athlete", dueDays: 7, remind: [10, 5, 2], applies: (f) => f.handled, auto: (f) => (f.termsAccepted ? true : null) },
   { key: "payment", label: "Handling paid", stage: "early", priority: "important", owner: "coach", dueDays: 3, applies: (f) => f.handled && (f.payment === "link" || f.payment === "paid"), auto: (f) => (f.payment === "paid" ? true : null) },
@@ -113,7 +123,7 @@ const DEFS: Def[] = [
   { key: "bodyweight", label: "Bodyweight on track for the class", stage: "early", priority: "critical", owner: "both", dueDays: 7, remind: [14, 7, 3], applies: (f) => PL(f) && f.classLimitKg != null && f.bodyweightKg != null, auto: (f) => (makingWeight(f) ? null : true), help: "Never water or sodium tricks, saunas or a crash cut" },
   { key: "openers", label: "Openers set", stage: "early", priority: "critical", owner: "coach", dueDays: 7, applies: PL, auto: (f) => (f.openersSet ? true : null) },
   { key: "gameplan", label: "Gameplan approved", stage: "early", priority: "critical", owner: "coach", dueDays: 7, auto: (f) => f.gameplanApproved },
-  { key: "schedule", label: "Session, flight and weigh-in times known", stage: "early", priority: "critical", owner: "both", dueDays: 5, remind: [7, 3], auto: (f) => (f.scheduleKnown && f.weighInKnown ? true : null) },
+  { key: "schedule", label: "Venue time zone, session and flight confirmed", stage: "early", priority: "critical", owner: "both", dueDays: 5, remind: [7, 3], auto: (f) => (f.scheduleKnown && f.venueTimeZoneKnown !== false ? true : null) },
   { key: "kit", label: "Gear on the federation's approved list", stage: "early", priority: "important", owner: "athlete", dueDays: 7, remind: [10], applies: PL },
   { key: "rules", label: "Rules and commands reviewed", stage: "early", priority: "optional", owner: "athlete", dueDays: 3, applies: PL },
 
@@ -127,10 +137,11 @@ const DEFS: Def[] = [
   { key: "travel", label: "Travel booked", stage: "travel", priority: (f) => (f.travel === "fly" ? "critical" : "important"), owner: "athlete", dueDays: 21, remind: [28, 14], applies: (f) => f.travel === "fly" || f.travel === "drive" },
   { key: "accommodation", label: "Accommodation booked", stage: "travel", priority: "important", owner: "athlete", dueDays: 14, remind: [21, 10], applies: (f) => f.travel === "fly" || f.travel === "drive" },
   { key: "venue", label: "Venue and how long it takes to get there", stage: "travel", priority: "important", owner: "athlete", dueDays: 3, remind: [5], auto: (f) => (f.travelMinutesKnown ? true : null) },
-  { key: "rack_heights", label: "Rack heights recorded", stage: "travel", priority: "critical", owner: "both", dueDays: 3, remind: [7, 2], applies: PL, auto: (f) => f.rackHeights.squat && f.rackHeights.bench },
+  { key: "rack_heights", label: "Rack heights recorded", stage: "travel", priority: "critical", owner: "both", dueDays: 3, remind: [7, 2], applies: PL, auto: f => f.rackHeights.squat && f.rackHeights.bench && (f.rackStatus == null || f.rackStatus === "confirmed") ? true : null,
+    evidence: f => !f.rackHeights.squat || !f.rackHeights.bench ? "missing" : f.rackStatus === "estimated" || f.rackStatus === "recommended" ? "estimated" : f.rackStatus ?? "confirmed" },
   { key: "warm_ups", label: "Warm-ups confirmed", stage: "travel", priority: "optional", owner: "athlete", dueDays: 3, remind: [5, 2], applies: PL, auto: (f) => (f.warmupsConfirmed ? true : null) },
   { key: "nutrition", label: "Meet-day food and fluids planned", stage: "travel", priority: "important", owner: "athlete", dueDays: 2, remind: [3], auto: (f) => (f.nutritionPlanned ? true : null) },
-  { key: "documents", label: "Photo ID and membership packed", stage: "travel", priority: "critical", owner: "athlete", dueDays: 1, remind: [2, 1], applies: PL },
+  { key: "documents", label: "Photo ID and membership packed", stage: "travel", priority: "critical", owner: "athlete", dueDays: 1, remind: [2, 1], applies: PL, help: f => f.cleanSport ? CLEAN_SPORT_PROOF : undefined },
   { key: "gear", label: "Singlet, belt, shoes, sleeves, wraps and socks packed", stage: "travel", priority: "critical", owner: "athlete", dueDays: 1, remind: [2, 1], applies: PL },
   { key: "food", label: "Food and drinks for the day packed", stage: "travel", priority: "important", owner: "athlete", dueDays: 1, remind: [1] },
 
@@ -195,7 +206,8 @@ export function buildChecklist(f: PrepFacts): PrepItem[] {
       state,
       due: addDays(f.meetDate, -d.dueDays),
       remind: d.remind ?? [],
-      help: d.help,
+      help: typeof d.help === "function" ? d.help(f) : d.help,
+      evidence: d.evidence?.(f),
     });
   }
   return out;
