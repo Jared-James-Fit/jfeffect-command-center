@@ -30880,6 +30880,8 @@ export type Database = {
           amount_due_now_cents: number | null
           applied_at: string | null
           attempts: number
+          billing_notice: string | null
+          billing_schedule: Json | null
           cancelled_at: string | null
           client_id: string
           consent_text: string | null
@@ -30924,6 +30926,8 @@ export type Database = {
           amount_due_now_cents?: number | null
           applied_at?: string | null
           attempts?: number
+          billing_notice?: string | null
+          billing_schedule?: Json | null
           cancelled_at?: string | null
           client_id: string
           consent_text?: string | null
@@ -30967,6 +30971,8 @@ export type Database = {
           amount_due_now_cents?: number | null
           applied_at?: string | null
           attempts?: number
+          billing_notice?: string | null
+          billing_schedule?: Json | null
           cancelled_at?: string | null
           client_id?: string
           consent_text?: string | null
