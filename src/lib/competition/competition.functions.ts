@@ -99,7 +99,7 @@ const fields = z.object({
   target_total_kg: kgNum.nullable().optional(),
   target_place: z.number().int().min(1).max(50).nullable().optional(),
   qualification_total_kg: kgNum.nullable().optional(),
-  records_note: z.string().trim().max(4000).nullable().optional(),
+  records_note: z.string().trim().max(18000).nullable().optional(),
   athlete_goal_total_kg: kgNum.nullable().optional(),
   registration: z.enum(["registered", "not_registered", "unknown"]).optional(),
   lifting_start: hhmm.nullable().optional(),
@@ -862,7 +862,7 @@ export const getMeetDayFn = createServerFn({ method: "POST" })
           .select("full_name, first_name, preferred_name")
           .eq("id", clientId)
           .maybeSingle(),
-        sb.from("competition_gameplans").select("id,version,plan,approved_at,status").eq("competition_id", data.competitionId).in("status", ["draft","approved"]),
+        sb.from("competition_gameplans").select("*").eq("competition_id", data.competitionId).in("status", ["draft","approved"]),
         sb.from("competition_events").select("id,at,operation:detail->>operation,lift:detail->>lift,attempt:detail->>attempt,anchor:detail->>anchor,task:detail->>task")
           .eq("competition_id", data.competitionId).eq("action", "meet_execution").order("id", { ascending: false }).limit(30),
       ]);
@@ -874,12 +874,12 @@ export const getMeetDayFn = createServerFn({ method: "POST" })
     const { readGameplan } = await import("./gameplan");
     const final = version.data?.find((row: any) => row.status === "approved");
     const working = version.data?.find((row: any) => row.status === "draft");
-    const pinned = comp?.execution_plan_id ? await sb.from("competition_gameplans").select("id,version,plan,approved_at,status")
+    const pinned = comp?.execution_plan_id ? await sb.from("competition_gameplans").select("*")
       .eq("id", comp.execution_plan_id).eq("competition_id", data.competitionId).maybeSingle() : null;
     if (pinned?.error) throw new Error(pinned.error.message);
     const startedAt = comp?.schedule?.liveStartedAt;
     const starting = !pinned?.data && typeof startedAt === "string" && Number.isFinite(Date.parse(startedAt))
-      ? await sb.from("competition_gameplans").select("id,version,plan,approved_at,status")
+      ? await sb.from("competition_gameplans").select("*")
         .eq("competition_id", data.competitionId).lte("approved_at", startedAt)
         .order("approved_at", { ascending: false }).order("version", { ascending: false }).limit(1).maybeSingle()
       : null;
@@ -889,9 +889,13 @@ export const getMeetDayFn = createServerFn({ method: "POST" })
       final: !!chosen.approved_at, doc: readGameplan(chosen.plan) } : null;
     const { verifiedMeet } = await import("./verified-meet");
     const meet = comp ? verifiedMeet(comp) : comp;
+    const rules = readRules(meet?.rules, meet?.federation);
+    const { loadCompetitionTargets } = await import("./record-opportunities.server");
+    const targets = chosen?.briefing_snapshot?.targets ?? (meet ? await loadCompetitionTargets(sb, meet, rules) : []);
     // the field's projections from the plan, for the standings before they lift
     return {
-      competition: { ...meet, rules: readRules(meet?.rules, meet?.federation) },
+      competition: { ...meet, rules },
+      targets: targets as import("./record-opportunities").CompetitionTarget[],
       athlete: client?.preferred_name || client?.first_name || client?.full_name || "Athlete",
       log: log ?? [],
       field: (field ?? []).map((f: any) => ({

@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { MeetOnboarding } from "./meet-onboarding";
 import { MeetDayNow, myMeetKey } from "./meet-day-now";
 import { GameplanView } from "./gameplan-view";
+import { CompetitionPriorities } from "./competition-priorities";
 import { GameplanEditor } from "./gameplan-editor";
 import { TimelineSection } from "./timeline-section";
 import { ChecklistSection, applyChecklistChanges } from "./checklist-section";
@@ -201,6 +202,8 @@ export function AthleteMeet({
               </p>
             ) : null}
             <GameplanView plan={plan} incrementKg={rules.incrementKg} compact />
+            {plan.priorities?.length || m.briefing?.targets?.length ? <CompetitionPriorities
+              values={plan.priorities ?? []} targets={m.briefing?.targets} /> : null}
             {m.briefing ? <>
               <details className="rounded-xl border px-3 py-2 text-sm">
                 <summary className="cursor-pointer font-medium">Competition details and timeline</summary>

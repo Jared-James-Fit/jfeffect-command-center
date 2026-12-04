@@ -10,6 +10,7 @@
  * answer, and nothing contacts anyone by itself.
  */
 import { createHash, createHmac, randomBytes } from "crypto";
+import { loadCompetitionTargets } from "./record-opportunities.server";
 import {
   infoChanges,
   infoComplete,
@@ -104,7 +105,7 @@ export const firstOf = (c: any) =>
 /* The read                                                           */
 
 const COMP_COLS =
-  "id, client_id, prep_id, name, meet_date, meet_end_date, federation, division, weight_class, location, level, objective, status, registration, lifting_start, weigh_in_at, flight, weigh_in_kg, rules, sport, timezone, session_label, equipment_event, flights_in_session, lifters_per_flight, platforms, lot_number, schedule, checklist, athlete_info, athlete_info_at, athlete_info_changes, prep_reminders, internal_test, results, target_total_kg, qualification_total_kg, records_note";
+  "id, client_id, prep_id, name, meet_date, meet_end_date, federation, division, weight_class, location, level, objective, status, registration, lifting_start, weigh_in_at, flight, weigh_in_kg, rules, sport, timezone, session_label, equipment_event, flights_in_session, lifters_per_flight, platforms, lot_number, schedule, checklist, athlete_info, athlete_info_at, athlete_info_changes, prep_reminders, internal_test, results, target_total_kg, target_place, athlete_goal_total_kg, qualification_total_kg, records_note";
 // Read the stored versions on databases that have yet to install the optional briefing fields.
 export const PLAN_COLS = "*";
 
@@ -120,7 +121,8 @@ export async function loadPrep(
   if (error) throw new Error(error.message);
   if (!storedMeet) throw new Error("Competition not found");
   const comp = verifiedMeet(storedMeet);
-  const [{ data: client }, { data: handlingRow }, { data: versions }, { data: log }] = await Promise.all([
+  const rules = readRules(comp.rules, comp.federation);
+  const [{ data: client }, { data: handlingRow }, { data: versions }, { data: log }, targets] = await Promise.all([
     sb
       .from("clients")
       .select("id, user_id, full_name, first_name, last_name, preferred_name, phone, email, timezone, service_tier, status, source, assigned_coach_id, sex")
@@ -129,10 +131,10 @@ export async function loadPrep(
     sb.from("competition_handling").select("*").eq("competition_id", competitionId).maybeSingle(),
     sb.from("competition_gameplans").select(PLAN_COLS).eq("competition_id", competitionId).order("version", { ascending: false }).limit(60),
     sb.from("competition_meet_log").select("entrant, lift, attempt, kg, result").eq("competition_id", competitionId).eq("entrant", "us"),
+    comp.sport && comp.sport !== "powerlifting" ? [] : loadCompetitionTargets(sb, comp, rules),
   ]);
   const tz = comp.timezone || client?.timezone || "America/Winnipeg";
   const today = todayIn(tz, now);
-  const rules = readRules(comp.rules, comp.federation);
   const info = readAthleteInfo(comp.athlete_info);
   const handled = !!handlingRow && handlingRow.status !== "cancelled";
   const steps = stepsFor({ sport: comp.sport ?? "powerlifting", handled });
@@ -319,6 +321,7 @@ export async function loadPrep(
     approvedPdfId: (approvedPdf?.id ?? null) as string | null,
     finalPrep: finalPrep && { status: finalPrep.status, submissionId: finalPrep.submissionId, responses: finalPrep.responses },
     meetReview,
+    targets,
     athleteReview,
     competition: { ...comp, rules },
     client: {

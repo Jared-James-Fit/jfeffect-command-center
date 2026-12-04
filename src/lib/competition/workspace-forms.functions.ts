@@ -2,9 +2,11 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { ATTEMPT_CONFIRMATION_FORM, applyReviewedWarmups, applyAttemptAlternatives, applyAttemptChoices, attemptAlternativesSchema, attemptChoicesSchema, ATTEMPTS,
-  confirmationIssue, confirmationSchema, competitionFormContext, isAssignedToCompetition, LIFT_LABEL, missingReviewDetails, reviewFieldSchema, reviewNeedsAttention, REVIEW_FIELDS } from "./attempt-confirmation";
+  confirmationIssue, confirmationSchema, competitionFormContext, isAssignedToCompetition, LIFT_LABEL, missingReviewDetails, reviewFieldSchema, reviewNeedsAttention, REVIEW_FIELDS,
+  warmupReviewIssue, warmupReviewKey, warmupReviewWeights } from "./attempt-confirmation";
 import { checkGameplan, LIFTS, readGameplan, refreshEstimatedWarmups } from "./gameplan";
 import { readRules } from "./rules";
+import { competitionPriorities, priorityLabel } from "./record-opportunities";
 import type { GameplanDoc } from "./gameplan";
 import type { NfQuestion } from "@/lib/native-forms";
 import type { Json } from "@/integrations/supabase/types";
@@ -130,7 +132,7 @@ export const submitAttemptConfirmationFn = createServerFn({ method: "POST" }).mi
     const merged = completion && answer && !data.revise
       ? { ...answer, details: { ...answer.details, ...details } }
       : { ...data.confirmation, details };
-    const issue = data.draft ? null : confirmationIssue(shared, merged.choices);
+    const issue = data.draft ? null : confirmationIssue(shared, merged.choices) ?? warmupReviewIssue(shared, merged.choices, merged.annotations);
     if (issue) throw new Error(issue);
     const lines = LIFTS.flatMap(lift => ATTEMPTS.flatMap(key => {
       const weight = merged.choices[lift]?.[key];
@@ -142,7 +144,9 @@ export const submitAttemptConfirmationFn = createServerFn({ method: "POST" }).mi
       ? [`${REVIEW_FIELDS[key as keyof typeof REVIEW_FIELDS]} · ${item.value ?? item.state}`] : []);
     const annotationLines = Object.entries(merged.annotations ?? {}).flatMap(([key, item]) => item.note || item.value
       ? [[key.replaceAll(".", " "), item.value, item.note].filter(Boolean).join(" · ")] : []);
-    const summary = [lines.length ? lines.join("\n") : "No changes to the proposed attempts.", ...detailLines, ...annotationLines,
+    const goalSummary = merged.priorities === undefined ? null : merged.priorities.length
+      ? `Proposed goals: ${merged.priorities.map(priorityLabel).join(", ")}` : "Requested clearing the current goals.";
+    const summary = [lines.length ? lines.join("\n") : "No changes to the proposed attempts.", ...detailLines, ...annotationLines, goalSummary,
       merged.discuss ? "Would like to discuss the plan." : null, merged.note].filter(Boolean).join("\n");
     const needsReview = reviewNeedsAttention(shared, merged);
     const { data: result, error } = await sb.rpc("competition_save_meet_review", {
@@ -161,7 +165,8 @@ export const submitAttemptConfirmationFn = createServerFn({ method: "POST" }).mi
 export const reviewAttemptConfirmationFn = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
   .inputValidator(meetInput.extend({ expected: uuid, choices: attemptChoicesSchema, alternatives: attemptAlternativesSchema,
     note: z.string().trim().max(600).optional(), acceptDetails: z.array(reviewFieldSchema).max(11).optional(),
-    acceptWarmups: z.array(z.string().regex(/^(?:squat|bench|deadlift)\.warmup\.(?:[0-9]|1[0-3])$/)).max(42).optional(),
+    priorities: competitionPriorities.optional(),
+    acceptWarmups: z.array(warmupReviewKey).max(42).optional(), warmupWeights: warmupReviewWeights.optional(),
     expectedResponse: z.string(), share: z.boolean().optional() })).handler(async ({ data, context }) => {
     const { sb, comp } = await competitionAccess(context, data.competitionId, true);
     const { readConfirmation } = await import("./workspace-forms.server");
@@ -173,8 +178,11 @@ export const reviewAttemptConfirmationFn = createServerFn({ method: "POST" }).mi
     const rules = readRules(comp.rules, comp.federation);
     const original = readGameplan(version.plan);
     const withSelections: GameplanDoc = applyAttemptChoices(original, data.choices);
-    const selectedPlan = refreshEstimatedWarmups(applyAttemptAlternatives(withSelections, data.alternatives, rules), original, rules.incrementKg);
-    const plan = answer && data.acceptWarmups?.length ? applyReviewedWarmups(selectedPlan, shared, answer, data.acceptWarmups) : selectedPlan;
+    const selectedPlan = applyAttemptAlternatives(withSelections, data.alternatives, rules);
+    const withWarmups = answer && data.acceptWarmups?.length
+      ? applyReviewedWarmups(selectedPlan, shared, answer, data.acceptWarmups, data.warmupWeights) : selectedPlan;
+    const plan = refreshEstimatedWarmups(withWarmups, original, rules.incrementKg);
+    if (data.priorities !== undefined) plan.priorities = data.priorities;
     for (const [key, lift] of [["rack_squat", "squat"], ["rack_bench", "bench"]] as const) {
       const detail = answer?.details?.[key];
       if (data.acceptDetails?.includes(key) && detail?.state === "provided" && detail.value) {

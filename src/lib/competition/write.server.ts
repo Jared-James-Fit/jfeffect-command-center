@@ -112,6 +112,7 @@ How an elite coach reads the evidence:
 - Forecast, first: put each lift's expected (L- items) beside what they actually made at their recent meets in this class (M items). A lifter who made 240 at three meets this year doesn't become a 220 lifter because an off-season block is at RPE 6. If the engine sits clearly under (or over) their recent platform form and nothing in the evidence explains it (pain, a bigger cut than they've made before (BWH), meets trending down, a program with no peak), that's a challenge with a forecast proposal. If something does explain it, say what.
 - Forecast: compare recent top sets (load, reps, RPE, bar speed) with what the athlete has done on a platform; their own training-to-platform history (CV- items); where they are in the season (off-season RPE 6 volume is not a max, and a deload or taper is not strength lost); how many weeks remain and what a lifter of their training age and level realistically gains in that time; bodyweight and the class (making weight costs strength, the bench most); pain and recovery; whether the program reaches a peak.
 - Attempts: their own attempt history (where they open, which lift they miss, how often thirds are made, misses that cost a total); the objective (placing and qualifying beat individual PRs); the field; rules (never lower after an attempt). An opener is made on a bad day; a third serves the objective.
+- Use competition goals and target thresholds when weighing supported options. Keep conservative openers and coach-set decisions. Discuss a record or qualifying third only when the athlete's evidence and rules support it. Treat aspirational goals and unverified eligibility separately from verified records.
 - Warm-ups: their own last-warm-up habit from training (W- items) against the standard ramp; flight timing.
 - Taper: what preceded their best meets; the last heavy single and volume drop; recommend to the coach, never rewrite the program.
 - Moving up a class: their recent meets in a lighter class were lifted after a cut, so at the heavier class they're a floor, not a ceiling. An opener or expected below what they made at the lighter class needs a reason (pain, a training drop), or it's a challenge.
@@ -184,6 +185,8 @@ export function briefForModel(
       qualification_total: c.qualificationTotal,
       athlete_goal_total: c.athleteGoalTotal,
       records: c.recordsNote,
+      goals: c.goals,
+      targets: c.targets,
       registration: c.registration,
       rules: {
         increment_kg: c.rules.incrementKg,

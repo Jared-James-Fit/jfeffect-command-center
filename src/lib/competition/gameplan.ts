@@ -27,6 +27,7 @@ import { floorTo, type FederationRules } from "./rules";
 import type { Lift, Objective, Range } from "./types";
 import { planWarmups, type WarmupHistory } from "./warmups";
 import type { GameplanIntel } from "@/lib/athlete-intel/engine-input";
+import { competitionPriorities, priorityLabel, type CompetitionPriority } from "./record-opportunities";
 
 export const LIFTS: Lift[] = ["squat", "bench", "deadlift"];
 export type PlanStatus = "confirmed" | "estimated" | "recommended" | "unconfirmed";
@@ -70,6 +71,7 @@ export type GameplanDoc = {
   cues: Partial<Record<Lift, string[]>>;
   /** their own coach's instructions for the meet, attributed ("Coach Sarah: …") */
   instructions: string[];
+  priorities?: CompetitionPriority[];
   coachNotes?: string[];
   /** why the numbers are what they are (shown folded) */
   why: string[];
@@ -165,6 +167,8 @@ export function readGameplan(raw: unknown): GameplanDoc {
     if (c.length) g.cues[l] = c;
   }
   g.instructions = lines(r.instructions).slice(0, 8);
+  const priorities = competitionPriorities.safeParse(r.priorities);
+  if (priorities.success) g.priorities = priorities.data;
   const coachNotes = lines(r.coachNotes).slice(0, 8);
   if (coachNotes.length) g.coachNotes = coachNotes;
   g.why = lines(r.why);
@@ -478,6 +482,10 @@ const kg = (x: number | null | undefined) => (x == null ? "–" : `${x}`);
 /** What changed between two versions, in words (for the history, the suggestion card, undo). */
 export function diffGameplans(a: GameplanDoc, b: GameplanDoc): PlanChange[] {
   const out: PlanChange[] = [];
+  if (JSON.stringify(a.priorities ?? []) !== JSON.stringify(b.priorities ?? [])) {
+    const titles = b.priorities?.map(priorityLabel);
+    out.push({ area: "day", text: titles?.length ? `Competition priorities updated · ${titles.join(", ")}` : "Competition priorities cleared" });
+  }
   for (const lift of LIFTS) {
     const word = lift[0].toUpperCase() + lift.slice(1);
     const pa = a.attempts[lift];

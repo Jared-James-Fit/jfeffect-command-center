@@ -34,6 +34,7 @@ import type {
 } from "./types";
 import { planWarmups, type WarmupHistory, type WarmupPlan } from "./warmups";
 import { watchList, type WatchInput, type WatchItem } from "./watch";
+import type { CompetitionPriority, CompetitionTarget } from "./record-opportunities";
 
 const LIFTS: Lift[] = ["squat", "bench", "deadlift"];
 
@@ -51,6 +52,8 @@ export type CompetitionFacts = {
   targetPlace: number | null;
   qualificationTotal: number | null;
   recordsNote: string | null;
+  goals?: CompetitionPriority[];
+  targets?: CompetitionTarget[];
   registration: "registered" | "not_registered" | "unknown";
   liftingStart: string | null;
   weighInAt: string | null;

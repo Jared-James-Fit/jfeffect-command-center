@@ -7,6 +7,7 @@ import { clock, type Timeline, type TimelineEntry } from "./event-timeline";
 import { athleteGameplan, attemptCondition, attemptOptions, LIFTS, projectionDetails, rackText, type GameplanDoc } from "./gameplan";
 import { displayWeightClass, toLb } from "./rules";
 import { addDays, athleteBriefingChecklist, type PrepItem } from "./prep-checklist";
+import { priorityLabel } from "./record-opportunities";
 
 const MARGIN = 30;
 const WORD = { squat: "Squat", bench: "Bench press", deadlift: "Deadlift" } as const;
@@ -274,9 +275,11 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
   y += 5;
   if (input.qualificationKg != null) line(`Qualifying total: ${input.qualificationKg} kg`, 9, true);
   if (input.goal) line(`Meet priority: ${input.goal}`, 9, true);
-  if (input.recordReference && input.status !== "shared") {
-    table("Coach-entered record reference", [{ title: "", width: inner }], [[[`${input.recordReference.slice(0, 500)}`]]], 9);
-  }
+  const goals = [...(plan.priorities ?? [])].sort((a, b) => Number(!!b.important) - Number(!!a.important))
+    .map(goal => `${goal.important ? "Priority · " : ""}${priorityLabel(goal)}`);
+  const records = input.recordReference?.split("\n").filter(Boolean) ?? [];
+  if (goals.length || records.length) table("Competition goals and targets", [{ title: "", width: inner }],
+    [...goals, ...records].map(entry => [[entry]]), 9);
   if (review) {
     const groups = review.items.map(item => {
       const [lift, key] = item.label.toLowerCase().split(" ");

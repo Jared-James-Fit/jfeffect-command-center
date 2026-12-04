@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { competitionPriorities, priorityLabel, type CompetitionPriority, type CompetitionTarget } from "./record-opportunities";
 import { attemptOptions, checkGameplan, LIFTS, type AttemptLine, type GameplanDoc } from "./gameplan";
 import type { FederationRules } from "./rules";
 import type { Lift } from "./types";
@@ -43,6 +44,8 @@ const detailResponse = z.object({
 }).strict().refine(detail => detail.state !== "provided" || !!detail.value, "Enter the detail or choose a status.");
 const attemptNotes = z.object({ opener: z.string().trim().max(240).optional(), second: z.string().trim().max(240).optional(),
   third: z.string().trim().max(240).optional() }).strict();
+export const warmupReviewKey = z.string().regex(/^(?:squat|bench|deadlift)\.warmup\.(?:[0-9]|1[0-3])$/);
+export const warmupReviewWeights = z.record(warmupReviewKey, z.number().positive().max(600));
 
 export const confirmationSchema = z.object({
   choices: attemptChoicesSchema,
@@ -50,6 +53,7 @@ export const confirmationSchema = z.object({
   details: z.record(reviewFieldSchema, detailResponse).optional(),
   reasons: z.object({ squat: attemptNotes.optional(), bench: attemptNotes.optional(), deadlift: attemptNotes.optional() }).strict().optional(),
   discuss: z.boolean().optional(),
+  priorities: competitionPriorities.optional(),
   annotations: z.record(z.string().regex(/^(?:(?:squat|bench|deadlift)\.warmup\.(?:[0-9]|1[0-3])|equipment|arrival|nutrition|goals|instructions)$/),
     z.object({ value: z.string().trim().max(120).optional(), note: z.string().trim().max(240).optional() }).strict()).optional(),
 }).strict();
@@ -62,6 +66,8 @@ export type SharedAttempts = {
   federation: string | null;
   rules: FederationRules;
   attempts: GameplanDoc["attempts"];
+  priorities?: CompetitionPriority[];
+  targets?: CompetitionTarget[];
   details?: ReviewPrompt[];
   essentials?: { key: string; label: string; state: "done" | "open" | "na" }[];
   preparation?: { warmups: GameplanDoc["warmups"]; equipment: string[]; arrival: string | null; nutrition: string[];
@@ -94,7 +100,7 @@ export function missingReviewDetails(shared: SharedAttempts, answer?: AttemptCon
 }
 
 export function reviewNeedsAttention(shared: SharedAttempts, answer: AttemptConfirmation) {
-  return !!(answer.discuss || answer.note || missingReviewDetails(shared, answer).length ||
+  return !!(answer.discuss || answer.note || answer.priorities !== undefined || missingReviewDetails(shared, answer).length ||
     Object.values(answer.annotations ?? {}).some(item => item.note || item.value) ||
     LIFTS.some(lift => ATTEMPTS.some(key => answer.reasons?.[lift]?.[key])) ||
     Object.values(answer.details ?? {}).some(detail => detail?.state === "provided") ||
@@ -136,24 +142,47 @@ export function reviewFeedback(shared: SharedAttempts, answer: AttemptConfirmati
       outline.push({ key: prompt.key, label: REVIEW_FIELDS[prompt.key], original: prompt.value, requested: detail.value ?? null, note: null });
     }
   }
+  if (answer.priorities !== undefined) {
+    outline.push({ key: "priorities", label: "Competition goals",
+      original: shared.priorities?.map(priorityLabel).join(", ") || null,
+      requested: answer.priorities.map(priorityLabel).join(", ") || "Clear the current goals", note: null });
+  }
   return outline;
 }
 
-export function applyReviewedWarmups(plan: GameplanDoc, shared: SharedAttempts, answer: AttemptConfirmation, selected: string[]) {
+export function applyReviewedWarmups(plan: GameplanDoc, shared: SharedAttempts, answer: AttemptConfirmation, selected: string[],
+  adjustments: Record<string, number> = {}) {
   const warmups = structuredClone(plan.warmups);
   for (const key of selected) {
     const [lift, , indexValue] = key.split(".") as [Lift, string, string];
     const index = Number(indexValue);
     const prior = shared.preparation?.warmups[lift]?.rows[index];
-    const current = warmups[lift]?.rows[index];
-    const value = Number(answer.annotations?.[key]?.value?.replace(",", "."));
-    if (!prior || !current || prior.kg !== current.kg || prior.reps !== current.reps || prior.minutesBefore !== current.minutesBefore) {
+    const ladder = warmups[lift];
+    const current = ladder?.rows[index];
+    const value = adjustments[key] ?? Number(answer.annotations?.[key]?.value?.replace(",", "."));
+    if (!prior || !ladder || !current || prior.kg !== current.kg || prior.reps !== current.reps || prior.minutesBefore !== current.minutesBefore) {
       throw new Error("This warm-up changed after the review was sent. Check the current warm-up before editing it.");
     }
     if (!Number.isFinite(value) || value <= 0 || value > 600) throw new Error("Enter an actual warm-up weight in kg.");
     current.kg = value;
+    ladder.status = "confirmed";
+    ladder.source = "coach";
   }
   return { ...plan, warmups };
+}
+
+export function warmupReviewIssue(shared: SharedAttempts, choices: AttemptChoices, annotations: AttemptConfirmation["annotations"]) {
+  for (const [key, item] of Object.entries(annotations ?? {})) {
+    if (!item.value || !warmupReviewKey.safeParse(key).success) continue;
+    const [lift, , index] = key.split(".") as [Lift, string, string];
+    const label = `${LIFT_LABEL[lift]} warm-up ${Number(index) + 1}`;
+    if (!shared.preparation?.warmups[lift]?.rows[Number(index)]) return `${label} is no longer in the strategy.`;
+    const kg = Number(item.value.replace(",", "."));
+    if (!Number.isFinite(kg) || kg <= 0 || kg > 600) return `Enter a valid weight for ${label}.`;
+    const opener = choices[lift]?.opener ?? shared.attempts[lift]?.opener;
+    if (opener != null && kg >= opener) return `${label} needs to be below the opener.`;
+  }
+  return null;
 }
 
 export function confirmationIssue(shared: SharedAttempts, choices: AttemptChoices): string | null {
