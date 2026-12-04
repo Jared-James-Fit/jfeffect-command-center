@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { scheduledPlanAction } from "@/lib/plans/scheduled-plan";
+import { resolveClientWorkspaceTab } from "@/components/clients/client-workspace-tab-model";
 
 const read = (path: string) => readFileSync(path, "utf8");
 
@@ -24,6 +25,16 @@ describe("admin plan management entry points", () => {
     const menu = read("src/components/clients/quick-actions.tsx");
     expect(menu).toContain("showBilling &&");
     expect(menu).toContain('clientId={r.id} tab="billing"');
+  });
+  it("opens the Billing tab from the same shortcut in the overlay and full profile", () => {
+    expect(resolveClientWorkspaceTab("billing")).toBe("purchases");
+    expect(resolveClientWorkspaceTab("purchases")).toBe("purchases");
+    expect(resolveClientWorkspaceTab("agreements")).toBe("documents");
+    expect(resolveClientWorkspaceTab("unknown-tab")).toBeUndefined();
+    const overlay = read("src/components/clients/profile/client-profile-overlay.tsx");
+    const route = read("src/routes/_authenticated/admin/clients.$id.tsx");
+    expect(overlay).toContain("initialTab={resolveClientWorkspaceTab(clientTab)}");
+    expect(route).toContain("tab: resolveClientWorkspaceTab(parsed.tab)");
   });
 });
 

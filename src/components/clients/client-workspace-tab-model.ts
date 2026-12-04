@@ -10,6 +10,7 @@ import {
   MessagesSquare,
   TrendingUp,
 } from "lucide-react";
+import { TAB_VALUES, type TabValue } from "./client-tab-values";
 
 export type WorkspaceTab =
   | "summary"
@@ -75,3 +76,10 @@ export const LEGACY_WORKSPACE_TABS: Record<string, WorkspaceTab> = {
   profile: "info",
   messages: "summary",
 };
+
+/** Resolve links to the same workspace tab in the overlay and on the full page. */
+export function resolveClientWorkspaceTab(value?: string): TabValue | undefined {
+  if (!value) return undefined;
+  const target = LEGACY_WORKSPACE_TABS[value] ?? value;
+  return TAB_VALUES.find((tab) => tab === target);
+}
