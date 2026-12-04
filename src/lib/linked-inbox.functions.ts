@@ -75,6 +75,7 @@ export const readLinkedWorkChat = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) => workChat.extend({
     before: time.optional(),
+    beforeId: uuid.optional(),
     from: time.optional(),
     ids: z.array(uuid).max(400).optional(),
     limit: z.number().int().min(1).max(400).default(25),
@@ -87,7 +88,9 @@ export const readLinkedWorkChat = createServerFn({ method: "GET" })
     let query = db.from("messages").select("*").eq("client_id", data.clientId)
       .in("delivery_status", ["sent", "sending"])
       .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(data.limit);
-    if (data.before) query = query.lt("created_at", data.before);
+    if (data.before) query = data.beforeId
+      ? query.or(`created_at.lt.${data.before},and(created_at.eq.${data.before},id.lt.${data.beforeId})`)
+      : query.lt("created_at", data.before);
     if (data.from) query = query.gte("created_at", data.from);
     if (data.ids) query = query.in("id", data.ids);
     const { data: rows, error } = await query;

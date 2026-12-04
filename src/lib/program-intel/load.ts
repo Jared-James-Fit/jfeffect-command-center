@@ -189,12 +189,11 @@ export async function loadIntelRecords(
       .order("set_index")
       .range(f, t),
   );
-  // a set's velocity is its own field: typed from a device, or the average of every rep read from its
+  // Device values and verified video measurements are programming inputs.
   for (const r of results) {
     if (r.velocity_excluded || (r.velocity_source === "video" && r.velocity_quality !== "measured"))
       r.mean_concentric_velocity_mps = null;
   }
-  // video once the server accepted the read (set_video_analysis_save puts it there)
   const completions = await fetchByIds<any>(dayIds, (ids, f, t) =>
     sb.from("pl_day_completions").select("id, day_id, completed_at, started_at, actual_duration_min, logging_percentage, session_rating, skipped_exercises_count, client_notes").in("day_id", ids).eq("client_id", clientId).range(f, t),
   );

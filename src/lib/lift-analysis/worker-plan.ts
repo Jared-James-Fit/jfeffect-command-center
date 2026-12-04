@@ -37,7 +37,7 @@ export function wouldLog(a: LiftAnalysis, job: Pick<WorkerJob, "reps" | "load_kg
   if (!v?.accepted || v.value == null) return false;
   if (a.units !== "mm" || !a.calibration.ok) return false;
   const n = a.reps.length;
-  if (!n || a.reps.some((r) => !r.complete) || a.quality.notes.includes("rep_left_out")) return false;
+  if (!n || a.reps.some((r) => !r.complete) || a.quality?.notes?.includes("rep_left_out")) return false;
   if (job.reps == null || job.reps < 1 || job.reps !== n) return false;
   const scaleOk =
     a.plate.confirmed ||

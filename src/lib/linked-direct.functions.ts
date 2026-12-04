@@ -15,7 +15,7 @@ async function directFor(
   groupId: string, actor: string, viewer: string,
 ) {
   const [group, members, actorAccess] = await Promise.all([
-    db.from("chat_groups").select("created_at,updated_at").eq("id", groupId)
+    db.from("chat_groups").select("created_at").eq("id", groupId)
       .eq("kind", "direct").eq("direct_status", "active").eq("archived", false).maybeSingle(),
     db.from("chat_group_members").select("group_id,user_id,role,last_read_at,added_at,added_by,status").eq("group_id", groupId),
     db.rpc("chat_can_see", { _group_id: groupId, _uid: actor }),
@@ -180,7 +180,6 @@ export const changeLinkedDirect = createServerFn({ method: "POST" })
         group_id: groupId, sender_id: actor, sender_role: "member", body: change.body, attachments,
       }).select("id").single();
       if (error) throw new Error("Could not send the message");
-      await db.from("chat_groups").update({ updated_at: now }).eq("id", groupId);
       return saved.id;
     } else if (change.action === "react") {
       const target = await db.from("group_messages").select("id").eq("group_id", groupId)

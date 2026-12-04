@@ -1121,10 +1121,11 @@ export function MessageThread({
     setLoadingOlder(true);
     try {
       const older = linkedWork
-        ? await readLinked({ data: { clientId, before: earliest.created_at, limit: OLDER_PAGE } })
+        ? await readLinked({ data: { clientId, before: earliest.created_at, beforeId: earliest.id, limit: OLDER_PAGE } })
         : await listOlderMessages(clientId, earliest.created_at, OLDER_PAGE, {
-        includeInternal: role === "admin",
-      });
+            includeInternal: role === "admin",
+            beforeId: earliest.id,
+          });
       if (older.length < OLDER_PAGE) setReachedStart(true);
       if (older.length) {
         setOlderMessages((prev) => {
