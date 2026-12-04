@@ -674,7 +674,7 @@ export function GroupMessageThread({
     if (!(await povGuard.confirm(text || `${mediaCount} attachment${mediaCount === 1 ? "" : "s"}`))) return;
     const ready = attachments;
     const source = replySource;
-    const reference: GroupAttachment[] = source ? [{ type: "link", kind: "message_reply", url: "", source_message_id: source.id }] : [];
+    const reference: GroupAttachment[] = source && !source.deleted_at ? [{ type: "link", kind: "message_reply", url: "", source_message_id: source.id }] : [];
     const drafts = uploads.take();
     const draftIds = drafts.map((d) => d.id);
     // Auto-detect plain URLs typed inline
@@ -852,7 +852,7 @@ export function GroupMessageThread({
                   className={cn(
                     "group relative select-none touch-pan-y",
                     isEditing && "hidden",
-                    "max-w-[80%] rounded-2xl text-sm transition-shadow",
+                    "min-w-0 max-w-[80%] break-words rounded-2xl text-sm transition-shadow [overflow-wrap:anywhere]",
                     replyCard || pickedOnly
                       ? "text-foreground"
                       : mine
@@ -958,7 +958,7 @@ export function GroupMessageThread({
                   )}
 
                   {!isDeleted && !isEditing && m.attachments?.some((a) => a !== replyCard && a.kind !== "message_reply") && (
-                    <div className="mt-2 space-y-2">
+                    <div className="mt-2 min-w-0 max-w-full space-y-2 [&>*]:max-w-full">
                       {m.attachments.map((a, i) => (
                         a === replyCard || a.kind === "message_reply" ? null : a.kind === "checkin_request" && a.checkin_submission_id && a.checkin_task_type && a.client_id ? (
                           <MessengerCheckinRequestCard key={i} submissionId={a.checkin_submission_id} taskType={a.checkin_task_type}
