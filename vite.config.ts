@@ -4,6 +4,7 @@
 //     componentTagger (dev-only), VITE_* env injection, @ path alias, React/TanStack dedupe,
 //     error logger plugins, and sandbox detection (port/host/strictPort).
 // You can pass additional config via defineConfig({ vite: { ... }, etc... }) if needed.
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
@@ -23,6 +24,21 @@ Object.assign(process.env, serverEnv);
 // (see src/lib/app-freshness.ts).
 const APP_BUILD_ID = process.env.APP_BUILD_ID || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
+function releaseRevision(): string {
+  let revision: string | undefined;
+  try {
+    revision = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: __dirname,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    // Source-archive publishers can pass the exact GitHub revision.
+    revision = process.env.APP_RELEASE_REVISION;
+  }
+  return revision && /^[0-9a-f]{40}$/.test(revision) ? revision : "unknown";
+}
+
 export default defineConfig({
   tanstackStart: {
     // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).
@@ -32,6 +48,7 @@ export default defineConfig({
   vite: {
     define: {
       __APP_BUILD_ID__: JSON.stringify(APP_BUILD_ID),
+      __APP_RELEASE_REVISION__: JSON.stringify(releaseRevision()),
     },
     build: {
       sourcemap: false,

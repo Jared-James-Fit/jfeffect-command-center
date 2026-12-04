@@ -43,6 +43,7 @@ import { registerServiceWorker } from "@/lib/pwa/register-sw";
 import { initNativeShell, syncNativeChrome } from "@/platform/native-init";
 import { initChunkRecovery } from "@/lib/chunk-recovery";
 import { useAppFreshness } from "@/hooks/use-app-freshness";
+import { RUNNING_BUILD } from "@/lib/app-freshness";
 import { OnlineOfflineBanner } from "@/components/pwa/online-offline-banner";
 // Side-effect import: registers durable-queue handlers for cross-feature
 // offline writes (bodyweight, water, …) so pending items can drain at boot.
@@ -253,6 +254,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
+      { name: "jf-build", content: RUNNING_BUILD },
+      { name: "jf-release-revision", content: typeof __APP_RELEASE_REVISION__ === "undefined" ? "unknown" : __APP_RELEASE_REVISION__ },
       { title: "JF Effect" },
       { name: "description", content: "JF Effect is the training app built by Team Canada powerlifter Jared McIntyre: free to use, with 1:1 online coaching for strength, muscle, fat loss and powerlifting." },
       { name: "author", content: "Jared James Fit | JF Effect" },

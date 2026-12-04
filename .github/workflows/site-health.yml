@@ -10,6 +10,21 @@ on:
   schedule:
     - cron: '23 */3 * * *'
   workflow_dispatch:
+    inputs:
+      lovable_revision:
+        description: Full SHA shown in the Lovable editor
+        type: string
+      backend:
+        description: Live catalog, permissions and worker checks
+        type: choice
+        options: [unknown, verified, blocked]
+      outstanding_migrations:
+        description: Outstanding filenames, or 'none' after checking
+        type: string
+      smoke:
+        description: Smoke result for the currently published revision
+        type: choice
+        options: [pending, passed, blocked]
   pull_request:
     paths:
       - '.github/workflows/site-health.yml'
@@ -72,3 +87,41 @@ jobs:
           for n in $(gh issue list --label site-health --state open --json number --jq '.[].number'); do
             gh issue close "$n" --comment "Passing again: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           done
+
+  release:
+    name: Production release verification
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Load previous release evidence
+        env:
+          RELEASE_REPORT_DIR: ${{ runner.temp }}/release-verification
+        run: |
+          mkdir -p "$RELEASE_REPORT_DIR"
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=jf-release-observation&per_page=20" \
+            --jq '[.artifacts[] | select(.expired | not)][0].workflow_run.id // empty')
+          if [ -n "$run" ]; then
+            gh run download "$run" --name jf-release-observation --dir "$RELEASE_REPORT_DIR/prior"
+          fi
+          echo "GITHUB_MAIN_REVISION=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "RELEASE_REPORT_DIR=$RELEASE_REPORT_DIR" >> "$GITHUB_ENV"
+      - name: Compare production with main
+        env:
+          LOVABLE_SYNC_REVISION: ${{ inputs.lovable_revision }}
+          BACKEND_STATUS: ${{ inputs.backend }}
+          OUTSTANDING_MIGRATIONS: ${{ inputs.outstanding_migrations }}
+          SMOKE_STATUS: ${{ inputs.smoke }}
+        run: python3 scripts/site-health/release.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jf-release-observation
+          path: ${{ env.RELEASE_REPORT_DIR }}/release.json
