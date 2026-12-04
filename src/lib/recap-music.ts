@@ -1,16 +1,16 @@
 /**
- * Chill lo-fi loop for the monthly League Recap, synthesized live with the
- * Web Audio API — no audio files, no licensing. Warm Rhodes-style chords
+ * Original workout arrangements and the monthly League Recap loop, played
+ * on the app audio context. The lo-fi loop uses warm Rhodes-style chords
  * (Fmaj9 → Em7 → Dm9 → Cmaj7, ~78 bpm), a soft sub bass, a lazy kick +
  * brushed hat groove, a sparse bell melody and light vinyl crackle, all
  * through a low-pass "tape" filter.
  *
- * iOS only lets audio start inside a user gesture, so callers create the
- * player any time and call `start()` again from a tap if it was blocked.
+ * The shared audio context is unlocked by the app’s gesture handler, including
+ * taps that open a lazy-loaded story.
  */
 
-import { holdBackgroundMusic } from "@/lib/music-hold";
-import { RANKINGS_TRACK, fileTimeOf, loadRankingsTrack } from "@/lib/rankings-music";
+import { claimForegroundSoundtrack } from "@/lib/audio-session";
+import { appAudioContext, appSoundBus, appSoundsEnabled } from "@/lib/app-sounds";
 
 // MIDI note numbers.
 const CHORDS: number[][] = [
@@ -43,18 +43,17 @@ export type RecapMusic = {
   stop: (immediate?: boolean) => void;
 };
 
+export type WorkoutSoundtrack = { style: RecapMusicStyle; bpm: number; volume: number };
+
 export type RecapMusicStyle = "lofi" | "strength" | "celebration" | "recovery";
 
-export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle = "lofi"): RecapMusic | null {
+export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle = "lofi", priority = 2): RecapMusic | null {
   const workout = style !== "lofi";
   const athletic = style === "strength" || style === "celebration";
   const epic = style === "celebration";
   const BEAT = 60 / bpm;
   const BAR = BEAT * 4;
   if (typeof window === "undefined") return null;
-  const Ctx = (window as any).AudioContext || (window as any).webkitAudioContext;
-  if (!Ctx) return null;
-
   let ctx: AudioContext | null = null;
   let master: GainNode | null = null;
   let fx: GainNode | null = null;
@@ -66,17 +65,20 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
   let muted = false;
   let ducked = false;
   let stopped = false;
+  let modulation: OscillatorNode | null = null;
   let crackle: AudioBufferSourceNode | null = null;
   let releaseHold: (() => void) | null = null;
-  let track: AudioBufferSourceNode | null = null;
-  let trackLoad: Promise<AudioBuffer | null> | null = null;
-  let trackUnavailable = false;
+  let startVersion = 0;
+  const routing: AudioNode[] = [];
   const fxLevel = workout ? Math.min(0.55, volume * 1.8) : 0.55;
+
+  const output = () => appSoundBus(ctx!);
 
   const target = () => (muted ? 0 : ducked ? volume * 0.45 : volume);
 
   function setup() {
-    ctx = new Ctx() as AudioContext;
+    ctx = appAudioContext();
+    if (!ctx) return;
     master = ctx.createGain();
     master.gain.value = 0;
     // Tape-ish tone: gentle low-pass + soft compression.
@@ -89,16 +91,14 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
     comp.ratio.value = 3;
     bus = ctx.createGain();
     bus.gain.value = 1;
-    bus.connect(lp).connect(comp).connect(master).connect(ctx.destination);
-    // Effects skip the tape filter so they stay crisp, and don't duck.
-    fx = ctx.createGain();
-    fx.gain.value = muted ? 0 : fxLevel;
-    fx.connect(ctx.destination);
+    bus.connect(lp).connect(comp).connect(master).connect(output());
+    routing.push(bus, lp, comp, master);
 
     if (style !== "lofi") return;
 
     // Wow/flutter on the filter for that warm, slightly wobbly feel.
     const lfo = ctx.createOscillator();
+    modulation = lfo;
     const lfoGain = ctx.createGain();
     lfo.frequency.value = 0.18;
     lfoGain.gain.value = 260;
@@ -276,10 +276,10 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
   }
 
   function pump() {
-    if (!ctx || stopped || muted) return;
+    if (!ctx || stopped || muted || document.hidden || !appSoundsEnabled()) return;
     if (nextBar < ctx.currentTime) {
-      nextBar = ctx.currentTime + 0.05;
-      if (workout) beatZero = nextBar;
+      const firstBeat = Math.ceil((ctx.currentTime + 0.035 - beatZero!) / BEAT);
+      nextBar = beatZero! + firstBeat * BEAT;
     }
     while (nextBar < ctx.currentTime + 1.2) {
       scheduleBar(nextBar, barIndex++);
@@ -333,7 +333,7 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
   }
 
   function playSfx(name: RecapSfx, o: { pitch?: number; gain?: number; dur?: number } = {}) {
-    if (!ctx || !fx || ctx.state !== "running" || muted || stopped) return;
+    if (!ctx || !fx || ctx.state !== "running" || muted || stopped || document.hidden || !appSoundsEnabled()) return;
     const t = ctx.currentTime + 0.01;
     const v = o.gain ?? 1;
     const p = o.pitch ?? 1;
@@ -378,97 +378,77 @@ export function createRecapMusic(volume = 0.32, bpm = 78, style: RecapMusicStyle
     }
   }
 
+  function pause() {
+    muted = true;
+    startVersion++;
+    if (ctx && master) {
+      master.gain.cancelScheduledValues(ctx.currentTime);
+      master.gain.setValueAtTime(0, ctx.currentTime);
+    }
+    // Disconnect the old cue bus so a tail cannot become audible on resume.
+    fx?.disconnect();
+    fx = null;
+    if (timer !== null) window.clearInterval(timer);
+    timer = null;
+    window.removeEventListener("pagehide", pause);
+    document.removeEventListener("visibilitychange", onVisibility);
+    releaseHold?.();
+    releaseHold = null;
+  }
+
+  function onVisibility() {
+    if (document.hidden) pause();
+  }
+
   return {
     sfx: playSfx,
     beatDelay(minimumMs) {
-      if (!workout || !ctx || beatZero === null || stopped) return undefined;
+      if (!workout || !ctx || muted || beatZero === null || stopped) return undefined;
       const minTime = ctx.currentTime + minimumMs / 1000;
       const beat = Math.ceil((minTime - beatZero) / BEAT);
       return Math.max(minimumMs, Math.round((beatZero + beat * BEAT - ctx.currentTime) * 1000));
     },
     async start() {
-      if (stopped) return false;
+      if (stopped || muted || document.hidden || !appSoundsEnabled()) return false;
+      if (timer !== null) return true;
+      const version = ++startVersion;
       try {
         if (!ctx) setup();
-        if (ctx!.state !== "running") await ctx!.resume();
-        if (stopped || ctx!.state !== "running") return false;
-        if (workout && muted) { void ctx!.suspend().catch(() => {}); return false; }
-        if (!muted) releaseHold ??= holdBackgroundMusic();
-        if (epic && !track && !trackUnavailable) {
-          trackLoad ??= loadRankingsTrack(ctx!);
-          const decoded = await trackLoad;
-          if (stopped || muted || ctx!.state !== "running") return false;
-          if (decoded && !track) {
-            const source = ctx!.createBufferSource();
-            source.buffer = decoded;
-            source.loop = true;
-            source.loopStart = RANKINGS_TRACK.loopStart;
-            source.loopEnd = Math.min(RANKINGS_TRACK.loopEnd, decoded.duration);
-            source.connect(bus!);
-            beatZero = ctx!.currentTime + 0.025;
-            source.start(beatZero, fileTimeOf(0));
-            track = source;
-          } else if (!decoded) trackUnavailable = true;
+        if (!ctx) return false;
+        if (ctx.state !== "running") await ctx.resume();
+        if (version !== startVersion || stopped || muted || document.hidden || ctx.state !== "running") return false;
+        releaseHold ??= claimForegroundSoundtrack(priority, pause);
+        if (!releaseHold) return false;
+        window.addEventListener("pagehide", pause);
+        document.addEventListener("visibilitychange", onVisibility);
+        if (!fx) {
+          fx = ctx.createGain();
+          fx.gain.value = fxLevel;
+          fx.connect(output());
         }
-        if (!track && timer == null) {
-          nextBar = ctx!.currentTime + 0.035;
-          beatZero = nextBar;
+        if (timer === null) {
+          if (beatZero === null) nextBar = beatZero = ctx.currentTime + 0.035;
           pump();
           timer = window.setInterval(pump, 250);
-          ramp(target(), workout ? 0.18 : 2.5);
-        } else if (workout) ramp(target(), 0.18);
+          ramp(target(), workout ? 0.12 : 2.5);
+        }
         return true;
       } catch {
         return false;
       }
     },
     setMuted(m) {
-      muted = m;
-      if (workout) {
-        if (m && ctx) {
-          if (master) {
-            master.gain.cancelScheduledValues(ctx.currentTime);
-            master.gain.setValueAtTime(0, ctx.currentTime);
-          }
-          if (fx) fx.gain.setValueAtTime(0, ctx.currentTime);
-          void ctx.suspend().catch(() => {});
-        } else if (!m && fx && ctx) {
-          fx.gain.setValueAtTime(fxLevel, ctx.currentTime);
-        }
-        return;
-      }
-      if (m) {
-        releaseHold?.();
-        releaseHold = null;
-      } else if (timer != null) releaseHold ??= holdBackgroundMusic();
-      ramp(target(), 0.12);
-      if (fx && ctx) fx.gain.setTargetAtTime(m ? 0 : fxLevel, ctx.currentTime, 0.05);
+      if (m) pause();
+      else muted = false;
     },
-    duck(on) { ducked = on; ramp(target(), 0.5); },
-    stop(immediate = false) {
+    duck(on) { ducked = on; if (!muted && releaseHold) ramp(target(), 0.5); },
+    stop() {
       if (stopped) return;
       stopped = true;
-      if (workout && ctx) {
-        if (master) { master.gain.cancelScheduledValues(ctx.currentTime); master.gain.setValueAtTime(0, ctx.currentTime); }
-        if (fx) fx.gain.setValueAtTime(0, ctx.currentTime);
-        try { track?.stop(); } catch { /* already stopped */ }
-        track = null;
-      }
-      releaseHold?.();
-      releaseHold = null;
-      if (timer != null) window.clearInterval(timer);
-      timer = null;
-      const c = ctx;
-      if (!c) return;
-      const close = () => {
-        try { crackle?.stop(); } catch {}
-        void c.close().catch(() => {});
-      };
-      if (immediate) close();
-      else {
-        ramp(0, 0.8);
-        window.setTimeout(close, 900);
-      }
+      pause();
+      modulation?.stop();
+      crackle?.stop();
+      for (const node of routing) node.disconnect();
     },
   };
 }

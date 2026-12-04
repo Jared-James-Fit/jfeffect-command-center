@@ -1,7 +1,7 @@
 import type { WorkoutSummary } from "@/lib/workout-summary";
 import type { WorkoutPoints } from "@/lib/training-records";
 import type { CardioTakeawayInput } from "@/lib/workout-takeaways";
-import type { RecapMusicStyle, RecapSfx } from "@/lib/recap-music";
+import type { WorkoutSoundtrack, RecapSfx } from "@/lib/recap-music";
 import { formatLeaguePoints } from "@/lib/league-points";
 import { rankedRows, standingOf, type StandingRow } from "@/lib/league-standing";
 
@@ -162,15 +162,32 @@ export function finishSlides({
   return slides;
 }
 
-/** Choose a musical arrangement from actual session context, not a score. */
-export function workoutRecapSound(input: FinishStoryInput): { style: RecapMusicStyle; bpm: number; volume: number } {
-  if (input.record?.exceptional || input.volumeRecord) return { style: "celebration", bpm: 144, volume: 0.30 };
-  const recovery = /\b(?:recovery|deload|mobility|rehab|rest day|easy cardio|light cardio|stretching)\b/i.test(input.title ?? "");
-  const cardioOnly = input.summary.totalLifted === 0 && input.summary.totalReps === 0;
-  if (recovery || cardioOnly) return { style: "recovery", bpm: 80, volume: 0.15 };
-  const hypertrophy = /\b(?:hypertrophy|bodybuilding|pump)\b/i.test(input.title ?? "") ||
-    (input.summary.completedSets > 0 && input.summary.totalReps / input.summary.completedSets >= 8);
-  return { style: "strength", bpm: hypertrophy ? 132 : 120, volume: 0.24 };
+/** Choose the arrangement from the workout information already on screen. */
+export function workoutSoundtrack({
+  title, pr, recovery, repsPerSet, intense,
+}: {
+  title?: string | null;
+  pr?: boolean;
+  recovery?: boolean;
+  repsPerSet?: number;
+  intense?: boolean;
+}): WorkoutSoundtrack {
+  if (pr) return { style: "celebration", bpm: 144, volume: 0.30 };
+  if (recovery || /\b(?:recovery|deload|mobility|rehab|rest day|easy cardio|light cardio|stretching)\b/i.test(title ?? "")) {
+    return { style: "recovery", bpm: 80, volume: 0.15 };
+  }
+  const upbeat = intense || (repsPerSet ?? 0) >= 8 ||
+    /\b(?:hypertrophy|bodybuilding|pump|hiit|intervals|conditioning)\b/i.test(title ?? "");
+  return { style: "strength", bpm: upbeat ? 132 : 120, volume: 0.24 };
+}
+
+export function workoutRecapSound(input: FinishStoryInput): WorkoutSoundtrack {
+  return workoutSoundtrack({
+    title: input.title,
+    pr: !!(input.record?.exceptional || input.volumeRecord),
+    recovery: input.summary.totalLifted === 0 && input.summary.totalReps === 0,
+    repsPerSet: input.summary.completedSets > 0 ? input.summary.totalReps / input.summary.completedSets : undefined,
+  });
 }
 
 /** Match the Rankings story's deliberate downward distance/flick thresholds. */

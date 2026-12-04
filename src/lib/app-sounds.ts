@@ -166,7 +166,7 @@ function getCtx(): AudioContext | null {
     try {
       ctx = new C({ latencyHint: "interactive" });
     } catch {
-      ctx = new C();
+      try { ctx = new C(); } catch { return null; }
     }
   }
   return ctx;

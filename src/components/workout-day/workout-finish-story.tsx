@@ -1,3 +1,5 @@
+import { onNativeAudioIdle } from "@/lib/audio-session";
+import { holdFeedVideos } from "@/components/community/inline-video";
 import {
   useCallback,
   useEffect,
@@ -25,7 +27,7 @@ import {
   X,
 } from "lucide-react";
 import { createRecapMusic, type RecapMusic } from "@/lib/recap-music";
-import { appSoundsEnabled, appSoundVolume, subscribeAppSounds } from "@/lib/app-sounds";
+import { appSoundsEnabled, subscribeAppSounds, wakeAppAudio } from "@/lib/app-sounds";
 import {
   finishSlides,
   finishStoryGesture,
@@ -245,11 +247,12 @@ export function WorkoutFinishStory({
   const playbackKey = `${slide.id}:${replay}`;
   const sound = workoutRecapSound({ ...input, record: exceptional ? record : null, volumeRecord: slides.some((step) => step.id === "volume") ? volumeRecord : null });
   const soundProfile = useRef<typeof sound | null>(null);
-  // Allow late records on the opening chapter to select the PR soundtrack,
-  // then retain the chosen arrangement for the rest of the sequence.
-  const arrangement = sequence ? soundProfile.current ?? sound : sound;
+  // A record that settled after opening can take over at its reveal.
+  const arrangement = slide.cue === "fanfare" && sound.style === "celebration"
+    ? sound : soundProfile.current ?? sound;
   const revealAt = useMemo(
-    () => music.current?.beatDelay?.(280) ?? Math.round(60_000 / arrangement.bpm),
+    () => (soundProfile.current?.style === arrangement.style ? music.current?.beatDelay?.(280) : undefined)
+      ?? Math.round(60_000 / arrangement.bpm),
     [playbackKey, arrangement.style, arrangement.bpm],
   );
   const beatMs = 60_000 / arrangement.bpm;
@@ -269,6 +272,7 @@ export function WorkoutFinishStory({
     [candidates, slides.length],
   );
   const restart = () => {
+    if (soundsOn && !prefs.muted) wakeAppAudio();
     music.current?.stop(true);
     music.current = null;
     soundProfile.current = null;
@@ -286,21 +290,26 @@ export function WorkoutFinishStory({
   const audioEligible = soundsOn && !prefs.muted && !paused && !last;
   const startMusic = (allowed = audioEligible) => {
     if (!allowed || closing.current) return;
-    if (soundProfile.current && (soundProfile.current.style !== arrangement.style || soundProfile.current.bpm !== arrangement.bpm)) {
+    if (soundProfile.current?.style !== arrangement.style || soundProfile.current?.bpm !== arrangement.bpm) {
       music.current?.stop(true);
       music.current = null;
+      soundProfile.current = arrangement;
     }
-    soundProfile.current = arrangement;
     const profile = arrangement;
-    music.current ??= createRecapMusic(profile.volume * appSoundVolume(), profile.bpm, profile.style);
+    music.current ??= createRecapMusic(profile.volume, profile.bpm, profile.style, 3);
     music.current?.setMuted(false);
     void music.current?.start();
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => holdFeedVideos(), []);
+  useLayoutEffect(() => {
     const media = window.matchMedia("(prefers-reduced-motion: reduce)");
     const motion = () => setSystemStill(media.matches);
-    const visibility = () => setHidden(document.hidden);
+    const visibility = () => {
+      if (document.hidden) music.current?.setMuted(true);
+      setHidden(document.hidden);
+    };
+    visibility();
     media.addEventListener("change", motion);
     document.addEventListener("visibilitychange", visibility);
     return () => {
@@ -324,10 +333,13 @@ export function WorkoutFinishStory({
     window.addEventListener("resize", measure);
     return () => { observer?.disconnect(); window.removeEventListener("resize", measure); };
   }, [stage, playbackKey]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!audioEligible) music.current?.setMuted(true);
-    else startMusic();
-    // Restarts only when playback can make sound again.
+    else {
+      startMusic();
+      return onNativeAudioIdle(() => startMusic());
+    }
+    // Resume only while the story can make sound.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [audioEligible, replay, arrangement.style, arrangement.bpm]);
   useEffect(() => {
@@ -513,7 +525,10 @@ export function WorkoutFinishStory({
                   type="button"
                   className={iconButton}
                   onClick={() => {
-                    if (soundsOn && prefs.muted && !paused && !last) startMusic(true);
+                    if (soundsOn && prefs.muted && !paused && !last) {
+                      wakeAppAudio();
+                      startMusic(true);
+                    }
                     update({ muted: !prefs.muted });
                   }}
                   disabled={!soundsOn}

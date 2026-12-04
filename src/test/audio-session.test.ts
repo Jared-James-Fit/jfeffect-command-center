@@ -1,5 +1,6 @@
+import { backgroundMusicHeld } from "@/lib/music-hold";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getMicStream, isAudioSessionError, prepareForCapture, setAudioSessionType } from "@/lib/audio-session";
+import { claimForegroundSoundtrack, getMicStream, isAudioSessionError, prepareForCapture, setAudioSessionType } from "@/lib/audio-session";
 
 const g = globalThis as any;
 
@@ -57,4 +58,20 @@ describe("audio session for recording on iPhone", () => {
     await expect(getMicStream(true)).rejects.toThrow("denied");
     expect(session.type).toBe("ambient");
   });
+});
+
+it("hands off the foreground soundtrack without releasing Rankings between owners", () => {
+  let releaseClip: (() => void) | null;
+  const stopClip = vi.fn(() => {
+    expect(backgroundMusicHeld()).toBe(true);
+    releaseClip?.();
+  });
+  releaseClip = claimForegroundSoundtrack(1, stopClip);
+  const releaseRecap = claimForegroundSoundtrack(3, vi.fn());
+  expect(stopClip).toHaveBeenCalledOnce();
+  expect(claimForegroundSoundtrack(1, vi.fn())).toBeNull();
+  releaseClip?.();
+  expect(backgroundMusicHeld()).toBe(true);
+  releaseRecap?.();
+  expect(backgroundMusicHeld()).toBe(false);
 });

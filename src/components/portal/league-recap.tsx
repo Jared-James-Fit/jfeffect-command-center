@@ -1,3 +1,5 @@
+import { onNativeAudioIdle } from "@/lib/audio-session";
+import { subscribeAppSounds } from "@/lib/app-sounds";
 /**
  * Monthly League Recap — a full-screen, Stories-style animated recap of the
  * previous month: final rank, points, the grind, top 3 rivals and the podium.
@@ -411,8 +413,7 @@ export function LeagueRecapStory({ recap, open, onClose }: { recap: LeagueRecap;
 
   useEffect(() => { if (open) { setI(0); setPaused(false); } }, [open]);
 
-  // Background music: starts with the story (or on the first tap if the
-  // browser blocked autoplay), ducks while paused, fades out on close.
+  // The shared soundtrack stops when the story closes or the page is hidden.
   const music = useRef<RecapMusic | null>(null);
   const [muted, setMuted] = useState(false);
   const [musicOn, setMusicOn] = useState(false);
@@ -425,6 +426,28 @@ export function LeagueRecapStory({ recap, open, onClose }: { recap: LeagueRecap;
     m?.setMuted(startMuted);
     void m?.start().then(setMusicOn);
     return () => { m?.stop(); music.current = null; setMusicOn(false); };
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const sync = () => {
+      if (music.current && !readRecapMuted() && !document.hidden) {
+        music.current.setMuted(false);
+        void music.current.start().then((on) => { if (on) setMusicOn(true); });
+      }
+    };
+    const unsubscribe = onNativeAudioIdle(sync);
+    const soundPreference = subscribeAppSounds((on) => {
+      if (on) sync();
+      else music.current?.setMuted(true);
+    });
+    document.addEventListener("visibilitychange", sync);
+    window.addEventListener("pageshow", sync);
+    return () => {
+      unsubscribe();
+      soundPreference();
+      document.removeEventListener("visibilitychange", sync);
+      window.removeEventListener("pageshow", sync);
+    };
   }, [open]);
   useEffect(() => { music.current?.duck(paused); }, [paused]);
   // Fire this slide's sound effects in sync with its animations.
@@ -457,7 +480,7 @@ export function LeagueRecapStory({ recap, open, onClose }: { recap: LeagueRecap;
     setMuted(m);
     writeRecapMuted(m);
     music.current?.setMuted(m);
-    ensureMusic();
+    if (!m) void music.current?.start().then((on) => { if (on) setMusicOn(true); });
   };
 
   const next = useCallback(() => setI((v) => Math.min(v + 1, slides.length - 1)), [slides.length]);

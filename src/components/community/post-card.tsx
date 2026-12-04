@@ -1,3 +1,5 @@
+import { crewWorkoutSoundtrack } from "@/components/community/use-workout-video-music";
+import type { WorkoutSoundtrack } from "@/lib/recap-music";
 import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
 import { LiveDot } from "@/components/live-indicator";
 import { CalendarCheck, CheckCircle2, ChevronLeft, ChevronRight, ChevronsLeft, Flame, Lock, MessageCircle, Pin, Send, Star, Target, Trophy } from "lucide-react";
@@ -1347,6 +1349,7 @@ export function PostMedia({
    */
   shrunk?: boolean;
 }) {
+  const soundtrack = crewWorkoutSoundtrack(post);
   const slides = postSlides(post);
   const cover = slides[0] ?? null;
   const [screenRef, screenRatio] = useBoxRatio(page);
@@ -1368,6 +1371,7 @@ export function PostMedia({
       <FitBox ratio={ratio} screen shrunk={shrunk}>
         {slides.length > 1 || pageTrail ? (
           <PostCarousel
+            soundtrack={soundtrack}
             slides={slides}
             coverUrl={thumbUrl}
             frame={frame}
@@ -1385,18 +1389,18 @@ export function PostMedia({
           />
         ) : (
           <div ref={screenRef} className="absolute inset-0 overflow-hidden bg-black" data-screen-canvas data-fit={fits[0]}>
-            {cover ? <SlideMedia slide={cover} thumbUrl={thumbUrl} full={full} page fit={fits[0]} shrunk={shrunk} /> : <div className="h-full w-full jf-skeleton bg-muted" />}
+            {cover ? <SlideMedia soundtrack={soundtrack} slide={cover} thumbUrl={thumbUrl} full={full} page fit={fits[0]} shrunk={shrunk} /> : <div className="h-full w-full jf-skeleton bg-muted" />}
           </div>
         )}
       </FitBox>
     );
   }
   const leads = lead == null ? [] : Array.isArray(lead) ? lead : [lead];
-  if (slides.length + leads.length > 1 || trail) return <PostCarousel slides={slides} coverUrl={thumbUrl} frame={frame} full={full} leads={leads} trail={trail} />;
+  if (slides.length + leads.length > 1 || trail) return <PostCarousel soundtrack={soundtrack} slides={slides} coverUrl={thumbUrl} frame={frame} full={full} leads={leads} trail={trail} />;
   if (leads.length) return <div className="relative w-full overflow-hidden bg-muted" style={frame}>{leads[0]}</div>;
   return (
     <div className={cn("relative w-full overflow-hidden", clipCover ? "bg-black" : "bg-muted")} style={frame} data-clip-frame={clipCover ? "" : undefined}>
-      {cover ? <SlideMedia slide={cover} thumbUrl={thumbUrl} full={full} page={page} /> : <div className="h-full w-full jf-skeleton bg-muted" />}
+      {cover ? <SlideMedia soundtrack={soundtrack} slide={cover} thumbUrl={thumbUrl} full={full} page={page} /> : <div className="h-full w-full jf-skeleton bg-muted" />}
     </div>
   );
 }
@@ -1502,6 +1506,7 @@ export function postMediaRatio(
 
 /** One photo or video, filling its frame. A clip plays muted while it's on screen (InlineVideo). */
 function SlideMedia({
+  soundtrack,
   slide,
   thumbUrl,
   full,
@@ -1512,6 +1517,7 @@ function SlideMedia({
   shrunk = false,
   warm,
 }: {
+  soundtrack?: WorkoutSoundtrack | null;
   slide: PostSlide;
   thumbUrl: string | null;
   full: boolean;
@@ -1539,6 +1545,7 @@ function SlideMedia({
         <div data-pinch-zoom className="absolute inset-0">
           {/* whole in its frame; on a post's screen it fills it when it's nearly the screen's shape (TikTok's) */}
           <InlineVideo
+            soundtrack={soundtrack}
             path={slide.path}
             poster={thumbUrl}
             active={active}
@@ -1751,6 +1758,7 @@ export type TrailRender = (state: { load: boolean; active: boolean }) => ReactNo
  * nothing on a slide scrolls on its own.
  */
 function PostCarousel({
+  soundtrack,
   slides,
   coverUrl,
   frame,
@@ -1769,6 +1777,7 @@ function PostCarousel({
   bare = false,
   place,
 }: {
+  soundtrack?: WorkoutSoundtrack | null;
   slides: PostSlide[];
   coverUrl: string | null;
   frame: CSSProperties;
@@ -1942,7 +1951,7 @@ function PostCarousel({
           const url = j === 0 ? coverUrl : (urls[slideThumbPath(sl) ?? ""] ?? null);
           return (
             <div key={`${sl.path}-${j}`} className="relative h-full w-full shrink-0 snap-center snap-always" aria-roledescription="slide" aria-label={`${i + 1} of ${count}`} data-fit={page ? fits?.[j] : undefined}>
-              {near ? <SlideMedia slide={sl} thumbUrl={url} full={full} active={i === index} warm={i === index + 1 ? "next" : i === index - 1 ? "prev" : undefined} withDots={!page} page={page} fit={fits?.[j]} shrunk={shrunk} /> : <div className={cn("h-full w-full", page ? "bg-black" : "bg-muted")} />}
+              {near ? <SlideMedia soundtrack={soundtrack} slide={sl} thumbUrl={url} full={full} active={i === index} warm={i === index + 1 ? "next" : i === index - 1 ? "prev" : undefined} withDots={!page} page={page} fit={fits?.[j]} shrunk={shrunk} /> : <div className={cn("h-full w-full", page ? "bg-black" : "bg-muted")} />}
             </div>
           );
         })}

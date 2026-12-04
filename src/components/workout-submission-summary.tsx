@@ -1,3 +1,4 @@
+import { appSoundsEnabled, wakeAppAudio } from "@/lib/app-sounds";
 import { NewAchievementReveal } from "@/components/portal/new-achievement-reveal";
 import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { importWithRetry } from "@/lib/chunk-import";
@@ -573,7 +574,7 @@ export function WorkoutSubmissionSummary({ open: recapOpen, onOpenChange, summar
               <Button type="button" variant="outline" size="sm" className="shrink-0" onClick={onLogCardio}>Log cardio</Button>
             </div>
           )}
-          {storyViewer && onStoryChange && <Button type="button" variant="ghost" className="min-h-11 w-full gap-2" onClick={() => onStoryChange(true)}><Play className="size-4" /> Play workout recap</Button>}
+          {storyViewer && onStoryChange && <Button type="button" variant="ghost" className="min-h-11 w-full gap-2" onClick={() => { if (appSoundsEnabled()) wakeAppAudio(); onStoryChange(true); }}><Play className="size-4" /> Play workout recap</Button>}
           <Button className="h-12 w-full rounded-xl text-[15px] font-semibold" onClick={close} data-recap-done>
             {completionId ? "Done" : <><ChevronLeft className="mr-1.5 h-4 w-4" />Back to workout</>}
           </Button>
