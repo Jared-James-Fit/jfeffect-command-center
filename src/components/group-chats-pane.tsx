@@ -257,16 +257,18 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
     : allRows, [allRows, hasLinkedInboxes, inbox, prefs]);
   const showPersonal = !hasLinkedInboxes || inbox === "Personal";
   // The coach login's coaching chats, through the verified owner link (server-checked).
-  const linkedQ = useLinkedWorkChats(hasLinkedInboxes && me === OWNER_PERSONAL_LOGIN);
+  const canOpenLinkedWork = hasLinkedInboxes && me === OWNER_PERSONAL_LOGIN;
+  const linkedQ = useLinkedWorkChats(canOpenLinkedWork, me);
+  const linkedChats = canOpenLinkedWork && !linkedQ.isError ? (linkedQ.data ?? []) : [];
   const [linkedOpen, setLinkedOpen] = useState<string | null>(null);
-  const linkedRows = (linkedQ.data ?? []).filter((c) => hasLinkedInboxes
+  const linkedRows = linkedChats.filter((c) => canOpenLinkedWork
     && conversationInbox(prefs, coachThreadKey(c.client_id), "Work") === inbox
     && inPrimary({ kind: "direct", unread: c.unread }, filter) && matches(`${c.name} ${c.preview}`));
-  const linkedWorkUnread = (linkedQ.data ?? []).filter((c) => c.unread
+  const linkedWorkUnread = linkedChats.filter((c) => c.unread
     && conversationInbox(prefs, coachThreadKey(c.client_id), "Work") === "Work").length;
   const workUnread = hasLinkedInboxes
     ? allRows.filter((row) => row.unread && conversationInbox(prefs, inboxKey(row), "Personal") === "Work").length + linkedWorkUnread : 0;
-  const allUnread = allRows.filter((row) => row.unread).length + pins.filter((p) => p.unread).length;
+  const allUnread = allRows.filter((row) => row.unread).length + pins.filter((p) => p.unread).length + linkedChats.filter((c) => c.unread).length;
   const pinOrder = useMemo(() => pinnedKeys(prefs), [prefs]);
   const shownRows = useMemo(() => {
     const rows = rowsInInbox.filter((row) => inPrimary(row, filter) && matches(row.search));
@@ -282,7 +284,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   const selected = groupRows.find((g) => g.id === selectedId);
   const selectedPin = pins.find((p) => p.id === selectedId);
   const pinnedSelected = !!selectedPin;
-  const anySelected = !!(linkedOpen || selected || selectedDirect || selectedCrew || pinnedSelected || draftTo);
+  const anySelected = !!((canOpenLinkedWork && linkedOpen) || selected || selectedDirect || selectedCrew || pinnedSelected || draftTo);
   const othersReady = groupsFetched
     && (directsQ.isFetched || directsQ.fetchStatus === "idle")
     && (crewsQ.isFetched || crewsQ.fetchStatus === "idle");
@@ -551,7 +553,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
           </div>
         </header>
         {hasLinkedInboxes && <MessageInboxTabs inbox={inbox} counts={{ Work: workUnread, Personal: allUnread - workUnread }}
-          onPick={(next) => { setInbox(next); setSelectedId(null); setChecked({}); setSelectMode(false); }} />}
+          onPick={(next) => { setInbox(next); setLinkedOpen(null); setSelectedId(null); setChecked({}); setSelectMode(false); }} />}
         <InboxControls
           query={query}
           onQuery={setQuery}
@@ -576,7 +578,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
           {shownRows.length === 0 ? (
             (showPinned || linkedRows.length > 0) && !selectMode ? null : (
               <div className="p-6 text-center text-sm text-muted-foreground">
-                {filtering ? "No chats match."
+                {canOpenLinkedWork && inbox === "Work" && linkedQ.isError ? "Work chats could not load. Try again." : canOpenLinkedWork && inbox === "Work" && linkedQ.isLoading ? "Loading work chats…" : filtering ? "No chats match."
                   : pinned ? "Chats with other members show up here. Tap the pencil to message someone or start a group."
                     : "No chats yet. Start a group, or tap the send icon on someone's post to message them."}
               </div>
@@ -616,8 +618,8 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
 
       {/* Thread pane */}
       <section className={cn("flex min-w-0 flex-1 flex-col", anySelected ? "flex" : "hidden md:flex")}>
-        {linkedOpen ? (
-          <LinkedWorkThread key={linkedOpen} clientId={linkedOpen} onBack={() => setLinkedOpen(null)} />
+        {canOpenLinkedWork && linkedOpen && me ? (
+          <LinkedWorkThread key={linkedOpen} clientId={linkedOpen} userId={me} onBack={() => setLinkedOpen(null)} />
         ) : draftTo ? (
           <NewRequestView
             key={draftTo.user_id}
