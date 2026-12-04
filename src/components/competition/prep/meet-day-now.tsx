@@ -14,7 +14,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { getMyMeetFn, meetProgressFn } from "@/lib/competition/handling.functions";
-import { clock, hhmm, nowInZone } from "@/lib/competition/event-timeline";
+import { clock, hhmm, nowInZone, readSchedule } from "@/lib/competition/event-timeline";
 import { meetDayView, STAGE_WORD, type LoggedAttempt } from "@/lib/competition/meet-day-mode";
 import { readGameplan } from "@/lib/competition/gameplan";
 import { cn } from "@/lib/utils";
@@ -61,9 +61,9 @@ export function MeetDayNow({
       const tz = (q.data as any)?.tz ?? null;
       return progress({ data: { competitionId, anchor, at: hhmm(nowInZone(tz).minutes) } });
     },
-    onSuccess: () => {
+    onSuccess: (_result, anchor) => {
       void qc.invalidateQueries({ queryKey: ["my-meet", competitionId] });
-      toast.success("Later times moved to match");
+      if (!anchor.includes("_wu_")) toast.success("Later times moved to match");
     },
     onError: (e: any) => toast.error(e?.message ?? "Couldn't save that"),
   });
@@ -84,6 +84,7 @@ export function MeetDayNow({
       plan: data.plan?.doc ? readGameplan(data.plan.doc) : null,
       now: nowInZone(data.tz),
       logged: [...byKey.values()],
+      completedWarmups: readSchedule(data.competition?.schedule).progress?.map(row => row.anchor),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, extraLogged, tick]);
@@ -122,10 +123,11 @@ export function MeetDayNow({
           <p className="text-[30px] font-semibold leading-tight tabular-nums">
             {view.nextWarmup.kg} kg × {view.nextWarmup.reps}
           </p>
+          {who === "coach" ? <Button className="mt-1" size="sm" variant="outline" loading={mark.isPending} onClick={() => mark.mutate(view.nextWarmup!.key)}>Mark warm-up done</Button> : null}
         </div>
       ) : null}
 
-      {view.lift ? (
+      {view.lift && who === "athlete" ? (
         <div data-meet-attempts>
           <p className="mb-1 text-[12.5px] text-muted-foreground">{LIFT_WORD[view.lift]} attempts</p>
           <div className="grid grid-cols-3 gap-2">

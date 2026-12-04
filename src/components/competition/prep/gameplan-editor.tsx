@@ -6,13 +6,14 @@
  * the approved plan. Numbers are kilograms; a typed attempt off the
  * federation's increment is pointed out, not silently changed.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import { dualLoad, inputKg, roundUpWeight, weightNumber, kgIn, type WeightUnit } from "@/lib/dual-weight";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { checkGameplan, LIFTS, type GameplanDoc, type WarmupRow } from "@/lib/competition/gameplan";
+import { checkGameplan, LIFTS, readGameplan, type GameplanDoc, type WarmupRow } from "@/lib/competition/gameplan";
+import { planWarmups } from "@/lib/competition/warmups";
 import type { FederationRules } from "@/lib/competition/rules";
 import type { Lift } from "@/lib/competition/types";
 
@@ -24,6 +25,7 @@ const n = (s: string): number | null => {
 
 export function GameplanEditor({
   initial,
+  recoveryKey,
   onDraftCues,
   rules,
   who,
@@ -32,6 +34,7 @@ export function GameplanEditor({
   onCancel,
 }: {
   initial: GameplanDoc;
+  recoveryKey?: string;
   onDraftCues?:()=>Promise<Record<Lift,string[]>>;
   rules: FederationRules;
   who: "coach" | "athlete";
@@ -39,9 +42,20 @@ export function GameplanEditor({
   onSave: (plan: GameplanDoc, mode: "draft" | "approve" | "suggest", note?: string) => void;
   onCancel: () => void;
 }) {
-  const [p, setP] = useState<GameplanDoc>(() => JSON.parse(JSON.stringify(initial)));
+  const [p, setP] = useState<GameplanDoc>(() => {
+    try {
+      const recovered = recoveryKey ? sessionStorage.getItem(recoveryKey) : null;
+      if (recovered) return readGameplan(JSON.parse(recovered));
+    } catch { /* The editor remains usable when storage is unavailable. */ }
+    return structuredClone(initial);
+  });
+  useEffect(() => {
+    if (!recoveryKey || JSON.stringify(p) === JSON.stringify(initial)) return;
+    try { sessionStorage.setItem(recoveryKey, JSON.stringify(clean(p))); }
+    catch { /* Explicit save remains available. */ }
+  }, [initial, p, recoveryKey]);
   const [note, setNote] = useState("");
-  const [cueText,setCueText]=useState(()=>Object.fromEntries(LIFTS.map(l=>[l,(initial.cues[l]??[]).join("\n")])) as Record<Lift,string>);
+  const [cueText,setCueText]=useState(()=>Object.fromEntries(LIFTS.map(l=>[l,(p.cues[l]??[]).join("\n")])) as Record<Lift,string>);
   const [drafting,setDrafting]=useState(false);
   const [cueError,setCueError]=useState("");
   async function organizeCues(){
@@ -61,13 +75,22 @@ export function GameplanEditor({
   const coach = who === "coach";
 
   const setAttempt = (l: Lift, k: "opener" | "second" | "third", v: number | null) =>
-    setP((x) => ({
-      ...x,
-      attempts: {
-        ...x.attempts,
-        [l]: { ...(x.attempts[l] ?? { opener: null, second: null, third: null, status: "confirmed", source: "coach" }), [k]: v, status: "confirmed", source: "coach" },
-      },
-    }));
+    setP((x) => {
+      const previous = x.attempts[l];
+      const warmup = x.warmups[l];
+      const next = {
+        ...x,
+        attempts: { ...x.attempts, [l]: { opener: null, second: null, third: null, ...previous, [k]: v, status: "confirmed" as const, source: "coach" as const } },
+      };
+      if (k !== "opener" || v == null || v === previous?.opener || warmup?.status === "confirmed") return next;
+      const recent = warmup?.rows.at(-1);
+      const history = warmup?.rows.length ? {
+        sessions: 3, medianSets: warmup.rows.length,
+        lastPct: previous?.opener && recent ? recent.kg / previous.opener : null,
+      } : null;
+      const recalculated = planWarmups({ lift: l, openerKg: v, step: rules.incrementKg, history });
+      return { ...next, warmups: { ...x.warmups, [l]: { rows: recalculated.sets, status: "recommended", source: warmup?.source ?? "cleo" } } };
+    });
   const setRows = (l: Lift, rows: WarmupRow[]) =>
     setP((x) => ({ ...x, warmups: { ...x.warmups, [l]: { rows, status: "confirmed", source: coach ? "coach" : "athlete" } } }));
   const setRack = (l: "squat" | "bench", k: "height" | "safety" | "footBlocks", v: string) =>
@@ -86,9 +109,7 @@ export function GameplanEditor({
         <section className="rounded-2xl border border-border bg-card p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-[15px] font-semibold">Attempts</h3>
-            <div className="flex items-center gap-1 text-xs" aria-label="Gameplan input unit">
-              {(["kg", "lb"] as const).map(u => <Button key={u} type="button" size="sm" variant={u === weightUnit ? "default" : "outline"} aria-pressed={u === weightUnit} className="h-8 px-2" onClick={() => setWeightUnit(u)}>{u}</Button>)}
-            </div>
+            <span className="text-xs text-muted-foreground">All weights in kg</span>
           </div>
           <div className="mt-2 grid grid-cols-[4.5rem_1fr_1fr_1fr] items-center gap-2 text-[13px]">
             <span />
@@ -96,14 +117,53 @@ export function GameplanEditor({
             <span className="text-muted-foreground">Second</span>
             <span className="text-muted-foreground">Third</span>
             {LIFTS.map((l) => (
-              <AttemptRow key={l} lift={l} p={p} onChange={setAttempt} rules={rules} unit={weightUnit} />
+              <AttemptRow key={l} lift={l} p={p} onChange={setAttempt} rules={rules} unit="kg" />
             ))}
           </div>
+          <details className="mt-3 border-t border-border pt-2">
+            <summary className="cursor-pointer text-sm font-medium">Attempt alternatives</summary>
+            {LIFTS.map(lift => {
+              const line = p.attempts[lift];
+              const choices = [
+                ["Lower opener", line?.openerAlternative ?? null],
+                ["Conservative second", line?.secondRange?.[0] ?? null],
+                ["Aggressive second", line?.secondRange?.[1] ?? null],
+                ["Conservative third", line?.thirdRange?.[0] ?? null],
+                ["Aggressive third", line?.thirdRange?.[1] ?? null],
+              ] as const;
+              return (
+                <fieldset key={lift} className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5">
+                  <legend className="text-sm font-medium">{WORD[lift]}</legend>
+                  {choices.map(([label, weight], index) => (
+                    <label key={label} className="text-xs text-muted-foreground">
+                      {label}
+                      <Input type="number" min={rules.incrementKg} step={rules.incrementKg} value={weight ?? ""} onChange={event => {
+                        const value = event.currentTarget.valueAsNumber;
+                        const kg = Number.isFinite(value) && value > 0 ? value : null;
+                        setP(old => {
+                          const a = old.attempts[lift] ?? { opener: null, second: null, third: null, status: "unconfirmed", source: "coach" };
+                          const second: [number | null, number | null] = [...(a.secondRange ?? [null, null])];
+                          const third: [number | null, number | null] = [...(a.thirdRange ?? [null, null])];
+                          if (index === 1 || index === 2) second[index - 1] = kg;
+                          if (index === 3 || index === 4) third[index - 3] = kg;
+                          return { ...old, attempts: { ...old.attempts, [lift]: { ...a, source: "coach", openerAlternative: index === 0 ? kg : a.openerAlternative, secondRange: second, thirdRange: third } } };
+                        });
+                      }} />
+                    </label>
+                  ))}
+                </fieldset>
+              );
+            })}
+          </details>
           <p className="mt-1 text-[12px] text-muted-foreground">On {rules.incrementKg} kg steps, each at least one step over the last.</p>
         </section>
       ) : null}
 
       {coach && <section className="rounded-2xl border border-border bg-card p-4 space-y-2"><h3 className="text-[15px] font-semibold">Coaching cues</h3><p className="text-xs text-muted-foreground">Write up to 12 short cues per lift in setup order. Use the athlete’s own preferences and specify when to stay quiet.</p>{onDraftCues&&<Button type="button" size="sm" variant="outline" disabled={drafting} onClick={()=>void organizeCues()}>{drafting?"Organizing…":"Organize with Cleo"}</Button>}{cueError&&<p role="alert" className="text-sm text-destructive">{cueError}</p>}{LIFTS.map(l=><label key={l} className="block space-y-1 text-sm">{WORD[l]}<Textarea rows={3} value={cueText[l]} disabled={drafting} onChange={e=>{const value=e.target.value;setCueText(x=>({...x,[l]:value}));setP(x=>({...x,cues:{...x.cues,[l]:value.split("\n").map(s=>s.trim()).filter(Boolean).slice(0,12)}}));}} placeholder="Approach: …&#10;Brace: …"/></label>)}</section>}
+      <div className="flex items-center gap-1 text-sm" aria-label="Warm-up input unit">
+        <span className="mr-2 text-muted-foreground">Warm-up unit</span>
+        {(["kg", "lb"] as const).map(unit => <Button key={unit} type="button" size="sm" variant={unit === weightUnit ? "default" : "outline"} aria-pressed={unit === weightUnit} onClick={() => setWeightUnit(unit)}>{unit}</Button>)}
+      </div>
       {LIFTS.map((l) => (
         <WarmupRows key={l} lift={l} rows={p.warmups[l]?.rows ?? []} opener={p.attempts[l]?.opener ?? null} onChange={(rows) => setRows(l, rows)} unit={weightUnit} />
       ))}
@@ -136,6 +196,10 @@ export function GameplanEditor({
 
       <section className="rounded-2xl border border-border bg-card p-4">
         <h3 className="text-[15px] font-semibold">Food, fluids and the day</h3>
+        <label className="mt-2 block text-sm text-muted-foreground">
+          Caffeine instructions
+          <Input value={p.day.caffeine ?? ""} onChange={e => setP(old => ({ ...old, day: { ...old.day, caffeine: e.target.value || null } }))} />
+        </label>
         <label className="mt-2 block text-[13px] text-muted-foreground">
           After weigh-in
           <Textarea
@@ -155,12 +219,12 @@ export function GameplanEditor({
           />
         </label>
         <label className="mt-2 block text-[13px] text-muted-foreground">
-          Notes
+          Coaching instructions
           <Textarea
             className="mt-1"
             rows={2}
-            value={p.day.notes.join("\n")}
-            onChange={(e) => setP((x) => ({ ...x, day: { ...x.day, notes: lines(e.target.value) } }))}
+            value={(coach ? p.instructions : p.day.notes).join("\n")}
+            onChange={(e) => setP((x) => coach ? ({ ...x, instructions: lines(e.target.value) }) : ({ ...x, day: { ...x.day, notes: lines(e.target.value) } }))}
           />
         </label>
       </section>
@@ -255,7 +319,7 @@ function MeetWeightCell({ kg, unit, onChange, label, marker, incrementKg, confir
     <Input inputMode="decimal" value={raw} onFocus={e => e.currentTarget.select()} onChange={e => setDraft(e.target.value)}
       onBlur={finish} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
       aria-label={label} data-attempt-input={marker} className="h-9 w-full max-w-20 px-2 tabular-nums" />
-    <p className="text-[11px] tabular-nums text-muted-foreground whitespace-nowrap">{exact == null ? unit : dualLoad(exact, unit).secondary}</p>
+    {!marker ? <p className="text-[11px] tabular-nums text-muted-foreground whitespace-nowrap">{exact == null ? unit : dualLoad(exact, unit).secondary}</p> : null}
     {next != null && <Button type="button" size="sm" variant="outline" className="h-auto min-h-8 px-1.5 py-1 text-[10px] leading-tight whitespace-normal"
       title={confirmed ? "Round to the meet's standard increment" : "Standard increment; confirm the meet rules"} onClick={() => { setDraft(null); onChange(next); }}>Round up {next} kg</Button>}
   </div>;
@@ -279,11 +343,11 @@ function WarmupRows({ lift, rows, opener, onChange, unit }: { lift: Lift; rows: 
     <section className="rounded-2xl border border-border bg-card p-4" data-warmup-editor={lift}>
       <div className="flex items-baseline justify-between">
         <h3 className="text-[15px] font-semibold">{WORD[lift]} warm-ups</h3>
-        {opener != null ? <span className="text-[12px] text-muted-foreground">Opener {dualLoad(opener, "kg").primary} ({dualLoad(opener, "kg").secondary})</span> : null}
+        {opener != null ? <span className="text-[12px] text-muted-foreground">Opener {opener} kg</span> : null}
       </div>
       <ul className="mt-2 space-y-1.5">
         {rows.map((r, i) => (
-          <li key={`${i}:${r.kg}:${r.reps}:${rows.length}`} className="flex items-center gap-2">
+          <li key={`${i}:${rows.length}`} className="flex items-center gap-2">
             <MeetWeightCell key={unit} kg={r.kg} unit={unit} required onChange={v => { if (v != null) onChange(rows.map((x,j) => j === i ? {...x, kg: v} : x)); }} label={`${WORD[lift]} warm-up ${i + 1} ${unit}`} />
             <span className="text-[13px] text-muted-foreground">{unit} ×</span>
             <Input
@@ -295,6 +359,15 @@ function WarmupRows({ lift, rows, opener, onChange, unit }: { lift: Lift; rows: 
                 if (v != null && v >= 1) onChange(rows.map((x, j) => (j === i ? { ...x, reps: Math.round(v) } : x)));
               }}
               aria-label={`${WORD[lift]} warm-up ${i + 1} reps`}
+            />
+            <Input inputMode="numeric" type="number" min={0} max={180} className="h-10 w-20 tabular-nums"
+              defaultValue={r.minutesBefore ?? ""} placeholder="Min out"
+              aria-label={`${WORD[lift]} warm-up ${i + 1} minutes before opener`}
+              onBlur={e => {
+                const value = e.currentTarget.valueAsNumber;
+                if (!Number.isFinite(value) && e.currentTarget.value) return;
+                onChange(rows.map((row, j) => j === i ? { ...row, minutesBefore: Number.isFinite(value) ? Math.min(180, Math.max(0, value)) : null } : row));
+              }}
             />
             <Button size="icon" variant="ghost" aria-label="Remove this set" onClick={() => onChange(rows.filter((_, j) => j !== i))}>
               <Minus className="h-4 w-4" />

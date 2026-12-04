@@ -16,7 +16,7 @@ const OMIT_TYPE = /file|image|video|signature|acknowledge|upload|attachment|^inf
 
 type Db = any;
 type Focus = keyof typeof WORKFLOW_FIELD;
-type NativeForm = { title: string; form_type?: string | null; settings?: { sensitive?: boolean; lift_request?: boolean; competition_cue_profile?: boolean } | null };
+type NativeForm = { title: string; form_type?: string | null; settings?: { sensitive?: boolean; lift_request?: boolean; competition_cue_profile?: boolean; final_meet_prep?: boolean } | null };
 type NativeSubmission = {
   id: string;
   form_id: string;
@@ -107,7 +107,7 @@ export async function completedFormContextText(db: Db, clientId: string, options
 
   const native = newestByForm(nativeRows, (row) => row.form_id).filter((row) => {
     const form = row.form;
-    return row.id !== options.primarySubmissionId && form && !form.settings?.sensitive && !form.settings?.lift_request && !form.settings?.competition_cue_profile
+    return row.id !== options.primarySubmissionId && form && !form.settings?.sensitive && !form.settings?.lift_request && !form.settings?.competition_cue_profile && !form.settings?.final_meet_prep
       && !PRIVATE_FORM.test(`${form.title} ${form.form_type?.replace(/_/g, " ") ?? ""}`);
   });
   // An imported response can have two records. Use one source, including when the native record is protected.

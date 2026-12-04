@@ -14,7 +14,9 @@ import { describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn, createServerFn: () => ({}) }));
-vi.mock("@/lib/competition/handling.functions", () => ({ createHandlingFn: vi.fn(), handlingLinkFn: vi.fn(), markInviteSentFn: vi.fn(), handlingPaymentFn: vi.fn(), updateHandlingFn: vi.fn(), gameplanActionFn: vi.fn(), saveScheduleFn: vi.fn(), meetProgressFn: vi.fn(), tickChecklistFn: vi.fn(), reviewChangesFn: vi.fn(), coachSaveInfoFn: vi.fn(), shareWithCoachFn: vi.fn(), handlingOpportunitiesFn: vi.fn(), listHandlingFn: vi.fn(), handlingRecapFn: vi.fn(), getMyMeetFn: vi.fn(), saveMyMeetInfoFn: vi.fn(), acceptMyTermsFn: vi.fn(), confirmMyGameplanFn: vi.fn(), suggestMyGameplanFn: vi.fn(), tickMyChecklistFn: vi.fn(), myHandlingPayUrlFn: vi.fn(), getHandlingInviteFn: vi.fn(), claimHandlingInviteFn: vi.fn(), getCompetitionPrepEvidenceFn: vi.fn(), getCompetitionPrepVideoFn: vi.fn(), draftCompetitionCuesFn: vi.fn(), reviewCompetitionPrepLiftFn: vi.fn(), }));
+vi.mock("@/lib/competition/handling.functions", () => ({ createHandlingFn: vi.fn(), handlingLinkFn: vi.fn(), markInviteSentFn: vi.fn(), handlingPaymentFn: vi.fn(), updateHandlingFn: vi.fn(), gameplanActionFn: vi.fn(), saveGameplanPdfFn: vi.fn(), saveScheduleFn: vi.fn(), meetProgressFn: vi.fn(), tickChecklistFn: vi.fn(), reviewChangesFn: vi.fn(), coachSaveInfoFn: vi.fn(), shareWithCoachFn: vi.fn(), handlingOpportunitiesFn: vi.fn(), listHandlingFn: vi.fn(), handlingRecapFn: vi.fn(), getMyMeetFn: vi.fn(), saveMyMeetInfoFn: vi.fn(), acceptMyTermsFn: vi.fn(), confirmMyGameplanFn: vi.fn(), suggestMyGameplanFn: vi.fn(), tickMyChecklistFn: vi.fn(), myHandlingPayUrlFn: vi.fn(), getHandlingInviteFn: vi.fn(), claimHandlingInviteFn: vi.fn(), getCompetitionPrepEvidenceFn: vi.fn(), getCompetitionPrepVideoFn: vi.fn(), draftCompetitionCuesFn: vi.fn(), reviewCompetitionPrepLiftFn: vi.fn(), }));
+vi.mock("@/lib/documents/documents.functions", () => ({ getDocumentFile: vi.fn() }));
+vi.mock("@/lib/documents/documents-queries", () => ({ fetchDocumentFile: vi.fn() }));
 vi.mock("@tanstack/react-router", async () => {
   const { createElement: h } = await import("react");
   return { Link: ({ children }: any) => h("a", { href: "#" }, children), useNavigate: () => () => undefined };
@@ -33,7 +35,7 @@ const { ChecklistSection, applyChecklistChanges } = await import("@/components/c
 const { MeetOnboarding } = await import("@/components/competition/prep/meet-onboarding");
 
 const TODAY = "2026-11-26";
-const info = readAthleteInfo({ targets: { squat: 150, bench: 85, deadlift: 180 }, warmupStyle: "standard", unit: "kg" });
+const info = readAthleteInfo({ recent: { squat: 150, bench: 85, deadlift: 180 }, warmupStyle: "standard", unit: "kg" });
 const timeline = buildTimeline({
   meetDate: "2026-12-05",
   weighInHours: 2,
@@ -73,9 +75,11 @@ const readiness = readinessOf(checklist, TODAY);
 const plan = draftGameplan({ rules: IPF_RULES, info, athlete: { name: "Ari Example", phone: null } });
 const prep = {
   today: TODAY,
+  finalPrep: null,
+  approvedPdfId: null,
   tz: "America/Winnipeg",
   competition: { id: "c1", name: "Provincials", meet_date: "2026-12-05", federation: "CPU", rules: null, location: "Winnipeg" },
-  client: { id: "cl1", first: "Ari", name: "Ari Example", hasLogin: true, tier: "self_serve" },
+  client: { id: "cl1", first: "Ari", name: "Ari Example", hasLogin: true, tier: "self_serve" as const },
   info,
   steps: stepsFor({ sport: "powerlifting", handled: true }),
   infoComplete: true,
@@ -88,8 +92,8 @@ const prep = {
   timeline,
   checklist,
   readiness,
-  next: { label: "Approve the gameplan", when: "today", kind: "checklist" },
-  recommendation: { action: "approve_plan", text: "Approve Cleo's gameplan so Ari can confirm it.", why: "Nothing is shown to her until you do." },
+  next: { label: "Approve the gameplan", when: "today", kind: "item" as const },
+  recommendation: { action: "approve_plan" as const, text: "Approve Cleo's gameplan so Ari can confirm it.", why: "Nothing is shown to her until you do." },
   meetLog: [],
 };
 
@@ -109,9 +113,9 @@ describe("competition preparation screens", () => {
   });
 
   it("the gameplan says what it is before it's approved, with Cleo's draft approvable as is", () => {
-    const html = wrap(createElement(GameplanSection, { prep, onChanged: () => {} }));
-    expect(html).toContain("Cleo&#x27;s draft from what&#x27;s on file");
-    expect(html).toContain("data-approve-cleo");
+    const html = wrap(createElement(GameplanSection, { prep, onChanged: () => {}, onRefresh: async () => prep }));
+    expect(html).toContain("Cleo draft · unsaved");
+    expect(html).toContain("data-approve-draft");
     expect(html).toContain("data-gameplan-attempts");
   });
 
@@ -121,7 +125,7 @@ describe("competition preparation screens", () => {
     expect(html).toMatch(/data-status="(estimated|recommended|unconfirmed)"/);
   });
 
-  it("the checklist always shows crossed-out completed and open items for coach and athlete", () => {
+  it("the checklist folds completed and recommended items for both audiences", () => {
     const items = checklist.map((item, index) => index === 0 ? { ...item, state: "done" as const } : item);
     for (const who of ["coach", "athlete"] as const) {
       const html = wrap(createElement(ChecklistSection, { competitionId: "c1", items, readiness, today: TODAY, who }));
@@ -133,7 +137,7 @@ describe("competition preparation screens", () => {
       expect(html).not.toContain("Show what&#x27;s done");
       const complete = items.map((item) => ({ ...item, state: "done" as const }));
       const completedHtml = wrap(createElement(ChecklistSection, { competitionId: "c1", items: complete, readiness: readinessOf(complete, TODAY), today: TODAY, who }));
-      expect(completedHtml).toContain("All done");
+      expect(completedHtml).toContain("Completed and not applicable");
       expect(completedHtml.match(/data-state="done"/g)).toHaveLength(complete.length);
     }
   });
@@ -183,8 +187,8 @@ describe("competition preparation screens", () => {
 
 describe("wiring", () => {
   const tab = readFileSync("src/components/competition/competition-tab.tsx", "utf8");
-  it("the Competition tab is Overview · Gameplan · Timeline · Checklist, the rest under More", () => {
-    expect(tab).toMatch(/\["overview", "Overview"\],\s*\["gameplan", "Gameplan"\],\s*\["timeline", "Timeline"\],\s*\["checklist", "Checklist"\],\s*\["more", "More"\]/);
+  it("opens Gameplan first with Preparation and Meet Day alongside it", () => {
+    expect(tab).toMatch(/\["gameplan", "Gameplan"\],\s*\["preparation", "Preparation"\],\s*\["gameday", "Meet Day"\]/);
   });
   it("the meeting's outcome offers the handling it agreed to", () => {
     expect(readFileSync("src/components/coaching-sessions/session-after.tsx", "utf8")).toContain("<HandlingOpportunities sessionId={s.id} />");

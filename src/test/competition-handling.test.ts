@@ -214,7 +214,7 @@ describe("preparation checklist and readiness", () => {
     expect(r3.verdict).toBe("at_risk");
     expect(r3.outstanding[0].priority).toBe("critical");
     const done = Object.fromEntries(buildChecklist(facts()).map((i) => [i.key, "done" as const]));
-    expect(readinessOf(buildChecklist(facts({ states: done })), "2026-12-04").verdict).toBe("ready");
+    expect(readinessOf(buildChecklist(facts({ states: done, gameplanApproved: true, rackHeights: { squat: true, bench: true } })), "2026-12-04").verdict).toBe("ready");
   });
 
   it("sends one reminder a day per person, only for what's open", () => {
@@ -294,7 +294,7 @@ describe("the gameplan", () => {
   });
 
   it("builds attempts from what they told us when there's no plan or record", () => {
-    const g = draftGameplan({ rules: IPF_RULES, info: readAthleteInfo({ targets: { deadlift: 280 } }), athlete });
+    const g = draftGameplan({ rules: IPF_RULES, info: readAthleteInfo({ recent: { deadlift: 280 } }), athlete });
     const d = g.attempts.deadlift!;
     expect(d.status).toBe("recommended");
     expect(d.third).toBeLessThanOrEqual(285);

@@ -43,8 +43,9 @@ export type AttemptLine = {
   opener: number | null;
   second: number | null;
   third: number | null;
-  secondRange?: [number, number] | null;
-  thirdRange?: [number, number] | null;
+  openerAlternative?: number | null;
+  secondRange?: [number | null, number | null] | null;
+  thirdRange?: [number | null, number | null] | null;
   status: PlanStatus;
   source: PlanSource;
   note?: string | null;
@@ -99,12 +100,13 @@ export function readGameplan(raw: unknown): GameplanDoc {
   for (const l of LIFTS) {
     const a = r.attempts?.[l];
     if (a && typeof a === "object") {
-      const pair = (x: unknown): [number, number] | null =>
-        Array.isArray(x) && num(x[0]) != null && num(x[1]) != null ? [x[0], x[1]] : null;
+      const pair = (x: unknown): [number | null, number | null] | null =>
+        Array.isArray(x) && (num(x[0]) != null || num(x[1]) != null) ? [num(x[0]), num(x[1])] : null;
       g.attempts[l] = {
         opener: num(a.opener),
         second: num(a.second),
         third: num(a.third),
+        openerAlternative: num(a.openerAlternative, 0.5),
         secondRange: pair(a.secondRange),
         thirdRange: pair(a.thirdRange),
         status: st(a.status),
@@ -192,7 +194,7 @@ const BY_SOURCE: Record<string, PlanSource> = { primary_coach: "existing_coach",
 
 /** A narrow range around what they told us: the target if they gave one, else their recent or best single. */
 function statedRange(info: AthleteInfo, lift: Lift): Range | null {
-  const expected = info.targets?.[lift] ?? info.recent?.[lift] ?? info.bests?.[lift] ?? null;
+  const expected = info.recent?.[lift] ?? info.bests?.[lift] ?? null;
   if (expected == null) return null;
   return { conservative: expected * 0.97, expected, high: expected * 1.02 };
 }
@@ -242,6 +244,7 @@ export function draftGameplan(input: DraftInput): GameplanDoc {
         opener: rec.opener,
         second: rec.pathways.balanced[1],
         third: rec.pathways.balanced[2],
+        openerAlternative: rec.openerConservative,
         secondRange: [rec.second.low, rec.second.high],
         thirdRange: [rec.third.low, rec.third.high],
         status: "estimated",
@@ -257,11 +260,12 @@ export function draftGameplan(input: DraftInput): GameplanDoc {
         opener: p.opener,
         second: p.pathways.balanced[1],
         third: p.pathways.balanced[2],
+        openerAlternative: p.openerConservative,
         secondRange: [p.second.low, p.second.high],
         thirdRange: [p.third.low, p.third.high],
         status: "recommended",
         source: "cleo",
-        note: info.targets?.[lift] != null ? "Built around their target" : "Built from their recent lifts",
+        note: "Based on the athlete’s reported lifts",
       };
       continue;
     }
@@ -328,19 +332,12 @@ export function draftGameplan(input: DraftInput): GameplanDoc {
   for (const l of LIFTS) if (intel?.cues?.[l]?.length) g.cues[l] = intel.cues[l]!.slice(0, 4);
   g.instructions = [...(intel?.instructions ?? []), ...(intel?.generalCues ?? []).map((c) => `Cue: ${c}`)].slice(0, 8);
 
-  g.day.afterWeighIn = [
-    info.nutrition?.afterWeighIn
-      ? `After weigh-in: ${info.nutrition.afterWeighIn}`
-      : "Straight after weigh-in: carbohydrate and fluids, food you know sits well",
-  ];
-  g.day.during = [
-    info.nutrition?.snacks ? `Between lifts: ${info.nutrition.snacks}` : "A small snack and fluids within 10 minutes of each lift finishing",
-    "Sip fluids through the day; nothing new on meet day",
-  ];
+  g.day.afterWeighIn = info.nutrition?.afterWeighIn ? [info.nutrition.afterWeighIn] : [];
+  g.day.during = info.nutrition?.snacks ? [info.nutrition.snacks] : [];
   const caffeine = info.nutrition?.caffeineMg ?? input.caffeineMg ?? null;
   g.day.caffeine = caffeine
     ? `About ${caffeine} mg, what they use in training, about 45 minutes before the squat opener`
-    : "Only if they use it in training, the same amount";
+    : null;
   if (info.limitations) g.day.notes.push(`Limitations: ${info.limitations}`);
 
   if (input.handler) g.contacts.push({ name: input.handler.name, role: "Handler", phone: input.handler.phone ?? null, responsibility: "Attempt cards, warm-up timing and calls on the day" });
@@ -369,7 +366,7 @@ export function checkGameplan(g: GameplanDoc, rules: FederationRules): PlanProbl
     if (a) {
       const xs = [a.opener, a.second, a.third];
       xs.forEach((x, i) => {
-        if (x != null && !onStep(x, step))
+        if (x != null && (x <= 0 || !onStep(x, step)))
           out.push({ area: "attempts", lift, text: `${word} ${["opener", "second", "third"][i]} ${x} kg isn't a multiple of ${step} kg`, severity: "error" });
       });
       for (let i = 1; i < 3; i++) {
@@ -395,6 +392,48 @@ export function checkGameplan(g: GameplanDoc, rules: FederationRules): PlanProbl
   return out;
 }
 
+export type AttemptOptions = { conservative: number | null; preferred: number | null; aggressive: number | null };
+
+export function attemptOptions(line: AttemptLine | undefined, step: number): AttemptOptions[] {
+  const weights = [line?.opener, line?.second, line?.third];
+  const lower = [line?.openerAlternative, line?.secondRange?.[0], line?.thirdRange?.[0]];
+  const upper = [null, line?.secondRange?.[1], line?.thirdRange?.[1]];
+  return weights.map((weight, index) => {
+    const previous = weights[index - 1];
+    const floor = previous == null ? step : previous + step;
+    const legal = (value: number | null | undefined): value is number =>
+      value != null && value >= floor - EPS && onStep(value, step);
+    const low = lower[index];
+    const high = upper[index];
+    return {
+      preferred: weight ?? null,
+      conservative: legal(low) && weight != null && low < weight ? low : null,
+      aggressive: legal(high) && weight != null && high > weight ? high : null,
+    };
+  });
+}
+
+export function projectedTotals(plan: GameplanDoc, step: number) {
+  const matrix = LIFTS.map((lift) => attemptOptions(plan.attempts[lift], step));
+  const sum = (weights: (number | null)[]) =>
+    weights.every((kg): kg is number => kg != null && kg > 0 && onStep(kg, step))
+      ? weights.reduce((total, kg) => total + kg, 0) : null;
+  const opening = sum(matrix.map(([row]) => row.preferred));
+  const projections = (["conservative", "preferred", "aggressive"] as const).map((key) => {
+    if (key !== "preferred" && !matrix.some((rows) => rows.some((row) => row[key] != null))) return null;
+    return sum(matrix.map((rows) => {
+      let previous = 0;
+      for (const row of rows) {
+        const selected = row[key] ?? row.preferred;
+        if (selected == null || selected < previous + step - EPS || !onStep(selected, step)) return null;
+        previous = selected;
+      }
+      return previous;
+    }));
+  });
+  return { opening, conservative: projections[0], preferred: projections[1], aggressive: projections[2] };
+}
+
 /* ------------------------------------------------------------------ */
 /* Comparing versions                                                 */
 
@@ -412,6 +451,8 @@ export function diffGameplans(a: GameplanDoc, b: GameplanDoc): PlanChange[] {
     const fa = [pa?.opener, pa?.second, pa?.third].map(kg).join(" / ");
     const fb = [pb?.opener, pb?.second, pb?.third].map(kg).join(" / ");
     if (fa !== fb) out.push({ area: "attempts", lift, text: `${word} attempts ${fa} → ${fb} kg` });
+    if (JSON.stringify([pa?.openerAlternative ?? null, pa?.secondRange ?? null, pa?.thirdRange ?? null]) !== JSON.stringify([pb?.openerAlternative ?? null, pb?.secondRange ?? null, pb?.thirdRange ?? null]))
+      out.push({ area: "attempts", lift, text: `${word} alternatives changed` });
     const wa = (a.warmups[lift]?.rows ?? []).map((r) => `${r.kg}×${r.reps}`).join(", ");
     const wb = (b.warmups[lift]?.rows ?? []).map((r) => `${r.kg}×${r.reps}`).join(", ");
     if (wa !== wb) out.push({ area: "warmups", lift, text: wb ? `${word} warm-ups: ${wb}` : `${word} warm-ups removed` });
@@ -468,3 +509,73 @@ export function planWarmupTimes(g: GameplanDoc): Partial<Record<Lift, Array<{ kg
 
 /** Round a typed attempt down to the increment (the editor's quick fix). */
 export const snapAttempt = (kgValue: number, step: number) => floorTo(kgValue, step);
+
+/** Refresh choices include only positive evidence. Removing a coach's entry is an edit. */
+export function gameplanRefreshChoices(current: GameplanDoc, latest: GameplanDoc) {
+  const choices: { key: string; label: string; changes: PlanChange[]; apply: (plan: GameplanDoc) => GameplanDoc }[] = [];
+  const add = (key: string, label: string, apply: (plan: GameplanDoc) => GameplanDoc) => {
+    const changes = diffGameplans(current, apply(current));
+    if (changes.length) choices.push({ key, label, changes, apply });
+  };
+  for (const lift of LIFTS) {
+    const attempt = latest.attempts[lift];
+    const old = current.attempts[lift];
+    const hasOpener = attempt?.opener != null;
+    const incoming = latest.warmups[lift];
+    add(lift, lift[0].toUpperCase() + lift.slice(1), (plan) => {
+      const attempts = hasOpener ? {
+        ...plan.attempts, [lift]: {
+          ...attempt,
+          second: attempt.second ?? old?.second ?? null,
+          third: attempt.third ?? old?.third ?? null,
+        },
+      } : plan.attempts;
+      const replaceWarmups = incoming?.rows.length && plan.warmups[lift]?.source !== "coach";
+      return { ...plan, attempts, warmups: replaceWarmups ? { ...plan.warmups, [lift]: incoming } : plan.warmups };
+    });
+  }
+  add("equipment", "Racks and equipment", (plan) => ({
+    ...plan, equipment: {
+      ...plan.equipment,
+      racks: { ...plan.equipment.racks, ...latest.equipment.racks },
+      gear: [...new Set([...plan.equipment.gear, ...latest.equipment.gear])],
+    },
+  }));
+  add("instructions", "Coaching instructions", (plan) => ({
+    ...plan,
+    cues: { ...latest.cues, ...plan.cues },
+    instructions: [...new Set([...plan.instructions, ...latest.instructions])],
+  }));
+  return choices;
+}
+
+/** Legal next decisions use the logged attempt, including a coach's override. */
+export function nextGameplanAttempt(
+  line: AttemptLine | undefined,
+  taken: { kg: number | null; result: "good" | "no_lift" }[],
+  rpe: number | null,
+  step: number,
+) {
+  const last = taken.at(-1);
+  const index = taken.length;
+  if (index >= 3) return { kg: null, why: "All three taken", options: [] as number[] };
+  if (last?.result === "no_lift" && last.kg != null) {
+    return { kg: last.kg, why: "Missed. Repeat the last weight.", options: [last.kg] };
+  }
+  const floor = last?.kg != null ? last.kg + step : step;
+  const wanted = [line?.opener, line?.second, line?.third][index];
+  const alternatives = index === 0 ? [line?.openerAlternative, null] : index === 1 ? line?.secondRange ?? [] : line?.thirdRange ?? [];
+  const options = [...new Set([wanted, ...alternatives]
+    .filter((kg): kg is number => kg != null && kg >= floor - EPS && onStep(kg, step)))].sort((a, b) => a - b);
+  const kg = options.length
+    ? rpe != null && rpe <= 7 && index > 0 ? options.at(-1)!
+      : rpe != null && rpe > 8.5 && index > 0 ? options[0]
+      : wanted != null && options.includes(wanted) ? wanted : options[0]
+    : null;
+  return {
+    kg,
+    options,
+    why: kg == null ? last ? `Choose at least ${floor} kg` : "Enter the opener"
+      : index === 0 ? "Planned opener" : rpe != null ? `After RPE ${rpe} on the last attempt` : "From the approved gameplan",
+  };
+}

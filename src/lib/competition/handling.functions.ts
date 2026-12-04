@@ -13,7 +13,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import type { AthleteInfo, EventPatch, StepKey } from "./athlete-info";
-import type { Anchor } from "./event-timeline";
+import { ANCHOR_RE, type Anchor } from "./event-timeline";
 
 async function admin(): Promise<any> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -234,6 +234,7 @@ export const gameplanActionFn = createServerFn({ method: "POST" })
         action: z.enum(["save_draft", "approve", "restore", "accept_suggestion", "decline_suggestion", "approve_draft"]),
         plan: anyObj.optional(),
         versionId: uuid.optional(),
+        expectedVersionId: uuid.nullable().optional(),
         summary: z.string().max(600).nullable().optional(),
         note: z.string().max(600).nullable().optional(),
       })
@@ -260,6 +261,17 @@ export const gameplanActionFn = createServerFn({ method: "POST" })
       return ch.length ? ch.map((c) => c.text).slice(0, 4).join("; ") : fallback;
     };
 
+    const fileApproved = async (id: string) => {
+      try {
+        const { fileApprovedGameplan } = await import("./gameplan-files.server");
+        await fileApprovedGameplan(sb, comp.id, id, context.userId);
+        return false;
+      } catch (error) {
+        console.warn("[gameplan] could not file approved PDF", id, (error as Error)?.message);
+        return true;
+      }
+    };
+
     if (data.action === "save_draft" || data.action === "approve") {
       if (!data.plan) throw new Error("No plan");
       const plan = readGameplan(data.plan);
@@ -269,12 +281,13 @@ export const gameplanActionFn = createServerFn({ method: "POST" })
         source: "coach",
         status: data.action === "approve" ? "approved" : "draft",
         actorUserId: context.userId,
-        basedOn: approvedNow?.id ?? null,
+        basedOn: data.expectedVersionId ?? approvedNow?.id ?? null,
+        expectedVersionId: data.expectedVersionId,
         summary: data.summary ?? summaryOf(plan, data.action === "approve" ? "Approved" : "Draft"),
       });
       await logEvent(sb, { competitionId: comp.id, clientId: comp.client_id, actorId: context.userId, actor: "coach", action: data.action === "approve" ? "gameplan_approved" : "gameplan_draft", detail: { version: v.version } });
       if (data.action === "approve") await notifyAppEvent(sb, "gameplan_approved", { clientId: comp.client_id, sourceId: v.id, actorUserId: context.userId });
-      return { version: v.version, id: v.id };
+      return { version: v.version, id: v.id, pdfError: data.action === "approve" ? await fileApproved(v.id) : false };
     }
     if (data.action === "approve_draft") {
       const v = await getV(data.versionId!);
@@ -282,14 +295,14 @@ export const gameplanActionFn = createServerFn({ method: "POST" })
       const plan = readGameplan(v.plan);
       const errors = checkGameplan(plan, rules).filter((p) => p.severity === "error");
       if (errors.length) throw new Error(errors[0].text);
-      const nv = await P.insertVersion(sb, full, plan, { source: v.source as any, status: "approved", actorUserId: context.userId, basedOn: v.id, summary: v.summary ?? summaryOf(plan, "Approved") });
+      const nv = await P.insertVersion(sb, full, plan, { source: v.source as any, status: "approved", actorUserId: context.userId, basedOn: v.id, expectedVersionId: v.id, summary: v.summary ?? summaryOf(plan, "Approved") });
       await logEvent(sb, { competitionId: comp.id, clientId: comp.client_id, actorId: context.userId, actor: "coach", action: "gameplan_approved", detail: { version: nv.version } });
       await notifyAppEvent(sb, "gameplan_approved", { clientId: comp.client_id, sourceId: nv.id, actorUserId: context.userId });
-      return { version: nv.version, id: nv.id };
+      return { version: nv.version, id: nv.id, pdfError: await fileApproved(nv.id) };
     }
     if (data.action === "restore") {
       const v = await getV(data.versionId!);
-      const nv = await P.insertVersion(sb, full, readGameplan(v.plan), { source: "coach", status: "draft", actorUserId: context.userId, basedOn: v.id, summary: `Restored from version ${v.version}` });
+      const nv = await P.insertVersion(sb, full, readGameplan(v.plan), { source: "coach", status: "draft", actorUserId: context.userId, basedOn: v.id, expectedVersionId: data.expectedVersionId, summary: `Restored from version ${v.version}` });
       await logEvent(sb, { competitionId: comp.id, clientId: comp.client_id, actorId: context.userId, actor: "coach", action: "gameplan_restored", detail: { from: v.version, version: nv.version } });
       return { version: nv.version, id: nv.id };
     }
@@ -305,11 +318,19 @@ export const gameplanActionFn = createServerFn({ method: "POST" })
     const plan = readGameplan(v.plan);
     const errors = checkGameplan(plan, rules).filter((p) => p.severity === "error");
     if (errors.length) throw new Error(errors[0].text);
-    await sb.from("competition_gameplans").update({ status: "accepted", decided_at: nowIso, decided_by: context.userId, decision_note: data.note ?? null }).eq("id", v.id);
-    const nv = await P.insertVersion(sb, full, plan, { source: "athlete", status: "approved", actorUserId: context.userId, basedOn: v.id, summary: v.summary ?? "Their suggestion, approved" });
+    const nv = await P.insertVersion(sb, full, plan, { source: "athlete", status: "approved", actorUserId: context.userId, basedOn: v.id, expectedVersionId: data.expectedVersionId, acceptSuggestion: v.id, summary: v.summary ?? "Their suggestion, approved" });
     await logEvent(sb, { competitionId: comp.id, clientId: comp.client_id, actorId: context.userId, actor: "coach", action: "suggestion_accepted", detail: { version: nv.version } });
     await notifyAppEvent(sb, "gameplan_approved", { clientId: comp.client_id, sourceId: nv.id, actorUserId: context.userId });
-    return { version: nv.version, id: nv.id };
+    return { version: nv.version, id: nv.id, pdfError: await fileApproved(nv.id) };
+  });
+
+export const saveGameplanPdfFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((data: unknown) => z.object({ competitionId: uuid, versionId: uuid }).parse(data))
+  .handler(async ({ data, context }) => {
+    const { sb, comp } = await reachCompetition(context, data.competitionId);
+    const { fileApprovedGameplan } = await import("./gameplan-files.server");
+    return fileApprovedGameplan(sb, comp.id, data.versionId, context.userId);
   });
 
 /** The day's schedule: the event's times and pacing, a confirmed entry, reminders on or off. */
@@ -368,7 +389,7 @@ export const saveScheduleFn = createServerFn({ method: "POST" })
 export const meetProgressFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) =>
-    z.object({ competitionId: uuid, anchor: z.string().regex(/^(session|weigh_in|finish|(squat|bench|deadlift)_(start|flight|[123]))$/), at: hhmm }).parse(d),
+    z.object({ competitionId: uuid, anchor: z.string().regex(ANCHOR_RE), at: hhmm }).parse(d),
   )
   .handler(async ({ data, context }) => {
     const { sb, comp } = await reachCompetition(context, data.competitionId);
@@ -644,6 +665,7 @@ export const getMyMeetFn = createServerFn({ method: "POST" })
           }
         : null,
       terms,
+      approvedPdfId: prep.approvedPdfId,
       plan: prep.plans.approved
         ? { id: prep.plans.approved.id, version: prep.plans.approved.version, approvedAt: prep.plans.approved.approved_at, confirmedAt: prep.plans.approved.athlete_confirmed_at, doc: prep.plans.approved.plan }
         : null,
@@ -759,8 +781,6 @@ export const suggestMyGameplanFn = createServerFn({ method: "POST" })
     const merged = { ...readGameplan(base.plan), warmups: plan.warmups, equipment: plan.equipment, day: plan.day };
     const changes = diffGameplans(readGameplan(base.plan), merged);
     if (!changes.length) throw new Error("Nothing changed");
-    // one open suggestion at a time: a newer one replaces the older
-    await sb.from("competition_gameplans").update({ status: "declined", decided_at: new Date().toISOString(), decision_note: "Replaced by a newer suggestion" }).eq("competition_id", comp.id).eq("status", "suggested");
     const v = await P.insertVersion(sb, { id: comp.id, client_id: comp.client_id }, merged, {
       source: "athlete",
       status: "suggested",

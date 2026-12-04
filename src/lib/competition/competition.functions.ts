@@ -137,6 +137,18 @@ export const getCompetitionOverviewFn = createServerFn({ method: "POST" })
     return loadOverview((context as any).supabase, null);
   });
 
+export const getCompetitionRosterFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const [adminRole, coachRole] = await Promise.all([
+      context.supabase.rpc("has_role", { _user_id: context.userId, _role: "admin" }),
+      context.supabase.rpc("has_role", { _user_id: context.userId, _role: "coach" }),
+    ]);
+    if (!adminRole.data && !coachRole.data) throw new Error("Coach access required");
+    const { competitionRoster } = await import("./roster.server");
+    return competitionRoster(context.supabase);
+  });
+
 export const createCompetitionFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) =>
@@ -796,7 +808,7 @@ export const getMeetDayFn = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => z.object({ competitionId: uuid }).parse(d))
   .handler(async ({ data, context }) => {
     const { sb, clientId } = await reachCompetition(context, data.competitionId);
-    const [{ data: comp }, { data: log }, { data: field }, { data: plan }, { data: client }] =
+    const [{ data: comp }, { data: log }, { data: field }, { data: plan }, { data: client }, version] =
       await Promise.all([
         sb.from("competitions").select("*").eq("id", data.competitionId).maybeSingle(),
         sb
@@ -825,11 +837,15 @@ export const getMeetDayFn = createServerFn({ method: "POST" })
           .select("full_name, first_name, preferred_name")
           .eq("id", clientId)
           .maybeSingle(),
+        sb.from("competition_gameplans").select("id,version,plan").eq("competition_id", data.competitionId).eq("status", "approved").maybeSingle(),
       ]);
     const { readRules } = await import("./rules");
     const confirmed =
       (plan ?? []).find((p: any) => p.approved_at || p.released_at) ?? (plan ?? [])[0] ?? null;
     const brief = confirmed?.internal?.engine ?? null;
+    if (version.error) throw new Error(version.error.message);
+    const { readGameplan } = await import("./gameplan");
+    const approvedPlan = version.data ? { version: version.data.version, doc: readGameplan(version.data.plan) } : null;
     // the field's projections from the plan, for the standings before they lift
     return {
       competition: { ...comp, rules: readRules(comp?.rules, comp?.federation) },
@@ -841,6 +857,7 @@ export const getMeetDayFn = createServerFn({ method: "POST" })
         bodyweight: f.bodyweight_kg ?? null,
         projection: brief?.competitors?.find((x: any) => x.id === f.id)?.read?.projection ?? null,
       })),
+      approvedPlan,
       plan: confirmed
         ? {
             id: confirmed.id,

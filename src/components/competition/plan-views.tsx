@@ -12,7 +12,7 @@ const LIFTS: Lift[] = ["squat", "bench", "deadlift"];
 
 export function Kg({
   kg,
-  lb = true,
+  lb = false,
   className,
 }: {
   kg: number | null | undefined;
@@ -31,7 +31,7 @@ export function Kg({
   );
 }
 
-export function RangeText({ r, lb = true }: { r: Range | null | undefined; lb?: boolean }) {
+export function RangeText({ r, lb = false }: { r: Range | null | undefined; lb?: boolean }) {
   if (!r) return <span className="text-muted-foreground">Not enough data</span>;
   return (
     <span className="tabular-nums">
@@ -156,6 +156,7 @@ export function AttemptsView({
   if (!attempts) return <p className="text-[14px] text-muted-foreground">No attempts yet.</p>;
   return (
     <div className="space-y-4" data-attempts-view>
+      <p className="text-xs text-muted-foreground">All weights in kg</p>
       {LIFTS.map((l) => {
         const a = attempts[l];
         if (!a)

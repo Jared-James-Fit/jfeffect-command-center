@@ -1,3 +1,4 @@
+import { isCompetitionForm } from "@/lib/competition/final-meet-prep";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -322,7 +323,12 @@ export const sendNativeFormFn = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => SendSchema.parse(input))
   .handler(async ({ data, context }) => {
     const clientIds = Array.from(new Set(data.clientIds));
-    const { supabaseAdmin } = await getAssignmentAccess(context.userId, clientIds);
+    const { supabaseAdmin } = await getAssignmentAccess(context.userId, data.competitionId ? [] : clientIds);
+    if (data.competitionId) {
+      if (clientIds.length !== 1) throw new Error("Choose one athlete for this competition.");
+      const { assertStaffReachesClient } = await import("@/lib/staff-client-access.server");
+      await assertStaffReachesClient(context.supabase, context.userId, clientIds[0]);
+    }
     const { data: form, error: formErr } = await (context.supabase as any)
       .from("nf_forms")
       .select("id, title, active, archived, allow_updates, form_type, settings")
@@ -331,7 +337,8 @@ export const sendNativeFormFn = createServerFn({ method: "POST" })
     if (formErr) throw new Error(formErr.message);
     if (!form || form.archived) throw new Error("That form isn't in your library.");
     const admin = supabaseAdmin as any;
-    const prepForm = form.settings?.lift_request === true || form.settings?.competition_cue_profile === true;
+    const prepForm = isCompetitionForm(form.settings);
+    if (form.settings?.final_meet_prep === true && !data.competitionId) throw new Error("Choose a competition for this form.");
     let competition: any = null;
     if (data.competitionId) {
       if (!prepForm || clientIds.length !== 1) throw new Error("Choose one athlete for this competition.");

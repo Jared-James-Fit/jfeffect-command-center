@@ -75,6 +75,7 @@ export const transcribePainVoiceFn = createServerFn({ method: "POST" })
     z.object({
       audio: z.string().min(16).max(6_000_000),
       mime: z.string().max(80),
+      purpose: z.literal("meet_prep").optional(),
     }).parse(d),
   )
   .handler(async ({ data, context }): Promise<{ ok: true; text: string } | { ok: false; reason: string; consent?: boolean }> => {
@@ -85,8 +86,13 @@ export const transcribePainVoiceFn = createServerFn({ method: "POST" })
       // the app asks in one line beside the mic and sends this same take again once allowed
       return { ok: false, consent: true, reason: "Voice needs AI processing, which is off for your account. Type it instead, or allow it and try again." };
     try {
-      const { transcribePainAudio } = await import("@/lib/pain/describe.server");
-      const r = await transcribePainAudio(data.audio, data.mime);
+      const { openAiTranscriber, transcribePainAudio } = await import("@/lib/pain/describe.server");
+      const key = process.env.OPENAI_API_KEY;
+      const hint = "Powerlifting meet preparation. Dictation may mention squat, bench press, deadlift, rack heights, kg, pounds, RPE, sets, reps, weigh-in and attempt weights. Transcribe only what was said.";
+      const transcribers = data.purpose === "meet_prep"
+        ? key ? [openAiTranscriber(key, "gpt-4o-mini-transcribe", hint), openAiTranscriber(key, "whisper-1", hint)] : []
+        : undefined;
+      const r = await transcribePainAudio(data.audio, data.mime, transcribers);
       console.log("[pain-voice]", { via: r.via, words: r.text ? r.text.split(/\s+/).length : 0 });
       return { ok: true, text: r.text };
     } catch (e: any) {

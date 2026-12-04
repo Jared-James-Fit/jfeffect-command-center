@@ -1,17 +1,6 @@
-/**
- * The client's Competition tab (Nov 24 2026): every meet they're preparing
- * for, with the research, projections, field, attempts and game plan already
- * done on the preparation's own schedule (Cleo's assessments), and only the
- * decisions that need the coach asked of them. The overview answers the head
- * coach's questions at a glance (how far out, what phase, what total, what
- * place, who's the threat, how ready, where the game plan stands, what's
- * waiting); every detail is one tap deeper. A push opens the exact assessment
- * (`?assessment=`).
- */
 import { useState } from "react";
 import { CompetitionPrepLifts } from "@/components/forms/prep-lift-review";
-import { PlanEventTimeline, planEventsKey } from "@/components/clients/plan-event-timeline";
-import { handOffToCleo } from "@/lib/cleo-handoff";
+import { planEventsKey } from "@/components/clients/plan-event-timeline";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Link } from "@tanstack/react-router";
@@ -33,7 +22,7 @@ import {
   setCompetitionStatusFn,
   updateCompetitionFn,
 } from "@/lib/competition/competition.functions";
-import { countdownWords, MILESTONE_BY_KIND, PHASE_LABEL } from "@/lib/competition/milestones";
+import { MILESTONE_BY_KIND, PHASE_LABEL } from "@/lib/competition/milestones";
 import {
   athleteState,
   ATHLETE_STATE_WORD,
@@ -53,9 +42,10 @@ import {
 import { rewriteView } from "@/lib/competition/rewrite-progress";
 import { CompetitionForm, emptyCompetition, type CompetitionFormValues } from "./competition-form";
 import { CompetitionField } from "./competition-field";
-import { AttemptsView, ForecastTable, GameDayView, Kg, WarmupsView } from "./plan-views";
+import { ForecastTable, Kg } from "./plan-views";
 import { cn } from "@/lib/utils";
 import { PrepOverview } from "./prep/prep-overview";
+import { FinalMeetPrep } from "./prep/final-meet-prep";
 import { GameplanSection } from "./prep/gameplan-section";
 import { TimelineSection } from "./prep/timeline-section";
 import { ChecklistSection, applyChecklistChanges } from "./prep/checklist-section";
@@ -65,38 +55,35 @@ import { HandlingInviteSheet } from "./prep/handling-sheets";
 import { RecapCard } from "./prep/recap-card";
 import { reviewChangesFn, saveScheduleFn, tickChecklistFn } from "@/lib/competition/handling.functions";
 import { GoalSummary } from "@/components/goals/goal-summary";
+import { useDocumentDownload } from "@/lib/documents/documents-queries";
 import { AthleteIntelCard } from "@/components/athlete-intel/athlete-intel-card";
 
 export const competitionWorkspaceKey = (clientId: string, competitionId: string | null) =>
   ["competition-workspace", clientId, competitionId] as const;
 
-/**
- * Four sections people use every day; everything else (the field, projections,
- * Cleo's preparation schedule, resources, history) is under More.
- */
 const SECTIONS = [
-  ["overview", "Overview"],
   ["gameplan", "Gameplan"],
-  ["timeline", "Timeline"],
-  ["checklist", "Checklist"],
-  ["more", "More"],
-] as const;
-const MORE = [
-  ["field", "Field"],
-  ["projections", "Projections"],
   ["preparation", "Preparation"],
-  ["attempts", "Cleo's attempts"],
-  ["warmups", "Cleo's warm-ups"],
-  ["gameday", "Meet day"],
-  ["resources", "Files & resources"],
-  ["history", "History"],
+  ["gameday", "Meet Day"],
 ] as const;
-type Section = (typeof SECTIONS)[number][0] | (typeof MORE)[number][0];
-const SECTION_KEYS = new Set<string>([...SECTIONS.map((x) => x[0]), ...MORE.map((x) => x[0])]);
-function sectionParam(): Section | null {
-  if (typeof window === "undefined") return null;
-  const v = new URLSearchParams(window.location.search).get("section");
-  return v && SECTION_KEYS.has(v) ? (v as Section) : null;
+type Section = (typeof SECTIONS)[number][0];
+
+function sectionParam() {
+  const requested = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("section");
+  const section: Section =
+    requested === "gameday" || requested === "meet-day" ? "gameday"
+      : ["preparation", "timeline", "checklist", "resources"].includes(requested ?? "") ? "preparation"
+      : "gameplan";
+  return { section, requested };
+}
+
+function Details({ title, open, children }: { title: string; open?: boolean; children: React.ReactNode }) {
+  return (
+    <details className="border-t border-border py-2" open={open || undefined}>
+      <summary className="cursor-pointer py-1 text-sm font-medium">{title}</summary>
+      <div className="mt-2 space-y-3">{children}</div>
+    </details>
+  );
 }
 
 /** a date inside the coming months, short: "Feb 1" (the year only when it isn't this one) */
@@ -145,8 +132,10 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
   const qc = useQueryClient();
   const [competitionId, setCompetitionId] = useState<string | null>(() => urlParam("competition"));
   const [assessmentId, setAssessmentId] = useState<string | null>(() => urlParam("assessment"));
-  const [section, setSection] = useState<Section>(() => sectionParam() ?? "overview");
+  const [entry] = useState(sectionParam);
+  const [section, setSection] = useState<Section>(entry.section);
   const [handlingNew, setHandlingNew] = useState(false);
+  const [showTimeline, setShowTimeline] = useState(entry.requested === "timeline");
   const [form, setForm] = useState<null | {
     mode: "create" | "edit";
     initial: CompetitionFormValues;
@@ -160,9 +149,12 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
   });
   // a competition's target and date are also the goal ledger's (sync triggers): the Goals card reads again
   const invalidate = () => {
-    void qc.invalidateQueries({ queryKey: ["competition-workspace", clientId] });
+    const refresh = qc.invalidateQueries({ queryKey: ["competition-workspace", clientId] });
     void qc.invalidateQueries({ queryKey: planEventsKey(clientId) });
     void qc.invalidateQueries({ queryKey: ["client-goals", clientId] });
+    void qc.invalidateQueries({ queryKey: ["competition-roster"] });
+    void qc.invalidateQueries({ queryKey: ["documents", "client", clientId] });
+    return refresh;
   };
   const saveSchedule = useServerFn(saveScheduleFn);
   const tickChecklist = useServerFn(tickChecklistFn);
@@ -284,11 +276,10 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
       <Header
         competitions={data.competitions}
         selected={comp}
-        brief={brief}
         onPick={(id) => {
           setAssessmentId(null);
           setCompetitionId(id);
-          setSection("overview");
+          setSection("gameplan");
         }}
         onAdd={() => setForm({ mode: "create", initial: emptyCompetition() })}
         onEdit={() =>
@@ -324,45 +315,29 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
         />
       ) : null}
 
-      <nav
-        className="-mx-1 flex gap-1 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        aria-label="Competition sections"
-      >
-        {SECTIONS.map(([k, label]) => {
-          const on = k === "more" ? MORE.some(([m]) => m === section) || section === "more" : section === k;
-          return (
-            <button
-              key={k}
-              type="button"
-              onClick={() => setSection(k === "more" ? "field" : k)}
-              className={cn(
-                "h-9 shrink-0 rounded-full px-3 text-[13px]",
-                on ? "bg-secondary font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
-              )}
-              aria-current={on ? "page" : undefined}
-              data-section-tab={k}
-            >
-              {label}
-            </button>
-          );
-        })}
+      <nav className="flex gap-1 border-b border-border" aria-label="Competition sections">
+        {SECTIONS.map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => setSection(key)}
+            className={cn(
+              "min-h-10 border-b-2 px-3 text-sm",
+              section === key ? "border-primary font-semibold" : "border-transparent text-muted-foreground",
+            )}
+            aria-current={section === key ? "page" : undefined}
+            data-section-tab={key}
+          >
+            {label}
+          </button>
+        ))}
       </nav>
-      {MORE.some(([m]) => m === section) ? (
-        <nav className="-mx-1 flex gap-1 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="More">
-          {MORE.map(([k, label]) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => setSection(k)}
-              className={cn(
-                "h-8 shrink-0 rounded-full border px-3 text-[12.5px]",
-                section === k ? "border-foreground/30 font-medium text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {label}
-            </button>
-          ))}
-        </nav>
+      {sel.prep?.readiness.openCritical > 0 && section !== "preparation" ? (
+        <button type="button" className="text-left text-sm text-primary underline-offset-4 hover:underline" onClick={() => setSection("preparation")}>
+          {sel.prep.readiness.openCritical} outstanding {sel.prep.readiness.openCritical === 1 ? "essential" : "essentials"}
+          {sel.prep.readiness.outstanding.find((item: { priority: string }) => item.priority === "critical")?.label
+            ? ` · ${sel.prep.readiness.outstanding.find((item: { priority: string }) => item.priority === "critical").label}` : ""}
+        </button>
       ) : null}
 
       {sel.briefError ? (
@@ -376,73 +351,10 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
         </p>
       ) : null}
 
-      {section === "overview" || section === "resources" ? (
-        <AthleteIntelCard key={comp.id} clientId={clientId} competitionId={comp.id} athleteFirst={sel.prep?.client?.first ?? "the athlete"} coachName={sel.prep?.handling?.existingCoach?.name ?? null} coachContactOk={sel.prep?.handling?.shareWithCoach === "yes"} onChanged={invalidate} />
-      ) : null}
-      {section === "overview" ? (
-        sel.prep ? (
-          <div className="space-y-4">
-            <PrepOverview
-              prep={sel.prep}
-              onSection={(s2) => setSection(s2)}
-              onChanged={invalidate}
-              onReviewChanges={() =>
-                prepRun.mutate(() =>
-                  reviewChanges({
-                    data: {
-                      competitionId: comp.id,
-                      applyProposed: (sel.prep.changes as any[]).some((c) => String(c.key).startsWith("event_"))
-                        ? window.confirm("Use the times they gave instead of the ones you confirmed?")
-                        : false,
-                    },
-                  }),
-                )
-              }
-              extra={<OverviewAssessments clientId={clientId} sel={sel} rewrite={rewrite} onOpen={setAssessmentId} />}
-            />
-            {/* the targets at this meet (the goal ledger): theirs, the projection, the approved one */}
-            <GoalSummary clientId={clientId} competitionId={comp.id} compact hideWhenEmpty />
-            {/* their Final Prep Lift Review, read from the response itself (prep-lift-review.tsx) */}
-            <CompetitionPrepLifts clientId={clientId} competitionId={comp.id} />
-            <RecapCard prep={sel.prep} onChanged={invalidate} />
-            <HandlingOpportunities clientId={clientId} />
-            {!sel.prep.handling ? (
-              <button
-                type="button"
-                className="text-[13px] text-muted-foreground underline-offset-2 hover:underline"
-                onClick={() => setHandlingNew(true)}
-                data-add-handling
-              >
-                Add competition handling for this meet
-              </button>
-            ) : null}
-            <details className="rounded-2xl border border-border px-4 py-3" data-full-read>
-              <summary className="cursor-pointer text-[14px] font-medium">Cleo's full read: projections, field, what's being watched</summary>
-              <div className="mt-3">
-                <Overview clientId={clientId} sel={sel} rewrite={rewrite} onOpen={setAssessmentId} onSection={setSection} part="rest" />
-              </div>
-            </details>
-          </div>
-        ) : (
-          <>
-            <Overview clientId={clientId} sel={sel} rewrite={rewrite} onOpen={setAssessmentId} onSection={setSection} />
-            <GoalSummary clientId={clientId} competitionId={comp.id} compact hideWhenEmpty />
-            <CompetitionPrepLifts clientId={clientId} competitionId={comp.id} />
-          </>
-        )
-      ) : null}
-      {section === "gameplan" && sel.prep ? <GameplanSection prep={sel.prep} onChanged={invalidate} /> : null}
-      {section === "timeline" && <PlanEventTimeline clientId={clientId} selectedEventId={comp.id} renderMilestone={(m) => (
-        <div className="space-y-2">
-          <p className="text-muted-foreground">Open a coaching workspace with this milestone in Cleo.</p>
-          <div className="flex flex-wrap gap-2">
-            {(["nutrition", "training", "cardio"] as const).map((area) => (
-              <Link key={area} to="/admin/clients/$id" params={{ id: clientId }} search={{ tab: area }} onClick={() => handOffToCleo(clientId, area, "Review the " + area + " plan for " + m.event.name + " at " + m.label + " (" + m.date + "). Identify the recorded plan if available, compare it to the current plan, and show proposals for review only.")} className="rounded-md border border-border px-3 py-2 capitalize hover:bg-muted">{area}</Link>
-            ))}
-          </div>
-        </div>
-      )} />}
-      {section === "timeline" && sel.prep ? (
+      {section === "gameplan" ? (
+        <>
+          {sel.prep ? <GameplanSection key={comp.id} prep={sel.prep} onChanged={invalidate} onRefresh={async () => (await q.refetch()).data?.selected?.prep ?? null} openHistory={entry.requested === "history"} /> : null}
+          {sel.prep ? <Details title="Competition timeline" open={showTimeline}>
         <TimelineSection
           timeline={sel.prep.timeline}
           tz={sel.prep.tz}
@@ -481,8 +393,46 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
           }
           onConfirmEntry={(key, at) => prepRun.mutate(() => saveSchedule({ data: { competitionId: comp.id, confirmEntry: { key, at } } }))}
         />
+          </Details> : null}
+          <Details title="Projections, field and Cleo evidence" open={["field", "projections", "attempts", "warmups"].includes(entry.requested ?? "")}>
+            <ForecastTable forecast={brief?.forecast} showBasis />
+            <GoalSummary clientId={clientId} competitionId={comp.id} compact hideWhenEmpty />
+        <CompetitionField
+          clientId={clientId}
+          competitionId={comp.id}
+          competitors={sel.competitors}
+          reads={reads}
+          landscape={brief?.landscape ?? null}
+          research={comp.research ?? null}
+          weightClass={comp.weight_class ?? null}
+          classOptions={brief?.classOptions ?? []}
+        />
+        <Timeline
+          comp={comp}
+          milestones={sel.milestones}
+          assessments={assessments}
+          rewrite={rewrite}
+          onOpen={setAssessmentId}
+          onRun={() => {
+            invalidate();
+            rewrite.refetch();
+          }}
+        />
+          </Details>
+          <Details title="Assessment and competition history">
+        <History
+          clientId={clientId}
+          sel={sel}
+          competitions={data.competitions}
+          onOpen={setAssessmentId}
+        />
+          </Details>
+        </>
       ) : null}
-      {section === "checklist" && sel.prep ? (
+      {section === "preparation" ? (
+        <>
+          {sel.prep ? <FinalMeetPrep prep={sel.prep} onChanged={invalidate} /> : null}
+          {sel.prep ? (
         <ChecklistSection
           key={comp.id}
           competitionId={comp.id}
@@ -490,6 +440,17 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
           readiness={sel.prep.readiness}
           today={sel.prep.today}
           who="coach"
+          resolve={(item) => {
+            if (["registered", "meet_details", "weight_class"].includes(item.key)) return {
+              label: "Edit meet", open: () => setForm({ mode: "edit", initial: emptyCompetition({ ...comp, rules: comp.rules }) }),
+            };
+            if (["schedule", "weigh_in", "venue"].includes(item.key)) return {
+              label: "Schedule", open: () => { setShowTimeline(true); setSection("gameplan"); },
+            };
+            if (["openers", "rack_heights", "gameplan"].includes(item.key)) return {
+              label: "Gameplan", open: () => setSection("gameplan"),
+            };
+          }}
           onTick={async (key, state) => {
             await tickChecklist({ data: { competitionId: comp.id, key, state } });
             const prefix = ["competition-workspace", clientId];
@@ -507,109 +468,49 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
             void qc.invalidateQueries({ queryKey: ["my-meet", comp.id] });
           }}
         />
-      ) : null}
-      {section === "preparation" ? (
-        <Timeline
-          comp={comp}
-          milestones={sel.milestones}
-          assessments={assessments}
-          rewrite={rewrite}
-          onOpen={setAssessmentId}
-          onRun={() => {
-            invalidate();
-            rewrite.refetch();
-          }}
-        />
-      ) : null}
-      {section === "field" ? (
-        <CompetitionField
-          clientId={clientId}
-          competitionId={comp.id}
-          competitors={sel.competitors}
-          reads={reads}
-          landscape={brief?.landscape ?? null}
-          research={comp.research ?? null}
-          weightClass={comp.weight_class ?? null}
-          classOptions={brief?.classOptions ?? []}
-        />
-      ) : null}
-      {section === "projections" ? (
-        <Card
-          title="Performance projections"
-          sub={brief ? `${brief.forecast.confidence} confidence` : undefined}
-        >
-          <ForecastTable forecast={brief?.forecast} showBasis />
-          {brief?.profile?.patterns?.length ? (
-            <div className="mt-4">
-              <h4 className="text-[14px] font-semibold">What we know about how they compete</h4>
-              <ul className="mt-1 space-y-1 text-[13px]">
-                {brief.profile.patterns.map((p: any) => (
-                  <li key={p.key}>
-                    {p.text}{" "}
-                    <span className="text-muted-foreground">
-                      · {p.evidence === "proven" ? "proven" : "preliminary"} ({p.basis})
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
           ) : null}
-        </Card>
-      ) : null}
-      {section === "attempts" ? (
-        <Card
-          title="Cleo's attempt strategy"
-          sub="From the expected scenario and their own attempt history; the Gameplan is what the athlete gets"
-        >
-          <AttemptsView attempts={brief?.attempts?.lifts} />
-        </Card>
-      ) : null}
-      {section === "warmups" ? (
-        <Card
-          title="Cleo's warm-ups"
-          sub="Built from their own warm-up habits where there's enough of them; the Gameplan is what the athlete gets"
-        >
-          <WarmupsView warmups={brief?.warmups} />
-        </Card>
-      ) : null}
-      {section === "gameday" ? (
-        <div className="space-y-4">
-          <Link
-            to="/admin/competition/$competitionId"
-            params={{ competitionId: comp.id }}
-            className="flex items-center justify-between rounded-2xl border border-border bg-card p-4 text-[15px] font-semibold hover:bg-muted/40"
-            data-open-meet-day
-          >
-            Open Meet-Day Mode
-            <ChevronRight className="h-4 w-4" />
-          </Link>
-          <Card
-            title="Meet day in order"
-            sub={
-              comp.lifting_start
-                ? `Lifting from ${comp.lifting_start}`
-                : "Add the schedule for clock times"
-            }
-          >
-            <GameDayView steps={brief?.gameDay} />
-          </Card>
-        </div>
-      ) : null}
-      {section === "resources" ? (
+          {sel.prep?.changes.length ? (
+            <Details title="Athlete updates" open>
+              <ul className="space-y-1 text-sm">
+                {sel.prep.changes.map((c: any, i: number) => <li key={i}>{c.text}</li>)}
+              </ul>
+              <Button size="sm" variant="outline" loading={prepRun.isPending} onClick={() =>
+                prepRun.mutate(() => reviewChanges({ data: { competitionId: comp.id, applyProposed: false } }))
+              }>Mark reviewed</Button>
+              {sel.prep.changes.some((c: any) => String(c.key).startsWith("event_")) ? (
+                <Button size="sm" variant="ghost" disabled={prepRun.isPending} onClick={() =>
+                  prepRun.mutate(() => reviewChanges({ data: { competitionId: comp.id, applyProposed: true } }))
+                }>Use proposed times</Button>
+              ) : null}
+            </Details>
+          ) : null}
+          <Details title="Files and resources" open={entry.requested === "resources"}>
+            <CompetitionPrepLifts clientId={clientId} competitionId={comp.id} />
         <Resources
           clientId={clientId}
           competitionId={comp.id}
           resources={sel.resources}
           missing={brief?.missing}
         />
+            <AthleteIntelCard key={comp.id} clientId={clientId} competitionId={comp.id} athleteFirst={sel.prep?.client?.first ?? "the athlete"} coachName={sel.prep?.handling?.existingCoach?.name ?? null} coachContactOk={sel.prep?.handling?.shareWithCoach === "yes"} onChanged={invalidate} />
+          </Details>
+          <Details title="Competition handling">
+            {sel.prep?.handling ? <PrepOverview prep={sel.prep} onSection={(target) => setSection(target === "checklist" ? "preparation" : "gameplan")} onChanged={invalidate} onReviewChanges={() => prepRun.mutate(() => reviewChanges({ data: { competitionId: comp.id, applyProposed: false } }))} /> : (
+              <Button size="sm" variant="outline" onClick={() => setHandlingNew(true)} data-add-handling>Add competition handling</Button>
+            )}
+            <HandlingOpportunities clientId={clientId} />
+          </Details>
+        </>
       ) : null}
-      {section === "history" ? (
-        <History
-          clientId={clientId}
-          sel={sel}
-          competitions={data.competitions}
-          onOpen={setAssessmentId}
-        />
+      {section === "gameday" ? (
+        <div className="space-y-3">
+          <Button asChild data-open-meet-day>
+            <Link to="/admin/competition/$competitionId" params={{ competitionId: comp.id }}>
+              Open Meet Day <ChevronRight className="h-4 w-4" />
+            </Link>
+          </Button>
+          {sel.prep ? <RecapCard prep={sel.prep} onChanged={invalidate} /> : null}
+        </div>
       ) : null}
 
       <AssessmentSheet
@@ -672,19 +573,16 @@ function meetClock(value: string): string {
 function Header({
   competitions,
   selected,
-  brief,
   onPick,
   onAdd,
   onEdit,
 }: {
   competitions: any[];
   selected: any;
-  brief: any;
   onPick: (id: string) => void;
   onAdd: () => void;
   onEdit: () => void;
 }) {
-  const days = brief?.daysOut;
   const [pickerOpen, setPickerOpen] = useState(false);
   const groups = [
     { label: "Upcoming", items: competitions.filter((c) => c.status === "upcoming").sort((a, b) => String(a.meet_date).localeCompare(String(b.meet_date))) },
@@ -696,11 +594,6 @@ function Header({
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-[20px] font-semibold leading-tight">{selected.name}</h2>
-          {selected.is_primary ? (
-            <span className="rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground">
-              Primary
-            </span>
-          ) : null}
           {selected.status !== "upcoming" ? (
             <span className="rounded-full border border-border px-2 py-0.5 text-[11px] capitalize text-muted-foreground">
               {selected.status}
@@ -769,7 +662,6 @@ function Header({
           </div>
         </SheetContent>
       </Sheet>
-      {typeof days === "number" ? <span className="sr-only">{countdownWords(days)}</span> : null}
     </div>
   );
 }
@@ -809,330 +701,6 @@ function Suggestions({
           </li>
         ))}
       </ul>
-    </div>
-  );
-}
-
-function Tile({
-  label,
-  value,
-  sub,
-  tone,
-}: {
-  label: string;
-  value: React.ReactNode;
-  sub?: React.ReactNode;
-  tone?: "warn" | "bad" | "good";
-}) {
-  return (
-    <div className="rounded-2xl border border-border bg-card p-3">
-      <p className="text-[12px] text-muted-foreground">{label}</p>
-      <div
-        className={cn(
-          "mt-0.5 text-[17px] font-semibold leading-snug",
-          tone === "warn" && "text-warning",
-          tone === "bad" && "text-destructive",
-          tone === "good" && "text-success",
-        )}
-      >
-        {value}
-      </div>
-      {sub ? <div className="mt-0.5 text-[12px] text-muted-foreground">{sub}</div> : null}
-    </div>
-  );
-}
-
-/**
- * Cleo's assessments that need the coach, for the top of the preparation
- * overview: what's being written and the latest version waiting on him.
- */
-function OverviewAssessments({ clientId, sel, rewrite, onOpen }: { clientId: string; sel: any; rewrite: RewriteProgress; onOpen: (id: string) => void }) {
-  return <Overview clientId={clientId} sel={sel} rewrite={rewrite} onOpen={onOpen} onSection={() => {}} part="lead" />;
-}
-
-function Overview({
-  clientId,
-  sel,
-  rewrite,
-  onOpen,
-  onSection,
-  part = "all",
-}: {
-  clientId: string;
-  sel: any;
-  rewrite: RewriteProgress;
-  onOpen: (id: string) => void;
-  onSection: (s: Section) => void;
-  /** "lead": only what's being written and the version waiting on the coach; "rest": everything else */
-  part?: "all" | "lead" | "rest";
-}) {
-  const brief = sel.brief;
-  const comp = sel.competition;
-  const assessments = sel.assessments as any[];
-  const latest = assessments.find((a) => a.status !== "superseded") ?? null;
-  const outstanding = assessments.filter((a) =>
-    ["ready", "reviewed", "changes_requested", "approved"].includes(a.status),
-  );
-  // a version Cleo is rewriting waits on Cleo, not the coach (its card says where it is)
-  const beingRewritten = new Set(
-    (rewrite.data?.live ?? []).map((l) => l.request?.assessmentId).filter(Boolean) as string[],
-  );
-  const plan = assessments.find(
-    (a) => (a.kind === "confirm" || a.kind === "game_plan") && a.status !== "superseded",
-  );
-  const serious = (brief?.watch ?? []).filter((w: any) => w.severity === "serious");
-  const concerns = (brief?.watch ?? []).filter((w: any) => w.severity !== "watch");
-  const nextMilestone = (sel.milestones as any[]).find(
-    (m) => m.status === "scheduled" || m.status === "waiting_ai" || m.status === "generating",
-  );
-  const run = useServerFn(runMilestoneNowFn);
-  const qc = useQueryClient();
-  const runNow = useMutation({
-    mutationFn: () => run({ data: { competitionId: comp.id } }),
-    onSuccess: (r) => {
-      void qc.invalidateQueries({ queryKey: ["competition-workspace", clientId] });
-      rewrite.refetch();
-      toast.success(r.already ? "It's already being written" : "Queued for Cleo");
-    },
-    onError: (e: any) => toast.error(e?.message ?? "Couldn't queue it"),
-  });
-  const planStatus = !plan
-    ? brief && brief.daysOut > 14
-      ? `Due ${fmtDate(sel.milestones.find((m: any) => m.kind === "game_plan")?.due_on) || "2 weeks out"}`
-      : "Not written yet"
-    : plan.released_at
-      ? plan.athlete_acknowledged_at
-        ? "Released · acknowledged"
-        : "Released · not acknowledged yet"
-      : plan.approved_at
-        ? "Approved · not released"
-        : "Waiting for your review";
-
-  const needsCoach = !!latest && outstanding.some((a) => a.id === latest.id);
-  const latestCard = latest ? (
-    <button
-      type="button"
-      onClick={() => onOpen(latest.id)}
-      className="flex w-full items-start gap-3 rounded-2xl border border-border bg-card p-4 text-left hover:bg-muted/30"
-      data-latest-assessment
-    >
-      <CleoAvatar size="sm" />
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[13px] font-medium">
-            {MILESTONE_BY_KIND[latest.kind as keyof typeof MILESTONE_BY_KIND].title} · v
-            {latest.version}
-          </span>
-          {!latest.coach_opened_at ? (
-            <span className="h-2 w-2 rounded-full bg-[#0095f6]" aria-label="Unread" />
-          ) : null}
-          <span className="text-[12px] text-muted-foreground">
-            {COACH_STATE_WORD[coachState(latest)]} · {fmtWhen(latest.created_at)}
-          </span>
-        </div>
-        <p className="mt-1 text-[15px] font-semibold">{latest.headline}</p>
-        {latest.coach_message ? (
-          <p className="mt-0.5 text-[13px] text-muted-foreground">{latest.coach_message}</p>
-        ) : null}
-      </div>
-      <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-muted-foreground" />
-    </button>
-  ) : null;
-
-  // Cleo writing: the progress card takes the place of the version it replaces
-  const writing = (rewrite.data?.live ?? []) as any[];
-  const replacing = new Set(writing.map((l) => l.request?.assessmentId).filter(Boolean));
-  const progressCards = writing.map((l) => (
-    <RewriteProgressCard
-      key={l.milestoneId}
-      live={l}
-      now={rewrite.now}
-      typical={rewrite.data!.typical}
-      competitionId={comp.id}
-      onRetried={rewrite.refetch}
-      onOpenCurrent={l.request ? () => onOpen(l.request.assessmentId) : undefined}
-    />
-  ));
-  const showLatest = !!latest && !replacing.has(latest.id);
-
-  if (part === "lead")
-    return progressCards.length || (showLatest && needsCoach) ? (
-      <div className="space-y-3" data-competition-lead>
-        {progressCards}
-        {showLatest && needsCoach ? latestCard : null}
-      </div>
-    ) : null;
-
-  return (
-    <div className="space-y-4" data-competition-overview>
-      {part === "all" ? progressCards : null}
-      {part === "all" && showLatest && needsCoach ? latestCard : null}
-      <div className="grid grid-cols-2 gap-2 lg:grid-cols-3">
-        <Tile
-          label="Countdown"
-          value={brief ? countdownWords(brief.daysOut) : fmtDate(comp.meet_date)}
-          sub={
-            nextMilestone
-              ? nextMilestone.status === "waiting_ai" || nextMilestone.status === "generating"
-                ? `${MILESTONE_BY_KIND[nextMilestone.kind as keyof typeof MILESTONE_BY_KIND].title}: being written now`
-                : `Next: ${MILESTONE_BY_KIND[nextMilestone.kind as keyof typeof MILESTONE_BY_KIND].title}, ${shortDate(nextMilestone.due_on)}`
-              : brief
-                ? PHASE_LABEL[brief.phase as keyof typeof PHASE_LABEL]
-                : undefined
-          }
-        />
-        <Tile
-          label="Projected total"
-          value={
-            brief?.forecast?.total ? (
-              <span className="tabular-nums">{brief.forecast.total.expected} kg</span>
-            ) : (
-              "Not enough data"
-            )
-          }
-          sub={
-            brief?.forecast?.total
-              ? `${brief.forecast.total.conservative} to ${brief.forecast.total.high} · ${brief.forecast.confidence} confidence${comp.target_total_kg ? ` · target ${comp.target_total_kg}` : ""}`
-              : undefined
-          }
-        />
-        <Tile
-          label="Projected placing"
-          value={brief?.landscape?.place ? ordinal(brief.landscape.place.expected) : "No field yet"}
-          sub={
-            brief?.landscape?.place && brief.landscape.place.best !== brief.landscape.place.worst
-              ? `${ordinal(brief.landscape.place.best)} to ${ordinal(brief.landscape.place.worst)}`
-              : comp.objective
-                ? OBJECTIVE_LABEL[comp.objective as keyof typeof OBJECTIVE_LABEL]
-                : undefined
-          }
-        />
-        <Tile
-          label="Biggest threat"
-          value={brief?.landscape?.biggest ? brief.landscape.biggest.name : "None on file"}
-          sub={
-            brief?.landscape?.biggest ? (
-              `expected ${brief.landscape.biggest.expected} kg`
-            ) : (
-              <button
-                type="button"
-                className="underline-offset-2 hover:underline"
-                onClick={() => onSection("field")}
-              >
-                Add competitors
-              </button>
-            )
-          }
-        />
-        <Tile
-          label="Readiness"
-          value={
-            serious.length
-              ? `${serious.length} serious`
-              : concerns.length
-                ? `${concerns.length} to watch`
-                : "No concerns"
-          }
-          tone={serious.length ? "bad" : concerns.length ? "warn" : undefined}
-          sub={concerns[0]?.text}
-        />
-        <Tile label="Game plan" value={planStatus} />
-      </div>
-
-      {latest ? (
-        needsCoach || !showLatest ? null : (
-          latestCard
-        )
-      ) : writing.length ? null : (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-dashed border-border p-4 text-[14px]">
-          <span className="text-muted-foreground">
-            {nextMilestone
-              ? `Cleo's first assessment is scheduled for ${fmtDate(nextMilestone.due_on)}.`
-              : "No assessment yet."}
-          </span>
-          <Button
-            size="sm"
-            variant="outline"
-            loading={runNow.isPending}
-            onClick={() => runNow.mutate()}
-          >
-            Write it now
-          </Button>
-        </div>
-      )}
-
-      {outstanding.filter((a) => !beingRewritten.has(a.id)).length > 1 ? (
-        <Card title="Waiting on you">
-          <ul className="divide-y divide-border">
-            {outstanding.filter((a) => !beingRewritten.has(a.id)).map((a) => (
-              <li key={a.id}>
-                <button
-                  type="button"
-                  onClick={() => onOpen(a.id)}
-                  className="flex w-full items-center justify-between gap-2 py-2 text-left text-[14px]"
-                >
-                  <span className="min-w-0">
-                    <span className="font-medium">
-                      {MILESTONE_BY_KIND[a.kind as keyof typeof MILESTONE_BY_KIND].title}
-                    </span>
-                    <span className="text-muted-foreground">
-                      {" "}
-                      · {COACH_STATE_WORD[coachState(a)]}
-                    </span>
-                    <span className="block truncate text-[12px] text-muted-foreground">
-                      {a.headline}
-                    </span>
-                  </span>
-                  <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      ) : null}
-
-      {brief?.watch?.length ? (
-        <Card
-          title="What Cleo's watching"
-          sub="From their training, bodyweight, pain, check-ins and program, read daily"
-        >
-          <ul className="space-y-1.5 text-[14px]">
-            {brief.watch.slice(0, 8).map((w: any) => (
-              <li key={w.key} className="flex gap-2">
-                <span
-                  className={cn(
-                    "mt-1.5 h-2 w-2 shrink-0 rounded-full",
-                    w.severity === "serious"
-                      ? "bg-destructive"
-                      : w.severity === "concern"
-                        ? "bg-warning"
-                        : "bg-muted-foreground/50",
-                  )}
-                />
-                <span>{w.text}</span>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      ) : null}
-
-      {brief?.call?.recommend ? (
-        <Card
-          title={`A strategy call is worth it now · ${brief.call.minutes} min`}
-          sub={brief.call.coverage.text}
-        >
-          <ul className="space-y-1 text-[14px]">
-            {brief.call.reasons.map((r: string, i: number) => (
-              <li key={i}>· {r}</li>
-            ))}
-          </ul>
-          <p className="mt-2 text-[12px] text-muted-foreground">
-            Nothing is booked or charged unless you book it from their chat or the calendar.
-          </p>
-        </Card>
-      ) : null}
-
-      {brief?.missing ? <MissingInfo missing={brief.missing} /> : null}
     </div>
   );
 }
@@ -1317,6 +885,7 @@ function Resources({
   missing: any;
 }) {
   const qc = useQueryClient();
+  const download = useDocumentDownload();
   const add = useServerFn(addResourceFn);
   const remove = useServerFn(removeResourceFn);
   const [draft, setDraft] = useState({
@@ -1351,9 +920,10 @@ function Resources({
   const urlOk = !draft.url || /^https?:\/\/\S+$/i.test(draft.url.trim());
   return (
     <div className="space-y-4">
-      {missing ? <MissingInfo missing={missing} /> : null}
+      <details className="space-y-2">
+        <summary className="cursor-pointer text-sm font-medium">Add a resource</summary>
       <Card
-        title="Add a resource"
+        title="Competition resource"
         sub="Federation pages, the meet's schedule, rules, nominations, notes. Rosters go in through the Field."
       >
         <div className="space-y-2">
@@ -1401,6 +971,7 @@ function Resources({
           </Button>
         </div>
       </Card>
+      </details>
       <Card title="Resources">
         {resources.length ? (
           <ul className="divide-y divide-border">
@@ -1417,9 +988,9 @@ function Resources({
                       >
                         {r.title}
                       </a>
-                    ) : (
-                      r.title
-                    )}
+                    ) : r.document_id ? (
+                      <button type="button" className="text-left underline-offset-2 hover:underline" onClick={() => void download({ id: r.document_id })}>{r.title}</button>
+                    ) : r.title}
                     <span className="ml-2 text-[12px] font-normal capitalize text-muted-foreground">
                       {r.kind}
                     </span>
@@ -1444,6 +1015,7 @@ function Resources({
           <p className="text-[14px] text-muted-foreground">Nothing added yet.</p>
         )}
       </Card>
+      {missing ? <Details title="Other information for Cleo"><MissingInfo missing={missing} /></Details> : null}
     </div>
   );
 }

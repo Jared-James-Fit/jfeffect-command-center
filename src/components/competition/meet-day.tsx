@@ -31,9 +31,10 @@ import {
   type LiveAttempt,
 } from "@/lib/competition/scenarios";
 import { LIFT_LABEL, type Lift } from "@/lib/competition/types";
-import { readRules, toLb } from "@/lib/competition/rules";
+import { readRules } from "@/lib/competition/rules";
 import { ordinal } from "@/lib/competition/landscape";
 import { cn } from "@/lib/utils";
+import { nextGameplanAttempt } from "@/lib/competition/gameplan";
 import { MeetDayNow } from "./prep/meet-day-now";
 
 const LIFTS: Lift[] = ["squat", "bench", "deadlift"];
@@ -344,13 +345,12 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
       });
     return null;
   })();
-  const next = nextFromPlan(
-    plan,
-    lift,
-    attemptsOf("us", lift),
-    rpesOf("us", lift),
-    rules.incrementKg,
-  );
+  const attempts = attemptsOf("us", lift);
+  const taken = attempts.flatMap(attempt => attempt.result === "good" || attempt.result === "no_lift" ? [{ kg: attempt.kg, result: attempt.result }] : []);
+  const lastRpe = rpesOf("us", lift)[taken.length - 1] ?? null;
+  const next = data.approvedPlan
+    ? nextGameplanAttempt(data.approvedPlan.doc.attempts[lift], taken, lastRpe, rules.incrementKg)
+    : { ...nextFromPlan(plan, lift, attempts, rpesOf("us", lift), rules.incrementKg), options: [] as number[] };
   const warm = plan?.warmups?.[lift];
   const pendingCount = Object.values(local).filter((e) => e.pending).length;
 
@@ -371,7 +371,7 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
             {data.athlete} · {comp.name}
           </p>
           <p className="truncate text-[12px] text-muted-foreground">
-            {plan
+            {data.approvedPlan ? `Approved gameplan v${data.approvedPlan.version}` : plan
               ? plan.confirmed
                 ? `Confirmed game plan v${plan.version}`
                 : `Game plan v${plan.version}, not approved yet`
@@ -435,11 +435,6 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
                 <p className="text-[12px] text-muted-foreground">{LIFT_LABEL[lift]} done</p>
                 <p className="text-[26px] font-semibold tabular-nums leading-tight">
                   {bestOf("us", lift) != null ? `${bestOf("us", lift)} kg` : "No lift made"}
-                  {bestOf("us", lift) != null ? (
-                    <span className="ml-2 text-[14px] font-normal text-muted-foreground">
-                      {toLb(bestOf("us", lift)!)} lb
-                    </span>
-                  ) : null}
                 </p>
                 <p className="text-[12px] text-muted-foreground">Best made of three</p>
               </div>
@@ -449,7 +444,7 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
                 <p className="text-[26px] font-semibold tabular-nums leading-tight">
                   {next.kg != null ? `${next.kg} kg` : "—"}
                   <span className="ml-2 text-[14px] font-normal text-muted-foreground">
-                    {next.kg != null ? `${toLb(next.kg)} lb` : ""}
+                    {next.options.length > 1 ? next.options.filter(kg => kg !== next.kg).join(" / ") : ""}
                   </span>
                 </p>
                 <p className="text-[12px] text-muted-foreground">

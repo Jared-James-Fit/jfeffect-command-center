@@ -6,13 +6,17 @@
  * when nobody's preparing for a meet; read with the coach's own login, so a
  * coach only ever sees their own athletes.
  */
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ChevronRight } from "lucide-react";
-import { getCompetitionOverviewFn } from "@/lib/competition/competition.functions";
+import { ChevronRight, FileDown } from "lucide-react";
+import { getCompetitionOverviewFn, getCompetitionRosterFn } from "@/lib/competition/competition.functions";
 import { competitionOverview } from "@/lib/competition/overview";
 import { countdownWords } from "@/lib/competition/milestones";
+import { useDocumentDownload } from "@/lib/documents/documents-queries";
+import { pdfDate } from "@/lib/pdf/text";
+import { Button } from "@/components/ui/button";
 import { CleoAvatar } from "@/components/summer/cleo-avatar";
 import { CHAT_ROW_AVATAR, ChatListRow } from "@/components/messages/chat-list-row";
 import { cn } from "@/lib/utils";
@@ -58,23 +62,74 @@ const href = (i: {
 
 export function CompetitionsCard() {
   const { view } = useCompetitionOverview();
+  const read = useServerFn(getCompetitionRosterFn);
+  const downloadDocument = useDocumentDownload();
+  const [downloading, setDownloading] = useState<string | null>(null);
+  const roster = useQuery({
+    queryKey: ["competition-roster"],
+    queryFn: () => read(),
+    enabled: !!view?.byPhase.length,
+    staleTime: 60_000,
+  });
   if (!view || !view.byPhase.length) return null;
+  const groups = new Map<string, NonNullable<typeof roster.data>>();
+  for (const row of roster.data ?? []) {
+    const key = [row.meet, row.date, row.location ?? ""].join("|").toLowerCase();
+    groups.set(key, [...(groups.get(key) ?? []), row]);
+  }
+  async function download(id: string) {
+    if (downloading) return;
+    setDownloading(id);
+    try {
+      await downloadDocument({ id });
+    } finally {
+      setDownloading(null);
+    }
+  }
   return (
     <section className="rounded-2xl border border-border bg-card p-4" data-competitions-card>
-      <div className="mb-3 flex items-center gap-2">
-        <CleoAvatar size="sm" />
-        <div>
-          <h2 className="text-[16px] font-semibold">Competitions</h2>
-          <p className="text-[12px] text-muted-foreground">
-            {view.needsYou
-              ? `${view.needsYou} need${view.needsYou === 1 ? "s" : ""} you`
-              : "Nothing waiting on you"}{" "}
-            · {view.byPhase.length} preparing
-          </p>
-        </div>
-      </div>
+      <h2 className="mb-2 font-semibold">Competitions</h2>
+      {roster.isLoading ? <p className="py-2 text-sm text-muted-foreground">Loading athletes…</p> : null}
+      {roster.isError ? <Button size="sm" variant="outline" onClick={() => void roster.refetch()}>Retry athlete list</Button> : null}
+      {[...groups.values()].map(group => {
+        const [meet] = group;
+        const rows = [...group].sort((a, b) => b.due - a.due ||
+          Number(b.form === "Submitted") - Number(a.form === "Submitted") ||
+          b.essentials - a.essentials || a.athlete.localeCompare(b.athlete));
+        return (
+          <section className="border-t border-border py-2" key={meet.id}>
+            <h3 className="text-sm font-medium">{meet.meet} <span className="font-normal text-muted-foreground">· {pdfDate(meet.date)}</span></h3>
+            <ul className="divide-y divide-border">
+              {rows.map(row => {
+                const preparation = row.form === "Submitted" || row.due > 0 || row.form === "Not sent" && !row.approved;
+                const next = row.form === "Submitted" ? "Review form" : row.due ? "Open essentials" : preparation ? "Send prep form" : row.draft || !row.approved ? "Review gameplan" : "Open gameplan";
+                return (
+                  <li className="flex flex-wrap items-center gap-2 py-2" key={row.id}>
+                    <div className="min-w-0 flex-1">
+                      <Link to="/admin/clients/$id" params={{ id: row.clientId }} search={{ tab: "competition", competition: row.id } as any}
+                        className="text-sm font-medium hover:underline">{row.athlete}</Link>
+                      <p className="text-xs text-muted-foreground">{[
+                        row.session, row.flight ? `Flight ${row.flight}` : null,
+                        row.essentials ? `${row.essentials} essential${row.essentials === 1 ? "" : "s"} open` : null,
+                        `Form ${row.form.toLowerCase()}`,
+                        row.draft ? `Draft v${row.draft}` : row.approved ? `Approved v${row.approved}` : "Gameplan pending",
+                      ].filter(Boolean).join(" · ")}</p>
+                    </div>
+                    <Button size="sm" variant="ghost" asChild>
+                      <Link to="/admin/clients/$id" params={{ id: row.clientId }} search={{ tab: "competition", competition: row.id, section: preparation ? "preparation" : "gameplan" } as any}>{next}</Link>
+                    </Button>
+                    {row.documentId ? <Button size="icon" variant="ghost" disabled={!!downloading} aria-label={`Download ${row.athlete} gameplan`} onClick={() => void download(row.documentId!)}><FileDown className="h-4 w-4" /></Button> : null}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        );
+      })}
       {view.items.length ? (
-        <ul className="divide-y divide-border">
+        <details className="mt-2 border-t border-border pt-2 text-sm">
+          <summary className="cursor-pointer text-muted-foreground">Assessment activity</summary>
+          <ul className="divide-y divide-border">
           {view.items.slice(0, 6).map((i, n) => (
             <li key={`${i.kind}:${i.assessmentId ?? i.competitionId}:${n}`}>
               <Link
@@ -107,31 +162,9 @@ export function CompetitionsCard() {
               </Link>
             </li>
           ))}
-        </ul>
+          </ul>
+        </details>
       ) : null}
-      <details className="mt-2 text-[13px]">
-        <summary className="cursor-pointer text-muted-foreground">Everyone by phase</summary>
-        <ul className="mt-2 space-y-1">
-          {view.byPhase.map((c) => (
-            <li key={c.id}>
-              <Link
-                to="/admin/clients/$id"
-                params={{ id: c.client_id }}
-                search={{ tab: "competition", competition: c.id } as any}
-                className="flex flex-wrap justify-between gap-2 hover:opacity-80"
-              >
-                <span>
-                  <span className="font-medium">{c.athlete}</span> · {c.name}
-                </span>
-                <span className="text-muted-foreground">
-                  {c.phaseLabel} · {countdownWords(c.daysOut)}
-                  {c.live?.total ? ` · ${c.live.total.expected} kg` : ""}
-                </span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </details>
     </section>
   );
 }

@@ -9,14 +9,20 @@ import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { FileDown, History, Pencil, Share2 } from "lucide-react";
+import { FileDown, History, Pencil, RefreshCw, Share2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
-import { CleoAvatar } from "@/components/summer/cleo-avatar";
-import { gameplanActionFn, shareWithCoachFn, draftCompetitionCuesFn } from "@/lib/competition/handling.functions";
-import { diffGameplans, readGameplan, type GameplanDoc } from "@/lib/competition/gameplan";
+import { gameplanActionFn, saveGameplanPdfFn, shareWithCoachFn, draftCompetitionCuesFn } from "@/lib/competition/handling.functions";
+import { checkGameplan, diffGameplans, gameplanRefreshChoices, readGameplan, type GameplanDoc } from "@/lib/competition/gameplan";
 import { readRules } from "@/lib/competition/rules";
-import { zoneLabel } from "@/lib/competition/event-timeline";
+import { gameplanExport } from "@/lib/competition/gameplan-export";
+import type { GameplanPdfInput } from "@/lib/competition/gameplan-pdf";
+import { getDocumentFile } from "@/lib/documents/documents.functions";
+import { fetchDocumentFile } from "@/lib/documents/documents-queries";
+import { gameplanText } from "@/lib/competition/gameplan-text";
+import { sendMessage } from "@/lib/messages";
+import { useAuth } from "@/lib/auth";
+import type { PrepRead } from "@/lib/competition/prep.server";
 import { GameplanView } from "./gameplan-view";
 import { GameplanEditor } from "./gameplan-editor";
 import { dayWords } from "./prep-ui";
@@ -31,25 +37,56 @@ const STATUS: Record<string, string> = {
   superseded: "Replaced",
 };
 
-export function GameplanSection({ prep, onChanged }: { prep: any; onChanged: () => void }) {
+export function GameplanSection({ prep, onChanged, onRefresh, openHistory = false }: {
+  prep: PrepRead; onChanged: () => void | Promise<unknown>; onRefresh: () => Promise<PrepRead | null>; openHistory?: boolean;
+}) {
+  const { user } = useAuth();
   const act = useServerFn(gameplanActionFn);
+  const filePlan = useServerFn(saveGameplanPdfFn);
+  const getFile = useServerFn(getDocumentFile);
   const share = useServerFn(shareWithCoachFn);
   const draftCues = useServerFn(draftCompetitionCuesFn);
   const [editing, setEditing] = useState(false);
-  const [history, setHistory] = useState(false);
+  const [history, setHistory] = useState(openHistory);
+  const [paper, setPaper] = useState<GameplanPdfInput["paper"]>("letter");
+  const [proposal, setProposal] = useState<{ current: GameplanDoc; engine: GameplanDoc; versionId: string | null } | null>(null);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [downloading, setDownloading] = useState(false);
   const comp = prep.competition;
   const rules = readRules(comp.rules, comp.federation);
   const approved = prep.plans.approved;
   const draft = prep.plans.draft;
   const suggestion = prep.plans.suggestion;
-  const plan: GameplanDoc = prep.plan;
+  const active = draft ?? approved;
+  const plan: GameplanDoc = active?.plan ?? prep.plan;
+  const recoveryKey = user?.id ? `gameplan-edit:${user.id}:${comp.id}:${active?.id ?? "new"}` : undefined;
+  const clearRecovery = () => {
+    if (!recoveryKey) return;
+    try { sessionStorage.removeItem(recoveryKey); } catch { /* best effort */ }
+  };
+  const errors = checkGameplan(plan, rules).filter(p => p.severity === "error");
+  const choices = proposal ? gameplanRefreshChoices(proposal.current, proposal.engine) : [];
+  const refresh = useMutation({
+    mutationFn: async () => {
+      const latest = await onRefresh();
+      if (!latest?.plans.engine) throw new Error("Cleo's latest recommendations couldn't be loaded");
+      const current = latest.plans.draft ?? latest.plans.approved;
+      return { current: current?.plan ?? plan, engine: latest.plans.engine, versionId: current?.id ?? null };
+    },
+    onSuccess: value => { setSelected([]); setProposal(value); },
+    onError: (error: Error) => toast.error(error.message),
+  });
 
   const run = useMutation({
-    mutationFn: (d: { action: string; plan?: GameplanDoc; versionId?: string; summary?: string | null; note?: string | null }) =>
-      act({ data: { competitionId: comp.id, ...d } as any }),
-    onSuccess: (_r, d) => {
-      onChanged();
+    mutationFn: (d: { action: string; plan?: GameplanDoc; versionId?: string; summary?: string | null; note?: string | null; expectedVersionId?: string | null }) =>
+      act({ data: { competitionId: comp.id, expectedVersionId: active?.id ?? null, ...d } as any }),
+    onSuccess: async (result, d) => {
+      if (editing) clearRecovery();
+      await onChanged();
       setEditing(false);
+      setProposal(null);
+      if (d.action === "restore") setHistory(false);
+      if ("pdfError" in result && result.pdfError) toast.error("Approved. The PDF couldn’t be saved to Files. Retry from Gameplan.");
       toast.success(
         d.action === "approve" || d.action === "approve_draft"
           ? `Approved. ${prep.client.first} gets a push to look it over.`
@@ -80,51 +117,68 @@ export function GameplanSection({ prep, onChanged }: { prep: any; onChanged: () 
     onError: (e: any) => toast.error(e?.message ?? "Couldn't share it"),
   });
 
-  /** the plan as a PDF; an older version says which one replaced it */
-  const pdf = async (v?: any) => {
-    const { makeAndDeliverPdf } = await import("@/lib/pdf/deliver");
-    const { buildGameplanPdf } = await import("@/lib/competition/gameplan-pdf");
-    const old = v && v.id !== approved?.id;
-    await makeAndDeliverPdf("Gameplan", () =>
-      buildGameplanPdf({
-        athlete: prep.client.name,
-        meet: comp.name,
-        date: String(comp.meet_date),
-        location: comp.location ?? null,
-        zone: zoneLabel(prep.tz, new Date(`${comp.meet_date}T12:00:00Z`)),
-        version: v ? v.version : (approved?.version ?? draft?.version ?? null),
-        status: v ? (v.status === "approved" || v.approved_at ? "approved" : "draft") : approved ? "approved" : draft ? "draft" : "cleo",
-        approvedAt: v ? (v.approved_at ?? null) : (approved?.approved_at ?? null),
-        updatedAt: v ? (v.created_at ?? null) : (approved?.created_at ?? null),
-        outdatedBy: old && approved ? approved.version : null,
-        plan: v?.plan ? readGameplan(v.plan) : plan,
-        timeline: prep.timeline,
-        checklist: prep.checklist,
-      }),
-    );
-  };
+  const shareDraft = useMutation({
+    mutationFn: async () => {
+      if (!user || !prep.client.hasLogin || !plan || !prep.client.id) throw new Error("The athlete needs an active login.");
+      const strategy = gameplanText({ athlete: prep.client.name, meet: comp.name, date: String(comp.meet_date), plan });
+      await sendMessage({
+        clientId: prep.client.id, senderId: user.id, senderRole: "admin", messageType: "Competition",
+        body: `Proposed meet strategy. Reply here if you want to discuss any changes.\n\n${strategy}`,
+      });
+    },
+    onSuccess: () => toast.success("Proposed strategy shared in chat"),
+    onError: (error: Error) => toast.error(error.message || "Couldn’t share the strategy"),
+  });
+
+  const file = useMutation({
+    mutationFn: (versionId: string) => filePlan({ data: { competitionId: comp.id, versionId } }),
+    onSuccess: async () => { await onChanged(); toast.success("Gameplan saved to Files"); },
+    onError: () => toast.error("Couldn’t save the PDF to Files. Try again."),
+  });
+
+  async function pdf(version = active, paperSize = paper) {
+    if (downloading) return;
+    setDownloading(true);
+    try {
+      const { makeAndDeliverPdf } = await import("@/lib/pdf/deliver");
+      await makeAndDeliverPdf("Gameplan", async () => {
+        const { buildGameplanPdf, gameplanFileName } = await import("@/lib/competition/gameplan-pdf");
+        const input = gameplanExport(prep, version, paperSize);
+        if (paperSize === "letter" && prep.approvedPdfId && version?.id === approved?.id && navigator.onLine) {
+          try {
+            const saved = await getFile({ data: { id: prep.approvedPdfId, download: true } });
+            if (saved.ok) return await fetchDocumentFile(saved.url, gameplanFileName(input), saved.mime);
+          } catch { /* The same version is available locally. */ }
+        }
+        return buildGameplanPdf(input);
+      });
+    } finally {
+      setDownloading(false);
+    }
+  }
 
   if (editing)
     return (
       <GameplanEditor
         initial={plan}
+        recoveryKey={recoveryKey}
         rules={rules}
         who="coach"
         onDraftCues={()=>draftCues({data:{competitionId:comp.id}})}
         saving={run.isPending}
-        onCancel={() => setEditing(false)}
+        onCancel={() => { clearRecovery(); setEditing(false); }}
         onSave={(p, mode) => run.mutate({ action: mode === "approve" ? "approve" : "save_draft", plan: p })}
       />
     );
 
   const canShare = prep.handling?.shareWithCoach === "yes" && !!approved;
-  const state = approved
+  const state = draft
+    ? `Draft v${draft.version}${approved ? ` · v${approved.version} is approved` : ""}`
+    : approved
     ? approved.athlete_confirmed_at
       ? `Version ${approved.version} · approved · ${prep.client.first} confirmed it`
       : `Version ${approved.version} · approved · waiting for ${prep.client.first} to confirm`
-    : draft
-      ? `${SOURCE[draft.source] ?? "A"} draft · version ${draft.version} · not shown to ${prep.client.first} yet`
-      : `Cleo's draft from what's on file · not saved yet`;
+    : "Cleo draft · unsaved";
 
   return (
     <div className="space-y-3" data-gameplan-section>
@@ -151,32 +205,23 @@ export function GameplanSection({ prep, onChanged }: { prep: any; onChanged: () 
         </section>
       ) : null}
 
-      <section className="flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-card p-3">
-        {!approved ? <CleoAvatar size="sm" /> : null}
-        <p className="min-w-0 flex-1 text-[13.5px]" data-gameplan-state>
-          {state}
-        </p>
+      <section className="space-y-1 border-b border-border pb-2">
+        <p className="text-sm text-muted-foreground" data-gameplan-state>{state}</p>
         <div className="flex flex-wrap gap-1.5">
-          {!approved && draft ? (
-            <Button size="sm" loading={run.isPending} onClick={() => run.mutate({ action: "approve_draft", versionId: draft.id })} data-approve-draft>
-              Approve
-            </Button>
-          ) : null}
-          {!approved && !draft ? (
-            <Button size="sm" loading={run.isPending} onClick={() => run.mutate({ action: "approve", plan })} data-approve-cleo>
-              Approve as is
-            </Button>
-          ) : null}
-          <Button size="sm" variant="outline" onClick={() => setEditing(true)} data-edit-plan>
+          <Button size="sm" variant="outline" onClick={() => setEditing(true)} disabled={run.isPending} data-edit-plan>
             <Pencil className="h-4 w-4" /> Edit
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => void pdf()} aria-label="Gameplan PDF" data-plan-pdf>
-            <FileDown className="h-4 w-4" />
+          <Button size="sm" variant="outline" loading={refresh.isPending} disabled={run.isPending} onClick={() => refresh.mutate()}>
+            <RefreshCw className="h-4 w-4" /> Refresh with Cleo
+          </Button>
+          <Button size="sm" variant="ghost" disabled={downloading || run.isPending} onClick={() => void pdf()} data-plan-pdf>
+            <FileDown className="h-4 w-4" /> Download PDF
           </Button>
           {prep.plans.versions.length ? (
-            <Button size="sm" variant="ghost" onClick={() => setHistory(true)} aria-label="Versions" data-plan-history>
-              <History className="h-4 w-4" />
-            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setHistory(true)} data-plan-history><History className="h-4 w-4" /> Versions</Button>
+          ) : null}
+          {draft || !approved ? (
+            <Button size="sm" loading={run.isPending} disabled={!!errors.length} onClick={() => run.mutate(draft ? { action: "approve_draft", versionId: draft.id } : { action: "approve", plan })} data-approve-draft>Approve</Button>
           ) : null}
           {canShare ? (
             <Button size="sm" variant="ghost" onClick={() => shareRun.mutate(!!prep.handling?.existingCoach?.clientId)} aria-label="Share with their coach" data-share-coach>
@@ -184,19 +229,52 @@ export function GameplanSection({ prep, onChanged }: { prep: any; onChanged: () 
             </Button>
           ) : null}
         </div>
+        <details className="text-xs text-muted-foreground">
+          <summary className="w-fit cursor-pointer py-1">PDF options</summary>
+          {approved && !prep.approvedPdfId ? <Button size="sm" variant="outline" loading={file.isPending} onClick={() => file.mutate(approved.id)}>Save approved PDF to Files</Button> : null}
+          <label className="flex items-center gap-2 py-1">Paper
+            <select className="rounded border border-border bg-background p-1" value={paper} onChange={event => setPaper(event.currentTarget.value === "a4" ? "a4" : "letter")}>
+              <option value="letter">Letter</option><option value="a4">A4</option>
+            </select>
+          </label>
+        </details>
       </section>
 
-      {prep.problems.filter((p: any) => p.severity === "error").length ? (
-        <ul className="space-y-1 rounded-2xl border border-destructive/30 p-3 text-[13px] text-destructive">
-          {prep.problems
-            .filter((p: any) => p.severity === "error")
-            .map((p: any, i: number) => (
-              <li key={i}>{p.text}</li>
-            ))}
-        </ul>
+      {prep.client.hasLogin && (draft || !approved) && Object.values(plan.attempts).some(line => line?.opener != null) ? (
+        <Button size="sm" variant="ghost" loading={shareDraft.isPending} onClick={() => shareDraft.mutate()}>Share proposed strategy</Button>
       ) : null}
+      {errors.length ? <ul className="space-y-1 text-sm text-destructive">
+        {errors.map(p => <li key={p.text}>{p.text}</li>)}
+      </ul> : null}
 
-      <GameplanView plan={plan} />
+      <GameplanView plan={plan} incrementKg={rules.incrementKg} />
+
+      <Sheet open={!!proposal} onOpenChange={open => { if (!open) setProposal(null); }}>
+        <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg">
+          <SheetHeader>
+            <SheetTitle>Cleo refresh</SheetTitle>
+            <SheetDescription>Choose changes to save as a new draft. The approved version remains available.</SheetDescription>
+          </SheetHeader>
+          {choices.length ? (
+            <div className="mt-4 space-y-3">
+              {choices.map(choice => (
+                <label key={choice.key} className="flex items-start gap-2 border-b border-border pb-2 text-sm">
+                  <input className="mt-1 accent-primary" type="checkbox" checked={selected.includes(choice.key)} onChange={e => setSelected(previous => e.target.checked ? [...previous, choice.key] : previous.filter(key => key !== choice.key))} />
+                  <span><strong>{choice.label}</strong><span className="block text-muted-foreground">{choice.changes.map(change => change.text).join(" · ")}</span></span>
+                </label>
+              ))}
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="outline" onClick={() => setSelected(choices.map(choice => choice.key))}>Select all</Button>
+                <Button size="sm" disabled={!selected.length} loading={run.isPending} onClick={() => {
+                  if (!proposal) return;
+                  const next = choices.filter(choice => selected.includes(choice.key)).reduce((plan, choice) => choice.apply(plan), proposal.current);
+                  run.mutate({ action: "save_draft", expectedVersionId: proposal.versionId, plan: next, summary: "Cleo refresh reviewed by coach" });
+                }}>Save selected changes</Button>
+              </div>
+            </div>
+          ) : <p className="mt-4 text-sm text-muted-foreground">No changes supported by the latest information.</p>}
+        </SheetContent>
+      </Sheet>
 
       <Sheet open={history} onOpenChange={setHistory}>
         <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg" data-plan-versions>
@@ -204,14 +282,14 @@ export function GameplanSection({ prep, onChanged }: { prep: any; onChanged: () 
             <SheetTitle>Gameplan versions</SheetTitle>
             <SheetDescription>Every version is kept. Restoring one makes it a new draft to review.</SheetDescription>
           </SheetHeader>
-          <Versions prep={prep} onRestore={(id) => run.mutate({ action: "restore", versionId: id })} onPdf={(v) => void pdf(v)} />
+          <Versions prep={prep} onRestore={(id) => run.mutate({ action: "restore", versionId: id })} onPdf={(v) => void pdf(v)} disabled={downloading || run.isPending} />
         </SheetContent>
       </Sheet>
     </div>
   );
 }
 
-function Versions({ prep, onRestore, onPdf }: { prep: any; onRestore: (id: string) => void; onPdf: (v: any) => void }) {
+function Versions({ prep, onRestore, onPdf, disabled }: { prep: any; onRestore: (id: string) => void; onPdf: (v: any) => void; disabled: boolean }) {
   const [open, setOpen] = useState<string | null>(null);
   const current = prep.plans.approved?.plan ? readGameplan(prep.plans.approved.plan) : null;
   return (
@@ -248,12 +326,12 @@ function Versions({ prep, onRestore, onPdf }: { prep: any; onRestore: (id: strin
                 ) : null}
                 <div className="flex flex-wrap gap-2">
                   {v.status !== "approved" ? (
-                    <Button size="sm" variant="outline" onClick={() => onRestore(v.id)} data-restore-version>
+                    <Button size="sm" variant="outline" disabled={disabled} onClick={() => onRestore(v.id)} data-restore-version>
                       Restore as a draft
                     </Button>
                   ) : null}
                   {v.plan ? (
-                    <Button size="sm" variant="ghost" onClick={() => onPdf(v)}>
+                    <Button size="sm" variant="ghost" disabled={disabled} onClick={() => onPdf(v)}>
                       <FileDown className="h-4 w-4" /> PDF
                     </Button>
                   ) : null}

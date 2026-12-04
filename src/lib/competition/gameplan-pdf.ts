@@ -1,26 +1,19 @@
-/**
- * The meet-day gameplan as a phone-first PDF (Nov 26 2026). Unlike the app's
- * US Letter reports (src/lib/pdf), this one is read on a phone in a warm-up
- * room, so the page is a phone's shape (5.5 × 11 in) with large text: it
- * shows at full width on a phone with no zooming. One design system still:
- * the PDF standard Helvetica through `pdfText`, the app's colours, no
- * decoration. In order: version and approval (one line), key timings,
- * attempts, each lift's warm-up table (kept on one page), racks and equipment,
- * the final checklist, contacts and logistics. Deterministic from one gameplan
- * version, so a version's PDF is always the same and an outdated one says so.
- */
 import { jsPDF } from "jspdf";
-import autoTable from "jspdf-autotable";
-import { PDF_COLOR } from "@/lib/pdf/kit";
-import { pdfFileName, pdfText } from "@/lib/pdf/text";
-import { clock, type Timeline } from "./event-timeline";
-import { LIFTS, rackText, type GameplanDoc } from "./gameplan";
+import { PDFDocument, StandardFonts } from "pdf-lib";
+import { interRegular, interSemibold } from "@/assets/fonts/inter-gameplan";
+import { PDF_COLOR, type RGB } from "@/lib/pdf/kit";
+import { pdfDate, pdfText } from "@/lib/pdf/text";
+import { clock, type Timeline, type TimelineEntry } from "./event-timeline";
+import { attemptOptions, LIFTS, projectedTotals, rackText, type GameplanDoc } from "./gameplan";
 import type { PrepItem } from "./prep-checklist";
-import { toLb } from "./rules";
 
-export const PHONE_PAGE: [number, number] = [396, 792];
-const M = 22;
-const WORD = { squat: "Squat", bench: "Bench", deadlift: "Deadlift" } as const;
+const MARGIN = 30;
+const WORD = { squat: "Squat", bench: "Bench press", deadlift: "Deadlift" } as const;
+const PAPER = { letter: [612, 792], a4: [595.28, 841.89] };
+const STAGE = { early: "Before competition", travel: "Travel and packing", day_before: "Night before", meet_day: "Meet day" };
+const ATTEMPT = ["Opener", "Second", "Third"];
+const color = PDF_COLOR;
+const weight = (kg: number | null | undefined) => kg == null ? "–" : String(kg);
 
 export type GameplanPdfInput = {
   athlete: string;
@@ -32,205 +25,299 @@ export type GameplanPdfInput = {
   status: "approved" | "draft" | "cleo";
   approvedAt: string | null;
   updatedAt: string | null;
-  /** a newer version is current: the PDF says so at the top */
   outdatedBy?: number | null;
+  paper?: keyof typeof PAPER;
+  incrementKg?: number;
+  weightClass?: string | null;
+  category?: string | null;
+  session?: string | null;
+  flight?: string | number | null;
+  sessionStart?: string | null;
+  sessionConfirmed?: boolean;
+  generatedAt?: string;
   plan: GameplanDoc;
   timeline: Timeline;
   checklist: PrepItem[];
 };
 
-const day = (iso: string | null | undefined) =>
-  iso
-    ? new Date(iso.length === 10 ? `${iso}T12:00:00Z` : iso).toLocaleDateString("en-CA", {
-        month: "short",
-        day: "numeric",
-        ...(iso.length === 10 ? { timeZone: "UTC" } : {}),
-      })
-    : "";
+type Cell = { text: string; bold?: boolean; ink?: RGB; fill?: RGB; check?: { name: string; checked: boolean } };
+type Column = { title: string; width: number; align?: "left" | "right" | "center" };
 
-/** The PDF as a File, ready for the share sheet. */
-export function buildGameplanPdf(x: GameplanPdfInput): File {
-  const doc = new jsPDF({ unit: "pt", format: PHONE_PAGE, orientation: "portrait", compress: true });
-  const W = PHONE_PAGE[0];
-  const H = PHONE_PAGE[1];
-  const bottom = H - 34;
-  let y = M + 6;
-  const t = (s: unknown) => pdfText(s);
-  const font = (size: number, style: "normal" | "bold" = "normal", color = PDF_COLOR.ink) => {
-    doc.setFont("helvetica", style);
+function timing(entry: TimelineEntry | undefined, meetDate: string) {
+  if (!entry) return "To confirm";
+  if (entry.at == null) return entry.relative ?? "To confirm";
+  const time = entry.to != null && entry.from != null && entry.to - entry.from >= 5
+    ? `${clock(entry.from)}–${clock(entry.to)}` : clock(entry.at);
+  return `${entry.date !== meetDate ? pdfDate(entry.date, { year: "never" }) + " " : ""}${time}`;
+}
+
+const TIMING = { confirmed: "Confirmed", recommended: "Planned", estimated: "Estimated", unconfirmed: "Unconfirmed" };
+const FILE_PART = (s: string) => s.normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 70);
+
+export function gameplanFileName(input: Pick<GameplanPdfInput, "athlete" | "meet" | "date" | "version">) {
+  const { athlete, meet, date, version } = input;
+  return `${FILE_PART(athlete)}_${FILE_PART(meet)}_${date}_Gameplan-${version ? `v${version}` : "draft"}.pdf`;
+}
+
+export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
+  const { athlete, meet, date, plan, timeline } = input;
+  const format = PAPER[input.paper ?? "letter"];
+  const [width, height] = format;
+  const inner = width - MARGIN * 2;
+  const bottom = height - 36;
+  const doc = new jsPDF({ unit: "pt", format, compress: true, putOnlyUsedFonts: true });
+  for (const [file, style, asset] of [["Inter-Regular.ttf", "normal", interRegular], ["Inter-Semibold.ttf", "bold", interSemibold]] as const) {
+    doc.addFileToVFS(file, asset);
+    doc.addFont(file, "Inter", style);
+  }
+  const generated = input.generatedAt ?? new Date().toISOString();
+  const status = input.version ? `Version ${input.version} · ${input.status === "approved" ? "Approved" : "Draft"}` : "Unsaved draft";
+  doc.setProperties({ title: `${athlete} – ${meet} Gameplan`, author: "JF Effect", subject: status });
+  let y = MARGIN;
+  const fields: { page: number; name: string; x: number; y: number; width: number; height: number; checked?: boolean }[] = [];
+
+  function font(size: number, bold = false, ink = color.ink) {
+    doc.setFont("Inter", bold ? "bold" : "normal");
     doc.setFontSize(size);
-    doc.setTextColor(color[0], color[1], color[2]);
-  };
-  const ensure = (need: number) => {
-    if (y + need > bottom) {
-      doc.addPage(PHONE_PAGE, "portrait");
-      y = M + 6;
-    }
-  };
-  const heading = (text: string, need = 60) => {
-    ensure(need);
-    font(15, "bold");
-    doc.text(t(text), M, y + 12);
-    y += 22;
-  };
-  const line = (text: string, size = 12.5, color = PDF_COLOR.body, style: "normal" | "bold" = "normal") => {
-    font(size, style, color);
-    const rows = doc.splitTextToSize(t(text), W - M * 2) as string[];
-    ensure(rows.length * size * 1.3);
-    doc.text(rows, M, y + size);
-    y += rows.length * size * 1.3 + 2;
-  };
-  const table = (head: string[] | null, body: string[][], opts: { widths?: number[]; size?: number; bold?: number[] } = {}) => {
-    const size = opts.size ?? 13;
-    const rowH = size * 1.9;
-    const need = (body.length + (head ? 1 : 0)) * rowH + 8;
-    // keep a short table (a lift's warm-ups) on one page
-    if (need < bottom - (M + 6)) ensure(need);
-    autoTable(doc, {
-      startY: y,
-      margin: { left: M, right: M },
-      head: head ? [head.map(t)] : undefined,
-      body: body.map((r) => r.map(t)),
-      theme: "plain",
-      styles: { font: "helvetica", fontSize: size, cellPadding: { top: 5, bottom: 5, left: 4, right: 4 }, textColor: PDF_COLOR.ink as any, lineColor: PDF_COLOR.line as any, lineWidth: { bottom: 0.6 } as any },
-      headStyles: { fontSize: size - 3, textColor: PDF_COLOR.muted as any, fontStyle: "normal" },
-      columnStyles: Object.fromEntries((opts.widths ?? []).map((w, i) => [i, { cellWidth: w, fontStyle: opts.bold?.includes(i) ? "bold" : "normal" }])),
-      rowPageBreak: "avoid",
+    doc.setTextColor(...ink);
+  }
+
+  function newPage() {
+    doc.addPage(format);
+    font(8, true);
+    const label = doc.splitTextToSize(pdfText(`${athlete} · ${meet}`), inner - 100)[0];
+    doc.text(label, MARGIN, MARGIN);
+    font(8, false, color.body);
+    doc.text(pdfText(status), width - MARGIN, MARGIN, { align: "right" });
+    y = MARGIN + 13;
+  }
+
+  function heading(title: string) {
+    doc.setFillColor(...color.ink);
+    doc.rect(MARGIN, y, inner, 18, "F");
+    font(11, true, [255, 255, 255]);
+    doc.text(pdfText(title), MARGIN + 6, y + 12.5);
+    y += 18;
+  }
+
+  function checkbox(name: string, checked: boolean, x: number, top: number) {
+    doc.setDrawColor(...color.muted);
+    doc.setLineWidth(0.55);
+    doc.setFillColor(255, 255, 255);
+    doc.rect(x, top, 9, 9, "FD");
+    fields.push({ page: doc.getNumberOfPages() - 1, name, x: x + 0.6, y: height - top - 8.4, width: 7.8, height: 7.8, checked });
+
+  }
+
+  function table(title: string, columns: Column[], groups: (string | Cell)[][][], size = 10) {
+    if (!groups.length) return;
+    const leading = size * 1.17;
+    const normalize = (row: (string | Cell)[]) => row.map((cell, i) => {
+      const value = typeof cell === "string" ? { text: cell } : cell;
+      font(size, value.bold);
+      const lines: string[] = doc.splitTextToSize(pdfText(value.text), columns[i].width - 12);
+      return { ...value, lines };
     });
-    y = (doc as any).lastAutoTable.finalY + 10;
+    const measure = (row: ReturnType<typeof normalize>) =>
+      Math.max(1, ...row.map((cell) => cell.lines.length)) * leading + 4;
+    const blocks = groups.map((rows) => {
+      const cells = rows.map(normalize);
+      return { cells, height: cells.reduce((sum, row) => sum + measure(row), 0) };
+    });
+    const labels = columns.some((c) => !!c.title);
+    const topHeight = labels ? 34 : 18;
+    const room = bottom - MARGIN - 13 - topHeight;
+    const renderHeader = (label: string) => {
+      heading(label);
+      if (!labels) return;
+      doc.setFillColor(...color.surfaceStrong);
+      doc.rect(MARGIN, y, inner, 16, "F");
+      let x = MARGIN;
+      font(9, true, color.body);
+      for (const col of columns) {
+        doc.text(pdfText(col.title), col.align === "right" ? x + col.width - 6 : col.align === "center" ? x + col.width / 2 : x + 6, y + 11, { align: col.align ?? "left" });
+        x += col.width;
+      }
+      y += 16;
+    };
+    const total = blocks.reduce((sum, block) => sum + block.height, 0);
+    const first = blocks[0];
+    if (y + topHeight + (total <= room ? total : first.height <= room ? first.height : measure(first.cells[0])) > bottom) newPage();
+    renderHeader(title);
+    let index = 0;
+    for (const block of blocks) {
+      if (block.height <= room && y + block.height > bottom) {
+        newPage();
+        renderHeader(`${title} (continued)`);
+      }
+      for (const row of block.cells) {
+        const h = measure(row);
+        if (y + h > bottom) {
+          newPage();
+          renderHeader(`${title} (continued)`);
+        }
+        let x = MARGIN;
+        for (const [i, cell] of row.entries()) {
+          const col = columns[i];
+          const fill = cell.fill ?? (index % 2 ? color.surface : null);
+          if (fill) {
+            doc.setFillColor(...fill);
+            doc.rect(x, y, col.width, h, "F");
+          }
+          if (cell.check) checkbox(cell.check.name, cell.check.checked, x + (col.width - 9) / 2, y + (h - 9) / 2);
+          font(size, cell.bold, cell.ink);
+          doc.text(cell.lines, col.align === "right" ? x + col.width - 6 : col.align === "center" ? x + col.width / 2 : x + 6, y + size + 1, { align: col.align ?? "left", lineHeightFactor: 1.17 });
+          x += col.width;
+        }
+        y += h;
+        index++;
+      }
+    }
+    y += 9;
+  }
+
+  const weights = (title: string, colWidth: number): Column => ({ title, width: colWidth, align: "right" });
+  const boxed = (name: string, checked = false): Cell => ({ text: "", check: { name, checked }, fill: [255, 255, 255] });
+  const line = (text: string, size: number, bold = false, ink = color.ink) => {
+    font(size, bold, ink);
+    const rows: string[] = doc.splitTextToSize(pdfText(text), inner);
+    doc.text(rows, MARGIN, y + size, { lineHeightFactor: 1.22 });
+    y += rows.length * size * 1.22 + 2;
   };
-
-  // ── version, approval, last updated (one line) ──
-  if (x.outdatedBy) {
-    doc.setFillColor(...PDF_COLOR.badSoft);
-    doc.rect(0, 0, W, 26, "F");
-    font(11, "bold", PDF_COLOR.bad);
-    doc.text(t(`Outdated: version ${x.outdatedBy} is the current plan`), M, 17);
-    y = 36;
+  const entries = [...timeline.entries];
+  if (input.sessionStart && !entries.some((entry) => entry.key === "event_start")) {
+    const [hours, minutes] = input.sessionStart.split(":").map(Number);
+    if (Number.isFinite(hours) && Number.isFinite(minutes)) {
+      entries.push({ key: "session", label: "Session start", group: "event", kind: "event", date, at: hours * 60 + minutes, from: null, to: null, status: input.sessionConfirmed ? "confirmed" : "estimated" });
+    }
   }
-  font(10, "bold", PDF_COLOR.brand);
-  doc.text("MEET-DAY GAMEPLAN", M, y + 8);
-  y += 14;
-  font(18, "bold");
-  const title = doc.splitTextToSize(t(`${x.athlete} · ${x.meet}`), W - M * 2) as string[];
-  doc.text(title, M, y + 16);
-  y += title.length * 22 + 2;
-  line(`${day(x.date)}${x.location ? ` · ${x.location}` : ""} · times in ${x.zone}`, 11.5, PDF_COLOR.muted);
-  const ver =
-    x.status === "approved"
-      ? `Version ${x.version} · approved ${day(x.approvedAt)}${x.updatedAt ? ` · updated ${day(x.updatedAt)}` : ""}`
-      : x.status === "draft"
-        ? `Version ${x.version} · draft, not approved yet`
-        : "Cleo's draft · not approved yet";
-  line(ver, 11.5, x.status === "approved" ? PDF_COLOR.good : PDF_COLOR.warn);
-  y += 4;
+  const byKey = new Map(entries.map((entry) => [entry.key, entry]));
+  const session = byKey.get("session") ?? byKey.get("event_start");
+  const step = input.incrementKg ?? 2.5;
 
-  // ── key timings ──
-  const KEY = ["wake", "depart", "arrive", "weigh_in", "post_weigh_in_meal", "squat_warmup", "squat_1", "bench_warmup", "bench_1", "deadlift_warmup", "deadlift_1", "finish"];
-  const timed = x.timeline.entries.filter((e) => KEY.includes(e.key));
-  if (timed.length) {
-    heading("Key timings");
-    table(
-      null,
-      timed.map((e) => [
-        e.at != null ? (e.from != null && e.to != null && e.to - e.from >= 5 ? `${clock(e.from)}-${clock(e.to).replace(/ (AM|PM)$/, "")}` : clock(e.at)) : (e.relative ?? "TBC"),
-        e.label + (e.kind === "attempt" && e.kg != null ? ` · ${e.kg} kg (${toLb(e.kg)} lb)` : ""),
-        e.status === "confirmed" ? "" : e.status === "recommended" ? "plan" : "est.",
-      ]),
-      { widths: [104, W - M * 2 - 104 - 40, 40], bold: [0] },
-    );
-  }
+  line(athlete, 17, true);
+  line(`${meet} · ${pdfDate(date, { year: "always" })}`, 12, true);
+  line([input.location, input.zone, input.weightClass ? `${String(input.weightClass).replace(/\s*kg$/i, "")} kg` : null, input.category, input.session, input.flight ? `Flight ${input.flight}` : null].filter(Boolean).join(" · "), 10);
+  line(`Arrival ${timing(byKey.get("arrive"), date)}   |   Weigh-in ${timing(byKey.get("weigh_in"), date)}   |   Session ${timing(session, date)}`, 10);
+  line(`Squat rack ${rackText(plan.equipment.racks.squat) || "To confirm"}   |   Bench rack ${rackText(plan.equipment.racks.bench) || "To confirm"}`, 10);
+  if (input.outdatedBy) line(`Version ${input.outdatedBy} is the current approved plan`, 9, true);
+  y += 5;
 
-  // ── attempts ──
-  heading("Attempts", 120);
-  const attempt = (v: number | null | undefined) => v == null ? "-" : `${v} kg\n${toLb(v)} lb`;
-  table(
-    ["Lift", "Opener", "2nd", "3rd"],
-    LIFTS.map((l) => {
-      const a = x.plan.attempts[l];
-      return [WORD[l], attempt(a?.opener), attempt(a?.second), attempt(a?.third)];
-    }),
-    { widths: [68, 94, 94, W - M * 2 - 256], size: 12, bold: [1] },
+  const optionColumns: Column[] = [{ title: "Lift", width: inner - 346 }, { title: "Attempt", width: 76 }, weights("Conservative", 90), weights("Preferred", 90), weights("Aggressive", 90)];
+  table("Attempt strategy  ·  All weights in kg", optionColumns, LIFTS.map((lift) => attemptOptions(plan.attempts[lift], step).map((option, index) => [
+    index === 0 ? { text: WORD[lift], bold: true } : "",
+    ATTEMPT[index],
+    weight(option.conservative),
+    { text: weight(option.preferred), bold: true, ink: option.preferred == null ? color.muted : color.bad, fill: color.surfaceStrong },
+    weight(option.aggressive),
+  ])), 11);
+  const totals = projectedTotals(plan, step);
+  const projected = (["conservative", "preferred", "aggressive"] as const)
+    .flatMap(option => totals[option] == null ? [] : [`${option} ${totals[option]}`]);
+  line(
+    [totals.opening == null ? "Opening total pending" : `Opening total ${totals.opening}`,
+      projected.length ? `Projected if made: ${projected.join(" · ")}` : "Projections need a complete sequence"].join("   |   "),
+    10, true, totals.preferred != null ? color.bad : color.body,
   );
+  if (LIFTS.some((lift) => plan.attempts[lift]?.second != null || plan.attempts[lift]?.third != null)) {
+    line("After a make, choose a legal increase. After a miss, consider repeating the weight.", 9, false, color.body);
+  }
+  y += 5;
 
-  y += 2;
+  const timelineItems = entries.filter((entry) =>
+    ["depart", "arrive", "weigh_in", "session", "event_start", "post_weigh_in_meal", "equipment_check", "rack_heights", "submit_openers", "finish"].includes(entry.key)
+    || /_(warmup|1)$/.test(entry.key) && (entry.kind === "warmup" || entry.kind === "attempt"))
+    .sort((a, b) => a.date.localeCompare(b.date) || (a.at ?? Infinity) - (b.at ?? Infinity));
+  const timelineColumns: Column[] = [{ title: "Done", width: 32, align: "center" }, { title: "Venue time", width: 126 }, { title: "Action", width: inner - 230 }, { title: "Timing", width: 72 }];
+  table("Competition timeline", timelineColumns, timelineItems.map((entry) => [[
+    ["attempt", "finish", "event"].includes(entry.kind) ? "" : boxed(`timeline_${entry.key}`),
+    timing(entry, date), entry.label, TIMING[entry.status],
+  ]]));
 
-  // ── warm-ups, one table per lift, each kept together ──
-  for (const l of LIFTS) {
-    const rows = x.plan.warmups[l]?.rows ?? [];
-    if (!rows.length) continue;
-    const opener = x.plan.attempts[l]?.opener ?? null;
-    const startAt = x.timeline.entries.find((e) => e.key === `${l}_warmup`)?.at ?? null;
-    const need = (rows.length + 2) * 26 + 40;
-    ensure(need);
-    heading(`${WORD[l]} warm-ups${startAt != null ? ` · from ~${clock(startAt)}` : ""}`, need);
-    table(
-      ["kg", "lb", "Reps", "Before opener"],
-      [
-        ...rows.map((r) => [`${r.kg}`, `${toLb(r.kg)}`, `x${r.reps}`, r.minutesBefore != null ? `${r.minutesBefore} min` : ""]),
-        ...(opener != null ? [[`${opener}`, `${toLb(opener)}`, "Opener", ""]] : []),
-      ],
-      { widths: [70, 70, 70, W - M * 2 - 210], size: 14, bold: [0] },
-    );
+  function addNotes() {
+    if (y + 55 > bottom) newPage();
+    heading("Adjustments and notes");
+    doc.setDrawColor(...color.lineStrong);
+    doc.setLineWidth(0.55);
+    doc.rect(MARGIN, y + 4, inner, 33);
+    fields.push({ page: doc.getNumberOfPages() - 1, name: "adjustments_and_notes", x: MARGIN + 3, y: height - y - 34, width: inner - 6, height: 28 });
+    y += 46;
+  }
+  if (y + 55 <= bottom) addNotes();
+  const warmupRowCount = LIFTS.reduce((count, lift) => count + (plan.warmups[lift]?.rows.length ?? 0), 0);
+  if (warmupRowCount >= 8 && y > height * 0.55) newPage();
+
+  for (const lift of LIFTS) {
+    const warmups = plan.warmups[lift]?.rows ?? [];
+    const opener = plan.attempts[lift]?.opener;
+    if (!warmups.length && opener == null) continue;
+    const openerAt = byKey.get(`${lift}_1`);
+    const warmupColumns: Column[] = [
+      { title: "Done", width: 32, align: "center" }, { title: "Venue time", width: 126 },
+      weights("kg", 56), weights("Reps", 48), weights("Before opener", 84), { title: "Cue", width: inner - 346 },
+    ];
+    const rows: (string | Cell)[][] = warmups.map((row, index) => {
+      const minutes = row.minutesBefore;
+      const clockTime = openerAt?.at != null && minutes != null
+        ? timing({ ...openerAt, at: openerAt.at - minutes, from: null, to: null }, date) : "–";
+      return [boxed(`warmup_${lift}_${index + 1}`), clockTime === "–" ? clockTime : `~${clockTime}`, String(row.kg), String(row.reps), minutes == null ? "–" : `${minutes} min`, row.note ?? ""];
+    });
+    if (opener != null) {
+      rows.push(["", timing(openerAt && { ...openerAt, from: null, to: null }, date), { text: String(opener), ink: color.bad, bold: true }, "1", "0 min", { text: "Platform opener", ink: color.bad, bold: true }]);
+    }
+    const cues = plan.cues[lift] ?? [];
+    table(`${WORD[lift]} warm-ups`, warmupColumns, [rows], 10.5);
+    if (cues.length) table(`${WORD[lift]} cues`, [{ title: "", width: inner }], cues.map((cue) => [[cue]]));
   }
 
-  // ── racks and equipment ──
-  heading("Racks and equipment", 90);
-  table(
-    null,
-    [
-      ["Squat", rackText(x.plan.equipment.racks.squat) || "Not set"],
-      ["Bench", rackText(x.plan.equipment.racks.bench) || "Not set"],
-      ...(x.plan.equipment.gear.length ? [["Gear", x.plan.equipment.gear.join(", ")]] : []),
-    ],
-    { widths: [70, W - M * 2 - 70], bold: [0] },
-  );
-
-  // ── cues and their coach's notes (uploaded athlete information) ──
-  const cueRows = (["squat", "bench", "deadlift"] as const)
-    .filter((l) => x.plan.cues?.[l]?.length)
-    .map((l) => [l[0].toUpperCase() + l.slice(1), x.plan.cues![l]!.join(" · ")]);
-  if (cueRows.length || x.plan.instructions?.length) {
-    heading("Cues and their coach's notes", 80);
-    if (cueRows.length) table(null, cueRows, { widths: [70, W - M * 2 - 70], size: 13, bold: [0] });
-    for (const s of x.plan.instructions ?? []) line(s, 12);
+  const timelineChecklist = new Set(["weigh_in", "schedule", "md_weighed_in", "md_ate"]);
+  for (const owner of ["athlete", "coach"] as const) {
+    const rows = input.checklist.filter((item) => item.priority === "critical" && item.state !== "na" && (item.owner === owner || item.owner === "both" && owner === "coach") && !timelineChecklist.has(item.key));
+    table(owner === "athlete" ? "Athlete checklist" : "Coach checklist", [
+      { title: "Done", width: 32, align: "center" }, { title: "When", width: 112 }, { title: "Requirement", width: inner - 144 },
+    ], rows.map((row) => [[boxed(`checklist_${row.key}`, row.state === "done"), STAGE[row.stage], row.label]]));
   }
 
-  // ── final checklist ──
-  const last = x.checklist.filter((i) => (i.stage === "day_before" || i.stage === "meet_day" || i.stage === "travel") && i.state !== "na");
-  if (last.length) {
-    heading("Final checklist", 80);
-    table(
-      null,
-      last.map((i) => [i.state === "done" ? "[x]" : "[  ]", i.label + (i.priority === "critical" ? " *" : "")]),
-      { widths: [34, W - M * 2 - 34], size: 12.5 },
-    );
-    line("* must-have", 10, PDF_COLOR.muted);
-  }
+  const instructions = [
+    ...plan.instructions,
+    ...(plan.equipment.gear.length ? [`Equipment — ${plan.equipment.gear.join(", ")}`] : []),
+    ...plan.day.afterWeighIn.map((text) => `After weigh-in — ${text}`),
+    ...plan.day.during.map((text) => `Between lifts — ${text}`),
+    ...(plan.day.caffeine ? [`Caffeine — ${plan.day.caffeine}`] : []),
+    ...plan.day.notes,
+    ...plan.contacts.map((contact) => [contact.role, contact.name, contact.phone, contact.responsibility].filter(Boolean).join(" · ")),
+  ];
+  table("Coaching instructions and contacts", [{ title: "", width: inner }], instructions.map((text) => [[text]]));
 
-  // ── food, fluids, contacts ──
-  heading("The day", 80);
-  for (const s of [...x.plan.day.afterWeighIn, ...x.plan.day.during]) line(s, 12.5);
-  if (x.plan.day.caffeine) line(`Caffeine: ${x.plan.day.caffeine}`, 12.5);
-  for (const s of x.plan.day.notes) line(s, 12, PDF_COLOR.muted);
-  line("Never water or sodium tricks, saunas or a crash cut.", 10.5, PDF_COLOR.muted);
-  if (x.plan.contacts.length) {
-    heading("Contacts", 80);
-    table(
-      null,
-      x.plan.contacts.map((c) => [`${c.name}\n${c.role}`, [c.phone, c.responsibility].filter(Boolean).join("\n")]),
-      { widths: [130, W - M * 2 - 130], size: 12, bold: [0] },
-    );
-  }
+  if (!fields.some(field => field.name === "adjustments_and_notes")) addNotes();
 
-  // ── footer ──
+
   const pages = doc.getNumberOfPages();
-  for (let i = 1; i <= pages; i++) {
-    doc.setPage(i);
-    font(9, "normal", PDF_COLOR.faint);
-    doc.text(t(`JF Effect · ${x.athlete} · ${x.meet}`), M, H - 14);
-    doc.text(`${i} / ${pages}`, W - M, H - 14, { align: "right" });
+  for (let page = 1; page <= pages; page++) {
+    doc.setPage(page);
+    font(8, false, color.body);
+    doc.text(pdfText(`JF Effect  ·  ${status}  ·  Generated ${generated.slice(0, 16).replace("T", " ")} UTC`), MARGIN, height - 19);
+    doc.text(`${page} / ${pages}`, width - MARGIN, height - 19, { align: "right" });
   }
-  const name = pdfFileName({ person: x.athlete, document: "meet gameplan", detail: x.version ? `v${x.version}` : "draft" });
-  return new File([doc.output("blob")], name, { type: "application/pdf" });
+
+  const fileName = gameplanFileName(input);
+  const pdf = await PDFDocument.load(doc.output("arraybuffer"));
+  const form = pdf.getForm();
+  const textFont = await pdf.embedFont(StandardFonts.Helvetica);
+  for (const { page, name, checked, x, y, width, height } of fields) {
+    const dimensions = { x, y, width, height, borderWidth: 0 };
+    if (checked !== undefined) {
+      const field = form.createCheckBox(name);
+      field.addToPage(pdf.getPage(page), dimensions);
+      if (checked) field.check();
+    } else {
+      const field = form.createTextField(name);
+      field.enableMultiline();
+      field.setMaxLength(450);
+      field.addToPage(pdf.getPage(page), { ...dimensions, font: textFont });
+      field.setFontSize(10);
+    }
+  }
+  const bytes = await pdf.save({ useObjectStreams: false });
+  return new File([new Uint8Array(bytes)], fileName, { type: "application/pdf" });
 }

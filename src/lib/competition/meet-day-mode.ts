@@ -29,7 +29,7 @@ export type MeetDayView = {
   nextInMinutes: number | null;
   lift: Lift | null;
   attempts: Array<{ attempt: number; kg: number | null; result: "good" | "no_lift" | "pending" | "planned" }>;
-  nextWarmup: { kg: number; reps: number; at: number | null; index: number; of: number } | null;
+  nextWarmup: { key: string; kg: number; reps: number; at: number | null; index: number; of: number } | null;
   rack: string | null;
   /** schedule changes the day's progression made, newest first */
   changes: string[];
@@ -44,6 +44,7 @@ export function meetDayView(input: {
   plan: GameplanDoc | null;
   now: { date: string; minutes: number };
   logged?: LoggedAttempt[];
+  completedWarmups?: string[];
 }): MeetDayView {
   const { now } = input;
   const timed = input.timeline.entries.filter((e) => e.at != null);
@@ -99,8 +100,15 @@ export function meetDayView(input: {
     const sets = timed.filter((e) => e.kind === "warmup_set" && liftOf(e) === wuLift);
     const idx = sets.findIndex((e) => key(e) >= nowKey);
     const rows = plan?.warmups[wuLift]?.rows ?? [];
-    const i = idx >= 0 ? idx : sets.length ? -1 : 0;
-    if (i >= 0 && rows[i]) nextWarmup = { kg: rows[i].kg, reps: rows[i].reps, at: sets[i]?.at ?? null, index: i + 1, of: rows.length };
+    const completed = new Set(input.completedWarmups ?? []);
+    const startFrom = idx >= 0 ? idx : sets.length ? -1 : 0;
+    const lastCompleted = rows.reduce((last, _, index) => completed.has(`${wuLift}_wu_${index + 1}`) ? index : last, -1);
+    const i = lastCompleted >= 0 ? lastCompleted + 1 : startFrom;
+    if (i >= 0 && rows[i]) nextWarmup = {
+      key: `${wuLift}_wu_${i + 1}`, kg: rows[i].kg, reps: rows[i].reps,
+      at: sets.find(set => set.key === `${wuLift}_wu_${i + 1}`)?.at ?? null,
+      index: i + 1, of: rows.length,
+    };
   }
   const rackLift = lift ?? wuLift;
   const rack = rackLift && rackLift !== "deadlift" ? rackText(plan?.equipment.racks[rackLift]) || null : null;

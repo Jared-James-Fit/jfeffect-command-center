@@ -1,3 +1,4 @@
+import { isCompetitionForm } from "@/lib/competition/final-meet-prep";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -102,7 +103,7 @@ export function FormPickerSheet({
   const categories = useMemo(() => libraryCategories(forms), [forms]);
   const selected = forms.find((f) => f.id === selectedId) ?? (createdLift?.id===selectedId?createdLift:null);
   const isMeet = selected?.form_type === MEET_CHECKLIST_FORM_TYPE;
-  const prepForm = selected?.settings?.lift_request === true || selected?.settings?.competition_cue_profile === true;
+  const prepForm = isCompetitionForm(selected?.settings);
   const {data:competitions=[],isLoading:loadingCompetitions}=usePrepCompetitions(single,open&&prepForm);
   useEffect(()=>{setCompetitionId("");},[selectedId,single,open]);
   const { data: meets = [] } = useUpcomingMeets(single, open && isMeet);

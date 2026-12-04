@@ -1,3 +1,4 @@
+import { isCompetitionForm } from "@/lib/competition/final-meet-prep";
 import { CompetitionPlanSummary } from "@/components/forms/competition-plan-summary";
 import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -1402,7 +1403,7 @@ export function FormRequestChatCard({
       const keepsUpdating = !!form?.allow_updates;
       const sub=keepsUpdating ? updatingCardSubmission(subs) : requestCardSubmission(subs, sentAt);
       const liftRequest=form?.settings?.lift_request===true;
-      const prepForm=liftRequest||form?.settings?.competition_cue_profile===true;
+      const prepForm = isCompetitionForm(form?.settings);
       let liftProgress:{done:number;total:number;expandable:boolean}|null=null;
       if(liftRequest){
         const {data:questions}=await db.from("nf_questions").select("id,validation,question_type,required,help_text,conditional_logic").eq("form_id",formId).is("archived_at",null);
