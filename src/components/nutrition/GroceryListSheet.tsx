@@ -196,8 +196,8 @@ export function GroceryListSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="bottom" className="h-[92vh] overflow-y-auto p-0">
-        <SheetHeader className="space-y-1 border-b border-border px-4 pb-3 pt-16 text-left">
+      <SheetContent side="bottom" safeTopClose className="h-[92vh] overflow-y-auto p-0">
+        <SheetHeader className="space-y-1 border-b border-border px-4 pb-3 pt-4 text-left">
           <SheetTitle className="text-lg font-bold">
             🛒 {span === 2 ? "2 weeks" : "1 week"} of groceries
           </SheetTitle>

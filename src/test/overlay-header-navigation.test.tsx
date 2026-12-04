@@ -24,6 +24,18 @@ describe("overlay header navigation", () => {
     expect(markup).toMatch(/<section><div[^>]*margin-block-start:40px[^>]*>.*aria-label="Close".*Log activity/);
   });
 
+  it("can stack Close directly above a custom header using the shared inset", () => {
+    const markup = renderToStaticMarkup(withOverlayNavigation(
+      <OverlayHeader navigationAbove className="px-3 pt-1"><h2>Client name</h2></OverlayHeader>,
+      OverlayHeader,
+      close,
+      "59px",
+    ));
+
+    expect(markup).toMatch(/margin-block-start:59px[^>]*><div class="self-start">.*aria-label="Close".*<\/div><h2>Client name/);
+    expect(markup).not.toContain("grid-cols");
+  });
+
   it("keeps explicit one-step Back in place of the default Close", () => {
     const markup = renderToStaticMarkup(withOverlayNavigation(
       <OverlayHeader navigation={<HeaderAction label="Back to logging" />}>

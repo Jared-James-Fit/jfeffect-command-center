@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { invalidateProgramEditQueries } from "@/lib/schedule-invalidate";
@@ -131,15 +131,15 @@ export function EditWithAiSheet({ open, onOpenChange, target, title, onApplied, 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-xl" data-edit-with-ai>
-        <div className="border-b border-border px-4 pb-3 pt-[calc(env(safe-area-inset-top)+0.75rem)]">
-          <div className="flex min-h-10 items-center pl-24">
+        <div className="shrink-0 border-b border-border px-4 pb-3">
+          <SheetHeader className="pt-3">
             <div className="min-w-0">
               <SheetTitle className="flex items-center gap-2 text-base">
                 Adjust program
               </SheetTitle>
               <SheetDescription className="truncate text-xs">{target.kind === "template" ? `Template · ${title}` : title}</SheetDescription>
             </div>
-          </div>
+          </SheetHeader>
           <div className="mt-3 grid grid-cols-3 gap-1 rounded-lg border border-border p-1" role="tablist" aria-label="Adjust program">
             {(["chat", "rules", "history"] as Tab[]).map((t) => (
               <button

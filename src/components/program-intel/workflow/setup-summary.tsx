@@ -6,7 +6,7 @@
 import { CalendarDays, ChevronDown, Clock, Pencil, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { EQUIPMENT_LABEL } from "@/lib/program-intel/equipment";
 import type { GeneratorIntel } from "@/lib/program-intel/intelligence";
@@ -107,13 +107,15 @@ export function SetupSheet({ open, onOpenChange, children }: { open: boolean; on
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="right" className="flex w-full flex-col gap-0 overflow-y-auto p-0 sm:max-w-xl" data-setup-sheet>
-        <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-border bg-background px-4 pb-3 pt-[calc(env(safe-area-inset-top)+0.75rem)]">
-          <div className="min-w-0 flex-1 pl-24 sm:pl-0">
-            <SheetTitle className="text-base">Program setup</SheetTitle>
-            <SheetDescription className="text-xs">Every value says where it came from. What you change is a requirement.</SheetDescription>
+        <SheetHeader navigationInset="0px" className="sticky top-0 z-10 border-b border-border bg-background px-4 pb-3 pt-[calc(env(safe-area-inset-top)+0.75rem)]">
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="min-w-0 flex-1">
+              <SheetTitle className="text-base">Program setup</SheetTitle>
+              <SheetDescription className="text-xs">Every value says where it came from. What you change is a requirement.</SheetDescription>
+            </div>
+            <Button size="sm" className="h-9" onClick={() => onOpenChange(false)}>Done</Button>
           </div>
-          <Button size="sm" className="h-9" onClick={() => onOpenChange(false)}>Done</Button>
-        </div>
+        </SheetHeader>
         <div className="space-y-3 p-3 pb-[calc(env(safe-area-inset-bottom)+1.5rem)]">{children}</div>
       </SheetContent>
     </Sheet>

@@ -139,7 +139,7 @@ function TeamDocumentSheet({
         className="flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-xl"
         data-team-document-sheet
       >
-        <SheetHeader className="shrink-0 border-b border-border pb-3 pr-5 pt-[calc(env(safe-area-inset-top,0px)+1rem)]">
+        <SheetHeader className="shrink-0 border-b border-border pb-3 px-4 pt-4">
           <SheetTitle className="text-lg font-semibold leading-tight">
             {q.data?.title ?? title}
           </SheetTitle>

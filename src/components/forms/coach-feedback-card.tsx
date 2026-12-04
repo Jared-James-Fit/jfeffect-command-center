@@ -86,7 +86,7 @@ export function CoachFeedbackCard({ clientId }: { clientId?: string | null }) {
       </Card>
 
       <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent side="bottom" className="max-h-[88vh] overflow-y-auto rounded-t-2xl p-4 pt-16 md:p-6 md:pt-16">
+        <SheetContent side="bottom" safeTopClose className="max-h-[88vh] overflow-y-auto rounded-t-2xl p-4 md:p-6">
           <SheetHeader className="mb-3 text-left">
             <SheetTitle className="text-base font-semibold">
               Coach Feedback
