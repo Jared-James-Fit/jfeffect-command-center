@@ -345,7 +345,7 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
       </div>
     );
   }
-  if (q.error || !data || !rules)
+  if (!data || !rules)
     return (
       <div className="fixed inset-0 z-50 bg-background p-4">
         <ErrorState error={q.error} what="the meet day" onRetry={() => void q.refetch()} />

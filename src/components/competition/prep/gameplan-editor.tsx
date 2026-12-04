@@ -294,7 +294,10 @@ export function GameplanEditor({
         {coach && onAutosave ? <p role="status" className="mr-auto self-center text-xs text-muted-foreground">
           {autosaveState === "saving" ? "Saving draft…" : autosaveState === "failed" ? "Changes on this device. Retry Save draft." : currentDraft !== lastSaved.current ? "Unsaved draft" : autosaveState === "saved" ? "Draft saved" : ""}
         </p> : null}
-        <Button variant="ghost" disabled={autosaveState === "saving" || saving} onClick={onCancel}>
+        <Button variant="ghost" disabled={autosaveState === "saving" || saving} onClick={() => {
+          if (coach && onAutosave && currentDraft !== lastSaved.current) onSave(clean(p), "draft");
+          else onCancel();
+        }}>
           {coach && onAutosave ? "Close" : "Cancel"}
         </Button>
         {coach ? (

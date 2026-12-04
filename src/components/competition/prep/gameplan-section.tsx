@@ -269,6 +269,16 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
             <SheetTitle>Cleo refresh</SheetTitle>
             <SheetDescription>Choose changes to save as a new draft. The approved version remains available.</SheetDescription>
           </SheetHeader>
+            {prep.finalPrep?.responses?.length ? (
+              <details className="my-2 rounded-md border border-border p-2 text-sm">
+                <summary className="cursor-pointer font-medium">Athlete’s final preparation answers</summary>
+                <dl className="mt-2 space-y-2">
+                  {prep.finalPrep.responses.map(({ field, text }) => (
+                    <div key={field}><dt className="capitalize text-muted-foreground">{field}</dt><dd className="whitespace-pre-wrap">{text}</dd></div>
+                  ))}
+                </dl>
+              </details>
+            ) : null}
           {choices.length ? (
             <div className="mt-4 space-y-3">
               {choices.map(choice => (

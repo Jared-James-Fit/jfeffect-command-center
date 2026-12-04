@@ -300,7 +300,7 @@ export async function loadPrep(
     today,
     tz,
     approvedPdfId: (approvedPdf?.id ?? null) as string | null,
-    finalPrep: finalPrep && { status: finalPrep.status, submissionId: finalPrep.submissionId },
+    finalPrep: finalPrep && { status: finalPrep.status, submissionId: finalPrep.submissionId, responses: finalPrep.responses },
     competition: { ...comp, rules },
     client: {
       id: client?.id,
@@ -678,7 +678,7 @@ export async function saveInfo(
   actor: { userId: string; who: "athlete" | "coach" },
   input: { step?: StepKey | null; info?: AthleteInfo; event?: EventPatch | null; officialTimes?: boolean | null; finish?: boolean },
 ) {
-  const { data: storedMeet, error } = await sb.from("competitions").select(COMP_COLS).eq("id", competitionId).maybeSingle();
+  const { data: comp, error } = await sb.from("competitions").select(COMP_COLS).eq("id", competitionId).maybeSingle();
   if (error) throw new Error(error.message);
   if (!comp) throw new Error("Competition not found");
   const prev = readAthleteInfo(comp.athlete_info);
