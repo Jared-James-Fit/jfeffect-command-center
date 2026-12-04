@@ -2211,9 +2211,11 @@ function WorkoutDay({
 
     const displayUnit: "kg" | "lb" =
       ((client as any)?.preferred_weight_unit === "kg" ? "kg" : "lb");
+    const isMember = adapter?.kind === "member";
+    const finishNotes = isMember ? null : completionHydrated ? notes || null : completion?.client_notes ?? null;
     const computed = computeWorkoutSummary(rows as any[], results as any[], {
       displayUnit,
-      hasNote: false,
+      hasNote: !!finishNotes,
     });
     // The lifting: the day's cardio may come later that day and never counts as a missed log.
     const requiredRows: RequiredRowSpec[] = requiredRowsFromExerciseRows(rows as any[]);
@@ -2238,7 +2240,6 @@ function WorkoutDay({
       ?? completion?.actual_duration_min
       ?? null;
 
-    const isMember = adapter?.kind === "member";
     const memberEnrollmentId = isMember ? (adapter?.ref as any)?.enrollmentId : null;
     const [memberWeekIndex, memberDayIndex] = String(dayId).split(":").map(Number);
     const completionData = {
@@ -2247,7 +2248,7 @@ function WorkoutDay({
       completionMethod,
       completionSource: "workout_view",
       sessionRating: null,
-      notes: isMember ? null : completion?.client_notes ?? null,
+      notes: finishNotes,
       actualDurationMin: resolvedDurationMin,
       sessionElapsedSeconds: sessionSeconds,
       sessionWeightTotal: computed.totalLifted > 0 ? computed.totalLifted : null,
@@ -2350,8 +2351,6 @@ function WorkoutDay({
     // workout to edit logs can never overwrite the stored duration.
     clearWorkoutSession(clockScope);
     clearRestTimer(clockScope);
-    setNotes("");
-    setActualMin("");
     void qc.invalidateQueries({ queryKey: ["athlete-rankings-monthly-view"], refetchType: "none" });
     showSavedRecap();
     void Promise.all([

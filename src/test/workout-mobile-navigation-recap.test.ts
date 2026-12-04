@@ -30,6 +30,14 @@ describe("workout mobile navigation and recap UX", () => {
     expect(story).toContain('onClick={last ? closeNow : () => { exit(); onDetails(); }}');
   });
 
+  it("keeps the latest workout notes in the completion payload and avoids a clearing autosave", () => {
+    expect(dayView).toContain("completionHydrated ? notes || null : completion?.client_notes ?? null");
+    expect(dayView).toContain("notes: finishNotes");
+    const persist = dayView.slice(dayView.indexOf("async function persistFinishedWorkout"), dayView.indexOf("// Where the workout is"));
+    expect(persist).not.toContain('setNotes("")');
+    expect(persist).not.toContain('setActualMin("")');
+  });
+
   it("keeps completed detail state completed even when logging metadata is partial", () => {
     // One finished-workout card (status, review, View score) at the top of the log.
     const finished = readFileSync("src/components/workout/shared/completed-workout-actions.tsx", "utf8");
