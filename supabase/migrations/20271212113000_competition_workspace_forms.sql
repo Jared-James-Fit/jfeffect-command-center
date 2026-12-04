@@ -35,11 +35,31 @@ WITH matching AS (
     AND a.settings->>'competition_id' IS NULL
     AND coalesce(a.settings->'prep_competitions', '{}') = '{}'
   GROUP BY a.id, a.client_id, a.form_id HAVING count(*) = 1
+), deliveries AS (
+  -- Legacy requests can lack a meet ID. Keep the original only when one
+  -- outbound card for this form matches the assignment's send time.
+  SELECT m.id, m.competition_id, a.last_sent_at,
+    CASE WHEN count(msg.id) = 1 THEN (array_agg(msg.id))[1] END AS message_id,
+    CASE WHEN count(msg.id) = 1 THEN min(msg.created_at) END AS message_sent_at
+  FROM matching m
+  JOIN public.nf_assignments a ON a.id = m.id
+  LEFT JOIN public.messages msg ON msg.client_id = m.client_id
+    AND msg.sender_role = 'admin' AND NOT msg.is_internal_note
+    AND msg.created_at BETWEEN a.last_sent_at - interval '5 seconds' AND a.last_sent_at + interval '5 seconds'
+    AND EXISTS (
+      SELECT 1 FROM jsonb_array_elements(
+        CASE WHEN jsonb_typeof(msg.attachments) = 'array' THEN msg.attachments ELSE '[]'::jsonb END
+      ) attachment
+      WHERE attachment->>'kind' = 'form_request' AND attachment->>'form_id' = m.form_id::text
+        AND (attachment->>'competition_id' IS NULL OR attachment->>'competition_id' = m.competition_id::text)
+    )
+  GROUP BY m.id, m.competition_id, a.last_sent_at
 )
 UPDATE public.nf_assignments a
-SET settings = a.settings || jsonb_build_object('competition_id', m.competition_id,
-  'prep_competitions', jsonb_build_object(m.competition_id::text, a.settings->'meet'))
-FROM matching m WHERE a.id = m.id;
+SET settings = a.settings || jsonb_build_object('competition_id', d.competition_id,
+  'prep_competitions', jsonb_build_object(d.competition_id::text, a.settings->'meet' ||
+    jsonb_strip_nulls(jsonb_build_object('message_id', d.message_id, 'sent_at', coalesce(d.message_sent_at, d.last_sent_at)))))
+FROM deliveries d WHERE a.id = d.id;
 
 WITH candidates AS (
   SELECT s.id, a.settings->>'competition_id' AS competition_id,

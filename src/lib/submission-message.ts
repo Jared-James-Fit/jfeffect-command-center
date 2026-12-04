@@ -5,7 +5,8 @@
  *
  * - A weekly check-in: the client's submission bubble (`checkin_submission`
  *   carrying its id), else the request the coach's card went out as.
- * - A native form: the request card it answers, i.e. the newest `form_request`
+ * - A competition form: use the original request recorded on its assignment.
+ * - Other native forms: the request card it answers, i.e. the newest `form_request`
  *   for that form sent at or before it was submitted (requestCardSubmission's
  *   rule from the other side: a card shows the answer sent after it), else the
  *   first one after (a form sent before the chat card existed).
@@ -14,6 +15,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { REQUEST_CLOCK_SLACK_MS } from "@/lib/form-request-state";
+import { competitionFormContext } from "@/lib/competition/attempt-confirmation";
 
 const db = supabase as any;
 
@@ -51,6 +53,12 @@ export async function findSubmissionMessage(ref: SubmissionRef): Promise<string 
     if (hit) return hit;
     const { data: row } = await db.from("messenger_checkins").select("request_message_id").eq("id", ref.id).maybeSingle();
     return (row?.request_message_id as string | null) ?? null;
+  }
+  if (ref.competitionId) {
+    const { data: assignment } = await db.from("nf_assignments").select("settings")
+      .eq("client_id", ref.clientId).eq("form_id", ref.formId).maybeSingle();
+    const original = competitionFormContext(assignment?.settings, ref.competitionId)?.message_id;
+    if (original) return original;
   }
   const scope = ref.competitionId ? { competition_id: ref.competitionId } : {};
   const { data } = await db

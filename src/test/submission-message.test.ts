@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { execSync } from "node:child_process";
-import { chatSearch, pickRequestMessage } from "@/lib/submission-message";
+import { chatSearch, findSubmissionMessage, pickRequestMessage } from "@/lib/submission-message";
+
+const { from } = vi.hoisted(() => ({ from: vi.fn() }));
+vi.mock("@/integrations/supabase/client", () => ({ supabase: { from } }));
 
 const req = (id: string, created_at: string) => ({ id, created_at });
 
@@ -25,6 +28,19 @@ describe("which chat message a submitted form sits on", () => {
   it("opens the chat on the message, or the chat alone", () => {
     expect(chatSearch("c1", "m1")).toEqual({ client: "c1", msg: "m1" });
     expect(chatSearch("c1", null)).toEqual({ client: "c1" });
+  });
+
+  it("uses the selected competition's recorded request for a historical form", async () => {
+    from.mockReset();
+    const eq = vi.fn().mockReturnThis();
+    from.mockReturnValue({ select: vi.fn().mockReturnThis(), eq,
+      maybeSingle: vi.fn().mockResolvedValue({ data: { settings: { prep_competitions: {
+        other: { message_id: "other-message" }, selected: { message_id: "original-message" },
+      } } } }) });
+    await expect(findSubmissionMessage({ source: "native", id: "response", clientId: "athlete", formId: "checklist",
+      competitionId: "selected", submittedAt: null })).resolves.toBe("original-message");
+    expect(from.mock.calls).toEqual([["nf_assignments"]]);
+    expect(eq.mock.calls).toEqual([["client_id", "athlete"], ["form_id", "checklist"]]);
   });
 
   it("finds a check-in by its submission bubble, as jsonb (never a Postgres array literal)", () => {
