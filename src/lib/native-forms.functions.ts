@@ -335,9 +335,13 @@ async function assertUnusedNativeForms(
   const { formConnections } = await import("@/lib/form-connections");
   const { CALLS_MEETINGS_RELEASED } = await import("@/lib/coaching-sessions/release");
   const ids = forms.map(form => form.id);
-  if (forms.some(form => formConnections(form).protect || form.recurrence !== "none" ||
-    form.auto_assign_new_clients || form.popup_enabled || form.visibility === "all_active_clients"))
-    throw new Error("A selected form belongs to a workflow or has automatic delivery.");
+  const hasAutomaticDelivery = forms.some(form => {
+    const settings = form.settings;
+    if (settings && (typeof settings !== "object" || Array.isArray(settings))) return true;
+    return formConnections({ ...form, settings }).protect || form.recurrence !== "none" ||
+      form.auto_assign_new_clients || form.popup_enabled || form.visibility === "all_active_clients";
+  });
+  if (hasAutomaticDelivery) throw new Error("A selected form belongs to a workflow or has automatic delivery.");
   const db = supabaseAdmin as any;
   const submissions = db.from("nf_submissions").select("id").in("form_id", ids);
   const checks = [
