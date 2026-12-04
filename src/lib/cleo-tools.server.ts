@@ -253,7 +253,7 @@ export function cleoReadTools(ctx: ToolCtx) {
         if (ctx.transferClients) {
           const key = table.t === "clients" ? "id" : table.c.some(([column]) => column === "client_id") ? "client_id" : null;
           const id = ctx.scopeClientId ?? req.filters?.find((f) => f.column === key && f.op === "eq")?.value;
-          if (key && id && (await ctx.transferClients([id])).has(id)) q = q.eq(key, id);
+          if (key && typeof id === "string" && (await ctx.transferClients([id])).has(id)) q = q.eq(key, id);
           else if (!["exercises", "booking_cards", "coaching_packages", "pl_templates"].includes(table.t)) {
             return "Open the relevant record in the app or use the client-specific reader.";
           }
