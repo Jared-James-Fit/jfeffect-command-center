@@ -111,7 +111,7 @@ function Panel({ bare, className, children }: { bare?: boolean; className?: stri
 function AppSoundsCard({ bare = false }: { bare?: boolean }) {
   const [on, setOn] = useState(true);
   const [volume, setVolume] = useState(80);
-  const [rotateTracks, setRotateTracks] = useState(false);
+  const [rotateTracks, setRotateTracks] = useState(true);
   const [haptics, setHaptics] = useState(true);
   const [route, setRoute] = useState<HapticRoute>("none");
   useEffect(() => {
