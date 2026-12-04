@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
-import { ClipboardCheck, MessageSquare, Plus, ShoppingCart } from "lucide-react";
+import { ClipboardCheck, CreditCard, MessageSquare, Plus, ShoppingCart } from "lucide-react";
+import { ClientNameLink } from "./client-name-link";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -23,12 +24,13 @@ export function AccountMessageMenuItem({ clientId, userId }: { clientId?: string
 }
 
 export function ClientMoreMenu({
-  r, trigger, onAssignProgram, showMessage = true, extraItems,
+  r, trigger, onAssignProgram, showMessage = true, showBilling = false, extraItems,
 }: {
   r: DirectoryRow;
   trigger: ReactNode;
   onAssignProgram: () => void;
   showMessage?: boolean;
+  showBilling?: boolean;
   extraItems?: ReactNode;
 }) {
   const qc = useQueryClient();
@@ -51,6 +53,9 @@ export function ClientMoreMenu({
         <DropdownMenuContent align="end" className="w-64">
           <DropdownMenuLabel className="truncate text-xs">{r.full_name}</DropdownMenuLabel>
           {showMessage && <AccountMessageMenuItem clientId={r.id} />}
+          {showBilling && <DropdownMenuItem asChild data-menu-manage-plan>
+            <ClientNameLink clientId={r.id} tab="billing"><CreditCard className="h-4 w-4" /> Manage plan &amp; billing</ClientNameLink>
+          </DropdownMenuItem>}
           {r.f_needs_review && (
             <DropdownMenuItem onSelect={() => void markReviewed()}>
               <ClipboardCheck className="h-4 w-4" /> Mark check-in reviewed

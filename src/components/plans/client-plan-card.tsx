@@ -42,7 +42,7 @@ export function ClientPlanCard({ clientId }: { clientId: string }) {
   const undoFn = useServerFn(adminUndoClientPlanChange);
   const endFn = useServerFn(adminEndCoaching);
   const withdrawFn = useServerFn(adminWithdrawOffer);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   const [ending, setEnding] = useState(false);
   const key = ["client-plan", clientId] as const;
   const q = useQuery({ queryKey: key, queryFn: () => getFn({ data: { clientId } }), staleTime: 30_000 });
@@ -95,7 +95,7 @@ export function ClientPlanCard({ clientId }: { clientId: string }) {
       <button type="button" className="flex min-h-14 w-full items-center gap-3 px-4 text-left" onClick={() => setOpen((x) => !x)} aria-expanded={open}>
         <Layers className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
         <span className="min-w-0 flex-1">
-          <span className="block text-[15px] font-semibold">Plan</span>
+          <span className="block text-[15px] font-semibold">Current plan</span>
           <span className="block truncate text-[13px] text-muted-foreground">
             {q.isLoading ? "Loading…" : q.isError ? "Couldn't load" : summary}
           </span>
@@ -144,6 +144,7 @@ export function ClientPlanCard({ clientId }: { clientId: string }) {
             </>
           ) : (
             <>
+              {v && v.canChange && v.current.family !== "free" && <p className="text-[13px] text-muted-foreground">This plan needs its existing billing or access controls. Automated scheduling requires an eligible recurring Stripe subscription.</p>}
               {v && v.canChange && <AdminPlanActions clientId={clientId} view={v} onChanged={refresh} />}
               {v && <PlanManager view={v} api={api} who="admin" onChanged={refresh} />}
             </>
