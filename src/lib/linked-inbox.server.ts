@@ -17,8 +17,11 @@ export async function linkedStaffFor(context: { supabase: any; userId: string })
 /** A coaching chat the staff login may answer: a real client, not the personal login's own chat. */
 export async function assertWorkChat(db: any, clientId: string) {
   const { data, error } = await db.from("clients").select("id, user_id, archived").eq("id", clientId).maybeSingle();
-  if (error || !data || data.user_id === OWNER_PERSONAL || data.user_id === OWNER_STAFF) throw new Error("Not allowed");
-  const { data: del } = await db.from("account_deletions").select("id").eq("client_id", clientId).eq("status", "pending").limit(1);
+  if (error || !data || data.archived || data.user_id === OWNER_PERSONAL || data.user_id === OWNER_STAFF) throw new Error("Not allowed");
+  let deletion = db.from("account_deletions").select("id").eq("status", "pending");
+  deletion = data.user_id ? deletion.or(`client_id.eq.${clientId},user_id.eq.${data.user_id}`) : deletion.eq("client_id", clientId);
+  const { data: del, error: deletionError } = await deletion.limit(1);
+  if (deletionError) throw new Error("Could not verify chat access");
   if (del?.length) throw new Error("This account is pending deletion");
   return data;
 }
