@@ -55,6 +55,20 @@ async function reachAssessment(context: any, id: string) {
   return { sb, ...ids };
 }
 
+async function reachInboxAssessment(context: any, id: string, linkedWork?: boolean) {
+  if (!linkedWork) return reachAssessment(context, id);
+  const { linkedCoachingWork } = await import("@/lib/coaching-work-access.server");
+  const { assertWorkChat } = await import("@/lib/linked-inbox.server");
+  const { db: sb } = await linkedCoachingWork(context);
+  const ids = await clientOfAssessment(sb, id);
+  await assertWorkChat(sb, ids.clientId);
+  const { data, error } = await sb.from("competitions")
+    .select("id").eq("id", ids.competitionId).eq("client_id", ids.clientId).eq("status", "upcoming")
+    .or("internal_test.eq.false,name.not.ilike.Validation rehearsal:*").maybeSingle();
+  if (error || !data) throw new Error("Competition unavailable in Work");
+  return { sb, ...ids };
+}
+
 const uuid = z.string().uuid();
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const hhmm = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
@@ -133,9 +147,15 @@ export const getPlanEventsFn = createServerFn({ method: "POST" })
 /** Every competition that needs the coach, read with the caller's own login (RLS: their clients). */
 export const getCompetitionOverviewFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
+  .inputValidator((d: unknown) => z.object({ linkedWork: z.boolean().optional() }).optional().parse(d))
+  .handler(async ({ context, data }) => {
     const { loadOverview } = await import("./workspace.server");
-    return loadOverview((context as any).supabase, null);
+    if (data?.linkedWork) {
+      const { linkedCoachingWork } = await import("@/lib/coaching-work-access.server");
+      const { db, ownerId } = await linkedCoachingWork(context);
+      return loadOverview(db, [context.userId, ownerId]);
+    }
+    return loadOverview(context.supabase);
   });
 
 export const getCompetitionRosterFn = createServerFn({ method: "POST" })
@@ -396,10 +416,10 @@ export const runMilestoneNowFn = createServerFn({ method: "POST" })
 export const getAssessmentFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) =>
-    z.object({ assessmentId: uuid, markOpened: z.boolean().default(true) }).parse(d),
+    z.object({ assessmentId: uuid, markOpened: z.boolean().default(true), linkedWork: z.boolean().optional() }).parse(d),
   )
   .handler(async ({ data, context }) => {
-    const { sb } = await reachAssessment(context, data.assessmentId);
+    const { sb } = await reachInboxAssessment(context, data.assessmentId, data.linkedWork);
     const { markOpened } = await import("./release.server");
     const row = data.markOpened
       ? await markOpened(sb, data.assessmentId, context.userId)
@@ -419,13 +439,14 @@ export const assessmentActionFn = createServerFn({ method: "POST" })
     z
       .object({
         assessmentId: uuid,
+        linkedWork: z.boolean().optional(),
         action: z.enum(["review", "request_changes", "approve", "release", "approve_release"]),
         note: z.string().trim().max(4000).nullable().optional(),
       })
       .parse(d),
   )
   .handler(async ({ data, context }) => {
-    const { sb } = await reachAssessment(context, data.assessmentId);
+    const { sb } = await reachInboxAssessment(context, data.assessmentId, data.linkedWork);
     const r = await import("./release.server");
     if (data.action === "review") await r.markReviewed(sb, data.assessmentId, context.userId);
     else if (data.action === "request_changes")
@@ -470,6 +491,7 @@ export const editAthleteVersionFn = createServerFn({ method: "POST" })
     z
       .object({
         assessmentId: uuid,
+        linkedWork: z.boolean().optional(),
         title: z.string().trim().min(1).max(120).optional(),
         summary: z.string().trim().max(2000).optional(),
         focus: z.array(z.string().trim().max(300)).max(6).optional(),
@@ -479,9 +501,9 @@ export const editAthleteVersionFn = createServerFn({ method: "POST" })
       .parse(d),
   )
   .handler(async ({ data, context }) => {
-    const { sb } = await reachAssessment(context, data.assessmentId);
+    const { sb } = await reachInboxAssessment(context, data.assessmentId, data.linkedWork);
     const { editAthleteVersion } = await import("./release.server");
-    const { assessmentId, ...patch } = data;
+    const { assessmentId, linkedWork: _linkedWork, ...patch } = data;
     await editAthleteVersion(sb, assessmentId, context.userId, patch);
     return { ok: true };
   });

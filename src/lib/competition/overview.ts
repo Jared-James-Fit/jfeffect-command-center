@@ -17,7 +17,9 @@ export type OverviewCompetition = {
   meet_end_date?: string | null;
   status: string;
   live?: any;
-  watch?: any[];
+  watch?: { key?: string; severity: string; text: string }[];
+  live_at?: string | null;
+  created_at?: string | null;
 };
 export type OverviewAssessment = {
   id: string;
@@ -35,9 +37,13 @@ export type OverviewAssessment = {
   released_at: string | null;
   athlete_acknowledged_at: string | null;
   superseded_at: string | null;
+  watch?: OverviewCompetition["watch"];
 };
 
 export type OverviewItem = {
+  id: string;
+  at: string | null;
+  action: string;
   kind: "review" | "approve" | "unacknowledged" | "intervene" | "call" | "meet_day";
   competitionId: string;
   clientId: string;
@@ -69,9 +75,24 @@ export function competitionOverview(input: {
   const upcoming = input.competitions.filter(
     (c) => c.status === "upcoming" && daysBetween(input.today, c.meet_date) >= -1,
   );
+  const byCompetition = new Map<string, OverviewAssessment[]>();
+  for (const assessment of input.assessments) {
+    if (assessment.superseded_at || assessment.status === "superseded") continue;
+    const group = byCompetition.get(assessment.competition_id) ?? [];
+    group.push(assessment);
+    byCompetition.set(assessment.competition_id, group);
+  }
   for (const c of upcoming) {
     const days = daysBetween(input.today, c.meet_date);
-    const mine = input.assessments.filter((a) => a.competition_id === c.id && !a.superseded_at);
+    const mine = (byCompetition.get(c.id) ?? []).filter((a) => a.client_id === c.client_id);
+    const current = new Map<string, OverviewAssessment>();
+    for (const a of mine) {
+      const prev = current.get(a.kind);
+      if (!prev || a.version > prev.version || (a.version === prev.version && a.created_at > prev.created_at)) current.set(a.kind, a);
+    }
+    const latestPlan = mine.filter((a) => a.status === "released" && ["confirm", "game_plan"].includes(a.kind))
+      .sort((a, b) => (b.released_at ?? b.created_at).localeCompare(a.released_at ?? a.created_at) ||
+        Number(b.kind === "confirm") - Number(a.kind === "confirm"))[0];
     const base = {
       competitionId: c.id,
       clientId: c.client_id,
@@ -79,13 +100,21 @@ export function competitionOverview(input: {
       meet: c.name,
       daysOut: days,
     };
-    for (const a of mine) {
+    const assessmentConcerns = new Set<string>();
+    for (const a of current.values()) {
       const title =
         MILESTONE_BY_KIND[a.kind as keyof typeof MILESTONE_BY_KIND]?.title ?? "Assessment";
-      if (["ready", "reviewed", "changes_requested"].includes(a.status) && a.needs_approval) {
+      const approval = ["ready", "reviewed"].includes(a.status) && a.needs_approval;
+      if (a.urgency === "urgent" && (approval || a.status === "ready")) {
+        for (const w of a.watch ?? []) {
+          if (w.severity === "serious") assessmentConcerns.add(w.key ?? w.text);
+        }
+      }
+      if (approval) {
         items.push({
           ...base,
           kind: "approve",
+          id: a.id, at: a.created_at, action: "Review and approve",
           assessmentId: a.id,
           title: `${title} needs your approval`,
           detail: a.coach_message ?? a.headline,
@@ -96,37 +125,37 @@ export function competitionOverview(input: {
         items.push({
           ...base,
           kind: "review",
+          id: a.id, at: a.created_at, action: "Review assessment",
           assessmentId: a.id,
           title: `${title} is ready`,
           detail: a.coach_message ?? a.headline,
           urgent: a.urgency === "urgent",
           unread: !a.coach_opened_at,
         });
-      } else if (
-        a.status === "released" &&
-        (a.kind === "game_plan" || a.kind === "confirm") &&
-        !a.athlete_acknowledged_at &&
-        days <= 10
-      ) {
-        items.push({
-          ...base,
-          kind: "unacknowledged",
-          assessmentId: a.id,
-          title: "Game plan not acknowledged yet",
-          detail: null,
-          urgent: days <= 3,
-          unread: false,
-        });
       }
     }
-    const serious = (c.watch ?? []).filter((w: any) => w?.severity === "serious");
-    if (serious.length && !mine.some((a) => a.urgency === "urgent" && a.status !== "released")) {
+    if (latestPlan && !latestPlan.athlete_acknowledged_at && days <= 10) {
+      items.push({
+        ...base,
+        kind: "unacknowledged",
+        id: latestPlan.id, at: latestPlan.released_at ?? latestPlan.created_at, action: "Follow up with athlete",
+        assessmentId: latestPlan.id,
+        title: "Game plan not acknowledged yet",
+        detail: null,
+        urgent: days <= 3,
+        unread: !latestPlan.coach_opened_at,
+      });
+    }
+    const serious = new Map((c.watch ?? []).filter((w) => w?.severity === "serious" && w.text).map((w) => [w.key ?? w.text, w]));
+    for (const [key, concern] of serious) {
+      if (assessmentConcerns.has(key)) continue;
       items.push({
         ...base,
         kind: "intervene",
+        id: `${c.id}:${key}`, at: c.live_at ?? c.created_at ?? null, action: "Review competition concern",
         assessmentId: null,
-        title: serious[0].text,
-        detail: serious.length > 1 ? `and ${serious.length - 1} more` : null,
+        title: concern.text,
+        detail: null,
         urgent: true,
         unread: false,
       });
@@ -135,6 +164,7 @@ export function competitionOverview(input: {
       items.push({
         ...base,
         kind: "call",
+        id: `${c.id}:call`, at: c.live_at ?? null, action: "Consider a strategy call",
         assessmentId: null,
         title: `Strategy call worth it (${c.live.call.minutes} min)`,
         detail: c.live.call.reasons?.[0] ?? null,
@@ -145,6 +175,7 @@ export function competitionOverview(input: {
       items.push({
         ...base,
         kind: "meet_day",
+        id: `${c.id}:meet-day`, at: c.created_at ?? null, action: "Open command centre",
         assessmentId: null,
         title:
           days <= 0
@@ -158,9 +189,10 @@ export function competitionOverview(input: {
   items.sort(
     (a, b) =>
       Number(b.urgent) - Number(a.urgent) ||
+      Number(a.daysOut > 3) - Number(b.daysOut > 3) ||
       RANK[a.kind] - RANK[b.kind] ||
-      Number(b.unread) - Number(a.unread) ||
-      a.daysOut - b.daysOut,
+      a.daysOut - b.daysOut ||
+      Number(b.unread) - Number(a.unread),
   );
   const byPhase = upcoming
     .map((c) => ({
@@ -170,11 +202,12 @@ export function competitionOverview(input: {
     }))
     .sort((a, b) => a.daysOut - b.daysOut)
     .map((c) => ({ ...c, phaseLabel: PHASE_LABEL[c.phase] }));
-  const needsYou = items.filter((i) => i.kind !== "meet_day" && i.kind !== "call");
+  const actions = items.filter((i) => i.kind !== "meet_day" && i.kind !== "call");
   return {
     items,
     byPhase,
-    needsYou: needsYou.length,
+    actions,
+    needsYou: actions.length,
     unread: items.filter((i) => i.unread).length,
   };
 }

@@ -57,6 +57,9 @@ export const UPDATE_REASON_WORDS: Record<string, string> = {
 /** Kinds that answer something only the coach can judge by looking at it: drafted for him, never sent by themselves. */
 export const NEEDS_EYES: readonly AutomationCategory[] = ["video_reply", "progress_reply"];
 export const needsEyes = (c: AutomationCategory) => NEEDS_EYES.includes(c);
+export function canDismissRecovery(item: { category: AutomationCategory; risk: Risk | null }) {
+  return item.risk === "routine" && !needsEyes(item.category);
+}
 
 /**
  * What a draft about a video or progress photos may never say: how anything

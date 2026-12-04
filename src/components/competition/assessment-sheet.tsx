@@ -1,3 +1,4 @@
+import { useAuth } from "@/lib/auth";
 import { displayWeightClass } from "@/lib/competition/rules";
 /**
  * One assessment, opened from the Competition tab or a push: the internal
@@ -87,6 +88,8 @@ export function AssessmentSheet({
   onClose,
   newerReleased = false,
   readOnly = false,
+  linkedWork = false,
+  onFollowUp,
 }: {
   assessmentId: string | null;
   clientId: string;
@@ -97,7 +100,10 @@ export function AssessmentSheet({
   onClose: () => void;
   newerReleased?: boolean;
   readOnly?: boolean;
+  linkedWork?: boolean;
+  onFollowUp?: () => void;
 }) {
+  const { user } = useAuth();
   const read = useServerFn(getAssessmentFn);
   const act = useServerFn(assessmentActionFn);
   const edit = useServerFn(editAthleteVersionFn);
@@ -110,11 +116,14 @@ export function AssessmentSheet({
     message: string;
   }>(null);
   const q = useQuery({
-    queryKey: ["competition-assessment", assessmentId],
-    queryFn: () => read({ data: { assessmentId: assessmentId!, markOpened: !readOnly } }),
+    queryKey: ["competition-assessment", assessmentId, user?.id, linkedWork],
+    queryFn: () => read({ data: { assessmentId: assessmentId!, markOpened: !readOnly, linkedWork } }),
     enabled: !!assessmentId,
     staleTime: 15_000,
   });
+  useEffect(() => {
+    if (q.data?.coach_opened_at && !readOnly) void qc.invalidateQueries({ queryKey: ["competition-overview"] });
+  }, [q.data?.coach_opened_at, qc, readOnly]);
   // the request just sent, shown at once until the poll has it
   const [justSent, setJustSent] = useState<LiveRewrite | null>(null);
   useEffect(() => {
@@ -132,7 +141,7 @@ export function AssessmentSheet({
     mutationFn: (x: {
       action: "review" | "request_changes" | "approve" | "release" | "approve_release";
       note?: string | null;
-    }) => act({ data: { assessmentId: assessmentId!, action: x.action, note: x.note ?? null } }),
+    }) => act({ data: { assessmentId: assessmentId!, action: x.action, note: x.note ?? null, linkedWork } }),
     onSuccess: (_r, x) => {
       refresh();
       if (x.action === "request_changes") {
@@ -174,7 +183,7 @@ export function AssessmentSheet({
   });
   const save = useMutation({
     mutationFn: (x: { title: string; summary: string; message: string }) =>
-      edit({ data: { assessmentId: assessmentId!, ...x } }),
+      edit({ data: { assessmentId: assessmentId!, linkedWork, ...x } }),
     onSuccess: () => {
       refresh();
       setEditing(null);
@@ -311,7 +320,7 @@ export function AssessmentSheet({
                     <ForecastTable forecast={plan.forecast} showBasis />
                   </section>
                 ) : null}
-                <StrategyCalls
+                {!linkedWork && <StrategyCalls
                   assessmentId={a.id}
                   clientId={clientId}
                   review={n?.engine_review ?? []}
@@ -319,7 +328,7 @@ export function AssessmentSheet({
                   declined={strategy?.declined ?? []}
                   evidence={strategy?.evidence ?? []}
                   locked={a.status === "released" || a.status === "superseded"}
-                />
+                />}
                 {n?.recommendations?.length ? (
                   <section>
                     <h4 className="text-[14px] font-semibold">Recommendations</h4>
@@ -525,6 +534,7 @@ export function AssessmentSheet({
               className="sticky -bottom-6 -mx-6 flex flex-wrap items-center gap-2 border-t border-border bg-background px-6 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] dark:bg-card"
               data-assessment-actions
             >
+              {onFollowUp && <Button size="sm" onClick={onFollowUp}>Message athlete</Button>}
               {actions.includes("release") ? (
                 <Button
                   size="sm"

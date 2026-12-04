@@ -254,7 +254,7 @@ describe("competition review clarity", () => {
     expect(sheet).toContain("Issues to review");
     const fn = readFileSync("src/lib/competition/competition.functions.ts", "utf8");
     const get = fn.slice(fn.indexOf("export const getAssessmentFn"), fn.indexOf("export const assessmentActionFn"));
-    expect(get).toContain("reachAssessment");
+    expect(get).toContain("reachInboxAssessment");
     expect(get).toContain('.eq("id", row.competition_id)');
   });
 });

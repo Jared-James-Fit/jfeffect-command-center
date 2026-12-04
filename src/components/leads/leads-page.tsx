@@ -13,7 +13,7 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 import { PageHeader } from "@/components/app-shell";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-import { leadLine, leadNeeds, leadStage } from "@/lib/coaching-leads";
+import { leadLine, leadStage } from "@/lib/coaching-leads";
 import { DraftLeadCard, LeadCard } from "@/components/leads/lead-card";
 import { useLeads } from "@/components/leads/use-leads";
 import { MemberApplicationsPanel } from "@/components/applications/member-applications";
@@ -63,11 +63,10 @@ export function LeadsPage({ focusId, appId, tab }: { focusId?: string; appId?: s
 }
 
 function CoachingLeads({ focusId }: { focusId?: string }) {
-  const { leads, drafts, bookingUrl, isLoading, enabled } = useLeads();
+  const { leads, waiting, drafts, bookingUrl, isLoading, enabled } = useLeads();
   const [openEarlier, setOpenEarlier] = useState<string | null>(null);
-  const now = Date.now();
-  const waiting = leads.filter((l) => leadNeeds(l.app, now));
-  const earlier = leads.filter((l) => !leadNeeds(l.app, now));
+  const waitingIds = new Set(waiting.map(({ app }) => app.id));
+  const earlier = leads.filter(({ app }) => !waitingIds.has(app.id));
 
   // Open the lead a link points at, wherever it sits.
   useEffect(() => {

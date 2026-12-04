@@ -1829,7 +1829,7 @@ function MeasurementDialog({ ctx, open, onOpenChange }: { ctx: ProgressContext; 
 
 // ============== Submission detail (gallery + review) ==============
 
-function SubmissionDetailDialog({ ctx, submissionId, onClose }: { ctx: ProgressContext; submissionId: string; onClose: () => void }) {
+export function SubmissionDetailDialog({ ctx, submissionId, onClose }: { ctx: ProgressContext; submissionId: string; onClose: () => void }) {
   const qc = useQueryClient();
   const { data: sub } = useQuery({ queryKey: ["progress-sub", submissionId], queryFn: () => getSubmission(submissionId), staleTime: 60_000 });
   const { data: media = [] } = useQuery({ queryKey: ["progress-media", submissionId], queryFn: () => listMediaForSubmission(submissionId), staleTime: 60 * 60 * 1000 });
@@ -1896,6 +1896,7 @@ function SubmissionDetailDialog({ ctx, submissionId, onClose }: { ctx: ProgressC
     }
     setBody(""); setInternal(false);
     qc.invalidateQueries({ queryKey: ["progress-reviews", submissionId] });
+    qc.invalidateQueries({ queryKey: ["recovery-queue"] });
     qc.invalidateQueries({ queryKey: ["progress-sub", submissionId] });
     qc.invalidateQueries({ queryKey: ["progress-subs", ctx.userId] });
     qc.invalidateQueries({ queryKey: ["progress-subs-paged", ctx.userId] });

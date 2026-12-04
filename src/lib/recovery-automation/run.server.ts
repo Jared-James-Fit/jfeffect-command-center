@@ -509,20 +509,20 @@ async function trainedSince(admin: any, clientId: string, since: string): Promis
  * check-in replied to or replaced, the missed workout logged or trained past),
  * ask him first when he's written to them himself since (only for one going by itself).
  */
-export async function stillGoes(admin: any, item: Pick<Item, "category" | "client_id" | "source_id" | "context">): Promise<{ cancel?: string; ask?: string }> {
+export async function stillGoes(admin: any, item: Pick<Item, "category" | "client_id" | "source_id" | "context">, { checkManualReply = true } = {}): Promise<{ cancel?: string; ask?: string }> {
   if (item.category === "workout_reply") {
     const fb = must<any>(await admin.from("pl_workout_feedback").select("id, pain, created_at").eq("id", item.source_id).maybeSingle(), "the review");
     if (!fb?.id) return { cancel: "The review is gone" };
     const pain = must<any[]>(await admin.from("pain_reports").select("id").eq("feedback_id", fb.id).limit(1), "pain reports");
     if (fb.pain || pain.length) return { cancel: "Pain was added to the review; it gets its own reply" };
-    if (await coachWroteSince(admin, item.client_id, fb.created_at)) return { ask: "You've written to them yourself since, so this waits for you." };
+    if (checkManualReply && await coachWroteSince(admin, item.client_id, fb.created_at)) return { ask: "You've written to them yourself since, so this waits for you." };
   }
   if (item.category === "checkin_reply") {
     const ci = must<any>(await admin.from("messenger_checkins").select("id, submitted_at, reviewed_at, superseded_at").eq("id", item.source_id).maybeSingle(), "the check-in");
     if (!ci?.id) return { cancel: "The check-in is gone" };
     if (ci.reviewed_at) return { cancel: "You replied to the check-in yourself" };
     if (ci.superseded_at) return { cancel: "A newer check-in replaced it" };
-    if (ci.submitted_at && (await coachWroteSince(admin, item.client_id, ci.submitted_at))) return { ask: "You've written to them yourself since, so this waits for you." };
+    if (checkManualReply && ci.submitted_at && (await coachWroteSince(admin, item.client_id, ci.submitted_at))) return { ask: "You've written to them yourself since, so this waits for you." };
   }
   if (item.category === "missed_session") {
     const w = (item.context?.workout ?? null) as { date: string } | null;
@@ -532,7 +532,7 @@ export async function stillGoes(admin: any, item: Pick<Item, "category" | "clien
     const started = must<any[]>(await admin.from("pl_day_completions").select("id").eq("day_id", item.source_id).limit(1), "the workout");
     if (started.length || (await setsLoggedOn(admin, item.client_id, [item.source_id]))) return { cancel: "They've logged that workout since" };
     if (await trainedSince(admin, item.client_id, since)) return { cancel: "They've trained since" };
-    if (await coachWroteSince(admin, item.client_id, since)) return { ask: "You've written to them yourself since, so this waits for you." };
+    if (checkManualReply && await coachWroteSince(admin, item.client_id, since)) return { ask: "You've written to them yourself since, so this waits for you." };
   }
   if (item.category === "video_reply") {
     const ids = Array.isArray(item.context?.video_ids) ? (item.context.video_ids as string[]) : [];

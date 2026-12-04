@@ -1540,15 +1540,22 @@ export function MessageThread({
     const earliest = olderMessages[0] ?? messages[0];
     void (async () => {
       try {
-        const stamp = await getMessageStamp(focusMessageId);
+        const stamp = linkedWork
+          ? (await readLinked({ data: { clientId, ids: [focusMessageId], limit: 1 } }))[0]
+          : await getMessageStamp(focusMessageId);
         if (focusRef.current?.key !== key) return;
         if (!stamp || stamp.client_id !== clientId) {
           f.done = true;
           toast.message("That message isn't in this chat any more.");
           return;
         }
-        const range = await listMessagesBetween(clientId, stamp.created_at, earliest.created_at, { includeInternal: role === "admin" });
+        const between = linkedWork
+          ? await readLinked({ data: { clientId, from: stamp.created_at, before: earliest.created_at, limit: 400 } })
+          : await listMessagesBetween(clientId, stamp.created_at, earliest.created_at, { includeInternal: role === "admin" });
         if (focusRef.current?.key !== key) return;
+        const range = linkedWork && !between.some((message) => message.id === focusMessageId) && "body" in stamp
+          ? [stamp as Message, ...between]
+          : between;
         if (!range.length) {
           f.done = true;
           toast.message("Couldn't find that message in this chat.");

@@ -31,7 +31,7 @@ export function LinkedWorkRow({ chat, onOpen, selected, pinned, muted }: { chat:
   );
 }
 
-export function LinkedWorkThread({ chat, onBack }: { chat: LinkedWorkChat; onBack: () => void }) {
+export function LinkedWorkThread({ chat, onBack, focusMessageId }: { chat: LinkedWorkChat; onBack: () => void; focusMessageId?: string }) {
   return (
     <div className="flex h-full min-h-0 min-w-0 w-full max-w-full flex-col overflow-hidden">
       <header className="flex min-w-0 shrink-0 items-center gap-2 border-b border-border px-3 py-2">
@@ -40,7 +40,7 @@ export function LinkedWorkThread({ chat, onBack }: { chat: LinkedWorkChat; onBac
         </Button>
         <div className="truncate font-semibold">{chat.name}</div>
       </header>
-      <MessageThread clientId={chat.client_id} role="admin" peerName={chat.name} fullBleed linkedWork />
+      <MessageThread clientId={chat.client_id} role="admin" peerName={chat.name} fullBleed linkedWork focusMessageId={focusMessageId} />
     </div>
   );
 }

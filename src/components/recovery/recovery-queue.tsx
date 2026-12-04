@@ -10,7 +10,7 @@
  * Only for someone whose level includes the approval queue (the owner today;
  * nobody else has automation). The server checks every action again.
  */
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useNavigate, useSearch } from "@tanstack/react-router";
@@ -35,10 +35,14 @@ import {
   type RecoveryQueue,
 } from "@/lib/recovery-automation/queue.functions";
 import { CATEGORIES, MODES, STATUS_WORDS, modeAllowed, riskReasonWords, type AutomationCategory, type AutomationMode } from "@/lib/recovery-automation/rules";
-import { needsEyes, queueOrder } from "@/lib/recovery-automation/categories";
+import { canDismissRecovery, needsEyes, queueOrder } from "@/lib/recovery-automation/categories";
 import { regionOf } from "@/lib/pain/regions";
 import { getAiPausedFn } from "@/lib/ai/ai-usage.functions";
 import { useAuth } from "@/lib/auth";
+import { ActionCount, CoachingActionList, useActionScroll, useActionViews } from "@/components/messages/coaching-action-inbox";
+import { ArrowLeft } from "lucide-react";
+
+const ProgressReview = lazy(() => import("@/components/progress/progress-section").then((module) => ({ default: module.SubmissionDetailDialog })));
 
 export const RECOVERY_QUEUE_KEY = ["recovery-queue"] as const;
 
@@ -52,10 +56,9 @@ const isPain = (c: AutomationCategory) => c === "recovery_reply" || c === "recov
  * needs his judgment or his eyes, routine replies, then any that couldn't be written.
  */
 export function queueBand(i: Pick<RecoveryItem, "status" | "risk" | "category">): number {
-  return i.status === "failed" ? 3 : i.risk === "urgent" ? 0 : i.risk === "review" || needsEyes(i.category) ? 1 : 2;
+  return i.risk === "urgent" ? 0 : i.status === "failed" ? 3 : i.risk === "review" || needsEyes(i.category) ? 1 : 2;
 }
 const band = queueBand;
-const BAND_WORDS = ["Needs you now", "Needs your judgment", "Routine", "Couldn't be written"];
 
 function whenWords(iso: string | null): string {
   if (!iso) return "";
@@ -143,15 +146,21 @@ const PAUSED_WORDS: Record<string, string> = {
 /** Parked while AI is down (the worker's "Waiting for AI: …"), not just due later. */
 const waitingForAi = (i: Pick<RecoveryItem, "status" | "error">) => i.status === "queued" && String(i.error ?? "").startsWith("Waiting for AI");
 
-export function useRecoveryQueue(enabled = true) {
+export function useRecoveryQueue(enabled = true, linkedWork = false) {
+  const { user } = useAuth();
   const get = useServerFn(getRecoveryQueueFn);
-  return useQuery({ queryKey: RECOVERY_QUEUE_KEY, queryFn: () => get(), enabled, staleTime: 30_000, refetchInterval: 60_000, retry: false });
+  return useQuery({ queryKey: [...RECOVERY_QUEUE_KEY, user?.id, linkedWork], queryFn: () => get({ data: { linkedWork } }), enabled: enabled && !!user, staleTime: 30_000, refetchInterval: 60_000, retry: false });
 }
 
 /** The row pinned in Messages (admin), shown while something is waiting or happened in the last two weeks. */
-export function RecoveryInboxRow() {
-  const { data } = useRecoveryQueue();
-  const paused = useAiPaused(!!data?.enabled).data;
+export function RecoveryInboxRow({ linkedWork = false, onChat }: {
+  linkedWork?: boolean;
+  onChat?: (clientId: string, messageId?: string) => void;
+} = {}) {
+  const query = useRecoveryQueue(true, linkedWork);
+  const { data } = query;
+  const paused = useAiPaused(!!data?.enabled && !linkedWork).data;
+  const { viewed, markViewed } = useActionViews("queue", linkedWork);
   const search = useSearch({ strict: false }) as { recovery?: string };
   const [open, setOpen] = useState(false);
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -162,11 +171,11 @@ export function RecoveryInboxRow() {
       setOpen(true);
     }
   }, [search.recovery]);
-  if (!data || !data.enabled) return null;
-  const todo = data.items.filter((i) => TODO.has(i.status)).sort(queueOrder);
+  if (!data?.enabled && !query.isError) return null;
+  const entries = data?.enabled ? data.items : [];
+  const todo = recoveryTodo(entries);
   const urgent = todo.some((i) => i.risk === "urgent");
-  if (!todo.length && !data.items.length && !open) return null;
-  const lead = todo[0] ?? data.items[0];
+  const lead = todo[0] ?? entries[0];
   const preview = lead ? (todo.length ? previewOf(lead) : `${STATUS_WORDS[lead.status] ?? lead.status}: ${lead.first_name}`) : "Nothing waiting";
   return (
     <>
@@ -180,36 +189,60 @@ export function RecoveryInboxRow() {
           </span>
         }
         name="Coaching queue"
-        preview={data.settings.paused ? `Paused · ${preview}` : paused?.paused ? `Drafts paused · ${preview}` : preview}
+        preview={data?.enabled && data.settings.paused ? `Paused · ${preview}` : paused?.paused ? `Drafts paused · ${preview}` : preview}
         at={lead?.updated_at ?? null}
-        unread={todo.length > 0}
-        unreadLabel={`${todo.length} waiting`}
-        after={todo.length > 1 ? <span className="text-[13px] font-semibold text-muted-foreground">{todo.length}</span> : undefined}
+        unread={todo.some((i) => !viewed.has(i.id))}
+        unreadLabel="New coaching queue actions"
+        after={<ActionCount count={todo.length} />}
         onClick={() => {
           setFocusId(null);
           setOpen(true);
+          void query.refetch();
         }}
       />
-      <RecoveryQueueSheet open={open} onOpenChange={setOpen} queue={data} focusId={focusId} />
+      <RecoveryQueueSheet open={open} onOpenChange={setOpen} queue={data} focusId={focusId}
+        linkedWork={linkedWork} onChat={onChat} viewed={viewed}
+        onView={markViewed}
+        retryRead={query.isError ? () => void query.refetch() : undefined}
+      />
     </>
   );
 }
 
 type Tab = "todo" | "coming" | "sent" | "settings";
 
-export function RecoveryQueueSheet({ open, onOpenChange, queue, focusId, initialTab }: { open: boolean; onOpenChange: (v: boolean) => void; queue: RecoveryQueue | undefined; focusId?: string | null; initialTab?: Tab }) {
+function recoveryTodo(items: RecoveryItem[]) {
+  return items.filter((i) => TODO.has(i.status)).sort((a, b) => band(a) - band(b) || queueOrder(a, b));
+}
+
+export function RecoveryQueueSheet({ open, onOpenChange, queue, focusId, initialTab, linkedWork = false, onChat, viewed, onView, retryRead }: {
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  queue: RecoveryQueue | undefined;
+  focusId?: string | null;
+  initialTab?: Tab;
+  linkedWork?: boolean;
+  onChat?: (clientId: string, messageId?: string) => void;
+  viewed?: ReadonlySet<string>;
+  onView?: (id: string) => void;
+  retryRead?: () => void;
+}) {
   const [tab, setTab] = useState<Tab>(initialTab ?? "todo");
+  const [selected, setSelected] = useState<string | null>(null);
   const [painFor, setPainFor] = useState<string | null>(null);
   const navigate = useNavigate();
   useEffect(() => {
     if (!open || !queue?.enabled) return;
     if (initialTab) return setTab(initialTab);
     const f = focusId ? queue.items.find((i) => i.id === focusId) : null;
-    setTab(f ? (TODO.has(f.status) ? "todo" : COMING.has(f.status) ? "coming" : "sent") : "todo");
+    if (!f) return;
+    setTab(TODO.has(f.status) ? "todo" : COMING.has(f.status) ? "coming" : "sent");
+    setSelected(f.id);
+    onView?.(f.id);
   }, [open, focusId, initialTab, queue?.enabled]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const items = useMemo(() => (queue?.enabled ? queue.items : []), [queue]);
-  const todo = useMemo(() => items.filter((i) => TODO.has(i.status)).sort((a, b) => band(a) - band(b) || queueOrder(a, b)), [items]);
+  const todo = useMemo(() => recoveryTodo(items), [items]);
   const coming = useMemo(() => items.filter((i) => COMING.has(i.status)).sort((a, b) => a.due_at.localeCompare(b.due_at)), [items]);
   const done = useMemo(() => items.filter((i) => !TODO.has(i.status) && !COMING.has(i.status)), [items]);
   const tabs: { key: Tab; label: string; count?: number }[] = [
@@ -218,36 +251,44 @@ export function RecoveryQueueSheet({ open, onOpenChange, queue, focusId, initial
     { key: "sent", label: "Sent" },
     { key: "settings", label: "Settings" },
   ];
-  const openProgress = (clientId: string) => {
+  const [progressFor, setProgressFor] = useState<RecoveryItem | null>(null);
+  const { user, accountRole } = useAuth();
+  const openChat = (item: RecoveryItem, focusItem: boolean) => {
+    const { client_id: clientId, source_message_id: sourceMessageId } = item;
+    const messageId = focusItem ? sourceMessageId ?? undefined : undefined;
     onOpenChange(false);
-    void navigate({ to: "/admin/clients/$id", params: { id: clientId }, search: { tab: "metrics" } as any });
+    if (onChat) onChat(clientId, messageId);
+    else void navigate({ to: "/admin/messages", search: { client: clientId, msg: messageId } });
   };
-  const openChat = (clientId: string) => {
-    onOpenChange(false);
-    void navigate({ to: "/admin/messages", search: { client: clientId } as any });
+  const picked = items.find((item) => item.id === selected);
+  const scroll = useActionScroll(open && !selected, tab);
+  const changeOpen = (next: boolean) => {
+    if (!next) setSelected(null);
+    onOpenChange(next);
   };
   const rules = queue?.enabled ? queue.rules : [];
   const list = tab === "todo" ? todo : tab === "coming" ? coming : done;
-  const ai = useAiPaused(open && !!queue?.enabled).data;
+  const ai = useAiPaused(open && !!queue?.enabled && !linkedWork).data;
   const isAdmin = useAuth().accountRole === "admin";
   const parked = coming.filter(waitingForAi).length;
 
   return (
     <>
-      <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetContent side="bottom" swipeToClose hideCloseButton className="z-[70] flex max-h-[92svh] flex-col gap-0 rounded-t-3xl p-0" data-recovery-sheet>
+      <Sheet open={open} onOpenChange={changeOpen}>
+        <SheetContent side="bottom" swipeToClose hideCloseButton className="mx-auto flex h-[min(82svh,42rem)] w-full max-w-xl flex-col gap-0 overflow-hidden rounded-t-3xl p-0" data-recovery-sheet>
           <SheetHeader className="shrink-0 space-y-0.5 border-b border-border/60 px-5 pb-3 pt-5 text-left">
             <div className="flex items-start gap-2">
+              {selected && <Button type="button" variant="ghost" size="icon" onClick={() => setSelected(null)} aria-label="Back to Coaching queue"><ArrowLeft className="h-5 w-5" /></Button>}
               <div className="min-w-0 flex-1 space-y-0.5">
                 <SheetTitle className="text-lg font-semibold">Coaching queue</SheetTitle>
                 <SheetDescription className="text-xs">Replies drafted for you, most important first. Anything that needs your judgment or your eyes always waits for you.</SheetDescription>
               </div>
-              <button type="button" onClick={() => onOpenChange(false)} className="-mr-2 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted" aria-label="Close">
+              <button type="button" onClick={() => changeOpen(false)} className="-mr-2 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted" aria-label="Close">
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <div className="-mx-1 flex gap-1 overflow-x-auto pt-2" role="tablist">
-              {tabs.map((t) => (
+            {!selected && <div className="-mx-1 flex gap-1 overflow-x-auto pt-2" role="tablist">
+              {tabs.filter((t) => !linkedWork || t.key !== "settings").map((t) => (
                 <button
                   key={t.key}
                   type="button"
@@ -260,9 +301,9 @@ export function RecoveryQueueSheet({ open, onOpenChange, queue, focusId, initial
                   {t.count ? <span className="tabular-nums text-muted-foreground">{t.count}</span> : null}
                 </button>
               ))}
-            </div>
+            </div>}
           </SheetHeader>
-          <div className="flex-1 space-y-3 overflow-y-auto px-5 pb-6 pt-4" data-sheet-scroll>
+          <div key={selected ?? "list"} {...(!selected ? scroll : {})} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 pb-6 pt-3" data-sheet-scroll>
             {queue?.enabled && ai?.paused && (
               <div className="flex items-start gap-2 rounded-xl border border-warning/50 bg-warning/5 p-3 text-[13px]" data-recovery-ai-paused>
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
@@ -274,37 +315,47 @@ export function RecoveryQueueSheet({ open, onOpenChange, queue, focusId, initial
               </div>
             )}
             {!queue?.enabled ? (
-              <p className="text-sm text-muted-foreground">Automation isn't part of your plan.</p>
-            ) : tab === "settings" ? (
+              retryRead ? <Button variant="outline" size="sm" onClick={retryRead}>Retry coaching queue</Button> :
+                <p className="text-sm text-muted-foreground">Loading coaching queue…</p>
+            ) : selected ? picked ? (
+              <ItemCard
+                key={picked.id}
+                item={picked}
+                queue={queue}
+                rule={(rules.find((r) => r.client_id === picked.client_id && r.category === picked.category)?.mode as AutomationMode | undefined) ?? null}
+                focused={picked.id === focusId}
+                linkedWork={linkedWork}
+                onOpenChat={(focusItem) => openChat(picked, !!focusItem)}
+                onOpenReport={linkedWork ? undefined : () => setPainFor(picked.client_id)}
+                onOpenProgress={linkedWork || !picked.source_id ? undefined : () => setProgressFor(picked)}
+              />
+            ) : <p className="py-6 text-center text-sm text-muted-foreground">This action has cleared.</p>
+            : tab === "settings" ? (
               <RecoverySettings queue={queue} />
-            ) : list.length === 0 ? (
-              <p className="py-6 text-center text-sm text-muted-foreground">
-                {tab === "todo" ? "Nothing waiting on you." : tab === "coming" ? "Nothing being written or planned." : "Nothing sent in the last two weeks."}
-              </p>
             ) : (
-              list.map((i, n) => (
-                <div key={i.id} className="space-y-3">
-                  {tab === "todo" && (n === 0 || band(list[n - 1]) !== band(i)) && (
-                    <p className={cn("pt-1 text-[12px] font-semibold uppercase tracking-wide", band(i) === 0 ? "text-warning" : "text-muted-foreground")} data-recovery-band={band(i)}>
-                      {BAND_WORDS[band(i)]} · {list.filter((x) => band(x) === band(i)).length}
-                    </p>
-                  )}
-                <ItemCard
-                  item={i}
-                  queue={queue}
-                  rule={(rules.find((r) => r.client_id === i.client_id && r.category === i.category)?.mode as AutomationMode | undefined) ?? null}
-                  focused={i.id === focusId}
-                  onOpenChat={() => openChat(i.client_id)}
-                  onOpenReport={() => setPainFor(i.client_id)}
-                  onOpenProgress={() => openProgress(i.client_id)}
-                />
-                </div>
-              ))
+              <CoachingActionList
+                items={list.map((i) => ({
+                  id: i.id, personId: i.client_id, person: i.client_name, issue: itemTitle(i),
+                  action: i.status === "failed" ? "Retry draft" : TODO.has(i.status) ? "Review draft" : STATUS_WORDS[i.status] ?? i.status,
+                  urgent: TODO.has(i.status) && i.risk === "urgent",
+                  viewed: tab === "todo" && viewed ? viewed.has(i.id) : undefined,
+                  at: tab === "coming" ? i.due_at : i.sent_at ?? i.updated_at,
+                }))}
+                onOpen={(id) => { setSelected(id); onView?.(id); }}
+                empty={tab === "coming" ? "Nothing being written or planned." : tab === "sent" ? "Nothing sent in the last two weeks." : undefined}
+              />
             )}
           </div>
         </SheetContent>
       </Sheet>
       <PainReviewSheet clientId={painFor} onClose={() => setPainFor(null)} />
+      {progressFor?.source_id && user && (
+        <Suspense fallback={null}>
+          <ProgressReview submissionId={progressFor.source_id}
+            ctx={{ userId: user.id, ownerType: "client", clientId: progressFor.client_id, memberId: null, viewerRole: accountRole === "admin" ? "admin" : "coach", canRequestReview: false }}
+            onClose={() => setProgressFor(null)} />
+        </Suspense>
+      )}
     </>
   );
 }
@@ -317,17 +368,20 @@ function ItemCard({
   onOpenChat,
   onOpenReport,
   onOpenProgress,
+  linkedWork,
 }: {
   item: RecoveryItem;
   queue: Extract<RecoveryQueue, { enabled: true }>;
   rule: AutomationMode | null;
   focused: boolean;
-  onOpenChat: () => void;
-  onOpenReport: () => void;
-  onOpenProgress: () => void;
+  onOpenChat: (focusItem?: boolean) => void;
+  onOpenReport?: () => void;
+  onOpenProgress?: () => void;
+  linkedWork: boolean;
 }) {
   const qc = useQueryClient();
-  const isAdmin = useAuth().accountRole === "admin";
+  const { accountRole, user } = useAuth();
+  const isAdmin = accountRole === "admin";
   const approveFn = useServerFn(approveRecoveryItemFn);
   const dismissFn = useServerFn(dismissRecoveryItemFn);
   const retryFn = useServerFn(retryRecoveryItemFn);
@@ -339,20 +393,20 @@ function ItemCard({
   // the next item moves up at once (the server's answer follows): reviewing on a phone is one
   // item after another, never a wait between them
   const settle = (status: string) =>
-    qc.setQueryData(RECOVERY_QUEUE_KEY, (prev: any) =>
+    qc.setQueryData([...RECOVERY_QUEUE_KEY, user?.id, linkedWork], (prev: any) =>
       prev?.enabled ? { ...prev, items: prev.items.map((x: RecoveryItem) => (x.id === item.id ? { ...x, status, sent_at: status === "sent" ? new Date().toISOString() : x.sent_at, decided_by: "you", updated_at: new Date().toISOString() } : x)) } : prev,
     );
   const send = useMutation({
-    mutationFn: () => approveFn({ data: { id: item.id, text: text.trim() } }),
+    mutationFn: () => approveFn({ data: { id: item.id, linkedWork, text: text.trim() } }),
     onSuccess: () => {
       settle("sent");
       toast.success(`Sent to ${item.first_name}`);
       refresh();
     },
-    onError: (e: any) => toast.error(e?.message ?? "Couldn't send it"),
+    onError: (e: any) => { toast.error(e?.message ?? "Couldn't send it"); refresh(); },
   });
   const dismiss = useMutation({
-    mutationFn: () => dismissFn({ data: { id: item.id } }),
+    mutationFn: () => dismissFn({ data: { id: item.id, linkedWork } }),
     onSuccess: () => {
       settle("dismissed");
       refresh();
@@ -360,12 +414,12 @@ function ItemCard({
     onError: (e: any) => toast.error(e?.message ?? "Couldn't dismiss it"),
   });
   const retry = useMutation({
-    mutationFn: () => retryFn({ data: { id: item.id } }),
+    mutationFn: () => retryFn({ data: { id: item.id, linkedWork } }),
     onSuccess: refresh,
     onError: (e: any) => toast.error(e?.message ?? "Couldn't try again"),
   });
   const unsend = useMutation({
-    mutationFn: () => unsendFn({ data: { id: item.id } }),
+    mutationFn: () => unsendFn({ data: { id: item.id, linkedWork } }),
     onSuccess: () => {
       toast.success("Taken back");
       refresh();
@@ -453,24 +507,22 @@ function ItemCard({
             <Button className="h-11 w-full sm:w-auto" onClick={() => send.mutate()} disabled={send.isPending || !text.trim()} data-recovery-send>
               {send.isPending ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Check className="mr-1.5 h-4 w-4" />} Send to {item.first_name}
             </Button>
-            {isPain(item.category) && (
+            {isPain(item.category) && onOpenReport && (
               <Button size="sm" variant="outline" className="h-10" onClick={onOpenReport}>
                 Open report
               </Button>
             )}
             {item.category === "video_reply" && (
-              <Button size="sm" variant="outline" className="h-10" onClick={onOpenChat} data-recovery-watch>
+              <Button size="sm" variant="outline" className="h-10" onClick={() => onOpenChat(true)} data-recovery-watch>
                 Watch the videos
               </Button>
             )}
-            {item.category === "progress_reply" && (
+            {item.category === "progress_reply" && onOpenProgress && (
               <Button size="sm" variant="outline" className="h-10" onClick={onOpenProgress} data-recovery-open-progress>
                 Open check-in
               </Button>
             )}
-            <Button size="sm" variant="ghost" className="h-10" onClick={() => dismiss.mutate()} disabled={dismiss.isPending}>
-              Dismiss
-            </Button>
+            {canDismissRecovery(item) && <Button size="sm" variant="ghost" className="h-10" onClick={() => dismiss.mutate()} disabled={dismiss.isPending}>Dismiss</Button>}
           </div>
         </>
       ) : item.draft && item.status !== "queued" && item.status !== "working" ? (
@@ -483,7 +535,7 @@ function ItemCard({
             {retry.isPending ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <RotateCcw className="mr-1.5 h-4 w-4" />} Try again
           </Button>
         )}
-        {(item.status === "queued" || item.status === "working") && (
+        {(item.status === "queued" || item.status === "working" || item.status === "failed") && canDismissRecovery(item) && (
           <Button size="sm" variant="ghost" onClick={() => dismiss.mutate()} disabled={dismiss.isPending}>
             Don't send this
           </Button>
@@ -493,11 +545,11 @@ function ItemCard({
             <Undo2 className="mr-1.5 h-4 w-4" /> Take it back
           </Button>
         )}
-        <Button size="sm" variant="ghost" onClick={onOpenChat}>
+        <Button size="sm" variant="ghost" onClick={() => onOpenChat()}>
           <MessageCircle className="mr-1.5 h-4 w-4" /> Chat
         </Button>
       </div>
-      <label className="flex items-center justify-between gap-3 border-t border-border/60 pt-2.5 text-[12px] text-muted-foreground">
+      {!linkedWork && <label className="flex items-center justify-between gap-3 border-t border-border/60 pt-2.5 text-[12px] text-muted-foreground">
         <span className="min-w-0">
           <span className="block">{`${kind} for ${item.first_name}`}</span>
           <span className="block text-[11px]">{`Your default: ${MODES.find((m) => m.key === general)?.label ?? general}`}</span>
@@ -517,7 +569,7 @@ function ItemCard({
             </option>
           ))}
         </select>
-      </label>
+      </label>}
     </div>
   );
 }

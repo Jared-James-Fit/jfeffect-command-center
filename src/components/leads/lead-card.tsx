@@ -60,7 +60,7 @@ function initials(name: string | null | undefined) {
   return (parts[0]?.[0] ?? "?").toUpperCase() + (parts[1]?.[0] ?? "").toUpperCase();
 }
 
-function useLeadActions(applicationId: string) {
+function useLeadActions(applicationId: string, linkedWork: boolean) {
   const qc = useQueryClient();
   const mark = useServerFn(markLeadFn);
   const queue = useServerFn(queueLeadReplyFn);
@@ -68,7 +68,7 @@ function useLeadActions(applicationId: string) {
   return {
     async act(action: LeadAction, done?: string) {
       try {
-        await mark({ data: { applicationId, action } });
+        await mark({ data: { applicationId, action, linkedWork } });
         if (done) toast.success(done);
         await refresh();
       } catch (e: any) {
@@ -77,7 +77,7 @@ function useLeadActions(applicationId: string) {
     },
     async rewrite(instructions?: string) {
       try {
-        await queue({ data: { applicationId, instructions: instructions?.trim() || undefined } });
+        await queue({ data: { applicationId, linkedWork, instructions: instructions?.trim() || undefined } });
         await refresh();
       } catch (e: any) {
         toast.error(e?.message ?? "Couldn't start it");
@@ -204,8 +204,8 @@ function RewriteDialog({ open, onOpenChange, onWrite }: { open: boolean; onOpenC
   );
 }
 
-export function LeadCard({ app, reply, focused = false }: { app: LeadApplication; reply: LeadReplyRow | null; focused?: boolean }) {
-  const { act, rewrite } = useLeadActions(app.id);
+export function LeadCard({ app, reply, focused = false, linkedWork = false }: { app: LeadApplication; reply: LeadReplyRow | null; focused?: boolean; linkedWork?: boolean }) {
+  const { act, rewrite } = useLeadActions(app.id, linkedWork);
   const [rewriteOpen, setRewriteOpen] = useState(false);
   const [packageShareOpen, setPackageShareOpen] = useState(false);
   const [showFollowUp, setShowFollowUp] = useState(false);
@@ -257,15 +257,15 @@ export function LeadCard({ app, reply, focused = false }: { app: LeadApplication
             <DropdownMenuItem onSelect={() => act("not_a_fit", "Set aside")}>Not a fit</DropdownMenuItem>
             {stage.label !== "New" && <DropdownMenuItem onSelect={() => act("reopen", "Back to new")}>Back to new</DropdownMenuItem>}
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => setPackageShareOpen(true)}>Choose packages to present…</DropdownMenuItem>
+            {!linkedWork && <DropdownMenuItem onSelect={() => setPackageShareOpen(true)}>Choose packages to present…</DropdownMenuItem>}
             <DropdownMenuItem onSelect={async () => {
               if (await copyText(PACKAGES_PAGE_URL)) toast.success("Packages link copied");
               else toast.error("Couldn't copy the link. Open packages to share it.");
             }}>Copy packages link</DropdownMenuItem>
-            <DropdownMenuItem asChild>
+            {!linkedWork && <DropdownMenuItem asChild>
               <Link to="/admin/forms" search={{ tab: "applications" } as any}>Full application</Link>
-            </DropdownMenuItem>
-            {app.client_id && (
+            </DropdownMenuItem>}
+            {!linkedWork && app.client_id && (
               <DropdownMenuItem asChild>
                 <Link to="/admin/clients/$id" params={{ id: app.client_id }}>Their record</Link>
               </DropdownMenuItem>
@@ -361,7 +361,7 @@ export function LeadCard({ app, reply, focused = false }: { app: LeadApplication
           </>
         )}
       </div>
-      <PackageShareDialog open={packageShareOpen} onOpenChange={setPackageShareOpen} />
+      {!linkedWork && <PackageShareDialog open={packageShareOpen} onOpenChange={setPackageShareOpen} />}
       <RewriteDialog open={rewriteOpen} onOpenChange={setRewriteOpen} onWrite={(note) => void rewrite(note)} />
     </Card>
   );
