@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { ATTEMPTS, attemptChoicesSchema, LIFT_LABEL, compatibleAttemptChoices, confirmationIssue,
+import { ATTEMPTS, applyAttemptChoices, attemptChoicesSchema, LIFT_LABEL, compatibleAttemptChoices, confirmationIssue, reviewFeedback,
   missingReviewDetails, REVIEW_FIELDS, type ReviewField, type ReviewPrompt, type AttemptConfirmation as ReviewAnswer,
   type AttemptAlternatives, type AttemptChoices } from "@/lib/competition/attempt-confirmation";
 import { attemptCondition, attemptOptions, LIFTS, projectionDetails, emptyGameplan, type AttemptLine } from "@/lib/competition/gameplan";
@@ -24,6 +24,7 @@ export function invalidateCompetitionForms(qc: ReturnType<typeof useQueryClient>
 
 type Read = Awaited<ReturnType<typeof readAttemptConfirmationFn>>;
 type DraftWeights = Partial<Record<Lift, Partial<Record<(typeof ATTEMPTS)[number], string>>>>;
+type Annotation = NonNullable<ReviewAnswer["annotations"]>[string];
 
 export function AttemptConfirmation({ competitionId, coach = false, preview = false }: { competitionId: string; coach?: boolean; preview?: boolean }) {
   const read = useServerFn(readAttemptConfirmationFn);
@@ -34,8 +35,8 @@ export function AttemptConfirmation({ competitionId, coach = false, preview = fa
   });
   if (q.isPending) return <p className="py-4 text-sm text-muted-foreground">Loading attempt recommendations…</p>;
   if (q.isError) return <div className="space-y-2 p-3 text-sm"><p>{q.error.message}</p><Button size="sm" variant="outline" onClick={() => void q.refetch()}>Try again</Button></div>;
-  return coach ? <CoachReview key={q.data.base?.id ?? "closed"} data={q.data} competitionId={competitionId} />
-    : <AthleteResponse key={q.data.response?.submitted_at ?? "draft"} data={q.data} competitionId={competitionId} />;
+  return coach ? <CoachReview key={competitionId} data={q.data} competitionId={competitionId} />
+    : <AthleteResponse key={`${q.data.shared.versionId}:${q.data.response?.submitted_at ?? "draft"}`} data={q.data} competitionId={competitionId} />;
 }
 
 function choicesFromInput(values: DraftWeights): AttemptChoices {
@@ -47,18 +48,41 @@ function choicesFromInput(values: DraftWeights): AttemptChoices {
 function AthleteResponse({ data, competitionId }: { data: Read; competitionId: string }) {
   const qc = useQueryClient();
   const submit = useServerFn(submitAttemptConfirmationFn);
-  const [weights, setWeights] = useState<DraftWeights>(() => toDraftWeights(data.answer?.choices ?? {}));
-  const [note, setNote] = useState(data.answer?.note ?? "");
-  const [details, setDetails] = useState<NonNullable<ReviewAnswer["details"]>>(data.answer?.details ?? {});
-  const [reasons, setReasons] = useState<NonNullable<ReviewAnswer["reasons"]>>(data.answer?.reasons ?? {});
-  const [discuss, setDiscuss] = useState(!!data.answer?.discuss);
-  const [addNote, setAddNote] = useState(!!data.answer?.note);
-  const [editing, setEditing] = useState(!!Object.values(data.answer?.choices ?? {}).some(item => Object.keys(item).length));
+  const recoveryKey = `meet-review:${data.clientId}:${competitionId}:${data.shared.versionId}`;
+  const [local] = useState(() => {
+    try {
+      const item = JSON.parse(localStorage.getItem(recoveryKey) ?? "null");
+      return item?.timestamp === (data.response?.updated_at ?? null) ? item : null;
+    } catch { return null; }
+  });
+  const [weights, setWeights] = useState<DraftWeights>(() => local?.weights ?? toDraftWeights(data.answer?.choices ?? {}));
+  const [note, setNote] = useState<string>(local?.note ?? data.answer?.note ?? "");
+  const [details, setDetails] = useState<NonNullable<ReviewAnswer["details"]>>(local?.details ?? data.answer?.details ?? {});
+  const [reasons, setReasons] = useState<NonNullable<ReviewAnswer["reasons"]>>(local?.reasons ?? data.answer?.reasons ?? {});
+  const [annotations, setAnnotations] = useState<Record<string, Annotation>>(local?.annotations ?? data.answer?.annotations ?? {});
+  const [discuss, setDiscuss] = useState<boolean>(local?.discuss ?? !!data.answer?.discuss);
+  const [addNote, setAddNote] = useState(!!note);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [revising, setRevising] = useState(!!local?.revising);
   const [completing, setCompleting] = useState(false);
   const submitted = !!data.response?.submitted_at;
-  const canSubmit = data.canSubmit && !submitted;
+  const canSubmit = data.canSubmit && (!submitted || revising);
   const step = data.shared.rules.incrementKg;
-  const total = projectionDetails({ ...emptyGameplan(), attempts: data.shared.attempts }, step).preferred.kg;
+  const strategy = { ...emptyGameplan(), attempts: data.shared.attempts };
+  let previewChoices: AttemptChoices = {};
+  try { previewChoices = choicesFromInput(weights); } catch { /* Keep the last readable strategy while typing. */ }
+  const total = projectionDetails(applyAttemptChoices(strategy, previewChoices), step).preferred.kg;
+  const changed = !!(note.trim() || discuss || Object.values(details).some(item => item?.state === "provided")
+    || Object.values(annotations).some(item => item.value?.trim() || item.note?.trim())
+    || LIFTS.some(lift => ATTEMPTS.some(key => weights[lift]?.[key]?.trim() || reasons[lift]?.[key]?.trim())));
+  useEffect(() => {
+    if (!canSubmit) return;
+    try {
+      localStorage.setItem(recoveryKey, JSON.stringify({ timestamp: data.response?.updated_at ?? null, weights, note, details, reasons, annotations, discuss, revising }));
+    } catch { /* The server draft is still available. */ }
+  }, [canSubmit, recoveryKey, data.response?.updated_at, weights, note, details, reasons, annotations, discuss, revising]);
+  const setWeight = (lift: Lift, key: (typeof ATTEMPTS)[number], value: string) =>
+    setWeights(old => ({ ...old, [lift]: { ...old[lift], [key]: value } }));
   const prompts = data.shared.details ?? [];
   const missing = missingReviewDetails(data.shared, data.answer);
   const needFirst = prompts.filter(prompt => prompt.essential && !prompt.value);
@@ -70,14 +94,16 @@ function AthleteResponse({ data, competitionId }: { data: Read; competitionId: s
     answer={details[prompt.key]} onChange={value => setDetail(prompt.key, value)} />);
   const run = useMutation({
     mutationFn: async ({ agree, draft }: { agree?: boolean; draft?: boolean }) => {
-      const choices = agree ? {} : submitted ? data.answer?.choices ?? {} : choicesFromInput(weights);
-      const issue = draft || submitted ? null : confirmationIssue(data.shared, choices);
+      const choices = agree ? {} : submitted && !revising ? data.answer?.choices ?? {} : choicesFromInput(weights);
+      const issue = draft || completing ? null : confirmationIssue(data.shared, choices);
       if (issue) throw new Error(issue);
       const provided = Object.fromEntries(Object.entries(details).filter(([, value]) => value?.state !== "provided" || value.value?.trim()));
-      return submit({ data: { competitionId, expected: data.response?.updated_at ?? null, draft,
-        confirmation: { choices, details: provided, reasons, discuss, note: note.trim() || undefined } } });
+      return submit({ data: { competitionId, expected: data.response?.updated_at ?? null, draft, revise: revising,
+        confirmation: { choices, details: provided, reasons, annotations, discuss, note: note.trim() || undefined } } });
     },
     onSuccess: async (_, mode) => {
+      try { localStorage.removeItem(recoveryKey); } catch { /* Storage may be unavailable. */ }
+      setRevising(false);
       await qc.invalidateQueries({ queryKey: ["attempt-confirmation", competitionId] });
       invalidateCompetitionForms(qc);
       if (completing) setCompleting(false);
@@ -106,45 +132,70 @@ function AthleteResponse({ data, competitionId }: { data: Read; competitionId: s
     {!completing && LIFTS.map(lift => {
       const line = data.shared.attempts[lift];
       const options = attemptOptions(line, step);
-      if (!line) return null;
       return <section key={lift} className="space-y-2 rounded-xl border p-3">
         <div className="flex items-center justify-between gap-2">
           <h3 className="font-semibold">{LIFT_LABEL[lift]}</h3>
-          {canSubmit && editing && weights[lift] ? <Button size="sm" variant="ghost" onClick={() => setWeights(old => ({ ...old, [lift]: {} }))}>Agree with lift</Button> : null}
         </div>
         <div className="grid grid-cols-3 gap-2">
           {ATTEMPTS.map((key, index) => {
             const { conservative, preferred, aggressive } = options[index];
             const suggestion = data.answer?.choices[lift]?.[key];
             const alternatives = [...new Set([conservative, aggressive].filter((v): v is number => v != null))];
-            return <div key={key} className="space-y-1 text-sm">
+            const original = preferred ?? line?.[key];
+            const entry = `${lift}.${key}`;
+            return <div key={key} className="space-y-1 text-sm" data-review-item={entry}>
               <p className="text-xs text-muted-foreground">{attemptLabel[key]}</p>
-              <p className="font-medium tabular-nums">{displayKg(preferred ?? line[key])}</p>
-              {(canSubmit && editing) ? <>
+              {canSubmit ? <Button type="button" size="sm" variant={editing === entry ? "secondary" : "ghost"} className="px-1 font-semibold tabular-nums"
+                aria-label={`Adjust ${LIFT_LABEL[lift]} ${key}`} aria-expanded={editing === entry}
+                onClick={() => setEditing(editing === entry ? null : entry)}>{displayKg(original)}{weights[lift]?.[key] || reasons[lift]?.[key] ? " ·" : ""}</Button>
+                : <p className="font-medium tabular-nums">{displayKg(original)}</p>}
+              {(canSubmit && editing === entry) ? <>
+                <div className="flex flex-wrap gap-1">
+                  {[-1, 1].map(direction => <Button key={direction} type="button" size="sm" variant="outline"
+                    aria-label={direction < 0 ? `Decrease by ${step} kg` : `Increase by ${step} kg`} onClick={() => {
+                      const amount = (Number(weights[lift]?.[key]?.replace(",", ".")) || original || 0) + direction * step;
+                      if (amount >= step && amount <= 600) setWeight(lift, key, String(amount));
+                    }}>{direction < 0 ? "−" : "+"}</Button>)}
+                </div>
                 <Input aria-label={`${LIFT_LABEL[lift]} ${key} suggestion in kg`} inputMode="decimal"
-                  placeholder={line[key]?.toString() ?? "kg"} value={weights[lift]?.[key] ?? ""}
-                  onChange={e => setWeights(old => ({ ...old, [lift]: { ...old[lift], [key]: e.target.value } }))} />
-                {weights[lift]?.[key] ? <details className="text-xs">
-                  <summary className="cursor-pointer">Add reason</summary>
-                  <Textarea aria-label={`Reason for changing ${LIFT_LABEL[lift]} ${key}`} maxLength={240}
-                    value={reasons[lift]?.[key] ?? ""} onChange={event => setReasons(old => ({ ...old, [lift]: { ...old[lift], [key]: event.target.value } }))} />
-                </details> : null}
+                  placeholder="kg" value={weights[lift]?.[key] ?? original?.toString() ?? ""}
+                  onChange={e => setWeight(lift, key, e.target.value === original?.toString() ? "" : e.target.value)} />
+                <Textarea aria-label={`Note about ${LIFT_LABEL[lift]} ${key}`} placeholder="Optional note" maxLength={240}
+                  value={reasons[lift]?.[key] ?? ""} onChange={event => setReasons(old => ({ ...old, [lift]: { ...old[lift], [key]: event.target.value } }))} />
+                {weights[lift]?.[key] ? <Button type="button" size="sm" variant="ghost" onClick={() => setWeight(lift, key, "")}>Reset weight</Button> : null}
                 {alternatives.map(kg => <button type="button" key={kg} className="block rounded border px-1.5 py-1 text-left text-xs"
-                  onClick={() => setWeights(old => ({ ...old, [lift]: { ...old[lift], [key]: String(kg) } }))}>
+                  onClick={() => setWeight(lift, key, String(kg))}>
                   {kg} kg · {kg === conservative ? "Lower" : "Higher"}{attemptCondition(options, index, kg, step) ? ` · ${attemptCondition(options, index, kg, step)}` : ""}
                 </button>)}
               </> : <>
                 {alternatives.map(kg => <p key={kg} className="text-xs text-muted-foreground">{kg} kg{attemptCondition(options, index, kg, step) ? ` · ${attemptCondition(options, index, kg, step)}` : ""}</p>)}
-                {suggestion != null && suggestion !== line[key] ? <p className="text-xs">You suggested {displayKg(suggestion)}</p> : null}
+                {(canSubmit ? previewChoices[lift]?.[key] : suggestion) != null && (canSubmit ? previewChoices[lift]?.[key] : suggestion) !== original ?
+                  <p className="text-xs">Proposed {displayKg(canSubmit ? previewChoices[lift]?.[key] : suggestion)}</p> : null}
+                {reasons[lift]?.[key] ? <p className="text-xs text-muted-foreground">{reasons[lift]?.[key]}</p> : null}
                 {data.final ? <p className="text-xs text-muted-foreground">Approved {displayKg(data.final.attempts[lift]?.[key])}</p> : null}
               </>}
             </div>;
           })}
         </div>
-        {line.note ? <p className="text-xs text-muted-foreground">{line.note}</p> : null}
+        {data.shared.preparation?.warmups[lift]?.rows.length ? <details className="text-sm">
+          <summary className="cursor-pointer font-medium">{LIFT_LABEL[lift]} warm-ups</summary>
+          {data.shared.preparation.warmups[lift]!.rows.map((row, index) => <ReviewAnnotation key={index}
+            label={`Set ${index + 1} · ${row.kg} kg × ${row.reps}${row.minutesBefore != null ? ` · ${row.minutesBefore} min before` : ""}`}
+            item={annotations[`${lift}.warmup.${index}`]} enabled={canSubmit} weight onChange={item => setAnnotations(old => ({ ...old, [`${lift}.warmup.${index}`]: item }))} />)}
+        </details> : null}
       </section>;
     })}
-    {!completing && total != null ? <p className="text-sm">Projected preferred total <strong>{total} kg</strong></p> : null}
+    {!completing && total != null ? <p className="text-sm">Provisional preferred total <strong>{total} kg</strong></p> : null}
+    {!completing && data.shared.preparation ? <details className="rounded-xl border p-3 text-sm">
+      <summary className="cursor-pointer font-semibold">Goals and meet-day preferences</summary>
+      {([
+        ["goals", "Competition priorities", data.shared.preparation.goals], ["arrival", "Arrival", data.shared.preparation.arrival],
+        ["equipment", "Equipment", data.shared.preparation.equipment.join(", ")],
+        ["nutrition", "Nutrition and hydration", data.shared.preparation.nutrition.join(" ")],
+        ["instructions", "Coach instructions", data.shared.preparation.instructions.join(" ")],
+      ] as const).map(([key, title, value]) => <ReviewAnnotation key={key} label={value ? `${title} · ${value}` : title}
+        item={annotations[key]} enabled={canSubmit} onChange={item => setAnnotations(old => ({ ...old, [key]: item }))} />)}
+    </details> : null}
     {data.answer?.note ? <p className="whitespace-pre-wrap text-sm">{data.answer.note}</p> : null}
     {data.response?.competition_review?.note ? <p className="whitespace-pre-wrap text-sm">Coach reply · {data.response.competition_review.note}</p> : null}
     {!completing && canSubmit && optional.length ? <details className="rounded-xl border p-3 text-sm">
@@ -155,7 +206,10 @@ function AthleteResponse({ data, competitionId }: { data: Read; competitionId: s
       <summary className="cursor-pointer font-semibold">Meet-day essentials on file</summary>
       <ul className="mt-2 space-y-1">{data.shared.essentials.map(item => <li key={item.key}>{item.label} · {item.state === "done" ? "Ready" : item.state === "na" ? "N/A" : "To confirm"}</li>)}</ul>
     </details> : null}
-    {submitted && !completing ? <p className="text-sm text-muted-foreground">Review sent{data.answer?.discuss ? " · Discussion requested" : ""}</p> : null}
+    {submitted && !completing && !revising ? <div className="text-sm text-muted-foreground">
+      <p>Review sent{data.answer?.discuss ? " · Discussion requested" : ""}</p>
+      {data.canRevise ? <Button type="button" size="sm" variant="outline" onClick={() => setRevising(true)}>Update my review</Button> : null}
+    </div> : null}
     {canSubmit && !completing ? <div className="space-y-2">
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={discuss} onChange={event => setDiscuss(event.target.checked)} />
         I’d like to discuss the strategy
@@ -163,17 +217,26 @@ function AthleteResponse({ data, competitionId }: { data: Read; competitionId: s
       {addNote ? <Textarea value={note} onChange={e => setNote(e.target.value)} maxLength={600} placeholder="Optional concerns or preferences" aria-label="Note to your coach" />
         : <Button size="sm" variant="ghost" onClick={() => setAddNote(true)}>Add a note</Button>}
       <div className="flex flex-wrap gap-2">
-        {editing ? <>
-          <Button loading={run.isPending} onClick={() => run.mutate({})}>Send review</Button>
-          <Button variant="outline" disabled={run.isPending} onClick={() => { setWeights({}); setEditing(false); }}>Use coach’s weights</Button>
-        </> : <>
-          <Button loading={run.isPending} onClick={() => run.mutate({ agree: true })}>{discuss ? "Send discussion request" : "Agree and send"}</Button>
-          <Button variant="outline" disabled={run.isPending} onClick={() => setEditing(true)}>Suggest a change</Button>
-        </>}
-        <Button variant="ghost" disabled={run.isPending} onClick={() => run.mutate({ draft: true })}>Save for later</Button>
+        <Button loading={run.isPending} onClick={() => run.mutate({ agree: !changed })}>{changed ? "Send changes to coach" : "Looks good · Confirm"}</Button>
+        {changed ? <Button variant="ghost" disabled={run.isPending} onClick={() => run.mutate({ agree: true })}>Leave weights to coach</Button> : null}
+        {!submitted ? <Button variant="ghost" disabled={run.isPending} onClick={() => run.mutate({ draft: true })}>Save for later</Button> : null}
       </div>
     </div> : null}
   </div>;
+}
+
+function ReviewAnnotation({ label, item, enabled, weight, onChange }: { label: string; item?: Annotation; enabled: boolean; weight?: boolean; onChange: (item: Annotation) => void }) {
+  if (!enabled && !item?.value && !item?.note) return <p className="py-1 text-xs text-muted-foreground">{label}</p>;
+  return <details className="py-1 text-xs">
+    <summary className="cursor-pointer">{label}{item?.note || item?.value ? " · Feedback" : ""}</summary>
+    {enabled ? <div className="mt-1 space-y-1">
+      <Input aria-label={`Proposed change for ${label}`} placeholder={weight ? "Proposed kg" : "Proposed change"}
+        inputMode={weight ? "decimal" : undefined} maxLength={weight ? 8 : 120} value={item?.value ?? ""}
+        onChange={event => onChange({ ...item, value: event.target.value })} />
+      <Textarea aria-label={`Note about ${label}`} placeholder="Optional note" maxLength={240} value={item?.note ?? ""}
+        onChange={event => onChange({ ...item, note: event.target.value })} />
+    </div> : <p className="whitespace-pre-wrap text-muted-foreground">{[item?.value, item?.note].filter(Boolean).join(" · ")}</p>}
+  </details>;
 }
 
 function toDraftWeights(choices: AttemptChoices): DraftWeights {
@@ -232,14 +295,18 @@ function CoachReview({ data, competitionId }: { data: Read; competitionId: strin
   const [acceptedDetails, setAcceptedDetails] = useState<ReviewField[]>([]);
   const final = data.final;
   const base = data.base;
+  const [reviewAnchor, setReviewAnchor] = useState({ version: base?.id, response: data.response?.updated_at });
+  const [acceptedWarmups, setAcceptedWarmups] = useState<string[]>([]);
+  const changedSinceOpen = reviewAnchor.version !== base?.id || reviewAnchor.response !== data.response?.updated_at;
   const suggestions = data.answer?.choices ?? {};
   const canReview = data.canReview && !!base && !!data.answer && !!data.response?.submitted_at && !data.response.competition_review && data.response.status !== "reviewed";
   const stale = !!base && !final && data.shared.versionId !== base.id;
   const run = useMutation({
     mutationFn: async (share: boolean) => {
       if (!base) throw new Error("Save a gameplan before confirming.");
+      if (changedSinceOpen) throw new Error("Review the latest comparison before approving.");
       return review({ data: { competitionId, expected: base.id, choices: choicesFromInput(weights), alternatives, note, share,
-        expectedResponse: data.response?.updated_at ?? "", acceptDetails: acceptedDetails } });
+        expectedResponse: reviewAnchor.response ?? "", acceptDetails: acceptedDetails, acceptWarmups: acceptedWarmups } });
     },
     onSuccess: (result, share) => {
       invalidateCompetitionForms(qc);
@@ -258,11 +325,23 @@ function CoachReview({ data, competitionId }: { data: Read; competitionId: strin
       <h3 className="font-semibold">Attempt comparison</h3>
       <p className="text-sm text-muted-foreground">{data.name} · Sent version {data.shared.version}{final ? ` · Approved version ${final.version}` : ""}</p>
       {stale ? <p className="mt-2 rounded-lg bg-warning/10 p-2 text-sm">Version {base.version} is now current. Select which suggestions to apply to this version.</p> : null}
+      {changedSinceOpen && canReview ? <div className="mt-2 space-y-1 text-sm">
+        <p>The saved strategy or athlete response changed while you were reviewing. Your selections are still here.</p>
+        <Button size="sm" variant="outline" onClick={() => setReviewAnchor({ version: base?.id, response: data.response?.updated_at })}>Use latest comparison</Button>
+      </div> : null}
     </div>
-    {!hasSuggestions ? <p className="text-sm">The athlete agreed with the shared strategy.</p> : null}
+    {!hasSuggestions ? <p className="text-sm">The athlete kept the shared attempt weights.</p> : null}
     {data.answer.discuss ? <p className="text-sm font-medium">The athlete asked to discuss the strategy.</p> : null}
     {data.answer.note ? <p className="whitespace-pre-wrap text-sm">{data.answer.note}</p> : null}
-    {data.answer.discuss ? <p className="rounded-lg bg-muted p-2 text-sm">The athlete asked to discuss the strategy.</p> : null}
+    {reviewFeedback(data.shared, data.answer).filter(item => Object.hasOwn(data.answer?.annotations ?? {}, item.key)).map(item =>
+      <div key={item.key} data-feedback-item={item.key} className="border-t pt-2 text-sm">
+        <p className="font-medium">{item.label}</p>
+        <p className="text-xs text-muted-foreground">{[item.original && `Original ${item.original}`, item.requested && `Requested ${item.requested}`, item.note].filter(Boolean).join(" · ")}</p>
+        {canReview && item.key.includes(".warmup.") && /^\d+(?:[.,]\d+)?$/.test(item.requested ?? "") ? <label className="flex items-center gap-2 text-xs">
+          <input type="checkbox" checked={acceptedWarmups.includes(item.key)} onChange={event => setAcceptedWarmups(old =>
+            event.target.checked ? [...old, item.key] : old.filter(key => key !== item.key))} /> Apply proposed weight
+        </label> : null}
+      </div>)}
     {(data.shared.details ?? []).filter(field => data.answer?.details?.[field.key]?.state === "provided" || missingReviewDetails(data.shared, data.answer).some(item => item.key === field.key))
       .map(field => {
         const item = data.answer?.details?.[field.key];
@@ -291,7 +370,7 @@ function CoachReview({ data, competitionId }: { data: Read; competitionId: strin
       const original = data.shared.attempts[lift];
       const current = base?.plan.attempts[lift];
       const approved = final?.attempts[lift];
-      const keys = ATTEMPTS.filter(key => editing || (suggestions[lift]?.[key] != null && suggestions[lift]?.[key] !== original?.[key])
+      const keys = ATTEMPTS.filter(key => editing || !!data.answer?.reasons?.[lift]?.[key] || (suggestions[lift]?.[key] != null && suggestions[lift]?.[key] !== original?.[key])
         || (final && approved?.[key] !== original?.[key]) || (stale && current?.[key] !== original?.[key]));
       if (!keys.length) return null;
       return <div key={lift} className="space-y-1 border-t pt-2">
@@ -301,7 +380,7 @@ function CoachReview({ data, competitionId }: { data: Read; competitionId: strin
           const changed = proposed != null && proposed !== original?.[key];
           return <div key={key} className="grid grid-cols-3 items-center gap-2 text-xs">
             <p><strong>{attemptLabel[key]}</strong><br />Shared {displayKg(original?.[key])}</p>
-            <p>{changed ? `Athlete ${displayKg(proposed)}` : "Agreed"}
+            <p>{changed ? `Athlete ${displayKg(proposed)}` : "Weight kept"}
               {data.answer?.reasons?.[lift]?.[key] ? <span className="block text-muted-foreground">{data.answer.reasons[lift]?.[key]}</span> : null}
               {canReview && changed ? <Button size="sm" variant="ghost" className="block px-1 text-xs" onClick={() =>
                 setWeights(old => ({ ...old, [lift]: { ...old[lift], [key]: String(proposed) } }))}>Use suggestion</Button> : null}

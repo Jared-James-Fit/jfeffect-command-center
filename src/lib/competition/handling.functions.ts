@@ -306,7 +306,7 @@ export const gameplanActionFn = createServerFn({ method: "POST" })
       if (data.share === false) return result;
       try {
         const { shareFinalGameplan } = await import("./briefing.server");
-        return await shareFinalGameplan(sb, comp.id, version.id, context.userId);
+        return await shareFinalGameplan(sb, comp.id, version.id, context.userId, data.note);
       } catch (error) {
         return { ...result, shareError: error instanceof Error ? error.message : "Couldn’t share the briefing." };
       }
@@ -346,18 +346,38 @@ export const gameplanActionFn = createServerFn({ method: "POST" })
     if (data.action === "save_generated" || data.action === "save_draft" || data.action === "approve") {
       if (!data.plan) throw new Error("No plan");
       const plan = readGameplan(data.plan);
-      const errors = checkGameplan(plan, rules).filter((p) => p.severity === "error");
-      if (data.action === "approve" && errors.length) throw new Error(errors[0].text);
-      const v = await P.insertVersion(sb, full, plan, {
-        source: data.action === "save_generated" ? "cleo" : "coach",
-        status: data.action === "approve" ? "approved" : "draft",
-        actorUserId: context.userId,
-        basedOn: data.expectedVersionId ?? approvedNow?.id ?? null,
-        expectedVersionId: data.expectedVersionId,
-        summary: data.summary ?? summaryOf(plan, data.action === "approve" ? "Approved" : "Draft"),
-      });
+      const save = (strategy: typeof plan, expectedVersionId: string | null | undefined) => {
+        const issue = checkGameplan(strategy, rules).find(problem => problem.severity === "error");
+        if (data.action === "approve" && issue) throw new Error(issue.text);
+        return P.insertVersion(sb, full, strategy, {
+          source: data.action === "save_generated" ? "cleo" : "coach",
+          status: data.action === "approve" ? "approved" : "draft",
+          actorUserId: context.userId,
+          basedOn: expectedVersionId ?? approvedNow?.id ?? null,
+          expectedVersionId,
+          summary: data.summary ?? summaryOf(strategy, data.action === "approve" ? "Approved" : "Draft"),
+        });
+      };
+      let v;
+      try {
+        v = await save(plan, data.expectedVersionId);
+      } catch (error) {
+        if (data.action !== "save_draft" || !data.expectedVersionId || !/gameplan changed/i.test(String(error))) throw error;
+        const [original, latest] = await Promise.all([
+          getV(data.expectedVersionId),
+          sb.from("competition_gameplans").select("id,status,plan").eq("competition_id", comp.id).in("status", ["draft", "approved"]),
+        ]);
+        const working = latest.data?.find((row: any) => row.status === "draft") ?? latest.data?.find((row: any) => row.status === "approved");
+        if (latest.error || !working || working.status === "approved" && working.id !== original.id) throw error;
+        const { reconcileGameplan } = await import("./gameplan-edits");
+        const merged = reconcileGameplan(readGameplan(original.plan), plan, readGameplan(working.plan));
+        if (merged.conflicts.length) {
+          throw new Error(`Another edit changed ${merged.conflicts.map(key => key.replaceAll(".", " ").replaceAll("_", " ")).join(", ")}. Your edits are saved on this device.`);
+        }
+        v = await save(merged.plan, working.id);
+      }
       await logEvent(sb, { competitionId: comp.id, clientId: comp.client_id, actorId: context.userId, actor: "coach", action: data.action === "approve" ? "gameplan_approved" : "gameplan_draft", detail: { version: v.version } });
-      return data.action === "approve" ? finalizeDelivery(v) : { version: v.version, id: v.id };
+      return data.action === "approve" ? finalizeDelivery(v) : { version: v.version, id: v.id, savedPlan: readGameplan(v.plan) };
     }
     if (data.action === "approve_draft") {
       const v = await getV(data.versionId!);
@@ -388,10 +408,18 @@ export const gameplanActionFn = createServerFn({ method: "POST" })
       await logEvent(sb, { competitionId: comp.id, clientId: comp.client_id, actorId: context.userId, actor: "coach", action: "suggestion_declined", detail: { version: v.version } });
       return { ok: true };
     }
-    const plan = readGameplan(v.plan);
+    const original = await getV(v.based_on);
+    const active = data.expectedVersionId ? await getV(data.expectedVersionId) : approvedNow;
+    if (!active) throw new Error("Save a strategy before accepting an athlete request.");
+    const { reconcileGameplan } = await import("./gameplan-edits");
+    const { plan, conflicts } = reconcileGameplan(readGameplan(original.plan), readGameplan(v.plan), readGameplan(active.plan));
+    if (conflicts.length) throw new Error("The athlete’s request overlaps a newer coach edit. Apply the relevant changes in Gameplan.");
     const errors = checkGameplan(plan, rules).filter((p) => p.severity === "error");
     if (errors.length) throw new Error(errors[0].text);
-    const nv = await P.insertVersion(sb, full, plan, { source: "athlete", status: "approved", actorUserId: context.userId, basedOn: v.id, expectedVersionId: data.expectedVersionId, acceptSuggestion: v.id, summary: v.summary ?? "Their suggestion, approved" });
+    const { data: nv, error } = await sb.rpc("competition_accept_shared_suggestion", {
+      _competition: comp.id, _expected: active.id, _suggestion: v.id, _actor: context.userId, _plan: plan,
+    }).single();
+    if (error) throw new Error(error.message);
     await logEvent(sb, { competitionId: comp.id, clientId: comp.client_id, actorId: context.userId, actor: "coach", action: "suggestion_accepted", detail: { version: nv.version } });
     return finalizeDelivery(nv);
   });
@@ -904,22 +932,32 @@ export const suggestMyGameplanFn = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => z.object({ competitionId: uuid, basedOn: uuid, plan: anyObj, note: z.string().max(600).nullable().optional() }).parse(d))
   .handler(async ({ data, context }) => {
     const { sb, comp } = await myCompetition(context, data.competitionId);
-    const P = await import("./prep.server");
-    const { readGameplan, diffGameplans } = await import("./gameplan");
-    const { data: base } = await sb.from("competition_gameplans").select("id, status, plan").eq("id", data.basedOn).eq("competition_id", comp.id).not("shared_at", "is", null).maybeSingle();
-    if (!base || base.status !== "approved") throw new Error("The plan changed since you opened it: look again");
+    const { readGameplan, diffGameplans, LIFTS, checkGameplan } = await import("./gameplan");
+    const { readRules } = await import("./rules");
+    const { data: base } = await sb.from("competition_gameplans").select("id, plan").eq("id", data.basedOn).eq("competition_id", comp.id).not("shared_at", "is", null).maybeSingle();
+    if (!base) throw new Error("Open the shared gameplan to request a change.");
+    const { data: event } = await sb.from("competitions").select("federation,rules").eq("id", comp.id).single();
     const plan = readGameplan(data.plan);
-    // an athlete may change only their warm-ups, rack heights, gear and notes; attempts stay the coach's call
-    const merged = { ...readGameplan(base.plan), warmups: plan.warmups, equipment: plan.equipment, day: plan.day };
-    const changes = diffGameplans(readGameplan(base.plan), merged);
-    if (!changes.length) throw new Error("Nothing changed");
-    const v = await P.insertVersion(sb, { id: comp.id, client_id: comp.client_id }, merged, {
-      source: "athlete",
-      status: "suggested",
-      actorUserId: context.userId,
-      basedOn: base.id,
-      summary: [data.note?.trim(), changes.map((c) => c.text).slice(0, 3).join("; ")].filter(Boolean).join(" · ").slice(0, 600),
-    });
+    const original = readGameplan(base.plan);
+    const attempts = { ...original.attempts };
+    for (const lift of LIFTS) {
+      const line = plan.attempts[lift];
+      const before = original.attempts[lift];
+      if (line && [line.opener, line.second, line.third].some((kg, index) => kg != null && kg !== [before?.opener, before?.second, before?.third][index])) {
+        attempts[lift] = { ...before, opener: line.opener ?? before?.opener ?? null, second: line.second ?? before?.second ?? null,
+          third: line.third ?? before?.third ?? null, source: "athlete", status: "recommended" };
+      }
+    }
+    const merged = { ...original, attempts, warmups: plan.warmups, equipment: plan.equipment, day: plan.day };
+    const issue = checkGameplan(merged, readRules(event?.rules, event?.federation)).find(problem => problem.severity === "error");
+    if (issue) throw new Error(issue.text);
+    const changes = diffGameplans(original, merged);
+    if (!changes.length && !data.note?.trim()) throw new Error("Add a requested change or a note.");
+    const { data: v, error } = await sb.rpc("competition_suggest_shared_gameplan", {
+      _competition: comp.id, _base: base.id, _actor: context.userId, _plan: merged,
+      _summary: [data.note?.trim(), changes.map(c => c.text).slice(0, 3).join(" · ")].filter(Boolean).join(" · ").slice(0, 600),
+    }).single();
+    if (error) throw new Error(error.message);
     const { logEvent } = await import("./release.server");
     await logEvent(sb, { competitionId: comp.id, clientId: comp.client_id, actorId: context.userId, actor: "athlete", action: "gameplan_suggested", detail: { version: v.version } });
     const { notifyAppEvent } = await import("@/lib/push/app-events.server");

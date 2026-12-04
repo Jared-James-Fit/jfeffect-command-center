@@ -128,6 +128,12 @@ export const roundTo = (kg: number, step: number) => Math.round(kg / step) * ste
 /** 2 decimals, no float dust. */
 export const kgNum = (kg: number) => Math.round(kg * 100) / 100;
 
+export function displayWeightClass(value: string | number | null | undefined): string {
+  const label = String(value ?? "").trim();
+  const metric = /^(\+)?\s*(\d+(?:\.\d+)?)\s*(?:kg\s*)?(\+)?(?:\s*kg)?$/i.exec(label);
+  return metric ? `${metric[2]}${metric[1] || metric[3] ? "+" : ""} kg` : label;
+}
+
 export const LB_PER_KG = 2.2046226218;
 export const toLb = (kg: number) => Math.round(kg * LB_PER_KG * 10) / 10;
 

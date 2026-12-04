@@ -33,6 +33,7 @@ import {
 } from "@/lib/competition/scenarios";
 import { LIFT_LABEL, type Lift } from "@/lib/competition/types";
 import { readRules } from "@/lib/competition/rules";
+import { readRecordReferences, recordAttempt, recordEligibilityKey } from "@/lib/competition/record-opportunities";
 import { ordinal } from "@/lib/competition/landscape";
 import { cn } from "@/lib/utils";
 import { nextGameplanAttempt } from "@/lib/competition/gameplan";
@@ -453,6 +454,9 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
     .slice(0, 5).map(session => session.rpe!).sort((a, b) => a - b);
   const referenceRpe = similarRpes.length >= 2 ? similarRpes[Math.floor(similarRpes.length / 2)] : null;
   const advised = nextGameplanAttempt(plannedLine, taken, lastRpe, rules.incrementKg, referenceRpe);
+  const liveRecord = readRecordReferences(comp.records_note).targets.find(target => target.lift === lift);
+  const recordKg = liveRecord ? recordAttempt(liveRecord, recordEligibilityKey(comp), String(comp.meet_date), rules) : null;
+  const bestRecorded = bestMade(attempts);
   const objectiveKg = lift === "deadlift" && nextIndex === 2 && taken.at(-1)?.result === "good" && need?.possible === true
     && advised.options.includes(need.deadlift ?? 0) ? need.deadlift : null;
   const next = objectiveKg != null ? { ...advised, kg: objectiveKg, why: "Supported attempt for the selected total or placing goal" } : advised;
@@ -590,6 +594,10 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
                 {us?.place ? ` · ${ordinal(us.place)}` : ""}
               </p>
             </div>
+            {liveRecord && recordKg != null ? <p className="text-xs text-muted-foreground">
+              {liveRecord.title} · {bestRecorded != null && bestRecorded >= recordKg
+                ? "Above the record reference · Awaiting official verification" : `${recordKg} kg to exceed the record`}
+            </p> : null}
             {next.kg == null && next.why === "All three taken" ? (
               <div className="mt-3 rounded-xl bg-muted/60 p-3" data-lift-done>
                 <p className="text-[12px] text-muted-foreground">{LIFT_LABEL[lift]} done</p>

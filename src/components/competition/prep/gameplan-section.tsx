@@ -5,13 +5,14 @@
  * editor, the PDF, and every version a tap away (compare, restore as a draft).
  * Approving makes a new version; nothing here overwrites an approved one.
  */
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { ChevronDown, FileDown, History, Pencil, RefreshCw, Share2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { gameplanActionFn, saveGameplanPdfFn, shareWithCoachFn, draftCompetitionCuesFn } from "@/lib/competition/handling.functions";
@@ -21,12 +22,14 @@ import { gameplanExport } from "@/lib/competition/gameplan-export";
 import type { GameplanPdfInput } from "@/lib/competition/gameplan-pdf";
 import { useAuth } from "@/lib/auth";
 import { chatSearch } from "@/lib/submission-message";
+import { readRecordReferences, recordAttempt, recordEligibilityKey } from "@/lib/competition/record-opportunities";
 import type { PrepRead } from "@/lib/competition/prep.server";
 import { GameplanView } from "./gameplan-view";
 import { GameplanEditor } from "./gameplan-editor";
 import { dayWords } from "./prep-ui";
 
 const SOURCE: Record<string, string> = { cleo: "Cleo", coach: "You", athlete: "The athlete" };
+const ReviewComparison = lazy(() => import("@/components/forms/attempt-confirmation").then(module => ({ default: module.AttemptConfirmation })));
 const formatStamp = (value: string) => new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 const STATUS: Record<string, string> = {
   draft: "Draft",
@@ -48,6 +51,9 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
   const [editing, setEditing] = useState(false);
   const [showFinal, setShowFinal] = useState(false);
   const [history, setHistory] = useState(openHistory);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [messageOpen, setMessageOpen] = useState(false);
+  const [messageIntro, setMessageIntro] = useState("");
   const editVersion = useRef<string | null>(null);
   const seedAttempted = useRef(false);
   const [proposal, setProposal] = useState<{ current: GameplanDoc; engine: GameplanDoc; versionId: string | null } | null>(null);
@@ -57,6 +63,9 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
   const downloadingRef = useRef(false);
   const comp = prep.competition;
   const rules = readRules(comp.rules, comp.federation);
+  const records = readRecordReferences(comp.records_note);
+  const opportunities = records.targets.map(target => ({ ...target,
+    required: recordAttempt(target, recordEligibilityKey(comp), String(comp.meet_date), rules) }));
   const approved = prep.plans.approved;
   const draft = prep.plans.draft;
   const suggestion = prep.plans.suggestion;
@@ -67,7 +76,20 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
   const plan: GameplanDoc = active?.plan ?? prep.plan;
   const shared = prep.plans.shared;
   const viewed = showFinal && approved ? approved : active;
-  const recoveryKey = user?.id ? `gameplan-edit:${user.id}:${comp.id}:${active?.id ?? "new"}` : undefined;
+  const recoveryKey = user?.id ? `gameplan-edit:${user.id}:${comp.id}:working` : undefined;
+  const startEditing = () => {
+    editVersion.current = active?.id ?? null;
+    if (recoveryKey) try {
+      const previous = sessionStorage.getItem(recoveryKey);
+      const legacy = previous ? null : sessionStorage.getItem(recoveryKey.replace(/working$/, active?.id ?? "new"));
+      if (legacy) sessionStorage.setItem(recoveryKey, JSON.stringify({ versionId: editVersion.current, plan: JSON.parse(legacy) }));
+      if (previous) {
+        const saved = JSON.parse(previous);
+        if (saved.plan && (saved.versionId === null || typeof saved.versionId === "string")) editVersion.current = saved.versionId;
+      }
+    } catch { /* Storage may be unavailable. */ }
+    setEditing(true);
+  };
   const clearRecovery = () => {
     if (!recoveryKey) return;
     try { sessionStorage.removeItem(recoveryKey); } catch { /* best effort */ }
@@ -95,6 +117,7 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
   async function autosave(plan: GameplanDoc) {
     const saved = await act({ data: { competitionId: comp.id, action: "save_draft", plan, expectedVersionId: editVersion.current } });
     if ("id" in saved && saved.id) editVersion.current = saved.id;
+    return "savedPlan" in saved && saved.savedPlan ? readGameplan(saved.savedPlan) : plan;
   }
 
   const run = useMutation({
@@ -113,6 +136,7 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
       }
       if ("pdfError" in result && result.pdfError) toast.error("Briefing available. The PDF couldn’t be filed. Retry from Gameplan.");
       if (["approve", "approve_draft", "accept_suggestion", "share_final"].includes(d.action)) {
+        if (d.share !== false) setMessageIntro("");
         setFailedDelivery(null);
         setShowFinal(false);
         toast.success(d.share === false ? "Gameplan approved privately" :
@@ -167,6 +191,7 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
       <GameplanEditor
         initial={plan}
         recoveryKey={recoveryKey}
+        recoveryVersion={() => editVersion.current}
         rules={rules}
         who="coach"
         canShareWithAthlete={prep.client.hasLogin}
@@ -186,8 +211,8 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
   const sharePending = run.isPending && ["approve", "approve_draft", "accept_suggestion", "share_final"].includes(run.variables?.action ?? "")
     && run.variables?.share !== false;
   const finalize = (send: boolean) => run.mutate(draft
-    ? { action: "approve_draft", versionId: draft.id, share: send }
-    : { action: "approve", plan, share: send });
+    ? { action: "approve_draft", versionId: draft.id, share: send, note: messageIntro.trim() || null }
+    : { action: "approve", plan, share: send, note: messageIntro.trim() || null });
 
   return (
     <div className="space-y-3" data-gameplan-section>
@@ -229,7 +254,7 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
               : shared ? `Final v${approved.version} is private · Athlete has v${shared.version}` : "Final strategy is private"}
             {shared && shared.id !== approved.id && shared.shared_at ? ` · Shared ${formatStamp(shared.shared_at)}` : ""}
             {delivery?.read_by_client_at ? ` · Message seen ${formatStamp(delivery.read_by_client_at)}` : ""}
-            {shared?.athlete_confirmed_at ? " · Athlete reviewed strategy" : ""}
+            {prep.meetReview ? " · Athlete feedback to resolve" : shared?.athlete_confirmed_at ? " · Athlete reviewed strategy" : ""}
           </p>
           {shared?.briefing_message_id ? <Link to="/admin/messages" search={chatSearch(comp.client_id, shared.briefing_message_id) as any}
             className="inline-flex min-h-8 items-center text-primary underline-offset-2 hover:underline">View briefing in chat</Link> : null}
@@ -237,7 +262,7 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
         {draft && approved ? <Button size="sm" variant="ghost" onClick={() => setShowFinal(!showFinal)}>{showFinal ? "View working strategy" : "View final strategy"}</Button> : null}
         <div className="flex flex-wrap gap-1.5">
           {!readOnly ? <>
-          <Button size="sm" variant="outline" onClick={() => { editVersion.current = active?.id ?? null; setEditing(true); }} disabled={run.isPending} data-edit-plan>
+          <Button size="sm" variant="outline" onClick={startEditing} disabled={run.isPending} data-edit-plan>
             <Pencil className="h-4 w-4" /> Edit strategy
           </Button>
           <Button size="sm" variant="outline" loading={refresh.isPending} disabled={run.isPending} onClick={() => refresh.mutate()}>
@@ -283,20 +308,22 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
                 <DropdownMenuTrigger asChild><Button size="sm" variant="ghost" aria-label="Finalization options"><ChevronDown className="h-4 w-4" /></Button></DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                   {prep.client.hasLogin ? <DropdownMenuItem disabled={!!errors.length || run.isPending} onSelect={() => finalize(false)}>Approve privately</DropdownMenuItem> : null}
+                  {prep.client.hasLogin ? <DropdownMenuItem onSelect={() => setMessageOpen(true)}>Personalize athlete message</DropdownMenuItem> : null}
                   {viewed?.id && !viewed.discussed_at ? <DropdownMenuItem onSelect={() => run.mutate({ action: "record_discussion", versionId: viewed.id })}>Record outside discussion</DropdownMenuItem> : null}
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
           ) : null}
           {!readOnly && approved && !draft ? <DropdownMenu>
-            {!approved.shared_at ? <Button size="sm" loading={sharePending} disabled={run.isPending} onClick={() => run.mutate({ action: "share_final", versionId: approved.id })}>
+            {!approved.shared_at ? <Button size="sm" loading={sharePending} disabled={run.isPending} onClick={() => run.mutate({ action: "share_final", versionId: approved.id, note: messageIntro.trim() || null })}>
               {failedDelivery === approved.id ? "Retry briefing delivery" : !prep.client.hasLogin ? "Prepare briefing for athlete login" : shared ? "Share updated gameplan" : "Share gameplan with athlete"}
             </Button> : null}
             <DropdownMenuTrigger asChild><Button size="sm" variant="outline" disabled={run.isPending}>Briefing options <ChevronDown className="h-4 w-4" /></Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              {approved.shared_at ? <DropdownMenuItem onSelect={() => run.mutate({ action: "share_final", versionId: approved.id })}>
+              {approved.shared_at ? <DropdownMenuItem onSelect={() => run.mutate({ action: "share_final", versionId: approved.id, note: messageIntro.trim() || null })}>
                 {prep.client.hasLogin && !approved.briefing_message_id ? "Send briefing in Messenger" : "Share briefing updates"}
               </DropdownMenuItem> : null}
+              {prep.client.hasLogin ? <DropdownMenuItem onSelect={() => setMessageOpen(true)}>Personalize athlete message</DropdownMenuItem> : null}
               {publicLink ? <DropdownMenuItem onSelect={() => void navigator.clipboard.writeText(publicLink).then(() => toast.success("Briefing link copied"))}>Copy briefing link</DropdownMenuItem> : null}
               {!approved.discussed_at ? <DropdownMenuItem onSelect={() => run.mutate({ action: "record_discussion", versionId: approved.id })}>Record outside discussion</DropdownMenuItem> : null}
             </DropdownMenuContent>
@@ -309,11 +336,36 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
         </div>
       </section>
 
+      {messageOpen ? <div className="space-y-2 text-sm">
+        <label className="block font-medium" htmlFor="briefing-message-intro">Optional message to {prep.client.first}</label>
+        <Textarea id="briefing-message-intro" maxLength={600} value={messageIntro} onChange={event => setMessageIntro(event.target.value)}
+          placeholder={`Hi ${prep.client.first}, here’s the plan for ${comp.name}.`} />
+        <p className="text-xs text-muted-foreground">The approved schedule, openers, essentials and PDF link are added when you share.</p>
+        <Button size="sm" variant="outline" onClick={() => setMessageOpen(false)}>Use this message</Button>
+      </div> : null}
+
       {errors.length ? <ul className="space-y-1 text-sm text-destructive">
         {errors.map(p => <li key={p.text}>{p.text}</li>)}
       </ul> : null}
 
-      <GameplanView plan={viewed?.plan ?? plan} incrementKg={rules.incrementKg} />
+      {records.note || opportunities.length || prep.competition.qualification_total_kg ? <details className="text-sm">
+        <summary className="cursor-pointer font-medium">Qualifying and record opportunities</summary>
+        {prep.competition.qualification_total_kg ? <p>Qualifying total {prep.competition.qualification_total_kg} kg</p> : null}
+        {records.note ? <p className="whitespace-pre-wrap text-muted-foreground">{records.note}</p> : null}
+        {opportunities.map(target => <p key={target.lift}>
+          {target.title || target.lift}{target.kg ? ` · Current ${target.kg} kg` : ""}{target.required ? ` · Requires ${target.required} kg` : " · Verify eligibility and rules"}
+          {target.verifiedOn ? ` · Checked ${target.verifiedOn}` : ""}
+          {/^https:\/\//i.test(target.source) ? <> · <a href={target.source} target="_blank" rel="noreferrer" className="underline">Official source</a></> : null}
+        </p>)}
+      </details> : null}
+
+      <GameplanView plan={viewed?.plan ?? plan} incrementKg={rules.incrementKg} feedback={showFinal ? [] : prep.meetReview?.items} opportunities={opportunities} />
+      {!readOnly && prep.meetReview ? <details className="space-y-2 text-sm" id="meet-review-comparison" onToggle={event => setReviewOpen(event.currentTarget.open)}>
+        <summary className="cursor-pointer font-medium">Review athlete changes · Sent v{prep.meetReview.version}</summary>
+        {reviewOpen ? <Suspense fallback={<p className="text-muted-foreground">Loading athlete feedback…</p>}>
+          <ReviewComparison competitionId={comp.id} coach />
+        </Suspense> : null}
+      </details> : null}
 
       <Sheet open={!!proposal} onOpenChange={open => { if (!open) setProposal(null); }}>
         <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg">

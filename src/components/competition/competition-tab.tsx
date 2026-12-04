@@ -1,3 +1,4 @@
+import { displayWeightClass } from "@/lib/competition/rules";
 import { useState } from "react";
 import { CompetitionPrepLifts } from "@/components/forms/prep-lift-review";
 import { planEventsKey } from "@/components/clients/plan-event-timeline";
@@ -693,7 +694,7 @@ function Header({
           {[
             fmtDate(selected.meet_date),
             selected.federation,
-            selected.weight_class ? `${String(selected.weight_class).replace(/\s*kg$/i, "")} kg` : null,
+            displayWeightClass(selected.weight_class),
             selected.division,
             selected.equipment_event,
             selected.level ? `${selected.level[0].toUpperCase()}${selected.level.slice(1)}` : null,
@@ -735,7 +736,7 @@ function Header({
                       <Trophy className="h-4 w-4 shrink-0 text-muted-foreground" />
                       <span className="min-w-0 flex-1">
                         <span className="block break-words text-sm font-medium">{c.name}</span>
-                        <span className="block text-xs text-muted-foreground">{[fmtDate(c.meet_date), c.weight_class ? String(c.weight_class).replace(/\s*kg$/i, "") + " kg" : null, c.status !== "upcoming" ? c.status : null].filter(Boolean).join(" · ")}</span>
+                        <span className="block text-xs text-muted-foreground">{[fmtDate(c.meet_date), displayWeightClass(c.weight_class), c.status !== "upcoming" ? c.status : null].filter(Boolean).join(" · ")}</span>
                       </span>
                       {c.id === selected.id ? <Check className="h-4 w-4 shrink-0 text-success" /> : null}
                     </button>

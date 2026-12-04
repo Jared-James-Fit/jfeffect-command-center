@@ -8,12 +8,12 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus } from "lucide-react";
+import { toast } from "sonner";
 import { dualLoad, inputKg, roundUpWeight, weightNumber, kgIn, type WeightUnit } from "@/lib/dual-weight";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { checkGameplan, LIFTS, readGameplan, type GameplanDoc, type WarmupRow } from "@/lib/competition/gameplan";
-import { planWarmups } from "@/lib/competition/warmups";
+import { checkGameplan, LIFTS, readGameplan, refreshEstimatedWarmups, type GameplanDoc, type WarmupRow } from "@/lib/competition/gameplan";
 import type { FederationRules } from "@/lib/competition/rules";
 import type { Lift } from "@/lib/competition/types";
 
@@ -26,6 +26,7 @@ const n = (s: string): number | null => {
 export function GameplanEditor({
   initial,
   recoveryKey,
+  recoveryVersion,
   onDraftCues,
   onAutosave,
   rules,
@@ -37,8 +38,9 @@ export function GameplanEditor({
 }: {
   initial: GameplanDoc;
   recoveryKey?: string;
+  recoveryVersion?: () => string | null;
   onDraftCues?:()=>Promise<Record<Lift,string[]>>;
-  onAutosave?: (plan: GameplanDoc) => Promise<void>;
+  onAutosave?: (plan: GameplanDoc) => Promise<GameplanDoc>;
   rules: FederationRules;
   who: "coach" | "athlete";
   saving?: boolean;
@@ -49,15 +51,15 @@ export function GameplanEditor({
   const [p, setP] = useState<GameplanDoc>(() => {
     try {
       const recovered = recoveryKey ? sessionStorage.getItem(recoveryKey) : null;
-      if (recovered) return readGameplan(JSON.parse(recovered));
+      if (recovered) return readGameplan(JSON.parse(recovered).plan);
     } catch { /* The editor remains usable when storage is unavailable. */ }
     return structuredClone(initial);
   });
   useEffect(() => {
     if (!recoveryKey || JSON.stringify(p) === JSON.stringify(initial)) return;
-    try { sessionStorage.setItem(recoveryKey, JSON.stringify(clean(p))); }
+    try { sessionStorage.setItem(recoveryKey, JSON.stringify({ versionId: recoveryVersion?.() ?? null, plan: clean(p) })); }
     catch { /* Explicit save remains available. */ }
-  }, [initial, p, recoveryKey]);
+  }, [initial, p, recoveryKey, recoveryVersion]);
   const lastSaved = useRef(JSON.stringify(clean(initial)));
   const saveDraft = useRef(onAutosave);
   saveDraft.current = onAutosave;
@@ -68,11 +70,17 @@ export function GameplanEditor({
     const timer = window.setTimeout(async () => {
       setAutosaveState("saving");
       try {
-        await saveDraft.current?.(readGameplan(JSON.parse(currentDraft)));
-        lastSaved.current = currentDraft;
+        const sent = readGameplan(JSON.parse(currentDraft));
+        const saved = await saveDraft.current?.(sent);
+        if (saved) {
+          const { reconcileGameplan } = await import("@/lib/competition/gameplan-edits");
+          lastSaved.current = JSON.stringify(clean(saved));
+          setP(edited => reconcileGameplan(sent, edited, saved).plan);
+        }
         setAutosaveState("saved");
-      } catch {
+      } catch (error) {
         setAutosaveState("failed");
+        toast.error(error instanceof Error ? error.message : "Draft could not be saved.");
       }
     }, 2500);
     return () => window.clearTimeout(timer);
@@ -100,19 +108,12 @@ export function GameplanEditor({
   const setAttempt = (l: Lift, k: "opener" | "second" | "third", v: number | null) =>
     setP((x) => {
       const previous = x.attempts[l];
-      const warmup = x.warmups[l];
       const next = {
         ...x,
-        attempts: { ...x.attempts, [l]: { opener: null, second: null, third: null, ...previous, [k]: v, status: "confirmed" as const, source: "coach" as const } },
+        attempts: { ...x.attempts, [l]: { opener: null, second: null, third: null, ...previous, [k]: v,
+          status: coach ? "confirmed" as const : "recommended" as const, source: coach ? "coach" as const : "athlete" as const } },
       };
-      if (k !== "opener" || v == null || v === previous?.opener || warmup?.status === "confirmed") return next;
-      const recent = warmup?.rows.at(-1);
-      const history = warmup?.rows.length ? {
-        sessions: 3, medianSets: warmup.rows.length,
-        lastPct: previous?.opener && recent ? recent.kg / previous.opener : null,
-      } : null;
-      const recalculated = planWarmups({ lift: l, openerKg: v, step: rules.incrementKg, history });
-      return { ...next, warmups: { ...x.warmups, [l]: { rows: recalculated.sets, status: "recommended", source: warmup?.source ?? "cleo" } } };
+      return coach && k === "opener" ? refreshEstimatedWarmups(next, x, rules.incrementKg) : next;
     });
   const setRows = (l: Lift, rows: WarmupRow[]) =>
     setP((x) => ({ ...x, warmups: { ...x.warmups, [l]: { rows, status: "confirmed", source: coach ? "coach" : "athlete" } } }));
@@ -128,10 +129,10 @@ export function GameplanEditor({
 
   return (
     <div className="space-y-4" data-gameplan-editor={who}>
-      {coach ? (
+      {(
         <section className="rounded-2xl border border-border bg-card p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-[15px] font-semibold">Attempts</h3>
+            <h3 className="text-[15px] font-semibold">{coach ? "Attempts" : "Suggest attempt changes"}</h3>
             <span className="text-xs text-muted-foreground">All weights in kg</span>
           </div>
           <div className="mt-2 grid grid-cols-[4.5rem_1fr_1fr_1fr] items-center gap-2 text-[13px]">
@@ -143,7 +144,7 @@ export function GameplanEditor({
               <AttemptRow key={l} lift={l} p={p} onChange={setAttempt} rules={rules} unit="kg" />
             ))}
           </div>
-          <details className="mt-3 border-t border-border pt-2">
+          {coach ? <details className="mt-3 border-t border-border pt-2">
             <summary className="cursor-pointer text-sm font-medium">Attempt alternatives</summary>
             {LIFTS.map(lift => {
               const line = p.attempts[lift];
@@ -178,10 +179,10 @@ export function GameplanEditor({
                 </fieldset>
               );
             })}
-          </details>
+          </details> : null}
           <p className="mt-1 text-[12px] text-muted-foreground">On {rules.incrementKg} kg steps, each at least one step over the last.</p>
         </section>
-      ) : null}
+      )}
 
       {coach && <section className="rounded-2xl border border-border bg-card p-4 space-y-2"><h3 className="text-[15px] font-semibold">Coaching cues</h3><p className="text-xs text-muted-foreground">Write up to 12 short cues per lift in setup order. Use the athlete’s own preferences and specify when to stay quiet.</p>{onDraftCues&&<Button type="button" size="sm" variant="outline" disabled={drafting} onClick={()=>void organizeCues()}>{drafting?"Organizing…":"Organize with Cleo"}</Button>}{cueError&&<p role="alert" className="text-sm text-destructive">{cueError}</p>}{LIFTS.map(l=><label key={l} className="block space-y-1 text-sm">{WORD[l]}<Textarea rows={3} value={cueText[l]} disabled={drafting} onChange={e=>{const value=e.target.value;setCueText(x=>({...x,[l]:value}));setP(x=>({...x,cues:{...x.cues,[l]:value.split("\n").map(s=>s.trim()).filter(Boolean).slice(0,12)}}));}} placeholder="Approach: …&#10;Brace: …"/></label>)}</section>}
       <div className="flex items-center gap-1 text-sm" aria-label="Warm-up input unit">
@@ -302,10 +303,10 @@ export function GameplanEditor({
           {autosaveState === "saving" ? "Saving draft…" : autosaveState === "failed" ? "Changes on this device. Retry Save draft." : currentDraft !== lastSaved.current ? "Unsaved draft" : autosaveState === "saved" ? "Draft saved" : ""}
         </p> : null}
         <Button variant="ghost" disabled={autosaveState === "saving" || saving} onClick={() => {
-          if (coach && onAutosave && currentDraft !== lastSaved.current) onSave(clean(p), "draft");
+          if (coach && onAutosave && currentDraft !== lastSaved.current && autosaveState !== "failed") onSave(clean(p), "draft");
           else onCancel();
         }}>
-          {coach && onAutosave ? "Close" : "Cancel"}
+          {coach && onAutosave ? autosaveState === "failed" ? "Keep local edits and close" : "Close" : "Cancel"}
         </Button>
         {coach ? (
           <>

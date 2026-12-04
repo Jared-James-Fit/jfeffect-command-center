@@ -1,3 +1,4 @@
+import { displayWeightClass } from "@/lib/competition/rules";
 /**
  * The athlete's Competition page (Nov 24 2026): their meet, the game plan their
  * coach approved (attempts, warm-ups, the day, in plain words), and every
@@ -161,7 +162,7 @@ export function AthleteCompetition({
                   fmt(c.meet_date),
                   c.location,
                   c.federation,
-                  c.weight_class ? `${c.weight_class} kg` : null,
+                  displayWeightClass(c.weight_class),
                 ]
                   .filter(Boolean)
                   .join(" · ")}

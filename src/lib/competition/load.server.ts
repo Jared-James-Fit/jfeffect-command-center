@@ -26,6 +26,7 @@ import { readRules, LB_PER_KG } from "./rules";
 import type { Lift, MeetRecord, MilestoneKind, Objective, Observation } from "./types";
 import { warmupHistory, type WarmupHistory } from "./warmups";
 import { liftForPlace } from "./watch";
+import { recordReferenceText } from "./record-opportunities";
 import { classLimitKg } from "@/lib/weight-management/target";
 
 type Db = any;
@@ -172,7 +173,7 @@ export function readCompetitionFacts(c: any): CompetitionFacts {
     targetTotal: c.target_total_kg != null ? Number(c.target_total_kg) : null,
     targetPlace: c.target_place ?? null,
     qualificationTotal: c.qualification_total_kg != null ? Number(c.qualification_total_kg) : null,
-    recordsNote: c.records_note ?? null,
+    recordsNote: recordReferenceText(c.records_note) || null,
     registration: c.registration ?? "unknown",
     liftingStart: c.lifting_start ?? null,
     weighInAt: c.weigh_in_at ?? null,

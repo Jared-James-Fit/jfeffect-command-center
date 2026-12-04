@@ -431,26 +431,12 @@ export const sendNativeFormFn = createServerFn({ method: "POST" })
     }
     const meet = competition ? {name:competition.name,date:competition.meet_date,weight_class:competition.weight_class ?? null, clean_sport_needed: cleanSportNeeded} : data.meet && (data.meet.name || data.meet.date) ? { name: data.meet.name ?? null, date: data.meet.date ?? null, weight_class: data.meet.weight_class ?? null } : null;
     if (competition) {
-      const priorRequest = await admin.from("messages").select("id").eq("client_id", competition.client_id).eq("is_internal_note", false)
-        .contains("attachments", JSON.stringify([{ kind: "form_request", form_id: form.id, competition_id: competition.id }])).limit(1).maybeSingle();
-      if (priorRequest.error) throw new Error(priorRequest.error.message);
-      if (priorRequest.data) return { ok: true, count: 0, freshCopies: 0, title: form.title as string };
-      const { captureAttemptStrategy } = await import("@/lib/competition/workspace-forms.server");
-      const strategy = form.id === ATTEMPT_CONFIRMATION_FORM ? await captureAttemptStrategy(admin, competition.id, context.userId) : null;
-      const { data: delivery, error } = await admin.rpc("competition_send_native_form", {
-        _competition: competition.id, _client: clientIds[0], _form: form.id, _actor: context.userId,
-        _meet: meet, _reminders: data.reminders ?? null, _strategy: strategy, _chat_note: data.competitionChatNote ?? null,
-      }).single();
-      if (error) throw new Error(error.message);
-      if (delivery.message_id) {
-        const { data: posted } = await admin.from("messages")
-          .select("id,client_id,sender_id,sender_role,body,attachments,is_internal_note").eq("id", delivery.message_id).maybeSingle();
-        if (posted) {
-          const { pushNewMessage } = await import("@/lib/push/message-push.server");
-          await pushNewMessage(admin, posted).catch(() => undefined);
-        }
-      }
-      return { ok: true, count: delivery.sent ? 1 : 0, freshCopies: delivery.sent ? 1 : 0, title: form.title as string };
+      const { sendCompetitionNativeForm } = await import("@/lib/competition/workspace-forms.server");
+      const sent = await sendCompetitionNativeForm(admin, { competitionId: competition.id, clientId: clientIds[0],
+        formId: form.id, actor: context.userId, meet: { name: competition.name, date: competition.meet_date,
+          weight_class: competition.weight_class, clean_sport_needed: cleanSportNeeded },
+        reminders: data.reminders, chatNote: data.competitionChatNote });
+      return { ok: true, count: sent ? 1 : 0, freshCopies: sent ? 1 : 0, title: form.title as string };
     }
     // A draft is switched on when it's sent: a client can't open an inactive form.
     if (!form.active) {
