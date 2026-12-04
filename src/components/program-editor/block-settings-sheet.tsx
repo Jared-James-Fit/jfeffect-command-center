@@ -11,7 +11,7 @@
  */
 import { useEffect, useState } from "react";
 import { CalendarRange, Flame, Milestone } from "lucide-react";
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useIsMobileNow } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { AutoSchedulePanel } from "@/components/auto-schedule-panel";
@@ -56,13 +56,13 @@ export function BlockSettingsSheet({
         className={cn("flex flex-col gap-0 p-0", phone ? "max-h-[92dvh] rounded-t-3xl" : "w-full sm:max-w-xl")}
         data-block-settings
       >
-        <div className="shrink-0 border-b border-border px-4 pb-3 pt-[calc(env(safe-area-inset-top)+0.75rem)]">
-          <div className="flex min-h-10 items-center pl-24">
+        <div className="shrink-0 border-b border-border px-4 pb-3">
+          <SheetHeader className="pt-3" navigationInset={phone ? "env(safe-area-inset-top)" : undefined}>
             <div className="min-w-0">
               <SheetTitle className="text-base">Block settings</SheetTitle>
               <SheetDescription className="truncate text-xs">{blockName}</SheetDescription>
             </div>
-          </div>
+          </SheetHeader>
           <div role="tablist" aria-label="Block settings" className="mt-3 grid grid-cols-3 gap-1 rounded-lg bg-muted p-0.5">
             {TABS.map((t) => {
               const Icon = t.icon;

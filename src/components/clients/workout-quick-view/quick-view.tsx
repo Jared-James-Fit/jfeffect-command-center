@@ -25,7 +25,7 @@ import {
   AlertTriangle, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight,
   ExternalLink, Eye, Loader2, MessageSquare, PencilLine, Star, UserRound, X,
 } from "lucide-react";
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { UserAvatar } from "@/components/user-avatar";
@@ -236,37 +236,38 @@ export default function WorkoutQuickView({ client, onClose, onSwitch, onOpenProf
       <SheetContent
         side="right"
         data-workout-quick-view
-        className="flex h-full w-full flex-col gap-0 p-0 sm:max-w-[36rem] lg:max-w-[40rem]"
-        style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+        className="flex w-full flex-col gap-0 p-0 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] sm:max-w-[36rem] lg:max-w-[40rem]"
       >
         {/* Header: who, the starred athletes, Workout · Profile */}
-        <div className="shrink-0 border-b border-border" style={{ paddingTop: "calc(env(safe-area-inset-top) + 0.5rem)" }}>
-          <div className="flex min-h-10 items-center gap-2 pl-[6.25rem] pr-2">
-            <UserAvatar src={noAccess ? null : photo} name={name} size={32} className="shrink-0" expandable={false} />
-            <SheetTitle className="min-w-0 flex-1 truncate text-[15px] leading-tight">{name}</SheetTitle>
-            <SheetDescription className="sr-only">Their workout and profile, without leaving the Clients list</SheetDescription>
-            {stars.canStar && clientId && client && !noAccess && (
-              <IconButton
-                label={starred ? `Unstar ${name}` : `Star ${name}`}
-                title={starred ? "Starred" : "Star to switch to them here"}
-                pressed={starred}
-                onClick={() => stars.toggle(client)}
-              >
-                <Star className={cn("h-[18px] w-[18px]", starred && "fill-foreground text-foreground")} aria-hidden />
-              </IconButton>
-            )}
-            {clientId && !noAccess && (
-              <ProfileLink
-                clientId={clientId}
-                onOpen={onOpenProfile}
-                aria-label={`Open ${name}'s profile`}
-                title="Open client"
-                className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              >
-                <UserRound className="h-[18px] w-[18px]" aria-hidden />
-              </ProfileLink>
-            )}
-          </div>
+        <div className="shrink-0 border-b border-border">
+          <SheetHeader navigationAbove className="px-3 pt-1">
+            <div className="flex min-h-9 items-center gap-2">
+              <UserAvatar src={noAccess ? null : photo} name={name} size={32} className="shrink-0" expandable={false} />
+              <SheetTitle className="min-w-0 flex-1 truncate text-[15px] leading-tight">{name}</SheetTitle>
+              <SheetDescription className="sr-only">Their workout and profile, without leaving the Clients list</SheetDescription>
+              {stars.canStar && clientId && client && !noAccess && (
+                <IconButton
+                  label={starred ? `Unstar ${name}` : `Star ${name}`}
+                  title={starred ? "Starred" : "Star to switch to them here"}
+                  pressed={starred}
+                  onClick={() => stars.toggle(client)}
+                >
+                  <Star className={cn("h-[18px] w-[18px]", starred && "fill-foreground text-foreground")} aria-hidden />
+                </IconButton>
+              )}
+              {clientId && !noAccess && (
+                <ProfileLink
+                  clientId={clientId}
+                  onOpen={onOpenProfile}
+                  aria-label={`Open ${name}'s profile`}
+                  title="Open client"
+                  className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  <UserRound className="h-[18px] w-[18px]" aria-hidden />
+                </ProfileLink>
+              )}
+            </div>
+          </SheetHeader>
 
           <AthleteSwitcher
             list={switcher}
@@ -277,7 +278,7 @@ export default function WorkoutQuickView({ client, onClose, onSwitch, onOpenProf
           />
 
           {!noAccess && (
-            <div className="px-3 pb-2 pt-1.5" role="group" aria-label="Show">
+            <div className="px-3 py-1" role="group" aria-label="Show">
               <div className="grid grid-cols-2 rounded-lg bg-muted p-0.5">
                 {(["workout", "profile"] as const).map((t) => (
                   <button
@@ -375,7 +376,7 @@ function AthleteSwitcher({
       role="group"
       aria-label="Starred athletes ([ ] to switch)"
       data-athlete-switcher
-      className="flex gap-1 overflow-x-auto px-3 pt-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      className="flex gap-1 overflow-x-auto px-3 pt-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
       {list.map((c) => {
         const on = c.id === currentId;
@@ -470,7 +471,7 @@ function WorkoutTab({
     <div className="pb-4">
       {/* ‹ the workout's day › and its week, stays put while the exercises scroll */}
       <div className="sticky top-0 z-10 border-b border-border/60 bg-background dark:bg-card">
-        <div className="flex items-center gap-0.5 px-1.5 pt-1">
+        <div className="flex items-center gap-0.5 px-1.5">
           <NavButton label="Previous workout (←)" disabled={!prev} onClick={() => prev && onGo(prev.key)}>
             <ChevronLeft className="h-5 w-5" />
           </NavButton>
@@ -555,7 +556,7 @@ function WeekStrip({ entries, entry, today, onGo }: { entries: PeekEntry[]; entr
   useEffect(() => setStart(weekStartIso(entry.date)), [entry.date]);
   const week = weekDays(entries, start);
   return (
-    <div className="flex items-center gap-0.5 px-1 pb-1.5" data-quick-view-week title={weekLabel(start)}>
+    <div className="flex items-center gap-0.5 px-1 pb-1" data-quick-view-week title={weekLabel(start)}>
       <button
         type="button"
         aria-label={`Previous week (${weekLabel(addDaysIso(start, -7))})`}

@@ -203,7 +203,7 @@ export function AssessmentSheet({
     <Sheet open={!!assessmentId} onOpenChange={(o) => !o && onClose()}>
       <SheetContent
         side="right"
-        className="w-full overflow-y-auto pt-[calc(env(safe-area-inset-top)+4rem)] sm:max-w-2xl"
+        className="w-full overflow-y-auto pt-4 sm:max-w-2xl"
         data-assessment-sheet
       >
         <SheetHeader className="min-h-0 pl-0 text-left">
