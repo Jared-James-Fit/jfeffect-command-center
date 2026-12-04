@@ -20,7 +20,7 @@ import {
   adminUndoClientPlanChange,
   type PlanView,
 } from "@/lib/plans/plans.functions";
-import type { PlanScheduleInput, PlanScheduleQuote } from "@/lib/plans/scheduled-plan";
+import { scheduledPlanAction, type PlanScheduleInput, type PlanScheduleQuote } from "@/lib/plans/scheduled-plan";
 
 const date = (value?: string | null) => {
   if (!value) return "";
@@ -41,11 +41,11 @@ export function ScheduledPlanActions({
   const open = view.open;
   const schedule = open?.schedule;
   const canEdit = !!open && ["scheduled", "awaiting_payment"].includes(open.status);
-  const includesFree = view.options.some((option) => option.family === "free");
-  const choices = view.options.filter(
-    (option) => option.family !== "free" && !option.transition.configProblem,
-  );
-  const nextPlan = choices.find((option) => option.slug !== view.current.slug) ?? choices[0];
+  const choices = view.options.filter((option) => !option.transition.configProblem);
+  const freePlan = choices.find((option) => option.family === "free");
+  const nextPlan =
+    choices.find((option) => option.family !== "free" && option.slug !== view.current.slug) ??
+    freePlan ?? choices[0];
   const undoChange = async () => {
     if (!open || undoing) return;
     setUndoing(true);
@@ -119,10 +119,10 @@ export function ScheduledPlanActions({
             onClick={() =>
               setDraft({
                 action: "cancel",
-                toSlug: view.options.find((option) => option.family === "free")!.slug,
+                toSlug: freePlan!.slug,
               })
             }
-            disabled={!includesFree}
+            disabled={!freePlan}
           >
             Cancel Plan
           </Button>
@@ -171,14 +171,24 @@ function ScheduleSheet({
   const [quote, setQuote] = useState<PlanScheduleQuote | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const cancel = draft.action === "cancel";
-  const options = view.options.filter(
-    (plan) => !plan.transition.configProblem && (cancel || plan.family !== "free"),
-  );
+  const options = view.options.filter((plan) => !plan.transition.configProblem);
   const target = options.find((plan) => plan.slug === draft.toSlug);
-  const paid = target?.family !== "free";
+  const paid = !!target && target.family !== "free";
+  const action = scheduledPlanAction(initial.action, target?.family);
+  const cancel = action === "cancel";
   const update = (patch: Partial<PlanScheduleInput>) =>
     setDraft((current) => ({ ...current, ...patch }));
+  const selectPlan = (toSlug: string) => {
+    const next = options.find((plan) => plan.slug === toSlug);
+    if (next?.family === "free") {
+      setPrice("");
+      update({ toSlug, billDate: undefined, priceCents: undefined });
+    } else {
+      if (initial.action === "change" && timing === "cycles") setTiming("period");
+      update({ toSlug });
+    }
+    setError(null);
+  };
   const run = async () => {
     if (busy) return;
     setError(null);
@@ -188,7 +198,7 @@ function ScheduleSheet({
       return;
     }
     const input = {
-      action: draft.action,
+      action,
       toSlug: draft.toSlug,
       additionalCycles: timing === "cycles" ? (draft.additionalCycles ?? 0) : undefined,
       startDate: timing === "date" ? draft.startDate : undefined,
@@ -234,7 +244,7 @@ function ScheduleSheet({
       >
         <SheetHeader className="text-left">
           <SheetTitle>
-            {editing ? "Edit upcoming change" : cancel ? "Cancel Plan" : "Change Plan"}
+            {editing ? "Edit upcoming change" : initial.action === "cancel" ? "Cancel Plan" : "Change Plan"}
           </SheetTitle>
           <SheetDescription>
             {view.current.name}
@@ -301,19 +311,25 @@ function ScheduleSheet({
           ) : (
             <>
               <label className="block space-y-1">
-                <span className="font-medium">{cancel ? "After cancellation" : "New plan"}</span>
+                <span className="font-medium">{initial.action === "cancel" ? "After cancellation" : "New plan"}</span>
                 <select
                   className="h-10 w-full rounded-md border bg-background px-3"
                   value={draft.toSlug}
-                  onChange={(e) => update({ toSlug: e.target.value })}
+                  onChange={(e) => selectPlan(e.target.value)}
                 >
                   {options.map((option) => (
                     <option key={option.slug} value={option.slug}>
-                      {option.name}
+                      {option.name}{option.family === "free" ? " · $0" : ""}
                     </option>
                   ))}
                 </select>
               </label>
+              {target?.family === "free" && (
+                <p className="text-muted-foreground">
+                  Ends the current paid plan on the selected date. Stripe stops renewing it, and the
+                  client keeps their account history and any independent services.
+                </p>
+              )}
               <details
                 className="rounded-xl border px-3 py-2"
                 open={advanced}

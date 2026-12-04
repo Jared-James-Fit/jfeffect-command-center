@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { scheduledPlanAction } from "@/lib/plans/scheduled-plan";
 
 const read = (path: string) => readFileSync(path, "utf8");
 
@@ -23,5 +24,23 @@ describe("admin plan management entry points", () => {
     const menu = read("src/components/clients/quick-actions.tsx");
     expect(menu).toContain("showBilling &&");
     expect(menu).toContain('clientId={r.id} tab="billing"');
+  });
+});
+
+describe("Free app in the plan picker", () => {
+  it("uses scheduled cancellation for Free and preserves paid change semantics", () => {
+    expect(scheduledPlanAction("change", "free")).toBe("cancel");
+    expect(scheduledPlanAction("cancel", "free")).toBe("cancel");
+    expect(scheduledPlanAction("change", "coaching")).toBe("change");
+    expect(scheduledPlanAction("cancel", "coaching")).toBe("cancel");
+  });
+  it("includes the actual catalog Free plan and omits paid-only terms", () => {
+    const picker = read("src/components/plans/scheduled-plan-actions.tsx");
+    expect(picker).toContain("view.options.filter((plan) => !plan.transition.configProblem)");
+    expect(picker).toContain('scheduledPlanAction(initial.action, target?.family)');
+    expect(picker).toContain("update({ toSlug, billDate: undefined, priceCents: undefined })");
+    expect(picker).toContain('initial.action === "change" && timing === "cycles"');
+    expect(picker).toContain("billDate: paid ? draft.billDate : undefined");
+    expect(picker).toContain("priceCents: paid && customPrice");
   });
 });
