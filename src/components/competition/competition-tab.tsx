@@ -391,7 +391,7 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
         ))}
       </nav>
       {historical ? <p className="text-sm text-muted-foreground">Historical competition · Read-only</p> : null}
-      {sel.prep && section !== "gameday"
+      {sel.prep && (section === "preparation" || section === "forms")
         ? <CompetitionForms key={comp.id} prep={sel.prep} mode={section} readOnly={historical} query={formsQuery} /> : null}
 
       {sel.briefError ? (

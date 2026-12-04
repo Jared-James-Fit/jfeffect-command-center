@@ -16,6 +16,7 @@ export function useCompetitionForms(competitionId: string | undefined) {
       .on("postgres_changes", { event: "*", schema: "public", table: "nf_submissions", filter: `competition_id=eq.${competitionId}` }, () => {
         void qc.invalidateQueries({ queryKey: ["competition-forms", competitionId] });
         void qc.invalidateQueries({ queryKey: ["attempt-confirmation", competitionId] });
+        void qc.invalidateQueries({ queryKey: ["competition-workspace"] });
       }).subscribe();
     return () => { void supabase.removeChannel(channel); };
   }, [competitionId, id, qc]);

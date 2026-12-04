@@ -10,6 +10,15 @@ import { attemptCondition, attemptOptions, LIFTS, projectionDetails, rackText, S
 import { toLb } from "@/lib/competition/rules";
 import type { Lift } from "@/lib/competition/types";
 import { StatusWord } from "./prep-ui";
+import { ATTEMPTS, type reviewFeedback } from "@/lib/competition/attempt-confirmation";
+
+function InlineAthleteFeedback({ item }: { item: ReturnType<typeof reviewFeedback>[number] }) {
+  return <p id={`gameplan-feedback-${item.key}`} data-gameplan-feedback className="mt-0.5 break-words text-xs text-muted-foreground">
+    <span className="font-medium text-warning">Athlete feedback</span>
+    {item.requested ? <span> · {item.key.includes(".warmup.") && /^\d+(?:[.,]\d+)?$/.test(item.requested) ? `${item.requested} kg` : item.requested}</span> : null}
+    {item.note ? <span className="block">{item.note}</span> : null}
+  </p>;
+}
 
 const WORD: Record<Lift, string> = { squat: "Squat", bench: "Bench", deadlift: "Deadlift" };
 const asTiming = (s: PlanStatus) => (s === "recommended" ? "recommended" : s);
@@ -26,7 +35,7 @@ export function Weight({ kg, className }: { kg: number | null | undefined; class
 
 export function GameplanView({ plan, compact = false, incrementKg = 2.5, feedback = [], opportunities = [] }: {
   plan: GameplanDoc; compact?: boolean; incrementKg?: number;
-  feedback?: ReturnType<typeof import("@/lib/competition/attempt-confirmation").reviewFeedback>;
+  feedback?: ReturnType<typeof reviewFeedback>;
   opportunities?: { lift: string; title: string; required: number | null }[];
 }) {
   const totals = projectionDetails(plan, incrementKg);
@@ -66,11 +75,7 @@ export function GameplanView({ plan, compact = false, incrementKg = 2.5, feedbac
                       </th>
                     ) : null}
                     <td className="p-1.5"> {["Opener", "Second", "Third"][index]}
-                      {feedback.filter(item => item.key === `${lift}.${["opener", "second", "third"][index]}`).map(item =>
-                        <details key={item.key} id={`gameplan-feedback-${item.key}`} className="text-xs">
-                          <summary className="cursor-pointer text-warning">Athlete feedback</summary>
-                          <p>{[item.original && `Original ${item.original}`, item.requested && `Requested ${item.requested}`, item.note].filter(Boolean).join(" · ")}</p>
-                        </details>)}
+                      {feedback.filter(item => item.key === `${lift}.${ATTEMPTS[index]}`).map(item => <InlineAthleteFeedback key={item.key} item={item} />)}
                     </td>
                     {(["conservative", "preferred", "aggressive"] as const).map(path => {
                       const kg = row[path];
@@ -117,11 +122,7 @@ export function GameplanView({ plan, compact = false, incrementKg = 2.5, feedbac
                     {w.rows.map((r, i) => (
                       <tr key={i} className="border-t border-border first:border-0">
                         <td className="py-1.5"><Weight kg={r.kg} />
-                          {feedback.filter(item => item.key === `${l}.warmup.${i}`).map(item =>
-                            <details key={item.key} id={`gameplan-feedback-${item.key}`} className="text-xs">
-                              <summary className="cursor-pointer text-warning">Athlete feedback</summary>
-                              <p>{[item.original && `Original ${item.original}`, item.requested && `Requested ${item.requested}`, item.note].filter(Boolean).join(" · ")}</p>
-                            </details>)}
+                          {feedback.filter(item => item.key === `${l}.warmup.${i}`).map(item => <InlineAthleteFeedback key={item.key} item={item} />)}
                         </td>
                         <td className="py-1.5 text-right font-semibold">×{r.reps}</td>
                         {!compact ? (

@@ -33,6 +33,7 @@ export function GameplanEditor({
   who,
   saving,
   canShareWithAthlete = true,
+  approvalLabel,
   onSave,
   onCancel,
 }: {
@@ -45,6 +46,7 @@ export function GameplanEditor({
   who: "coach" | "athlete";
   saving?: boolean;
   canShareWithAthlete?: boolean;
+  approvalLabel?: string;
   onSave: (plan: GameplanDoc, mode: "draft" | "approve" | "finalize_private" | "suggest", note?: string) => void;
   onCancel: () => void;
 }) {
@@ -314,7 +316,7 @@ export function GameplanEditor({
               Save draft
             </Button>
             <Button loading={saving} disabled={!!errors.length || autosaveState === "saving"} onClick={() => onSave(clean(p), canShareWithAthlete ? "approve" : "finalize_private")} data-approve-plan>
-              {canShareWithAthlete ? "Approve & share" : "Approve privately"}
+              {approvalLabel ?? (canShareWithAthlete ? "Approve & share" : "Approve privately")}
             </Button>
             {canShareWithAthlete ? <Button variant="ghost" disabled={saving || !!errors.length || autosaveState === "saving"} onClick={() => onSave(clean(p), "finalize_private")}>
               Approve privately

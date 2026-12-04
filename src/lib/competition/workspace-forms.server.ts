@@ -1,15 +1,50 @@
-import { ATTEMPT_CONFIRMATION_FORM, ATTEMPT_CONFIRMATION_QUESTION, competitionFormContext, confirmationSchema, isAssignedToCompetition, type SharedAttempts, type ReviewPrompt } from "./attempt-confirmation";
-import { athleteGameplan, LIFTS } from "./gameplan";
+import { ATTEMPT_CONFIRMATION_FORM, ATTEMPT_CONFIRMATION_QUESTION, competitionFormContext, confirmationSchema, isAssignedToCompetition, reviewFeedback, type SharedAttempts, type ReviewPrompt } from "./attempt-confirmation";
+import { athleteGameplan, LIFTS, readGameplan } from "./gameplan";
 import { clock } from "./event-timeline";
 import { OBJECTIVE_LABEL } from "./types";
 import { readRules } from "./rules";
 
 type Db = any;
 
+export type ReviewSelection = { versionId: string | null; workingPlan?: unknown };
+
+export type MeetReviewAvailability = {
+  reason: string;
+  recovery: "retry" | "account" | null;
+};
+
+export async function meetReviewAvailability(sb: Db, meet: { status: string; sport?: string | null }, hasLogin: boolean): Promise<MeetReviewAvailability | null> {
+  if (meet.status !== "upcoming") return { reason: "This competition is closed. Reopen it to send a review.", recovery: null };
+  if (meet.sport && meet.sport !== "powerlifting") return { reason: "Attempt and warm-up reviews are available for powerlifting meets.", recovery: null };
+  if (!hasLogin) return { reason: "The athlete needs an account to receive the review in Messenger.", recovery: "account" };
+
+  const { data: form, error } = await sb.from("nf_forms")
+    .select("id,archived,kind,recurrence,visibility,settings").eq("id", ATTEMPT_CONFIRMATION_FORM).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!form) return { reason: "Meet Prep Review is missing from the database. The competition forms update needs to be applied.", recovery: "retry" };
+  if (form.archived) return { reason: "Meet Prep Review is archived. Restore it in Forms, then check again.", recovery: "retry" };
+  if (form.kind !== "native" || form.recurrence !== "none" || form.visibility !== "selected" || form.settings?.attempt_confirmation !== true) {
+    return { reason: "The Meet Prep Review registration is incomplete. Restore the system form settings, then check again.", recovery: "retry" };
+  }
+  const [question, submission, briefing] = await Promise.all([
+    sb.from("nf_questions").select("id").eq("id", ATTEMPT_CONFIRMATION_QUESTION).eq("form_id", form.id).is("archived_at", null).maybeSingle(),
+    sb.from("nf_submissions").select("competition_review").limit(0),
+    sb.from("competition_gameplans").select("shared_at,briefing_snapshot").limit(0),
+  ]);
+  if (question.error) throw new Error(question.error.message);
+  const workflowError = submission.error ?? briefing.error;
+  if (!question.data || ["42703", "PGRST204"].includes(workflowError?.code)) {
+    return { reason: "The Meet Prep Review database update is incomplete. Apply the competition forms update, then check again.", recovery: "retry" };
+  }
+  if (workflowError) throw new Error(workflowError.message);
+  return null;
+}
+
+
 export async function sendCompetitionNativeForm(sb: Db, input: {
   competitionId: string; clientId: string; formId: string; actor: string;
   meet: { name: string; date: string; weight_class?: string | null; clean_sport_needed?: boolean };
-  reminders?: boolean | null; chatNote?: string | null;
+  reminders?: boolean | null; chatNote?: string | null; selection?: ReviewSelection;
 }) {
   const { competitionId, clientId, formId, actor, meet, reminders, chatNote } = input;
   const prior = await sb.from("messages").select("id").eq("client_id", clientId).eq("is_internal_note", false)
@@ -21,12 +56,16 @@ export async function sendCompetitionNativeForm(sb: Db, input: {
     if (error) throw new Error(error.message);
     if (isAssignedToCompetition(assignment?.settings, competitionId)) return false;
   }
-  const strategy = formId === ATTEMPT_CONFIRMATION_FORM ? await captureAttemptStrategy(sb, competitionId, actor) : null;
+  const strategy = formId === ATTEMPT_CONFIRMATION_FORM ? await captureAttemptStrategy(sb, competitionId, actor, false, input.selection) : null;
   const { data, error } = await sb.rpc("competition_send_native_form", {
     _competition: competitionId, _client: clientId, _form: formId, _actor: actor, _meet: meet,
     _reminders: reminders ?? null, _strategy: strategy, _chat_note: chatNote ?? null,
   }).single();
-  if (error) throw new Error(error.message);
+  if (error) {
+    if (["PGRST202", "42883"].includes(error.code) && formId === ATTEMPT_CONFIRMATION_FORM)
+      throw new Error("The competition form delivery function is missing. Apply the competition forms update, then check again.");
+    throw new Error(error.message);
+  }
   if (data.message_id) {
     const { data: posted } = await sb.from("messages")
       .select("id,client_id,sender_id,sender_role,body,attachments,is_internal_note").eq("id", data.message_id).maybeSingle();
@@ -38,19 +77,25 @@ export async function sendCompetitionNativeForm(sb: Db, input: {
   return !!data.sent;
 }
 
-export async function captureAttemptStrategy(sb: Db, competitionId: string, actor: string, preview = false): Promise<SharedAttempts> {
+export async function captureAttemptStrategy(sb: Db, competitionId: string, actor: string, preview = false, selection?: ReviewSelection): Promise<SharedAttempts> {
   const P = await import("./prep.server");
   const [{ data: comp, error }, { data: versions, error: planError }] = await Promise.all([
     sb.from("competitions").select("federation,rules,sport").eq("id", competitionId).single(),
     sb.from("competition_gameplans").select("id,version,status,plan").eq("competition_id", competitionId)
-      .in("status", ["draft", "approved"]),
+      .in("status", ["draft", "approved"]).order("version", { ascending: false }),
   ]);
   if (error || planError) throw new Error(error?.message || planError?.message);
   if (comp.sport && comp.sport !== "powerlifting") throw new Error("Attempt confirmation is for powerlifting meets.");
-  const isDraft = versions.find((version: any) => version.status === "draft");
+  const active = versions.find((version: any) => version.status === "draft") ?? versions.find((item: any) => item.status === "approved");
+  const working = selection?.versionId === null && selection.workingPlan != null ? readGameplan(selection.workingPlan) : null;
+  if (selection && (active?.id ?? null) !== selection.versionId &&
+    !(working && active?.status === "draft" && JSON.stringify(readGameplan(active.plan)) === JSON.stringify(working))) {
+    throw new Error("The working strategy changed. Refresh Gameplan and check the latest version.");
+  }
   const prep = await P.loadPrep(sb, competitionId, { coach: true, readOnly: true });
-  const version = isDraft ?? versions.find((item: any) => item.status === "approved")
-    ?? (preview ? { id: "unsaved", version: 0, status: "draft", plan: prep.plan } : await P.insertVersion(sb, prep.competition, prep.plan, { source: "cleo", status: "draft", actorUserId: actor, expectedVersionId: null,
+  const planToCapture = working ?? prep.plan;
+  const version = active ?? (preview ? { id: "unsaved", version: 0, status: "draft", plan: planToCapture }
+    : await P.insertVersion(sb, prep.competition, planToCapture, { source: "cleo", status: "draft", actorUserId: actor, expectedVersionId: null,
       summary: "Working strategy when Meet Prep Review was prepared" }));
   const plan = athleteGameplan(version.plan);
   const attempts: SharedAttempts["attempts"] = {};
@@ -157,7 +202,7 @@ export async function readAssignedCompetitionForms(sb: Db, competitionId: string
   return [...result.values()];
 }
 
-export async function readConfirmation(sb: Db, competitionId: string, clientId: string) {
+async function readReview(sb: Db, competitionId: string, clientId: string) {
   const [assignment, submission] = await Promise.all([
     sb.from("nf_assignments").select("settings").eq("form_id", ATTEMPT_CONFIRMATION_FORM).eq("client_id", clientId).maybeSingle(),
     sb.from("nf_submissions").select("id,submitted_at,reviewed_at,competition_review,updated_at,status")
@@ -165,13 +210,37 @@ export async function readConfirmation(sb: Db, competitionId: string, clientId: 
   ]);
   if (assignment.error || submission.error) throw new Error(assignment.error?.message || submission.error?.message);
   const shared = competitionFormContext(assignment.data?.settings, competitionId);
-  if (!shared?.strategy) throw new Error("No attempt confirmation was shared for this competition.");
+  if (!shared?.strategy) return null;
   const response = submission.data;
   const answer = response?.id ? await sb.from("nf_answers").select("value_json")
     .eq("submission_id", response.id).eq("question_id", ATTEMPT_CONFIRMATION_QUESTION).maybeSingle() : null;
   if (answer?.error) throw new Error(answer.error.message);
-  return { name: shared.name, date: shared.date, shared: shared.strategy, sentAt: shared.sent_at ?? null, response,
+  return { name: shared.name, date: shared.date, shared: shared.strategy, sentAt: shared.sent_at ?? null, messageId: shared.message_id ?? null, response,
     answer: answer?.data ? confirmationSchema.parse(answer.data.value_json) : null };
+}
+
+export async function readConfirmation(sb: Db, competitionId: string, clientId: string) {
+  const review = await readReview(sb, competitionId, clientId);
+  if (!review) throw new Error("No attempt confirmation was shared for this competition.");
+  return review;
+}
+
+export async function readMeetReviewToolbar(sb: Db, meet: { id: string; client_id: string; status: string; sport?: string | null },
+  hasLogin: boolean, approvedAt: string | null) {
+  const unavailable = await meetReviewAvailability(sb, meet, hasLogin);
+  if (unavailable) return { unavailable, review: null };
+  const review = await readReview(sb, meet.id, meet.client_id);
+  if (!review) return { unavailable: null, review: null };
+  const closed = !!review.response?.competition_review ||
+    !!approvedAt && (!review.sentAt || Date.parse(approvedAt) > Date.parse(review.sentAt));
+  const status = closed ? "closed" : !review.response?.submitted_at ? "awaiting" :
+    review.response.status === "reviewed" ? "reviewed" : "feedback";
+  const feedback = status === "feedback" && review.answer ? {
+    version: review.shared.version,
+    items: reviewFeedback(review.shared, review.answer),
+    note: review.answer.note || (review.answer.discuss ? "Athlete requested a discussion." : null),
+  } : null;
+  return { unavailable: null, review: { status, version: review.shared.version, messageId: review.messageId, feedback } } as const;
 }
 
 export async function reviewIsOpen(sb: Db, competitionId: string, sentAt: string | null, response: { competition_review?: unknown } | null) {

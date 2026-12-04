@@ -11,6 +11,7 @@ import { ATTEMPTS, applyAttemptChoices, attemptChoicesSchema, LIFT_LABEL, compat
 import { attemptCondition, attemptOptions, LIFTS, projectionDetails, emptyGameplan, type AttemptLine } from "@/lib/competition/gameplan";
 import { readAttemptConfirmationFn, reviewAttemptConfirmationFn, submitAttemptConfirmationFn, requestMeetReviewDetailsFn } from "@/lib/competition/workspace-forms.functions";
 import type { Lift } from "@/lib/competition/types";
+import type { ReviewSelection } from "@/lib/competition/workspace-forms.server";
 
 const attemptLabel = { opener: "Opener", second: "Second", third: "Third" };
 const displayKg = (kg: number | null | undefined) => kg == null ? "—" : `${kg} kg`;
@@ -26,17 +27,19 @@ type Read = Awaited<ReturnType<typeof readAttemptConfirmationFn>>;
 type DraftWeights = Partial<Record<Lift, Partial<Record<(typeof ATTEMPTS)[number], string>>>>;
 type Annotation = NonNullable<ReviewAnswer["annotations"]>[string];
 
-export function AttemptConfirmation({ competitionId, coach = false, preview = false }: { competitionId: string; coach?: boolean; preview?: boolean }) {
+export function AttemptConfirmation({ competitionId, coach = false, preview = false, selection }: {
+  competitionId: string; coach?: boolean; preview?: boolean; selection?: ReviewSelection;
+}) {
   const read = useServerFn(readAttemptConfirmationFn);
   const q = useQuery({
-    queryKey: ["attempt-confirmation", competitionId, coach, preview],
-    queryFn: () => read({ data: { competitionId, coach, preview } }),
+    queryKey: ["attempt-confirmation", competitionId, coach, preview, selection],
+    queryFn: () => read({ data: { competitionId, coach, preview, selection } }),
     refetchOnMount: "always",
   });
   if (q.isPending) return <p className="py-4 text-sm text-muted-foreground">Loading attempt recommendations…</p>;
   if (q.isError) return <div className="space-y-2 p-3 text-sm"><p>{q.error.message}</p><Button size="sm" variant="outline" onClick={() => void q.refetch()}>Try again</Button></div>;
   return coach ? <CoachReview key={competitionId} data={q.data} competitionId={competitionId} />
-    : <AthleteResponse key={`${q.data.shared.versionId}:${q.data.response?.submitted_at ?? "draft"}`} data={q.data} competitionId={competitionId} />;
+    : <AthleteResponse key={`${q.data.shared.versionId}:${q.data.response?.submitted_at ?? "draft"}`} data={q.data} competitionId={competitionId} preview={preview} />;
 }
 
 function choicesFromInput(values: DraftWeights): AttemptChoices {
@@ -45,11 +48,12 @@ function choicesFromInput(values: DraftWeights): AttemptChoices {
   ])));
 }
 
-function AthleteResponse({ data, competitionId }: { data: Read; competitionId: string }) {
+function AthleteResponse({ data, competitionId, preview }: { data: Read; competitionId: string; preview: boolean }) {
   const qc = useQueryClient();
   const submit = useServerFn(submitAttemptConfirmationFn);
   const recoveryKey = `meet-review:${data.clientId}:${competitionId}:${data.shared.versionId}`;
   const [local] = useState(() => {
+    if (preview) return null;
     try {
       const item = JSON.parse(localStorage.getItem(recoveryKey) ?? "null");
       return item?.timestamp === (data.response?.updated_at ?? null) ? item : null;
@@ -66,7 +70,8 @@ function AthleteResponse({ data, competitionId }: { data: Read; competitionId: s
   const [revising, setRevising] = useState(!!local?.revising);
   const [completing, setCompleting] = useState(false);
   const submitted = !!data.response?.submitted_at;
-  const canSubmit = data.canSubmit && (!submitted || revising);
+  const canSubmit = !preview && data.canSubmit && (!submitted || revising);
+  const canEdit = canSubmit || preview;
   const step = data.shared.rules.incrementKg;
   const strategy = { ...emptyGameplan(), attempts: data.shared.attempts };
   let previewChoices: AttemptChoices = {};
@@ -117,7 +122,7 @@ function AthleteResponse({ data, competitionId }: { data: Read; competitionId: s
       <p className="text-sm text-muted-foreground">{data.name} · {data.date} · {data.shared.version ? `Strategy v${data.shared.version}` : "Working strategy"}</p>
       <p className="mt-1 text-sm text-muted-foreground">Proposed attempts are in kilograms. Meet-day selections may change.</p>
     </div>
-    {(canSubmit && needFirst.length > 0 || completing && missing.length > 0) ? <section className="space-y-2 rounded-xl border p-3">
+    {(canEdit && needFirst.length > 0 || completing && missing.length > 0) ? <section className="space-y-2 rounded-xl border p-3">
       <h3 className="font-semibold">Details to confirm</h3>
       {rows(completing ? missing : needFirst)}
       {completing ? <Button size="sm" loading={run.isPending} onClick={() => run.mutate({})}>Send details</Button> : null}
@@ -125,7 +130,7 @@ function AthleteResponse({ data, competitionId }: { data: Read; competitionId: s
     {!completing && data.canSubmit && data.canComplete ? <Button variant="outline" size="sm" onClick={() => setCompleting(true)}>Fill in remaining details</Button> : null}
     {!completing && known.length ? <details className="rounded-xl border p-3 text-sm">
       <summary className="cursor-pointer font-semibold">Competition details on file</summary>
-      {canSubmit ? <div className="mt-2 space-y-2">{rows(known)}</div> : <dl className="mt-2 grid gap-1">
+      {canEdit ? <div className="mt-2 space-y-2">{rows(known)}</div> : <dl className="mt-2 grid gap-1">
         {known.map(field => <div key={field.key} className="flex justify-between gap-2"><dt>{REVIEW_FIELDS[field.key]}</dt><dd>{field.value}</dd></div>)}
       </dl>}
     </details> : null}
@@ -145,11 +150,11 @@ function AthleteResponse({ data, competitionId }: { data: Read; competitionId: s
             const entry = `${lift}.${key}`;
             return <div key={key} className="space-y-1 text-sm" data-review-item={entry}>
               <p className="text-xs text-muted-foreground">{attemptLabel[key]}</p>
-              {canSubmit ? <Button type="button" size="sm" variant={editing === entry ? "secondary" : "ghost"} className="px-1 font-semibold tabular-nums"
+              {canEdit ? <Button type="button" size="sm" variant={editing === entry ? "secondary" : "ghost"} className="px-1 font-semibold tabular-nums"
                 aria-label={`Adjust ${LIFT_LABEL[lift]} ${key}`} aria-expanded={editing === entry}
                 onClick={() => setEditing(editing === entry ? null : entry)}>{displayKg(original)}{weights[lift]?.[key] || reasons[lift]?.[key] ? " ·" : ""}</Button>
                 : <p className="font-medium tabular-nums">{displayKg(original)}</p>}
-              {(canSubmit && editing === entry) ? <>
+              {(canEdit && editing === entry) ? <>
                 <div className="flex flex-wrap gap-1">
                   {[-1, 1].map(direction => <Button key={direction} type="button" size="sm" variant="outline"
                     aria-label={direction < 0 ? `Decrease by ${step} kg` : `Increase by ${step} kg`} onClick={() => {
@@ -169,8 +174,8 @@ function AthleteResponse({ data, competitionId }: { data: Read; competitionId: s
                 </button>)}
               </> : <>
                 {alternatives.map(kg => <p key={kg} className="text-xs text-muted-foreground">{kg} kg{attemptCondition(options, index, kg, step) ? ` · ${attemptCondition(options, index, kg, step)}` : ""}</p>)}
-                {(canSubmit ? previewChoices[lift]?.[key] : suggestion) != null && (canSubmit ? previewChoices[lift]?.[key] : suggestion) !== original ?
-                  <p className="text-xs">Proposed {displayKg(canSubmit ? previewChoices[lift]?.[key] : suggestion)}</p> : null}
+                {(canEdit ? previewChoices[lift]?.[key] : suggestion) != null && (canEdit ? previewChoices[lift]?.[key] : suggestion) !== original ?
+                  <p className="text-xs">Proposed {displayKg(canEdit ? previewChoices[lift]?.[key] : suggestion)}</p> : null}
                 {reasons[lift]?.[key] ? <p className="text-xs text-muted-foreground">{reasons[lift]?.[key]}</p> : null}
                 {data.final ? <p className="text-xs text-muted-foreground">Approved {displayKg(data.final.attempts[lift]?.[key])}</p> : null}
               </>}
@@ -181,7 +186,7 @@ function AthleteResponse({ data, competitionId }: { data: Read; competitionId: s
           <summary className="cursor-pointer font-medium">{LIFT_LABEL[lift]} warm-ups</summary>
           {data.shared.preparation.warmups[lift]!.rows.map((row, index) => <ReviewAnnotation key={index}
             label={`Set ${index + 1} · ${row.kg} kg × ${row.reps}${row.minutesBefore != null ? ` · ${row.minutesBefore} min before` : ""}`}
-            item={annotations[`${lift}.warmup.${index}`]} enabled={canSubmit} weight onChange={item => setAnnotations(old => ({ ...old, [`${lift}.warmup.${index}`]: item }))} />)}
+            item={annotations[`${lift}.warmup.${index}`]} enabled={canEdit} weight onChange={item => setAnnotations(old => ({ ...old, [`${lift}.warmup.${index}`]: item }))} />)}
         </details> : null}
       </section>;
     })}
@@ -194,11 +199,11 @@ function AthleteResponse({ data, competitionId }: { data: Read; competitionId: s
         ["nutrition", "Nutrition and hydration", data.shared.preparation.nutrition.join(" ")],
         ["instructions", "Coach instructions", data.shared.preparation.instructions.join(" ")],
       ] as const).map(([key, title, value]) => <ReviewAnnotation key={key} label={value ? `${title} · ${value}` : title}
-        item={annotations[key]} enabled={canSubmit} onChange={item => setAnnotations(old => ({ ...old, [key]: item }))} />)}
+        item={annotations[key]} enabled={canEdit} onChange={item => setAnnotations(old => ({ ...old, [key]: item }))} />)}
     </details> : null}
     {data.answer?.note ? <p className="whitespace-pre-wrap text-sm">{data.answer.note}</p> : null}
     {data.response?.competition_review?.note ? <p className="whitespace-pre-wrap text-sm">Coach reply · {data.response.competition_review.note}</p> : null}
-    {!completing && canSubmit && optional.length ? <details className="rounded-xl border p-3 text-sm">
+    {!completing && canEdit && optional.length ? <details className="rounded-xl border p-3 text-sm">
       <summary className="cursor-pointer font-semibold">Optional preparation notes</summary>
       <div className="mt-2 space-y-2">{rows(optional)}</div>
     </details> : null}
