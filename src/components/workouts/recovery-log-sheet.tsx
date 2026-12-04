@@ -733,12 +733,15 @@ function ActivityVoice({
   }
   return (
     <div className="space-y-2">
+      <p className="text-sm text-muted-foreground">
+        Describe or record activity outside your workouts to help estimate muscle fatigue and recovery.
+      </p>
       <div className="flex items-start gap-2">
         <textarea
           className={control + " min-h-20 py-2"}
           rows={2}
           aria-label="Describe your activity"
-          placeholder="Played soccer yesterday for 90 minutes, pretty intense…"
+          placeholder="e.g. Went hiking yesterday for 2 hours, moderate effort."
           value={text}
           maxLength={600}
           onChange={(e) => setText(e.target.value)}
@@ -769,7 +772,7 @@ function ActivityVoice({
       )}
       {needsReview && text.trim() && (
         <Button variant="outline" onClick={() => interpret(text)}>
-          Review description
+          Review activity
         </Button>
       )}
     </div>
