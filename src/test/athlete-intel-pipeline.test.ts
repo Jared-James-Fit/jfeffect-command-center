@@ -32,9 +32,16 @@ vi.mock("@/lib/competition/load.server", () => ({
     deadlift: { nowKg: 180, hardSessions6w: 3 },
   }),
 }));
-vi.mock("@/lib/ai-consent/consent.server", () => ({
-  clientAllowsAi: async () => (consentOk ? { ok: true, name: "Mel" } : { ok: false, name: "Mel" }),
-}));
+vi.mock("@/lib/ai-consent/consent.server", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/ai-consent/consent.server")>();
+  return {
+    ...original,
+    clientAllowsAi: async () => ({ ok: consentOk, name: "Mel" }),
+    requireClientAiConsent: async () => {
+      if (!consentOk) throw new original.AiConsentError("External AI is off for Mel.");
+    },
+  };
+});
 vi.mock("@/lib/push/push.server", () => ({ sendWebPushToUser: async () => undefined }));
 vi.mock("@/lib/ai/ai-health.server", async () => {
   const { AiUnavailableError } = await import("@/lib/ai/ai-errors");

@@ -4,9 +4,8 @@
  * clean up files whose message is gone. Server-only.
  *
  * - Photos and video stills go to the model as images.
- * - A whole clip (small enough) and a PDF are read by a model that takes
- *   them (Gemini) into a written "digest", saved on the message so
- *   follow-up questions can use it without re-reading the file.
+ * - PDFs can be read by the authorized OpenAI route into a stored digest.
+ * - Video analysis uses the recorded stills with their actual timestamps.
  * - Text files are read as text.
  * Files are read with the service key, but only paths inside the sender's
  * own folder are ever accepted.
@@ -15,11 +14,8 @@ import {
   ATTACHMENTS_BUCKET, attachmentLabel, attachmentPaths, type CleoAttachment,
 } from "@/lib/cleo-attachments";
 
-const GATEWAY = "https://ai.gateway.lovable.dev/v1/chat/completions";
-/** Read PDFs (checked live, and by the receipt scanner). */
-const DIGEST_MODELS = ["google/gemini-3-flash-preview", "google/gemini-2.5-flash"];
-/** Watch a clip: the stronger model first (form checks), the faster one if it's busy or refuses. Both checked live. */
-const VIDEO_MODELS = ["google/gemini-3.1-pro-preview", "google/gemini-3-flash-preview"];
+import type { AiScope } from "@/lib/ai-consent/execution.server";
+
 const TEXT_CHARS = 40_000;
 const DIGEST_CHARS = 6_000;
 
@@ -49,67 +45,27 @@ async function download(path: string): Promise<Uint8Array> {
   return new Uint8Array(await data.arrayBuffer());
 }
 
-const VIDEO_PROMPT = [
-  "You are the eyes for a strength and physique coach's assistant. Watch this whole video carefully and write down everything useful, plainly and specifically, with timestamps.",
-  "If it's training: the exercise and setup, camera angle, how many reps, load if visible, tempo, depth / range of motion, bar path, joint positions (knees, hips, back, elbows), bracing, where each rep slows or breaks down, how hard it looks (estimated RPE / reps in reserve), anything unsafe.",
-  "If it's something else (a meal, a screen, a person talking): describe it and copy any text, numbers or speech that matters.",
-  "Say what you can't tell from this angle. Never guess beyond what's visible.",
-].join("\n");
-
 const PDF_PROMPT = [
   "Read this whole document for a strength and physique coach's assistant.",
   "Copy out everything that matters exactly: every number with its unit and reference range, dates, names, tables (as simple rows), headings and conclusions. Keep the document's order. Don't summarize away numbers.",
 ].join("\n");
 
-// Per server instance: the part shape the gateway took for video last time.
-let videoShape: "file" | "image_url" | null = null;
-
-async function gateway(model: string, prompt: string, part: Record<string, unknown>): Promise<{ ok: true; text: string } | { ok: false; status: number; error: string }> {
-  const key = process.env.LOVABLE_API_KEY;
-  if (!key) return { ok: false, status: 0, error: "AI is not configured" };
-  try {
-    const res = await fetch(GATEWAY, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "Lovable-API-Key": key },
-      body: JSON.stringify({ model, messages: [{ role: "user", content: [{ type: "text", text: prompt }, part] }] }),
-      signal: AbortSignal.timeout(90_000),
-    });
-    if (!res.ok) return { ok: false, status: res.status, error: (await res.text().catch(() => "")).slice(0, 200) };
-    const json: any = await res.json();
-    const c = json?.choices?.[0]?.message?.content;
-    const text = typeof c === "string" ? c : Array.isArray(c) ? c.map((x: any) => x?.text ?? "").join("") : "";
-    return text.trim() ? { ok: true, text: text.trim() } : { ok: false, status: 200, error: "empty" };
-  } catch (e: any) {
-    return { ok: false, status: 0, error: String(e?.message ?? e).slice(0, 200) };
-  }
-}
-
-/** A whole clip, watched. Null when no model would take it (the stills still go through). */
-async function digestVideo(bytes: Uint8Array, mime: string, name: string): Promise<string | null> {
-  const dataUrl = `data:${mime || "video/mp4"};base64,${toBase64(bytes)}`;
-  const shapes: Array<"file" | "image_url"> = videoShape ? [videoShape, videoShape === "file" ? "image_url" : "file"] : ["file", "image_url"];
-  for (const model of VIDEO_MODELS) {
-    for (const shape of shapes) {
-      const part = shape === "file" ? { type: "file", file: { filename: name, file_data: dataUrl } } : { type: "image_url", image_url: { url: dataUrl } };
-      const r = await gateway(model, VIDEO_PROMPT, part);
-      if (r.ok) {
-        videoShape = shape;
-        return r.text.slice(0, DIGEST_CHARS);
-      }
-      console.warn(`[cleo] video read failed on ${model} (${shape}): ${r.status} ${r.error}`);
-      if (r.status === 429 || r.status === 402) return null;
+async function digestPdf(bytes: Uint8Array, name: string, scope: AiScope): Promise<string | null> {
+  const { callModelNow } = await import("@/lib/ai/model-client.server");
+  const { DEFAULT_ROUTES } = await import("@/lib/ai/routing");
+  const route = DEFAULT_ROUTES.competition_extract;
+  for (const model of route.models) {
+    try {
+      const result = await callModelNow(model, {
+        system: PDF_PROMPT, prompt: "Read the attached file.", effort: route.effort,
+        maxOutputTokens: route.maxOutputTokens, timeoutMs: 55_000, tag: "cleo_pdf", scope,
+        files: [{ kind: "pdf", name, mime: "application/pdf", base64: toBase64(bytes) }],
+      });
+      if (result.text.trim()) return result.text.slice(0, DIGEST_CHARS * 2);
+    } catch (error) {
+      const { aiFallbackReason } = await import("@/lib/ai-consent/execution.server");
+      if (aiFallbackReason(error) === "permission") throw error;
     }
-  }
-  return null;
-}
-
-async function digestPdf(bytes: Uint8Array, name: string): Promise<string | null> {
-  const part = { type: "file", file: { filename: name, file_data: `data:application/pdf;base64,${toBase64(bytes)}` } };
-  for (const model of DIGEST_MODELS) {
-    const r = await gateway(model, PDF_PROMPT, part);
-    if (r.ok) return r.text.slice(0, DIGEST_CHARS * 2);
-    console.warn(`[cleo] PDF read failed on ${model}: ${r.status} ${r.error}`);
-    if (r.status === 429 || r.status === 402) return null;
   }
   return null;
 }
@@ -121,7 +77,7 @@ export type ModelPart = { type: "text"; text: string } | { type: "image"; image:
  * text files) and image parts (photos, video stills). Also returns the
  * attachments with their digests filled in, to save on the message.
  */
-export async function readAttachments(atts: CleoAttachment[]): Promise<{ notes: string; images: ModelPart[]; saved: CleoAttachment[] }> {
+export async function readAttachments(atts: CleoAttachment[], scope: AiScope): Promise<{ notes: string; images: ModelPart[]; saved: CleoAttachment[] }> {
   const notes: string[] = [];
   // Per attachment, so the images line up with the notes' order.
   const imagesBy: ModelPart[][] = atts.map(() => []);
@@ -135,20 +91,16 @@ export async function readAttachments(atts: CleoAttachment[]): Promise<{ notes: 
           imagesBy[i].push({ type: "image", image: await download(a.path), mediaType: "image/jpeg" });
           notes[i] = `${label}. The photo is attached below.`;
         } else if (a.kind === "video") {
-          const [digest, stills] = await Promise.all([
-            a.path ? download(a.path).then((b) => digestVideo(b, a.mime, a.name)).catch(() => null) : Promise.resolve(null),
-            Promise.all((a.frames ?? []).map(async (f) => ({ t: f.t, bytes: await download(f.path).catch(() => null) }))),
-          ]);
+          const stills = await Promise.all((a.frames ?? []).map(async (f) => ({ t: f.t, bytes: await download(f.path).catch(() => null) })));
           const got = stills.filter((s) => s.bytes);
           for (const s of got) imagesBy[i].push({ type: "image", image: s.bytes!, mediaType: "image/jpeg" });
-          if (digest) keep.digest = digest;
           notes[i] = [
             `${label}.`,
             got.length ? `${got.length} stills from it are attached below, in order, at ${got.map((s) => `${s.t.toFixed(1)}s`).join(", ")}.` : "",
-            digest ? `What the whole clip shows (watched in full by a video model):\n${digest}` : got.length ? "" : "It couldn't be read; say so.",
+            got.length ? "Describe only what's visible in the stills. Direct the coach to the clip for timing or details between frames." : "Ask the coach to review the clip in the app.",
           ].filter(Boolean).join(" ");
         } else if (a.kind === "pdf" && a.path) {
-          const digest = await digestPdf(await download(a.path), a.name);
+          const digest = await digestPdf(await download(a.path), a.name, scope);
           if (digest) keep.digest = digest;
           notes[i] = digest ? `${label}. Its contents:\n${digest}` : `${label}. It couldn't be read; say so.`;
         } else if (a.kind === "text" && a.path) {

@@ -293,12 +293,16 @@ async function readClaimed(sb: Db, row: any): Promise<TickResult> {
   if (wantsAi) {
     const { clientAllowsAi } = await import("@/lib/ai-consent/consent.server");
     const consent = await clientAllowsAi(row.client_id);
-    if (!consent.ok) {
+    const waitForConsent = () => {
       const onlyMeetDetails = !needsAi && read.facts.length > 0;
-      aiProblem = {
-        status: "waiting_consent",
+      return {
+        status: "waiting_consent" as const,
         error: `${fileKind ? "This file can only be read with AI" : onlyMeetDetails ? "The meet details in it (times, flight, venue) can only be read with AI" : "Its notes can only be read with AI"}, and ${consent.name ?? ctx.first} hasn't allowed AI processing. ${onlyMeetDetails ? "Everything else in it is in." : read.facts.length ? "What could be read without it is in." : "Type the key details instead, or ask them to allow it in Account → Privacy & data."}`,
       };
+    };
+    if (!consent.ok) {
+      await cancelPending(row.progress);
+      aiProblem = waitForConsent();
     } else {
       try {
         aiFacts = await aiRead(sb, row, { today, read, text, fileKind, ctx });
@@ -310,9 +314,13 @@ async function readClaimed(sb: Db, row: any): Promise<TickResult> {
           await sb.from("athlete_intel_sources").update({ status: "queued", progress: row.progress, updated_at: new Date().toISOString() }).eq("id", row.id).eq("status", "reading");
           return { status: "waiting", id: row.id };
         }
+        const { aiFallbackReason } = await import("@/lib/ai-consent/execution.server");
         const { aiFailureWords, retryDelayMs } = await import("@/lib/ai/ai-errors");
         const failure = readFailure(e);
-        if (failure.provider) {
+        if (aiFallbackReason(e) === "permission") {
+          await cancelPending(row.progress);
+          aiProblem = waitForConsent();
+        } else if (failure.provider) {
           // the provider's (no credits, a refused key, an outage, the breaker): no attempt used, the call in flight kept
           aiProblem = { status: "waiting_ai", error: `Waiting for AI: ${aiFailureWords(failure.kind)}. It's read automatically once AI is back.`, retryMs: PROVIDER_WAIT_MS };
         } else {

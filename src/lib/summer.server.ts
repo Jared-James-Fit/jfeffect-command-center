@@ -547,7 +547,7 @@ export async function cleoAnswer(
   } = {},
 ) {
   const t0 = Date.now();
-  const scope = opts.scopeClient ? { clientId: opts.scopeClient.id } : null;
+  const scope = opts.scopeClient ? { clientId: opts.scopeClient.id } : { userId };
   const authorizeTurn = () => requireAiTransfer(scope);
   await authorizeTurn();
   const books = await import("@/lib/business-books.server");
@@ -556,7 +556,7 @@ export async function cleoAnswer(
   const attachments = (input.attachments ?? []).slice(0, MAX_ATTACHMENTS);
   const files = await import("@/lib/cleo-attachments.server");
   files.assertOwnAttachments(userId, attachments);
-  const reading = attachments.length ? files.readAttachments(attachments) : null;
+  const reading = attachments.length ? files.readAttachments(attachments, scope) : null;
   const own = input.own ?? supabase;
 
   // The books (taxes, expenses, income) are the owner's, and the finance
@@ -851,7 +851,7 @@ export async function cleoAnswer(
       .map(([name, t]) => [name, { ...(t as any), strict: false }]),
   );
   const authorizeStep = async () => {
-    if (protectedSubjects.size) await requireAiTransfer([...protectedSubjects].map((clientId) => ({ clientId })));
+    await requireAiTransfer([scope, ...[...protectedSubjects].filter((id) => id !== opts.scopeClient?.id).map((clientId) => ({ clientId }))]);
   };
 
   // Earlier attachments come back as words (what was read from them); the
