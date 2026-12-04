@@ -134,6 +134,7 @@ export type LiftAnalysis = {
       size: RimSizeInput | null;
       shake: number | null;
       dirHint: "lower_first" | "lift_first" | null;
+      expectedReps?: number | null;
     };
   };
   /** Rises the athlete said aren't reps (when each concentric started, s). */
@@ -587,6 +588,7 @@ function finish(
                     size: opts.size ?? null,
                     shake: opts.shake?.length ? median(opts.shake) : null,
                     dirHint: opts.dirHint ?? null,
+                    expectedReps: opts.expectedReps ?? null,
                   },
                 }),
           },

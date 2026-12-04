@@ -255,6 +255,7 @@ describe("logged rep count triggers a second read of the same track", () => {
     source: "auto", seed: { x: 120, y: 180, r: 30, t: 3 },
     frame: { w: 270, h: 480 }, dirHint: "lower_first", movement: { kind: "squat", metric: "mcv" },
     expectedReps,
+    keys: [{ t: 3, x: 120, y: 180, a: 30, b: 30, source: "auto" }],
   });
 
   it("recovers a second visible descent and rise when setup inflated the global range", () => {
@@ -263,6 +264,7 @@ describe("logged rep count triggers a second read of the same track", () => {
     const result = read(points, 2);
     expect(result.set.completeReps).toBe(2);
     expect(result.reps[1].con.start).toBeGreaterThan(result.reps[0].con.end);
+    expect(readWithout(result, [])?.set.completeReps).toBe(2);
   });
 
   it("does not turn a partial final descent into a rep or accept the first as the full set", () => {

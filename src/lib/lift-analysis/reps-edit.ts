@@ -25,6 +25,8 @@ export function readWithout(a: LiftAnalysis, exclude: number[], verifiedMm?: num
     seed: { x: a.plate.x, y: a.plate.y, r: a.plate.r, t: a.plate.t },
     frame: a.frame,
     dirHint: re?.dirHint ?? undefined,
+    expectedReps: re?.expectedReps,
+    clipTruncated: a.quality.notes.includes("clip_truncated"),
     shake: re?.shake != null ? [re.shake] : [],
     timingUncertain: a.quality.notes.includes("timing_uncertain"),
     size: re?.size ?? null,

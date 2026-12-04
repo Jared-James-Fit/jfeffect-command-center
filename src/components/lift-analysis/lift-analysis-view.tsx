@@ -1184,7 +1184,9 @@ function Results({
 }) {
   const calibrated = a.units === "mm";
   const mismatched = !!loggedSet?.actual_reps && a.set.completeReps !== loggedSet.actual_reps;
-  const headline = mismatched ? { ...a.set.meanMcv, tier: "unavailable" as const } : a.set.meanMcv;
+  const partial = mismatched || a.quality.notes.some((note) =>
+    note === "rep_left_out" || note === "clip_truncated" || note === "rep_count_mismatch");
+  const headline = partial ? { ...a.set.meanMcv, tier: "unavailable" as const } : a.set.meanMcv;
   const repIdx =
     selected ??
     Math.max(
@@ -1222,7 +1224,7 @@ function Results({
     <div className="space-y-4" data-lift-analysis-results>
       {/* the set at a glance */}
       <section>
-        {!mismatched && a.velocity?.accepted && a.velocity.value != null ? (
+        {!partial && a.velocity?.accepted && a.velocity.value != null ? (
           <SetAverage analysis={a} setVideoId={setVideoId} loggedSet={loggedSet} fresh={fresh} />
         ) : calibrated && headline.tier !== "unavailable" ? (
           <>
@@ -1247,7 +1249,7 @@ function Results({
             <div className="text-2xl font-semibold" data-headline-speed>
               —
             </div>
-            {mismatched ? (
+            {partial ? (
               <p className="text-xs text-muted-foreground">Partial set · full-set speed unavailable</p>
             ) : a.quality.notes.includes("timing_uncertain") ? (
               <p className="text-xs text-muted-foreground">{whyWords("timing_uncertain")}</p>
@@ -1275,9 +1277,9 @@ function Results({
           />
           <Stat
             label="Velocity loss"
-            value={a.set.reps > 1 ? percent(a.set.velocityLoss) : "—"}
+            value={!partial && a.set.reps > 1 ? percent(a.set.velocityLoss) : "—"}
             sub={
-              a.set.reps > 1
+              partial ? "requires a full-set read" : a.set.reps > 1
                 ? a.set.velocityLoss.tier === "unavailable"
                   ? whyWords(a.set.velocityLoss.why)
                   : "fastest rep to last"
@@ -1349,13 +1351,13 @@ function Results({
             onSelect={(i) => onSelect(selected === i ? null : i)}
           />
         )}
-        {fastest && slowest && fastest.mcv.v !== slowest.mcv.v && ranked.length === a.reps.length && !mismatched && (
+        {fastest && slowest && fastest.mcv.v !== slowest.mcv.v && ranked.length === a.reps.length && !partial && (
           <div className="grid grid-cols-2 gap-3">
             <Stat label={`Fastest · rep ${fastest.n}`} value={speed(fastest.mcv)} />
             <Stat label={`Slowest · rep ${slowest.n}`} value={speed(slowest.mcv)} />
           </div>
         )}
-        {!mismatched && a.velocity?.accepted && a.velocity.uncertainty != null && (
+        {!partial && a.velocity?.accepted && a.velocity.uncertainty != null && (
           <p className="text-xs text-muted-foreground">
             Set speed uncertainty ±{a.velocity.uncertainty.toFixed(2)} m/s
           </p>

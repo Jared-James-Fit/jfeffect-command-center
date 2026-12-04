@@ -159,7 +159,7 @@ const NOTE: Record<QualityNote, { title: string; tip: string }> = {
   },
   rep_left_out: {
     title: "One rep's speed couldn't be read",
-    tip: "The plate was hidden for most of one rep, so the set's speed is the other reps' average, logged as an estimate (≈) with a wider margin.",
+    tip: "The plate was hidden during one rep. Review the visible rep speeds individually.",
   },
   implausible_scale: {
     title: "Couldn't trust the plate's size",
@@ -208,8 +208,11 @@ export function summaryLine(a: LiftAnalysis): string {
   const parts: string[] = [];
   const n = a.set.reps;
   parts.push(n === 1 ? "1 rep" : `${n} reps`);
+  if (a.quality.notes.some((note) => note === "rep_count_mismatch" || note === "rep_left_out" || note === "clip_truncated"))
+    return [...parts, "partial set"].join(" · ");
   if (a.velocity?.accepted && a.velocity.value != null) {
-    parts.push(`${n > 1 ? "avg " : ""}${fixed(a.velocity.value, 2)} m/s`);
+    const estimate = a.velocity.tier === "estimated" ? "≈" : "";
+    parts.push(`${n > 1 ? "avg " : ""}${estimate}${fixed(a.velocity.value, 2)} m/s`);
   } else if (a.set.bestMcv.tier !== "unavailable" && a.set.bestMcv.v != null)
     parts.push(`${n > 1 ? "best " : ""}${speed(a.set.bestMcv)}`);
   if (n > 1 && a.set.velocityLoss.tier !== "unavailable" && a.set.velocityLoss.v != null)
