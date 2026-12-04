@@ -7,6 +7,7 @@ PSQL=${PSQL:-psql}
 DB=${DB:-calls_meetings}
 T=supabase/tests/calls-meetings
 M=supabase/migrations/20271210103000_calls_and_meetings.sql
+J=supabase/migrations/20271210103100_calls_and_meetings_schedule.sql
 
 $PSQL -q -c "drop database if exists $DB" -c "create database $DB"
 run() {
@@ -21,6 +22,6 @@ run() {
 apply() { for f in "$@"; do PGOPTIONS='-c client_min_messages=warning' $PSQL -q -d "$DB" -v ON_ERROR_STOP=1 -t -f $f >/dev/null; done; }
 
 run $T/schema.sql
-apply $M
-apply $M   # twice: the migration is idempotent
+apply "$M" "$J"
+apply "$M" "$J"   # twice: both migrations are idempotent
 run $T/scenario.sql
