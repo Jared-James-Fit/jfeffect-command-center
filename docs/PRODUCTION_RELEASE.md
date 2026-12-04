@@ -24,7 +24,7 @@ node scripts/release/preflight.mjs \
   --ledger /path/to/live-drizzle-ledger.json
 ```
 
-Repeat `--expect-pending <journal-tag>` in application order when a managed migration run should include specific journal entries. The default approved queue is empty. The script reports exact SQL hashes, pending entries, older skipped entries, unmatched history, and legacy files that need a live-catalog check. An exact hash match on a recorded Drizzle entry is evidence the SQL ran. For a legacy file without a mirror, verify the actual live definitions and record the result. An old ledger discrepancy is an investigation item. Keep the original history intact. Report any current candidate hash mismatch or unexpected queue before proceeding.
+Repeat `--expect-pending <journal-tag>` in application order when a managed migration run should include specific journal entries. The default approved queue is empty. The script reports exact SQL hashes, pending entries, older skipped entries, unmatched history, and legacy files that need a live-catalog check. An exact hash match on a recorded Drizzle entry is evidence the SQL ran. For a legacy file without a mirror, verify the actual live definitions and record the result. An old ledger discrepancy is an investigation item. Keep the original history intact. Report any current candidate hash mismatch or unexpected queue before proceeding. A live ledger ahead of the candidate stops preflight until the managed migration files and journal have synchronized.
 
 ## Apply through Lovable
 

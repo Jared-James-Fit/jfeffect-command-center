@@ -66,6 +66,15 @@ test("inventory ties app sources and the pending queue to the reviewed Git tree"
     const problems = JSON.parse(drift.stdout).problems.join("\n");
     assert.match(problems, /different hash/);
     assert.match(problems, /repeats SQL already present/);
+
+    write("live.json", JSON.stringify({ rows: [
+      { created_at: "100", hash: digest(oldSql) },
+      { created_at: "200", hash: digest(nextSql) },
+      { created_at: "300", hash: digest("select 3;") },
+    ] }));
+    const ahead = run("--ledger", ledger);
+    assert.equal(ahead.status, 1);
+    assert.match(JSON.parse(ahead.stdout).problems.join("\n"), /live ledger is ahead/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

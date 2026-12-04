@@ -91,6 +91,9 @@ function main() {
     ...unappliedJournal.filter(({ sha256 }) => appliedHashes.has(sha256))
       .map(({ path }) => `A pending journal entry repeats SQL already present in live history: ${path}.`),
   ] : [];
+  if (ledger && latest > journal.at(-1).when) {
+    problems.push("The live ledger is ahead of this candidate. Wait for the managed migration files and journal to sync.");
+  }
   const pendingHashes = new Set();
   for (const entry of unappliedJournal) {
     if (pendingHashes.has(entry.sha256)) problems.push(`Pending migrations repeat identical SQL at ${entry.path}.`);
