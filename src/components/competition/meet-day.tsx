@@ -33,7 +33,7 @@ import {
 } from "@/lib/competition/scenarios";
 import { LIFT_LABEL, type Lift } from "@/lib/competition/types";
 import { readRules } from "@/lib/competition/rules";
-import { competitionTargets, priorityLabel, targetLabel } from "@/lib/competition/record-opportunities";
+import { competitionTargets, priorityLabel, targetLabel, type CompetitionTarget } from "@/lib/competition/record-opportunities";
 import { ordinal } from "@/lib/competition/landscape";
 import { cn } from "@/lib/utils";
 import { nextGameplanAttempt } from "@/lib/competition/gameplan";
@@ -388,7 +388,7 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
   const table = standings(entrants);
   const us = table.find((s) => s.id === "us");
   const highDl = plan?.forecast?.lifts?.deadlift?.range?.high ?? null;
-  const liveTargets = data.targets ?? competitionTargets(comp, rules);
+  const liveTargets: CompetitionTarget[] = data.targets ?? competitionTargets(comp, rules);
   const priorities = [...(data.approvedPlan?.doc.priorities ?? [])].sort((a, b) => Number(!!b.important) - Number(!!a.important));
   const places = [...new Set([1, 2, 3, ...priorities.flatMap(goal => goal.kind === "placing" && goal.place ? [goal.place] : [])])];
   const extraTotals = [

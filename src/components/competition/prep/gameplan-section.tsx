@@ -25,7 +25,7 @@ import { gameplanExport } from "@/lib/competition/gameplan-export";
 import type { GameplanPdfInput } from "@/lib/competition/gameplan-pdf";
 import { useAuth } from "@/lib/auth";
 import { chatSearch } from "@/lib/submission-message";
-import { competitionTargets, RECORD_LEVEL_LABEL } from "@/lib/competition/record-opportunities";
+import { competitionTargets, RECORD_LEVEL_LABEL, type CompetitionTarget } from "@/lib/competition/record-opportunities";
 import { CompetitionPriorities } from "./competition-priorities";
 import type { PrepRead } from "@/lib/competition/prep.server";
 import { GameplanView } from "./gameplan-view";
@@ -82,7 +82,7 @@ export function GameplanSection({ prep, onChanged, onRefresh, openHistory = fals
   const plan: GameplanDoc = active?.plan ?? prep.plan;
   const shared = prep.plans.shared;
   const viewed = showFinal && approved ? approved : active;
-  const targets = viewed?.briefing_snapshot?.targets ?? prep.targets ?? competitionTargets(comp, rules);
+  const targets: CompetitionTarget[] = viewed?.briefing_snapshot?.targets ?? prep.targets ?? competitionTargets(comp, rules);
   const opportunities = targets.filter(target => target.kind === "record").map(target => ({
     ...target, title: target.level ? `${target.title} · ${RECORD_LEVEL_LABEL[target.level]}` : target.title }));
   const recoveryKey = user?.id ? `gameplan-edit:${user.id}:${comp.id}:working` : undefined;
