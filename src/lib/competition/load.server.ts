@@ -516,8 +516,8 @@ export async function loadCompetitionContext(
     const ls = strengths[lift];
     lifts[lift] = liftEvidenceOf(lift, ls, today);
     const singles = ls.sessions
-      .filter((s) => s.day >= sixWeeks && s.set.reps <= 2)
-      .map((s) => kg(s.heaviest));
+      .filter((s) => s.day >= sixWeeks && !s.outlier && s.set.reps === 1)
+      .map((s) => kg(s.set.load));
     topSingles[lift] = singles.length ? Math.max(...singles) : null;
     // the training days Cleo reads as evidence, newest first (the top set's bar speed when logged)
     sessions[lift] = ls.sessions

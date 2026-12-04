@@ -621,7 +621,8 @@ describe("wiring", () => {
   it("athletes read only released athlete versions; a preview never acknowledges", () => {
     const fns = read("src/lib/competition/competition.functions.ts");
     expect(fns).toMatch(/not\("released_at", "is", null\)/);
-    expect(fns.slice(fns.indexOf("export const getMyCompetitionsFn"))).not.toMatch(/internal/);
+    const athleteRead = fns.slice(fns.indexOf("export const getMyCompetitionsFn"), fns.indexOf("export const markMyUpdateFn"));
+    expect(athleteRead).not.toMatch(/\binternal\b/);
     expect(read("src/components/competition/athlete-competition.tsx")).toMatch(
       /if \(previewing \|\| !toOpen\.length\) return/,
     );

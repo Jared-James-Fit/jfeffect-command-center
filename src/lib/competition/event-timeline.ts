@@ -607,6 +607,7 @@ function applyProgress(entries: TimelineEntry[], progress: Array<{ anchor: Ancho
 
 /** Read the stored schedule settings (`competitions.schedule`) safely. */
 export type StoredSchedule = {
+  liveStartedAt?: string;
   confirmed?: Record<string, { at: string; by?: string; on?: string }>;
   progress?: Array<{ anchor: Anchor; at: string; by?: string; ts?: string }>;
   /** which of the event's own fields are confirmed from the meet's schedule */
@@ -642,6 +643,7 @@ export function readSchedule(raw: unknown): StoredSchedule {
   return {
     confirmed,
     progress,
+    liveStartedAt: typeof r.liveStartedAt === "string" ? r.liveStartedAt : undefined,
     verified,
     attemptSeconds: num(r.attemptSeconds, 30, 240),
     breakMinutes: num(r.breakMinutes, 0, 90),

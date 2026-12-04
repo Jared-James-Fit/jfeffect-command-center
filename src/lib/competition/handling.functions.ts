@@ -13,7 +13,6 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import type { AthleteInfo, EventPatch, StepKey } from "./athlete-info";
-import { ANCHOR_RE, type Anchor } from "./event-timeline";
 
 async function admin(): Promise<any> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -231,7 +230,7 @@ export const gameplanActionFn = createServerFn({ method: "POST" })
     z
       .object({
         competitionId: uuid,
-        action: z.enum(["save_draft", "approve", "restore", "accept_suggestion", "decline_suggestion", "approve_draft"]),
+        action: z.enum(["save_generated", "save_draft", "approve", "restore", "accept_suggestion", "decline_suggestion", "approve_draft"]),
         plan: anyObj.optional(),
         versionId: uuid.optional(),
         expectedVersionId: uuid.nullable().optional(),
@@ -272,13 +271,13 @@ export const gameplanActionFn = createServerFn({ method: "POST" })
       }
     };
 
-    if (data.action === "save_draft" || data.action === "approve") {
+    if (data.action === "save_generated" || data.action === "save_draft" || data.action === "approve") {
       if (!data.plan) throw new Error("No plan");
       const plan = readGameplan(data.plan);
       const errors = checkGameplan(plan, rules).filter((p) => p.severity === "error");
       if (data.action === "approve" && errors.length) throw new Error(errors[0].text);
       const v = await P.insertVersion(sb, full, plan, {
-        source: "coach",
+        source: data.action === "save_generated" ? "cleo" : "coach",
         status: data.action === "approve" ? "approved" : "draft",
         actorUserId: context.userId,
         basedOn: data.expectedVersionId ?? approvedNow?.id ?? null,
@@ -366,8 +365,9 @@ export const saveScheduleFn = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { sb, comp } = await reachCompetition(context, data.competitionId);
-    const { data: row } = await sb.from("competitions").select("schedule").eq("id", comp.id).single();
-    const s = { ...((row?.schedule ?? {}) as Record<string, any>) };
+    const { data: row, error: readError } = await sb.from("competitions").select("schedule").eq("id", comp.id).single();
+    if (readError || !row) throw new Error(readError?.message ?? "Competition schedule not found");
+    const s = { ...((row.schedule ?? {}) as Record<string, any>) };
     if (data.verified) s.verified = { ...(s.verified ?? {}), ...data.verified };
     if (data.travelMinutes !== undefined) s.travelMinutes = data.travelMinutes;
     if (data.attemptSeconds !== undefined) s.attemptSeconds = data.attemptSeconds;
@@ -379,22 +379,43 @@ export const saveScheduleFn = createServerFn({ method: "POST" })
       else delete confirmed[data.confirmEntry.key];
       s.confirmed = confirmed;
     }
-    const { error } = await sb.from("competitions").update({ ...(data.fields ?? {}), schedule: s }).eq("id", comp.id);
-    if (error) throw new Error(error.message);
+    const { data: saved, error } = await sb.from("competitions").update({ ...(data.fields ?? {}), schedule: s })
+      .eq("id", comp.id).eq("schedule", JSON.stringify(row.schedule ?? {})).select("id").maybeSingle();
+    if (error || !saved) throw new Error(error?.message ?? "The schedule changed. Refresh and try again.");
     const { logEvent } = await import("./release.server");
     await logEvent(sb, { competitionId: comp.id, clientId: comp.client_id, actorId: context.userId, actor: "coach", action: "schedule_saved", detail: { fields: Object.keys(data.fields ?? {}), entry: data.confirmEntry?.key ?? null } });
     return { ok: true };
   });
 
-export const meetProgressFn = createServerFn({ method: "POST" })
+const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => {
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value;
+});
+
+export const confirmCleanSportFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: unknown) =>
-    z.object({ competitionId: uuid, anchor: z.string().regex(ANCHOR_RE), at: hhmm }).parse(d),
-  )
+  .inputValidator((value: unknown) => z.object({
+    competitionId: uuid, fileId: uuid, completedOn: dateOnly, validThrough: dateOnly,
+  }).parse(value))
   .handler(async ({ data, context }) => {
     const { sb, comp } = await reachCompetition(context, data.competitionId);
-    const { logProgress } = await import("./prep.server");
-    await logProgress(sb, comp.id, context.userId, data.anchor as Anchor, data.at);
+    const { cleanSportApplies } = await import("./clean-sport");
+    const { verifiedMeet } = await import("./verified-meet");
+    const { data: stored, error: meetError } = await sb.from("competitions").select("name,meet_date,location,session_label,federation,sport,timezone").eq("id", comp.id).single();
+    const meet = stored ? verifiedMeet(stored) : null;
+    if (meetError || meet?.sport !== "powerlifting" || !cleanSportApplies(meet.federation)) {
+      throw new Error("Clean Sport confirmation is for applicable Canada Powerlifting meets.");
+    }
+    const { todayIn } = await import("./prep.server");
+    const anniversary = new Date(`${data.completedOn}T12:00:00Z`);
+    anniversary.setUTCFullYear(anniversary.getUTCFullYear() + 1);
+    if (data.completedOn > todayIn(meet.timezone) || data.validThrough < data.completedOn || data.validThrough > anniversary.toISOString().slice(0, 10)) {
+      throw new Error("Enter the completion date and a validity end date within one year.");
+    }
+    const { data: row, error } = await sb.from("documents").update({
+      clean_sport: { completedOn: data.completedOn, validThrough: data.validThrough, confirmedAt: new Date().toISOString() },
+    }).eq("id", data.fileId).eq("client_id", comp.client_id).is("deleted_at", null).select("id").maybeSingle();
+    if (error || !row) throw new Error(error?.message ?? "Certificate file not found for this athlete.");
     return { ok: true };
   });
 
@@ -606,7 +627,7 @@ export const handlingRecapFn = createServerFn({ method: "POST" })
 /** Their meet: event, their details, the approved plan (never a draft), timeline, checklist. A coach previewing reads the same. */
 export const getMyMeetFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: unknown) => z.object({ competitionId: uuid, clientId: uuid.nullable().optional() }).parse(d))
+  .inputValidator((d: unknown) => z.object({ competitionId: uuid, clientId: uuid.nullable().optional(), readOnly: z.boolean().optional() }).parse(d))
   .handler(async ({ data, context }) => {
     const sb = await admin();
     const { data: comp } = await sb.from("competitions").select("id, client_id").eq("id", data.competitionId).maybeSingle();
@@ -615,7 +636,7 @@ export const getMyMeetFn = createServerFn({ method: "POST" })
     const self = (own ?? []).some((c: any) => c.id === comp.client_id);
     if (!self) await reach(context, comp.client_id);
     const P = await import("./prep.server");
-    const prep = await P.loadPrep(sb, comp.id, { coach: false });
+    const prep = await P.loadPrep(sb, comp.id, { coach: false, readOnly: data.readOnly || !self });
     const { data: me } = await sb.from("clients").select("user_id, phone, emergency_contact_name, emergency_contact_phone, preferred_weight_unit, intake_lift_unit").eq("id", comp.client_id).maybeSingle();
     const { prefillMeetInfo, toKg } = await import("./athlete-info");
     let info = prep.info;

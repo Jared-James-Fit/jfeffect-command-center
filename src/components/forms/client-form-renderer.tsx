@@ -156,6 +156,17 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
     },
     refetchOnMount: "always", retry: 1,
   });
+  const { data: finalPrepContext } = useQuery({
+    queryKey: ["final-meet-prep-context", formId, client?.id, competitionId],
+    enabled: !!client?.id && !!competitionId && form?.settings?.final_meet_prep === true,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("nf_assignments").select("settings").eq("form_id", formId).eq("client_id", client!.id).maybeSingle();
+      if (error) throw error;
+      const settings = data?.settings as { prep_competitions?: Record<string, { name: string; date: string; clean_sport_needed?: boolean }> } | null;
+      return settings?.prep_competitions?.[competitionId!] ?? null;
+    },
+    refetchOnMount: "always",
+  });
   const { data: askKeys, isSuccess: askKeysFetched } = askQuery;
   const questions = useMemo(() => askedQuestions(allQuestions, askKeys?.keys ?? null, askKeys?.labels ?? null), [allQuestions, askKeys]);
   const waitingOnAsk = keyed && !askKeysFetched;
@@ -710,7 +721,12 @@ export function ClientFormRenderer({ formId, competitionId, clientId, embedded =
           </Card>
         )}
 
-        {meet && <MeetLine name={meet.meetName} date={meet.meetDate} />}
+        {meet ? <MeetLine name={meet.meetName} date={meet.meetDate} /> : finalPrepContext ? <MeetLine name={finalPrepContext.name} date={finalPrepContext.date} /> : null}
+        {finalPrepContext?.clean_sport_needed ? (
+          <p className="rounded-xl bg-muted p-3 text-sm">
+            Have you completed the Clean Sport course for this meet? Add your certificate to Files and tell your coach about any renewal or eligibility concerns below. Keep the certificate and membership card offline or printed.
+          </p>
+        ) : null}
         {stillToSort.length > 0 && <StillToSort rows={stillToSort} onGo={goTo} />}
 
         {!readOnly && <ProgressLine done={progress.done} total={progress.total} noun={dynamicFinalPrep ? "open-lifts" : liftCount ? "lifts" : checklists.length ? "checked" : "required"} save={saveState} />}

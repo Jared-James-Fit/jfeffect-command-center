@@ -3,8 +3,11 @@ import { buildTimeline, readSchedule, timelineInputFrom } from "./event-timeline
 import { FINAL_MEET_PREP_FORM, finalMeetPrepStatus } from "./final-meet-prep";
 import { readGameplan } from "./gameplan";
 import { readChecklistStates } from "./prep-checklist";
-import { meetChecklist, todayIn } from "./prep.server";
+import { formChecklistStates, meetChecklist, todayIn } from "./prep.server";
 import { readRules } from "./rules";
+import { cleanSportApplies, cleanSportForMeet } from "./clean-sport";
+import { readCleanSportFiles } from "./clean-sport.server";
+import { verifiedMeet } from "./verified-meet";
 
 /** All reads use the staff login, including the approved document links. */
 export async function competitionRoster(sb: any) {
@@ -14,7 +17,7 @@ export async function competitionRoster(sb: any) {
     .or("internal_test.eq.false,name.not.ilike.Validation rehearsal:*")
     .order("meet_date").limit(150);
   if (error) throw new Error(error.message);
-  const upcoming = (meets ?? []).filter((meet: any) => String(meet.meet_end_date ?? meet.meet_date) >= todayIn(meet.timezone));
+  const upcoming = (meets ?? []).map(verifiedMeet).filter((meet: any) => String(meet.meet_end_date ?? meet.meet_date) >= todayIn(meet.timezone));
   if (!upcoming.length) return [];
   const ids = upcoming.map((meet: any) => meet.id);
   const athleteIds = [...new Set(upcoming.map((meet: any) => meet.client_id))];
@@ -40,21 +43,25 @@ export async function competitionRoster(sb: any) {
   const assignmentsByAthlete = by(assignments.data, "client_id");
   const submissionsByMeet = by(submissions.data, "competition_id");
   const fileByVersion = by(files.data, "linked_id");
-  return upcoming.flatMap((comp: any) => {
+  const cleanClients = [...new Set<string>(upcoming.filter((comp: any) => cleanSportApplies(comp.federation)).map((comp: any) => comp.client_id as string))];
+  const certificates = await readCleanSportFiles(sb, cleanClients);
+  const rows = await Promise.all(upcoming.map(async (comp: any) => {
     const client = athleteById.get(comp.client_id);
-    if (!client || client.archived) return [];
+    if (!client || client.archived) return null;
     const current = approved.get(comp.id);
     const working = draft.get(comp.id);
     const h = handlingByMeet.get(comp.id);
     const schedule = readSchedule(comp.schedule);
     const today = todayIn(comp.timezone);
     const essentials = meetChecklist({
-      comp, client, info: readAthleteInfo(comp.athlete_info), plan: readGameplan(current?.plan), approved: current ?? null,
+      comp, client, info: readAthleteInfo(comp.athlete_info), plan: readGameplan((current ?? working)?.plan), approved: current ?? null,
       today, schedule, timeline: buildTimeline(timelineInputFrom({ ...comp, rules: readRules(comp.rules, comp.federation) })),
       handled: !!h && h.status !== "cancelled", complete: false, termsAccepted: !!h?.terms_accepted_at, payment: h?.payment ?? null,
-      states: readChecklistStates(comp.checklist),
+      states: { ...await formChecklistStates(sb, comp.client_id, comp.id, comp.meet_date, comp.name), ...readChecklistStates(comp.checklist) },
+      cleanSport: cleanSportApplies(comp.federation) && comp.sport === "powerlifting"
+        ? cleanSportForMeet(certificates.filter(file => file.client_id === comp.client_id), comp.meet_date) : undefined,
     }).filter(item => item.state === "open" && item.priority === "critical");
-    return [{
+    return {
       id: comp.id as string,
       clientId: comp.client_id as string,
       athlete: String(client.full_name || client.preferred_name || client.first_name || "Athlete"),
@@ -69,6 +76,7 @@ export async function competitionRoster(sb: any) {
       approved: current?.version as number | undefined,
       draft: working?.version as number | undefined,
       documentId: fileByVersion.get(current?.id)?.id as string | undefined,
-    }];
-  });
+    };
+  }));
+  return rows.filter(row => row != null);
 }

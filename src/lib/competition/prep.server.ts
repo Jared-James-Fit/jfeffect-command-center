@@ -27,7 +27,6 @@ import {
   nowInZone,
   readSchedule,
   timelineInputFrom,
-  type Anchor,
   type Timeline,
 } from "./event-timeline";
 import {
@@ -56,6 +55,9 @@ import {
 import { buildChecklist, daysFrom, dueReminders, FORM_KEY_FOR, nextAction, rackHeightsKnown, readChecklistStates, readinessOf, type ItemState } from "./prep-checklist";
 import { logEvent } from "./release.server";
 import { readRules } from "./rules";
+import { cleanSportApplies, cleanSportForMeet, type CleanSportState } from "./clean-sport";
+import { readCleanSportFiles } from "./clean-sport.server";
+import { verifiedMeet } from "./verified-meet";
 import { classLimitKg } from "@/lib/weight-management/target";
 import { readFinalMeetPrep } from "./prep-evidence.server";
 import type { Brief } from "./brief";
@@ -112,12 +114,13 @@ export type PrepRead = Awaited<ReturnType<typeof loadPrep>>;
 export async function loadPrep(
   sb: Db,
   competitionId: string,
-  opts: { brief?: Brief | null; coach?: boolean; now?: Date } = {},
+  opts: { brief?: Brief | null; coach?: boolean; now?: Date; readOnly?: boolean } = {},
 ) {
   const now = opts.now ?? new Date();
-  const { data: comp, error } = await sb.from("competitions").select(COMP_COLS).eq("id", competitionId).maybeSingle();
+  const { data: storedMeet, error } = await sb.from("competitions").select(COMP_COLS).eq("id", competitionId).maybeSingle();
   if (error) throw new Error(error.message);
-  if (!comp) throw new Error("Competition not found");
+  if (!storedMeet) throw new Error("Competition not found");
+  const comp = verifiedMeet(storedMeet);
   const [{ data: client }, { data: handlingRow }, { data: versions }, { data: log }] = await Promise.all([
     sb
       .from("clients")
@@ -204,10 +207,12 @@ export async function loadPrep(
   }
   const payment: PaymentState | null = handlingRow ? paymentFromSale(handlingRow.payment as PaymentState, sale) : null;
 
-  const states: Record<string, ItemState> = { ...(await formChecklistStates(sb, comp.client_id, String(comp.meet_date))), ...readChecklistStates(comp.checklist) };
+  const states: Record<string, ItemState> = { ...(await formChecklistStates(sb, comp.client_id, comp.id, String(comp.meet_date), comp.name)), ...readChecklistStates(comp.checklist) };
   const liftPrep = await import("./prep-evidence.server").then(m=>m.readPrepRequestStatus(sb,comp.client_id,competitionId)).then(x=>({...x,cuesApproved:!!approved&&Object.values(plan.cues??{}).some(v=>v.length>0)})).catch(()=>undefined);
+  const cleanSport = comp.sport === "powerlifting" && cleanSportApplies(comp.federation)
+    ? cleanSportForMeet(await readCleanSportFiles(sb, [comp.client_id]), String(comp.meet_date)) : undefined;
   const items = meetChecklist({ comp, client, info, plan, approved, today, schedule, timeline,
-    handled, complete, termsAccepted: !!handlingRow?.terms_accepted_at, payment, states, liftPrep,
+    handled, complete, termsAccepted: !!handlingRow?.terms_accepted_at, payment, states, liftPrep, cleanSport,
     bodyweightAverage: opts.brief?.inputs?.bodyweightAvg,
   });
   const readiness = readinessOf(items, today);
@@ -230,7 +235,7 @@ export async function loadPrep(
       athleteConfirmed: !!approved?.athlete_confirmed_at,
       openCritical: readiness.openCritical,
     });
-    if (status !== handlingRow.status) {
+    if (!opts.readOnly && status !== handlingRow.status) {
       await sb
         .from("competition_handling")
         .update({
@@ -239,7 +244,7 @@ export async function loadPrep(
           ...(payment && payment !== handlingRow.payment ? { payment } : {}),
         })
         .eq("id", handlingRow.id);
-    } else if (payment && payment !== handlingRow.payment) {
+    } else if (!opts.readOnly && payment && payment !== handlingRow.payment) {
       await sb.from("competition_handling").update({ payment }).eq("id", handlingRow.id);
     }
     handling = {
@@ -295,7 +300,7 @@ export async function loadPrep(
     today,
     tz,
     approvedPdfId: (approvedPdf?.id ?? null) as string | null,
-    finalPrep: finalPrep && { status: finalPrep.status, submissionId: finalPrep.submissionId },
+    finalPrep: finalPrep && { status: finalPrep.status, submissionId: finalPrep.submissionId, responses: finalPrep.responses },
     competition: { ...comp, rules },
     client: {
       id: client?.id,
@@ -332,6 +337,13 @@ export async function loadPrep(
     problems,
     timeline,
     checklist: items,
+    cleanSport: cleanSport ? {
+      status: cleanSport.status,
+      help: cleanSport.help,
+      fileId: cleanSport.file?.id ?? null,
+      completedOn: cleanSport.file?.clean_sport?.completedOn ?? null,
+      validThrough: cleanSport.file?.clean_sport?.validThrough ?? null,
+    } : null,
     readiness,
     next,
     recommendation,
@@ -342,7 +354,7 @@ export async function loadPrep(
 // The same form and checklist facts feed the selected meet and the coach's roster.
 export function meetChecklist({
   comp, client, info, plan, approved, today, schedule, timeline, handled, complete, termsAccepted,
-  payment, states, liftPrep, bodyweightAverage,
+  payment, states, liftPrep, bodyweightAverage, cleanSport,
 }: {
   comp: any;
   client: any;
@@ -359,10 +371,12 @@ export function meetChecklist({
   states: Record<string, ItemState>;
   liftPrep?: Parameters<typeof buildChecklist>[0]["liftPrep"];
   bodyweightAverage?: number | null;
+  cleanSport?: CleanSportState;
 }) {
   const limit = classLimitKg(comp.weight_class);
   return buildChecklist({
     liftPrep,
+    cleanSport,
     today,
     meetDate: String(comp.meet_date),
     sport: comp.sport ?? "powerlifting",
@@ -375,11 +389,16 @@ export function meetChecklist({
       (!!comp.flight && !!schedule.verified?.flight || comp.flights_in_session === 1 && !!schedule.verified?.flights),
     weighInKnown: timeline.entries.some(e => e.key === "weigh_in" && e.status === "confirmed" && e.at != null),
     venueKnown: !!comp.location,
+    venueTimeZoneKnown: !!comp.timezone,
     contactKnown: !!(client?.phone || client?.user_id || info.meetDay?.phone),
     travel: info.travel?.mode ?? null,
     travelMinutesKnown: info.travel?.minutesToVenue != null || schedule.travelMinutes != null,
     rackHeights: rackHeightsKnown(plan),
-    openersSet: !!approved && LIFTS.every(lift => plan.attempts[lift]?.opener != null),
+    rackStatus: plan.equipment.status,
+    openersSet: LIFTS.every(lift => {
+      const attempt = plan.attempts[lift];
+      return attempt?.opener != null && attempt.opener > 0 && (!!approved || attempt.status === "confirmed");
+    }),
     gameplanApproved: !!approved,
     athleteConfirmed: !!approved?.athlete_confirmed_at,
     warmupsConfirmed: !!approved?.athlete_confirmed_at && Object.values(plan.warmups).some(lift => lift.rows.length > 0),
@@ -397,24 +416,32 @@ export function meetChecklist({
  * meet, as checklist states: Ready is done, N/A is N/A. Best effort: a form
  * that can't be read adds nothing.
  */
-async function formChecklistStates(sb: Db, clientId: string, meetDate: string): Promise<Record<string, ItemState>> {
+export async function formChecklistStates(sb: Db, clientId: string, competitionId: string, meetDate: string, meetName: string): Promise<Record<string, ItemState>> {
   try {
     const since = new Date(`${meetDate}T12:00:00Z`);
     since.setUTCDate(since.getUTCDate() - 60);
     const { data: forms } = await sb.from("nf_forms").select("id").eq("form_type", "meet_checklist").limit(5);
     const ids = ((forms ?? []) as any[]).map((f) => f.id);
     if (!ids.length) return {};
-    const { data: sub } = await sb
-      .from("nf_submissions")
-      .select("id")
-      .in("form_id", ids)
-      .eq("client_id", clientId)
-      .gte("created_at", since.toISOString())
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (!sub) return {};
-    const { data: rows } = await sb.from("nf_answers").select("value_json").eq("submission_id", sub.id);
+    const { data: submissions } = await sb.from("nf_submissions")
+      .select("id,competition_id").in("form_id", ids).eq("client_id", clientId)
+      .or(`competition_id.eq.${competitionId},competition_id.is.null`).not("submitted_at", "is", null)
+      .gte("created_at", since.toISOString()).order("created_at", { ascending: false }).limit(20);
+    const attached = submissions?.find((row: any) => row.competition_id === competitionId);
+    const candidates = attached ? [attached] : submissions ?? [];
+    if (!candidates.length) return {};
+    const { data: answers } = await sb.from("nf_answers")
+      .select("submission_id,value_json,value_text,question:question_id(validation)").in("submission_id", candidates.map((row: any) => row.id));
+    const rowsFor = (id: string) => (answers ?? []).filter((row: any) => row.submission_id === id);
+    const normalized = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const legacy = !attached && candidates.find((candidate: any) => {
+      const rows = rowsFor(candidate.id);
+      return rows.some((row: any) => row.question?.validation?.meet_key === "meet_date" && row.value_text === meetDate)
+        && rows.some((row: any) => row.question?.validation?.meet_key === "meet_name" && normalized(row.value_text ?? "") === normalized(meetName));
+    });
+    const found = attached || legacy;
+    if (!found) return {};
+    const rows = rowsFor(found.id);
     const out: Record<string, ItemState> = {};
     for (const r of (rows ?? []) as any[]) {
       if (!Array.isArray(r.value_json)) continue;
@@ -689,16 +716,15 @@ export async function saveInfo(
   const changes = actor.who === "athlete" && (prev.completedAt || prev.steps) ? [...infoChanges(prev, next), ...proposed] : proposed;
   const waiting = Array.isArray(comp.athlete_info_changes) ? comp.athlete_info_changes : [];
   const merged = [...waiting.filter((w: any) => !changes.some((c) => c.key === w.key)), ...changes.map((c) => ({ ...c, at: nowIso, proposed: c.key.startsWith("event_") ? input.event : undefined }))].slice(-30);
-  const { error: uErr } = await sb
-    .from("competitions")
-    .update({
-      ...patch,
-      athlete_info: next,
-      athlete_info_at: nowIso,
-      athlete_info_changes: merged,
-    })
-    .eq("id", competitionId);
-  if (uErr) throw new Error(uErr.message);
+  let update = sb.from("competitions").update({
+    ...patch,
+    athlete_info: next,
+    athlete_info_at: nowIso,
+    athlete_info_changes: merged,
+  }).eq("id", competitionId);
+  if (patch.schedule) update = update.eq("schedule", JSON.stringify(comp.schedule ?? {}));
+  const { data: saved, error: uErr } = await update.select("id").maybeSingle();
+  if (uErr || !saved) throw new Error(uErr?.message ?? "The meet schedule changed. Refresh and try again.");
   // their own coach may be told anything only when they say so
   if (next.shareWithCoach) {
     await sb
@@ -906,15 +932,5 @@ export function termsFor(o: { handler: string; meetName: string; priceCents: num
 
 /* ------------------------------------------------------------------ */
 /* Meet day                                                           */
-
-export async function logProgress(sb: Db, competitionId: string, actorUserId: string, anchor: Anchor, at: string) {
-  const { data: comp } = await sb.from("competitions").select("schedule, client_id").eq("id", competitionId).single();
-  const s = (comp.schedule ?? {}) as Record<string, any>;
-  const progress = Array.isArray(s.progress) ? s.progress.filter((p: any) => p.anchor !== anchor) : [];
-  progress.push({ anchor, at, by: actorUserId, ts: new Date().toISOString() });
-  const { error } = await sb.from("competitions").update({ schedule: { ...s, progress: progress.slice(-72) } }).eq("id", competitionId);
-  if (error) throw new Error(error.message);
-  await logEvent(sb, { competitionId, clientId: comp.client_id, actorId: actorUserId, actor: "coach", action: "meet_progress", detail: { anchor, at } });
-}
 
 export { diffGameplans };

@@ -20,7 +20,7 @@ import { ArrowLeft, Check, CloudOff, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/loading";
-import { getMeetDayFn, logAttemptFn } from "@/lib/competition/competition.functions";
+import { getMeetDayFn, meetExecutionFn, type MeetExecutionOperation } from "@/lib/competition/competition.functions";
 import {
   deadliftForPlace,
   deadliftForTotal,
@@ -36,6 +36,9 @@ import { ordinal } from "@/lib/competition/landscape";
 import { cn } from "@/lib/utils";
 import { nextGameplanAttempt } from "@/lib/competition/gameplan";
 import { MeetDayNow } from "./prep/meet-day-now";
+import { nowInZone, readSchedule, toMinutes } from "@/lib/competition/event-timeline";
+import { toast } from "sonner";
+
 
 const LIFTS: Lift[] = ["squat", "bench", "deadlift"];
 type Entry = {
@@ -49,6 +52,8 @@ type Entry = {
   note?: string | null;
   clientKey: string;
   pending?: boolean;
+  expectedKey?: string | null;
+  source?: string;
 };
 const keyOf = (e: Pick<Entry, "entrant" | "lift" | "attempt">) =>
   `${e.entrant}|${e.lift}|${e.attempt}`;
@@ -112,7 +117,7 @@ export function nextFromPlan(
 
 export function MeetDayCommandCentre({ competitionId }: { competitionId: string }) {
   const read = useServerFn(getMeetDayFn);
-  const log = useServerFn(logAttemptFn);
+  const execute = useServerFn(meetExecutionFn);
   const qc = useQueryClient();
   const queue = useQueue(competitionId);
   const q = useQuery({
@@ -123,6 +128,14 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
   });
   const [local, setLocal] = useState<Record<string, Entry>>({});
   const [lift, setLift] = useState<Lift>("squat");
+  const [busy, setBusy] = useState(false);
+  const flushing = useRef(false);
+  const viewKey = `jf-meetday-view:${competitionId}`;
+  const queryKey = ["competition-meetday", competitionId] as const;
+  const selectLift = (value: Lift) => {
+    setLift(value);
+    try { sessionStorage.setItem(viewKey, value); } catch { /* selection is still available on screen */ }
+  };
   // the first time the log is read, open on the lift they're on (the first with an attempt to take)
   const placed = useRef(false);
   useEffect(() => {
@@ -134,15 +147,19 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
           e.entrant === "us" && e.lift === l && (e.result === "good" || e.result === "no_lift"),
       ).length >= 3;
     const on = (["squat", "bench", "deadlift"] as Lift[]).find((l) => !done(l));
-    if (on) setLift(on);
+    let saved: string | null = null;
+    try { saved = sessionStorage.getItem(viewKey); } catch { /* use the active lift */ }
+    if (LIFTS.includes(saved as Lift)) setLift(saved as Lift);
+    else if (on) setLift(on);
     // and on the meet's own objective: the place it's for, else the qualifying total
     const c = (q.data as any).competition ?? {};
     if (c.target_place) setGoal(`place:${c.target_place}`);
     else if (c.objective === "qualify" && c.qualification_total_kg) setGoal("qualify");
-  }, [q.data]);
+    else if (c.target_total_kg) setGoal("target");
+  }, [q.data, viewKey]);
   const [online, setOnline] = useState(typeof navigator === "undefined" ? true : navigator.onLine);
   const [assume, setAssume] = useState<"current" | "ceiling">("ceiling");
-  const [goal, setGoal] = useState<string>("place:1");
+  const [goal, setGoal] = useState<string>("");
   const [customTotal, setCustomTotal] = useState("");
 
   // entries waiting on the server come back after a reload
@@ -156,40 +173,77 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [competitionId]);
 
-  const flush = useCallback(async () => {
-    const waiting = queue.read();
-    if (!waiting.length) return;
-    const left: Entry[] = [];
-    for (const e of waiting) {
-      try {
-        await log({
-          data: {
-            competitionId,
-            entrant: e.entrant,
-            lift: e.lift,
-            attempt: e.attempt,
-            kg: e.kg,
-            result: e.result,
-            rpe: e.rpe ?? null,
-            velocity: e.velocity ?? null,
-            note: e.note ?? null,
-            clientKey: e.clientKey,
-          },
-        });
-        setLocal((m) =>
-          m[keyOf(e)]?.clientKey === e.clientKey
-            ? { ...m, [keyOf(e)]: { ...m[keyOf(e)], pending: false } }
-            : m,
-        );
-      } catch {
-        left.push(e);
-      }
+  const send = useCallback(async (operation: MeetExecutionOperation, message?: string) => {
+    const saved = await execute({ data: { competitionId, operation } });
+    if (saved.conflict) return saved;
+    if (saved.event != null && message) {
+      const event = saved.event;
+      toast.success(message, {
+        duration: 8500,
+        action: { label: "Undo", onClick: async () => {
+          try {
+            const result = await execute({ data: { competitionId, operation: { action: "undo", stateId: event, expectedEvent: event } } });
+            if (result.conflict) throw new Error(result.conflict);
+            toast.success("Execution restored");
+          } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Undo could not be saved");
+          } finally {
+            void qc.invalidateQueries({ queryKey: ["competition-meetday", competitionId] });
+            void qc.invalidateQueries({ queryKey: ["my-meet", competitionId] });
+          }
+        } },
+      });
     }
-    queue.write(left);
-    if (left.length < waiting.length)
-      void qc.invalidateQueries({ queryKey: ["competition-meetday", competitionId] });
+    return saved;
+  }, [competitionId, execute, qc]);
+
+  const flush = useCallback(async () => {
+    if (flushing.current || !navigator.onLine) return;
+    flushing.current = true;
+    try {
+      while (queue.read().length) {
+        const entry = queue.read()[0];
+        if (entry.kg == null) {
+          queue.write(queue.read().filter(row => row.clientKey !== entry.clientKey));
+          setLocal(current => Object.fromEntries(Object.entries(current).filter(([, row]) => row.clientKey !== entry.clientKey)));
+          continue;
+        }
+        const saved = await send({ ...entry, action: "attempt", kg: entry.kg }, entry.result === "pending" ? "Submission recorded" : "Attempt saved");
+        queue.write(queue.read().filter(row => row.clientKey !== entry.clientKey));
+        if (saved.conflict) toast.error(saved.conflict);
+        await Promise.all([
+          qc.invalidateQueries({ queryKey: ["competition-meetday", competitionId] }),
+          qc.invalidateQueries({ queryKey: ["my-meet", competitionId] }),
+        ]);
+        setLocal(current => Object.fromEntries(Object.entries(current).filter(([, row]) => row.clientKey !== entry.clientKey)));
+      }
+    } catch {
+      // Keep the write queued when the connection drops between recording and acknowledgment.
+    } finally {
+      flushing.current = false;
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [competitionId, log, qc]);
+  }, [competitionId, send, qc]);
+
+  const changeExecution = async (operation: MeetExecutionOperation, message: string) => {
+    if (busy || flushing.current || queue.read().length) {
+      toast.error("Wait for pending attempts to sync");
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await send(operation, message);
+      if (result.conflict) throw new Error(result.conflict);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey }),
+        qc.invalidateQueries({ queryKey: ["my-meet", competitionId] }),
+      ]);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Couldn’t save the change");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     const on = () => {
@@ -208,9 +262,11 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
   }, [flush]);
 
   const record = (e: Omit<Entry, "clientKey">) => {
-    const entry: Entry = { ...e, clientKey: `${keyOf(e)}:${Date.now()}`, pending: true };
+    if (!live || busy) return;
+    const previous = merged.get(keyOf(e));
+    const entry: Entry = { ...e, expectedKey: previous?.clientKey ?? null, clientKey: crypto.randomUUID(), pending: true };
     setLocal((m) => ({ ...m, [keyOf(e)]: entry }));
-    queue.write([...queue.read().filter((x) => keyOf(x) !== keyOf(e)), entry]);
+    queue.write([...queue.read(), entry]);
     void flush();
   };
 
@@ -230,9 +286,10 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
         rpe: r.rpe,
         velocity: r.velocity,
         note: r.note,
+        source: r.source,
         clientKey: r.client_key ?? r.id,
       });
-    for (const [k, e] of Object.entries(local)) if (e.pending || !m.has(k)) m.set(k, e);
+    for (const [k, e] of Object.entries(local)) if (e.pending) m.set(k, e);
     return m;
   }, [data, local]);
 
@@ -288,7 +345,7 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
       </div>
     );
   }
-  if (q.error || !data || !rules)
+  if (!data || !rules)
     return (
       <div className="fixed inset-0 z-50 bg-background p-4">
         <ErrorState error={q.error} what="the meet day" onRetry={() => void q.refetch()} />
@@ -296,6 +353,19 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
     );
 
   const comp = data.competition;
+  const schedule = readSchedule(comp.schedule);
+  const localNow = nowInZone(comp.timezone);
+  const existingExecution = Boolean(schedule.progress?.length || merged.size);
+  const live = Boolean(schedule.liveStartedAt || existingExecution && localNow.date >= comp.meet_date);
+  const history: NonNullable<typeof q.data>["executionHistory"] = data.executionHistory ?? [];
+  const latest = history[0]?.id ?? null;
+  const clockStart = toMinutes(comp.weigh_in_at ?? comp.lifting_start);
+  const outside = localNow.date < comp.meet_date || localNow.date > (comp.meet_end_date ?? comp.meet_date)
+    || schedule.verified?.weigh_in_at && localNow.date === comp.meet_date && clockStart != null && Math.abs(localNow.minutes - clockStart) > 360;
+  const start = () => {
+    if (outside && !window.confirm("The venue clock is outside the scheduled meet window. Start live Meet Day now?")) return;
+    void changeExecution({ action: "start" }, "Live Meet Day started");
+  };
   const plan = data.plan;
   const table = standings(entrants);
   const us = table.find((s) => s.id === "us");
@@ -346,12 +416,37 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
     return null;
   })();
   const attempts = attemptsOf("us", lift);
-  const taken = attempts.flatMap(attempt => attempt.result === "good" || attempt.result === "no_lift" ? [{ kg: attempt.kg, result: attempt.result }] : []);
+  const nextIndex = attempts.findIndex(attempt => attempt.result !== "good" && attempt.result !== "no_lift");
+  const taken = attempts.slice(0, nextIndex < 0 ? 3 : nextIndex).flatMap((attempt, index) =>
+    attempt.result === "good" || attempt.result === "no_lift"
+      ? [{ kg: attempt.kg, result: attempt.result, note: merged.get(`us|${lift}|${index + 1}`)?.note }]
+      : []);
   const lastRpe = rpesOf("us", lift)[taken.length - 1] ?? null;
-  const next = data.approvedPlan
-    ? nextGameplanAttempt(data.approvedPlan.doc.attempts[lift], taken, lastRpe, rules.incrementKg)
-    : { ...nextFromPlan(plan, lift, attempts, rpesOf("us", lift), rules.incrementKg), options: [] as number[] };
-  const warm = plan?.warmups?.[lift];
+  const oldPlan = plan?.attempts?.lifts?.[lift];
+  const plannedLine = data.approvedPlan?.doc.attempts[lift] ?? (oldPlan ? {
+    opener: oldPlan.opener, second: oldPlan.pathways.balanced[1], third: oldPlan.pathways.balanced[2],
+    openerAlternative: oldPlan.openerConservative, openerHigher: oldPlan.openerHigher,
+    secondRange: [oldPlan.second.low, oldPlan.second.high] as [number, number],
+    thirdRange: [oldPlan.third.low, oldPlan.third.high] as [number, number],
+    status: "estimated" as const, source: "records" as const,
+  } : undefined);
+  const previousKg = taken.at(-1)?.kg;
+  const similarRpes = ((plan?.training?.[lift] ?? []) as { kg: number; reps: number; rpe: number | null }[])
+    .filter(session => session.reps === 1 && session.rpe != null && previousKg != null && Math.abs(session.kg - previousKg) <= rules.incrementKg * 2)
+    .slice(0, 5).map(session => session.rpe!).sort((a, b) => a - b);
+  const referenceRpe = similarRpes.length >= 2 ? similarRpes[Math.floor(similarRpes.length / 2)] : null;
+  const advised = nextGameplanAttempt(plannedLine, taken, lastRpe, rules.incrementKg, referenceRpe);
+  const objectiveKg = lift === "deadlift" && nextIndex === 2 && taken.at(-1)?.result === "good" && need?.possible === true
+    && advised.options.includes(need.deadlift ?? 0) ? need.deadlift : null;
+  const next = objectiveKg != null ? { ...advised, kg: objectiveKg, why: "Supported attempt for the selected total or placing goal" } : advised;
+  const submitted = nextIndex >= 0 && attempts[nextIndex].result === "pending";
+  const conflict = live && attempts.some((attempt, index) => index > 0 &&
+    (attempt.result === "good" || attempt.result === "no_lift") &&
+    (!(attempts[index - 1].result === "good" || attempts[index - 1].result === "no_lift")
+      || attempt.kg != null && attempts[index - 1].kg != null &&
+       attempt.kg < attempts[index - 1].kg! + (attempts[index - 1].result === "good" ? rules.incrementKg : 0) - 0.001));
+  const approvedWarmup = data.approvedPlan?.doc.warmups[lift];
+  const warm = approvedWarmup ? { sets: approvedWarmup.rows, timing: null } : plan?.warmups?.[lift];
   const pendingCount = Object.values(local).filter((e) => e.pending).length;
 
   return (
@@ -397,10 +492,41 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
             competitionId={competitionId}
             clientId={comp.client_id ?? null}
             who="coach"
+            live={live}
+            busy={busy}
+            onProgress={(anchor, at) => void changeExecution({ action: "progress", anchor, at }, at ? "Timing saved" : "Timing cleared")}
+            onTask={(key, done) => void changeExecution({ action: "task", key, done }, "Task updated")}
             logged={[...merged.values()]
               .filter((e) => e.entrant === "us" && e.result)
               .map((e) => ({ lift: e.lift, attempt: e.attempt, kg: e.kg, result: e.result }))}
           />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {live ? <span className="text-sm font-medium">Live execution</span> : (
+              <Button size="sm" disabled={busy || !online} onClick={start}>Start live Meet Day</Button>
+            )}
+            <Button size="sm" variant="outline" disabled={busy || !online} onClick={() => { void q.refetch(); void qc.invalidateQueries({ queryKey: ["my-meet", competitionId] }); }}>Refresh</Button>
+          </div>
+          <details className="text-sm">
+            <summary className="cursor-pointer text-muted-foreground">Execution history and recovery</summary>
+            <ul className="mt-2 divide-y divide-border">
+              {history.map(event => (
+                <li key={event.id} className="flex flex-wrap items-center justify-between gap-2 py-1">
+                  <span>{new Date(event.at).toLocaleString()} · {event.operation} {event.lift ?? event.anchor?.replaceAll("_", " ") ?? event.task?.replaceAll("_", " ")} {event.attempt}</span>
+                  <Button size="sm" variant="ghost" disabled={!online || busy || !!pendingCount} onClick={() => {
+                    if (window.confirm("Restore the execution state from before this action? Later entries will be preserved in history.")) {
+                      void changeExecution({ action: "restore", stateId: event.id, expectedEvent: latest }, "Execution restored");
+                    }
+                  }}>Restore before</Button>
+                </li>
+              ))}
+              {!history.length ? <li className="py-2 text-muted-foreground">{existingExecution ? "Earlier execution entries are on file. Reset saves a recovery snapshot first." : "No execution changes recorded yet."}</li> : null}
+            </ul>
+            {live || existingExecution ? <Button size="sm" variant="outline" disabled={!online || busy || !!pendingCount} onClick={() => {
+              if (window.confirm("Reset saved Meet Day attempts, timing and tasks? This state can be restored from history.")) {
+                void changeExecution({ action: "reset", expectedEvent: latest }, "Meet Day reset");
+              }
+            }}>Reset Meet Day execution</Button> : null}
+          </details>
           <div className="grid grid-cols-3 gap-1 rounded-xl bg-secondary p-1" role="tablist">
             {LIFTS.map((l) => (
               <button
@@ -408,7 +534,7 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
                 type="button"
                 role="tab"
                 aria-selected={lift === l}
-                onClick={() => setLift(l)}
+                onClick={() => selectLift(l)}
                 className={cn(
                   "h-11 rounded-lg text-[15px]",
                   lift === l ? "bg-background font-semibold shadow-sm" : "text-muted-foreground",
@@ -440,41 +566,38 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
               </div>
             ) : (
               <div className="mt-3 rounded-xl bg-muted/60 p-3">
-                <p className="text-[12px] text-muted-foreground">Next attempt</p>
+                <p className="text-[12px] text-muted-foreground">{submitted ? "Submitted weight" : live ? "Recommended next" : "Planned next"}</p>
                 <p className="text-[26px] font-semibold tabular-nums leading-tight">
-                  {next.kg != null ? `${next.kg} kg` : "—"}
+                  {submitted ? `${attempts[nextIndex].kg} kg` : next.kg != null ? `${next.kg} kg` : "—"}
                   <span className="ml-2 text-[14px] font-normal text-muted-foreground">
                     {next.options.length > 1 ? next.options.filter(kg => kg !== next.kg).join(" / ") : ""}
                   </span>
                 </p>
                 <p className="text-[12px] text-muted-foreground">
-                  {next.why}
-                  {rules.declareSeconds
+                  {submitted ? "Record the platform result when it comes in." : next.why}
+                  {live && !submitted && nextIndex > 0 && rules.declareSeconds
                     ? ` · declare within ${rules.declareSeconds >= 60 ? `${rules.declareSeconds / 60} minute` : `${rules.declareSeconds} s`}`
                     : ""}
                 </p>
               </div>
             )}
-            <div className="mt-3 space-y-2">
-              {[1, 2, 3].map((n) => (
-                <AttemptRow
-                  // a row per lift: one lift's typed weights never carry into another's
-                  key={`${lift}-${n}`}
-                  n={n}
-                  entry={merged.get(`us|${lift}|${n}`) ?? null}
-                  suggested={
-                    n ===
-                    attemptsOf("us", lift).filter(
-                      (x) => x.result === "good" || x.result === "no_lift",
-                    ).length +
-                      1
-                      ? next.kg
-                      : null
-                  }
-                  onSave={(e) => record({ entrant: "us", lift, attempt: n, ...e })}
-                />
-              ))}
-            </div>
+            {conflict ? <p className="mt-2 text-xs text-warning" role="status">A saved attempt follows a gap or conflicts with a corrected weight. Review the affected rows. Later results are still saved.</p> : null}
+            {live ? <div className="mt-3 space-y-2">
+              {[1, 2, 3].map(n => {
+                const entry = merged.get(`us|${lift}|${n}`) ?? null;
+                return (
+                  <AttemptRow
+                    key={`${lift}-${n}`}
+                    n={n}
+                    entry={entry}
+                    suggested={n === nextIndex + 1 ? next.kg : null}
+                    editable={!busy && entry?.source !== "official" && (entry != null || n === nextIndex + 1)}
+                    onSave={value => record({ entrant: "us", lift, attempt: n, ...value })}
+                    onClear={entry ? () => void changeExecution({ action: "clear", entrant: "us", lift, attempt: n, expectedKey: entry.clientKey }, "Attempt cleared") : undefined}
+                  />
+                );
+              })}
+            </div> : null}
           </section>
 
           {warm ? (
@@ -558,7 +681,7 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
                         ) : null}
                       </span>
                     </div>
-                    {!s.us ? (
+                    {live && !s.us ? (
                       <RivalRow
                         key={lift}
                         entry={(n) => merged.get(`${s.id}|${lift}|${n}`) ?? null}
@@ -578,6 +701,7 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
               value={goal}
               onChange={(e) => setGoal(e.target.value)}
             >
+              <option value="">Choose a goal</option>
               {[1, 2, 3].map((p) => (
                 <option key={p} value={`place:${p}`}>
                   {ordinal(p)} place
@@ -647,29 +771,43 @@ function AttemptRow({
   entry,
   suggested,
   onSave,
+  editable,
+  onClear,
 }: {
   n: number;
   entry: Entry | null;
   suggested: number | null;
+  editable: boolean;
+  onClear?: () => void;
   onSave: (e: {
     kg: number | null;
     result: Entry["result"];
     rpe?: number | null;
     velocity?: number | null;
+    note?: string | null;
   }) => void;
 }) {
   const [kg, setKg] = useState<string>(entry?.kg != null ? String(entry.kg) : "");
   const [rpe, setRpe] = useState<string>(entry?.rpe != null ? String(entry.rpe) : "");
+  const knownReason = /^(Technical|Command|Strength|Equipment|Unknown):\s*/;
+  const [note, setNote] = useState((entry?.note ?? "").replace(knownReason, ""));
+  const [reason, setReason] = useState((entry?.note ?? "").match(knownReason)?.[1] ?? "");
   useEffect(() => {
-    if (entry?.kg != null) setKg(String(entry.kg));
-    if (entry?.rpe != null) setRpe(String(entry.rpe));
-  }, [entry?.kg, entry?.rpe]);
-  const val = Number(kg) || (suggested ?? null);
-  const save = (result: Entry["result"]) => onSave({ kg: val, result, rpe: Number(rpe) || null });
+    setKg(entry?.kg == null ? "" : String(entry.kg));
+    setRpe(entry?.rpe == null ? "" : String(entry.rpe));
+    setNote((entry?.note ?? "").replace(knownReason, ""));
+    setReason((entry?.note ?? "").match(knownReason)?.[1] ?? "");
+  }, [entry?.kg, entry?.rpe, entry?.note]);
+  const val = kg.trim() ? Number(kg) : suggested;
+  const valid = editable && val != null && val > 0 && val <= 600 && (!rpe || Number(rpe) >= 1 && Number(rpe) <= 10);
+  const save = (result: Entry["result"]) => {
+    const text = result === "no_lift" && reason ? `${reason}: ${note.trim()}`.trim() : note.trim();
+    onSave({ kg: val, result, rpe: Number(rpe) || null, note: text.slice(0, 500) || null });
+  };
   return (
     <div
       className={cn(
-        "flex items-center gap-2 rounded-xl border p-2",
+        "flex flex-wrap items-center gap-2 rounded-lg border p-2",
         entry?.result === "good"
           ? "border-success/50"
           : entry?.result === "no_lift"
@@ -686,14 +824,7 @@ function AttemptRow({
         value={kg}
         onChange={(e) => setKg(e.target.value)}
         aria-label={`Attempt ${n} kg`}
-      />
-      <input
-        className="h-11 w-14 rounded-lg border border-input bg-background px-2 text-[15px] tabular-nums"
-        inputMode="decimal"
-        placeholder="RPE"
-        value={rpe}
-        onChange={(e) => setRpe(e.target.value)}
-        aria-label={`Attempt ${n} RPE`}
+        disabled={!editable}
       />
       <div className="ml-auto flex gap-1">
         <Button
@@ -705,7 +836,7 @@ function AttemptRow({
             entry?.result === "good" &&
               "border-success bg-success text-white hover:bg-success/90 hover:text-white dark:bg-success dark:hover:bg-success/90",
           )}
-          disabled={val == null}
+          disabled={!valid}
           onClick={() => save("good")}
           aria-label="Good lift"
         >
@@ -719,13 +850,30 @@ function AttemptRow({
             "h-11 w-12",
             entry?.result === "no_lift" && "border-destructive text-destructive",
           )}
-          disabled={val == null}
+          disabled={!valid}
           onClick={() => save("no_lift")}
           aria-label="No lift"
         >
           <X className="h-5 w-5" />
         </Button>
       </div>
+      {editable ? <details className="w-full text-xs text-muted-foreground">
+        <summary className="cursor-pointer">{entry?.result === "pending" ? "Submitted · details" : "Attempt details"}</summary>
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <input className="h-9 w-16 rounded border border-input bg-background px-2" inputMode="decimal" placeholder="RPE" value={rpe}
+            onChange={event => setRpe(event.target.value)} aria-label={`Attempt ${n} RPE`} />
+          <input className="h-9 min-w-32 flex-1 rounded border border-input bg-background px-2" value={note}
+            onChange={event => setNote(event.target.value)} maxLength={500} aria-label={`Attempt ${n} technical note`}
+            placeholder="Optional coaching note" />
+          <select className="h-9 rounded border border-input bg-background px-2" value={reason}
+            onChange={event => setReason(event.target.value)} aria-label={`Attempt ${n} miss reason`}>
+            <option value="">Miss reason (optional)</option>
+            {["Technical", "Command", "Strength", "Equipment", "Unknown"].map(reason => <option key={reason}>{reason}</option>)}
+          </select>
+          {entry?.result !== "good" && entry?.result !== "no_lift" ? <Button size="sm" variant="ghost" disabled={!valid} onClick={() => save("pending")}>Mark submitted</Button> : null}
+          {onClear ? <Button size="sm" variant="ghost" disabled={entry?.pending} onClick={onClear}>Clear</Button> : null}
+        </div>
+      </details> : null}
       {entry?.pending ? <span className="text-[10px] text-muted-foreground">saving</span> : null}
     </div>
   );

@@ -21,6 +21,7 @@ export type LiftAttempts = {
   lift: Lift;
   opener: number;
   openerConservative: number;
+  openerHigher?: number | null;
   second: { low: number; high: number };
   third: { low: number; high: number };
   pathways: { conservative: Triple3; balanced: Triple3; aggressive: Triple3 };
@@ -58,44 +59,45 @@ export function planLiftAttempts(input: {
   if (own != null) why.push(`They usually open at ${Math.round(own * 100)}% of what they make`);
   else why.push(`Opener at ${Math.round(openerPct * 100)}% of the expected max`);
   // openers missed before: one step lower
-  const missedOpeners =
-    input.history && input.history.taken[0]
-      ? input.history.taken[0] -
-        Math.round((input.history.success[0] ?? 1) * input.history.taken[0])
-      : 0;
+  const missedOpeners = input.history?.missedOpenersByLift?.[lift] ?? 0;
   if (missedOpeners >= 2) {
     openerPct -= 0.02;
     why.push(`${missedOpeners} missed openers on record: opener a little lower`);
   }
-  let opener = floorTo(range.expected * openerPct, step);
+  const protectTotal = input.objective === "first_meet" || input.objective === "experience" || input.objective === "return";
+  if (protectTotal) openerPct = Math.min(openerPct, 0.89);
+  let opener = Math.max(step, floorTo(range.expected * openerPct, step));
   const safeCap = floorTo(range.conservative * 0.96, step);
   if (opener > safeCap) {
-    opener = safeCap;
+    opener = Math.max(step, safeCap);
     why.push("Kept under the conservative day's reach");
   }
-  if (input.recentTopSingleKg && opener > input.recentTopSingleKg + step)
+  if (input.recentTopSingleKg && opener > input.recentTopSingleKg) {
     why.push(
       `Opener is over their heaviest recent training single (${input.recentTopSingleKg} kg): check they've handled it`,
     );
+    opener = Math.max(step, floorTo(input.recentTopSingleKg, step));
+  }
   const openerConservative = Math.max(
     step,
     floorTo(opener - Math.max(step, range.expected * 0.02), step),
   );
 
-  const conservative = climb([opener, range.expected * 0.955, range.expected * 0.98], step);
-  const balanced = climb([opener, range.expected * 0.965, range.expected], step);
-  const aggressive = climb(
-    [opener, range.expected * 0.975, Math.min(range.high, range.expected * 1.025)],
-    step,
-  );
-  if (
-    input.objective === "first_meet" ||
-    input.objective === "experience" ||
-    input.objective === "return"
-  )
-    why.push("Objective is a clean meet: the conservative pathway is the plan");
+  const openerHigher = !protectTotal && missedOpeners === 0 && input.recentTopSingleKg != null
+    && opener + step <= Math.min(input.recentTopSingleKg, safeCap) ? opener + step : null;
+  const liftJumps = input.history?.jumpsByLift?.[lift];
+  const preferredSecond = Math.min(range.expected - step, liftJumps?.second != null ? opener + liftJumps.second : range.expected * 0.965);
+  const safeSecond = Math.min(preferredSecond, range.conservative - step);
+  const conservative = climb([openerConservative, safeSecond, range.conservative], step);
+  const preferredThird = liftJumps?.third != null ? Math.min(range.expected, preferredSecond + liftJumps.third) : range.expected;
+  const balanced = climb([opener, protectTotal ? conservative[1] : preferredSecond,
+    protectTotal ? Math.min(preferredThird, range.conservative + step) : preferredThird], step);
+  const aggressive = climb([openerHigher ?? opener, protectTotal ? balanced[1] : range.expected * 0.975,
+    protectTotal ? balanced[2] : Math.min(range.high, range.expected * 1.025)], step);
+  if (protectTotal) why.push("Objective is a clean meet: choose a progression that protects the total");
   if (input.objective === "win" || input.objective === "podium")
-    why.push("Placing decides the deadlift thirds on the day: the calculator works it out live");
+    why.push("Use verified field results to decide deadlift thirds");
+  if (liftJumps?.second != null || liftJumps?.third != null) why.push("Progression uses this lift’s usual meet jumps within the forecast range");
 
   const second = { low: conservative[1], high: aggressive[1] };
   const third = { low: conservative[2], high: aggressive[2] };
@@ -109,6 +111,7 @@ export function planLiftAttempts(input: {
     lift,
     opener,
     openerConservative,
+    openerHigher,
     second,
     third,
     pathways: { conservative, balanced, aggressive },
@@ -132,19 +135,19 @@ export function attemptRules(input: {
   const { opener, openerConservative, noLower } = input;
   const conditional = [
     {
-      when: "Opener moves easily (RPE 7 or under, or faster than the usual opener)",
+      when: "Opener is technically clean and clearly easier than expected",
       then: `Second at ${aggressive[1]} kg`,
     },
-    { when: "Opener is a solid RPE 8", then: `Second at ${balanced[1]} kg` },
+    { when: "Opener moves as expected", then: `Second at ${balanced[1]} kg` },
     {
-      when: "Opener is RPE 9 or slow",
+      when: "Opener is harder than expected or technically inconsistent",
       then: `Second at ${conservative[1]} kg, third no more than ${conservative[2]} kg`,
     },
     {
-      when: "Second is RPE 8 or under",
+      when: "Second confirms there is room to increase",
       then: `Third at ${balanced[2]}–${aggressive[2]} kg, the objective decides`,
     },
-    { when: "Second is RPE 9", then: `Third at ${conservative[2]} kg, or protect the total` },
+    { when: "Second leaves little margin", then: `Third at ${conservative[2]} kg, or protect the total` },
   ];
   const contingencies = [
     {
@@ -184,7 +187,7 @@ export function planAttempts(input: {
   const lifts = {} as Record<Lift, LiftAttempts | null>;
   for (const lift of ["squat", "bench", "deadlift"] as Lift[]) {
     const r = input.lifts[lift];
-    lifts[lift] = r
+    lifts[lift] = r && r.high >= input.rules.incrementKg * 3
       ? planLiftAttempts({
           lift,
           range: r,

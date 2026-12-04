@@ -29,6 +29,8 @@ export type AttemptStats = {
   /** median jump in kg */
   jumpKg: { second: number | null; third: number | null };
   missesByLift: Record<Lift, number>;
+  missedOpenersByLift?: Record<Lift, number>;
+  jumpsByLift?: Record<Lift, { second: number | null; third: number | null }>;
   /** meets with no total (a lift with no attempt made, or listed as a DQ) */
   bombOuts: number;
   style: AttemptStyle | null;
@@ -71,6 +73,8 @@ export function attemptStats(meetsIn: MeetRecord[]): AttemptStats {
   const jump2kg: number[] = [];
   const jump3kg: number[] = [];
   const misses: Record<Lift, number> = { squat: 0, bench: 0, deadlift: 0 };
+  const missedOpeners = { squat: 0, bench: 0, deadlift: 0 };
+  const liftJumps = { squat: [[], []], bench: [[], []], deadlift: [[], []] } as Record<Lift, [number[], number[]]>;
   let withAttempts = 0;
   let bombs = 0;
 
@@ -89,6 +93,7 @@ export function attemptStats(meetsIn: MeetRecord[]): AttemptStats {
         if (x > 0) made[i]++;
         else misses[lift]++;
       });
+      if (t[0] != null && t[0] < 0) missedOpeners[lift]++;
       const a1 = t[0] != null ? Math.abs(t[0]!) : null;
       const a2 = t[1] != null ? Math.abs(t[1]!) : null;
       const a3 = t[2] != null ? Math.abs(t[2]!) : null;
@@ -97,10 +102,12 @@ export function attemptStats(meetsIn: MeetRecord[]): AttemptStats {
       if (a1 && a2 && t[0]! > 0 && a2 > a1) {
         jump2.push((a2 - a1) / a1);
         jump2kg.push(a2 - a1);
+        liftJumps[lift][0].push(a2 - a1);
       }
       if (a2 && a3 && t[1]! > 0 && a3 > a2) {
         jump3.push((a3 - a2) / a2);
         jump3kg.push(a3 - a2);
+        liftJumps[lift][1].push(a3 - a2);
       }
     }
   }
@@ -151,6 +158,10 @@ export function attemptStats(meetsIn: MeetRecord[]): AttemptStats {
     jumpPct: { second: r3(median(jump2)), third: r3(j3) },
     jumpKg: { second: median(jump2kg), third: median(jump3kg) },
     missesByLift: misses,
+    missedOpenersByLift: missedOpeners,
+    jumpsByLift: Object.fromEntries(Object.entries(liftJumps).map(([lift, [seconds, thirds]]) => [
+      lift, { second: seconds.length >= 2 ? median(seconds) : null, third: thirds.length >= 2 ? median(thirds) : null },
+    ])) as AttemptStats["jumpsByLift"],
     bombOuts: bombs,
     style,
     styleWhy: why,
