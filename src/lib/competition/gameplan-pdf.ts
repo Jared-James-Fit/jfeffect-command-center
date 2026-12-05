@@ -3,7 +3,7 @@ import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { interRegular, interSemibold } from "@/assets/fonts/inter-gameplan";
 import { PDF_COLOR, type RGB } from "@/lib/pdf/kit";
 import { pdfDate, pdfText } from "@/lib/pdf/text";
-import { clock, type Timeline, type TimelineEntry } from "./event-timeline";
+import { clock, entryTime, isEquipmentCheckEntry, type Timeline, type TimelineEntry } from "./event-timeline";
 import { athleteGameplan, LIFTS, SOURCE_WORD, rackText, type GameplanDoc } from "./gameplan";
 import { displayWeightClass, toLb } from "./rules";
 import { addDays, athleteBriefingChecklist, type PrepItem } from "./prep-checklist";
@@ -54,6 +54,11 @@ type Column = { title: string; width: number; align?: "left" | "right" | "center
 
 function timing(entry: TimelineEntry | undefined, meetDate: string) {
   if (!entry) return "To confirm";
+  if (isEquipmentCheckEntry(entry.key)) {
+    if (entry.at == null) return entry.relative ?? "To confirm";
+    const date = entry.date !== meetDate ? pdfDate(entry.date, { year: "never" }) + " " : "";
+    return date + entryTime(entry);
+  }
   if (entry.status !== "confirmed") return entry.relative ?? "To confirm";
   if (entry.key === "registration_deadline") return pdfDate(entry.date, { year: "never" });
   if (entry.at == null) return entry.relative ?? "To confirm";
@@ -275,8 +280,7 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
   if (plan.instructions.length) line(plan.instructions.join(" · "), 9);
   if (input.status !== "shared" && plan.coachNotes?.length) line(`Coach: ${plan.coachNotes.join(" · ")}`, 9);
 
-  // Itinerary and checklist start on their own page. Only verified clock times print;
-  // unknown times keep the stored relative instruction, never an invented clock.
+  // Preparation includes the equipment window as a range when weigh-in timing is available.
   newPage();
   const timelineItems = entries.filter((entry) =>
     ["registration_deadline", "wake", "depart", "arrive", "weigh_in", "session", "event_start", "post_weigh_in_meal", "equipment_check", "rack_heights", "submit_openers", "finish", "awards"].includes(entry.key)
@@ -290,7 +294,7 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
   table("Meet-day preparation", timelineColumns, timelineItems.map((entry) => [[
     ["attempt", "finish", "event"].includes(entry.kind) ? ""
       : boxed(`timeline_${timelineRequirement[entry.key] ?? entry.key}`, checklistByKey.get(timelineRequirement[entry.key])?.state === "done"),
-    entry.status === "confirmed" ? timing(entry, date) : entry.relative ?? "To confirm", entry.note && ["arrive", "weigh_in", "equipment_check", "rack_heights"].includes(entry.key) ? `${entry.label}\n${entry.note}` : entry.label, entry.status === "unconfirmed" && entry.at != null ? "Est." : TIMING[entry.status],
+    timing(entry, date), entry.note && ["arrive", "weigh_in", "equipment_check", "rack_heights"].includes(entry.key) ? `${entry.label}\n${entry.note}` : entry.label, entry.status === "unconfirmed" && entry.at != null ? "Est." : TIMING[entry.status],
   ]]));
 
   const timelineEnd = { page: doc.getCurrentPageInfo().pageNumber, y };

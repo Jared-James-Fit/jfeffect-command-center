@@ -23,6 +23,7 @@
  */
 import type { Lift } from "./types";
 import type { Timeline, TimelineEntry } from "./event-timeline";
+import { EQUIPMENT_CHECK_WINDOW } from "./event-timeline";
 
 import { CLEAN_SPORT_PROOF, type CleanSportState } from "./clean-sport";
 
@@ -141,7 +142,7 @@ const DEFS: Def[] = [
   { key: "accommodation", label: "Accommodation booked", stage: "travel", priority: "important", owner: "athlete", dueDays: 14, remind: [21, 10], applies: (f) => f.travel === "fly" || f.travel === "drive" },
   { key: "venue", label: "Venue and how long it takes to get there", stage: "travel", priority: "important", owner: "athlete", dueDays: 3, remind: [5], auto: (f) => (f.travelMinutesKnown ? true : null) },
   { key: "rack_heights", label: "Rack heights in competition setup", stage: "early", priority: "optional", owner: "both", dueDays: 0, applies: PL, auto: f => f.rackHeights.squat && f.rackHeights.bench && (f.rackStatus == null || f.rackStatus === "confirmed") ? true : null,
-    help: "Confirm rack heights at the venue if they are still unknown.", evidence: f => !f.rackHeights.squat || !f.rackHeights.bench ? "missing" : f.rackStatus === "estimated" || f.rackStatus === "recommended" ? "estimated" : f.rackStatus ?? "confirmed" },
+    help: "Check squat and bench rack and safety heights during equipment inspection.", evidence: f => !f.rackHeights.squat || !f.rackHeights.bench ? "missing" : f.rackStatus === "estimated" || f.rackStatus === "recommended" ? "estimated" : f.rackStatus ?? "confirmed" },
   { key: "warm_ups", label: "Warm-up strategy available", stage: "early", priority: "optional", owner: "coach", dueDays: 0, applies: PL, auto: (f) => (f.warmupsConfirmed ? true : null) },
   { key: "nutrition", label: "Meet-day food and fluids planned", stage: "travel", priority: "important", owner: "athlete", dueDays: 2, remind: [3], auto: (f) => (f.nutritionPlanned ? true : null) },
   { key: "documents", label: "Photo ID and membership packed", stage: "travel", priority: "critical", owner: "athlete", dueDays: 1, remind: [2, 1], applies: PL, help: f => f.cleanSport ? CLEAN_SPORT_PROOF : undefined },
@@ -158,7 +159,7 @@ const DEFS: Def[] = [
   // meet day
   { key: "md_weighed_in", label: "Weighed in", stage: "meet_day", priority: "critical", owner: "both", dueDays: 0, applies: PL },
   { key: "md_equipment", label: "Equipment inspection completed", stage: "meet_day", priority: "important", owner: "athlete", dueDays: 0, applies: PL,
-    help: "Check the organizer’s instructions for when and where to present your kit." },
+    help: `${EQUIPMENT_CHECK_WINDOW}, take your kit to inspection and check rack and safety heights.` },
   { key: "md_handed_in", label: "Openers and rack heights handed in", stage: "meet_day", priority: "critical", owner: "both", dueDays: 0, applies: PL },
   { key: "md_ate", label: "Ate and drank after weigh-in", stage: "meet_day", priority: "important", owner: "athlete", dueDays: 0 },
   { key: "md_warmup_room", label: "Warm-up room and platform found", stage: "meet_day", priority: "important", owner: "both", dueDays: 0 },

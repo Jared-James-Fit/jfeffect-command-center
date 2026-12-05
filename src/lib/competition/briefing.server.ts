@@ -127,7 +127,7 @@ export function briefingExport(prep: PrepRead, version: { id: string; version: n
     sessionStart: meet.lifting_start, sessionConfirmed: meet.sessionConfirmed, flight: meet.flight, category: meet.division,
     weightClass: meet.weight_class, incrementKg: meet.rules.incrementKg,
     zone: meet.timezone ? zoneLabel(snapshot.tz, new Date(`${meet.meet_date}T12:00:00Z`)) : base.zone,
-    outdatedBy: null, timeline: snapshot.timeline, checklist: snapshot.checklist,
+    outdatedBy: null, checklist: snapshot.checklist,
   };
 }
 

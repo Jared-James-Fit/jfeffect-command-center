@@ -131,6 +131,16 @@ export const DEFAULT_BREAK_MINUTES = 15;
 export const DEFAULT_TRAVEL_MINUTES = 30;
 const FLIGHT_CHANGE_MINUTES = 3;
 const CONFLICT_MINUTES = 10;
+const EQUIPMENT_CHECK_MINUTES = 30;
+export const EQUIPMENT_CHECK_WINDOW = "Within 30 minutes before weigh-in";
+const EQUIPMENT_CHECK_NOTES = {
+  equipment_check: "Bring the competition kit you intend to use.",
+  rack_heights: "Check squat and bench rack and safety heights during equipment inspection.",
+} as const;
+
+export function isEquipmentCheckEntry(key: string): key is keyof typeof EQUIPMENT_CHECK_NOTES {
+  return key === "equipment_check" || key === "rack_heights";
+}
 
 export const LIFT_ORDER: Lift[] = ["squat", "bench", "deadlift"];
 const LIFT_WORD: Record<Lift, string> = { squat: "Squat", bench: "Bench", deadlift: "Deadlift" };
@@ -178,6 +188,50 @@ function dayBefore(iso: string): string {
   const d = new Date(`${iso}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() - 1);
   return d.toISOString().slice(0, 10);
+}
+
+function applyEquipmentCheckWindow(entries: TimelineEntry[], weighIn: TimelineEntry | undefined) {
+  const start = weighIn?.at;
+  const from = start != null ? start - EQUIPMENT_CHECK_MINUTES : null;
+  const hasClockWindow = from != null && weighIn?.status !== "unconfirmed";
+  const date = weighIn && hasClockWindow && from < 0 ? dayBefore(weighIn.date) : weighIn?.date;
+  const earliest = hasClockWindow ? from + (from < 0 ? 1440 : 0) : null;
+  const inspection = entries.find(entry => entry.key === "equipment_check");
+  const inspectionTime = inspection?.status === "confirmed" ? inspection : undefined;
+
+  for (const e of entries) {
+    if (!isEquipmentCheckEntry(e.key)) continue;
+    e.note = EQUIPMENT_CHECK_NOTES[e.key];
+    e.conflict = undefined;
+    const explicit = e.status === "confirmed" && e.at != null ? e : e.key === "rack_heights" ? inspectionTime : undefined;
+    if (explicit?.at != null) {
+      const overnight = from != null && from < 0 && explicit.at >= from + 1440;
+      e.date = overnight && weighIn ? dayBefore(weighIn.date) : weighIn?.date ?? explicit.date;
+      e.at = explicit.at;
+      e.from = e.to = null;
+      e.status = "confirmed";
+      e.relative = undefined;
+      if (start != null && from != null && weighIn?.status === "confirmed") {
+        const at = overnight ? e.at - 1440 : e.at;
+        if (at < from || at >= start) e.note += " The confirmed time falls outside the pre-weigh-in window.";
+      }
+      continue;
+    }
+    e.date = date ?? e.date;
+    e.at = e.from = earliest;
+    e.to = earliest == null ? null : earliest + EQUIPMENT_CHECK_MINUTES;
+    e.status = earliest == null ? "unconfirmed" : "estimated";
+    e.relative = EQUIPMENT_CHECK_WINDOW;
+  }
+}
+
+/** Refresh the equipment window on a previously shared schedule, using its own weigh-in. */
+export function withEquipmentCheckWindow(timeline: Timeline): Timeline {
+  if (!timeline.entries.some(entry => isEquipmentCheckEntry(entry.key))) return timeline;
+  const entries = timeline.entries.map(entry => ({ ...entry }));
+  applyEquipmentCheckWindow(entries, entries.find(entry => entry.key === "weigh_in"));
+  entries.sort(compareEntries);
+  return { ...timeline, entries };
 }
 
 const worst = (...s: TimingStatus[]): TimingStatus =>
@@ -405,9 +459,11 @@ export function buildTimeline(input: TimelineInput): Timeline {
     });
   }
 
+  const minutesBeforeArriving = powerlifting ? EQUIPMENT_CHECK_MINUTES : 20;
+  const arrivalWeighIn = powerlifting ? toMinutes(input.confirmed?.weigh_in?.at) ?? W : W;
   const arriveAt: number | null = sameDay
-    ? W != null
-      ? W - 20
+    ? arrivalWeighIn != null
+      ? arrivalWeighIn - minutesBeforeArriving
       : null
     : S != null
       ? S - 75
@@ -451,7 +507,7 @@ export function buildTimeline(input: TimelineInput): Timeline {
       from: null,
       to: null,
       status: arriveStatus,
-      relative: arriveAt == null ? (sameDay ? "20 minutes before weigh-in" : "75 minutes before lifting") : undefined,
+      relative: arriveAt == null ? (sameDay ? `${minutesBeforeArriving} minutes before weigh-in` : "75 minutes before lifting") : undefined,
       note: "Find the warm-up room, the platform and where attempts are handed in",
     },
   );
@@ -459,11 +515,9 @@ export function buildTimeline(input: TimelineInput): Timeline {
     const prepDate = W != null || entries.some(entry => entry.key === "weigh_in") ? wDate : date;
     entries.push(
       { key: "equipment_check", label: "Equipment inspection", group: "before", kind: "logistics", date: prepDate,
-        at: null, from: null, to: null, status: "unconfirmed",
-        note: "Confirm where and when the organizer checks equipment. Bring the kit you intend to use." },
+        at: null, from: null, to: null, status: "unconfirmed" },
       { key: "rack_heights", label: "Confirm rack and safety heights", group: "before", kind: "logistics", date: prepDate,
-        at: null, from: null, to: null, status: "unconfirmed",
-        relative: "Before handing in openers", note: "Check squat and bench settings on the competition rack." },
+        at: null, from: null, to: null, status: "unconfirmed" },
     );
   }
   if (powerlifting && firstWarmup?.at != null) {
@@ -546,7 +600,10 @@ export function buildTimeline(input: TimelineInput): Timeline {
 
   // ── confirmed entries and the day's progression ───────────────────────
   applyConfirmed(entries, input.confirmed ?? {});
+  const weighIn = entries.find(entry => entry.key === "weigh_in");
+  const scheduledWeighIn = weighIn ? { ...weighIn } : undefined;
   const shift = applyProgress(entries, input.progress ?? []);
+  applyEquipmentCheckWindow(entries, scheduledWeighIn);
 
   entries.sort(compareEntries);
   return { entries, assumptions, missing: [...new Set(missing)], sessionEnd, meetDate: date, shift };
