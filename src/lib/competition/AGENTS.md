@@ -1,0 +1,2 @@
+- The inline competition worksheet reads and edits raw saved attempt options through `competition/worksheet.ts`; legality remains a separate engine read so blanks, equal endpoints, source ranges and selected weights survive edits and exports.
+- The coach worksheet serializes draft saves and flushes them before preview/export; file intake uses Athlete Intelligence and never automatically replaces human gameplan values.

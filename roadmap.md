@@ -44,3 +44,10 @@
 - [ ] Reconcile Marc Asugui’s intended 16-session, 4 × CA$160 biweekly Stripe-backed sale without charging him or duplicating records.
 - [ ] Verify Marc’s canonical session entitlement and ledger-backed booking/completion consumption.
 - [ ] Run focused and full QA, production build, publish, then verify the live app.
+
+## Total Fortification worksheet simplification
+- [x] Inline saved attempt options, warm-ups and notes with autosave and keyboard/paste.
+- [x] Compact actions, athlete preview, existing secure link, coach-file intake and two workspace tabs.
+- [x] PDF from the saved worksheet, preserved verified times and source plans.
+- [x] 65 focused tests and automatic build OK; commit and publication handled below.
+- [ ] Authenticated end-to-end verification blocked by pre-existing preview import-protection failure; no athlete data edited.

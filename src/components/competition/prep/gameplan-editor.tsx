@@ -6,7 +6,8 @@
  * the approved plan. Numbers are kilograms; a typed attempt off the
  * federation's increment is pointed out, not silently changed.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { LiftWorksheet } from "./lift-worksheet";
 import { Minus, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { CompetitionPriorities } from "./competition-priorities";
@@ -26,6 +27,9 @@ const n = (s: string): number | null => {
 
 export function GameplanEditor({
   initial,
+  inline = false,
+  flushRef,
+  onPlanChange,
   recoveryKey,
   recoveryVersion,
   onDraftCues,
@@ -39,6 +43,9 @@ export function GameplanEditor({
   onCancel,
 }: {
   initial: GameplanDoc;
+  inline?: boolean;
+  flushRef?: MutableRefObject<(() => Promise<void>) | null>;
+  onPlanChange?: (plan: GameplanDoc) => void;
   recoveryKey?: string;
   recoveryVersion?: () => string | null;
   onDraftCues?:()=>Promise<Record<Lift,string[]>>;
@@ -68,24 +75,44 @@ export function GameplanEditor({
   saveDraft.current = onAutosave;
   const [autosaveState, setAutosaveState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
   const currentDraft = useMemo(() => JSON.stringify(clean(p)), [p]);
-  useEffect(() => {
-    if (!saveDraft.current || saving || currentDraft === lastSaved.current || autosaveState === "saving" || autosaveState === "failed") return;
-    const timer = window.setTimeout(async () => {
-      setAutosaveState("saving");
+  const draftRef = useRef(p);
+  draftRef.current = p;
+  const inFlight = useRef<Promise<void> | null>(null);
+  const flush = async (): Promise<void> => {
+    if (inFlight.current) { await inFlight.current; return flush(); }
+    const sent = clean(draftRef.current);
+    if (!saveDraft.current || JSON.stringify(sent) === lastSaved.current) return;
+    setAutosaveState("saving");
+    const task = (async () => {
       try {
-        const sent = readGameplan(JSON.parse(currentDraft));
         const saved = await saveDraft.current?.(sent);
         if (saved) {
           const { reconcileGameplan } = await import("@/lib/competition/gameplan-edits");
           lastSaved.current = JSON.stringify(clean(saved));
-          setP(edited => reconcileGameplan(sent, edited, saved).plan);
+          const reconciled = reconcileGameplan(sent, draftRef.current, saved).plan;
+          draftRef.current = reconciled;
+          setP(reconciled);
         }
         setAutosaveState("saved");
       } catch (error) {
         setAutosaveState("failed");
-        toast.error(error instanceof Error ? error.message : "Draft could not be saved.");
+        throw error;
       }
-    }, 2500);
+    })();
+    inFlight.current = task;
+    try { await task; } finally { inFlight.current = null; }
+    if (JSON.stringify(clean(draftRef.current)) !== lastSaved.current) await flush();
+  };
+  const flushLatest = useRef(flush);
+  flushLatest.current = flush;
+  useEffect(() => {
+    if (flushRef) flushRef.current = () => flushLatest.current();
+    return () => { if (flushRef) flushRef.current = null; void flushLatest.current().catch(() => undefined); };
+  }, [flushRef]);
+  useEffect(() => { onPlanChange?.(p); }, [p, onPlanChange]);
+  useEffect(() => {
+    if (!saveDraft.current || saving || currentDraft === lastSaved.current || autosaveState === "saving" || autosaveState === "failed") return;
+    const timer = window.setTimeout(() => void flushLatest.current().catch(error => toast.error(error instanceof Error ? error.message : "Changes couldn't be saved")), 650);
     return () => window.clearTimeout(timer);
   }, [currentDraft, autosaveState, saving]);
   const [note, setNote] = useState("");
@@ -132,7 +159,7 @@ export function GameplanEditor({
 
   return (
     <div className="space-y-4" data-gameplan-editor={who}>
-      {(
+      {inline && coach ? <LiftWorksheet plan={p} setPlan={setP} /> : (
         <section className="rounded-2xl border border-border bg-card p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-[15px] font-semibold">{coach ? "Attempts" : "Suggest attempt changes"}</h3>
@@ -187,8 +214,8 @@ export function GameplanEditor({
         </section>
       )}
 
-      {coach && <section className="rounded-2xl border border-border bg-card p-4 space-y-2"><h3 className="text-[15px] font-semibold">Coaching cues</h3><p className="text-xs text-muted-foreground">Write up to 12 short cues per lift in setup order. Use the athlete’s own preferences and specify when to stay quiet.</p>{onDraftCues&&<Button type="button" size="sm" variant="outline" disabled={drafting} onClick={()=>void organizeCues()}>{drafting?"Organizing…":"Organize with Cleo"}</Button>}{cueError&&<p role="alert" className="text-sm text-destructive">{cueError}</p>}{LIFTS.map(l=><label key={l} className="block space-y-1 text-sm">{WORD[l]}<Textarea rows={3} value={cueText[l]} disabled={drafting} onChange={e=>{const value=e.target.value;setCueText(x=>({...x,[l]:value}));setP(x=>({...x,cues:{...x.cues,[l]:value.split("\n").map(s=>s.trim()).filter(Boolean).slice(0,12)}}));}} placeholder="Approach: …&#10;Brace: …"/></label>)}</section>}
-      <div className="flex items-center gap-1 text-sm" aria-label="Warm-up input unit">
+      {!inline && coach && <section className="rounded-2xl border border-border bg-card p-4 space-y-2"><h3 className="text-[15px] font-semibold">Coaching cues</h3><p className="text-xs text-muted-foreground">Write up to 12 short cues per lift in setup order. Use the athlete’s own preferences and specify when to stay quiet.</p>{onDraftCues&&<Button type="button" size="sm" variant="outline" disabled={drafting} onClick={()=>void organizeCues()}>{drafting?"Organizing…":"Organize with Cleo"}</Button>}{cueError&&<p role="alert" className="text-sm text-destructive">{cueError}</p>}{LIFTS.map(l=><label key={l} className="block space-y-1 text-sm">{WORD[l]}<Textarea rows={3} value={cueText[l]} disabled={drafting} onChange={e=>{const value=e.target.value;setCueText(x=>({...x,[l]:value}));setP(x=>({...x,cues:{...x.cues,[l]:value.split("\n").map(s=>s.trim()).filter(Boolean).slice(0,12)}}));}} placeholder="Approach: …&#10;Brace: …"/></label>)}</section>}
+      {!inline && <><div className="flex items-center gap-1 text-sm" aria-label="Warm-up input unit">
         <span className="mr-2 text-muted-foreground">Warm-up unit</span>
         {(["kg", "lb"] as const).map(unit => <Button key={unit} type="button" size="sm" variant={unit === weightUnit ? "default" : "outline"} aria-pressed={unit === weightUnit} onClick={() => setWeightUnit(unit)}>{unit}</Button>)}
       </div>
@@ -196,7 +223,8 @@ export function GameplanEditor({
         <WarmupRows key={l} lift={l} rows={p.warmups[l]?.rows ?? []} opener={p.attempts[l]?.opener ?? null} onChange={(rows) => setRows(l, rows)} unit={weightUnit} />
       ))}
 
-      <section className="rounded-2xl border border-border bg-card p-4">
+      </>}
+      <section className="border-b border-border pb-3">
         <h3 className="text-[15px] font-semibold">Racks and gear</h3>
         <div className="mt-2 grid grid-cols-3 gap-2 text-[13px]">
           <span className="text-muted-foreground">Squat height</span>
@@ -222,7 +250,7 @@ export function GameplanEditor({
         </label>
       </section>
 
-      <section className="rounded-2xl border border-border bg-card p-4">
+      <section className="border-b border-border pb-3">
         <h3 className="text-[15px] font-semibold">Food, fluids and the day</h3>
         <label className="mt-2 block text-sm text-muted-foreground">
           Caffeine instructions
@@ -263,8 +291,8 @@ export function GameplanEditor({
       </section>
 
       {coach ? (
-        <section className="rounded-2xl border border-border bg-card p-4">
-          <h3 className="text-[15px] font-semibold">Who does what</h3>
+        <section className="border-b border-border pb-3">
+          <h3 className="text-[15px] font-semibold">Contacts</h3>
           <ul className="mt-2 space-y-2">
             {p.contacts.map((c, i) => (
               <li key={i} className="grid grid-cols-2 gap-2">
@@ -303,7 +331,7 @@ export function GameplanEditor({
         </ul>
       ) : null}
 
-      <div className="sticky bottom-[calc(var(--bottom-nav-clearance,0px)+0.5rem)] flex flex-wrap justify-end gap-2 rounded-2xl border border-border bg-background/95 p-2">
+      {inline ? <div className="flex items-center gap-2 text-xs text-muted-foreground" role="status">{autosaveState === "saving" ? "Saving…" : autosaveState === "failed" ? "Not saved" : currentDraft !== lastSaved.current ? "Saving…" : "Saved"}{autosaveState === "failed" ? <Button variant="outline" size="sm" onClick={() => void flushLatest.current().catch(error => toast.error(error.message))}>Try again</Button> : null}</div> : <div className="sticky bottom-[calc(var(--bottom-nav-clearance,0px)+0.5rem)] flex flex-wrap justify-end gap-2 rounded-2xl border border-border bg-background/95 p-2">
         {coach && onAutosave ? <p role="status" className="mr-auto self-center text-xs text-muted-foreground">
           {autosaveState === "saving" ? "Saving draft…" : autosaveState === "failed" ? "Changes on this device. Retry Save draft." : currentDraft !== lastSaved.current ? "Unsaved draft" : autosaveState === "saved" ? "Draft saved" : ""}
         </p> : null}
@@ -330,7 +358,7 @@ export function GameplanEditor({
             Send to my handler
           </Button>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

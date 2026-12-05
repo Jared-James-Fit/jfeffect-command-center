@@ -1,3 +1,4 @@
+import { worksheetOptions, WORKSHEET_ATTEMPTS } from "@/lib/competition/worksheet";
 import { entryTime, type Timeline } from "@/lib/competition/event-timeline";
 /**
  * The gameplan as everyone reads it (coach, athlete, the meet-day screen):
@@ -85,12 +86,13 @@ export function GameplanView({ plan, compact = false, incrementKg = 2.5, feedbac
                       {feedback.filter(item => item.key === `${lift}.${ATTEMPTS[index]}`).map(item => <InlineAthleteFeedback key={item.key} item={item} />)}
                     </td>
                     {(["conservative", "preferred", "aggressive"] as const).map(path => {
-                      const kg = row[path];
+                      const key = WORKSHEET_ATTEMPTS[index];
+                      const kg = key ? worksheetOptions(a, key)[path === "conservative" ? 0 : path === "preferred" ? 1 : 2] ?? null : null;
                       const condition = attemptCondition(rows, index, kg, incrementKg);
                       return (
                         <td key={path} className={cn("p-1.5 text-right align-top", path === "preferred" && "bg-muted/60 font-semibold", path === "preferred" && index === 0 && "text-primary")}>
                           {kg ?? <span className="text-muted-foreground" aria-label="No supported option">–</span>}
-                          {condition ? <span className="block text-[10px] font-normal text-muted-foreground">≤ {kg! - incrementKg} prior</span> : null}
+                          {condition ? <span className="block text-[10px] font-normal text-muted-foreground">≤ {kg == null ? "" : kg - incrementKg} prior</span> : null}
                         </td>
                       );
                     })}

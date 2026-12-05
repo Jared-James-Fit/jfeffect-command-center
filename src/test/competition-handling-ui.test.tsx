@@ -33,7 +33,7 @@ const { readAthleteInfo, stepsFor } = await import("@/lib/competition/athlete-in
 const { IPF_RULES } = await import("@/lib/competition/rules");
 const { handlingTerms } = await import("@/lib/competition/handling");
 const { PrepOverview } = await import("@/components/competition/prep/prep-overview");
-const { GameplanSection } = await import("@/components/competition/prep/gameplan-section");
+const { LegacyGameplanSection: GameplanSection } = await import("@/components/competition/prep/gameplan-section");
 const { TimelineSection } = await import("@/components/competition/prep/timeline-section");
 const { ChecklistSection, applyChecklistChanges } = await import("@/components/competition/prep/checklist-section");
 const { MeetOnboarding } = await import("@/components/competition/prep/meet-onboarding");
@@ -223,9 +223,6 @@ describe("competition preparation screens", () => {
 
 describe("wiring", () => {
   const tab = readFileSync("src/components/competition/competition-tab.tsx", "utf8");
-  it("opens Gameplan first with Preparation, Forms and Meet Day alongside it", () => {
-    expect(tab).toMatch(/\["gameplan", "Gameplan"\],\s*\["preparation", "Preparation"\],\s*\["forms", "Forms"\],\s*\["gameday", "Meet Day"\]/);
-  });
   it("the meeting's outcome offers the handling it agreed to", () => {
     expect(readFileSync("src/components/coaching-sessions/session-after.tsx", "utf8")).toContain("<HandlingOpportunities sessionId={s.id} />");
   });

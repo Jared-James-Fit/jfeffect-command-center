@@ -30,6 +30,7 @@ import { CompetitionPriorities } from "./competition-priorities";
 import type { PrepRead } from "@/lib/competition/prep.server";
 import { GameplanView } from "./gameplan-view";
 import { GameplanEditor } from "./gameplan-editor";
+import { InlineGameplanSection } from "./inline-gameplan-section";
 import { dayWords } from "./prep-ui";
 
 const SOURCE: Record<string, string> = { cleo: "Cleo", coach: "You", athlete: "The athlete" };
@@ -44,7 +45,21 @@ const STATUS: Record<string, string> = {
   superseded: "Replaced",
 };
 
-export function GameplanSection({ prep, onChanged, onRefresh, openHistory = false, readOnly = false, previousMeets = [] }: {
+export function GameplanSection(props: {
+  prep: PrepRead; onChanged: () => void | Promise<unknown>; onRefresh: () => Promise<PrepRead | null>; openHistory?: boolean; readOnly?: boolean; previousMeets?: { id: string; name: string }[];
+}) {
+  const { viewOnly } = useAuth();
+  const [secondary, setSecondary] = useState(props.openHistory ?? false);
+  if (props.readOnly || viewOnly) return <LegacyGameplanSection {...props} readOnly />;
+  return <>
+    <InlineGameplanSection key={props.prep.competition.id} prep={props.prep} onChanged={props.onChanged} onRefresh={props.onRefresh} onHistory={() => setSecondary(true)} />
+    <Dialog open={secondary} onOpenChange={setSecondary}><DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl"><DialogHeader><DialogTitle>Versions and suggestions</DialogTitle></DialogHeader>
+      {secondary ? <LegacyGameplanSection {...props} /> : null}
+    </DialogContent></Dialog>
+  </>;
+}
+
+export function LegacyGameplanSection({ prep, onChanged, onRefresh, openHistory = false, readOnly = false, previousMeets = [] }: {
   prep: PrepRead; onChanged: () => void | Promise<unknown>; onRefresh: () => Promise<PrepRead | null>; openHistory?: boolean; readOnly?: boolean; previousMeets?: { id: string; name: string }[];
 }) {
   const { user, viewOnly } = useAuth();

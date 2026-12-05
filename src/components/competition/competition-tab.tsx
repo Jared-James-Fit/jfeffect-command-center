@@ -72,7 +72,7 @@ export const competitionWorkspaceKey = (clientId: string, competitionId: string 
 
 const SECTIONS = [
   ["gameplan", "Gameplan"],
-  ["preparation", "Preparation"],
+  ["preparation", "Itinerary & Checklist"],
   ["forms", "Forms"],
   ["gameday", "Meet Day"],
 ] as const;
@@ -374,20 +374,20 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
       ) : null}
 
       <nav className="flex gap-1 overflow-x-auto border-b border-border" aria-label="Competition sections">
-        {SECTIONS.map(([key, label]) => (
-          <button
+        {SECTIONS.filter(([key]) => key === "gameplan" || key === "preparation").map(([key, label]) => (
+          <Button variant="ghost"
             key={key}
             type="button"
             onClick={() => setSection(key)}
             className={cn(
               "min-h-10 shrink-0 border-b-2 px-2 text-sm sm:px-3",
-              section === key ? "border-primary font-semibold" : "border-transparent text-muted-foreground",
+              section === key ? "border-foreground font-semibold" : "border-transparent text-muted-foreground",
             )}
             aria-current={section === key ? "page" : undefined}
             data-section-tab={key}
           >
             {label}
-          </button>
+          </Button>
         ))}
       </nav>
       {historical ? <p className="text-sm text-muted-foreground">Historical competition · Read-only</p> : null}
@@ -411,6 +411,46 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
           {sel.prep ? <GameplanSection key={comp.id} prep={sel.prep} readOnly={historical}
             previousMeets={data.competitions.filter((c: any) => ["completed", "archived"].includes(c.status))}
             onChanged={invalidate} onRefresh={async () => (await q.refetch({ throwOnError: true })).data?.selected?.prep ?? null} openHistory={entry.requested === "history"} /> : null}
+          <Details title="Projections, field and Cleo evidence" open={["field", "projections", "attempts", "warmups"].includes(entry.requested ?? "")}>
+            <fieldset disabled={historical} className="space-y-3">
+            <ForecastTable forecast={brief?.forecast} showBasis />
+            <GoalSummary clientId={clientId} competitionId={comp.id} compact hideWhenEmpty />
+        <CompetitionField
+          clientId={clientId}
+          competitionId={comp.id}
+          competitors={sel.competitors}
+          reads={reads}
+          landscape={brief?.landscape ?? null}
+          research={comp.research ?? null}
+          weightClass={comp.weight_class ?? null}
+          classOptions={brief?.classOptions ?? []}
+        />
+        <Timeline
+          comp={comp}
+          milestones={sel.milestones}
+          assessments={assessments}
+          rewrite={rewrite}
+          onOpen={setAssessmentId}
+          onRun={() => {
+            invalidate();
+            rewrite.refetch();
+          }}
+        />
+            </fieldset>
+          </Details>
+          <Details title="Assessment and competition history">
+        <History
+          readOnly={historical}
+          clientId={clientId}
+          sel={sel}
+          competitions={data.competitions}
+          onOpen={setAssessmentId}
+        />
+          </Details>
+        </>
+      ) : null}
+      {section === "preparation" ? (
+        <fieldset disabled={historical} className="space-y-3">
           {sel.prep ? <Details title="Competition timeline" open={showTimeline}>
         <fieldset disabled={historical}>
         <TimelineSection
@@ -453,46 +493,8 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
         />
         </fieldset>
           </Details> : null}
-          <Details title="Projections, field and Cleo evidence" open={["field", "projections", "attempts", "warmups"].includes(entry.requested ?? "")}>
-            <fieldset disabled={historical} className="space-y-3">
-            <ForecastTable forecast={brief?.forecast} showBasis />
-            <GoalSummary clientId={clientId} competitionId={comp.id} compact hideWhenEmpty />
-        <CompetitionField
-          clientId={clientId}
-          competitionId={comp.id}
-          competitors={sel.competitors}
-          reads={reads}
-          landscape={brief?.landscape ?? null}
-          research={comp.research ?? null}
-          weightClass={comp.weight_class ?? null}
-          classOptions={brief?.classOptions ?? []}
-        />
-        <Timeline
-          comp={comp}
-          milestones={sel.milestones}
-          assessments={assessments}
-          rewrite={rewrite}
-          onOpen={setAssessmentId}
-          onRun={() => {
-            invalidate();
-            rewrite.refetch();
-          }}
-        />
-            </fieldset>
-          </Details>
-          <Details title="Assessment and competition history">
-        <History
-          readOnly={historical}
-          clientId={clientId}
-          sel={sel}
-          competitions={data.competitions}
-          onOpen={setAssessmentId}
-        />
-          </Details>
-        </>
-      ) : null}
-      {section === "preparation" ? (
-        <fieldset disabled={historical} className="space-y-3">
+
+          <div className="flex gap-2"><Button variant="outline" size="sm" onClick={() => setSection("forms")}>Forms</Button><Button variant="outline" size="sm" onClick={() => setSection("gameday")}>Actual results & Meet Day</Button></div>
           {sel.prep ? (
         <ChecklistSection
           key={comp.id}
