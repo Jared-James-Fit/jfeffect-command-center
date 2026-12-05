@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { localClientIntent, contextualLocalClientIntent } from "@/lib/cleo-local-intent";
 const mocks = vi.hoisted(() => ({
-  catalog: vi.fn(), access: vi.fn(), readers: vi.fn(), attempt: vi.fn(), nutrition: vi.fn(), training: vi.fn(), purchases: vi.fn(),
+  catalog: vi.fn(), access: vi.fn(), readers: vi.fn(), attempt: vi.fn(), nutrition: vi.fn(), training: vi.fn(), purchases: vi.fn(), files: vi.fn(),
 }));
 vi.mock("@/lib/cleo-actions.server", () => ({ assertRequesterReaches: mocks.access }));
 vi.mock("@/lib/cleo-local-attempts.server", () => ({ localAttemptAnswer: mocks.attempt }));
 vi.mock("@/lib/cleo-tools.server", () => ({ cleoReadTools: mocks.readers, loadCatalog: mocks.catalog }));
+vi.mock("@/lib/cleo-attachments.server", () => ({ readInternalAttachments: mocks.files }));
 import { localClientReply } from "@/lib/cleo-local-client.server";
 
 describe("Cleo internal client mode", () => {
@@ -106,11 +107,10 @@ describe("Cleo internal client mode", () => {
     await localClientReply({ ...ctx, coach: false, question: "Show billing" });
     expect(mocks.purchases).toHaveBeenCalledWith({ client_id: "selected-client" }, expect.anything());
   });
-  it("does not execute actions, new file reads or arbitrary external processing", async () => {
+  it("does not execute actions or arbitrary external processing", async () => {
     for (const request of [
       { question: "Change her nutrition plan" },
       { question: "Show the attempts and send them to Gemini" },
-      { question: "Current nutrition", attachments: true },
       { question: "Answer this obscure hypothetical" },
     ]) {
       const result = await localClientReply({ ...ctx, ...request });
@@ -120,6 +120,14 @@ describe("Cleo internal client mode", () => {
     expect(mocks.readers).not.toHaveBeenCalled();
     expect(mocks.attempt).not.toHaveBeenCalled();
     expect(mocks.nutrition).not.toHaveBeenCalled();
+  });
+  it("reviews an internal report alongside the existing attempt plan", async () => {
+    const file = { kind: "pdf" as const, name: "Coach report.pdf", mime: "application/pdf", size: 1000 };
+    mocks.files.mockResolvedValue([{ name: file.name, text: "On meet day, make sure she takes her time before the opener.", complete: true }]);
+    const reply = await localClientReply({ ...ctx, question: "Draft a gameplan from the coach's report", attachments: [file] });
+    expect(mocks.files).toHaveBeenCalledWith(ctx.requester, [file]);
+    expect(reply.text).toContain("make sure she takes her time before the opener");
+    expect(reply.text).toContain("Existing attempt numbers");
   });
 });
 

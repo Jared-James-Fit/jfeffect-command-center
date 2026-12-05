@@ -5,7 +5,14 @@ type Meet = { id: string; name: string };
 type Message = { id: string; content: string; attachments: CleoAttachment[] | null };
 const competitionText = /\b(?:meet prep|powerlifting|game ?plan|comp(?:etition)? strategy|athlete progress|coaching report|warm[- ]?ups?|qualify(?:ing|ication)?|projected attempts?|attempt selection)\b/i;
 const coachText = /\b(?:from|written by|sent by)\s+(?:(?:my|her|his|their|the athlete.s|the external|the primary)\s+)?coach\b/i;
+const coachSent = /\b(?:this is|here is|attached is) what (?:her|his|their|my|[\p{L}\p{M}]+(?:[ .-][\p{L}\p{M}]+){0,3}['’]s) coach (?:sent|wrote|shared|provided|gave)\b/iu;
 const clean = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/** Use a staff member's explicit attribution, never the document's title by itself. */
+export function coachAttributedAttachment(content: string): boolean {
+  const text = content.replace(/\s+/g, " ").trim();
+  return coachText.test(text) || coachSent.test(text);
+}
 
 export function meetForCleoAttachment(meets: Meet[], text: string, fileName: string, selectedId?: string) {
   const combined = `${text} ${fileName}`;
@@ -54,7 +61,7 @@ export async function importCompetitionChatFiles(db: any, actor: string, clientI
       const identity = createHash("sha256").update(`${clientId}:${meet.id}:${hash}`).digest("hex");
       const intakeId = `${identity.slice(0, 8)}-${identity.slice(8, 12)}-4${identity.slice(13, 16)}-8${identity.slice(17, 20)}-${identity.slice(20, 32)}`;
       const { files: [source] } = await startUploads(db, {
-        clientId, competitionId: meet.id, provider: coachText.test(message.content) ? "primary_coach" : "unknown",
+        clientId, competitionId: meet.id, provider: coachAttributedAttachment(message.content) ? "primary_coach" : "unknown",
         providerName: null, purposes: [], context: origin,
         files: [{ name: file.name, size: bytes.length, type: file.mime, hash, intakeId }],
         uploadedBy: actor, viaLinkId: null, replacesId: null,

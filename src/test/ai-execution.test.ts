@@ -69,10 +69,10 @@ describe("AI transfer permission", () => {
     expect((await clientAllowsAi("client")).ok).toBe(false);
   });
 
-  it("retains the existing permission for a coach-owned historical record without a login", async () => {
+  it("requires a recorded privacy decision before transferring an athlete record without a login", async () => {
     db.linked = false;
     db.rpcAllowed = true;
-    expect((await clientAllowsAi("historical-record")).ok).toBe(true);
+    expect((await clientAllowsAi("historical-record")).ok).toBe(false);
   });
 
   it("fails closed when permission is unreadable", async () => {

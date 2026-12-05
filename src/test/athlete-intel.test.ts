@@ -17,7 +17,7 @@ import { buildBrief, type BriefContext } from "@/lib/competition/brief";
 import { buildEvidence } from "@/lib/competition/evidence";
 import type { LiftEvidence } from "@/lib/competition/forecast";
 import { DEFAULT_ROUTES, resolveRoute } from "@/lib/ai/routing";
-import { meetForCleoAttachment } from "@/lib/competition/cleo-attachment-intake.server";
+import { coachAttributedAttachment, meetForCleoAttachment } from "@/lib/competition/cleo-attachment-intake.server";
 
 const TODAY = "2026-11-26";
 const read = (p: string) => readFileSync(p, "utf8");
@@ -77,6 +77,8 @@ describe("competition evidence from a client conversation", () => {
     expect(meetForCleoAttachment([meet, other], "For the Winter Open", "Athlete Progress.pdf", "c1")).toBeNull();
     expect(meetForCleoAttachment([meet, other], "For the Winter Open", "Athlete Progress.pdf", "c2")).toEqual(other);
     expect(meetForCleoAttachment([meet], "An invoice", "receipt.pdf")).toBeNull();
+    expect(coachAttributedAttachment("This is what Sam's coach sent me for their competition.")).toBe(true);
+    expect(coachAttributedAttachment("Review this report with their coach.")).toBe(false);
   });
 
   it("keeps an external coach’s preferred and conditional attempts and explicitly timed warm-ups", () => {

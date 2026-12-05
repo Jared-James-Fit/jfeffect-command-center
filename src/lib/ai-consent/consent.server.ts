@@ -6,9 +6,8 @@
  *   await requireOwnAiConsent(userId);      // the person's own AI feature
  *   await requireClientAiConsent(clientId); // coach-side drafting from a client's records
  *
- * Staff logins always pass (their own data, their own work); a client record
- * with no login is the coach's own record keeping and passes too
- * (`ai_consent_ok_for_client`).
+ * Staff access authorizes internal work. An athlete record without a login
+ * has no account-level permission to transfer their data to a model.
  */
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { AI_CONSENT_VERSION, coachConsentMessage, selfConsentMessage } from "./consent";
@@ -48,7 +47,7 @@ export async function clientAllowsAi(clientId: string): Promise<{ ok: boolean; n
     if (data?.ok !== true) return { ok: false, name };
     const { data: client, error: clientError } = await (supabaseAdmin as any).from("clients").select("user_id").eq("id", clientId).maybeSingle();
     if (clientError || !client) return { ok: false, name, unavailable: true };
-    if (!client.user_id) return { ok: true, name };
+    if (!client.user_id) return { ok: false, name };
     const decision = await explicitDenial(client.user_id);
     return { ok: !decision.unavailable && !decision.denied, name, unavailable: decision.unavailable };
   } catch {

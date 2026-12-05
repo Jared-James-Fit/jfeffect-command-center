@@ -45,6 +45,25 @@ async function download(path: string): Promise<Uint8Array> {
   return new Uint8Array(await data.arrayBuffer());
 }
 
+export async function readInternalAttachments(userId: string, attachments: CleoAttachment[]) {
+  assertOwnAttachments(userId, attachments);
+  return Promise.all(attachments.map(async (file) => {
+    try {
+      if (file.path && file.kind === "pdf") {
+        const { readPrivatePdf } = await import("@/lib/private-pdf.server");
+        return { name: file.name, ...await readPrivatePdf(await download(file.path)) };
+      }
+      if (file.path && file.kind === "text") {
+        const text = new TextDecoder().decode(await download(file.path));
+        return { name: file.name, text: text.slice(0, TEXT_CHARS), complete: text.length <= TEXT_CHARS };
+      }
+    } catch {
+      // The report stays available in the conversation if extraction fails.
+    }
+    return { name: file.name, text: "", complete: false };
+  }));
+}
+
 const PDF_PROMPT = [
   "Read this whole document for a strength and physique coach's assistant.",
   "Copy out everything that matters exactly: every number with its unit and reference range, dates, names, tables (as simple rows), headings and conclusions. Keep the document's order. Don't summarize away numbers.",
