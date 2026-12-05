@@ -10,7 +10,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { ChevronDown, FileDown, History, Pencil, RefreshCw, Share2 } from "lucide-react";
+import { ChevronDown, FileDown, FileSpreadsheet, History, Pencil, RefreshCw, Share2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -229,27 +229,46 @@ export function LegacyGameplanSection({ prep, onChanged, onRefresh, openHistory 
     onError: (e: any) => toast.error(e?.message ?? "Couldn't share it"),
   });
 
-  async function pdf(version = viewed, paperSize: GameplanPdfInput["paper"] = "letter", warmupPounds = false) {
+  async function downloadInput(version = viewed, paperSize: GameplanPdfInput["paper"] = "letter") {
+    const isCurrentDraft = !readOnly && !version?.approved_at && (!version || version.id === draft?.id);
+    if (isCurrentDraft && navigator.onLine) {
+      const latest = await onRefresh();
+      if (!latest) throw new Error("The current draft could not be checked. Try the download again.");
+      if (!latest.plans.draft && latest.plans.approved) throw new Error("The draft was approved. Open the current final gameplan.");
+      return gameplanExport(latest, latest.plans.draft, paperSize);
+    }
+    return gameplanExport(prep, version, paperSize);
+  }
+
+  async function download(perform: () => Promise<unknown>) {
     if (downloadingRef.current) return;
     downloadingRef.current = true;
     setDownloading(true);
     try {
-      const { makeAndDeliverPdf } = await import("@/lib/pdf/deliver");
-      await makeAndDeliverPdf("Gameplan", async () => {
-        const { buildGameplanPdf } = await import("@/lib/competition/gameplan-pdf");
-        const isCurrentDraft = !readOnly && !version?.approved_at && (!version || version.id === draft?.id);
-        if (isCurrentDraft && navigator.onLine) {
-          const latest = await onRefresh();
-          if (!latest) throw new Error("The current draft could not be checked. Try the download again.");
-          if (!latest.plans.draft && latest.plans.approved) throw new Error("The draft was approved. Download the current final PDF.");
-          return buildGameplanPdf({ ...gameplanExport(latest, latest.plans.draft, paperSize), warmupPounds });
-        }
-        return buildGameplanPdf({ ...gameplanExport(prep, version, paperSize), warmupPounds });
-      });
+      await perform();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Couldn't download the gameplan.");
     } finally {
       downloadingRef.current = false;
       setDownloading(false);
     }
+  }
+
+  function pdf(version = viewed, paperSize: GameplanPdfInput["paper"] = "letter", warmupPounds = false) {
+    return download(async () => {
+      const { makeAndDeliverPdf } = await import("@/lib/pdf/deliver");
+      await makeAndDeliverPdf("Gameplan", async () => {
+        const { buildGameplanPdf } = await import("@/lib/competition/gameplan-pdf");
+        return buildGameplanPdf({ ...await downloadInput(version, paperSize), warmupPounds });
+      });
+    });
+  }
+
+  function spreadsheet() {
+    return download(async () => {
+      const { deliverGameplanSpreadsheet } = await import("@/lib/competition/gameplan-spreadsheet");
+      await deliverGameplanSpreadsheet(await downloadInput());
+    });
   }
 
   if (editing)
@@ -366,6 +385,9 @@ export function LegacyGameplanSection({ prep, onChanged, onRefresh, openHistory 
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
+          <Button size="sm" variant="ghost" disabled={downloading || run.isPending} onClick={() => void spreadsheet()} data-plan-spreadsheet>
+            <FileSpreadsheet className="h-4 w-4" /> Download spreadsheet
+          </Button>
           {!readOnly && previousMeets.length ? <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button size="sm" variant="ghost" disabled={run.isPending}>Copy previous strategy <ChevronDown className="h-4 w-4" /></Button>

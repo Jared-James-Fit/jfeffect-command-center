@@ -1,6 +1,6 @@
 import { lazy, Suspense, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { FileDown, FileUp, MoreHorizontal, Eye, Share2 } from "lucide-react";
+import { FileDown, FileSpreadsheet, FileUp, MoreHorizontal, Eye, Share2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -41,14 +41,19 @@ export function InlineGameplanSection({ prep, onChanged, onRefresh, onHistory }:
     catch (error) { toast.error(error instanceof Error ? error.message : "Couldn't complete this action"); }
     finally { busyRef.current = false; setBusy(false); }
   }
-  async function download() {
+  async function download(format: "pdf" | "xlsx") {
     const latest = await onRefresh();
     if (!latest) throw new Error("Couldn't read the saved worksheet");
     const saved = latest.plans.draft ?? latest.plans.approved;
+    // Downloads use the saved working plan, including any edits just flushed by action().
+    const input = gameplanExport(latest, saved ? { ...saved, shared_at: null, briefing_snapshot: null } : null);
+    if (format === "xlsx") {
+      const { deliverGameplanSpreadsheet } = await import("@/lib/competition/gameplan-spreadsheet");
+      await deliverGameplanSpreadsheet(input);
+      return;
+    }
     const { makeAndDeliverPdf } = await import("@/lib/pdf/deliver");
     const { buildGameplanPdf } = await import("@/lib/competition/gameplan-pdf");
-    // The worksheet download is the saved working plan, not an older shared snapshot.
-    const input = gameplanExport(latest, saved ? { ...saved, shared_at: null, briefing_snapshot: null } : null);
     await makeAndDeliverPdf("Gameplan", () => buildGameplanPdf(input));
   }
   async function share() {
@@ -62,7 +67,10 @@ export function InlineGameplanSection({ prep, onChanged, onRefresh, onHistory }:
       <Button variant="outline" size="sm" disabled={busy} onClick={() => setFiles(true)}><FileUp />Add Coach File</Button>
       <Button variant="outline" size="sm" disabled={busy} onClick={() => void action(async () => setPreview(true))}><Eye />Preview athlete view</Button>
       <Button variant="outline" size="sm" disabled={busy || !prep.handling} onClick={() => void action(share)}><Share2 />Share secure link</Button>
-      <Button variant="outline" size="sm" loading={busy} onClick={() => void action(download)} data-plan-pdf><FileDown />Download PDF</Button>
+      <Button variant="outline" size="sm" disabled={busy} onClick={() => void action(() => download("pdf"))} data-plan-pdf><FileDown />Download PDF</Button>
+      <Button variant="outline" size="sm" disabled={busy} onClick={() => void action(() => download("xlsx"))} data-plan-spreadsheet>
+        <FileSpreadsheet />Download spreadsheet
+      </Button>
       <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label="Gameplan options"><MoreHorizontal /></Button></DropdownMenuTrigger>
         <DropdownMenuContent align="end"><DropdownMenuItem onSelect={onHistory}>Versions and suggestions</DropdownMenuItem></DropdownMenuContent>
       </DropdownMenu>

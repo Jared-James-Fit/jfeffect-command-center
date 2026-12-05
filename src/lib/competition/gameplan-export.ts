@@ -8,6 +8,11 @@ import { competitionTargets, readRecordReferences, targetLabel } from "./record-
 import type { AthleteInfo } from "./athlete-info";
 import { OBJECTIVE_LABEL } from "./types";
 
+export function gameplanFileStem({ athlete, meet, date, version }: Pick<GameplanPdfInput, "athlete" | "meet" | "date" | "version">) {
+  const part = (value: string) => value.normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 70);
+  return `${part(athlete)}_${part(meet)}_${date}_Gameplan-${version ? `v${version}` : "draft"}`;
+}
+
 /** Fill missing public preparation details without changing the approved strategy. */
 export function completeSharedPreparation(saved: unknown, info: AthleteInfo): GameplanDoc {
   const plan = athleteGameplan(saved);
