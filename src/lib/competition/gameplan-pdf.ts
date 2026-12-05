@@ -248,15 +248,15 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
     const start = y;
     const attemptRows: (string | Cell)[][] = WORKSHEET_ATTEMPTS.map((key, index) => [
       ATTEMPT[index], ...worksheetOptions(plan.attempts[lift], key).map((kg, col) => ({ text: weight(kg), bold: true, size: 16,
-        fill: [color.goodSoft, color.surfaceStrong, color.warnSoft][col], selected: kg != null && col === selectedWorksheetColumn(plan.attempts[lift], key) })), "", { text: "", record: `result_${lift}_${index + 1}` }, { text: "", record: `actual_${lift}_${index + 1}` },
+        fill: [color.badSoft, color.warnSoft, color.goodSoft][col], ink: [color.bad, color.warn, color.good][col], selected: kg != null && col === selectedWorksheetColumn(plan.attempts[lift], key) })), "", { text: "", record: `result_${lift}_${index + 1}` }, { text: "", record: `actual_${lift}_${index + 1}` },
     ]);
     const warmups = plan.warmups[lift]?.rows ?? [];
     attemptRows.push(...warmups.map((row, index) => [
       `Warm-up ${index + 1}`, "", weight(row.kg), "", String(row.reps), row.minutesBefore == null ? "To confirm" : `${row.minutesBefore} min`, boxed(`warmup_${lift}_${index + 1}`),
     ]));
-    table(WORD[lift], [
+    table(`${WORD[lift]} · kg`, [
       { title: "Set", width: leftWidth * 0.17 },
-      ...["Lower", "Plan", "Higher"].map(title => ({ title, width: leftWidth * 0.17, align: "center" as const })),
+      ...["Lower", "Middle", "Top end"].map(title => ({ title, width: leftWidth * 0.17, align: "center" as const })),
       { title: "Reps", width: leftWidth * 0.06, align: "right" },
       { title: "Min / result", width: leftWidth * 0.14, align: "right" },
       { title: "Actual", width: leftWidth * 0.12 },
