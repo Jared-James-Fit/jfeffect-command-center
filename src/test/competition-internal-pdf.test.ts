@@ -9,7 +9,7 @@ describe("internal competition report processing", () => {
     const lines = [
       "Athlete Progress",
       "Competition gameplan. All weights in kg.",
-      "Primary objective: 310 kg provincial qualifying total.",
+      "Goals Provs total 310kg",
       "Secondary objective: build confidence on bench.",
       "Bench press opener 60 kg, second 65 kg, third 70 kg.",
       "Bench warm-ups: 40 kg x 3 at 12 minutes, 52.5 kg x 1 at 5 minutes.",

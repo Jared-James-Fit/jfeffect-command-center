@@ -422,7 +422,9 @@ async function readClaimed(sb: Db, row: any): Promise<TickResult> {
   const impacts = await afterChange(sb, row.client_id).catch(() => []);
   const moved = (impacts as any[]).find((i) => i.before != null && i.after != null && Math.abs(i.after - i.before) / i.before >= 0.01);
   if (moved) summary.impact = { competitionId: moved.competitionId, before: moved.before, after: moved.after };
-  const { data: ok } = await done({ status: "ready", error: null, summary, method, detected_purposes: purposes, analyzed_at: new Date().toISOString(), progress: null, retry_at: null, attempts: 0 });
+  const { data: ok } = await done({ status: "ready", error: null, summary, method, detected_purposes: purposes,
+    ...(locallyReadablePdf ? { source_text: text } : {}),
+    analyzed_at: new Date().toISOString(), progress: null, retry_at: null, attempts: 0 });
   if (!(ok as any[] | null)?.length) return { status: "discarded", id: row.id };
   await logIntel(sb, { clientId: row.client_id, competitionId: row.competition_id, sourceId: row.id, actor: "cleo", action: "source_analyzed", detail: { added: stored.added, merged: stored.merged, method } });
   await finishReplace(sb, row);

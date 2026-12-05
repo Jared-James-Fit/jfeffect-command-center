@@ -2,7 +2,7 @@ import { classifyExercise, unitOf } from "./classify";
 import { toKg, type AttemptPlanData, type Lift, type RawFact, type WarmupData } from "./types";
 
 const liftName = /\b(?:squat|bench(?: press)?|deadlift)\b/i;
-const GOAL = /\b(?:qualif\w*|record (?:goal|attempt)|primary (?:goal|objective)|secondary (?:goal|objective)|target total|placing goal)\b/i;
+const GOAL = /\b(?:qualif\w*|record (?:goal|attempt)|primary (?:goal|objective)|secondary (?:goal|objective)|target total|placing goal|goals?\s+(?:provs|provincials?|bench\b))\b/i;
 const DIRECTION = /^(?:(?:head|primary|external)\s+)?coach(?:'s)?\s+(?:instructions?|direction|recommendations?|decision criteria)\s*[:–-]/i;
 const ATTEMPT = /\b(opener|opening|first|second|third)\b(?:\s+attempt)?\s*[:=–-]?\s*(\d{2,3}(?:[.,]\d+)?)(?:\s*(kg|lbs?))?/gi;
 const WARM = /(\d{1,3}(?:[.,]\d+)?)\s*(kg|lbs?)?\s*[×x]\s*(\d{1,2})(?:\s*(?:at|with)\s*(\d{1,3})\s*min(?:utes?)?\s*(?:before)?)?/gi;
