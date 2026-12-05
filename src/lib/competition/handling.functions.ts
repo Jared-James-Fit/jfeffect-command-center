@@ -1130,9 +1130,9 @@ export const draftCompetitionCuesFn = createServerFn({method:"POST"})
    const local=()=>{
     const result={squat:[] as string[],bench:[] as string[],deadlift:[] as string[]};
     for(const cue of evidence.cues){
-     const key=cue.lift;
+     const key:unknown=cue.lift;
      if(key!=="squat"&&key!=="bench"&&key!=="deadlift")continue;
-     for(const line of cue.text.split(/\r?\n/).map(part=>part.trim()).filter(Boolean)){
+     for(const line of String(cue.text??"").split(/\r?\n/).map(part=>part.trim()).filter(Boolean)){
       if(result[key].length<12&&!result[key].includes(line.slice(0,160)))result[key].push(line.slice(0,160));
      }
     }
