@@ -14745,6 +14745,8 @@ export type Database = {
           athlete_confirmed_at: string | null
           athlete_confirmed_by: string | null
           based_on: string | null
+          briefing_message_id: string | null
+          briefing_snapshot: Json | null
           client_id: string
           competition_id: string
           created_at: string
@@ -14752,8 +14754,13 @@ export type Database = {
           decided_at: string | null
           decided_by: string | null
           decision_note: string | null
+          discussed_at: string | null
+          discussed_by: string | null
+          history_cursor: Json | null
           id: string
           plan: NonNullable<Json>
+          shared_at: string | null
+          shared_by: string | null
           source: string
           status: string
           summary: string | null
@@ -14766,6 +14773,8 @@ export type Database = {
           athlete_confirmed_at?: string | null
           athlete_confirmed_by?: string | null
           based_on?: string | null
+          briefing_message_id?: string | null
+          briefing_snapshot?: Json | null
           client_id: string
           competition_id: string
           created_at?: string
@@ -14773,8 +14782,13 @@ export type Database = {
           decided_at?: string | null
           decided_by?: string | null
           decision_note?: string | null
+          discussed_at?: string | null
+          discussed_by?: string | null
+          history_cursor?: Json | null
           id?: string
           plan: NonNullable<Json>
+          shared_at?: string | null
+          shared_by?: string | null
           source: string
           status: string
           summary?: string | null
@@ -14786,6 +14800,8 @@ export type Database = {
           athlete_confirmed_at?: string | null
           athlete_confirmed_by?: string | null
           based_on?: string | null
+          briefing_message_id?: string | null
+          briefing_snapshot?: Json | null
           client_id?: string
           competition_id?: string
           created_at?: string
@@ -14793,8 +14809,13 @@ export type Database = {
           decided_at?: string | null
           decided_by?: string | null
           decision_note?: string | null
+          discussed_at?: string | null
+          discussed_by?: string | null
+          history_cursor?: Json | null
           id?: string
           plan?: NonNullable<Json>
+          shared_at?: string | null
+          shared_by?: string | null
           source?: string
           status?: string
           summary?: string | null
@@ -14806,6 +14827,13 @@ export type Database = {
             columns: ["based_on"]
             isOneToOne: false
             referencedRelation: "competition_gameplans"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "competition_gameplans_briefing_message_id_fkey"
+            columns: ["briefing_message_id"]
+            isOneToOne: false
+            referencedRelation: "messages"
             referencedColumns: ["id"]
           },
           {
@@ -15252,6 +15280,7 @@ export type Database = {
           created_by: string | null
           division: string | null
           equipment_event: string | null
+          execution_plan_id: string | null
           federation: string | null
           flight: string | null
           flights_in_session: number | null
@@ -15309,6 +15338,7 @@ export type Database = {
           created_by?: string | null
           division?: string | null
           equipment_event?: string | null
+          execution_plan_id?: string | null
           federation?: string | null
           flight?: string | null
           flights_in_session?: number | null
@@ -15364,6 +15394,7 @@ export type Database = {
           created_by?: string | null
           division?: string | null
           equipment_event?: string | null
+          execution_plan_id?: string | null
           federation?: string | null
           flight?: string | null
           flights_in_session?: number | null
@@ -15422,6 +15453,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "coaching_agreement_client_status"
             referencedColumns: ["client_id"]
+          },
+          {
+            foreignKeyName: "competitions_execution_plan_id_fkey"
+            columns: ["execution_plan_id"]
+            isOneToOne: false
+            referencedRelation: "competition_gameplans"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "competitions_prep_id_fkey"
@@ -25044,6 +25082,7 @@ export type Database = {
           client_confirmed_at: string | null
           client_id: string
           competition_id: string | null
+          competition_review: Json | null
           created_at: string
           fillout_submission_id: string | null
           form_id: string
@@ -25066,6 +25105,7 @@ export type Database = {
           client_confirmed_at?: string | null
           client_id: string
           competition_id?: string | null
+          competition_review?: Json | null
           created_at?: string
           fillout_submission_id?: string | null
           form_id: string
@@ -25087,6 +25127,7 @@ export type Database = {
           client_confirmed_at?: string | null
           client_id?: string
           competition_id?: string | null
+          competition_review?: Json | null
           created_at?: string
           fillout_submission_id?: string | null
           form_id?: string
@@ -41954,6 +41995,90 @@ export type Database = {
         Args: { _limit?: number }
         Returns: number
       }
+      competition_accept_shared_suggestion: {
+        Args: {
+          _actor: string
+          _competition: string
+          _expected: string
+          _plan: Json
+          _suggestion: string
+        }
+        Returns: {
+          approved_at: string | null
+          approved_by: string | null
+          athlete_confirmed_at: string | null
+          athlete_confirmed_by: string | null
+          based_on: string | null
+          briefing_message_id: string | null
+          briefing_snapshot: Json | null
+          client_id: string
+          competition_id: string
+          created_at: string
+          created_by: string | null
+          decided_at: string | null
+          decided_by: string | null
+          decision_note: string | null
+          discussed_at: string | null
+          discussed_by: string | null
+          history_cursor: Json | null
+          id: string
+          plan: NonNullable<Json>
+          shared_at: string | null
+          shared_by: string | null
+          source: string
+          status: string
+          summary: string | null
+          version: number
+        }
+        SetofOptions: {
+          from: "*"
+          to: "competition_gameplans"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      competition_gameplan_history: {
+        Args: {
+          _action: string
+          _actor: string
+          _competition: string
+          _expected: string
+          _target: string
+        }
+        Returns: {
+          approved_at: string | null
+          approved_by: string | null
+          athlete_confirmed_at: string | null
+          athlete_confirmed_by: string | null
+          based_on: string | null
+          briefing_message_id: string | null
+          briefing_snapshot: Json | null
+          client_id: string
+          competition_id: string
+          created_at: string
+          created_by: string | null
+          decided_at: string | null
+          decided_by: string | null
+          decision_note: string | null
+          discussed_at: string | null
+          discussed_by: string | null
+          history_cursor: Json | null
+          id: string
+          plan: NonNullable<Json>
+          shared_at: string | null
+          shared_by: string | null
+          source: string
+          status: string
+          summary: string | null
+          version: number
+        }
+        SetofOptions: {
+          from: "*"
+          to: "competition_gameplans"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       competition_gameplan_save: {
         Args: {
           _accept_suggestion?: string
@@ -41973,6 +42098,8 @@ export type Database = {
           athlete_confirmed_at: string | null
           athlete_confirmed_by: string | null
           based_on: string | null
+          briefing_message_id: string | null
+          briefing_snapshot: Json | null
           client_id: string
           competition_id: string
           created_at: string
@@ -41980,8 +42107,13 @@ export type Database = {
           decided_at: string | null
           decided_by: string | null
           decision_note: string | null
+          discussed_at: string | null
+          discussed_by: string | null
+          history_cursor: Json | null
           id: string
           plan: NonNullable<Json>
+          shared_at: string | null
+          shared_by: string | null
           source: string
           status: string
           summary: string | null
@@ -42053,6 +42185,179 @@ export type Database = {
       competition_prep_due: {
         Args: Record<PropertyKey, never>
         Returns: boolean
+      }
+      competition_prepare_briefing: {
+        Args: {
+          _actor: string
+          _competition: string
+          _expected: string
+          _snapshot: Json
+        }
+        Returns: {
+          version_id: string
+          version_number: number
+        }[]
+      }
+      competition_remind_meet_review: {
+        Args: {
+          _actor: string
+          _competition: string
+        }
+        Returns: string
+      }
+      competition_request_review_details: {
+        Args: {
+          _actor: string
+          _competition: string
+          _expected: string
+          _fields: string[]
+          _submission: string
+        }
+        Returns: string
+      }
+      competition_review_attempt_confirmation: {
+        Args: {
+          _actor: string
+          _competition: string
+          _expected: string
+          _note: string
+          _plan: Json
+          _shared: string
+          _submission: string
+        }
+        Returns: {
+          approved: boolean
+          version_id: string
+        }[]
+      }
+      competition_review_meet_prep: {
+        Args: {
+          _accept: string[]
+          _actor: string
+          _competition: string
+          _expected: string
+          _note: string
+          _plan: Json
+          _response_at: string
+          _shared: string
+          _submission: string
+        }
+        Returns: {
+          approved: boolean
+          version_id: string
+        }[]
+      }
+      competition_save_meet_review: {
+        Args: {
+          _actor: string
+          _answer: Json
+          _can_complete_details: boolean
+          _client: string
+          _competition: string
+          _expected: string
+          _needs_review: boolean
+          _submit: boolean
+          _summary: string
+        }
+        Returns: {
+          needs_review: boolean
+          saved_submission: string
+          submitted: boolean
+        }[]
+      }
+      competition_send_native_form: {
+        Args: {
+          _actor: string
+          _chat_note?: string
+          _client: string
+          _competition: string
+          _form: string
+          _meet: Json
+          _reminders: boolean
+          _strategy: Json
+        }
+        Returns: {
+          message_id: string
+          sent: boolean
+        }[]
+      }
+      competition_set_execution_plan: {
+        Args: {
+          _actor: string
+          _competition: string
+          _start?: boolean
+          _version: string
+        }
+        Returns: number
+      }
+      competition_share_gameplan: {
+        Args: {
+          _actor: string
+          _change_summary: string
+          _competition: string
+          _expected: string
+          _snapshot: Json
+        }
+        Returns: {
+          delivered_at: string
+          posted_id: string
+          version_id: string
+          version_number: number
+        }[]
+      }
+      competition_submit_attempt_confirmation: {
+        Args: {
+          _answer: Json
+          _client: string
+          _competition: string
+          _summary: string
+        }
+        Returns: {
+          saved_submission: string
+          submitted: boolean
+        }[]
+      }
+      competition_suggest_shared_gameplan: {
+        Args: {
+          _actor: string
+          _base: string
+          _competition: string
+          _plan: Json
+          _summary: string
+        }
+        Returns: {
+          approved_at: string | null
+          approved_by: string | null
+          athlete_confirmed_at: string | null
+          athlete_confirmed_by: string | null
+          based_on: string | null
+          briefing_message_id: string | null
+          briefing_snapshot: Json | null
+          client_id: string
+          competition_id: string
+          created_at: string
+          created_by: string | null
+          decided_at: string | null
+          decided_by: string | null
+          decision_note: string | null
+          discussed_at: string | null
+          discussed_by: string | null
+          history_cursor: Json | null
+          id: string
+          plan: NonNullable<Json>
+          shared_at: string | null
+          shared_by: string | null
+          source: string
+          status: string
+          summary: string | null
+          version: number
+        }
+        SetofOptions: {
+          from: "*"
+          to: "competition_gameplans"
+          isOneToOne: true
+          isSetofReturn: false
+        }
       }
       complete_account_onboarding: { Args: { _step: string }; Returns: boolean }
       completion_workout_key: {
