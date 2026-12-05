@@ -32,14 +32,14 @@ async function competitionAccess(context: any, competitionId: string, requireSta
   return { sb: sb as any, comp, self: !!own };
 }
 
-export const competitionFormsFn = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
+export const competitionFormsFn = createServerFn({ method: "GET" }).middleware([requireSupabaseAuth])
   .inputValidator(meetInput).handler(async ({ data, context }) => {
     const { sb, comp } = await competitionAccess(context, data.competitionId);
     const { readAssignedCompetitionForms } = await import("./workspace-forms.server");
     return readAssignedCompetitionForms(sb, comp.id, comp.client_id);
   });
 
-export const competitionFormSnapshotFn = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
+export const competitionFormSnapshotFn = createServerFn({ method: "GET" }).middleware([requireSupabaseAuth])
   .inputValidator(formInput.extend({ submissionId: uuid.optional() })).handler(async ({ data, context }) => {
     const { sb, comp } = await competitionAccess(context, data.competitionId);
     const [assignment, submission] = await Promise.all([

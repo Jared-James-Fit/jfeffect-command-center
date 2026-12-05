@@ -23,9 +23,9 @@ describe("assigned form opening", () => {
     expect(renderer).toContain("This form is taking longer than expected.");
   });
   it("opens a read-only account preview without inserting a real draft", () => {
-    expect(renderer).toContain("getOrCreateCurrentSubmission(form!, client!.id, previewOnly, competitionId)");
+    expect(renderer).toContain("getOrCreateCurrentSubmission(form!, client!.id, previewOnly || !!scope.data?.readOnly, competitionId)");
     expect(renderer).toContain("const readOnly = previewOnly ||");
-    expect(renderer).toContain("if (previewOnly || !submission || submission.status");
+    expect(renderer).toMatch(/async function handleSubmit\(\) \{\s+if \(!submission \|\| readOnly\) return;/);
     const start = native.indexOf("export async function getOrCreateCurrentSubmission");
     const end = native.indexOf("export async function listSubmissionsForClient", start);
     const fn = native.slice(start, end);

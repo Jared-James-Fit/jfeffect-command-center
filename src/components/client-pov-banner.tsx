@@ -6,7 +6,6 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useClientImpersonation } from "@/lib/client-impersonation";
-import { PovStartHost } from "@/components/pov/pov-start";
 import { beginPov, changePovMode, toPovSession } from "@/lib/pov/pov-client";
 import { endPovFn, touchPovFn } from "@/lib/pov/pov-session.functions";
 import { endedWords, POV_TOUCH_MS, timeLeft } from "@/lib/pov/pov-rules";
@@ -159,7 +158,7 @@ export function ClientPovBanner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pov?.id, pov?.mode, pov?.expiresAt, pov?.editUntil]);
 
-  if (!isImpersonating || !client) return <PovStartHost />;
+  if (!isImpersonating || !client) return null;
 
   const editing = povEditing(pov, now);
   const switchClient = () => {
@@ -188,7 +187,6 @@ export function ClientPovBanner() {
       className="sticky top-0 z-50 w-full border-b border-destructive/40 bg-destructive/10 text-foreground backdrop-blur"
       style={{ paddingTop: "env(safe-area-inset-top)" }}
     >
-      <PovStartHost />
       <div className="flex min-h-11 items-center gap-2 px-3 py-1.5 text-sm sm:px-4">
         <Eye className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
         <div className="min-w-0 flex-1 leading-tight">
