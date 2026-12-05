@@ -225,6 +225,13 @@
       "when": 1796445692185,
       "tag": "0031_staff_pov_edit_access",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796445852002,
+      "tag": "0032_staff_pov_edit_access_managed_release_marker",
+      "breakpoints": true
     }
   ]
 }
