@@ -204,6 +204,7 @@ export type DraftInput = {
   caffeineMg?: number | null;
   /** what uploaded athlete information says (Athlete Intelligence): their coach's attempts and warm-ups, racks, cues */
   intel?: (GameplanIntel & { conflicts?: Lift[] }) | null;
+  preferPrimaryCoach?: boolean;
 };
 
 const BY_SOURCE: Record<string, PlanSource> = { primary_coach: "existing_coach", athlete: "athlete", handler: "coach", other_coach: "coach", other: "coach", unknown: "coach" };
@@ -225,20 +226,26 @@ export function draftGameplan(input: DraftInput): GameplanDoc {
   const conflicts = new Set(intel?.conflicts ?? []);
   const intelAttempt = (lift: Lift) => {
     const c = intel?.attempts?.[lift];
-    if (!c || c.opener == null || conflicts.has(lift)) return false;
+    if (!c || c.opener == null || conflicts.has(lift) && !(input.preferPrimaryCoach && c.by === "primary_coach")) return false;
     const by = c.by;
     const confirmed = by === "primary_coach" || by === "athlete";
     g.attempts[lift] = {
       opener: c.opener,
       second: c.second,
       third: c.third,
+      openerAlternative: c.openerAlternative,
+      openerHigher: c.openerHigher,
+      secondRange: c.secondRange,
+      thirdRange: c.thirdRange,
       status: confirmed ? "confirmed" : "recommended",
       source: BY_SOURCE[by] ?? "coach",
-      note: by === "primary_coach" ? `Set by their coach (${c.label})` : by === "athlete" ? "Their own plan" : `From ${c.label}`,
+      note: by === "primary_coach" ? `Set by their coach (${c.label})${conflicts.has(lift) ? ". A different attempt plan is on file for review." : ""}`
+        : by === "athlete" ? "Their own plan" : `From ${c.label}`,
     };
     return true;
   };
   for (const lift of LIFTS) {
+    if (input.preferPrimaryCoach && intel?.attempts?.[lift]?.by === "primary_coach" && intelAttempt(lift)) continue;
     // an answer that settled whose plan is current comes first
     if (intel?.attempts?.[lift]?.basis === "answer" && intelAttempt(lift)) continue;
     const own = info.attempts?.[lift];
@@ -295,7 +302,8 @@ export function draftGameplan(input: DraftInput): GameplanDoc {
   for (const lift of LIFTS) {
     const opener = g.attempts[lift]?.opener ?? null;
     const own = info.ownWarmups?.[lift];
-    if (own?.length && (opener == null || own[own.length - 1].kg < opener)) {
+    if (own?.length && !(input.preferPrimaryCoach && intel?.warmups[lift]?.by === "primary_coach") &&
+      (opener == null || own[own.length - 1].kg < opener)) {
       g.warmups[lift] = {
         rows: own.map((r, i) => ({ kg: r.kg, reps: r.reps, minutesBefore: null, note: i === own.length - 1 ? "Last warm-up" : null })),
         status: "confirmed",
@@ -306,17 +314,19 @@ export function draftGameplan(input: DraftInput): GameplanDoc {
     const iw = intel?.warmups?.[lift];
     if (iw && iw.rows.length >= 2) {
       const rows = iw.rows
-        .map((r) => ({ kg: r.kg ?? (r.pct != null && opener != null ? floorTo((opener * r.pct) / 100, step) : null), reps: r.reps }))
-        .filter((r): r is { kg: number; reps: number } => r.kg != null && r.kg > 0);
+        .map((r) => ({ kg: r.kg ?? (r.pct != null && opener != null ? floorTo((opener * r.pct) / 100, step) : null),
+          reps: r.reps, minutesBefore: r.minutesBefore ?? null }))
+        .filter((r): r is { kg: number; reps: number; minutesBefore: number | null } => r.kg != null && r.kg > 0);
       if (rows.length >= 2 && (opener == null || rows[rows.length - 1].kg < opener)) {
         g.warmups[lift] = {
-          rows: rows.map((r, i) => ({ kg: r.kg, reps: r.reps, minutesBefore: null, note: i === rows.length - 1 ? "Last warm-up" : null })),
+          rows: rows.map((r, i) => ({ ...r, note: i === rows.length - 1 ? "Last warm-up" : null })),
           status: iw.by === "primary_coach" || iw.by === "athlete" ? "confirmed" : "recommended",
           source: BY_SOURCE[iw.by] ?? "coach",
         };
         why.push(`${lift[0].toUpperCase()}${lift.slice(1)} warm-ups as ${iw.label} wrote them`);
         continue;
       }
+      if (iw.by === "primary_coach") why.push(`Review ${lift} warm-ups from their coach against the current opener.`);
     }
     if (opener == null) continue;
     const hist = input.warmupHistory?.[lift] ?? null;

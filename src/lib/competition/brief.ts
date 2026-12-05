@@ -54,6 +54,8 @@ export type CompetitionFacts = {
   recordsNote: string | null;
   goals?: CompetitionPriority[];
   targets?: CompetitionTarget[];
+  handlingOnly?: boolean;
+  primaryCoach?: { name: string; instructions: string[] } | null;
   registration: "registered" | "not_registered" | "unknown";
   liftingStart: string | null;
   weighInAt: string | null;

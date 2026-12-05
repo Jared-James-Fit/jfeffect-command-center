@@ -248,6 +248,14 @@ export async function storeFacts(sb: Db, src: any, rawsIn: RawFact[], actorId: s
     } else if (!((r.also_sources ?? []) as string[]).includes(src.id)) {
       patch.also_sources = [...others, src.id];
     }
+    const richerMeet = r.kind === "meet" && !r.data?.attempts && row.data?.attempts;
+    const richerWarmups = r.kind === "warmup" && !(r.data?.rows ?? []).some((item: any) => item.minutesBefore != null)
+      && (row.data?.rows ?? []).some((item: any) => item.minutesBefore != null);
+    if (r.source_id && r.basis === "source" && (richerMeet || richerWarmups)) {
+      Object.assign(patch, { source_id: src.id, also_sources: [...new Set([r.source_id, ...others])],
+        data: row.data, quote: row.quote, location: row.location, confidence: row.confidence,
+        provider: row.provider, provider_name: row.provider_name, received_at: row.received_at });
+    }
     // a fact that had left its file counts again once a live upload says it (a dismissal by the coach stays)
     if (r.status === "dismissed" && r.status_reason === NOT_IN_FILE) Object.assign(patch, { status: "active", status_reason: null });
     if (Object.keys(patch).length) {
@@ -1032,6 +1040,14 @@ export async function setFactDismissed(sb: Db, factId: string, dismissed: boolea
 /* ------------------------------------------------------------------ */
 /* Recommendations                                                    */
 
+async function externalCoachPriority(sb: Db, clientId: string, competitionId: string) {
+  const [{ data: client }, { data: handling }] = await Promise.all([
+    sb.from("clients").select("source,assigned_coach_id").eq("id", clientId).maybeSingle(),
+    sb.from("competition_handling").select("existing_coach").eq("client_id", clientId).eq("competition_id", competitionId).maybeSingle(),
+  ]);
+  return !!handling?.existing_coach?.name && (client?.source === "competition_handling" || !client?.assigned_coach_id);
+}
+
 /** The chosen recommendations as a new draft gameplan version (the approved one never changes). */
 export async function applyRecommendations(sb: Db, competitionId: string, keys: string[], userId: string) {
   const { loadPrep, insertVersion } = await import("@/lib/competition/prep.server");
@@ -1039,21 +1055,28 @@ export async function applyRecommendations(sb: Db, competitionId: string, keys: 
   const prep = await loadPrep(sb, competitionId, { coach: true });
   const approved = prep.plans.approved;
   if (!approved) throw new Error("There's no approved gameplan: the draft already reads this information");
-  const facts = await loadFacts(sb, prep.competition.client_id);
-  const intel = gameplanIntel(facts, competitionId);
-  const recs = buildRecommendations(intel, approved.plan as any).filter((r) => keys.includes(r.key));
+  const [facts, preferPrimaryCoach] = await Promise.all([loadFacts(sb, prep.competition.client_id),
+    externalCoachPriority(sb, prep.competition.client_id, competitionId)]);
+  const intel = gameplanIntel(facts, competitionId, preferPrimaryCoach);
+  const base = prep.plans.draft ?? approved;
+  const recs = buildRecommendations(intel, base.plan).filter((r) => keys.includes(r.key));
   if (!recs.length) return null;
-  const plan = readGameplan(JSON.parse(JSON.stringify(approved.plan)));
+  const plan = readGameplan(base.plan);
   const SRC: Record<string, any> = { primary_coach: "existing_coach", athlete: "athlete" };
   for (const r of recs) {
     const l = r.lift as Lift | null;
     if (r.area === "attempts" && l && intel.attempts[l]) {
       const c = intel.attempts[l]!;
-      plan.attempts[l] = { opener: c.opener, second: c.second, third: c.third, status: "confirmed", source: SRC[c.by] ?? "coach", note: c.by === "primary_coach" ? `Set by their coach (${c.label})` : "Their own plan" };
+      const { by, label, factId: _factId, basis: _basis, ...weights } = c;
+      const current = plan.attempts[l];
+      plan.attempts[l] = { opener: null, second: null, third: null, ...current,
+        ...Object.fromEntries(Object.entries(weights).filter(([, value]) => value != null)),
+        status: "confirmed", source: SRC[by] ?? "coach", note: by === "primary_coach" ? `Set by their coach (${label})` : "Their own plan" };
     }
     if (r.area === "warmups" && l && intel.warmups[l]) {
-      const rows = intel.warmups[l]!.rows.filter((x) => x.kg != null) as Array<{ kg: number; reps: number }>;
-      plan.warmups[l] = { rows: rows.map((x, i) => ({ kg: x.kg, reps: x.reps, minutesBefore: null, note: i === rows.length - 1 ? "Last warm-up" : null })), status: "confirmed", source: SRC[intel.warmups[l]!.by] ?? "coach" };
+      const rows = intel.warmups[l]!.rows.filter((x) => x.kg != null) as Array<{ kg: number; reps: number; minutesBefore?: number | null }>;
+      plan.warmups[l] = { rows: rows.map((x, i) => ({ kg: x.kg, reps: x.reps, minutesBefore: x.minutesBefore ?? null,
+        note: i === rows.length - 1 ? "Last warm-up" : null })), status: "confirmed", source: SRC[intel.warmups[l]!.by] ?? "coach" };
     }
     if (r.area === "equipment" && (l === "squat" || l === "bench")) {
       const rk = intel.racks[l];
@@ -1066,7 +1089,8 @@ export async function applyRecommendations(sb: Db, competitionId: string, keys: 
     source: "cleo",
     status: "draft",
     actorUserId: userId,
-    basedOn: approved.id,
+    basedOn: base.id,
+    expectedVersionId: base.id,
     summary: `From uploaded information: ${recs.map((r) => r.text).join("; ")}`.slice(0, 600),
   });
   await logIntel(sb, { clientId: prep.competition.client_id, competitionId, actorId: userId, actor: "coach", action: "recommendations_drafted", detail: { keys } });
@@ -1131,7 +1155,8 @@ export async function loadIntel(sb: Db, clientId: string, competitionId: string 
       const { data: approved } = await sb.from("competition_gameplans").select("plan").eq("competition_id", competitionId).eq("status", "approved").maybeSingle();
       if (approved) {
         const { readGameplan } = await import("@/lib/competition/gameplan");
-        recommendations = buildRecommendations(gameplanIntel(active, competitionId), readGameplan(approved.plan) as any);
+        const preferPrimaryCoach = await externalCoachPriority(sb, clientId, competitionId);
+        recommendations = buildRecommendations(gameplanIntel(active, competitionId, preferPrimaryCoach), readGameplan(approved.plan));
       }
     } catch {
       recommendations = [];
@@ -1252,7 +1277,7 @@ export async function startUploads(
     providerName: string | null;
     purposes: string[];
     context: string | null;
-    files: Array<{ name: string; size: number; type: string; hash?: string | null }>;
+    files: Array<{ name: string; size: number; type: string; hash?: string | null; intakeId?: string }>;
     uploadedBy: string | null;
     viaLinkId: string | null;
     replacesId: string | null;
@@ -1308,7 +1333,7 @@ export async function startUploads(
         continue;
       }
     }
-    const id = crypto.randomUUID();
+    const id = f.intakeId ?? crypto.randomUUID();
     const path = `${o.clientId}/${id}/${safeName(f.name)}`;
     const { error } = await sb.from("athlete_intel_sources").insert({
       id,
@@ -1332,6 +1357,10 @@ export async function startUploads(
       rights_text: RIGHTS_TEXT,
       rights_confirmed_at: new Date().toISOString(),
     });
+    if (error?.code === "23505" && f.intakeId) {
+      out.push({ name: f.name, sourceId: null, path: null, token: null, duplicateOf: f.name, problem: null, kind });
+      continue;
+    }
     if (error) throw new Error(error.message);
     const { data: signed, error: sErr } = await sb.storage.from(INTEL_BUCKET).createSignedUploadUrl(path);
     if (sErr || !signed) {

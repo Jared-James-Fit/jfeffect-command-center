@@ -123,7 +123,12 @@ export const getCompetitionWorkspaceFn = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     await assertReach(context.supabase, context.userId, data.clientId);
     const { loadWorkspace } = await import("./workspace.server");
-    return loadWorkspace(await admin(), data.clientId, data.competitionId ?? null);
+    const db = await admin();
+    const { importCompetitionChatFiles } = await import("./cleo-attachment-intake.server");
+    await importCompetitionChatFiles(db, context.userId, data.clientId, data.competitionId ?? undefined).catch(error => {
+      console.warn("[competition] Cleo attachment intake couldn't run", error instanceof Error ? error.message : "Unknown error");
+    });
+    return loadWorkspace(db, data.clientId, data.competitionId ?? null);
   });
 
 /** Lightweight shared event calendar for plan builders. No assessments or AI calls. */

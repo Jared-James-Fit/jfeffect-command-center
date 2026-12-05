@@ -17,6 +17,7 @@ import { buildBrief, type BriefContext } from "@/lib/competition/brief";
 import { buildEvidence } from "@/lib/competition/evidence";
 import type { LiftEvidence } from "@/lib/competition/forecast";
 import { DEFAULT_ROUTES, resolveRoute } from "@/lib/ai/routing";
+import { meetForCleoAttachment } from "@/lib/competition/cleo-attachment-intake.server";
 
 const TODAY = "2026-11-26";
 const read = (p: string) => readFileSync(p, "utf8");
@@ -65,6 +66,45 @@ const qBase = (over: Partial<QuestionInput> = {}): QuestionInput => ({
   athleteReachable: true,
   settled: [],
   ...over,
+});
+
+describe("competition evidence from a client conversation", () => {
+  it("associates progress files with one meet and leaves ambiguous or unrelated files alone", () => {
+    const meet = { id: "c1", name: "December Powerlifting Classic" };
+    const other = { id: "c2", name: "Winter Open" };
+    expect(meetForCleoAttachment([meet], "Please analyze this", "Athlete Progress.pdf")).toEqual(meet);
+    expect(meetForCleoAttachment([meet, other], "Please analyze this", "Athlete Progress.pdf")).toBeNull();
+    expect(meetForCleoAttachment([meet, other], "For the Winter Open", "Athlete Progress.pdf", "c1")).toBeNull();
+    expect(meetForCleoAttachment([meet, other], "For the Winter Open", "Athlete Progress.pdf", "c2")).toEqual(other);
+    expect(meetForCleoAttachment([meet], "An invoice", "receipt.pdf")).toBeNull();
+  });
+
+  it("keeps an external coach’s preferred and conditional attempts and explicitly timed warm-ups", () => {
+    const external = fact({ kind: "attempt_plan", lift: "bench", scope: "meet",
+      data: { opener: 60, second: 65, third: 70, thirdRange: [67.5, 72.5] } });
+    const athleteAttempt = fact({ kind: "attempt_plan", lift: "bench", scope: "meet",
+      data: { opener: 62.5, second: 67.5, third: 72.5 } }, { provider: "athlete" });
+    const warm = fact({ kind: "warmup", lift: "bench", scope: "meet", data: {
+      rows: [{ kg: 40, pct: null, reps: 3, minutesBefore: 12 }, { kg: 52.5, pct: null, reps: 1, minutesBefore: 5 }],
+    } });
+    const info = readAthleteInfo({ attemptsBy: "me", attempts: { bench: [62.5, 67.5, 72.5] },
+      ownWarmups: { bench: [{ kg: 35, reps: 5 }, { kg: 50, reps: 1 }] } });
+    const intel = gameplanIntel([external, athleteAttempt, warm], "c1", true);
+    const gameplan = draftGameplan({ rules: IPF_RULES, info, athlete: { name: "Fixture athlete" },
+      intel: { ...intel, conflicts: ["bench"] }, preferPrimaryCoach: true });
+    expect(gameplan.attempts.bench).toMatchObject({ opener: 60, thirdRange: [67.5, 72.5], source: "existing_coach" });
+    expect(gameplan.attempts.bench?.note).toMatch(/different attempt plan/);
+    expect(gameplan.warmups.bench).toMatchObject({ source: "existing_coach", rows: [{ minutesBefore: 12 }, { minutesBefore: 5 }] });
+  });
+
+  it("separates documented misses from successful lifts and unverified attempts", () => {
+    const source = "2026-10-11. Squat 100 good, 110 miss. Bench 65 good. Deadlift 130 good. Total 295 kg.";
+    const answer = JSON.stringify({ facts: [{ kind: "meet", date: "2026-10-11", squat: 100, bench: 65, deadlift: 130, total: 295,
+      unit: "kg", quote: source, attempts: { s: [{ load: 100, result: "good", evidence: "100 good" },
+        { load: 110, result: "miss", evidence: "110 miss" }, { load: 120, result: "good", evidence: "120 good" }] } }] });
+    const result = readAiAnswer(answer, { source, fileKind: false, today: TODAY, unitHint: "kg" });
+    expect(result.facts[0]?.data).toMatchObject({ attempts: { s: [100, -110, null] } });
+  });
 });
 
 describe("reading powerlifting words", () => {

@@ -133,6 +133,7 @@ export function readAiAnswer(text: string, o: { source: string | null; fileKind:
           loadKg: load != null && unit ? toKg(load, unit) : null,
           pct,
           rpe: rpeRaw != null && nums.has(rpeRaw) ? rpeRaw : null,
+          velocityMps: /velocity|m\s*\/\s*s/i.test(ground) && has(nums, numOr(raw.velocity_mps, 0.01, 3.5)) ? numOr(raw.velocity_mps, 0.01, 3.5) : null,
           rir: numOr(raw.rir, 0, 5) != null && nums.has(numOr(raw.rir, 0, 5)!) ? numOr(raw.rir, 0, 5) : null,
           completion,
           week: numOr(raw.week, 1, 60),
@@ -151,6 +152,16 @@ export function readAiAnswer(text: string, o: { source: string | null; fileKind:
       const b = numOr(raw.bench, 15, 400);
       const d = numOr(raw.deadlift, 20, 600);
       const total = numOr(raw.total, 50, 1500);
+      const attempts = Object.fromEntries(["s", "b", "d"].map(liftKey => [liftKey,
+        (Array.isArray(raw.attempts?.[liftKey]) ? raw.attempts[liftKey].slice(0, 3) : []).map((entry: any) => {
+          const evidence = str(entry?.evidence, 100);
+          const weight = numOr(entry?.load, 15, 600);
+          const value = k(weight);
+          if (!evidence || !foundInSource(evidence, ground) || weight == null || !numbersOf(evidence).has(weight) || value == null) return null;
+          if (entry.result === "miss" && /(?:miss|fail|no lift|\bX\b|−|-)/i.test(evidence)) return -value;
+          return entry.result === "good" && /(?:good|made|success|pass|✓)/i.test(evidence) ? value : null;
+        }),
+      ])) as import("./types").MeetData["attempts"];
       if (!date || !s || !b || !d || ![s, b, d, total].every((x) => has(nums, x))) {
         dropped++;
         continue;
@@ -169,7 +180,7 @@ export function readAiAnswer(text: string, o: { source: string | null; fileKind:
           deadlift: k(d),
           total: k(total ?? s + b + d),
           place: str(raw.place, 10),
-          attempts: null,
+          attempts: attempts && Object.values(attempts).some(items => items.some(weight => weight != null)) ? attempts : null,
         },
         quote,
         location,
@@ -186,18 +197,32 @@ export function readAiAnswer(text: string, o: { source: string | null; fileKind:
         dropped++;
         continue;
       }
-      facts.push({ kind, lift, date, data: { opener: k(op), second: k(se), third: k(th) }, quote, location, confidence: conf(unit ? "high" : "medium"), scope: "meet", providerHint: providerOr(raw.by) });
+      const option = (input: unknown) => {
+        const weight = numOr(input, 20, 600);
+        return weight != null && nums.has(weight) ? k(weight) : null;
+      };
+      const openerAlternative = option(raw.opener_lower);
+      const openerHigher = option(raw.opener_higher);
+      const secondRange: [number | null, number | null] = [option(raw.second_lower), option(raw.second_higher)];
+      const thirdRange: [number | null, number | null] = [option(raw.third_lower), option(raw.third_higher)];
+      facts.push({ kind, lift, date, data: { opener: k(op), second: k(se), third: k(th),
+        ...(openerAlternative != null ? { openerAlternative } : {}), ...(openerHigher != null ? { openerHigher } : {}),
+        ...(secondRange.some(weight => weight != null) ? { secondRange } : {}), ...(thirdRange.some(weight => weight != null) ? { thirdRange } : {}) },
+        quote, location, confidence: conf(unit ? "high" : "medium"), scope: "meet", providerHint: providerOr(raw.by) });
       continue;
     }
     if (kind === "warmup") {
       const rows = (Array.isArray(raw.rows) ? raw.rows : [])
-        .map((r: any) => ({ kg: numOr(r?.load, 15, 600), pct: numOr(r?.pct, 20, 100), reps: numOr(r?.reps, 1, 20) }))
+        .map((r: any) => ({ kg: numOr(r?.load, 15, 600), pct: numOr(r?.pct, 20, 100), reps: numOr(r?.reps, 1, 20),
+          minutesBefore: /\bmin(?:utes?)?\b/i.test(ground) && has(nums, numOr(r?.minutes_before, 0, 180)) ? numOr(r?.minutes_before, 0, 180) : null }))
         .filter((r: any) => r.reps != null && (r.kg != null || r.pct != null) && has(nums, r.kg) && has(nums, r.pct) && nums.has(r.reps));
       if (!lift || rows.length < 2) {
         dropped++;
         continue;
       }
-      facts.push({ kind, lift, date, data: { rows: rows.map((r: any) => ({ kg: k(r.kg), pct: r.pct, reps: r.reps })) }, quote, location, confidence: conf("high"), scope: "athlete", providerHint: providerOr(raw.by) });
+      facts.push({ kind, lift, date, data: { rows: rows.map((r: any) => ({ kg: k(r.kg), pct: r.pct, reps: r.reps,
+        ...(r.minutesBefore != null ? { minutesBefore: r.minutesBefore } : {}) })) },
+        quote, location, confidence: conf("high"), scope: raw.scope === "meet" ? "meet" : "athlete", providerHint: providerOr(raw.by) });
       continue;
     }
     if (kind === "bodyweight") {
