@@ -1,4 +1,4 @@
-import { MEET_CHECKLIST_FORM_ID } from "@/lib/meet-checklist-template";
+import { MEET_CHECKLIST_FORM_ID } from "@/lib/meet-checklist";
 import { inSmsSendWindow } from "@/lib/sms-reminder-rules";
 import { fitOneSegment } from "@/lib/sms-policy";
 import { ATTEMPT_CONFIRMATION_FORM } from "./attempt-confirmation";
