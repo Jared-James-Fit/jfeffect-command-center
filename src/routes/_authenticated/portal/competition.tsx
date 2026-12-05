@@ -8,8 +8,14 @@ import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import { PageHeader } from "@/components/app-shell";
 import { AthleteCompetition } from "@/components/competition/athlete-competition";
+import { shareMeta } from "@/lib/share-meta";
 
 export const Route = createFileRoute("/_authenticated/portal/competition")({
+  head: () => ({ meta: [
+    { title: "Your competition gameplan · JF Effect" },
+    { name: "description", content: "Your approved attempts, warm-ups and meet-day preparation in one place." },
+    ...shareMeta({ title: "JF Effect Gameplan", description: "Your attempts, warm-ups and preparation for meet day." }),
+  ] }),
   validateSearch: (s) =>
     z
       .object({

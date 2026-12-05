@@ -39,6 +39,8 @@ import { cn } from "@/lib/utils";
 import { nextGameplanAttempt } from "@/lib/competition/gameplan";
 import { isMeetExecutionLive } from "@/lib/competition/meet-day-mode";
 import { MeetDayNow } from "./prep/meet-day-now";
+import { AttemptMatrix } from "./prep/attempt-matrix";
+import { WORKSHEET_ATTEMPTS, type AttemptKey } from "@/lib/competition/worksheet";
 import { nowInZone, readSchedule, toMinutes } from "@/lib/competition/event-timeline";
 import { toast } from "sonner";
 
@@ -165,6 +167,7 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
   const [assume, setAssume] = useState<"current" | "ceiling">("ceiling");
   const [goal, setGoal] = useState<string>("");
   const [customTotal, setCustomTotal] = useState("");
+  const [chosenNext, setChosenNext] = useState<{ lift: Lift; key: AttemptKey; kg: number } | null>(null);
 
   // entries waiting on the server come back after a reload
   useEffect(() => {
@@ -471,6 +474,9 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
   const objectiveKg = lift === "deadlift" && nextIndex === 2 && taken.at(-1)?.result === "good" && need?.possible === true
     && advised.options.includes(need.deadlift ?? 0) ? need.deadlift : null;
   const next = objectiveKg != null ? { ...advised, kg: objectiveKg, why: "Supported attempt for the selected total or placing goal" } : advised;
+  const currentKey = WORKSHEET_ATTEMPTS[nextIndex];
+  const chosenKg = chosenNext?.lift === lift && chosenNext.key === currentKey && next.options.includes(chosenNext.kg) ? chosenNext.kg : null;
+  const selectionLine = plannedLine && chosenKg != null && currentKey ? { ...plannedLine, selectedWeights: { ...plannedLine.selectedWeights, [currentKey]: chosenKg } } : plannedLine;
   const submitted = nextIndex >= 0 && attempts[nextIndex].result === "pending";
   const conflict = live && attempts.some((attempt, index) => index > 0 &&
     (attempt.result === "good" || attempt.result === "no_lift") &&
@@ -623,9 +629,6 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
                 <p className="text-[12px] text-muted-foreground">{submitted ? "Submitted weight" : live ? "Recommended next" : "Planned next"}</p>
                 <p className="text-[26px] font-semibold tabular-nums leading-tight">
                   {submitted ? `${attempts[nextIndex].kg} kg` : next.kg != null ? `${next.kg} kg` : "—"}
-                  <span className="ml-2 text-[14px] font-normal text-muted-foreground">
-                    {next.options.length > 1 ? next.options.filter(kg => kg !== next.kg).join(" / ") : ""}
-                  </span>
                 </p>
                 <p className="text-[12px] text-muted-foreground">
                   {submitted ? "Record the platform result when it comes in." : next.why}
@@ -635,6 +638,11 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
                 </p>
               </div>
             )}
+            <div className="mt-3">
+              <AttemptMatrix line={selectionLine} lift={lift} step={rules.incrementKg}
+                available={(key, kg) => live && !busy && !submitted && key === currentKey && next.options.includes(kg)}
+                onSelect={(key, kg) => setChosenNext({ lift, key, kg })} />
+            </div>
             {conflict ? <p className="mt-2 text-xs text-warning" role="status">A saved attempt follows a gap or conflicts with a corrected weight. Review the affected rows. Later results are still saved.</p> : null}
             {(live || historical) ? <div className="mt-3 space-y-2">
               {[1, 2, 3].map(n => {
@@ -645,6 +653,7 @@ export function MeetDayCommandCentre({ competitionId }: { competitionId: string 
                     n={n}
                     entry={entry}
                     suggested={n === nextIndex + 1 ? next.kg : null}
+                    chosen={n === nextIndex + 1 ? chosenKg : null}
                     editable={!historical && !busy && entry?.source !== "official" && (entry != null || n === nextIndex + 1)}
                     onSave={value => record({ entrant: "us", lift, attempt: n, ...value })}
                     onClear={entry && !historical ? () => void changeExecution({ action: "clear", entrant: "us", lift, attempt: n, expectedKey: entry.clientKey }, "Attempt cleared") : undefined}
@@ -825,6 +834,7 @@ function AttemptRow({
   n,
   entry,
   suggested,
+  chosen,
   onSave,
   editable,
   onClear,
@@ -832,6 +842,7 @@ function AttemptRow({
   n: number;
   entry: Entry | null;
   suggested: number | null;
+  chosen?: number | null;
   editable: boolean;
   onClear?: () => void;
   onSave: (e: {
@@ -847,6 +858,7 @@ function AttemptRow({
   const knownReason = /^(Technical|Command|Strength|Equipment|Unknown):\s*/;
   const [note, setNote] = useState((entry?.note ?? "").replace(knownReason, ""));
   const [reason, setReason] = useState((entry?.note ?? "").match(knownReason)?.[1] ?? "");
+  useEffect(() => { if (chosen != null && !entry) setKg(String(chosen)); }, [chosen, entry]);
   useEffect(() => {
     setKg(entry?.kg == null ? "" : String(entry.kg));
     setRpe(entry?.rpe == null ? "" : String(entry.rpe));
@@ -889,7 +901,7 @@ function AttemptRow({
           className={cn(
             "h-11 w-12",
             entry?.result === "good" &&
-              "border-success bg-success text-white hover:bg-success/90 hover:text-white dark:bg-success dark:hover:bg-success/90",
+              "border-success bg-success/15 text-success hover:bg-success/20",
           )}
           disabled={!valid}
           onClick={() => save("good")}

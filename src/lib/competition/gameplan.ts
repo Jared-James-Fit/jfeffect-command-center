@@ -48,6 +48,9 @@ export type AttemptLine = {
   openerHigher?: number | null;
   secondRange?: [number | null, number | null] | null;
   thirdRange?: [number | null, number | null] | null;
+  /** Explicit choices; source Plan weights and range endpoints remain untouched. */
+  selectedWeights?: Partial<Record<"opener" | "second" | "third", number>>;
+  dismissedSuggestions?: string[];
   status: PlanStatus;
   source: PlanSource;
   note?: string | null;
@@ -117,6 +120,12 @@ export function readGameplan(raw: unknown): GameplanDoc {
         status: st(a.status),
         source: src(a.source),
         note: typeof a.note === "string" ? a.note.slice(0, 300) : null,
+        selectedWeights: Object.fromEntries((["opener", "second", "third"] as const).flatMap(key => {
+          const value = num(a.selectedWeights?.[key], 0.5);
+          const options = key === "opener" ? [a.openerAlternative, a.opener, a.openerHigher] : [a[`${key}Range`]?.[0], a[key], a[`${key}Range`]?.[1]];
+          return value != null && options.includes(value) ? [[key, value]] : [];
+        })),
+        dismissedSuggestions: Array.isArray(a.dismissedSuggestions) ? a.dismissedSuggestions.filter((x: unknown): x is string => typeof x === "string").slice(0, 9) : [],
       };
     }
     const w = r.warmups?.[l];
@@ -392,7 +401,7 @@ export function checkGameplan(g: GameplanDoc, rules: FederationRules): PlanProbl
     const a = g.attempts[lift];
     const word = lift[0].toUpperCase() + lift.slice(1);
     if (a) {
-      const xs = [a.opener, a.second, a.third];
+      const xs = [a.selectedWeights?.opener ?? a.opener, a.selectedWeights?.second ?? a.second, a.selectedWeights?.third ?? a.third];
       xs.forEach((x, i) => {
         if (x != null && (x <= 0 || !onStep(x, step)))
           out.push({ area: "attempts", lift, text: `${word} ${["opener", "second", "third"][i]} ${x} kg isn't a multiple of ${step} kg`, severity: "error" });
@@ -426,7 +435,7 @@ const PATHS = ["conservative", "preferred", "aggressive"] as const;
 type Path = (typeof PATHS)[number];
 
 export function attemptOptions(line: AttemptLine | undefined, step: number): AttemptOptions[] {
-  const weights = [line?.opener, line?.second, line?.third];
+  const weights = [line?.selectedWeights?.opener ?? line?.opener, line?.selectedWeights?.second ?? line?.second, line?.selectedWeights?.third ?? line?.third];
   const lower = [line?.openerAlternative, line?.secondRange?.[0], line?.thirdRange?.[0]];
   const upper = [line?.openerHigher, line?.secondRange?.[1], line?.thirdRange?.[1]];
   const rows: AttemptOptions[] = [];
@@ -498,6 +507,12 @@ export function diffGameplans(a: GameplanDoc, b: GameplanDoc): PlanChange[] {
   }
   for (const lift of LIFTS) {
     const word = lift[0].toUpperCase() + lift.slice(1);
+    for (const key of ["opener", "second", "third"] as const) {
+      const before = a.attempts[lift]?.selectedWeights?.[key] ?? a.attempts[lift]?.[key] ?? null;
+      const after = b.attempts[lift]?.selectedWeights?.[key] ?? b.attempts[lift]?.[key] ?? null;
+      if (before !== after && b.attempts[lift]?.selectedWeights?.[key] != null)
+        out.push({ area: "attempts", lift, text: `${word} ${key} choice: ${kg(before)} → ${kg(after)} kg` });
+    }
     const pa = a.attempts[lift];
     const pb = b.attempts[lift];
     const fa = [pa?.opener, pa?.second, pa?.third].map(kg).join(" / ");
@@ -535,7 +550,7 @@ export function planAttemptsTrio(g: GameplanDoc): Partial<Record<Lift, Array<num
   const out: Partial<Record<Lift, Array<number | null>>> = {};
   for (const l of LIFTS) {
     const a = g.attempts[l];
-    if (a) out[l] = [a.opener, a.second, a.third];
+    if (a) out[l] = [a.selectedWeights?.opener ?? a.opener, a.selectedWeights?.second ?? a.second, a.selectedWeights?.third ?? a.third];
   }
   return out;
 }
@@ -639,9 +654,11 @@ export function nextGameplanAttempt(
     return { kg: last.kg, why, options: [last.kg] };
   }
   const floor = last?.kg != null ? last.kg + step : step;
-  const wanted = [line?.opener, line?.second, line?.third][index];
+  const attemptKey = (["opener", "second", "third"] as const)[index];
+  const wanted = attemptKey ? line?.selectedWeights?.[attemptKey] ?? line?.[attemptKey] : null;
+  const original = attemptKey ? line?.[attemptKey] : null;
   const alternatives = index === 0 ? [line?.openerAlternative, line?.openerHigher] : index === 1 ? line?.secondRange ?? [] : line?.thirdRange ?? [];
-  const options = [...new Set([wanted, ...alternatives]
+  const options = [...new Set([wanted, original, ...alternatives]
     .filter((kg): kg is number => kg != null && kg >= floor - EPS && onStep(kg, step)))].sort((a, b) => a - b);
   const difficult = rpe != null && (rpe > 8.5 || referenceRpe != null && rpe >= referenceRpe + 1)
     || /^(Technical|Command):/.test(last?.note ?? "");

@@ -1,4 +1,4 @@
-import { worksheetOptions, WORKSHEET_ATTEMPTS } from "@/lib/competition/worksheet";
+import { AttemptMatrix } from "./attempt-matrix";
 import { entryTime, type Timeline } from "@/lib/competition/event-timeline";
 /**
  * The gameplan as everyone reads it (coach, athlete, the meet-day screen):
@@ -8,7 +8,8 @@ import { entryTime, type Timeline } from "@/lib/competition/event-timeline";
  * lb beside it, in the same order on every screen and in the PDF.
  */
 import { cn } from "@/lib/utils";
-import { attemptCondition, attemptOptions, LIFTS, projectionDetails, rackText, SOURCE_WORD, type GameplanDoc, type PlanStatus } from "@/lib/competition/gameplan";
+import { LIFTS, projectionDetails, rackText, SOURCE_WORD } from "@/lib/competition/gameplan";
+import type { GameplanDoc, PlanStatus } from "@/lib/competition/gameplan";
 import { toLb } from "@/lib/competition/rules";
 import type { Lift } from "@/lib/competition/types";
 import { StatusWord } from "./prep-ui";
@@ -52,56 +53,32 @@ export function GameplanView({ plan, compact = false, incrementKg = 2.5, feedbac
           <h3 className="font-semibold">Attempt strategy</h3>
           <span className="text-xs text-muted-foreground">All weights in kg</span>
         </div>
-        <table className="w-full text-sm tabular-nums">
-          <thead className="bg-muted text-xs text-muted-foreground">
-            <tr>
-              <th scope="col" className="p-1.5 text-left font-medium">Lift</th>
-              <th scope="col" className="p-1.5 text-left font-medium">Attempt</th>
-              <th scope="col" className="p-1.5 text-right font-medium"><abbr title="Conservative" className="no-underline sm:hidden">Cons.</abbr><span className="hidden sm:inline">Conservative</span></th>
-              <th scope="col" className="p-1.5 text-right font-medium">Preferred</th>
-              <th scope="col" className="p-1.5 text-right font-medium"><abbr title="Aggressive" className="no-underline sm:hidden">Aggr.</abbr><span className="hidden sm:inline">Aggressive</span></th>
-            </tr>
-          </thead>
-          {LIFTS.map((lift) => {
-            const a = plan.attempts[lift];
-            const rows = attemptOptions(a, incrementKg);
-            return (
-              <tbody key={lift} className="border-t border-border">
-                {rows.map((row, index) => (
-                  <tr key={index} className="even:bg-muted/30" data-attempt-row={index === 0 ? lift : undefined}>
-                    {index === 0 ? (
-                      <th scope="rowgroup" rowSpan={3} className="p-1.5 text-left align-top">
-                        {WORD[lift]}
-                        <span className="block max-w-32 text-xs font-normal text-muted-foreground" title={a?.note ?? undefined}>
-                          {a?.source === "athlete" ? "Athlete-reported" : a?.status === "unconfirmed" || !a ? "Needs input" : SOURCE_WORD[a.source]}
-                        </span>
-                        {compact && lift !== "deadlift" ? <span className="block text-[11px] font-normal text-muted-foreground">{rackFor(lift)}</span> : null}
-                        {opportunities.filter(item => item.lift === lift && item.required != null).map(item =>
-                          <span key={item.id ?? item.title} className="block text-xs font-normal">
-                            {item.title} · {item.required} kg{item.standardAttemptKg ? ` (${item.standardAttemptKg} kg standard)` : ""}
-                          </span>)}
-                      </th>
-                    ) : null}
-                    <td className="p-1.5"> {["Opener", "Second", "Third"][index]}
-                      {feedback.filter(item => item.key === `${lift}.${ATTEMPTS[index]}`).map(item => <InlineAthleteFeedback key={item.key} item={item} />)}
-                    </td>
-                    {(["conservative", "preferred", "aggressive"] as const).map(path => {
-                      const key = WORKSHEET_ATTEMPTS[index];
-                      const kg = key ? worksheetOptions(a, key)[path === "conservative" ? 0 : path === "preferred" ? 1 : 2] ?? null : null;
-                      const condition = attemptCondition(rows, index, kg, incrementKg);
-                      return (
-                        <td key={path} className={cn("p-1.5 text-right align-top", path === "preferred" && "bg-muted/60 font-semibold", path === "preferred" && index === 0 && "text-primary")}>
-                          {kg ?? <span className="text-muted-foreground" aria-label="No supported option">–</span>}
-                          {condition ? <span className="block text-[10px] font-normal text-muted-foreground">≤ {kg == null ? "" : kg - incrementKg} prior</span> : null}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            );
-          })}
-        </table>
+        {LIFTS.map(lift => <section key={lift} className="border-b border-border pb-3" data-attempt-row={lift}>
+          <div className="mb-2 flex items-baseline justify-between gap-2"><h4 className="text-base font-semibold">{WORD[lift]}</h4>
+            <span className="text-xs text-muted-foreground">{plan.attempts[lift]?.status === "confirmed" ? SOURCE_WORD[plan.attempts[lift]?.source ?? "coach"] : "Provisional"}</span>
+          </div>
+          <div className="grid gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+            <div className="min-w-0">
+              <AttemptMatrix line={plan.attempts[lift]} lift={lift} step={incrementKg} />
+              {plan.warmups[lift]?.rows.length ? <table className="mt-2 w-full text-sm tabular-nums" data-warmup-lift={lift}>
+                <thead><tr className="text-xs text-muted-foreground"><th className="text-left font-normal">Warm-up kg</th><th className="text-right font-normal">Reps</th><th className="text-right font-normal">Timing</th></tr></thead>
+                <tbody>{plan.warmups[lift]?.rows.map((r, i) => {
+                  const at = warmupTiming.get(`${lift}_wu_${i + 1}`);
+                  return <tr key={i} className="border-t border-border"><td className="py-1.5"><Weight kg={r.kg} />{r.note ? <span className="block text-xs text-muted-foreground">{r.note}</span> : null}
+                    {feedback.filter(item => item.key === `${lift}.warmup.${i}`).map(item => <InlineAthleteFeedback key={item.key} item={item} />)}</td>
+                    <td className="text-right">×{r.reps}</td><td className="text-right text-xs text-muted-foreground">{at?.at != null ? entryTime(at) : r.minutesBefore != null ? `${r.minutesBefore} min out` : "—"}</td></tr>;
+                })}</tbody>
+              </table> : null}
+            </div>
+            <div className="space-y-1 text-sm">
+              {plan.attempts[lift]?.note ? <p>{plan.attempts[lift]?.note}</p> : null}
+              {plan.cues[lift]?.map((cue, i) => <p key={i} className="text-muted-foreground">{cue}</p>)}
+              {lift !== "deadlift" ? <p className="text-xs text-muted-foreground">{rackFor(lift)}</p> : null}
+              {feedback.filter(item => item.key.startsWith(`${lift}.`) && !item.key.includes(".warmup.")).map(item => <InlineAthleteFeedback key={item.key} item={item} />)}
+              {opportunities.filter(item => item.lift === lift && item.required != null).map(item => <p key={item.id ?? item.title} className="text-xs">{item.title} · {item.required} kg</p>)}
+            </div>
+          </div>
+        </section>)}
         <dl className="flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums">
           {([["Opening total", totals.opening, false], ["Conservative", totals.conservative.kg, totals.conservative.usesPreferred],
             ["Preferred", totals.preferred.kg, false], ["Aggressive", totals.aggressive.kg, totals.aggressive.usesPreferred]] as const)
@@ -114,51 +91,6 @@ export function GameplanView({ plan, compact = false, incrementKg = 2.5, feedbac
           {totals.conservative.usesPreferred || totals.aggressive.usesPreferred ? " *Totals use preferred weights where that path has no alternative." : ""}
         </p>
       </section>
-
-      {lifts.some((l) => plan.warmups[l]?.rows.length) ? (
-        <section className="grid gap-3 sm:grid-cols-3" data-gameplan-warmups>
-          {LIFTS.map((l) => {
-            const w = plan.warmups[l];
-            if (!w?.rows.length) return null;
-            return (
-              <div key={l} className="border-t border-border py-3" data-warmup-lift={l}>
-                <div className="flex items-baseline justify-between gap-2">
-                  <h3 className="text-[15px] font-semibold">{WORD[l]} warm-ups</h3>
-                  <StatusWord status={asTiming(w.status)} />
-                </div>
-                {compact && l !== "deadlift" ? <p className="text-xs text-muted-foreground">{rackFor(l)}</p> : null}
-                <table className="mt-1 w-full text-[15px] tabular-nums">
-                  <tbody>
-                    {w.rows.map((r, i) => (
-                      <tr key={i} className="border-t border-border first:border-0">
-                        <td className="py-1.5"><Weight kg={r.kg} />
-                          {r.note ? <span className="block text-xs text-muted-foreground">{r.note}</span> : null}
-                          {feedback.filter(item => item.key === `${l}.warmup.${i}`).map(item => <InlineAthleteFeedback key={item.key} item={item} />)}
-                        </td>
-                        <td className="py-1.5 text-right font-semibold">×{r.reps}</td>
-                        {!compact || timeline ? (
-                          <td className="w-24 py-1.5 text-right text-[12px] text-muted-foreground">
-                            {warmupTiming.get(`${l}_wu_${i + 1}`)?.at != null
-                              ? entryTime(warmupTiming.get(`${l}_wu_${i + 1}`)!)
-                              : r.minutesBefore != null ? `${r.minutesBefore} min out` : ""}
-                          </td>
-                        ) : null}
-                      </tr>
-                    ))}
-                    {plan.attempts[l]?.opener != null ? (
-                      <tr className="border-t border-border">
-                        <td className="py-1.5 text-[13px] text-muted-foreground">Opener</td>
-                        <td className="py-1.5 text-right"><span className="font-semibold text-primary">{plan.attempts[l]!.opener} kg</span></td>
-                        {!compact || timeline ? <td /> : null}
-                      </tr>
-                    ) : null}
-                  </tbody>
-                </table>
-              </div>
-            );
-          })}
-        </section>
-      ) : null}
 
       <section className="border-t border-border py-3" data-gameplan-equipment>
         <div className="flex items-baseline justify-between gap-2">
@@ -179,19 +111,9 @@ export function GameplanView({ plan, compact = false, incrementKg = 2.5, feedbac
         </dl>
       </section>
 
-      {(["squat", "bench", "deadlift"] as const).some((l) => plan.cues?.[l]?.length) || plan.instructions?.length ? (
+      {plan.instructions?.length ? (
         <section className="border-t border-border py-3" data-gameplan-cues>
           <h3 className="text-[15px] font-semibold">Technical cues and instructions</h3>
-          <dl className="mt-1 grid grid-cols-[5.5rem_1fr] gap-y-1 text-[14.5px]">
-            {(["squat", "bench", "deadlift"] as const)
-              .filter((l) => plan.cues?.[l]?.length)
-              .map((l) => (
-                <div key={l} className="contents">
-                  <dt className="capitalize text-muted-foreground">{l}</dt>
-                  <dd>{plan.cues![l]!.join(" · ")}</dd>
-                </div>
-              ))}
-          </dl>
           {plan.instructions?.length ? (
             <ul className="mt-2 space-y-1 text-[14px]">
               {plan.instructions.map((t, i) => (

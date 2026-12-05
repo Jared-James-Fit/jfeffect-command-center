@@ -4,11 +4,11 @@ import { interRegular, interSemibold } from "@/assets/fonts/inter-gameplan";
 import { PDF_COLOR, type RGB } from "@/lib/pdf/kit";
 import { pdfDate, pdfText } from "@/lib/pdf/text";
 import { clock, type Timeline, type TimelineEntry } from "./event-timeline";
-import { athleteGameplan, attemptCondition, attemptOptions, LIFTS, projectionDetails, rackText, type GameplanDoc } from "./gameplan";
+import { athleteGameplan, LIFTS, SOURCE_WORD, rackText, type GameplanDoc } from "./gameplan";
 import { displayWeightClass, toLb } from "./rules";
 import { addDays, athleteBriefingChecklist, type PrepItem } from "./prep-checklist";
 import { priorityLabel } from "./record-opportunities";
-import { worksheetOptions, WORKSHEET_ATTEMPTS } from "./worksheet";
+import { selectedWorksheetColumn, worksheetOptions, WORKSHEET_ATTEMPTS } from "./worksheet";
 
 const MARGIN = 30;
 const WORD = { squat: "Squat", bench: "Bench press", deadlift: "Deadlift" } as const;
@@ -48,7 +48,7 @@ export type GameplanPdfInput = {
   goal?: string | null;
 };
 
-type Cell = { text: string; bold?: boolean; ink?: RGB; fill?: RGB; check?: { name: string; checked: boolean }; record?: string };
+type Cell = { text: string; bold?: boolean; size?: number; selected?: boolean; ink?: RGB; fill?: RGB; check?: { name: string; checked: boolean }; record?: string };
 type Column = { title: string; width: number; align?: "left" | "right" | "center" };
 
 function timing(entry: TimelineEntry | undefined, meetDate: string) {
@@ -136,12 +136,12 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
     const span = columns.reduce((total, column) => total + column.width, 0);
     const normalize = (row: (string | Cell)[]) => row.map((cell, i) => {
       const value = typeof cell === "string" ? { text: cell } : cell;
-      font(size, value.bold);
+      font(value.size ?? size, value.bold);
       const lines: string[] = doc.splitTextToSize(pdfText(value.text), columns[i].width - 12);
       return { ...value, lines };
     });
     const measure = (row: ReturnType<typeof normalize>) =>
-      Math.max(1, ...row.map((cell) => cell.lines.length)) * leading + 4;
+      Math.max(leading, ...row.map((cell) => cell.lines.length * (cell.size ?? size) * 1.17)) + 6;
     const blocks = groups.map((rows) => {
       const cells = rows.map(normalize);
       return { cells, height: cells.reduce((sum, row) => sum + measure(row), 0) };
@@ -186,6 +186,13 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
             doc.setFillColor(...fill);
             doc.rect(x, y, col.width, h, "F");
           }
+          if (cell.selected) {
+            doc.setDrawColor(...color.ink);
+            doc.setLineWidth(1);
+            doc.rect(x + 1, y + 1, col.width - 2, h - 2);
+            doc.line(x + 4, y + 5, x + 6, y + 7);
+            doc.line(x + 6, y + 7, x + 9, y + 3);
+          }
           if (cell.check) checkbox(cell.check.name, cell.check.checked, x + (col.width - 9) / 2, y + (h - 9) / 2);
           if (cell.record) {
             doc.setDrawColor(...color.muted);
@@ -194,8 +201,8 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
             fields.push({ page: doc.getCurrentPageInfo().pageNumber - 1, name: cell.record, x: x + 6,
               y: height - y - h + 2, width: col.width - 12, height: h - 3, singleLine: true });
           }
-          font(size, cell.bold, cell.ink);
-          doc.text(cell.lines, col.align === "right" ? x + col.width - 6 : col.align === "center" ? x + col.width / 2 : x + 6, y + size + 1, { align: col.align ?? "left", lineHeightFactor: 1.17 });
+          font(cell.size ?? size, cell.bold, cell.ink);
+          doc.text(cell.lines, col.align === "right" ? x + col.width - 6 : col.align === "center" ? x + col.width / 2 : x + 6, y + (cell.size ?? size) + 2, { align: col.align ?? "left", lineHeightFactor: 1.17 });
           x += col.width;
         }
         y += h;
@@ -229,7 +236,7 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
   line([input.location, input.zone, displayWeightClass(input.weightClass), input.category, input.session, input.flight && !/\bflight\b/i.test(input.session ?? "") ? `Flight ${input.flight}` : null].filter(Boolean).join(" · "), 10);
   line([[byKey.get("weigh_in"), "Weigh-in"], [session, "Lifting"]].map(([entry, label]) => {
     const event = entry as TimelineEntry | undefined;
-    return `${label} ${timing(event, date)}${event && event.status !== "confirmed" && event.at != null ? " (est.)" : ""}`;
+    return `${label} ${timing(event, date)}`;
   }).join("   |   "), 10);
   if (input.registration) line(`Registration · ${input.registration === "registered" ? "Confirmed" : input.registration === "not_registered" ? "Action required" : "To confirm"}`, 10);
   if (input.outdatedBy) line(`Version ${input.outdatedBy} is the current approved plan`, 9, true);
@@ -240,22 +247,24 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
   for (const lift of LIFTS) {
     const start = y;
     const attemptRows: (string | Cell)[][] = WORKSHEET_ATTEMPTS.map((key, index) => [
-      ATTEMPT[index], ...worksheetOptions(plan.attempts[lift], key).map((kg, col) => ({ text: weight(kg), bold: col === 1 })), "", "", { text: "", record: `actual_${lift}_${index + 1}` },
+      ATTEMPT[index], ...worksheetOptions(plan.attempts[lift], key).map((kg, col) => ({ text: weight(kg), bold: true, size: 16,
+        fill: [color.goodSoft, color.surfaceStrong, color.warnSoft][col], selected: kg != null && col === selectedWorksheetColumn(plan.attempts[lift], key) })), "", { text: "", record: `result_${lift}_${index + 1}` }, { text: "", record: `actual_${lift}_${index + 1}` },
     ]);
     const warmups = plan.warmups[lift]?.rows ?? [];
     attemptRows.push(...warmups.map((row, index) => [
       `Warm-up ${index + 1}`, "", weight(row.kg), "", String(row.reps), row.minutesBefore == null ? "To confirm" : `${row.minutesBefore} min`, boxed(`warmup_${lift}_${index + 1}`),
     ]));
     table(WORD[lift], [
-      { title: "Set", width: leftWidth * 0.23 },
-      ...["Low kg", "Pick kg", "High kg"].map(title => ({ title, width: leftWidth * 0.14, align: "right" as const })),
-      { title: "Reps", width: leftWidth * 0.08, align: "right" },
-      { title: "Min out", width: leftWidth * 0.15, align: "right" },
+      { title: "Set", width: leftWidth * 0.17 },
+      ...["Lower", "Plan", "Higher"].map(title => ({ title, width: leftWidth * 0.17, align: "center" as const })),
+      { title: "Reps", width: leftWidth * 0.06, align: "right" },
+      { title: "Min / result", width: leftWidth * 0.14, align: "right" },
       { title: "Actual", width: leftWidth * 0.12 },
     ], [attemptRows], 9, true);
     const leftEnd = y;
     y = start;
-    const notes = [plan.attempts[lift]?.note, ...(plan.cues[lift] ?? []),
+    const attemptLine = plan.attempts[lift];
+    const notes = [attemptLine ? `${attemptLine.status === "confirmed" ? "Confirmed" : "Provisional"} · ${SOURCE_WORD[attemptLine.source]}` : "Attempts to confirm", attemptLine?.note, ...(plan.cues[lift] ?? []),
       ...warmups.flatMap(row => row.note ? [`${row.kg} kg: ${row.note}`] : []),
       ...(lift !== "deadlift" ? [rackText(plan.equipment.racks[lift]) || "Rack to confirm"] : [])].filter((text): text is string => !!text);
     table("Lift notes / racks", [{ title: "", width: noteWidth }], notes.length ? [notes.map(text => [text])] : [[["To confirm"]]], 9, true, MARGIN + leftWidth + 10);
@@ -264,6 +273,7 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
   const targets = [input.qualificationKg != null ? `Qualifying total: ${input.qualificationKg} kg` : null,
     input.goal, ...(plan.priorities ?? []).map(priorityLabel), input.recordReference].filter(Boolean).join(" · ");
   if (targets) line(`Targets: ${targets}`, 9, true);
+  line(`After a make, increase by at least ${step} kg. After a miss, repeat. Outline = chosen weight. Blank = no supported option.`, 8);
   if (plan.instructions.length) line(plan.instructions.join(" · "), 9);
   if (input.status !== "shared" && plan.coachNotes?.length) line(`Coach: ${plan.coachNotes.join(" · ")}`, 9);
 

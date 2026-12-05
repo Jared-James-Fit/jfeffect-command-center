@@ -8,6 +8,8 @@
  */
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { LiftWorksheet } from "./lift-worksheet";
+import { AttemptMatrix } from "./attempt-matrix";
+import { setWorksheetOption } from "@/lib/competition/worksheet";
 import { Minus, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { CompetitionPriorities } from "./competition-priorities";
@@ -159,63 +161,18 @@ export function GameplanEditor({
 
   return (
     <div className="space-y-4" data-gameplan-editor={who}>
-      {inline && coach ? <LiftWorksheet plan={p} setPlan={setP} /> : (
-        <section className="rounded-2xl border border-border bg-card p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-[15px] font-semibold">{coach ? "Attempts" : "Suggest attempt changes"}</h3>
-            <span className="text-xs text-muted-foreground">All weights in kg</span>
-          </div>
-          <div className="mt-2 grid grid-cols-[4.5rem_1fr_1fr_1fr] items-center gap-2 text-[13px]">
-            <span />
-            <span className="text-muted-foreground">Opener</span>
-            <span className="text-muted-foreground">Second</span>
-            <span className="text-muted-foreground">Third</span>
-            {LIFTS.map((l) => (
-              <AttemptRow key={l} lift={l} p={p} onChange={setAttempt} rules={rules} unit="kg" />
-            ))}
-          </div>
-          {coach ? <details className="mt-3 border-t border-border pt-2">
-            <summary className="cursor-pointer text-sm font-medium">Attempt alternatives</summary>
-            {LIFTS.map(lift => {
-              const line = p.attempts[lift];
-              const choices = [
-                ["Lower opener", line?.openerAlternative ?? null],
-                ["Higher opener", line?.openerHigher ?? null],
-                ["Conservative second", line?.secondRange?.[0] ?? null],
-                ["Aggressive second", line?.secondRange?.[1] ?? null],
-                ["Conservative third", line?.thirdRange?.[0] ?? null],
-                ["Aggressive third", line?.thirdRange?.[1] ?? null],
-              ] as const;
-              return (
-                <fieldset key={lift} className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-6">
-                  <legend className="text-sm font-medium">{WORD[lift]}</legend>
-                  {choices.map(([label, weight], index) => (
-                    <label key={label} className="text-xs text-muted-foreground">
-                      {label}
-                      <Input type="number" min={rules.incrementKg} step={rules.incrementKg} value={weight ?? ""} onChange={event => {
-                        const value = event.currentTarget.valueAsNumber;
-                        const kg = Number.isFinite(value) && value > 0 ? value : null;
-                        setP(old => {
-                          const a = old.attempts[lift] ?? { opener: null, second: null, third: null, status: "unconfirmed", source: "coach" };
-                          const second: [number | null, number | null] = [...(a.secondRange ?? [null, null])];
-                          const third: [number | null, number | null] = [...(a.thirdRange ?? [null, null])];
-                          if (index === 2 || index === 3) second[index - 2] = kg;
-                          if (index === 4 || index === 5) third[index - 4] = kg;
-                          return { ...old, attempts: { ...old.attempts, [lift]: { ...a, source: "coach", openerAlternative: index === 0 ? kg : a.openerAlternative, openerHigher: index === 1 ? kg : a.openerHigher, secondRange: second, thirdRange: third } } };
-                        });
-                      }} />
-                    </label>
-                  ))}
-                </fieldset>
-              );
-            })}
-          </details> : null}
-          <p className="mt-1 text-[12px] text-muted-foreground">On {rules.incrementKg} kg steps, each at least one step over the last.</p>
+      {coach ? <LiftWorksheet plan={p} setPlan={setP} incrementKg={rules.incrementKg} /> : (
+        <section className="space-y-3">
+          <h3 className="text-[15px] font-semibold">Suggest attempt changes</h3>
+          {LIFTS.map(lift => <div key={lift}><h4 className="mb-2 font-semibold">{WORD[lift]}</h4>
+            <AttemptMatrix line={p.attempts[lift]} lift={lift} step={rules.incrementKg}
+              onEdit={(key, column, kg) => setP(old => setWorksheetOption(old, lift, key, column, kg))} />
+          </div>)}
         </section>
       )}
 
       {!inline && coach && <section className="rounded-2xl border border-border bg-card p-4 space-y-2"><h3 className="text-[15px] font-semibold">Coaching cues</h3><p className="text-xs text-muted-foreground">Write up to 12 short cues per lift in setup order. Use the athlete’s own preferences and specify when to stay quiet.</p>{onDraftCues&&<Button type="button" size="sm" variant="outline" disabled={drafting} onClick={()=>void organizeCues()}>{drafting?"Organizing…":"Organize with Cleo"}</Button>}{cueError&&<p role="alert" className="text-sm text-destructive">{cueError}</p>}{LIFTS.map(l=><label key={l} className="block space-y-1 text-sm">{WORD[l]}<Textarea rows={3} value={cueText[l]} disabled={drafting} onChange={e=>{const value=e.target.value;setCueText(x=>({...x,[l]:value}));setP(x=>({...x,cues:{...x.cues,[l]:value.split("\n").map(s=>s.trim()).filter(Boolean).slice(0,12)}}));}} placeholder="Approach: …&#10;Brace: …"/></label>)}</section>}
-      {!inline && <><div className="flex items-center gap-1 text-sm" aria-label="Warm-up input unit">
+      {!coach && <><div className="flex items-center gap-1 text-sm" aria-label="Warm-up input unit">
         <span className="mr-2 text-muted-foreground">Warm-up unit</span>
         {(["kg", "lb"] as const).map(unit => <Button key={unit} type="button" size="sm" variant={unit === weightUnit ? "default" : "outline"} aria-pressed={unit === weightUnit} onClick={() => setWeightUnit(unit)}>{unit}</Button>)}
       </div>

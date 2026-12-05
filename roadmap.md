@@ -1,5 +1,12 @@
 # Roadmap
 
+## Competition gameplan visual refinement
+- [x] Refine the shared attempt matrix, source-safe provisional options and explicit conditional selection.
+- [x] Match coach editing, athlete views, meet-day choices and fillable PDFs without changing saved athlete numbers.
+- [x] Run 71 focused tests, inspect two-page PDF samples and responsive component interactions; build OK and security precheck stopped nothing.
+- [ ] Authenticated autosave/share/live execution verification: requester's signed-in preview remains at Checking your account; no guard bypass or athlete writes.
+- [ ] Commit and request publication through the supported tool; report its result without claiming deployment completed.
+
 ## Partial production release — Dec 3 2026
 - [x] Inspect missing Calls & Meetings runtime dependencies and deploy migration behavior; PR #1468, billing and migration files unchanged.
 - [x] Add reversible guards only for deferred extensions; preserve legacy meeting preparation, presentation, confirmations and calendar bookings.
