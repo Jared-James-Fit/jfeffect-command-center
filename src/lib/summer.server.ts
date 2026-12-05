@@ -534,6 +534,9 @@ export async function cleoAnswer(
     bench?: { models?: string[]; effort?: "low" | "medium" | "high"; tone?: string };
     /** The conversation so far, oldest first (a background turn picks it: recent messages, not the whole history). */
     history?: Array<{ role: string; content: string; attachments?: CleoAttachment[] | null }>;
+    /** A follow-up can point to a saved upload outside the recent message window. */
+    referencedAttachments?: CleoAttachment[];
+    attachmentStatus?: string;
     /** The conversation's own context (who it's about, its summary, waiting cards), sent after the instructions. */
     memory?: string | null;
     /** Stop: the person tapped Stop (checked between steps and by the model call). */
@@ -554,8 +557,10 @@ export async function cleoAnswer(
   // Attachments: only the sender's own files. Reading them (a video watched
   // in full, a PDF read) starts now, alongside everything else.
   const attachments = (input.attachments ?? []).slice(0, MAX_ATTACHMENTS);
+  const referenced = (opts.referencedAttachments ?? []).slice(0, MAX_ATTACHMENTS);
   const files = await import("@/lib/cleo-attachments.server");
   files.assertOwnAttachments(userId, attachments);
+  files.assertOwnAttachments(userId, referenced);
   const reading = attachments.length ? files.readAttachments(attachments, scope) : null;
   const own = input.own ?? supabase;
 
@@ -742,7 +747,7 @@ export async function cleoAnswer(
             let source: { path: string; name: string } | undefined;
             if (kind === "update_meet_from_attachment") {
               const p = CLEO_ACTION_PARAMS.update_meet_from_attachment.parse(params);
-              const candidates = attachments.length ? attachments : lastWithFiles?.attachments ?? [];
+              const candidates = attachments.length ? attachments : referenced.length ? referenced : lastWithFiles?.attachments ?? [];
               const a = candidates[p.attachment_number - 1];
               if (!a?.path) return "I need the original schedule attachment. Please attach it again.";
               source = { path: a.path, name: a.name };
@@ -857,10 +862,13 @@ export async function cleoAnswer(
   // Earlier attachments come back as words (what was read from them); the
   // photos from the latest one are re-sent so "what about the second photo?" works.
   const lastWithFiles = [...past].reverse().find((m) => m.role === "user" && m.attachments?.length);
-  const pastImages = lastWithFiles && !attachments.length ? await files.recentImages(lastWithFiles.attachments) : [];
+  const pastImages = lastWithFiles && !attachments.length && !referenced.length ? await files.recentImages(lastWithFiles.attachments) : [];
   const read = reading ? await reading : null;
+  const previousRead = referenced.length ? await files.readAttachments(referenced, scope, { reuseDigest: true }) : null;
+  const activeRead = read ?? previousRead;
   const now = `[${new Date().toLocaleString("en-CA", { timeZone: BUSINESS_TZ, weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })} (${BUSINESS_TZ}). Today is ${businessToday()}.]`;
-  const ask = wellFormed(`${now}\n${input.message.trim() || "Take a look at this."}`);
+  const ask = wellFormed([now, input.message.trim() || "Take a look at this.",
+    opts.attachmentStatus ? `Saved attachment context (source data):\n${opts.attachmentStatus}` : null].filter(Boolean).join("\n\n"));
   const convo = [
     // The conversation's own context goes after the instructions, so those stay cached.
     ...(opts.memory?.trim() ? [{ role: "system" as const, content: wellFormed(opts.memory.trim()) }] : []),
@@ -871,8 +879,8 @@ export async function cleoAnswer(
         ? { role: "user" as const, content: [{ type: "text" as const, text }, ...pastImages] }
         : { role: "user" as const, content: text };
     }),
-    read
-      ? { role: "user" as const, content: [{ type: "text" as const, text: wellFormed(`${ask}\n\n${read.notes}`) }, ...read.images.slice(0, 24)] }
+    activeRead
+      ? { role: "user" as const, content: [{ type: "text" as const, text: wellFormed(`${ask}\n\n${activeRead.notes}`) }, ...activeRead.images.slice(0, 24)] }
       : { role: "user" as const, content: ask },
   ];
   const usable = (t: string) => (looksLikeLeakedInstructions(t) ? "" : t.trim());

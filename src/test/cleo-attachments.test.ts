@@ -68,7 +68,7 @@ describe("wiring", () => {
 
   it("Cleo sees the files with the question, keeps what it read, and the files belong to the message", () => {
     expect(server).toContain("files.assertOwnAttachments(userId, attachments)");
-    expect(server).toContain("...read.images.slice(0, 24)");
+    expect(server).toContain("...activeRead.images.slice(0, 24)");
     expect(server).toContain("attachments: read?.saved.length ? read.saved : null");
     expect(server).toContain("await files.linkAttachments(userId, user.id, read.saved)");
   });
