@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { localClientIntent, contextualLocalClientIntent } from "@/lib/cleo-local-intent";
-import { conversationFiles } from "@/lib/cleo-turn-context";
+import { asksAttachmentStatus, conversationFiles } from "@/lib/cleo-turn-context";
 const mocks = vi.hoisted(() => ({
   catalog: vi.fn(), access: vi.fn(), readers: vi.fn(), attempt: vi.fn(), nutrition: vi.fn(), training: vi.fn(), purchases: vi.fn(), files: vi.fn(),
 }));
@@ -134,6 +134,9 @@ describe("Cleo internal client mode", () => {
     expect(conversationFiles(check, uploads, "last").map(f => f.attachment)).toEqual([report]);
     expect(conversationFiles({ id: "files", content: "the attachments i sent you" }, uploads).map(f => f.attachment)).toEqual([report, other]);
     expect(conversationFiles({ id: "named", content: "What does schedule.jpg say?" }, uploads).map(f => f.attachment)).toEqual([other]);
+    const status = { id: "status", content: "Has it been processed?" };
+    expect(asksAttachmentStatus(status.content)).toBe(true);
+    expect(conversationFiles(status, uploads, "last").map(f => f.attachment)).toEqual([report]);
     expect(conversationFiles(check, uploads, "unrelated")).toEqual([]);
     mocks.files.mockResolvedValue([{ name: report.name, text: "Squat attempts: 130 / 140 / 150 kg", complete: true }]);
     const reply = await localClientReply({ ...ctx, question: check.content, attachments: [report] });

@@ -44,7 +44,7 @@ import {
 } from "@/lib/cleo-memory";
 import { chatFor, clientName, getChat, MESSAGE_COLS, type ChatMessage } from "@/lib/cleo-chats.server";
 import type { CleoAttachment } from "@/lib/cleo-attachments";
-import { conversationFiles, refersToAttachment, refersToPriorReply, type AttachmentMessage } from "@/lib/cleo-turn-context";
+import { asksAttachmentStatus, conversationFiles, refersToAttachment, refersToPriorReply, type AttachmentMessage } from "@/lib/cleo-turn-context";
 
 type Db = any;
 
@@ -607,7 +607,7 @@ export async function runTurn(messageId: string, token: string): Promise<{ ok: b
     }
   }
   const fileStatus = attachments.length ? filesModule.describeCleoCompetitionFiles(selectedFiles, fileLookupFailed ? null : competitionFiles) : "";
-  const statusOnly = !questionRow.attachments?.length && /\b(?:status|which competition|what (?:competition|meet)|which (?:files?|attachments?) (?:did|are|were)|did you (?:get|receive)|list (?:the |my )?(?:files|attachments))\b/i.test(questionRow.content);
+  const statusOnly = !questionRow.attachments?.length && asksAttachmentStatus(questionRow.content);
 
   // Internal staff queries are independent of permission to send personal
   // data outside JF Effect. If external processing is unavailable, reuse the
