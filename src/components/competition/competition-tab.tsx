@@ -144,7 +144,7 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
   const qc = useQueryClient();
   const [competitionId, setCompetitionId] = useState<string | null>(() => urlParam("competition"));
   const [assessmentId, setAssessmentId] = useState<string | null>(() => urlParam("assessment"));
-  const [entry] = useState(sectionParam);
+  const [entry] = useState(() => ({ ...sectionParam(), formId: urlParam("form") }));
   const [section, setSection] = useState<Section>(entry.section);
   const [handlingNew, setHandlingNew] = useState(false);
   const [certificateMeet, setCertificateMeet] = useState<string | null>(null);
@@ -392,7 +392,8 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
       </nav>
       {historical ? <p className="text-sm text-muted-foreground">Historical competition · Read-only</p> : null}
       {sel.prep && (section === "preparation" || section === "forms")
-        ? <CompetitionForms key={comp.id} prep={sel.prep} mode={section} readOnly={historical} query={formsQuery} /> : null}
+        ? <CompetitionForms key={comp.id} prep={sel.prep} mode={section} readOnly={historical} query={formsQuery}
+          initialFormId={section === "forms" && comp.id === competitionId ? entry.formId : null} /> : null}
 
       {sel.briefError ? (
         <p className="rounded-xl border border-border p-3 text-[13px] text-muted-foreground">

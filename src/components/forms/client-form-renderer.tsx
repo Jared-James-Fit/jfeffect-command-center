@@ -19,6 +19,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useClientImpersonation, usePortalUserId } from "@/lib/client-impersonation";
 import { useAuth } from "@/lib/auth";
 import { povEditing } from "@/lib/pov/pov-store";
+import { endPovFn } from "@/lib/pov/pov-session.functions";
 import { PageHeader } from "@/components/app-shell";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -98,7 +99,8 @@ const todayLocal = () => new Date().toLocaleDateString("en-CA");
 
 export function ClientFormRenderer(props: ClientFormRendererProps) {
   const portalUserId = usePortalUserId();
-  const { client: previewClient } = useClientImpersonation();
+  const { client: previewClient, stop } = useClientImpersonation();
+  const navigate = useNavigate();
   const targetClientId = props.clientId ?? previewClient?.id;
   const resolveScope = props.competitionId === undefined && !!portalUserId;
   const scope = useQuery({
@@ -119,10 +121,32 @@ export function ClientFormRenderer(props: ClientFormRendererProps) {
   if (resolveScope && scope.isPending) return <p className="p-4 text-sm text-muted-foreground">Loading form…</p>;
   if (scope.isError) return <p className="p-4 text-sm">Couldn’t load this form. <button className="underline" onClick={() => void scope.refetch()}>Try again</button></p>;
   const competitionId = props.competitionId === undefined ? scope.data ?? undefined : props.competitionId;
-  if (props.formId === ATTEMPT_CONFIRMATION_FORM) return competitionId
-    ? <AttemptConfirmation competitionId={competitionId} />
-    : <p className="p-4 text-sm">Open Final Attempt Confirmation from your competition or your coach’s message.</p>;
-  return <NativeClientForm {...props} competitionId={competitionId} />;
+  const isMeetReview = props.formId === ATTEMPT_CONFIRMATION_FORM;
+  const openCoachWorkspace = (client: NonNullable<typeof previewClient>, meetId: string) => {
+    if (client.pov) void endPovFn({ data: { sessionId: client.pov.id } }).catch(() => {});
+    stop();
+    props.onClose?.();
+    void navigate({
+      to: "/admin/clients/$id",
+      params: { id: client.id },
+      search: { tab: "competition", competition: meetId, section: isMeetReview ? "gameplan" : "forms",
+        form: isMeetReview ? undefined : props.formId },
+      replace: true,
+    });
+  };
+  return <>
+    {competitionId && previewClient && previewClient.id === targetClientId && (
+      <div className="mx-auto flex max-w-2xl justify-end px-4 pb-2">
+        <Button size="sm" variant="outline" onClick={() => openCoachWorkspace(previewClient, competitionId)}>
+          {isMeetReview ? "Open coach Gameplan" : "Open coach response"}
+        </Button>
+      </div>
+    )}
+    {isMeetReview ? (competitionId
+      ? <AttemptConfirmation competitionId={competitionId} />
+      : <p className="p-4 text-sm">Open Final Attempt Confirmation from your competition or your coach’s message.</p>)
+      : <NativeClientForm {...props} competitionId={competitionId} />}
+  </>;
 }
 
 function NativeClientForm({ formId, competitionId, clientId, embedded = false, onClose }: ClientFormRendererProps) {

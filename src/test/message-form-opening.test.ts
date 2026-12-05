@@ -32,4 +32,16 @@ describe("assigned form opening", () => {
     expect(fn.indexOf("if (previewOnly) return null;")).toBeGreaterThan(0);
     expect(fn.indexOf("if (previewOnly) return null;")).toBeLessThan(fn.indexOf(".insert("));
   });
+  it("lets staff read a competition form in View as and open its authorized coaching workspace", () => {
+    const forms = read("src/lib/competition/workspace-forms.functions.ts");
+    for (const name of ["competitionFormsFn", "competitionFormSnapshotFn"]) {
+      expect(forms).toContain(`export const ${name} = createServerFn({ method: "GET" }).middleware([requireSupabaseAuth])`);
+    }
+    expect(renderer).toContain("previewClient.id === targetClientId");
+    expect(renderer).toContain("endPovFn({ data: { sessionId: client.pov.id } })");
+    expect(renderer).toMatch(/stop\(\);[\s\S]+to: "\/admin\/clients\/\$id"/);
+    expect(renderer).toContain('section: isMeetReview ? "gameplan" : "forms"');
+    expect(read("src/components/competition/competition-forms.tsx")).toContain("row.id === responseFormId && row.submissionId && row.submittedAt");
+    expect(forms).toContain("Only this athlete can submit the review.");
+  });
 });
