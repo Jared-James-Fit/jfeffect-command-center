@@ -401,7 +401,8 @@ async function readClaimed(sb: Db, row: any): Promise<TickResult> {
   const summary: SourceSummary = {
     ...summarize(raws, read.facts.length || aiFacts.length || extractedPdf ? method : "none", notes),
     ...(read.unitUnknown && !row.unit_answer ? { unitUnknown: true } : {}),
-  } as SourceSummary & { unitUnknown?: boolean };
+    ...(row.kind === "pdf" ? { internalPdfChecked: true } : {}),
+  } as SourceSummary & { unitUnknown?: boolean; internalPdfChecked?: boolean };
   if (stored.merged && !stored.added) summary.notes.push("Everything in it was already on file");
   const purposes = [...new Set([...detected, ...(raws.some(f => (f.data as any)?.meetLogistics) ? ["event_logistics" as Purpose] : [])])].slice(0, 9);
 
@@ -566,15 +567,14 @@ async function fileLanded(sb: Db, path: string): Promise<boolean> {
 }
 
 /**
- * Sources waiting for AI permission, checked again every CONSENT_RECHECK_MS (for CONSENT_RECHECK_DAYS
- * after they were added): allowed now, queued to be read; still refused (or unknown), checked again
- * later. A check reads nothing and calls no model; only a source that's queued is touched (`updated_at`).
+ * Requeue when external permission changes, or once for an older PDF that never tried the internal reader.
+ * The queue check reads no file or model. The worker makes the external decision again before processing.
  * With `clientId` (the card opened): that athlete's, whenever they were added and last checked.
  */
 export async function recheckConsent(sb: Db, o: { clientId?: string } = {}): Promise<number> {
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
-  let q = sb.from("athlete_intel_sources").select("id, client_id, competition_id").eq("status", "waiting_consent");
+  let q = sb.from("athlete_intel_sources").select("id, client_id, competition_id, kind, file_path, summary").eq("status", "waiting_consent");
   q = o.clientId
     ? q.eq("client_id", o.clientId)
     : q
@@ -588,14 +588,15 @@ export async function recheckConsent(sb: Db, o: { clientId?: string } = {}): Pro
   const { clientAllowsAi } = await import("@/lib/ai-consent/consent.server");
   let n = 0;
   for (const [clientId, list] of byClient) {
-    const ids = list.map((r) => r.id);
     const { data: client } = await sb.from("clients").select("user_id").eq("id", clientId).maybeSingle();
     // no login: nobody to ask (the worker reads it as allowed too)
     const ok = !!client && (await clientAllowsAi(clientId)).ok;
-    if (!ok) {
-      await sb.from("athlete_intel_sources").update({ retry_at: new Date(now + CONSENT_RECHECK_MS).toISOString() }).in("id", ids).eq("status", "waiting_consent");
-      continue;
-    }
+    const eligible = (r: any) => ok || !!client && r.kind === "pdf" && r.file_path && !r.summary?.internalPdfChecked;
+    const ids = list.filter(eligible).map(r => r.id);
+    const pending = list.filter(r => !eligible(r)).map(r => r.id);
+    if (pending.length) await sb.from("athlete_intel_sources").update({ retry_at: new Date(now + CONSENT_RECHECK_MS).toISOString() })
+      .in("id", pending).eq("status", "waiting_consent");
+    if (!ids.length) continue;
     const { data: queued } = await sb
       .from("athlete_intel_sources")
       .update({ status: "queued", error: null, retry_at: null, attempts: 0, progress: null, updated_at: nowIso })
@@ -603,7 +604,8 @@ export async function recheckConsent(sb: Db, o: { clientId?: string } = {}): Pro
       .eq("status", "waiting_consent")
       .select("id, competition_id");
     for (const q of (queued ?? []) as any[]) {
-      await logIntel(sb, { clientId, competitionId: q.competition_id, sourceId: q.id, actor: "system", action: "source_consent_resumed" });
+      await logIntel(sb, { clientId, competitionId: q.competition_id, sourceId: q.id, actor: "system",
+        action: ok ? "source_consent_resumed" : "source_internal_read_queued" });
       n++;
     }
   }

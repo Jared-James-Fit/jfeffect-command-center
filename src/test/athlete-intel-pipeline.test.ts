@@ -340,6 +340,17 @@ describe("Read again and consent on an old source (F20)", () => {
     expect((await runIntelTick(db as any, "s1")).status).toBe("ready");
   });
 
+  it("queues an older PDF once for internal reading without external consent", async () => {
+    consentOk = false;
+    db.rows("clients")[0].user_id = "mel-login";
+    source("older-pdf", { kind: "pdf", file_path: "client/older/document.pdf", status: "waiting_consent" });
+    source("checked-pdf", { kind: "pdf", file_path: "client/checked/document.pdf", status: "waiting_consent", summary: { internalPdfChecked: true } });
+    expect(await recheckConsent(db as any, { clientId: CLIENT })).toBe(1);
+    expect(src("older-pdf")!.status).toBe("queued");
+    expect(src("checked-pdf")!.status).toBe("waiting_consent");
+    expect(submitted).toEqual([]);
+  });
+
   it("the migration touches a source as it's queued and the due check matches the worker's week", () => {
     const sql = readFileSync(
       "supabase/migrations/20271208090100_athlete_intel_pipeline.sql",
