@@ -171,7 +171,7 @@ function Row({ e, onConfirm }: { e: TimelineEntry; onConfirm?: (key: string, at:
   return (
     <li className="px-4 py-2.5" data-entry={e.key} data-entry-status={e.status}>
       <div className="flex items-baseline gap-3">
-        <span className="w-[7.5rem] shrink-0 text-[14.5px] font-semibold tabular-nums">{entryTime(e)}</span>
+        <span className="w-[7.5rem] shrink-0 text-[14.5px] font-semibold tabular-nums">{e.key === "registration_deadline" ? dayWords(e.date) : entryTime(e)}</span>
         <div className="min-w-0 flex-1">
           <p className="text-[14.5px] leading-snug">
             {e.label}
@@ -196,7 +196,7 @@ function Row({ e, onConfirm }: { e: TimelineEntry; onConfirm?: (key: string, at:
         </div>
         <div className="flex shrink-0 flex-col items-end gap-0.5">
           <StatusWord status={e.status} />
-          {onConfirm && e.kind !== "warmup_set" ? (
+          {onConfirm && e.kind !== "warmup_set" && e.key !== "registration_deadline" ? (
             <button type="button" className="text-[11px] text-muted-foreground underline-offset-2 hover:underline" onClick={() => setEdit((v) => !v)}>
               {e.status === "confirmed" ? "Change" : "Confirm"}
             </button>

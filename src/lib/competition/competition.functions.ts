@@ -239,7 +239,7 @@ export const createCompetitionFn = createServerFn({ method: "POST" })
 export const updateCompetitionFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) =>
-    z.object({ competitionId: uuid, fields: fields.partial() }).parse(d),
+    z.object({ competitionId: uuid, fields: fields.partial(), registrationDeadline: date.nullable().optional() }).parse(d),
   )
   .handler(async ({ data, context }) => {
     const { sb, clientId } = await reachCompetition(context, data.competitionId);
@@ -249,16 +249,19 @@ export const updateCompetitionFn = createServerFn({ method: "POST" })
       .eq("id", data.competitionId)
       .maybeSingle();
     const patch: Record<string, unknown> = { ...data.fields };
+    if (data.registrationDeadline !== undefined) {
+      patch.schedule = { ...((before?.schedule ?? {}) as Record<string, unknown>), registrationDeadline: data.registrationDeadline };
+    }
     if (patch.rules) {
       const { readRules } = await import("./rules");
       patch.rules = readRules(patch.rules, (patch.federation as string) ?? before?.federation);
     }
     const { error } = await sb.from("competitions").update(patch).eq("id", data.competitionId);
     if (error) throw new Error(error.message);
-    const changed = Object.keys(data.fields).filter(
+    const changed = Object.keys(patch).filter(
       (k) =>
         JSON.stringify((before as any)?.[k] ?? null) !==
-        JSON.stringify((data.fields as any)[k] ?? null),
+        JSON.stringify(patch[k] ?? null),
     );
     const { logEvent } = await import("./release.server");
     if (changed.length)

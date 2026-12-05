@@ -1,11 +1,11 @@
-import { athleteGameplan, diffGameplans } from "./gameplan";
+import { athleteGameplan, diffGameplans, type GameplanDoc } from "./gameplan";
 import type { PrepRead } from "./prep.server";
 import { clock, zoneLabel, type Timeline } from "./event-timeline";
 import { LIFT_LABEL, OBJECTIVE_LABEL } from "./types";
 import { LIFTS } from "./gameplan";
 import { athleteBriefingChecklist, type PrepItem } from "./prep-checklist";
 import type { FederationRules } from "./rules";
-import { gameplanExport } from "./gameplan-export";
+import { completeSharedPreparation, gameplanExport } from "./gameplan-export";
 import { priorityLabel, type CompetitionTarget } from "./record-opportunities";
 
 export type BriefingSnapshot = {
@@ -15,16 +15,20 @@ export type BriefingSnapshot = {
     flight: string | null; lifting_start: string | null; weigh_in_at: string | null; timezone: string | null;
     equipment_event: string | null; sport: string | null; rules: FederationRules; platforms: number | null; sessionConfirmed: boolean;
     objective?: keyof typeof OBJECTIVE_LABEL | null;
+    registration?: "registered" | "not_registered" | "unknown";
   };
   tz: string;
   timeline: Timeline;
   checklist: PrepItem[];
   targets?: CompetitionTarget[];
+  preparationPlan?: GameplanDoc;
 };
 
-export function briefingSnapshot(prep: PrepRead): BriefingSnapshot {
+export function briefingSnapshot(prep: PrepRead, version = prep.plans.approved): BriefingSnapshot {
   const { competition } = prep;
-  const timeline = gameplanExport(prep, prep.plans.approved ? { ...prep.plans.approved, briefing_snapshot: null } : null).timeline;
+  const preparationPlan = version ? completeSharedPreparation(version.plan, prep.info) : undefined;
+  const timeline = gameplanExport(prep, version ? { ...version, plan: preparationPlan, briefing_snapshot: null } : null).timeline;
+  const registration = prep.checklist.find(item => item.key === "registered")?.state === "done" ? "registered" : competition.registration;
   return {
     event: {
       id: competition.id, name: competition.name, meet_date: competition.meet_date, meet_end_date: competition.meet_end_date,
@@ -34,12 +38,14 @@ export function briefingSnapshot(prep: PrepRead): BriefingSnapshot {
       equipment_event: competition.equipment_event, sport: competition.sport, rules: competition.rules,
       platforms: competition.platforms,
       objective: competition.objective ?? null,
+      registration,
       sessionConfirmed: !!competition.schedule?.verified?.lifting_start,
     },
     tz: prep.tz,
     timeline,
     checklist: athleteBriefingChecklist(prep.checklist),
     targets: prep.targets.filter(target => target.status !== "check"),
+    preparationPlan,
   };
 }
 
@@ -61,7 +67,8 @@ export async function shareFinalGameplan(sb: any, competitionId: string, version
   const infoChanged = previous?.briefing_snapshot && (
     comparable(previous.briefing_snapshot.event) !== comparable(snapshot.event) ||
     comparable(previous.briefing_snapshot.timeline) !== comparable(snapshot.timeline) ||
-    comparable(previous.briefing_snapshot.targets) !== comparable(snapshot.targets)
+    comparable(previous.briefing_snapshot.targets) !== comparable(snapshot.targets) ||
+    comparable(previous.briefing_snapshot.preparationPlan) !== comparable(snapshot.preparationPlan)
   );
   const strategy = athleteGameplan(approved.plan);
   const times = ["arrive", "weigh_in", "session"].flatMap(key => {
@@ -120,7 +127,7 @@ export function briefingExport(prep: PrepRead, version: { id: string; version: n
     sessionStart: meet.lifting_start, sessionConfirmed: meet.sessionConfirmed, flight: meet.flight, category: meet.division,
     weightClass: meet.weight_class, incrementKg: meet.rules.incrementKg,
     zone: meet.timezone ? zoneLabel(snapshot.tz, new Date(`${meet.meet_date}T12:00:00Z`)) : base.zone,
-    outdatedBy: null, timeline: snapshot.timeline, checklist: snapshot.checklist, plan: athleteGameplan(version.plan),
+    outdatedBy: null, timeline: snapshot.timeline, checklist: snapshot.checklist,
   };
 }
 

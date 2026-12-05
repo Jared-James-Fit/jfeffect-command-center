@@ -105,7 +105,7 @@ export const firstOf = (c: any) =>
 /* The read                                                           */
 
 const COMP_COLS =
-  "id, client_id, prep_id, name, meet_date, meet_end_date, federation, division, weight_class, location, level, objective, status, registration, lifting_start, weigh_in_at, flight, weigh_in_kg, rules, sport, timezone, session_label, equipment_event, flights_in_session, lifters_per_flight, platforms, lot_number, schedule, checklist, athlete_info, athlete_info_at, athlete_info_changes, prep_reminders, internal_test, results, target_total_kg, target_place, athlete_goal_total_kg, qualification_total_kg, records_note";
+  "id, client_id, created_by, prep_id, name, meet_date, meet_end_date, federation, division, weight_class, location, level, objective, status, registration, lifting_start, weigh_in_at, flight, weigh_in_kg, rules, sport, timezone, session_label, equipment_event, flights_in_session, lifters_per_flight, platforms, lot_number, schedule, checklist, athlete_info, athlete_info_at, athlete_info_changes, prep_reminders, internal_test, results, target_total_kg, target_place, athlete_goal_total_kg, qualification_total_kg, records_note";
 // Read the stored versions on databases that have yet to install the optional briefing fields.
 export const PLAN_COLS = "*";
 
@@ -334,6 +334,7 @@ export async function loadPrep(
       tier: client?.service_tier === "self_serve" ? "self_serve" : "coaching",
     },
     info,
+    registeredCoachFirst: handler?.first ?? null,
     steps,
     infoComplete: complete,
     changes,
@@ -790,7 +791,7 @@ export async function insertVersion(
  * cancelled handling, or someone with no login.
  */
 export async function runPrepReminders(sb: Db, now = new Date()) {
-  const out = { competitions: 0, sent: 0, skipped: 0, reviewsSent: 0 };
+  const out = { competitions: 0, sent: 0, skipped: 0, reviewsSent: 0, checklistsSent: 0, textsSent: 0 };
   const today = todayIn("America/Winnipeg", now);
   const until = new Date(`${today}T12:00:00Z`);
   until.setUTCDate(until.getUTCDate() + 60);
@@ -810,27 +811,24 @@ export async function runPrepReminders(sb: Db, now = new Date()) {
     try {
       const prep = await loadPrep(sb, c.id, { now });
       if (prep.handling && prep.handling.status === "cancelled") continue;
-      const { data: client } = await sb.from("clients").select("user_id, archived, status, service_tier, assigned_coach_id").eq("id", c.client_id).maybeSingle();
+      const { data: client } = await sb.from("clients")
+        .select("user_id, archived, service_tier, assigned_coach_id, source, phone, sms_opt_out")
+        .eq("id", c.client_id).maybeSingle();
       if (!client || client.archived) continue;
-      // competitive coaching clients and handled athletes
-      if (client.service_tier !== "coaching" && !prep.handling) continue;
+      const coachedOrHandled = client.service_tier === "coaching" || client.source === "competition_handling" || !!prep.handling;
       const days = daysFrom(prep.today, String(c.meet_date));
-      if (days >= 0 && days <= 7 && client.user_id && !prep.plans.approved && (prep.plans.draft || prep.handling) &&
-        (prep.competition.sport ?? "powerlifting") === "powerlifting") {
+      if (client.user_id && days >= 0 && days <= 7) {
         try {
-          const { ATTEMPT_CONFIRMATION_FORM } = await import("./attempt-confirmation");
-          const { sendCompetitionNativeForm } = await import("./workspace-forms.server");
-          const { data: postingCoach } = prep.handling?.id
-            ? await sb.from("competition_handling").select("handler_user_id").eq("id", prep.handling.id).maybeSingle()
-            : client.assigned_coach_id ? await sb.from("coaches").select("user_id").eq("id", client.assigned_coach_id).maybeSingle() : { data: null };
-          const actor = postingCoach?.handler_user_id ?? postingCoach?.user_id;
-          if (actor && await sendCompetitionNativeForm(sb, { competitionId: c.id, clientId: c.client_id,
-            formId: ATTEMPT_CONFIRMATION_FORM, actor, meet: { name: c.name, date: c.meet_date, weight_class: prep.competition.weight_class },
-            chatNote: `Hi ${prep.client.first}, please review our strategy and flag any missing details for ${c.name}.` })) out.reviewsSent++;
+          const { runPreparationRequests } = await import("./preparation-requests.server");
+          const delivered = await runPreparationRequests(sb, prep, client, coachedOrHandled, days, now);
+          out.reviewsSent += delivered.reviewsSent;
+          out.checklistsSent += delivered.checklistsSent;
+          out.textsSent += delivered.textsSent;
         } catch (error) {
-          console.warn("[competition-prep] athlete review could not be sent", c.id, (error as Error)?.message);
+          console.warn("[competition-prep] preparation delivery failed", c.id, (error as Error)?.message);
         }
       }
+      if (!coachedOrHandled) continue;
       const reminders = dueReminders({
         competitionId: c.id,
         meetName: c.name,

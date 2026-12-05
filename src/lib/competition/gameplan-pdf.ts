@@ -12,7 +12,6 @@ import { priorityLabel } from "./record-opportunities";
 const MARGIN = 30;
 const WORD = { squat: "Squat", bench: "Bench press", deadlift: "Deadlift" } as const;
 const PAPER = { letter: [612, 792], a4: [595.28, 841.89] };
-const STAGE = { early: "Before competition", travel: "Travel and packing", day_before: "Night before", meet_day: "Meet day" };
 const ATTEMPT = ["Opener", "Second", "Third"];
 const color = PDF_COLOR;
 const weight = (kg: number | null | undefined) => kg == null ? "–" : String(kg);
@@ -37,6 +36,7 @@ export type GameplanPdfInput = {
   flight?: string | number | null;
   sessionStart?: string | null;
   sessionConfirmed?: boolean;
+  registration?: "registered" | "not_registered" | "unknown";
   generatedAt?: string;
   plan: GameplanDoc;
   timeline: Timeline;
@@ -52,6 +52,7 @@ type Column = { title: string; width: number; align?: "left" | "right" | "center
 
 function timing(entry: TimelineEntry | undefined, meetDate: string) {
   if (!entry) return "To confirm";
+  if (entry.key === "registration_deadline") return pdfDate(entry.date, { year: "never" });
   if (entry.at == null) return entry.relative ?? "To confirm";
   const estimate = entry.status !== "confirmed";
   const rounded = (value: number) => Math.min(1439, Math.max(0, Math.round(value / 5) * 5));
@@ -228,7 +229,7 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
     const event = entry as TimelineEntry | undefined;
     return `${label} ${timing(event, date)}${event && event.status !== "confirmed" && event.at != null ? " (est.)" : ""}`;
   }).join("   |   "), 10);
-  line(`Squat rack ${rackText(plan.equipment.racks.squat) || "To confirm"}   |   Bench rack ${rackText(plan.equipment.racks.bench) || "To confirm"}`, 10);
+  if (input.registration) line(`Registration · ${input.registration === "registered" ? "Confirmed" : input.registration === "not_registered" ? "Action required" : "To confirm"}`, 10);
   if (input.outdatedBy) line(`Version ${input.outdatedBy} is the current approved plan`, 9, true);
   y += 5;
 
@@ -240,7 +241,8 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
   table("Attempt strategy  ·  All weights in kg", optionColumns, LIFTS.map(lift => {
     const rows = attemptOptions(plan.attempts[lift], step);
     return rows.map((row, index) => [
-      index === 0 ? { text: WORD[lift], bold: true } : "",
+      index === 0 ? { text: lift === "deadlift" ? WORD[lift] : `${WORD[lift]}
+${rackText(plan.equipment.racks[lift]) || "Rack to confirm"}`, bold: true } : "",
       ATTEMPT[index],
       ...(["conservative", "preferred", "aggressive"] as const).map(path => {
         const kg = row[path];
@@ -311,7 +313,8 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
       const before = openerAt?.at != null && minutes != null ? openerAt.at - minutes : null;
       const clockTime = before != null && openerAt
         ? timing({ ...openerAt, date: addDays(openerAt.date, Math.floor(before / 1440)), at: (before % 1440 + 1440) % 1440, status: "estimated", from: null, to: null }, date) : "–";
-      return [index === 0 ? { text: WORD[lift], bold: true } : "", boxed(`warmup_${lift}_${index + 1}`), clockTime === "–" ? clockTime : `~${clockTime}`, String(row.kg),
+      return [index === 0 ? { text: lift === "deadlift" ? WORD[lift] : `${WORD[lift]}
+${rackText(plan.equipment.racks[lift]) || "Rack to confirm"}`, bold: true } : "", boxed(`warmup_${lift}_${index + 1}`), clockTime === "–" ? clockTime : `~${clockTime}`, String(row.kg),
         String(row.reps), minutes == null ? "–" : `${minutes} min`, ...(input.warmupPounds ? [{ text: String(toLb(row.kg)), ink: color.muted }] : [])];
     });
     if (opener != null) {
@@ -324,21 +327,19 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
   table("Warm-ups by lift", warmupColumns, warmupGroups, 9.5);
   table("Warm-up notes", [{ title: "", width: inner }], warmupNotes, 9.5);
 
-  newPage();
-
   const timelineItems = entries.filter((entry) =>
-    ["wake", "depart", "arrive", "weigh_in", "session", "event_start", "post_weigh_in_meal", "equipment_check", "rack_heights", "submit_openers", "finish"].includes(entry.key)
+    ["registration_deadline", "wake", "depart", "arrive", "weigh_in", "session", "event_start", "post_weigh_in_meal", "equipment_check", "rack_heights", "submit_openers", "finish", "awards"].includes(entry.key)
     || /_(warmup|1)$/.test(entry.key) && (entry.kind === "warmup" || entry.kind === "attempt"))
     .sort((a, b) => a.date.localeCompare(b.date) || (a.at ?? Infinity) - (b.at ?? Infinity));
   const timelineColumns: Column[] = [{ title: "Done", width: 32, align: "center" }, { title: "Venue time", width: 126 }, { title: "Action", width: inner - 230 }, { title: "Timing", width: 72 }];
   const timelineRequirement: Record<string, string> = {
-    weigh_in: "md_weighed_in", post_weigh_in_meal: "md_ate", submit_openers: "md_handed_in",
+    equipment_check: "md_equipment", rack_heights: "rack_heights", weigh_in: "md_weighed_in", post_weigh_in_meal: "md_ate", submit_openers: "md_handed_in",
   };
   const checklistByKey = new Map(checklist.map(item => [item.key, item]));
   table("Meet-day preparation", timelineColumns, timelineItems.map((entry) => [[
     ["attempt", "finish", "event"].includes(entry.kind) ? ""
       : boxed(`timeline_${timelineRequirement[entry.key] ?? entry.key}`, checklistByKey.get(timelineRequirement[entry.key])?.state === "done"),
-    timing(entry, date), entry.label, entry.status === "unconfirmed" && entry.at != null ? "Est." : TIMING[entry.status],
+    timing(entry, date), entry.note && ["arrive", "weigh_in", "equipment_check", "rack_heights"].includes(entry.key) ? `${entry.label}\n${entry.note}` : entry.label, entry.status === "unconfirmed" && entry.at != null ? "Est." : TIMING[entry.status],
   ]]));
 
   const timelineEnd = { page: doc.getCurrentPageInfo().pageNumber, y };
@@ -357,7 +358,7 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
   const timelineChecklist = new Set(timelineItems.flatMap(entry => timelineRequirement[entry.key] ?? []));
   const checklists = (["athlete", "coach"] as const).map(owner => ({
     title: owner === "athlete" ? "Athlete checklist" : input.status === "shared" ? "Athlete and coach" : "Coach checklist",
-    items: checklist.filter(item => item.priority !== "optional" && item.state !== "na"
+    items: checklist.filter(item => (item.priority !== "optional" || item.key === "rack_heights") && item.state !== "na"
       && (item.owner === owner || item.owner === "both" && owner === "coach") && !timelineChecklist.has(item.key)),
   }));
   const labelFor = (item: PrepItem) => item.key === "clean_sport"
@@ -380,7 +381,7 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
   } else {
     for (const { title, items } of checklists) {
       table(title, [{ title: "Done", width: 32, align: "center" }, { title: "When", width: 106 }, { title: "Requirement", width: inner - 138 }],
-        items.map((item, i) => [[boxed(`checklist_${item.key}`, item.state === "done"), item.stage !== items[i - 1]?.stage ? STAGE[item.stage] : "", labelFor(item)]]), 9.5);
+        items.map((item, i) => [[boxed(`checklist_${item.key}`, item.state === "done"), item.due !== items[i - 1]?.due ? pdfDate(item.due, { year: "never" }) : "", labelFor(item)]]), 9.5);
     }
   }
 

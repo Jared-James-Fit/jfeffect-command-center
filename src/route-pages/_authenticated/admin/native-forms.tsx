@@ -1,3 +1,5 @@
+import { FormPickerSheet } from "@/components/forms/form-picker-sheet";
+import { ATTEMPT_CONFIRMATION_FORM } from "@/lib/competition/attempt-confirmation";
 import { FormConnectionIndicator } from "@/components/forms/form-connection-indicator";
 import { formConnections, matchesFormConnection, hasProtectedMapping, type FormConnections } from "@/lib/form-connections";
 import { useFormConnectionEvidence } from "@/lib/form-library.queries";
@@ -239,6 +241,7 @@ export function AdminNativeForms({ embedded = false, initialFormId, createReques
     }
   }
 
+  const [sendMeetReview, setSendMeetReview] = useState(false);
   const [responsesFor, setResponsesFor] = useState<NfForm | null>(null);
   const [responsesSummary, setResponsesSummary] = useState(false);
   const rowProps = (f: NfForm) => ({
@@ -262,7 +265,10 @@ export function AdminNativeForms({ embedded = false, initialFormId, createReques
     onSettings: () => { setEditTab("settings"); setEditing(f); },
     // a coach can't make a form a team template (RLS: is_template stays false on their forms)
     canTemplate: accountRole === "admin",
-    onSend: () => { setEditTab("shared"); setEditing(f); },
+    onSend: () => {
+      if (f.id === ATTEMPT_CONFIRMATION_FORM) setSendMeetReview(true);
+      else { setEditTab("shared"); setEditing(f); }
+    },
     layout: (view === "grid" && !selecting ? "card" : "row") as "card" | "row",
     thumb: thumbs.data?.get(f.id) ?? (f.kind === "native" ? undefined : []),
   });
@@ -426,6 +432,8 @@ export function AdminNativeForms({ embedded = false, initialFormId, createReques
         {requirementsQuery.isError && <button type="button" className="text-xs text-muted-foreground underline" onClick={() => void requirementsQuery.refetch()}>Could not check account requirements. Retry</button>}
       </div>
 
+      {sendMeetReview ? <FormPickerSheet open onOpenChange={setSendMeetReview} clientIds={[]}
+        initialFormId={ATTEMPT_CONFIRMATION_FORM} pickReviewRecipient /> : null}
       {responsesFor && (
         <FormResponsesSheet formId={responsesFor.id} title={responsesFor.title} initialView={responsesSummary ? "summary" : undefined} open onOpenChange={(o) => !o && setResponsesFor(null)} />
       )}
@@ -584,7 +592,7 @@ function FormRow({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         {!form.archived && <DropdownMenuItem onClick={onEdit}><FileEdit className="mr-2 h-4 w-4" /> Edit</DropdownMenuItem>}
-        {!form.archived && <DropdownMenuItem onClick={onSend}><Send className="mr-2 h-4 w-4" /> Share with clients</DropdownMenuItem>}
+        {!form.archived && <DropdownMenuItem onClick={onSend}><Send className="mr-2 h-4 w-4" /> {form.id === ATTEMPT_CONFIRMATION_FORM ? "Send athlete review" : "Share with clients"}</DropdownMenuItem>}
         {native && <DropdownMenuItem onClick={() => setPreview(true)}><Eye className="mr-2 h-4 w-4" /> Preview</DropdownMenuItem>}
         {!form.archived && <DropdownMenuItem onClick={onSettings}><Settings2 className="mr-2 h-4 w-4" /> Settings</DropdownMenuItem>}
         {form.archived && !native && form.external_url && <DropdownMenuItem asChild>

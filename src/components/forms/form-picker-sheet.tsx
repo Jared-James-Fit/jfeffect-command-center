@@ -1,5 +1,5 @@
 import { ATTEMPT_CONFIRMATION_FORM } from "@/lib/competition/attempt-confirmation";
-import { invalidateCompetitionForms } from "./attempt-confirmation";
+import { AttemptConfirmation, invalidateCompetitionForms } from "./attempt-confirmation";
 import { isCompetitionForm } from "@/lib/competition/final-meet-prep";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -7,6 +7,8 @@ import { useServerFn } from "@tanstack/react-start";
 import { Bell, Check, Copy, Dumbbell, Eye, Loader2, MoreHorizontal, Plus, Search, Send, Star } from "lucide-react";
 import { toast } from "sonner";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
+import { ClientPicker, type StaffClient } from "@/components/coaching-sessions/create-presentation-sheet";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -57,8 +59,9 @@ const NewFormFlow = lazyWithRetry(() => import("@/components/forms/new-form-flow
 export function FormPickerSheet({
   open,
   onOpenChange,
-  clientIds,
+  clientIds: initialClients,
   clientName,
+  pickReviewRecipient = false,
   fixedCompetition,
   excludedForms,
   initialFormId,
@@ -68,6 +71,7 @@ export function FormPickerSheet({
   open: boolean;
   onOpenChange: (v: boolean) => void;
   clientIds: string[];
+  pickReviewRecipient?: boolean;
   /** The client's first name (one client), for "Copy for Marc". */
   clientName?: string | null;
   fixedCompetition?: { id: string; name: string; meet_date: string };
@@ -79,6 +83,9 @@ export function FormPickerSheet({
   const { user } = useAuth();
   const qc = useQueryClient();
   const userId = user?.id ?? null;
+  const [recipient, setRecipient] = useState<StaffClient | null>(null);
+  const [reviewPreview, setReviewPreview] = useState(false);
+  const clientIds = pickReviewRecipient && recipient ? [recipient.id] : initialClients;
   const single = clientIds.length === 1 ? clientIds[0] : null;
   const { data: forms = [], isLoading } = useLibraryForms(open);
   const { data: favorites = new Set<string>() } = useFormFavorites(open ? userId : null);
@@ -125,6 +132,8 @@ export function FormPickerSheet({
   useEffect(() => {
     if (!open) {
       setQuery("");
+      setRecipient(null);
+      setReviewPreview(false);
       setTab(null);
       setSelectedId(initialFormId ?? null);
       setCreatedLift(null);
@@ -179,7 +188,7 @@ export function FormPickerSheet({
           meet: isMeet && meetPick ? meetPick : null,
           reminders: isMeet ? reminders : undefined,
           competitionId: single && selectedCompetitionId ? selectedCompetitionId : undefined,
-          competitionChatNote: fixedCompetition ? note.trim() : undefined,
+          competitionChatNote: selectedCompetitionId ? note.trim() : undefined,
         },
       });
       const chosenMeet = fixedCompetition ?? competitions.find(c=>c.id===selectedCompetitionId);
@@ -189,7 +198,7 @@ export function FormPickerSheet({
         toast.info("This form is already assigned for this competition.");
         return;
       }
-      if (fixedCompetition) onCompetitionSent?.();
+      if (selectedCompetitionId) onCompetitionSent?.();
       else await onAttach?.(
         {
           kind: "form_request",
@@ -228,12 +237,16 @@ export function FormPickerSheet({
       <Sheet open={open && !creatingLift} onOpenChange={v=>{if(!creatingLift&&!sendLock.current)onOpenChange(v);}}>
         <SheetContent onCloseAutoFocus={e=>{if(creatingLift)e.preventDefault();}} side="bottom" hideCloseButton className="flex max-h-[92svh] flex-col gap-0 rounded-t-2xl p-0 sm:mx-auto sm:max-w-xl" data-form-picker>
           <SheetHeader className="flex-row items-center justify-between space-y-0 px-4 pb-2 pt-3 text-left">
-            <SheetTitle className="text-[17px]">Send a form</SheetTitle>
+            <SheetTitle className="text-[17px]">{pickReviewRecipient ? "Send Meet Prep Review" : "Send a form"}</SheetTitle>
             <Button type="button" variant="ghost" className="h-10 px-3 text-[15px]" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
             <SheetDescription className="sr-only">Pick a form from your library to send in this chat.</SheetDescription>
           </SheetHeader>
+          {pickReviewRecipient ? <div className="overflow-y-auto p-4">
+            <ClientPicker value={recipient} onChange={setRecipient} />
+            {!selected && !isLoading ? <p className="mt-3 text-sm text-muted-foreground">Meet Prep Review is unavailable in your library.</p> : null}
+          </div> : <>
           <div className="px-4">
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -335,9 +348,10 @@ export function FormPickerSheet({
             </ul>
           </div>
 
-          {selected && (
+          </>}
+          {selected && (!pickReviewRecipient || recipient) && (
             <div className="space-y-3 border-t border-border bg-background px-4 pb-[max(env(safe-area-inset-bottom),0.75rem)] pt-3" data-form-picker-send>
-              {single && !fixedCompetition && selected.kind === "native" && selected.recurrence === "none" && selected.visibility === "selected" && <label className="block space-y-1 text-sm font-medium">Competition (optional)<select className="w-full min-h-11 rounded-lg border bg-background px-3 text-base" value={competitionId} onChange={e=>setCompetitionId(e.target.value)}><option value="">{loadingCompetitions?"Loading competitions…":"General coaching"}</option>{competitions.map(c=><option key={c.id} value={c.id}>{c.name}{c.meet_date?" · "+c.meet_date:""}</option>)}</select></label>}
+              {single && !fixedCompetition && selected.kind === "native" && selected.recurrence === "none" && selected.visibility === "selected" && <label className="block space-y-1 text-sm font-medium">{confirmation ? "Competition" : "Competition (optional)"}<select className="w-full min-h-11 rounded-lg border bg-background px-3 text-base" value={competitionId} onChange={e=>setCompetitionId(e.target.value)}><option value="">{loadingCompetitions ? "Loading competitions…" : confirmation ? "Choose a competition" : "General coaching"}</option>{competitions.map(c=><option key={c.id} value={c.id}>{c.name}{c.meet_date?" · "+c.meet_date:""}</option>)}</select></label>}
               {isMeet && single && !selectedCompetitionId && (
                 <div className="space-y-2">
                   <p className="text-[13px] font-semibold">Which meet is it for?</p>
@@ -366,10 +380,11 @@ export function FormPickerSheet({
                   </label>
                 </div>
               )}
-              {prepForm && <p className="text-sm font-medium" data-prep-send-confirmation>Ready to send: {selected.title}{clientName?` to ${clientName}`:""}</p>}
+              {prepForm && <p className="text-sm font-medium" data-prep-send-confirmation>{selected.title}{recipient ? ` · ${recipient.name}` : clientName ? ` · ${clientName}` : ""}</p>}
               {sendError && <p role="alert" className="text-sm text-destructive">{sendError}</p>}
               <Textarea rows={1} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add a note (optional)" className="min-h-[44px] text-[16px]" />
-              <Button className="h-12 w-full text-[16px] font-semibold" onClick={handleSend} disabled={sending} data-form-picker-send-button>
+              {confirmation && selectedCompetitionId ? <Button size="sm" variant="outline" onClick={() => setReviewPreview(true)}><Eye className="mr-1 h-4 w-4" /> Preview athlete review</Button> : null}
+              <Button className="h-12 w-full text-[16px] font-semibold" onClick={handleSend} disabled={sending || confirmation && !selectedCompetitionId} data-form-picker-send-button>
                 {sending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
                 Send {selected.title.length > 32 ? "form" : selected.title}
               </Button>
@@ -378,6 +393,12 @@ export function FormPickerSheet({
         </SheetContent>
       </Sheet>
 
+      {reviewPreview && selectedCompetitionId ? <Dialog open onOpenChange={value => !value && setReviewPreview(false)}>
+        <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader><DialogTitle>Preview athlete review</DialogTitle></DialogHeader>
+          <AttemptConfirmation competitionId={selectedCompetitionId} preview />
+        </DialogContent>
+      </Dialog> : null}
       {preview && <NativeFormPreviewDialog open onClose={() => setPreview(null)} form={preview.form} questions={preview.questions} />}
       {creatingLift && <Suspense fallback={null}><LiftRequestBuilder onClose={()=>setCreatingLift(false)} onCreated={async form=>{
         // The saved draft is immediately selectable, even if the library refetch is slow or fails.
