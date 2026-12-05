@@ -788,7 +788,17 @@ export const getMyMeetFn = createServerFn({ method: "POST" })
     const reviewAssignment = await sb.from("nf_assignments").select("settings")
       .eq("form_id", "c0a1e7e0-5a7e-4c0d-9f00-000000000711").eq("client_id", comp.client_id).maybeSingle();
     const hasMeetReview = Object.hasOwn(reviewAssignment.data?.settings?.prep_competitions ?? {}, comp.id);
-    const snapshot = data.coachExecution ? null : version?.briefing_snapshot;
+    const currentShared = !data.coachExecution && !!version && version.id === prep.plans.shared?.id;
+    const { briefingSnapshot, briefingExport } = await import("./briefing.server");
+    const snapshot = data.coachExecution || !version ? null : currentShared
+      ? briefingSnapshot(prep, version) : version.briefing_snapshot;
+    const guide = snapshot && version ? briefingExport(prep, { ...version, briefing_snapshot: snapshot }) : null;
+    const executionReview = data.coachExecution ? await import("./workspace-forms.server")
+      .then(({ readMeetReviewToolbar }) => readMeetReviewToolbar(sb, { ...prep.competition, id: comp.id }, prep.client.hasLogin, null))
+      .catch((error: Error) => {
+        console.warn("[competition] athlete feedback unavailable in Meet Day", comp.id, error.message);
+        return null;
+      }) : null;
     const { data: pdf } = version?.shared_at ? await sb.from("documents").select("id").eq("linked_kind", "competition_gameplan")
       .eq("linked_id", version.id).eq("visibility", "client").is("deleted_at", null).maybeSingle() : { data: null };
     const currentEvent = pick(prep.competition, ["id", "name", "meet_date", "meet_end_date", "federation", "division", "weight_class", "location", "status", "registration", "lifting_start", "weigh_in_at", "flight", "flights_in_session", "lifters_per_flight", "platforms", "timezone", "sport", "session_label", "equipment_event", "rules", "schedule", "results"]);
@@ -802,6 +812,11 @@ export const getMyMeetFn = createServerFn({ method: "POST" })
       tz: prep.tz,
       competition: currentEvent,
       briefing: snapshot ?? null,
+      guide,
+      executionContext: data.coachExecution ? {
+        feedback: executionReview?.review?.feedback ?? null,
+        targets: prep.targets.filter(target => target.status !== "check"),
+      } : null,
       client: prep.client,
       contact: { phone: me?.phone ?? null },
       info,
@@ -825,9 +840,9 @@ export const getMyMeetFn = createServerFn({ method: "POST" })
       approvedPdfId: pdf?.id ?? null,
       plan: version
         ? { id: version.id, version: version.version, approvedAt: version.approved_at, sharedAt: version.shared_at,
-          confirmedAt: version.athlete_confirmed_at, doc: data.coachExecution ? version.plan : athleteGameplan(version.plan) }
+          confirmedAt: version.athlete_confirmed_at, doc: data.coachExecution ? version.plan : guide?.plan ?? athleteGameplan(version.plan) }
         : null,
-      currentShared: !data.coachExecution && !!version && version.id === prep.plans.shared?.id,
+      currentShared,
       hasMeetReview,
       mySuggestion: visibleSuggestion,
       timeline: visibleTimeline,
@@ -1127,8 +1142,19 @@ export const draftCompetitionCuesFn = createServerFn({method:"POST"})
    const {readPrepEvidence}=await import("./prep-evidence.server");
    const evidence=await readPrepEvidence(sb,comp.client_id,comp.id);
    if(!evidence.cues.length)throw new Error("No submitted cue profile linked to this meet.");
-   const {requireClientAiConsent}=await import("@/lib/ai-consent/consent.server");
-   await requireClientAiConsent(comp.client_id);
+   const local=()=>{
+    const result={squat:[] as string[],bench:[] as string[],deadlift:[] as string[]};
+    for(const cue of evidence.cues){
+     const key:unknown=cue.lift;
+     if(key!=="squat"&&key!=="bench"&&key!=="deadlift")continue;
+     for(const line of String(cue.text??"").split(/\r?\n/).map(part=>part.trim()).filter(Boolean)){
+      if(result[key].length<12&&!result[key].includes(line.slice(0,160)))result[key].push(line.slice(0,160));
+     }
+    }
+    return result;
+   };
+   const {clientAllowsAi}=await import("@/lib/ai-consent/consent.server");
+   if(!(await clientAllowsAi(comp.client_id)).ok)return local();
    const [{callModelNow},{resolveRoute}]=await Promise.all([import("@/lib/ai/model-client.server"),import("@/lib/ai/routing")]);
    const route=resolveRoute("form_draft");
    const phrases=z.array(z.string().trim().min(1).max(160)).max(12);
@@ -1140,7 +1166,7 @@ export const draftCompetitionCuesFn = createServerFn({method:"POST"})
      if(parsed.success)return parsed.data;
     }catch{}
    }
-   throw new Error("Cleo couldn't organize these cues. You can still edit them manually.");
+   return local();
  });
 
 /** A coach-only assessment for the exact submitted lift. Pins do not imply review. */

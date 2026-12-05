@@ -79,6 +79,7 @@ const readiness = readinessOf(checklist, TODAY);
 const plan = draftGameplan({ rules: IPF_RULES, info, athlete: { name: "Ari Example", phone: null } });
 const prep = {
   today: TODAY,
+  registeredCoachFirst: "Jared",
   finalPrep: null, cleanSport: null,
   approvedPdfId: null,
   targets: [],
@@ -259,7 +260,8 @@ describe("wiring", () => {
     expect(draft).toMatch(/method:\s*"POST"/);
     expect(draft).toContain("staffRole");
     expect(draft).toContain("reachCompetition");
-    expect(draft).toContain("requireClientAiConsent");
+    expect(draft).toContain("clientAllowsAi(comp.client_id)).ok)return local()");
+    expect(draft.indexOf("clientAllowsAi(comp.client_id)")).toBeLessThan(draft.indexOf("await callModelNow"));
     expect(draft).not.toMatch(/insertVersion|\.upsert\(|\.update\(/);
     const editor=readFileSync("src/components/competition/prep/gameplan-editor.tsx","utf8");
     expect(editor).toContain("onClick={()=>void organizeCues()}");

@@ -47,6 +47,7 @@ export type Anchor =
 
 export type TimelineInput = {
   meetDate: string;
+  registrationDeadline?: string | null;
   /** powerlifting has lifts and flights; anything else is a start time and its logistics */
   sport?: string | null;
   /** the federation's weigh-in rule (2 or 24 hours), and whether it's confirmed for this meet */
@@ -379,6 +380,14 @@ export function buildTimeline(input: TimelineInput): Timeline {
     });
   }
 
+  if (wiHours == null && W0 != null) {
+    W = W0;
+    wStatus = input.weighIn.confirmed ? "confirmed" : "estimated";
+    entries.push({ key: "weigh_in", label: "Weigh-in", group: "before", kind: "weigh_in",
+      date, at: W, from: null, to: null, status: wStatus,
+      note: "Check the organizer's weigh-in instructions." });
+  }
+
   // eat after weigh-in
   if (W != null || entries.some((e) => e.key === "weigh_in")) {
     entries.push({
@@ -446,6 +455,17 @@ export function buildTimeline(input: TimelineInput): Timeline {
       note: "Find the warm-up room, the platform and where attempts are handed in",
     },
   );
+  if (powerlifting) {
+    const prepDate = W != null || entries.some(entry => entry.key === "weigh_in") ? wDate : date;
+    entries.push(
+      { key: "equipment_check", label: "Equipment inspection", group: "before", kind: "logistics", date: prepDate,
+        at: null, from: null, to: null, status: "unconfirmed",
+        note: "Confirm where and when the organizer checks equipment. Bring the kit you intend to use." },
+      { key: "rack_heights", label: "Confirm rack and safety heights", group: "before", kind: "logistics", date: prepDate,
+        at: null, from: null, to: null, status: "unconfirmed",
+        relative: "Before handing in openers", note: "Check squat and bench settings on the competition rack." },
+    );
+  }
   if (powerlifting && firstWarmup?.at != null) {
     entries.push({
       key: "general_warmup",
@@ -486,6 +506,11 @@ export function buildTimeline(input: TimelineInput): Timeline {
         to: null,
         status: "recommended",
       });
+  }
+
+  if (input.registrationDeadline) {
+    entries.push({ key: "registration_deadline", label: "Registration closes", group: "before", kind: "event",
+      date: input.registrationDeadline, at: null, from: null, to: null, status: "confirmed" });
   }
 
   // ── after ─────────────────────────────────────────────────────────────
@@ -607,6 +632,7 @@ function applyProgress(entries: TimelineEntry[], progress: Array<{ anchor: Ancho
 
 /** Read the stored schedule settings (`competitions.schedule`) safely. */
 export type StoredSchedule = {
+  registrationDeadline?: string | null;
   liveStartedAt?: string;
   confirmed?: Record<string, { at: string; by?: string; on?: string }>;
   progress?: Array<{ anchor: Anchor; at: string; by?: string; ts?: string }>;
@@ -641,6 +667,7 @@ export function readSchedule(raw: unknown): StoredSchedule {
     for (const k of ["lifting_start", "weigh_in_at", "flight", "flights", "lifters"] as const)
       if (typeof r.verified[k] === "boolean") verified[k] = r.verified[k];
   return {
+    registrationDeadline: typeof r.registrationDeadline === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r.registrationDeadline) && Number.isFinite(Date.parse(r.registrationDeadline)) ? r.registrationDeadline : null,
     confirmed,
     progress,
     liveStartedAt: typeof r.liveStartedAt === "string" ? r.liveStartedAt : undefined,
@@ -686,6 +713,7 @@ export function timelineInputFrom(c: {
   const travel = plan?.travelMinutes ?? s.travelMinutes ?? null;
   return {
     meetDate: String(c.meet_date).slice(0, 10),
+    registrationDeadline: s.registrationDeadline,
     sport: c.sport ?? "powerlifting",
     weighInHours: c.rules?.weighInHours ?? null,
     rulesConfirmed: !!c.rules?.confirmed,

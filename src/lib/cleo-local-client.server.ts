@@ -175,7 +175,7 @@ export async function localClientReply(ctx: Context): Promise<Reply> {
   }
   const tz = "America/Winnipeg";
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-  const tools = cleoReadTools({ db, tz, today, caller: requester, money: !coach, clientActions: true, scopeClientId: clientId }) as unknown as Record<string, { execute?: (args: any, options: any) => Promise<string> }>;
+  const tools = cleoReadTools({ db, tz, today, caller: requester, money: !coach, clientActions: true, scopeClientId: clientId, internal: true }) as unknown as Record<string, { execute?: (args: any, options: any) => Promise<string> }>;
   const run = async (tool: string, args: Record<string, unknown> = {}) => {
     const execute = tools[tool]?.execute;
     if (!execute) throw new Error("Reader unavailable");
@@ -203,7 +203,14 @@ export async function localClientReply(ctx: Context): Promise<Reply> {
         const { readLocalClientForms } = await import("@/lib/cleo-forms.server");
         return readLocalClientForms(db, clientId, ctx.question);
       }
-      case "checkins": return run("check_ins", { limit: 3 });
+      case "checkins": {
+        const { completedFormContextText } = await import("@/lib/client-intel/form-context.server");
+        const [checkins, forms] = await Promise.all([
+          run("check_ins", { limit: 3 }),
+          completedFormContextText(db, clientId, { internal: true }),
+        ]);
+        return [checkins, forms].filter(Boolean).join("\n\n");
+      }
       case "goals": return run("goals", { details: true });
       case "meetings": return run("meetings", { limit: 5 });
       case "messages": return run("message_thread", { limit: 20 });

@@ -227,7 +227,7 @@ function AthleteResponse({ data, competitionId, preview }: { data: Read; competi
         ["goals", "Competition priorities", data.shared.preparation.goals], ["arrival", "Arrival", data.shared.preparation.arrival],
         ["equipment", "Equipment", data.shared.preparation.equipment.join(", ")],
         ["nutrition", "Nutrition and hydration", data.shared.preparation.nutrition.join(" ")],
-        ["instructions", "Coach instructions", data.shared.preparation.instructions.join(" ")],
+        ["instructions", data.shared.coachFirst ? `${data.shared.coachFirst}’s instructions` : "Coach instructions", data.shared.preparation.instructions.join(" ")],
       ] as const).map(([key, title, value]) => <ReviewAnnotation key={key} label={value ? `${title} · ${value}` : title}
         item={annotations[key]} enabled={canEdit} onChange={item => setAnnotations(old => ({ ...old, [key]: item }))} />)}
     </details> : null}
@@ -243,14 +243,14 @@ function AthleteResponse({ data, competitionId, preview }: { data: Read; competi
     </div> : null}
     {canEdit && !completing ? <div className="space-y-2">
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={discuss} onChange={event => setDiscuss(event.target.checked)} />
-        I’d like to discuss the strategy
+        {data.shared.coachFirst ? `Discuss the strategy with ${data.shared.coachFirst}` : "I’d like to discuss the strategy"}
       </label>
-      {addNote ? <Textarea value={note} onChange={e => setNote(e.target.value)} maxLength={600} placeholder="Optional concerns or preferences" aria-label="Note to your coach" />
+      {addNote ? <Textarea value={note} onChange={e => setNote(e.target.value)} maxLength={600} placeholder="Optional concerns or preferences" aria-label={data.shared.coachFirst ? `Note for ${data.shared.coachFirst}` : "Note for your coach"} />
         : <Button size="sm" variant="ghost" onClick={() => setAddNote(true)}>Add a note</Button>}
       <div className="flex flex-wrap gap-2">
-        <Button loading={run.isPending} disabled={!!responseIssue} onClick={() => saveResponse({ agree: !changed })}>{changed ? "Send changes to coach" : "Looks good · Confirm"}</Button>
+        <Button loading={run.isPending} disabled={!!responseIssue} onClick={() => saveResponse({ agree: !changed })}>{changed ? `Send changes to ${data.shared.coachFirst || "coach"}` : "Looks good · Confirm"}</Button>
         {changed ? <Button variant="ghost" disabled={run.isPending || !!warmupReviewIssue(data.shared, {}, proposedAnnotations)}
-          onClick={() => saveResponse({ agree: true })}>Leave attempts to coach</Button> : null}
+          onClick={() => saveResponse({ agree: true })}>Leave attempts to {data.shared.coachFirst || "coach"}</Button> : null}
         {!submitted ? <Button variant="ghost" disabled={run.isPending || !parsedChoices.success} onClick={() => saveResponse({ draft: true })}>Save for later</Button> : null}
       </div>
       {previewStatus === "saved" ? <p role="status" className="text-xs text-muted-foreground">Progress saved in this preview.</p> : null}

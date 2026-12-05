@@ -1,19 +1,43 @@
 import { buildTimeline, readSchedule, timelineInputFrom, zoneLabel } from "./event-timeline";
-import { athleteGameplan, planAttemptsTrio, planWarmupTimes, readGameplan } from "./gameplan";
+import { athleteGameplan, planAttemptsTrio, planWarmupTimes, readGameplan, type GameplanDoc } from "./gameplan";
 import type { GameplanPdfInput } from "./gameplan-pdf";
 import type { PrepRead } from "./prep.server";
 import type { BriefingSnapshot } from "./briefing.server";
 import { athleteBriefingChecklist } from "./prep-checklist";
 import { competitionTargets, readRecordReferences, targetLabel } from "./record-opportunities";
+import type { AthleteInfo } from "./athlete-info";
 import { OBJECTIVE_LABEL } from "./types";
+
+/** Fill missing public preparation details without changing the approved strategy. */
+export function completeSharedPreparation(saved: unknown, info: AthleteInfo): GameplanDoc {
+  const plan = athleteGameplan(saved);
+  for (const lift of ["squat", "bench"] as const) {
+    const rack = plan.equipment.racks[lift];
+    const known = info.racks?.[lift];
+    if (!known || !known.height && !known.safety && !("footBlocks" in known && known.footBlocks)) continue;
+    plan.equipment.racks[lift] = {
+      height: rack?.height ?? known.height ?? null,
+      safety: rack?.safety ?? known.safety ?? null,
+      footBlocks: rack?.footBlocks ?? ("footBlocks" in known ? known.footBlocks : null),
+    };
+  }
+  const gear = new Map(plan.equipment.gear.map(item => [item.toLowerCase(), item]));
+  for (const item of info.gear ?? []) if (!gear.has(item.toLowerCase())) gear.set(item.toLowerCase(), item);
+  plan.equipment.gear = [...gear.values()];
+  if (!plan.day.afterWeighIn.length && info.nutrition?.afterWeighIn) plan.day.afterWeighIn = [info.nutrition.afterWeighIn];
+  if (!plan.day.during.length && info.nutrition?.snacks) plan.day.during = [info.nutrition.snacks];
+  return plan;
+}
 
 export function gameplanExport(prep: PrepRead, version: (Pick<NonNullable<PrepRead["plans"]["approved"]>, "id" | "version" | "plan" | "approved_at" | "created_at"> & { shared_at?: string | null; briefing_snapshot?: BriefingSnapshot | null }) | null, paper: GameplanPdfInput["paper"] = "letter"): GameplanPdfInput {
   const { competition, client, tz, plans, checklist } = prep;
   const snapshot = version?.briefing_snapshot;
   const event = snapshot?.event ?? competition;
   const schedule = readSchedule(competition.schedule);
-  const plan = version?.shared_at ? athleteGameplan(version.plan) : version ? readGameplan(version.plan) : prep.plan;
-  const targets = version?.shared_at ? snapshot?.targets ?? [] : prep.targets ?? competitionTargets(competition, event.rules);
+  const plan = version?.shared_at
+    ? snapshot?.preparationPlan ? athleteGameplan(snapshot.preparationPlan) : athleteGameplan(version.plan)
+    : version ? readGameplan(version.plan) : prep.plan;
+  const targets = version?.shared_at ? snapshot?.targets ?? prep.targets ?? [] : prep.targets ?? competitionTargets(competition, event.rules);
   const timeline = buildTimeline(timelineInputFrom(
     { ...competition, schedule: { ...schedule, progress: [] } },
     { attempts: planAttemptsTrio(plan), warmups: planWarmupTimes(plan), travelMinutes: prep.info.travel?.minutesToVenue ?? schedule.travelMinutes ?? null },
@@ -35,6 +59,7 @@ export function gameplanExport(prep: PrepRead, version: (Pick<NonNullable<PrepRe
     weightClass: event.weight_class,
     category: event.division,
     session: event.session_label,
+    registration: snapshot?.event.registration ?? competition.registration,
     sessionStart: event.lifting_start,
     sessionConfirmed: snapshot?.event.sessionConfirmed ?? schedule.verified?.lifting_start,
     flight: event.flight,

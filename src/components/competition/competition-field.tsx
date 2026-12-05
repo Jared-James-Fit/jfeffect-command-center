@@ -291,6 +291,7 @@ export function CompetitionField({
       return updateComp({
         data: {
           competitionId,
+          registrationDeadline: m.registrationDeadline ?? undefined,
           fields: {
             ...(m.location ? { location: m.location } : {}),
             ...(m.liftingStart ? { lifting_start: m.liftingStart } : {}),

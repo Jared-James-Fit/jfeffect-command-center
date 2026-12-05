@@ -13,7 +13,7 @@ import {
 } from "@/lib/competition/handling.functions";
 import { readGameplan } from "@/lib/competition/gameplan";
 import { readRules } from "@/lib/competition/rules";
-import { zoneLabel } from "@/lib/competition/event-timeline";
+import { entryTime, zoneLabel } from "@/lib/competition/event-timeline";
 import { getDocumentFile } from "@/lib/documents/documents.functions";
 import { fetchDocumentFile } from "@/lib/documents/documents-queries";
 import { cn } from "@/lib/utils";
@@ -25,7 +25,7 @@ import { GameplanEditor } from "./gameplan-editor";
 import { TimelineSection } from "./timeline-section";
 import { ChecklistSection, applyChecklistChanges } from "./checklist-section";
 import { readinessOf } from "@/lib/competition/prep-checklist";
-import { dayWords } from "./prep-ui";
+import { dayWords, StatusWord } from "./prep-ui";
 
 type Tab = "gameplan" | "preparation" | "gameday";
 const TABS: Array<[Tab, string]> = [
@@ -54,7 +54,7 @@ export function AthleteMeet({
   const tickFn = useServerFn(tickMyChecklistFn);
   const qc = useQueryClient();
   const key = briefingId ? [...myMeetKey(competitionId, clientId), briefingId] : myMeetKey(competitionId, clientId);
-  const q = useQuery({ queryKey: key, queryFn: () => read({ data: { competitionId, clientId, readOnly: previewing, briefingId } }), staleTime: 60_000 });
+  const q = useQuery({ queryKey: key, queryFn: () => read({ data: { competitionId, clientId, readOnly: previewing, briefingId } }), staleTime: 15_000 });
   const [selectedTab, setTab] = useState<Tab | null>(null);
   const [editing, setEditing] = useState(false);
   const [onboarding, setOnboarding] = useState<boolean>(!!startOnboarding);
@@ -78,14 +78,22 @@ export function AthleteMeet({
   const plan = m.plan ? readGameplan(m.plan.doc) : null;
   const rules = readRules(c.rules, c.federation);
 
+  const saved = m.briefing;
+  const guide: NonNullable<typeof q.data>["guide"] = m.guide;
+  const event = saved?.event ?? c;
+  const schedule = guide?.timeline ?? saved?.timeline ?? m.timeline;
+  const checklist = guide?.checklist ?? saved?.checklist ?? m.checklist;
+  const atAGlance = ["arrive", "weigh_in", "session", "event_start"].flatMap(key => {
+    const entry = schedule.entries.find((item: import("@/lib/competition/event-timeline").TimelineEntry) => item.key === key);
+    return entry ? [entry] : [];
+  });
+
   const pdf = async () => {
     if (!plan) return;
-    const saved = m.briefing;
-    const event = saved?.event ?? c;
     const { makeAndDeliverPdf } = await import("@/lib/pdf/deliver");
     const { buildGameplanPdf, gameplanFileName } = await import("@/lib/competition/gameplan-pdf");
     await makeAndDeliverPdf("Gameplan", async () => {
-      const input = {
+      const input = guide ?? {
         athlete: m.client.name,
         meet: event.name,
         date: String(event.meet_date),
@@ -103,10 +111,10 @@ export function AthleteMeet({
         approvedAt: m.plan.approvedAt,
         updatedAt: m.plan.approvedAt,
         plan,
-        timeline: saved?.timeline ?? m.timeline,
-        checklist: saved?.checklist ?? m.checklist,
+        timeline: schedule,
+        checklist,
       };
-      if (m.approvedPdfId && navigator.onLine) {
+      if (!m.currentShared && m.approvedPdfId && navigator.onLine) {
         try {
           const saved = await getFile({ data: { id: m.approvedPdfId, download: true } });
           if (saved.ok) return await fetchDocumentFile(saved.url, gameplanFileName(input), saved.mime);
@@ -201,24 +209,34 @@ export function AthleteMeet({
                 Your suggested change is waiting for approval: {(m.mySuggestion.changes ?? []).map((x: any) => x.text).slice(0, 2).join("; ")}
               </p>
             ) : null}
-            <GameplanView plan={plan} incrementKg={rules.incrementKg} compact />
-            {plan.priorities?.length || m.briefing?.targets?.length ? <CompetitionPriorities
-              values={plan.priorities ?? []} targets={m.briefing?.targets} /> : null}
-            {m.briefing ? <>
-              <details className="rounded-xl border px-3 py-2 text-sm">
-                <summary className="cursor-pointer font-medium">Competition details and timeline</summary>
-                <p className="mb-2 mt-1 text-muted-foreground">{[m.briefing.event.location, m.briefing.event.federation,
-                  m.briefing.event.division, m.briefing.event.weight_class, m.briefing.event.session_label,
-                  m.briefing.event.flight ? `Flight ${m.briefing.event.flight}` : null,
-                  m.briefing.event.platforms ? `${m.briefing.event.platforms} platforms` : null].filter(Boolean).join(" · ")}</p>
-                <TimelineSection timeline={m.briefing.timeline} tz={m.briefing.tz} today={today} />
-              </details>
-              <details className="rounded-xl border px-3 py-2 text-sm">
-                <summary className="cursor-pointer font-medium">Equipment and eligibility checklist</summary>
-                <ul className="mt-2 space-y-1">{m.briefing.checklist.filter((item: any) => item.stage !== "meet_day").map((item: any) =>
-                  <li key={item.key}>{item.label} <span className="text-muted-foreground">· {item.state === "done" ? "Ready" : item.state === "na" ? "N/A" : "To confirm"}</span></li>)}</ul>
-              </details>
-            </> : null}
+            <section className="space-y-2 rounded-xl border px-3 py-2 text-sm" aria-label="Meet details">
+              <p className="font-medium">{event.location || "Venue to confirm"}</p>
+              <p className="text-xs text-muted-foreground">{[event.federation, event.division, event.weight_class, event.session_label,
+                event.flight ? `Flight ${event.flight}` : null, guide?.zone].filter(Boolean).join(" · ")}</p>
+              <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {atAGlance.map(entry => <div key={entry.key}>
+                  <dt className="text-xs text-muted-foreground">{entry.label}</dt>
+                  <dd className="font-medium">{entryTime(entry)} <StatusWord status={entry.status} /></dd>
+                </div>)}
+                <div><dt className="text-xs text-muted-foreground">Registration</dt><dd className="font-medium">
+                  {guide?.registration === "registered" ? "Confirmed" : guide?.registration === "not_registered" ? "Action required" : "To confirm"}
+                </dd></div>
+              </dl>
+            </section>
+            <GameplanView plan={plan} incrementKg={guide?.incrementKg ?? rules.incrementKg} compact
+              timeline={schedule} opportunities={saved?.targets?.filter((target: import("@/lib/competition/record-opportunities").CompetitionTarget) => target.status === "verified")} />
+            {plan.priorities?.length || saved?.targets?.length ? <CompetitionPriorities
+              values={plan.priorities ?? []} targets={saved?.targets} /> : null}
+            <details className="rounded-xl border px-3 py-2 text-sm">
+              <summary className="cursor-pointer font-medium">Full schedule and instructions</summary>
+              <div className="mt-2"><TimelineSection timeline={schedule} tz={saved?.tz ?? m.tz} today={today} compact /></div>
+            </details>
+            <details className="rounded-xl border px-3 py-2 text-sm">
+              <summary className="cursor-pointer font-medium">Preparation checklist</summary>
+              <ul className="mt-2 space-y-1">{checklist.filter((item: import("@/lib/competition/prep-checklist").PrepItem) =>
+                item.state !== "na" && item.priority !== "optional" || item.key === "rack_heights").map((item: import("@/lib/competition/prep-checklist").PrepItem) =>
+                <li key={item.key}>{item.label} <span className="text-muted-foreground">· {item.state === "done" ? "Ready" : `To confirm · ${dayWords(item.due)}`}</span></li>)}</ul>
+            </details>
             {m.plan.confirmedAt ? (
               <p className="flex items-center justify-center gap-1 text-[13px] text-success">
                 <Check className="h-4 w-4" /> You confirmed this version

@@ -64,6 +64,7 @@ export type SharedAttempts = {
   versionId: string;
   version: number;
   federation: string | null;
+  coachFirst?: string | null;
   rules: FederationRules;
   attempts: GameplanDoc["attempts"];
   priorities?: CompetitionPriority[];

@@ -157,6 +157,8 @@ const DEFS: Def[] = [
 
   // meet day
   { key: "md_weighed_in", label: "Weighed in", stage: "meet_day", priority: "critical", owner: "both", dueDays: 0, applies: PL },
+  { key: "md_equipment", label: "Equipment inspection completed", stage: "meet_day", priority: "important", owner: "athlete", dueDays: 0, applies: PL,
+    help: "Check the organizer’s instructions for when and where to present your kit." },
   { key: "md_handed_in", label: "Openers and rack heights handed in", stage: "meet_day", priority: "critical", owner: "both", dueDays: 0, applies: PL },
   { key: "md_ate", label: "Ate and drank after weigh-in", stage: "meet_day", priority: "important", owner: "athlete", dueDays: 0 },
   { key: "md_warmup_room", label: "Warm-up room and platform found", stage: "meet_day", priority: "important", owner: "both", dueDays: 0 },
@@ -171,6 +173,7 @@ export const FORM_KEY_FOR: Record<string, string> = {
   rules: "rules",
   kit: "kit",
   membership: "membership",
+  cces: "clean_sport",
   "photo-id": "documents",
   singlet: "gear",
   food: "food",

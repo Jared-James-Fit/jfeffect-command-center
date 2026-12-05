@@ -1,3 +1,4 @@
+import { entryTime, type Timeline } from "@/lib/competition/event-timeline";
 /**
  * The gameplan as everyone reads it (coach, athlete, the meet-day screen):
  * attempts, each lift's warm-ups as its own small table, rack heights and gear,
@@ -33,13 +34,16 @@ export function Weight({ kg, className }: { kg: number | null | undefined; class
   );
 }
 
-export function GameplanView({ plan, compact = false, incrementKg = 2.5, feedback = [], opportunities = [] }: {
+export function GameplanView({ plan, compact = false, incrementKg = 2.5, feedback = [], opportunities = [], timeline }: {
   plan: GameplanDoc; compact?: boolean; incrementKg?: number;
   feedback?: ReturnType<typeof reviewFeedback>;
+  timeline?: Timeline;
   opportunities?: { id?: string; lift: string; title: string; required: number | null; standardAttemptKg?: number }[];
 }) {
   const totals = projectionDetails(plan, incrementKg);
   const lifts = LIFTS.filter((l) => plan.attempts[l] || plan.warmups[l]);
+  const rackFor = (lift: "squat" | "bench") => rackText(plan.equipment.racks[lift]) || "Rack to confirm";
+  const warmupTiming = new Map(timeline?.entries.filter(entry => entry.kind === "warmup_set").map(entry => [entry.key, entry]));
   return (
     <div className="space-y-3" data-gameplan-view>
       <section className="space-y-2" data-gameplan-attempts>
@@ -70,6 +74,7 @@ export function GameplanView({ plan, compact = false, incrementKg = 2.5, feedbac
                         <span className="block max-w-32 text-xs font-normal text-muted-foreground" title={a?.note ?? undefined}>
                           {a?.source === "athlete" ? "Athlete-reported" : a?.status === "unconfirmed" || !a ? "Needs input" : SOURCE_WORD[a.source]}
                         </span>
+                        {compact && lift !== "deadlift" ? <span className="block text-[11px] font-normal text-muted-foreground">{rackFor(lift)}</span> : null}
                         {opportunities.filter(item => item.lift === lift && item.required != null).map(item =>
                           <span key={item.id ?? item.title} className="block text-xs font-normal">
                             {item.title} · {item.required} kg{item.standardAttemptKg ? ` (${item.standardAttemptKg} kg standard)` : ""}
@@ -119,17 +124,21 @@ export function GameplanView({ plan, compact = false, incrementKg = 2.5, feedbac
                   <h3 className="text-[15px] font-semibold">{WORD[l]} warm-ups</h3>
                   <StatusWord status={asTiming(w.status)} />
                 </div>
+                {compact && l !== "deadlift" ? <p className="text-xs text-muted-foreground">{rackFor(l)}</p> : null}
                 <table className="mt-1 w-full text-[15px] tabular-nums">
                   <tbody>
                     {w.rows.map((r, i) => (
                       <tr key={i} className="border-t border-border first:border-0">
                         <td className="py-1.5"><Weight kg={r.kg} />
+                          {r.note ? <span className="block text-xs text-muted-foreground">{r.note}</span> : null}
                           {feedback.filter(item => item.key === `${l}.warmup.${i}`).map(item => <InlineAthleteFeedback key={item.key} item={item} />)}
                         </td>
                         <td className="py-1.5 text-right font-semibold">×{r.reps}</td>
-                        {!compact ? (
-                          <td className="w-20 py-1.5 text-right text-[12px] text-muted-foreground">
-                            {r.minutesBefore != null ? `${r.minutesBefore} min out` : ""}
+                        {!compact || timeline ? (
+                          <td className="w-24 py-1.5 text-right text-[12px] text-muted-foreground">
+                            {warmupTiming.get(`${l}_wu_${i + 1}`)?.at != null
+                              ? entryTime(warmupTiming.get(`${l}_wu_${i + 1}`)!)
+                              : r.minutesBefore != null ? `${r.minutesBefore} min out` : ""}
                           </td>
                         ) : null}
                       </tr>
@@ -138,7 +147,7 @@ export function GameplanView({ plan, compact = false, incrementKg = 2.5, feedbac
                       <tr className="border-t border-border">
                         <td className="py-1.5 text-[13px] text-muted-foreground">Opener</td>
                         <td className="py-1.5 text-right"><span className="font-semibold text-primary">{plan.attempts[l]!.opener} kg</span></td>
-                        {!compact ? <td /> : null}
+                        {!compact || timeline ? <td /> : null}
                       </tr>
                     ) : null}
                   </tbody>
@@ -170,7 +179,7 @@ export function GameplanView({ plan, compact = false, incrementKg = 2.5, feedbac
 
       {(["squat", "bench", "deadlift"] as const).some((l) => plan.cues?.[l]?.length) || plan.instructions?.length ? (
         <section className="border-t border-border py-3" data-gameplan-cues>
-          <h3 className="text-[15px] font-semibold">Cues and their coach's notes</h3>
+          <h3 className="text-[15px] font-semibold">Technical cues and instructions</h3>
           <dl className="mt-1 grid grid-cols-[5.5rem_1fr] gap-y-1 text-[14.5px]">
             {(["squat", "bench", "deadlift"] as const)
               .filter((l) => plan.cues?.[l]?.length)

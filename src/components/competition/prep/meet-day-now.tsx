@@ -1,3 +1,4 @@
+import { targetLabel, type CompetitionTarget } from "@/lib/competition/record-opportunities";
 /**
  * Meet-Day Mode's "now" panel (Nov 26 2026): what matters this minute, read
  * from the timeline, the approved gameplan and what's been logged
@@ -163,6 +164,21 @@ export function MeetDayNow({
           <span className="block space-y-1">{cuesFor(data, view.lift).map((cue,i)=><span className="block" key={i}>· {cue}</span>)}</span>
         </p>
       ) : null}
+      {who === "coach" && view.lift && data.executionContext ? (() => {
+        const { feedback, targets } = data.executionContext;
+        const lift = view.lift!;
+        const related = (feedback?.items ?? []).filter((item: { key: string }) => item.key.startsWith(`${lift}.`));
+        const relevant = (targets as CompetitionTarget[]).filter(target => target.lift === lift || target.lift === "total");
+        if (!related.length && !relevant.length) return null;
+        return <details className="text-sm" data-meet-lift-context>
+          <summary className="cursor-pointer text-muted-foreground">{LIFT_WORD[lift]} feedback and targets</summary>
+          <ul className="mt-1 space-y-1">
+            {related.map((item: { key: string; label: string; requested: string | null; note: string | null }) =>
+              <li key={item.key}>{item.label} · Athlete suggestion{item.requested ? ` · ${item.requested}` : ""}{item.note ? ` · ${item.note}` : ""}</li>)}
+            {relevant.map(target => <li key={target.id}>{targetLabel(target)}</li>)}
+          </ul>
+        </details>;
+      })() : null}
       {who === "coach" && live && <details><summary className="cursor-pointer text-sm text-muted-foreground">Lift references</summary><PrepReferences key={competitionId} competitionId={competitionId} /></details>}
       {!live && who === "coach" && essentials.length ? (
         <details className="text-sm">
