@@ -265,12 +265,35 @@ async function readClaimed(sb: Db, row: any): Promise<TickResult> {
   }
 
   const ctx = await unitContext(sb, row.client_id);
-  const text: string = row.source_text ?? "";
+  let text: string = row.source_text ?? "";
+  let extractedPdf = false;
+  if (row.kind === "pdf" && !text && row.file_path && Number(row.bytes ?? 0) <= 25 * 1024 * 1024) {
+    const { data: file } = await sb.storage.from(INTEL_BUCKET).download(row.file_path);
+    if (file && file.size <= 25 * 1024 * 1024) {
+      const { internalPdfText } = await import("@/lib/pdf/internal-text.server");
+      text = await internalPdfText(new Uint8Array(await file.arrayBuffer())) ?? "";
+      extractedPdf = !!text;
+    }
+  }
   const fileKind = row.kind === "pdf" || row.kind === "image";
   const read = readSource(
     { kind: row.kind, name: row.file_name, text, sheets: Array.isArray(row.sheets) ? row.sheets : undefined },
     { today, declared, preferredUnit: ctx.preferred, meetBestKg: ctx.meetBestKg, bodyweightKg: ctx.bw },
   );
+  if (row.competition_id && row.kind === "pdf" && text) {
+    const { readInternalMeetReport } = await import("./internal-report");
+    const report = readInternalMeetReport(text);
+    if (row.provider === "unknown") {
+      const { data: handling } = await sb.from("competition_handling").select("existing_coach")
+        .eq("competition_id", row.competition_id).eq("client_id", row.client_id).maybeSingle();
+      const name = String(handling?.existing_coach?.name ?? "").trim().toLowerCase();
+      const lines = text.slice(0, 2600).split(/\r?\n/).map(line => line.trim().toLowerCase());
+      if (name && lines.some(line => [`coach: ${name}`, `prepared by ${name}`, `prepared by coach ${name}`].includes(line))) {
+        for (const fact of report) fact.providerHint = "primary_coach";
+      }
+    }
+    read.facts.push(...report);
+  }
   const detected = detectPurposes({ name: row.file_name, text: text || read.narrative, sheetNames: (row.sheets ?? []).map((s: any) => s?.name) });
   // what only AI can place: a PDF or photo, what the reader couldn't, a note it took nothing from
   const needsAi = fileKind || needsAiRead(row.kind, read) || (!read.facts.length && text.trim().length > 40);
@@ -283,6 +306,7 @@ async function readClaimed(sb: Db, row: any): Promise<TickResult> {
       (trainingRead ? detectPurposes({ name: row.file_name, text: read.narrative }) : detected).includes("event_logistics"));
   const wantsAi = needsAi || logisticsRead;
   const notes: string[] = [];
+  const internalReadable = !!text && (row.kind === "pdf" || read.facts.length > 0);
   if (read.completionWhy) notes.push(read.completionWhy);
   if (read.unitWhy && read.unit) notes.push(`Weights read in ${read.unit}: ${read.unitWhy.toLowerCase()}`);
 
@@ -294,15 +318,15 @@ async function readClaimed(sb: Db, row: any): Promise<TickResult> {
     const { clientAllowsAi } = await import("@/lib/ai-consent/consent.server");
     const consent = await clientAllowsAi(row.client_id);
     const waitForConsent = () => {
-      const onlyMeetDetails = !needsAi && read.facts.length > 0;
       return {
         status: "waiting_consent" as const,
-        error: `${fileKind ? "This file can only be read with AI" : onlyMeetDetails ? "The meet details in it (times, flight, venue) can only be read with AI" : "Its notes can only be read with AI"}, and ${consent.name ?? ctx.first} hasn't allowed AI processing. ${onlyMeetDetails ? "Everything else in it is in." : read.facts.length ? "What could be read without it is in." : "Type the key details instead, or ask them to allow it in Account → Privacy & data."}`,
+        error: "The app couldn't read the remaining content internally. External AI is unavailable under Account → Privacy & data.",
       };
     };
     if (!consent.ok) {
       await cancelPending(row.progress);
-      aiProblem = waitForConsent();
+      if (internalReadable) notes.push("Read inside JF Effect. Review any details the internal reader could not verify.");
+      else aiProblem = waitForConsent();
     } else {
       try {
         aiFacts = await aiRead(sb, row, { today, read, text, fileKind, ctx });
@@ -319,7 +343,8 @@ async function readClaimed(sb: Db, row: any): Promise<TickResult> {
         const failure = readFailure(e);
         if (aiFallbackReason(e) === "permission") {
           await cancelPending(row.progress);
-          aiProblem = waitForConsent();
+          if (internalReadable) notes.push("The original remains available. This read used internal evidence only.");
+          else aiProblem = waitForConsent();
         } else if (failure.provider) {
           // the provider's (no credits, a refused key, an outage, the breaker): no attempt used, the call in flight kept
           aiProblem = { status: "waiting_ai", error: `Waiting for AI: ${aiFailureWords(failure.kind)}. It's read automatically once AI is back.`, retryMs: PROVIDER_WAIT_MS };
@@ -374,9 +399,10 @@ async function readClaimed(sb: Db, row: any): Promise<TickResult> {
   // stored as a diff against what it said before: reading it again never undoes a dismissal, a correction or an answer
   const stored = await storeFacts(sb, row, raws, null);
   const summary: SourceSummary = {
-    ...summarize(raws, read.facts.length || aiFacts.length ? method : "none", notes),
+    ...summarize(raws, read.facts.length || aiFacts.length || extractedPdf ? method : "none", notes),
     ...(read.unitUnknown && !row.unit_answer ? { unitUnknown: true } : {}),
-  } as SourceSummary & { unitUnknown?: boolean };
+    ...(row.kind === "pdf" ? { internalPdfChecked: true } : {}),
+  } as SourceSummary & { unitUnknown?: boolean; internalPdfChecked?: boolean };
   if (stored.merged && !stored.added) summary.notes.push("Everything in it was already on file");
   const purposes = [...new Set([...detected, ...(raws.some(f => (f.data as any)?.meetLogistics) ? ["event_logistics" as Purpose] : [])])].slice(0, 9);
 
@@ -387,6 +413,7 @@ async function readClaimed(sb: Db, row: any): Promise<TickResult> {
       summary,
       method: read.facts.length ? "parsed" : "none",
       detected_purposes: purposes,
+      ...(extractedPdf ? { source_text: text } : {}),
       retry_at: aiProblem.retryMs ? new Date(Date.now() + aiProblem.retryMs).toISOString() : null,
       progress: aiProblem.status === "failed" ? null : row.progress,
       ...(aiProblem.attempts != null ? { attempts: aiProblem.attempts } : {}),
@@ -401,7 +428,8 @@ async function readClaimed(sb: Db, row: any): Promise<TickResult> {
   const impacts = await afterChange(sb, row.client_id).catch(() => []);
   const moved = (impacts as any[]).find((i) => i.before != null && i.after != null && Math.abs(i.after - i.before) / i.before >= 0.01);
   if (moved) summary.impact = { competitionId: moved.competitionId, before: moved.before, after: moved.after };
-  const { data: ok } = await done({ status: "ready", error: null, summary, method, detected_purposes: purposes, analyzed_at: new Date().toISOString(), progress: null, retry_at: null, attempts: 0 });
+  const { data: ok } = await done({ status: "ready", error: null, summary, method, detected_purposes: purposes,
+    ...(extractedPdf ? { source_text: text } : {}), analyzed_at: new Date().toISOString(), progress: null, retry_at: null, attempts: 0 });
   if (!(ok as any[] | null)?.length) return { status: "discarded", id: row.id };
   await logIntel(sb, { clientId: row.client_id, competitionId: row.competition_id, sourceId: row.id, actor: "cleo", action: "source_analyzed", detail: { added: stored.added, merged: stored.merged, method } });
   await finishReplace(sb, row);
@@ -539,15 +567,14 @@ async function fileLanded(sb: Db, path: string): Promise<boolean> {
 }
 
 /**
- * Sources waiting for AI permission, checked again every CONSENT_RECHECK_MS (for CONSENT_RECHECK_DAYS
- * after they were added): allowed now, queued to be read; still refused (or unknown), checked again
- * later. A check reads nothing and calls no model; only a source that's queued is touched (`updated_at`).
+ * Requeue when external permission changes, or once for an older PDF that never tried the internal reader.
+ * The queue check reads no file or model. The worker makes the external decision again before processing.
  * With `clientId` (the card opened): that athlete's, whenever they were added and last checked.
  */
 export async function recheckConsent(sb: Db, o: { clientId?: string } = {}): Promise<number> {
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
-  let q = sb.from("athlete_intel_sources").select("id, client_id, competition_id").eq("status", "waiting_consent");
+  let q = sb.from("athlete_intel_sources").select("id, client_id, competition_id, kind, file_path, summary").eq("status", "waiting_consent");
   q = o.clientId
     ? q.eq("client_id", o.clientId)
     : q
@@ -561,14 +588,15 @@ export async function recheckConsent(sb: Db, o: { clientId?: string } = {}): Pro
   const { clientAllowsAi } = await import("@/lib/ai-consent/consent.server");
   let n = 0;
   for (const [clientId, list] of byClient) {
-    const ids = list.map((r) => r.id);
     const { data: client } = await sb.from("clients").select("user_id").eq("id", clientId).maybeSingle();
     // no login: nobody to ask (the worker reads it as allowed too)
     const ok = !!client && (await clientAllowsAi(clientId)).ok;
-    if (!ok) {
-      await sb.from("athlete_intel_sources").update({ retry_at: new Date(now + CONSENT_RECHECK_MS).toISOString() }).in("id", ids).eq("status", "waiting_consent");
-      continue;
-    }
+    const eligible = (r: any) => ok || !!client && r.kind === "pdf" && r.file_path && !r.summary?.internalPdfChecked;
+    const ids = list.filter(eligible).map(r => r.id);
+    const pending = list.filter(r => !eligible(r)).map(r => r.id);
+    if (pending.length) await sb.from("athlete_intel_sources").update({ retry_at: new Date(now + CONSENT_RECHECK_MS).toISOString() })
+      .in("id", pending).eq("status", "waiting_consent");
+    if (!ids.length) continue;
     const { data: queued } = await sb
       .from("athlete_intel_sources")
       .update({ status: "queued", error: null, retry_at: null, attempts: 0, progress: null, updated_at: nowIso })
@@ -576,7 +604,8 @@ export async function recheckConsent(sb: Db, o: { clientId?: string } = {}): Pro
       .eq("status", "waiting_consent")
       .select("id, competition_id");
     for (const q of (queued ?? []) as any[]) {
-      await logIntel(sb, { clientId, competitionId: q.competition_id, sourceId: q.id, actor: "system", action: "source_consent_resumed" });
+      await logIntel(sb, { clientId, competitionId: q.competition_id, sourceId: q.id, actor: "system",
+        action: ok ? "source_consent_resumed" : "source_internal_read_queued" });
       n++;
     }
   }

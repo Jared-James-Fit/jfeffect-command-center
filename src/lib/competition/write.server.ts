@@ -83,6 +83,28 @@ export type Strategy = {
   evidence: EvidenceItem[];
 };
 
+export function internalCompetitionNarrative(brief: Brief): { narrative: Narrative; strategy: Strategy; model: string } {
+  const gap = brief.missing.essential;
+  const concerns = brief.watch.map(item => item.text).slice(0, 6);
+  const directions = brief.competition.primaryCoach?.instructions ?? [];
+  const title = "Competition preparation from the records";
+  const key = concerns[0] ?? (gap.length ? `Confirm ${gap[0]} before finalizing the plan.` : "The working assessment is ready for coach review.");
+  return {
+    model: "internal",
+    strategy: { checks: [], adjusted: applyProposals(brief, []), evidence: buildEvidence(brief) },
+    narrative: {
+      coach_summary: [key, ...directions.slice(0, 4)].join("\n"),
+      key_finding: key,
+      concerns, challenges: gap.slice(0, 5),
+      recommendations: gap.slice(0, 5).map(item => ({ text: item, area: "preparation", needs_approval: true })),
+      sections: directions.length ? { game_day: directions.join("\n") } : {},
+      call_note: brief.call.reasons.join(" · "),
+      athlete: { title, summary: "Your coach is reviewing the preparation and strategy.", focus: [], expectations: [], message: "" },
+      coach_notification: key, engine_review: [], proposals: [],
+    },
+  };
+}
+
 /** What each milestone asks Cleo to focus on. */
 const FOCUS: Record<MilestoneKind, string> = {
   recon:

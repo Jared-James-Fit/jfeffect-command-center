@@ -45,6 +45,32 @@ async function download(path: string): Promise<Uint8Array> {
   return new Uint8Array(await data.arrayBuffer());
 }
 
+/** Internal document evidence for the authorized conversation. No provider is used. */
+export async function internalAttachmentEvidence(userId: string, atts: CleoAttachment[], question: string): Promise<string> {
+  assertOwnAttachments(userId, atts);
+  const terms = new Set(question.toLowerCase().match(/[a-z]{4,}/g) ?? []);
+  const out: string[] = [];
+  for (const file of atts) {
+    if (!file.path || !["pdf", "text"].includes(file.kind)) continue;
+    const { data: owned } = await (await admin()).from("summer_attachments").select("path").eq("path", file.path)
+      .eq("user_id", userId).not("message_id", "is", null).maybeSingle();
+    if (!owned) continue;
+    const bytes = await download(file.path).catch(() => null);
+    if (!bytes) continue;
+    const text = file.kind === "pdf"
+      ? await (await import("@/lib/pdf/internal-text.server")).internalPdfText(bytes)
+      : new TextDecoder().decode(bytes).slice(0, TEXT_CHARS);
+    if (!text) continue;
+    const { readInternalMeetReport } = await import("@/lib/athlete-intel/internal-report");
+    const relevant = readInternalMeetReport(text).map(fact => fact.quote).filter((line): line is string => !!line);
+    const lines = text.split(/\r?\n/).map(line => line.trim()).filter(line => line.length >= 12 && line.length <= 400);
+    const matching = lines.filter(line => [...terms].some(term => line.toLowerCase().includes(term)));
+    const excerpts = [...new Set([...relevant, ...matching, ...lines])].slice(0, 8).map(line => `- ${line}`);
+    if (excerpts.length) out.push(`**${file.name}**\n${excerpts.join("\n")}`);
+  }
+  return out.join("\n\n");
+}
+
 const PDF_PROMPT = [
   "Read this whole document for a strength and physique coach's assistant.",
   "Copy out everything that matters exactly: every number with its unit and reference range, dates, names, tables (as simple rows), headings and conclusions. Keep the document's order. Don't summarize away numbers.",

@@ -587,8 +587,6 @@ export async function proposeAction(actor: ActorCtx, caller: Caller, kind: CleoA
     intakeMeta = { _identity_before: before };
     summary = identitySummary(c, p);
     if (p.source_id && p.source_quote) {
-      const { requireClientAiConsent } = await import("@/lib/ai-consent/consent.server");
-      await requireClientAiConsent(p.client_id);
       const { verifyCompetitionNameEvidence } = await import("@/lib/cleo-competition-evidence.server");
       const file = await verifyCompetitionNameEvidence(actor.db, { ...p, source_id: p.source_id, source_quote: p.source_quote });
       intakeMeta._identity_source = { id: file.id, name: file.file_name };
@@ -699,8 +697,6 @@ async function execute(actor: ActorCtx, kind: CleoActionKind, raw: unknown, run:
       if (!before || identityFields.some(key => !Object.prototype.hasOwnProperty.call(before, key))) throw new Error("The reviewed name is missing. Ask Cleo for a new card.");
       await assertRequesterReaches(await service(), actor.userId, p.client_id);
       if (p.source_id && p.source_quote) {
-        const { requireClientAiConsent } = await import("@/lib/ai-consent/consent.server");
-        await requireClientAiConsent(p.client_id);
         const { verifyCompetitionNameEvidence } = await import("@/lib/cleo-competition-evidence.server");
         await verifyCompetitionNameEvidence(actor.db, p);
       }

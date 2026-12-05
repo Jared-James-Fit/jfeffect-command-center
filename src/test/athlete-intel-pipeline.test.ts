@@ -340,6 +340,17 @@ describe("Read again and consent on an old source (F20)", () => {
     expect((await runIntelTick(db as any, "s1")).status).toBe("ready");
   });
 
+  it("queues an older PDF once for internal reading without external consent", async () => {
+    consentOk = false;
+    db.rows("clients")[0].user_id = "mel-login";
+    source("older-pdf", { kind: "pdf", file_path: "client/older/document.pdf", status: "waiting_consent" });
+    source("checked-pdf", { kind: "pdf", file_path: "client/checked/document.pdf", status: "waiting_consent", summary: { internalPdfChecked: true } });
+    expect(await recheckConsent(db as any, { clientId: CLIENT })).toBe(1);
+    expect(src("older-pdf")!.status).toBe("queued");
+    expect(src("checked-pdf")!.status).toBe("waiting_consent");
+    expect(submitted).toEqual([]);
+  });
+
   it("the migration touches a source as it's queued and the due check matches the worker's week", () => {
     const sql = readFileSync(
       "supabase/migrations/20271208090100_athlete_intel_pipeline.sql",
@@ -476,17 +487,16 @@ describe("a meet's words in a log the reader took whole (F25)", () => {
     expect(submitted).toEqual([]);
   });
 
-  it("a meet's weigh-in and flight still go to AI, and waiting for permission says what's in", async () => {
+  it("finishes an internally readable ladder and preserves meet details as original evidence", async () => {
     db.rows("clients")[0].user_id = "mel-login";
     consentOk = false;
     source("s1", {
       source_text: "Weigh-in 7:00 AM Saturday, Flight B\nBench warm-ups: bar x5, 50x3, 60x2, 70x1",
     });
     const r = await runIntelTick(db as any, "s1");
-    expect(r.status).toBe("waiting_consent");
-    expect(src("s1")!.error).toMatch(
-      /^The meet details in it \(times, flight, venue\) can only be read with AI, and Mel hasn't allowed AI processing\. Everything else in it is in\.$/,
-    );
+    expect(r.status).toBe("ready");
+    expect(src("s1")!.summary.notes.join(" ")).toMatch(/Read inside JF Effect/);
+    expect(submitted).toEqual([]);
   });
 });
 
