@@ -52,7 +52,6 @@ const timeline = buildTimeline({
 });
 const checklist = buildChecklist({
   today: TODAY,
-  registeredCoachFirst: "Jared",
   meetDate: "2026-12-05",
   sport: "powerlifting",
   registration: "registered",
