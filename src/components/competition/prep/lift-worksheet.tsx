@@ -15,9 +15,11 @@ function nextCell(event: KeyboardEvent<HTMLInputElement>) {
   cells[cells.indexOf(event.currentTarget) + move]?.focus();
 }
 
-function NumericCell({ value, label, onChange, onPaste }: { value: number | null; label: string; onChange: (value: number | null) => void; onPaste?: (event: ClipboardEvent<HTMLInputElement>) => void }) {
+const OPTION_TONES = ["bg-red-100 text-red-900 border-red-200 dark:bg-red-950/60 dark:text-red-100 dark:border-red-900/60", "bg-amber-100 text-amber-950 border-amber-200 dark:bg-amber-950/60 dark:text-amber-100 dark:border-amber-900/60", "bg-green-100 text-green-900 border-green-200 dark:bg-green-950/60 dark:text-green-100 dark:border-green-900/60"] as const;
+
+function NumericCell({ value, label, onChange, onPaste, option }: { value: number | null; label: string; option?: number; onChange: (value: number | null) => void; onPaste?: (event: ClipboardEvent<HTMLInputElement>) => void }) {
   const [draft, setDraft] = useState<string | null>(null);
-  return <Input inputMode="decimal" value={draft ?? value ?? ""} aria-label={label} className="h-10 min-w-0 px-2 tabular-nums text-foreground"
+  return <Input inputMode="decimal" value={draft ?? value ?? ""} aria-label={label} className={`h-10 min-w-0 px-2 tabular-nums ${option == null ? "text-foreground" : `text-center text-lg font-semibold ${OPTION_TONES[option] ?? ""}`}`}
     onFocus={event => event.currentTarget.select()} onKeyDown={nextCell} onBlur={() => setDraft(null)}
     onChange={event => { const text = event.target.value; setDraft(text); const parsed = parseWorksheetWeight(text); if (parsed !== undefined) onChange(parsed); }}
     onPaste={event => { if (onPaste && /[\t\n]/.test(event.clipboardData.getData("text"))) { setDraft(null); onPaste(event); } }} />;
@@ -29,10 +31,10 @@ export function LiftWorksheet({ plan, setPlan }: { plan: GameplanDoc; setPlan: D
     <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
       <div className="min-w-0">
         <div className="grid grid-cols-[4rem_repeat(3,minmax(0,1fr))] gap-1 text-xs text-muted-foreground">
-          <span>kg</span>{WORKSHEET_OPTIONS.map(label => <span key={label}>{label}</span>)}
+          <span className="self-center">Attempt (kg)</span>{WORKSHEET_OPTIONS.map((label, i) => <span key={label} className={`rounded-sm px-1 py-1 text-center font-medium ${OPTION_TONES[i]}`}>{label}</span>)}
           {WORKSHEET_ATTEMPTS.map((key, row) => <div key={key} className="contents">
-            <span className="self-center capitalize">{key}</span>
-            {worksheetOptions(plan.attempts[lift], key).map((kg, column) => <NumericCell key={column} value={kg}
+            <span className="self-center font-medium">{["1st", "2nd", "3rd"][row]}</span>
+            {worksheetOptions(plan.attempts[lift], key).map((kg, column) => <NumericCell key={column} value={kg} option={column}
               label={`${lift} ${key} ${WORKSHEET_OPTIONS[column]} kg`}
               onChange={value => setPlan(old => setWorksheetOption(old, lift, key, column, value))}
               onPaste={event => { const text = event.clipboardData.getData("text"); if (/[\t\n]/.test(text)) { event.preventDefault(); setPlan(old => pasteWorksheet(old, lift, row, column, text)); } }} />)}
