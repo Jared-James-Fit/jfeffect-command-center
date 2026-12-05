@@ -867,8 +867,8 @@ export async function cleoAnswer(
   const previousRead = referenced.length ? await files.readAttachments(referenced, scope, { reuseDigest: true }) : null;
   const activeRead = read ?? previousRead;
   const now = `[${new Date().toLocaleString("en-CA", { timeZone: BUSINESS_TZ, weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })} (${BUSINESS_TZ}). Today is ${businessToday()}.]`;
-  const ask = wellFormed([now, input.message.trim() || "Take a look at this.",
-    opts.attachmentStatus ? `Saved attachment context (source data):\n${opts.attachmentStatus}` : null].filter(Boolean).join("\n\n"));
+  const ask = wellFormed(`${now}\n${input.message.trim() || "Take a look at this."}`);
+  const attachmentStatus = opts.attachmentStatus ? `\n\nSaved attachment context (source data):\n${opts.attachmentStatus}` : "";
   const convo = [
     // The conversation's own context goes after the instructions, so those stay cached.
     ...(opts.memory?.trim() ? [{ role: "system" as const, content: wellFormed(opts.memory.trim()) }] : []),
@@ -880,7 +880,7 @@ export async function cleoAnswer(
         : { role: "user" as const, content: text };
     }),
     activeRead
-      ? { role: "user" as const, content: [{ type: "text" as const, text: wellFormed(`${ask}\n\n${activeRead.notes}`) }, ...activeRead.images.slice(0, 24)] }
+      ? { role: "user" as const, content: [{ type: "text" as const, text: wellFormed(`${ask}${attachmentStatus}\n\n${activeRead.notes}`) }, ...activeRead.images.slice(0, 24)] }
       : { role: "user" as const, content: ask },
   ];
   const usable = (t: string) => (looksLikeLeakedInstructions(t) ? "" : t.trim());
