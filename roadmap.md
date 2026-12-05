@@ -5,7 +5,7 @@
 - [x] Match coach editing, athlete views, meet-day choices and fillable PDFs without changing saved athlete numbers.
 - [x] Run 71 focused tests, inspect two-page PDF samples and responsive component interactions; build OK and security precheck stopped nothing.
 - [ ] Authenticated autosave/share/live execution verification: requester's signed-in preview remains at Checking your account; no guard bypass or athlete writes.
-- [ ] Commit and request publication through the supported tool; report its result without claiming deployment completed.
+- [x] Saved implementation commit b024331d2; supported publish tool scheduled publication for https://jfeffect.com. Deployment completion not verified; tool recommends a fresh security scan before broad sharing.
 
 ## Partial production release — Dec 3 2026
 - [x] Inspect missing Calls & Meetings runtime dependencies and deploy migration behavior; PR #1468, billing and migration files unchanged.
