@@ -1,5 +1,10 @@
 # Roadmap
 
+## Final competition worksheet colours
+- [x] Apply red Lower, yellow Middle and green Top end consistently to the shared three-cell matrix and PDF; chosen markers remain inside cells and actual/results separate, no athlete weights changed.
+- [x] Verify 29 focused tests, PDF and desktop/375px/320px editing and selection; automatic build OK, fresh scan has informational catalogue findings only.
+- [ ] Request publication through the supported workflow. Authenticated read-only check remains at Checking your account; live autosave/share verification remains blocked, with no guard bypass.
+
 ## Competition gameplan visual refinement
 - [x] Refine the shared attempt matrix, source-safe provisional options and explicit conditional selection.
 - [x] Match coach editing, athlete views, meet-day choices and fillable PDFs without changing saved athlete numbers.

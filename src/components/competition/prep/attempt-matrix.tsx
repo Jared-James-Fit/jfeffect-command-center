@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import type { AttemptLine } from "@/lib/competition/gameplan";
 import { parseWorksheetWeight, selectedWorksheetColumn, worksheetCells, WORKSHEET_ATTEMPTS, WORKSHEET_OPTIONS, type AttemptKey } from "@/lib/competition/worksheet";
 
-export const ATTEMPT_TONES = ["bg-success/10", "bg-muted/60", "bg-warning/10"] as const;
+export const ATTEMPT_TONES = ["bg-attempt-lower", "bg-attempt-middle", "bg-attempt-top"] as const;
 
 function EditableWeight({ value, label, onEdit, onPaste }: { value: number | null; label: string; onEdit: (kg: number | null) => void; onPaste?: (event: ClipboardEvent<HTMLInputElement>) => void }) {
   const [draft, setDraft] = useState<string | null>(null);

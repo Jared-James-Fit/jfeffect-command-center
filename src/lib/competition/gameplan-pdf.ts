@@ -8,7 +8,7 @@ import { athleteGameplan, LIFTS, SOURCE_WORD, rackText, type GameplanDoc } from 
 import { displayWeightClass, toLb } from "./rules";
 import { addDays, athleteBriefingChecklist, type PrepItem } from "./prep-checklist";
 import { priorityLabel } from "./record-opportunities";
-import { selectedWorksheetColumn, worksheetOptions, WORKSHEET_ATTEMPTS } from "./worksheet";
+import { selectedWorksheetColumn, worksheetOptions, WORKSHEET_ATTEMPTS, WORKSHEET_OPTIONS } from "./worksheet";
 
 const MARGIN = 30;
 const WORD = { squat: "Squat", bench: "Bench press", deadlift: "Deadlift" } as const;
@@ -248,7 +248,7 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
     const start = y;
     const attemptRows: (string | Cell)[][] = WORKSHEET_ATTEMPTS.map((key, index) => [
       ATTEMPT[index], ...worksheetOptions(plan.attempts[lift], key).map((kg, col) => ({ text: weight(kg), bold: true, size: 16,
-        fill: [color.goodSoft, color.surfaceStrong, color.warnSoft][col], selected: kg != null && col === selectedWorksheetColumn(plan.attempts[lift], key) })), "", { text: "", record: `result_${lift}_${index + 1}` }, { text: "", record: `actual_${lift}_${index + 1}` },
+        fill: [color.badSoft, color.attemptMiddleSoft, color.goodSoft][col], selected: kg != null && col === selectedWorksheetColumn(plan.attempts[lift], key) })), "", { text: "", record: `result_${lift}_${index + 1}` }, { text: "", record: `actual_${lift}_${index + 1}` },
     ]);
     const warmups = plan.warmups[lift]?.rows ?? [];
     attemptRows.push(...warmups.map((row, index) => [
@@ -256,7 +256,7 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
     ]));
     table(WORD[lift], [
       { title: "Set", width: leftWidth * 0.17 },
-      ...["Lower", "Plan", "Higher"].map(title => ({ title, width: leftWidth * 0.17, align: "center" as const })),
+      ...WORKSHEET_OPTIONS.map(title => ({ title, width: leftWidth * 0.17, align: "center" as const })),
       { title: "Reps", width: leftWidth * 0.06, align: "right" },
       { title: "Min / result", width: leftWidth * 0.14, align: "right" },
       { title: "Actual", width: leftWidth * 0.12 },

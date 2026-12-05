@@ -46,6 +46,7 @@ export const PDF_COLOR = {
   warnSoft: [252, 242, 222] as RGB,
   bad: [196, 38, 46] as RGB,
   badSoft: [252, 233, 234] as RGB,
+  attemptMiddleSoft: [250, 245, 198] as RGB,
 } as const;
 
 export type Tone = "neutral" | "good" | "warn" | "bad" | "brand" | "muted";

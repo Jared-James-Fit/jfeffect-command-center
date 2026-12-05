@@ -87,6 +87,9 @@
      with no color at all: "Completed" badges, "Installed" checks, warnings. */
   --color-success: var(--success);
   --color-warning: var(--warning);
+  --color-attempt-lower: var(--attempt-lower);
+  --color-attempt-middle: var(--attempt-middle);
+  --color-attempt-top: var(--attempt-top);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -148,6 +151,10 @@
   --destructive-foreground: oklch(0.98 0.005 280);
   --success: oklch(0.55 0.16 150);                 /* green, visible on white */
   --warning: oklch(0.65 0.15 75);                  /* amber, visible on white */
+  /* Attempt options, not results: red / yellow / green in column order. */
+  --attempt-lower: oklch(0.94 0.035 25);
+  --attempt-middle: oklch(0.96 0.075 100);
+  --attempt-top: oklch(0.94 0.035 150);
 
   /* Borders & inputs */
   --border: oklch(0.875 0.006 280);                /* clearer boundaries */
@@ -216,6 +223,9 @@
   --destructive-foreground: oklch(0.98 0.005 280);
   --success: oklch(0.68 0.16 150);
   --warning: oklch(0.78 0.15 75);
+  --attempt-lower: oklch(0.32 0.065 25);
+  --attempt-middle: oklch(0.34 0.065 100);
+  --attempt-top: oklch(0.32 0.065 150);
   --border: oklch(0.38 0.01 280);
   --input: oklch(0.32 0.01 280);
   --sidebar: oklch(0.13 0.005 280);
