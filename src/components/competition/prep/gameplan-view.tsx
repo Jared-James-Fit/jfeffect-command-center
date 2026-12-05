@@ -80,14 +80,14 @@ export function GameplanView({ plan, compact = false, incrementKg = 2.5, feedbac
           </div>
         </section>)}
         <dl className="flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums">
-          {([["Opening total", totals.opening, false], ["Conservative", totals.conservative.kg, totals.conservative.usesPreferred],
-            ["Preferred", totals.preferred.kg, false], ["Aggressive", totals.aggressive.kg, totals.aggressive.usesPreferred]] as const)
+          {([["Opening total", totals.opening, false], ["Lower", totals.conservative.kg, totals.conservative.usesPreferred],
+            ["Middle", totals.preferred.kg, false], ["Top end", totals.aggressive.kg, totals.aggressive.usesPreferred]] as const)
             .filter(([, kg]) => kg != null).map(([label, kg, fallback]) => (
               <div key={label} className="flex gap-1.5"><dt className="text-muted-foreground">{label}</dt><dd className="font-semibold">{kg} kg{fallback ? "*" : ""}</dd></div>
             ))}
         </dl>
         <p className="text-xs text-muted-foreground">
-          Use conservative after a hard make, preferred when it moves as planned, and aggressive after a clean, easy make. After a miss, repeat and correct the cause. A dash means there is no supported weight.
+          Lower after a hard make · Middle as planned · Top end after a clean, easy make. After a miss, repeat and correct the cause.
           {totals.conservative.usesPreferred || totals.aggressive.usesPreferred ? " *Totals use preferred weights where that path has no alternative." : ""}
         </p>
       </section>
