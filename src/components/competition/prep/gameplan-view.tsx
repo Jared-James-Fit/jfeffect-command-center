@@ -56,10 +56,10 @@ export function GameplanView({ plan, compact = false, incrementKg = 2.5, feedbac
           <thead className="bg-muted text-xs text-muted-foreground">
             <tr>
               <th scope="col" className="p-1.5 text-left font-medium">Lift</th>
-              <th scope="col" className="p-1.5 text-left font-medium">Attempt</th>
-              <th scope="col" className="p-1.5 text-right font-medium"><abbr title="Conservative" className="no-underline sm:hidden">Cons.</abbr><span className="hidden sm:inline">Conservative</span></th>
-              <th scope="col" className="p-1.5 text-right font-medium">Preferred</th>
-              <th scope="col" className="p-1.5 text-right font-medium"><abbr title="Aggressive" className="no-underline sm:hidden">Aggr.</abbr><span className="hidden sm:inline">Aggressive</span></th>
+              <th scope="col" className="p-1.5 text-left font-medium">Attempt (kg)</th>
+              <th scope="col" className="p-1.5 text-center font-medium bg-red-100 text-red-900 dark:bg-red-950/60 dark:text-red-100">Lower</th>
+              <th scope="col" className="p-1.5 text-center font-medium bg-amber-100 text-amber-950 dark:bg-amber-950/60 dark:text-amber-100">Middle</th>
+              <th scope="col" className="p-1.5 text-center font-medium bg-green-100 text-green-900 dark:bg-green-950/60 dark:text-green-100">Top end</th>
             </tr>
           </thead>
           {LIFTS.map((lift) => {
@@ -90,7 +90,7 @@ export function GameplanView({ plan, compact = false, incrementKg = 2.5, feedbac
                       const kg = key ? worksheetOptions(a, key)[path === "conservative" ? 0 : path === "preferred" ? 1 : 2] ?? null : null;
                       const condition = attemptCondition(rows, index, kg, incrementKg);
                       return (
-                        <td key={path} className={cn("p-1.5 text-right align-top", path === "preferred" && "bg-muted/60 font-semibold", path === "preferred" && index === 0 && "text-primary")}>
+                        <td key={path} className={cn("p-2 text-center align-top text-base font-semibold", path === "conservative" && "bg-red-100 text-red-900 dark:bg-red-950/60 dark:text-red-100", path === "preferred" && "bg-amber-100 text-amber-950 dark:bg-amber-950/60 dark:text-amber-100", path === "aggressive" && "bg-green-100 text-green-900 dark:bg-green-950/60 dark:text-green-100")}>
                           {kg ?? <span className="text-muted-foreground" aria-label="No supported option">–</span>}
                           {condition ? <span className="block text-[10px] font-normal text-muted-foreground">≤ {kg == null ? "" : kg - incrementKg} prior</span> : null}
                         </td>
@@ -110,7 +110,7 @@ export function GameplanView({ plan, compact = false, incrementKg = 2.5, feedbac
             ))}
         </dl>
         <p className="text-xs text-muted-foreground">
-          Use conservative after a hard make, preferred when it moves as planned, and aggressive after a clean, easy make. After a miss, repeat and correct the cause. A dash means there is no supported weight.
+          Lower after a hard make, middle when it moves as planned, top end after a clean, easy make. After a miss, repeat and correct the cause.
           {totals.conservative.usesPreferred || totals.aggressive.usesPreferred ? " *Totals use preferred weights where that path has no alternative." : ""}
         </p>
       </section>
