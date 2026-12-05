@@ -84,7 +84,7 @@ describe("AI consent is enforced on the server before data reaches a model", () 
       ["src/lib/submission-reviews.functions.ts", "scope: { clientId: row.client_id }"],
       ["src/lib/messenger-checkins.functions.ts", "scope: { clientId }"],
       ["src/lib/recovery-automation/reply-draft.server.ts", "scope: { clientId: client.id }"],
-      ["src/lib/cleo-turns.server.ts", "clientAllowsAi(chat.client_id)"],
+      ["src/lib/summer.server.ts", "const authorizeTurn = () => requireAiTransfer(scope)"],
       ["src/lib/voice-transcribe.functions.ts", "await requireAiTransfer(speaker)"],
       ["src/lib/pain/describe.functions.ts", "userAllowsAi(userId)"],
     ];
@@ -109,7 +109,8 @@ describe("AI consent is enforced on the server before data reaches a model", () 
     expect(src("src/lib/program-intel/first-internal-draft.ts")).not.toMatch(/\b(?:fetch|callAi|generateText)\s*\(/);
     expect(ui).toContain('useHistory ? { engine: "history" } : {}');
     expect(ui).toContain('disabled={!recordAccessReady || buildDisabled}');
-    expect(server).toContain('if (data.options.engine !== "history") await');
+    expect(server).toContain('data.kind !== "generate" || data.scope.kind !== "history"');
+    expect(src("src/lib/program-intel/jobs.server.ts")).toContain("canContinueInternally && aiFallbackReason(e)");
     expect(ui).toContain("qc.setQueryData(accessKey, { allowed: false })");
     expect(ui).toContain("<GeneralProgramDraft key={clientId} />");
     const draft = src("src/components/program-intel/generator/general-program-draft.tsx");
