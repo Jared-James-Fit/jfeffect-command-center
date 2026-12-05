@@ -30,6 +30,8 @@ export type PovSession = {
   editUntil: string | null;
 };
 
+export type PovStartStatus = "ok" | "forbidden" | "confirm" | "no_two_step" | "not_found" | "ended";
+
 /** How a view ended, in the record's words (admin_pov_sessions.end_reason). */
 export type PovEndReason = "exit" | "switched" | "signed_out" | "closed" | "replaced" | "expired" | "interrupted" | "revoked" | string;
 
@@ -105,10 +107,14 @@ export function povPath(pathname: string): string {
 }
 
 /** What the start call's status means for the person starting it. */
-export function startStatusWords(status: string): string | null {
+export function startStatusWords(status: PovStartStatus): string | null {
   switch (status) {
     case "forbidden":
       return "You don't have access to this account.";
+    case "confirm":
+      return "Confirm it's you to switch on edits in this account.";
+    case "no_two_step":
+      return "Set up two-step sign-in (Account → Two-step sign-in) to edit inside this account.";
     case "not_found":
       return "That account no longer exists.";
     case "ended":

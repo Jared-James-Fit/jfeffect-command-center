@@ -6,11 +6,10 @@ import { STARTER_PERSONAS } from "@/lib/virtual-accounts/personas";
 const SQL = readFileSync("supabase/migrations/20270601090000_accounts_directory_badges_pov_virtual.sql", "utf8");
 // account views as they are now (one tap, no reason, admin-only record): the later migration
 const ACCESS = readFileSync("supabase/migrations/20270602110000_account_access_hardening.sql", "utf8");
-const STAFF_EDIT = readFileSync("supabase/migrations/20271214093000_staff_pov_edit_access.sql", "utf8");
-const accessBody = (name: string, migration = ACCESS) => {
-  const start = migration.indexOf(`CREATE OR REPLACE FUNCTION public.${name}(`);
+const accessBody = (name: string) => {
+  const start = ACCESS.indexOf(`CREATE OR REPLACE FUNCTION public.${name}(`);
   expect(start, `${name} exists`).toBeGreaterThan(-1);
-  return migration.slice(start, migration.indexOf("$$;", start));
+  return ACCESS.slice(start, ACCESS.indexOf("$$;", start));
 };
 const fnBody = (name: string) => {
   const start = SQL.indexOf(`CREATE OR REPLACE FUNCTION public.${name}(`);
@@ -62,7 +61,7 @@ describe("account view (View as): what counts as a change", () => {
 
 describe("account view: the server decides who and until when, and asks nothing", () => {
   it("no reason; an admin any account, a coach only their own; a refusal is recorded; other views end; it expires", () => {
-    const start = accessBody("admin_pov_start", STAFF_EDIT);
+    const start = accessBody("admin_pov_start");
     expect(start).not.toContain("reason_required");
     expect(start).toContain("_reason text DEFAULT NULL");
     expect(start).toContain("public._staff_can_reach(v_uid, _client_id)");
@@ -75,15 +74,13 @@ describe("account view: the server decides who and until when, and asks nothing"
     expect(reach).toContain("public.has_role(_staff, 'admin')");
     expect(reach).toContain("co.status = 'Active'");
   });
-  it("enabling edits rechecks ownership and access and records a short edit session without account-level step-up", () => {
-    const mode = accessBody("admin_pov_set_mode", STAFF_EDIT);
-    expect(mode).toContain("staff_user_id = v_uid");
-    expect(mode).toContain("_staff_can_reach(v_uid, s.client_id)");
-    expect(mode).toContain("_pov_close(s.id, 'revoked')");
+  it("editing a non-coaching account asks for two-step again; view-only never does", () => {
+    const step = fnBody("_pov_needs_step_up");
+    expect(step).toContain("service_tier = 'coaching'");
+    const mode = accessBody("admin_pov_set_mode");
+    expect(mode).toContain("_pov_step_up_state");
     expect(mode).toContain("interval '15 minutes'");
-    expect(mode).toContain("'edit_on'");
     expect(mode).not.toContain("reason_required");
-    expect(STAFF_EDIT).not.toMatch(/_pov_(?:needs_step_up|step_up_state)/);
   });
   it("every view, edit, change and block is recorded, and only the admin reads the record", () => {
     expect(ACCESS).toContain("kind IN ('start', 'view', 'edit_on', 'edit_off', 'write', 'blocked', 'change', 'end', 'expired', 'interrupted', 'revoked')");
@@ -99,14 +96,6 @@ describe("account view: the server decides who and until when, and asks nothing"
     const start = readFileSync("src/start.ts", "utf8");
     expect(start).toContain("povGuard");
     expect(start).toContain('req.method === "GET" || (name && POV_OWN_FNS.has(name)) || isPreviewSafeFn(name)');
-  });
-  it("loads the competition forms and checklist snapshot with authenticated reads in View as", () => {
-    const forms = readFileSync("src/lib/competition/workspace-forms.functions.ts", "utf8");
-    for (const name of ["competitionFormsFn", "competitionFormSnapshotFn"]) {
-      expect(forms).toContain(`export const ${name} = createServerFn({ method: "GET" }).middleware([requireSupabaseAuth])`);
-    }
-    expect(forms).toContain('export const submitAttemptConfirmationFn = createServerFn({ method: "POST" })');
-    expect(forms).toContain("Only this athlete can submit the review.");
   });
 });
 

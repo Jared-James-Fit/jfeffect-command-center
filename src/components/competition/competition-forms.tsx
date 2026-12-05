@@ -22,7 +22,7 @@ import { useLibraryForms } from "@/lib/form-library.queries";
 import { COMPETITION_FORM_ID } from "@/lib/competition-plan";
 import { MEET_CHECKLIST_FORM_ID } from "@/lib/meet-checklist";
 import { ATTEMPT_CONFIRMATION_FORM } from "@/lib/competition/attempt-confirmation";
-import { remindMeetReviewFn, type competitionFormsFn } from "@/lib/competition/workspace-forms.functions";
+import { remindMeetReviewFn } from "@/lib/competition/workspace-forms.functions";
 import type { PrepRead } from "@/lib/competition/prep.server";
 
 const statusLabel: Record<string, string> = {
@@ -31,12 +31,11 @@ const statusLabel: Record<string, string> = {
 };
 const priority = ["needs_review", "ready", "in_progress", "awaiting", "completed", "reviewed"];
 const sentTime = (value: string | null) => value ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : null;
-type FormItem = Awaited<ReturnType<typeof competitionFormsFn>>[number];
 type Mode = "preparation" | "forms";
 
 
-export function CompetitionForms({ prep, mode, readOnly, query: q }: {
-  prep: PrepRead; mode: Mode; readOnly: boolean; query: ReturnType<typeof useCompetitionForms>;
+export function CompetitionForms({ prep, mode, readOnly, query: q, initialFormId }: {
+  prep: PrepRead; mode: Mode; readOnly: boolean; query: ReturnType<typeof useCompetitionForms>; initialFormId?: string | null;
 }) {
   const qc = useQueryClient();
   const comp = prep.competition;
@@ -48,10 +47,11 @@ export function CompetitionForms({ prep, mode, readOnly, query: q }: {
   });
   const { data: library } = useLibraryForms(!readOnly && q.isSuccess);
   const [picker, setPicker] = useState<{ formId?: string } | null>(null);
-  const [response, setResponse] = useState<FormItem | null>(null);
+  const [responseFormId, setResponseFormId] = useState(initialFormId ?? null);
   const [preview, setPreview] = useState<{ form: NfForm; questions: NfQuestion[] } | null>(null);
   const [edit, setEdit] = useState<NfForm | null>(null);
   const current = q.data ?? [];
+  const response = current.find(row => row.id === responseFormId && row.submissionId && row.submittedAt);
   const currentIds = new Set(current.map(row => row.id));
   const days = Math.round((Date.parse(comp.meet_date) - Date.parse(prep.today)) / 86400000);
   const review = current.find(row => row.id === ATTEMPT_CONFIRMATION_FORM);
@@ -101,7 +101,7 @@ export function CompetitionForms({ prep, mode, readOnly, query: q }: {
           </div>
           {row.status === "ready" ? <Button size="sm" variant="outline" disabled={!prep.client.hasLogin} onClick={() => setPicker({ formId: row.id })}>
             {row.id === MEET_CHECKLIST_FORM_ID ? "Send prep checklist" : "Prepare to send"}</Button>
-            : row.submissionId && row.submittedAt ? <Button size="sm" variant="outline" onClick={() => setResponse(row)}>{row.status === "needs_review" ? row.id === ATTEMPT_CONFIRMATION_FORM ? "Review requested changes" : "Review response" : "View response"}</Button>
+            : row.submissionId && row.submittedAt ? <Button size="sm" variant="outline" onClick={() => setResponseFormId(row.id)}>{row.status === "needs_review" ? row.id === ATTEMPT_CONFIRMATION_FORM ? "Review requested changes" : "Review response" : "View response"}</Button>
               : row.sentAt || row.messageId ? <Button size="sm" variant="ghost" asChild><Link to="/admin/messages" search={chatSearch(comp.client_id, row.messageId) as any}>View in chat</Link></Button> : null}
           {mode === "forms" ? <DropdownMenu>
             <DropdownMenuTrigger asChild><Button size="icon" variant="ghost" aria-label={`Actions for ${row.title}`}><Ellipsis className="h-4 w-4" /></Button></DropdownMenuTrigger>
@@ -128,7 +128,7 @@ export function CompetitionForms({ prep, mode, readOnly, query: q }: {
         void qc.invalidateQueries({ queryKey: ["messages", comp.client_id] });
       }} /> : null}
     {response ? <FormResponsesSheet formId={response.id} title={response.title} submissionId={response.submissionId}
-      clientId={comp.client_id} competitionId={comp.id} readOnly={readOnly} open onOpenChange={open => { if (!open) setResponse(null); }} /> : null}
+      clientId={comp.client_id} competitionId={comp.id} readOnly={readOnly} open onOpenChange={open => { if (!open) setResponseFormId(null); }} /> : null}
     {preview ? <NativeFormPreviewDialog form={preview.form} questions={preview.questions} open onClose={() => setPreview(null)} /> : null}
     {edit ? <FormEditorDialog form={edit} open onClose={() => setEdit(null)} /> : null}
   </section>;
