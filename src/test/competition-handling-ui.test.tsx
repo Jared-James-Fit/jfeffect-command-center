@@ -52,6 +52,7 @@ const timeline = buildTimeline({
 });
 const checklist = buildChecklist({
   today: TODAY,
+  registeredCoachFirst: "Jared",
   meetDate: "2026-12-05",
   sport: "powerlifting",
   registration: "registered",
@@ -79,6 +80,7 @@ const readiness = readinessOf(checklist, TODAY);
 const plan = draftGameplan({ rules: IPF_RULES, info, athlete: { name: "Ari Example", phone: null } });
 const prep = {
   today: TODAY,
+  registeredCoachFirst: "Jared",
   finalPrep: null, cleanSport: null,
   approvedPdfId: null,
   targets: [],
