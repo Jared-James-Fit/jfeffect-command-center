@@ -8,6 +8,7 @@ import { athleteGameplan, LIFTS, SOURCE_WORD, rackText, type GameplanDoc } from 
 import { displayWeightClass, toLb } from "./rules";
 import { addDays, athleteBriefingChecklist, type PrepItem } from "./prep-checklist";
 import { priorityLabel } from "./record-opportunities";
+import { gameplanFileStem } from "./gameplan-export";
 import { selectedWorksheetColumn, worksheetOptions, WORKSHEET_ATTEMPTS, WORKSHEET_OPTIONS } from "./worksheet";
 
 const MARGIN = 30;
@@ -64,11 +65,8 @@ function timing(entry: TimelineEntry | undefined, meetDate: string) {
 }
 
 const TIMING = { confirmed: "Confirmed", recommended: "Planned", estimated: "Est.", unconfirmed: "TBC" };
-const FILE_PART = (s: string) => s.normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 70);
-
 export function gameplanFileName(input: Pick<GameplanPdfInput, "athlete" | "meet" | "date" | "version">) {
-  const { athlete, meet, date, version } = input;
-  return `${FILE_PART(athlete)}_${FILE_PART(meet)}_${date}_Gameplan-${version ? `v${version}` : "draft"}.pdf`;
+  return `${gameplanFileStem(input)}.pdf`;
 }
 
 export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {

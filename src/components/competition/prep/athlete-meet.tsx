@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { Check, FileDown, Pencil } from "lucide-react";
+import { Check, FileDown, FileSpreadsheet, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -26,6 +26,7 @@ import { TimelineSection } from "./timeline-section";
 import { ChecklistSection, applyChecklistChanges } from "./checklist-section";
 import { readinessOf } from "@/lib/competition/prep-checklist";
 import { dayWords, StatusWord } from "./prep-ui";
+import type { GameplanPdfInput } from "@/lib/competition/gameplan-pdf";
 
 type Tab = "gameplan" | "preparation" | "gameday";
 const TABS: Array<[Tab, string]> = [
@@ -58,6 +59,7 @@ export function AthleteMeet({
   const [selectedTab, setTab] = useState<Tab | null>(null);
   const [editing, setEditing] = useState(false);
   const [onboarding, setOnboarding] = useState<boolean>(!!startOnboarding);
+  const [downloadingSpreadsheet, setDownloadingSpreadsheet] = useState(false);
   const refresh = () => { void qc.invalidateQueries({ queryKey: ["my-meet", competitionId] }); void qc.invalidateQueries({ queryKey: ["goals-service-scope"] }); };
 
   const act = useMutation({
@@ -88,32 +90,37 @@ export function AthleteMeet({
     return entry ? [entry] : [];
   });
 
+  const exportInput = (): GameplanPdfInput | null => {
+    if (!plan) return null;
+    return guide ?? {
+      athlete: m.client.name,
+      meet: event.name,
+      date: String(event.meet_date),
+      location: event.location ?? null,
+      session: event.session_label,
+      sessionStart: event.lifting_start,
+      sessionConfirmed: event.sessionConfirmed ?? c.schedule?.verified?.lifting_start,
+      flight: event.flight,
+      category: event.division,
+      weightClass: event.weight_class,
+      incrementKg: event.rules?.incrementKg ?? rules.incrementKg,
+      zone: event.timezone ? zoneLabel(saved?.tz ?? m.tz, new Date(`${event.meet_date}T12:00:00Z`)) : "Venue time zone to confirm",
+      version: m.plan.version,
+      status: "shared",
+      approvedAt: m.plan.approvedAt,
+      updatedAt: m.plan.approvedAt,
+      plan,
+      timeline: schedule,
+      checklist,
+    };
+  };
+
   const pdf = async () => {
-    if (!plan) return;
+    const input = exportInput();
+    if (!input) return;
     const { makeAndDeliverPdf } = await import("@/lib/pdf/deliver");
     const { buildGameplanPdf, gameplanFileName } = await import("@/lib/competition/gameplan-pdf");
     await makeAndDeliverPdf("Gameplan", async () => {
-      const input = guide ?? {
-        athlete: m.client.name,
-        meet: event.name,
-        date: String(event.meet_date),
-        location: event.location ?? null,
-        session: event.session_label,
-        sessionStart: event.lifting_start,
-        sessionConfirmed: event.sessionConfirmed ?? c.schedule?.verified?.lifting_start,
-        flight: event.flight,
-        category: event.division,
-        weightClass: event.weight_class,
-        incrementKg: event.rules?.incrementKg ?? rules.incrementKg,
-        zone: event.timezone ? zoneLabel(saved?.tz ?? m.tz, new Date(`${event.meet_date}T12:00:00Z`)) : "Venue time zone to confirm",
-        version: m.plan.version,
-        status: "shared" as const,
-        approvedAt: m.plan.approvedAt,
-        updatedAt: m.plan.approvedAt,
-        plan,
-        timeline: schedule,
-        checklist,
-      };
       if (!m.currentShared && m.approvedPdfId && navigator.onLine) {
         try {
           const saved = await getFile({ data: { id: m.approvedPdfId, download: true } });
@@ -122,6 +129,20 @@ export function AthleteMeet({
       }
       return buildGameplanPdf(input);
     });
+  };
+
+  const spreadsheet = async () => {
+    const input = exportInput();
+    if (!input || downloadingSpreadsheet) return;
+    setDownloadingSpreadsheet(true);
+    try {
+      const { deliverGameplanSpreadsheet } = await import("@/lib/competition/gameplan-spreadsheet");
+      await deliverGameplanSpreadsheet(input);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Couldn't download the spreadsheet.");
+    } finally {
+      setDownloadingSpreadsheet(false);
+    }
   };
 
   if (showWizard)
@@ -197,6 +218,9 @@ export function AthleteMeet({
               </p>
               <Button size="sm" variant="ghost" onClick={() => void pdf()} aria-label="Download PDF" data-athlete-pdf>
                 <FileDown className="h-4 w-4" /> Download PDF
+              </Button>
+              <Button size="sm" variant="ghost" loading={downloadingSpreadsheet} onClick={() => void spreadsheet()} data-athlete-spreadsheet>
+                <FileSpreadsheet className="h-4 w-4" /> Download spreadsheet
               </Button>
               {!previewing && c.status === "upcoming" && m.currentShared ? (
                 <Button size="sm" variant="ghost" onClick={() => setEditing(true)} data-suggest-change>
