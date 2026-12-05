@@ -164,14 +164,14 @@ describe("an external coach's file, read for the meet", () => {
     expect(facts().some((f) => f.kind === "warmup" && f.lift === "bench")).toBe(true);
   });
 
-  it("long notes wait for AI permission; what could be read without it is in, and nothing is lost", async () => {
+  it("keeps internally readable equipment and source notes available without an external model", async () => {
     consentOk = false;
     const text = `Squat rack 9 safeties 6\n${"Her bench gets loose off the chest when she's tired, and she loses her arch when the bar gets heavy on top singles. ".repeat(2)}`;
     db.rows("clients")[0].user_id = "mel-login";
     source("s1", { source_text: text });
     const r = await runIntelTick(db as any, "s1");
-    expect(r.status).toBe("waiting_consent");
-    expect(src("s1").error).toMatch(/hasn't allowed AI processing/);
+    expect(r.status).toBe("ready");
+    expect(src("s1").summary.notes.join(" ")).toMatch(/Read inside JF Effect/);
     expect(facts().some((f) => f.kind === "equipment" && f.data.rackHeight === "9")).toBe(true);
     expect(facts().some((f) => f.kind === "note" || f.kind === "instruction")).toBe(true);
   });

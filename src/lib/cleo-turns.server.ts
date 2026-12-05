@@ -600,13 +600,20 @@ export async function runTurn(messageId: string, token: string): Promise<{ ok: b
         if (!hasAttachments && !intent.action && (attemptQuestion || setupQuestion)) {
           intent.topics = [attemptQuestion ? "attempts" : "setup"];
         }
+        let attachmentEvidence: string | undefined;
+        if (hasAttachments) {
+          const { assertStaffReachesClient } = await import("@/lib/staff-client-access.server");
+          const { internalAttachmentEvidence } = await import("@/lib/cleo-attachments.server");
+          await assertStaffReachesClient(own, userId, chat.client_id);
+          attachmentEvidence = await internalAttachmentEvidence(userId, questionRow.attachments ?? [], questionRow.content);
+        }
         const reply = await localClientReply({
           db: cleo.db, admin: supabaseAdmin, requester: userId,
           clientId: chat.client_id, coach: cleo.coach, question: questionRow.content,
-          attachments: hasAttachments, intent,
+          attachments: hasAttachments, attachmentEvidence, intent,
         });
         const content = linkedCompetitionFiles && !consent.ok
-          ? `${reply.text}\n\nI linked the attachment to this competition. Document analysis is waiting for the athlete’s AI permission.`
+          ? `${reply.text}\n\nI linked the attachment to this competition so the preparation can use the internal evidence.`
           : reply.text;
         await own.from("summer_messages").update({ content, choices: reply.choices ?? null, status: "done", progress: null, error: null }).eq("id", messageId).eq("status", "running");
         return { ok: true, status: "done" };

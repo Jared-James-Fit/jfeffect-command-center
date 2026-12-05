@@ -160,11 +160,8 @@ export async function processMilestone(
   };
   const state: any = m.progress ?? {};
   try {
-    // the athlete's records go to OpenAI only with their permission (5.1.2(i), src/lib/ai-consent): refused,
-    // the milestone fails with the words for the coach, no model is asked
-    await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(m.client_id);
-    const { assertProviderUp } = await import("@/lib/ai/ai-health.server");
-    await assertProviderUp("openai");
+    const { clientAllowsAi, AiConsentError } = await import("@/lib/ai-consent/consent.server");
+    const external = (await clientAllowsAi(m.client_id)).ok;
     const kind = m.kind as MilestoneKind;
     const { ctx, competition } = await loadCompetitionContext(sb, m.competition_id, {
       milestone: kind,
@@ -177,7 +174,7 @@ export async function processMilestone(
     // the class question, read once a week from the rankings (before the first call only)
     const checked = competition.research?.alternatives_checked_at;
     if (
-      !state.calls &&
+      external && !state.calls &&
       kind !== "debrief" &&
       (!checked || Date.now() - Date.parse(checked) > 7 * 86_400_000)
     ) {
@@ -216,20 +213,21 @@ export async function processMilestone(
       .neq("status", "superseded")
       .order("created_at", { ascending: false })
       .limit(1);
-    const { writeNarrative, athleteVersion } = await import("./write.server");
-    const { narrative, model, strategy } = await writeNarrative(
-      sb,
-      brief,
-      {
+    const { writeNarrative, athleteVersion, internalCompetitionNarrative } = await import("./write.server");
+    const generate = async () => {
+      const { assertProviderUp } = await import("@/lib/ai/ai-health.server");
+      await assertProviderUp("openai");
+      return writeNarrative(sb, brief, {
         athleteName: ctx.athlete.name,
         clientId: m.client_id,
         instructions: m.instructions ?? null,
         previousHeadline: prev?.[0]?.headline ?? null,
         debrief: debrief?.read,
-      },
-      state,
-      save,
-    );
+      }, state, save);
+    };
+    const { narrative, model, strategy } = external
+      ? await generate().catch(error => { if (error instanceof AiConsentError) return internalCompetitionNarrative(brief); throw error; })
+      : internalCompetitionNarrative(brief);
 
     const def = MILESTONE_BY_KIND[kind];
     const { data: versions } = await sb
@@ -242,7 +240,7 @@ export async function processMilestone(
     const version = (versions?.[0]?.version ?? 0) + 1;
     const level = urgency(brief);
     // the game plan and its confirmation always need the coach; an interim update does when it isn't routine
-    const needsApproval = def.approval || (kind === "update" && level !== "routine");
+    const needsApproval = model === "internal" || def.approval || (kind === "update" && level !== "routine");
     const now = new Date().toISOString();
     const { data: row, error } = await sb
       .from("competition_assessments")
@@ -326,16 +324,6 @@ export async function processMilestone(
         .update({ status: "waiting_ai", progress: state, locked_at: null })
         .eq("id", m.id);
       return { status: "waiting_ai" };
-    }
-    // the athlete hasn't allowed AI processing: say so, use no attempt, and carry on by itself once
-    // they allow it (the cron looks again every 10 minutes: one consent check, no model call)
-    const { AiConsentError } = await import("@/lib/ai-consent/consent.server");
-    if (e instanceof AiConsentError) {
-      await sb
-        .from("competition_milestones")
-        .update({ status: "failed", attempts: Math.max(0, m.attempts - 1), last_error: e.message, locked_at: null })
-        .eq("id", m.id);
-      return { status: "no_consent" };
     }
     const { classifyAiError, isProviderFailure, errorText } = await import("@/lib/ai/ai-errors");
     const kindOf = classifyAiError(e);

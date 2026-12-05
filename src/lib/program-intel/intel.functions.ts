@@ -73,8 +73,15 @@ export const queueIntelJobFn = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => queueSchema.parse(d))
   .handler(async ({ data, context }) => {
     await assertCoach(context, data.clientId);
-    // their records go to OpenAI: only with the client's permission (5.1.2(i), src/lib/ai-consent)
-    if (data.options.engine !== "history") await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(data.clientId);
+    let options = data.options;
+    if (options.engine !== "history") {
+      const { clientAllowsAi, requireClientAiConsent } = await import("@/lib/ai-consent/consent.server");
+      if (data.kind === "generate" && !(await clientAllowsAi(data.clientId)).ok) {
+        options = { ...options, engine: "history", strategyJobId: undefined };
+      } else if (data.kind !== "generate") {
+        await requireClientAiConsent(data.clientId);
+      }
+    }
     // one run at a time per client: a second tap, a second device or a strategy beside a build
     // gets the run already going (the worker keeps any run of the last 2 days alive or stops it
     // with Try again, jobs.server.ts), never a second generation writing alongside it
@@ -97,9 +104,9 @@ export const queueIntelJobFn = createServerFn({ method: "POST" })
         scope: data.scope,
         brain: data.options.setup?.brain ?? data.brain,
         instructions: data.instructions ?? null,
-        options: data.options ?? {},
+        options,
         privacy_safe: data.privacySafe,
-        strategy_job_id: data.options.strategyJobId ?? null,
+        strategy_job_id: options.strategyJobId ?? null,
         created_by: context.userId,
         status: "pending",
       })

@@ -1,4 +1,4 @@
-import { consentedExternalRecoveryContext } from "@/lib/activity/context.server";
+import { consentedExternalRecoveryContext, externalRecoveryContext } from "@/lib/activity/context.server";
 /**
  * Cleo's lookups: the tools Cleo calls mid-answer to read a client's file,
  * training log, body weight, records, program, check-ins, nutrition, coach
@@ -73,7 +73,7 @@ function answerText(v: unknown): string {
  * `money`: clients' sales and payments (the admin, the owner, the finance login; never a coach). Defaults to `books`.
  * `caller`: the signed-in login, so nothing one person's lookups learned is handed to another.
  */
-type ToolCtx = { db: any; tz: string; today: string; books?: boolean; money?: boolean; caller: string; analytics?: boolean; clientActions?: boolean; scopeClientId?: string; transferClients?: (ids: string[]) => Promise<Set<string>> };
+type ToolCtx = { db: any; tz: string; today: string; books?: boolean; money?: boolean; caller: string; analytics?: boolean; clientActions?: boolean; scopeClientId?: string; internal?: boolean; transferClients?: (ids: string[]) => Promise<Set<string>> };
 
 // Kept per login: the database decides who may see the list of tables (cleo_data_catalog answers
 // coaches with nothing), so one person's answer is never reused for anyone else's question.
@@ -167,6 +167,7 @@ function safe<A>(name: string, fn: (args: A) => Promise<string>) {
 
 export function cleoReadTools(ctx: ToolCtx) {
   const { db, tz, today } = ctx;
+  const recoveryContext = ctx.internal ? externalRecoveryContext : consentedExternalRecoveryContext;
   const books = !!ctx.books;
   const moneyAccess = ctx.money ?? books;
 
@@ -433,7 +434,7 @@ export function cleoReadTools(ctx: ToolCtx) {
             .order("completed_at", { ascending: false })
             .limit(2000),
           db.from("pl_day_completions").select("*").eq("client_id", client_id).gte("completed_at", since).order("completed_at", { ascending: false }).limit(60),
-          consentedExternalRecoveryContext(db, client_id, dayIn(new Date().toISOString(), c.timezone ?? tz), Math.min(days, 42)).catch(() => ""),
+          recoveryContext(db, client_id, dayIn(new Date().toISOString(), c.timezone ?? tz), Math.min(days, 42)).catch(() => ""),
         ]);
         const raw = rows<any>(res as any, "logged sets");
         const named = raw.map((r) => ({ r, name: text(r.pl_exercise_rows?.exercises?.name) ?? text(r.pl_exercise_rows?.exercise_name_override) ?? "Exercise" }));
@@ -658,7 +659,7 @@ export function cleoReadTools(ctx: ToolCtx) {
           db.from("pl_blocks").select("*").eq("client_id", client_id).order("start_date", { ascending: false }).limit(30),
           // The schedule the app shows: schedule entries, and workouts dated on the program itself (most of them).
           loadDatedWorkouts(db, { clientIds: [client_id], from: date && date < from ? date : from, to: date && date > to ? date : to }),
-          consentedExternalRecoveryContext(db, client_id, dayIn(new Date().toISOString(), c.timezone ?? tz)).catch(() => ""),
+          recoveryContext(db, client_id, dayIn(new Date().toISOString(), c.timezone ?? tz)).catch(() => ""),
         ]);
         const blocks = filterPrimaryProgramBlocks(rows<any>(blocksRes as any, "blocks")).filter((b) => !b.archived);
         const current = blocks.find((b) => b.status === "Active" && (!b.start_date || b.start_date <= today) && (!b.end_date || b.end_date >= today)) ?? blocks.find((b) => b.status === "Active");
@@ -747,7 +748,7 @@ export function cleoReadTools(ctx: ToolCtx) {
           db.from("nf_submissions").select("id,form_id,submitted_at,status,form:form_id(title,settings)").eq("client_id", client_id).not("submitted_at", "is", null).neq("status", "in_progress").order("submitted_at", { ascending: false }).limit(limit),
           db.from("submission_reviews").select("*").eq("client_id", client_id).in("review_status", ["submitted", "processing", "needs_review", "draft_ready", "coach_editing"]).limit(10),
           db.from("pl_workout_feedback").select("*").eq("client_id", client_id).order("created_at", { ascending: false }).limit(10),
-          consentedExternalRecoveryContext(db, client_id, dayIn(new Date().toISOString(), c.timezone ?? tz)).catch(() => ""),
+          recoveryContext(db, client_id, dayIn(new Date().toISOString(), c.timezone ?? tz)).catch(() => ""),
         ]);
         const lines = [`${clientName(c)} check-ins:`];
         if (recoveryContext) lines.push(recoveryContext);

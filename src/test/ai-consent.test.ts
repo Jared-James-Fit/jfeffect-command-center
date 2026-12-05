@@ -109,7 +109,7 @@ describe("AI consent is enforced on the server before data reaches a model", () 
     expect(src("src/lib/program-intel/first-internal-draft.ts")).not.toMatch(/\b(?:fetch|callAi|generateText)\s*\(/);
     expect(ui).toContain('useHistory ? { engine: "history" } : {}');
     expect(ui).toContain('disabled={!recordAccessReady || buildDisabled}');
-    expect(server).toContain('if (data.options.engine !== "history") await');
+    expect(server).toContain('options = { ...options, engine: "history", strategyJobId: undefined }');
     expect(ui).toContain("qc.setQueryData(accessKey, { allowed: false })");
     expect(ui).toContain("<GeneralProgramDraft key={clientId} />");
     const draft = src("src/components/program-intel/generator/general-program-draft.tsx");

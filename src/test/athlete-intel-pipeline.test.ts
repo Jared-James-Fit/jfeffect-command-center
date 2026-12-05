@@ -476,17 +476,16 @@ describe("a meet's words in a log the reader took whole (F25)", () => {
     expect(submitted).toEqual([]);
   });
 
-  it("a meet's weigh-in and flight still go to AI, and waiting for permission says what's in", async () => {
+  it("finishes an internally readable ladder and preserves meet details as original evidence", async () => {
     db.rows("clients")[0].user_id = "mel-login";
     consentOk = false;
     source("s1", {
       source_text: "Weigh-in 7:00 AM Saturday, Flight B\nBench warm-ups: bar x5, 50x3, 60x2, 70x1",
     });
     const r = await runIntelTick(db as any, "s1");
-    expect(r.status).toBe("waiting_consent");
-    expect(src("s1")!.error).toMatch(
-      /^The meet details in it \(times, flight, venue\) can only be read with AI, and Mel hasn't allowed AI processing\. Everything else in it is in\.$/,
-    );
+    expect(r.status).toBe("ready");
+    expect(src("s1")!.summary.notes.join(" ")).toMatch(/Read inside JF Effect/);
+    expect(submitted).toEqual([]);
   });
 });
 

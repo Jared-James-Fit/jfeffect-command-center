@@ -1127,8 +1127,19 @@ export const draftCompetitionCuesFn = createServerFn({method:"POST"})
    const {readPrepEvidence}=await import("./prep-evidence.server");
    const evidence=await readPrepEvidence(sb,comp.client_id,comp.id);
    if(!evidence.cues.length)throw new Error("No submitted cue profile linked to this meet.");
-   const {requireClientAiConsent}=await import("@/lib/ai-consent/consent.server");
-   await requireClientAiConsent(comp.client_id);
+   const local=()=>{
+    const result={squat:[] as string[],bench:[] as string[],deadlift:[] as string[]};
+    for(const cue of evidence.cues){
+     const key=cue.lift;
+     if(key!=="squat"&&key!=="bench"&&key!=="deadlift")continue;
+     for(const line of cue.text.split(/\r?\n/).map(part=>part.trim()).filter(Boolean)){
+      if(result[key].length<12&&!result[key].includes(line.slice(0,160)))result[key].push(line.slice(0,160));
+     }
+    }
+    return result;
+   };
+   const {clientAllowsAi}=await import("@/lib/ai-consent/consent.server");
+   if(!(await clientAllowsAi(comp.client_id)).ok)return local();
    const [{callModelNow},{resolveRoute}]=await Promise.all([import("@/lib/ai/model-client.server"),import("@/lib/ai/routing")]);
    const route=resolveRoute("form_draft");
    const phrases=z.array(z.string().trim().min(1).max(160)).max(12);
@@ -1140,7 +1151,7 @@ export const draftCompetitionCuesFn = createServerFn({method:"POST"})
      if(parsed.success)return parsed.data;
     }catch{}
    }
-   throw new Error("Cleo couldn't organize these cues. You can still edit them manually.");
+   return local();
  });
 
 /** A coach-only assessment for the exact submitted lift. Pins do not imply review. */

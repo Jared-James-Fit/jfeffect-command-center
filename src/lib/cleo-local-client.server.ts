@@ -4,7 +4,8 @@ import { localAttemptAnswer } from "@/lib/cleo-local-attempts.server";
 import { cleoReadTools } from "@/lib/cleo-tools.server";
 
 type Db = any;
-type Context = { db: Db; admin: Db; requester: string; clientId: string; coach: boolean; question: string; attachments?: boolean; intent?: LocalIntent };
+type Context = { db: Db; admin: Db; requester: string; clientId: string; coach: boolean; question: string; attachments?: boolean;
+  attachmentEvidence?: string; intent?: LocalIntent };
 type Reply = { text: string; choices?: string[] };
 
 const LABEL: Record<LocalTopic, string> = {
@@ -132,7 +133,9 @@ export async function localClientReply(ctx: Context): Promise<Reply> {
   const { db, admin, requester, clientId, coach } = ctx;
   await assertRequesterReaches(admin, requester, clientId);
   const intent = ctx.intent ?? localClientIntent(ctx.question);
-  if (ctx.attachments) return { text: "I can review saved records internally, but I can't analyze a new attachment in internal mode. " + MENU_TEXT, choices: MENU.slice(0, 4) };
+  if (ctx.attachments) return ctx.attachmentEvidence
+    ? { text: "I read the available text inside JF Effect. These are excerpts from the original file.\n\n" + ctx.attachmentEvidence, choices: MENU.slice(0, 4) }
+    : { text: "The attachment is available in this conversation. I couldn’t extract readable text internally. " + MENU_TEXT, choices: MENU.slice(0, 4) };
   if (intent.action) return { text: "I haven't made any changes. This conversation is in internal read-only mode; I can show the relevant existing records, but can't generate or execute that change here. " + MENU_TEXT, choices: MENU.slice(0, 4) };
   const topics = intent.topics.filter(t => !(coach && t === "purchases"));
   if (!topics.length) {
@@ -148,7 +151,7 @@ export async function localClientReply(ctx: Context): Promise<Reply> {
   }
   const tz = "America/Winnipeg";
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-  const tools = cleoReadTools({ db, tz, today, caller: requester, money: !coach, clientActions: true, scopeClientId: clientId }) as unknown as Record<string, { execute?: (args: any, options: any) => Promise<string> }>;
+  const tools = cleoReadTools({ db, tz, today, caller: requester, money: !coach, clientActions: true, scopeClientId: clientId, internal: true }) as unknown as Record<string, { execute?: (args: any, options: any) => Promise<string> }>;
   const run = async (tool: string, args: Record<string, unknown> = {}) => {
     const execute = tools[tool]?.execute;
     if (!execute) throw new Error("Reader unavailable");
@@ -176,7 +179,11 @@ export async function localClientReply(ctx: Context): Promise<Reply> {
         const { readLocalClientForms } = await import("@/lib/cleo-forms.server");
         return readLocalClientForms(db, clientId, ctx.question);
       }
-      case "checkins": return run("check_ins", { limit: 3 });
+      case "checkins": {
+        const { completedFormContextText } = await import("@/lib/client-intel/form-context.server");
+        const [checkins, forms] = await Promise.all([run("check_ins", { limit: 3 }), completedFormContextText(db, clientId, { internal: true })]);
+        return [checkins, forms].filter(Boolean).join("\n\n");
+      }
       case "goals": return run("goals", { details: true });
       case "meetings": return run("meetings", { limit: 5 });
       case "messages": return run("message_thread", { limit: 20 });
