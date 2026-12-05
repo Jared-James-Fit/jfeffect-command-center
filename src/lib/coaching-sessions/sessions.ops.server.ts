@@ -1539,8 +1539,10 @@ export async function createMeeting(c: Caller, data: {
   }
 
   const overrides = data.overrides ?? previous?.live?.draft_overrides ?? {};
+  const { requireClientAiConsent } = await import("@/lib/ai-consent/consent.server");
   if (!overrides.manual) {
     if (!(await cleoFor(c))) throw new Error("Cleo is off for your account. Choose Create without Cleo under Customize.");
+    await requireClientAiConsent(data.clientId);
   }
   const { loadSessionContext, prepareFor, prepHash, logSessionEvent } = await import("./sessions.server");
   const { buildDeck, deckEventOf } = await import("./deck");
@@ -1574,11 +1576,10 @@ export async function createMeeting(c: Caller, data: {
         tag: "meeting_create",
       }, { sb, scope: { clientId: data.clientId } });
       draft = readMeetingDraft(reply.text);
-      if (!draft) throw new Error("Cleo returned an incomplete plan. Try creating the meeting again.");
-    } catch (error) {
-      const { aiFallbackReason } = await import("@/lib/ai-consent/execution.server");
-      if (aiFallbackReason(error) !== "permission") throw error;
+    } catch {
+      throw new Error("Cleo couldn't prepare this meeting. Retry or choose Create without Cleo under Customize.");
     }
+    if (!draft) throw new Error("Cleo returned an incomplete plan. Try creating the meeting again.");
   }
   const event = overrides.eventKey === undefined ? eventFor(draft?.eventKey) : overriddenEvent;
   const minutes = (previous?.pt_session_id ? previous.minutes : null) ?? overrides.minutes ?? draft?.minutes ?? basis.agenda.minutes;

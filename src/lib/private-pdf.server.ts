@@ -9,7 +9,6 @@ export async function readPrivatePdf(bytes: Uint8Array): Promise<{ text: string;
   if (!bytes.length || bytes.length > MAX_BYTES) return { text: "", complete: false };
   const pdf = await getDocumentProxy(bytes.slice(), {
     enableXfa: false,
-    isEvalSupported: false,
     useWorkerFetch: false,
     disableFontFace: true,
   });

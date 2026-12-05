@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { PDFDocument, StandardFonts } from "pdf-lib";
 import { FakeDb } from "./helpers/fake-supabase";
 
 /**
@@ -171,9 +172,27 @@ describe("an external coach's file, read for the meet", () => {
     source("s1", { source_text: text });
     const r = await runIntelTick(db as any, "s1");
     expect(r.status).toBe("waiting_consent");
-    expect(src("s1").error).toMatch(/hasn't allowed AI processing/);
+    expect(src("s1").error).toMatch(/privacy settings/);
     expect(facts().some((f) => f.kind === "equipment" && f.data.rackHeight === "9")).toBe(true);
     expect(facts().some((f) => f.kind === "note" || f.kind === "instruction")).toBe(true);
+  });
+
+  it("stores a text PDF's external coach instructions without external processing", async () => {
+    consentOk = false;
+    const pdf = await PDFDocument.create();
+    const page = pdf.addPage();
+    const font = await pdf.embedFont(StandardFonts.Helvetica);
+    page.drawText("She tends to rush the walkout, remind her to take her time on meet day.", { x: 40, y: 650, font, size: 11 });
+    const bytes = new Uint8Array(await pdf.save());
+    const sb = Object.assign(db, {
+      storage: { from: () => ({ download: async () => ({ data: { arrayBuffer: async () => bytes.buffer } }) }) },
+    });
+    source("s1", { kind: "pdf", file_name: "Coach report.pdf", file_path: "report.pdf" });
+    expect(await runIntelTick(sb, "s1")).toMatchObject({ status: "ready" });
+    expect(facts()).toContainEqual(expect.objectContaining({
+      kind: "instruction", provider: "primary_coach", competition_id: COMP,
+    }));
+    expect(refreshed).toEqual([COMP]);
   });
 
   it("a deleted file stops counting, and the meet is read again", async () => {
