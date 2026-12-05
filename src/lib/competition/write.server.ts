@@ -22,7 +22,7 @@
  * refused key, an outage) never use an attempt: the milestone waits for AI.
  */
 import type { CallState } from "@/lib/ai/staged-call.server";
-import type { Brief } from "./brief";
+import { headline, type Brief } from "./brief";
 import { MILESTONE_BY_KIND } from "./milestones";
 import { bannedPhrases, numbersIn, ungroundedNumbers } from "./grounding";
 import { LIFT_LABEL, OBJECTIVE_LABEL, type Lift, type MilestoneKind } from "./types";
@@ -82,6 +82,35 @@ export type Strategy = {
   adjusted: AdjustedPlan;
   evidence: EvidenceItem[];
 };
+
+/** An internal assessment uses the same measured baseline and never proposes unreviewed changes. */
+export function internalNarrative(brief: Brief): { narrative: Narrative; model: string; strategy: Strategy } {
+  const finding = headline(brief);
+  const summary = "Prepared from the competition and athlete records available in JF Effect. Check the draft against the coach's instructions before sharing.";
+  return {
+    model: "internal",
+    strategy: { checks: [], adjusted: applyProposals(brief, []), evidence: buildEvidence(brief) },
+    narrative: {
+      coach_summary: summary,
+      key_finding: finding,
+      concerns: brief.watch.map(item => item.text),
+      challenges: [],
+      recommendations: [],
+      sections: {},
+      call_note: brief.call.reasons.join(" "),
+      athlete: {
+        title: "Competition preparation",
+        summary: "Your coach will review this plan with you.",
+        focus: [],
+        expectations: [],
+        message: "",
+      },
+      coach_notification: "An internal competition draft is ready for review.",
+      engine_review: [],
+      proposals: [],
+    },
+  };
+}
 
 /** What each milestone asks Cleo to focus on. */
 const FOCUS: Record<MilestoneKind, string> = {

@@ -160,11 +160,6 @@ export async function processMilestone(
   };
   const state: any = m.progress ?? {};
   try {
-    // the athlete's records go to OpenAI only with their permission (5.1.2(i), src/lib/ai-consent): refused,
-    // the milestone fails with the words for the coach, no model is asked
-    await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(m.client_id);
-    const { assertProviderUp } = await import("@/lib/ai/ai-health.server");
-    await assertProviderUp("openai");
     const kind = m.kind as MilestoneKind;
     const { ctx, competition } = await loadCompetitionContext(sb, m.competition_id, {
       milestone: kind,
@@ -216,7 +211,8 @@ export async function processMilestone(
       .neq("status", "superseded")
       .order("created_at", { ascending: false })
       .limit(1);
-    const { writeNarrative, athleteVersion } = await import("./write.server");
+    const { writeNarrative, athleteVersion, internalNarrative } = await import("./write.server");
+    const { aiFallbackReason } = await import("@/lib/ai-consent/execution.server");
     const { narrative, model, strategy } = await writeNarrative(
       sb,
       brief,
@@ -229,7 +225,10 @@ export async function processMilestone(
       },
       state,
       save,
-    );
+    ).catch((error: unknown) => {
+      if (aiFallbackReason(error) !== "permission") throw error;
+      return internalNarrative(brief);
+    });
 
     const def = MILESTONE_BY_KIND[kind];
     const { data: versions } = await sb
@@ -242,7 +241,7 @@ export async function processMilestone(
     const version = (versions?.[0]?.version ?? 0) + 1;
     const level = urgency(brief);
     // the game plan and its confirmation always need the coach; an interim update does when it isn't routine
-    const needsApproval = def.approval || (kind === "update" && level !== "routine");
+    const needsApproval = model === "internal" || def.approval || (kind === "update" && level !== "routine");
     const now = new Date().toISOString();
     const { data: row, error } = await sb
       .from("competition_assessments")

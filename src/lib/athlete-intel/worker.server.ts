@@ -4,8 +4,8 @@
  * queued and by pg_cron. One source per step:
  *
  *  1. a video is kept for reference (footage isn't analyzed here);
- *  2. the deterministic reader takes everything it can (free, instant):
- *     tables, logs, typed notes;
+ *  2. the deterministic reader takes what it can from tables, logs, typed
+ *     notes and the text layer of PDFs inside JF Effect;
  *  3. only what it couldn't place goes to AI (a PDF, photos, paragraphs of a
  *     coach's notes), and only when the athlete allows AI processing;
  *     otherwise what was read stands and the rest waits, said in words;
@@ -265,15 +265,30 @@ async function readClaimed(sb: Db, row: any): Promise<TickResult> {
   }
 
   const ctx = await unitContext(sb, row.client_id);
-  const text: string = row.source_text ?? "";
-  const fileKind = row.kind === "pdf" || row.kind === "image";
+  let text: string = row.source_text ?? "";
+  let locallyReadablePdf = false;
+  if (row.kind === "pdf" && row.file_path && !text) {
+    const { data } = await sb.storage.from(INTEL_BUCKET).download(row.file_path);
+    if (data) {
+      try {
+        const { readPrivatePdf } = await import("@/lib/private-pdf.server");
+        const extracted = await readPrivatePdf(new Uint8Array(await data.arrayBuffer()));
+        text = extracted.text;
+        locallyReadablePdf = extracted.complete && !!text;
+      } catch {
+        // The authorized model route can still read some files without an extractable text layer.
+      }
+    }
+  }
+  const fileKind = row.kind === "image" || row.kind === "pdf" && !locallyReadablePdf;
+  const readerKind = locallyReadablePdf ? "text" : row.kind;
   const read = readSource(
-    { kind: row.kind, name: row.file_name, text, sheets: Array.isArray(row.sheets) ? row.sheets : undefined },
+    { kind: readerKind, name: row.file_name, text, sheets: Array.isArray(row.sheets) ? row.sheets : undefined },
     { today, declared, preferredUnit: ctx.preferred, meetBestKg: ctx.meetBestKg, bodyweightKg: ctx.bw },
   );
   const detected = detectPurposes({ name: row.file_name, text: text || read.narrative, sheetNames: (row.sheets ?? []).map((s: any) => s?.name) });
   // what only AI can place: a PDF or photo, what the reader couldn't, a note it took nothing from
-  const needsAi = fileKind || needsAiRead(row.kind, read) || (!read.facts.length && text.trim().length > 40);
+  const needsAi = fileKind || needsAiRead(readerKind, read) || (!read.facts.length && text.trim().length > 40);
   // meet details (weigh-in, flight, venue) in a meet's file. A log or program the reader took whole is
   // never sent for a "Session 1" or a "schedule": only what it couldn't place (and the name) count then.
   const trainingRead = read.facts.some((f) => f.kind === "training");

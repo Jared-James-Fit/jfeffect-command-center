@@ -44,7 +44,7 @@ export async function listCompetitionEvidenceSources(db: any, clientId: string, 
   return data ?? [];
 }
 
-/** Call only after the caller's client access and AI consent have been checked. */
+/** Read stored evidence after verifying record access. Model dispatch checks external processing separately. */
 export async function loadCompetitionEvidence(db: any, clientId: string, sourceId: string, competitionId?: string): Promise<Evidence> {
   let q = db.from("athlete_intel_sources").select("id, competition_id, file_name, status, source_text")
     .eq("client_id", clientId).eq("id", sourceId).not("competition_id", "is", null).eq("status", "ready");

@@ -2,9 +2,10 @@ import { localClientIntent, type LocalIntent, type LocalTopic } from "@/lib/cleo
 import { assertRequesterReaches } from "@/lib/cleo-actions.server";
 import { localAttemptAnswer } from "@/lib/cleo-local-attempts.server";
 import { cleoReadTools } from "@/lib/cleo-tools.server";
+import type { CleoAttachment } from "@/lib/cleo-attachments";
 
 type Db = any;
-type Context = { db: Db; admin: Db; requester: string; clientId: string; coach: boolean; question: string; attachments?: boolean; intent?: LocalIntent };
+type Context = { db: Db; admin: Db; requester: string; clientId: string; coach: boolean; question: string; attachments?: CleoAttachment[]; intent?: LocalIntent };
 type Reply = { text: string; choices?: string[] };
 
 const LABEL: Record<LocalTopic, string> = {
@@ -124,15 +125,37 @@ async function cardioAnswer(db: Db, clientId: string, today: string): Promise<st
   return ["Current prescribed cardio: " + weekly + " minutes/week (not actual completed cardio).", ...lines].join("\n");
 }
 
-/** Reuse the same existing, role-filtered, internal read implementations as Cleo.
- * No model, prompt, external file extraction, external search, tool selection by a
- * model, arbitrary table access, cross-client reads or write proposals.
- */
+const quoteReport = (text: string) => text.replace(/[<>&\[\]*_`]/g, "");
+
+async function reportAnswer(ctx: Context, intent: LocalIntent): Promise<Reply> {
+  const { readInternalAttachments } = await import("@/lib/cleo-attachments.server");
+  const { notesFromNarrative, readSource } = await import("@/lib/athlete-intel/read-log");
+  const files = await readInternalAttachments(ctx.requester, ctx.attachments ?? []);
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Winnipeg", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const report = files.map(file => {
+    const title = "**" + quoteReport(file.name) + "**";
+    if (!file.text.trim()) return title + "\nI couldn't read text from this attachment in JF Effect.";
+    const parsed = readSource({ kind: "text", name: file.name, text: file.text }, { today, declared: [] });
+    const directions = notesFromNarrative(parsed.narrative).filter(fact => fact.kind === "instruction");
+    const excerpts = [...directions, ...parsed.facts].filter(fact => fact.quote).slice(0, 10).map(fact => quoteReport(fact.quote!));
+    const visible = excerpts.length ? excerpts : file.text.split(/\n+/).filter(line => line.trim().length >= 15).slice(0, 8).map(line => quoteReport(line.trim().slice(0, 280)));
+    return [title, directions.length ? "Report excerpts include instructions for coach review." : "Report excerpts",
+      ...visible.map(line => "> " + line),
+      file.complete ? null : "Some pages or content couldn't be read internally."].filter(Boolean).join("\n\n");
+  });
+  if (files.some(file => !!file.text.trim()) && intent.topics.some(topic => topic === "attempts" || topic === "competition")) {
+    report.push(await localAttemptAnswer(ctx.admin, ctx.requester, ctx.clientId));
+    report.push("Compare the quoted instructions with the working gameplan before changing or sending it. The report and the saved plan are still separate records.");
+  }
+  return { text: report.join("\n\n") };
+}
+
+/** Reuse the same role-filtered readers and process supported attachments inside JF Effect. */
 export async function localClientReply(ctx: Context): Promise<Reply> {
   const { db, admin, requester, clientId, coach } = ctx;
   await assertRequesterReaches(admin, requester, clientId);
   const intent = ctx.intent ?? localClientIntent(ctx.question);
-  if (ctx.attachments) return { text: "I can review saved records internally, but I can't analyze a new attachment in internal mode. " + MENU_TEXT, choices: MENU.slice(0, 4) };
+  if (ctx.attachments?.length) return reportAnswer(ctx, intent);
   if (intent.action) return { text: "I haven't made any changes. This conversation is in internal read-only mode; I can show the relevant existing records, but can't generate or execute that change here. " + MENU_TEXT, choices: MENU.slice(0, 4) };
   const topics = intent.topics.filter(t => !(coach && t === "purchases"));
   if (!topics.length) {

@@ -575,13 +575,11 @@ export async function runTurn(messageId: string, token: string): Promise<{ ok: b
   // existing authorized read tools instead of failing the whole conversation.
   const localAnswer = async (onlyWhenPreferred: boolean): Promise<{ ok: boolean; status: string; reason?: string } | null> => {
     if (!chat.client_id) return null;
-    const { clientAllowsAi } = await import("@/lib/ai-consent/consent.server");
-    const consent = await clientAllowsAi(chat.client_id);
     const hasAttachments = !!questionRow.attachments?.length;
     const { isLocalAttemptQuestion } = await import("@/lib/cleo-local-attempts.server");
     const setupQuestion = /^(review (account|coaching) setup|what (access issues are|is still) outstanding|(?:show|review|check) (?:(?:client|competition|meet|handling) )?(?:onboarding|intake|setup)(?: status)?|what(?:'s| is) (?:missing|left) (?:from|in) (?:onboarding|setup|intake))[?.!]*$/i.test(questionRow.content.trim());
     const attemptQuestion = isLocalAttemptQuestion(questionRow.content);
-    if (!cleo.viewOnly && (!onlyWhenPreferred || !consent.ok || (!hasAttachments && (attemptQuestion || setupQuestion)))) {
+    if (!cleo.viewOnly && (!onlyWhenPreferred || (!hasAttachments && (attemptQuestion || setupQuestion)))) {
       try {
         const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
         const { localClientReply } = await import("@/lib/cleo-local-client.server");
@@ -603,10 +601,10 @@ export async function runTurn(messageId: string, token: string): Promise<{ ok: b
         const reply = await localClientReply({
           db: cleo.db, admin: supabaseAdmin, requester: userId,
           clientId: chat.client_id, coach: cleo.coach, question: questionRow.content,
-          attachments: hasAttachments, intent,
+          attachments: questionRow.attachments ?? undefined, intent,
         });
-        const content = linkedCompetitionFiles && !consent.ok
-          ? `${reply.text}\n\nI linked the attachment to this competition. Document analysis is waiting for the athlete’s AI permission.`
+        const content = linkedCompetitionFiles
+          ? `${reply.text}\n\nThe attachment is also in Competition Files.`
           : reply.text;
         await own.from("summer_messages").update({ content, choices: reply.choices ?? null, status: "done", progress: null, error: null }).eq("id", messageId).eq("status", "running");
         return { ok: true, status: "done" };
@@ -615,7 +613,7 @@ export async function runTurn(messageId: string, token: string): Promise<{ ok: b
         return { ok: false, status: "failed", reason: "internal client read failed" };
       }
     }
-    if (!consent.ok || !onlyWhenPreferred) {
+    if (!onlyWhenPreferred) {
       await own.from("summer_messages").update({ content: "Open the relevant record in the app to review it with your current permissions.", status: "done", progress: null, error: null }).eq("id", messageId).eq("status", "running");
       return { ok: true, status: "done" };
     }
