@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
-import { clock, entryTime, hhmm, zoneLabel, type Timeline, type TimelineEntry, type TimelineGroup } from "@/lib/competition/event-timeline";
+import { clock, entryTime, hhmm, isEquipmentCheckEntry, zoneLabel, type Timeline, type TimelineEntry, type TimelineGroup } from "@/lib/competition/event-timeline";
 import { toLb } from "@/lib/competition/rules";
 import { StatusWord, dayWords } from "./prep-ui";
 
@@ -41,7 +41,6 @@ export type ScheduleFacts = {
 export function TimelineSection({
   timeline,
   tz,
-  today,
   facts,
   onSaveFacts,
   onConfirmEntry,
@@ -90,7 +89,7 @@ export function TimelineSection({
       {groups.map((g) => {
         const list = timeline.entries.filter((e) => e.group === g);
         if (!list.length) return null;
-        return <Group key={g} label={GROUP_LABEL[g]} entries={list} onConfirm={onConfirmEntry} compact={compact} today={today} />;
+        return <Group key={g} label={GROUP_LABEL[g]} entries={list} onConfirm={onConfirmEntry} compact={compact} meetDate={timeline.meetDate} />;
       })}
 
       {timeline.assumptions.length ? (
@@ -113,13 +112,13 @@ function Group({
   entries,
   onConfirm,
   compact,
-  today,
+  meetDate,
 }: {
   label: string;
   entries: TimelineEntry[];
   onConfirm?: (key: string, at: string | null) => void;
   compact: boolean;
-  today: string;
+  meetDate: string;
 }) {
   const [openSets, setOpenSets] = useState(false);
   const sets = entries.filter((e) => e.kind === "warmup_set");
@@ -129,7 +128,7 @@ function Group({
       <h3 className="px-4 pt-3 text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">{label}</h3>
       <ul className="mt-1 divide-y divide-border">
         {main.map((e) => (
-          <Row key={e.key} e={e} onConfirm={onConfirm} today={today} />
+          <Row key={e.key} e={e} onConfirm={onConfirm} meetDate={meetDate} />
         ))}
         {sets.length ? (
           <li>
@@ -165,13 +164,16 @@ function Group({
   );
 }
 
-function Row({ e, onConfirm }: { e: TimelineEntry; onConfirm?: (key: string, at: string | null) => void; today: string }) {
+function Row({ e, onConfirm, meetDate }: { e: TimelineEntry; onConfirm?: (key: string, at: string | null) => void; meetDate: string }) {
   const [edit, setEdit] = useState(false);
   const [val, setVal] = useState(e.at != null ? hhmm(e.at) : "");
   return (
     <li className="px-4 py-2.5" data-entry={e.key} data-entry-status={e.status}>
       <div className="flex items-baseline gap-3">
-        <span className="w-[7.5rem] shrink-0 text-[14.5px] font-semibold tabular-nums">{e.key === "registration_deadline" ? dayWords(e.date) : entryTime(e)}</span>
+        <span className="w-[7.5rem] shrink-0 text-[14.5px] font-semibold tabular-nums">
+          {e.key === "registration_deadline" ? dayWords(e.date) : entryTime(e)}
+          {isEquipmentCheckEntry(e.key) && e.date !== meetDate ? <span className="block text-xs font-normal text-muted-foreground">{dayWords(e.date)}</span> : null}
+        </span>
         <div className="min-w-0 flex-1">
           <p className="text-[14.5px] leading-snug">
             {e.label}

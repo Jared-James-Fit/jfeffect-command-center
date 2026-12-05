@@ -1,4 +1,4 @@
-import { buildTimeline, readSchedule, timelineInputFrom, zoneLabel } from "./event-timeline";
+import { buildTimeline, readSchedule, timelineInputFrom, withEquipmentCheckWindow, zoneLabel } from "./event-timeline";
 import { athleteGameplan, planAttemptsTrio, planWarmupTimes, readGameplan, type GameplanDoc } from "./gameplan";
 import type { GameplanPdfInput } from "./gameplan-pdf";
 import type { PrepRead } from "./prep.server";
@@ -74,7 +74,7 @@ export function gameplanExport(prep: PrepRead, version: (Pick<NonNullable<PrepRe
     recordReference: [version?.shared_at ? null : readRecordReferences(competition.records_note).note,
       ...targets.filter(target => target.kind !== "qualifying").map(targetLabel)].filter(Boolean).join("\n") || null,
     plan,
-    timeline: snapshot?.timeline ?? timeline,
+    timeline: snapshot ? withEquipmentCheckWindow(snapshot.timeline) : timeline,
     checklist: snapshot?.checklist ?? (version?.shared_at ? athleteBriefingChecklist(checklist) : checklist),
   };
 }

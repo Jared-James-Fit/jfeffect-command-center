@@ -13,7 +13,7 @@ import {
 } from "@/lib/competition/handling.functions";
 import { readGameplan } from "@/lib/competition/gameplan";
 import { readRules } from "@/lib/competition/rules";
-import { entryTime, zoneLabel } from "@/lib/competition/event-timeline";
+import { entryTime, isEquipmentCheckEntry, zoneLabel, type TimelineEntry } from "@/lib/competition/event-timeline";
 import { getDocumentFile } from "@/lib/documents/documents.functions";
 import { fetchDocumentFile } from "@/lib/documents/documents-queries";
 import { cn } from "@/lib/utils";
@@ -121,7 +121,12 @@ export function AthleteMeet({
     const { makeAndDeliverPdf } = await import("@/lib/pdf/deliver");
     const { buildGameplanPdf, gameplanFileName } = await import("@/lib/competition/gameplan-pdf");
     await makeAndDeliverPdf("Gameplan", async () => {
-      if (!m.currentShared && m.approvedPdfId && navigator.onLine) {
+      // A previously filed PDF can predate the weigh-in equipment window.
+      const savedEntries: TimelineEntry[] = saved?.timeline?.entries ?? [];
+      const needsCurrentEquipmentWindow = saved && input.timeline.entries.some(entry =>
+        isEquipmentCheckEntry(entry.key) &&
+        savedEntries.find(item => item.key === entry.key)?.note !== entry.note);
+      if (!m.currentShared && !needsCurrentEquipmentWindow && m.approvedPdfId && navigator.onLine) {
         try {
           const saved = await getFile({ data: { id: m.approvedPdfId, download: true } });
           if (saved.ok) return await fetchDocumentFile(saved.url, gameplanFileName(input), saved.mime);

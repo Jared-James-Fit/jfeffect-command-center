@@ -672,6 +672,10 @@ describe("grounding, rules, watch, learning, game day", () => {
   });
   it("lays out the day from the lifting start with a 2-hour weigh-in", () => {
     const d = planGameDay({ rules: IPF_RULES, liftingStart: "10:00" });
+    expect(d[d.findIndex(s => s.title.startsWith("Weigh in")) - 1]).toMatchObject({
+      title: "Equipment inspection and rack heights",
+      relative: "Within 30 minutes before weigh-in",
+    });
     expect(d.find((s) => s.title.startsWith("Weigh in"))?.at).toBe("08:00");
     expect(d.find((s) => s.title === "Squat")?.at).toBe("10:00");
     expect(JSON.stringify(d)).not.toMatch(/dehydrat|water load/i);

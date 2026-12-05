@@ -4,9 +4,11 @@ import {
   clock,
   entryTime,
   flightIndex,
+  isEquipmentCheckEntry,
   readSchedule,
   timelineInputFrom,
   toMinutes,
+  withEquipmentCheckWindow,
   type TimelineInput,
 } from "@/lib/competition/event-timeline";
 import {
@@ -61,13 +63,33 @@ const base = (over: Partial<TimelineInput> = {}): TimelineInput => ({
 });
 
 describe("estimated event timeline", () => {
-  it("keeps the official deadline and inspection time and leaves an unknown rack-check time unset", () => {
+  it("keeps the official deadline and uses a confirmed inspection time for the rack check", () => {
     const timeline = buildTimeline(base({ registrationDeadline: "2026-11-20", confirmed: { equipment_check: { at: "07:20" } } }));
     expect(timeline.entries).toEqual(expect.arrayContaining([
       expect.objectContaining({ key: "registration_deadline", date: "2026-11-20", at: null, status: "confirmed" }),
       expect.objectContaining({ key: "equipment_check", at: 440, status: "confirmed" }),
-      expect.objectContaining({ key: "rack_heights", at: null, status: "unconfirmed" }),
+      expect.objectContaining({ key: "rack_heights", at: 440, status: "confirmed" }),
     ]));
+  });
+
+  it("puts both checks in the 30 minutes before the scheduled weigh-in", () => {
+    const t = buildTimeline(base({ weighIn: { value: "08:00", confirmed: true }, progress: [{ anchor: "weigh_in", at: "08:10" }] }));
+    for (const key of ["equipment_check", "rack_heights"]) {
+      const item = t.entries.find(entry => entry.key === key)!;
+      expect(item).toMatchObject({ from: 450, to: 480, status: "estimated" });
+      expect(entryTime(item)).toBe("7:30 – 8:00 AM");
+    }
+    expect(t.entries.find(e => e.key === "weigh_in")?.at).toBe(490);
+  });
+
+  it("follows a confirmed weigh-in override and keeps a recorded time if it conflicts", () => {
+    const t = buildTimeline(base({
+      weighIn: { value: "08:00", confirmed: true },
+      confirmed: { weigh_in: { at: "08:15" }, rack_heights: { at: "07:40" } },
+    }));
+    expect(t.entries.find(e => e.key === "equipment_check")).toMatchObject({ from: 465, to: 495 });
+    expect(t.entries.find(e => e.key === "rack_heights")).toMatchObject({ at: 460, status: "confirmed" });
+    expect(t.entries.find(e => e.key === "rack_heights")?.note).toContain("outside the pre-weigh-in window");
   });
 
   it("works the day out from the start time, flights and pacing", () => {
@@ -86,9 +108,9 @@ describe("estimated event timeline", () => {
     // a 2-hour weigh-in from a rule not confirmed for the meet stays unconfirmed
     expect(get("weigh_in").at).toBe(420);
     expect(get("weigh_in").status).toBe("unconfirmed");
-    expect(get("arrive").at).toBe(400);
-    expect(get("depart").at).toBe(375);
-    expect(get("wake").at).toBe(300);
+    expect(get("arrive").at).toBe(390);
+    expect(get("depart").at).toBe(365);
+    expect(get("wake").at).toBe(290);
     expect(get("finish").at).toBe(Math.round(540 + 6 * flightDur + 30));
     expect(get("awards").status).toBe("unconfirmed");
     // entries in time order
@@ -100,6 +122,9 @@ describe("estimated event timeline", () => {
     const t = buildTimeline(base({ liftingStart: { value: null, confirmed: false } }));
     expect(t.entries.find((e) => e.key === "weigh_in")!.at).toBeNull();
     expect(t.entries.find((e) => e.key === "weigh_in")!.relative).toMatch(/2 hours before/);
+    for (const key of ["equipment_check", "rack_heights"]) {
+      expect(t.entries.find(e => e.key === key)).toMatchObject({ at: null, from: null, to: null, status: "unconfirmed", relative: "Within 30 minutes before weigh-in" });
+    }
     expect(t.entries.some((e) => e.kind === "attempt")).toBe(false);
     expect(t.missing[0]).toMatch(/start time/);
   });
@@ -109,7 +134,25 @@ describe("estimated event timeline", () => {
     const w = t.entries.find((e) => e.key === "weigh_in")!;
     expect(w.date).toBe("2026-12-04");
     expect(w.status).toBe("confirmed");
-    expect(t.entries[0].key).toBe("weigh_in");
+    expect(t.entries[0]).toMatchObject({ key: "equipment_check", date: "2026-12-04", from: 1050, to: 1080 });
+    expect(t.entries[1]).toMatchObject({ key: "rack_heights", date: "2026-12-04", from: 1050, to: 1080 });
+  });
+
+  it("keeps a window that crosses midnight on its starting date", () => {
+    const t = buildTimeline(base({ weighIn: { value: "00:10", confirmed: true } }));
+    const entry = t.entries.find(e => e.key === "equipment_check")!;
+    expect(entry).toMatchObject({ date: "2026-12-04", from: 1420, to: 1450 });
+    expect(entryTime(entry)).toBe("11:40 PM – 12:10 AM");
+  });
+
+  it("fills the window from the weigh-in in an older shared schedule without editing it", () => {
+    const t = buildTimeline(base({ weighIn: { value: "08:00", confirmed: true } }));
+    t.entries = t.entries.map(entry => isEquipmentCheckEntry(entry.key)
+      ? { ...entry, at: null, from: null, to: null, status: "unconfirmed", relative: undefined }
+      : entry);
+    const updated = withEquipmentCheckWindow(t);
+    expect(updated.entries.find(e => e.key === "rack_heights")).toMatchObject({ from: 450, to: 480 });
+    expect(t.entries.find(e => e.key === "rack_heights")?.at).toBeNull();
   });
 
   it("times each warm-up set from the opener", () => {

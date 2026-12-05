@@ -8,6 +8,7 @@
  * else relative to the weigh-in.
  */
 import type { FederationRules } from "./rules";
+import { EQUIPMENT_CHECK_WINDOW } from "./event-timeline";
 
 export type DayStep = { at: string | null; relative: string; title: string; detail: string[] };
 
@@ -44,6 +45,12 @@ export function planGameDay(input: {
   const sameDay = wiHours <= 3;
   const at = (base: string | null, minutes: number) => (base ? shift(base, minutes) : null);
   const steps: DayStep[] = [];
+  const equipmentCheck: DayStep = {
+    at: null,
+    relative: EQUIPMENT_CHECK_WINDOW,
+    title: "Equipment inspection and rack heights",
+    detail: ["Bring your competition kit and check squat and bench rack and safety heights at inspection."],
+  };
   if (sameDay) {
     steps.push({
       at: at(weighIn, -150),
@@ -57,6 +64,7 @@ export function planGameDay(input: {
         : ["A normal, familiar breakfast", "Water as usual"],
     });
   } else {
+    steps.push(equipmentCheck);
     steps.push({
       at: null,
       relative: "The day before",
@@ -78,17 +86,18 @@ export function planGameDay(input: {
     relative: sameDay ? "40 minutes before weigh-in" : "75 minutes before lifting",
     title: "Arrive",
     detail: [
-      "Kit check against the meet checklist",
+      "Bring the kit on your meet checklist",
       "Find the warm-up room, the platform and where attempts are handed in",
     ],
   });
   if (sameDay) {
+    steps.push(equipmentCheck);
     steps.push({
       at: weighIn,
       relative: "Weigh-in",
       title: "Weigh in and hand in openers",
       detail: [
-        "Openers and rack heights confirmed before you go in",
+        "Hand in openers and the rack heights checked at equipment inspection",
         "Straight after: eat and drink what was planned (carbohydrate and fluids, food you know sits well)",
       ],
     });
