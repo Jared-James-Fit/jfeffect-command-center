@@ -2,7 +2,7 @@ import type { AttemptLine, GameplanDoc } from "./gameplan";
 import type { Lift } from "./types";
 
 export const WORKSHEET_ATTEMPTS = ["opener", "second", "third"] as const;
-export const WORKSHEET_OPTIONS = ["Lower", "Selected", "Upper"] as const;
+export const WORKSHEET_OPTIONS = ["Lower", "Middle", "Top end"] as const;
 export type AttemptKey = typeof WORKSHEET_ATTEMPTS[number];
 
 /** Raw saved options, including equal endpoints and blanks; legality is a separate read. */
