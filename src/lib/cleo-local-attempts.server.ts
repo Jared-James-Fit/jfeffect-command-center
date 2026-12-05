@@ -83,7 +83,7 @@ export function formatLocalAttempts(input: {
 }
 
 /** Role check first, then internal reads only. Never modifies a meet, plan or consent. */
-export async function localAttemptAnswer(sb: any, requester: string, clientId: string): Promise<string> {
+export async function localAttemptAnswer(sb: any, requester: string, clientId: string, competitionId?: string): Promise<string> {
   await assertRequesterReaches(sb, requester, clientId);
   const { data, error } = await sb.from("competitions")
     .select("id, name, meet_date, meet_end_date, status, is_primary, federation, rules, objective, athlete_info")
@@ -93,7 +93,7 @@ export async function localAttemptAnswer(sb: any, requester: string, clientId: s
   if (error) throw new Error("Could not read competitions");
   const all = (data ?? []) as any[];
   const today = todayWinnipeg();
-  const comp = all.find(c => c.status === "upcoming" && c.is_primary) ?? [...all].filter(c => c.status === "upcoming" && String(c.meet_end_date ?? c.meet_date) >= today)
+  const comp = competitionId ? all.find(c => c.id === competitionId) : all.find(c => c.status === "upcoming" && c.is_primary) ?? [...all].filter(c => c.status === "upcoming" && String(c.meet_end_date ?? c.meet_date) >= today)
     .sort((a, b) => String(a.meet_date).localeCompare(String(b.meet_date)) || Number(b.is_primary) - Number(a.is_primary))[0]
     ?? all.find(c => c.status === "completed") ?? all.find(c => c.status === "upcoming")
     ?? all.find(c => c.status !== "archived") ?? all[0];
@@ -104,7 +104,7 @@ export async function localAttemptAnswer(sb: any, requester: string, clientId: s
     .in("status", ["approved", "draft"]).order("version", { ascending: false });
   if (versionError) throw new Error("Could not read gameplan");
   const current = (versions ?? []).find((v: any) => v.status === "approved") ?? (versions ?? []).find((v: any) => v.status === "draft");
-  const common = { name: String(comp.name), date: String(comp.meet_date), increment: rules.incrementKg, alternativeCount: all.length - 1 };
+  const common = { name: String(comp.name), date: String(comp.meet_date), increment: rules.incrementKg, alternativeCount: competitionId ? 0 : all.length - 1 };
   if (current) return formatLocalAttempts({ ...common, label: `Saved ${current.status} · v${current.version}`, plan: readGameplan(current.plan) });
 
   // Same deterministic draft engine and source order as the Competition workspace.

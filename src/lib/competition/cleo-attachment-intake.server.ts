@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { ATTACHMENTS_BUCKET, type CleoAttachment } from "@/lib/cleo-attachments";
+import type { ConversationFile } from "@/lib/cleo-turn-context";
 
 type Meet = { id: string; name: string };
 type Message = { id: string; content: string; attachments: CleoAttachment[] | null };
-const competitionText = /\b(?:meet prep|powerlifting|game ?plan|comp(?:etition)? strategy|athlete progress|coaching report|warm[- ]?ups?|qualify(?:ing|ication)?|projected attempts?|attempt selection)\b/i;
+const competitionText = /\b(?:meet prep|powerlifting|game ?plan|comp(?:etition)? strategy|athlete progress|coaching report|warm[- ]?ups?|qualify(?:ing|ication)?|projected attempts?|attempt selection|attempts? (?:for|at) (?:this|the) meet)\b/i;
 const coachText = /\b(?:from|written by|sent by)\s+(?:(?:my|her|his|their|the athlete.s|the external|the primary)\s+)?coach\b/i;
 const coachSent = /\b(?:this is|here is|attached is) what (?:her|his|their|my|[\p{L}\p{M}]+(?:[ .-][\p{L}\p{M}]+){0,3}['’]s) coach (?:sent|wrote|shared|provided|gave)\b/iu;
 const clean = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -21,8 +22,47 @@ export function meetForCleoAttachment(meets: Meet[], text: string, fileName: str
     const label = clean(meet.name);
     return label.length >= 4 && normalized.includes(` ${label} `);
   });
-  const eligible = named.length ? named : competitionText.test(combined) ? meets : [];
+  const attributedMeet = coachAttributedAttachment(text) && /\b(?:meet|competition)\b/i.test(combined);
+  const eligible = named.length ? named : competitionText.test(combined) || attributedMeet ? meets : [];
   return eligible.length === 1 && (!selectedId || eligible[0].id === selectedId) ? eligible[0] : null;
+}
+
+const cleoOrigin = (messageId: string, path: string) =>
+  `From Cleo conversation attachment ${messageId}:${createHash("sha256").update(path).digest("hex").slice(0, 20)}`;
+
+export type CleoCompetitionFile = {
+  context: string; competition_id: string; status: string;
+  competition: { name: string } | null;
+};
+
+/** Match the original message and path, even when several uploads share a name. */
+export async function readCleoCompetitionFiles(db: any, clientId: string, files: ConversationFile[]) {
+  const origins = files.flatMap(({ messageId, attachment }) => attachment.path ? [cleoOrigin(messageId, attachment.path)] : []);
+  if (!origins.length) return [];
+  const { data, error } = await db.from("athlete_intel_sources")
+    .select("context,competition_id,status,competition:competitions!athlete_intel_sources_competition_id_fkey(name)")
+    .eq("client_id", clientId).in("context", origins).not("status", "in", "(deleted,replaced)");
+  if (error) throw new Error(error.message);
+  return (data ?? []) as CleoCompetitionFile[];
+}
+
+export function matchesCleoCompetitionFile(source: CleoCompetitionFile, file: ConversationFile) {
+  return !!file.attachment.path && source.context === cleoOrigin(file.messageId, file.attachment.path);
+}
+
+const processingStatus: Record<string, string> = {
+  ready: "processed", uploading: "upload in progress", queued: "queued for processing", reading: "processing",
+  waiting_consent: "external analysis unavailable under athlete permissions", waiting_ai: "waiting for the analysis service",
+  stored: "stored for manual review", failed: "processing failed",
+};
+
+export function describeCleoCompetitionFiles(files: ConversationFile[], sources: CleoCompetitionFile[] | null) {
+  return files.map((file, index) => {
+    const linked = sources?.filter(source => matchesCleoCompetitionFile(source, file)) ?? [];
+    return `${index + 1}. ${file.attachment.name.replace(/[<>\[\]*`\r\n]/g, " ")} — ${linked.length
+      ? linked.map(source => `${source.competition?.name ?? "Competition"} (${processingStatus[source.status] ?? source.status})`).join(", ")
+      : sources ? "saved in this conversation. No competition link was found." : "saved in this conversation."}`;
+  }).join("\n");
 }
 
 /** Call only after the signed-in staff member has been authorized for this athlete. */
@@ -47,7 +87,7 @@ export async function importCompetitionChatFiles(db: any, actor: string, clientI
       const meet = meetForCleoAttachment(meets, message.content, file.name, selectedId);
       if (!meet) continue;
       assertOwnAttachments(actor, [file]);
-      const origin = `From Cleo conversation attachment ${message.id}:${createHash("sha256").update(file.path).digest("hex").slice(0, 20)}`;
+      const origin = cleoOrigin(message.id, file.path);
       const { data: imported } = await db.from("athlete_intel_sources").select("id").eq("client_id", clientId)
         .eq("competition_id", meet.id).eq("context", origin).not("status", "in", "(deleted,replaced)").limit(1).maybeSingle();
       if (imported) continue;

@@ -44,6 +44,7 @@ import {
 } from "@/lib/cleo-memory";
 import { chatFor, clientName, getChat, MESSAGE_COLS, type ChatMessage } from "@/lib/cleo-chats.server";
 import type { CleoAttachment } from "@/lib/cleo-attachments";
+import { asksAttachmentStatus, conversationFiles, refersToAttachment, refersToPriorReply, type AttachmentMessage } from "@/lib/cleo-turn-context";
 
 type Db = any;
 
@@ -555,57 +556,94 @@ export async function runTurn(messageId: string, token: string): Promise<{ ok: b
     await fail("The question for this answer is gone.");
     return { ok: false, status: "failed", reason: "no question" };
   }
-
-  let linkedCompetitionFiles = false;
-  if (!cleo.viewOnly && chat.client_id && questionRow.attachments?.length) {
+  if (chat.client_id && !cleo.viewOnly) {
     const { assertStaffReachesClient } = await import("@/lib/staff-client-access.server");
-    const { importCompetitionChatFiles } = await import("@/lib/competition/cleo-attachment-intake.server");
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    linkedCompetitionFiles = await assertStaffReachesClient(own, userId, chat.client_id)
-      .then(() => importCompetitionChatFiles(supabaseAdmin, userId, chat.client_id, undefined, questionRow.id))
-      .then(files => files.length > 0)
-      .catch(error => {
-        console.warn("[cleo] competition attachment intake couldn't run", error instanceof Error ? error.message : "Unknown error");
-        return false;
-      });
+    try {
+      await assertStaffReachesClient(own, userId, chat.client_id);
+    } catch {
+      await fail("I couldn’t access this client’s records with your current staff permissions.");
+      return { ok: false, status: "failed", reason: "client access" };
+    }
   }
+
+  const prior = () => own.from("summer_messages").select("id,role,reply_to,content,status,attachments")
+    .eq("chat_id", chat.id).eq("user_id", userId).is("superseded_at", null)
+    .lt("created_at", questionRow.created_at).order("created_at", { ascending: false });
+  const [{ data: preceding }, { data: uploads }] = await Promise.all([
+    prior().limit(18),
+    questionRow.attachments?.length ? Promise.resolve({ data: [] }) : prior().eq("role", "user").not("attachments", "is", null).limit(40),
+  ]);
+  const priorTurns = (preceding ?? []) as Array<AttachmentMessage & { role: string; status: string; reply_to: string | null }>;
+  const previousReply = priorTurns.find(m => m.role === "assistant" && m.status === "done" && !!m.content.trim());
+  const previousQuestions = priorTurns.filter(m => m.role === "user");
+  const referencesReply = refersToPriorReply(questionRow.content);
+  const replyQuestion = previousQuestions.findIndex(m => m.id === previousReply?.reply_to);
+  const anchorQuestion = previousQuestions.slice(Math.max(0, replyQuestion)).find(m => m.attachments?.length || !refersToPriorReply(m.content));
+  const directFiles = conversationFiles(questionRow, uploads ?? [], anchorQuestion?.id);
+  const selectedFiles = directFiles.length || !referencesReply || !anchorQuestion || !refersToAttachment(anchorQuestion.content)
+    ? directFiles : conversationFiles(anchorQuestion, uploads ?? []);
+  const attachments = selectedFiles.map(({ attachment }) => attachment);
+  const filesModule = await import("@/lib/competition/cleo-attachment-intake.server");
+  let competitionFiles: Awaited<ReturnType<typeof filesModule.readCleoCompetitionFiles>> = [];
+  let fileLookupFailed = false;
+  if (!cleo.viewOnly && chat.client_id && selectedFiles.length) {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    try {
+      competitionFiles = await filesModule.readCleoCompetitionFiles(supabaseAdmin, chat.client_id, selectedFiles);
+      const unlinked = selectedFiles.filter(file => !competitionFiles.some(source => filesModule.matchesCleoCompetitionFile(source, file)));
+      let imported = false;
+      for (const id of new Set(unlinked.map(file => file.messageId))) {
+        try {
+          const added = await filesModule.importCompetitionChatFiles(supabaseAdmin, userId, chat.client_id, undefined, id);
+          imported ||= added.length > 0;
+        } catch (error) {
+          console.warn("[cleo] competition attachment intake couldn't run", error instanceof Error ? error.message : "Unknown error");
+        }
+      }
+      if (imported) competitionFiles = await filesModule.readCleoCompetitionFiles(supabaseAdmin, chat.client_id, selectedFiles);
+    } catch (error) {
+      fileLookupFailed = true;
+      console.warn("[cleo] competition attachment status couldn't be checked", error instanceof Error ? error.message : "Unknown error");
+    }
+  }
+  const fileStatus = attachments.length ? filesModule.describeCleoCompetitionFiles(selectedFiles, fileLookupFailed ? null : competitionFiles) : "";
+  const statusOnly = !questionRow.attachments?.length && asksAttachmentStatus(questionRow.content);
 
   // Internal staff queries are independent of permission to send personal
   // data outside JF Effect. If external processing is unavailable, reuse the
   // existing authorized read tools instead of failing the whole conversation.
-  const localAnswer = async (onlyWhenPreferred: boolean): Promise<{ ok: boolean; status: string; reason?: string } | null> => {
-    if (!chat.client_id) return null;
-    const hasAttachments = !!questionRow.attachments?.length;
+  const localAnswer = async (fallback?: "permission" | "provider"): Promise<{ ok: boolean; status: string; reason?: string } | null> => {
     const { isLocalAttemptQuestion } = await import("@/lib/cleo-local-attempts.server");
     const setupQuestion = /^(review (account|coaching) setup|what (access issues are|is still) outstanding|(?:show|review|check) (?:(?:client|competition|meet|handling) )?(?:onboarding|intake|setup)(?: status)?|what(?:'s| is) (?:missing|left) (?:from|in) (?:onboarding|setup|intake))[?.!]*$/i.test(questionRow.content.trim());
     const attemptQuestion = isLocalAttemptQuestion(questionRow.content);
-    if (!cleo.viewOnly && (!onlyWhenPreferred || (!hasAttachments && (attemptQuestion || setupQuestion)))) {
+    if (!cleo.viewOnly && (fallback || (attachments.length ? statusOnly : !!chat.client_id && (attemptQuestion || setupQuestion)) || (!chat.client_id && referencesReply && previousReply && !attachments.length))) {
       try {
         const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-        const { localClientReply } = await import("@/lib/cleo-local-client.server");
-        const { localClientIntent, contextualLocalClientIntent, isLocalFollowup } = await import("@/lib/cleo-local-intent");
-        let intent = localClientIntent(questionRow.content);
-        // Resolve only from this user's active conversation, never another client.
-        if (!hasAttachments && !intent.action && !intent.topics.length && isLocalFollowup(questionRow.content)) {
-          const { data: prior } = await own.from("summer_messages")
-            .select("content").eq("chat_id", chat.id).eq("user_id", userId)
-            .eq("role", "user").is("superseded_at", null)
-            .lt("created_at", questionRow.created_at)
-            .order("created_at", { ascending: false }).limit(8);
-          intent = contextualLocalClientIntent(questionRow.content, (prior ?? []).map((m: { content: string }) => m.content));
-        }
+        const { internalAttachmentExcerpt, localClientReply } = await import("@/lib/cleo-local-client.server");
+        const { contextualLocalClientIntent } = await import("@/lib/cleo-local-intent");
+        const intent = contextualLocalClientIntent(questionRow.content, priorTurns.filter(m => m.role === "user").map(m => m.content));
         // Exact setup/attempt commands retain their established semantics.
-        if (!hasAttachments && !intent.action && (attemptQuestion || setupQuestion)) {
+        if (!attachments.length && !intent.action && (attemptQuestion || setupQuestion)) {
           intent.topics = [attemptQuestion ? "attempts" : "setup"];
         }
-        const reply = await localClientReply({
+        const previous = referencesReply && previousReply ? clipText(previousReply.content, 1800) : undefined;
+        const linked = [...new Set(competitionFiles.map(file => file.competition_id).filter(Boolean))];
+        const reply = statusOnly && attachments.length ? { text: "" } : chat.client_id ? await localClientReply({
           db: cleo.db, admin: supabaseAdmin, requester: userId,
           clientId: chat.client_id, coach: cleo.coach, question: questionRow.content,
-          attachments: questionRow.attachments ?? undefined, intent,
-        });
-        const content = linkedCompetitionFiles
-          ? `${reply.text}\n\nThe attachment is also in Competition Files.`
-          : reply.text;
+          attachments, intent, previousReply: previous, competitionId: linked.length === 1 ? linked[0] : undefined,
+        }) : attachments.length ? { text: await internalAttachmentExcerpt(userId, attachments) }
+          : previous ? { text: "Here’s my previous reply from this conversation. Open the record it refers to to verify the details.\n\n" + previous } : null;
+        if (!reply) return null;
+        const links = linked.length ? await import("@/lib/athlete-intel/intel.server").then(({ intelUrl }) =>
+          linked.map(id => `[Competition Files](${intelUrl(chat.client_id, id)})`).join(" · ")) : "";
+        const next = linked.length ? statusOnly ? links
+          : `Open ${links} to confirm available meet details or type the verified information. Use the Gameplan editor to confirm attempts and warm-ups.`
+          : attachments.length && !statusOnly ? "Open the original in this conversation. You can enter verified details in the competition profile or Gameplan." : "";
+        const availability = fallback === "permission"
+          ? "External AI analysis is unavailable under the current AI permissions. I can check the saved records and extract readable text inside JF Effect."
+          : fallback === "provider" ? "External AI analysis is temporarily unavailable. I can check the saved records inside JF Effect." : "";
+        const content = [availability, fileStatus, fileLookupFailed ? "I couldn’t verify the competition links or processing status." : null, reply.text, next].filter(Boolean).join("\n\n");
         await own.from("summer_messages").update({ content, choices: reply.choices ?? null, status: "done", progress: null, error: null }).eq("id", messageId).eq("status", "running");
         return { ok: true, status: "done" };
       } catch {
@@ -613,13 +651,13 @@ export async function runTurn(messageId: string, token: string): Promise<{ ok: b
         return { ok: false, status: "failed", reason: "internal client read failed" };
       }
     }
-    if (!onlyWhenPreferred) {
+    if (fallback && chat.client_id) {
       await own.from("summer_messages").update({ content: "Open the relevant record in the app to review it with your current permissions.", status: "done", progress: null, error: null }).eq("id", messageId).eq("status", "running");
       return { ok: true, status: "done" };
     }
     return null;
   };
-  const preferred = await localAnswer(true);
+  const preferred = await localAnswer();
   if (preferred) return preferred;
 
   // Stop: the row says so (checked every couple of seconds), and it doubles as a heartbeat.
@@ -661,6 +699,8 @@ export async function runTurn(messageId: string, token: string): Promise<{ ok: b
       {
         history: mem.history,
         memory: mem.memory,
+        referencedAttachments: questionRow.attachments?.length ? undefined : attachments,
+        attachmentStatus: fileLookupFailed ? undefined : fileStatus,
         signal: controller.signal,
         scopeClient: mem.client,
         extraTools: tools,
@@ -708,8 +748,9 @@ export async function runTurn(messageId: string, token: string): Promise<{ ok: b
       return { ok: true, status: "stopped" };
     }
     const { aiFallbackReason } = await import("@/lib/ai-consent/execution.server");
-    if (aiFallbackReason(e)) {
-      const local = await localAnswer(false);
+    const fallback = aiFallbackReason(e);
+    if (fallback) {
+      const local = await localAnswer(fallback);
       if (local) return local;
     }
     console.error("[cleo-turn] failed", e);

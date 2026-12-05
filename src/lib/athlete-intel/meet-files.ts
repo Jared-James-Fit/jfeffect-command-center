@@ -1,5 +1,6 @@
 /** Meet-specific source proposals. No extracted value becomes a confirmed meet fact without review. */
 import { MEET_LOGISTICS_LABELS } from "@/lib/competition/attachment-intake";
+import type { RawFact } from "./types";
 
 export type MeetFileField = { field: string; value: string; text: string };
 export type MeetFileProposal = { factId: string; field: string; value: string; before: string | null; source: string; quote: string | null; location: string | null; conflict: boolean };
@@ -33,6 +34,41 @@ export function readMeetFileField(raw: any, ground: string): MeetFileField | nul
   } else if (!(" " + normalize(quote) + " ").includes(" " + normalize(value) + " ")) return null;
   return { field, value, text: `${MEET_LOGISTICS_LABELS[field]}: ${value}` };
 }
+const labeledFields: Record<string, string> = {
+  session: "session_label", flight: "flight", "weigh in": "weigh_in_at", "weigh ins": "weigh_in_at",
+  "lifting starts": "lifting_start", "lifting start": "lifting_start", venue: "location",
+  division: "division", equipment: "equipment_event", "weight class": "weight_class",
+};
+
+/** Read explicit, standalone labels. A timetable or an unlabeled number needs review. */
+export function readLabeledMeetDetails(text: string): RawFact[] {
+  const facts: RawFact[] = [];
+  for (const [index, line] of text.split(/\r?\n/).entries()) {
+    const position = line.indexOf(":");
+    if (position < 1) continue;
+    const label = normalize(line.slice(0, position));
+    if (!Object.prototype.hasOwnProperty.call(labeledFields, label)) continue;
+    const field = labeledFields[label];
+    let value = line.slice(position + 1).trim();
+    if (field === "weigh_in_at" || field === "lifting_start") {
+      const parts = value.match(/^(\d{1,2}):(\d{2})\s*(a\.?m\.?|p\.?m\.?)?$/i);
+      if (!parts) continue;
+      const hour = Number(parts[1]);
+      const meridiem = parts[3]?.toLowerCase()[0];
+      if (meridiem && (hour < 1 || hour > 12)) continue;
+      value = `${String(meridiem ? hour % 12 + (meridiem === "p" ? 12 : 0) : hour).padStart(2, "0")}:${parts[2]}`;
+    }
+    if (field === "weight_class") value = value.replace(/\s*kg$/i, "");
+    const quote = line.trim();
+    const detail = readMeetFileField({ field, value, quote }, quote);
+    if (!detail || quote.length > 300) continue;
+    facts.push({ kind: "note", lift: null, date: null, data: { text: detail.text, meetLogistics: { field, value } },
+      quote, location: `Line ${index + 1}`, confidence: "high", scope: "meet" });
+    if (facts.length >= 30) break;
+  }
+  return facts;
+}
+
 export function sameMeetValue(field: string, a: unknown, b: unknown): boolean {
   if (field === "weight_class") return String(a ?? "").replace(/\s*kg$/i,"").trim() === String(b ?? "").replace(/\s*kg$/i,"").trim();
   return String(a ?? "").trim().toLowerCase() === String(b ?? "").trim().toLowerCase();

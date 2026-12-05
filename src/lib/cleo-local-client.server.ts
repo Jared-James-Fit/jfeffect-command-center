@@ -5,7 +5,7 @@ import { cleoReadTools } from "@/lib/cleo-tools.server";
 import type { CleoAttachment } from "@/lib/cleo-attachments";
 
 type Db = any;
-type Context = { db: Db; admin: Db; requester: string; clientId: string; coach: boolean; question: string; attachments?: CleoAttachment[]; intent?: LocalIntent };
+type Context = { db: Db; admin: Db; requester: string; clientId: string; coach: boolean; question: string; attachments?: CleoAttachment[]; intent?: LocalIntent; previousReply?: string; competitionId?: string };
 type Reply = { text: string; choices?: string[] };
 
 const LABEL: Record<LocalTopic, string> = {
@@ -127,14 +127,14 @@ async function cardioAnswer(db: Db, clientId: string, today: string): Promise<st
 
 const quoteReport = (text: string) => text.replace(/[<>&\[\]*_`]/g, "");
 
-async function reportAnswer(ctx: Context, intent: LocalIntent): Promise<Reply> {
+export async function internalAttachmentExcerpt(requester: string, attachments: CleoAttachment[]): Promise<string> {
   const { readInternalAttachments } = await import("@/lib/cleo-attachments.server");
   const { notesFromNarrative, readSource } = await import("@/lib/athlete-intel/read-log");
-  const files = await readInternalAttachments(ctx.requester, ctx.attachments ?? []);
+  const files = await readInternalAttachments(requester, attachments);
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Winnipeg", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
   const report = files.map(file => {
     const title = "**" + quoteReport(file.name) + "**";
-    if (!file.text.trim()) return title + "\nI couldn't read text from this attachment in JF Effect.";
+    if (!file.text.trim()) return title + "\nOpen the original here in the conversation to review it. I couldn't extract readable text inside JF Effect.";
     const parsed = readSource({ kind: "text", name: file.name, text: file.text }, { today, declared: [] });
     const directions = notesFromNarrative(parsed.narrative).filter(fact => fact.kind === "instruction");
     const excerpts = [...directions, ...parsed.facts].filter(fact => fact.quote).slice(0, 10).map(fact => quoteReport(fact.quote!));
@@ -143,11 +143,7 @@ async function reportAnswer(ctx: Context, intent: LocalIntent): Promise<Reply> {
       ...visible.map(line => "> " + line),
       file.complete ? null : "Some pages or content couldn't be read internally."].filter(Boolean).join("\n\n");
   });
-  if (files.some(file => !!file.text.trim()) && intent.topics.some(topic => topic === "attempts" || topic === "competition")) {
-    report.push(await localAttemptAnswer(ctx.admin, ctx.requester, ctx.clientId));
-    report.push("Compare the quoted instructions with the working gameplan before changing or sending it. The report and the saved plan are still separate records.");
-  }
-  return { text: report.join("\n\n") };
+  return report.join("\n\n");
 }
 
 /** Reuse the same role-filtered readers and process supported attachments inside JF Effect. */
@@ -155,17 +151,25 @@ export async function localClientReply(ctx: Context): Promise<Reply> {
   const { db, admin, requester, clientId, coach } = ctx;
   await assertRequesterReaches(admin, requester, clientId);
   const intent = ctx.intent ?? localClientIntent(ctx.question);
-  if (ctx.attachments?.length) return reportAnswer(ctx, intent);
+  if (ctx.attachments?.length) {
+    const report = await internalAttachmentExcerpt(requester, ctx.attachments);
+    const attempts = ctx.competitionId && intent.topics.some(topic => topic === "attempts" || topic === "competition")
+      ? await localAttemptAnswer(admin, requester, clientId, ctx.competitionId).catch(() => null) : null;
+    return { text: [report, attempts, "Compare the original with the working Gameplan before confirming any changes."].filter(Boolean).join("\n\n") };
+  }
   if (intent.action) return { text: "I haven't made any changes. This conversation is in internal read-only mode; I can show the relevant existing records, but can't generate or execute that change here. " + MENU_TEXT, choices: MENU.slice(0, 4) };
   const topics = intent.topics.filter(t => !(coach && t === "purchases"));
   if (!topics.length) {
+    if (ctx.previousReply && !intent.topics.length) {
+      return { text: "Here’s my previous reply from this conversation. To verify a specific claim, tell me which detail to check against the saved records.\n\n" + ctx.previousReply };
+    }
     if (!coach && !intent.topics.length) {
       const { readAdminEvidence } = await import("@/lib/cleo-admin-evidence.server");
       try {
         const evidence = await readAdminEvidence(db, requester, clientId, ctx.question);
         if (evidence) return { text: "Here are the matching records for this client. These are stored values, not a new AI recommendation.\n\n" + evidence };
       } catch { /* catalog unavailable; don't invent records */ }
-      return { text: "I couldn't identify a reliable client record for that question. Which detail are you looking for? I'll check the relevant records without guessing." };
+      return { text: "Which detail about this client should I check? " + MENU_TEXT, choices: MENU.slice(0, 4) };
     }
     return { text: intent.topics.includes("purchases") ? "Billing is available to authorized admins, not coaches." : "I can work with the existing records here, but I can't provide unrestricted free-form analysis in internal mode. " + MENU_TEXT, choices: MENU.slice(0, 4) };
   }
