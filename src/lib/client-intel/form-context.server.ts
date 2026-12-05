@@ -91,8 +91,8 @@ function newestByForm<T>(rows: T[], formKey: (row: T) => string): T[] {
 }
 
 /** A bounded planning brief from original submissions. Use the requester's client when available. */
-export async function completedFormContextText(db: Db, clientId: string, options: { focus?: Focus; primarySubmissionId?: string } = {}): Promise<string | null> {
-  if (!(await clientAllowsAi(clientId)).ok) return null;
+export async function completedFormContextText(db: Db, clientId: string, options: { focus?: Focus; primarySubmissionId?: string; internal?: boolean } = {}): Promise<string | null> {
+  if (!options.internal && !(await clientAllowsAi(clientId)).ok) return null;
 
   const [nativeRows, filloutRows] = await Promise.all([
     readRows<NativeSubmission>(db.from("nf_submissions")

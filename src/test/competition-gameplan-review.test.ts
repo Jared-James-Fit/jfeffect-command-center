@@ -18,6 +18,7 @@ const loadPrep = vi.fn(async () => ({
 const insertVersion = vi.fn(async (_db: unknown, _meet: unknown, plan: unknown) => ({ ...saved, plan }));
 vi.mock("@/lib/competition/prep.server", () => ({
   loadPrep: () => loadPrep(),
+  coachOfUser: async () => ({ first: "Alex" }),
   insertVersion: (...args: Parameters<typeof insertVersion>) => insertVersion(...args),
 }));
 

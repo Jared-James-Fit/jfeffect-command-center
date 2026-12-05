@@ -287,6 +287,10 @@ async function readClaimed(sb: Db, row: any): Promise<TickResult> {
     { kind: readerKind, name: row.file_name, text, sheets: Array.isArray(row.sheets) ? row.sheets : undefined },
     { today, declared, preferredUnit: ctx.preferred, meetBestKg: ctx.meetBestKg, bodyweightKg: ctx.bw },
   );
+  if (row.competition_id && row.kind === "pdf" && text) {
+    const { readInternalMeetReport } = await import("./internal-report");
+    read.facts.push(...readInternalMeetReport(text));
+  }
   const detected = detectPurposes({ name: row.file_name, text: text || read.narrative, sheetNames: (row.sheets ?? []).map((s: any) => s?.name) });
   // what only AI can place: a PDF or photo, what the reader couldn't, a note it took nothing from
   const needsAi = fileKind || needsAiRead(readerKind, read) || (!read.facts.length && text.trim().length > 40);

@@ -46,6 +46,7 @@ import {
 import { handlingOpportunities, referrerAsk } from "@/lib/competition/opportunities";
 import { meetDayView } from "@/lib/competition/meet-day-mode";
 import { buildRecap } from "@/lib/competition/handling-recap";
+import { completeSharedPreparation } from "@/lib/competition/gameplan-export";
 
 const base = (over: Partial<TimelineInput> = {}): TimelineInput => ({
   meetDate: "2026-12-05",
@@ -60,6 +61,15 @@ const base = (over: Partial<TimelineInput> = {}): TimelineInput => ({
 });
 
 describe("estimated event timeline", () => {
+  it("keeps the official deadline and inspection time and leaves an unknown rack-check time unset", () => {
+    const timeline = buildTimeline(base({ registrationDeadline: "2026-11-20", confirmed: { equipment_check: { at: "07:20" } } }));
+    expect(timeline.entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: "registration_deadline", date: "2026-11-20", at: null, status: "confirmed" }),
+      expect.objectContaining({ key: "equipment_check", at: 440, status: "confirmed" }),
+      expect.objectContaining({ key: "rack_heights", at: null, status: "unconfirmed" }),
+    ]));
+  });
+
   it("works the day out from the start time, flights and pacing", () => {
     const t = buildTimeline(base());
     const get = (k: string) => t.entries.find((e) => e.key === k)!;
@@ -471,4 +481,22 @@ describe("shared meet onboarding defaults", () => {
     expect(info.bodyweightKg).toBeUndefined();
     expect(info.meetDay).toBeUndefined();
   });
+});
+
+it("fills missing shared setup and food from athlete records while keeping their approved strategy and notes private", () => {
+  const plan = completeSharedPreparation({
+    attempts: { squat: { opener: 100, second: 110, third: 117.5 } },
+    coachNotes: ["private coaching note"],
+    equipment: { racks: { squat: { height: "9" } }, gear: ["Belt"], status: "confirmed" },
+    day: { afterWeighIn: ["Approved instructions"] },
+  }, {
+    racks: { squat: { height: "11", safety: "6" }, bench: { height: "5", safety: "3" } },
+    gear: ["belt", "Singlet"],
+    nutrition: { afterWeighIn: "Athlete preference", snacks: "Water and familiar snacks" },
+  });
+  expect(plan.coachNotes).toBeUndefined();
+  expect(plan.attempts.squat?.opener).toBe(100);
+  expect(plan.equipment.racks).toMatchObject({ squat: { height: "9", safety: "6" }, bench: { height: "5", safety: "3" } });
+  expect(plan.equipment.gear).toEqual(["Belt", "Singlet"]);
+  expect(plan.day).toMatchObject({ afterWeighIn: ["Approved instructions"], during: ["Water and familiar snacks"] });
 });
