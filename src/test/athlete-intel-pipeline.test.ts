@@ -484,9 +484,7 @@ describe("a meet's words in a log the reader took whole (F25)", () => {
     });
     const r = await runIntelTick(db as any, "s1");
     expect(r.status).toBe("waiting_consent");
-    expect(src("s1")!.error).toMatch(
-      /^The meet details in it \(times, flight, venue\) can only be read with AI, and Mel hasn't allowed AI processing\. Everything else in it is in\.$/,
-    );
+    expect(src("s1")!.error).toBe("The file was read internally. Some meet details still need review.");
   });
 });
 
