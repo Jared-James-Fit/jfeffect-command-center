@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { localClientIntent, contextualLocalClientIntent } from "@/lib/cleo-local-intent";
+import { asksAttachmentStatus, conversationFiles } from "@/lib/cleo-turn-context";
 const mocks = vi.hoisted(() => ({
   catalog: vi.fn(), access: vi.fn(), readers: vi.fn(), attempt: vi.fn(), nutrition: vi.fn(), training: vi.fn(), purchases: vi.fn(), files: vi.fn(),
 }));
@@ -121,13 +122,36 @@ describe("Cleo internal client mode", () => {
     expect(mocks.attempt).not.toHaveBeenCalled();
     expect(mocks.nutrition).not.toHaveBeenCalled();
   });
+
+  it("finds the uploads in the competition reproduction and reads the original on a recheck", async () => {
+    const other = { kind: "image" as const, name: "Schedule.jpg", mime: "image/jpeg", size: 1000 };
+    const report = { kind: "pdf" as const, name: "Coach attempts.pdf", mime: "application/pdf", size: 1000 };
+    const uploads = [
+      { id: "last", content: "these are her coach's attempts for this meet", attachments: [report] },
+      { id: "first", content: "this is what her coach sent me for her competition", attachments: [other] },
+    ];
+    const check = { id: "check", content: "are you sure" };
+    expect(conversationFiles(check, uploads, "last").map(f => f.attachment)).toEqual([report]);
+    expect(conversationFiles({ id: "files", content: "the attachments i sent you" }, uploads).map(f => f.attachment)).toEqual([report, other]);
+    expect(conversationFiles({ id: "named", content: "What does schedule.jpg say?" }, uploads).map(f => f.attachment)).toEqual([other]);
+    const status = { id: "status", content: "Has it been processed?" };
+    expect(asksAttachmentStatus(status.content)).toBe(true);
+    expect(conversationFiles(status, uploads, "last").map(f => f.attachment)).toEqual([report]);
+    expect(conversationFiles(check, uploads, "unrelated")).toEqual([]);
+    mocks.files.mockResolvedValue([{ name: report.name, text: "Squat attempts: 130 / 140 / 150 kg", complete: true }]);
+    const reply = await localClientReply({ ...ctx, question: check.content, attachments: [report] });
+    expect(reply.text).toContain("Coach attempts.pdf");
+    expect(reply.text).toContain("Squat attempts: 130 / 140 / 150 kg");
+    expect(mocks.catalog).not.toHaveBeenCalled();
+  });
   it("reviews an internal report alongside the existing attempt plan", async () => {
     const file = { kind: "pdf" as const, name: "Coach report.pdf", mime: "application/pdf", size: 1000 };
     mocks.files.mockResolvedValue([{ name: file.name, text: "On meet day, make sure she takes her time before the opener.", complete: true }]);
-    const reply = await localClientReply({ ...ctx, question: "Draft a gameplan from the coach's report", attachments: [file] });
+    const reply = await localClientReply({ ...ctx, question: "Draft a gameplan from the coach's report", attachments: [file], competitionId: "linked-meet" });
     expect(mocks.files).toHaveBeenCalledWith(ctx.requester, [file]);
     expect(reply.text).toContain("make sure she takes her time before the opener");
     expect(reply.text).toContain("Existing attempt numbers");
+    expect(mocks.attempt).toHaveBeenCalledWith(ctx.admin, ctx.requester, ctx.clientId, "linked-meet");
   });
 });
 

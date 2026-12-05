@@ -96,7 +96,7 @@ export type ModelPart = { type: "text"; text: string } | { type: "image"; image:
  * text files) and image parts (photos, video stills). Also returns the
  * attachments with their digests filled in, to save on the message.
  */
-export async function readAttachments(atts: CleoAttachment[], scope: AiScope): Promise<{ notes: string; images: ModelPart[]; saved: CleoAttachment[] }> {
+export async function readAttachments(atts: CleoAttachment[], scope: AiScope, options: { reuseDigest?: boolean } = {}): Promise<{ notes: string; images: ModelPart[]; saved: CleoAttachment[] }> {
   const notes: string[] = [];
   // Per attachment, so the images line up with the notes' order.
   const imagesBy: ModelPart[][] = atts.map(() => []);
@@ -119,11 +119,13 @@ export async function readAttachments(atts: CleoAttachment[], scope: AiScope): P
             got.length ? "Describe only what's visible in the stills. Direct the coach to the clip for timing or details between frames." : "Ask the coach to review the clip in the app.",
           ].filter(Boolean).join(" ");
         } else if (a.kind === "pdf" && a.path) {
-          const digest = await digestPdf(await download(a.path), a.name, scope);
-          if (digest) keep.digest = digest;
-          notes[i] = digest ? `${label}. Its contents:\n${digest}` : `${label}. It couldn't be read; say so.`;
+          const bytes = options.reuseDigest && a.digest ? null : await download(a.path);
+          const local = bytes ? await import("@/lib/private-pdf.server").then(({ readPrivatePdf }) => readPrivatePdf(bytes)).catch(() => null) : null;
+          const digest = bytes ? local?.complete && local.text ? local.text : await digestPdf(bytes, a.name, scope) || local?.text : a.digest;
+          if (digest) keep.digest = digest.slice(0, DIGEST_CHARS * 2);
+          notes[i] = digest ? `${label}. Readable contents:\n${digest}` : `${label}. It couldn't be read; say so.`;
         } else if (a.kind === "text" && a.path) {
-          const text = new TextDecoder().decode(await download(a.path)).slice(0, TEXT_CHARS);
+          const text = options.reuseDigest && a.digest ? a.digest : new TextDecoder().decode(await download(a.path)).slice(0, TEXT_CHARS);
           keep.digest = text.slice(0, DIGEST_CHARS * 2);
           notes[i] = `${label}. Its contents:\n${text}`;
         }

@@ -29,6 +29,7 @@ import { needsAiRead, notesFromNarrative, readSource, type ReadResult } from "./
 import { detectPurposes } from "./classify";
 import { summarize } from "./findings";
 import { photoFormatProblem, visionMime } from "./upload-mime";
+import { readLabeledMeetDetails } from "./meet-files";
 import {
   afterChange,
   applySourceAnswers,
@@ -287,6 +288,7 @@ async function readClaimed(sb: Db, row: any): Promise<TickResult> {
     { kind: readerKind, name: row.file_name, text, sheets: Array.isArray(row.sheets) ? row.sheets : undefined },
     { today, declared, preferredUnit: ctx.preferred, meetBestKg: ctx.meetBestKg, bodyweightKg: ctx.bw },
   );
+  const meetDetails = row.competition_id ? readLabeledMeetDetails(text) : [];
   const detected = detectPurposes({ name: row.file_name, text: text || read.narrative, sheetNames: (row.sheets ?? []).map((s: any) => s?.name) });
   // what only AI can place: a PDF or photo, what the reader couldn't, a note it took nothing from
   const needsAi = fileKind || needsAiRead(readerKind, read) || (!read.facts.length && text.trim().length > 40);
@@ -319,7 +321,7 @@ async function readClaimed(sb: Db, row: any): Promise<TickResult> {
     };
     if (!consent.ok) {
       await cancelPending(row.progress);
-      aiProblem = locallyReadablePdf ? null : waitForConsent();
+      aiProblem = locallyReadablePdf || (!fileKind && meetDetails.length) ? null : waitForConsent();
     } else {
       try {
         aiFacts = await aiRead(sb, row, { today, read, text, fileKind, ctx });
@@ -336,7 +338,7 @@ async function readClaimed(sb: Db, row: any): Promise<TickResult> {
         const failure = readFailure(e);
         if (aiFallbackReason(e) === "permission") {
           await cancelPending(row.progress);
-          aiProblem = locallyReadablePdf ? null : waitForConsent();
+          aiProblem = locallyReadablePdf || (!fileKind && meetDetails.length) ? null : waitForConsent();
         } else if (failure.provider) {
           // the provider's (no credits, a refused key, an outage, the breaker): no attempt used, the call in flight kept
           aiProblem = { status: "waiting_ai", error: `Waiting for AI: ${aiFailureWords(failure.kind)}. It's read automatically once AI is back.`, retryMs: PROVIDER_WAIT_MS };
@@ -387,7 +389,7 @@ async function readClaimed(sb: Db, row: any): Promise<TickResult> {
 
   // what no AI read looked at stays as the source's own words (an AI read covers it when it runs)
   const kept = aiFacts.length || method !== "parsed" ? [] : notesFromNarrative(read.narrative);
-  const raws = applySourceAnswers([...read.facts, ...aiFacts, ...kept], row);
+  const raws = applySourceAnswers([...read.facts, ...meetDetails, ...aiFacts, ...kept], row);
   // stored as a diff against what it said before: reading it again never undoes a dismissal, a correction or an answer
   const stored = await storeFacts(sb, row, raws, null);
   const summary: SourceSummary = {

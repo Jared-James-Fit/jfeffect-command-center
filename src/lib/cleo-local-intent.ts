@@ -62,7 +62,7 @@ export function localClientIntent(question: string): LocalIntent {
 /** Resolve referential follow-ups from the same conversation only. */
 export function isLocalFollowup(question: string): boolean {
   const q = question.normalize("NFKC").toLowerCase().replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim().replace(/[?.!]+$/, "");
-  return /^(?:why|how so|how come|how exactly|what do you mean|where from|show (?:me )?(?:the )?(?:sources?|math|calculation|breakdown))$/.test(q)
+  return /^(?:why|how so|how come|how exactly|what do you mean|where from|are you sure|(?:can you )?(?:double|re)[ -]?check|check (?:that|again)|show (?:me )?(?:the )?(?:sources?|math|calculation|breakdown))$/.test(q)
     || /^(?:how|why|where)\b.*\b(?:those|these|that|them|it|numbers|figures|weights|sources?|calculation|rationale|basis|math)\b/.test(q)
     || /^(?:(?:can|could|would) you )?(?:explain|clarify|show|walk me through)\b.*\b(?:those|these|that|them|it|numbers|figures|sources?|calculation|rationale|basis|math)\b/.test(q)
     || /^what(?:'s| is| was) (?:the |your )?(?:reason|rationale|basis|source|calculation)\b/.test(q);

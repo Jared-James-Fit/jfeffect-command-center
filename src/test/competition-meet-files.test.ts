@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readMeetFileField, meetFileProposals, sameMeetValue, defaultMeetFileSelection, validMeetFileValue } from "@/lib/athlete-intel/meet-files";
+import { readLabeledMeetDetails, readMeetFileField, meetFileProposals, sameMeetValue, defaultMeetFileSelection, validMeetFileValue } from "@/lib/athlete-intel/meet-files";
 import { readAiAnswer } from "@/lib/athlete-intel/ai-read";
 describe("competition file intake", () => {
   const quote = "Shaina Sagar | Session 2 | Flight C | 7:45 AM | 9:45 AM";
@@ -16,6 +16,14 @@ describe("competition file intake", () => {
   it("stores structured data as a meet-scoped source note", () => {
     const r=readAiAnswer(JSON.stringify({facts:[{kind:"meet_logistics",field:"flight",value:"C",quote}],transcript:quote}),{source:null,fileKind:true,today:"2026-11-26",unitHint:null});
     expect(r.facts[0]).toMatchObject({kind:"note",scope:"meet",data:{meetLogistics:{field:"flight",value:"C"}}});
+  });
+  it("reads manually verified meet details as reviewable evidence without AI", () => {
+    const facts = readLabeledMeetDetails("Weigh-ins: 7:45 AM\nLifting starts: 1:15 PM\nFlight: C\n7:15 coach arrival\nWeight class: 76 kg\nWeigh-in: 11:00-12:30");
+    expect(facts.map(f => (f.data as any).meetLogistics)).toEqual([
+      { field: "weigh_in_at", value: "07:45" }, { field: "lifting_start", value: "13:15" },
+      { field: "flight", value: "C" }, { field: "weight_class", value: "76" },
+    ]);
+    expect(facts[0]).toMatchObject({ quote: "Weigh-ins: 7:45 AM", scope: "meet" });
   });
   it("preselects clear fields, collapses duplicates and leaves conflicting evidence unchecked", () => {
     const source = { id: "s", status: "ready", competition_id: "meet", file_name: "schedule.pdf" };
