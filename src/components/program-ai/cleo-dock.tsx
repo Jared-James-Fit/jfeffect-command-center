@@ -144,14 +144,14 @@ export function quickActionsFor(scope: CleoScope, kind: ProgramAiTarget["kind"])
   const client = kind === "client";
   switch (scope) {
     case "day":
-      return ["Review this workout", "Optimize the exercise order", "Suggest better accessories", client ? "Make it fit their session length" : "Make it fit in 60 minutes"];
+      return ["Review this workout", "Optimize the exercise order", "Suggest better accessories", "Polish the prescriptions and cues", client ? "Make it fit their session length" : "Make it fit in 60 minutes"];
     case "week":
-      return ["Check this week's volume", "Compare this week with last week", "Find anything not filled in", "Is this week recoverable?"];
+      return ["Check this week's volume", "Compare this week with last week", "Find anything not filled in", "Improve RPE, RIR and load guidance", "Is this week recoverable?"];
     case "block":
-      return ["Evaluate the progression", "Check weekly volume across the block", "Identify programming issues", "Tighten the equipment flow"];
+      return ["Evaluate the progression", "Check weekly volume across the block", "Identify programming issues", "Polish block title, focus and progression", "Tighten the equipment flow"];
     default:
       return client
-        ? ["Review the program against their goals", "Which lift is progressing the slowest?", "Identify programming issues", "Is their weekly volume recoverable?"]
+        ? ["Review the program against their goals", "Optimize existing programming and readability", "Polish the existing block roadmap", "Which lift is progressing the slowest?", "Identify programming issues", "Is their weekly volume recoverable?"]
         : ["Identify programming issues", "Simplify the accessories", "Make a 3-day version of this", "Adapt it for a home gym"];
   }
 }
