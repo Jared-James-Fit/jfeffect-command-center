@@ -27,7 +27,8 @@ import { VideoScrubber } from "@/components/community/video-scrubber";
 import { ActivitySpinner } from "@/components/activity-spinner";
 import { keepPlaying } from "@/lib/video-keep-playing";
 import { startDecodedClip, type DecodedClip } from "@/lib/decoded-clip";
-import { noteAutoplayRefused } from "@/lib/autoplay-notice";
+import { autoplayAllowed, noteAutoplayRefused } from "@/lib/autoplay-notice";
+export { autoplayAllowed } from "@/lib/autoplay-notice";
 
 /** Decoding hasn't shown a frame this long: the play button shows meanwhile (it goes once a frame is up). */
 export const DECODED_SLOW_MS = 2500;
@@ -106,14 +107,6 @@ export function useFeedHeld(): boolean {
  * a finger held on it pauses it (true) until it lets go (false), Instagram's.
  */
 export const CLIP_HOLD_EVENT = "jf-clip-hold";
-
-/** Autoplay is off for people who asked for less motion or less data: they tap to play. */
-export function autoplayAllowed(): boolean {
-  if (typeof window === "undefined") return false;
-  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return false;
-  const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
-  return !conn?.saveData;
-}
 
 /**
  * On a post's screen (which ends at the tab bar), a clip shown whole sits

@@ -1,3 +1,4 @@
+import { LessonDiagramMotion } from "@/components/community/lesson-diagram-motion";
 import { usePostReading } from "@/hooks/use-post-reading";
 import { bodybuildingKey } from "@/lib/post-reading";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -17,7 +18,8 @@ import { cn } from "@/lib/utils";
 export function cardArtElement(post: CommunityPost, card: IgCard, slide = 0): ReactNode | null {
   if (card === "deck") {
     // only a deck's diagram slide carries the lesson's drawing
-    if (deckOf(post)?.slides[slide]?.type !== "diagram") return null;
+    const chapter = deckOf(post)?.slides[slide];
+    if (chapter?.type !== "diagram" || chapter.mechanism) return null;
     const v = extraLesson(post)?.visual;
     return v && v.kind !== "truth" && v.kind !== "reset" ? <LessonVisualArt visual={v} tone="paper" /> : null;
   }
@@ -225,12 +227,13 @@ function useOnScreenFor(ref: RefObject<HTMLElement | null>, active: boolean, ms:
  * post opens on) the post's words and buttons wait for it too (styles.css,
  * `data-pending`, at most ART_HOLD_MS on screen), so the post appears all at once.
  */
-export function PostArtImage({ post, card, unit, eager = false, fill = false, zoom = true, page = false, hold = false, slide = 0, className }: { post: CommunityPost; card: IgCard; unit: "kg" | "lb"; eager?: boolean; fill?: boolean; zoom?: boolean; page?: boolean; hold?: boolean; /** A deck's slide (0 = its cover). */ slide?: number; className?: string }) {
+export function PostArtImage({ post, card, unit, eager = false, fill = false, zoom = true, page = false, hold = false, slide = 0, motion = false, className }: { post: CommunityPost; card: IgCard; unit: "kg" | "lb"; eager?: boolean; fill?: boolean; zoom?: boolean; page?: boolean; hold?: boolean; /** A deck's slide (0 = its cover). */ slide?: number; motion?: boolean; className?: string }) {
   const box = useRef<HTMLDivElement | null>(null);
   const near = useNearScreen(box, eager);
   const { art, failed, host } = usePostArt(post, card, unit, near, box, slide);
   const shown = useDecodedArt(art, near || eager);
   usePostReading(box, zoom && card === "deck" && (shown || failed) && !post.is_mine && bodybuildingKey(post) ? post.id : undefined, `slide-${slide + 1}`);
+  const chapter = motion && card === "deck" ? deckOf(post)?.slides[slide] : undefined;
   const alt = postArtAlt(post, card, slide);
   const pending = !shown && !failed;
   const gaveUp = useOnScreenFor(box, page && hold && pending, ART_HOLD_MS);
@@ -248,6 +251,7 @@ export function PostArtImage({ post, card, unit, eager = false, fill = false, zo
         // data-pinch-zoom: pinch lifts just the picture, the same as a photo post's (SlideMedia)
         <div data-pinch-zoom={zoom ? "" : undefined} className="absolute inset-0">
           <ArtImg src={shown.url} alt={alt} />
+          {chapter?.type === "diagram" && chapter.mechanism && <LessonDiagramMotion mechanism={chapter.mechanism} host={box} />}
         </div>
       ) : failed ? (
         // couldn't paint it on this phone: its words, on the same paper card

@@ -37,6 +37,7 @@ import {
   type Picture,
 } from "@/lib/post-design-paint";
 import { roundRect } from "@/lib/workout-story-card";
+import { DIAGRAM_FEED_BOX, paintBodybuildingDiagram } from "@/lib/bodybuilding-diagrams";
 
 export type DeckLayout = { W: number; H: number; top: number; bottom: number };
 
@@ -56,6 +57,7 @@ function surfaceFor(deck: Pick<PostDeck, "theme" | "slides">, i: number): Surfac
   const t = THEME[deck.theme] ?? THEME.paper;
   const s = deck.slides[i];
   if (i === 0) return t.cover;
+  if (s?.type === "diagram" && s.mechanism) return SURFACES.black;
   if (s?.type === "takeaway") return t.end;
   return t.body;
 }
@@ -285,6 +287,25 @@ export function paintDeckSlide(ctx: Ctx, L: DeckLayout, deck: PostDeck, index: n
       break;
 
     case "diagram":
+      if (s.mechanism) {
+        // The feed replaces just this panel with its live canvas. Instagram gets
+        // both reference positions in one still, inside the story's safe area.
+        const box = DIAGRAM_FEED_BOX;
+        const top = box.y + (L.top - 88);
+        const headingTop = L.top + 87;
+        place(ctx, (c, w) => title(c, s.title, 0, w, surf, 78, 3),
+          box.x, headingTop, box.width, top - headingTop - 22, "bottom");
+        ctx.save();
+        ctx.translate(box.x, top);
+        paintBodybuildingDiagram(ctx, s.mechanism);
+        ctx.restore();
+        if (s.note) {
+          const noteTop = top + box.height + 24;
+          place(ctx, (c, w) => body(c, s.note!, 0, w, surf, 4, 44),
+            box.x, noteTop, box.width, L.bottom - FOOT - noteTop, "top");
+        }
+        break;
+      }
       scale = place(ctx, (c, w) => {
         let y = title(c, s.title, 0, w, surf, 92, 3) + 44;
         if (art) {

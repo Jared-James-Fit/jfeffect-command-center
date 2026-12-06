@@ -100,3 +100,11 @@ export function noteAutoplayRefused(now = Date.now()) {
 export function resetAutoplayNotice() {
   shownThisLaunch = false;
 }
+
+/** Autoplay is off for people who asked for less motion or less data: they tap to play. */
+export function autoplayAllowed(): boolean {
+  if (typeof window === "undefined") return false;
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return false;
+  const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  return !conn?.saveData;
+}

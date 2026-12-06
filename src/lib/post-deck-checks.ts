@@ -13,7 +13,7 @@
 import { designProblems } from "@/lib/post-design";
 import { AI_TELLS, GENERIC_PHRASES, SCRIPTED_PHRASES } from "@/lib/daily-visuals";
 import { voiceProblems } from "@/lib/plain-words";
-import { DECK_LIMITS, deckText, slideTexts, stripEmphasis, type DeckSlide, type PostDeck } from "@/lib/post-decks";
+import { DECK_LIMITS, deckText, slideTexts, stripEmphasis, type BodybuildingMechanism, type DeckSlide, type PostDeck } from "@/lib/post-decks";
 
 const wordCount = (t: string | null | undefined) => (t ? stripEmphasis(t).split(/\s+/).filter(Boolean).length : 0);
 
@@ -189,6 +189,7 @@ export type DeckContext = {
   recentCaptions?: readonly string[];
   /** The lesson has a diagram the deck can show (a `diagram` slide). */
   diagram?: boolean;
+  mechanism?: BodybuildingMechanism;
   /** The covers of the posts around it: a hook too close to one is the same post again. */
   recentCovers?: readonly string[];
 };
@@ -255,10 +256,14 @@ export function deckProblems(deck: PostDeck, ctx: DeckContext): string[] {
   for (const [i, sl] of slides.entries()) if (sl.type === "stat" && wordCount(sl.label) < 3) out.push(`slide ${i + 1}'s number needs a label that says what it means ("${sl.label}" doesn't)`);
 
   // the diagram
-  const diagrams = slides.filter((s) => s.type === "diagram").length;
-  if (diagrams && !ctx.diagram) out.push("there's no diagram for this post: drop the diagram slide");
-  if (diagrams > 1) out.push("one diagram slide at most");
-  if (ctx.diagram && n >= DECK_LIMITS.minSlides && !diagrams) out.push("the lesson has a diagram: give it a slide");
+  const diagrams = slides.filter((s) => s.type === "diagram");
+  if (diagrams.length && !ctx.diagram && !ctx.mechanism) out.push("there's no diagram for this post: drop the diagram slide");
+  if (diagrams.some((s) => s.mechanism && s.mechanism !== ctx.mechanism))
+    out.push("the drawing does not match this lesson's selected movement");
+  if (ctx.mechanism && !(slides[1]?.type === "diagram" && slides[1].mechanism === ctx.mechanism))
+    out.push(`show the ${ctx.mechanism} diagram on the first swipe`);
+  if (diagrams.length > 1) out.push("one diagram slide at most");
+  if (ctx.diagram && n >= DECK_LIMITS.minSlides && !diagrams.length) out.push("the lesson has a diagram: give it a slide");
 
   // the caption: his take, not the slides again
   const capLen = caption.length;
