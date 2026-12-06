@@ -87,6 +87,7 @@ import {
   type DailyLearnings,
   type DailyPillar,
   type DailyStyle,
+  type DailySetting,
   type DailyTheme,
   type DailyTopic,
   type EditorReview,
@@ -94,6 +95,7 @@ import {
   type Review,
   type VisualStat,
 } from "@/lib/daily-visuals";
+import { bodybuildingBrief, saturdayExercise } from "@/lib/bodybuilding-insight";
 import { generatePictureWithRefs, storePicture, type Made, type RefImage } from "@/lib/post-pictures.server";
 
 type Admin = any;
@@ -106,6 +108,7 @@ export type Candidate = {
   pictures: number;
   concept?: DailyConcept;
   caption?: string;
+  bodybuildingExercise?: string;
   /** A picture-only remake: the caption is the day's own. */
   keepCaption?: boolean;
   /** A words-only remake: the picture is the day's own. */
@@ -143,6 +146,7 @@ export type DailyRow = {
   attempts: number;
   updated_at: string;
   regen: "full" | "caption" | "picture" | null;
+  approved_at?: string | null;
   regen_style: DailyStyle | null;
   regen_reason: string | null;
   candidate: Candidate | null;
@@ -150,7 +154,7 @@ export type DailyRow = {
 };
 
 const COLS =
-  "id, day, theme, audience, faith, style, format, topic, ai_line, coach_line, shot, concept, verse_ref, verse_text, picture, picture_provider, status, attempts, updated_at, regen, regen_style, regen_reason, candidate, post_id";
+  "id, day, theme, audience, faith, style, format, topic, ai_line, coach_line, shot, concept, verse_ref, verse_text, picture, picture_provider, status, attempts, updated_at, regen, regen_style, regen_reason, candidate, post_id, approved_at";
 /** Errors in a row (no answer, a crash) before a day gives up and keeps what it has. */
 const MAX_ERRORS = 4;
 const RETRY_AFTER_MS = 20 * 60 * 1000;
@@ -466,15 +470,17 @@ async function planConcept(admin: Admin, r: DailyRow, maker: Maker, learned: Dai
   const keptStyle = keepPicture ? ((DAILY_STYLE_KEYS as string[]).includes(r.style ?? "") ? (r.style as DailyStyle) : "medium_candid") : null;
   // a picture-only remake keeps the day's own pillar (its caption stays)
   const keptPillar = keepCaption ? pillarOf({ pillar: r.concept?.pillar as string | undefined, topic: r.topic }) : null;
-  const pillar = force.pillar ?? (force.topic ? DAILY_TOPICS[force.topic].pillar : null) ?? keptPillar;
+  const bodybuilding = saturdayExercise(r);
+  const pillar = force.pillar ?? (force.topic ? DAILY_TOPICS[force.topic].pillar : null) ?? keptPillar ?? (bodybuilding ? "hypertrophy" : null);
   // a kept caption from before today's categories is read for its angle (and so its category), never given one by rotation
   const classify = keepCaption && !pillar;
   const picked = pickChoices(learned, { day: r.day, recent: ctx.recent, style: keptStyle ?? r.regen_style, pillar });
   const choices = {
     ...picked,
-    topics: force.topic ? [force.topic] : classify ? DAILY_TOPIC_KEYS : picked.topics,
+    topics: force.topic ? [force.topic] : bodybuilding ? (["stable_exercises"] as DailyTopic[]) : classify ? DAILY_TOPIC_KEYS : picked.topics,
+    settings: bodybuilding ? (["bodybuilding_gym"] as DailySetting[]) : picked.settings,
     formats: force.format ? [force.format] : classify ? DAILY_FORMAT_KEYS : picked.formats,
-    casts: force.cast ? [force.cast] : picked.casts,
+    casts: force.cast ? [force.cast] : bodybuilding ? picked.casts?.filter((c) => ["physique", "newer_lifter", "everyday", "coach_athlete", "masters"].includes(c)) : picked.casts,
   };
   const crowd: DailyCrowd = force.crowd ?? crowdForDay(r.day);
 
@@ -496,7 +502,7 @@ async function planConcept(admin: Admin, r: DailyRow, maker: Maker, learned: Dai
   let notes: string[] = [];
   for (let attempt = 0; attempt < WRITER_TRIES && !made; attempt++) {
     const t = await maker.json(
-      CONCEPT_PROMPT,
+      bodybuilding ? CONCEPT_PROMPT + "\n\n" + bodybuildingBrief(bodybuilding) : CONCEPT_PROMPT,
       conceptPrompt({
         day: r.day,
         theme: r.theme,
@@ -524,6 +530,10 @@ async function planConcept(admin: Admin, r: DailyRow, maker: Maker, learned: Dai
       notes = ["the answer wasn't the JSON asked for"];
       continue;
     }
+    if (bodybuilding && (!bodybuilding.exercise.test(parsed.visual) || parsed.read?.discipline.toLowerCase() !== "bodybuilding")) {
+      notes = [bodybuildingBrief(bodybuilding)];
+      continue;
+    }
     const typography = keepPicture ? "" : parsed.typography;
     // the same visual concept as a recent post is a rerun, however the words differ
     const seenPicture = keepPicture ? null : visualRepeat(parsed.visual, ctx.recent.map((x) => x.visual));
@@ -546,7 +556,12 @@ async function planConcept(admin: Admin, r: DailyRow, maker: Maker, learned: Dai
     const checksFor = (form: DailyFormat) => ({ ...base, format: form });
     const drafts = parsed.drafts.map(tidyCaption);
     const forms = drafts.map((_, i) => parsed.draftForms[i] ?? parsed.format);
-    const passing = drafts.map((d, i) => ({ text: d, form: forms[i] })).filter((d) => !captionProblems(d.text, checksFor(d.form)).length);
+    const cleanDrafts = drafts.map((d, i) => ({ text: d, form: forms[i] })).filter((d) => !captionProblems(d.text, checksFor(d.form)).length);
+    const passing = bodybuilding ? cleanDrafts.filter((d) => bodybuilding.exercise.test(d.text) && bodybuilding.target.test(d.text)) : cleanDrafts;
+    if (bodybuilding && !passing.length) {
+      notes = [bodybuildingBrief(bodybuilding)];
+      continue;
+    }
     const ok = passing.map((d) => d.text);
     if (typo.length || !ok.length) {
       notes = [...typo, ...drafts.map((d, i) => `draft ${i + 1} (${forms[i]}): ${captionProblems(d, checksFor(forms[i])).join(", ")}`)].slice(0, 6);
@@ -564,7 +579,8 @@ async function planConcept(admin: Admin, r: DailyRow, maker: Maker, learned: Dai
     const checks = checksFor(format);
     const polished = ed.polished ? tidyCaption(ed.polished) : "";
     // the polish only stands when it still passes and is still the same caption (an editor never rewrites the idea)
-    const caption = polished && polished.length >= chosen.length * 0.5 && !captionProblems(polished, checks).length ? polished : chosen;
+    const stillOnTopic = !bodybuilding || (bodybuilding.exercise.test(polished) && bodybuilding.target.test(polished));
+    const caption = stillOnTopic && polished && polished.length >= chosen.length * 0.5 && !captionProblems(polished, checks).length ? polished : chosen;
     const verdict = editorVerdict(ed, parsed.pillar);
     const pick = ed.drafts[ed.best];
     const read = { passed: verdict.pass, score: editorScore(pick), scores: pick.scores, why: ed.why || pick.note, drafts: ok.length };
@@ -588,6 +604,7 @@ async function planConcept(admin: Admin, r: DailyRow, maker: Maker, learned: Dai
   return {
     ...c,
     concept: made,
+    bodybuildingExercise: bodybuilding?.name,
     caption: made.caption,
     keepCaption,
     keepPicture,
@@ -618,7 +635,9 @@ async function conceptStep(admin: Admin, r: DailyRow, maker: Maker, learned: Dai
 /* ------------------------------------------------------------------ */
 
 async function review(maker: Maker, r: DailyRow, concept: DailyConcept, caption: string, image: string, refs: string[] = []): Promise<Review> {
-  const t = await maker.json(REVIEW_PROMPT, reviewPrompt({ caption, concept, audience: r.audience, references: refs.length }), { images: [...refs, image], effort: "low" });
+  const bodybuilding = saturdayExercise(r);
+  const instructions = bodybuilding ? REVIEW_PROMPT + "\n\n" + bodybuildingBrief(bodybuilding) + " Identify the exercise visible in description. If the equipment or working position does not demonstrate the named exercise, score teaches at most 2." : REVIEW_PROMPT;
+  const t = await maker.json(instructions, reviewPrompt({ caption, concept, audience: r.audience, references: refs.length }), { images: [...refs, image], effort: "low" });
   const parsed = parseReview(t.text);
   if (!parsed) throw new Error("The review didn't come back as the JSON asked for");
   return parsed;
@@ -660,6 +679,7 @@ async function applyMade(
       palette: concept.palette ?? null,
       read: concept.read ?? null,
       look: FILM_LOOK_VERSION,
+      ...(c.bodybuildingExercise ? { bodybuilding_exercise: c.bodybuildingExercise } : {}),
       round: c.round,
       pillar: concept.pillar,
       crowd: concept.crowd,
@@ -694,6 +714,7 @@ type Drawn = { entry: Entry; provider: string; rev: Review; verdict: ReturnType<
 /** The picture (or the day's own, for a words-only remake) and its review, with one caption rewrite if the words were marked down. */
 async function drawAndReview(admin: Admin, r: DailyRow, maker: Maker, c: Candidate, name = `daily-${r.day}`): Promise<Drawn> {
   const concept = c.concept!;
+  const bodybuilding = saturdayExercise(r);
   let caption = c.caption!;
   let entry: Entry;
   let provider: string;
@@ -728,7 +749,7 @@ async function drawAndReview(admin: Admin, r: DailyRow, maker: Maker, c: Candida
     const t = await maker.json(CAPTION_FIX_PROMPT, captionFixPrompt({ concept, caption, fix: verdict.caption, observedImage: rev.description }));
     const rewritten = parseCaption(t.text);
     const fixed = rewritten ? tidyCaption(rewritten) : null;
-    if (fixed && !captionProblems(fixed, { format: concept.format, pillar: concept.pillar, picture: concept.typography, names: crewNames ?? [] }).length) {
+    if (fixed && (!bodybuilding || (bodybuilding.exercise.test(fixed) && bodybuilding.target.test(fixed))) && !captionProblems(fixed, { format: concept.format, pillar: concept.pillar, picture: concept.typography, names: crewNames ?? [] }).length) {
       caption = fixed;
       rev = await review(maker, r, concept, caption, image);
       verdict = reviewVerdict(rev, concept.typography, concept.visual);
@@ -736,6 +757,7 @@ async function drawAndReview(admin: Admin, r: DailyRow, maker: Maker, c: Candida
   }
   // one side of a one-side remake is the day's own, so only the other side is judged
   const imageIssues = c.keepPicture ? (rev.scores.match < REVIEW_BARS.match ? [`match ${rev.scores.match}/5`] : []) : [...verdict.image, ...(!["natural", "none", "overbuilt"].includes(rev.women) ? ["female physique art-direction review was not completed; review every visible woman"] : [])];
+  if (bodybuilding && !bodybuilding.exercise.test(rev.description)) imageIssues.push(`The reviewed frame must show the ${bodybuilding.name}.`);
   const captionIssues = c.keepCaption ? [] : verdict.caption;
   return { entry, provider, rev, verdict, caption, imageIssues, captionIssues, madeHere };
 }
@@ -801,7 +823,17 @@ async function pictureStep(admin: Admin, r: DailyRow, maker: Maker, c: Candidate
 /* ------------------------------------------------------------------ */
 
 async function step(admin: Admin, r: DailyRow, maker: Maker, learned: DailyLearnings): Promise<string> {
-  const c: Candidate = r.candidate ?? { round: 1, pictures: 0 };
+  const bodybuilding = saturdayExercise(r);
+  const newSaturday = r.regen_reason === "new" && r.regen === "full" && new Date(r.day + "T12:00:00Z").getUTCDay() === 6;
+  if ((newSaturday || r.regen_reason === "bodybuilding_saturday" || r.candidate?.bodybuildingExercise) && !bodybuilding) {
+    const { error } = await admin.from("community_daily_visuals").update({
+      regen: null, regen_reason: null, candidate: null, attempts: 0, updated_at: new Date().toISOString(),
+    }).eq("id", r.id).eq("updated_at", r.updated_at);
+    if (error) throw new Error(error.message);
+    return "the coach changed the bodybuilding slot";
+  }
+  const c: Candidate = r.candidate?.concept && bodybuilding && r.candidate.bodybuildingExercise !== bodybuilding.name
+    ? { round: 1, pictures: 0 } : r.candidate ?? { round: 1, pictures: 0 };
   if (!c.caption || !c.concept) return conceptStep(admin, r, maker, learned, c);
   return pictureStep(admin, r, maker, c);
 }
