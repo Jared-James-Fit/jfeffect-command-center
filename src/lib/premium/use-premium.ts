@@ -20,7 +20,7 @@ export function usePremiumAccess(feature?: "nutrition", viewAsClientId?: string 
   if (feature) key.push(feature);
   if (feature && planningClientId) key.push(planningClientId);
   const q = useQuery({
-    queryKey: scopeKey(key),
+    queryKey: preview.isPov ? scopeKey(key) : key,
     queryFn: () => feature ? readPlanning({ data: { viewAsClientId: planningClientId, pov } }) : readPremium(),
     enabled: !!user?.id && allowed && (!preview.isPov || (!!pov && !!feature)),
     staleTime: 10 * 60_000,

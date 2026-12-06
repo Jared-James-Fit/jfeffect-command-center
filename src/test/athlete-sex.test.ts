@@ -124,14 +124,13 @@ describe("one field, kept honest", () => {
     expect(r).toContain(".update({ sex: nextSex })");
   });
 
-  it("asks once, only the athlete (never in coach view-as-client), and stops when answered", () => {
-    // clients and JF members (both in the portal); a coach viewing as them has a staff role
-    expect(read("src/routes/_authenticated/portal/index.tsx")).toContain(
-      '<SexPromptCard enabled={role === "client" || role === "member"} />',
-    );
-    expect(read("src/components/athlete-sex.tsx")).toContain(
-      'data.account === "none" || data.sex) return null;',
-    );
+  it("shows the target's unanswered prompt in preview and reserves the answer for the athlete", () => {
+    const home = read("src/routes/_authenticated/portal/index.tsx");
+    expect(home).toContain("preview={viewingAsClient ? { sex: asAthleteSex(client.sex) } : undefined}");
+    const card = read("src/components/athlete-sex.tsx");
+    expect(card).toContain("enabled: enabled && !preview && !!userId");
+    expect(card).toContain("disabled={!!preview || save.isPending}");
+    expect(card).toContain('data.account === "none" || data.sex) return null;');
   });
 
   it("no screen can erase an answer with a stale copy", () => {

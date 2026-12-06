@@ -80,6 +80,6 @@ describe("the member-only workout system is retired", () => {
   });
 
   it("members get the one-time sex prompt in the portal too", () => {
-    expect(read("src/routes/_authenticated/portal/index.tsx")).toContain('<SexPromptCard enabled={role === "client" || role === "member"} />');
+    expect(read("src/routes/_authenticated/portal/index.tsx")).toMatch(/<SexPromptCard\s+enabled=\{[^}]*role === "client" \|\| role === "member"\}/);
   });
 });
