@@ -23,6 +23,7 @@ type SelectEvent = { preventDefault: () => void };
 export function CardMenuItem({
   onSelect,
   disabled,
+  checked,
   className,
   children,
   ...rest
@@ -30,6 +31,7 @@ export function CardMenuItem({
   /** Like a menu item's: call `e.preventDefault()` to keep the menu open (Undo / Redo). */
   onSelect?: (e: SelectEvent) => void;
   disabled?: boolean;
+  checked?: boolean;
   className?: string;
   children: ReactNode;
   "aria-label"?: string;
@@ -38,7 +40,13 @@ export function CardMenuItem({
   const mode = useContext(CardMenuContext);
   if (!mode?.sheet) {
     return (
-      <DropdownMenuItem onSelect={onSelect} disabled={disabled} className={className} {...rest}>
+      <DropdownMenuItem
+        onSelect={onSelect}
+        disabled={disabled}
+        className={className}
+        {...(checked === undefined ? {} : { role: "menuitemcheckbox", "aria-checked": checked })}
+        {...rest}
+      >
         {children}
       </DropdownMenuItem>
     );
@@ -46,6 +54,8 @@ export function CardMenuItem({
   return (
     <button
       type="button"
+      role={checked === undefined ? undefined : "switch"}
+      aria-checked={checked}
       disabled={disabled}
       onClick={() => {
         let keepOpen = false;

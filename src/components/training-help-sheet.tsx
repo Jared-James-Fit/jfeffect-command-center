@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ChevronRight, HelpCircle, Search, SlidersHorizontal, Zap } from "lucide-react";
 import { EquipmentSetupTips } from "@/components/equipment/setup-tips";
-import { QuickLogTips } from "@/components/workout-day/quick-log-tips";
+import { QuickLogTipsReplay } from "@/components/workout-day/quick-log-tips-replay";
 import { usePortalUserId } from "@/lib/client-impersonation";
 
 const CATEGORY_ORDER = [
@@ -157,7 +157,7 @@ export function TrainingHelpSheet({
   return (
     <>
     {guide === "equipment" && <EquipmentSetupTips onClose={() => setGuide(null)} />}
-    {guide === "logging" && <QuickLogTips onClose={() => setGuide(null)} />}
+    {guide === "logging" && <QuickLogTipsReplay onClose={() => setGuide(null)} />}
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="right" className="w-full sm:max-w-lg flex flex-col p-0">
         <SheetHeader className="px-5 pt-5 pb-3 border-b">
@@ -204,7 +204,7 @@ export function TrainingHelpSheet({
               <div className="mb-1.5 text-[13px] font-semibold text-muted-foreground">Guides</div>
               <div className="overflow-hidden rounded-xl border border-border">
                 {[
-                  { key: "logging" as const, icon: Zap, title: "Fastest way to log", sub: "One tap logs a whole exercise" },
+                  { key: "logging" as const, icon: Zap, title: "Fastest way to log", sub: "Set logging, autofill and workout tools" },
                   { key: "equipment" as const, icon: SlidersHorizontal, title: "Save your equipment setup", sub: "Rack heights, seats and machines, per gym" },
                 ].map((g, k) => (
                   <button

@@ -36,7 +36,7 @@ export function EffortScaleHeader({ rir }: { rir: boolean }) {
             </tbody>
           </table>
           <p className="mt-1.5 text-muted-foreground">Halves are fine ({rir ? "1.5" : "8.5"}). Be honest — it sets your next suggestion.</p>
-          <p className="mt-1 text-muted-foreground"><span className="font-semibold text-foreground">Tap any box to type.</span> Change set 1 and the sets below follow, unless you changed them yourself.</p>
+          <p className="mt-1 text-muted-foreground"><span className="font-semibold text-foreground">Tap any box to type.</span> With autofill on, your entry carries down to untouched sets.</p>
         </PopoverContent>
       </Popover>
     </span>

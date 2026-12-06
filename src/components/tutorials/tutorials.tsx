@@ -16,7 +16,7 @@ import { searchKb } from "@/lib/support-cleo/rules";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { QuickLogTips } from "@/components/workout-day/quick-log-tips";
+import { QuickLogTipsReplay } from "@/components/workout-day/quick-log-tips-replay";
 import { MemberSetupWizard } from "@/components/member/member-setup-wizard";
 import { cn } from "@/lib/utils";
 import { CREW_CONTACT_EMAIL, CREW_TERMS_SLUG } from "@/lib/crew-safety";
@@ -119,7 +119,7 @@ export function TutorialGate() {
   };
 
   if (!open || !tier) return null;
-  if (open.t.id === "logger") return <QuickLogTips onClose={() => void close(true)} videoOn={tier === "coaching"} />;
+  if (open.t.id === "logger") return <QuickLogTipsReplay onClose={() => void close(true)} />;
   return <TutorialSheet tutorial={open.t} tier={tier} onClose={(f) => void close(f)} />;
 }
 

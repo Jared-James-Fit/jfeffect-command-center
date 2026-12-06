@@ -162,18 +162,26 @@ describe("a tap on a set's number with nothing to log at opens its weight box", 
 
 describe("Fastest way to log", () => {
   it("teaches the quickest path first, the camera only to a coaching client", () => {
-    expect(quickLogSteps(false).map((s) => s.key)).toEqual(["prefilled", "type", "suggest", "remove"]);
-    expect(quickLogSteps(true).map((s) => s.key)).toEqual(["prefilled", "type", "suggest", "remove", "video"]);
+    expect(quickLogSteps(false).map((s) => s.key)).toEqual(["prefilled", "type", "settings", "suggest", "remove"]);
+    expect(quickLogSteps(true).map((s) => s.key)).toEqual(["prefilled", "type", "settings", "suggest", "remove", "video"]);
     // no step teaches a warm-up row any more (there isn't one): the swipe is taught instead
     expect(quickLogSteps(true).find((s) => s.key === "remove")?.title).toBe("Swipe a set left to take it out");
     for (const s of quickLogSteps(true)) expect(QUICK_LOG_BEATS[s.key].length).toBeGreaterThan(0);
+  });
+
+  it("teaches the actual menu path and describes what the selected mode logs", () => {
+    const single = quickLogSteps(false, false);
+    expect(single.find(s => s.key === "settings")?.body).toContain("Tap ⋯ beside the exercise name. Under Tools, turn off Autofill upcoming sets");
+    expect(single.find(s => s.key === "type")?.body).toContain("The next set stays open");
+    expect(single.find(s => s.key === "suggest")?.body).toContain("log that set");
+    expect(quickLogSteps(false).find(s => s.key === "type")?.body).toContain("untouched sets below");
   });
 
   it("opens on its first step with a demo card, Next and a close", () => {
     const html = renderToStaticMarkup(createElement(QuickLogTips, { onClose: () => {}, videoOn: true, unit: "lb" }));
     expect(html).toContain('aria-label="Fastest way to log"');
     expect(html).toContain("Reps and RPE are filled in");
-    expect(html).toContain("1 of 5");
+    expect(html).toContain("1 of 6");
     expect(html).toContain('data-testid="quick-log-mock"');
     expect(html).toContain(">Next<");
     expect(html).toContain('data-testid="quick-log-tips-close"');

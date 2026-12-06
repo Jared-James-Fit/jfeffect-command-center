@@ -44,6 +44,7 @@ export function LoadSuggestionCard({
   fromName = null,
   picks = null,
   showPlan = true,
+  autoFillUpcomingSets = true,
   onApply = null,
 }: {
   hint: LoadSuggestion | null;
@@ -61,6 +62,7 @@ export function LoadSuggestionCard({
   picks?: { low: number; high: number; loads: number[] } | null;
   /** Say "× 5 @ 6" after the weight: only when the prescription right above it doesn't already (a range of reps or RPE, or RIR). */
   showPlan?: boolean;
+  autoFillUpcomingSets?: boolean;
   /** Logs the open sets at a weight (a range: at its middle, hint.target); resolves to how many it logged. Null: nothing to log. */
   onApply?: ((load: number) => Promise<number>) | null;
 }) {
@@ -98,13 +100,14 @@ export function LoadSuggestionCard({
   const { badge, shown } = parts;
   const note = badge ? ` (${badge.text})` : "";
   const planText = showPlan ? ` × ${plan.reps} @ ${fmtNum(plan.rpe)}` : "";
+  const applyTo = autoFillUpcomingSets ? "your open sets" : "your next set";
   const value = (
     <span className={REF_VALUE}>
       <span data-testid="load-target">{shown} {hint.unit}</span>
       {showPlan && <span className="font-normal text-muted-foreground">{planText}</span>}
     </span>
   );
-  const why = <SuggestionWhyBody hint={hint} model={model} warmupReads={warmupReads} picks={picks} rpe={plan.rpe} canApply={!!onApply} {...parts} />;
+  const why = <SuggestionWhyBody hint={hint} model={model} warmupReads={warmupReads} picks={picks} rpe={plan.rpe} canApply={!!onApply} autoFillUpcomingSets={autoFillUpcomingSets} {...parts} />;
   if (onApply) {
     // One tap logs the open sets at it (a range at its middle); the ⓘ beside it explains.
     return (
@@ -122,8 +125,8 @@ export function LoadSuggestionCard({
             unit={hint.unit}
             shown={shown}
             small={!!picks}
-            ariaLabel={`Suggested ${shown} ${hint.unit}${planText}${note}. Log your open sets at ${fmtNum(hint.target)} ${hint.unit}`}
-            title={picks ? `Tap to log your sets at ${fmtNum(hint.target)} ${hint.unit}` : "Tap to log your sets at this weight"}
+            ariaLabel={`Suggested ${shown} ${hint.unit}${planText}${note}. Log ${applyTo} at ${fmtNum(hint.target)} ${hint.unit}`}
+            title={autoFillUpcomingSets && !picks ? "Tap to log your sets at this weight" : `Tap to log ${autoFillUpcomingSets ? "your sets" : "your next set"} at ${fmtNum(hint.target)} ${hint.unit}`}
             onApply={onApply}
           />
           {hint.progression ? (
@@ -248,8 +251,9 @@ function InfoButton({ label, testId, children }: { label: string; testId: string
  * waits on ("After your top set"). The ⓘ says how it's worked out and that the
  * RPE is its cap.
  */
-export function PlannedLoadCell({ view, onApply = null }: {
+export function PlannedLoadCell({ view, onApply = null, autoFillUpcomingSets = true }: {
   view: PlannedLoadView;
+  autoFillUpcomingSets?: boolean;
   /** Logs the open sets at the weight; null when there's nothing to log. */
   onApply?: ((load: number) => Promise<number>) | null;
 }) {
@@ -270,7 +274,8 @@ export function PlannedLoadCell({ view, onApply = null }: {
             load={view.load}
             unit={view.unit}
             shown={fmtNum(view.load)}
-            ariaLabel={`${view.label}: ${view.value}. Log your open sets at ${view.value}`}
+            ariaLabel={`${view.label}: ${view.value}. Log ${autoFillUpcomingSets ? "your open sets" : "your next set"} at ${view.value}`}
+            title={autoFillUpcomingSets ? undefined : "Tap to log your next set"}
             onApply={onApply}
           />
         </span>
@@ -390,7 +395,7 @@ function suggestionParts({ hint, model, fromName, picks }: {
 }
 
 /** What's behind the number: how live it is, the range, the fast / slow call, how it's worked out, the off switch. */
-function SuggestionWhyBody({ hint, why, model, warmupReads, audible, range, picks, rpe, badge, canApply = false }: {
+function SuggestionWhyBody({ hint, why, model, warmupReads, audible, range, picks, rpe, badge, canApply = false, autoFillUpcomingSets }: {
   hint: LoadSuggestion;
   why: string;
   model: LoadModel;
@@ -402,6 +407,7 @@ function SuggestionWhyBody({ hint, why, model, warmupReads, audible, range, pick
   badge: { text: string; live: boolean } | null;
   shown?: string;
   canApply?: boolean;
+  autoFillUpcomingSets: boolean;
 }) {
   return (
     <>
@@ -430,7 +436,11 @@ function SuggestionWhyBody({ hint, why, model, warmupReads, audible, range, pick
           Bar flying? +{fmtNum(audible)} {hint.unit} next set. Slow? −{fmtNum(audible)}. Pain? Stop and tell your coach.
         </p>
         <p className="mt-1 text-muted-foreground">
-          {canApply && picks
+          {!autoFillUpcomingSets
+            ? canApply
+              ? `Tap Suggested to log your next set at ${fmtNum(hint.target)} ${hint.unit}, or enter the weight you used.`
+              : "Enter the weight you used for each set."
+            : canApply && picks
             ? `Tap Suggested (or set 1's number) and your sets log at ${fmtNum(hint.target)} ${hint.unit}, the middle. Warm-ups say lighter or heavier? Type that weight in set 1 instead: the sets below fill in with it. A set that went differently? Change its box.`
             : canApply
               ? `Tap Suggested (or set 1's number) and your sets log at ${fmtNum(hint.target)} ${hint.unit}. A set that went differently? Change its box.`
