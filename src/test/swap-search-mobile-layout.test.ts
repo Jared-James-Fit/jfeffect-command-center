@@ -50,8 +50,9 @@ describe("in-workout swap sheet — mobile search layout", () => {
   });
 
   it("searches the full eligible cache instead of the Best Match subset", () => {
-    expect(src).toContain("searchEligibleExercises(searchPool, debouncedSearch");
-    expect(src).not.toContain("searchEligibleExercises(filteredSuggestions");
+    expect(src).toContain("useExerciseSearch(searchPool, search");
+    expect(src).toContain("excludeId: exerciseId");
+    expect(src).not.toContain("useExerciseSearch(filteredSuggestions");
     expect(src).not.toContain("searchExercises(filteredSuggestions");
   });
 

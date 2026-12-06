@@ -26,7 +26,7 @@ import {
   estimateDayMinutes, rowsWithNames, durationRange, PERCENTAGE_BASES, type TrainingStyle,
 } from "@/lib/pl-programs";
 import { ExerciseLibraryPanel, type ExerciseRef, DND_EXERCISE, readDrop, exerciseAccent, HighlightedText, usePbDragging, beginPbDrag, endPbDrag } from "@/components/program-builder";
-import { searchExercises, type SearchableExercise } from "@/lib/exercise-search";
+import { searchExercises, typedExerciseTerms, type SearchableExercise } from "@/lib/exercise-search";
 import { resultsNote, useExerciseSearch } from "@/hooks/use-exercise-search";
 import { DescribedMatches } from "@/components/exercise-search/described-matches";
 import { resolveMovementFamily } from "@/lib/exercise-family";
@@ -3587,8 +3587,8 @@ function PhoneExercisePickerSheet({
   const search = useExerciseSearch(pool, q, { limit: 200, minChars: 1, describe: open });
   const searched = search.local ?? searchExercises(pool, "", { limit: 100 });
   const describedIds = new Set(search.described.map((d) => d.exercise.id));
-  const filtered = searched.results.map((r) => r.exercise).filter((e) => !describedIds.has(e.id)) as any[];
-  const terms = searched.highlightTerms;
+  const filtered = searched.results.filter((r) => !describedIds.has(r.exercise.id));
+  const typedTerms = typedExerciseTerms(search.local?.parsed);
   const close = (next: boolean) => {
     if (!next) setQ("");
     onOpenChange(next);
@@ -3634,6 +3634,7 @@ function PhoneExercisePickerSheet({
           <DescribedMatches
             state={search.describeState}
             matches={search.described}
+            terms={typedTerms}
             onPick={(ex) => { onPick(ex); close(false); }}
             className="pb-3"
           />
@@ -3644,7 +3645,7 @@ function PhoneExercisePickerSheet({
             <p className="py-10 text-center text-sm text-muted-foreground">Nothing matches that. Try another word.</p>
           ) : (
             <ul className="space-y-1.5">
-              {filtered.map((ex) => {
+              {filtered.map(({ exercise: ex, highlights }) => {
                 const tagLine = [ex.muscle_group, ex.category].filter(Boolean).join(" · ");
                 return (
                   <li key={ex.id}>
@@ -3653,8 +3654,8 @@ function PhoneExercisePickerSheet({
                       onClick={() => { onPick(ex); close(false); }}
                       className="flex min-h-[52px] w-full flex-col justify-center rounded-xl border border-border bg-card px-3 py-2 text-left transition active:scale-[0.99]"
                     >
-                      <span className="text-[15px] font-medium"><HighlightedText text={ex.name} terms={terms} /></span>
-                      {tagLine && <span className="text-[12px] text-muted-foreground">{tagLine}</span>}
+                      <span className="text-[15px] font-medium"><HighlightedText text={ex.name} terms={highlights} /></span>
+                      {tagLine && <HighlightedText className="text-[12px] text-muted-foreground" text={tagLine} terms={typedTerms} />}
                     </button>
                   </li>
                 );
