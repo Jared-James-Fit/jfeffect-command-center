@@ -82,6 +82,7 @@ import {
   useJoinFunnel,
   useMemberApplications,
 } from "@/components/applications/use-member-applications";
+import { MemberReferrals } from "@/components/applications/member-referrals";
 import { chatAge } from "@/components/messages/chat-list-row";
 
 function initials(name: string | null | undefined) {
@@ -268,6 +269,7 @@ export function MemberApplicationsPanel({ focusId }: { focusId?: string }) {
           )}
         </>
       )}
+      <MemberReferrals applications={all} onOpen={setOpenId} />
       <FunnelCard />
       {open && (
         <ApplicationSheet
@@ -619,7 +621,7 @@ function ApplicationSheet({
                 label="Came from"
                 value={
                   <span className="text-muted-foreground">
-                    {app.utm_source || app.source_page || app.referrer}
+                    {app.utm_source === "referral" && app.utm_campaign ? `Referred by ${app.utm_campaign}` : app.utm_source || app.source_page || app.referrer}
                   </span>
                 }
               />

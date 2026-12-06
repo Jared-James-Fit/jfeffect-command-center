@@ -1,7 +1,7 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Camera, LogOut, Settings as SettingsIcon, UserCog, ImageIcon, Mail } from "lucide-react";
+import { Camera, LogOut, Settings as SettingsIcon, UserCog, ImageIcon, Mail, FileCheck2, UserPlus } from "lucide-react";
 import { useServerFn } from "@tanstack/react-start";
 import { requestEmailChange } from "@/lib/account-email.functions";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,11 @@ import { useAuth } from "@/lib/auth";
 import { useClientImpersonation } from "@/lib/client-impersonation";
 import type { NavItem } from "@/components/app-shell";
 import { toast } from "sonner";
+import { lazyWithRetry } from "@/lib/lazy-chunk";
+
+const AgreementsSheet = lazyWithRetry(() => import("@/components/legal/agreements-sheet").then((m) => ({ default: m.AgreementsSheet })));
+
+const ReferralDialog = lazyWithRetry(() => import("@/components/community/membership-referral-dialog").then(m => ({ default: m.MembershipReferralDialog })));
 
 /**
  * Settings dropdown — opened from the gear icon (or any trigger) in the
@@ -42,7 +47,7 @@ export function SettingsMenu({
   trigger: ReactNode;
   align?: "start" | "center" | "end";
 }) {
-  const { user, role } = useAuth();
+  const { user, role, preview } = useAuth();
   const { isImpersonating, client } = useClientImpersonation();
   const { data: targetAccount } = useQuery({
     queryKey: ["pov-crew", client?.pov?.id, client?.user_id, client?.id, "menu-email"],
@@ -64,7 +69,9 @@ export function SettingsMenu({
   };
   const [picOpen, setPicOpen] = useState(false);
   const [viewOpen, setViewOpen] = useState(false);
+  const [referralOpen, setReferralOpen] = useState(false);
   const [emailOpen, setEmailOpen] = useState(false);
+  const [agreementsOpen, setAgreementsOpen] = useState(false);
 
   // Settings/account-style items — Account group, account/settings routes,
   // plus billing/purchases so clients & members can reach payment info from
@@ -116,6 +123,7 @@ export function SettingsMenu({
 
   return (
     <>
+      {referralOpen && <Suspense fallback={null}><ReferralDialog open={referralOpen} onOpenChange={setReferralOpen} /></Suspense>}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
         <DropdownMenuContent align={align} className="w-64">
@@ -178,6 +186,10 @@ export function SettingsMenu({
           <DropdownMenuLabel className="text-[10px] uppercase tracking-widest text-muted-foreground">
             Account
           </DropdownMenuLabel>
+          {!isImpersonating && !preview && <DropdownMenuItem onSelect={() => setReferralOpen(true)}><UserPlus className="mr-2 h-4 w-4" /> Invite a friend</DropdownMenuItem>}
+          {!isImpersonating && !preview && <DropdownMenuItem onSelect={() => setAgreementsOpen(true)}>
+            <FileCheck2 className="mr-2 h-4 w-4" /> My agreements
+          </DropdownMenuItem>}
           <DropdownMenuItem onSelect={(e) => { e.preventDefault(); if (isImpersonating) toast.message("Account security changes are not available in POV."); else setEmailOpen(true); }}>
             <Mail className="mr-2 h-4 w-4" /> Change email
           </DropdownMenuItem>
@@ -191,6 +203,8 @@ export function SettingsMenu({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+
+      {agreementsOpen && <Suspense fallback={null}><AgreementsSheet open onOpenChange={setAgreementsOpen} /></Suspense>}
 
       <Dialog open={picOpen} onOpenChange={setPicOpen}>
         <DialogContent className="max-w-md">

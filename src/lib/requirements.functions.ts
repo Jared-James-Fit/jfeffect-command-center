@@ -25,11 +25,19 @@ export const getMyRequirements = createServerFn({ method: "GET" })
 /** The signed-in person's own account file: every acceptance, signature, response and consent. */
 export const getMyAccountRecords = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
-    const { accountRecords } = await import("@/lib/requirements/requirements.server");
-    const { data: me } = await context.supabase.from("clients").select("id").eq("user_id", context.userId).order("created_at", { ascending: false }).limit(1);
-    return accountRecords(null, { userId: context.userId, clientId: me?.[0]?.id ?? null });
-  });
+  .handler(async ({ context }) => ownAccountRecords(context, false));
+
+/** The personal Agreements sheet only needs acceptance, signature and consent evidence. */
+export const getMyAgreementRecords = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => ownAccountRecords(context, true));
+
+async function ownAccountRecords(context: { supabase: typeof import("@/integrations/supabase/client.server").supabaseAdmin; userId: string }, agreementsOnly: boolean) {
+  const { accountRecords } = await import("@/lib/requirements/requirements.server");
+  const { data: me, error } = await context.supabase.from("clients").select("id").eq("user_id", context.userId).order("created_at", { ascending: false }).order("id").limit(1);
+  if (error) throw new Error(error.message);
+  return accountRecords(null, { userId: context.userId, clientId: me?.[0]?.id ?? null }, agreementsOnly);
+}
 
 /** One of the person's own acceptances, word for word as accepted. */
 export const getMyAcceptanceRecord = createServerFn({ method: "GET" })

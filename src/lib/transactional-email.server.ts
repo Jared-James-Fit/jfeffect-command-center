@@ -38,6 +38,8 @@ export async function sendTemplateEmail(
     idempotencyKey?: string;
     /** Never written to the log (codes, sign-in links). */
     sensitive?: boolean;
+    /** Invitations require a working one-click unsubscribe link before enqueue. */
+    requireUnsubscribeLink?: boolean;
   },
 ): Promise<TemplateEmailResult> {
   let claimedKey = false;
@@ -88,13 +90,19 @@ export async function sendTemplateEmail(
         );
       const { data: stored } = await supabaseAdmin
         .from("email_unsubscribe_tokens")
-        .select("token")
+        .select("token, used_at")
         .eq("email", normalized)
         .maybeSingle();
+      if (opts.requireUnsubscribeLink && (!stored?.token || stored.used_at)) {
+        throw new Error("Could not verify unsubscribe link");
+      }
       unsubscribeToken = stored?.token ?? fresh;
     }
 
-    const element = React.createElement(template.component, opts.data);
+    const templateData = opts.requireUnsubscribeLink
+      ? { ...opts.data, unsubscribeUrl: `https://jfeffect.com/unsubscribe?token=${encodeURIComponent(unsubscribeToken)}` }
+      : opts.data;
+    const element = React.createElement(template.component, templateData);
     const html = await render(element);
     const text = await render(element, { plainText: true });
     const subject =

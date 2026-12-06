@@ -12,6 +12,7 @@ import { CoachingAgreementProvider } from "@/components/coaching-agreement/agree
 import { AccountLifecycleGate } from "@/components/account/account-lifecycle";
 import { SetVideoResume } from "@/lib/set-videos/resume";
 import { StaffMfaGate } from "@/components/two-step/staff-mfa-gate";
+import { MembershipReminderGate } from "@/components/legal/membership-reminder";
 
 // Module-level warm session: once the guard has validated a user this app
 // lifetime, in-app revalidations (router.invalidate after mutations, error
@@ -165,14 +166,15 @@ function AuthenticatedLayout() {
     <StaffMfaGate>
       <AccountLifecycleGate>
         <CoachingAgreementProvider>
-          <NavigationProgress />
-          <SignedInAppContext.Provider value>
-            <Outlet />
-          </SignedInAppContext.Provider>
-          <ClientProfileOverlayMount />
-          <MemberProfileOverlayMount />
+          <MembershipReminderGate>
+            <NavigationProgress />
+            <SignedInAppContext.Provider value>
+              <Outlet />
+            </SignedInAppContext.Provider>
+            <ClientProfileOverlayMount />
+            <MemberProfileOverlayMount />
+          </MembershipReminderGate>
           <ThemeAccountSync />
-          {/* a set video iOS cut off mid-upload carries on by itself */}
           <SetVideoResume />
         </CoachingAgreementProvider>
       </AccountLifecycleGate>

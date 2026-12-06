@@ -21,6 +21,7 @@ import { useAuth } from "@/lib/auth";
 import { useViewingAsClient } from "@/lib/client-impersonation";
 import { acceptanceWords } from "@/lib/legal-acceptance-words";
 import { SIGNUP_LEGAL_SLUGS } from "@/lib/legal-signup";
+import { MEMBERSHIP_AGREEMENT_SLUG } from "@/lib/membership-agreement/acks";
 import { useKeyedSingleFlight, useSingleFlight } from "@/hooks/use-load-phase";
 import { QueryState, ListSkeleton } from "@/components/loading";
 import { MyRecordsSection, MyRequirementsSection } from "@/components/requirements/my-requirements";
@@ -70,7 +71,8 @@ const isAsked = (d: LegalDoc) =>
 export function ClientLegalSafety({
   bare = false,
   requiredOnly,
-}: { bare?: boolean; requiredOnly?: string[] } = {}) {
+  documentsOnly = false,
+}: { bare?: boolean; requiredOnly?: string[]; documentsOnly?: boolean } = {}) {
   const { user } = useAuth();
   const preview = useViewingAsClient();
   const statusFn = useServerFn(listMyLegalStatus);
@@ -87,8 +89,8 @@ export function ClientLegalSafety({
     queryFn: () => isImpersonating && client ? previewStatus({ data: { clientId: client.id } }) : statusFn(),
   });
   const consentsQ = useQuery({
-    queryKey: ["legal-consents"],
-    enabled: !requiredOnly && !preview,
+    queryKey: ["legal-consents", user?.id],
+    enabled: !!user?.id && !requiredOnly && !documentsOnly && !preview,
     queryFn: () => consentsFn(),
   });
   const consentFlight = useKeyedSingleFlight();
@@ -98,6 +100,33 @@ export function ClientLegalSafety({
     const docs = (statusQ.data ?? []).filter((d) => requiredOnly.includes(d.document_id));
     return <Section title="Required to continue" docs={docs} gate />;
   }
+
+  const documentList = (
+      <QueryState
+        query={statusQ}
+        what="your documents"
+        errorSize="inline"
+        skeleton={<ListSkeleton rows={3} avatar={false} />}
+      >
+        {(docs) => {
+          // Membership has its own version-aware acknowledgement form.
+          const available = docs.filter((doc) => !doc.emergency_disabled && doc.slug !== MEMBERSHIP_AGREEMENT_SLUG);
+          const required = available.filter(isAsked);
+          const other = available.filter((d) => !isAsked(d) && !d.is_optional_consent);
+          const consentDocs = available.filter((d) => d.is_optional_consent);
+          return (
+            <div className="space-y-5">
+              {required.length > 0 && <Section title="Required" docs={required} />}
+              {other.length > 0 && <Section title="Other documents" docs={other} />}
+              {consentDocs.length > 0 && (
+                <Section title="Optional releases and consent" docs={consentDocs} />
+              )}
+            </div>
+          );
+        }}
+      </QueryState>
+  );
+  if (documentsOnly) return documentList;
 
   const toggleConsent = (key: string, granted: boolean) =>
     consentFlight.run(key, async () => {
@@ -130,27 +159,7 @@ export function ClientLegalSafety({
 
       {!preview && <MyRequirementsSection />}
 
-      <QueryState
-        query={statusQ}
-        what="your documents"
-        errorSize="inline"
-        skeleton={<ListSkeleton rows={3} avatar={false} />}
-      >
-        {(docs) => {
-          const required = docs.filter(isAsked);
-          const other = docs.filter((d) => !isAsked(d) && !d.is_optional_consent);
-          const consentDocs = docs.filter((d) => d.is_optional_consent);
-          return (
-            <div className="space-y-5">
-              {required.length > 0 && <Section title="Required" docs={required} />}
-              {other.length > 0 && <Section title="Other documents" docs={other} />}
-              {consentDocs.length > 0 && (
-                <Section title="Optional releases and consent" docs={consentDocs} />
-              )}
-            </div>
-          );
-        }}
-      </QueryState>
+      {documentList}
 
       {!preview && <div className="space-y-2 border-t border-border/50 pt-4">
         <h4 className="text-sm font-semibold">Communication and marketing</h4>

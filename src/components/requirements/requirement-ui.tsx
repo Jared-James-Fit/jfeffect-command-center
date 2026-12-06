@@ -342,21 +342,19 @@ export function AssignDialog({ person, ruleId, title, dueAt, onClose, onDone }: 
 // The account file: everything on record, read-only
 // ---------------------------------------------------------------------------
 
-export type AccountRecordRow = {
-  id: string;
-  kind: "legal_acceptance" | "coaching_signature" | "form_submission" | "consent" | "document";
-  title: string;
-  detail: string;
-  at: string;
-  team: boolean;
-  revoked: boolean;
-};
+export type AccountRecordRow = import("@/lib/requirements/views").AccountRecord;
+
+const recordTime = new Intl.DateTimeFormat(undefined, {
+  year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short",
+});
 
 const RECORD_GROUP: Record<AccountRecordRow["kind"], string> = {
   legal_acceptance: "Agreements and policies",
   coaching_signature: "Agreements and policies",
   form_submission: "Forms",
   consent: "Consent choices",
+  ai_consent: "AI data permission",
+  monthly_reminder: "Personal-use acknowledgements",
   document: "Documents",
 };
 
@@ -401,7 +399,7 @@ export function AccountRecordsList({
                     <button type="button" disabled={!opens} onClick={() => opens?.()} className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left disabled:cursor-default">
                       <span className="min-w-0 flex-1">
                         <span className={cn("block text-sm font-medium", r.revoked && "line-through text-muted-foreground")}>{r.title}</span>
-                        <span className="block text-xs text-muted-foreground">{r.detail} · {fmtDay(r.at)}</span>
+                        <span className="block text-xs text-muted-foreground">{r.detail} · <time dateTime={r.at}>{recordTime.format(new Date(r.at))}</time>{r.revoked ? " · Revoked" : ""}</span>
                       </span>
                       {opens && <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />}
                     </button>
