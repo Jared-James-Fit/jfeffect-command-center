@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { searchAdminRecipients, type AdminMessageRecipient } from "@/lib/admin-message-recipients";
 import { notificationDeepLink } from "@/lib/push/notification-payload";
 
 const read = (path: string) => readFileSync(path, "utf8");
@@ -27,10 +28,26 @@ describe("staff personal messaging", () => {
     const admin = read("src/route-pages/_authenticated/admin/messages.tsx");
     expect(admin).toContain('const canCompose = accountRole === "admin" && !viewOnly && !clientPov.isImpersonating');
     expect(admin).toContain('aria-label="New message"');
-    expect(admin).toContain('title="New message" sub={inbox === "Work"');
-    expect(admin).toContain('selectClient(c.id);');
+    expect(admin).toContain("searchAdminRecipients(composeDirectory, composeSearch, inbox)");
+    expect(admin).toContain('selectClient(person.target.id)');
     expect(admin).toContain('c.user_id === user?.id || c.archived');
     expect(admin).toContain('staffClientId={selected.id}');
+  });
+  it("finds a member from Work before their first DM and ranks their name ahead of a substring", () => {
+    const member: AdminMessageRecipient = {
+      userId: "member", name: "Maninder Singh", username: "singh88", inbox: "Personal",
+      coaching: false, target: { kind: "client", id: "member-client-id" },
+    };
+    const client: AdminMessageRecipient = {
+      userId: "client", name: "Alyssa Amanda Burg", inbox: "Work",
+      coaching: true, target: { kind: "client", id: "coaching-id" },
+    };
+    const directory = [client, member, { ...member }];
+    expect(searchAdminRecipients(directory, "", "Work")).toEqual([client]);
+    expect(searchAdminRecipients(directory, "  MAN ", "Work")).toEqual([member, client]);
+    expect(searchAdminRecipients(directory, "Alyssa", "Personal")).toEqual([client]);
+    expect(searchAdminRecipients(directory, "@singh", "Work")).toEqual([member]);
+    expect(searchAdminRecipients(directory, "missing", "Personal")).toEqual([]);
   });
   it("routes personal notifications to the recipient's actual inbox", () => {
     const groupId = "a493f2a4-2461-4204-a621-bf62c2a6d01b";
