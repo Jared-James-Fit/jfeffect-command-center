@@ -125,13 +125,16 @@ export function scopedProgramBlocks<T extends {id:string; prep_id?:string|null; 
   if (!focusBlockId) return blocks.filter(b=>assigned(b) && (!b.end_date || b.end_date>=today));
   const focus=blocks.find(b=>b.id===focusBlockId);
   if (!focus) throw new Error("This program is no longer available. Reopen the editor from the program.");
-  const visible=assigned(focus);
-  const candidates=blocks.filter(b=>visible ? assigned(b) : b.client_visible===false && !b.start_date);
+  // Manually built blocks can be visible before they have a start date.
+  const candidates = blocks.filter(b => assigned(b) === assigned(focus));
   const ids=jobBlockIds?.includes(focus.id) ? new Set(jobBlockIds) : null;
-  return candidates.filter(b=>ids ? ids.has(b.id) : focus.prep_id && visible ? b.prep_id===focus.prep_id : b.id===focus.id);
+  return candidates.filter(b=>ids ? ids.has(b.id) : focus.prep_id ? b.prep_id===focus.prep_id : b.id===focus.id);
 }
-export function programScopeSignature(snap:ProgramSnapshot):string {
-  return snap.blocks.map(b=>b.id+":"+(b.visible?"assigned":"draft")).sort().join("|");
+export function isUnassignedProgram(snap: ProgramSnapshot): boolean {
+  return snap.kind === "client" && snap.blocks.length > 0 && snap.blocks.every(b => !b.start || !b.visible);
+}
+export function programScopeSignature(snap: ProgramSnapshot): string {
+  return snap.blocks.map(b => b.id + ":" + (b.visible && b.start ? "assigned" : "draft")).sort().join("|");
 }
 type DraftEditJob={id:string;result:any};
 /** A client's scoped primary blocks, every workout with its lock. */
@@ -145,13 +148,13 @@ export async function loadClientSnapshot(db: Db, clientId: string, opts: { focus
   if (!client) throw new Error("That client wasn't found.");
   const today = todayInTimeZone(client.timezone ?? "America/Winnipeg");
   const allBlocks = filterPrimaryProgramBlocks(
-    await all(() => db.from("pl_blocks").select("id, prep_id, name, status, client_visible, start_date, end_date, archived, source_template_block_key, created_at, updated_at").eq("client_id", clientId).eq("archived", false).order("id"), "blocks"),
+    await all(() => db.from("pl_blocks").select("id, prep_id, name, weeks, sort_order, status, client_visible, start_date, end_date, archived, source_template_block_key, created_at, updated_at").eq("client_id", clientId).eq("archived", false).order("id"), "blocks"),
   ).filter((b: any) => b.status !== "Archived");
   const focus = allBlocks.find((b:any)=>b.id===opts.focusBlockId);
   let draftJob:DraftEditJob|null=null;
   let jobBlockIds:string[]|undefined;
   if (focus) {
-    const hidden=focus.client_visible===false && !focus.start_date;
+    const hidden = focus.client_visible === false || !focus.start_date;
     const {data:job,error}=await db.from("program_intel_jobs").select("id,result").eq("client_id",clientId).eq("kind","generate").eq("status",hidden?"ready":"assigned").contains("result",{blockIds:[focus.id]}).order("created_at",{ascending:false}).limit(1).maybeSingle();
     if(error) throw new Error("Couldn't verify the selected program: "+error.message);
     if(job && Array.isArray(job.result?.blockIds)) {
@@ -161,12 +164,12 @@ export async function loadClientSnapshot(db: Db, clientId: string, opts: { focus
   }
   const blocks = scopedProgramBlocks(allBlocks,today,opts.focusBlockId,jobBlockIds);
   if(opts.focusBlockId && !blocks.length) throw new Error("No editable blocks are available in this program.");
-  blocks.sort((a: any, b: any) => jobBlockIds ? jobBlockIds.indexOf(a.id)-jobBlockIds.indexOf(b.id) : (a.start_date ?? "9999").localeCompare(b.start_date ?? "9999") || String(a.created_at).localeCompare(String(b.created_at)));
+  blocks.sort((a: any, b: any) => jobBlockIds ? jobBlockIds.indexOf(a.id)-jobBlockIds.indexOf(b.id) : (a.start_date ?? "9999").localeCompare(b.start_date ?? "9999") || (a.sort_order ?? 0) - (b.sort_order ?? 0) || String(a.created_at).localeCompare(String(b.created_at)));
 
   const weeks = await inChunks(blocks.map((b: any) => b.id), "weeks", (c) => db.from("pl_weeks").select("id, block_id, week_index, start_date, end_date, phase, archived, deleted_at").in("block_id", c).order("id"));
   const liveWeeks = weeks.filter((w) => !w.archived && !w.deleted_at);
   const days = await inChunks(liveWeeks.map((w) => w.id), "workouts", (c) =>
-    db.from("pl_days").select("id, week_id, day_index, title, subtitle, focus, scheduled_date, is_custom, archived, deleted_at, at_home_backup_session_key, updated_at").in("week_id", c).order("id"),
+    db.from("pl_days").select("id, week_id, day_index, title, subtitle, focus, scheduled_date, is_custom, is_optional, archived, deleted_at, at_home_backup_session_key, updated_at").in("week_id", c).order("id"),
   );
   const liveDays = days.filter((d) => !d.archived && !d.deleted_at && !d.at_home_backup_session_key);
   const dayIds = liveDays.map((d) => d.id);
@@ -176,10 +179,16 @@ export async function loadClientSnapshot(db: Db, clientId: string, opts: { focus
     inChunks(dayIds, "calendar", (c) => db.from("pl_scheduled_workouts").select("source_day_id, scheduled_date").eq("client_id", clientId).in("source_day_id", c).order("source_day_id")),
   ]);
   const rowIds = rows.map((r) => r.id);
-  const [logged, warmups] = await Promise.all([
+  const [logged, warmups, setBlocks] = await Promise.all([
     inChunks(rowIds, "logged sets", (c) => db.from("pl_row_results").select("row_id").in("row_id", c).order("row_id")),
     inChunks(rowIds, "warm-ups", (c) => db.from("pl_warmup_sets").select("row_id").in("row_id", c).order("row_id")),
+    inChunks(rowIds, "set prescriptions", (c) => db.from("pl_exercise_blocks").select("id,row_id,block_type,reps_text,amrap,pl_block_set_rows(reps_text,amrap,duration_seconds),pl_block_drop_stages(reps_text,amrap)").in("row_id", c).order("id")),
   ]);
+  const hasTarget = (s: { reps_text?: string | null; amrap?: boolean; duration_seconds?: number | null }) =>
+    Boolean(s.reps_text?.trim() || s.amrap || (s.duration_seconds ?? 0) > 0);
+  const structured = new Set(setBlocks
+    .filter(s => s.block_type !== "warmup" && (hasTarget(s) || s.pl_block_set_rows?.some(hasTarget) || s.pl_block_drop_stages?.some(hasTarget)))
+    .map(s => s.row_id));
   const meta = await exerciseMeta(db, rows.map((r) => r.exercise_id).filter(Boolean));
 
   const dayOfRow = new Map(rows.map((r) => [r.id, r.day_id]));
@@ -224,8 +233,12 @@ export async function loadClientSnapshot(db: Db, clientId: string, opts: { focus
           date,
           lock: l,
           isCustom: !!d.is_custom,
+          optional: !!d.is_optional,
           updatedAt: d.updated_at ?? null,
-          rows: rs.map((r, ri) => rowSnap(r, `${dref}E${ri + 1}`, (r.exercise_id && meta.get(r.exercise_id)?.name) || r.exercise_name_override || "Exercise")),
+          rows: rs.map((r, ri) => ({
+            ...rowSnap(r, `${dref}E${ri + 1}`, (r.exercise_id && meta.get(r.exercise_id)?.name) || r.exercise_name_override || "Exercise"),
+            structuredPrescription: structured.has(r.id),
+          })),
         };
       });
       return { id: w.id, ref: wref, blockId: b.id, weekIndex: w.week_index, start: w.start_date ?? null, end: w.end_date ?? null, phase: w.phase ?? null, days: daySnaps };
@@ -240,6 +253,7 @@ export async function loadClientSnapshot(db: Db, clientId: string, opts: { focus
       end: b.end_date ?? null,
       current: !!b.start_date && b.start_date <= today,
       weeks: weekSnaps,
+      weekCount: b.weeks ?? ws.length,
       trainingFocus: typed.rows.get(b.id)?.training_focus ?? null,
       blockType: typed.rows.get(b.id)?.block_type ?? null,
       updatedAt: b.updated_at ?? null,

@@ -33,6 +33,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CleoMark } from "@/components/summer/cleo-mark";
+import { EXPERT_REVIEW_ASK } from "@/lib/program-ai/expert-review-asks";
 import {
   BAND_LABEL,
   CONFIDENCE_LABEL,
@@ -260,7 +261,8 @@ export function PlanIntelligence({
   const optional = q.opportunities.filter((o) => o.optional);
   const urgent = q.concerns.some((c) => c.severity === "urgent");
   const hasBreakdown = q.categories.length > 0 || q.connections.length > 0 || q.missing.length > 0 || q.concerns.length > 0 || q.changes.length > 0;
-  const canOptimize = !!onOptimize && !!q.optimize;
+  // A coach can refine a written training draft before it has a live design score.
+  const canOptimize = !!onOptimize && (domain === "training" || !!q.optimize);
   // a conversation first: they're struggling to follow it (the plan isn't the reason, or isn't only it)
   const canMessage = !!messageClientId && !!q.verdict.ask;
   const thin = q.confidence === "low" || q.confidence === "insufficient";
@@ -626,6 +628,7 @@ export function briefAsk(b: OptimizeBriefData, keys: Set<string>): string {
   const concerns = q.concerns.filter((c) => keys.has(`concern:${c.key}`));
   const opportunities = q.opportunities.filter((o) => keys.has(o.key));
   if (!concerns.length && !opportunities.length) {
+    if (b.domain === "training" && q.verdict.kind === "none") return "Review the written training program in the selected blocks. Inspect the prescriptions, progression and coaching notes against the athlete's goals. Propose specific improvements where justified.";
     if (b.domain === "training" && q.recentApply?.checked && q.recentApply.remaining.length) return `Review the ${b.what} after the last saved edit. Explain why any remaining concern is still flagged, what has actually changed, and what evidence would justify another change. Do not draft a repeated edit without a new, specific reason. Keep safety concerns visible.`;
     return (reviewAskFrom(b.what, q) + monitoring).slice(0, 3900);
   }
@@ -658,6 +661,7 @@ export function OptimizeBrief({ brief, onDraft, onEdit, onClose, busy }: { brief
   const main = items.filter((i) => !i.optional);
   const optional = items.filter((i) => i.optional);
   const keep = main.length === 0;
+  const unscoredTraining = brief.domain === "training" && q.verdict.kind === "none";
   const n = keys.size;
   const toggle = (key: string, on: boolean) =>
     setKeys((s) => {
@@ -707,9 +711,11 @@ export function OptimizeBrief({ brief, onDraft, onEdit, onClose, busy }: { brief
       <div className="flex items-center gap-2.5">
         <ScoreDial quality={q} size={40} />
         <div className="min-w-0 flex-1">
-          <p className="text-[14px] font-semibold leading-tight">{!keep ? "What matters most" : q.verdict.action === "none" ? "Nothing needs changing" : "Nothing urgent to change"}</p>
+          <p className="text-[14px] font-semibold leading-tight">{unscoredTraining ? "Review the written program" : !keep ? "What matters most" : q.verdict.action === "none" ? "Nothing needs changing" : "Nothing urgent to change"}</p>
           <p className="text-[12px] text-muted-foreground">
-            {!keep
+            {unscoredTraining
+              ? "Choose a review below to inspect the prescribed workouts."
+              : !keep
               ? "Ranked by what matters for them (safety and recovery first), not by points. Untick anything you'd keep."
               : q.verdict.action === "none"
                 ? "Cleo's read is to keep it as is. Ask for a review anyway, or tick something optional."
@@ -726,6 +732,16 @@ export function OptimizeBrief({ brief, onDraft, onEdit, onClose, busy }: { brief
         <div className="mt-2">
           <p className="px-2 text-[11px] font-semibold text-muted-foreground">Optional fine-tuning (only if clearly worth it)</p>
           <ul className="mt-1 space-y-1">{optional.map(row)}</ul>
+        </div>
+      )}
+      {brief.domain === "training" && (
+        <div className="mt-3 border-t border-border pt-3">
+          <p className="text-[13px] font-medium">Review one aspect of the program</p>
+          <div className="mt-1.5 flex flex-wrap gap-2">
+            {Object.values(EXPERT_REVIEW_ASK).map((ask) => (
+              <Button key={ask} type="button" variant="outline" size="sm" onClick={() => onEdit(ask)} disabled={busy}>{ask}</Button>
+            ))}
+          </div>
         </div>
       )}
       {q.connections.length > 0 && (

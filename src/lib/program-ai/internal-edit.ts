@@ -1,4 +1,5 @@
 /** Deterministic coach-side editing. No provider calls, no external prompts. */
+import type { EngineCtx } from "./engine";
 import { localProgramOperations } from "./local-operations";
 import { missingEquipment } from "@/lib/program-intel/equipment";
 import type { GenerationSetup } from "@/lib/program-intel/recommend";
@@ -17,7 +18,7 @@ const ACCESSORIES = [
   { re:/^(standing dumbbell calf raise|dumbbell calf raise|seated calf raise machine|standing calf raise machine)$/, area:"lower", muscle:"calves" },
 ] as const;
 
-export function internalProgramReply(input: { instruction:string; snap:ProgramSnapshot; catalog:CatalogExercise[]; equipment:GenerationSetup["equipment"] | null; hasRestrictions:boolean }): EditReply {
+export function internalProgramReply(input: { instruction:string; snap:ProgramSnapshot; catalog:CatalogExercise[]; equipment:GenerationSetup["equipment"] | null; hasRestrictions:boolean; signals?:EngineCtx["signals"] }): EditReply {
   const expanded = localProgramOperations(input);
   if (expanded) return expanded;
   const {snap,catalog,equipment,hasRestrictions}=input;
