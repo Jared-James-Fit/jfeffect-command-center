@@ -26,6 +26,8 @@ export type FormPresentation = {
   state: FormUnitState;
   taskType: FormTaskType;
   submissionId: string;
+  /** The visible message that carries the attachment. Older messages have their own UUID. */
+  messageId: string;
   /** The newest unit of its type: never folded into the history summary. */
   latest: boolean;
   /** When the request was sent (falls back to the visible message time). */
@@ -85,6 +87,8 @@ export function planFormMessages(
   for (const [id, u] of units) {
     const req = requests.get(id);
     const sub = submissions.get(id);
+    const visible = sub ?? req;
+    if (!visible) continue;
     const isNewest = newestByType.get(u.taskType)?.id === id;
     const state: FormUnitState = sub ? "completed" : isNewest ? "pending" : "superseded";
     const expanded = isNewest && (state === "pending" || role === "admin");
@@ -93,6 +97,7 @@ export function planFormMessages(
       latest: isNewest,
       taskType: u.taskType,
       submissionId: id,
+      messageId: visible.msgId,
       sentAt: req?.at ?? u.firstAt,
       readAt: req?.readAt ?? null,
       submittedAt: sub?.at ?? null,

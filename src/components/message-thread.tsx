@@ -583,7 +583,7 @@ function AttachmentView({
 }: {
   att: MessageAttachment;
   mine: boolean;
-  message?: Message;
+  message: Message;
   role: SenderRole;
   clientId: string;
   onUseReply?: (text: string) => void;
@@ -618,6 +618,8 @@ function AttachmentView({
         taskType={att.checkin_task_type}
         role={role}
         clientId={clientId}
+        linkedWorkClientId={linkedWork ? clientId : undefined}
+        linkedWorkMessageId={linkedWork ? message.id : undefined}
       />
     );
   }
@@ -627,6 +629,8 @@ function AttachmentView({
         submissionId={att.checkin_submission_id}
         taskType={att.checkin_task_type}
         role={role}
+        linkedWorkClientId={linkedWork ? clientId : undefined}
+        linkedWorkMessageId={linkedWork ? message.id : undefined}
         onUseReply={role === "admin" ? onUseReply : undefined}
       />
     );
@@ -2278,7 +2282,11 @@ export function MessageThread({
           if (historyGroup) {
             return (
               <div key={m.id} id={`message-${m.id}`} className={cn("w-full min-w-0 rounded-2xl transition-[background-color,box-shadow] duration-500", flashMessageId === m.id && FLASH_ROW)}>
-                <FormHistoryGroup group={historyGroup} role={role === "admin" ? "admin" : "client"} />
+                <FormHistoryGroup
+                  group={historyGroup}
+                  role={role === "admin" ? "admin" : "client"}
+                  linkedWorkClientId={linkedWork ? clientId : undefined}
+                />
               </div>
             );
           }
@@ -2326,7 +2334,11 @@ export function MessageThread({
               )}
               {formPlan.get(m.id)?.mode === "compact" ? (
                 <div id={`message-${m.id}`} className={cn("w-full min-w-0 rounded-2xl transition-[background-color,box-shadow] duration-500", flashMessageId === m.id && FLASH_ROW)}>
-                  <FormHistoryRow p={formPlan.get(m.id)!} role={role === "admin" ? "admin" : "client"} />
+                  <FormHistoryRow
+                    p={formPlan.get(m.id)!}
+                    role={role === "admin" ? "admin" : "client"}
+                    linkedWorkClientId={linkedWork ? clientId : undefined}
+                  />
                 </div>
               ) : (
               <div

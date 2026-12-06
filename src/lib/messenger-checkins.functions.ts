@@ -1,5 +1,6 @@
 import { PAIN_RULES } from "@/lib/pain/rules";
 import { createServerFn } from "@tanstack/react-start";
+import { setResponseHeader } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { ensureNextOccurrence } from "@/lib/action-centre.functions";
@@ -187,6 +188,8 @@ async function createRequest(
     ? `${meta.body}\n\n${input.note.trim()}`
     : meta.body;
   const attachment = { kind: "checkin_request", checkin_submission_id: checkin.id };
+  // PostgREST expects JSON text for JSONB array containment. A JS array becomes a Postgres array literal.
+  const attachmentFilter = JSON.stringify([attachment]);
   const now = new Date().toISOString();
   const fields = {
     client_id: input.clientId,
@@ -212,7 +215,7 @@ async function createRequest(
   let message: { id: string } | null = null;
   if (recovering) {
     const { data, error } = await sb.from("messages").select("id").eq("client_id", input.clientId)
-      .contains("attachments", [attachment]).eq("delivery_status", "sent").limit(1).maybeSingle();
+      .contains("attachments", attachmentFilter).eq("delivery_status", "sent").limit(1).maybeSingle();
     if (error) throw new Error(error.message);
     message = data;
   }
@@ -225,7 +228,7 @@ async function createRequest(
     if (error) throw new Error(error.message);
     const { data, error: confirmError } = await sb.from("messages").select("id")
       .eq("id", input.occurrenceId).eq("client_id", input.clientId)
-      .contains("attachments", [attachment]).eq("delivery_status", "sent").maybeSingle();
+      .contains("attachments", attachmentFilter).eq("delivery_status", "sent").maybeSingle();
     if (confirmError) throw new Error(confirmError.message);
     message = data;
   } else if (!message) {
@@ -364,14 +367,83 @@ export const sendMessengerCheckinRequest = createServerFn({ method: "POST" })
     return created;
   });
 
-export const getMessengerCheckin = createServerFn({ method: "POST" })
+function coachRecap(row: any) {
+  // Consent failures from older clients have a local recap, without another model call.
+  if (row.status === "completed" && row.ai_status === "failed" && isCoachConsentMessage(row.ai_error)) {
+    return inAppRecap(row.task_type, row.answers ?? {});
+  }
+  return { ai_analysis: row.ai_analysis, ai_status: row.ai_status, ai_error: row.ai_error };
+}
+
+const checkinRead = z.object({
+  submissionId: z.string().uuid(),
+  linkedWorkClientId: z.string().uuid().optional(),
+  linkedWorkMessageId: z.string().uuid().optional(),
+}).refine((input) => !!input.linkedWorkClientId === !!input.linkedWorkMessageId, {
+  message: "Work check-ins must be opened from their message.",
+});
+
+async function readWorkCheckin(
+  context: Parameters<typeof import("./linked-inbox.server").linkedStaffFor>[0],
+  clientId: string,
+  messageId: string,
+  submissionId: string,
+) {
+  const { linkedCoachingWork } = await import("./coaching-work-access.server");
+  const { assertWorkChat } = await import("./linked-inbox.server");
+  const { db } = await linkedCoachingWork(context);
+  const client = await assertWorkChat(db, clientId);
+  const [message, checkin] = await Promise.all([
+    db.from("messages").select("attachments,sender_role,sender_id")
+      .eq("id", messageId).eq("client_id", clientId).eq("is_internal_note", false)
+      .is("deleted_at", null).in("delivery_status", ["sent", "sending"]).maybeSingle(),
+    db.from("messenger_checkins")
+      .select("id,client_id,task_type,request_message_id,status,submitted_at,answers,reviewed_at,reviewed_via,ai_status,ai_analysis,ai_error")
+      .eq("id", submissionId).eq("client_id", clientId).eq("task_type", "weekly_checkin").maybeSingle(),
+  ]);
+  if (message.error || checkin.error) throw new Error("Could not load the check-in.");
+  const row = checkin.data;
+  const card = message.data;
+  const unavailable = "This check-in is unavailable in this conversation.";
+  if (!row || !card || !Array.isArray(card.attachments)) throw new Error(unavailable);
+
+  // Historic submissions often have their own message UUID. The attachment binds them to this
+  // response. Requests have a back-reference recorded when the coach's card was sent.
+  const attached = card.attachments.some((attachment: any) => {
+    if (attachment?.checkin_submission_id !== row.id ||
+        (attachment.checkin_task_type && attachment.checkin_task_type !== row.task_type)) return false;
+    if (attachment.kind === "checkin_request") {
+      return card.sender_role === "admin" && row.request_message_id === messageId;
+    }
+    return attachment.kind === "checkin_submission" && row.status === "completed" &&
+      card.sender_role === "client" && !!client.user_id && card.sender_id === client.user_id;
+  });
+  if (!attached) throw new Error(unavailable);
+
+  const completed = row.status === "completed";
+  const recap = coachRecap(row);
+  const analysis = completed ? recap.ai_analysis : null;
+  return {
+    id: row.id, client_id: row.client_id, status: row.status, submitted_at: row.submitted_at,
+    reviewed_at: row.reviewed_at, reviewed_via: row.reviewed_via, answers: completed ? row.answers : {},
+    ai_status: completed ? recap.ai_status : null,
+    ai_analysis: analysis ? {
+      summary: analysis.summary, fallback: analysis.fallback, source: analysis.source, reply_source: analysis.reply_source,
+      wins: analysis.wins, focus: analysis.focus, goals: analysis.goals, red_flags: analysis.red_flags,
+      suggested_response: analysis.suggested_response,
+    } : null,
+  };
+}
+
+export const getMessengerCheckin = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { submissionId: string }) =>
-    z.object({ submissionId: z.string().uuid() }).parse(d),
-  )
+  .inputValidator((d: z.input<typeof checkinRead>) => checkinRead.parse(d))
   .handler(async ({ data, context }) => {
-    const sb = await adminClient();
-    const { data: row, error } = await sb
+    setResponseHeader("Cache-Control", "private, no-store");
+    if (data.linkedWorkClientId && data.linkedWorkMessageId) {
+      return readWorkCheckin(context, data.linkedWorkClientId, data.linkedWorkMessageId, data.submissionId);
+    }
+    const { data: row, error } = await context.supabase
       .from("messenger_checkins")
       .select("*")
       .eq("id", data.submissionId)
@@ -383,16 +455,7 @@ export const getMessengerCheckin = createServerFn({ method: "POST" })
       const { id, client_id, status, answers, submitted_at } = row;
       return { id, client_id, status, answers, submitted_at, ai_analysis: null, ai_status: null };
     }
-    // Old permission failures can be opened immediately, without a retry or a bulk rewrite.
-    if (
-      (actor === "admin" || actor === "coach") &&
-      row.status === "completed" &&
-      row.ai_status === "failed" &&
-      isCoachConsentMessage(row.ai_error)
-    ) {
-      return { ...row, ...inAppRecap(row.task_type, row.answers ?? {}) };
-    }
-    return row;
+    return { ...row, ...coachRecap(row) };
   });
 
 export const getMessengerYourWeek = createServerFn({ method: "GET" })
@@ -903,9 +966,10 @@ export const submitMessengerCheckin = createServerFn({ method: "POST" })
     // check-in's UUID so that an interrupted request or concurrent retry can
     // confirm the same message without inserting another copy.
     const attachment = { kind: "checkin_submission", checkin_submission_id: row.id };
+    const attachmentFilter = JSON.stringify([attachment]);
     const { data: priorMessage, error: readMessageError } = !first
       ? await sb.from("messages").select("id").eq("client_id", row.client_id)
-        .contains("attachments", [attachment]).limit(1).maybeSingle()
+        .contains("attachments", attachmentFilter).limit(1).maybeSingle()
       : { data: null, error: null };
     if (readMessageError) throw new Error(readMessageError.message);
     const meta = TASK_META[taskType];
@@ -926,7 +990,7 @@ export const submitMessengerCheckin = createServerFn({ method: "POST" })
       if (messageError) throw new Error(messageError.message);
       const { data: confirmed, error: confirmError } = await sb.from("messages").select("id")
         .eq("id", row.id).eq("client_id", row.client_id).eq("delivery_status", "sent")
-        .contains("attachments", [attachment]).maybeSingle();
+        .contains("attachments", attachmentFilter).maybeSingle();
       if (confirmError || !confirmed) throw new Error("Your answers were saved. Try sending the update to your coach again.");
       return confirmed;
     })();
