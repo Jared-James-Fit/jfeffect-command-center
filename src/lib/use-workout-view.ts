@@ -1,7 +1,11 @@
 import { useCallback } from "react";
+import { useServerFn } from "@tanstack/react-start";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
+import { usePovTarget } from "@/lib/pov/pov-target";
+import { getPovSession } from "@/lib/pov/pov-store";
+import { getPovWorkoutView } from "@/lib/pov/pov-workout-view.functions";
 
 /** How the workout logger shows a workout: every card in a list, or one exercise at a time full screen ("story" = Focus). */
 export type WorkoutView = "list" | "story";
@@ -57,8 +61,14 @@ export function resolveWorkoutView(account: WorkoutView | null, device: WorkoutV
 
 async function saveToAccount(userId: string, view: WorkoutView, attempts = 3): Promise<boolean> {
   for (let i = 0; i < attempts; i++) {
+    // Retries may outlive a login or a view switch. Keep the RPC tied to
+    // the person who made the choice, including if auth switches mid-request.
+    const { data: { session } } = await supabase.auth.getSession();
+    const cached = readCache(userId);
+    if (getPovSession() || session?.user.id !== userId || (cached && cached !== view)) return false;
     // workout_view_set also stamps the first time they used the switch (tried_at)
-    const { error } = await db.rpc("workout_view_set", { _view: view });
+    const { error } = await db.rpc("workout_view_set", { _view: view })
+      .setHeader("Authorization", `Bearer ${session.access_token}`);
     if (!error) {
       // a newer switch may have happened while this one was saving
       if (readCache(userId) === view) lsSet(dirtyKey(userId), null);
@@ -79,11 +89,15 @@ async function saveToAccount(userId: string, view: WorkoutView, attempts = 3): P
  */
 export function useWorkoutView() {
   const { user } = useAuth();
-  const userId = user?.id ?? null;
+  const target = usePovTarget();
+  const readPreview = useServerFn(getPovWorkoutView);
+  // Only a personal visit may read/write the device copy, RPCs or tip stamps.
+  // In preview the List / Focus switch still moves the open workout locally.
+  const userId = target.isPov ? null : user?.id ?? null;
   const qc = useQueryClient();
   const { data, isPlaceholderData, isFetched } = useQuery({
-    queryKey: workoutViewKey(userId),
-    enabled: !!userId,
+    queryKey: target.isPov ? target.key(["workout-view"]) : workoutViewKey(userId),
+    enabled: target.ready && (target.isPov ? !!target.pov : !!userId),
     staleTime: 5 * 60_000,
     placeholderData: (): Saved | undefined => {
       const view = readCache(userId);
@@ -97,6 +111,11 @@ export function useWorkoutView() {
         : undefined;
     },
     queryFn: async (): Promise<Saved> => {
+      if (target.isPov) {
+        if (!target.pov) throw new Error("Select a linked client account.");
+        const view = await readPreview({ data: target.pov });
+        return { view, tried: false, tipsSeen: false };
+      }
       const { data: row, error } = await db.from("workout_view_prefs").select("view, tried_at, focus_tips_at, logging_tips_at").eq("user_id", userId).maybeSingle();
       if (error) throw error;
       const unsaved = ls(dirtyKey(userId!)) === "1";

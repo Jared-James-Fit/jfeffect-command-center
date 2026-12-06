@@ -1,48 +1,62 @@
 import { useCallback, useSyncExternalStore } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { useAuth } from "@/lib/auth";
+import { useClientImpersonation } from "@/lib/client-impersonation";
+import { usePovTarget } from "@/lib/pov/pov-target";
+import { getWorkoutSetAutofill, setWorkoutSetAutofill } from "./set-autofill.functions";
+import { autofillValue, cachedAutofill, flushAutofill, ownAutofill, queueAutofill, subscribeAutofill, syncAutofill } from "./set-autofill-state";
 
-const prefix = "jf-workout-set-autofill:";
-const listeners = new Set<() => void>();
-// A browser may allow reads while refusing writes. Keep a choice made there
-// for the current session, still isolated to the person using the logger.
-const sessionOnly = new Map<string, boolean>();
-
-export function readSetAutofill(userId: string | undefined): boolean {
-  if (!userId) return true;
-  const fallback = sessionOnly.get(userId);
-  if (fallback !== undefined) return fallback;
-  try {
-    return window.localStorage.getItem(prefix + userId) !== "off";
-  } catch {
-    return true;
-  }
-}
-
-export function writeSetAutofill(userId: string | undefined, enabled: boolean) {
-  if (!userId) return;
-  try {
-    window.localStorage.setItem(prefix + userId, enabled ? "on" : "off");
-    sessionOnly.delete(userId);
-  } catch {
-    sessionOnly.set(userId, enabled);
-  }
-  listeners.forEach((listener) => listener());
-}
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  const onStorage = (event: StorageEvent) => {
-    if (event.key === null || event.key.startsWith(prefix)) listener();
+/** The account owns its preference. A coach can try either mode inside a preview for that visit. */
+export function useWorkoutSetAutofill() {
+  const { user } = useAuth();
+  const { client } = useClientImpersonation();
+  const target = usePovTarget();
+  const get = useServerFn(getWorkoutSetAutofill);
+  const set = useServerFn(setWorkoutSetAutofill);
+  const qc = useQueryClient();
+  const ownerId = user?.id;
+  const self = target.isPov ? undefined : ownerId;
+  const remoteKey = target.key(["workout-set-autofill"]);
+  const overrideKey = target.key(["workout-set-autofill-preview"]);
+  const cached = useSyncExternalStore(subscribeAutofill, () => cachedAutofill(self), () => null);
+  const save = useCallback(async (enabled: boolean) => {
+    if (self) await set({ data: { ownerId: self, enabled } });
+  }, [self, set]);
+  const remote = useQuery({
+    queryKey: remoteKey,
+    enabled: target.ready && !!ownerId,
+    staleTime: 30_000,
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
+    queryFn: async () => {
+      if (!ownerId) throw new Error("Sign in to read logging preferences");
+      const read = () => get({ data: { ownerId, pov: target.pov } });
+      if (target.isPov) {
+        if (!target.pov) throw new Error("Select a linked client account");
+        return (await read()) ?? true;
+      }
+      await syncAutofill(ownerId, read, save);
+      return autofillValue(cachedAutofill(ownerId)) ?? false;
+    },
+  });
+  // This key begins with pov-crew in preview, which the app excludes from disk persistence.
+  const override = useQuery<boolean>({ queryKey: overrideKey, queryFn: () => false, enabled: false });
+  const change = (next: boolean) => {
+    if (target.isPov) {
+      qc.setQueryData(overrideKey, next);
+    } else if (self) {
+      queueAutofill(self, next);
+      void flushAutofill(self, save).catch(() => {
+        // Keep the pending switch on-device until this account reconnects.
+        void qc.invalidateQueries({ queryKey: remoteKey });
+      });
+    }
   };
-  window.addEventListener("storage", onStorage);
-  return () => {
-    listeners.delete(listener);
-    window.removeEventListener("storage", onStorage);
-  };
-}
-
-/** One choice per account on this device, shared by List and Focus. */
-export function useSetAutofill(userId: string | undefined) {
-  const enabled = useSyncExternalStore(subscribe, () => readSetAutofill(userId), () => true);
-  const setEnabled = useCallback((next: boolean) => writeSetAutofill(userId, next), [userId]);
-  return [enabled, setEnabled] as const;
+  const validPreview = !!ownerId && !!client?.pov?.id;
+  // Only the real login can use its own metadata when opening offline.
+  const enabled = target.isPov
+    ? override.data ?? remote.data ?? (validPreview && !client?.user_id)
+    : ownAutofill(cached, remote.data, user?.user_metadata);
+  return { enabled, setEnabled: (target.isPov ? validPreview : !!self) ? change : undefined };
 }

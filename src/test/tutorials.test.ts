@@ -37,9 +37,17 @@ describe("tutorials", () => {
     expect(ui).toContain('.from("feature_announcement_views")');
     expect(ui).toContain("if (isImpersonating || loading || !tier || !seen || open) return;");
     expect(ui).toContain('document.querySelector(\'[role="dialog"], [role="alertdialog"]\')');
-    expect(ui).toContain("<QuickLogTips");
+    expect(ui).toContain("<QuickLogTipsReplay");
     expect(read("src/routes/_authenticated/portal/account.tsx")).toContain('<SettingsSection id="help" icon={LifeBuoy} title="Help & Tutorials">');
     expect(read("src/routes/_authenticated/portal/route.tsx")).toContain("<TutorialGate />");
     expect(read("src/components/support/support-conversation.tsx")).toContain('hash="help"');
+  });
+
+  it("replays the logger with the active athlete's setting and video access from either Help entry", () => {
+    expect(read("src/components/training-help-sheet.tsx")).toContain("<QuickLogTipsReplay");
+    const replay = read("src/components/workout-day/quick-log-tips-replay.tsx");
+    expect(replay).toContain("useWorkoutSetAutofill()");
+    expect(replay).toContain('useEntitlement("lift_review")');
+    expect(replay).toContain("autoFillUpcomingSets={enabled} videoOn={videoOn}");
   });
 });

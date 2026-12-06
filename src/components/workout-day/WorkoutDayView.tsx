@@ -62,7 +62,7 @@ import { runJob } from "@/lib/progress-jobs";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/platform/haptics";
 import { useWorkoutView } from "@/lib/use-workout-view";
-import { useSetAutofill } from "@/lib/workouts/set-autofill-preference";
+import { useWorkoutSetAutofill } from "@/lib/workouts/set-autofill-preference";
 import { FocusIntro, FocusTips, useFocusIntro } from "@/components/workout-day/focus-intro";
 import { QuickLogTips } from "@/components/workout-day/quick-log-tips";
 import { FocusUsageTracker } from "@/lib/focus-usage";
@@ -1788,8 +1788,7 @@ function WorkoutDay({
   // account's saved choice opens it; it's the list's own cards laid out side by
   // side, so switching view never remounts a card or drops what's typed in it.
   const { view: savedView, setView: saveWorkoutView, tried: focusTried, known: focusKnown, noteIntro, tipsSeen: focusTipsSeen, markTipsSeen, loggingTipsSeen, markLoggingTipsSeen } = useWorkoutView();
-  const autofillOwner = portalUserId ?? (isImpersonating && client?.id ? `client:${client.id}` : undefined);
-  const [autoFillUpcomingSets, setAutoFillUpcomingSets] = useSetAutofill(autofillOwner);
+  const { enabled: autoFillUpcomingSets, setEnabled: setAutoFillUpcomingSets } = useWorkoutSetAutofill();
   // How Focus works: by itself once per account (the first time in Focus), and from its ? any time.
   const [focusTipsOpen, setFocusTipsOpen] = useState(false);
   // "Fastest way to log" (quick-log-tips.tsx): by itself once per account, the
@@ -3112,7 +3111,7 @@ function WorkoutDay({
                     onUnitChange={(u, opts) => setExerciseUnit(r.exercises?.id ?? r.exercise_id ?? null, r.id, u, opts)}
                     focusMode={storyOpen}
                     autoFillUpcomingSets={autoFillUpcomingSets}
-                    onAutoFillChange={autofillOwner ? setAutoFillUpcomingSets : undefined}
+                    onAutoFillChange={setAutoFillUpcomingSets}
                     weekIndex={(week as any)?.week_index ?? null}
                     onChange={cardioRow ? refreshCardio : refresh}
                     startsWorkout={!cardioRow}

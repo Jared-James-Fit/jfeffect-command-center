@@ -44,6 +44,22 @@ describe("/m is only a redirect now (plus the Fillout landing)", () => {
 });
 
 describe("the member-only workout system is retired", () => {
+  it("opens the same workout logger under an account-scoped portal for members, coaching clients and linked previews", () => {
+    const shell = read("src/routes/_authenticated/portal/route.tsx");
+    const session = read("src/components/portal/portal-tab-session.tsx");
+    const day = read("src/components/workout-day/portal-workout-day.tsx");
+    expect(shell).toMatch(/base = isSelfServe \? selfServeBottomNav : clientBottomNav/);
+    expect(shell).toContain("usePortalTabSession(bottomNav)");
+    expect(shell).toContain("key={JSON.stringify([user?.id, target, isImpersonating])}");
+    expect(session).toContain('from: "/_authenticated/portal/workouts/$dayId"');
+    expect(session).toContain('<WorkoutDay dayId={retained.dayId} search={retained.search} />');
+    expect(session).toContain('import("@/components/workout-day/portal-workout-day")');
+    expect(day).toContain("povClient?.id ?? ownClient?.id");
+    expect(day).toContain("<WorkoutDayView");
+    expect(read("src/lib/service-tier.ts")).toContain("noAccount: isImpersonating ? !userId");
+    expect(shell).toContain('"No login linked"');
+  });
+
   it("one workout adapter: everyone trains on the shared program system", () => {
     expect(existsSync("src/lib/workout-context/member-adapter.ts")).toBe(false);
     const ctx = read("src/lib/workout-context/index.ts");
