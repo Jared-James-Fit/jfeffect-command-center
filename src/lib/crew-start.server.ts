@@ -4,7 +4,8 @@ import { OWNER_PERSONAL } from "./linked-owner";
 
 type Context = { userId: string; supabase: SupabaseClient };
 export type CrewStartInput = { requestId: string; name: string | null; userIds: string[] };
-export type CrewStartResult = { group_id: string; invited: string[]; repeated?: boolean; thread?: CrewThread | null };
+type CreatedThread = Omit<CrewThread, "last"> & { last: Omit<NonNullable<CrewThread["last"]>, "attachments"> | null };
+export type CrewStartResult = { group_id: string; invited: string[]; repeated?: boolean; thread?: CreatedThread | null };
 
 export async function startMemberCrew(context: Context, input: CrewStartInput): Promise<CrewStartResult> {
   const users = [...new Set(input.userIds)].filter(id => id !== context.userId);
@@ -39,5 +40,10 @@ async function withVisibleThread(db: SupabaseClient, result: CrewStartResult): P
   const { data } = await db.rpc("chat_crew_threads");
   const thread = Array.isArray(data) ? data.find((row: CrewThread) => row.group_id === result.group_id) : null;
   if (result.repeated && (!thread || thread.status !== "joined")) throw new Error("This chat is no longer in your inbox.");
-  return { ...result, thread: thread ?? null };
+  if (!thread) return { ...result, thread: null };
+  if (thread.last) {
+    const { attachments: _attachments, ...preview } = thread.last;
+    return { ...result, thread: { ...thread, last: preview } };
+  }
+  return { ...result, thread };
 }
