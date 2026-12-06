@@ -73,7 +73,7 @@ export function ClientLegalSafety({
   requiredOnly,
   documentsOnly = false,
 }: { bare?: boolean; requiredOnly?: string[]; documentsOnly?: boolean } = {}) {
-  const { user } = useAuth();
+  const { user, accountRole } = useAuth();
   const preview = useViewingAsClient();
   const statusFn = useServerFn(listMyLegalStatus);
   const consentsFn = useServerFn(listMyConsents);
@@ -102,29 +102,28 @@ export function ClientLegalSafety({
   }
 
   const documentList = (
-      <QueryState
-        query={statusQ}
-        what="your documents"
-        errorSize="inline"
-        skeleton={<ListSkeleton rows={3} avatar={false} />}
-      >
-        {(docs) => {
-          // Membership has its own version-aware acknowledgement form.
-          const available = docs.filter((doc) => !doc.emergency_disabled && doc.slug !== MEMBERSHIP_AGREEMENT_SLUG);
-          const required = available.filter(isAsked);
-          const other = available.filter((d) => !isAsked(d) && !d.is_optional_consent);
-          const consentDocs = available.filter((d) => d.is_optional_consent);
-          return (
-            <div className="space-y-5">
-              {required.length > 0 && <Section title="Required" docs={required} />}
-              {other.length > 0 && <Section title="Other documents" docs={other} />}
-              {consentDocs.length > 0 && (
-                <Section title="Optional releases and consent" docs={consentDocs} />
-              )}
-            </div>
-          );
-        }}
-      </QueryState>
+    <QueryState query={statusQ} what="your documents" errorSize="inline" skeleton={<ListSkeleton rows={3} avatar={false} />}>
+      {(docs) => {
+        // The member-specific health and risk form owns its acknowledgements.
+        const staff = documentsOnly && accountRole !== "member" && accountRole !== "client";
+        const available = docs.filter((d) => !d.emergency_disabled && d.slug !== MEMBERSHIP_AGREEMENT_SLUG &&
+          (!staff || d.audience === "everyone" || (SIGNUP_LEGAL_SLUGS as readonly string[]).includes(d.slug)));
+        const asked = available.filter(isAsked);
+        const accepted = (d: LegalDoc) => !!d.accepted_at || d.satisfied_by_prior_version;
+        const pending = documentsOnly ? asked.filter((d) => !accepted(d)) : asked;
+        const onFile = documentsOnly ? available.filter(accepted) : [];
+        const other = available.filter((d) => !isAsked(d) && !d.is_optional_consent && (!documentsOnly || !accepted(d)));
+        const consentDocs = available.filter((d) => d.is_optional_consent && (!documentsOnly || !accepted(d)));
+        return (
+          <div className="space-y-5">
+            {pending.length > 0 && <Section title={documentsOnly ? "Needs your attention" : "Required"} docs={pending} />}
+            {onFile.length > 0 && <Section title="On file" docs={onFile} />}
+            {other.length > 0 && <Section title="Other documents" docs={other} readOnly={documentsOnly} />}
+            {consentDocs.length > 0 && <Section title="Optional releases and consent" docs={consentDocs} />}
+          </div>
+        );
+      }}
+    </QueryState>
   );
   if (documentsOnly) return documentList;
 
@@ -209,13 +208,13 @@ export function ClientLegalSafety({
   );
 }
 
-function Section({ title, docs, gate }: { title: string; docs: LegalDoc[]; gate?: boolean }) {
+function Section({ title, docs, gate, readOnly }: { title: string; docs: LegalDoc[]; gate?: boolean; readOnly?: boolean }) {
   return (
     <div className="space-y-2">
       <h4 className="text-sm font-semibold">{title}</h4>
       <div className="space-y-2">
         {docs.map((d) => (
-          <DocRow key={d.document_id} doc={d} gate={gate} />
+          <DocRow key={d.document_id} doc={d} gate={gate} readOnly={readOnly} />
         ))}
       </div>
     </div>
@@ -265,7 +264,7 @@ function StateWord({ state }: { state: DocState }) {
   );
 }
 
-function DocRow({ doc, gate }: { doc: LegalDoc; gate?: boolean }) {
+function DocRow({ doc, gate, readOnly }: { doc: LegalDoc; gate?: boolean; readOnly?: boolean }) {
   const [open, setOpen] = useState(false);
   const [checked, setChecked] = useState(false);
   const [typedName, setTypedName] = useState("");
@@ -274,7 +273,7 @@ function DocRow({ doc, gate }: { doc: LegalDoc; gate?: boolean }) {
   const state = docState(doc, gate);
   const isAccepted = state === "accepted" || state === "prior";
   const preview = useViewingAsClient();
-  const canAccept = !preview && !isAccepted && state !== "info";
+  const canAccept = !preview && !readOnly && !isAccepted && state !== "info";
   const method: string = doc.version?.signature_method ?? "checkbox";
   const words = acceptanceWords(doc.title ?? "", method);
   const ready =

@@ -20,7 +20,7 @@ export function AgreementsSheet({ open, onOpenChange }: {
 }) {
   const { user, accountRole, preview } = useAuth();
   const { isImpersonating } = useClientImpersonation();
-  if (!open || !user || preview || isImpersonating) return null;
+  if (!open || !user || !accountRole || preview || isImpersonating) return null;
   const athlete = accountRole === "member" || accountRole === "client";
   return (
     <Sheet open onOpenChange={onOpenChange}>

@@ -730,7 +730,7 @@ export function TeamMemberAgreements({
           skeleton={<ListSkeleton rows={2} avatar={false} />}
         >
           {(rows) => {
-            const team = rows.filter((r) => r.team);
+            const team = rows.filter((r) => r.team || r.kind === "monthly_reminder");
             return team.length ? (
               <AccountRecordsList records={team} />
             ) : (
