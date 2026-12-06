@@ -141,10 +141,12 @@ export const saveMyRoadmapGoalFn = createServerFn({ method: "POST" })
       .object({
         type: z.enum(["lose", "gain", "maintain", "performance_cut"]).nullable(),
         value: z.number().min(25).max(400).nullable(),
+        valueMax: z.number().min(25).max(400).nullable().optional(),
         unit: z.enum(["kg", "lb"]),
         date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
         meet: meetSchema,
       })
+      .refine((goal) => goal.valueMax == null || (goal.type === "maintain" && goal.value != null && goal.valueMax >= goal.value), "Enter a valid maintenance range")
       .parse(d),
   )
   .handler(async ({ data, context }) => {
@@ -160,7 +162,7 @@ export const saveMyRoadmapGoalFn = createServerFn({ method: "POST" })
       .update({
         bodyweight_goal_type: clear ? null : data.type,
         bodyweight_goal_value: clear ? null : data.value,
-        bodyweight_goal_value_max: null,
+        bodyweight_goal_value_max: data.type === "maintain" ? data.valueMax : null,
         bodyweight_goal_unit: clear ? null : data.unit,
         bodyweight_goal_date: clear ? null : data.date,
         bodyweight_goal_set_at: clear ? null : new Date().toISOString(),

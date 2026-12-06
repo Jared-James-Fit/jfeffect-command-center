@@ -4,7 +4,7 @@
  * the few words both the athlete's and the coach's screens use.
  */
 import type { CheckinAsk, Decision, Macros, ProgressStatus, RoadmapPlan, RoadmapRead } from "@/lib/nutrition-roadmap/types";
-import { round } from "@/lib/weight-management/units";
+import { fmtWeight, fromKg, round, toKg, type WeightUnit } from "@/lib/weight-management/units";
 import { cleanWeighIns } from "@/lib/weight-management/trajectory";
 
 export type RevisionSummary = {
@@ -28,6 +28,7 @@ export type PendingRevision = RevisionSummary & {
 export type RoadmapGoalForm = {
   type: "lose" | "gain" | "maintain" | "performance_cut" | "custom" | null;
   value: number | null;
+  valueMax?: number | null;
   unit: "kg" | "lb";
   date: string | null;
   meet: { name: string | null; date: string | null; weightClass: string | null; federation: string | null; sport: "powerlifting" | "bodybuilding" | "other" } | null;
@@ -58,22 +59,61 @@ export type RoadmapView = {
   missing: string[];
 };
 
-/** An undated goal stays undated. A current phase target has its own deadline. */
-export function roadmapWeightTarget(read: { plan: Pick<RoadmapPlan, "goal">; currentBlock: RoadmapRead["currentBlock"] }): { label: "Goal weight" | "Phase target"; kg: number; date: string | null } | null {
-  const goal = read.plan.goal;
-  if (goal?.kg != null && Number.isFinite(goal.kg) && goal.kg > 0) {
-    return { label: "Goal weight", kg: goal.kg, date: goal.date };
-  }
-  const block = read.currentBlock;
-  const kg = block?.weight?.targetKg;
-  if (block && kg != null && Number.isFinite(kg) && kg > 0) {
-    return { label: "Phase target", kg, date: block.end };
-  }
-  return null;
+export type RoadmapGoalWeight = {
+  label: string;
+  kg: number;
+  maxKg?: number;
+  date: string | null;
+};
+
+type GoalRead = { plan: Pick<RoadmapPlan, "goal">; currentBlock: RoadmapRead["currentBlock"] };
+type SavedWeightGoal = Pick<RoadmapGoalForm, "type" | "value" | "valueMax" | "unit"> & { date?: string | null };
+
+function positiveWeight(value: number | null | undefined): value is number {
+  return value != null && Number.isFinite(value) && value > 0;
 }
 
-export function latestRoadmapWeighIn(series: RoadmapView["series"], today: string) {
-  const points = cleanWeighIns(series).filter((point) => point.date <= today);
+/** A profile goal may have changed since the coach approved the roadmap. Keep their dates and weights independent. */
+export function roadmapGoalWeights(read: GoalRead, saved: SavedWeightGoal | null, unit: WeightUnit) {
+  const approved = read.plan.goal;
+  const block = read.currentBlock;
+  const phase: RoadmapGoalWeight | null = block && positiveWeight(block.weight?.targetKg)
+    ? { label: "Phase target", kg: block.weight.targetKg, date: block.end }
+    : null;
+  const classLimit = approved?.source === "meet" && positiveWeight(approved.limitKg) ? approved.limitKg : null;
+  const classLabel = classLimit != null && unit !== "kg" ? `${fmtWeight(classLimit, "kg")} class limit` : "Weight class limit";
+  let final: RoadmapGoalWeight | null = null;
+  let assessed = false;
+  if (saved?.type && positiveWeight(saved.value)) {
+    const value = toKg(saved.value, saved.unit);
+    const upper = saved.type === "maintain" && positiveWeight(saved.valueMax) ? toKg(saved.valueMax, saved.unit) : value;
+    const range = value !== upper;
+    const savedClass = saved.type === "performance_cut" && classLimit != null && approved?.date === saved.date
+      && round(fromKg(classLimit, saved.unit), 1) === round(saved.value, 1);
+    final = { label: savedClass ? classLabel : range ? "Goal range" : "Goal weight", kg: Math.min(value, upper), maxKg: range ? Math.max(value, upper) : undefined, date: saved.date ?? null };
+    // The engine stores kg to two decimals and assesses maintenance at the midpoint of the range.
+    const midpoint = (value + upper) / 2;
+    const direction = saved.type === "lose" || saved.type === "performance_cut" ? "at_most" : saved.type === "gain" ? "at_least" : "around";
+    assessed = !!approved && positiveWeight(approved.kg) && (savedClass || (
+      Math.abs(approved.kg - midpoint) <= 0.011 && approved.date === final.date && approved.direction === direction
+    ));
+  } else if (approved && classLimit != null) {
+    final = { label: classLabel, kg: classLimit, date: approved.date };
+    assessed = positiveWeight(approved.kg);
+  } else if (approved && positiveWeight(approved.kg)) {
+    final = { label: "Goal weight", kg: approved.kg, date: approved.date };
+    assessed = true;
+  }
+  return { final, phase, assessed };
+}
+
+export function formatRoadmapGoalWeight(weight: RoadmapGoalWeight, unit: WeightUnit): string {
+  if (weight.maxKg == null) return fmtWeight(weight.kg, unit);
+  return `${round(fromKg(weight.kg, unit), 1)}–${fmtWeight(weight.maxKg, unit)}`;
+}
+
+export function latestRoadmapWeighIn(series: RoadmapView["series"] | undefined | null, today: string) {
+  const points = cleanWeighIns(series ?? []).filter((point) => point.date <= today);
   return points.at(-1) ?? null;
 }
 

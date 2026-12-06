@@ -95,6 +95,7 @@ export function GoalSheet({ open, onOpenChange, clientId, view, current }: { ope
       toast.success("Goal saved");
       qc.invalidateQueries({ queryKey: weightKey(clientId) });
       qc.invalidateQueries({ queryKey: ["client-bodyweight-goal", clientId] });
+      qc.invalidateQueries({ queryKey: ["nutrition-roadmap"] });
       onOpenChange(false);
     },
     onError: (e: any) => toast.error(e?.message ?? "Couldn't save the goal"),

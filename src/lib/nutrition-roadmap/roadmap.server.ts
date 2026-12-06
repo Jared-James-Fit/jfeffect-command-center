@@ -73,6 +73,7 @@ export function assemble(loaded: LoadedRoadmap, hist: RevisionSummary[], opts: {
     goal: {
       type: wm.client.goal.type,
       value: wm.client.goal.value,
+      valueMax: wm.client.goal.valueMax,
       unit: wm.client.goalUnit ?? wm.client.unit,
       date: wm.client.goal.date,
       meet: ag?.date ? { name: ag.name ?? null, date: ag.date, weightClass: ag.weightClass ?? null, federation: ag.federation ?? null, sport: ag.sport ?? "powerlifting" } : null,

@@ -24,7 +24,7 @@ import { todayLocalISO } from "@/lib/today";
 import { fmtDay } from "@/lib/weight-management/units";
 import { prefillPlanAiChange } from "@/lib/weight-management/handoff";
 import { decideRoadmapRevisionFn, refreshClientRoadmapFn, saveRoadmapPrefsFn } from "@/lib/nutrition-roadmap/roadmap.functions";
-import { kcalWords, type CoachRoadmapView } from "@/lib/nutrition-roadmap/view";
+import { formatRoadmapGoalWeight, kcalWords, roadmapGoalWeights, type CoachRoadmapView } from "@/lib/nutrition-roadmap/view";
 import { RoadmapChart } from "@/components/nutrition-roadmap/roadmap-chart";
 import { BlockTimeline, FeasibilityDetail, HistoryList, StatusBadge, StatusLine, VerdictChip } from "@/components/nutrition-roadmap/roadmap-parts";
 import { ROADMAP_ROOT, useClientRoadmap } from "@/components/nutrition-roadmap/roadmap-queries";
@@ -113,11 +113,14 @@ export function RoadmapCoachCard({ clientId, className }: { clientId: string; cl
     </div>
   );
 
+  const { final, assessed } = roadmapGoalWeights(v.read ?? { plan: { goal: null }, currentBlock: null }, v.goal, v.unit);
   if (v.state === "no_goal" || !v.read) {
     return (
       <Card id="roadmap" className={cn("p-4 md:p-5", className)} data-roadmap-coach="no-goal">
         {header(undefined, actions)}
-        <p className="mt-2 text-[14px] text-muted-foreground">Nothing to plan yet. Set a bodyweight goal in Weight management, a meet prep, or a nutrition plan with a phase, and the roadmap drafts itself for your OK.</p>
+        {final ? <p className="mt-2 text-sm">{final.label} · <strong>{formatRoadmapGoalWeight(final, v.unit)}</strong>
+          {final.date && <> by {day(final.date)}</>}. A roadmap is not available yet.</p>
+          : <p className="mt-2 text-sm text-muted-foreground">Set a bodyweight goal in Weight management or add a competition to build a roadmap.</p>}
         {v.missing.length > 0 && (
           <ul className="mt-2 list-disc space-y-0.5 pl-5 text-[13px] text-muted-foreground">
             {v.missing.map((m) => (
@@ -136,7 +139,14 @@ export function RoadmapCoachCard({ clientId, className }: { clientId: string; cl
 
   return (
     <Card id="roadmap" className={cn("space-y-4 p-4 md:p-5", className)} data-roadmap-coach="ready">
-      {header(<StatusBadge status={read.progress.status} />, actions)}
+      {header(<span className="inline-flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">Current phase <StatusBadge status={read.progress.status} /></span>, actions)}
+
+      {final && <div className="text-sm">
+        <div className="text-xs text-muted-foreground">{final.label}</div>
+        <strong className="text-lg tabular-nums">{formatRoadmapGoalWeight(final, v.unit)}</strong>
+        {final.date && <span className="ml-2 text-muted-foreground">by {day(final.date)}</span>}
+        {!assessed && <p className="mt-1 text-muted-foreground">The current roadmap does not assess this goal. {p ? "Review the proposed update below." : "Refresh the roadmap to review it against this target."}</p>}
+      </div>}
 
       {p && (
         <div className="space-y-2 rounded-lg border border-warning/40 p-3" data-roadmap-proposal={p.trigger}>
@@ -169,7 +179,7 @@ export function RoadmapCoachCard({ clientId, className }: { clientId: string; cl
         </div>
       )}
 
-      <StatusLine read={read} explanation={v.explanation} />
+      <StatusLine read={read} explanation={assessed ? v.explanation : null} />
       {read.decision.action !== "hold" && (
         <div className="rounded-lg bg-muted/50 p-3 text-[14px]" data-roadmap-decision={read.decision.action}>
           <div className="font-medium">{read.decision.headline}</div>
@@ -186,7 +196,7 @@ export function RoadmapCoachCard({ clientId, className }: { clientId: string; cl
         </ul>
       )}
 
-      <RoadmapChart read={read} series={v.series} unit={v.unit} />
+      <RoadmapChart showProjection={assessed} read={read} series={v.series} unit={v.unit} />
 
       <div className="text-[14px]">
         <span className="font-medium">Next review {day(read.checkin.on)}</span> <span className="text-muted-foreground">· {read.checkin.reason}</span>
@@ -197,8 +207,8 @@ export function RoadmapCoachCard({ clientId, className }: { clientId: string; cl
         <Section value="journey" title="The journey" sub={`${read.plan.blocks.length} blocks`}>
           <BlockTimeline plan={read.plan} unit={v.unit} currentTargets={v.current} />
         </Section>
-        <Section value="feasibility" title="Is the goal realistic?" sub={<VerdictChip verdict={read.plan.feasibility.verdict} />}>
-          <FeasibilityDetail f={read.plan.feasibility} unit={v.unit} />
+        <Section value="feasibility" title="Goal assessment" sub={assessed && <VerdictChip verdict={read.plan.feasibility.verdict} />}>
+          {assessed ? <FeasibilityDetail f={read.plan.feasibility} unit={v.unit} /> : <p className="text-sm">{final ? "The current roadmap has no assessment for this saved goal." : "Set a goal weight in Weight management to assess it."}</p>}
           <p className="mt-2 text-[13px] text-muted-foreground">
             Maintenance estimate {read.plan.energy.kcal} kcal ({read.plan.energy.lowKcal}–{read.plan.energy.highKcal}, {read.plan.energy.confidence} confidence). {read.plan.energy.why} Lowest planned intake {read.plan.energy.floorKcal} kcal.
           </p>

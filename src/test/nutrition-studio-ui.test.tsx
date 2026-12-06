@@ -142,7 +142,8 @@ describe("the member Nutrition landing", () => {
       const stream = await renderToReadableStream(landingPage(premium, null));
       await stream.allReady;
       const html = await new Response(stream).text();
-      expect(html.includes("Plan your nutrition roadmap")).toBe(premium);
+      expect(html.includes('data-roadmap-card="no-goal"')).toBe(premium);
+      expect(html.includes("Set a goal")).toBe(premium);
     }
   });
 

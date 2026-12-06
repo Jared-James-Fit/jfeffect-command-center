@@ -30,6 +30,14 @@ describe("the Home link to an approved nutrition goal", () => {
     expect(html).toContain("160.7 lb by Jan 11, 2027");
   });
 
+  it("uses the current saved target and its date when an approved plan contains only a phase", () => {
+    const saved = { type: "lose", value: 145.5, unit: "lb", date: "2027-02-07" } as const;
+    const html = renderGoal(<HomeNutritionGoal {...props} goal={saved} showRoadmap />, { kg: null, date: null });
+    expect(html).toContain("145.5 lb by Feb 7, 2027");
+    expect(html).not.toMatch(/160.7 lb|Jan 11/);
+    expect(html).toContain("#nutrition-goal");
+  });
+
   it("uses a final goal over the phase target and preserves an undated goal", () => {
     const html = renderGoal(<HomeNutritionGoal {...props} unit="kg" showRoadmap />, { kg: 70, date: null });
     expect(html).toContain("Goal weight");
