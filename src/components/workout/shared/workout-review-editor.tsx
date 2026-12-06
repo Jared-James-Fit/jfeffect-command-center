@@ -174,8 +174,8 @@ export function WorkoutReviewEditor({
   const painContextFn = useServerFn(getPainReportContextFn);
   const qc = useQueryClient();
   // A member has no coach: nothing here says it goes to one (their notes stay theirs).
-  const { isSelfServe } = useServiceTier();
-  const coached = hasCoach && !isSelfServe;
+  const { isCoaching } = useServiceTier();
+  const coached = hasCoach && isCoaching;
   // Fixed for the whole open → save → close cycle: saving writes the review,
   // which flips `initial.submittedAt` before the sheet has finished closing.
   const [isEdit, setIsEdit] = useState(!!initial?.submittedAt);
@@ -406,7 +406,7 @@ export function WorkoutReviewEditor({
               {isEdit ? "Edit your review" : "How'd it go?"}
             </SheetTitle>
             <SheetDescription className="text-xs">
-              {pain ? (coached ? "Your coach sees this." : "Tunes your next session.") : coached ? "4 quick taps. Your coach sees this." : "4 quick taps. Tunes your next session."}
+              {coached ? (pain ? "Your coach sees this." : "4 quick taps. Your coach sees this.") : "Record how this workout felt."}
             </SheetDescription>
           </SheetHeader>
         </div>
@@ -511,7 +511,7 @@ export function WorkoutReviewEditor({
               <Textarea
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder={pain ? "Anything else your coach should know?" : coached ? "Anything your coach should know?" : "Anything to remember about today?"}
+                placeholder={coached ? (pain ? "Anything else your coach should know?" : "Anything your coach should know?") : "Anything to remember about today?"}
                 rows={2}
                 maxLength={600}
                 className="resize-none"

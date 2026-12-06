@@ -3,7 +3,7 @@
  * the writes behind every button. Callers (roadmap.functions.ts) check who's
  * asking before anything here runs with the service role.
  */
-import { eligiblePlanningMember } from "@/lib/premium/member-planning.server";
+import { eligiblePlanningMember, readRoadmapClient } from "@/lib/premium/member-planning.server";
 import { buildRoadmap } from "@/lib/nutrition-roadmap/build";
 import { loadRoadmap, REVISION_SELECT, type LoadedRoadmap, type RevisionRow } from "@/lib/nutrition-roadmap/load.server";
 import { activateRevision, evaluateRoadmap, writeMemberTargets } from "@/lib/nutrition-roadmap/evaluate.server";
@@ -84,29 +84,34 @@ export function assemble(loaded: LoadedRoadmap, hist: RevisionSummary[], opts: {
 }
 
 /** The athlete's own view. A self-coached athlete with a goal and no roadmap gets one built now. */
-export async function myRoadmapView(_sb: any, admin: any, clientId: string, opts: { canEdit: boolean }): Promise<RoadmapView> {
+export async function myRoadmapView(_sb: any, admin: any, clientId: string, opts: { canEdit: boolean }): Promise<RoadmapView | null> {
   // read on the server: the caller is already checked to be this athlete (or staff previewing them), and
   // `assemble` only hands out what an athlete may see; a coached athlete can't read the roadmap tables
   // directly (the coach's draft and decision stay the coach's until approved)
   const sb = admin;
   let loaded = await loadRoadmap(sb, clientId);
+  if (!loaded) return null;
   if (opts.canEdit && loaded.selfCoached && !loaded.active) {
     const { fresh } = buildRoadmap(loaded.ctx);
     if (fresh.goal && fresh.startKg != null) {
       await evaluateRoadmap(admin, clientId, { trigger: "open" });
       loaded = await loadRoadmap(sb, clientId);
+      if (!loaded) return null;
     }
   }
   return assemble(loaded, await history(sb, clientId, true), { canEdit: opts.canEdit, coach: false });
 }
 
 /** The coach's view: a first draft is made the first time there's something to plan. */
-export async function coachRoadmapView(sb: any, admin: any, clientId: string): Promise<CoachRoadmapView> {
-  let loaded = await loadRoadmap(sb, clientId);
+export async function coachRoadmapView(sb: any, admin: any, clientId: string): Promise<CoachRoadmapView | null> {
+  // The grant RPC is service-only. Read the underlying records with the coach's own session.
+  let loaded = await loadRoadmap(sb, clientId, { accessDb: admin });
+  if (!loaded) return null;
   const first = buildRoadmap(loaded.ctx);
   if (!loaded.active && !loaded.pending && first.fresh.goal && first.fresh.startKg != null && !loaded.archived) {
     await evaluateRoadmap(admin, clientId, { trigger: "coach" });
-    loaded = await loadRoadmap(sb, clientId);
+    loaded = await loadRoadmap(sb, clientId, { accessDb: admin });
+    if (!loaded) return null;
   }
   const view = assemble(loaded, await history(sb, clientId, false), { canEdit: true, coach: true });
   const { fresh } = buildRoadmap(loaded.ctx);
@@ -128,13 +133,16 @@ export async function decideRevision(admin: any, revision: RevisionRow, decision
     await admin.from("nutrition_roadmaps").update({ needs_coach: false }).eq("client_id", revision.client_id);
     return { ok: true, instruction: null, targetsWritten: false };
   }
+  if (revision.decider === "athlete") {
+    if ((await eligiblePlanningMember(admin, by))?.id !== revision.client_id) throw new Error("Adaptive target changes and nutrition roadmaps are unavailable here.");
+  } else if (!(await readRoadmapClient(admin, revision.client_id))) {
+    throw new Error("Nutrition roadmaps are unavailable for this athlete.");
+  }
   const proposal = (revision.proposal as Decision | null) ?? null;
   let targetsWritten = false;
   let instruction: string | null = null;
   if (proposal?.next) {
     if (revision.decider === "athlete") {
-      const athlete = await eligiblePlanningMember(admin, by);
-      if (!athlete || athlete.id !== revision.client_id) throw new Error("Adaptive target changes are unavailable here. You can set your targets in Nutrition.");
       const { data: m } = await admin.from("app_members").select("id").eq("user_id", by).maybeSingle();
       if (m?.id) {
         const current = revision.plan.blocks.find((b) => b.status === "current") ?? null;
@@ -157,8 +165,8 @@ export async function decideRevision(admin: any, revision: RevisionRow, decision
 /** The words for the roadmap in effect, written once and kept. */
 export async function explainActive(admin: any, clientId: string): Promise<{ summary: string; focus: string } | null> {
   const loaded = await loadRoadmap(admin, clientId);
+  if (!loaded?.active) return null;
   const active = loaded.active;
-  if (!active) return null;
   if (active.explanation?.summary) return { summary: String(active.explanation.summary), focus: String(active.explanation.focus ?? "") };
   // the athlete's numbers go to OpenAI only with their permission (5.1.2(i), src/lib/ai-consent); without it
   // (or when it can't be read) nobody is asked and the engine's own words stand

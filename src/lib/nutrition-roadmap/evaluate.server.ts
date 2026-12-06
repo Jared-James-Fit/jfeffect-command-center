@@ -83,8 +83,9 @@ export async function activateRevision(admin: any, clientId: string, revisionId:
   await admin.from("nutrition_roadmaps").upsert({ client_id: clientId, active_revision_id: revisionId }, { onConflict: "client_id" });
 }
 
-export async function evaluateRoadmap(admin: any, clientId: string, opts: { trigger: EvaluateTrigger; actorUserId?: string | null; today?: string }): Promise<Evaluation> {
+export async function evaluateRoadmap(admin: any, clientId: string, opts: { trigger: EvaluateTrigger; actorUserId?: string | null; today?: string }): Promise<Evaluation | null> {
   const loaded = await loadRoadmap(admin, clientId, { today: opts.today });
+  if (!loaded) return null;
   const { ctx } = loaded;
   const today = ctx.today;
   const { fresh, read } = buildRoadmap(ctx);
@@ -292,14 +293,17 @@ export async function runRoadmapTick(admin: any): Promise<{ clients: number; cre
   const ids = await roadmapClientIds(admin);
   let created = 0;
   let failed = 0;
+  let clients = 0;
   for (const id of ids) {
     try {
       const e = await evaluateRoadmap(admin, id, { trigger: "tick" });
+      if (!e) continue;
+      clients++;
       if (e.created) created++;
     } catch (err) {
       failed++;
       console.error("[roadmap] tick failed", id, (err as Error)?.message);
     }
   }
-  return { clients: ids.length, created, failed };
+  return { clients, created, failed };
 }

@@ -1131,7 +1131,7 @@ export async function recapCheckin(sb: any, row: any): Promise<{ status: "ready"
       const { evaluateRoadmap } = await import("@/lib/nutrition-roadmap/evaluate.server");
       const { roadmapText } = await import("@/lib/nutrition-roadmap/text");
       const e = await evaluateRoadmap(sb, row.client_id, { trigger: "checkin" });
-      if (e.loaded.active) weightText = [weightText, roadmapText(e.read, { approved: true })].filter(Boolean).join("\n\n");
+      if (e?.loaded.active) weightText = [weightText, roadmapText(e.read, { approved: true })].filter(Boolean).join("\n\n");
     } catch (err: any) {
       console.error("[checkin] nutrition roadmap unavailable", err?.message);
     }

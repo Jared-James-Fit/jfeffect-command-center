@@ -336,7 +336,7 @@ describe("the screens: one Programs page, every program says where it's from, an
     expect(workouts).toContain(
       'const noProgram = mode === "self" && isSelfServe && noScheduledDays && visibleBlocks !== undefined',
     );
-    expect(workouts).toContain('{mode === "self" && !noProgram && (');
+    expect(workouts).toContain('{mode === "self" && !compactMember && !noProgram && (');
     // a coaching client's past blocks are the Training plan's Training history (apart from
     // today's program); a member's past programs are Program history (in the ⋯), never listed twice
     const page = readFileSync("src/routes/_authenticated/portal/workouts.index.tsx", "utf8");
@@ -470,7 +470,7 @@ describe("Workouts reads today first, and every page under it has a way back", (
   });
 
   it("keeps activity and symptom logging available before a program has workouts", () => {
-    expect(workouts).toContain('const showBodyAnalytics = mode === "self" && !noProgram && !isLoading && dayItems.length > 0;');
+    expect(workouts).toContain('const showBodyAnalytics = mode === "self" && !compactMember && !noProgram && !isLoading && dayItems.length > 0;');
     expect(workouts).toMatch(/showBodyAnalytics && \(\s*<DeferRender/);
     expect(workouts).toContain("{ownLogs && !showBodyAnalytics && <RecoveryLogActions {...logActions} />}");
     expect(workouts).toMatch(/<RecoveryPerformanceSection[\s\S]*?\{\.\.\.logActions\}/);

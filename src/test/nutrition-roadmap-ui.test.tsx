@@ -28,6 +28,7 @@ vi.mock("@/lib/nutrition-roadmap/roadmap.functions", () => ({
   submitRoadmapCheckinFn: vi.fn(),
   explainRoadmapFn: vi.fn(),
 }));
+vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { id: "athlete" } }) }));
 vi.mock("@/lib/client-impersonation", () => ({ useClientImpersonation: () => ({ client: null }) }));
 vi.mock("@tanstack/react-router", async () => {
   const { createElement: h } = await import("react");
@@ -109,7 +110,7 @@ const wrap = (qc: QueryClient, el: ReturnType<typeof createElement>) => renderTo
 describe("the athlete's roadmap card", () => {
   it("shows the block, the goal, where they stand and the next check-in", () => {
     const qc = new QueryClient();
-    qc.setQueryData(myRoadmapKey(null), view());
+    qc.setQueryData(myRoadmapKey("athlete", null), view());
     const html = wrap(qc, createElement(NutritionRoadmapCard));
     expect(html).toContain('data-roadmap-card="ready"');
     expect(html).toContain("Controlled fat loss");
@@ -120,22 +121,22 @@ describe("the athlete's roadmap card", () => {
   });
   it("a coached athlete whose coach hasn't approved one sees nothing", () => {
     const qc = new QueryClient();
-    qc.setQueryData(myRoadmapKey(null), view({ state: "waiting_coach", read: null }));
+    qc.setQueryData(myRoadmapKey("athlete", null), view({ state: "waiting_coach", read: null }));
     expect(wrap(qc, createElement(NutritionRoadmapCard))).toBe("");
   });
   it("a self-coached athlete with no goal is asked for one; a due check-in is one tap", () => {
     const qc = new QueryClient();
-    qc.setQueryData(myRoadmapKey(null), view({ state: "no_goal", read: null, selfCoached: true }));
+    qc.setQueryData(myRoadmapKey("athlete", null), view({ state: "no_goal", read: null, selfCoached: true }));
     expect(wrap(qc, createElement(NutritionRoadmapCard))).toContain("Set a goal");
     const qc2 = new QueryClient();
-    qc2.setQueryData(myRoadmapKey(null), view({ selfCoached: true, checkin: { due: true, dueOn: TODAY, asks: ["tracking"], reason: "Behind plan" } }));
+    qc2.setQueryData(myRoadmapKey("athlete", null), view({ selfCoached: true, checkin: { due: true, dueOn: TODAY, asks: ["tracking"], reason: "Behind plan" } }));
     const html = wrap(qc2, createElement(NutritionRoadmapCard));
     expect(html).toContain("data-roadmap-checkin-open");
     expect(html).toContain("Next check-in");
   });
   it("a coach viewing as the athlete can't check in for them", () => {
     const qc = new QueryClient();
-    qc.setQueryData(myRoadmapKey(null), view({ selfCoached: true, canEdit: false, checkin: { due: true, dueOn: TODAY, asks: [], reason: "" } }));
+    qc.setQueryData(myRoadmapKey("athlete", null), view({ selfCoached: true, canEdit: false, checkin: { due: true, dueOn: TODAY, asks: [], reason: "" } }));
     expect(wrap(qc, createElement(NutritionRoadmapCard))).not.toContain("data-roadmap-checkin-open");
   });
 });

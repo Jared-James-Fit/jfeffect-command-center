@@ -4,11 +4,12 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { useClientImpersonation } from "@/lib/client-impersonation";
+import { useAuth } from "@/lib/auth";
+import { usePovArgs } from "@/lib/client-pov-args";
 import { getClientRoadmapFn, getMyRoadmapFn, roadmapBoardFn } from "@/lib/nutrition-roadmap/roadmap.functions";
 import type { BoardRow, CoachRoadmapView, RoadmapView } from "@/lib/nutrition-roadmap/view";
 
-export const myRoadmapKey = (viewAs: string | null) => ["nutrition-roadmap", "me", viewAs ?? "self"] as const;
+export const myRoadmapKey = (userId: string | null, viewedClientId: string | null) => ["nutrition-roadmap", "me", userId, viewedClientId] as const;
 export const clientRoadmapKey = (clientId: string) => ["nutrition-roadmap", "client", clientId] as const;
 export const roadmapBoardKey = ["nutrition-roadmap", "board"] as const;
 /** Every roadmap query (invalidate after any decision). */
@@ -16,11 +17,12 @@ export const ROADMAP_ROOT = ["nutrition-roadmap"] as const;
 
 export function useMyRoadmap() {
   const read = useServerFn(getMyRoadmapFn);
-  const { client } = useClientImpersonation();
-  const viewAs = client?.user_id ?? null;
+  const { user } = useAuth();
+  const pov = usePovArgs();
   return useQuery({
-    queryKey: myRoadmapKey(viewAs),
-    queryFn: () => read({ data: viewAs ? { viewAsUserId: viewAs } : {} }) as Promise<RoadmapView | null>,
+    queryKey: myRoadmapKey(user?.id ?? null, pov.viewAsClientId ?? null),
+    enabled: !!user?.id,
+    queryFn: () => read({ data: pov }) as Promise<RoadmapView | null>,
     staleTime: 5 * 60_000,
     retry: 1,
   });
@@ -30,7 +32,7 @@ export function useClientRoadmap(clientId: string) {
   const read = useServerFn(getClientRoadmapFn);
   return useQuery({
     queryKey: clientRoadmapKey(clientId),
-    queryFn: () => read({ data: { clientId } }) as Promise<CoachRoadmapView>,
+    queryFn: () => read({ data: { clientId } }) as Promise<CoachRoadmapView | null>,
     staleTime: 60_000,
     retry: 1,
   });

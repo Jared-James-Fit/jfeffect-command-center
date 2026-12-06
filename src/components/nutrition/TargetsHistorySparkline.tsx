@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Card } from "@/components/ui/card";
-import { TrendingUp, TrendingDown, Minus } from "lucide-react";
+import { TrendingUp, TrendingDown, Minus, ChevronDown } from "lucide-react";
+import { useAuth } from "@/lib/auth";
 import { getMemberTargetsHistory } from "@/lib/nutrition-targets/member-targets.functions";
 
 type Row = {
@@ -14,16 +15,36 @@ type Row = {
 };
 
 /** Compact trend chart of the member's calorie target over time. */
-export function TargetsHistorySparkline() {
+export function TargetsHistorySparkline({ compact = false }: { compact?: boolean }) {
+  const { user } = useAuth();
   const fn = useServerFn(getMemberTargetsHistory);
   const { data, isLoading } = useQuery({
-    queryKey: ["m-targets-history"],
+    queryKey: ["m-targets-history", user?.id],
+    enabled: !!user?.id,
     queryFn: () => fn({}) as Promise<Row[]>,
     staleTime: 60_000,
     retry: false,
   });
 
   if (isLoading || !Array.isArray(data) || data.length < 2) return null;
+
+  if (compact) {
+    return (
+      <details className="group border-t border-border" data-target-history>
+        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-sm font-medium [&::-webkit-details-marker]:hidden">
+          Target history <ChevronDown aria-hidden className="h-4 w-4 text-muted-foreground group-open:rotate-180" />
+        </summary>
+        <ul className="divide-y divide-border">
+          {data.map((row) => (
+            <li key={row.id} className="flex items-center justify-between gap-2 py-2 text-sm">
+              <time dateTime={row.created_at} className="text-muted-foreground">{new Date(row.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</time>
+              <span className="font-medium tabular-nums">{row.calories != null ? `${row.calories.toLocaleString()} kcal` : "—"}</span>
+            </li>
+          ))}
+        </ul>
+      </details>
+    );
+  }
 
   // Server returns newest first — flip to chronological for the chart.
   const rows = [...data].reverse();

@@ -22,6 +22,7 @@ import {
   type RoadmapReply,
 } from "@/lib/training-roadmap";
 
+import { canUseAthleteRoadmap } from "@/lib/premium/member-planning.server";
 import { isAtHomeBackupSessionBlock } from "@/lib/at-home-backup";
 
 type Admin = any;
@@ -42,16 +43,8 @@ function must<T>(res: { data: T | null; error: any }, what: string): T {
   return res.data as T;
 }
 
-async function loadBlock(admin: Admin, blockId: string) {
-  const block = must<any>(
-    await admin
-      .from("pl_blocks")
-      .select("id, client_id, name, goal, training_focus, start_date, end_date, weeks, week_duration_days, prep_id, status, archived, client_visible, sort_order, created_at, source_template_block_key")
-      .eq("id", blockId)
-      .maybeSingle(),
-    "block",
-  );
-  if (!block) return null;
+async function loadBlockContent(admin: Admin, block: any) {
+  const blockId = block.id as string;
   const weeks = must<any[]>(
     await admin.from("pl_weeks").select("id, week_index, phase, start_date, end_date, archived, deleted_at").eq("block_id", blockId).order("week_index"),
     "weeks",
@@ -104,7 +97,6 @@ async function loadBlock(admin: Admin, blockId: string) {
   };
 
   return {
-    block,
     weeks,
     meet: !!meet,
     digest: digestBlock({
@@ -243,18 +235,30 @@ async function writeNote(
   }
 }
 
-export type RoadmapResult = { blockId: string; outcome: "written" | "reused" | "unchanged" | "empty" | "gone" | "no_consent" };
+export type RoadmapResult = { blockId: string; outcome: "written" | "reused" | "unchanged" | "empty" | "gone" | "not_included" | "no_consent" };
 
 /**
  * Bring one block's roadmap words up to date. `force` asks Cleo again even
  * when nothing changed (the coach's "Rewrite" button).
  */
 export async function refreshBlockRoadmap(admin: Admin, blockId: string, opts: { force?: boolean; deadline?: number } = {}): Promise<RoadmapResult> {
-  const loaded = await loadBlock(admin, blockId);
-  if (!loaded || loaded.block.archived || loaded.block.status === "Archived") return { blockId, outcome: "gone" };
-  // At-home backup sessions aren't part of the program roadmap.
-  if (isAtHomeBackupSessionBlock(loaded.block)) return { blockId, outcome: "empty" };
-  const { block, weeks, digest } = loaded;
+  const block = must<any>(
+    await admin
+      .from("pl_blocks")
+      .select("id, client_id, name, goal, training_focus, start_date, end_date, weeks, week_duration_days, prep_id, status, archived, client_visible, sort_order, created_at, source_template_block_key, athlete:clients!pl_blocks_client_id_fkey(id, user_id, service_tier)")
+      .eq("id", blockId)
+      .maybeSingle(),
+    "block",
+  );
+  if (!block || block.archived || block.status === "Archived") return { blockId, outcome: "gone" };
+  if (isAtHomeBackupSessionBlock(block)) return { blockId, outcome: "empty" };
+
+  // A queue entry can predate a downgrade. An explicit staff rewrite is authorized separately.
+  const automaticMemberDraft = !opts.force && block.athlete?.service_tier !== "coaching";
+  if (automaticMemberDraft && (!block.athlete || !(await canUseAthleteRoadmap(admin, block.athlete)))) {
+    return { blockId, outcome: "not_included" };
+  }
+  const { weeks, digest, meet } = await loadBlockContent(admin, block);
 
   const { data: existing } = await admin
     .from("pl_roadmap_notes")
@@ -280,7 +284,10 @@ export async function refreshBlockRoadmap(admin: Admin, blockId: string, opts: {
   // the client's program goes to OpenAI only with their permission (5.1.2(i), src/lib/ai-consent): without it
   // (or when it can't be read) no model is asked and the block keeps whatever words it has
   if (!twin && !(await (await import("@/lib/ai-consent/consent.server")).clientAllowsAi(block.client_id)).ok) return { blockId, outcome: "no_consent" };
-  const reply = twin ?? (await askCleo(admin, block.client_id, digest, loaded.meet, opts.deadline));
+  const reply = twin ?? (await askCleo(admin, block.client_id, digest, meet, opts.deadline));
+  if (automaticMemberDraft && !(await canUseAthleteRoadmap(admin, block.athlete))) {
+    return { blockId, outcome: "not_included" };
+  }
 
   await writeNote(admin, key(null), { ai_label: reply.label || null, ai_summary: reply.purpose || null, ai_style: reply.style }, digest.hash);
   const byIndex = new Map(reply.weeks.map((w) => [w.week, w]));

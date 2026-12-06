@@ -77,13 +77,22 @@ describe("the athlete knows it goes to their coach (members never hear about a c
   const review = read("src/components/workout/shared/workout-review-editor.tsx");
   const day = read("src/components/workout-day/WorkoutDayView.tsx");
   it("review: says so, pushes the coach, not in View as client", () => {
-    expect(review).toContain("const coached = hasCoach && !isSelfServe;");
+    expect(review).toContain("const coached = hasCoach && isCoaching;");
     expect(review).toContain('"Goes to your coach in Messages."');
     expect(review).toContain("const toCoach = coached && !actAsClientId && !!res?.coachMessageId;");
-    expect(review).toContain('coached ? "Anything your coach should know?" : "Anything to remember about today?"');
+    expect(review).toContain('coached ? (pain ? "Anything else your coach should know?" : "Anything your coach should know?") : "Anything to remember about today?"');
   });
+  it("routes member logging problems to Support and reserves coach notifications for coached athletes", () => {
+    const portal = read("src/components/workout-day/portal-workout-day.tsx");
+    expect(portal).toContain('messagesPath: isCoaching ? "/portal/messages" : "/portal/support"');
+    expect(portal).toContain("hasCoach: isCoaching");
+    expect(day).toContain('{nav.hasCoach ? "Message Coach" : "Contact support"}');
+    expect(day).toMatch(/nav.hasCoach \? \(\s*<ActionButton\s+jobLabel="Notifying coach"/);
+    expect(review).not.toContain("Tunes your next session.");
+  });
+
   it("exercise note: says so and pushes the coach", () => {
-    expect(day).toContain("const toCoach = !isSelfServe && !isImpersonating;");
+    expect(day).toContain("const toCoach = isCoaching && !isImpersonating;");
     expect(day).toContain("Goes to your coach in Messages.");
     // only a new card is pushed; an edit updates the card the coach already has
     expect(day).toContain("if (data?.coach_message_id && data.coach_message_id !== cardBefore) await pushWorkoutNote(data.coach_message_id);");

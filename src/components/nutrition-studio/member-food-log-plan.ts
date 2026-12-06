@@ -8,6 +8,7 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { usePovArgs } from "@/lib/client-pov-args";
 import { useAuth } from "@/lib/auth";
 import { pickPlanDayForDate, weekdayForISO } from "@/lib/client-nutrition-day";
 import { planMealsFromNotes } from "@/lib/food-log-plan";
@@ -64,7 +65,8 @@ export function memberFoodLogPlan(plan: { days?: any[] | null; supplements?: unk
 
 export function useMemberFoodLogPlan(plan: { days?: any[] | null; supplements?: unknown } | null | undefined): FoodLogPlan | null {
   const { user } = useAuth();
-  const uid = user?.id ?? null;
+  const pov = usePovArgs();
+  const uid = (pov.viewAsClientId ? pov.viewAsUserId : user?.id) ?? null;
   const daysQ = useQuery({
     queryKey: ["member-training-weekdays", uid],
     enabled: !!uid && !!plan,

@@ -29,7 +29,9 @@ vi.mock("@/lib/ai/staged-call.server", () => ({ stagedCall: env.model, WaitingFo
 import { startMealPlanCreate, retryMealPlanImport, startMealPlanImport } from "@/lib/nutrition-import/import.functions";
 import { getMyNutritionPlanningAccess } from "@/lib/premium/premium.functions";
 import { decideRevision } from "@/lib/nutrition-roadmap/roadmap.server";
-import { setRoadmapConsentFn } from "@/lib/nutrition-roadmap/roadmap.functions";
+import { ensureCheckinPlan } from "@/lib/checkin-coordination/plan.server";
+import { evaluateRoadmap, runRoadmapTick } from "@/lib/nutrition-roadmap/evaluate.server";
+import { getMyRoadmapFn, explainRoadmapFn, saveMyRoadmapGoalFn, submitRoadmapCheckinFn, setRoadmapConsentFn } from "@/lib/nutrition-roadmap/roadmap.functions";
 import { runQueuedMealImport } from "@/lib/nutrition-import/import.server";
 
 const targets = { calories: 2200, protein_g: 160, carbs_g: 230, fat_g: 70 };
@@ -120,7 +122,74 @@ describe("adaptive member targets", () => {
   it("permits free members to disable an old consent while requiring a current grant to enable it", async () => {
     await expect(setRoadmapConsentFn(args({ consent: true }))).rejects.toThrow("unavailable");
     await expect(setRoadmapConsentFn(args({ consent: false }))).resolves.toMatchObject({ ok: true });
+    expect(env.db.rows("nutrition_roadmaps")).toHaveLength(0);
     env.premium = true;
     await expect(setRoadmapConsentFn(args({ consent: true }))).resolves.toMatchObject({ ok: true });
+  });
+});
+
+describe("nutrition roadmap membership", () => {
+  it.each(["new", "downgraded", "native", "lapsed"])("does no planning work for a %s free view, including bookmarked actions", async (state) => {
+    if (state === "native" || state === "lapsed") env.premium = true;
+    if (state === "native") env.digital = false;
+    if (state === "lapsed") env.active = false;
+    const c = env.db.rows("clients")[0];
+    c.bodyweight_goal_type = "lose";
+    if (state !== "new") {
+      env.db.rows("nutrition_roadmaps").push({ client_id: "c", active_revision_id: "saved", auto_adjust: true });
+      env.db.rows("nutrition_roadmap_revisions").push({ id: "saved", client_id: "c", status: "active" });
+    }
+    const before = structuredClone(env.db.rows("nutrition_roadmaps"));
+    const beforeRevisions = structuredClone(env.db.rows("nutrition_roadmap_revisions"));
+    const read = vi.spyOn(env.db, "from");
+    await expect(getMyRoadmapFn(args({}))).resolves.toBeNull();
+    await expect(explainRoadmapFn(args({}))).resolves.toBeNull();
+    await expect(evaluateRoadmap(env.db, "c", { trigger: "checkin" })).resolves.toBeNull();
+    await expect(saveMyRoadmapGoalFn(args({ type: null }))).rejects.toThrow("unavailable");
+    await expect(submitRoadmapCheckinFn(args({ answers: { training: 4 } }))).rejects.toThrow("unavailable");
+    expect(read.mock.calls.every(([table]) => table === "clients")).toBe(true);
+    await expect(runRoadmapTick(env.db)).resolves.toEqual({ clients: 0, created: 0, failed: 0 });
+    expect(c.bodyweight_goal_type).toBe("lose");
+    expect(env.db.rows("nutrition_roadmaps")).toEqual(before);
+    expect(env.db.rows("nutrition_roadmap_revisions")).toEqual(beforeRevisions);
+    expect(env.db.rows("nutrition_roadmap_checkins")).toHaveLength(0);
+    expect(env.db.rows("member_nutrition_targets")).toEqual([{ ...targets, member_id: "m", active: true }]);
+  });
+
+  it("resolves a coach preview against the viewed account's grant and checks permission first", async () => {
+    const userRpc = env.db.rpc;
+    let staff = true;
+    env.db.rpc = (name: string, fields: any) =>
+      ["has_role", "is_assigned_coach"].includes(name) ? Promise.resolve({ data: staff }) : userRpc(name, fields);
+    const preview = { context: { userId: "coach", supabase: env.db }, data: { viewAsClientId: "c" } } as any;
+    await expect(getMyNutritionPlanningAccess(preview)).resolves.toEqual({ premium: false });
+    env.premium = true;
+    await expect(getMyNutritionPlanningAccess(preview)).resolves.toEqual({ premium: true });
+    staff = false;
+    await expect(getMyNutritionPlanningAccess(preview)).rejects.toThrow("Forbidden");
+  });
+
+  it("drops roadmap questions from an open check-in on downgrade and preserves completed history", async () => {
+    const plan = { version: 1, extras: [{ key: "roadmap", asks: ["tracking"] }, { key: "bodyweight" }], skipped: [] };
+    const row = { id: "check", client_id: "c", created_at: "2026-12-06T12:00:00Z", status: "pending", plan };
+    env.db.rows("messenger_checkins").push({ ...row });
+    expect((await ensureCheckinPlan(env.db, { ...row, status: "completed" } as any))?.extras).toEqual(plan.extras);
+    const open = await ensureCheckinPlan(env.db, row as any);
+    expect(open?.extras).toEqual([{ key: "bodyweight" }]);
+    expect(env.db.rows("messenger_checkins")[0].plan).toEqual(open);
+  });
+
+  it("protects approval of an old roadmap even when it proposes no target changes", async () => {
+    const proposal = { id: "p", client_id: "c", status: "proposed", decider: "athlete", proposal: null } as any;
+    env.db.rows("nutrition_roadmap_revisions").push(proposal);
+    await expect(decideRevision(env.db, proposal, "approve", "u", null)).rejects.toThrow("unavailable");
+    expect(proposal.status).toBe("proposed");
+  });
+
+  it.each(["coaching", "self_serve"])("keeps the roadmap read for eligible %s athletes", async tier => {
+    env.db.rows("clients")[0].service_tier = tier;
+    env.db.rows("member_nutrition_targets")[0].created_at = "2026-11-23T10:00:00Z";
+    env.premium = tier === "self_serve";
+    await expect(getMyRoadmapFn(args({}))).resolves.toMatchObject({ state: "no_goal", selfCoached: tier === "self_serve" });
   });
 });
