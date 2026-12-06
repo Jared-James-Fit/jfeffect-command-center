@@ -253,7 +253,9 @@ export function WorkoutSubmissionSummary({ open: recapOpen, onOpenChange, summar
     const liftRecord = (row: WorkoutRecords["records"][number], scope: RecapRecord["tier"], label: string, kind: "reps" | "weight") => {
       const load = recordedLoad(row.load_kg, setUnit?.(row.set_id), displayUnit);
       const priorKg = scope === "atpr" ? row.prev_all_kg : scope === "program_pr" ? row.prev_program_kg : row.prev_block_kg;
-      const previous = priorKg && priorKg < row.load_kg ? recordedLoad(priorKg, load.unit, displayUnit).primary : null;
+      const hasPrior = priorKg != null && priorKg > 0 && priorKg < row.load_kg;
+      const previous = hasPrior ? recordedLoad(priorKg, load.unit, displayUnit).primary : null;
+      const gain = hasPrior ? recordedLoad(row.load_kg - priorKg, load.unit, displayUnit).primary : undefined;
       const isWeight = kind === "weight";
       out.push({
         label, tier: scope, title: row.exercise_name,
@@ -261,7 +263,7 @@ export function WorkoutSubmissionSummary({ open: recapOpen, onOpenChange, summar
         moment: {
           title: row.exercise_name, value: load.primary.slice(0, -(load.unit.length + 1)), unit: load.unit,
           detail: [`${load.secondary} × ${row.reps}`, previous ? `Previous best ${previous}` : null].filter(Boolean).join(" · "),
-          scope, kind, exceptional: scope === "atpr" && bigMoment,
+          scope, kind, reps: row.reps, gain, exceptional: scope === "atpr" && bigMoment,
         },
       });
     };
@@ -301,6 +303,7 @@ export function WorkoutSubmissionSummary({ open: recapOpen, onOpenChange, summar
           moment: {
             title: pr.exerciseName, value: pr.assisted ? String(pr.amount) : `+${pr.amount}`, unit: pr.unit,
             detail: pr.assisted ? `Less assistance at ${pr.reps} reps` : `Heavier at ${pr.reps} reps`,
+            reps: pr.reps, gain: `${pr.amount} ${pr.unit}`,
             scope: "atpr", kind: pr.assisted ? "assisted" : "reps", exceptional: bigMoment,
           },
         });

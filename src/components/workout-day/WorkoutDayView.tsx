@@ -87,7 +87,7 @@ import { athleteHabitUnit, isMainLiftFamily, readUnitHabitHint, resolveWorkoutRo
 /** As long as the copy the app saves on the phone (QUERY_PERSIST_MAX_AGE, 24h). */
 const UNIT_CACHE_MS = 24 * 60 * 60_000;
 import { backoffCards, firstHeavyCards, rangeLift } from "@/lib/workouts/pick-range";
-import { cardioLast, cardioRowDone, focusPlaceLabel, isPlanCardioRow, liftAndCardioProgress, liftCount, withCardioDone } from "@/lib/workouts/workout-cardio";
+import { cardioLast, cardioRowDone, focusPlaceLabel, isPlanCardioRow, liftAndCardioProgress, liftCount, withCardioDone, workoutCardioDate } from "@/lib/workouts/workout-cardio";
 import {
   convertLoad,
   displayLoadInUnit,
@@ -221,7 +221,6 @@ import { collectSessionPRs, recapTrainingDiscovery } from "@/lib/workout-takeawa
 import { useWorkoutPoints, useWorkoutRecords } from "@/lib/training-records";
 import { WorkoutRecordsContext, useSetRecord } from "@/components/records/training-records";
 import { cardioStatus } from "@/lib/cardio-plan";
-import { toLocalISO, todayLocalISO } from "@/lib/today";
 import { WorkoutTimerSheet, QuickConfirmDuration, type TimerCompletionPayload } from "@/components/workout-timer-sheet";
 import { formatClockSeconds, formatDuration } from "@/lib/duration";
 import {
@@ -2075,25 +2074,30 @@ function WorkoutDay({
       : null),
     [isClientWorkout, workoutRecords],
   );
-  const cardioDateStr = scheduledDate ? toLocalISO(scheduledDate) : todayLocalISO();
+  const cardioDateStr = workoutCardioDate(scheduledDate, completion?.completed_at);
+  const cardioTargetId = (rows as any[]).find(isPlanCardioRow)?.cardio_target_id;
   const { data: cardioDayLog } = useQuery({
-    queryKey: ["workout-cardio-status", client?.id, cardioDateStr],
-    enabled: !!client?.id,
+    queryKey: ["workout-cardio-status", client?.id, cardioDateStr, cardioTargetId ?? null],
+    enabled: !!client?.id && !!cardioDateStr,
     staleTime: 30_000,
     queryFn: async () => {
-      const { data } = await (supabase as any)
+      const query = (supabase as any)
         .from("cardio_completions")
-        .select("completed, skipped, duration_minutes")
+        .select("completed, skipped, duration_minutes, distance, distance_unit, avg_heart_rate")
         .eq("client_id", client!.id)
-        .eq("completed_date", cardioDateStr)
-        .limit(1);
+        .eq("completed_date", cardioDateStr);
+      if (cardioTargetId) query.eq("cardio_target_id", cardioTargetId);
+      const { data } = await query.order("completed", { ascending: false }).order("updated_at", { ascending: false }).limit(1);
       return ((data ?? []) as any[])[0] ?? null;
     },
   });
   const cardioTakeaway = cardioDayLog
     ? {
         status: cardioStatus(cardioDayLog as any),
-        minutes: cardioDayLog?.duration_minutes ?? null,
+        minutes: cardioDayLog.duration_minutes,
+        distance: cardioDayLog.distance,
+        distanceUnit: cardioDayLog.distance_unit,
+        avgHeartRate: cardioDayLog.avg_heart_rate,
       }
     : null;
   // Review links can still open the shared editor on completed workouts.

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { latestPainPlaces } from "@/lib/pain/review-progress";
 import { areaLabel, legacyAreaText, regionFromName, regionsInText } from "@/lib/pain/regions";
 import { cleanReports, legacyColumns, worstSeverity } from "@/lib/pain/report";
 import {
@@ -277,5 +278,30 @@ describe("AI text", () => {
   it("flags clinical and wellness-app words in a draft", () => {
     expect(draftProblems("Sounds like tendinitis, ice it and take ibuprofen")).toEqual(["tendinitis", "ice it", "ibuprofen"]);
     expect(draftProblems("That left shoulder has come up a few times now. Let's stop forcing the movements that aggravate it.")).toEqual([]);
+  });
+});
+
+describe("review recovery follow-ups", () => {
+  it("retains the latest status and never revives earlier reports after full recovery", () => {
+    const original = entry({ date: "2026-11-10", region: "knee", side: "R" });
+    const resolved = entry({
+      date: "2026-11-12", region: "knee", side: "R",
+      progress: { status: "resolved", created_at: "2026-11-19T18:00:00Z", score: 0 },
+    });
+    const left = entry({ date: "2026-11-11", region: "knee", side: "L" });
+    const list = [original, left, resolved];
+    expect(latestPainPlaces(list, TODAY).map(({ id }) => id)).toEqual([resolved.id, left.id]);
+    expect(followUpFor(list, "knee", "R", { today: TODAY })).toBeNull();
+    expect(followUpFor(list, "knee", "L", { today: TODAY })?.id).toBe(left.id);
+    const returned = entry({ date: TODAY, region: "knee", side: "R" });
+    expect(latestPainPlaces([...list, returned], TODAY)[0].id).toBe(returned.id);
+  });
+
+  it("collapses an explicitly linked report even when the athlete identified the site later", () => {
+    const first = entry({ date: "2026-11-10", region: "shoulder", side: "R" });
+    const later = entry({ date: TODAY, region: "shoulder", side: "R", site: "front_delt", sameIssue: true, continuesId: first.id });
+    const other = entry({ date: "2026-11-12", region: "shoulder", side: "R", site: "side_delt" });
+    const future = entry({ date: "2026-12-30", region: "shoulder", side: "R", continuesId: later.id });
+    expect(latestPainPlaces([first, later, other, future], TODAY).map(({ id }) => id)).toEqual([later.id, other.id]);
   });
 });

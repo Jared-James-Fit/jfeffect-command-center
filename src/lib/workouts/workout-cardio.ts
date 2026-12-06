@@ -11,6 +11,16 @@
  * program's runs, a conditioning finisher) are its exercises.
  */
 
+import { todayLocalISO, toLocalISO } from "@/lib/today";
+
+/** A replay reads the cardio for its own day, including workouts without a schedule. */
+export function workoutCardioDate(scheduled: Date | null, completedAt?: string | null) {
+  if (scheduled) return toLocalISO(scheduled);
+  if (!completedAt) return todayLocalISO();
+  const date = new Date(completedAt);
+  return Number.isFinite(date.getTime()) ? toLocalISO(date) : null;
+}
+
 /** A workout row as the logger reads it (its id, and the cardio plan it's linked to, if any). */
 export type RowLike = { id: string | number; cardio_target_id?: string | null };
 

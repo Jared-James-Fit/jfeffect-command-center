@@ -49,15 +49,15 @@ export const getPainReportContextFn = createServerFn({ method: "POST" })
       const { data: me } = await supabase.from("clients").select("id").eq("user_id", userId).maybeSingle();
       clientId = me?.id ?? null;
     }
-    const empty = { clientId: null as string | null, today: todayIn(null), entries: [] as PainEntry[], exercises: [] as { id: string | null; name: string }[], recentExercises: [] as { id: string | null; name: string }[], feedbackId: null as string | null };
+    const empty = { clientId: null as string | null, timezone: null as string | null, today: todayIn(null), entries: [] as PainEntry[], exercises: [] as { id: string | null; name: string }[], recentExercises: [] as { id: string | null; name: string }[], feedbackId: null as string | null };
     if (!clientId) return empty;
     const { data: client } = await supabase.from("clients").select("timezone").eq("id", clientId).maybeSingle();
     const tz = client?.timezone ?? null;
     // this workout's own review, if there is one: its places are the ones being edited
     let feedbackId: string | null = null;
     if (data.dayId) {
-      let q = supabase.from("pl_day_completions").select("id");
-      q = data.scheduledWorkoutId ? q.eq("scheduled_workout_id", data.scheduledWorkoutId) : q.eq("client_id", clientId).eq("day_id", data.dayId).is("scheduled_workout_id", null);
+      let q = supabase.from("pl_day_completions").select("id").eq("client_id", clientId);
+      q = data.scheduledWorkoutId ? q.eq("scheduled_workout_id", data.scheduledWorkoutId) : q.eq("day_id", data.dayId).is("scheduled_workout_id", null);
       const { data: comp } = await q.maybeSingle();
       if (comp?.id) {
         const { data: fb } = await supabase.from("pl_workout_feedback").select("id").eq("completion_id", comp.id).maybeSingle();
@@ -72,7 +72,7 @@ export const getPainReportContextFn = createServerFn({ method: "POST" })
     ]);
     const today = new Set(exercises.map((x) => x.name.toLowerCase()));
     const recentExercises = recent.filter((x) => !today.has(x.name.toLowerCase()));
-    return { clientId, today: todayIn(tz), entries: byClient.get(clientId) ?? [], exercises, recentExercises, feedbackId };
+    return { clientId, timezone: tz as string | null, today: todayIn(tz), entries: byClient.get(clientId) ?? [], exercises, recentExercises, feedbackId };
   });
 
 /** Everything the coach's pain sheet shows for one client (the sheet works the history out with the same code). */

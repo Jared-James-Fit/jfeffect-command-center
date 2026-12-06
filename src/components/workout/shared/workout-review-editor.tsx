@@ -56,6 +56,8 @@ import {
 import type { SleepBucket } from "@/lib/analytics/recovery-score";
 import { HapticTap } from "@/components/haptic-tap";
 import { PainReporter, type PainContext } from "@/components/pain/pain-reporter";
+import { ReviewPainProgress } from "@/components/pain/review-pain-progress";
+import { invalidateRecoveryLogs } from "@/lib/activity/queries";
 import { getPainReportContextFn } from "@/lib/pain/pain.functions";
 import { needsScore, pickGaps, picksFromEntries, picksFromLegacy, picksToReports, type PainPick } from "@/lib/pain/picks";
 import { feedback } from "@/lib/feedback";
@@ -174,7 +176,8 @@ export function WorkoutReviewEditor({
   const painContextFn = useServerFn(getPainReportContextFn);
   const qc = useQueryClient();
   // A member has no coach: nothing here says it goes to one (their notes stay theirs).
-  const { isCoaching } = useServiceTier();
+  const { isCoaching, clientId: ownClientId } = useServiceTier();
+  const painClientId = actAsClientId ?? ownClientId;
   const coached = hasCoach && isCoaching;
   // Fixed for the whole open → save → close cycle: saving writes the review,
   // which flips `initial.submittedAt` before the sheet has finished closing.
@@ -218,13 +221,14 @@ export function WorkoutReviewEditor({
   // Their recent places (for "since Nov 16?") and this workout's exercises:
   // read as the sheet opens, so they're there by the time "Yes" is tapped.
   const clientCtx = ctx.kind === "client" ? ctx : null;
-  const { data: painCtx } = useQuery({
-    queryKey: ["pain-report-context", clientCtx?.dayId ?? null, (clientCtx as any)?.scheduledWorkoutId ?? null, actAsClientId ?? null],
-    enabled: open && !!clientCtx,
+  const painQuery = useQuery({
+    queryKey: ["pain-report-context", painClientId, "review", clientCtx?.dayId ?? null, clientCtx?.scheduledWorkoutId ?? null, actAsClientId ?? null],
+    enabled: open && !!painClientId,
     staleTime: 60_000,
     queryFn: () =>
-      painContextFn({ data: { dayId: clientCtx!.dayId, scheduledWorkoutId: (clientCtx as any)?.scheduledWorkoutId ?? null, actAsClientId: actAsClientId ?? null } }),
+      painContextFn({ data: { dayId: clientCtx?.dayId ?? null, scheduledWorkoutId: clientCtx?.scheduledWorkoutId ?? null, actAsClientId: actAsClientId ?? null } }),
   });
+  const painCtx = painQuery.data?.clientId === painClientId ? painQuery.data : undefined;
   const painContext: PainContext | null = painCtx?.clientId
     ? { today: painCtx.today, entries: painCtx.entries, exercises: painCtx.exercises, recentExercises: (painCtx as any).recentExercises ?? [], feedbackId: painCtx.feedbackId }
     : null;
@@ -361,6 +365,7 @@ export function WorkoutReviewEditor({
       toast.success(res?.edited ? "Review updated." : "Workout complete.", toCoach ? { description: "Your coach has your note in Messages." } : undefined);
       // Review answers feed the Training Readiness ring and tomorrow's load
       // suggestions — refresh both.
+      if (painClientId) invalidateRecoveryLogs(qc, painClientId);
       qc.invalidateQueries({ queryKey: ["training-readiness"] });
       qc.invalidateQueries({ queryKey: ["load-readiness"] });
       qc.invalidateQueries({
@@ -441,7 +446,7 @@ export function WorkoutReviewEditor({
           </div>
 
           <div className="rounded-xl" data-review-pain>
-          <Row title="Anything hurt?" hint={pain == null ? "Required" : undefined}>
+          <Row title="Anything hurt during this workout?" hint={pain == null ? "Required" : undefined}>
             <div className="grid grid-cols-2 gap-1.5">
               <Chip active={pain === false} onClick={() => setPain(false)} label="No pain">
                 No
@@ -460,7 +465,15 @@ export function WorkoutReviewEditor({
               </div>
             )}
           </Row>
-
+          {open && painCtx?.clientId && (
+            <ReviewPainProgress key={painCtx.clientId} clientId={painCtx.clientId}
+              entries={painCtx.entries} today={painCtx.today} timezone={painCtx.timezone}
+              feedbackId={painCtx.feedbackId} />
+          )}
+          {painQuery.isError && (
+            <button type="button" className="mt-1 min-h-11 text-xs font-semibold text-primary"
+              onClick={() => void painQuery.refetch()}>Retry loading recent pain</button>
+          )}
           </div>
           <div className="rounded-xl" data-review-sleep>
           <Row title="Sleep last night" hint={sleepChip(sleepBucket) == null ? "Required" : undefined}>

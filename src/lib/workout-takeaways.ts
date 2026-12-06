@@ -6,6 +6,7 @@
  * disagree with the set rows. No PR is fabricated — a lift with no history
  * simply produces no PR.
  */
+import { recordedLoad } from "@/lib/dual-weight";
 import { displayExerciseName } from "@/lib/exercise-display-name";
 import { detectAssistedSetPR, detectSetPR } from "./workout-pr";
 import type { PreviousLift, PreviousLiftLog } from "./workout-previous-lift";
@@ -90,6 +91,9 @@ export function formatPR(pr: SessionPR): string {
 export type CardioTakeawayInput = {
   status: "not_started" | "logged" | "skipped";
   minutes?: number | null;
+  distance?: number | null;
+  distanceUnit?: string | null;
+  avgHeartRate?: number | null;
 } | null;
 
 /**
@@ -167,20 +171,23 @@ export function recapTrainingDiscovery(
         priorSpeed >= 0.1 && speed <= 2.5 && speedGain >= 0.08 && speedGain / priorSpeed >= 0.12 &&
         Math.abs(rpe - beforeRpe) <= 1) {
       return [{ score: 17, title: "The same load moved faster", value: `+${speedGain.toFixed(2)} m/s`,
-        detail: `${name} · Matched load, reps and similar effort, measured by a velocity device.` }];
+        detail: `${name} · ${priorSpeed.toFixed(2)} → ${speed.toFixed(2)} m/s on the same ${reps}-rep set, measured by a velocity device.` }];
     }
     const lighterEffort = beforeRpe - rpe;
     if (sameLoad && lighterEffort >= 1.5) {
       return [{ score: 15 + lighterEffort, title: "Same work, less effort", value: `−${lighterEffort.toFixed(1).replace(/\.0$/, "")} RPE`,
-        detail: `${name} · Same load and ${reps} reps as your last comparable set.` }];
+        detail: `${name} · RPE ${beforeRpe} → ${rpe} at the same load for ${reps} ${reps === 1 ? "rep" : "reps"}.` }];
     }
     if (Math.abs(rpe - beforeRpe) > 1) return [];
     const now = comparableE1rm({ load, reps, rpe });
     const then = comparableE1rm({ load: prior, reps, rpe: beforeRpe });
     if (!now || !then || load <= prior) return [];
     const gain = Math.round((now / then - 1) * 100);
-    return gain >= 3 && gain <= 30 ? [{ score: gain, title: "Estimated strength rose", value: `+${gain}%`,
-      detail: `${name} · Higher estimated max from matching reps and similar logged effort.` }] : [];
+    if (gain < 3 || gain > 30) return [];
+    const oldLoad = recordedLoad(prior, set.actual_load_unit, "kg").primary;
+    const newLoad = recordedLoad(load, set.actual_load_unit, "kg").primary;
+    return [{ score: gain, title: "Estimated strength rose", value: `+${gain}%`,
+      detail: `${name} · ${oldLoad} → ${newLoad} for ${reps} ${reps === 1 ? "rep" : "reps"} at similar effort.` }];
   });
   return discoveries.sort((a, b) => b.score - a.score)[0] ?? null;
 }
