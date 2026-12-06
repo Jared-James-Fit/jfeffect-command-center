@@ -1,10 +1,12 @@
 /** Local, bounded instruction compiler. No provider calls or database writes. */
 import { missingEquipment } from "@/lib/program-intel/equipment";
+import { expertReviewFor, privateExpertReview } from "./expert-review";
+import type { EngineCtx } from "./engine";
 import type { GenerationSetup } from "@/lib/program-intel/recommend";
 import { replySchema, type EditOp, type EditReply, type RxPatch } from "./ops";
 import type { CatalogExercise, ProgramSnapshot, RowSnap } from "./types";
 
-type Input = { instruction: string; snap: ProgramSnapshot; catalog: CatalogExercise[]; equipment: GenerationSetup["equipment"] | null; hasRestrictions: boolean };
+type Input = { instruction: string; snap: ProgramSnapshot; catalog: CatalogExercise[]; equipment: GenerationSetup["equipment"] | null; hasRestrictions: boolean; signals?: EngineCtx["signals"] };
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const protectedPhase = (s: string) => /taper|peak|test|meet|deload|recovery/i.test(s);
 const answer = (message: string): EditReply => replySchema.parse({intent:"question",answer:message,changes:[]});
@@ -15,10 +17,12 @@ const proposal = (title: string, ops: EditOp[], why: string): EditReply => {
   return parsed.success ? parsed.data : answer("The requested prescription or scope is outside supported limits. Nothing was changed.");
 };
 
-export function localProgramOperations({instruction,snap,catalog,equipment,hasRestrictions}: Input): EditReply | null {
+export function localProgramOperations({instruction,snap,catalog,equipment,hasRestrictions,signals}: Input): EditReply | null {
   const prefix = /^\[Looking at:\s*([^\]\n]+)\]\s*/i.exec(instruction);
   let raw = instruction.slice(prefix?.[0].length ?? 0).trim().replace(/[.!]$/, "");
   // A question, negation or multi-action instruction must never be partially executed.
+  const expert = expertReviewFor(instruction);
+  if (expert) raw = raw.replace(/\?$/, "");
   if (/[?;\n]|\b(?:don't|do not|never|except|unless|and then|but|without)\b/i.test(raw)) return null;
   let blocks = snap.blocks;
   let weekNumber: number | null = null;
@@ -43,8 +47,13 @@ export function localProgramOperations({instruction,snap,catalog,equipment,hasRe
     if (!target || (scoped && !blocks.includes(target))) return answer("The requested block is outside the selected scope.");
     blocks=[target]; raw=raw.slice(0,-explicit[0].length).trim(); scoped=true;
   }
+  if (expert && !scoped && /\b(?:this|the|my|their) block\b/i.test(raw)) {
+    if (blocks.length > 1) blocks = blocks.filter(b => b.current);
+    if (blocks.length !== 1) return answer("Choose the block to review in the builder.");
+  }
   const selected = blocks.flatMap(b=>b.weeks.filter(w=>weekNumber===null||w.weekIndex===weekNumber).flatMap(w=>w.days.filter(d=>dayNumber===null||Number(/D(\d+)$/.exec(d.ref)?.[1])===dayNumber).map(d=>({b,w,d}))));
   if (!selected.length && scoped) return answer("The selected workout or week could not be resolved. Nothing was changed.");
+  if (expert) return privateExpertReview(expert, snap, selected, weekNumber === null && dayNumber === null, hasRestrictions, signals);
   const days=selected.filter(({b,w,d})=>!d.lock&&!protectedPhase([w.phase,b.typeLine].filter(Boolean).join(" ")));
   const rows=days.flatMap(({d})=>d.rows.filter(r=>!r.cardio&&!!r.ref).map(r=>({d,r})));
   const label=(r:RowSnap)=>catalog.find(e=>e.id===r.exerciseId)?.muscle??"";

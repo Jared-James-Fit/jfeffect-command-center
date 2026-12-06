@@ -68,7 +68,7 @@ export async function pendingProgramProposal(sb: any, clientId: string, now = Da
   }
 }
 
-export async function programQualityFor(sb: any, clientId: string): Promise<{ quality: QualityScore | null; blockId: string | null; pending?: PendingDraftInfo }> {
+export async function programQualityFor(sb: any, clientId: string): Promise<{ quality: QualityScore | null; blockId: string | null; scoredBlockIds: string[]; pending?: PendingDraftInfo }> {
   const { data: client, error: ce } = await sb.from("clients").select("id, full_name, committed_training_days, timezone").eq("id", clientId).maybeSingle();
   if (ce) throw new Error(ce.message);
   if (!client) throw new Error("That client wasn't found.");
@@ -347,5 +347,5 @@ export async function programQualityFor(sb: any, clientId: string): Promise<{ qu
   const quality = scoreProgram(input, ctx);
   // Historical review of the most recent saved edit, never a substitute for the live score.
   quality.recentApply = latestEdit?.result?.applyReceipt?.qualityReview ?? null;
-  return { quality, blockId: firstLive, pending: await pendingProgramProposal(sb, clientId) };
+  return { quality, blockId: firstLive, scoredBlockIds: [...liveIds] as string[], pending: await pendingProgramProposal(sb, clientId) };
 }

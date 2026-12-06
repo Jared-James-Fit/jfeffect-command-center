@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { quickActionsFor, scopeForView, scopeWords } from "@/components/program-ai/cleo-dock";
+import { EXPERT_REVIEW_ASK } from "@/lib/program-ai/expert-review-asks";
+import { PROGRAM_ROADMAP_REQUEST } from "@/lib/program-ai/extension-roadmap";
 import { movementFamilyStyle } from "@/lib/exercise-family";
 
 const src = (p: string) => readFileSync(resolve(__dirname, "..", p), "utf8");
@@ -31,6 +33,19 @@ describe("Cleo docked in the builder", () => {
       expect(quickActionsFor(scope, "template").length).toBeGreaterThanOrEqual(3);
     }
     expect(quickActionsFor("day", "client")).toContain("Make it fit their session length");
+  });
+
+  it("offers specialist reviews after the first written block and a roadmap while coverage is short", () => {
+    const firstBlock = { ready: true, writtenWeeks: 4, completeBlocks: 1 };
+    const reviews = Object.values(EXPERT_REVIEW_ASK);
+    for (const scope of ["block", "program"] as const) {
+      const shell = quickActionsFor(scope, "client", { ready: false, writtenWeeks: 2, completeBlocks: 0 });
+      for (const ask of [...reviews, PROGRAM_ROADMAP_REQUEST]) expect(shell).not.toContain(ask);
+      expect(quickActionsFor(scope, "client", firstBlock)).toEqual(expect.arrayContaining([...reviews, PROGRAM_ROADMAP_REQUEST]));
+      const complete = quickActionsFor(scope, "client", { ready: true, writtenWeeks: 12, completeBlocks: 3 });
+      expect(complete).toEqual(expect.arrayContaining(reviews));
+      expect(complete).not.toContain(PROGRAM_ROADMAP_REQUEST);
+    }
   });
 
   it("is Adjust program's own engine, never a second assistant", () => {

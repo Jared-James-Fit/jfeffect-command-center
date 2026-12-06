@@ -53,6 +53,11 @@ export function splitContext(instruction: string): { context: string | null; tex
   return m ? { context: m[1], text: instruction.slice(m[0].length) } : { context: null, text: instruction ?? "" };
 }
 
+/** Standalone planning answers do not replace the coach's most recent edit. */
+export function proposalOwner<T extends { result?: { planningOnly?: boolean } | null }>(turns: T[]): T | undefined {
+  return [...turns].reverse().find(t => !t.result?.planningOnly);
+}
+
 type Tab = "chat" | "rules" | "history";
 
 const BASIS: Record<ResolvedChange["basis"], string> = { requested: "You asked", data: "Data-backed", speculative: "Try & watch" };
@@ -284,14 +289,25 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
   });
   const turns: any[] = thread.data?.turns ?? [];
   const last = turns[turns.length - 1] ?? null;
+  // A roadmap is returned as an answer, so there is no Apply event to refresh its saved copy.
+  const roadmapId = last?.result?.extensionRoadmap ? last.id : null;
+  const roadmapClientId = target.kind === "client" ? target.clientId : null;
+  useEffect(() => {
+    if (roadmapId && roadmapClientId) void qc.invalidateQueries({ queryKey: ["program-authoring", roadmapClientId] });
+  }, [roadmapId, roadmapClientId, qc]);
   const working = !!last && (last.status === "pending" || last.status === "running");
-  const proposal: ResolvedChange[] = last?.status === "ready" ? ((last.result?.changes ?? []) as ResolvedChange[]) : [];
+  const edit = proposalOwner(turns);
+  const proposal: ResolvedChange[] = edit?.status === "ready" ? ((edit.result?.changes ?? []) as ResolvedChange[]) : [];
 
   // a new proposal: everything that can be applied is ticked
+  const pickedFor = useRef<string | null>(null);
   useEffect(() => {
-    if (last?.status === "ready") setPicked(new Set(proposal.filter((c) => c.ok).map((c) => c.id)));
+    if (edit?.status === "ready" && pickedFor.current !== edit.id) {
+      pickedFor.current = edit.id;
+      setPicked(new Set(proposal.filter((c) => c.ok).map((c) => c.id)));
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [last?.id, last?.status]);
+  }, [edit?.id, edit?.status]);
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
   }, [turns.length, last?.status, last?.stage]);
@@ -302,7 +318,7 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
   const send = useMutation({
     mutationFn: async (instruction: string) => {
       await beforeSend?.();
-      const rejected = last?.status === "ready" ? proposal.filter((c) => !picked.has(c.id)).map((c) => c.id) : [];
+      const rejected = proposal.filter((c) => !picked.has(c.id)).map((c) => c.id);
       return ask({ data: { target, instruction: withContext(instruction, withCtx ? context : null).slice(0, 4000), threadId: last && last.status !== "applied" ? threadId : null, rejected, internal: useInternal } });
     },
     onSuccess: (r) => {
@@ -323,9 +339,9 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
 
   const applyNow = useMutation({
     mutationFn: async () =>
-      apply({ data: { editId: last.id, changeIds: [...picked], newTemplateName: target.kind === "template" && asNew ? newName.trim() || null : null } }),
+      apply({ data: { editId: edit.id, changeIds: [...picked], newTemplateName: target.kind === "template" && asNew ? newName.trim() || null : null } }),
     onSuccess: async (r: any) => {
-      setApplied((m) => ({ ...m, [last.id]: r }));
+      setApplied((m) => ({ ...m, [edit.id]: r }));
       await qc.invalidateQueries({ queryKey: ["program-ai-thread", threadId] });
       await qc.invalidateQueries({ queryKey: ["program-ai-history"] });
       if (target.kind === "client") await invalidateProgramEditQueries(qc, target.clientId);
@@ -349,7 +365,7 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
   });
 
   const discardNow = useMutation({
-    mutationFn: async () => discard({ data: { editId: last.id } }),
+    mutationFn: async () => discard({ data: { editId: edit.id } }),
     onSuccess: () => {
       setThreadId(null);
       void qc.invalidateQueries({ queryKey: ["program-ai-thread", threadId] });
@@ -426,7 +442,7 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
             <TurnView
               key={t.id}
               turn={t}
-              latest={i === turns.length - 1}
+              latest={i === turns.length - 1 || t.id === edit?.id}
               picked={picked}
               onToggle={(id, on) => setPicked((s) => {
                 const n = new Set(s);
@@ -449,8 +465,9 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
       </div>
 
       <div className="border-t border-border bg-background px-4 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] pt-3">
-        {last?.status === "ready" && proposal.length > 0 && (
+        {proposal.length > 0 && (
           <div className="mb-3 space-y-2">
+            {edit.id !== last?.id && <p className="text-xs font-medium">Pending edits from before the roadmap</p>}
             {target.kind === "template" && (
               <div className="space-y-2 rounded-lg border border-border p-3">
                 <label className="flex items-center justify-between gap-3 text-sm">
@@ -476,7 +493,7 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
             )}
           </div>
         )}
-        {quickActions?.length && turns.length > 0 && !text.trim() && !working && last?.status !== "ready" ? (
+        {quickActions?.length && turns.length > 0 && !text.trim() && !working && !proposal.length ? (
           <div className="-mx-4 mb-2 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" data-quick-actions>
             {quickActions.map((q) => (
               <button key={q} type="button" onClick={() => setText(q)} className="inline-flex h-8 shrink-0 items-center rounded-full border border-border px-3 text-xs font-medium hover:bg-secondary">
@@ -519,7 +536,7 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
             rows={1}
             maxHeight={140}
             enterKeyHint="send"
-            placeholder={last?.status === "ready" && proposal.length ? "Refine it: “keep Friday heavy”, “fewer accessories”…" : target.kind === "client" ? "What should change? Or ask a question…" : "How should this template change?"}
+            placeholder={proposal.length ? "Refine it: “keep Friday heavy”, “fewer accessories”…" : target.kind === "client" ? "What should change? Or ask a question…" : "How should this template change?"}
             className="min-h-11 flex-1 resize-none rounded-lg text-base"
             aria-label="Message"
             data-testid="edit-with-ai-input"
@@ -530,7 +547,7 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
           </Button>
         </div>
         <VoiceStatus voice={voice} className="mt-2" />
-        {last?.status === "ready" && proposal.some((c) => !picked.has(c.id)) && <p className="mt-2 text-xs text-muted-foreground">Unticked changes are left out when you apply, and dropped if you refine.</p>}
+        {proposal.some((c) => !picked.has(c.id)) && <p className="mt-2 text-xs text-muted-foreground">Unticked changes are left out when you apply, and dropped if you refine.</p>}
       </div>
     </>
   );

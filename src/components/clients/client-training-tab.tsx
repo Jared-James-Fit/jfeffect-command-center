@@ -58,6 +58,9 @@ import { TrainingReportSheet } from "@/components/workouts/training-report-sheet
 import { CleoDock, useCleoDock, type CleoDockHandle } from "@/components/program-ai/cleo-dock";
 import { PlanIntelligence, pendingReminder } from "@/components/plan-quality/plan-intelligence";
 import { useCleoAccess } from "@/hooks/use-cleo-access";
+import { useProgramAuthoring } from "@/hooks/use-program-authoring";
+import { FIRST_BLOCK_BRIEF } from "@/lib/program-ai/authoring-readiness";
+import { PROGRAM_ROADMAP_REQUEST } from "@/lib/program-ai/extension-roadmap";
 import { useAuth } from "@/lib/auth";
 import { getProgramQualityFn } from "@/lib/program-quality.functions";
 import { AssignProgramDialog } from "@/components/clients/assign-program-dialog";
@@ -135,7 +138,7 @@ export function ClientTrainingTab({ clientId, client }: { clientId: string; clie
     // On a phone the two columns are one list (`contents`), ordered so their analytics sits right
     // under the program, a tap from it; on a computer it heads the side column.
     <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)] gap-4 md:col-span-3 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start lg:gap-5" data-builder-page>
-      <ProgramQualityStrip clientId={clientId} dock={dock} hasProgram={!!focusId} className="order-1 lg:order-none lg:col-span-2" />
+      <ProgramQualityStrip clientId={clientId} dock={dock} focusId={focusId} className="order-1 lg:order-none lg:col-span-2" />
       <div className="order-1 lg:order-none lg:col-span-2">
         <PlanEventTimeline clientId={clientId} renderMilestone={(m) => {
           const matches = plansOnDate((schedule.data?.blocks ?? []).filter((b) => b.status_derived !== "Draft"), m.date, (b) => ({ start: b.effective_start, end: b.effective_end }));
@@ -223,27 +226,65 @@ export const programQualityKey = (clientId: string) => ["program-quality", clien
 const TRAINING_CLEO_ANCHOR = "[data-plan-intelligence='training'] [data-quality-actions], [data-plan-intelligence='training'][aria-busy]";
 
 /** The program's design score and verdict, with Optimize and Ask opening Cleo docked beside the tab (the tab's one way in). */
-function ProgramQualityStrip({ clientId, dock, hasProgram, className }: { clientId: string; dock: CleoDockHandle; hasProgram: boolean; className?: string }) {
+export function ProgramQualityStrip({ clientId, dock, focusId, className }: { clientId: string; dock: CleoDockHandle; focusId: string | null; className?: string }) {
   const read = useServerFn(getProgramQualityFn);
   const cleo = useCleoAccess();
   const q = useQuery({ queryKey: programQualityKey(clientId), queryFn: () => read({ data: { clientId } }), staleTime: 60_000 });
   const quality = q.data?.quality ?? null;
+  const authoring = useProgramAuthoring(clientId, focusId);
+  const progress = authoring.data;
+  const atStandard = !!progress && progress.completeBlocks >= 3 && progress.writtenWeeks >= 12;
   return (
-    <PlanIntelligence
-      domain="training"
-      clientKey={clientId}
-      title="Program quality"
-      quality={quality}
-      loading={q.isLoading}
-      error={q.error ? String((q.error as any)?.message ?? q.error) : null}
-      onRetry={() => void q.refetch()}
-      cleo={cleo}
-      className={className}
-      onOptimize={hasProgram ? (x) => dock.optimize({ domain: "training", what: "training program", quality: x }) : undefined}
-      onAskCleo={hasProgram ? () => dock.ask() : undefined}
-      messageClientId={clientId}
-      pending={q.data?.pending ? pendingReminder("program", q.data.pending.at, { count: q.data.pending.count, cleo, onOpen: () => dock.ask() }) : null}
-    />
+    <div className={cn("min-w-0 space-y-2", className)}>
+      <PlanIntelligence
+        domain="training"
+        clientKey={clientId}
+        title="Program quality"
+        quality={quality}
+        loading={q.isLoading}
+        error={q.error ? String((q.error as any)?.message ?? q.error) : null}
+        onRetry={() => void q.refetch()}
+        cleo={cleo}
+        onOptimize={progress?.ready ? (x) => dock.optimize({ domain: "training", what: "training program", quality: x }) : undefined}
+        onAskCleo={focusId ? () => dock.ask() : undefined}
+        messageClientId={clientId}
+        pending={q.data?.pending ? pendingReminder("program", q.data.pending.at, { count: q.data.pending.count, cleo, onOpen: () => dock.ask() }) : null}
+      />
+      {focusId && progress && (
+        <section aria-label="Program roadmap" className="rounded-xl border border-border bg-card px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1 basis-52">
+              <h3 className="text-sm font-semibold">{progress.ready ? "Program roadmap" : "Finish your first block"}</h3>
+              <p className="mt-0.5 text-sm text-muted-foreground">
+                {progress.ready
+                  ? `${progress.writtenWeeks} written week${progress.writtenWeeks === 1 ? "" : "s"} · ${progress.completeBlocks} complete block${progress.completeBlocks === 1 ? "" : "s"} · Target 12 weeks across 3 blocks`
+                  : FIRST_BLOCK_BRIEF}
+              </p>
+            </div>
+            {progress.ready && !atStandard && (
+              <Button variant="outline" size="sm" onClick={() => dock.ask(PROGRAM_ROADMAP_REQUEST)}>Map next weeks</Button>
+            )}
+            {!progress.ready && (
+              <Button asChild variant="outline" size="sm">
+                <Link to="/admin/blocks/$blockId" params={{ blockId: focusId }}>Continue block</Link>
+              </Button>
+            )}
+          </div>
+          {progress.roadmap && (
+            <details className="mt-2 border-t border-border pt-2 text-sm" key={progress.roadmap.id}>
+              <summary className="cursor-pointer font-medium">View proposed roadmap · {pretty(progress.roadmap.createdAt, "MMM d, yyyy")}</summary>
+              <p className="mt-3 whitespace-pre-wrap break-words">{progress.roadmap.answer}</p>
+            </details>
+          )}
+        </section>
+      )}
+      {focusId && authoring.isError && !progress && (
+        <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+          Couldn't read this block's programming.
+          <Button variant="ghost" size="sm" onClick={() => void authoring.refetch()}>Retry</Button>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -478,7 +519,7 @@ function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId
         {empty ? (
           <div className="@container mt-3 space-y-3">
             <p className="text-sm text-muted-foreground">
-              Give {clientName?.split(" ")[0] ?? "them"} a program from your library or build one from scratch{canGenerate ? ", or generate one from their Goals & Setup and your notes" : ""}.
+              Start with a block from your library or build one below. {FIRST_BLOCK_BRIEF}
             </p>
             <div className="grid grid-cols-1 gap-2 @md:grid-cols-2">
               <Button className="min-h-[48px]" onClick={() => setAssignOpen(true)}>
