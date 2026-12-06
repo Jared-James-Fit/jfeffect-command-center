@@ -59,19 +59,20 @@ export async function scheduleAutoFreeIfDue(db: Db, clientId: string, trigger: s
 }
 
 /** A due automatic move: read everything again now, then move them, or keep them and say why. */
-export async function settleAutoFree(db: Db, row: { id: string; client_id: string }): Promise<"applied" | "kept"> {
+export async function settleAutoFree(db: Db, row: { id: string; client_id: string; status: string }): Promise<"applied" | "kept" | "pending"> {
   const [ent, settings] = await Promise.all([loadEntitlements(db, row.client_id), loadAutoFreeSettings(db)]);
   const d = ent ? autoFreeDecision(ent, settings, winnipegToday()) : ({ action: "keep", why: "inactive" } as const);
-  if (d.action === "keep") {
+  // Once this job changed the tier, finish its grants. Otherwise a renewal or hold still wins on retry.
+  const completingMove = row.status === "processing" && ent?.tier === "self_serve" && !ent.inactive;
+  if (!completingMove && d.action === "keep") {
     const note = `Kept: ${keepWords(d.why)}`;
-    const { data } = await db.from("plan_changes").update({ status: "cancelled", note }).eq("id", row.id).eq("status", "scheduled").select("id");
+    const { data, error } = await db.from("plan_changes").update({ status: "cancelled", note }).eq("id", row.id).eq("status", row.status).select("id");
+    if (error) throw new Error(error.message);
     if (data?.length) await logAccessEvent(db, row.client_id, "auto_free_kept", { change_id: row.id, why: d.why });
     return "kept";
   }
   const { applyChange } = await import("@/lib/plans/plans.server");
-  const res = await applyChange(db, row.id);
-  if (res.applied) await logAccessEvent(db, row.client_id, "auto_free_applied", { change_id: row.id });
-  return "applied";
+  return (await applyChange(db, row.id)).applied ? "applied" : "pending";
 }
 
 /** The daily look: every coaching client whose paid access ran out since the cutover. */

@@ -1178,6 +1178,40 @@ export async function keepPlan(db: Db, state: PlanState, actorUserId: string | n
 
 /* ───────────────────────── applying ───────────────────────── */
 
+/** Record the admin's decision before changing access, so the tick can finish an interrupted move. */
+export async function endCoaching(db: Db, state: PlanState, userId: string): Promise<void> {
+  if (state.current.managed === "stripe") throw new PlanError("They still have a live subscription. Change their plan instead.");
+  if (state.client.archived || ["Deactivated", "Deleted", "Archived"].includes(state.client.status ?? "")) {
+    throw new PlanError("This account is paused or deactivated.");
+  }
+  const open = state.open;
+  let changeId = open?.source === "admin" && open.kind === "end" && open.to_family === "free" && open.status === "processing" ? open.id : null;
+  if (!changeId) {
+    if (state.client.service_tier !== "coaching") throw new PlanError("They aren't a coaching client.");
+    if (open) {
+      if (open.source !== "system" || open.kind !== "end" || open.status !== "scheduled") {
+        throw new PlanError("A plan change is still going through.");
+      }
+      const cancelled = await patchChange(db, open.id, { status: "cancelled", note: "Replaced: the admin moved them to Free now" }, ["scheduled"]);
+      if (!cancelled) throw new PlanError("The scheduled move just changed. Refresh and try again.");
+    }
+    const free = state.catalog.find((option) => option.family === "free");
+    const row = await insertChange(db, {
+      client_id: state.client.id, kind: "end", status: "processing", source: "admin",
+      from_package_id: state.current.option?.id ?? null, to_package_id: free?.id ?? null,
+      from_family: state.current.family, to_family: "free", from_label: state.current.name, to_label: free?.name ?? "Free app",
+      previous_coach_id: state.client.assigned_coach_id, requested_by: userId,
+      effective_at: new Date().toISOString(), note: "Coaching ended by the coach",
+    });
+    changeId = row.id;
+  }
+  if (!(await applyChange(db, changeId)).applied) {
+    const { data: latest, error } = await db.from("plan_changes").select("status").eq("id", changeId).maybeSingle();
+    if (error) throw new Error(error.message);
+    if (latest?.status !== "applied") throw new PlanError("The plan change hasn't finished. Refresh to see its status.");
+  }
+}
+
 /** The coach a client (re)joining coaching gets: the one they had, else the owner's coach record. */
 async function coachFor(db: Db, change: Record<string, any>): Promise<string | null> {
   if (change.previous_coach_id) return change.previous_coach_id;
@@ -1203,26 +1237,55 @@ function todayDay(tz = "America/Winnipeg"): string {
   return unixToDay(Math.floor(Date.now() / 1000), tz) ?? new Date().toISOString().slice(0, 10);
 }
 
+async function applyPlanTier(db: Db, clientId: string, family: PlanFamily, coachId: string | null): Promise<boolean> {
+  const { data, error } = await db.rpc("plan_apply_tier", { _client_id: clientId, _family: family, _coach_id: coachId });
+  if (error) throw new Error(error.message);
+  if (data?.skipped === "inactive") return false;
+  if (data?.ok !== true) throw new Error("Couldn't apply the plan change to this account.");
+  if (family === "free" && data.member !== "no_login") {
+    if (typeof data.member !== "string" || !data.member) throw new Error("Free membership could not be linked to this account.");
+    const { applyConvertedMemberDefaults } = await import("@/lib/free-member-defaults.server");
+    await applyConvertedMemberDefaults(db, data.member);
+  }
+  return true;
+}
+
 /**
  * Make the app match a change that's real in Stripe. Safe to run more than once:
  * the enrollment, the sale and the tier end up the same, and only the run that
  * marks the change applied sends the notices.
  */
 export async function applyChange(db: Db, changeId: string): Promise<{ applied: boolean }> {
-  const { data: change } = await db.from("plan_changes").select(CHANGE_COLUMNS).eq("id", changeId).maybeSingle();
+  const { data: change, error: changeError } = await db.from("plan_changes").select(CHANGE_COLUMNS).eq("id", changeId).maybeSingle();
+  if (changeError) throw new Error(changeError.message);
   if (!change) return { applied: false };
   if (["applied", "cancelled", "failed", "requested", "offered"].includes(change.status)) return { applied: change.status === "applied" };
-  const { data: client } = await db.from("clients").select("id, timezone, service_tier").eq("id", change.client_id).maybeSingle();
+  const endingCoaching = change.kind === "end" && change.to_family === "free";
+  if (endingCoaching && change.source === "system" && change.status === "scheduled") {
+    // Preserve the in-flight job across a failure between the tier change and its default grants.
+    const claimed = await patchChange(db, change.id, { status: "processing" }, ["scheduled"]);
+    if (!claimed) return { applied: false };
+  }
+  const { data: client, error: clientError } = await db.from("clients").select("id, timezone, service_tier").eq("id", change.client_id).maybeSingle();
+  if (clientError) throw new Error(clientError.message);
   const tz = client?.timezone ?? "America/Winnipeg";
   const day = todayDay(tz);
+  const manualEnd = endingCoaching && change.source === "admin" && !change.billing_schedule && !change.stripe_subscription_id;
+  const inactiveNote = "The account is paused or deactivated, so access wasn't changed.";
+  // A coach ending access by hand must clear the account hold check before ending its enrollment.
+  if (manualEnd && !(await applyPlanTier(db, change.client_id, "free", null))) {
+    await patchChange(db, change.id, { status: "cancelled", note: inactiveNote }, ["processing"]);
+    throw new PlanError(inactiveNote);
+  }
 
   // 1. The package they're on (one active enrollment; the old one ended, never deleted)
-  const { data: active } = await db.from("coaching_package_enrollments").select("id, package_id, sale_id, starts_on").eq("client_id", change.client_id).eq("status", "active").maybeSingle();
+  const { data: active, error: enrollmentError } = await db.from("coaching_package_enrollments").select("id, package_id, sale_id, starts_on").eq("client_id", change.client_id).eq("status", "active").maybeSingle();
+  if (enrollmentError) throw new Error(enrollmentError.message);
   const goingToPackage = change.to_family && change.to_family !== "free" && change.to_package_id;
   const alreadyThere = !!active && goingToPackage && active.package_id === change.to_package_id && (active.sale_id ?? null) === (change.sale_id ?? null);
   if (active && !alreadyThere) {
     const endsOn = active.starts_on && active.starts_on > day ? active.starts_on : day;
-    const { error } = await db.from("coaching_package_enrollments").update({ status: "ended", ends_on: endsOn, note: `Ended by a plan change (${change.kind})` }).eq("id", active.id).eq("status", "active");
+    const { error } = await db.from("coaching_package_enrollments").update({ status: "ended", ends_on: endsOn, note: manualEnd ? "Coaching ended by the coach" : `Ended by a plan change (${change.kind})` }).eq("id", active.id).eq("status", "active");
     if (error) throw new Error(error.message);
   }
   // Same package, new price (an accepted offer moving a special price to the advertised one): they pay the advertised price now.
@@ -1271,19 +1334,17 @@ export async function applyChange(db: Db, changeId: string): Promise<{ applied: 
   const tierNow = client?.service_tier === "self_serve" ? "self_serve" : "coaching";
   const wantTier = toFamily === "coaching" ? "coaching" : toFamily ? "self_serve" : null;
   const familyMoves = toFamily && (toFamily !== fromFamily || (wantTier && wantTier !== tierNow));
+  let tierSkipped = false;
   const independentAccess = change.billing_schedule && toFamily !== "coaching" && tierNow === "coaching"
     && await (await import("@/lib/entitlements/auto-free.server")).hasIndependentCoaching(db, change.client_id, change.sale_id);
   if (independentAccess) {
     change.note = "Other services keep coaching access active.";
     await patchChange(db, change.id, { note: change.note });
   }
-  if (familyMoves && change.source !== "stripe" && !independentAccess) {
+  if (toFamily && familyMoves && !manualEnd && change.source !== "stripe" && !independentAccess) {
     const coach = toFamily === "coaching" ? await coachFor(db, change) : null;
-    const { data: res, error } = await db.rpc("plan_apply_tier", { _client_id: change.client_id, _family: toFamily, _coach_id: coach });
-    if (error) throw new Error(error.message);
-    if (res?.skipped === "inactive") {
-      await patchChange(db, change.id, { note: "The account is paused or deactivated, so access wasn't changed." });
-    }
+    tierSkipped = !(await applyPlanTier(db, change.client_id, toFamily, coach));
+    if (tierSkipped) await patchChange(db, change.id, { note: inactiveNote });
   }
 
   // 4. The coach's yes is used up by the purchase it allowed
@@ -1302,6 +1363,11 @@ export async function applyChange(db: Db, changeId: string): Promise<{ applied: 
     status: "applied", error: null, ...(change.billing_schedule ? { billing_notice: notice } : {}),
   }, ["checkout", "processing", "awaiting_payment", "scheduled"], change.billing_schedule?.revision);
   if (done) {
+    if (endingCoaching && (done.source === "admin" || done.source === "system") && !tierSkipped) {
+      const { logAccessEvent } = await import("@/lib/entitlements/entitlements.server");
+      const automatic = done.source === "system";
+      await logAccessEvent(db, done.client_id, automatic ? "auto_free_applied" : "moved_to_free", { change_id: done.id }, automatic ? null : done.requested_by);
+    }
     if (done.billing_schedule) await deliverScheduledNotice(db, done);
     else await notifyPlanChange(db, done, notice);
     if (done.kind === "start") await checkDuplicatePlans(db, done);
@@ -1567,10 +1633,14 @@ export async function runPlanChangesTick(db: Db): Promise<Record<string, number>
         continue;
       }
       // the automatic move to Free once paid access ended: read again on its day
-      if (row.source === "system" && row.kind === "end" && row.status === "scheduled") {
+      if (row.source === "system" && row.kind === "end" && (row.status === "scheduled" || row.status === "processing")) {
         if (!row.effective_at || Date.parse(row.effective_at) > now) continue;
         const { settleAutoFree } = await import("@/lib/entitlements/auto-free.server");
         if ((await settleAutoFree(db, row)) === "applied") out.applied++;
+        continue;
+      }
+      if (row.status === "processing" && row.kind === "end" && row.to_family === "free" && row.source === "admin" && !row.stripe_subscription_id) {
+        if ((await applyChange(db, row.id)).applied) out.applied++;
         continue;
       }
       if (!row.stripe_subscription_id) continue;

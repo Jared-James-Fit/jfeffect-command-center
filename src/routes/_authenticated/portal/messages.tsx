@@ -133,6 +133,7 @@ function ClientMessages() {
         .select("body, sender_role, created_at, read_by_client_at, attachments")
         .eq("client_id", client!.id)
         .eq("is_internal_note", false)
+        .in("delivery_status", ["sent", "sending"])
         .is("deleted_at", null)
         .order("created_at", { ascending: false })
         .limit(1);
@@ -276,7 +277,7 @@ function ClientMessages() {
             </Card>
           </div>
         ) : (
-          <MessageThread clientId={client.id} role="client" fullBleed peerAvatarPath={coach?.photo ?? null} focusMessageId={msg ?? null} />
+          <MessageThread clientId={client.id} role="client" retainedMemberChat={isSelfServe && !viewingAsClient} fullBleed peerAvatarPath={coach?.photo ?? null} focusMessageId={msg ?? null} />
         )}
       </>
     ),

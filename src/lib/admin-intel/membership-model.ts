@@ -20,6 +20,7 @@ export type PlanChangeReview = {
   upcomingSessions: number;
   memberRecord: boolean;
   memberAccessOff: boolean;
+  memberInactive?: boolean;
   assignedCoachId: string | null;
   coaches: { id: string; name: string }[];
   problems: string[];
@@ -31,6 +32,7 @@ export function planChangeProblems(r: Omit<PlanChangeReview, "problems">, to?: P
   const out: string[] = [];
   if (!r.hasLogin) out.push(`${r.name} hasn't signed in yet, so there's no app account to move. Send their setup link first.`);
   if (r.inactive) out.push(`${r.name}'s account is deactivated or being deleted. Reactivate it first.`);
+  if (target === "membership" && r.memberInactive) out.push("Reactivate their archived or deactivated member profile before moving them to Free.");
   if (target === "membership" && r.liveCharges.length)
     out.push(
       `${r.liveCharges.map((c) => c.name).join(", ")} would keep charging. Stop auto-pay from their Billing first (changing plans never charges or refunds anything).`,
@@ -44,7 +46,7 @@ export function planChangeLines(r: PlanChangeReview, to: PlanTier): string[] {
   lines.push("Same account: workouts, records, programs, Crew posts and messages all stay.");
   if (to === "membership") {
     lines.push("They keep the free app: workouts, programs, Crew, the food log and progress.");
-    lines.push("Coaching stops for them: check-ins, the coach chat, the agreement, nutrition plans and PT booking are hidden (their history is kept).");
+    lines.push("They can still reply in their existing coach conversation. Coaching check-ins, agreements, nutrition plans and PT booking end.");
     if (r.endingCharges.length)
       lines.push(`${r.endingCharges.map((c) => c.name).join(", ")} already ends at its period's end; nothing more is charged.`);
     if (r.upcomingSessions)
