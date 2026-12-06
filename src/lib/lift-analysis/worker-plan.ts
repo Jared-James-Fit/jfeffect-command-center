@@ -9,6 +9,7 @@
  * when neither can say, the most useful read is still kept with why, in plain
  * words, so a person can open it and nothing is left waiting unseen.
  */
+import { ESTIMATE_ENGINE } from "@/lib/lift-analysis/estimate";
 import type { LiftAnalysis } from "@/lib/lift-analysis/analyze";
 import { loadMeansFullPlates } from "@/lib/lift-analysis/verdict";
 
@@ -86,7 +87,9 @@ export function fallbackOf(
   const reasons = [...(estimate.why ?? []), ...(phone.why ? [phone.why] : [])];
   const message = reasonWords(reasons);
   // Keep the track available for review without submitting a rejected speed for writeback.
-  const diagnostic = phone.analysis ?? estimate.analysis;
+  // A box can follow a hood through all the logged reps. Only estimates that passed the
+  // physical plate-identity test may supply an overlay when the primary reader found none.
+  const diagnostic = phone.analysis ?? (estimate.analysis?.engine === ESTIMATE_ENGINE ? estimate.analysis : null);
   if (diagnostic) {
     return {
       result: { ...diagnostic, velocity: { ...diagnostic.velocity, accepted: false } },

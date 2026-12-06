@@ -10,7 +10,7 @@ import { movementOf } from "@/lib/lift-analysis/exercise";
 import type { Frame } from "@/lib/lift-analysis/image";
 import { interp, squatSet, trajectory, type Scene } from "./synthetic";
 
-function frontOnSquat(reps: number, seed = 3, camera?: "handheld" | "rotation", rails = false) {
+function frontOnSquat(reps: number, seed = 3, camera?: "handheld" | "rotation", rails = false, person: "alone" | "with_bar" | null = null) {
   const W = 270;
   const H = 480;
   const plateMm = 450;
@@ -46,7 +46,7 @@ function frontOnSquat(reps: number, seed = 3, camera?: "handheld" | "rotation", 
     for (let y = 40; y < 420; y++) for (let x = 6; x < 12; x++) px[y * W + x] = 110;
     // the lifter and the bar: two edge-on plate stacks either side, moving with the bar
     const cy = top - interp(truth.y, truth.t, t) / mmPerPx;
-    for (const cx of [60, 210]) {
+    for (const cx of person === "alone" ? [] : [60, 210]) {
       for (let y = Math.round(cy - platePx / 2); y < cy + platePx / 2; y++)
         for (let x = cx - 9; x <= cx + 9; x++)
           if (y >= 0 && y < H && x >= 0 && x < W) px[y * W + x] = 28 + Math.round(rand() * 6);
@@ -58,7 +58,18 @@ function frontOnSquat(reps: number, seed = 3, camera?: "handheld" | "rotation", 
         }
       }
     }
-    for (let y = Math.round(cy - 2); y <= cy + 2; y++) for (let x = 70; x < 200; x++) if (y >= 0 && y < H) px[y * W + x] = 70;
+    if (person !== "alone")
+      for (let y = Math.round(cy - 2); y <= cy + 2; y++) for (let x = 70; x < 200; x++) if (y >= 0 && y < H) px[y * W + x] = 70;
+    if (person) {
+      // A hoodie with a dark torso and lighter face. It does the same reps as the bar.
+      for (let dy = -38; dy <= 38; dy++) {
+        const halfWidth = dy < -20 ? 10 : 16;
+        for (let dx = -halfWidth; dx <= halfWidth; dx++) {
+          const row = Math.round(cy - 68) + dy;
+          if (row >= 0 && row < H) px[row * W + 135 + dx] = dy < -21 && dx > 2 ? 92 : 33;
+        }
+      }
+    }
     if (!camera) {
       frames.push({ w: W, h: H, px, t });
       continue;
@@ -93,6 +104,24 @@ describe("estimate: front-on plates (edge-on stacks)", { timeout: 90_000 }, () =
     expect(a.quality.notes).toContain("estimated_track");
     const truthMcv = truth.reps.reduce((s, r) => s + r.mcv, 0) / truth.reps.length / 1000; // mm/s → m/s
     expect(Math.abs((a.velocity!.value as number) - truthMcv) / truthMcv).toBeLessThan(0.12);
+  });
+
+  it("never returns a synchronized moving torso as a plate or a review overlay", () => {
+    const { frames } = frontOnSquat(2, 13, undefined, false, "alone");
+    const opts = { movement: movementOf("Competition Squat"), expectedReps: 2, dirHint: "lower_first" as const };
+    const result = estimateRead(frames, opts);
+    expect(result).toMatchObject({ ok: false, best: null });
+    expect(result.tried.some((candidate) => candidate.why.includes("no_plate"))).toBe(true);
+  });
+
+  it("retains a complete plate path when an uncalibrated person moves with both stacks", () => {
+    const { frames } = frontOnSquat(2, 13, undefined, false, "with_bar");
+    const result = estimateRead(frames, { movement: movementOf("Competition Squat"), expectedReps: 2, dirHint: "lower_first" });
+    const analysis = result.ok ? result.analysis : result.best;
+    expect(analysis?.engine).toBe("bar-path/11g");
+    expect(analysis?.reps).toHaveLength(2);
+    expect(Math.min(Math.abs(analysis!.plate.x - 60), Math.abs(analysis!.plate.x - 210))).toBeLessThan(5);
+    expect(analysis?.velocity.accepted).toBe(false);
   });
 
   it("never reads a set whose reps don't match the logged reps", () => {

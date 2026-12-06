@@ -25,6 +25,12 @@ name: Velocity worker (bar speed from set videos)
 # secret is stored here or in the app. The logs are public: the worker prints
 # no names, ids or links, only counts and timings.
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/velocity-worker.yml'
+      - 'scripts/velocity-worker/**'
+      - 'src/lib/lift-analysis/**'
   schedule:
     - cron: '4,34 * * * *'
   workflow_dispatch:
@@ -48,13 +54,25 @@ permissions:
   actions: write # only to start the next run of this workflow
 
 concurrency:
-  group: velocity-worker
+  # A release can queue its successor while the previous reader finishes its current set.
+  group: ${{ github.event_name == 'push' && 'velocity-worker-release' || 'velocity-worker' }}
   cancel-in-progress: false
 
 jobs:
+  queue-release:
+    if: github.event_name == 'push' && github.repository == 'Jared-James-Fit/jfeffect-command-center'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      - name: Queue the updated reader on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run velocity-worker.yml --repo "$GITHUB_REPOSITORY" --ref main
   read:
     name: Read waiting set videos
-    if: github.repository == 'Jared-James-Fit/jfeffect-command-center'
+    if: github.event_name != 'push' && github.repository == 'Jared-James-Fit/jfeffect-command-center'
     runs-on: ubuntu-latest
     timeout-minutes: 355
     steps:

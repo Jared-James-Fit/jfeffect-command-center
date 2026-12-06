@@ -50,7 +50,8 @@ import {
 import { nearSide, smoothTrack, viewOf } from "../../src/lib/lift-analysis/pose/skeleton";
 import { readTechnique } from "../../src/lib/lift-analysis/pose/technique";
 import type { LiftAnalysis } from "../../src/lib/lift-analysis/analyze";
-import { circleSeeds, estimateRead, everyNth } from "../../src/lib/lift-analysis/estimate";
+import { sampleCount, sampleIndices } from "../../src/lib/lift-analysis/engine";
+import { circleSeeds, estimateRead } from "../../src/lib/lift-analysis/estimate";
 import { guideLift, movementOf, repDirection } from "../../src/lib/lift-analysis/exercise";
 import {
   fallbackOf,
@@ -330,13 +331,16 @@ async function processJob(job: WorkerJob, reader: BrowserReader, dir: string) {
       return await finish(job, fb.result, fb.outcome.outcome, fb.outcome.message, t0);
     }
     const d = decode(clip, 480);
+    // A lifter can spend the first ten seconds setting up. Look for the plates through the whole set.
+    const duration = d.frames.length ? d.frames[d.frames.length - 1].t - d.frames[0].t : 0;
+    const samples = sampleIndices(d.frames.length, sampleCount(duration)).map((i) => d.frames[i]);
     const est = estimateRead(d.frames, {
       dirHint,
       movement,
       expectedReps: job.reps,
       cameraMoved: phone.ok && phone.analysis.quality.notes.includes("camera_moved"),
       timingUncertain: phone.clip?.timingUncertain,
-      extraSeeds: circleSeeds(everyNth(d.frames, 4).slice(0, 40)),
+      extraSeeds: circleSeeds(samples),
     });
     if (est.ok && wouldLog(est.analysis, job)) {
       return await finish(job, est.analysis, "estimated", "", t0);
@@ -562,7 +566,7 @@ async function main() {
       // bar speed first (it goes on the set); bodies when nothing else is waiting
       let jobs: WorkerJob[] = [];
       try {
-        ({ jobs } = (await hook("claim", { max: 1 })) as { jobs: WorkerJob[] });
+        ({ jobs } = (await hook("claim", { max: 1, plateIdentity: true })) as { jobs: WorkerJob[] });
         reached = true;
       } catch (e: any) {
         // A run lasts hours: the app being published or briefly down never ends it.
