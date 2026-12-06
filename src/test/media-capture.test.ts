@@ -180,7 +180,7 @@ describe("every place captures through the one camera", () => {
   it("the set camera keeps its own flow (video only, tap to start and stop)", () => {
     const cam = read("src/components/camera/film-camera.tsx");
     expect(cam).toContain('data-film-shutter={recording ? "recording" : "ready"}');
-    expect(cam).toContain("if (!purpose) saveFilmSettings(s);");
+    expect(cam).toMatch(/if \(!purpose\) \{\s*saveFilmSettings\(s\);\s*saveWorkoutPatch\(\{ settings: s \}\);\s*\}/);
     expect(read("src/components/workout-day/set-video-cell.tsx")).not.toContain("capture={");
   });
   it("the capture camera: tap for a photo, hold to film, tap to focus, a guide, a level, a timer, the flash", () => {

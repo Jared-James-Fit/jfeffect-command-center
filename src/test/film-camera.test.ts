@@ -25,6 +25,7 @@ import {
   sanitizeFilmSettings,
   saveFilmAsk,
   saveFilmSettings,
+  trackPresets,
   videoConstraints,
 } from "@/lib/camera/film-settings";
 import { looksFilmedInApp } from "@/lib/set-videos/phone-copy";
@@ -156,6 +157,16 @@ describe("what the camera can do decides the choices", () => {
     expect(describeTrack({ width: 3840, height: 2160, frameRate: 60 })).toBe("4K · 60");
     expect(describeTrack({ width: 480, height: 360 })).toBe("360p");
     expect(describeTrack(null)).toBe("");
+  });
+  it.each([
+    { width: 2160, height: 2160, frameRate: 30, quality: undefined, fps: 30, label: "2160 × 2160 · 30" },
+    { width: 2560, height: 1440, frameRate: 60, quality: undefined, fps: 60, label: "1440p · 60" },
+    { width: 1280, height: 720, frameRate: 29.97, quality: "720p", fps: 30, label: "720p · 30" },
+    { width: 1080, height: 1920, frameRate: 24, quality: "1080p", fps: undefined, label: "1080p · 24" },
+  ])("matches supported presets and labels the actual $label track", ({ width, height, frameRate, quality, fps, label }) => {
+    const actual = { width, height, frameRate };
+    expect(trackPresets(actual)).toEqual({ quality, fps });
+    expect(describeTrack(actual)).toBe(label);
   });
   it("names the iPhone's lenses (0.5 · 1× · Tele), never the combined cameras or the front one", () => {
     const devices = [
