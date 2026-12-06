@@ -38,6 +38,10 @@ import { cn } from "@/lib/utils";
 import { useIsMobileNow } from "@/hooks/use-mobile";
 import { useVisualViewportBox } from "@/hooks/use-touch-viewport";
 import { useCleoAccess } from "@/hooks/use-cleo-access";
+import { useProgramAuthoring } from "@/hooks/use-program-authoring";
+import { FIRST_BLOCK_BRIEF } from "@/lib/program-ai/authoring-readiness";
+import { EXPERT_REVIEW_ASK } from "@/lib/program-ai/expert-review-asks";
+import { PROGRAM_ROADMAP_REQUEST } from "@/lib/program-ai/extension-roadmap";
 import { builderNav, type BuilderHere } from "@/lib/builder-nav";
 import { CleoMark } from "@/components/summer/cleo-mark";
 import { CLEO_PANEL_OPENED, closeSummer, openSummer } from "@/lib/cleo-open";
@@ -140,19 +144,29 @@ export function scopeWords(scope: CleoScope, here: BuilderHere | null): string |
 const SCOPE_LABEL: Record<CleoScope, string> = { day: "Day", week: "Week", block: "Block", program: "Program" };
 
 /** One-tap asks that fit what's in scope. They fill the box; the coach still sends. */
-export function quickActionsFor(scope: CleoScope, kind: ProgramAiTarget["kind"]): string[] {
+export function quickActionsFor(
+  scope: CleoScope,
+  kind: ProgramAiTarget["kind"],
+  authoring?: { ready: boolean; writtenWeeks: number; completeBlocks: number },
+): string[] {
   const client = kind === "client";
+  const specialist = !client || authoring?.ready ? Object.values(EXPERT_REVIEW_ASK) : [];
+  const mapWeeks = !client || (authoring?.ready && (authoring.completeBlocks < 3 || authoring.writtenWeeks < 12));
   switch (scope) {
     case "day":
-      return ["Review this workout", "Optimize the exercise order", "Suggest better accessories", client ? "Make it fit their session length" : "Make it fit in 60 minutes"];
+      return ["Review this workout", "Optimize the exercise order", "Suggest better accessories", "Polish the prescriptions and cues", client ? "Make it fit their session length" : "Make it fit in 60 minutes"];
     case "week":
-      return ["Check this week's volume", "Compare this week with last week", "Find anything not filled in", "Is this week recoverable?"];
+      return ["Check this week's volume", "Compare this week with last week", "Find anything not filled in", "Improve RPE, RIR and load guidance", "Is this week recoverable?"];
     case "block":
-      return ["Evaluate the progression", "Check weekly volume across the block", "Identify programming issues", "Tighten the equipment flow"];
+      return [...specialist, ...(mapWeeks ? [PROGRAM_ROADMAP_REQUEST] : []), "Evaluate the progression", "Check weekly volume across the block", "Tighten the equipment flow"];
     default:
-      return client
-        ? ["Review the program against their goals", "Which lift is progressing the slowest?", "Identify programming issues", "Is their weekly volume recoverable?"]
-        : ["Identify programming issues", "Simplify the accessories", "Make a 3-day version of this", "Adapt it for a home gym"];
+      return [
+        ...specialist,
+        ...(mapWeeks ? [PROGRAM_ROADMAP_REQUEST] : []),
+        ...(client
+          ? ["Review the program against their goals", "Which lift is progressing the slowest?", "Is their weekly volume recoverable?"]
+          : ["Simplify the accessories", "Make a 3-day version of this", "Adapt it for a home gym"]),
+      ];
   }
 }
 
@@ -679,7 +693,15 @@ export function CleoDock({
   const followed = scopeForView(here?.view);
   const scope = picked ?? (scopes.includes(followed) ? followed : scopes[scopes.length - 1]);
   const context = scopeWords(scope, here);
-  const quick = useMemo(() => quickActionsFor(scope, target.kind), [scope, target.kind]);
+  const authoring = useProgramAuthoring(
+    target.kind === "client" ? target.clientId : null,
+    target.kind === "client" ? target.focusBlockId : null,
+    dock.open,
+  );
+  const quick = useMemo(() => quickActionsFor(scope, target.kind, authoring.data), [scope, target.kind, authoring.data]);
+  useEffect(() => {
+    if (dock.seed || dock.brief) setTab("chat");
+  }, [dock.seed, dock.brief]);
   const name = cleo ? "Cleo" : "Adjust program";
 
   const header = (
@@ -736,6 +758,9 @@ export function CleoDock({
     <CleoDockFrame dock={dock} name={name} subtitle={target.kind === "template" ? `Template · ${title}` : `Training · ${title}`} branded={cleo} header={header} handle={handle} conversationClientId={target.kind === "client" ? target.clientId : null}>
       <div className="flex min-h-0 flex-1 flex-col" hidden={tab !== "chat"}>
         <DockBrief dock={dock} />
+        {authoring.data && !authoring.data.ready && (scope === "block" || scope === "program") && (
+          <p className="mx-4 mt-3 rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground">{FIRST_BLOCK_BRIEF}</p>
+        )}
         <ChatPanel target={target} onApplied={onApplied} context={context} beforeSend={beforeSend} quickActions={quick} seed={dock.seed} onSeedConsumed={dock.consumeSeed} onFlowActive={dock.setFlowActive} />
       </div>
       {tab === "rules" && <RulesPanel clientId={target.kind === "client" ? target.clientId : null} />}

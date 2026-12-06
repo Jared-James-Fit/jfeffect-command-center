@@ -38,6 +38,8 @@ export type RowSnap = {
   durationSeconds: number | null;
   /** A row the client's cardio plan writes (program_cardio_sync): never the editor's. */
   cardio: boolean;
+  /** Working sets prescribed in pl_exercise_blocks, independent of the summary row. */
+  structuredPrescription?: boolean;
   /** Concurrency: the row as the proposal saw it. */
   updatedAt: string | null;
   /** Template rows: the stored object, carried through untouched fields. */
@@ -56,6 +58,7 @@ export type DaySnap = {
   date: string | null;
   lock: Lock;
   isCustom: boolean;
+  optional?: boolean;
   updatedAt: string | null;
   rows: RowSnap[];
   raw?: Record<string, unknown>;
@@ -83,6 +86,8 @@ export type BlockSnap = {
   end: string | null;
   current: boolean;
   weeks: WeekSnap[];
+  /** Declared block length, including any weeks still to author. */
+  weekCount?: number;
   raw?: Record<string, unknown>;
   /** "Block type: Hypertrophy; purpose: …" (block-types.ts), read from its metadata. */
   typeLine?: string | null;
