@@ -13,7 +13,8 @@
  * was approved.
  */
 import { buildPlan, refIndex, resolveChanges, templatePayloadFrom, type EngineCtx } from "./engine";
-import { catalogFrom, loadClientSnapshot, loadTemplateSnapshot, programScopeSignature, toFullDays, toShortDays } from "./load.server";
+import { catalogFrom, isUnassignedProgram, loadClientSnapshot, loadTemplateSnapshot, programScopeSignature, toFullDays, toShortDays } from "./load.server";
+import { isProgramReviewRequest } from "./expert-review-asks";
 import type { EditChange } from "./ops";
 import type { CatalogExercise, ProgramSnapshot } from "./types";
 import { compareQualityAfterApply, type QualityApplyReview, type QualityScore } from "@/lib/plan-quality";
@@ -72,6 +73,11 @@ async function loadEdit(sb: Db, editId: string, changeIds: string[]) {
   if (!edit) throw new Error("That proposal wasn't found.");
   if (edit.status === "applied") throw new Error("This proposal was already applied.");
   if (edit.status !== "ready") throw new Error("This proposal isn't ready to apply.");
+  if (edit.target_kind === "client" && (isProgramReviewRequest(edit.instruction ?? "") ||
+      changeIds.some(id => edit.result?.builderChangeIds?.includes(id)))) {
+    throw new Error("Make these suggested changes in the program builder.");
+  }
+  if (edit.result?.planningOnly) throw new Error("This planning answer has no changes to apply.");
   const proposal = (edit.result?.proposal ?? []) as EditChange[];
   const accepted = proposal.filter((c) => changeIds.includes(c.id));
   if (!accepted.length) throw new Error("Pick at least one change to apply.");
@@ -85,8 +91,8 @@ export async function applyEdit(actor: Actor, editId: string, changeIds: string[
 
 async function applyClient(actor: Actor, edit: any, accepted: EditChange[]): Promise<ApplyOutcome> {
   const sb = actor.supabase;
-  const { snap, meta, client, draftJob } = await loadClientSnapshot(sb, edit.client_id, { focusBlockId: edit.focus_block_id });
-  const hiddenDraft = snap.blocks.length > 0 && snap.blocks.every(b=>!b.visible);
+  const { snap, meta, client, draftJob } = await loadClientSnapshot(sb, edit.client_id, { focusBlockId: edit.focus_block_id, writableScope: true });
+  const hiddenDraft = isUnassignedProgram(snap);
   if ((edit.result?.scopeSignature && edit.result.scopeSignature !== programScopeSignature(snap)) || (hiddenDraft && !edit.result?.scopeSignature)) throw new Error(STALE);
   if (!refsStillMatch(snap, accepted, edit.result?.refs ?? {})) throw new Error(STALE);
   const ctx = applyCtx(edit.result, catalogFrom([...meta.values()], new Set(meta.keys())));

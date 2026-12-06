@@ -36,6 +36,7 @@ import {
   undoProgramAiFn,
   type ProgramAiTarget,
 } from "@/lib/program-ai/program-ai.functions";
+import { editorPlaces, manualReviewVisible, reviewChanges } from "@/lib/program-ai/editor-handoff";
 import { dayNames } from "@/lib/program-ai/engine";
 import type { DayDiff, ResolvedChange } from "@/lib/program-ai/types";
 import { durationWords, editEta } from "@/lib/program-intel/run-eta";
@@ -51,6 +52,11 @@ export function withContext(text: string, context: string | null | undefined): s
 export function splitContext(instruction: string): { context: string | null; text: string } {
   const m = CONTEXT_PREFIX.exec(instruction ?? "");
   return m ? { context: m[1], text: instruction.slice(m[0].length) } : { context: null, text: instruction ?? "" };
+}
+
+/** Standalone planning answers do not replace the coach's most recent edit. */
+export function proposalOwner<T extends { planningSideTurn?: boolean; result?: { planningOnly?: boolean } | null }>(turns: T[]): T | undefined {
+  return [...turns].reverse().find(t => !t.planningSideTurn && !t.result?.planningOnly);
 }
 
 type Tab = "chat" | "rules" | "history";
@@ -255,7 +261,7 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
   const [newName, setNewName] = useState("");
   const [savedRules, setSavedRules] = useState<Set<string>>(new Set());
   const endRef = useRef<HTMLDivElement | null>(null);
-  const key = target.kind === "client" ? `${target.clientId}:${target.focusBlockId ?? "assigned"}` : target.templateId;
+  const key = target.kind === "client" ? `${target.clientId}:${target.focusBlockId ?? "assigned"}` : `${target.templateId}:${target.personalizeClientId ?? "general"}`;
 
   // pick up a recent unfinished conversation about this program
   useEffect(() => {
@@ -284,14 +290,25 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
   });
   const turns: any[] = thread.data?.turns ?? [];
   const last = turns[turns.length - 1] ?? null;
+  // A roadmap is returned as an answer, so there is no Apply event to refresh its saved copy.
+  const roadmapId = last?.result?.extensionRoadmap ? last.id : null;
+  const roadmapClientId = target.kind === "client" ? target.clientId : null;
+  useEffect(() => {
+    if (roadmapId && roadmapClientId) void qc.invalidateQueries({ queryKey: ["program-authoring", roadmapClientId] });
+  }, [roadmapId, roadmapClientId, qc]);
   const working = !!last && (last.status === "pending" || last.status === "running");
-  const proposal: ResolvedChange[] = last?.status === "ready" ? ((last.result?.changes ?? []) as ResolvedChange[]) : [];
+  const edit = proposalOwner(turns);
+  const proposal = edit?.status === "ready" ? reviewChanges(edit, target.kind === "client").writable : [];
 
   // a new proposal: everything that can be applied is ticked
+  const pickedFor = useRef<string | null>(null);
   useEffect(() => {
-    if (last?.status === "ready") setPicked(new Set(proposal.filter((c) => c.ok).map((c) => c.id)));
+    if (edit?.status === "ready" && pickedFor.current !== edit.id) {
+      pickedFor.current = edit.id;
+      setPicked(new Set(proposal.filter((c) => c.ok).map((c) => c.id)));
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [last?.id, last?.status]);
+  }, [edit?.id, edit?.status]);
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
   }, [turns.length, last?.status, last?.stage]);
@@ -302,8 +319,8 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
   const send = useMutation({
     mutationFn: async (instruction: string) => {
       await beforeSend?.();
-      const rejected = last?.status === "ready" ? proposal.filter((c) => !picked.has(c.id)).map((c) => c.id) : [];
-      return ask({ data: { target, instruction: withContext(instruction, withCtx ? context : null).slice(0, 4000), threadId: last && last.status !== "applied" ? threadId : null, rejected, internal: useInternal } });
+      const rejected = proposal.filter((c) => !picked.has(c.id)).map((c) => c.id);
+      return ask({ data: { target, instruction: withContext(instruction, withCtx ? context : null).slice(0, 4000), threadId: last && edit?.status !== "applied" ? threadId : null, rejected, internal: useInternal } });
     },
     onSuccess: (r) => {
       setText("");
@@ -323,9 +340,9 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
 
   const applyNow = useMutation({
     mutationFn: async () =>
-      apply({ data: { editId: last.id, changeIds: [...picked], newTemplateName: target.kind === "template" && asNew ? newName.trim() || null : null } }),
+      apply({ data: { editId: edit.id, changeIds: proposal.filter(c => c.ok && picked.has(c.id)).map(c => c.id), newTemplateName: target.kind === "template" && asNew ? newName.trim() || null : null } }),
     onSuccess: async (r: any) => {
-      setApplied((m) => ({ ...m, [last.id]: r }));
+      setApplied((m) => ({ ...m, [edit.id]: r }));
       await qc.invalidateQueries({ queryKey: ["program-ai-thread", threadId] });
       await qc.invalidateQueries({ queryKey: ["program-ai-history"] });
       if (target.kind === "client") await invalidateProgramEditQueries(qc, target.clientId);
@@ -349,7 +366,7 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
   });
 
   const discardNow = useMutation({
-    mutationFn: async () => discard({ data: { editId: last.id } }),
+    mutationFn: async () => discard({ data: { editId: edit.id } }),
     onSuccess: () => {
       setThreadId(null);
       void qc.invalidateQueries({ queryKey: ["program-ai-thread", threadId] });
@@ -426,7 +443,7 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
             <TurnView
               key={t.id}
               turn={t}
-              latest={i === turns.length - 1}
+              latest={i === turns.length - 1 || t.id === edit?.id}
               picked={picked}
               onToggle={(id, on) => setPicked((s) => {
                 const n = new Set(s);
@@ -449,8 +466,9 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
       </div>
 
       <div className="border-t border-border bg-background px-4 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] pt-3">
-        {last?.status === "ready" && proposal.length > 0 && (
+        {proposal.length > 0 && (
           <div className="mb-3 space-y-2">
+            {edit.id !== last?.id && <p className="text-xs font-medium">Your pending edits</p>}
             {target.kind === "template" && (
               <div className="space-y-2 rounded-lg border border-border p-3">
                 <label className="flex items-center justify-between gap-3 text-sm">
@@ -476,7 +494,7 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
             )}
           </div>
         )}
-        {quickActions?.length && turns.length > 0 && !text.trim() && !working && last?.status !== "ready" ? (
+        {quickActions?.length && turns.length > 0 && !text.trim() && !working && !proposal.length ? (
           <div className="-mx-4 mb-2 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" data-quick-actions>
             {quickActions.map((q) => (
               <button key={q} type="button" onClick={() => setText(q)} className="inline-flex h-8 shrink-0 items-center rounded-full border border-border px-3 text-xs font-medium hover:bg-secondary">
@@ -519,7 +537,7 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
             rows={1}
             maxHeight={140}
             enterKeyHint="send"
-            placeholder={last?.status === "ready" && proposal.length ? "Refine it: “keep Friday heavy”, “fewer accessories”…" : target.kind === "client" ? "What should change? Or ask a question…" : "How should this template change?"}
+            placeholder={proposal.length ? "Refine it: “keep Friday heavy”, “fewer accessories”…" : target.kind === "client" ? "What should change? Or ask a question…" : "How should this template change?"}
             className="min-h-11 flex-1 resize-none rounded-lg text-base"
             aria-label="Message"
             data-testid="edit-with-ai-input"
@@ -530,7 +548,7 @@ export function ChatPanel({ target, onApplied, initialText, context, beforeSend,
           </Button>
         </div>
         <VoiceStatus voice={voice} className="mt-2" />
-        {last?.status === "ready" && proposal.some((c) => !picked.has(c.id)) && <p className="mt-2 text-xs text-muted-foreground">Unticked changes are left out when you apply, and dropped if you refine.</p>}
+        {proposal.some((c) => !picked.has(c.id)) && <p className="mt-2 text-xs text-muted-foreground">Unticked changes are left out when you apply, and dropped if you refine.</p>}
       </div>
     </>
   );
@@ -552,7 +570,7 @@ export function TurnView({ turn, latest, picked, onToggle, appliedResult, onUndo
   target: ProgramAiTarget;
 }) {
   const r = turn.result ?? {};
-  const changes: ResolvedChange[] = r.changes ?? [];
+  const { writable: changes, manual } = reviewChanges(turn, target.kind === "client");
   const interactive = latest && turn.status === "ready";
   const clientId = target.kind === "client" ? target.clientId : null;
   return (
@@ -601,6 +619,13 @@ export function TurnView({ turn, latest, picked, onToggle, appliedResult, onUndo
                   Open Generate Next Program
                 </Link>
               </Button>
+            </div>
+          )}
+          {manual.length > 0 && target.kind === "client" && manualReviewVisible(turn) && (
+            <div className="space-y-2">
+              <p className="text-sm font-medium">Suggestions for the program editor</p>
+              <p className="text-sm text-muted-foreground">Choose a suggestion to see the workout and enter the changes you want.</p>
+              {manual.map(c => <ManualSuggestion key={c.id} change={c} turn={turn} target={target} />)}
             </div>
           )}
           {changes.length > 0 && (
@@ -714,7 +739,33 @@ function groupDays(days: DayDiff[]): Array<{ sample: DayDiff; labels: string[] }
   return [...groups.values()];
 }
 
-export function ChangeCard({ change, checked, disabled, onChange, faded, defaultOpen = false }: { change: ResolvedChange; checked: boolean; disabled: boolean; onChange: (v: boolean) => void; faded?: boolean; defaultOpen?: boolean }) {
+function ManualSuggestion({ change, turn, target }: { change: ResolvedChange; turn: any; target: Extract<ProgramAiTarget, { kind: "client" }> }) {
+  const places = editorPlaces(turn, change, target.focusBlockId);
+  const [part, setPart] = useState(0);
+  const place = places[part];
+  return (
+    <div className="space-y-1 rounded-xl border border-border p-2">
+      <ChangeCard change={change} readOnly checked={false} disabled onChange={() => {}} />
+      {change.ok && place && (
+        <div className="flex flex-wrap items-center gap-2 px-1 py-1">
+          {places.length > 1 ? (
+            <select aria-label={`Workout or block for ${change.title}`} className="min-h-10 min-w-0 max-w-full flex-1 rounded border border-border bg-background px-2 text-sm" value={part} onChange={e => setPart(Number(e.target.value))}>
+              {places.map((p, i) => <option key={i} value={i}>{p.label}</option>)}
+            </select>
+          ) : <span className="text-xs text-muted-foreground">{place.label}</span>}
+          <Button asChild variant="outline" size="sm">
+            <Link to="/admin/blocks/$blockId" params={{ blockId: place.blockId }} search={{ cleoReview: turn.id, cleoChange: change.id, cleoPart: part }} target="_blank" rel="noopener noreferrer">
+              Open in program editor<span className="sr-only"> (new tab)</span>
+            </Link>
+          </Button>
+        </div>
+      )}
+      {change.ok && !place && <Link to="/admin/clients/$id" params={{ id: target.clientId }} search={{ tab: "training" } as any} className="inline-block p-2 text-sm font-medium underline">Open client training</Link>}
+    </div>
+  );
+}
+
+export function ChangeCard({ change, checked, disabled, onChange, faded, readOnly = false, defaultOpen = false }: { readOnly?: boolean; change: ResolvedChange; checked: boolean; disabled: boolean; onChange: (v: boolean) => void; faded?: boolean; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
   const errors = change.issues.filter((i) => i.level === "error");
   const warnings = change.issues.filter((i) => i.level === "warning");
@@ -731,7 +782,7 @@ export function ChangeCard({ change, checked, disabled, onChange, faded, default
   return (
     <div className={cn("rounded-xl border border-border", faded && "opacity-50")} data-change={change.id}>
       <div className="flex gap-3 p-3">
-        <Checkbox checked={checked} disabled={disabled} onCheckedChange={(v) => onChange(v === true)} className="mt-0.5 h-5 w-5 data-[state=checked]:border-foreground data-[state=checked]:bg-foreground data-[state=checked]:text-background" aria-label={`Keep: ${change.title}`} />
+        {!readOnly && <Checkbox checked={checked} disabled={disabled} onCheckedChange={(v) => onChange(v === true)} className="mt-0.5 h-5 w-5 data-[state=checked]:border-foreground data-[state=checked]:bg-foreground data-[state=checked]:text-background" aria-label={`Keep: ${change.title}`} />}
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="text-[15px] font-medium leading-snug">{change.title}</span>

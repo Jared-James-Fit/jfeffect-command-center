@@ -21,6 +21,7 @@
  * the same exercise, an accessory that sends them back to a station the
  * workout already left.
  */
+import { plannedLoadLabel } from "@/lib/workouts/load-reference";
 import { estimateDay, type TimedExercise } from "@/lib/program-intel/session-time";
 import { stationReturns } from "@/lib/program-intel/accessory-flow";
 import type { EditChange, EditOp, RxPatch } from "./ops";
@@ -57,7 +58,7 @@ function clock(s: number): string {
 }
 
 /** How a prescription reads: "4 × 5 @RPE 8 · 80% 1RM · rest 3:00". */
-export function rxLine(r: Pick<RowSnap, "sets" | "reps" | "rpe" | "rir" | "percentage" | "percentageBasis" | "loadKg" | "loadLb" | "loadUnit" | "restSeconds" | "restOverride" | "tempo" | "notes" | "measurementType" | "durationSeconds">): string {
+export function rxLine(r: Pick<RowSnap, "sets" | "reps" | "rpe" | "rir" | "percentage" | "percentageBasis" | "loadKg" | "loadLb" | "loadUnit" | "restSeconds" | "restOverride" | "tempo" | "notes" | "measurementType" | "durationSeconds">, fullNote = false): string {
   const parts: string[] = [];
   const timed = r.measurementType === "duration" || r.measurementType === "time";
   const head = timed && r.durationSeconds ? `${r.sets ?? 1} × ${clock(r.durationSeconds)}` : r.sets && r.reps ? `${r.sets} × ${r.reps}` : r.sets ? `${r.sets} sets` : r.reps ? `${r.reps} reps` : "";
@@ -67,17 +68,23 @@ export function rxLine(r: Pick<RowSnap, "sets" | "reps" | "rpe" | "rir" | "perce
   const unit = r.loadUnit ?? (r.loadKg != null && r.loadLb == null ? "kg" : "lb");
   const fixed = unit === "kg" ? r.loadKg : r.loadLb;
   if (fixed != null) parts.push(`${fixed} ${unit}`);
-  else if (r.percentage != null) parts.push(`${r.percentage}% ${r.percentageBasis === "training_max" ? "TM" : r.percentageBasis === "est_1rm" ? "e1RM" : r.percentageBasis === "comp_pr" ? "comp PR" : r.percentageBasis === "var_e1rm" ? "own e1RM" : "1RM"}`);
+  else if (r.percentage != null) {
+    // The logger resolves linked back-offs from the session, not from the lifter's max.
+    const detail: Record<string, string> = { prev_week: "of last week's load", var_e1rm: "own e1RM", comp_pr: "comp PR" };
+    const basis = r.percentageBasis ?? "";
+    const source = detail[basis] ? `${r.percentage}% ${detail[basis]}` : plannedLoadLabel({ percentage: r.percentage, basis });
+    parts.push(source ?? `${r.percentage}% (reference unspecified)`);
+  }
   const rest = r.restOverride ?? r.restSeconds;
   if (rest != null) parts.push(`rest ${clock(rest)}`);
   if (r.tempo) parts.push(`tempo ${r.tempo}`);
   let s = parts.join(" · ") || "no prescription";
-  if (r.notes) s += ` · "${r.notes.length > 90 ? `${r.notes.slice(0, 88)}…` : r.notes}"`;
+  if (r.notes) s += ` · "${!fullNote && r.notes.length > 500 ? `${r.notes.slice(0, 500)}…` : r.notes}"`;
   return s;
 }
 
 export function rowLine(r: RowSnap): string {
-  return `${r.name} · ${rxLine(r)}`;
+  return `${r.name} · ${rxLine(r, true)}`;
 }
 
 export function dayName(d: Pick<DaySnap, "title" | "subtitle" | "dayIndex">): string {
@@ -586,16 +593,19 @@ function dayLabel(snap: ProgramSnapshot, block: BlockSnap, week: WeekSnap, day: 
 }
 
 /** Workout by workout: what's different between the program as read and `work`. */
-export function diffDays(snap: ProgramSnapshot, work: Work, ctx: EngineCtx): DayDiff[] {
+export function diffDays(snap: ProgramSnapshot, work: Work, ctx: EngineCtx, touchedRows?: Set<string>): DayDiff[] {
   const out: DayDiff[] = [];
   for (const block of snap.blocks)
     for (const week of block.weeks) {
       const wb = work.blocks.find((b) => b.id === block.id);
       const ww = wb?.weeks.find((w) => w.id === week.id);
+      const weekLocation = snap.kind === "client" ? { blockId: block.id, weekId: week.id } : undefined;
       for (const day of week.days) {
+        const rowId = day.rows.find(r => touchedRows?.has(r.id))?.id;
+        const editorLocation = weekLocation && { ...weekLocation, dayId: day.id, rowId };
         const now = ww?.days.find((d) => d.id === day.id);
         if (!now) {
-          out.push({ ref: day.ref, label: dayLabel(snap, block, week, day), kind: "removed", minutesBefore: dayMinutes(day, ctx), minutesAfter: null, rows: day.rows.map((r) => ({ kind: "removed", before: rowLine(r), after: null })) });
+          out.push({ editorLocation, ref: day.ref, label: dayLabel(snap, block, week, day), kind: "removed", minutesBefore: dayMinutes(day, ctx), minutesAfter: null, rows: day.rows.map((r) => ({ kind: "removed", before: rowLine(r), after: null })) });
           continue;
         }
         const rows: RowLine[] = [];
@@ -611,11 +621,11 @@ export function diffDays(snap: ProgramSnapshot, work: Work, ctx: EngineCtx): Day
           else if (keptOrderBefore.indexOf(r.id) !== keptOrderAfter.indexOf(r.id)) rows.push({ kind: "moved", before: `${was.sortOrder + 1}. ${was.name}`, after: `${r.sortOrder + 1}. ${r.name}` });
         }
         const renamed = dayName(day) !== dayName(now) || (day.focus ?? "") !== (now.focus ?? "") ? { before: [dayName(day), day.focus].filter(Boolean).join(" · "), after: [dayName(now), now.focus].filter(Boolean).join(" · ") } : null;
-        if (rows.length || renamed) out.push({ ref: day.ref, label: dayLabel(snap, block, week, day), kind: "changed", minutesBefore: dayMinutes(day, ctx), minutesAfter: dayMinutes(now, ctx), rows, renamed });
+        if (rows.length || renamed) out.push({ editorLocation, ref: day.ref, label: dayLabel(snap, block, week, day), kind: "changed", minutesBefore: dayMinutes(day, ctx), minutesAfter: dayMinutes(now, ctx), rows, renamed });
       }
       for (const d of ww?.days ?? []) {
         if (week.days.some((x) => x.id === d.id)) continue;
-        out.push({ ref: "", label: dayLabel(snap, block, week, d), kind: "added", minutesBefore: null, minutesAfter: dayMinutes(d, ctx), rows: d.rows.map((r) => ({ kind: "added", before: null, after: rowLine(r) })) });
+        out.push({ editorLocation: weekLocation, ref: "", label: dayLabel(snap, block, week, d), kind: "added", minutesBefore: null, minutesAfter: dayMinutes(d, ctx), rows: d.rows.map((r) => ({ kind: "added", before: null, after: rowLine(r) })) });
       }
     }
   return out;
@@ -820,7 +830,7 @@ export function resolveChanges(snap: ProgramSnapshot, changes: EditChange[], ctx
     const work = workFrom(snap, refs);
     const out: OpOut = { issues: [], skipped: new Map(), touchedRows: new Set() };
     for (const op of c.ops) applyOp(work, op, ctx, snap, out);
-    const days = diffDays(snap, work, ctx);
+    const days = diffDays(snap, work, ctx, out.touchedRows);
     const blockChanges = blockMetadataChanges(snap,work);
     const issues = [...out.issues];
     if (out.skipped.size) {
