@@ -108,7 +108,12 @@ export const setRoadmapConsentFn = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const own = await ownClient(context.supabase, context.userId);
     if (!own || own.service_tier !== "self_serve") throw new Error("Only for your own roadmap");
-    const { error } = await (await admin()).from("nutrition_roadmaps").upsert({ client_id: own.id, auto_adjust: data.consent, auto_adjust_at: data.consent ? new Date().toISOString() : null }, { onConflict: "client_id" });
+    const sb = await admin();
+    if (data.consent) {
+      const { eligiblePlanningMember } = await import("@/lib/premium/member-planning.server");
+      if (!(await eligiblePlanningMember(sb, context.userId))) throw new Error("Automatic target changes are unavailable here.");
+    }
+    const { error } = await sb.from("nutrition_roadmaps").upsert({ client_id: own.id, auto_adjust: data.consent, auto_adjust_at: data.consent ? new Date().toISOString() : null }, { onConflict: "client_id" });
     if (error) throw new Error(error.message);
     return { ok: true };
   });

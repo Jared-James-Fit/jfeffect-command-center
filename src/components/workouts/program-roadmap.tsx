@@ -41,7 +41,7 @@ export function useClientVisibleBlocks(clientId: string) {
     enabled: !!clientId,
     staleTime: 30_000,
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("pl_blocks")
         .select("*")
         .eq("client_id", clientId)
@@ -50,6 +50,7 @@ export function useClientVisibleBlocks(clientId: string) {
         .order("start_date", { ascending: true, nullsFirst: false })
         .order("sort_order", { ascending: true, nullsFirst: false })
         .order("created_at", { ascending: true });
+      if (error) throw error;
       return (data ?? []) as any[];
     },
   });
@@ -154,7 +155,7 @@ export function ProgramRoadmapCard({
   /** The athlete's own program (one they started or built): Manage sits beside its name. */
   onManage?: () => void;
   /** A finished program of their own: its last row is the way to the next one. */
-  nextProgramTo?: string;
+  nextProgramTo?: "/portal/programs";
   /** Look at another program in the plan sheet (read-only). null = back to the current one. */
   onSelectProgram?: (programId: string | null) => void;
   selectedBlockId?: string | null;
@@ -225,7 +226,8 @@ export function ProgramRoadmapCard({
       {/* A finished program of their own: the way to the next one. */}
       {nextProgramTo && allDone ? (
         <Link
-          to={nextProgramTo as any}
+          to={nextProgramTo}
+          search={{ tab: "jf" }}
           className="flex min-h-12 w-full items-center justify-between gap-2 border-t border-border/60 px-4 py-3 text-[14px] font-semibold transition hover:bg-secondary/40"
           data-next-program
         >

@@ -125,8 +125,8 @@ export function AiCreditsChip({
 export function coverLine(feature?: AiFeature): string {
   const meal = `Describing a meal to log it takes ${FEATURE_COSTS.meal_estimate} credit.`;
   const program = `Reading a PDF or photos of a program takes ${FEATURE_COSTS.program_import} credits, given back if it can't be read.`;
-  const mealPlan = `Reading a meal plan from a PDF or photos takes ${FEATURE_COSTS.nutrition_import}, and a meal plan draft from Cleo ${FEATURE_COSTS.nutrition_create}, given back if it doesn't work out.`;
-  if (feature === "nutrition_import" || feature === "nutrition_create") return `${mealPlan} ${meal}`;
+  if (feature === "nutrition_import") return `Reading a meal plan from a PDF or photos takes ${FEATURE_COSTS.nutrition_import} credits. They're returned if the import fails. ${meal}`;
+  if (feature === "nutrition_create") return `Drafting a meal plan takes ${FEATURE_COSTS.nutrition_create} credits. They're returned if the draft fails. ${meal}`;
   return feature === "program_import" ? `${program} ${meal}` : `${meal} ${program}`;
 }
 

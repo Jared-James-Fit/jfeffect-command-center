@@ -16,33 +16,20 @@ import { CleoAvatar } from "@/components/summer/cleo-avatar";
 import type { PinnedChat } from "@/components/group-chats-pane";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
-import { useDigitalPaidAllowed } from "@/lib/service-tier";
+import { usePremiumAccess } from "@/lib/premium/use-premium";
 import { GOALS, LEVELS, type ProgramGoal, type ProgramLevel } from "@/lib/athlete-programs";
 import { draftBackupKey, type DraftBackup } from "@/lib/athlete-program-draft";
 import { useBuilderExerciseLibrary } from "@/lib/builder-exercise-library";
 import { getMySetupStatus } from "@/lib/member-setup.functions";
-import { getMyPremium, listMyCleoInbox, markCleoInboxRead } from "@/lib/premium/premium.functions";
+import { listMyCleoInbox, markCleoInboxRead } from "@/lib/premium/premium.functions";
 import { unreadCount, type CleoInboxItem } from "@/lib/premium/premium";
 import { briefFromProfile, buildCleoDraft, type CleoBrief } from "@/lib/premium/cleo-build";
-
-export function usePremium(): boolean {
-  const { user } = useAuth();
-  const allowed = useDigitalPaidAllowed();
-  const fn = useServerFn(getMyPremium);
-  const q = useQuery({
-    queryKey: ["my-premium", user?.id ?? null],
-    queryFn: () => fn(),
-    enabled: !!user?.id && allowed,
-    staleTime: 10 * 60_000,
-  });
-  return allowed && q.data?.premium === true;
-}
 
 /* ───────────────────────── Build with Cleo ───────────────────────── */
 
 /** The Premium row in the program start options; nothing for anyone else. */
 export function BuildWithCleoRow({ className }: { className?: string }) {
-  const premium = usePremium();
+  const premium = usePremiumAccess() === true;
   const [open, setOpen] = useState(false);
   if (!premium) return null;
   return (
@@ -164,7 +151,7 @@ export function BuildWithCleoSheet({ open, onOpenChange }: { open: boolean; onOp
  * exactly as it was. `?cleo=1` (the recap's push) opens it.
  */
 export function useCleoPin(): PinnedChat | null {
-  const premium = usePremium();
+  const premium = usePremiumAccess() === true;
   const fn = useServerFn(listMyCleoInbox);
   const readFn = useServerFn(markCleoInboxRead);
   const qc = useQueryClient();

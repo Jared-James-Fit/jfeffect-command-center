@@ -160,7 +160,7 @@ const CHAPTERS: Array<{ eyebrow: string; title: string; body: string; src: strin
   {
     eyebrow: "Nutrition",
     title: "Eat for your goal.",
-    body: "Calories, macros, a meal plan from foods you like, and a food log.",
+    body: "Set your calorie and macro targets. Log your meals and see how much you have left today.",
     src: shotFood,
     alt: "The Nutrition screen: a 1,980 calorie meal plan with protein, carbs and fat, and breakfast's foods and amounts",
   },

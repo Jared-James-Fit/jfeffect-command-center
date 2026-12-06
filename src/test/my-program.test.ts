@@ -334,7 +334,7 @@ describe("the screens: one Programs page, every program says where it's from, an
     expect(workouts).toContain("next={nextWorkoutAfter(byDate, selectedDate)}");
     expect(workouts).toContain('{next ? "Rest day" : "No workout"}');
     expect(workouts).toContain(
-      'const noProgram = mode === "self" && isSelfServe && !isLoading && dayItems.length === 0;',
+      'const noProgram = mode === "self" && isSelfServe && noScheduledDays && visibleBlocks !== undefined',
     );
     expect(workouts).toContain('{mode === "self" && !noProgram && (');
     // a coaching client's past blocks are the Training plan's Training history (apart from
@@ -469,11 +469,11 @@ describe("Workouts reads today first, and every page under it has a way back", (
     expect(workouts).toContain('<FullScreenPage open={layer === "month"}');
   });
 
-  it("no empty Recovery & Performance before there's anything in it", () => {
-    // the section only with a program, and it says nothing until something's logged or flagged
-    expect(workouts).toMatch(/mode === "self" && !noProgram && !isLoading && dayItems.length > 0 && \(\s*<DeferRender/);
-    const section = readFileSync("src/components/workouts/recovery-performance.tsx", "utf8");
-    expect(section).toContain("if (!everLogged && !recovery.pain.length && !recovery.general.length) return null;");
+  it("keeps activity and symptom logging available before a program has workouts", () => {
+    expect(workouts).toContain('const showBodyAnalytics = mode === "self" && !noProgram && !isLoading && dayItems.length > 0;');
+    expect(workouts).toMatch(/showBodyAnalytics && \(\s*<DeferRender/);
+    expect(workouts).toContain("{ownLogs && !showBodyAnalytics && <RecoveryLogActions {...logActions} />}");
+    expect(workouts).toMatch(/<RecoveryPerformanceSection[\s\S]*?\{\.\.\.logActions\}/);
   });
 
   it("Programs and Move workouts have Back like the program, plan, builder and analytics pages", () => {
@@ -606,6 +606,7 @@ describe("program history screens", () => {
       "const paused = noProgram ? pausedProgram(history.data, false) : null;",
     );
     expect(workouts).toContain("<PausedProgramCard entry={paused} />");
+    expect(page.slice(page.indexOf("{chooseAnother && ("), page.indexOf("<span>Choose another program"))).toContain('tab: "jf"');
     expect(workouts).toContain('navigate({ to: "/portal/programs/history" as any })');
     // every ⋯ on the page is a bottom sheet on a phone, never a corner dropdown
     expect(workouts).not.toContain("DropdownMenu");

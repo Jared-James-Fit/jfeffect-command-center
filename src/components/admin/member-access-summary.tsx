@@ -92,7 +92,7 @@ export function MemberAccessSummary({
         <div className="min-w-0">
           <div className="text-sm font-medium">{PREMIUM_NAME}</div>
           <div className="text-xs text-muted-foreground">
-            {activeKeys.has(PREMIUM_KEY) ? "On, complimentary. Build with Cleo and the Cleo inbox." : "Not for sale yet. Grant it free to try Build with Cleo and the Cleo inbox."}
+            {activeKeys.has(PREMIUM_KEY) ? "Complimentary access to program drafts, meal plan drafts and the Cleo inbox." : "Not for sale yet. Grant access to program drafts, meal plan drafts and the Cleo inbox."}
           </div>
         </div>
         <ActionButton size="sm" variant="outline" onClick={() => premium.mutate(!activeKeys.has(PREMIUM_KEY))} jobLabel="Updating Premium">

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { ChevronRight, FilePen, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -16,9 +17,11 @@ export function OpenImports({
   className,
   enabled = true,
   importsOnly = false,
+  empty = null,
 }: {
   className?: string;
   enabled?: boolean;
+  empty?: ReactNode;
   /** Only imports (the import page itself). */
   importsOnly?: boolean;
 }) {
@@ -26,7 +29,10 @@ export function OpenImports({
   const drafts = useMyDrafts(enabled && !importsOnly);
   const rows = enabled ? q.data ?? [] : [];
   const kept = enabled && !importsOnly ? drafts.data ?? [] : [];
-  if (!rows.length && !kept.length) return null;
+  if (!rows.length && !kept.length) {
+    const answered = q.isSuccess && (importsOnly || drafts.isSuccess);
+    return !enabled || answered ? empty : null;
+  }
   return (
     <section className={cn("space-y-2", className)} aria-label={importsOnly ? "Imports" : "Drafts"} data-open-imports data-drafts>
       <div className="flex items-center gap-2 px-1 text-[13px] font-semibold text-muted-foreground">

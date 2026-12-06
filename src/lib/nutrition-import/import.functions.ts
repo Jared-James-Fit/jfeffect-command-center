@@ -198,8 +198,10 @@ export const startMealPlanCreate = createServerFn({ method: "POST" })
   .inputValidator((i: unknown) => z.object({ answers: z.record(z.string(), z.unknown()) }).parse(i))
   .handler(async ({ data, context }): Promise<StartCreateResult> => {
     const ctx = context as unknown as Ctx;
-    const me = await memberClient(ctx);
-    if (!me) return { ok: false, reason: "not_allowed", message: "Your coach writes your meal plan." };
+    const sb = await admin();
+    const { eligiblePlanningMember, DRAFT_UNAVAILABLE } = await import("@/lib/premium/member-planning.server");
+    const me = await eligiblePlanningMember(sb, ctx.userId);
+    if (!me) return { ok: false, reason: "not_allowed", message: DRAFT_UNAVAILABLE };
     const answers = cleanAnswers(data.answers);
     if (missingAnswers(answers).length) return { ok: false, reason: "missing", message: "Answer the questions first." };
 
@@ -223,7 +225,6 @@ export const startMealPlanCreate = createServerFn({ method: "POST" })
     const targets = await ownTargets(ctx, me.id);
     if (!targets) return { ok: false, reason: "no_targets", message: "Set your calorie and macro targets first, then Cleo writes to them." };
 
-    const sb = await admin();
     if ((await countToday(sb, ctx.userId, "create")) >= MEAL_DRAFTS_PER_DAY)
       return { ok: false, reason: "too_many", message: `That's ${MEAL_DRAFTS_PER_DAY} drafts today. Try again tomorrow.` };
     // what they sent goes to OpenAI: only with their permission (5.1.2(i), src/lib/ai-consent)
@@ -305,14 +306,22 @@ export const retryMealPlanImport = createServerFn({ method: "POST" })
     const sb = await admin();
     const imp = await ownImport(sb, data.id, ctx.userId);
     if (imp.status !== "failed") return { ok: true as const };
+    if (imp.kind === "create") {
+      const { eligiblePlanningMember, DRAFT_UNAVAILABLE } = await import("@/lib/premium/member-planning.server");
+      if (!(await eligiblePlanningMember(sb, ctx.userId))) return { ok: false as const, message: DRAFT_UNAVAILABLE };
+    }
     const fileKind = imp.source_kind === "pdf" || imp.source_kind === "image";
     if (fileKind && imp.files_deleted_at) return { ok: false as const, message: "Its file was deleted. Start a new import." };
     const c = await takeCredits(sb, imp, ctx.userId);
     if (!c.ok) return { ok: false as const, outOfCredits: true, credits: c.credits, message: "You're out of credits for this month." };
-    await sb
+    const { data: queued, error } = await sb
       .from("nutrition_imports")
       .update({ status: "pending", error: null, progress: null, credit_use_id: c.useId, attempts: 0, updated_at: new Date().toISOString() })
-      .eq("id", imp.id);
+      .eq("id", imp.id)
+      .eq("status", "failed")
+      .select("id");
+    if ((error || !queued?.length) && c.useId) await sb.rpc("ai_credits_settle", { _use_id: c.useId, _ok: false });
+    if (error) throw new Error(error.message);
     return { ok: true as const };
   });
 

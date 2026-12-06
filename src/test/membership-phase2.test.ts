@@ -104,11 +104,11 @@ describe("the Plan Library lives in the portal", () => {
     const home = read("src/routes/_authenticated/portal/index.tsx");
     expect(home).toMatch(/\{client\?\.id && isSelfServe && \(\s*<SectionErrorBoundary label="Pick a plan">/);
     const workouts = read("src/components/workouts/WorkoutsExperience.tsx");
-    expect(workouts).toContain('if (mode === "self") return <SelfEmptyState hasHistory={hasHistory} />;');
+    expect(workouts).toContain('mode === "self" && isSelfServe ? (');
     expect(workouts).toContain("Your coach will publish your block soon.");
-    // Follow a program · Build my own · Import a program, one tap each (program-start-options.tsx)
-    // and copying one from the crew, with My programs (and its drafts) a tap away (Nov 24 2026)
-    expect(workouts).toContain('<ProgramStartOptions className="mx-auto mt-4 max-w-md" ways={["follow", "build", "import", "crew"]} />');
+    expect(workouts).toContain('<ProgramStartOptions className="mt-4" />');
+    expect(workouts).toContain('{ownLogs && <OpenImports className="mt-4" />}');
+    expect(workouts).not.toContain("Resume a past program");
     const pick = read("src/components/portal/pick-plan-card.tsx");
     expect(pick).toContain('<ProgramStartOptions className="mt-3" />');
     const ways = read("src/components/program-import/program-start-options.tsx");

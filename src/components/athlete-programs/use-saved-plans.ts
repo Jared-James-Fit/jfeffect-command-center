@@ -7,6 +7,9 @@ export type SavedPlan = {
   id: string;
   name: string;
   public_title: string | null;
+  cover_image_url: string | null;
+  source_template_id: string | null;
+  tags: string[] | null;
   description: string | null;
   weeks: number | null;
   days_per_week: number | null;
@@ -46,7 +49,7 @@ export function useSavedPlans(enabled = true) {
       const { data, error } = await supabase
         .from("member_plans")
         .select(
-          "id, name, public_title, description, weeks, days_per_week, difficulty, goal, training_style, est_minutes_per_workout, allow_full_program",
+          "id, name, public_title, description, source_template_id, cover_image_url, tags, weeks, days_per_week, difficulty, goal, training_style, est_minutes_per_workout, allow_full_program",
         )
         .in("id", idList)
         .eq("status", "Published");
@@ -83,6 +86,7 @@ export function useSavedPlans(enabled = true) {
     ids: idList,
     isSaved: (planId: string) => idList.includes(planId),
     plans: idList.length ? (plans.data ?? []) : [],
+    error: ids.error ?? plans.error,
     loading: ids.isLoading || (idList.length > 0 && plans.isLoading),
     toggle,
   };

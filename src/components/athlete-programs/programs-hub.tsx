@@ -26,6 +26,7 @@ import { pausedProgram, splitOwnPrograms } from "@/lib/my-program";
 import { roadmapProgressLine } from "@/lib/training-roadmap";
 import { ActiveProgramHeader, programHeading } from "@/components/workouts/program-roadmap";
 import { PlanLibraryBody } from "@/route-pages/_authenticated/portal/plans";
+import { ProgramCover } from "@/components/programs/program-cover";
 import { ProgramListCard } from "./program-list-card";
 import { ManageProgramSheet } from "./manage-program-sheet";
 import { useMyCurrentProgram, useProgramHistory } from "./use-my-program";
@@ -67,13 +68,9 @@ export function ProgramsHub({ initialTab }: { initialTab?: ProgramsTab }) {
   const { isSelfServe, loading } = useServiceTier();
   const tabs: ProgramsTab[] = isSelfServe ? ["mine", "jf", "crew"] : ["mine", "crew"];
   const wanted = initialTab ?? "mine";
-  const [tab, setTabState] = useState<ProgramsTab>(wanted);
-  // a link to a tab (or Back to one) moves the page there
-  useEffect(() => setTabState(wanted), [wanted]);
-  const shown: ProgramsTab = tabs.includes(tab) ? tab : "mine";
+  const shown: ProgramsTab = tabs.includes(wanted) ? wanted : "mine";
   const [startOpen, setStartOpen] = useState(false);
   const setTab = (t: ProgramsTab) => {
-    setTabState(t);
     navigate({ to: "/portal/programs", search: { tab: t }, replace: true } as any);
   };
 
@@ -132,7 +129,7 @@ export function ProgramsHub({ initialTab }: { initialTab?: ProgramsTab }) {
         {loading ? (
           <ListSkeleton />
         ) : shown === "mine" ? (
-          <MyPrograms isSelfServe={isSelfServe} onTab={setTab} />
+          <MyPrograms isSelfServe={isSelfServe} />
         ) : shown === "jf" ? (
           <JfTab />
         ) : (
@@ -151,7 +148,7 @@ export function ProgramsHub({ initialTab }: { initialTab?: ProgramsTab }) {
           <div className="flex items-start gap-3 pb-4">
             <SheetHeader className="min-w-0 flex-1 space-y-0.5 p-0 text-left">
               <SheetTitle className="text-[20px] font-semibold leading-tight">New program</SheetTitle>
-              <SheetDescription className="text-[13px]">Every way ends in a program you can edit and track.</SheetDescription>
+              <SheetDescription className="text-[13px]">Start with a blank program or bring in an existing one.</SheetDescription>
             </SheetHeader>
             <button
               type="button"
@@ -161,13 +158,7 @@ export function ProgramsHub({ initialTab }: { initialTab?: ProgramsTab }) {
               Done
             </button>
           </div>
-          <ProgramStartOptions
-            ways={isSelfServe ? ["follow", "build", "import"] : ["build", "import"]}
-            onFollow={() => {
-              setStartOpen(false);
-              setTab("jf");
-            }}
-          />
+          <ProgramStartOptions browse={false} />
         </SheetContent>
       </Sheet>
     </div>
@@ -186,13 +177,7 @@ function TabLine({ tab, coachWrites }: { tab: ProgramsTab; coachWrites: boolean 
 
 /* ── My programs ─────────────────────────────────────────────────────── */
 
-function MyPrograms({
-  isSelfServe,
-  onTab,
-}: {
-  isSelfServe: boolean;
-  onTab: (t: ProgramsTab) => void;
-}) {
+function MyPrograms({ isSelfServe }: { isSelfServe: boolean }) {
   const { clientId } = useServiceTier();
   const userId = usePortalUserId();
   const previewing = useViewingAsClient();
@@ -223,7 +208,12 @@ function MyPrograms({
       )}
 
       {/* drafts: a program being built (kept from any device) or imported, not saved yet */}
-      <OpenImports enabled={!previewing} />
+      <OpenImports
+        enabled={!previewing}
+        empty={nothingSaved && !hasRunning && !paused && !own.isError && !saved.error && !history.isError && (
+          <Empty title="No saved programs" body="Programs you save or build appear here." />
+        )}
+      />
 
       {own.isError && (
         <Empty
@@ -269,10 +259,6 @@ function MyPrograms({
             <SavedPlanCard key={p.id} plan={p} running={p.id === runningPlanId} />
           ))}
         </Section>
-      )}
-
-      {nothingSaved && !own.isError && (
-        <FindPrograms isSelfServe={isSelfServe} onTab={onTab} hasRunning={hasRunning || !!paused} />
       )}
 
       {/* every program they paused, ended or switched from: resume, start over or remove */}
@@ -346,8 +332,9 @@ function SavedPlanCard({ plan: p, running }: { plan: SavedPlan; running: boolean
     <Link
       to="/portal/plans/$planId"
       params={{ planId: p.id }}
-      className="block rounded-2xl border border-border bg-card p-4 transition active:scale-[0.99]"
+      className="block overflow-hidden rounded-2xl border border-border bg-card px-4 pb-4 transition active:scale-[0.99]"
     >
+      <ProgramCover program={p} className="-mx-4 mb-3" />
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 truncate text-[16px] font-semibold">{p.public_title || p.name}</div>
         {running && <RunningChip />}
@@ -355,83 +342,6 @@ function SavedPlanCard({ plan: p, running }: { plan: SavedPlan; running: boolean
       {meta && <div className="mt-0.5 text-[13px] text-muted-foreground">{meta}</div>}
       {tags && <div className="text-[13px] text-muted-foreground">{tags}</div>}
     </Link>
-  );
-}
-
-/** Nothing built or saved yet: the three ways to get a program, one tap each. */
-function FindPrograms({
-  isSelfServe,
-  onTab,
-  hasRunning,
-}: {
-  isSelfServe: boolean;
-  onTab: (t: ProgramsTab) => void;
-  hasRunning: boolean;
-}) {
-  return (
-    <section className="space-y-2" aria-label="Find a program">
-      {!hasRunning && (
-        <div className="px-1 pb-1">
-          <div className="text-[16px] font-semibold">No programs yet</div>
-          <p className="text-[14px] text-muted-foreground">
-            {isSelfServe
-              ? "Follow one of our plans, build your own, import one you already have, or copy one from the crew. Whatever you save or start shows up here."
-              : "Build your own, import one you already have, or copy one from the crew. Whatever you save shows up here."}
-          </p>
-        </div>
-      )}
-      {hasRunning && <SectionTitle icon={Search}>Find another program</SectionTitle>}
-      <ProgramStartOptions
-        ways={isSelfServe ? ["follow", "build", "import"] : ["build", "import"]}
-        onFollow={() => onTab("jf")}
-      />
-      <div className="overflow-hidden rounded-2xl border border-border bg-card">
-        <FindRow
-          icon={Users}
-          title="Programs from the crew"
-          sub="Save a copy of one someone shared and make it yours."
-          onClick={() => onTab("crew")}
-        />
-      </div>
-    </section>
-  );
-}
-
-function FindRow({
-  icon: Icon,
-  title,
-  sub,
-  onClick,
-  to,
-}: {
-  icon: typeof BookOpen;
-  title: string;
-  sub: string;
-  onClick?: () => void;
-  to?: string;
-}) {
-  const body = (
-    <>
-      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-muted">
-        <Icon className="h-[18px] w-[18px]" aria-hidden />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block text-[15px] font-medium">{title}</span>
-        <span className="block text-[13px] leading-snug text-muted-foreground">{sub}</span>
-      </span>
-      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-    </>
-  );
-  const cls =
-    "flex min-h-[64px] w-full items-center gap-3 border-b border-border px-4 py-3 text-left transition last:border-b-0 hover:bg-secondary/40 active:bg-secondary/60";
-  return to ? (
-    <Link to={to as any} className={cls}>
-      {body}
-    </Link>
-  ) : (
-    <button type="button" onClick={onClick} className={cls}>
-      {body}
-    </button>
   );
 }
 

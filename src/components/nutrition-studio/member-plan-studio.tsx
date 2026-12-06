@@ -6,7 +6,7 @@
  * the grocery list and the food log read it like any plan. A new plan replaces
  * the one before it, archived with its dates, never deleted.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { CardSkeleton, ErrorState, OfflineState, SlowNote } from "@/components/loading";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -25,6 +25,7 @@ import { PlanDayUseEditor } from "@/components/nutrition/PlanDayRules";
 import { archiveReplacedPlans } from "@/lib/nutrition-targets/plan-publish";
 import { getActiveMemberTargets } from "@/lib/nutrition-targets/member-targets.functions";
 import { plainPastedText } from "@/lib/nutrition-targets/plain-paste";
+import { usePremiumAccess } from "@/lib/premium/use-premium";
 import { PHASE_GOAL } from "@/lib/nutrition-cardio";
 
 export type StudioPlanDay = {
@@ -335,24 +336,19 @@ export function MemberPlanStudio({
   );
 }
 
-/** Import a plan and Create with Cleo (studio-start.tsx) are offered beside Build it yourself. */
-export const STUDIO_DRAFTS_READY = true;
+const studioOptions = [
+  { key: "build", title: "Build it yourself", text: "Pick your foods and portions.", search: {} },
+  { key: "import", title: "Import a plan", text: "Use a file, photo or text.", search: { start: "import" } },
+  { key: "cleo", title: "Create with Cleo", text: "Draft meals from your targets and preferences.", search: { start: "cleo" } },
+] as const;
 
-/** The three ways in, on a member's Nutrition page when they have no plan of their own. */
 export function StudioStartOptions() {
   const navigate = useNavigate();
-  const opts = useMemo(
-    () => [
-      { key: "build", title: "Build it yourself", text: "Pick foods and amounts. It adds up the day for you.", to: "/portal/nutrition-studio" as const, search: {} },
-      { key: "import", title: "Import a plan", text: "A plan you already have: a file, a photo or pasted text.", to: "/portal/nutrition-studio" as const, search: { start: "import" } },
-      { key: "cleo", title: "Create with Cleo", text: "Answer a few questions and get a draft to edit.", to: "/portal/nutrition-studio" as const, search: { start: "cleo" } },
-    ],
-    [],
-  );
+  const premium = usePremiumAccess("nutrition");
   return (
     <div className="grid gap-2" data-studio-start>
-      {opts.filter((o) => STUDIO_DRAFTS_READY || o.key === "build").map((o) => (
-        <button key={o.key} type="button" onClick={() => navigate({ to: o.to, search: o.search as any })} className="rounded-2xl border border-border bg-card px-4 py-3 text-left hover:bg-muted/60" data-studio-option={o.key}>
+      {studioOptions.filter((o) => o.key !== "cleo" || premium === true).map((o) => (
+        <button key={o.key} type="button" onClick={() => navigate({ to: "/portal/nutrition-studio", search: o.search })} className="rounded-2xl border border-border bg-card px-4 py-3 text-left hover:bg-muted/60" data-studio-option={o.key}>
           <div className="text-[15px] font-semibold">{o.title}</div>
           <div className="text-[13px] text-muted-foreground">{o.text}</div>
         </button>

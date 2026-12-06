@@ -2,6 +2,8 @@ import { usePortalTabPosition } from "@/lib/portal-tab-scroll";
 import { useAuth } from "@/lib/auth";
 import { localDay } from "@/lib/pain/history";
 import { useEffect, useMemo, useRef, useState, Suspense } from "react";
+import { QueryState, OfflineState } from "@/components/loading";
+import { OpenImports } from "@/components/program-import/open-imports";
 import { ProgramStartOptions } from "@/components/program-import/program-start-options";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { displayExerciseName } from "@/lib/exercise-display-name";
@@ -153,7 +155,7 @@ export function WorkoutsExperience({
   });
   // The program, shared with Home's calendar, Nutrition and the cardio card, and kept
   // on the phone a day: opening Workouts paints from it at once and refreshes behind.
-  const { data: rawItems, isLoading, isError: workoutsFailed, refetch: refetchWorkouts } = useQuery(clientWorkoutsQuery(clientId));
+  const { data: rawItems, isLoading, isError: workoutsFailed, fetchStatus: workoutsFetchStatus, refetch: refetchWorkouts } = useQuery(clientWorkoutsQuery(clientId));
   const items = (rawItems ?? []) as WorkoutItem[];
   const arrived = useArrivalClass(isLoading);
 
@@ -192,7 +194,7 @@ export function WorkoutsExperience({
   }, [sessionItems]);
   const sessionDays = useMemo(() => new Set(sessionsByDate.keys()), [sessionsByDate]);
   // Coaching clients book sessions: say where appointments live even on a week with none.
-  const { isCoaching, isSelfServe } = useServiceTier();
+  const { isCoaching, isSelfServe, loading: tierLoading } = useServiceTier();
   const showAppointmentsLink = mode === "self" && isCoaching;
 
 
@@ -255,7 +257,8 @@ export function WorkoutsExperience({
 
   // Program roadmap: under the calendar, shared by both tabs. Tapping
   // "Open workouts in Block View" on a block opens it there.
-  const { data: visibleBlocks } = useClientVisibleBlocks(clientId);
+  const visibleBlocksQ = useClientVisibleBlocks(clientId);
+  const visibleBlocks = visibleBlocksQ.data;
   // Which program the roadmap shows; null = the current one. Viewing another
   // program is read-only and never touches the schedule.
   const [roadmapProgramId, setRoadmapProgramId] = useState<string | null>(null);
@@ -272,7 +275,9 @@ export function WorkoutsExperience({
   // A JF member with no program yet: the empty state is the page (no Week /
   // Month / Block switch, training-days chip or empty readiness and month cards
   // around a calendar with nothing on it).
-  const noProgram = mode === "self" && isSelfServe && !isLoading && dayItems.length === 0;
+  const noScheduledDays = rawItems !== undefined && dayItems.length === 0;
+  const noProgram = mode === "self" && isSelfServe && noScheduledDays && visibleBlocks !== undefined
+    && activeCalendarBlockIds(visibleBlocks.filter(isPrimaryProgramBlock)).size === 0;
   // A member's past programs: a paused one is offered back in place of the
   // empty state (Resume), and the ⋯ opens them all (Program history).
   const history = useProgramHistory(mode === "self" && isSelfServe);
@@ -498,11 +503,11 @@ export function WorkoutsExperience({
               {/* Programs (explore, build, import, crew, my programs): a secondary place, also at the Training plan's end. */}
               {mode === "self" && (
                 <CardMenuItem onSelect={() => navigate({ to: "/portal/programs" as any })} data-menu-programs>
-                  <LayoutGrid className="mr-2 h-4 w-4" /> Programs
+                  <LayoutGrid className="mr-2 h-4 w-4" /> My programs
                 </CardMenuItem>
               )}
               {/* A member's paused, ended and switched programs: resume, start over or remove. */}
-              {mode === "self" && isSelfServe && (
+              {mode === "self" && isSelfServe && !!history.data?.length && (
                 <CardMenuItem onSelect={() => navigate({ to: "/portal/programs/history" as any })} data-testid="menu-program-history">
                   <Archive className="mr-2 h-4 w-4" /> Program history
                   {!!history.data?.length && (
@@ -527,24 +532,28 @@ export function WorkoutsExperience({
                   <span className="ml-auto pl-3 text-xs text-muted-foreground">{daysState.label}</span>
                 </CardMenuItem>
               )}
-              <CardMenuItem
-                onSelect={() =>
-                  navigate({
-                    to: (mode === "coach" ? "/admin/clients/$id/schedule" : "/portal/schedule") as any,
-                    params: mode === "coach" ? ({ id: clientId } as any) : (undefined as any),
-                  } as any)
-                }
-              >
-                <Move className="mr-2 h-4 w-4" /> Move several workouts
-              </CardMenuItem>
-              <CardMenuItem onSelect={() => setHistoryOpen(true)}>
-                <History className="mr-2 h-4 w-4" /> Schedule changes
-              </CardMenuItem>
-              <CardMenuSeparator />
-              <CardMenuItem onSelect={() => setReportOpen(true)}>
-                <Download className="mr-2 h-4 w-4" />
-                Training PDF
-              </CardMenuItem>
+              {(!isSelfServe || !noScheduledDays || mode === "coach") && (
+                <>
+                  <CardMenuItem
+                    onSelect={() =>
+                      navigate({
+                        to: (mode === "coach" ? "/admin/clients/$id/schedule" : "/portal/schedule") as any,
+                        params: mode === "coach" ? ({ id: clientId } as any) : (undefined as any),
+                      } as any)
+                    }
+                  >
+                    <Move className="mr-2 h-4 w-4" /> Move several workouts
+                  </CardMenuItem>
+                  <CardMenuItem onSelect={() => setHistoryOpen(true)}>
+                    <History className="mr-2 h-4 w-4" /> Schedule changes
+                  </CardMenuItem>
+                  <CardMenuSeparator />
+                  <CardMenuItem onSelect={() => setReportOpen(true)}>
+                    <Download className="mr-2 h-4 w-4" />
+                    Training PDF
+                  </CardMenuItem>
+                </>
+              )}
             </CardMenu>
           </div>
         }
@@ -557,7 +566,9 @@ export function WorkoutsExperience({
 
         {/* What today is, how recovered, where in the program, progressing: the week, the day, Recovery & Performance, the program. */}
         <div className="space-y-4">
-            {isLoading ? (
+            {!rawItems && workoutsFetchStatus === "paused" ? (
+              <OfflineState what="your workouts" />
+            ) : isLoading || (mode === "self" && tierLoading && !dayItems.length) ? (
               <ScheduleSkeleton />
             ) : workoutsFailed && !rawItems ? (
               <Card className="p-6 text-center" data-workouts-load-failed>
@@ -566,10 +577,21 @@ export function WorkoutsExperience({
                 <Button variant="outline" className="mt-4" onClick={() => void refetchWorkouts()}>Try again</Button>
               </Card>
             ) : dayItems.length === 0 ? (
-              paused ? (
-                <PausedProgramCard entry={paused} />
+              mode === "self" && isSelfServe ? (
+                <QueryState query={visibleBlocksQ} what="your program">
+                  {() => paused ? (
+                    <PausedProgramCard entry={paused} />
+                  ) : noProgram ? (
+                    <>
+                      <SelfEmptyState />
+                      {ownLogs && <OpenImports className="mt-4" />}
+                    </>
+                  ) : (
+                    <Card className="p-4 text-sm text-muted-foreground">Your program has no scheduled workouts yet.</Card>
+                  )}
+                </QueryState>
               ) : (
-                <EmptyState mode={mode} hasHistory={!!history.data?.length} />
+                <CoachedEmptyState />
               )
             ) : (
               <div className={cn("space-y-4", arrived)}>
@@ -2030,7 +2052,7 @@ function BlockViewTab({
 
   const block = blocks.find((b: any) => b.id === selectedBlockId) ?? defaultBlock;
   if (!block) {
-    return <EmptyState mode={mode} />;
+    return <Card className="p-4 text-sm text-muted-foreground">No training block available.</Card>;
   }
 
   return (
@@ -2058,11 +2080,6 @@ function BlockViewTab({
 /* Empty state                                                            */
 /* ---------------------------------------------------------------------- */
 
-function EmptyState({ mode, hasHistory = false }: { mode?: string; hasHistory?: boolean }) {
-  if (mode === "self") return <SelfEmptyState hasHistory={hasHistory} />;
-  return <CoachedEmptyState />;
-}
-
 function CoachedEmptyState() {
   return (
     <Card className="p-10 text-center">
@@ -2076,38 +2093,13 @@ function CoachedEmptyState() {
   );
 }
 
-/** The athlete's own Workouts page: a JF member picks a plan; a coaching client waits on their coach. */
-function SelfEmptyState({ hasHistory = false }: { hasHistory?: boolean }) {
-  const { isSelfServe } = useServiceTier();
-  if (!isSelfServe) return <CoachedEmptyState />;
+/** A free member can browse both program libraries or start directly in a creation tool. */
+function SelfEmptyState() {
   return (
-    <Card className="p-5 text-center sm:p-8" data-self-empty>
-      <div className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-muted">
-        <ClipboardList className="h-6 w-6 text-muted-foreground" />
-      </div>
-      <div className="mt-3 text-base font-semibold">No program yet</div>
-      <p className="mx-auto mt-1 max-w-xs text-sm text-muted-foreground">
-        Follow one of ours, build your own or bring one you already have. Its workouts land on your training days here.
-      </p>
-      <ProgramStartOptions className="mx-auto mt-4 max-w-md" ways={["follow", "build", "import", "crew"]} />
-      <Link
-        to="/portal/programs"
-        search={{ tab: "mine" } as any}
-        className="mt-3 inline-flex min-h-10 items-center gap-1 text-[14px] font-medium text-muted-foreground hover:text-foreground"
-        data-empty-my-programs
-      >
-        My programs and drafts <ChevronRight className="h-4 w-4" aria-hidden />
-      </Link>
-      {/* a program they ended or switched from can come back where they left off */}
-      {hasHistory && (
-        <Link
-          to={"/portal/programs/history" as any}
-          className="mt-4 inline-flex min-h-10 items-center gap-1 text-[14px] font-medium text-muted-foreground hover:text-foreground"
-          data-empty-history
-        >
-          Resume a past program <ChevronRight className="h-4 w-4" aria-hidden />
-        </Link>
-      )}
+    <Card className="p-4 sm:p-5" data-self-empty>
+      <h2 className="text-lg font-semibold">Choose a program</h2>
+      <p className="mt-1 text-sm text-muted-foreground">Train with a JF Effect or Crew program, or bring your own.</p>
+      <ProgramStartOptions className="mt-4" />
     </Card>
   );
 }

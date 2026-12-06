@@ -12,6 +12,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { ProgramCover } from "@/components/programs/program-cover";
 import { PageHeader } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -267,6 +268,7 @@ function Loaded({ p, autoStart }: { p: ProgramDetail; autoStart: boolean }) {
       />
 
       <div className="space-y-5 px-4 py-2 md:px-8">
+        <ProgramCover program={p} priority className="rounded-2xl" />
         <div className="flex items-center gap-2.5">
           <UserAvatar
             src={p.author?.avatar_url ?? null}

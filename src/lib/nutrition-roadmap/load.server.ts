@@ -8,6 +8,7 @@
  * the competitions either side of the goal, and the roadmap's own state.
  * Every read but the client row is best-effort.
  */
+import { eligiblePlanningMember } from "@/lib/premium/member-planning.server";
 import { loadWeightManagement, type LoadedWeightManagement } from "@/lib/weight-management/load.server";
 import { buildAssessment, type AssessmentInput } from "@/lib/weight-management/assessment";
 import type { CheckinRow } from "@/lib/weight-management/digestion";
@@ -103,13 +104,14 @@ export async function loadRoadmap(sb: any, clientId: string, opts: { today?: str
   let current: Macros | null = null;
   let changedOn: string | null = null;
   const input: AssessmentInput = { ...wm.input };
-  const [planDays, member, compProfile] = await Promise.all([
+  const [planDays, member, compProfile, canAdaptTargets] = await Promise.all([
     !selfCoached && wm.refs.planId
       ? safe<any>(() => sb.from("nutrition_targets").select("id, start_date, phase, last_updated_at, updated_at, nutrition_target_days(day_label, calories, protein, carbs, fats)").eq("id", wm.refs.planId).maybeSingle(), null)
       : Promise.resolve(null),
     selfCoached && userId ? safe<any>(() => sb.from("app_members").select("id").eq("user_id", userId).maybeSingle(), null) : Promise.resolve(null),
     // the class they compete in (the athlete, their coach or their own forms keep it), for a meet prep that doesn't name one
     safe<any>(() => sb.from("athlete_competition_profiles").select("weight_class").eq("client_id", clientId).maybeSingle(), null),
+    selfCoached ? (userId && !c.archived ? eligiblePlanningMember(sb, userId).then(Boolean).catch(() => false) : false) : true,
   ]);
   if (planDays) {
     planNow = {
@@ -217,7 +219,8 @@ export async function loadRoadmap(sb: any, clientId: string, opts: { today?: str
     recentEvent: recentEvent && daysBetween(recentEvent.date, today) <= 21 ? recentEvent : null,
     nextEvent,
     prefs: { everyDays: row?.prefs?.everyDays ?? null, lockCompetition: !!row?.prefs?.lockCompetition },
-    consent: !!row?.auto_adjust,
+    canAdaptTargets,
+    consent: canAdaptTargets && !!row?.auto_adjust,
     active: active?.plan ?? null,
     lastCheckin,
     missedCheckins,

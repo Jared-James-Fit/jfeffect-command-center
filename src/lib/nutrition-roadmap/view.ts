@@ -47,6 +47,7 @@ export type RoadmapView = {
   history: RevisionSummary[];
   checkin: { due: boolean; dueOn: string | null; asks: CheckinAsk[]; reason: string | null };
   series: Array<{ date: string; kg: number }>;
+  canAdaptTargets: boolean;
   consent: boolean;
   goal: RoadmapGoalForm;
   /** The person looking can change things (never a coach viewing as the athlete). */

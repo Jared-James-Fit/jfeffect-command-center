@@ -9,6 +9,7 @@ import { makeAndDeliverPdf } from "@/lib/pdf/deliver";
 import { getMyStartedPlan } from "@/lib/member-plan-start.functions";
 import { getCurrentMember } from "@/lib/members.functions";
 import { supabase } from "@/integrations/supabase/client";
+import { ProgramCover } from "@/components/programs/program-cover";
 import { PageHeader } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -147,6 +148,7 @@ function PlanDetail() {
         }
       />
       <div className="space-y-5 px-4 py-2 md:px-8">
+        <ProgramCover program={plan} priority className="rounded-2xl" />
         <div>
           <div className="text-[13px] font-medium text-muted-foreground">JF Effect plan · written by our coaches</div>
           {meta && <div className="mt-0.5 text-[14px] tabular-nums">{meta}</div>}

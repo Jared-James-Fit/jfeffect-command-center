@@ -154,7 +154,7 @@ export async function runQueuedMealImport(sb: Db, id: string | null): Promise<{ 
     });
   };
 
-  const fail = async (message: string) => {
+  const fail = async (message: string, sendNotice = true) => {
     // only a read still running fails: one discarded meanwhile stays discarded (its credits are back already)
     const { data: failed } = await sb
       .from("nutrition_imports")
@@ -163,12 +163,21 @@ export async function runQueuedMealImport(sb: Db, id: string | null): Promise<{ 
       .eq("status", "reading")
       .select("id");
     await settle(sb, row.credit_use_id, false, state.model ?? null, state.usage);
-    if ((failed as any[] | null)?.length) await notify(sb, row, false);
+    if (sendNotice && (failed as any[] | null)?.length) await notify(sb, row, false);
     return { status: "failed", id: row.id };
   };
 
   try {
-    const result = row.kind === "create" ? await writeDraft(row, call) : await readImport(sb, row, call);
+    let result: MealImportResult;
+    if (row.kind === "create") {
+      const { eligiblePlanningMember, DRAFT_UNAVAILABLE } = await import("@/lib/premium/member-planning.server");
+      if (!(await eligiblePlanningMember(sb, row.user_id))) return fail(DRAFT_UNAVAILABLE, false);
+      result = await writeDraft(row, call);
+      // A coach assignment or grant revocation can land while the model is working.
+      if (!(await eligiblePlanningMember(sb, row.user_id))) return fail(DRAFT_UNAVAILABLE, false);
+    } else {
+      result = await readImport(sb, row, call);
+    }
     // only a read still running becomes ready: one discarded while it was read gives its credits back
     const { data: done } = await sb
       .from("nutrition_imports")

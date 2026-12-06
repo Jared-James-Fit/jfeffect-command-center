@@ -75,7 +75,7 @@ function input(o: Partial<AssessmentInput> = {}): AssessmentInput {
 
 function read(o: Partial<AssessmentInput> = {}) {
   const inp = input(o);
-  return buildRoadmap({ today: TODAY, input: inp, assessment: buildAssessment(inp), selfCoached: false, planNow: null, current: null, targetsChangedOn: null, observed: null, healthTexts: [], answers: [], recentEvent: null, nextEvent: null, prefs: { everyDays: null, lockCompetition: false }, consent: false, active: null, lastCheckin: null, missedCheckins: 0 });
+  return buildRoadmap({ today: TODAY, input: inp, assessment: buildAssessment(inp), selfCoached: false, planNow: null, current: null, targetsChangedOn: null, observed: null, healthTexts: [], answers: [], recentEvent: null, nextEvent: null, prefs: { everyDays: null, lockCompetition: false }, canAdaptTargets: true, consent: false, active: null, lastCheckin: null, missedCheckins: 0 });
 }
 
 function view(o: Partial<RoadmapView> = {}): RoadmapView {
@@ -94,6 +94,7 @@ function view(o: Partial<RoadmapView> = {}): RoadmapView {
     history: [],
     checkin: { due: false, dueOn: r.read.checkin.on, asks: [], reason: r.read.checkin.reason },
     series: input().weighIns,
+    canAdaptTargets: true,
     consent: false,
     goal: { type: "lose", value: 81, unit: "kg", date: addDays(TODAY, 84), meet: null },
     canEdit: true,

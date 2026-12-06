@@ -138,7 +138,7 @@ describe("Premium", () => {
     for (const p of ["src/components/premium/premium-ui.tsx", "src/lib/premium/premium.ts", "src/lib/premium/premium.functions.ts"]) {
       expect(read(p), p).not.toMatch(/isNative|isNativePlatform|@\/platform/);
     }
-    expect(read("src/components/premium/premium-ui.tsx")).toContain("useDigitalPaidAllowed");
+    expect(read("src/lib/premium/use-premium.ts")).toContain("useDigitalPaidAllowed");
     expect(read("src/lib/premium/premium.functions.ts")).toContain("digitalPaidAllowedFor");
   });
 

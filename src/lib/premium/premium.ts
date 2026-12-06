@@ -12,7 +12,7 @@ export const PREMIUM_NAME = "JF Effect Premium";
 export const CLEO_WELCOME = {
   title: "Hey, I'm Cleo.",
   body:
-    "You've got Premium. Two things are yours now: Build with Cleo in Programs (I draft a program from your goal, experience and days, and you change anything before you start it) and a weekly recap here every Monday, straight from what you logged.",
+    "You've got Premium. I can draft a program from your training goals or a meal plan from your macros. You review and edit each draft. Your weekly recap lands here on Mondays.",
 };
 
 export type CleoInboxItem = {

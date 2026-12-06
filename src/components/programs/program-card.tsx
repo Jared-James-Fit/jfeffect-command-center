@@ -1,5 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { BadgeCheck, Bookmark, BookmarkCheck, CalendarCheck, Loader2, Play } from "lucide-react";
+import { ProgramCover } from "./program-cover";
+import type { CoverProgram } from "@/lib/programs/program-cover";
 import { cn } from "@/lib/utils";
 import type { ProgramFacets } from "@/lib/programs/facets";
 import { facetChips } from "@/lib/programs/facets";
@@ -7,6 +9,7 @@ import { facetChips } from "@/lib/programs/facets";
 export interface ProgramCardProps {
   id: string;
   title: string;
+  coverProgram: CoverProgram;
   description?: string | null;
   facets: ProgramFacets;
   featured?: boolean;
@@ -32,6 +35,7 @@ export interface ProgramCardProps {
  */
 export function ProgramCard({
   title,
+  coverProgram,
   description,
   facets,
   featured,
@@ -54,8 +58,9 @@ export function ProgramCard({
       <Link
         to={previewTo.to as any}
         params={previewTo.params as any}
-        className="block flex-1 p-4 transition active:bg-secondary/40"
+        className="block flex-1 px-4 pb-4 transition active:bg-secondary/40"
       >
+        <ProgramCover program={coverProgram} className="-mx-4 mb-3" />
         {/* who it's from, on top like every program card: official, a crew member, or yours */}
         <div className="mb-1 flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground" data-program-source="jf">
           <BadgeCheck className="h-3.5 w-3.5" aria-hidden />

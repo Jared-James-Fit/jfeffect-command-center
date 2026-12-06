@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Download, FileText, Loader2, Utensils } from "lucide-react";
+import { ChevronDown, Download, FileText, Loader2, Utensils } from "lucide-react";
 import { MacroTargetsChart } from "@/components/nutrition/MacroTargetsChart";
 import { MealPlanReader } from "@/components/nutrition/MealPlanReader";
 import { getCoachAssignedMealPlan } from "@/lib/nutrition-targets/member-targets.functions";
@@ -65,20 +65,18 @@ export function MemberMealPlanPanel() {
   if (!plan || (!days.length && !plan.pdf_signed_url && !plan.client_notes)) {
     if (povKey) return null;
     return (
-      <div className="px-4 md:px-6" data-studio-empty>
-        <Card className="space-y-3 p-4 md:p-5">
-          <div>
-            <div className="text-[16px] font-semibold">Make your meal plan</div>
-            <div className="text-[13px] text-muted-foreground">Your days, your foods, your numbers. It adds up every meal for you.</div>
-          </div>
-          <StudioStartOptions />
-        </Card>
-      </div>
+      <details className="group rounded-xl border border-border bg-card" data-studio-empty>
+        <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between px-4 py-3 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+          Meal planning tools
+          <ChevronDown aria-hidden className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-180" />
+        </summary>
+        <div className="px-4 pb-4"><StudioStartOptions /></div>
+      </details>
     );
   }
 
   return (
-    <div className="px-4 md:px-6">
+    <div>
       <Card className="p-4 md:p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-center gap-2">
