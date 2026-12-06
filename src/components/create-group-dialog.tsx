@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
@@ -15,10 +15,15 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Search, Users } from "lucide-react";
 import { toast } from "sonner";
 import { createGroupChat } from "@/lib/group-chats.functions";
+import type { ChatGroup } from "@/lib/group-chats";
 
 type Person = { user_id: string; full_name: string | null; email: string | null; kind: "client" | "member" };
 
-export function CreateGroupDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
+export function CreateGroupDialog({ open, onOpenChange, onCreated }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCreated: (groupId: string) => void;
+}) {
   const qc = useQueryClient();
   const create = useServerFn(createGroupChat);
   const [name, setName] = useState("");
@@ -27,6 +32,8 @@ export function CreateGroupDialog({ open, onOpenChange }: { open: boolean; onOpe
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Record<string, true>>({});
   const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
+  const requestIds = useRef(new Map<string, string>());
 
   const { data: people = [] } = useQuery<Person[]>({
     queryKey: ["group-create-people"],
@@ -60,27 +67,43 @@ export function CreateGroupDialog({ open, onOpenChange }: { open: boolean; onOpe
   }, [people, search]);
 
   const close = () => {
+    if (submitting.current) return;
+    requestIds.current.clear();
     onOpenChange(false);
     setName(""); setDescription(""); setMode("everyone"); setSelected({}); setSearch("");
   };
 
   const submit = async () => {
+    if (submitting.current) return;
     if (!name.trim()) return toast.error("Name is required");
+    submitting.current = true;
     setBusy(true);
     try {
-      const ids = Object.keys(selected);
-      await create({ data: {
+      const draft = {
         name: name.trim(),
         description: description.trim() || null,
         permission_mode: mode,
-        member_user_ids: ids,
-      } as any });
+        member_user_ids: Object.keys(selected).sort(),
+      };
+      // A response can be lost after the server has saved the group.
+      const signature = JSON.stringify(draft);
+      const id = requestIds.current.get(signature) ?? crypto.randomUUID();
+      requestIds.current.set(signature, id);
+      const { group_id, group } = await create({ data: { ...draft, request_id: id } });
+      qc.setQueryData<ChatGroup[]>(["chat-groups", true], (groups = []) => [
+        group, ...groups.filter((item) => item.id !== group_id),
+      ]);
+      void qc.invalidateQueries({ queryKey: ["group-memberships"] });
+      void qc.invalidateQueries({ queryKey: ["chat-groups"] });
+      onCreated(group_id);
       toast.success("Group created");
-      qc.invalidateQueries({ queryKey: ["chat-groups"] });
-      close();
-    } catch (e: any) {
-      toast.error(e?.message ?? "Failed to create group");
-    } finally { setBusy(false); }
+      onOpenChange(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Couldn’t create group. Please try again.");
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
   };
 
   return (
@@ -90,7 +113,7 @@ export function CreateGroupDialog({ open, onOpenChange }: { open: boolean; onOpe
           <DialogTitle className="flex items-center gap-2"><Users className="h-5 w-5" /> Create Group Chat</DialogTitle>
         </DialogHeader>
 
-        <div className="grid gap-4 md:grid-cols-2">
+        <fieldset disabled={busy} className="grid min-w-0 gap-4 md:grid-cols-2">
           <div className="space-y-3 min-w-0">
             <div className="space-y-1">
               <Label>Group name</Label>
@@ -147,7 +170,7 @@ export function CreateGroupDialog({ open, onOpenChange }: { open: boolean; onOpe
               </ul>
             </ScrollArea>
           </div>
-        </div>
+        </fieldset>
 
         <DialogFooter>
           <Button variant="ghost" onClick={close} disabled={busy}>Cancel</Button>

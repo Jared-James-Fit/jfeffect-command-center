@@ -1880,7 +1880,7 @@ export function MessagesInbox({
           onOpenChat={() => { if (briefRow) selectClient(briefRow.client.id); }}
           onMarkDone={() => { if (briefRow) void changeWorkflow(briefRow.client.id, "done", { undoFrom: "needs_response" }); }}
         />
-        {newGroupOpen && <CreateGroupDialog open={newGroupOpen} onOpenChange={setNewGroupOpen} />}
+        {newGroupOpen && <CreateGroupDialog open={newGroupOpen} onOpenChange={setNewGroupOpen} onCreated={selectGroup} />}
       </div>
     </div>
   );

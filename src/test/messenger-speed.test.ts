@@ -76,6 +76,19 @@ describe("upload progress store", () => {
 });
 
 describe("messenger composer", () => {
+  it("limits the group camera shortcut to signed-in writable media conversations", () => {
+    expect(groupThread).toContain("const canSendQuickPhoto = !!user && canPost && !textOnly && !memberPreview");
+    expect(groupThread).toContain("const emptyComposer = !body.trim() && !replySource && !attachments.length && !uploads.drafts.length");
+    expect(groupThread).toMatch(/canSendQuickPhoto && emptyComposer && \(\s*<ChatPhotoShortcut/);
+    expect(groupThread).toContain("if (!canSendQuickPhoto) return false");
+  });
+
+  it("queues only the confirmed group photo and leaves the pending text, files, and reply intact", () => {
+    const action = groupThread.slice(groupThread.indexOf("const sendQuickPhoto ="), groupThread.indexOf("const sendPreview ="));
+    expect(action).toMatch(/await confirmSend\("Photo"\)[\s\S]+uploads\.create\(file, upload\)[\s\S]+queueSend\("", \[\], \[photo\]\)/);
+    expect(action).not.toMatch(/uploads\.take|setBody|setReplySource|setAttachments/);
+  });
+
   it("does not block Send while media uploads", () => {
     for (const src of [thread, groupThread]) {
       expect(src).toContain("useDraftUploads");

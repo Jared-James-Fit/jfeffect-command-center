@@ -59,6 +59,7 @@ import { usePortalUserId, useViewingAsClient } from "@/lib/client-impersonation"
 import { usePovSendGuard } from "@/components/pov/pov-send-guard";
 import { useResyncOnResume, onRealtimeRejoin } from "@/hooks/use-resync-on-resume";
 import { DraftUploadChips, DraftUploadStatus } from "@/components/messages/draft-upload-chips";
+import { ChatPhotoShortcut } from "@/components/messages/chat-photo-shortcut";
 import { GroupSeenByRow, GroupSeenBySheet } from "@/components/messages/group-seen-by";
 import { readStampFor, seenStateFor } from "@/lib/group-read-receipts";
 import { MeetQuickAction } from "@/components/meet-quick-action";
@@ -763,6 +764,21 @@ export function GroupMessageThread({
     window.requestAnimationFrame(() => { composerSending.current = false; });
   };
 
+  const canSendQuickPhoto = !!user && canPost && !textOnly && !memberPreview;
+  const emptyComposer = !body.trim() && !replySource && !attachments.length && !uploads.drafts.length;
+  const sendQuickPhoto = async (file: File) => {
+    if (!canSendQuickPhoto) return false;
+    if (file.size > 50 * 1024 * 1024) throw new Error("Choose a photo under 50 MB.");
+    if (!(await confirmSend("Photo"))) return false;
+    try {
+      const photo = uploads.create(file, upload);
+      void queueSend("", [], [photo]);
+      return true;
+    } finally {
+      releaseComposer();
+    }
+  };
+
   const sendPreview = async () => {
     if (!preview || !user || !(await confirmSend("Voice message"))) return;
     const take = preview;
@@ -1349,7 +1365,7 @@ export function GroupMessageThread({
                 }}
                 placeholder={placeholder ?? `Message ${groupName}…`}
                 enterKeyHint="enter"
-                className="min-h-10 max-h-40 flex-1 resize-none rounded-[20px] border-input bg-background px-4 py-[9px] text-base leading-5 sm:text-sm sm:leading-5"
+                className="min-h-10 min-w-0 max-h-40 flex-1 resize-none rounded-[20px] border-input bg-background px-4 py-[9px] text-base leading-5 sm:text-sm sm:leading-5"
                 onFocus={() => {
                   const el = scrollerRef.current;
                   if (!el) return;
@@ -1367,6 +1383,13 @@ export function GroupMessageThread({
                 }}
               />
 
+              {canSendQuickPhoto && emptyComposer && (
+                <ChatPhotoShortcut
+                  key={`${user.id}:${linkedStaffId ?? ""}:${groupId}`}
+                  recipient={groupName}
+                  onSend={sendQuickPhoto}
+                />
+              )}
               {body.trim() || attachments.length > 0 || uploads.drafts.length > 0 ? (
                 <Button
                   type="button"
