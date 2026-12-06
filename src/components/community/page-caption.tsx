@@ -1,3 +1,4 @@
+import { usePostReading } from "@/hooks/use-post-reading";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { MentionText } from "@/components/community/mentions";
@@ -17,11 +18,12 @@ export const PAGE_CAPTION_LINES = 2;
  * so a name in it is never its own link here; the sheet has those. Measured
  * at the real width, so it's right on every phone.
  */
-export function PageCaption({ text: typed, mentions: typedMentions, onOpen, className }: {
+export function PageCaption({ text: typed, mentions: typedMentions, onOpen, readingPost, className }: {
   text: string;
   mentions?: CommunityMention[] | null;
   /** The tap: open the sheet. */
   onOpen: () => void;
+  readingPost?: string;
   className?: string;
 }) {
   const { text, mentions } = useMemo(() => withHandles(previewText(typed), typedMentions), [typed, typedMentions]);
@@ -55,12 +57,14 @@ export function PageCaption({ text: typed, mentions: typedMentions, onOpen, clas
   }, [text, width]);
 
   const preview = cut !== null && cut > 0 ? cutPreview(text, cut) : null;
+  const markOpened = usePostReading(box, readingPost, cut === null ? "view" : "offered");
   return (
     <button
       ref={box}
       type="button"
       onClick={(e) => {
         e.stopPropagation();
+        if (cut !== null) markOpened();
         onOpen();
       }}
       className={cn("relative block w-full text-left text-[15px] leading-[1.4]", className)}

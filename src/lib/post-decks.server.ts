@@ -1,3 +1,4 @@
+import { loadReadingBrief } from "./post-reading-feedback.server";
 /**
  * Decks, written (Nov 20 2026): a lesson, a Tuesday tip or an older series
  * post turned into slides and a caption of its own (post-decks.ts), in the
@@ -121,6 +122,8 @@ Answer with JSON only: {"scores": {"hook": n, "value": n, "accuracy": n, "voice"
 /* ------------------------------------------------------------------ */
 
 export type DeckSource = {
+  /** The hypertrophy and methods slots teach one practical bodybuilding decision over several swipes. */
+  bodybuilding?: boolean;
   /** Where it'll be posted (the series). */
   series: string;
   /** What it's from, for the writer: the lesson's title, track, level and lift, or the tip's kind. */
@@ -167,7 +170,8 @@ export function deckSource(series: string, body: string, data: unknown): DeckSou
     const card =
       v?.kind === "truth" && v.belief && v.truth ? `The belief: ${v.belief}\nThe truth: ${v.truth}` : v?.kind === "reset" && v.items?.length ? `This week: ${v.items.join("; ")}` : null;
     const diagram = v && isLessonVisual(v) && v.kind !== "truth" && v.kind !== "reset" ? `${VISUAL_WORDS[v.kind] ?? v.kind}${v.fault ? ` (shows: ${v.fault.replace(/_/g, " ")})` : ""}${v.lift ? `, ${v.lift}` : ""}` : null;
-    return { series, about, body, refs: (lesson?.refs ?? []).map((r) => r.label), diagram, card };
+    return { series, about, body, refs: (lesson?.refs ?? []).map((r) => r.label), diagram, card,
+      bodybuilding: lesson?.track === "hypertrophy" || lesson?.track === "methods" };
   }
   const kind = typeof d.kind === "string" ? TIP_KIND_LABEL[d.kind] ?? d.kind : null;
   const label: Record<string, string> = {
@@ -183,13 +187,15 @@ export function sourceText(s: DeckSource): string {
   return [s.about, s.body, s.card ?? "", s.diagram ? `Its diagram shows: ${s.diagram}` : "", ...s.refs].join("\n");
 }
 
-export function writerPrompt(s: DeckSource, o: { recentCovers: string[]; recentCaptions?: string[]; notes: string[]; previous?: string | null }): string {
+export function writerPrompt(s: DeckSource, o: { recentCovers: string[]; recentCaptions?: string[]; readingBrief?: string | null; notes: string[]; previous?: string | null }): string {
   return [
     `WHAT IT IS: ${s.about}`,
+    s.bodybuilding ? "BODYBUILDING SWIPE LESSON: Make a carousel. Open with one specific gym decision or surprising result. Pay off the cover on the next slide. Use the middle to show the detail that changes the decision, with a worked comparison or example grounded in the source. End with one thing the lifter can try and what to watch or log next session. Each swipe must add information. Keep the source's qualifications and give the caption its own coaching angle." : null,
     `THE SOURCE (Jared's own post: every fact comes from here):\n"""\n${s.body}\n"""`,
     s.card ? `ITS CARD SAID:\n${s.card}` : null,
     s.refs.length ? `ITS SOURCES (for checking only; never name authors):\n${s.refs.map((r) => `- ${r}`).join("\n")}` : null,
     s.diagram ? `IT HAS A DIAGRAM: ${s.diagram}. Give it one "diagram" slide where it helps the point most.` : "IT HAS NO DIAGRAM: no diagram slide.",
+    o.readingBrief ? `RECENT CREW READING BEHAVIOUR (editorial context only):\n${o.readingBrief}` : null,
     o.recentCovers.length ? `RECENT COVERS IN THE FEED (don't open the same way or make the same point):\n${o.recentCovers.map((c) => `- ${c}`).join("\n")}` : null,
     o.recentCaptions?.length ? `HOW RECENT CAPTIONS OPENED (never open the same way):\n${o.recentCaptions.map((c) => `- ${c.split(/\s+/).slice(0, 6).join(" ")}…`).join("\n")}` : null,
     o.previous ? `YOUR LAST DRAFT:\n${o.previous}` : null,
@@ -293,7 +299,7 @@ export function routeAsker(override: Parameters<typeof resolveRoute>[1]): Ask {
  * anything wrong goes back with the next draft (DECK_TRIES at most). Only a
  * draft that passes both is returned.
  */
-export async function writeDeck(src: DeckSource, o: { ask: Ask; theme: DeckTheme; recentCovers: string[]; recentCaptions?: string[] }): Promise<DeckResult> {
+export async function writeDeck(src: DeckSource, o: { ask: Ask; theme: DeckTheme; recentCovers: string[]; recentCaptions?: string[]; readingBrief?: string | null }): Promise<DeckResult> {
   const attempts: DeckAttempt[] = [];
   let notes: string[] = [];
   let previous: string | null = null;
@@ -301,7 +307,7 @@ export async function writeDeck(src: DeckSource, o: { ask: Ask; theme: DeckTheme
   for (let i = 0; i < DECK_TRIES; i++) {
     let reply: { text: string; model: string };
     try {
-      reply = await o.ask(DECK_PROMPT, writerPrompt(src, { recentCovers: o.recentCovers, recentCaptions: o.recentCaptions, notes, previous }), "medium");
+      reply = await o.ask(DECK_PROMPT, writerPrompt(src, { recentCovers: o.recentCovers, recentCaptions: o.recentCaptions, readingBrief: o.readingBrief, notes, previous }), "medium");
     } catch (e: any) {
       return { ok: false, error: String(e?.message ?? e), attempts, best: bestOf(attempts) };
     }
@@ -314,6 +320,9 @@ export async function writeDeck(src: DeckSource, o: { ask: Ask; theme: DeckTheme
     }
     deck.theme = o.theme;
     const problems = deckProblems(deck, { source, diagram: !!src.diagram, recentCovers: o.recentCovers, recentCaptions: o.recentCaptions });
+    if (src.bodybuilding && deck.slides.length < DECK_LIMITS.minSlides) {
+      problems.push("a bodybuilding lesson needs a swipe carousel: open with a decision, teach it, then give a next-session takeaway");
+    }
     if (problems.length) {
       attempts.push({ deck, problems, editor: null, model: reply.model });
       notes = problems;
@@ -450,10 +459,13 @@ export async function runDeckJob(admin: Admin, jobId: string | null = null, o: {
       return { status: "skipped", job: job.id, detail: "edited" };
     }
     const src = deckSource(series, body, post?.series_data ?? item?.data);
-    const near = await neighbours(admin, post?.created_at ?? null);
+    const [near, readingBrief] = await Promise.all([
+      neighbours(admin, post?.created_at ?? null),
+      src.bodybuilding ? loadReadingBrief("bodybuilding") : null,
+    ]);
     const themes = post ? near.themes : await lastItemThemes(admin);
     const theme = pickDeckTheme(`${job.post_id ?? job.item_id}`, themes, themesFor(series, (post?.series_data ?? item?.data)?.track ?? null));
-    const made = await writeDeck(src, { ask, theme, recentCovers: near.covers, recentCaptions: near.captions });
+    const made = await writeDeck(src, { ask, theme, recentCovers: near.covers, recentCaptions: near.captions, readingBrief });
     const trail = made.attempts.map((a) => ({ problems: a.problems, editor: a.editor, model: a.model }));
     if (!made.ok) {
       await finish(admin, job.id, { status: "failed", error: made.error, problems: trail, best: made.best?.deck ?? null });

@@ -1,3 +1,4 @@
+import { loadReadingBrief } from "./post-reading-feedback.server";
 /**
  * Athlete Insights' background maker (series `daily_visual`, once "daily
  * pictures"; the daily-visuals-tick hook, woken by
@@ -458,7 +459,10 @@ const NEAR_MISS_SCORE = 3.8;
 async function planConcept(admin: Admin, r: DailyRow, maker: Maker, learned: DailyLearnings, c: Candidate, force: Force = {}): Promise<Candidate> {
   const keepCaption = r.regen === "picture" && !!lineOf(r);
   const keepPicture = r.regen === "caption" && !!r.picture?.path;
-  const ctx = await context(admin, r);
+  const [ctx, readingBrief] = await Promise.all([
+    context(admin, r),
+    keepCaption ? null : loadReadingBrief("anime"),
+  ]);
   const keptStyle = keepPicture ? ((DAILY_STYLE_KEYS as string[]).includes(r.style ?? "") ? (r.style as DailyStyle) : "medium_candid") : null;
   // a picture-only remake keeps the day's own pillar (its caption stays)
   const keptPillar = keepCaption ? pillarOf({ pillar: r.concept?.pillar as string | undefined, topic: r.topic }) : null;
@@ -500,7 +504,7 @@ async function planConcept(admin: Admin, r: DailyRow, maker: Maker, learned: Dai
         crowd,
         faith: r.faith,
         choices,
-        learnings: learningsText(learned),
+        learnings: [learningsText(learned), readingBrief].filter(Boolean).join(" "),
         best: learned.best.map((x) => x.line).filter(Boolean),
         worst: learned.worst.map((x) => x.line).filter(Boolean),
         recent: ctx.recent,
@@ -721,7 +725,7 @@ async function drawAndReview(admin: Admin, r: DailyRow, maker: Maker, c: Candida
   let verdict = reviewVerdict(rev, concept.typography, concept.visual);
   // a caption the reviewer marked down gets one rewrite against this same picture
   if (!verdict.image.length && verdict.caption.length && !c.keepCaption) {
-    const t = await maker.json(CAPTION_FIX_PROMPT, captionFixPrompt({ concept, caption, fix: verdict.caption }));
+    const t = await maker.json(CAPTION_FIX_PROMPT, captionFixPrompt({ concept, caption, fix: verdict.caption, observedImage: rev.description }));
     const rewritten = parseCaption(t.text);
     const fixed = rewritten ? tidyCaption(rewritten) : null;
     if (fixed && !captionProblems(fixed, { format: concept.format, pillar: concept.pillar, picture: concept.typography, names: crewNames ?? [] }).length) {

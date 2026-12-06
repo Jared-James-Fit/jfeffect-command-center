@@ -1,3 +1,4 @@
+import { usePostReading } from "@/hooks/use-post-reading";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { MentionText } from "@/components/community/mentions";
@@ -36,6 +37,7 @@ export function NoteCaption({
   onOpenPerson,
   clamp,
   lead,
+  readingPost,
   limits = NOTE_LIMITS,
 }: {
   text: string;
@@ -43,6 +45,7 @@ export function NoteCaption({
   onOpenPerson?: (a: CommunityAuthor) => void;
   clamp: boolean;
   lead?: string | null;
+  readingPost?: string;
   limits?: CaptionLimits;
 }) {
   // measured and cut as it reads: tags as @usernames
@@ -94,11 +97,13 @@ export function NoteCaption({
     setCut(best > 0 && lines(previewLine(text, best)) >= limits.min ? best : -1);
   }, [text, width, open, clamp, lead, limits]);
 
+  const markOpened = usePostReading(box, readingPost, cut === null ? "view" : "offered");
   const more = (
     <button
       type="button"
       onClick={(e) => {
         e.stopPropagation();
+        markOpened();
         setOpen(true);
       }}
       onKeyDown={(e) => e.stopPropagation()}

@@ -1,3 +1,5 @@
+import { usePostReading } from "@/hooks/use-post-reading";
+import { bodybuildingKey } from "@/lib/post-reading";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { LESSON_PAPER_COLORS, LessonVisualArt } from "@/components/community/lesson-visuals";
 import { SpiritScene, isSpiritScene } from "@/components/community/spirit-scenes";
@@ -228,6 +230,7 @@ export function PostArtImage({ post, card, unit, eager = false, fill = false, zo
   const near = useNearScreen(box, eager);
   const { art, failed, host } = usePostArt(post, card, unit, near, box, slide);
   const shown = useDecodedArt(art, near || eager);
+  usePostReading(box, zoom && card === "deck" && (shown || failed) && !post.is_mine && bodybuildingKey(post) ? post.id : undefined, `slide-${slide + 1}`);
   const alt = postArtAlt(post, card, slide);
   const pending = !shown && !failed;
   const gaveUp = useOnScreenFor(box, page && hold && pending, ART_HOLD_MS);

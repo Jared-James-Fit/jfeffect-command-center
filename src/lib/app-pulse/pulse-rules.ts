@@ -241,3 +241,23 @@ export const DEVICE_LABEL: Record<string, string> = {
   desktop: "Computer",
   unknown: "Not recorded",
 };
+
+/** "Don't use my visits for analytics" on this device (Account → Privacy & data), like GPC. */
+export const ANALYTICS_OFF_KEY = "jf_analytics_off";
+
+export function analyticsOffHere(): boolean {
+  try {
+    return typeof window !== "undefined" && window.localStorage.getItem(ANALYTICS_OFF_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function setAnalyticsOffHere(off: boolean): void {
+  try {
+    if (off) window.localStorage.setItem(ANALYTICS_OFF_KEY, "1");
+    else window.localStorage.removeItem(ANALYTICS_OFF_KEY);
+  } catch {
+    /* private mode: nothing to remember */
+  }
+}

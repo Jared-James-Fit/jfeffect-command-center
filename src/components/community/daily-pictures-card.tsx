@@ -311,7 +311,7 @@ export function DailyPicturesCard() {
       </header>
 
       <div className="border-b border-border px-4 py-3" data-insight-days>
-        <div className="mb-2 text-[13px] font-semibold">Days</div>
+        <div className="mb-2 text-[13px] font-semibold">Days for anime posts with coaching captions</div>
         <div className="flex gap-1.5">
           {WEEKDAYS.map((w) => {
             const on = insightDays.includes(w.n);

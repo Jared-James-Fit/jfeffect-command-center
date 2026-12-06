@@ -7,6 +7,8 @@
  * it's tested; the screen (posts-schedule.tsx) opens each one's own editor.
  */
 
+import { deckHeadline, deckOf } from "@/lib/post-decks";
+
 export type ScheduleKind = "lesson" | "insight" | "tip" | "wins" | "recap" | "series" | "holiday" | "birthday";
 /**
  * ready: written, goes out on its own · making: being made right now ·
@@ -92,7 +94,7 @@ export type ScheduleSource = {
     status: string;
     posted_as?: string | null;
     post_id: string | null;
-    item: { title: string } | null;
+    item: { title: string; track?: string; deck?: unknown } | null;
   }[];
   /** Athlete Insights switched on (off: none go out, so none are listed). */
   insightsOn?: boolean;
@@ -107,6 +109,7 @@ export type ScheduleSource = {
     held?: boolean;
     post_id: string | null;
     archived?: boolean;
+    look?: string | null;
   }[];
   /** The switched series that are on (Wins always runs). */
   seriesOn?: string[];
@@ -166,6 +169,21 @@ export function firstLine(text: string | null | undefined, max = 90): string | n
 /** Statuses that are still on their way out (paused stops them). */
 const WAITING: ScheduleStatus[] = ["ready", "planned", "from_logs", "needs_ok", "making"];
 
+/** Use the approved cover a reader will see when the item has a bodybuilding carousel. */
+function lessonCopy(row: NonNullable<ScheduleSource["lessons"]>[number]) {
+  if (row.posted_as === "data") return { label: KIND_LABEL.lesson, title: "The crew's own numbers" };
+  const item = row.item;
+  if (item?.track === "hypertrophy" || item?.track === "methods") {
+    const deck = deckOf(item);
+    if (deck && deck.slides.length > 1) return { label: "Bodybuilding Nerd", title: deckHeadline(deck) || item.title };
+  }
+  return { label: KIND_LABEL.lesson, title: item?.title ?? "Nothing picked for this day" };
+}
+
+function insightLabel(day: NonNullable<ScheduleSource["insights"]>[number]) {
+  return day.look?.startsWith("anime_") ? "Athlete Insight · Anime" : KIND_LABEL.insight;
+}
+
 function lessonStatus(r: NonNullable<ScheduleSource["lessons"]>[number], mode: "review" | "auto"): ScheduleStatus {
   if (r.status === "posted") return "posted";
   if (r.status === "failed" || r.status === "missed") return "problem";
@@ -200,8 +218,7 @@ export function buildSchedule(src: ScheduleSource): ScheduleDay[] {
       day: r.day,
       time: clockText(at.minute),
       minute: at.minute,
-      label: KIND_LABEL.lesson,
-      title: r.posted_as === "data" ? "The crew's own numbers" : (r.item?.title ?? "Nothing picked for this day"),
+      ...lessonCopy(r),
       status: lessonStatus(r, src.lessonMode ?? "auto"),
       picture: null,
       postId: r.post_id,
@@ -219,7 +236,7 @@ export function buildSchedule(src: ScheduleSource): ScheduleDay[] {
         day: d.day,
         time: clockText(INSIGHT_MINUTE),
         minute: INSIGHT_MINUTE,
-        label: KIND_LABEL.insight,
+        label: insightLabel(d),
         title: firstLine(d.line) ?? (status === "making" ? "Being written and drawn" : "Written and drawn a week before"),
         status,
         picture: d.picture,
@@ -343,14 +360,14 @@ export function buildRecent(src: ScheduleSource & { recentDays?: number }): Sche
     if (r.status !== "posted" || !within(r.day)) continue;
     const at = localParts(r.post_at, tz);
     out.push({
-      key: `lesson:${r.id}`, kind: "lesson", day: r.day, time: clockText(at.minute), minute: at.minute, label: KIND_LABEL.lesson,
-      title: r.posted_as === "data" ? "The crew's own numbers" : (r.item?.title ?? KIND_LABEL.lesson), status: "posted", picture: null, postId: r.post_id, ref: { lesson: r.id },
+      key: `lesson:${r.id}`, kind: "lesson", day: r.day, time: clockText(at.minute), minute: at.minute, ...lessonCopy(r),
+      status: "posted", picture: null, postId: r.post_id, ref: { lesson: r.id },
     });
   }
   for (const d of src.insights ?? []) {
     if (d.status !== "posted" || d.archived || !within(d.day)) continue;
     out.push({
-      key: `insight:${d.id}`, kind: "insight", day: d.day, time: clockText(INSIGHT_MINUTE), minute: INSIGHT_MINUTE, label: KIND_LABEL.insight,
+      key: `insight:${d.id}`, kind: "insight", day: d.day, time: clockText(INSIGHT_MINUTE), minute: INSIGHT_MINUTE, label: insightLabel(d),
       title: firstLine(d.line) ?? KIND_LABEL.insight, status: "posted", picture: d.picture, postId: d.post_id, ref: { insight: d.id },
     });
   }

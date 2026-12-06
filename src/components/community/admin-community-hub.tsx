@@ -10,6 +10,7 @@ import { useAuth } from "@/lib/auth";
 import { useCommunityFeed, useCommunityPulse, useSeriesAction, useViewerUnit, type CommunityPulse } from "@/lib/community.queries";
 import { CommunityScreen } from "@/components/community/community-screen";
 import { CoachPostsTab } from "@/components/community/posts-schedule";
+import { PostReadingBoard } from "@/components/community/post-reading-board";
 import { PostScoreBoard } from "@/components/community/post-score-board";
 import { CoachPostRow } from "@/components/community/community-entry";
 import { PostComposer, StudioShell, preloadStudio } from "@/components/community/studio-chunks";
@@ -217,6 +218,7 @@ function CrewManage({ counts }: { counts: Record<ManageTab, number> }) {
       ) : (
         <>
           <WeekCard />
+          <PostReadingBoard />
           <PostScoreBoard />
           {isAdmin && <CrewPromosAdmin />}
         </>

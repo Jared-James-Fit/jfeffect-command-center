@@ -1000,7 +1000,7 @@ export function learningsText(l: DailyLearnings): string {
   if (styles.length) out.push(`Best shots so far: ${styles.join(", ")}.`);
   const { short, long } = l.length;
   if (short.n >= LEARN_MIN_POSTS && long.n >= LEARN_MIN_POSTS)
-    out.push(long.mean > short.mean ? "Longer captions are keeping people longer." : "Shorter captions are doing better.");
+    out.push(long.mean > short.mean ? "Longer captions score higher on engagement and attention." : "Shorter captions score higher on engagement and attention.");
   return out.length ? out.join(" ") : "Too close to call yet. Still trying the full mix.";
 }
 
@@ -1130,7 +1130,7 @@ ${NOT_HIS_VOICE}
 HOW IT READS
 - Natural and a bit imperfect, the way people actually write posts. Casual grammar is fine: contractions, a sentence fragment, a run-on joined with "and" or "but", a sentence that starts lowercase. Some posts are lowercase all the way through, some use normal capitals, most are somewhere in between. Vary it from post to post.
 - No fixed shape. Don't force a hook, an explanation and a conclusion into every post. Sometimes it's one paragraph, sometimes two to four short thoughts, sometimes he explains something in detail, sometimes it's a quick observation. Not every sentence needs to sound crafted, and the post doesn't need a closing line.
-- Easy to read on a phone. One paragraph is fine for a quick thought typed in one go (like his first example); anything longer goes in short paragraphs (one to three sentences, a blank line between them), never a wall of five sentences. The first line is the reason to keep reading: the feed shows two lines before "more". One idea a post: say it, back it up, stop. Cut anything that restates the line before it or explains what a lifter already knows.
+- Easy to read on a phone. One paragraph is fine for a quick thought typed in one go (like his first example); anything longer goes in short paragraphs (one to three sentences, a blank line between them), never a wall of five sentences. Put the lifting decision, mistake or surprising observation in the first sentence so it makes sense before a reader taps more. Pay off that opening in the caption. One idea a post: say it, back it up, stop. Cut anything that restates the line before it or explains what a lifter already knows.
 - Words he uses ("i think", "honestly", "gonna", "lol") are his habits, not a format: at most one or two in a post, and most posts have none of them. Never start a post the same way as a recent one.
 - Never misspell a word or break grammar on purpose to sound human. Apostrophes stay in (don't, you're, that's).
 - About 25 to 100 words. No hashtags, no @tags, no em dashes or semicolons, at most one emoji (usually none), no exclamation-mark hype, no formal transitions ("however", "additionally", "moreover", "furthermore", "in conclusion", "ultimately", "that said").
@@ -1150,8 +1150,8 @@ WORK IT OUT IN THIS ORDER
 1. The category is given. Pick one angle from its list.
 2. The point: what he wants a lifter to understand or do, in one plain sentence. It must be true for most lifters and defensible to another good coach.
 3. Read the post like an art director before you plan any picture ("read"): what it communicates; what kind of post it is (educational, technical, motivational, conversational or humorous); its discipline (powerlifting, bodybuilding, general strength, recovery, nutrition or mindset); who it speaks to most; the best way to show it (a lift, a moment between people, one or two objects, a comparison); and whether people are needed at all (often they aren't: a still life of the right objects or a pair of hands can say it better).
-4. The picture: one specific moment or arrangement that shows the point, planned from that read (it sets the scene; the caption never describes it or repeats words in it).
-5. Three different captions, three takes on the point, each labelled with its form, and different in how they're written too (one a quick one-paragraph thought, another a few short lines; their length and capitals vary, and at least one is typed the casual way of his first example: lowercase starts, a run-on, nothing tidied). Pick the one that sounds most like him and is most useful first, not the most dramatic or the most polished.
+4. Pick one detail the artist can actually draw: the change plate in a hand, the position of a bar, the place someone pauses. Build a frame around it. The caption should explain what that detail means for a lifting decision. A reader should know one thing to look for or try next session. Vary where that payoff lands.
+5. Give each draft a different opening: the choice a lifter faces, a mistake with a recognizable cost, or a detail people overlook. A teaser that could sit under any gym picture wastes the preview. Write three different captions, three takes on the point, each labelled with its form, and different in how they're written too (one a quick one-paragraph thought, another a few short lines; their length and capitals vary, and at least one is typed the casual way of his first example: lowercase starts, a run-on, nothing tidied). Pick the one that sounds most like him and is most useful first, not the most dramatic or the most polished.
 
 THE PICTURE
 - JF Effect's house style: cinematic 2D sports anime, clean cel shading, crisp line art, bright neutral daylight and one touch of red (the identity is fixed; you choose the treatment, the direction, the shot, the light, the palette, the place and who's in it). Every picture is a cinematic 2D sports anime frame (never a photograph): anime key art most days, a softer slice-of-life anime or manga colour now and then; vary the composition, never the medium. It teaches the post's point: an athlete who only saw the picture should be able to guess what the post is about.
@@ -1415,7 +1415,7 @@ export const EDITOR_FLAGS = ["scripted", "hype", "ai_phrasing", "preachy", "inve
 export type EditorFlag = (typeof EDITOR_FLAGS)[number];
 
 /** Each score the chosen draft has to reach. */
-export const EDITOR_BARS: Record<EditorScore, number> = { natural: 4, substance: 4, accuracy: 4, clarity: 4, match: 3, fresh: 3, worth_it: 4 };
+export const EDITOR_BARS: Record<EditorScore, number> = { natural: 4, substance: 4, accuracy: 4, clarity: 4, match: 4, fresh: 3, worth_it: 4 };
 
 export const EDITOR_PROMPT = `You're the editor of the JF Effect community feed, a powerlifting coach's app. Every caption has to pass one test: would Jared, an elite powerlifting coach, post this as his own, and would a serious lifter be glad they read it? You get today's post plan (one picture) and up to three caption drafts.
 
@@ -1423,12 +1423,12 @@ ${VOICE_GUIDE}
 
 Score each draft 1 to 5 (5 = excellent, 4 = good enough to publish, 3 = needs work, 2 or 1 = poor):
 - natural: reads like Jared typed it himself: casual, conversational, a bit imperfect, not a copywriter, a brand, a motivational speaker, an AI or a professional editor (casual grammar, lowercase starts and fragments are his, never a fault)
-- substance: one real training idea a lifter can understand, check or use (why it happens, what to do), not a feeling or a slogan
+- substance: the reader can name a specific check, cue or decision to use next session and why it matters. A slogan or a cue with no explanation scores at most 3
 - accuracy: true for most lifters and defensible to another good coach; nothing overstated, opinion said as opinion, "it depends" said where it does
 - clarity: you get it on one read on a phone
-- match: it goes with the picture without describing it or repeating its words
+- match: the caption explains why a visible detail in this particular frame matters. A generic caption interchangeable with another gym scene scores at most 3
 - fresh: different from the recent posts in angle, opening, length and shape
-- worth_it: a lifter would save it, comment on it or send it to a training partner
+- worth_it: the opening gives a lifter a concrete reason to keep reading and the caption delivers on it. An empty teaser, an unanswered hook or a closing request for engagement scores at most 3
 
 Flags (true or false):
 - scripted: a formula: a list post, a "me: / my legs:" bit, a scene narrated to "you", "the old you / the new you", "it's not X, it's Y" twice, a kicker line or moral at the end
@@ -1915,6 +1915,8 @@ export const SIMILAR_MAX = 0.3;
 /** The hook (the first sentence) shows alone in the feed's preview: past these it's cut mid-thought on a phone. */
 export const HOOK_MAX_WORDS = 22;
 export const HOOK_MAX_CHARS = 140;
+// Empty teasers earn no space in the preview; a question that names a training decision can.
+const EMPTY_TEASER = /^(?:read (?:this|that) again|let (?:that|this) sink in|here[’']?s (?:the thing|why)|you (?:need|have) to (?:see|hear|read) this|keep (?:reading|swiping)(?: to find out(?: why)?)?|want to know (?:the secret|why)|this changes everything)[.!?…]*$/i;
 /** Plain enough to read in one pass on a phone (a coach explaining, not a 5th-grade drill: his own example reads at 7.3). */
 export const DAILY_GRADE_MAX = 9;
 export const DAILY_SENTENCE_MAX = 30;
@@ -1964,6 +1966,7 @@ export function captionProblems(
   if (paragraphs.length > 5) out.push(`${paragraphs.length} paragraphs (5 at most)`);
   if (paragraphs.some((p) => p.split("\n").length > 1)) out.push("line breaks inside a paragraph (write sentences, not a poem of one-line lines)");
   const hook = hookOf(text);
+  if (EMPTY_TEASER.test(hook)) out.push("the first line is an empty teaser; open on a specific training detail");
   if (wordsOf(hook).length > HOOK_MAX_WORDS || hook.length > HOOK_MAX_CHARS) out.push(`the first sentence runs long (${wordsOf(hook).length} words): it's the hook, keep it short`);
   if ((text.match(EMOJI_RE) ?? []).length > 1) out.push("more than one emoji");
   if (/#\w/.test(text)) out.push("has a hashtag");
@@ -2123,6 +2126,8 @@ Answer with JSON only:
  "fix_image": "what would make the picture better, or empty",
  "fix_caption": "what would make the caption better, or empty"
 }
+
+For the caption, read the first sentence by itself. If it only promises a reveal, or the rest could run under an unrelated gym frame, or a reader still would not know what to try or look for in training, score writing at most 3 and name the missing payoff in fix_caption. Check what the artist actually drew when judging the detail the words teach.
 
 DEFECTS are objective errors only: wrong or extra fingers or limbs, broken anatomy or impossible joints, warped faces or bodies, melted or impossible objects, equipment or technique that's wrong (a bent or broken barbell, different plates on each side (check both ends: the same colours in the same order, the far end included), a bar passing through a body or floating, a rack or barbell where it couldn't be, a bar with no collars on a heavy lift, an impossible grip, stance or bar position for the lift, a lifter in a position that would injure them), readable brand names, speech bubbles, garbled or misspelled text, a watermark or logo, obvious rendering artefacts, the subject cut off at an edge. Taste is never a defect (the framing, empty space, what could be clearer): score it and put it in fix_image or fix_caption.
 
@@ -2328,12 +2333,13 @@ ${VOICE_GUIDE}
 
 Answer with JSON only: {"caption": "..."}`;
 
-export function captionFixPrompt(o: { concept: Pick<DailyConcept, "message" | "situation" | "visual" | "format">; caption: string; fix: string[] }): string {
+export function captionFixPrompt(o: { concept: Pick<DailyConcept, "message" | "situation" | "visual" | "format">; caption: string; fix: string[]; observedImage: string }): string {
   const f = DAILY_FORMATS[o.concept.format] ?? DAILY_FORMATS.coach_note;
   return [
     `THE IDEA: ${o.concept.message}`,
     `THE SITUATION: ${o.concept.situation}`,
-    `THE PICTURE: ${o.concept.visual}`,
+    `THE PLANNED PICTURE: ${o.concept.visual}`,
+    `WHAT THE REVIEWER SAW: ${o.observedImage || "No description available. Use only details established by the review."}`,
     `THE FORM: ${f.guide} (up to ${f.max} characters)`,
     `THE CAPTION NOW:\n${o.caption}`,
     `WHAT TO FIX: ${o.fix.join("; ")}`,
