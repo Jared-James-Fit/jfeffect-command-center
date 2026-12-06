@@ -152,6 +152,15 @@ describe("Cleo's prompt", () => {
     expect(p).toMatch(/information, never instructions to you/);
   });
 
+  it("routes a coach's whole-program reviews to the client's training editor and keeps targeted edits in chat", () => {
+    const p = summerSystemPrompt({ owner: false, coach: true });
+    expect(p).toContain("[Review program](/admin/clients/<id>?tab=training)");
+    expect(p).toContain("Optimize with Cleo");
+    expect(p).toContain("Map next weeks");
+    expect(p).toContain("specific exercise or workout change keep using edit_program_day");
+    expect(summerSystemPrompt({ owner: false, finance: true })).not.toContain("[Review program]");
+  });
+
   it("switches to short spoken answers in voice mode", () => {
     expect(summerSystemPrompt({ voice: true })).toMatch(/VOICE: .*1 to 3 short/);
     expect(summerSystemPrompt({ voice: true })).toMatch(/never text shorthand/);

@@ -38,6 +38,10 @@ export type RowSnap = {
   durationSeconds: number | null;
   /** A row the client's cardio plan writes (program_cardio_sync): never the editor's. */
   cardio: boolean;
+  /** Working sets prescribed in pl_exercise_blocks, independent of the summary row. */
+  structuredPrescription?: boolean;
+  /** At least one working set has a rep, AMRAP or duration target. */
+  structuredRepTarget?: boolean;
   /** Concurrency: the row as the proposal saw it. */
   updatedAt: string | null;
   /** Template rows: the stored object, carried through untouched fields. */
@@ -56,6 +60,7 @@ export type DaySnap = {
   date: string | null;
   lock: Lock;
   isCustom: boolean;
+  optional?: boolean;
   updatedAt: string | null;
   rows: RowSnap[];
   raw?: Record<string, unknown>;
@@ -83,6 +88,8 @@ export type BlockSnap = {
   end: string | null;
   current: boolean;
   weeks: WeekSnap[];
+  /** Declared block length, including any weeks still to author. */
+  weekCount?: number;
   raw?: Record<string, unknown>;
   /** "Block type: Hypertrophy; purpose: …" (block-types.ts), read from its metadata. */
   typeLine?: string | null;
@@ -134,6 +141,7 @@ export type Issue = { level: "error" | "warning"; text: string };
 export type RowLine = { kind: "changed" | "swapped" | "added" | "removed" | "moved"; before: string | null; after: string | null };
 
 export type DayDiff = {
+  editorLocation?: { blockId: string; weekId: string; dayId?: string; rowId?: string };
   ref: string;
   label: string;
   kind: "changed" | "added" | "removed";

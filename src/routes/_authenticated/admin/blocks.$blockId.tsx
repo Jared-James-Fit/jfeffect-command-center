@@ -1,4 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { EditorReview } from "@/components/program-ai/editor-review";
 import { PageSkeleton, SlowNote } from "@/components/loading";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ClientNameLink } from "@/components/clients/client-name-link";
@@ -51,6 +52,13 @@ import { clientTrainingHref, useEditorBack } from "@/lib/editor-back";
 
 export const Route = createFileRoute("/_authenticated/admin/blocks/$blockId")({
   component: BlockEditor,
+  validateSearch: (search: Record<string, unknown>): { cleoReview?: string; cleoChange?: string; cleoPart?: number } => {
+    const { cleoReview, cleoChange, cleoPart } = search;
+    if (typeof cleoReview !== "string" || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(cleoReview) ||
+        typeof cleoChange !== "string" || !cleoChange.length || cleoChange.length > 80) return {};
+    const part = Number(cleoPart ?? 0);
+    return { cleoReview, cleoChange, cleoPart: Number.isSafeInteger(part) && part >= 0 ? part : 0 };
+  },
   // Surface the actual error inline instead of the router's generic
   // "Something went wrong loading this page" fallback. Coaches reporting
   // "the block won't open" need the underlying message + a working
@@ -426,6 +434,7 @@ async function applyPayloadDiff(blockId: string, originalTree: any, current: any
 }
 
 function BlockEditor() {
+  const { cleoReview, cleoChange, cleoPart } = Route.useSearch();
   const { blockId } = Route.useParams();
   const qc = useQueryClient();
 
@@ -705,6 +714,7 @@ function BlockEditor() {
     // overwrite our in-memory payload via the hydration effect on the next mount.
     qc.invalidateQueries({ queryKey: ["pl-block-summary", blockId] });
     qc.invalidateQueries({ queryKey: ["client-assigned-programs"] });
+    if (clientIdFromTree) void qc.invalidateQueries({ queryKey: ["program-quality", clientIdFromTree] });
     invalidateScheduleQueries(qc, { clientId: clientIdFromTree, blockId });
   };
 
@@ -1037,6 +1047,9 @@ function BlockEditor() {
         </div>
       )}
 
+      {cleoReview && cleoChange && (
+        <EditorReview clientId={clientId} blockId={blockId} reviewId={cleoReview} changeId={cleoChange} part={cleoPart ?? 0} weeks={payload.weeks_data ?? []} />
+      )}
       <StructureCanvas
         type="block"
         payload={payload}

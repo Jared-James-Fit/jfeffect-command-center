@@ -50,26 +50,28 @@ export const askProgramAiFn = createServerFn({ method: "POST" })
     const consent = aboutClient ? await import("@/lib/ai-consent/consent.server") : null;
     const internal = data.internal || (!!aboutClient && !(await consent!.clientAllowsAi(aboutClient)).ok);
     let parentId: string | null = null;
+    let threadId: string | null = null;
     if (data.threadId) {
-      const { data: last } = await sb
-        .from("program_ai_edits")
-        .select("id, status, target_kind, client_id, template_id, personalize_client_id, focus_block_id, updated_at")
-        .eq("thread_id", data.threadId)
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      if (!last) throw new Error("That conversation wasn't found.");
-      const same = last.target_kind === data.target.kind && (
-        data.target.kind === "client"
-          ? last.client_id === data.target.clientId && (last.focus_block_id ?? null) === (data.target.focusBlockId ?? null)
-          : last.template_id === data.target.templateId && (last.personalize_client_id ?? null) === (data.target.personalizeClientId ?? null)
-      );
-      if (!same) throw new Error("That conversation is about another program.");
-      if ((last.status === "pending" || last.status === "running") && Date.now() - Date.parse(last.updated_at) < 6 * 60_000) throw new Error("Still working on the last message. Give it a moment.");
-      parentId = last.id;
+      const { THREAD_FIELDS, isStandaloneProgramAsk, readProgramConversation, sameProgramScope } = await import("./planning-threads.server");
+      const prior = await readProgramConversation(sb, data.threadId, THREAD_FIELDS);
+      const target = data.target.kind === "client"
+        ? { target_kind: "client", client_id: data.target.clientId, focus_block_id: data.target.focusBlockId }
+        : { target_kind: "template", template_id: data.target.templateId, personalize_client_id: data.target.personalizeClientId };
+      if (!sameProgramScope(prior.scope, target)) throw new Error("That conversation is about another program.");
+      const last = prior.turns.at(-1);
+      if (prior.turns.some((turn: any) => (turn.status === "pending" || turn.status === "running") && Date.now() - Date.parse(turn.updated_at) < 6 * 60_000)) {
+        throw new Error("Still working on the last message. Give it a moment.");
+      }
+      if (isStandaloneProgramAsk(data.instruction)) {
+        // A pending planning turn must never trip the Apply RPC's newer-edit check.
+        parentId = prior.threadId;
+      } else {
+        threadId = prior.threadId;
+        parentId = last?.id ?? prior.threadId;
+      }
     }
     const row: Record<string, unknown> = {
-      thread_id: data.threadId ?? null,
+      thread_id: threadId,
       parent_id: parentId,
       target_kind: data.target.kind,
       client_id: data.target.kind === "client" ? data.target.clientId : null,
@@ -87,16 +89,16 @@ export const askProgramAiFn = createServerFn({ method: "POST" })
     return { editId: edit.id as string, threadId: edit.thread_id as string };
   });
 
-const TURN_COLUMNS = "id, thread_id, instruction, status, stage, result, error, rejected, created_at, finished_at, applied_at, applied_changes, version_id, target_kind, client_id, template_id";
+const TURN_DETAILS = "stage,result,error,rejected,finished_at,applied_at,applied_changes,version_id";
 
 export const programAiThreadFn = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => z.object({ threadId: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
     const sb = context.supabase as any;
-    const { data: turns, error } = await sb.from("program_ai_edits").select(TURN_COLUMNS).eq("thread_id", data.threadId).order("created_at");
-    if (error) throw new Error(error.message);
-    return { turns: (turns ?? []) as any[] };
+    const { THREAD_FIELDS, readProgramConversation } = await import("./planning-threads.server");
+    const { turns } = await readProgramConversation(sb, data.threadId, THREAD_FIELDS + "," + TURN_DETAILS);
+    return { turns: turns as any[] };
   });
 
 /** The latest conversation about this program, if it's recent and not finished (to pick up where the coach left off). */
@@ -105,7 +107,7 @@ export const latestProgramAiThreadFn = createServerFn({ method: "GET" })
   .inputValidator((d: unknown) => z.object({ target: targetSchema }).parse(d))
   .handler(async ({ data, context }) => {
     const sb = context.supabase as any;
-    let q = sb.from("program_ai_edits").select("thread_id, status, created_at").order("created_at", { ascending: false }).limit(1);
+    let q = sb.from("program_ai_edits").select("id, thread_id, parent_id, status, created_at, planning_only:result->>planningOnly").order("created_at", { ascending: false }).limit(1);
     await assertCanEdit(sb, context.userId, data.target);
     q = q.eq("target_kind", data.target.kind);
     if (data.target.kind === "client") {
@@ -115,8 +117,15 @@ export const latestProgramAiThreadFn = createServerFn({ method: "GET" })
       q = q.eq("template_id", data.target.templateId);
       q = data.target.personalizeClientId ? q.eq("personalize_client_id", data.target.personalizeClientId) : q.is("personalize_client_id", null);
     }
-    const { data: last } = await q.maybeSingle();
+    const { data: last, error } = await q.maybeSingle();
+    if (error) throw new Error(error.message);
     if (!last || Date.now() - Date.parse(last.created_at) > 12 * 3_600_000 || last.status === "discarded") return { threadId: null as string | null };
+    if (last.planning_only === "true" || (last.id === last.thread_id && last.parent_id)) {
+      const { THREAD_FIELDS, readProgramConversation } = await import("./planning-threads.server");
+      const { turns } = await readProgramConversation(sb, last.thread_id, THREAD_FIELDS + ",planning_only:result->>planningOnly");
+      const edit = [...turns].reverse().find((turn: any) => !turn.planningSideTurn && turn.planning_only !== "true");
+      if (edit?.status === "discarded") return { threadId: null as string | null };
+    }
     return { threadId: last.thread_id as string };
   });
 
