@@ -245,7 +245,7 @@ describe("the coach's calendars are timelines", () => {
     expect(panel).toMatch(/<CalendarBoard\s+timeline/);
     const page = readFileSync("src/routes/_authenticated/portal/calendar.tsx", "utf8");
     expect(page).toMatch(/<CalendarBoard[^>]*\btimeline\b/);
-    expect(page).toContain('const CLIENT_VIEWS: ViewMode[] = ["day", "week", "month", "upcoming"];');
+    expect(page).toContain('const CLIENT_VIEWS: ViewMode[] = ["upcoming", "day", "week", "month"];');
     // Sparse calendars open on what's coming until they pick; a day tapped on Home opens Day on it.
     expect(page).toContain('const view: ViewMode = dayOverride ? "day" : prefs.boardView ?? CLIENT_DEFAULT_VIEW;');
     expect(page).toContain('const CLIENT_DEFAULT_VIEW: ViewMode = "upcoming";');
@@ -302,6 +302,5 @@ describe("the coach's calendars are timelines", () => {
     expect(defaultTimelineView(390)).toBe("day");
     expect(panel).toContain('const view: ViewMode = dayOverride ? "day" : prefs.boardView ?? "upcoming";');
     expect(panel).toContain('["upcoming", "day", "week", "month"]');
-    expect(readFileSync("src/routes/_authenticated/portal/calendar.tsx", "utf8")).toContain('["upcoming", "day", "week", "month"]');
   });
 });
