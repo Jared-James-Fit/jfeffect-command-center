@@ -5,6 +5,7 @@
  */
 import type { CheckinAsk, Decision, Macros, ProgressStatus, RoadmapPlan, RoadmapRead } from "@/lib/nutrition-roadmap/types";
 import { round } from "@/lib/weight-management/units";
+import { cleanWeighIns } from "@/lib/weight-management/trajectory";
 
 export type RevisionSummary = {
   id: string;
@@ -56,6 +57,25 @@ export type RoadmapView = {
   current: Macros | null;
   missing: string[];
 };
+
+/** An undated goal stays undated. A current phase target has its own deadline. */
+export function roadmapWeightTarget(read: { plan: Pick<RoadmapPlan, "goal">; currentBlock: RoadmapRead["currentBlock"] }): { label: "Goal weight" | "Phase target"; kg: number; date: string | null } | null {
+  const goal = read.plan.goal;
+  if (goal?.kg != null && Number.isFinite(goal.kg) && goal.kg > 0) {
+    return { label: "Goal weight", kg: goal.kg, date: goal.date };
+  }
+  const block = read.currentBlock;
+  const kg = block?.weight?.targetKg;
+  if (block && kg != null && Number.isFinite(kg) && kg > 0) {
+    return { label: "Phase target", kg, date: block.end };
+  }
+  return null;
+}
+
+export function latestRoadmapWeighIn(series: RoadmapView["series"], today: string) {
+  const points = cleanWeighIns(series).filter((point) => point.date <= today);
+  return points.at(-1) ?? null;
+}
 
 export type CoachRoadmapView = RoadmapView & {
   prefs: { everyDays: number | null; lockCompetition: boolean; reminders: boolean };

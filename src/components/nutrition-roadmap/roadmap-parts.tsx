@@ -10,13 +10,13 @@ import { format, parseISO } from "date-fns";
 import { Check, ChevronDown, Lock } from "lucide-react";
 import { StatusChip } from "@/components/nutrition/nutrition-ui";
 import { cn } from "@/lib/utils";
-import { fmtDay, fmtRate, fmtWeight, daysBetween } from "@/lib/weight-management/units";
+import { fmtDay, fmtWeight, daysBetween } from "@/lib/weight-management/units";
 import { STATUS_TONE, toYou, type RevisionSummary } from "@/lib/nutrition-roadmap/view";
 import { todayLocalISO } from "@/lib/today";
 
 /** "Mar 14" this year, "Mar 14, 2027" otherwise. */
 const day = (iso: string) => fmtDay(iso, todayLocalISO());
-import { STATUS_LABEL, type Block, type Feasibility, type ProgressStatus, type RoadmapPlan, type RoadmapRead } from "@/lib/nutrition-roadmap/types";
+import { STATUS_LABEL, type Block, type Feasibility, type Macros, type ProgressStatus, type RoadmapPlan, type RoadmapRead } from "@/lib/nutrition-roadmap/types";
 
 export function StatusBadge({ status }: { status: ProgressStatus }) {
   return <StatusChip tone={STATUS_TONE[status]}>{STATUS_LABEL[status]}</StatusChip>;
@@ -48,12 +48,6 @@ export function journeyProgress(plan: RoadmapPlan, today: string): { frac: numbe
   return { frac: done / total, week: Math.min(Math.ceil(total / 7), Math.floor(done / 7) + 1), weeks: Math.ceil(total / 7) };
 }
 
-const macro = (m: { kcal: number; proteinG: number; carbsG: number; fatG: number }) => (
-  <span className="tabular-nums">
-    {m.kcal} kcal · P {m.proteinG} · C {m.carbsG} · F {m.fatG}
-  </span>
-);
-
 function Dot({ status }: { status: Block["status"] }) {
   if (status === "done")
     return (
@@ -66,32 +60,33 @@ function Dot({ status }: { status: Block["status"] }) {
 
 export type Voice = "coach" | "athlete";
 
-export function BlockDetail({ b, unit, voice = "coach" }: { b: Block; unit: "kg" | "lb"; voice?: Voice }) {
+export function BlockDetail({ b, unit, voice = "coach", currentTargets }: { b: Block; unit: "kg" | "lb"; voice?: Voice; currentTargets?: Macros | null }) {
   const W = (kg: number) => fmtWeight(kg, unit);
   const say = (t: string) => (voice === "athlete" ? toYou(t) : t);
+  const isCurrent = b.status === "current";
+  const targets = isCurrent ? currentTargets : b.energy;
+  const energyNotes = isCurrent && voice === "athlete" ? [] : b.energy.notes;
   return (
     <div className="space-y-3 text-[14px]" data-block-detail={b.kind}>
       <p>{say(b.objective)}</p>
-      <div className="rounded-lg bg-muted/50 p-3">
-        <div className="text-[13px] text-muted-foreground">{b.final ? "Targets now" : "Expected targets (a forecast)"}</div>
-        <div className="mt-0.5 font-medium">{macro(b.energy.from === "plan" ? b.energy : b.energy.engine)}</div>
-        {b.energy.training && b.energy.rest && (
-          <div className="mt-1 text-[13px] text-muted-foreground">
-            Training days {b.energy.training.kcal} kcal · rest days {b.energy.rest.kcal} kcal
+      {targets && (
+        <div className="rounded-lg bg-muted/50 p-3">
+          <div className="text-xs text-muted-foreground">{isCurrent ? "Assigned daily average" : b.status === "done" ? "Planned daily average" : "Estimated daily average"}</div>
+          <div className="mt-0.5 font-semibold tabular-nums">{targets.kcal.toLocaleString()} kcal</div>
+          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums text-muted-foreground">
+            <span>Protein {targets.proteinG} g</span><span>Carbs {targets.carbsG} g</span><span>Fat {targets.fatG} g</span>
           </div>
-        )}
-        {b.energy.from === "plan" && Math.abs(b.energy.engine.kcal - b.energy.kcal) >= 150 && (
-          <div className="mt-1 text-[13px] text-muted-foreground">The roadmap calls for about {b.energy.engine.kcal} kcal in this block.</div>
-        )}
-        {b.weight && b.rate.kgPerWeek !== 0 && (
-          <div className="mt-1 text-[13px] text-muted-foreground">
-            {W(b.weight.startKg)} → {W(b.weight.targetKg)} at {fmtRate(b.rate.kgPerWeek, unit)} ({Math.abs(b.rate.pctPerWeek)}% a week)
-          </div>
-        )}
-      </div>
-      {b.energy.notes.length > 0 && (
+          {!isCurrent && b.energy.training && b.energy.rest && (
+            <div className="mt-2 text-xs text-muted-foreground">
+              Training {b.energy.training.kcal.toLocaleString()} kcal · Rest {b.energy.rest.kcal.toLocaleString()} kcal
+            </div>
+          )}
+        </div>
+      )}
+      {isCurrent && !targets && <p className="text-xs text-muted-foreground">Assigned daily targets unavailable.</p>}
+      {energyNotes.length > 0 && (
         <ul className="space-y-1 text-[13px] text-muted-foreground">
-          {b.energy.notes.map((n) => (
+          {energyNotes.map((n) => (
             <li key={n}>{say(n)}</li>
           ))}
         </ul>
@@ -103,7 +98,7 @@ export function BlockDetail({ b, unit, voice = "coach" }: { b: Block; unit: "kg"
       <div>
         <div className="text-[13px] font-semibold">Priorities</div>
         <ul className="mt-1 list-disc space-y-0.5 pl-5 text-muted-foreground">
-          {b.priorities.map((p) => (
+          {b.priorities.filter((p) => !(isCurrent && voice === "athlete" && /^Protein \d/.test(p))).map((p) => (
             <li key={p}>{say(p)}</li>
           ))}
         </ul>
@@ -150,10 +145,10 @@ export function BlockDetail({ b, unit, voice = "coach" }: { b: Block; unit: "kg"
   );
 }
 
-/** The journey, block by block; the current one starts open. */
-export function BlockTimeline({ plan, unit, voice = "coach" }: { plan: RoadmapPlan; unit: "kg" | "lb"; voice?: Voice }) {
+/** Athletes can scan all phases; the coach opens directly on the current block. */
+export function BlockTimeline({ plan, unit, voice = "coach", currentTargets }: { plan: RoadmapPlan; unit: "kg" | "lb"; voice?: Voice; currentTargets?: Macros | null }) {
   const current = plan.blocks.find((b) => b.status === "current")?.id ?? null;
-  const [open, setOpen] = useState<string | null>(current);
+  const [open, setOpen] = useState<string | null>(voice === "coach" ? current : null);
   return (
     <ol className="relative space-y-1" data-roadmap-timeline>
       {plan.blocks.map((b, i) => {
@@ -178,15 +173,14 @@ export function BlockTimeline({ plan, unit, voice = "coach" }: { plan: RoadmapPl
                   {b.status === "current" && <span className="text-[12px] font-medium text-muted-foreground">Now</span>}
                 </span>
                 <span className="block text-[13px] text-muted-foreground">
-                  {day(b.start)} – {day(b.end)} · {b.weeks} wk · {(b.energy.from === "plan" ? b.energy.kcal : b.energy.engine.kcal).toLocaleString()} kcal
-                  {!b.final && b.status === "upcoming" ? " (forecast)" : ""}
+                  {day(b.start)} – {day(b.end)} · {b.weeks} wk{b.status === "upcoming" ? " · Forecast" : ""}
                 </span>
               </span>
               <ChevronDown className={cn("mt-1 h-4 w-4 shrink-0 text-muted-foreground transition-transform", isOpen && "rotate-180")} aria-hidden />
             </button>
             {isOpen && (
               <div className="mb-3 ml-8">
-                <BlockDetail b={b} unit={unit} voice={voice} />
+                <BlockDetail b={b} unit={unit} voice={voice} currentTargets={currentTargets} />
               </div>
             )}
           </li>
@@ -286,15 +280,16 @@ export function StatusLine({ read, explanation, voice = "coach" }: { read: Roadm
   const holding = read.decision.action === "hold" && (read.progress.status === "on_track" || read.progress.status === "ahead");
   return (
     <div className="space-y-1" data-roadmap-status={read.progress.status}>
-      <div className="text-[15px] font-semibold">{read.progress.headline}</div>
+      {read.progress.headline !== STATUS_LABEL[read.progress.status] && <div className="text-[15px] font-semibold">{say(read.progress.headline)}</div>}
       <p className="text-[14px] text-muted-foreground">
         {say(read.progress.detail)}
         {holding ? " No nutrition changes needed." : ""}
       </p>
       {explanation?.summary && (
-        <p className="pt-1 text-[14px]">
-          {explanation.summary} {explanation.focus && <span className="text-muted-foreground">{explanation.focus}</span>}
-        </p>
+        <details className="text-[13px] text-muted-foreground">
+          <summary className="w-fit cursor-pointer py-1">Plan notes</summary>
+          <p>{explanation.summary} {explanation.focus}</p>
+        </details>
       )}
     </div>
   );

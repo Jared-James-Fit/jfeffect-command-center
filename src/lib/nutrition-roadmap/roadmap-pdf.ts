@@ -5,8 +5,7 @@
  * the coach's pending changes never shown), a coach's copy the coach's card.
  *
  * Where they are (the status in words, the planned weight against their
- * level), the chart (weigh-ins, the 7-day average, the planned path and its
- * range, the projection, the target), every block of the journey (dates,
+ * level), the chart (the 7-day average and planned range), each phase (dates,
  * targets, the rate, why, priorities, checkpoints, when to move on and the
  * keep / change / extend / end rules; only the current block is final), the
  * next check-in, whether the goal is realistic and the options that work, and
@@ -17,8 +16,9 @@ import { PdfDoc, PDF_COLOR, type Tone } from "@/lib/pdf/kit";
 import { chartRow, dayTime, drawLineChart } from "@/lib/pdf/charts";
 import { pdfDate, pdfFileName, pdfText } from "@/lib/pdf/text";
 import { loadPdfLogo } from "@/lib/pdf/deliver";
-import { fmtRate, fmtWeight, fromKg, round } from "@/lib/weight-management/units";
-import { withSevenDayAverage } from "@/lib/nutrition-targets/nutrition-progress";
+import { fmtRate, fmtWeight } from "@/lib/weight-management/units";
+import { roadmapChartPoints } from "@/lib/nutrition-roadmap/chart-points";
+import { toLocalISO } from "@/lib/today";
 import {
   BLOCK_LABEL,
   GOAL_KIND_LABEL,
@@ -26,7 +26,7 @@ import {
   type Block,
   type ProgressStatus,
 } from "@/lib/nutrition-roadmap/types";
-import { toYou, type RoadmapView } from "@/lib/nutrition-roadmap/view";
+import { latestRoadmapWeighIn, roadmapWeightTarget, toYou, type RoadmapView } from "@/lib/nutrition-roadmap/view";
 
 const STATUS_PDF_TONE: Record<ProgressStatus, Tone> = {
   on_track: "good",
@@ -54,12 +54,6 @@ const TRIGGER_WORD: Record<string, string> = {
   checkin: "After a check-in",
 };
 
-function addDays(iso: string, n: number): string {
-  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
-  const t = new Date(y, m - 1, d + n);
-  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
-}
-
 export function buildRoadmapPdf(
   view: RoadmapView,
   opts: {
@@ -76,6 +70,9 @@ export function buildRoadmapPdf(
   const read = view.read;
   const plan = read?.plan ?? null;
   const g = plan?.goal ?? null;
+  const today = toLocalISO(opts.generatedAt ?? new Date());
+  const latest = latestRoadmapWeighIn(view.series, today);
+  const target = read ? roadmapWeightTarget(read) : null;
   const person = opts.personName ?? view.firstName ?? null;
 
   const pdf = new PdfDoc({
@@ -94,9 +91,9 @@ export function buildRoadmapPdf(
     facts: read
       ? [
           ["Status", STATUS_LABEL[read.progress.status]],
-          ["Now", read.progress.currentKg != null ? W(read.progress.currentKg) : null],
-          ["Planned today", read.progress.expectedKg != null ? W(read.progress.expectedKg) : null],
-          [view.selfCoached ? "Next check-in" : "Next review", pdfDate(read.checkin.on)],
+          ["Latest weigh-in", latest ? `${W(latest.kg)} · ${pdfDate(latest.date)}` : null],
+          [target?.label ?? "Goal weight", target ? `${W(target.kg)}${target.date ? ` by ${pdfDate(target.date)}` : ""}` : null],
+          [view.selfCoached ? "Next check-in" : "Next review", pdfDate(view.checkin.dueOn ?? read.checkin.on)],
         ]
       : [],
   });
@@ -189,95 +186,18 @@ export function buildRoadmapPdf(
   }
 
   // ── the chart: what the roadmap screen draws ──
-  const first = view.series.length ? view.series[0].date : plan.madeOn;
-  const from = [first, addDays(plan.madeOn, -42)].sort().pop()!;
-  const u = (kg: number) => round(fromKg(kg, unit), 1);
-  const raw = view.series
-    .filter((p) => p.date >= from)
-    .map((p) => ({ date: p.date, value: u(p.kg) }));
-  const avg = withSevenDayAverage(
-    view.series.map((p) => ({ date: p.date, value: u(p.kg) })),
-  ).filter((p) => p.date >= from);
-  const path = plan.path.filter((p) => p.date >= from);
-  const pr = read.progress.projected;
-  const lastWeigh = view.series[view.series.length - 1];
-  const end = path.length ? path[path.length - 1].date : addDays(plan.madeOn, 28);
-  pdf.heading("Bodyweight against the plan", { level: 2, keepWith: 190 });
-  chartRow(pdf, 190, [
-    (doc, box) =>
-      drawLineChart(doc, box, {
-        unit,
-        series: [
-          {
-            label: "Weigh-ins",
-            points: raw.map((p) => ({ t: dayTime(p.date), v: p.value })),
-            color: [178, 181, 189],
-            dotsOnly: true,
-            legendValue: null,
-          },
-          {
-            label: "7-day average",
-            points: avg.map((p) => ({ t: dayTime(p.date), v: p.avg })),
-            color: PDF_COLOR.ink,
-            width: 1.6,
-          },
-          {
-            label: "Planned",
-            points: path.map((p) => ({ t: dayTime(p.date), v: u(p.kg) })),
-            color: PDF_COLOR.muted,
-            width: 1,
-            dash: [2, 2],
-            legendValue: null,
-          },
-          ...(pr && lastWeigh && read.progress.currentKg != null
-            ? [
-                {
-                  label: "Projected",
-                  points: [
-                    { t: dayTime(lastWeigh.date), v: u(read.progress.currentKg) },
-                    { t: dayTime(pr.date), v: u(pr.kg) },
-                  ],
-                  color: PDF_COLOR.body,
-                  width: 1.2,
-                  dash: [4, 3],
-                },
-              ]
-            : []),
-          ...(g?.kg != null
-            ? [
-                {
-                  label: "Target",
-                  points: [
-                    { t: dayTime(from), v: u(g.kg) },
-                    { t: dayTime(end), v: u(g.kg) },
-                  ],
-                  color: PDF_COLOR.brand,
-                  width: 0.9,
-                  dash: [1, 2],
-                },
-              ]
-            : []),
-        ],
-        band:
-          path.length > 1
-            ? {
-                points: path.map((p) => ({ t: dayTime(p.date), lo: u(p.lowKg), hi: u(p.highKg) })),
-                color: PDF_COLOR.muted,
-                opacity: 0.14,
-                label: "Planned range",
-              }
-            : null,
-        markers: plan.blocks
-          .slice(1)
-          .filter((b) => b.start >= from)
-          .map((b) => ({ t: dayTime(b.start), label: "" })),
-      }),
-  ]);
-  if (!view.series.length)
-    pdf.paragraph("No weigh-ins yet: the line fills in as weigh-ins are logged.", {
-      size: 8.5,
-      color: PDF_COLOR.muted,
-    });
+  const points = roadmapChartPoints(plan, view.series, unit, today);
+  const averages = points.flatMap((p) => p.value != null && p.avg != null ? [{ t: dayTime(p.date), v: p.avg }] : []);
+  const band = points.flatMap((p) => p.band ? [{ t: dayTime(p.date), lo: p.band[0], hi: p.band[1] }] : []);
+  pdf.heading("Bodyweight progress", { level: 2, keepWith: 190 });
+  if (points.length) {
+    chartRow(pdf, 190, [(doc, box) => drawLineChart(doc, box, {
+      unit,
+      series: [{ label: "7-day average", points: averages, color: PDF_COLOR.ink, width: 1.6, dots: true, maxGapDays: 7 }],
+      band: band.length > 1 ? { points: band, color: PDF_COLOR.brand, opacity: 0.16, label: "Planned range" } : null,
+    })]);
+  }
+  if (!averages.length) pdf.paragraph("No weigh-ins in this period.", { size: 8.5, color: PDF_COLOR.muted });
 
   // ── the journey ──
   pdf.heading("The journey", { keepWith: 100 });
@@ -293,7 +213,7 @@ export function buildRoadmapPdf(
       b.title || BLOCK_LABEL[b.kind],
       `${pdfDate(b.start, { year: "never" })} – ${pdfDate(b.end)}`,
       String(b.weeks),
-      `${(b.energy.from === "plan" ? b.energy.kcal : b.energy.engine.kcal).toLocaleString("en-US")} kcal${!b.final && b.status === "upcoming" ? "*" : ""}`,
+      b.status === "current" ? (view.current ? `${view.current.kcal.toLocaleString("en-US")} kcal` : "–") : `${b.energy.kcal.toLocaleString("en-US")} kcal${b.status === "upcoming" ? "*" : ""}`,
       b.weight ? `${W(b.weight.startKg)} to ${W(b.weight.targetKg)}` : "",
     ]),
     sub: new Map(
@@ -322,12 +242,12 @@ export function buildRoadmapPdf(
     ].map((t) => (athlete ? t : t.replace("you're", "they're"))),
   });
 
-  plan.blocks.forEach((b) => blockSection(pdf, b, unit, say));
+  plan.blocks.forEach((b) => blockSection(pdf, b, unit, say, view.current, athlete));
 
   // ── check-ins, feasibility, missing, history ──
   pdf.heading(view.selfCoached ? "Next check-in" : "Next review", { level: 2, keepWith: 30 });
   pdf.paragraph(
-    `${pdfDate(read.checkin.on, { weekday: true })} · ${pdfText(read.checkin.reason)}`,
+    `${pdfDate(view.checkin.dueOn ?? read.checkin.on, { weekday: true })} · ${say(view.checkin.reason ?? read.checkin.reason)}`,
     { size: 9.5 },
   );
 
@@ -409,9 +329,12 @@ function blockSection(
   b: Block,
   unit: "kg" | "lb",
   say: (t: string | null | undefined) => string,
+  current: RoadmapView["current"],
+  athlete: boolean,
 ) {
   const W = (kg: number) => fmtWeight(kg, unit);
-  const e = b.energy.from === "plan" ? b.energy : b.energy.engine;
+  const isCurrent = b.status === "current";
+  const e = isCurrent ? current : b.energy;
   pdf.heading(b.title || BLOCK_LABEL[b.kind], {
     level: 2,
     keepWith: 90,
@@ -429,18 +352,18 @@ function blockSection(
   pdf.paragraph(say(b.objective), { size: 9.5 });
   const detail: Array<[string, string | null]> = [
     [
-      b.final ? "Targets now" : "Expected targets",
-      `${e.kcal.toLocaleString("en-US")} kcal · protein ${e.proteinG} g · carbs ${e.carbsG} g · fat ${e.fatG} g`,
+      isCurrent ? "Assigned daily average" : b.status === "done" ? "Planned daily average" : "Estimated daily average",
+      e ? `${e.kcal.toLocaleString("en-US")} kcal · protein ${e.proteinG} g · carbs ${e.carbsG} g · fat ${e.fatG} g` : "Unavailable",
     ],
     [
       "Training and rest days",
-      b.energy.training && b.energy.rest
+      !isCurrent && b.energy.training && b.energy.rest
         ? `Training days ${b.energy.training.kcal.toLocaleString("en-US")} kcal · rest days ${b.energy.rest.kcal.toLocaleString("en-US")} kcal`
         : null,
     ],
     [
       "The roadmap calls for",
-      b.energy.from === "plan" && Math.abs(b.energy.engine.kcal - b.energy.kcal) >= 150
+      !athlete && b.energy.from === "plan" && Math.abs(b.energy.engine.kcal - b.energy.kcal) >= 150
         ? `About ${b.energy.engine.kcal.toLocaleString("en-US")} kcal in this block`
         : null,
     ],
@@ -453,11 +376,11 @@ function blockSection(
     ["Why this block", say(b.why)],
   ];
   pdf.details(detail, { labelWidth: 130, gapAfter: 6 });
-  if (b.energy.notes.length)
+  if (!(athlete && isCurrent) && b.energy.notes.length)
     pdf.bullets(b.energy.notes.map(say), { size: 8.75, color: PDF_COLOR.muted });
   if (b.priorities.length) {
     pdf.heading("Priorities", { level: 3, keepWith: 20 });
-    pdf.bullets(b.priorities.map(say), { size: 9.25 });
+    pdf.bullets(b.priorities.filter((p) => !(isCurrent && athlete && /^Protein \d/.test(p))).map(say), { size: 9.25 });
   }
   if (b.checkpoints.length) {
     pdf.heading("Checkpoints", { level: 3, keepWith: 40 });

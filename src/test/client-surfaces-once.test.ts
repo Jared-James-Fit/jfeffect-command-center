@@ -45,14 +45,15 @@ describe("client Nutrition: every tool once", () => {
   const page = read("src/routes/_authenticated/portal/nutrition-targets.tsx");
   it("one Meal Plan PDF, one Log Food, the Cookbook a tool tile", () => {
     expect(page.match(/onClick=\{handleDownload\}/g)?.length).toBe(1);
-    expect(page.match(/<LogFoodToolButton/g)?.length).toBe(1);
+    expect(page.match(/<FoodLogEntry/g)?.length).toBe(1);
     expect(read("src/components/nutrition/TodaysIntakeCard.tsx")).not.toContain("Log Food\n        </Button>");
     expect(page).toContain('<CookbookToolTile viewer="client" />');
     expect(page).not.toContain("<CookbookEntryCard");
   });
   it("says less: no page subtitle, targets name only the day and phase, tiles are icon + name", () => {
     expect(page).toContain('<PageHeader title="Nutrition" />');
-    expect(page).toContain('{phase ? ` · ${phase}` : ""}');
+    expect(page).toContain('{selection.isManual ? "Selected day targets" : "Daily targets"}');
+    expect(page).toContain("{phase &&");
     expect(page).not.toContain("plan.structure].filter(Boolean)");
     const tile = read("src/components/nutrition/tool-tile.tsx");
     expect(tile).not.toMatch(/export type TileProps = \{[^}]*hint/);

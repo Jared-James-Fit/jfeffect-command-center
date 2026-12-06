@@ -17,7 +17,7 @@ describe("Cardio is its own tab", () => {
     expect(LEGACY_WORKSPACE_TABS.cardio).toBeUndefined();
   });
 
-  it("the Nutrition tab no longer carries cardio; plan quality leads it and Cleo docks beside the plan", () => {
+  it("the Nutrition tab has its own quality review and Cleo dock", () => {
     const page = read("src/route-pages/_authenticated/admin/clients.$id.tsx");
     const nutrition = page.slice(page.indexOf('<TabsContent value="nutrition"'), page.indexOf('<TabsContent value="cardio"'));
     expect(nutrition).not.toMatch(/CardioTargetsPanel/);
@@ -47,7 +47,8 @@ describe("no Lovable credits", () => {
     expect(DEFAULT_ROUTES.cardio_plan.models.every((m) => m.startsWith("openai:"))).toBe(true);
     const r = resolveRoute("cardio_plan", { cardio_plan: ["gateway:google/gemini-2.5-flash"] }, { openaiOnly: true });
     expect(r.models.every((m) => m.startsWith("openai:"))).toBe(true);
-    expect(read("src/lib/cardio/cleo.server.ts")).toMatch(/openaiOnly: true/);
+    expect(read("src/lib/cardio/cleo.server.ts")).toMatch(/askRoute\("cardio_plan"[^\n]+scope: \{ clientId: x\.clientId \}/);
+    expect(read("src/lib/ai/route-call.server.ts")).toContain("openaiOnly: opts.scope !== null || opts.openaiOnly");
     expect(read("src/lib/nutrition-ai-plans.server.ts")).toMatch(/resolveRoute\(task, override, \{ openaiOnly: true \}\)/);
   });
 });

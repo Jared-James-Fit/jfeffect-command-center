@@ -1,17 +1,16 @@
 /**
- * The Cardio tab's overview (Nov 23 2026), most important first: six numbers
- * (planned and done a week, completion, sessions, effort, volume change), the
+ * The Cardio tab leads with the weekly prescription, recent volume and adherence, the
  * plan in force and its week, the recovery and performance read with its one
- * recommendation (plan quality is the strip above it), the charts (planned vs done by week with every
+ * recommendation, the design review, the charts (planned vs done by week with every
  * published change marked, by weekday, bodyweight beside it as its own chart),
  * then the history folded: logged sessions and every published plan with how
  * it went. Measured, reported and estimated values are labelled as such; a
  * chart with nothing to show isn't drawn.
  */
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { PlanEventTimeline } from "@/components/clients/plan-event-timeline";
 import { plansOnDate } from "@/lib/plan-event-timeline";
-import { Activity, CircleAlert, History as HistoryIcon, ListChecks, Pencil } from "lucide-react";
+import { Activity, CircleAlert, History as HistoryIcon, ListChecks } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
 import { Accordion } from "@/components/ui/accordion";
@@ -30,10 +29,10 @@ const fmtDay = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString(
 
 function Kpi({ label, value, sub }: { label: string; value: string; sub: string }) {
   return (
-    <div className="min-w-0 rounded-xl border border-border bg-card px-3 py-2.5">
-      <p className="truncate text-[12px] text-muted-foreground">{label}</p>
-      <p className="mt-0.5 text-xl font-semibold tabular-nums">{value}</p>
-      <p className="truncate text-[11px] text-muted-foreground">{sub}</p>
+    <div className="min-w-0 rounded-xl border border-border bg-card p-2.5 sm:p-3">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className="mt-0.5 text-lg font-semibold tabular-nums sm:text-xl">{value}</p>
+      <p className="text-[11px] text-muted-foreground">{sub}</p>
     </div>
   );
 }
@@ -66,14 +65,14 @@ function Recommendation({ r, primary, onAsk }: { r: CardioRecommendation; primar
 
 export function CardioOverview({
   view,
-  onEdit,
+  intelligence,
   onAsk,
   onRestore,
   restoring,
   legacy,
 }: {
   view: CardioWorkspaceView;
-  onEdit: () => void;
+  intelligence: ReactNode;
   onAsk: (ask: string) => void;
   onRestore: (versionId: string) => void;
   restoring: string | null;
@@ -97,48 +96,10 @@ export function CardioOverview({
 
   return (
     <div className="space-y-4" data-cardio-overview>
-      <PlanEventTimeline clientId={view.clientId} renderMilestone={(m) => {
-        const matches = plansOnDate(view.outcomes.filter((o) => versions.some((v) => v.id === o.id)), m.date, (o) => ({ start: o.from, end: o.to }));
-        return matches.length ? <div className="space-y-2">{matches.map((o) => <div key={o.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border p-2"><span>Version {o.versionNo} · {o.weeklyMinutes ?? "—"} min/week</span><Button type="button" size="sm" variant="outline" onClick={() => setSelectedVersion(o.id)}>Compare version</Button></div>)}</div> : <p className="text-muted-foreground">No published cardio version covers this date.</p>;
-      }} />
-      {versions.length > 1 && <details className="rounded-xl border border-border px-3 py-2 text-xs" open={selectedVersion ? true : undefined}>
-        <summary className="cursor-pointer font-medium">Compare cardio plan{previous ? " · v" + previous.version_no : ""}</summary>
-        <div className="space-y-3 pt-3">
-          <label className="block text-muted-foreground">Reference version
-            <select value={previous?.id ?? ""} onChange={(e) => setSelectedVersion(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 text-foreground">
-              {!previous && <option disabled value="">Pick a version</option>}
-              {versions.map((v) => <option key={v.id} value={v.id}>v{v.version_no} · {v.effective_date}</option>)}
-            </select>
-          </label>
-          {previous && <>
-            <div className="grid grid-cols-3 gap-2 tabular-nums">
-              <span/><span className="text-right text-muted-foreground">Reference</span><span className="text-right text-muted-foreground">Current</span>
-              <span>Min/week</span><span className="text-right">{previous.weekly_minutes ?? "—"}</span><span className="text-right font-medium">{kpi.prescribedMinutes}</span>
-              <span>Sessions/week</span><span className="text-right">{previous.weekly_sessions ?? "—"}</span><span className="text-right font-medium">{kpi.prescribedSessions}</span>
-            </div>
-            <details className="rounded-md border border-border p-2">
-              <summary className="cursor-pointer font-medium">Compare sessions</summary>
-              <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                {[{ label: "Reference", sessions: cleanPlan(previous.sessions).sessions }, { label: "Current", sessions: view.live.sessions }].map((side) => (
-                  <div key={side.label} className="min-w-0 space-y-1 rounded-md border border-border p-2">
-                    <p className="font-medium">{side.label}</p>
-                    {side.sessions.length ? side.sessions.map((s) => <p key={s.key} className="break-words text-muted-foreground">{sessionLine(s, view.speedUnit)} · {s.weekdays.length ? s.weekdays.map((d) => d.slice(0, 3)).join(", ") : s.days.replaceAll("_", " ")}{s.enabled ? "" : " · paused"}</p>) : <p className="text-muted-foreground">No recorded sessions.</p>}
-                  </div>
-                ))}
-              </div>
-            </details>
-            <div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" disabled={restoring === previous.id} onClick={() => onRestore(previous.id)}>Restore to draft</Button><Button type="button" size="sm" variant="outline" onClick={() => onAsk("Compare the current cardio with version " + previous.version_no + " effective " + previous.effective_date + " (version ID " + previous.id + "). Use stored records and do not assume missing details.")}>Ask Cleo</Button></div>
-          </>}
-        </div>
-      </details>}
-      {/* the six numbers */}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6" data-cardio-kpis>
-        <Kpi label="Planned a week" value={`${kpi.prescribedMinutes} min`} sub={`${kpi.prescribedSessions} session${kpi.prescribedSessions === 1 ? "" : "s"}`} />
-        <Kpi label="Done a week" value={dash(kpi.completedMinutes, (n) => `${n} min`)} sub="last 4 full weeks" />
-        <Kpi label="Completion" value={dash(kpi.completionPct, (n) => `${n}%`)} sub="of planned sessions" />
-        <Kpi label="Sessions a week" value={dash(kpi.completedSessions, (n) => `${n}`)} sub={`of ${kpi.prescribedSessions} planned`} />
-        <Kpi label="Average effort" value={dash(kpi.avgRpe, (n) => `RPE ${n}`)} sub={kpi.targetRpe != null ? `target RPE ${kpi.targetRpe} · logged` : "logged by them"} />
-        <Kpi label="Volume change" value={dash(kpi.volumeChangePct, (n) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n)}%`)} sub="vs the 4 weeks before" />
+      <div className="grid grid-cols-3 gap-2" data-cardio-kpis>
+        <Kpi label="Weekly plan" value={`${kpi.prescribedMinutes} min`} sub={`${kpi.prescribedSessions} planned session${kpi.prescribedSessions === 1 ? "" : "s"}`} />
+        <Kpi label="Logged / week" value={dash(kpi.completedMinutes, (n) => `${n} min`)} sub={kpi.completedSessions == null ? "Last 4 full weeks" : `${kpi.completedSessions} session${kpi.completedSessions === 1 ? "" : "s"}/wk · 4-week avg`} />
+        <Kpi label="Completion" value={dash(kpi.completionPct, (n) => `${n}%`)} sub="Of prescribed sessions · last 4 full weeks" />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
@@ -148,11 +109,6 @@ export function CardioOverview({
             icon={Activity}
             title="Current prescription"
             chip={view.pending ? <StatusChip tone="attention">Changes {fmtDay(view.pending.effective)}</StatusChip> : view.draft ? <StatusChip>Draft in progress</StatusChip> : null}
-            actions={
-              <Button variant="outline" className="h-10 gap-1.5" onClick={onEdit} data-cardio-edit>
-                <Pencil className="h-4 w-4" /> {view.draft ? "Continue draft" : "Edit plan"}
-              </Button>
-            }
           />
           {view.live.sessions.length ? (
             <ul className="space-y-2.5">
@@ -169,7 +125,7 @@ export function CardioOverview({
               ))}
             </ul>
           ) : (
-            <p className="text-[14px] text-muted-foreground">No cardio set. That's fine unless their goal calls for it.</p>
+            <p className="text-[14px] text-muted-foreground">No cardio prescribed.</p>
           )}
           <CardioWeek plan={view.live} ctx={view.ctx} />
           {view.pending && (
@@ -183,6 +139,11 @@ export function CardioOverview({
         {/* recovery and performance */}
         <section className="space-y-3 rounded-2xl border border-border bg-card p-4" data-cardio-read>
           <CardHeader icon={ListChecks} title="Recovery & performance" />
+          {view.wmHeadline && <p className="text-[13px] text-muted-foreground">{view.wmHeadline}</p>}
+          <div className="grid grid-cols-2 gap-2">
+            <Kpi label="Average effort" value={dash(kpi.avgRpe, (n) => `RPE ${n}`)} sub={kpi.targetRpe != null ? `Target RPE ${kpi.targetRpe} · 4-week avg` : "Last 4 full weeks"} />
+            <Kpi label="Volume change" value={dash(kpi.volumeChangePct, (n) => `${n > 0 ? "+" : ""}${n}%`)} sub="Last 4 full weeks vs prior 4" />
+          </div>
           <Recommendation r={view.read.primary} primary onAsk={onAsk} />
           {view.read.others.map((r) => (
             <Recommendation key={r.kind} r={r} onAsk={onAsk} />
@@ -204,6 +165,8 @@ export function CardioOverview({
           </details>
         </section>
       </div>
+
+      {intelligence}
 
       {/* charts */}
       {(hasWeeks || bw.length >= 2) && (
@@ -284,6 +247,41 @@ export function CardioOverview({
           {chart === "bodyweight" && <p className="mt-1 text-[11px] text-muted-foreground">Weekly average of their weigh-ins (measured). Dashed lines: a cardio plan published.</p>}
         </section>
       )}
+
+      <PlanEventTimeline clientId={view.clientId} renderMilestone={(m) => {
+        const matches = plansOnDate(view.outcomes.filter((o) => versions.some((v) => v.id === o.id)), m.date, (o) => ({ start: o.from, end: o.to }));
+        return matches.length ? <div className="space-y-2">{matches.map((o) => <div key={o.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border p-2"><span>Version {o.versionNo} · {o.weeklyMinutes ?? "—"} min/week</span><Button type="button" size="sm" variant="outline" onClick={() => setSelectedVersion(o.id)}>Compare version</Button></div>)}</div> : <p className="text-muted-foreground">No published cardio version covers this date.</p>;
+      }} />
+      {versions.length > 1 && <details className="rounded-xl border border-border px-3 py-2 text-xs" open={selectedVersion ? true : undefined}>
+        <summary className="cursor-pointer font-medium">Compare cardio plan{previous ? " · v" + previous.version_no : ""}</summary>
+        <div className="space-y-3 pt-3">
+          <label className="block text-muted-foreground">Reference version
+            <select value={previous?.id ?? ""} onChange={(e) => setSelectedVersion(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2 text-foreground">
+              {!previous && <option disabled value="">Pick a version</option>}
+              {versions.map((v) => <option key={v.id} value={v.id}>v{v.version_no} · {v.effective_date}</option>)}
+            </select>
+          </label>
+          {previous && <>
+            <div className="grid grid-cols-3 gap-2 tabular-nums">
+              <span/><span className="text-right text-muted-foreground">Reference</span><span className="text-right text-muted-foreground">Current</span>
+              <span>Min/week</span><span className="text-right">{previous.weekly_minutes ?? "—"}</span><span className="text-right font-medium">{kpi.prescribedMinutes}</span>
+              <span>Sessions/week</span><span className="text-right">{previous.weekly_sessions ?? "—"}</span><span className="text-right font-medium">{kpi.prescribedSessions}</span>
+            </div>
+            <details className="rounded-md border border-border p-2">
+              <summary className="cursor-pointer font-medium">Compare sessions</summary>
+              <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                {[{ label: "Reference", sessions: cleanPlan(previous.sessions).sessions }, { label: "Current", sessions: view.live.sessions }].map((side) => (
+                  <div key={side.label} className="min-w-0 space-y-1 rounded-md border border-border p-2">
+                    <p className="font-medium">{side.label}</p>
+                    {side.sessions.length ? side.sessions.map((s) => <p key={s.key} className="break-words text-muted-foreground">{sessionLine(s, view.speedUnit)} · {s.weekdays.length ? s.weekdays.map((d) => d.slice(0, 3)).join(", ") : s.days.replaceAll("_", " ")}{s.enabled ? "" : " · paused"}</p>) : <p className="text-muted-foreground">No recorded sessions.</p>}
+                  </div>
+                ))}
+              </div>
+            </details>
+            <div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" disabled={restoring === previous.id} onClick={() => onRestore(previous.id)}>Restore to draft</Button><Button type="button" size="sm" variant="outline" onClick={() => onAsk("Compare the current cardio with version " + previous.version_no + " effective " + previous.effective_date + " (version ID " + previous.id + "). Use stored records and do not assume missing details.")}>Ask Cleo</Button></div>
+          </>}
+        </div>
+      </details>}
 
       {/* history, folded */}
       <Accordion type="multiple" className="rounded-2xl border border-border bg-card" data-cardio-history>

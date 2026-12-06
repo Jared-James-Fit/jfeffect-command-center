@@ -11,7 +11,7 @@ const cardio = read("src/components/cardio-targets-panel.tsx");
 
 describe("the coach's Nutrition tab reads as one calm screen", () => {
   it("three cards with plain sentence-case titles, never shouting caps", () => {
-    expect(update).toContain('title="Nutrition update"');
+    expect(update).toContain('title="Nutrition check-in"');
     expect(plan).toContain('title="Current plan"');
     expect(cardio).toContain('title="Cardio"');
     for (const src of [update, plan, cardio]) {
@@ -86,7 +86,7 @@ describe("the plan editor (new plan, Review & edit first, Edit) is one calm shee
   const autoLabel = read("src/components/nutrition/AutoLabelWorkoutMeals.tsx");
 
   it("Save is its only red button, and nothing on it shouts in caps", () => {
-    expect(editor).toMatch(/<Button className="h-11 flex-1 sm:flex-none" onClick=\{save\}/);
+    expect(editor).toMatch(/<Button className="h-11 flex-1 sm:flex-none" onClick=\{\(\) => void save\(\)\}/);
     for (const src of [editor, paste, rules, tagger, autoLabel]) {
       expect(src).not.toMatch(/uppercase|font-bold|font-black/);
       expect(src).not.toContain("bg-primary");

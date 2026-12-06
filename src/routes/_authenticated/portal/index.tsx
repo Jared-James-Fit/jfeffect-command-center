@@ -273,6 +273,7 @@ function PortalHome() {
                 <BodyweightSummaryCard
                   clientId={client.id}
                   userId={portalUserId}
+                  serviceTier={coaching ? "coaching" : isSelfServe && !tierLoading ? "self_serve" : undefined}
                   defaultUnit={((client as any)?.preferred_weight_unit as WeightUnit) ?? "lb"}
                 />
               </SectionErrorBoundary>

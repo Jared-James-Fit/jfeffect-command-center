@@ -43,14 +43,16 @@ describe("water split across the meals", () => {
     expect(formatDayWater(3000, "ml")).toBe("3 L");
   });
 
-  it("the client's Nutrition page leads with the meal plan, then groceries, then targets; rules and disclaimer are taps", () => {
+  it("the client sees daily targets and logging first, with meal details and groceries together", () => {
     const page = readFileSync("src/routes/_authenticated/portal/nutrition-targets.tsx", "utf8");
     const meal = page.indexOf("<MealPlanReader");
     const grocery = page.indexOf("<GroceryListEntryCard");
     const targets = page.indexOf("<MacroTargetsChart");
     expect(meal).toBeGreaterThan(0);
     expect(meal).toBeLessThan(grocery);
-    expect(grocery).toBeLessThan(targets);
+    expect(targets).toBeLessThan(page.indexOf("<FoodLogEntry"));
+    expect(page.indexOf("<FoodLogEntry")).toBeLessThan(page.indexOf("<NutritionRoadmapCard"));
+    expect(page.indexOf("<NutritionRoadmapCard")).toBeLessThan(meal);
     expect(page).toContain("water={plan.water ?? null}");
     expect(page).toContain("How to weigh your food");
     expect(page).toContain("<NutritionInfoSheet");
