@@ -16,6 +16,8 @@ import {
 } from "@/components/workout-day/workout-add-exercise";
 import { useExerciseSearch, resultsNote } from "@/hooks/use-exercise-search";
 import { DescribedMatches } from "@/components/exercise-search/described-matches";
+import { HighlightedExerciseName } from "@/components/exercise-search-highlight";
+import { typedExerciseTerms } from "@/lib/exercise-search";
 import { MAX_EXERCISES, sameMuscleGroup, topMuscleGroups } from "@/lib/athlete-program-draft";
 import { cn } from "@/lib/utils";
 
@@ -61,13 +63,14 @@ export function ExercisePickerSheet({
     [library, group],
   );
   const { local, described, describeState } = useExerciseSearch(pool, search, { limit: 60 });
-  const results = useMemo<ExerciseLite[]>(() => {
+  const results = useMemo(() => {
     if (local) {
       const shown = new Set(described.map((d) => d.exercise.id));
-      return local.results.map((r) => r.exercise).filter((e) => !shown.has(e.id));
+      return local.results.filter((r) => !shown.has(r.exercise.id));
     }
-    return pool.slice(0, BROWSE_LIMIT);
+    return pool.slice(0, BROWSE_LIMIT).map((exercise) => ({ exercise, highlights: [] }));
   }, [local, described, pool]);
+  const typedTerms = typedExerciseTerms(local?.parsed);
 
   const reset = () => {
     setSearch("");
@@ -102,9 +105,10 @@ export function ExercisePickerSheet({
   const note = resultsNote(local, described.length);
 
   // One row for a search result and an AI suggestion alike (the hint says how sure it is).
-  const row = (ex: ExerciseLite, hint?: string) => {
+  const row = (ex: ExerciseLite, titleTerms: readonly string[], hint?: string) => {
     const order = picked.findIndex((p) => p.id === ex.id);
     const on = order >= 0;
+    const metadata = [ex.muscle_group, ex.equipment].filter(Boolean).join(" · ");
     return (
       <button
         type="button"
@@ -116,9 +120,12 @@ export function ExercisePickerSheet({
         )}
       >
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[15px] font-medium">{ex.name}</div>
+          <div className={cn("text-[15px] font-medium", titleTerms.length ? "line-clamp-2" : "truncate")}>
+            <HighlightedExerciseName text={ex.name} terms={titleTerms} />
+          </div>
           <div className="truncate text-[12px] text-muted-foreground">
-            {[hint, ex.muscle_group, ex.equipment].filter(Boolean).join(" · ") || "Exercise"}
+            {hint && (metadata ? `${hint} · ` : hint)}
+            {metadata ? <HighlightedExerciseName text={metadata} terms={typedTerms} /> : !hint && "Exercise"}
           </div>
         </div>
         {mode === "multi" ? (
@@ -235,15 +242,15 @@ export function ExercisePickerSheet({
                 <DescribedMatches
                   state={describeState}
                   matches={described}
-                  renderRow={(m, hint) => row(m.exercise, hint)}
+                  renderRow={(m, hint) => row(m.exercise, typedTerms, hint)}
                   className="pb-1.5"
                 />
               </li>
               {note && results.length > 0 ? (
                 <li className="px-1 text-[12px] text-muted-foreground">{note}</li>
               ) : null}
-              {results.map((ex) => (
-                <li key={ex.id}>{row(ex)}</li>
+              {results.map(({ exercise, highlights }) => (
+                <li key={exercise.id}>{row(exercise, highlights)}</li>
               ))}
             </ul>
           )}

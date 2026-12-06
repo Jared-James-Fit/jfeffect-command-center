@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import type { SearchableExercise } from "@/lib/exercise-search";
 import type { DescribedMatch } from "@/lib/exercise-identify";
 import type { DescribeState } from "@/hooks/use-exercise-search";
+import { HighlightedExerciseName } from "@/components/exercise-search-highlight";
 import { cn } from "@/lib/utils";
 
 /**
@@ -18,6 +19,7 @@ export function DescribedMatches<T extends SearchableExercise>({
   matches,
   onPick,
   renderRow,
+  terms = [],
   disabled,
   className,
   compact,
@@ -25,6 +27,7 @@ export function DescribedMatches<T extends SearchableExercise>({
   state: DescribeState;
   matches: readonly DescribedMatch<T>[];
   onPick?: (exercise: T) => void;
+  terms?: readonly string[];
   renderRow?: (m: DescribedMatch<T>, hint: string) => ReactNode;
   disabled?: boolean;
   className?: string;
@@ -77,7 +80,7 @@ export function DescribedMatches<T extends SearchableExercise>({
         matches.map((m) => {
           const hint = m.confidence === "likely" ? "Likely match" : "Possible match";
           if (renderRow) return <div key={m.exercise.id}>{renderRow(m, hint)}</div>;
-          const line = [hint, m.exercise.muscle_group, m.exercise.equipment]
+          const metadata = [m.exercise.muscle_group, m.exercise.equipment]
             .filter(Boolean)
             .join(" · ");
           return (
@@ -93,12 +96,12 @@ export function DescribedMatches<T extends SearchableExercise>({
               )}
             >
               <span className={cn("font-medium", compact ? "text-[12px]" : "text-[15px]")}>
-                {m.exercise.name}
+                <HighlightedExerciseName text={m.exercise.name} terms={terms} />
               </span>
               <span
                 className={cn("text-muted-foreground", compact ? "text-[10px]" : "text-[12px]")}
               >
-                {line}
+                {hint}{metadata && <> · <HighlightedExerciseName text={metadata} terms={terms} /></>}
               </span>
             </button>
           );

@@ -60,6 +60,21 @@ describe("names in any order", () => {
     expect(top(q)).toBe(expected);
   });
 
+  it.each([
+    [["side cable raise", "raise cable side", "cable raise side"], "Cable Lateral Raises"],
+    [["hex deadlift bar", "bar deadlift hex"], "Trap Bar Deadlift"],
+    [["down cable pull lat", "pull cable lat down"], "Cable Pulldown"],
+    [["se cable row", "row se cable", "row cable se "], "Cable Seated Row"],
+    [["dumbbell squat split elevated foot rear", "foot elevated rear dumbbell split squat"], "Dumbbell Bulgarian Split Squat"],
+    [["pull face over bent dumbbell", "over dumbbell pull face"], "Dumbbell Bent Over Face Pull"],
+  ] as [string[], string][])("keeps %j on the intended lift", (queries, expected) => {
+    for (const query of queries) {
+      const first = searchExercises(lib, query, { limit: 1 }).results[0];
+      expect(first?.exercise.name).toBe(expected);
+      expect(first?.complete).toBe(true);
+    }
+  });
+
   it("a combination move never outranks the plain exercise asked for", () => {
     const list = names("lateral raise cable", 50);
     expect(list.indexOf("Cable Lateral Raises")).toBeLessThan(

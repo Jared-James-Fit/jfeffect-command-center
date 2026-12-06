@@ -731,6 +731,8 @@ const FILLER = new Set([
 const DESCRIPTION_CUES = new Set([
   "you",
   "your",
+  "yourself",
+  "my",
   "that",
   "where",
   "which",
@@ -864,8 +866,10 @@ const DESCRIPTION_RULES: Array<{ match: RegExp; when?: RegExp; unless?: RegExp; 
 /** A query long and wordy enough to be a description, not a name. */
 export function isDescriptiveQuery(raw: string): boolean {
   const words = normalizeText(raw).split(" ").filter(Boolean);
-  if (words.length >= 6) return true;
-  return words.length >= 4 && words.some((w) => DESCRIPTION_CUES.has(w));
+  if (words.length < 4) return false;
+  // Long names retain all their qualifiers ("rear foot elevated split squat dumbbell").
+  return words.some((w) => DESCRIPTION_CUES.has(w)) ||
+    (words.length >= 6 && words.some((w) => ["a", "the", "onto", "bring", "holding"].includes(w)));
 }
 
 /* ------------------------------------------------------------------ */
@@ -901,7 +905,6 @@ type InternalTerm = QueryTerm & {
   canon: string;
   raw: string;
   parsedNeedles: Needle[];
-  last: boolean;
   /** A description's posture or generic word: never required, whatever the pool's names say. */
   optional?: boolean;
   /** Names with any of these words are another movement ("row" never means an upright row). */
@@ -918,7 +921,15 @@ export type ParsedQuery = {
 
 type Phrase = { tokens: string[]; needles: Needle[]; attrs: Attr[] };
 
-let phraseTable: Phrase[] | null = null;
+type WordGroup = { tokens: string[]; compound?: string };
+
+const compoundGroups = Object.entries(COMPOUNDS).flatMap(([left, endings]) =>
+  Object.entries(endings)
+    .filter(([, compound]) => compound)
+    .map(([right, compound]) => ({ tokens: [left, right], compound })),
+);
+
+let namePhrases: WordGroup[] = [];
 let phraseFirst: Map<string, Phrase[]> | null = null;
 
 function buildPhrases(): void {
@@ -954,9 +965,11 @@ function buildPhrases(): void {
     const p = get(canonWords(name));
     for (const o of others) addNeedle(p, canonWords(o), name, "alternative");
   }
-  phraseTable = Array.from(byKey.values());
+  namePhrases = [...byKey.values()]
+    .filter((p) => p.tokens.length > 1)
+    .sort((a, b) => b.tokens.length - a.tokens.length);
   phraseFirst = new Map();
-  for (const p of phraseTable) {
+  for (const p of byKey.values()) {
     const list = phraseFirst.get(p.tokens[0]) ?? [];
     list.push(p);
     list.sort((a, b) => b.tokens.length - a.tokens.length);
@@ -967,6 +980,41 @@ function buildPhrases(): void {
 function phrasesStartingWith(token: string): Phrase[] {
   if (!phraseFirst) buildPhrases();
   return phraseFirst!.get(token) ?? [];
+}
+
+/**
+ * Recognize known compound words and phrases even across other words. Each
+ * occurrence can belong to one group. Unmatched words stay in the query.
+ * Only keyword queries use this; descriptions keep their sentence order.
+ */
+function groupNameWords(input: CanonWord[], groups: WordGroup[]): CanonWord[] {
+  const remaining = [...input];
+  const output: CanonWord[] = [];
+  while (remaining.length) {
+    const first = remaining[0].word;
+    let grouped = false;
+    for (const group of groups) {
+      if (group.tokens.length > remaining.length || !group.tokens.includes(first)) continue;
+      const indices: number[] = [];
+      for (const token of group.tokens) {
+        const i = remaining.findIndex((w, k) => w.word === token && !indices.includes(k));
+        if (i < 0) break;
+        indices.push(i);
+      }
+      if (indices.length !== group.tokens.length) continue;
+      const parts = indices.map((i) => remaining[i]);
+      if (group.compound) {
+        output.push({ word: group.compound, raw: parts.map((w) => w.raw).join(" ") });
+      } else {
+        output.push(...parts);
+      }
+      for (const i of indices.sort((a, b) => b - a)) remaining.splice(i, 1);
+      grouped = true;
+      break;
+    }
+    if (!grouped) output.push(remaining.shift()!);
+  }
+  return output;
 }
 
 function applyDescriptionRules(text: string): { text: string; added: string[] } {
@@ -998,7 +1046,7 @@ function cleanDescriptionWords(norm: string): string {
   return out.join(" ");
 }
 
-function termsFrom(words: CanonWord[], injected: boolean, lastIsTyping: boolean): InternalTerm[] {
+function termsFrom(words: CanonWord[], injected: boolean): InternalTerm[] {
   const terms: InternalTerm[] = [];
   for (let i = 0; i < words.length; ) {
     const w = words[i];
@@ -1023,7 +1071,6 @@ function termsFrom(words: CanonWord[], injected: boolean, lastIsTyping: boolean)
         attrs: Array.from(new Set([...phrase.attrs, ...eqAttrs])),
         soft: false,
         injected,
-        last: false,
       });
       i += phrase.tokens.length;
       continue;
@@ -1040,11 +1087,9 @@ function termsFrom(words: CanonWord[], injected: boolean, lastIsTyping: boolean)
       attrs,
       soft,
       injected,
-      last: false,
     });
     i += 1;
   }
-  if (lastIsTyping && terms.length) terms[terms.length - 1].last = true;
   // the same word twice counts once
   const seen = new Set<string>();
   return terms.filter((t) => (seen.has(t.canon) ? false : (seen.add(t.canon), true)));
@@ -1079,7 +1124,6 @@ function injectedPhrase(text: string): InternalTerm {
     attrs: [],
     soft: false,
     injected: true,
-    last: false,
   };
 }
 
@@ -1097,17 +1141,20 @@ function parseInternal(raw: string): { parsed: ParsedQuery; terms: InternalTerm[
     added = r.added;
     text = cleanDescriptionWords(r.text);
   }
-  const typing = !/\s$/.test(raw);
   const all = canonWordsWithRaw(text);
   // "exercise", "lift" and "gym" never name an exercise (unless that's all that was typed)
   const words = descriptive ? all : all.filter((w) => !GYM_NOISE.has(w.word) || all.length === 1);
-  const terms = termsFrom(words, false, typing && !descriptive);
+  if (!phraseFirst) buildPhrases();
+  const keywords = descriptive || words.length < 2
+    ? words
+    : groupNameWords(groupNameWords(words, compoundGroups), namePhrases);
+  const terms = termsFrom(keywords, false);
   if (added.length) {
     const have = new Set(terms.map((t) => t.canon));
     for (const add of added) {
       // "a|b": one movement that goes by either name (pull-up or chin-up)
       const [first, ...rest] = add.split("|");
-      const found = termsFrom(canonWordsWithRaw(first), true, false);
+      const found = termsFrom(canonWordsWithRaw(first), true);
       const t = found.length === 1 ? found[0] : injectedPhrase(first);
       if (have.has(t.canon)) continue;
       have.add(t.canon);
@@ -1157,6 +1204,11 @@ function parseInternal(raw: string): { parsed: ParsedQuery; terms: InternalTerm[
 
 export function parseQuery(raw: string): ParsedQuery {
   return parseInternal(raw).parsed;
+}
+
+/** Words the person actually entered, for visible labels outside a scored exercise name. */
+export function typedExerciseTerms(parsed?: ParsedQuery): string[] {
+  return parsed?.terms.filter((term) => !term.injected).flatMap((term) => term.token.split(" ")) ?? [];
 }
 
 /** Public read-only view of the gym shorthand understood (tests, "why it matched"). */
@@ -1216,6 +1268,7 @@ function fuzzyBudget(token: string): number {
 /* ------------------------------------------------------------------ */
 
 type NameVariant = {
+  literalWords: string[];
   /** The text this variant reads (name or alias). */
   label: string;
   isAlias: boolean;
@@ -1252,6 +1305,7 @@ function makeVariant(label: string, isAlias: boolean): NameVariant {
   return {
     label,
     isAlias,
+    literalWords: norm.split(" "),
     norm,
     words,
     raws: cw.map((w) => w.raw),
@@ -1487,6 +1541,7 @@ type TermMatch = {
   alternative?: boolean;
 };
 
+const MIN_PREFIX_LENGTH = 2;
 const NO_MATCH: TermMatch = { kind: "none", weight: 0, idx: [] };
 
 /** Per query term, the pool's name words it's a prefix of / a slip away from (worked out once per search). */
@@ -1532,11 +1587,10 @@ function matchTerm(
   }
   if (best.kind === "exact-word") return best;
   // 2. a half-typed word ("pulld", "lateral ra")
-  const minPrefix = term.last ? 2 : 3;
   if (best.kind === "none" && term.parsedNeedles[0].tokens.length === 1) {
     const t = term.canon;
     const r = term.raw;
-    if (t.length >= minPrefix || r.length >= minPrefix) {
+    if (t.length >= MIN_PREFIX_LENGTH || r.length >= MIN_PREFIX_LENGTH) {
       for (let i = 0; i < v.words.length; i++) {
         const w = v.words[i];
         const raw = v.raws[i];
@@ -1549,8 +1603,8 @@ function matchTerm(
         }
         const typedAsCanon = r.replace(/ /g, "") === t;
         if (
-          (typedAsCanon && t.length >= minPrefix && w.startsWith(t) && w !== t) ||
-          (r.length >= minPrefix &&
+          (typedAsCanon && t.length >= MIN_PREFIX_LENGTH && w.startsWith(t) && w !== t) ||
+          (r.length >= MIN_PREFIX_LENGTH &&
             raw.replace(/ /g, "").startsWith(r.replace(/ /g, "")) &&
             raw !== r)
         ) {
@@ -1628,6 +1682,7 @@ function matchTerm(
 }
 
 type QueryInfo = {
+  literalWords: string[];
   parsed: ParsedQuery;
   terms: InternalTerm[];
   hard: InternalTerm[];
@@ -1663,7 +1718,6 @@ function buildLookups(
     if (term.optional || (term.soft && !vocab.has(term.canon))) soft.add(term);
     const look: TermLookup = { prefix: new Map(), fuzzy: new Map() };
     const tokens = term.parsedNeedles[0].tokens;
-    const minPrefix = term.last ? 2 : 3;
     const t = term.canon;
     const r = term.raw;
     const budget = tokens.length === 1 ? fuzzyBudget(tokens[0]) : 0;
@@ -1672,8 +1726,8 @@ function buildLookups(
         // a half-typed word, as typed ("lats" is the muscle, never the start of "lateral")
         const typedAsCanon = r.replace(/ /g, "") === t;
         if (
-          (typedAsCanon && t.length >= minPrefix && w.startsWith(t) && w !== t) ||
-          (r.length >= minPrefix &&
+          (typedAsCanon && t.length >= MIN_PREFIX_LENGTH && w.startsWith(t) && w !== t) ||
+          (r.length >= MIN_PREFIX_LENGTH &&
             raw.replace(/ /g, "").startsWith(r.replace(/ /g, "")) &&
             raw !== r)
         ) {
@@ -1706,12 +1760,23 @@ function queryInfo(raw: string): QueryInfo {
     parsed,
     terms,
     hard,
+    literalWords: Array.from(new Set(parsed.normalized.split(" ").filter((w) => w && !NOISE.has(w)))),
     canonSeq: literal.join(" "),
     canonSorted: [...literal].sort().join(" "),
     totalWeight: terms.reduce((s, t) => s + (t.soft ? 0.5 : t.injected ? 1.4 : 1) * 100, 0),
     soft,
     mobility: /\b(?:stretch|mobility|yoga|pose|warm|foam|loosen)/.test(parsed.normalized),
   };
+}
+
+/** Preserve a split spelling while marking just what was typed ("pulld" → "pull d"). */
+function matchedPrefix(nameWord: string, typed: string): string {
+  if (nameWord.startsWith(typed)) return typed;
+  if (!nameWord.includes(" ")) return nameWord;
+  const prefix = typed.replace(/ /g, "");
+  if (!nameWord.replace(/ /g, "").startsWith(prefix)) return nameWord;
+  const lastLetter = [...nameWord.matchAll(/[a-z0-9]/g)][prefix.length - 1];
+  return lastLetter ? nameWord.slice(0, lastLetter.index! + 1) : nameWord;
 }
 
 function scoreVariant<T extends SearchableExercise>(
@@ -1755,11 +1820,47 @@ function scoreVariant<T extends SearchableExercise>(
       if (!m.loose) explained.add(i);
       if (m.kind === "exact-word" || m.kind === "synonym" || m.kind === "glued")
         literalExplained.add(i);
-      if (v.raws[i]) highlights.push(v.raws[i]);
+      const nameWord = v.raws[i];
+      if (!v.isAlias && nameWord) {
+        highlights.push(m.kind === "prefix" ? matchedPrefix(nameWord, term.raw) : nameWord);
+      }
     }
     if (m.idx.length) firstPos.push(Math.min(...m.idx));
     // why it matched, for what was asked (never a description's refining words)
     if (!reason && m.reason && !isSoft) reason = m.reason;
+  }
+  // Known phrases can overlap: in “bent over face pull”, “pull” and “over”
+  // belong to separate movements. Literal title words settle the ambiguity,
+  // including when a long title was also read as a description.
+  const literalTitle = v.norm === q.parsed.normalized;
+  const literalMatch = literalTitle || (
+    (!nameAll || !exactAll || alternative || matchedAny === 0 || q.parsed.descriptive) &&
+    q.literalWords.length > 0 && q.literalWords.length <= v.literalWords.length &&
+    q.literalWords.every((w) => v.literalWords.includes(w)) &&
+    !q.terms.some((t) => t.notWith?.some((w) => v.set.has(w)))
+  );
+  if (literalMatch) {
+    matchedAny = Math.max(1, q.terms.length);
+    matchedHard = q.hard.length;
+    weight = q.totalWeight;
+    nameAll = true;
+    exactAll = true;
+    alternative = false;
+    reason = undefined;
+    firstPos.length = 0;
+    highlights.length = 0;
+    explained.clear();
+    literalExplained.clear();
+    for (const word of q.literalWords) {
+      highlights.push(word);
+      firstPos.push(v.literalWords.indexOf(word));
+    }
+    for (let i = 0; i < v.raws.length; i++) {
+      if (v.raws[i].split(" ").every((word) => q.literalWords.includes(word))) {
+        explained.add(i);
+        literalExplained.add(i);
+      }
+    }
   }
   if (matchedAny === 0) return null;
   const hardCount = q.hard.length;
@@ -1778,7 +1879,7 @@ function scoreVariant<T extends SearchableExercise>(
 
   let tier: SearchTier;
   const qn = q.parsed.normalized;
-  const literalQuery = q.terms.every((t) => !t.injected);
+  const literalQuery = literalMatch || q.terms.every((t) => !t.injected);
   if (literalQuery && qn && v.norm === qn) tier = SEARCH_TIER.exactName;
   else if (
     complete &&
@@ -1819,7 +1920,7 @@ function scoreVariant<T extends SearchableExercise>(
     score: Math.round(score),
     tier,
     complete,
-    highlights: v.isAlias ? [] : highlights,
+    highlights,
     reason,
     share: Math.min(1, weight / Math.max(1, q.totalWeight)),
     alternative: alternative || undefined,
@@ -1852,9 +1953,15 @@ function scoreWith<T extends SearchableExercise>(
   }
   const idx = indexOf(exercise);
   let best: ScoredExercise<T> | null = null;
+  let titleHighlights: string[] = [];
   for (const v of idx.variants) {
     const cand = scoreVariant(exercise, q, v, idx, boost);
-    if (cand && (!best || betterMatch(cand, best))) best = cand;
+    if (!cand) continue;
+    if (!v.isAlias) titleHighlights = cand.highlights;
+    if (!best || betterMatch(cand, best)) {
+      // The row always displays the canonical name, even when an alias ranks higher.
+      best = v.isAlias ? { ...cand, highlights: titleHighlights } : cand;
+    }
   }
   return best;
 }
@@ -1998,30 +2105,51 @@ export function searchEligibleExercises<T extends SearchableExercise>(
   return searchExercises(eligible, query, opts);
 }
 
-/** Split `text` into highlighted / plain segments for any of `terms`. */
+/** Mark matching word starts in the original spelling, including hyphenated phrases. */
 export function highlightSegments(
   text: string,
   terms: readonly string[],
 ): Array<{ text: string; match: boolean }> {
-  const cleaned = terms
-    .map((t) => t.trim())
-    .filter((t) => t.length >= 2)
-    .sort((a, b) => b.length - a.length);
-  if (cleaned.length === 0 || !text) return [{ text, match: false }];
-  const escaped = cleaned.map((t) =>
-    t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "[^a-z0-9]+"),
-  );
-  const re = new RegExp(`(${escaped.join("|")})`, "gi");
-  const out: Array<{ text: string; match: boolean }> = [];
-  let last = 0;
-  for (const m of text.matchAll(re)) {
-    const start = m.index ?? 0;
-    if (start > last) out.push({ text: text.slice(last, start), match: false });
-    out.push({ text: m[0], match: true });
-    last = start + m[0].length;
+  const plain = [{ text, match: false }];
+  if (!text || !terms.length) return plain;
+  const words = Array.from(text.matchAll(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu), (m) => ({
+    raw: m[0],
+    folded: normalizeText(m[0]),
+    start: m.index!,
+  }));
+  const needles = [...new Set(terms.map(normalizeText).filter(Boolean))].map((term) => term.split(" "));
+  const ranges: Array<{ start: number; end: number }> = [];
+  for (let i = 0; i < words.length; i++) {
+    for (const parts of needles) {
+      const last = words[i + parts.length - 1];
+      if (!last) continue;
+      const prefix = parts[parts.length - 1];
+      if (!last.folded.startsWith(prefix)) continue;
+      if (parts.length === 1 && prefix.length === 1 && last.folded !== prefix) continue;
+      if (!parts.every((part, j) => j === parts.length - 1 || words[i + j].folded === part)) continue;
+      // A decomposed accent belongs to the letter before it in the displayed name.
+      let length = prefix.length;
+      if (last.folded === prefix) length = last.raw.length;
+      else if (last.raw.length !== last.folded.length) {
+        length = (last.raw.match(/.\p{M}*/gu) ?? []).slice(0, prefix.length).join("").length;
+      }
+      const start = words[i].start;
+      const end = last.start + length;
+      const previous = ranges[ranges.length - 1];
+      if (previous && previous.end > start) previous.end = Math.max(previous.end, end);
+      else ranges.push({ start, end });
+    }
   }
-  if (last < text.length) out.push({ text: text.slice(last), match: false });
-  return out.length > 0 ? out : [{ text, match: false }];
+  if (!ranges.length) return plain;
+  const out: Array<{ text: string; match: boolean }> = [];
+  let offset = 0;
+  for (const { start, end } of ranges) {
+    if (offset < start) out.push({ text: text.slice(offset, start), match: false });
+    out.push({ text: text.slice(start, end), match: true });
+    offset = end;
+  }
+  if (offset < text.length) out.push({ text: text.slice(offset), match: false });
+  return out;
 }
 
 /**

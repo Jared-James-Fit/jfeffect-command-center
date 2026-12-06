@@ -25,8 +25,8 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { applySwap, getSwapImpact, undoExerciseSwap } from "@/lib/quick-swap.functions";
-import { searchEligibleExercises } from "@/lib/exercise-search";
-import { resultsNote, useDescribedExercises, useWarmExerciseIndex } from "@/hooks/use-exercise-search";
+import { typedExerciseTerms } from "@/lib/exercise-search";
+import { resultsNote, useExerciseSearch } from "@/hooks/use-exercise-search";
 import { DescribedMatches } from "@/components/exercise-search/described-matches";
 import { HighlightedExerciseName } from "@/components/exercise-search-highlight";
 import {
@@ -311,6 +311,7 @@ async function fetchEligibleExerciseLibrary(): Promise<ExerciseLite[]> {
       .select(SELECT_COLS)
       .eq("archived", false)
       .order("name")
+      .order("id")
       .range(from, from + LIBRARY_FETCH_PAGE_SIZE - 1);
     if (error) throw error;
     const pageRows = (data ?? []) as ExerciseLite[];
@@ -319,31 +320,18 @@ async function fetchEligibleExerciseLibrary(): Promise<ExerciseLite[]> {
   }
 }
 
-function useDebounced<T>(value: T, ms: number): T {
-  const [v, setV] = useState(value);
-  useEffect(() => {
-    const t = setTimeout(() => setV(value), ms);
-    return () => clearTimeout(t);
-  }, [value, ms]);
-  return v;
-}
-
-/** Highlight every matched keyword (order-agnostic, alias-aware). */
-function HighlightedName({ text, tokens }: { text: string; tokens: readonly string[] }) {
-  if (tokens.length === 0) return <>{text}</>;
-  return <HighlightedExerciseName text={text} terms={tokens} />;
-}
-
 function ExerciseRowCard({
   ex,
   reason,
   onSelect,
-  highlightTokens,
+  highlightTokens = [],
+  typedTerms = [],
 }: {
   ex: ExerciseLite;
   reason?: string;
   onSelect: () => void;
   highlightTokens?: readonly string[];
+  typedTerms?: readonly string[];
 }) {
   const [playing, setPlaying] = useState(false);
   const meta = [muscleLabel(ex), ex.equipment].filter(Boolean).join(" · ");
@@ -365,11 +353,11 @@ function ExerciseRowCard({
           className="min-w-0 flex-1 rounded-md px-2 py-1 text-left transition-colors hover:bg-muted/50 active:bg-muted"
           data-swap-pick={ex.id}
         >
-          <div className="truncate text-sm font-medium">
-            <HighlightedName text={ex.name} tokens={highlightTokens ?? []} />
+          <div className={highlightTokens.length ? "line-clamp-2 text-sm font-medium" : "truncate text-sm font-medium"}>
+            <HighlightedExerciseName text={ex.name} terms={highlightTokens} />
           </div>
-          {reason && <div className="mt-0.5 text-[11px] font-medium text-muted-foreground">{reason}</div>}
-          {meta && <div className="mt-0.5 truncate text-[11px] text-muted-foreground">{meta}</div>}
+          {reason && <div className="mt-0.5 text-[11px] font-medium text-muted-foreground"><HighlightedExerciseName text={reason} terms={typedTerms} /></div>}
+          {meta && <div className="mt-0.5 truncate text-[11px] text-muted-foreground"><HighlightedExerciseName text={meta} terms={typedTerms} /></div>}
         </button>
         <div className="flex shrink-0 items-center gap-1.5">
           {hasVideo && (
@@ -478,8 +466,7 @@ export function QuickSwapButton({
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const [chip, setChip] = useState<EquipmentChip>("Best Match");
-  // Local ranking — a short debounce is enough to keep typing smooth.
-  const debouncedSearch = useDebounced(search.trim(), 120);
+  const query = search.trim();
   const qc = useQueryClient();
   const isMember = swapContext?.kind === "member";
   const getImpactFnClient = useServerFn(getSwapImpact);
@@ -501,7 +488,7 @@ export function QuickSwapButton({
 
   useEffect(() => {
     setPage(0);
-  }, [debouncedSearch, chip]);
+  }, [query, chip]);
 
   // Focus once, on the frame after entering search mode. Radix's own
   // open-autofocus has already settled by then, so the keyboard opens a
@@ -640,7 +627,7 @@ export function QuickSwapButton({
   // The searchable pool is fetched once per sheet session and cached, so
   // keystrokes never hit the network — ranking happens locally and feels
   // instant on mobile.
-  const { data: searchPool = [], isFetching: isPoolLoading, refetch: refetchSearchPool } = useQuery({
+  const { data: searchPool = [], isFetching: isPoolLoading, isError: poolFailed, refetch: refetchSearchPool } = useQuery({
     queryKey: ["exercise-search-pool"],
     enabled: open && mode === "search",
     staleTime: 10 * 60_000,
@@ -656,24 +643,12 @@ export function QuickSwapButton({
 
   // Active text search always ranks the complete eligible library. The
   // browsing-only Best Match/equipment chips never restrict this pool.
-  const searchOutcome = useMemo(() => {
-    if (debouncedSearch.length < 2) return null;
-    return searchEligibleExercises(searchPool, debouncedSearch, {
-      excludeId: exerciseId,
-      limit: 300,
-    });
-  }, [searchPool, debouncedSearch, exerciseId]);
-
-  useWarmExerciseIndex(searchPool);
-  // A described exercise ("the cable one you pull to your waist"): the AI's
-  // read, found in the same eligible pool, once typing pauses.
-  const describePool = useMemo(
-    () => searchPool.filter((e) => e.id !== exerciseId && (e as { archived?: boolean | null }).archived !== true),
-    [searchPool, exerciseId],
-  );
-  const { described, describeState } = useDescribedExercises(describePool, debouncedSearch, searchOutcome, {
-    enabled: open && mode === "search",
+  const { local: searchOutcome, described, describeState } = useExerciseSearch(searchPool, search, {
+    excludeId: exerciseId,
+    limit: 300,
+    describe: open && mode === "search" && searchPool.length > 0,
   });
+  const typedTerms = typedExerciseTerms(searchOutcome?.parsed);
   const describedIds = useMemo(() => new Set(described.map((d) => d.exercise.id)), [described]);
   const searchRows = (searchOutcome?.results ?? []).filter((r) => !describedIds.has(r.exercise.id));
   const searchTotal = searchRows.length;
@@ -855,6 +830,7 @@ export function QuickSwapButton({
                   autoCorrect="off"
                   autoCapitalize="none"
                   spellCheck={false}
+                  aria-label="Search exercises"
                   name="exercise-search"
                   placeholder="Search or describe an exercise…"
                   value={search}
@@ -947,35 +923,42 @@ export function QuickSwapButton({
 
           {mode === "search" && (
             <div className="mt-3 space-y-2 pb-2">
-              {debouncedSearch.length < 2 && (
+              {query.length < 2 && (
                 <p className="px-1 text-xs text-muted-foreground">Type at least 2 characters.</p>
               )}
-              {debouncedSearch.length >= 2 && isSearching && (
+              {query.length >= 2 && isSearching && (
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
                   <Loader2 className="h-4 w-4 animate-spin" /> Searching…
                 </div>
               )}
-              {debouncedSearch.length >= 2 && !isSearching && searchTotal === 0 && described.length === 0 && describeState !== "loading" && (
+              {query.length >= 2 && poolFailed && !isSearching && searchPool.length === 0 && (
+                <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+                  Couldn’t load the exercise library.
+                  <Button variant="outline" size="sm" onClick={() => void refetchSearchPool()}>Retry</Button>
+                </div>
+              )}
+              {query.length >= 2 && (!poolFailed || searchPool.length > 0) && !isSearching && searchTotal === 0 && described.length === 0 && describeState !== "loading" && (
                 <p className="text-sm text-muted-foreground">No matches.</p>
               )}
-              {debouncedSearch.length >= 2 && (
+              {query.length >= 2 && (
                 <DescribedMatches
                   state={describeState}
                   matches={described}
                   renderRow={(m, hint) => (
-                    <ExerciseRowCard ex={m.exercise} reason={hint} onSelect={() => startSelect(m.exercise)} />
+                    <ExerciseRowCard ex={m.exercise} reason={hint} highlightTokens={typedTerms} typedTerms={typedTerms} onSelect={() => startSelect(m.exercise)} />
                   )}
                 />
               )}
               {resultsNote(searchOutcome, described.length) && searchTotal > 0 && (
                 <p className="px-1 text-xs text-muted-foreground">{resultsNote(searchOutcome, described.length)}</p>
               )}
-              {pagedRows.map(({ exercise: ex, reason }) => (
+              {pagedRows.map(({ exercise: ex, reason, highlights }) => (
                 <ExerciseRowCard
                   key={ex.id}
                   ex={ex}
                   reason={reason}
-                  highlightTokens={searchOutcome?.highlightTerms ?? []}
+                  highlightTokens={highlights}
+                  typedTerms={typedTerms}
                   onSelect={() => startSelect(ex)}
                 />
               ))}

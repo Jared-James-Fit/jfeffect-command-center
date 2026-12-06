@@ -91,13 +91,13 @@ export function useDescribedExercises<T extends SearchableExercise>(
     queryFn: () => identify({ data: { text: paused } }),
   });
   const described = useMemo(() => {
-    if (!wanted || !ask.data || !ask.data.ok) return [];
+    if (!settled || !wanted || !ask.data || !ask.data.ok) return [];
     return matchGuesses(pool, ask.data.guesses);
-  }, [wanted, ask.data, pool]);
+  }, [settled, wanted, ask.data, pool]);
 
   let describeState: DescribeState = "idle";
   if (wanted) {
-    if (!settled) describeState = ask.data ? "loading" : "idle";
+    if (!settled) describeState = "idle";
     else if (ask.isFetching) describeState = "loading";
     else if (ask.isError || (ask.data && !ask.data.ok && ask.data.reason === "unavailable"))
       describeState = "unavailable";
