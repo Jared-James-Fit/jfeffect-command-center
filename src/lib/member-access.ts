@@ -3,6 +3,9 @@ import { useServerFn } from "@tanstack/react-start";
 import { usePortalUserId } from "@/lib/client-impersonation";
 import { usePovCrewRead } from "@/lib/pov/pov-crew-read";
 import { accessForShell, useNativeShell } from "@/lib/native-purchases";
+import { isFreeAccount } from "@/lib/member-setup-steps";
+import { PREMIUM_KEY } from "@/lib/premium/premium";
+import { useDigitalPaidAllowed } from "@/lib/service-tier";
 import { getCurrentMember } from "@/lib/members.functions";
 import { isSubscriptionActive, type AccountType } from "@/lib/membership";
 import { isMemberAccessActive } from "@/lib/memberAccess";
@@ -71,4 +74,11 @@ export function useMemberAccess(): MemberAccessSummary {
       return granted.has(key);
     },
   };
+}
+
+/** The daily Free layout, including while access resolves and on the self-serve iPhone shell. */
+export function useCompactMemberView(): boolean {
+  const { member, loading, granted } = useMemberAccess();
+  const paidAllowed = useDigitalPaidAllowed();
+  return !paidAllowed || loading || !member || (isFreeAccount(member) && !granted.has(PREMIUM_KEY));
 }

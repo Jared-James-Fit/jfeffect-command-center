@@ -35,9 +35,16 @@ export const getMyPremium = createServerFn({ method: "GET" })
 /** Whether this member may start self-serve nutrition automation on this device. */
 export const getMyNutritionPlanningAccess = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }): Promise<{ premium: boolean }> => {
-    const { eligiblePlanningMember } = await import("./member-planning.server");
+  .inputValidator((d: unknown) => z.object({ viewAsClientId: z.string().uuid().nullish() }).parse(d ?? {}))
+  .handler(async ({ data, context }): Promise<{ premium: boolean }> => {
+    const { eligiblePlanningMember, readRoadmapClient } = await import("./member-planning.server");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    if (data?.viewAsClientId) {
+      const { canViewClient } = await import("@/lib/client-pov.server");
+      if (!(await canViewClient(context.supabase, context.userId, data.viewAsClientId))) throw new Error("Forbidden");
+      const athlete = await readRoadmapClient(supabaseAdmin, data.viewAsClientId);
+      return { premium: athlete?.service_tier === "self_serve" };
+    }
     return { premium: !!(await eligiblePlanningMember(supabaseAdmin, context.userId)) };
   });
 

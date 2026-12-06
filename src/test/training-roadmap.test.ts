@@ -213,7 +213,7 @@ describe("roadmap wiring", () => {
 
   it("Cleo's words come from the router on the OpenAI key, never Lovable credits", async () => {
     const server = readFileSync("src/lib/training-roadmap.server.ts", "utf8");
-    expect(server).toContain('resolveRoute("roadmap", override)');
+    expect(server).toContain('resolveRoute("roadmap", override, { openaiOnly: true })');
     expect(server).not.toMatch(/createLovableAiGateway|global_ai_config/);
     const { DEFAULT_ROUTES } = await import("@/lib/ai/routing");
     expect(DEFAULT_ROUTES.roadmap.models).toEqual(["openai:gpt-5-mini", "openai:gpt-5.5"]);
@@ -232,7 +232,7 @@ describe("Cleo's wording rules", () => {
     expect(ROADMAP_SYSTEM_PROMPT).toMatch(/No numbers or percentages at all/);
     expect(ROADMAP_SYSTEM_PROMPT).toMatch(/Never use: RPE, RIR, top set, back-off/);
     const server = readFileSync("src/lib/training-roadmap.server.ts", "utf8");
-    expect(server).toMatch(/isAtHomeBackupSessionBlock\(loaded\.block\)/);
+    expect(server).toMatch(/isAtHomeBackupSessionBlock\(block\)/);
   });
 });
 

@@ -148,7 +148,7 @@ function WorkoutDayRouteContent({ dayId, search }: Props) {
       (await supabase.from("pl_days").select("scheduled_date").eq("id", dayId).maybeSingle()).data,
   });
 
-  const { isSelfServe } = useServiceTier();
+  const { isCoaching } = useServiceTier();
   const adapter = useMemo(() => {
     if (!clientId || !clientUserId) return undefined;
     return createClientAdapter({
@@ -213,7 +213,8 @@ function WorkoutDayRouteContent({ dayId, search }: Props) {
         backTo: "/portal/workouts",
         listPath: "/portal/workouts",
         // a JF member has no coach thread: questions go to Support
-        messagesPath: isSelfServe ? "/portal/support" : "/portal/messages",
+        hasCoach: isCoaching,
+        messagesPath: isCoaching ? "/portal/messages" : "/portal/support",
       }}
     >
       {/* wait for the day's date, or cardio loads once for today and again for the real date */}

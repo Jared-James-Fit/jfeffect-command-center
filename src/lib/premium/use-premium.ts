@@ -5,13 +5,17 @@ import { useDigitalPaidAllowed } from "@/lib/service-tier";
 import { getMyPremium, getMyNutritionPlanningAccess } from "./premium.functions";
 
 /** undefined while resolving. A direct link can wait without flashing a paid feature. */
-export function usePremiumAccess(feature?: "nutrition"): boolean | undefined {
+export function usePremiumAccess(feature?: "nutrition", viewAsClientId?: string | null): boolean | undefined {
   const { user, loading } = useAuth();
   const allowed = useDigitalPaidAllowed();
-  const fn = useServerFn(feature === "nutrition" ? getMyNutritionPlanningAccess : getMyPremium);
+  const readPremium = useServerFn(getMyPremium);
+  const readPlanning = useServerFn(getMyNutritionPlanningAccess);
+  const key = ["my-premium", user?.id ?? null];
+  if (feature) key.push(feature);
+  if (feature && viewAsClientId) key.push(viewAsClientId);
   const q = useQuery({
-    queryKey: feature ? ["my-premium", user?.id ?? null, feature] : ["my-premium", user?.id ?? null],
-    queryFn: () => fn(),
+    queryKey: key,
+    queryFn: () => feature ? readPlanning({ data: { viewAsClientId } }) : readPremium(),
     enabled: !!user?.id && allowed,
     staleTime: 10 * 60_000,
   });

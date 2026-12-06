@@ -1,4 +1,5 @@
 import { makeAndDeliverPdf } from "@/lib/pdf/deliver";
+import { useAuth } from "@/lib/auth";
 import { usePovArgs, usePovFn } from "@/lib/client-pov-args";
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -16,10 +17,14 @@ import { GroceryListEntryCard } from "@/components/nutrition/GroceryListSheet";
 
 export function MemberMealPlanPanel() {
   const fn = usePovFn(useServerFn(getCoachAssignedMealPlan));
-  const povKey = usePovArgs().viewAsClientId ?? null;
-  const povUserId = usePovArgs().viewAsUserId ?? null;
+  const { user } = useAuth();
+  const pov = usePovArgs();
+  const povKey = pov.viewAsClientId ?? null;
+  const povUserId = pov.viewAsUserId ?? null;
+  const uid = (povKey ? povUserId : user?.id) ?? null;
   const q = useQuery({
-    queryKey: ["m-coach-meal-plan", povKey],
+    queryKey: ["m-coach-meal-plan", povKey, uid],
+    enabled: !!uid,
     queryFn: () => fn({}),
     staleTime: 60_000,
   });

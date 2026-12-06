@@ -23,6 +23,7 @@ export const Route = createFileRoute("/api/public/hooks/nutrition-roadmap-tick")
         }
         if (body.clientId && /^[0-9a-f-]{36}$/i.test(body.clientId)) {
           const e = await evaluateRoadmap(supabaseAdmin, body.clientId, { trigger: "tick" });
+          if (!e) return Response.json({ ok: true, skipped: true });
           return Response.json({ ok: true, status: e.read.progress.status, created: !!e.created, checkin: e.read.checkin });
         }
         const r = await runRoadmapTick(supabaseAdmin);

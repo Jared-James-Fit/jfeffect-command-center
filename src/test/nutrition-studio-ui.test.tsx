@@ -1,7 +1,17 @@
 import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
+const fixture = vi.hoisted(() => ({ preview: false }));
+vi.mock("@/lib/client-impersonation", async (original) => ({
+  ...(await original<any>()),
+  usePortalUserId: () => fixture.preview ? "athlete" : "u1",
+  useClientImpersonation: () => ({
+    isImpersonating: fixture.preview,
+    client: fixture.preview ? { id: "c1", user_id: "athlete", pov: { id: "preview1" } } : null,
+  }),
+}));
 
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { id: "u1" } }) }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: () => ({ select: () => ({ eq: () => ({ order: async () => ({ data: [], error: null }) }) }) }) } }));
@@ -9,7 +19,7 @@ vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: () => ({ se
 vi.mock("@tanstack/react-start", async (original) => ({ ...(await original<any>()), useServerFn: (fn: any) => fn }));
 vi.mock("@tanstack/react-router", async (original) => ({ ...(await original<any>()), useNavigate: () => () => undefined }));
 vi.mock("@/lib/service-tier", async (original) => ({ ...(await original<any>()), useDigitalPaidAllowed: () => true }));
-vi.mock("@/lib/client-pov-args", () => ({ usePovArgs: () => ({}), usePovFn: (fn: any) => fn }));
+vi.mock("@/lib/client-pov-args", () => ({ usePovArgs: () => fixture.preview ? { viewAsUserId: "athlete", viewAsClientId: "c1" } : {}, usePovFn: (fn: any) => fn }));
 vi.mock("@/components/app-shell", () => ({ PageHeader: ({ title }: { title: string }) => createElement("h1", null, title) }));
 
 const { MemberNutritionPage } = await import("@/components/nutrition/member-nutrition-page");
@@ -77,15 +87,41 @@ describe("a member's food log reads their plan", () => {
 });
 
 describe("the member Nutrition landing", () => {
-  function landing(premium: boolean, targets: Record<string, number> | null) {
+  function landingPage(premium: boolean, targets: Record<string, number> | null, day: Record<string, unknown> = {}, paid = false) {
     const qc = new QueryClient();
-    qc.setQueryData(["m-nutrition-context", "u1"], { userId: "u1", goals: [] });
-    qc.setQueryData(["m-nutrition-targets", "u1"], targets);
-    qc.setQueryData(["m-coach-meal-plan", null], null);
-    qc.setQueryData(["nutrition-dashboard", todayLocalISO(), null], { meals: [], target: targets });
-    qc.setQueryData(["my-premium", "u1", "nutrition"], { premium });
-    return renderToStaticMarkup(createElement(QueryClientProvider, { client: qc }, createElement(MemberNutritionPage)));
+    const uid = fixture.preview ? "athlete" : "u1";
+    const clientId = fixture.preview ? "c1" : null;
+    const accessKey = ["current-member-access", uid, false];
+    qc.setQueryData(fixture.preview ? ["pov-crew", "preview1", uid, clientId, ...accessKey] : accessKey, {
+      member: { subscription_status: paid ? "Active" : "Free", stripe_subscription_id: paid ? "sub" : null },
+      access: premium ? [{ active: true, access_level_key: "jf_premium" }] : [],
+    });
+    qc.setQueryData(["m-nutrition-targets", uid], targets);
+    qc.setQueryData(["m-coach-meal-plan", clientId, uid], null);
+    qc.setQueryData(["nutrition-dashboard", todayLocalISO(), fixture.preview ? uid : null], { meals: [], target: targets, ...day });
+    qc.setQueryData(["m-targets-history", "u1"], [
+      { id: "current", calories: 1800, created_at: "2026-12-06T12:00:00Z" },
+      { id: "older", calories: 2500, created_at: "2026-11-01T12:00:00Z" },
+    ]);
+    qc.setQueryData(fixture.preview ? ["my-premium", "u1", "nutrition", clientId] : ["my-premium", "u1", "nutrition"], { premium });
+    qc.setQueryData(["nutrition-roadmap", "me", "u1", null], {
+      state: "no_goal", selfCoached: true, canEdit: true, unit: "kg", goal: {},
+    });
+    return createElement(QueryClientProvider, { client: qc }, createElement(MemberNutritionPage));
   }
+
+  function landing(premium: boolean, targets: Record<string, number> | null, day: Record<string, unknown> = {}) {
+    return renderToStaticMarkup(landingPage(premium, targets, day));
+  }
+
+  it("omits a cached roadmap for Free and shows the goal action for Premium", async () => {
+    for (const premium of [false, true]) {
+      const stream = await renderToReadableStream(landingPage(premium, null));
+      await stream.allReady;
+      const html = await new Response(stream).text();
+      expect(html.includes("Plan your nutrition roadmap")).toBe(premium);
+    }
+  });
 
   it("gives a new free member their calculator and food log before optional manual planning", () => {
     const html = landing(false, null);
@@ -100,6 +136,48 @@ describe("the member Nutrition landing", () => {
     expect(html).toContain('data-studio-option="build"');
     expect(html).toContain('data-studio-option="import"');
     expect(html).not.toContain('data-studio-option="cleo"');
+  });
+
+  it("only shows daily trackers with entries on Free and keeps first-time setup in the tools", () => {
+    const fresh = landing(false, null);
+    for (const label of ["Open Cookbook", "Nutrition Help", "Track a supplement", "Target history"]) {
+      expect(fresh).toContain(label);
+    }
+    for (const marker of ["data-food-log-meals", "data-food-log-week", "data-food-log-supplements", "vs first"]) {
+      expect(fresh).not.toContain(marker);
+    }
+    expect(fresh).toMatch(/<details(?![^>]*\bopen\b)[^>]*data-target-history/);
+    expect(fresh).toContain("2,500 kcal");
+
+    const meal = { id: "meal1", name: "Lunch", calories: 400, protein_g: 30, logged_at: new Date().toISOString() };
+    const tracked = landing(false, null, {
+      meals: [meal], weekMeals: [meal], supplements: [{ id: "s1", name: "Creatine", daily_target_count: 1 }],
+    });
+    for (const marker of ["data-food-log-meals", "data-food-log-week", "data-food-log-supplements", "Lunch", "Creatine"]) {
+      expect(tracked).toContain(marker);
+    }
+    expect(tracked).not.toContain("Track a supplement");
+    expect(landing(true, null)).toContain("Calorie target history");
+  });
+
+  it("keeps a paying member's daily view when their account has no AI planning grant", () => {
+    const paid = renderToStaticMarkup(landingPage(false, null, {}, true));
+    expect(paid).toContain("Calorie target history");
+    expect(paid).toContain("data-food-log-week");
+    expect(paid).not.toContain("Create with Cleo");
+  });
+
+  it("reads a free athlete's targets in a preview without staff history or self-only planning tools", () => {
+    fixture.preview = true;
+    try {
+      const html = landing(false, { calories: 2345, protein_g: 160, carbs_g: 240, fat_g: 75 });
+      expect(html).toContain("2,345");
+      for (const text of ["Recalculate", "Target history", "Track a supplement", "data-studio-empty", "data-food-log-week"]) {
+        expect(html).not.toContain(text);
+      }
+    } finally {
+      fixture.preview = false;
+    }
   });
 
   it("keeps saved free targets available to recalculate and shows the draft option for Premium", () => {

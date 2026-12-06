@@ -838,6 +838,10 @@ export async function loadWeightText(sb: any, clientId: string): Promise<string 
       import("@/lib/nutrition-roadmap/text"),
     ]);
     const loaded = await loadRoadmap(sb, clientId);
+    if (!loaded) {
+      const { loadWeightManagement } = await import("@/lib/weight-management/load.server");
+      return assessmentText((await loadWeightManagement(sb, clientId)).assessment);
+    }
     const parts = [assessmentText(loaded.wm.assessment)];
     // the roadmap the coach approved: the plan follows its current block
     if (loaded.active) parts.push(roadmapText(buildRoadmap(loaded.ctx).read, { approved: true }));

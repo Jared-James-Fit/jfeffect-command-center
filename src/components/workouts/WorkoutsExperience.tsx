@@ -53,6 +53,7 @@ import { usePreviewOpen } from "@/lib/preview-open-store";
 import { InlineWorkoutEditor } from "@/components/workout/shared/inline-workout-editor";
 import { useClientImpersonation } from "@/lib/client-impersonation";
 import { useServiceTier } from "@/lib/service-tier";
+import { useCompactMemberView } from "@/lib/member-access";
 import { useWorkoutProgress } from "@/lib/workout-progress";
 import { TrainingDaysSheet, TrainingScheduleChip, trainingDaysState } from "@/components/training-schedule-card";
 import { toast } from "sonner";
@@ -195,6 +196,9 @@ export function WorkoutsExperience({
   const sessionDays = useMemo(() => new Set(sessionsByDate.keys()), [sessionsByDate]);
   // Coaching clients book sessions: say where appointments live even on a week with none.
   const { isCoaching, isSelfServe, loading: tierLoading } = useServiceTier();
+  // Free members can open the detailed body and recovery data from Training analytics.
+  const compactTools = useCompactMemberView();
+  const compactMember = mode === "self" && !isCoaching && (tierLoading || compactTools);
   const showAppointmentsLink = mode === "self" && isCoaching;
 
 
@@ -282,6 +286,10 @@ export function WorkoutsExperience({
   // empty state (Resume), and the ⋯ opens them all (Program history).
   const history = useProgramHistory(mode === "self" && isSelfServe);
   const paused = noProgram ? pausedProgram(history.data, false) : null;
+  const showCalendar = compactMember ? dayItems.length > 0 || sessionDays.size > 0 : !noProgram;
+  const hasPastTraining = history.data?.some((entry) => entry.done > 0 || !!entry.last_trained);
+  const showAnalyticsEntry = mode === "self" && (!compactMember || dayItems.length > 0 || hasPastTraining);
+  const showScheduleTools = mode === "coach" || isCoaching || dayItems.length > 0;
 
   // The page is the week; the month, the Training plan and recovery are
   // full-screen pages over it (`?layer=`), so Back closes them and the day
@@ -371,7 +379,7 @@ export function WorkoutsExperience({
     setMountedLogs((current) => ({ ...current, [kind]: true }));
     setLogOpen(kind);
   };
-  const showBodyAnalytics = mode === "self" && !noProgram && !isLoading && dayItems.length > 0;
+  const showBodyAnalytics = mode === "self" && !compactMember && !noProgram && !isLoading && dayItems.length > 0;
   const logActions = {
     onLogActivity: ownLogs ? () => openLog("activity") : undefined,
     onReportSymptom: ownLogs ? () => openLog("symptom") : undefined,
@@ -462,7 +470,7 @@ export function WorkoutsExperience({
         actions={
           <div className="flex items-center gap-1">
             {/* The month (history and adherence) is a full-screen page; the page itself is the week. */}
-            {!noProgram && (
+            {showCalendar && (
               <button
                 type="button"
                 onClick={() => openLayer("month")}
@@ -474,8 +482,8 @@ export function WorkoutsExperience({
                 <CalendarDays className="h-5 w-5" aria-hidden />
               </button>
             )}
-            {/* Training analytics, one tap from the top of Workouts (also the progress card's first row). */}
-            {mode === "self" && !noProgram && (
+            {/* On the compact page, Training analytics has one entry in More actions. */}
+            {mode === "self" && !compactMember && !noProgram && (
               <Link
                 to="/portal/workouts/analytics"
                 aria-label="Training analytics"
@@ -495,7 +503,7 @@ export function WorkoutsExperience({
               align="end"
               buttonClassName="h-9 w-9 p-0"
             >
-              {mode === "self" && (
+              {showAnalyticsEntry && (
                 <CardMenuItem onSelect={() => navigate({ to: "/portal/workouts/analytics" as any })}>
                   <Activity className="mr-2 h-4 w-4" /> Training analytics
                 </CardMenuItem>
@@ -532,7 +540,7 @@ export function WorkoutsExperience({
                   <span className="ml-auto pl-3 text-xs text-muted-foreground">{daysState.label}</span>
                 </CardMenuItem>
               )}
-              {(!isSelfServe || !noScheduledDays || mode === "coach") && (
+              {showScheduleTools && (
                 <>
                   <CardMenuItem
                     onSelect={() =>
@@ -1595,7 +1603,7 @@ function SelectedDayCard({
                     <MessageSquare className="mr-2 h-4 w-4" /> {hasReview ? "View workout review" : "Add workout review"}
                   </CardMenuItem>
                 )}
-                {isCompleted && !readonly && (
+                {isCompleted && !readonly && tone !== "done" && (
                   <CardMenuItem
                     onSelect={() =>
                       navigate({

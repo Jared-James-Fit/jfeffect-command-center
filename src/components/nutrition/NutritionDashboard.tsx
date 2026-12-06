@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
-import { HelpCircle, Calculator, RefreshCw } from "lucide-react";
+import { Calculator, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { CookbookEntryCard } from "./CookbookSheet";
+import { CookbookToolTile } from "./CookbookSheet";
+import { NutritionToolsCard } from "./NutritionToolsCard";
 import { ensureWaterTarget, formatWater } from "@/lib/water";
 import { WaterTargetDialog } from "@/components/progress/water-target-dialog";
 import { useAuth } from "@/lib/auth";
@@ -14,15 +15,7 @@ import { CoachTargetChangeBanner } from "./CoachTargetChangeBanner";
 import { RecentAdherenceWidget } from "./RecentAdherenceWidget";
 import { SectionErrorBoundary } from "@/components/section-error-boundary";
 import { MacroCalculatorDialog } from "./MacroCalculatorDialog";
-import { NutritionHelpSheet } from "./NutritionHelpSheet";
-import { DailyNutritionPanel } from "./DailyNutritionPanel";
-
-/**
- * Shared nutrition dashboard surface used by members and coaching clients.
- * Top: targets strip (always visible — Phase 3). Then quick actions
- * (Phase 7). Then any viewer-specific blocks (day tabs, cardio, PDF) via
- * `children`. Finally the unified recipe browser.
- */
+import { DailyNutritionPanel, SupplementSetupTile } from "./DailyNutritionPanel";
 
 export type NutritionTargets = {
   calories?: number | string | null;
@@ -36,7 +29,8 @@ export type NutritionTargets = {
 export function NutritionDashboard({
   viewer,
   userId,
-  goals,
+  freeMember = false,
+  preview = false,
   targets,
   recipesAnchorId = "recipes",
   children,
@@ -44,7 +38,8 @@ export function NutritionDashboard({
 }: {
   viewer: "member" | "client";
   userId?: string;
-  goals?: string[];
+  freeMember?: boolean;
+  preview?: boolean;
   targets?: NutritionTargets;
   recipesAnchorId?: string;
   children?: ReactNode;
@@ -52,20 +47,20 @@ export function NutritionDashboard({
 }) {
   return (
     <div className="space-y-6 p-4 pb-28 md:p-6 md:pb-12">
-      {viewer === "member" && (
+      {viewer === "member" && !preview && (
         <SectionErrorBoundary label="Coach updates">
           <CoachTargetChangeBanner />
         </SectionErrorBoundary>
       )}
       <div id="targets" className="scroll-mt-20">
         <SectionErrorBoundary label="Targets">
-          {viewer === "member" && !hasCoachApprovedTargets ? (
+          {preview && !targets ? null : viewer === "member" && !hasCoachApprovedTargets && !preview ? (
             <SuggestedTargetsSection targets={targets} userId={userId} />
           ) : (
             <TargetsStrip
               targets={targets}
               userId={userId}
-              badge={viewer === "member" ? <TargetBadge>Set by coach</TargetBadge> : undefined}
+              badge={viewer === "member" ? <TargetBadge>{hasCoachApprovedTargets ? "Set by coach" : "Suggested"}</TargetBadge> : undefined}
             />
           )}
         </SectionErrorBoundary>
@@ -75,10 +70,10 @@ export function NutritionDashboard({
           <h2 id="food-log-title" className="mb-2 text-base font-semibold">
             Food log
           </h2>
-          <DailyNutritionPanel />
+          <DailyNutritionPanel freeMember={freeMember} />
         </section>
       </SectionErrorBoundary>
-      {viewer === "member" && (
+      {viewer === "member" && !freeMember && !preview && (
         <SectionErrorBoundary label="Target history">
           <TargetsHistorySparkline />
         </SectionErrorBoundary>
@@ -88,12 +83,19 @@ export function NutritionDashboard({
           <RecentAdherenceWidget />
         </SectionErrorBoundary>
       )}
-      <QuickActions viewer={viewer} hasCoachApprovedTargets={hasCoachApprovedTargets} />
       {children}
       <div id={recipesAnchorId} className="scroll-mt-20">
-        <SectionErrorBoundary label="Cookbook">
-          {/* Recipes now load lazily behind the Cookbook entry card. */}
-          <CookbookEntryCard viewer={viewer} />
+        <SectionErrorBoundary label="Nutrition tools">
+          <NutritionToolsCard
+            viewer={viewer}
+            showCalculator={viewer === "client"}
+            hasCoachApprovedTargets={hasCoachApprovedTargets}
+            tiles={<>
+              <CookbookToolTile viewer={viewer} />
+              {freeMember && !preview && <SupplementSetupTile />}
+            </>}
+            footer={freeMember && !preview && <TargetsHistorySparkline compact />}
+          />
         </SectionErrorBoundary>
       </div>
     </div>
@@ -261,53 +263,5 @@ function TargetsStrip({
         />
       )}
     </Card>
-  );
-}
-
-function QuickActions({
-  viewer,
-  hasCoachApprovedTargets,
-}: {
-  viewer: "member" | "client";
-  hasCoachApprovedTargets?: boolean;
-}) {
-  const [calcOpen, setCalcOpen] = useState(false);
-  const [helpOpen, setHelpOpen] = useState(false);
-  return (
-    <div className={viewer === "member" ? "grid grid-cols-1 gap-3" : "grid grid-cols-1 gap-3 sm:grid-cols-2"}>
-      <button
-        type="button"
-        onClick={() => setHelpOpen(true)}
-        className="flex items-center gap-3 rounded-xl border border-border bg-card p-4 text-left transition hover:border-primary/40 active:scale-[0.98]"
-      >
-        <HelpCircle className="h-6 w-6 text-foreground" />
-        <div>
-          <div className="text-sm font-bold leading-tight">Nutrition Help</div>
-          <div className="text-[11px] text-muted-foreground">FAQ & resources</div>
-        </div>
-      </button>
-      {viewer === "client" && (
-        <>
-          <button
-            type="button"
-            onClick={() => setCalcOpen(true)}
-            className="flex items-center gap-3 rounded-xl border border-primary/30 bg-gradient-to-br from-primary/10 to-card p-4 text-left transition hover:border-primary active:scale-[0.98]"
-          >
-            <Calculator className="h-6 w-6 text-primary" />
-            <div>
-              <div className="text-sm font-bold leading-tight">Macro Calculator</div>
-              <div className="text-[11px] text-muted-foreground">Calculate your targets</div>
-            </div>
-          </button>
-          <MacroCalculatorDialog
-            open={calcOpen}
-            onOpenChange={setCalcOpen}
-            viewer={viewer}
-            hasCoachApprovedTargets={hasCoachApprovedTargets}
-          />
-        </>
-      )}
-      <NutritionHelpSheet open={helpOpen} onOpenChange={setHelpOpen} viewer={viewer} />
-    </div>
   );
 }

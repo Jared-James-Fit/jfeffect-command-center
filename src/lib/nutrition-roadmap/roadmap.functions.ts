@@ -48,7 +48,7 @@ export const getMyRoadmapFn = createServerFn({ method: "POST" })
 export const getClientRoadmapFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => z.object({ clientId: z.string().uuid() }).parse(d))
-  .handler(async ({ data, context }): Promise<CoachRoadmapView> => {
+  .handler(async ({ data, context }): Promise<CoachRoadmapView | null> => {
     await requireCoachOf(context.supabase, context.userId, data.clientId);
     return (await server()).coachRoadmapView(context.supabase, await admin(), data.clientId);
   });
@@ -60,6 +60,7 @@ export const refreshClientRoadmapFn = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     await requireCoachOf(context.supabase, context.userId, data.clientId);
     const e = await (await evaluator()).evaluateRoadmap(await admin(), data.clientId, { trigger: "coach", actorUserId: context.userId });
+    if (!e) throw new Error("Nutrition roadmaps are unavailable for this athlete.");
     return { created: !!e.created, status: e.read.progress.status };
   });
 
@@ -95,6 +96,8 @@ export const saveRoadmapPrefsFn = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     await requireCoachOf(context.supabase, context.userId, data.clientId);
     const sb = await admin();
+    const { readRoadmapClient } = await import("@/lib/premium/member-planning.server");
+    if (!(await readRoadmapClient(sb, data.clientId))) throw new Error("Nutrition roadmaps are unavailable for this athlete.");
     const { error } = await sb.from("nutrition_roadmaps").upsert({ client_id: data.clientId, prefs: { everyDays: data.everyDays, lockCompetition: data.lockCompetition, reminders: data.reminders } }, { onConflict: "client_id" });
     if (error) throw new Error(error.message);
     await (await evaluator()).evaluateRoadmap(sb, data.clientId, { trigger: "open" }).catch(() => null);
@@ -113,7 +116,9 @@ export const setRoadmapConsentFn = createServerFn({ method: "POST" })
       const { eligiblePlanningMember } = await import("@/lib/premium/member-planning.server");
       if (!(await eligiblePlanningMember(sb, context.userId))) throw new Error("Automatic target changes are unavailable here.");
     }
-    const { error } = await sb.from("nutrition_roadmaps").upsert({ client_id: own.id, auto_adjust: data.consent, auto_adjust_at: data.consent ? new Date().toISOString() : null }, { onConflict: "client_id" });
+    const { error } = data.consent
+      ? await sb.from("nutrition_roadmaps").upsert({ client_id: own.id, auto_adjust: true, auto_adjust_at: new Date().toISOString() }, { onConflict: "client_id" })
+      : await sb.from("nutrition_roadmaps").update({ auto_adjust: false, auto_adjust_at: null }).eq("client_id", own.id);
     if (error) throw new Error(error.message);
     return { ok: true };
   });
@@ -147,6 +152,8 @@ export const saveMyRoadmapGoalFn = createServerFn({ method: "POST" })
     if (!own) throw new Error("No athlete record");
     if (own.service_tier !== "self_serve") throw new Error("Your coach sets your goal");
     const sb = await admin();
+    const { eligiblePlanningMember } = await import("@/lib/premium/member-planning.server");
+    if ((await eligiblePlanningMember(sb, context.userId))?.id !== own.id) throw new Error("Nutrition roadmaps are unavailable here.");
     const clear = data.type == null;
     const { error } = await sb
       .from("clients")
@@ -163,6 +170,7 @@ export const saveMyRoadmapGoalFn = createServerFn({ method: "POST" })
     const { error: e2 } = await sb.from("nutrition_roadmaps").upsert({ client_id: own.id, athlete_goal: data.meet }, { onConflict: "client_id" });
     if (e2) throw new Error(e2.message);
     const e = await (await evaluator()).evaluateRoadmap(sb, own.id, { trigger: "goal_change", actorUserId: context.userId });
+    if (!e) throw new Error("Nutrition roadmaps are unavailable here.");
     return { ok: true, verdict: e.fresh.feasibility.verdict, headline: e.fresh.feasibility.headline };
   });
 
@@ -180,6 +188,8 @@ export const submitRoadmapCheckinFn = createServerFn({ method: "POST" })
     const own = await ownClient(context.supabase, context.userId);
     if (!own || own.service_tier !== "self_serve") throw new Error("Coached athletes check in with their coach");
     const sb = await admin();
+    const { eligiblePlanningMember } = await import("@/lib/premium/member-planning.server");
+    if ((await eligiblePlanningMember(sb, context.userId))?.id !== own.id) throw new Error("Nutrition roadmaps are unavailable here.");
     // one check-in at a time: each re-reads their whole history
     const { data: last } = await sb.from("nutrition_roadmap_checkins").select("submitted_at").eq("client_id", own.id).not("submitted_at", "is", null).order("submitted_at", { ascending: false }).limit(1).maybeSingle();
     if (last?.submitted_at && Date.now() - Date.parse(last.submitted_at) < 5 * 60_000) throw new Error("You just checked in. Your next one is on your roadmap.");
@@ -192,6 +202,7 @@ export const submitRoadmapCheckinFn = createServerFn({ method: "POST" })
       : await sb.from("nutrition_roadmap_checkins").upsert({ client_id: own.id, due_on: today, ...row }, { onConflict: "client_id,due_on" });
     if (error) throw new Error(error.message);
     const e = await (await evaluator()).evaluateRoadmap(sb, own.id, { trigger: "checkin", actorUserId: context.userId });
+    if (!e) throw new Error("Nutrition roadmaps are unavailable here.");
     return {
       status: e.read.progress.status,
       headline: e.read.progress.headline,

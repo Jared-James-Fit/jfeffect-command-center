@@ -36,6 +36,7 @@ import {
 } from "@/lib/nutrition-dashboard.functions";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { ToolTile } from "./tool-tile";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -95,7 +96,7 @@ function useRefreshLog() {
   return () => qc.invalidateQueries({ queryKey: [FOOD_LOG_KEY] });
 }
 
-export function DailyNutritionPanel() {
+export function DailyNutritionPanel({ freeMember = false }: { freeMember?: boolean } = {}) {
   const today = todayLocalISO();
   const [date, setDate] = useState(today);
   const plan = useFoodLogPlan();
@@ -107,6 +108,9 @@ export function DailyNutritionPanel() {
   const presets: any[] = Array.isArray(data?.presets) ? data.presets : [];
   const supplements: any[] = Array.isArray(data?.supplements) ? data.supplements : [];
   const supplementLogs: any[] = Array.isArray(data?.supplementLogs) ? data.supplementLogs : [];
+  const weekMeals: LoggedMeal[] = Array.isArray(data?.weekMeals) ? data.weekMeals : [];
+  const showMeals = !freeMember || meals.length > 0;
+  const showSupplements = !freeMember || supplements.length > 0 || !!plan?.supplements.length;
   const memberTarget = targetFromDashboard(data?.target);
   const pendingTarget = data?.pendingTarget;
 
@@ -143,25 +147,25 @@ export function DailyNutritionPanel() {
         <Plus className="h-4 w-4" /> Log food
       </Button>
 
-      <div className="grid gap-3 md:grid-cols-2">
-        <MealsCard meals={meals} isToday={date === today} loading={dashQ.isLoading} onChanged={refresh} />
-        <SupplementsCard
-          date={date}
-          isToday={date === today}
-          supplements={supplements}
-          logs={supplementLogs}
-          suggestions={plan?.supplements ?? []}
-          onChanged={refresh}
-        />
-      </div>
+      {(showMeals || showSupplements) && (
+        <div className={cn("grid gap-3", showMeals && showSupplements && "md:grid-cols-2")}>
+          {showMeals && <MealsCard meals={meals} isToday={date === today} loading={dashQ.isLoading} onChanged={refresh} />}
+          {showSupplements && (
+            <SupplementsCard
+              date={date}
+              isToday={date === today}
+              supplements={supplements}
+              logs={supplementLogs}
+              suggestions={plan?.supplements ?? []}
+              onChanged={refresh}
+            />
+          )}
+        </div>
+      )}
 
-      <WeekCard
-        date={date}
-        today={today}
-        weekMeals={Array.isArray(data?.weekMeals) ? data.weekMeals : []}
-        targetFor={targetFor}
-        onPick={setDate}
-      />
+      {(!freeMember || weekMeals.length > 0) && (
+        <WeekCard date={date} today={today} weekMeals={weekMeals} targetFor={targetFor} onPick={setDate} />
+      )}
 
       <LogFoodSheet
         open={logOpen}
@@ -986,6 +990,21 @@ function SupplementsCard({
       <AddSupplementSheet open={adding} onOpenChange={setAdding} onAdded={onChanged} />
       <RemoveSupplementDialog supplement={removing} onClose={() => setRemoving(null)} onRemoved={onChanged} />
     </Card>
+  );
+}
+
+/** Once a member tracks a supplement, the daily checklist supplies its own Add action. */
+export function SupplementSetupTile() {
+  const day = useFoodLogDay(todayLocalISO());
+  const plan = useFoodLogPlan();
+  const refresh = useRefreshLog();
+  const [open, setOpen] = useState(false);
+  if (!day.data || day.data.supplements?.length || plan?.supplements.length) return null;
+  return (
+    <>
+      <ToolTile icon={Pill} title="Track a supplement" onClick={() => setOpen(true)} />
+      {open && <AddSupplementSheet open={open} onOpenChange={setOpen} onAdded={refresh} />}
+    </>
   );
 }
 

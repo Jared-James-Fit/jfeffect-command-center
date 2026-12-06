@@ -5,6 +5,7 @@
  * Best-effort: a table that can't be read leaves that part out, never the
  * check-in itself.
  */
+import { canUseAthleteRoadmap, readRoadmapClient } from "@/lib/premium/member-planning.server";
 import { NUTRITION_REQUEST_FORM_ID } from "@/lib/nutrition-request";
 import { planCheckin, type CheckinPlan, type PlanInput, type ProgressSchedule } from "@/lib/checkin-coordination/plan";
 import { foldGaps, foldOptions, type FoldQuestion } from "@/lib/checkin-coordination/nutrition-fold";
@@ -58,7 +59,7 @@ export async function loadNutritionSide(sb: any, clientId: string, due: string, 
 }
 
 export async function loadPlanInput(sb: any, clientId: string, due: string, foldedAt: string | null = null): Promise<PlanInput | null> {
-  const { data: c } = await sb.from("clients").select("id, user_id, sex, bodyweight_goal_type, bodyweight_goal_date").eq("id", clientId).maybeSingle();
+  const { data: c } = await sb.from("clients").select("id, user_id, service_tier, sex, bodyweight_goal_type, bodyweight_goal_date").eq("id", clientId).maybeSingle();
   if (!c) return null;
   const uid: string | null = c.user_id ?? null;
   const [bw, preps, photos, tape, schedules, nutrition, plans, roadmap, lifestyle] = await Promise.all([
@@ -70,7 +71,9 @@ export async function loadPlanInput(sb: any, clientId: string, due: string, fold
     loadNutritionSide(sb, clientId, due, foldedAt),
     safe<any[]>(() => sb.from("nutrition_targets").select("phase, status, start_date").eq("client_id", clientId).neq("status", "Archived").order("start_date", { ascending: false }).limit(1), []),
     // the roadmap's follow-ups, only once the coach approved a roadmap
-    safe<any>(() => sb.from("nutrition_roadmaps").select("asks, next_checkin_reason, active_revision_id").eq("client_id", clientId).maybeSingle(), null),
+    canUseAthleteRoadmap(sb, c).then(allowed => allowed
+      ? safe<any>(() => sb.from("nutrition_roadmaps").select("asks, next_checkin_reason, active_revision_id").eq("client_id", clientId).maybeSingle(), null)
+      : null).catch(() => null),
     // their work & lifestyle profile: one missing answer may ride on the check-in (null when unreadable: nothing asked)
     safe<any>(() => sb.from("client_lifestyle").select("*").eq("client_id", clientId).maybeSingle().then((r: any) => (r?.error ? r : { data: r?.data ?? {} })), null),
   ]);
@@ -125,14 +128,21 @@ export async function ensureCheckinPlan(admin: any, row: { id: string; client_id
 /** The stored plan with its Nutrition Update part read again (added, made inline, or dropped once answered). */
 async function refreshNutrition(admin: any, row: { id: string; client_id: string; created_at: string; nutrition_requested_at?: string | null }, plan: CheckinPlan): Promise<CheckinPlan> {
   const due = String(row.created_at).slice(0, 10);
-  const side = await loadNutritionSide(admin, row.client_id, due, row.nutrition_requested_at ?? null).catch(() => null);
-  if (!side) return plan;
-  const fresh = planCheckin({ due, lastWeighIn: due, weighInsLast7: 1, meet: null, goal: null, lastPhotos: null, lastMeasurements: null, schedules: [], ...side });
-  const next = fresh.extras.find((e) => e.key === "nutrition_update") ?? null;
-  const prev = plan.extras.find((e) => e.key === "nutrition_update") ?? null;
-  if (JSON.stringify(next) === JSON.stringify(prev)) return plan;
-  const updated: CheckinPlan = { ...plan, extras: [...plan.extras.filter((e) => e.key !== "nutrition_update"), ...(next ? [next] : [])] };
-  await admin.from("messenger_checkins").update({ plan: updated }).eq("id", row.id).eq("status", "pending");
+  const hasRoadmap = plan.extras.some(e => e.key === "roadmap");
+  const [side, allowed] = await Promise.all([
+    loadNutritionSide(admin, row.client_id, due, row.nutrition_requested_at ?? null).catch(() => null),
+    hasRoadmap ? readRoadmapClient(admin, row.client_id).then(Boolean).catch(() => null) : true,
+  ]);
+  const prev = plan.extras.find(e => e.key === "nutrition_update") ?? null;
+  const next = side
+    ? planCheckin({ due, lastWeighIn: due, weighInsLast7: 1, meet: null, goal: null, lastPhotos: null, lastMeasurements: null, schedules: [], ...side }).extras.find(e => e.key === "nutrition_update") ?? null
+    : prev;
+  let extras = allowed ? plan.extras : plan.extras.filter(e => e.key !== "roadmap");
+  if (JSON.stringify(next) !== JSON.stringify(prev)) extras = [...extras.filter(e => e.key !== "nutrition_update"), ...(next ? [next] : [])];
+  if (extras === plan.extras) return plan;
+  const updated: CheckinPlan = { ...plan, extras };
+  // An unconfirmed grant hides roadmap questions for this read only. A confirmed downgrade updates the open record.
+  if (allowed !== null) await admin.from("messenger_checkins").update({ plan: updated }).eq("id", row.id).eq("status", "pending");
   return updated;
 }
 

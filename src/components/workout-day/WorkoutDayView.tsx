@@ -422,7 +422,8 @@ export type WorkoutDayViewNavigation = {
   backTo: string;
   /** Full-list page for "All workouts" links + post-completion navigation. */
   listPath: string;
-  /** Messages page for "Contact Coach" / "Message Coach" CTAs. */
+  hasCoach: boolean;
+  /** Coaching conversation or member support, according to the viewed athlete. */
   messagesPath: string;
 };
 
@@ -2662,7 +2663,7 @@ function WorkoutDay({
       return (
         <div className="mx-auto w-full max-w-3xl space-y-3 p-6">
           {dayState === "empty" ? (
-            <EmptyState title="This workout isn't on your plan anymore" detail="It may have been moved or removed by your coach." />
+            <EmptyState title="This workout isn't on your plan anymore" detail="Open Workouts to see your current schedule." />
           ) : dayState === "offline" ? (
             <OfflineState what="this workout" />
           ) : (
@@ -2866,7 +2867,7 @@ function WorkoutDay({
         {completion?.completed_at && client?.id && (
           <CompletedWorkoutActions
             ctx={{ kind: "client", dayId, scheduledWorkoutId }}
-            hasCoach
+            hasCoach={navigation.hasCoach}
             actAsClientId={isImpersonating ? client.id : null}
             initialReview={
               existingReview
@@ -3275,7 +3276,7 @@ function WorkoutDay({
                 }
               : { kind: "client", dayId, scheduledWorkoutId }
           }
-          hasCoach
+          hasCoach={navigation.hasCoach}
           initial={
             existingReview
               ? ({
@@ -3424,9 +3425,7 @@ function looksSuspicious(load: number, unit: "kg" | "lb"): boolean {
 
 function SuggestedLoadBadge({ load, unit, exerciseName }: { load: number; unit: "kg" | "lb"; exerciseName: string }) {
   const nav = useWorkoutNavigation();
-  // Cheap suspicious-load heuristic: extreme absolute values flag a likely unit / data error.
-  // We deliberately keep this client-side and non-blocking — clients must always stop and
-  // contact their coach if anything looks wrong.
+  // Extreme absolute values flag a possible unit or data error for the athlete to check.
   const suspicious = looksSuspicious(load, unit);
   return (
     <div className="mt-1 flex flex-wrap items-center gap-1.5">
@@ -3444,13 +3443,15 @@ function SuggestedLoadBadge({ load, unit, exerciseName }: { load: number; unit: 
           <PopoverContent side="top" className="w-72 text-xs leading-relaxed">
             <p className="font-semibold mb-1">What is Suggested Load?</p>
             <p className="text-muted-foreground">
-              Suggested Load is the starting weight programmed by your coach for <span className="font-medium text-foreground">{exerciseName}</span>. Adjust only when your plan or coach allows it. If the weight looks incorrect, unusually high, or you feel uncomfortable lifting it, stop and contact your coach before continuing.
+              The program’s starting weight for <span className="font-medium text-foreground">{exerciseName}</span>. {nav.hasCoach
+                ? "Follow your coach’s instructions. If the weight looks incorrect or feels unsafe, stop and check with your coach."
+                : "Check the weight and unit before starting. Skip the set if the load feels unsafe."}
             </p>
-            <div className="mt-2 flex gap-2">
-              <Link to={nav.messagesPath} className="inline-flex items-center gap-1 rounded-md bg-primary px-2 py-1 text-[11px] font-semibold text-primary-foreground">
+            {nav.hasCoach && (
+              <Link to={nav.messagesPath} className="mt-2 inline-flex items-center gap-1 rounded-md bg-primary px-2 py-1 text-[11px] font-semibold text-primary-foreground">
                 <MessageCircle className="h-3 w-3" /> Contact Coach
               </Link>
-            </div>
+            )}
           </PopoverContent>
         </Popover>
       </div>
@@ -3464,13 +3465,13 @@ function SuggestedLoadBadge({ load, unit, exerciseName }: { load: number; unit: 
           <PopoverContent side="top" className="w-72 text-xs leading-relaxed">
             <p className="font-semibold mb-1">Check this weight before lifting</p>
             <p className="text-muted-foreground">
-              {load} {unit} is much higher than expected for most lifters on this exercise. Confirm the unit (kg vs lb) and contact your coach before lifting if it looks incorrect. Never lift a weight you believe is unsafe.
+              {load} {unit} is much higher than expected for most lifters on this exercise. Confirm whether the weight is in kg or lb. {nav.hasCoach && "If it looks incorrect, check with your coach. "}Skip the set if the load feels unsafe.
             </p>
-            <div className="mt-2 flex gap-2">
-              <Link to={nav.messagesPath} className="inline-flex items-center gap-1 rounded-md bg-primary px-2 py-1 text-[11px] font-semibold text-primary-foreground">
+            {nav.hasCoach && (
+              <Link to={nav.messagesPath} className="mt-2 inline-flex items-center gap-1 rounded-md bg-primary px-2 py-1 text-[11px] font-semibold text-primary-foreground">
                 <MessageCircle className="h-3 w-3" /> Contact Coach
               </Link>
-            </div>
+            )}
           </PopoverContent>
         </Popover>
       )}
@@ -3498,13 +3499,13 @@ function UnsupportedExerciseCard({ row }: { row: any }) {
         <div className="space-y-1">
           <div className="text-sm font-bold">{name}</div>
           <p className="text-sm text-foreground/90">
-            This exercise prescription needs an updated logging format. Contact your coach before completing this exercise.
+            This exercise needs an updated logging format. {nav.hasCoach ? "Contact your coach before completing it." : "You can keep logging the other exercises."}
           </p>
           <Link
             to={nav.messagesPath}
             className="mt-2 inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground"
           >
-            <MessageCircle className="h-3 w-3" /> Message Coach
+            <MessageCircle className="h-3 w-3" /> {nav.hasCoach ? "Message Coach" : "Contact support"}
           </Link>
         </div>
       </div>
@@ -5496,7 +5497,7 @@ function ExerciseBlock({ row, dayId, dayTitle, dayIndex, clientId, blockId, setS
           {showVelocity && <span title="Average concentric velocity of the set, in m/s">Avg Vel</span>}
           {!hideWeight && <span className="truncate">{loadColumnLabel(rowLoadType, activeUnit)}</span>}
           {videoColumn && (
-            <span className="flex justify-center" title="A video of the set, for your coach">
+            <span className="flex justify-center" title="A video of the set">
               <Video className="h-3.5 w-3.5" aria-hidden />
               <span className="sr-only">Video</span>
             </span>
@@ -5787,9 +5788,9 @@ function ExerciseNotesSheet({ open, onOpenChange, clientId, dayId, dayTitle, row
   const qc = useQueryClient();
   // A coaching client's note goes to their coach in Messages (a member has no coach; a coach in
   // "View as client" isn't the athlete talking, so nothing is sent then).
-  const { isSelfServe } = useServiceTier();
+  const { isCoaching } = useServiceTier();
   const { isImpersonating } = useClientImpersonation();
-  const toCoach = !isSelfServe && !isImpersonating;
+  const toCoach = isCoaching && !isImpersonating;
 
   // Per-exercise note history. Lazy: only fetched when the sheet is open,
   // keyed by canonical exercise identity, and cached so reopening is instant.
@@ -7896,6 +7897,7 @@ function WorkoutLoadFailureCard({
   error: Error | null;
   onRetry: () => void;
 }) {
+  const nav = useWorkoutNavigation();
   const notifyFn = useServerFn(notifyCoachOfWorkoutFailure);
   return (
     <Card className="border-destructive/40 bg-destructive/5 p-6 space-y-4">
@@ -7903,7 +7905,7 @@ function WorkoutLoadFailureCard({
         <AlertTriangle className="mt-1 h-6 w-6 shrink-0 text-destructive" />
         <div className="space-y-1">
           <div className="text-base font-bold">Workout didn’t load properly.</div>
-          <div className="text-sm text-muted-foreground">Please contact your coach so we can fix this fast. Your logged data is protected, and Finish Workout is disabled until the logger recovers.</div>
+          <div className="text-sm text-muted-foreground">Try loading your workout again. You can finish it once the logger recovers.</div>
         </div>
       </div>
       {error?.message && (
@@ -7912,37 +7914,43 @@ function WorkoutLoadFailureCard({
         </div>
       )}
       <div className="flex flex-wrap gap-2">
-        <ActionButton
-          jobLabel="Notifying coach"
-          jobDescription={clientName ?? undefined}
-          loadingLabel="Notifying…"
-          successLabel="Coach notified"
-          icon={<Send className="h-4 w-4" />}
-          onAction={async () => {
-            await runJob(
-              { title: "Notifying coach", description: clientName ?? "Workout load failure", steps: ["Capturing context", "Creating alert", "Sending SMS", "Done"], successToast: "Coach has been notified" },
-              async (job) => {
-                job.completeStep(0);
-                const device = typeof navigator !== "undefined" ? { userAgent: navigator.userAgent } : null;
-                job.completeStep(1);
-                const res: any = await notifyFn({ data: {
-                  client_id: clientId ?? undefined,
-                  workout_id: dayId,
-                  page_route: route,
-                  error_type: "workout_load_failure",
-                  error_message: error?.message ?? null,
-                  device_info: device,
-                  details: { stack: error?.stack ?? null },
-                } });
-                job.completeStep(2);
-                job.completeStep(3);
-                return res;
-              },
-            );
-          }}
-        >
-          Notify Coach
-        </ActionButton>
+        {nav.hasCoach ? (
+          <ActionButton
+            jobLabel="Notifying coach"
+            jobDescription={clientName ?? undefined}
+            loadingLabel="Notifying…"
+            successLabel="Coach notified"
+            icon={<Send className="h-4 w-4" />}
+            onAction={async () => {
+              await runJob(
+                { title: "Notifying coach", description: clientName ?? "Workout load failure", steps: ["Capturing context", "Creating alert", "Sending SMS", "Done"], successToast: "Coach has been notified" },
+                async (job) => {
+                  job.completeStep(0);
+                  const device = typeof navigator !== "undefined" ? { userAgent: navigator.userAgent } : null;
+                  job.completeStep(1);
+                  const res: any = await notifyFn({ data: {
+                    client_id: clientId ?? undefined,
+                    workout_id: dayId,
+                    page_route: route,
+                    error_type: "workout_load_failure",
+                    error_message: error?.message ?? null,
+                    device_info: device,
+                    details: { stack: error?.stack ?? null },
+                  } });
+                  job.completeStep(2);
+                  job.completeStep(3);
+                  return res;
+                },
+              );
+            }}
+          >
+            Notify Coach
+          </ActionButton>
+        ) : (
+          <Button asChild variant="outline">
+            <Link to={nav.messagesPath}>Contact support</Link>
+          </Button>
+        )}
         <Button variant="outline" onClick={onRetry}>
           <RefreshCw className="mr-2 h-4 w-4" /> Try Again
         </Button>

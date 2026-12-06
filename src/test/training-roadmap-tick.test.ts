@@ -82,11 +82,11 @@ describe("a roadmap run answers inside the cron's time", () => {
 });
 
 /** A database holding one programmed block; reading the block takes `readMs` of the run's time. */
-function programmedBlock(readMs: number) {
+function programmedBlock(readMs: number, tier = "coaching", premium = false) {
   let clock = 2_000_000;
   vi.spyOn(Date, "now").mockImplementation(() => clock);
   const writes: string[] = [];
-  const block = { id: "b1", client_id: "c1", name: "Block 1 — Strength", goal: null, training_focus: null, start_date: "2026-11-23", end_date: "2026-12-20", weeks: 1, week_duration_days: 7, prep_id: null, status: "Active", archived: false, client_visible: true, sort_order: 1, created_at: "2026-11-01", source_template_block_key: null };
+  const block = { id: "b1", client_id: "c1", name: "Block 1 — Strength", goal: null, training_focus: null, start_date: "2026-11-23", end_date: "2026-12-20", weeks: 1, week_duration_days: 7, prep_id: null, status: "Active", archived: false, client_visible: true, sort_order: 1, created_at: "2026-11-01", source_template_block_key: null, athlete: { id: "c1", user_id: "u1", service_tier: tier } };
   const data: Record<string, unknown> = {
     pl_blocks: [block],
     pl_weeks: [{ id: "w1", week_index: 1, phase: null, start_date: "2026-11-23", end_date: "2026-11-29", archived: false, deleted_at: null }],
@@ -103,6 +103,7 @@ function programmedBlock(readMs: number) {
     b.delete = () => ((op = "delete"), writes.push(`${table}:delete`), b);
     b.insert = () => (writes.push(`${table}:insert`), b);
     b.maybeSingle = async () => {
+      if (table === "clients") return { data: { ...block.athlete, archived: false }, error: null };
       if (table === "pl_blocks") {
         clock += readMs;
         return { data: block, error: null };
@@ -112,8 +113,27 @@ function programmedBlock(readMs: number) {
     b.then = (res: any, rej: any) => Promise.resolve({ data: op === "select" ? data[table] ?? [] : null, error: null }).then(res, rej);
     return b;
   };
-  return { admin: { from }, writes };
+  const rpc = async (name: string) => ({ data: name === "premium_active" ? premium : name === "member_can_consume", error: null });
+  return { admin: { from, rpc }, writes };
 }
+
+describe("automatic training roadmap access", () => {
+  it("finishes a free member's queue entry without generating notes or changing the program", async () => {
+    calls.n = 0;
+    const f = programmedBlock(1_000, "self_serve");
+    const r = await runRoadmapTick(f.admin);
+    expect(r.results).toEqual([{ blockId: "b1", outcome: "not_included" }]);
+    expect(calls.n).toBe(0);
+    expect(f.writes).toEqual(["pl_roadmap_queue:delete"]);
+  });
+
+  it("still asks the writer for an eligible Premium member", async () => {
+    calls.n = 0;
+    const f = programmedBlock(1_000, "self_serve", true);
+    await runRoadmapTick(f.admin);
+    expect(calls.n).toBeGreaterThan(0);
+  });
+});
 
 describe("a model call never runs past the run's time", () => {
   it("a block with no time left for a call waits for the next run: no call, no try used, nothing written", async () => {
