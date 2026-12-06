@@ -1,4 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
+import { povTargetInput } from "@/lib/pov/pov-target";
+import { requirePovTarget } from "@/lib/pov/require-pov-target.server";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { clientGoalsSetupSchema, EDITABLE_GOALS_FIELDS, isGoalsSetupComplete, type ClientGoalsSetupRow } from "@/lib/client-goals/schema";
@@ -236,19 +238,23 @@ export const clearGoalsUpdateRequestFn = createServerFn({ method: "POST" })
 /** Fetch the signed-in member's own Goals & Setup row. Returns null when no client record exists. */
 export const getMyGoalsSetupFn = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
-    const { supabase, userId } = context;
-    const { data: client } = await supabase
+  .inputValidator((input: unknown) => povTargetInput.nullish().parse(input))
+  .handler(async ({ data: pov, context }) => {
+    const userId = pov ? (await requirePovTarget(context, pov)).userId : context.userId;
+    const db = pov ? (await import("@/integrations/supabase/client.server")).supabaseAdmin : context.supabase;
+    const { data: client, error: clientError } = await db
       .from("clients")
       .select("id")
       .eq("user_id", userId)
       .maybeSingle();
+    if (clientError) throw new Error(clientError.message);
     if (!client) return { goals: null as any };
-    const { data: goals } = await supabase
+    const { data: goals, error } = await db
       .from("client_goals_setup")
       .select("main_goal, training_days_per_week, workout_length_minutes, training_experience, training_styles, training_location, equipment, completed_at")
       .eq("client_id", (client as any).id)
       .maybeSingle();
+    if (error) throw new Error(error.message);
     return { goals: goals ?? null };
   });
 

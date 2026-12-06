@@ -145,7 +145,7 @@ export function useClientNavBadges(): Record<string, NavBadge> {
   const { data: directs } = useDirectThreads(enabled);
   const { data: crews } = useCrewThreads(enabled);
   // Muted chats don't count; chats marked unread do.
-  const { prefs: chatPrefs } = useChatPrefs(enabled);
+  const { prefs: chatPrefs, privateUnread } = useChatPrefs(enabled);
   // New community posts since you last opened it (cleared server-side when you do).
   // Staff see the same count on their League button; a view-only login can't
   // clear it, so it gets none.
@@ -170,7 +170,7 @@ export function useClientNavBadges(): Record<string, NavBadge> {
 
   const messagesCount = messagesBadgeCount({
     coachMessages: unread,
-    directThreads: waitingChatCount((directs ?? []).map((t) => ({ key: t.group_id, unread: isUnread(t, targetUserId), at: t.last_at })), chatPrefs),
+    directThreads: pov.isPov ? privateUnread : waitingChatCount((directs ?? []).map((t) => ({ key: t.group_id, unread: isUnread(t, targetUserId), at: t.last_at })), chatPrefs),
     crewThreads: waitingChatCount((crews ?? []).map((t) => ({ key: t.group_id, unread: isCrewUnread(t, targetUserId), at: t.last_at })), chatPrefs),
     groupThreads: targetUserId ? coachGroupsWaiting(data.groupMemberships ?? [], data.groupMsgs ?? [], targetUserId, chatPrefs) : 0,
     supportReplies: data.supportUnread ?? 0,

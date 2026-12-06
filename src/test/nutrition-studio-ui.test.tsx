@@ -92,7 +92,7 @@ describe("the member Nutrition landing", () => {
     const uid = fixture.preview ? "athlete" : "u1";
     const clientId = fixture.preview ? "c1" : null;
     const accessKey = ["current-member-access", uid, false];
-    qc.setQueryData(fixture.preview ? ["pov-crew", "preview1", uid, clientId, ...accessKey] : accessKey, {
+    qc.setQueryData(fixture.preview ? ["pov-crew", "preview1", uid, clientId, "pov-access", false] : accessKey, {
       member: { subscription_status: paid ? "Active" : "Free", stripe_subscription_id: paid ? "sub" : null },
       access: premium ? [{ active: true, access_level_key: "jf_premium" }] : [],
     });

@@ -6,6 +6,8 @@
 //   adminCancelMember, adminFreezeMember, adminHoldPlanMember, adminReactivateMember,
 //   adminCompAccess.
 import { createServerFn } from "@tanstack/react-start";
+import { povTargetInput } from "@/lib/pov/pov-target";
+import { requirePovTarget } from "@/lib/pov/require-pov-target.server";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { stripeFetch, formEncode, getStripeKeyForMode, getStripeKeyDiagnostics, detectStripeKeyMode, type StripeMode } from "@/lib/stripe.server";
@@ -88,7 +90,8 @@ async function applyStripeStateToMember(memberId: string, sub: any, holdPriceId:
 
 async function findMemberByUser(userId: string) {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  const { data } = await supabaseAdmin.from("app_members").select("*").eq("user_id", userId).maybeSingle();
+  const { data, error } = await supabaseAdmin.from("app_members").select("*").eq("user_id", userId).maybeSingle();
+  if (error) throw new Error(error.message);
   return data;
 }
 
@@ -687,13 +690,14 @@ export const completeJfSignup = createServerFn({ method: "POST" })
 
 export const getMyJfBilling = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
-    const { userId } = context as any;
+  .inputValidator((input: unknown) => povTargetInput.nullish().parse(input))
+  .handler(async ({ data: pov, context }) => {
+    const userId = pov ? (await requirePovTarget(context, pov)).userId : context.userId;
     let member: any = await findMemberByUser(userId);
     if (!member) return { member: null, settings: null, lifecycle: null };
     // Server-side lazy enforcement: if grace expired, restrict access now.
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    member = await enforceGraceIfExpired(supabaseAdmin, member);
+    member = await enforceGraceIfExpired(supabaseAdmin, member, { preview: !!pov });
     const s = await loadSettings();
     const graceDays = Number(s.grace_period_days ?? 5);
     // Resolve the canonical lifecycle so the UI gets one consistent action.
@@ -763,7 +767,14 @@ export const getMyJfBilling = createServerFn({ method: "GET" })
     };
   });
 
+async function assertPersonalBillingSession() {
+  const { getRequestHeader } = await import("@tanstack/react-start/server");
+  const { POV_SESSION_HEADER } = await import("@/lib/pov/pov-rules");
+  if (getRequestHeader(POV_SESSION_HEADER)) throw new Error("Only the account holder can manage billing.");
+}
+
 async function assertMyMember(userId: string) {
+  await assertPersonalBillingSession();
   const m = await findMemberByUser(userId);
   if (!m) throw new Error("No member account.");
   if (!m.stripe_subscription_id) throw new Error("No subscription on file.");
@@ -851,6 +862,7 @@ export const restartMembership = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { userId } = context as any;
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    await assertPersonalBillingSession();
     const member = await findMemberByUser(userId);
     if (!member) throw new Error("No member account found.");
     if (member.cross_account_locked) {
@@ -1040,6 +1052,7 @@ export const openBillingPortal = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => PortalInput.parse(d))
   .handler(async ({ data, context }) => {
     const { userId } = context as any;
+    await assertPersonalBillingSession();
     const member = await findMemberByUser(userId);
     if (!member?.stripe_customer_id) throw new Error("No billing account found.");
     const s = await loadSettings();

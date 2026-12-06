@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { useViewingAsClient, usePortalUserId } from "@/lib/client-impersonation";
+import { useClientImpersonation, usePortalUserId } from "@/lib/client-impersonation";
 import { useAuth } from "@/lib/auth";
-import { getMySetupStatus, previewMemberSetup, updateMyMemberProfile } from "@/lib/member-setup.functions";
+import { updateMyMemberProfile } from "@/lib/member-setup.functions";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -49,6 +49,7 @@ type Step = SetupStep;
 import { WEEK_DAYS, SHORT_DAY } from "@/lib/training-schedule";
 import { isFreeAccount, openSetupSteps, type SetupStep } from "@/lib/member-setup-steps";
 import { invalidateScheduleQueries } from "@/lib/schedule-invalidate";
+import { useMemberSetupStatus } from "@/lib/use-member-setup-status";
 import { useServiceTier } from "@/lib/service-tier";
 
 export function MemberSetupWizard({
@@ -59,14 +60,12 @@ export function MemberSetupWizard({
   onClose: () => void;
 }) {
   const { user } = useAuth();
-  const preview = useViewingAsClient();
+  const { isImpersonating: preview } = useClientImpersonation();
   const portalUserId = usePortalUserId();
   const qc = useQueryClient();
   const { clientId } = useServiceTier();
-  const fetchStatus = useServerFn(getMySetupStatus);
   const update = useServerFn(updateMyMemberProfile);
-  const previewRead = useServerFn(previewMemberSetup);
-  const { data, isPending, isError } = useQuery<Awaited<ReturnType<typeof fetchStatus>> | Awaited<ReturnType<typeof previewRead>>>({ queryKey: preview ? ["m-setup-status-preview", clientId] : ["m-setup-status"], queryFn: async () => preview ? await previewRead({ data: { clientId: clientId! } }) : await fetchStatus(), enabled: open && (!preview || !!clientId) });
+  const { data, isPending, isError } = useMemberSetupStatus(open);
   const m = data?.member as any;
   const { data: unitRow } = useQuery({
     ...weightUnitSetupQuery(portalUserId),

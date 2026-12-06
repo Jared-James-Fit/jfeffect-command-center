@@ -7,9 +7,9 @@ import { Link } from "@tanstack/react-router";
 import { ArrowUp, ChevronLeft, LifeBuoy, Loader2, MessageCircle, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
-import { askForPerson, getMemberSupport, getMySupportThread, markMyThreadRead, sendSupportMessage } from "@/lib/member-support.functions";
+import { askForPerson, getMySupportThread, markMyThreadRead, sendSupportMessage } from "@/lib/member-support.functions";
 import { CLEO_SUPPORT_LABEL, supportSegments } from "@/lib/support-cleo/rules";
-import { useClientImpersonation, useViewingAsClient } from "@/lib/client-impersonation";
+import { usePovTarget } from "@/lib/pov/pov-target";
 import { PREVIEW_ONLY_MESSAGE } from "@/lib/community";
 import { AutoGrowTextarea } from "@/components/ui/auto-grow-textarea";
 import { Button } from "@/components/ui/button";
@@ -23,20 +23,15 @@ const timeLabel = (iso: string) =>
 
 /** The JF Effect Support chat's data: the person's own, or (View as client) theirs, read-only. */
 export function useSupportConversation() {
-  const previewing = useViewingAsClient();
-  const { client: povClient } = useClientImpersonation();
+  const target = usePovTarget();
+  const { user } = useAuth();
+  const previewing = target.isPov;
   const fetchMine = useServerFn(getMySupportThread);
-  const fetchAsCoach = useServerFn(getMemberSupport);
-  const key = ["m-support", previewing ? povClient?.id ?? "pov" : "me"] as const;
+  const key = target.key(["m-support", user?.id]);
   const q = useQuery({
     queryKey: key,
-    queryFn: async () => {
-      if (previewing && povClient?.id) {
-        const r = await fetchAsCoach({ data: { clientId: povClient.id } });
-        return { thread: r.thread, messages: r.messages, tier: r.person?.tier ?? null };
-      }
-      return fetchMine();
-    },
+    enabled: !!user && target.ready,
+    queryFn: () => fetchMine({ data: { pov: target.pov } }),
   });
   const messages = (q.data?.messages ?? []) as SupportMsg[];
   const thread = q.data?.thread as { id: string; unread_for_member?: number; handler?: string; status?: string } | null | undefined;

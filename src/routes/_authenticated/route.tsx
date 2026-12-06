@@ -163,21 +163,19 @@ function AuthenticatedLayout() {
     // Two-step sign-in first (the admin and finance logins, and anyone with an authenticator):
     // nothing behind it renders until the session has had its code.
     <StaffMfaGate>
-      {/* Coaching Agreement: status, the launch popup and the signing flow. It sits above every
-          signed-in page so the popup shows once per app open wherever the client lands. */}
-      <CoachingAgreementProvider>
-        <NavigationProgress />
-        <SignedInAppContext.Provider value>
-          <Outlet />
-        </SignedInAppContext.Provider>
-        <ClientProfileOverlayMount />
-        <MemberProfileOverlayMount />
-        <ThemeAccountSync />
-        {/* a set video iOS cut off mid-upload carries on by itself */}
-        <SetVideoResume />
-        {/* an account in Recently deleted: Restore (or Contact support) over everything */}
-        <AccountLifecycleGate />
-      </CoachingAgreementProvider>
+      <AccountLifecycleGate>
+        <CoachingAgreementProvider>
+          <NavigationProgress />
+          <SignedInAppContext.Provider value>
+            <Outlet />
+          </SignedInAppContext.Provider>
+          <ClientProfileOverlayMount />
+          <MemberProfileOverlayMount />
+          <ThemeAccountSync />
+          {/* a set video iOS cut off mid-upload carries on by itself */}
+          <SetVideoResume />
+        </CoachingAgreementProvider>
+      </AccountLifecycleGate>
     </StaffMfaGate>
   );
 }

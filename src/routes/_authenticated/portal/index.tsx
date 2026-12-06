@@ -2,8 +2,11 @@ import { useGoalsServiceScope } from "@/lib/client-goals/use-goals-service-scope
 import { HomeSectionLabel } from "@/components/portal/home-section-label";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { asAthleteSex } from "@/lib/athlete-sex";
 import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
+import { ErrorState } from "@/components/loading/load-states";
+import { usePovTarget } from "@/lib/pov/pov-target";
 import { usePortalUserId, useViewingAsClient } from "@/lib/client-impersonation";
 import { HandlingSetupDialog } from "@/components/portal/setup-handling-dialog";
 import { type ClientGoalsSetupRow } from "@/lib/client-goals/schema";
@@ -49,9 +52,10 @@ function greeting() {
 }
 
 function PortalHome() {
-  const { user, role } = useAuth();
+  const { role } = useAuth();
   const portalUserId = usePortalUserId();
   const viewingAsClient = useViewingAsClient();
+  const target = usePovTarget();
   const offlineNoCache = useIsOfflineWithoutCache();
   const qc = useQueryClient();
   // A JF member (self-serve): same Home, without the coach's pieces.
@@ -78,38 +82,42 @@ function PortalHome() {
   const bootstrapOcc = useServerFn(bootstrapClientOccurrences);
   const ensureMessengerCheckins = useServerFn(ensureDueMessengerCheckins);
   useEffect(() => {
+    if (viewingAsClient) return;
     try {
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
       if (tz) void persistTz({ data: { timeZone: tz } }).catch(() => {});
     } catch {}
-  }, [persistTz]);
+  }, [persistTz, viewingAsClient]);
 
   // Bootstrap query — collapses the dashboard startup waterfall.
   // Fetches the client, then its Goals & Setup row, and primes the React
   // Query cache under their existing keys so the per-section useQuery hooks
   // render from cache immediately on first paint.
   useQuery({
-    queryKey: ["portal-bootstrap", portalUserId],
-    enabled: !!portalUserId,
+    queryKey: target.key(["portal-bootstrap", portalUserId]),
+    enabled: !!portalUserId && target.ready,
     staleTime: 30_000,
     queryFn: async () => {
-      const { data: clientRow } = await supabase
+      const { data: clientRow, error } = await supabase
         .from("clients").select("*").eq("user_id", portalUserId!).maybeSingle();
-      qc.setQueryData(["my-client", portalUserId], clientRow ?? null);
+      if (error) throw error;
+      qc.setQueryData(target.key(["my-client", portalUserId]), clientRow ?? null);
       if (!clientRow?.id) return { client: null, goalsSetup: null as ClientGoalsSetupRow | null };
       const goalsRes = await (supabase as any)
         .from("client_goals_setup").select("*").eq("client_id", clientRow.id).maybeSingle();
+      if (goalsRes.error) throw goalsRes.error;
       const goalsSetup = (goalsRes.data ?? null) as ClientGoalsSetupRow | null;
-      qc.setQueryData(["client-goals-setup", clientRow.id], goalsSetup);
+      qc.setQueryData(target.key(["client-goals-setup", clientRow.id]), goalsSetup);
       return { client: clientRow, goalsSetup };
     },
   });
 
-  const { data: client, isPending: clientPending, isSuccess: clientSettled } = useQuery({
-    queryKey: ["my-client", portalUserId],
-    enabled: !!portalUserId,
+  const { data: client, isPending: clientPending, isSuccess: clientSettled, error: clientError, refetch: retryClient } = useQuery({
+    queryKey: target.key(["my-client", portalUserId]),
+    enabled: !!portalUserId && target.ready,
     queryFn: async () => {
-      const { data } = await supabase.from("clients").select("*").eq("user_id", portalUserId!).maybeSingle();
+      const { data, error } = await supabase.from("clients").select("*").eq("user_id", portalUserId!).maybeSingle();
+      if (error) throw error;
       return data;
     },
   });
@@ -117,7 +125,7 @@ function PortalHome() {
 
   useEffect(() => {
     // check-ins are the coach's: never seeded for a member
-    if (!client?.id || !coaching) return;
+    if (!client?.id || !coaching || viewingAsClient) return;
     // Seed the recurring occurrence, then let each surface use its Messenger card.
     void bootstrapOcc({ data: { clientId: client.id } })
       .then(() => ensureMessengerCheckins({ data: { clientId: client.id } }))
@@ -128,7 +136,7 @@ function PortalHome() {
         }
       })
       .catch(() => {});
-  }, [client?.id, coaching, bootstrapOcc, ensureMessengerCheckins, qc]);
+  }, [client?.id, coaching, bootstrapOcc, ensureMessengerCheckins, qc, viewingAsClient]);
 
 
   const scope = useGoalsServiceScope(client?.id);
@@ -139,7 +147,6 @@ function PortalHome() {
   // Only derive the name from the loaded client record. Falling back to the
   // email username mid-load caused a visible "jaredm…" → "Jared" flash.
   const firstName = (client?.full_name ?? "").split(" ")[0];
-  void user;
 
   // We render the shell + per-section skeletons immediately so the dashboard
   // never blocks waiting on one query. Each section is wrapped in a local
@@ -218,6 +225,7 @@ function PortalHome() {
             </SectionErrorBoundary>
           )}
 
+          {!client && clientError ? <ErrorState what="your profile" error={clientError} onRetry={() => void retryClient()} /> : null}
           {clientSettled && !client ? <NoProfileCard /> : null}
 
           {/* an account headshot update that's outstanding (hidden once snoozed or done; a new client's
@@ -229,7 +237,7 @@ function PortalHome() {
           )}
           {client?.id && (
             <SectionErrorBoundary label="Sex prompt">
-              <SexPromptCard enabled={role === "client" || role === "member"} />
+              <SexPromptCard enabled={viewingAsClient || role === "client" || role === "member"} preview={viewingAsClient ? { sex: asAthleteSex(client.sex) } : undefined} />
             </SectionErrorBoundary>
           )}
 

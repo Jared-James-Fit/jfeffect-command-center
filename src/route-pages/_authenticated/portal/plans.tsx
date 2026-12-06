@@ -17,7 +17,7 @@ import { CategoryRail } from "@/components/programs/category-rail";
 import { FiltersSheet, ActiveFilterChips, type FilterState } from "@/components/programs/filters-sheet";
 import { StartPlanDialog } from "@/components/programs/start-plan-dialog";
 import { useSavedPlans } from "@/components/athlete-programs/use-saved-plans";
-import { useClientImpersonation } from "@/lib/client-impersonation";
+import { usePovTarget } from "@/lib/pov/pov-target";
 
 type LibraryPlan = {
   id: string;
@@ -57,8 +57,9 @@ export function PlanLibraryBody({
 }) {
   const fetchLibrary = useServerFn(listMembershipLibrary);
   const fetchGoals = useServerFn(getMyGoalsSetupFn);
-  const { isImpersonating } = useClientImpersonation();
-  const saved = useSavedPlans(!isImpersonating);
+  const view = usePovTarget();
+  const isImpersonating = view.isPov;
+  const saved = useSavedPlans();
 
   const [q, setQ] = useState("");
   const [category, setCategory] = useState<CategoryId>("recommended");
@@ -66,15 +67,18 @@ export function PlanLibraryBody({
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [starting, setStarting] = useState<LibraryPlan | null>(null);
 
-  const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ["portal-plan-library"],
-    queryFn: () => fetchLibrary(),
+  const { data, isLoading: libraryLoading, isError, refetch } = useQuery({
+    queryKey: view.key(["portal-plan-library"]),
+    enabled: view.ready,
+    queryFn: () => fetchLibrary({ data: view.pov ?? undefined }),
   });
   const { data: goalsRes } = useQuery({
-    queryKey: ["m-goals-setup"],
-    queryFn: () => fetchGoals(),
+    queryKey: view.key(["m-goals-setup"]),
+    enabled: view.ready,
+    queryFn: () => fetchGoals({ data: view.pov ?? undefined }),
   });
 
+  const isLoading = !view.ready || libraryLoading;
   const plans = (data?.plans ?? []) as LibraryPlan[];
   const goals = goalsRes?.goals ?? null;
   const profileReady = isProfileReady(goals);
@@ -159,7 +163,7 @@ export function PlanLibraryBody({
       reasons={topPickIds.has(p.id) ? topPicks.find((r) => (r.program as LibraryPlan).id === p.id)?.reasons : undefined}
       disabled={p.allow_full_program === false}
       previewTo={{ to: "/portal/plans/$planId", params: { planId: p.id } }}
-      onAdd={() => setStarting(p)}
+      onAdd={() => isImpersonating ? toast.message("Only the member can start a plan.") : setStarting(p)}
       addLabel="Start plan"
       saved={saved.isSaved(p.id)}
       onToggleSave={() => toggleSave(p)}

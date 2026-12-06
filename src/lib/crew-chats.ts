@@ -59,18 +59,14 @@ export async function listCrewThreads(): Promise<CrewThread[]> {
 export function useCrewThreads(enabled = true) {
   const { user } = useAuth();
   const pov = usePovCrewRead();
-  return useQuery({
+  const q = useQuery({
     queryKey: pov.key(crewThreadsKey),
-    enabled: enabled && !!user && pov.ready,
-    queryFn: async (): Promise<CrewThread[]> => {
-      if (!pov.isPov) return listCrewThreads();
-      const { data, error } = await pov.read("crew_threads", "chat_crew_threads");
-      if (error) throw error;
-      return Array.isArray(data) ? data as CrewThread[] : [];
-    },
+    enabled: enabled && !!user && !pov.isPov,
+    queryFn: listCrewThreads,
     staleTime: 15_000,
     refetchInterval: 45_000,
   });
+  return pov.isPov ? { ...q, data: undefined } : q;
 }
 
 export function useCrewPeople(groupId: string | null) {

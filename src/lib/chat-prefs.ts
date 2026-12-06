@@ -1,3 +1,6 @@
+import { usePovTarget } from "@/lib/pov/pov-target";
+import { useServerFn } from "@tanstack/react-start";
+import { getPovChatSummary } from "./pov-chat-summary.functions";
 /**
  * Your own settings for each chat, iMessage style: Pin, Hide Alerts, Delete
  * (off your list until someone writes again) and Mark as Unread.
@@ -82,19 +85,21 @@ export function deletePatch(now = new Date().toISOString()): ChatPrefPatch {
  * which saves through useSetChatPrefs update straight away.
  */
 export function useChatPrefs(enabled = true, { live = false }: { live?: boolean } = {}) {
+  const target = usePovTarget();
+  const readSummary = useServerFn(getPovChatSummary);
+  const summary = useQuery({
+    queryKey: target.key(["member-inbox-summary"]),
+    enabled: enabled && target.isPov && target.ready,
+    queryFn: () => readSummary({ data: target.pov! }), staleTime: 15_000, refetchInterval: 45_000,
+  });
   const { user } = useAuth();
   const qc = useQueryClient();
   const pov = usePovCrewRead();
   const on = enabled && !!user && pov.ready;
   const q = useQuery({
     queryKey: pov.key(chatPrefsKey),
-    enabled: on,
-    queryFn: async (): Promise<ChatPref[]> => {
-      if (!pov.isPov) return listChatPrefs();
-      const { data, error } = await pov.read("chat_prefs", "");
-      if (error) throw error;
-      return Array.isArray(data) ? data as ChatPref[] : [];
-    },
+    enabled: on && !pov.isPov,
+    queryFn: listChatPrefs,
     staleTime: 60_000,
   });
   const resync = () => { void qc.invalidateQueries({ queryKey: chatPrefsKey }); };
@@ -107,9 +112,10 @@ export function useChatPrefs(enabled = true, { live = false }: { live?: boolean 
       .subscribe(onRealtimeRejoin(resync));
     return () => { supabase.removeChannel(ch); };
   }, [on, live, user, qc, pov.isPov]);
-  const rows = on && Array.isArray(q.data) ? q.data : null;
+  const data = pov.isPov ? summary.data?.groupPrefs : q.data;
+  const rows = on && Array.isArray(data) ? data : null;
   const prefs = useMemo(() => (rows ? toPrefMap(rows) : EMPTY), [rows]);
-  return { prefs, isFetched: q.isFetched };
+  return { prefs, privateUnread: pov.isPov ? summary.data?.privateUnread ?? 0 : 0, isFetched: pov.isPov ? summary.isFetched : q.isFetched };
 }
 
 /** Change one or more chats' settings (shows immediately; undone if it doesn't save). */

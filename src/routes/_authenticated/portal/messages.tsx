@@ -172,7 +172,7 @@ function ClientMessages() {
     : "Message your coach";
 
   const markCoachUnread = async () => {
-    if (!client?.id) return;
+    if (viewingAsClient || !client?.id) return;
     await markUnread(client.id, "client");
     qc.invalidateQueries({ queryKey: ["client-nav-badges"] });
     qc.invalidateQueries({ queryKey: ["coach-chat-last", client.id] });
@@ -195,7 +195,7 @@ function ClientMessages() {
     onOpenChange: setCoachChatOpen,
     openOnArrival: !!msg,
     markRead: async () => {
-      if (!client?.id) return;
+      if (viewingAsClient || !client?.id) return;
       await markRead(client.id, "client");
       qc.invalidateQueries({ queryKey: ["client-nav-badges"] });
       qc.invalidateQueries({ queryKey: ["coach-chat-last", client.id] });
@@ -235,6 +235,7 @@ function ClientMessages() {
             size="icon"
             className="h-10 w-10 shrink-0"
             title={`Call ${coachName}`}
+            disabled={viewingAsClient}
             aria-label={`Call ${coachName}`}
             onClick={() => setConfirm("call")}
           >
@@ -251,12 +252,12 @@ function ClientMessages() {
             <DropdownMenuContent align="end" className="min-w-48">
               {smsEnabled && (
                 // after the menu has closed, so the confirm takes focus cleanly
-                <DropdownMenuItem className="min-h-10" onSelect={() => window.setTimeout(() => setConfirm("sms"), 0)}>
+                <DropdownMenuItem disabled={viewingAsClient} className="min-h-10" onSelect={() => window.setTimeout(() => setConfirm("sms"), 0)}>
                   <MessageSquare className="mr-2 h-4 w-4" /> Text {coachName}
                 </DropdownMenuItem>
               )}
               {client?.id && (
-                <DropdownMenuItem className="min-h-10" onSelect={() => void markCoachUnread()}>
+                <DropdownMenuItem disabled={viewingAsClient} className="min-h-10" onSelect={() => void markCoachUnread()}>
                   <Mail className="mr-2 h-4 w-4" /> Mark as unread
                 </DropdownMenuItem>
               )}

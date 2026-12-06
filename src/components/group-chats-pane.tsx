@@ -125,7 +125,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   // Pins, Hide Alerts, Delete, Mark as Unread and New message are the
   // signed-in person's own. Not while a coach is viewing as a client.
   const canEdit = !isImpersonating;
-  const { prefs } = useChatPrefs(canEdit, { live: true });
+  const { prefs } = useChatPrefs(!!viewerId, { live: true });
   const setPrefs = useSetChatPrefs();
   const hasLinkedInboxes = useLinkedMessageInboxes(user?.id, canEdit);
   const canOpenLinkedWork = hasLinkedInboxes && (viewerId ?? user?.id) === OWNER_PERSONAL_LOGIN;
@@ -167,17 +167,17 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
     refetchInterval: 15_000,
   });
   const directs = useMemo(() => {
-    const own = Array.isArray(directsQ.data) ? directsQ.data : [];
+    const own = !isImpersonating && Array.isArray(directsQ.data) ? directsQ.data : [];
     const linked = canOpenLinkedWork && !linkedDirectQ.isError ? linkedDirectQ.data ?? [] : [];
     return [...own, ...linked.filter((candidate) => !own.some((thread) => thread.group_id === candidate.group_id))];
-  }, [directsQ.data, canOpenLinkedWork, linkedDirectQ.data, linkedDirectQ.isError]);
+  }, [isImpersonating, directsQ.data, canOpenLinkedWork, linkedDirectQ.data, linkedDirectQ.isError]);
   const requests = directs.filter((t) => t.incoming);
   const directChats = directs.filter((t) => !t.incoming);
   const me = viewerId ?? user?.id ?? null;
   // Group chats members started (and invites to them): same privacy as DMs.
   const crewsQ = useCrewThreads(!isImpersonating);
   const rawCrews = crewsQ.data;
-  const crews = Array.isArray(rawCrews) ? rawCrews : [];
+  const crews = !isImpersonating && Array.isArray(rawCrews) ? rawCrews : [];
   const crewInvites = crews.filter((t) => t.status === "invited");
   const crewChats = crews.filter((t) => t.status === "joined");
   const [crewOpen, setCrewOpen] = useState(false);
@@ -234,13 +234,13 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   const allRows = useMemo((): Row[] => {
     const rows: Row[] = [];
     const add = (r: Omit<Row, "muted" | "pinned" | "unread"> & { natural: boolean }) => {
-      if (canEdit && isHidden(prefs, r.key, r.at)) return;
+      if (isHidden(prefs, r.key, r.at)) return;
       const { natural, ...rest } = r;
       rows.push({
         ...rest,
-        unread: natural || (canEdit && isMarkedUnread(prefs, r.key)),
-        muted: canEdit && isMuted(prefs, r.key),
-        pinned: canEdit && isPinned(prefs, r.key),
+        unread: natural || isMarkedUnread(prefs, r.key),
+        muted: isMuted(prefs, r.key),
+        pinned: isPinned(prefs, r.key),
       });
     };
     for (const g of visibleGroups) {
@@ -455,6 +455,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
 
   const runAction = async (a: ChatMenuAction, t: ChatMenuTarget) => {
     setMenu(null);
+    if (!canEdit) return;
     const now = new Date().toISOString();
     const linked = linkedChats.find((c) => coachThreadKey(c.client_id) === t.key);
     if (linked && (a === "read" || a === "unread")) {
@@ -595,6 +596,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
         ) : (<>
         <header className="grid grid-cols-[4.5rem_1fr_4.5rem] items-center px-2 py-1.5">
           <div>
+            {isImpersonating && <Button size="sm" variant="ghost" className="h-9 px-2 font-semibold text-primary" disabled>Edit</Button>}
             {canEdit && (selectMode ? (
               <Button size="sm" variant="ghost" className="h-9 px-2 font-semibold text-primary" onClick={() => { setSelectMode(false); setChecked({}); }}>
                 Done
@@ -617,8 +619,8 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
           </div>
           <div className="text-center text-xl font-semibold tracking-tight">Messages</div>
           <div className="flex justify-end">
-            {canEdit && !selectMode && (
-              <Button size="icon" variant="ghost" className="h-9 w-9 text-primary" onClick={() => setComposeOpen(true)} aria-label="New message" title="New message">
+            {!selectMode && (
+              <Button size="icon" variant="ghost" className="h-9 w-9 text-primary" disabled={!canEdit} onClick={() => setComposeOpen(true)} aria-label="New message" title="New message">
                 <SquarePen className="h-5 w-5" />
               </Button>
             )}
@@ -715,7 +717,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
           <LinkedWorkThread key={linkedChat.client_id} chat={linkedChat}
             focusMessageId={coachingMessage?.clientId === linkedChat.client_id ? coachingMessage.messageId : undefined}
             onBack={() => { setCoachingMessage(null); setLinkedOpen(null); }} />
-        ) : draftTo ? (
+        ) : canEdit && draftTo ? (
           <NewRequestView
             key={draftTo.user_id}
             to={draftTo}
@@ -732,7 +734,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
         ) : selectedDirect ? (
           <DirectChatView key={selectedDirect.group_id} thread={selectedDirect} onBack={closeChat} />
         ) : selected ? (
-          <GroupThreadPane key={selected.id} group={selected} canManage={isAdminOfGroup} onBack={closeChat} />
+          <GroupThreadPane key={selected.id} group={selected} canManage={isAdminOfGroup} memberPreview={isImpersonating} onBack={closeChat} />
         ) : (
           <div className="grid flex-1 place-items-center text-sm text-muted-foreground">Select a chat to start.</div>
         )}
@@ -927,10 +929,10 @@ export function useMyGroupSummary() {
   }
   // 1:1 chats and message requests count once each while there's something new.
   const { data: rawDirects } = useDirectThreads(!isImpersonating);
-  const directs = Array.isArray(rawDirects) ? rawDirects : [];
+  const directs = !isImpersonating && Array.isArray(rawDirects) ? rawDirects : [];
   for (const t of directs) if (isUnread(t, viewerId ?? user?.id)) unread += 1;
   const { data: rawCrews } = useCrewThreads(!isImpersonating);
-  const crews = Array.isArray(rawCrews) ? rawCrews : [];
+  const crews = !isImpersonating && Array.isArray(rawCrews) ? rawCrews : [];
   for (const t of crews) if (isCrewUnread(t, viewerId ?? user?.id)) unread += 1;
   return {
     hasGroups: groups.length > 0 || directs.length > 0 || crews.length > 0,

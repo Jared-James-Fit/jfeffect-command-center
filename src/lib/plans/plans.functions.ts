@@ -11,7 +11,9 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import type { FreePlanCancellation, PlanScheduleInput } from "./scheduled-plan";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { PovInput, isPovRequest, resolvePovClientId } from "@/lib/client-pov.server";
+import { povTargetInput, type PovTarget } from "@/lib/pov/pov-target";
+import { requirePovTarget } from "@/lib/pov/require-pov-target.server";
+import { PovInput, type PovArgs, isPovRequest, resolvePovClientId } from "@/lib/client-pov.server";
 import {
   baseFeatures,
   configIssues,
@@ -221,27 +223,32 @@ function friendly(e: unknown): Error {
 
 /* ───────────────────────── the client ───────────────────────── */
 
+async function memberPlanClient(context: Parameters<typeof requirePovTarget>[0], input: PovArgs & { target?: PovTarget | null }) {
+  if (input.target) return (await requirePovTarget(context, input.target)).clientId;
+  if (isPovRequest(context.userId, input)) throw new Error("Reopen this account view.");
+  return resolvePovClientId(context.supabase, context.userId);
+}
+
 export const getMyPlan = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: unknown) => PovInput.extend({ native: z.boolean().optional() }).parse(d ?? {}))
+  .inputValidator((d: unknown) => PovInput.extend({ native: z.boolean().optional(), target: povTargetInput.nullish() }).parse(d ?? {}))
   .handler(async ({ data, context }): Promise<PlanView | null> => {
-    const { supabase, userId } = context as any;
-    const clientId = await resolvePovClientId(supabase, userId, data);
+    const clientId = await memberPlanClient(context, data);
     if (!clientId) return null;
-    return buildView(clientId, { native: data.native, preview: isPovRequest(userId, data) });
+    return buildView(clientId, { native: data.native, preview: !!data.target });
   });
 
 const ChangeInput = PovInput.extend({
   toSlug: z.string().trim().min(1).max(48),
   native: z.boolean().optional(),
+  target: povTargetInput.nullish(),
 });
 
 export const previewMyPlanChange = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => ChangeInput.parse(d))
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = context as any;
-    const clientId = await resolvePovClientId(supabase, userId, data);
+    const clientId = await memberPlanClient(context, data);
     if (!clientId) throw new Error("Couldn't find your account.");
     const { loadPlanState, previewChange } = await import("@/lib/plans/plans.server");
     try {

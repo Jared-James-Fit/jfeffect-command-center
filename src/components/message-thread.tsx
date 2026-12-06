@@ -96,7 +96,8 @@ import { doubleTapAdds, useLikePops } from "@/lib/message-like";
 import { useUnsavedWarning } from "@/hooks/use-unsaved-warning";
 import { useDraftUploads, releaseDraft, type DraftUpload } from "@/hooks/use-draft-uploads";
 import { useChatSignedUrls } from "@/hooks/use-chat-signed-urls";
-import { useViewingAsClient } from "@/lib/client-impersonation";
+import { visibleCoachMessage } from "@/lib/coach-chat-access";
+import { usePortalUserId, useViewingAsClient } from "@/lib/client-impersonation";
 import { usePovSendGuard } from "@/components/pov/pov-send-guard";
 import { belongsInInbox, resolveOptimistic, upsertRow } from "@/lib/inbox-cache";
 import { useResyncOnResume, onRealtimeRejoin } from "@/hooks/use-resync-on-resume";
@@ -761,7 +762,10 @@ export function MessageThread({
   peerAvatarPath?: string | null;
 }) {
   const { user, role: appRole } = useAuth();
-  const actorId = linkedWork ? OWNER_STAFF : user?.id;
+  const viewingAsClient = useViewingAsClient();
+  const povClient = role === "client" && viewingAsClient;
+  const targetUserId = usePortalUserId();
+  const actorId = povClient ? targetUserId : linkedWork ? OWNER_STAFF : user?.id;
   const threadKey = ["messages", clientId, role, ...(linkedWork ? [user?.id, "linked-work"] : [])] as const;
   const reactionKey = ["message-reactions", clientId, ...(linkedWork ? [user?.id, "linked-work"] : [])] as const;
   const readLinked = useServerFn(readLinkedWorkChat);
@@ -800,13 +804,11 @@ export function MessageThread({
     void notify({ data: { messageId: saved.id } }).catch(() => {});
     return saved;
   };
-  const remove = (messageId: string) => linkedWork
+  const remove = (messageId: string) => povClient ? Promise.resolve() : linkedWork
     ? changeLinked({ data: { clientId, messageId, body: null } })
     : deleteMessageForEveryone(messageId);
   // A coach viewing as this client: look, but leave no trace (no read receipts,
   // no "online", no typing, no auto-created check-ins).
-  const viewingAsClient = useViewingAsClient();
-  const povClient = role === "client" && viewingAsClient;
   // Coach "View as client": confirm before anything goes out under the client's name.
   const povGuard = usePovSendGuard();
   // Admins (not coaches) can silently delete any message in the chat, and see
@@ -1024,7 +1026,7 @@ export function MessageThread({
     return Array.from(ids).sort();
   }, [allMessages, messageById]);
   const { data: replySources } = useQuery({
-    queryKey: ["reply-sources", clientId, unresolvedReplyIds.join("|"), linkedWork ? user?.id : null],
+    queryKey: ["reply-sources", clientId, role, unresolvedReplyIds.join("|"), linkedWork ? user?.id : null],
     enabled: unresolvedReplyIds.length > 0,
     staleTime: 10 * 60_000,
     queryFn: async () => {
@@ -1032,10 +1034,10 @@ export function MessageThread({
         const sources = await readLinked({ data: { clientId, ids: unresolvedReplyIds.slice(0, 400), limit: 400 } });
         return new Map(sources.map((source) => [source.id, source]));
       }
-      const { data, error } = await supabase
-        .from("messages")
-        .select("id, attachments")
-        .in("id", unresolvedReplyIds);
+      let originals = supabase.from("messages").select("id, attachments")
+        .eq("client_id", clientId).is("deleted_at", null).in("delivery_status", ["sent", "sending"]).in("id", unresolvedReplyIds);
+      if (role === "client") originals = originals.eq("is_internal_note", false);
+      const { data, error } = await originals;
       if (error) throw error;
       return new Map(((data ?? []) as unknown as Array<Pick<Message, "id" | "attachments">>).map((r) => [r.id, r]));
     },
@@ -1210,7 +1212,7 @@ export function MessageThread({
   // Optimistic, non-blocking reaction toggle. Enforces one reaction per user
   // per message: same emoji removes; different emoji replaces; none adds.
   const onToggleReaction = (messageId: string, emoji: string) => {
-    if (!actorId) return;
+    if (povClient || !actorId) return;
     // Ignore rapid duplicate toggles (touchend double-tap + synthesized
     // dblclick, accidental repeat taps). The UI still feels instant because
     // the first tap already applied the optimistic update.
@@ -1261,7 +1263,7 @@ export function MessageThread({
   // Double-tap likes it with the heart, Instagram style: it springs in, and a
   // double-tap never takes it back (tap the heart under the message for that).
   const onDoubleTapLike = (messageId: string) => {
-    if (!user || !likePops.pop(messageId)) return;
+    if (povClient || !user || !likePops.pop(messageId)) return;
     feedback("like");
     const mine = (qc.getQueryData<MessageReaction[]>(reactionKey) ?? reactions).filter(
       (r) => r.user_id === actorId && r.message_id === messageId,
@@ -1295,14 +1297,14 @@ export function MessageThread({
         // This is the primary performance fix: instead of invalidating the entire
         // query (which triggers a 25-message DB fetch), we splice the new row in.
         const newMsg = payload.new as Message;
-        if (!newMsg?.id) return;
+        if (!newMsg?.id || !visibleCoachMessage(newMsg, role)) return;
         qc.setQueryData(key, (prev: Message[] | undefined) => {
           const existing = prev ?? [];
           // Deduplicate: skip if already in cache (e.g. our own optimistic send)
           if (existing.some((m) => m.id === newMsg.id)) return existing;
           return [...existing, newMsg];
         });
-        if (newMsg.sender_role !== role && !(newMsg as any).is_internal_note) feedback("message");
+        if (!povClient && newMsg.sender_role !== role && !(newMsg as any).is_internal_note) feedback("message");
         // Still update conversation state and notification counts. If this is
         // a submitted messenger check-in, also refresh its shared check-in
         // query immediately so an already-open request card never stays in a
@@ -1319,6 +1321,11 @@ export function MessageThread({
         // For edits/deletes, patch the specific message in cache
         const updated = payload.new as Message;
         if (!updated?.id) return;
+        if (!visibleCoachMessage(updated, role)) {
+          qc.setQueryData(key, (prev: Message[] | undefined) => prev?.filter((m) => m.id !== updated.id));
+          setOlderMessages((prev) => prev.filter((m) => m.id !== updated.id));
+          return;
+        }
         qc.setQueryData(key, (prev: Message[] | undefined) =>
           (prev ?? []).map((m) => m.id === updated.id ? updated : m)
         );
@@ -1742,6 +1749,7 @@ export function MessageThread({
   // Edit in place, iMessage style. Closing the hold sheet synchronously first
   // lets the editor take focus inside this tap, so iOS raises the keyboard.
   const startEdit = (message: Message) => {
+    if (povClient) return;
     flushSync(() => {
       setSheetForId(null);
       setSheetClip(null);
@@ -1754,6 +1762,7 @@ export function MessageThread({
   };
   const cancelEdit = () => { setEditingId(null); setEditSaving(false); };
   const saveEdit = async (message: Message) => {
+    if (povClient) return;
     const next = editingBody.trim();
     if (!next || next === (message.body ?? "").trim()) { cancelEdit(); return; }
     setEditSaving(true);
@@ -1967,7 +1976,7 @@ export function MessageThread({
 
   const voiceSending = useRef(false);
   const sendPreview = async () => {
-    if (!preview || !user || voiceSending.current) return;
+    if (povClient || !preview || !user || voiceSending.current) return;
     voiceSending.current = true;
     const confirmed = await povGuard.confirm("Voice message").catch(() => false);
     voiceSending.current = false;
@@ -2003,7 +2012,7 @@ export function MessageThread({
     mediaOnly?: boolean;
     messageType?: string;
   }) => {
-    if (!user) return null;
+    if (!user || povClient) return null;
     const mediaOnly = !!opts?.mediaOnly;
     // standalone (and mediaOnly) never touch the composer's words or files
     const standalone = !!opts?.standalone || mediaOnly;
@@ -2927,7 +2936,7 @@ export function MessageThread({
       {role === "admin" && clientId && <ScheduledStrip clientId={clientId} />}
       {role === "admin" && clientId && <DeletedMessagesStrip clientId={clientId} />}
 
-      <div
+      <div inert={povClient} aria-label={povClient ? "Member composer preview" : undefined}
         className={cn(
           "space-y-2 border-t border-border transition-opacity duration-200",
           // Editing a message: the composer steps back like the rest of the chat.

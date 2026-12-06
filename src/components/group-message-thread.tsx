@@ -55,7 +55,7 @@ import {
 import { VoiceRecordingBar } from "@/components/voice/voice-recorder";
 import { micErrorMessage } from "@/lib/voice/voice-meter";
 import { useDraftUploads, releaseDraft, type DraftUpload } from "@/hooks/use-draft-uploads";
-import { useViewingAsClient } from "@/lib/client-impersonation";
+import { usePortalUserId, useViewingAsClient } from "@/lib/client-impersonation";
 import { usePovSendGuard } from "@/components/pov/pov-send-guard";
 import { useResyncOnResume, onRealtimeRejoin } from "@/hooks/use-resync-on-resume";
 import { DraftUploadChips, DraftUploadStatus } from "@/components/messages/draft-upload-chips";
@@ -94,10 +94,11 @@ async function uploadGroupFile(
 }
 
 export function GroupMessageThread({
-  groupId, canPost, canManage, groupName, staffDirectClientId, linkedStaffId,
+  groupId, canPost, canManage, groupName, memberPreview = false, staffDirectClientId, linkedStaffId,
   canReact = true, textOnly = false, hidePresence = false, footer, placeholder, oneToOne = false, videoContext = "coach",
 }: {
   groupId: string;
+  memberPreview?: boolean;
   canPost: boolean;
   canManage: boolean;
   /** Authorized staff recipient in a personal DM; never grants group moderation. */
@@ -119,10 +120,12 @@ export function GroupMessageThread({
   /** Video length here: a coach-run group 10 minutes ("coach"), a member 1:1 or crew 5 ("dm"). The database holds it to the same. */
   videoContext?: VideoContext;
 }) {
-  const { user, role: authRole } = useAuth();
+  const { user, role: signedInRole } = useAuth();
+  const targetUserId = usePortalUserId();
+  const authRole = memberPreview ? "client" : signedInRole;
   // Admins can silently delete any group message (no placeholder for anyone).
   const isAdmin = authRole === "admin" && !linkedStaffId;
-  const displayUserId = linkedStaffId ?? user?.id;
+  const displayUserId = memberPreview ? targetUserId : linkedStaffId ?? user?.id;
   const qc = useQueryClient();
 
   // Composer state
@@ -216,6 +219,7 @@ export function GroupMessageThread({
     await qc.invalidateQueries({ queryKey: ["messages-linked-direct-history", user?.id, groupId] });
   };
   const removeGroupMessage = async (messageId: string) => {
+    if (memberPreview) return;
     if (!linkedStaffId) return deleteGroupMessageForEveryone(messageId);
     await changeDirect({ data: { groupId, change: { action: "delete", messageId } } });
     refreshLinked();
@@ -475,7 +479,7 @@ export function GroupMessageThread({
   /* ---------------- Reactions (optimistic) ---------------- */
 
   const onToggleReaction = (messageId: string, emoji: string) => {
-    if (!user || !canReact) return;
+    if (memberPreview || !user || !canReact) return;
     if (linkedStaffId) {
       const same = reactions.some((reaction) => reaction.user_id === linkedStaffId && reaction.message_id === messageId && reaction.emoji === emoji);
       void changeDirect({ data: { groupId, change: { action: "react", messageId, emoji: same ? null : emoji } } })
@@ -517,7 +521,7 @@ export function GroupMessageThread({
   // Double-tap likes it with the heart, Instagram style: it springs in, and a
   // double-tap never takes it back (tap the heart under the message for that).
   const onDoubleTapLike = (messageId: string) => {
-    if (!user || !canReact || !likePops.pop(messageId)) return;
+    if (memberPreview || !user || !canReact || !likePops.pop(messageId)) return;
     feedback("like");
     const mine = (qc.getQueryData<GroupReaction[]>(["group-reactions", groupId]) ?? reactions).filter(
       (r) => r.user_id === displayUserId && r.message_id === messageId,
@@ -530,6 +534,7 @@ export function GroupMessageThread({
   // Edit in place, iMessage style (same editor as the coach chat). Closing the
   // sheet synchronously first lets the editor take focus inside this tap.
   const startEdit = (message: GroupMessage) => {
+    if (memberPreview) return;
     flushSync(() => {
       setSheetForId(null);
       setActionsForId(null);
@@ -540,6 +545,7 @@ export function GroupMessageThread({
   };
   const cancelEdit = () => { setEditingId(null); setEditSaving(false); };
   const saveEdit = async (message: GroupMessage) => {
+    if (memberPreview) return;
     const next = editingBody.trim();
     if (!next || next === (message.body ?? "").trim()) { cancelEdit(); return; }
     setEditSaving(true);
@@ -706,7 +712,7 @@ export function GroupMessageThread({
   };
 
   const queueSend = (text: string, ready: GroupAttachment[], drafts: DraftUpload<GroupAttachment>[], source?: GroupMessage | null) => {
-    if (!user) return Promise.resolve(false);
+    if (!user || memberPreview) return Promise.resolve(false);
     const id = crypto.randomUUID();
     const senderRole = canManage ? "admin" : "member";
     const reference: GroupAttachment[] = source && !source.deleted_at
@@ -770,7 +776,7 @@ export function GroupMessageThread({
   };
 
   const doSend = async () => {
-    if (!user || !canPost) return;
+    if (memberPreview || !user || !canPost) return;
     const text = body.trim();
     if (!text && attachments.length === 0 && uploads.drafts.length === 0) return;
     const mediaCount = attachments.length + uploads.drafts.length;
@@ -1200,7 +1206,7 @@ export function GroupMessageThread({
 
       {/* Composer */}
       {!canPost && footer ? footer : canPost ? (
-        <div
+        <div inert={memberPreview} aria-label={memberPreview ? "Member composer preview" : undefined}
           className={cn(
             "space-y-2 border-t border-border bg-background/95 px-3 pt-2 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:px-6 sm:pt-3 pb-[max(env(safe-area-inset-bottom),0.5rem)] transition-opacity duration-200",
             editingId && "pointer-events-none opacity-30",

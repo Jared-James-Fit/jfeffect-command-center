@@ -10,7 +10,7 @@ import { GroupChatErrorBoundary } from "@/components/group-chat-error-boundary";
 import { ManageGroupDialog } from "@/components/manage-group-dialog";
 import { useGroupPresence } from "@/hooks/use-group-presence";
 import { useAuth } from "@/lib/auth";
-import { usePortalUserId } from "@/lib/client-impersonation";
+import { usePortalUserId, useViewingAsClient } from "@/lib/client-impersonation";
 import { groupDisplayName, groupPreview, type GroupLastMessage } from "@/lib/group-row";
 import { GroupAvatarCluster } from "@/components/messages/group-avatar";
 import { listGroupMemberProfiles, type ChatGroup, type GroupMemberProfile } from "@/lib/group-chats";
@@ -31,18 +31,20 @@ export function presenceRoleOf(role: string | null | undefined): PresenceRole {
 export function GroupThreadPane({
   group,
   canManage,
+  memberPreview = false,
   onBack,
 }: {
   group: ChatGroup;
   /** Staff, or the group's own admin: rename and Manage. */
   canManage: boolean;
+  memberPreview?: boolean;
   onBack: () => void;
 }) {
   const qc = useQueryClient();
   const { role } = useAuth();
   const [manageOpen, setManageOpen] = useState(false);
   const renameGroupFn = useServerFn(updateGroupChat);
-  const { liveCount } = useGroupPresence(group.id, presenceRoleOf(role));
+  const { liveCount } = useGroupPresence(memberPreview ? null : group.id, presenceRoleOf(role));
   const canPost = !group.archived && (group.permission_mode === "everyone" || (group.permission_mode === "admins_only" && canManage));
 
   const renameGroup = async () => {
@@ -68,7 +70,7 @@ export function GroupThreadPane({
           <div className="flex items-center gap-1.5">
             <span className="truncate text-sm font-semibold">{group.name}</span>
             {canManage && (
-              <Button size="icon" variant="ghost" className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground" title="Rename group" aria-label="Rename group" onClick={renameGroup}>
+              <Button size="icon" variant="ghost" className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground" title="Rename group" aria-label="Rename group" disabled={memberPreview} onClick={renameGroup}>
                 <Pencil className="h-3.5 w-3.5" />
               </Button>
             )}
@@ -82,15 +84,15 @@ export function GroupThreadPane({
           </div>
         </div>
         {canManage && (
-          <Button size="sm" variant="outline" onClick={() => setManageOpen(true)}>
+          <Button size="sm" variant="outline" disabled={memberPreview} onClick={() => setManageOpen(true)}>
             <Settings2 className="mr-1 h-3.5 w-3.5" /> Manage
           </Button>
         )}
       </header>
       <GroupChatErrorBoundary key={`thread-${group.id}`}>
-        <GroupMessageThread groupId={group.id} groupName={group.name} canPost={canPost} canManage={canManage} />
+        <GroupMessageThread groupId={group.id} groupName={group.name} canPost={canPost} canManage={canManage} memberPreview={memberPreview} />
       </GroupChatErrorBoundary>
-      {canManage && <ManageGroupDialog open={manageOpen} onOpenChange={setManageOpen} group={group} />}
+      {!memberPreview && canManage && <ManageGroupDialog open={manageOpen} onOpenChange={setManageOpen} group={group} />}
     </>
   );
 }
@@ -113,7 +115,8 @@ export function GroupCover({ groupId, size = CHAT_ROW_AVATAR }: { groupId: strin
   const { user, role } = useAuth();
   const me = usePortalUserId() ?? null;
   const members = useGroupMembers(groupId);
-  const { others } = useGroupPresence(groupId, presenceRoleOf(role));
+  const previewing = useViewingAsClient();
+  const { others } = useGroupPresence(previewing ? null : groupId, presenceRoleOf(role));
   const live = new Set(others.map((p) => p.user_id));
   const faces = members.filter((m) => m.user_id !== me).map((m) => ({ user_id: m.user_id, name: m.full_name ?? "Member", avatar_url: m.avatar_url }));
   return <GroupAvatarCluster faces={faces} size={size} live={live} />;

@@ -1,11 +1,12 @@
 import { createFileRoute, useLocation, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { AgreementAccessScreen } from "@/components/legal/agreement-access-screen";
 import { AppShell } from "@/components/app-shell";
 import { clientNav, clientBottomNav, selfServeNav, selfServeBottomNav } from "@/lib/admin-nav";
-import { isCoachingOnlyPath, isLapsedMemberPath, useServiceTier } from "@/lib/service-tier";
+import { useServiceTier } from "@/lib/service-tier";
 import { useGoalsServiceScope } from "@/lib/client-goals/use-goals-service-scope";
 import { useMemberAccess } from "@/lib/member-access";
+import { memberPortalDestination } from "@/lib/member-portal-route";
 import { SetupChecklistBanner } from "@/components/portal/setup-checklist-banner";
 import { MemberSetupGate } from "@/components/member/member-setup-gate";
 import { MemberAgreementGate } from "@/components/member/member-agreement";
@@ -35,10 +36,22 @@ const CREW_OWN_BAR = ["/portal/community"] as const;
 
 function PortalLayout() {
   const { isImpersonating } = useClientImpersonation();
-  const { isSelfServe, loading, noAccount, tier } = useServiceTier();
-  if (isImpersonating) return <><PovFrame /><ClientPovBanner /><LegalAcceptanceGate><MemberAgreementGate><PortalContent /></MemberAgreementGate></LegalAcceptanceGate></>;
-  if (loading || (!tier && !noAccount)) return <AgreementAccessScreen checking={loading} retry={() => window.location.reload()} />;
-  if (noAccount) return <MembershipPendingGate />;
+  return <>
+    {isImpersonating && <><PovFrame /><ClientPovBanner /></>}
+    <PortalEntry />
+  </>;
+}
+
+function PortalEntry() {
+  const { client, isImpersonating } = useClientImpersonation();
+  const { isSelfServe, loading, noAccount, tier, error, retry } = useServiceTier();
+  if (error || loading || (!tier && !noAccount)) {
+    return <AgreementAccessScreen title="Couldn't verify portal access" checking={loading && !error} retry={() => void retry()} />;
+  }
+  if (noAccount) {
+    if (isImpersonating) return <AgreementAccessScreen title={client?.user_id ? "No membership found" : "No login linked"} description="This profile has no active portal account to preview." />;
+    return <MembershipPendingGate />;
+  }
   return (
     <LegalAcceptanceGate>
       {isSelfServe ? <MemberAgreementGate><PortalContent /></MemberAgreementGate> : <PortalContent />}
@@ -57,7 +70,7 @@ function PortalAccountContent() {
   useActivityHeartbeat();
   const { isImpersonating } = useClientImpersonation();
   // Coaching client or JF member: one portal, the coach's screens only for coaching.
-  const { isSelfServe, loading: tierLoading, noAccount, clientId } = useServiceTier();
+  const { isSelfServe, loading: tierLoading, clientId } = useServiceTier();
   const serviceScope = useGoalsServiceScope(isSelfServe ? clientId : null);
   const hasHandling = serviceScope.handlingMeets.length > 0;
   const hasHandlingAccess = serviceScope.handlingMeets.some((meet) => meet.accessActive);
@@ -75,39 +88,45 @@ function PortalAccountContent() {
   }, [community?.enabled, isSelfServe]);
   const tabs = usePortalTabSession(bottomNav);
   const tabPositions = useRef(new Map<string, { key: string; value: unknown }>());
-  // a login with no membership (not approved yet): where they stand, never empty screens
-  if (noAccount) return <MembershipPendingGate />;
+  const portalBody = (
+    <>
+      {/* Onboarding requirements (profile photo, basic info, training schedule,
+          Goals & Setup) are surfaced as a non-blocking checklist on the Home
+          page — they must never lock the portal. See
+          <SetupChecklistBanner /> in /portal/index.tsx. */}
+      {tabs.outlet}
+      {/* The setup reminder uses the target account and existing read-only POV steps.
+          Keep session-owned popup gates below excluded from client previews. */}
+      {clientId && portalUserId && !tierLoading && <SetupChecklistBanner key={`${isImpersonating ? "pov" : "self"}:${clientId}:${portalUserId}`} clientId={clientId} userId={portalUserId} reminderOnly />}
+      {!isImpersonating && (
+        <>
+          <FormPopupGate />
+          <HomeScreenSetupGate />
+          {/* a screen's short tutorial on its first visit, once (server-side), and the hub's replays */}
+          <TutorialGate />
+          {/* lb or kg, asked until answered (lb meanwhile). */}
+          <WeightUnitPrompt />
+          {/* back from buying AI credits: add them now and say so */}
+          <AiCreditsReturn />
+        </>
+      )}
+      {/* Previous month's League Recap — first week of each month, once. */}
+      <LeagueRecapGate />
+      {/* Birthday card mounts LAST so its dialog stacks above other portal
+          gates (setup prompts, event/form popups). */}
+      <ClientBirthdayCard />
+    </>
+  );
   return (
     <PortalTabPositions.Provider value={tabPositions.current}>
       <VerifiedHomeScreenTracker userId={portalUserId} preview={isImpersonating} />
       {/* Crew draws its own top bar (+ · JF Effect · heart · you), for a coach viewing as a client too (under the banner) */}
       <AppShell items={navForShell(isSelfServe ? memberItems : clientNav, native)} bottomItems={bottomNav} title="JF Effect" moreInHeader simpleHeader ownTopBarOn={CREW_OWN_BAR} onBottomTabSwitch={tabs.switchTab}>
-        {isSelfServe && <MemberGates hasHandling={hasHandling} hasHandlingAccess={hasHandlingAccess} scopeReady={serviceScope.ready} />}
-        {/* Onboarding requirements (profile photo, basic info, training schedule,
-            Goals & Setup) are surfaced as a non-blocking checklist on the Home
-            page — they must never lock the portal. See
-            <SetupChecklistBanner /> in /portal/index.tsx. */}
-        {tabs.outlet}
-        {/* The setup reminder uses the target account and existing read-only POV steps.
-            Keep session-owned popup gates below excluded from client previews. */}
-        {clientId && portalUserId && !tierLoading && <SetupChecklistBanner key={`${isImpersonating ? "pov" : "self"}:${clientId}:${portalUserId}`} clientId={clientId} userId={portalUserId} reminderOnly />}
-        {!isImpersonating && (
-          <>
-            <FormPopupGate />
-            <HomeScreenSetupGate />
-            {/* a screen's short tutorial on its first visit, once (server-side), and the hub's replays */}
-            <TutorialGate />
-            {/* lb or kg, asked until answered (lb meanwhile). */}
-            <WeightUnitPrompt />
-            {/* back from buying AI credits: add them now and say so */}
-            <AiCreditsReturn />
-          </>
-        )}
-        {/* Previous month's League Recap — first week of each month, once. */}
-        <LeagueRecapGate />
-        {/* Birthday card mounts LAST so its dialog stacks above other portal
-            gates (setup prompts, event/form popups). */}
-        <ClientBirthdayCard />
+        {isSelfServe ? (
+          <MemberGates hasHandling={hasHandling} hasHandlingAccess={hasHandlingAccess} scope={serviceScope}>
+            {portalBody}
+          </MemberGates>
+        ) : portalBody}
       </AppShell>
     </PortalTabPositions.Provider>
   );
@@ -118,21 +137,30 @@ function PortalAccountContent() {
  * membership opens Membership (billing, account, support stay reachable),
  * with the status banner; first-time setup as before.
  */
-function MemberGates({ hasHandling, hasHandlingAccess, scopeReady }: { hasHandling: boolean; hasHandlingAccess: boolean; scopeReady: boolean }) {
+function MemberGates({ hasHandling, hasHandlingAccess, scope, children }: {
+  hasHandling: boolean;
+  hasHandlingAccess: boolean;
+  scope: ReturnType<typeof useGoalsServiceScope>;
+  children: ReactNode;
+}) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const { isImpersonating } = useClientImpersonation();
-  const { loading, hasAccess, accountType, status, subscriptionStatus, member } = useMemberAccess();
-  const lapsed = !loading && accountType === "jf_member" && !hasAccess("app_membership");
-  const canOpenWithoutGrant = isLapsedMemberPath(pathname, member, hasHandlingAccess);
+  const access = useMemberAccess();
+  const { loading, error, member, accountType, status, subscriptionStatus, hasAccess } = access;
+  const lapsed = accountType === "jf_member" && !hasAccess("app_membership");
+  const decision = memberPortalDestination({ pathname, lapsed, member, hasHandling, hasHandlingAccess, scopeReady: scope.ready });
+  const redirect = decision === "billing" ? (isNative() ? "/portal/account" : "/portal/membership") : decision === "home" ? "/portal" : null;
   useEffect(() => {
-    if (isCoachingOnlyPath(pathname) && !(pathname === "/portal/goals-setup" && hasHandling)) {
-      if (pathname !== "/portal/goals-setup" || scopeReady) navigate({ to: "/portal", replace: true });
-    }
-    // the iPhone app opens no billing page: a lapsed member lands on Account there (native-purchases.ts)
-    else if (scopeReady && lapsed && !isImpersonating && !canOpenWithoutGrant && !(hasHandling && (pathname === "/portal" || pathname === "/portal/competition" || pathname === "/portal/goals-setup")))
-      navigate({ to: (isNative() ? "/portal/account" : "/portal/membership") as any, replace: true });
-  }, [pathname, lapsed, isImpersonating, navigate, hasHandling, scopeReady, canOpenWithoutGrant]);
+    if (redirect && member && !error && !loading) void navigate({ to: redirect, replace: true });
+  }, [redirect, navigate, member, error, loading]);
+
+  if (error || (!loading && !member)) {
+    return <AgreementAccessScreen title="Couldn't verify membership access" retry={() => void access.retry()} />;
+  }
+  if (decision === "scope" && scope.error) {
+    return <AgreementAccessScreen title="Couldn't verify meet access" retry={() => void scope.retry()} />;
+  }
+  if (loading || decision === "scope" || redirect) return <AgreementAccessScreen checking />;
   return (
     <>
       {lapsed && (
@@ -140,7 +168,8 @@ function MemberGates({ hasHandling, hasHandlingAccess, scopeReady }: { hasHandli
           <SubscriptionRestrictedBanner status={status} subscriptionStatus={subscriptionStatus} />
         </div>
       )}
-      {!isImpersonating && <MemberSetupGate autoPrompt={false} />}
+      <MemberSetupGate autoPrompt={false} />
+      {children}
     </>
   );
 }

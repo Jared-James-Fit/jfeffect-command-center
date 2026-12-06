@@ -1,4 +1,7 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { usePovTarget } from "@/lib/pov/pov-target";
+import { getPovAthletePrograms, getPovAthleteProgram } from "@/lib/pov/athlete-programs.functions";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 
 import {
@@ -125,13 +128,25 @@ export const programKeys = {
 };
 
 export function usePrograms(scope: BrowseScope, f: BrowseFilters, enabled = true) {
+  const target = usePovTarget();
+  const read = useServerFn(getPovAthletePrograms);
+  const key = target.key(programKeys.list(scope, f));
   return useQuery({
-    queryKey: programKeys.list(scope, f),
-    enabled,
+    queryKey: key,
+    enabled: enabled && target.ready,
     staleTime: 60_000,
     // a new search or filter keeps the last list up until its answer lands
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, previousQuery) => {
+      const prior = previousQuery?.queryKey;
+      if (!prior || prior.length !== key.length) return undefined;
+      // Only the filters may change. Switching accounts or Mine/Crew lists discards the prior results.
+      return key.every((part, index) => part === f || part === prior[index]) ? previous : undefined;
+    },
     queryFn: async (): Promise<ProgramCard[]> => {
+      if (target.isPov) {
+        if (!target.pov) throw new Error("Select a linked account.");
+        return read({ data: { pov: target.pov, scope, filters: f } });
+      }
       const { data, error } = await rpc("athlete_programs_browse", {
         _scope: scope,
         _q: f.q?.trim() || null,
@@ -149,10 +164,16 @@ export function usePrograms(scope: BrowseScope, f: BrowseFilters, enabled = true
 }
 
 export function useProgram(id: string | null | undefined) {
+  const target = usePovTarget();
+  const read = useServerFn(getPovAthleteProgram);
   return useQuery({
-    queryKey: programKeys.detail(id ?? ""),
-    enabled: !!id,
+    queryKey: target.key(programKeys.detail(id ?? "")),
+    enabled: !!id && target.ready,
     queryFn: async (): Promise<ProgramDetail | null> => {
+      if (target.isPov) {
+        if (!target.pov || !id) throw new Error("Select a linked account and program.");
+        return read({ data: { pov: target.pov, id } });
+      }
       const { data, error } = await rpc("athlete_program_detail", { _id: id });
       if (error) throw error;
       return (data ?? null) as ProgramDetail | null;
@@ -187,10 +208,16 @@ export function programError(e: any, fallback: string): string {
 export function useProgramActions() {
   const qc = useQueryClient();
   const refresh = () => qc.invalidateQueries({ queryKey: programKeys.all });
+  const { isPov } = usePovTarget();
+  const write = (name: string, args: Record<string, unknown>) => {
+    // These member RPCs always write to the signed-in owner, even if the account-view toolbar permits staff edits.
+    if (isPov) throw new Error("This action belongs to the member's own program library.");
+    return rpc(name, args);
+  };
 
   const save = useMutation({
     mutationFn: async (d: ProgramDraft): Promise<string> => {
-      const { data, error } = await rpc("athlete_program_save_plan", {
+      const { data, error } = await write("athlete_program_save_plan", {
         _id: d.id ?? null,
         _title: d.title.trim(),
         _description: d.description.trim() || null,
@@ -205,17 +232,17 @@ export function useProgramActions() {
   });
   const share = useMutation({
     mutationFn: async ({ id, shared }: { id: string; shared: boolean }) => {
-      const { error } = await rpc("athlete_program_set_shared", { _id: id, _shared: shared });
+      const { error } = await write("athlete_program_set_shared", { _id: id, _shared: shared });
       if (error) throw error;
     },
     onSuccess: refresh,
   });
   const copy = useMutation({
     mutationFn: async (id: string): Promise<string> => {
-      const { data, error } = await rpc("athlete_program_copy", { _id: id });
+      const { data, error } = await write("athlete_program_copy", { _id: id });
       if (error) throw error;
       // its first version says it was copied (best effort; the copy is made either way)
-      void rpc("athlete_program_version_tag", { _program_id: data, _source: "copy", _restored_from: null }).then(
+      void write("athlete_program_version_tag", { _program_id: data, _source: "copy", _restored_from: null }).then(
         () => undefined,
         () => undefined,
       );
@@ -225,7 +252,7 @@ export function useProgramActions() {
   });
   const remove = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await rpc("athlete_program_delete", { _id: id });
+      const { error } = await write("athlete_program_delete", { _id: id });
       if (error) throw error;
     },
     onSuccess: refresh,
@@ -233,14 +260,14 @@ export function useProgramActions() {
   // Undo a delete (within 30 days): it comes back exactly as it was, sharing included
   const restore = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await rpc("athlete_program_restore", { _id: id });
+      const { error } = await write("athlete_program_restore", { _id: id });
       if (error) throw error;
     },
     onSuccess: refresh,
   });
   const moderate = useMutation({
     mutationFn: async ({ id, hide, reason }: { id: string; hide: boolean; reason?: string }) => {
-      const { error } = await rpc("athlete_program_moderate", {
+      const { error } = await write("athlete_program_moderate", {
         _id: id,
         _hide: hide,
         _reason: reason ?? null,

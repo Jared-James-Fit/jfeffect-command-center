@@ -56,18 +56,14 @@ export function previewLine(t: DirectThread, me: string | null | undefined) {
 export function useDirectThreads(enabled = true) {
   const { user } = useAuth();
   const pov = usePovCrewRead();
-  return useQuery({
+  const q = useQuery({
     queryKey: pov.key(directThreadsKey),
-    enabled: enabled && !!user && pov.ready,
-    queryFn: async (): Promise<DirectThread[]> => {
-      if (!pov.isPov) return listDirectThreads();
-      const { data, error } = await pov.read("direct_threads", "chat_direct_threads");
-      if (error) throw error;
-      return Array.isArray(data) ? data as DirectThread[] : [];
-    },
+    enabled: enabled && !!user && !pov.isPov,
+    queryFn: listDirectThreads,
     staleTime: 15_000,
     refetchInterval: 45_000,
   });
+  return pov.isPov ? { ...q, data: undefined } : q;
 }
 
 export type MessageRoute =

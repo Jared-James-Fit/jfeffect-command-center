@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { resolveLifecycle } from "@/lib/jf-lifecycle.server";
+import { enforceGraceIfExpired, resolveLifecycle } from "@/lib/jf-lifecycle.server";
 
 const t0 = new Date("2026-06-01T00:00:00Z");
 const t3 = new Date("2026-06-04T00:00:00Z"); // 3 days later
@@ -110,5 +110,15 @@ describe("resolveLifecycle — grace-window contract", () => {
       now: t0,
     });
     expect(r.status).toBe("Hold Plan");
+  });
+});
+describe("membership billing in account view", () => {
+  it("shows an expired grace period without updating the account or its grants", async () => {
+    const member = { id: "member", grace_period_ends_at: "2000-01-01T00:00:00Z", subscription_status: "Past Due" };
+    const db = { from() { throw new Error("Viewing billing must be read-only"); } };
+    const shown = await enforceGraceIfExpired(db, member, { preview: true });
+    expect(shown.subscription_status).toBe("Past Due (Access Restricted)");
+    expect(shown.access_restricted_at).toBeTruthy();
+    expect(member.subscription_status).toBe("Past Due");
   });
 });
