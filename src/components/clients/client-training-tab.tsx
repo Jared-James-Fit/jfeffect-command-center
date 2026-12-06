@@ -66,6 +66,7 @@ import {
   AddNextBlockDialog, ChangeBlockDatesDialog, ChangeProgramDatesDialog, EndBlockEarlyDialog,
 } from "@/components/clients/training-schedule-board";
 import { TrainingScheduleCard } from "@/components/training-schedule-card";
+import { useEnterClientPov, scheduledWorkoutHref } from "@/components/clients/use-enter-client-pov";
 import { useServerFn } from "@tanstack/react-start";
 import { getClientSchedule, rescheduleFromCommittedDays } from "@/lib/schedule-bulk.functions";
 import { monthWorkoutsDone } from "@/lib/workout-peek";
@@ -83,6 +84,7 @@ const ScheduleManagerShell = lazyWithRetry(() =>
   import("@/components/schedule/ScheduleManagerShell").then((m) => ({ default: m.ScheduleManagerShell })),
 );
 const ClientMaxesPanel = lazyWithRetry(() => import("@/components/client-maxes-panel").then((m) => ({ default: m.ClientMaxesPanel })));
+const RecoveryPerformanceSection = lazyWithRetry(() => import("@/components/workouts/recovery-performance").then((m) => ({ default: m.RecoveryPerformanceSection })));
 const PerformanceCard = lazyWithRetry(() => import("@/components/performance-card").then((m) => ({ default: m.PerformanceCard })));
 const ClientWarmupCard = lazyWithRetry(() => import("@/components/client-warmup-card").then((m) => ({ default: m.ClientWarmupCard })));
 const OpenIpfPanel = lazyWithRetry(() => import("@/components/openipf/openipf-panel").then((m) => ({ default: m.OpenIpfPanel })));
@@ -132,17 +134,21 @@ export function ClientTrainingTab({ clientId, client }: { clientId: string; clie
   };
   return (
     <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(300px,0.65fr)] lg:items-start lg:gap-5" data-builder-page>
-      <ProgramCard clientId={clientId} clientName={name} trainingDays={client?.committed_training_days ?? null} onFocus={setFocusId} />
-      <div className="min-w-0 scroll-mt-24" id={TRAINING_ANALYTICS_ANCHOR}>
-        <ClientPerformance clientId={clientId} client={client} />
-      </div>
       <ProgramQualityStrip clientId={clientId} dock={dock} hasProgram={!!focusId} className="lg:col-span-2" />
+      <ProgramCard clientId={clientId} clientName={name} trainingDays={client?.committed_training_days ?? null} onFocus={setFocusId} />
+      <div className="min-w-0 space-y-4">
+        <TrainingAvailability client={client} />
+        <div className="scroll-mt-24" id={TRAINING_ANALYTICS_ANCHOR}>
+          <ClientPerformance clientId={clientId} client={client} />
+        </div>
+      </div>
       <section id={TRAINING_SCHEDULE_ANCHOR} aria-label="Schedule" className="min-w-0 scroll-mt-24">
         <Suspense fallback={<Card className="p-6 text-sm text-muted-foreground">Loading schedule…</Card>}>
           <ScheduleManagerShell clientId={clientId} mode="coach" />
         </Suspense>
       </section>
       <div className="min-w-0 space-y-4">
+        <ClientBodyAnalytics clientId={clientId} client={client} schedule={schedule.data} />
         <GoalSummary clientId={clientId} compact hideWhenEmpty />
         <AthleteSetupCard clientId={clientId} client={client} />
         <FilmingAccountabilityCard clientId={clientId} />
@@ -176,6 +182,17 @@ export function ClientTrainingTab({ clientId, client }: { clientId: string; clie
  * (the last 12 weeks, the main lift's estimated max, this month's planned workouts, the latest
  * record), opening the coach's analytics page. The month reads the Schedule's own feed and cache.
  */
+function ClientBodyAnalytics({ clientId, client, schedule }: { clientId: string; client: ClientRow | null; schedule?: ClientTrainingSchedule }) {
+  const navigate = useNavigate();
+  const dayIds = (schedule?.workouts ?? []).filter(w => w.date === todayISO()).map(w => w.dayId);
+  return (
+    <Suspense fallback={<Card className="h-64 jf-skeleton bg-muted/30" aria-hidden />}>
+      <RecoveryPerformanceSection clientId={clientId} accountUnit={client?.preferred_weight_unit === "kg" ? "kg" : "lb"} dayIds={dayIds} week={null}
+        analyticsClientId={clientId} onOpenRecovery={() => void navigate({ to: "/admin/client-programs/$clientId/analytics", params: { clientId }, search: { view: "recovery" } as any })} />
+    </Suspense>
+  );
+}
+
 function ClientPerformance({ clientId, client }: { clientId: string; client: ClientRow | null }) {
   const scheduleFn = useServerFn(getClientSchedule);
   const schedule = useQuery({
@@ -238,6 +255,7 @@ function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId
   const placeWorkouts = useServerFn(rescheduleFromCommittedDays);
   const [placing, setPlacing] = useState(false);
   const first = clientName?.split(" ")[0] ?? null;
+  const pov = useEnterClientPov();
   const { data, isLoading, isError, refetch } = useClientTrainingSchedule(clientId);
   const [addOpen, setAddOpen] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
@@ -433,6 +451,9 @@ function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId
                 </span>
               ) : (
                 <span className="text-amber-600 dark:text-amber-400">Nothing on the calendar ahead</span>
+              )}
+              {next && pov.canPov && (
+                <Button size="sm" variant="ghost" className="ml-auto shrink-0 text-primary" disabled={pov.busy} onClick={() => void pov.enter(clientId, { mode: "view", fallbackName: clientName, to: scheduledWorkoutHref(next.dayId, next.instanceId, "view") })}>View</Button>
               )}
             </div>
           </>
@@ -844,10 +865,39 @@ function NewBlockDialog({
 
 /* ───────────────────────────── Setup ───────────────────────────── */
 
-type SetupSheet = "days" | "maxes" | "warmup" | "health" | "competition" | "equipment" | "openipf" | null;
+type SetupSheet = "maxes" | "warmup" | "health" | "competition" | "equipment" | "openipf" | null;
 
 /** Element id / hash that opens a client's OpenIPF (a push or the Messages sheet's Open client). */
 export const OPENIPF_ANCHOR = "openipf";
+
+function TrainingAvailability({ client }: { client: ClientRow | null }) {
+  const [open, setOpen] = useState(false);
+  const days = (client?.committed_training_days ?? [])
+    .filter((d): d is WeekDay => (WEEK_DAYS as readonly string[]).includes(d))
+    .slice()
+    .sort((a, b) => WEEK_DAYS.indexOf(a) - WEEK_DAYS.indexOf(b));
+  const daysValue = days.length
+    ? `${days.length} a week · ${days.map((d) => SHORT_DAY[d]).join(" ")}`
+    : null;
+
+  return (
+    <Card id={ATHLETE_SETUP_ANCHOR} className="min-w-0 scroll-mt-24 space-y-3 border-border bg-card p-4" aria-label="Training availability">
+      <div className="flex items-center justify-between gap-2">
+        <div><h3 className="font-semibold">Training availability</h3><p className="text-xs text-muted-foreground">{daysValue ?? "Training days not set"}</p></div>
+        <Button variant="outline" size="sm" disabled={!client} onClick={() => setOpen(true)}><Pencil className="mr-1 h-3.5 w-3.5" /> Edit</Button>
+      </div>
+      <div className="grid grid-cols-7 gap-1" aria-label="Committed training days">
+        {WEEK_DAYS.map(d => <div key={d} aria-label={`${d}: ${days.includes(d) ? "Training day" : "Not scheduled"}`} className={cn("rounded-md py-2 text-center text-xs font-medium", days.includes(d) ? "bg-primary/15 text-primary ring-1 ring-primary/30" : "bg-muted/50 text-muted-foreground")}>{SHORT_DAY[d]}</div>)}
+      </div>
+      <Sheet open={open} onOpenChange={setOpen}>
+        <SheetContent side="bottom" className="max-h-[90dvh] overflow-y-auto rounded-t-[24px] pb-[calc(env(safe-area-inset-bottom)+1rem)] sm:mx-auto sm:max-w-lg">
+          <SheetHeader className="mb-3 text-left"><SheetTitle>Training availability</SheetTitle><SheetDescription>Their upcoming workouts move onto the days you pick.</SheetDescription></SheetHeader>
+          {client && <TrainingScheduleCard key={JSON.stringify([client.committed_training_days, client.committed_training_frequency])} client={client as any} embedded defaultEditing coach onDone={() => setOpen(false)} />}
+        </SheetContent>
+      </Sheet>
+    </Card>
+  );
+}
 
 function AthleteSetupCard({ clientId, client }: { clientId: string; client: ClientRow | null }) {
   const [sheet, setSheet] = useState<SetupSheet>(null);
@@ -876,22 +926,14 @@ function AthleteSetupCard({ clientId, client }: { clientId: string; client: Clie
       (await (supabase as any).from("clients").select("warmup_protocol_id").eq("id", clientId).maybeSingle()).data,
   });
 
-  const days = (client?.committed_training_days ?? [])
-    .filter((d): d is WeekDay => (WEEK_DAYS as readonly string[]).includes(d))
-    .slice()
-    .sort((a, b) => WEEK_DAYS.indexOf(a) - WEEK_DAYS.indexOf(b));
-  const daysValue = days.length
-    ? `${days.length} a week · ${days.map((d) => SHORT_DAY[d]).join(" ")}`
-    : null;
   const activeMaxes = maxes.filter((m) => m.active);
   const maxesValue = activeMaxes.length
     ? activeMaxes.slice(0, 3).map((m) => `${shortLift(m.lift)} ${m.one_rm ?? m.training_max ?? "—"}`).join(" · ") + (activeMaxes.length > 3 ? ` +${activeMaxes.length - 3}` : "")
     : null;
 
   return (
-    <Card id={ATHLETE_SETUP_ANCHOR} className="min-w-0 scroll-mt-24 border-border bg-card p-2" aria-label="Athlete setup" data-athlete-setup>
+    <Card className="min-w-0 border-border bg-card p-2" aria-label="Athlete setup" data-athlete-setup>
       <div className="px-2 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">Athlete setup</div>
-      <SetupRow icon={<CalendarDays className="h-4 w-4" />} title="Training days" value={daysValue} empty="Not set: workouts can't be placed" onClick={() => setSheet("days")} />
       <SetupRow icon={<Dumbbell className="h-4 w-4" />} title="Maxes" value={maxesValue} empty="None yet: % loads can't be worked out" onClick={() => setSheet("maxes")} />
       <SetupRow icon={<Flame className="h-4 w-4" />} title="Warm-up" value={warmup?.warmup_protocol_id ? "Their own protocol" : "Program default"} onClick={() => setSheet("warmup")} />
       <SetupRow icon={<HeartPulse className="h-4 w-4" />} title="Health & injuries" value={health ? healthSummary(health) : null} empty="Nothing on file" onClick={() => setSheet("health")} />
@@ -906,11 +948,9 @@ function AthleteSetupCard({ clientId, client }: { clientId: string; client: Clie
       <Sheet open={sheet !== null} onOpenChange={(v) => !v && setSheet(null)}>
         <SheetContent side="bottom" className="max-h-[90dvh] overflow-y-auto rounded-t-[24px] pb-[calc(env(safe-area-inset-bottom)+1rem)] sm:mx-auto sm:max-w-lg">
           <SheetHeader className="mb-3 text-left">
-            <SheetTitle>{sheet === "days" ? "Training days" : sheet === "maxes" ? "Maxes" : sheet === "health" ? "Health & injuries" : sheet === "competition" ? "Competition" : sheet === "equipment" ? "Equipment & setups" : sheet === "openipf" ? "OpenIPF" : "Warm-up"}</SheetTitle>
+            <SheetTitle>{sheet === "maxes" ? "Maxes" : sheet === "health" ? "Health & injuries" : sheet === "competition" ? "Competition" : sheet === "equipment" ? "Equipment & setups" : sheet === "openipf" ? "OpenIPF" : "Warm-up"}</SheetTitle>
             <SheetDescription>
-              {sheet === "days"
-                ? "Their upcoming workouts move onto the days you pick."
-                : sheet === "maxes"
+              {sheet === "maxes"
                   ? "1RMs and training maxes for this athlete."
                   : sheet === "health"
                     ? "Generate Next Program and Adjust program train around everything here."
@@ -924,16 +964,6 @@ function AthleteSetupCard({ clientId, client }: { clientId: string; client: Clie
             </SheetDescription>
           </SheetHeader>
           <Suspense fallback={<div className="py-6 text-sm text-muted-foreground">Loading…</div>}>
-            {sheet === "days" && client && (
-              <TrainingScheduleCard
-                key={JSON.stringify([client.committed_training_days, client.committed_training_frequency])}
-                client={client as any}
-                embedded
-                defaultEditing
-                coach
-                onDone={() => setSheet(null)}
-              />
-            )}
             {sheet === "maxes" && <ClientMaxesPanel clientId={clientId} embedded />}
             {sheet === "warmup" && <ClientWarmupCard clientId={clientId} embedded onSaved={() => setSheet(null)} />}
             {sheet === "health" && <HealthCard clientId={clientId} bare />}
