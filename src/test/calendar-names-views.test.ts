@@ -223,7 +223,7 @@ describe("the Home card's Day / Week / Month / List", () => {
 
   it("the coach's List week is the week's bookings one line each, by day; his List day is the day's bookings on a time column", async () => {
     const shared = readFileSync("src/components/schedule/home-calendar-views.tsx", "utf8");
-    expect(shared).toContain('{ id: "list", label: "List" }');
+    expect(shared).toMatch(/HOME_VIEW_OPTIONS[^=]*= \[\s*\{ id: "list", label: "List" \},\s*\{ id: "day", label: "Day" \},\s*\{ id: "week", label: "Week" \},\s*\{ id: "month", label: "Month" \},/);
     expect(shared).toContain("dayText={firstOfDay ? dayTag(r.date, today) : \"\"}");
     expect(shared).toContain("data-home-list");
     const dash = readFileSync("src/components/admin-calendar/dashboard-schedule-card.tsx", "utf8");
@@ -278,8 +278,8 @@ describe("the Home card's Day / Week / Month / List", () => {
       // A day tapped in Week or Month opens for the visit; only the tabs are remembered.
       expect(src).toContain('const view: HomeView = dayFocus ? "day" : savedView;');
     }
-    // The coach opens on Day; a client on List, the card they've always had.
-    expect(dash).toContain('const savedView: HomeView = prefs.homeView ?? "day";');
+    // Both accounts open on List unless a view has been saved.
+    expect(dash).toContain('const savedView: HomeView = prefs.homeView ?? "list";');
     expect(client).toContain('const savedView: HomeView = prefs.homeView ?? "list";');
     expect(readFileSync("src/components/schedule/home-calendar-views.tsx", "utf8")).toContain('aria-label="Calendar view"');
     for (const src of [dash, panel, client, page]) expect(src).not.toContain("localStorage");
