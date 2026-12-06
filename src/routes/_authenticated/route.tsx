@@ -2,7 +2,7 @@ import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { readStoredSession } from "@/lib/session-hint";
-import { DashboardSplash } from "@/components/dashboard-splash";
+import { FullPageLoader } from "@/components/full-page-loader";
 import { SignedInAppContext } from "@/components/route-pending";
 import { NavigationProgress } from "@/components/navigation-progress";
 import { ClientProfileOverlayMount } from "@/components/clients/profile/client-profile-overlay";
@@ -154,7 +154,7 @@ export const Route = createFileRoute("/_authenticated")({
     warmUser = session.user;
     return { user: session.user };
   },
-  pendingComponent: () => <DashboardSplash />,
+  pendingComponent: () => <FullPageLoader />,
   component: AuthenticatedLayout,
 });
 

@@ -8,7 +8,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
 import { useState } from "react";
-import { Loader2 } from "lucide-react";
+import { FullPageLoader } from "@/components/full-page-loader";
+import { AgreementExitButton } from "@/components/legal/agreement-access-screen";
 import { supabase } from "@/integrations/supabase/client";
 import { AuthShell, AuthLogo } from "@/components/auth/auth-shell";
 import { useAuth } from "@/lib/auth";
@@ -50,58 +51,52 @@ export function MembershipPendingGate() {
       /* storage blocked: they can pull to refresh */
     }
   }
+  if (q.isPending || status === "member" || status === "athlete") {
+    return <FullPageLoader onRetry={q.isPending ? () => void q.refetch() : undefined} recoveryAction={<AgreementExitButton />} />;
+  }
   const msg = freeJoinMessage(status) ?? {
     title: "We couldn't find your membership",
     body: "Your login works, but there's no JF Effect membership on it yet. Message me and I'll sort it out.",
   };
   return (
     <AuthShell>
-      <div className="text-center" data-membership-pending={status ?? "loading"}>
+      <div className="text-center" data-membership-pending={status}>
         <AuthLogo size={64} />
-        {q.isLoading || status === "member" || status === "athlete" ? (
-          <Loader2
-            className="mx-auto mt-8 h-6 w-6 animate-spin text-muted-foreground"
-            aria-label="Checking your membership"
-          />
-        ) : (
-          <>
-            <h1 className="mt-6 text-[24px] font-semibold leading-tight tracking-[-0.02em]">
-              {msg.title}
-            </h1>
-            <p className="mx-auto mt-2 max-w-[320px] text-[15px] leading-relaxed text-muted-foreground">
-              {msg.body}
-            </p>
-            <div className="mt-7 space-y-2">
-              {threads.length > 0 && (
-                <button type="button" onClick={() => openMessages(true)} className="h-[54px] w-full rounded-2xl bg-secondary text-[17px] font-semibold">
-                  Messages
-                </button>
-              )}
-              {status === "not_approved" ? (
-                <Link
-                  to="/join"
-                  className="flex h-[54px] w-full items-center justify-center rounded-2xl bg-primary text-[17px] font-semibold text-primary-foreground"
-                >
-                  Apply free
-                </Link>
-              ) : (
-                <a
-                  href={SOCIAL.instagram.url}
-                  className="flex h-[54px] w-full items-center justify-center rounded-2xl bg-secondary text-[17px] font-semibold"
-                >
-                  Message me
-                </a>
-              )}
-              <button
-                type="button"
-                onClick={() => void signOut()}
-                className="h-12 w-full rounded-2xl text-[15px] font-medium text-muted-foreground"
-              >
-                Sign out
-              </button>
-            </div>
-          </>
-        )}
+        <h1 className="mt-6 text-[24px] font-semibold leading-tight tracking-[-0.02em]">
+          {msg.title}
+        </h1>
+        <p className="mx-auto mt-2 max-w-[320px] text-[15px] leading-relaxed text-muted-foreground">
+          {msg.body}
+        </p>
+        <div className="mt-7 space-y-2">
+          {threads.length > 0 && (
+            <button type="button" onClick={() => openMessages(true)} className="h-[54px] w-full rounded-2xl bg-secondary text-[17px] font-semibold">
+              Messages
+            </button>
+          )}
+          {status === "not_approved" ? (
+            <Link
+              to="/join"
+              className="flex h-[54px] w-full items-center justify-center rounded-2xl bg-primary text-[17px] font-semibold text-primary-foreground"
+            >
+              Apply free
+            </Link>
+          ) : (
+            <a
+              href={SOCIAL.instagram.url}
+              className="flex h-[54px] w-full items-center justify-center rounded-2xl bg-secondary text-[17px] font-semibold"
+            >
+              Message me
+            </a>
+          )}
+          <button
+            type="button"
+            onClick={() => void signOut()}
+            className="h-12 w-full rounded-2xl text-[15px] font-medium text-muted-foreground"
+          >
+            Sign out
+          </button>
+        </div>
       </div>
       <Dialog open={messagesOpen} onOpenChange={(open) => openMessages(open)}>
         <DialogContent className="flex h-[85dvh] max-h-[48rem] flex-col gap-0 overflow-hidden p-0 sm:p-0" showBackButton={false} aria-describedby={undefined}>

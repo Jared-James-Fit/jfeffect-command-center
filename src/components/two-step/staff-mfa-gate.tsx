@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { ChevronDown, Loader2, Mail, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
+import { FullPageLoader } from "@/components/full-page-loader";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth";
@@ -129,7 +130,7 @@ export function StaffMfaGate({ children }: { children: ReactNode }) {
         <SignOutButton />
       </GateCard>
     ) : (
-      <Splash />
+      <FullPageLoader label="Checking sign-in" onRetry={() => void status.refetch()} />
     );
   }
   if (step === "enroll") {
@@ -159,18 +160,6 @@ export function StaffMfaGate({ children }: { children: ReactNode }) {
         await onConfirmed(c);
       }}
     />
-  );
-}
-
-function Splash() {
-  return (
-    <div
-      className="grid min-h-[100dvh] place-items-center bg-background"
-      aria-busy="true"
-      data-two-step-gate="checking"
-    >
-      <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-    </div>
   );
 }
 
@@ -279,13 +268,7 @@ function ConfirmScreen({
   }, [uid]);
 
   if (tryingDevice) {
-    return (
-      <GateCard title="Checking this device" email={email}>
-        <div className="grid h-20 place-items-center" aria-busy="true" data-two-step-gate="device">
-          <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-        </div>
-      </GateCard>
-    );
+    return <FullPageLoader label="Checking this device" />;
   }
 
   const sms = ordered.find((m) => m.kind === "sms");

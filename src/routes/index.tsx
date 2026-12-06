@@ -1,7 +1,7 @@
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/lib/auth";
-import { DashboardSplash } from "@/components/dashboard-splash";
+import { FullPageLoader } from "@/components/full-page-loader";
 import { useClientImpersonation } from "@/lib/client-impersonation";
 import { CLIENT_VIEW_HOME, cachedLaunchTarget, launchTarget } from "@/lib/launch-home";
 import { getViewMode } from "@/lib/view-mode";
@@ -62,7 +62,12 @@ function IndexPage() {
           <LandingPage packages={packages} programs={programs} />
         </div>
       )}
-      <div data-launch-splash>{mode === "app" ? <IndexRedirect /> : <DashboardSplash />}</div>
+      {mode !== "landing" && (
+        <div data-launch-splash>
+          <FullPageLoader />
+          {mode === "app" && <IndexRedirect />}
+        </div>
+      )}
     </>
   );
 }
@@ -135,5 +140,5 @@ function IndexRedirect() {
     }
   }, [user, role, viewOnly, loading, navigate, isImpersonating, hydrated]);
 
-  return <DashboardSplash />;
+  return null;
 }

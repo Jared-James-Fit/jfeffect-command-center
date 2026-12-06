@@ -76,10 +76,11 @@ describe("loading screens explain a slow open", () => {
   it("fades in by CSS after a few seconds, so it shows before the JavaScript arrives", () => {
     expect(css).toContain("animation: slow-load-hint-in 400ms ease-out 4s both;");
   });
-  it("is on the app splash (Retry only after 30s) and on the pages links open", () => {
-    const splash = read("src/components/dashboard-splash.tsx");
-    expect(splash).toContain("<SlowLoadHint ");
-    expect(splash).toContain("setVerySlow(true), 30000)");
+  it("shows the shared loader from app launch and keeps the slow-open hint on linked pages", () => {
+    const launch = read("src/routes/index.tsx");
+    expect(launch).toMatch(/<div data-launch-splash>\s*<FullPageLoader \/>/);
+    expect(read("src/routes/auth.tsx")).toContain("<FullPageLoader");
+    expect(read("src/routes/_authenticated/route.tsx")).toContain("pendingComponent: () => <FullPageLoader />");
     for (const f of [
       "src/routes/reset-password.tsx",
       "src/routes/setup.tsx",

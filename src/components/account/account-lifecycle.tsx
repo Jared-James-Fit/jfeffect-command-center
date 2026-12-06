@@ -14,6 +14,7 @@ import { AlertTriangle, CheckCircle2, CircleDollarSign, History, Info, Loader2, 
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
+import { useResumePovSession } from "@/lib/pov/use-resume-pov-session";
 import { usePovAccess } from "@/lib/pov/use-pov-access";
 import { AgreementAccessScreen, AgreementExitButton } from "@/components/legal/agreement-access-screen";
 import { useClientImpersonation } from "@/lib/client-impersonation";
@@ -464,6 +465,7 @@ const OPEN_WHILE_DEACTIVATED = /^\/portal\/purchases(\/|$)/;
  * can still open Purchases & payments to see and pay what they owe.
  */
 export function AccountLifecycleGate({ children }: { children: ReactNode }) {
+  useResumePovSession();
   const navigate = useNavigate();
   const { signOut } = useAuth();
   const qc = useQueryClient();
@@ -477,9 +479,7 @@ export function AccountLifecycleGate({ children }: { children: ReactNode }) {
   // An unlinked profile has no login lifecycle. The portal shows its unlinked state.
   if (isImpersonating && !client?.user_id) return <>{children}</>;
   if (query.isError) return <AgreementAccessScreen title="Couldn't verify account status" retry={() => void query.refetch()} />;
-  if (!data) return isImpersonating
-    ? <AgreementAccessScreen title="Checking account status" description="Reading this profile's access." />
-    : <AgreementAccessScreen checking retry={() => void query.refetch()} />;
+  if (!data) return <AgreementAccessScreen checking retry={isImpersonating && !client?.pov?.id ? undefined : () => void query.refetch()} />;
   const deletion = data.deletion;
   const deact = data.deactivation?.state === "deactivated" ? data.deactivation : null;
   if (!deletion && !deact) return <>{children}</>;
