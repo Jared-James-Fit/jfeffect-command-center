@@ -6,7 +6,7 @@
  * emails their activation link and hands back the same link to DM or text.
  * The funnel card on top says how people find and join.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -54,7 +54,6 @@ import {
   resendMemberInvite,
   updateMemberApplication,
   archiveMemberApplication,
-  type ApproveResult,
 } from "@/lib/membership-applications.functions";
 import { replyMemberSupport } from "@/lib/member-support.functions";
 import {
@@ -66,7 +65,7 @@ import {
   MEMBER_STEPS,
   applicationLine,
   applicationStage,
-  awaitingActivation,
+  memberInviteRoute,
   contactLabelOf,
   experienceLabelOf,
   firstNameFrom,
@@ -270,7 +269,14 @@ export function MemberApplicationsPanel({ focusId }: { focusId?: string }) {
         </>
       )}
       <FunnelCard />
-      <ApplicationSheet app={open} facts={open ? factsFor(open.id) : NO_FACTS} onClose={() => setOpenId(null)} />
+      {open && (
+        <ApplicationSheet
+          key={open.id}
+          app={open}
+          facts={factsFor(open.id)}
+          onClose={() => setOpenId(null)}
+        />
+      )}
     </div>
   );
 }
@@ -285,41 +291,36 @@ const CONTACT_STATUSES: Array<{ v: ContactStatus; l: string }> = [
   { v: "talking", l: "Talking" },
 ];
 
-function useApplicationActions(id: string | null) {
+function useApplicationActions(id: string) {
   const qc = useQueryClient();
   const update = useServerFn(updateMemberApplication);
   const approve = useServerFn(approveMemberApplication);
   const decline = useServerFn(declineMemberApplication);
   const reopen = useServerFn(reopenMemberApplication);
   const resend = useServerFn(resendMemberInvite);
-  const getLink = useServerFn(getMemberActivationLink);
   const refresh = () => qc.invalidateQueries({ queryKey: MEMBER_APPLICATIONS_KEY });
   const run = async <T,>(fn: () => Promise<T>, done?: string): Promise<T | null> => {
     try {
       const r = await fn();
       if (done) toast.success(done);
-      await refresh();
       return r;
     } catch (e: any) {
       toast.error(e?.message ?? "That didn't work. Try again.");
       return null;
+    } finally {
+      // The decision can be saved even when the email or its receipt fails.
+      await refresh();
     }
   };
   return {
     patch: (
       p: { admin_notes?: string | null; contact_status?: ContactStatus; flagged?: boolean },
       done?: string,
-    ) => (id ? run(() => update({ data: { id, ...p } }), done) : Promise.resolve(null)),
-    approve: () => (id ? run(() => approve({ data: { id } })) : Promise.resolve(null)),
-    decline: () =>
-      id
-        ? run(() => decline({ data: { id } }), "Declined. Only you can see that.")
-        : Promise.resolve(null),
-    reopen: () =>
-      id ? run(() => reopen({ data: { id } }), "Back to waiting") : Promise.resolve(null),
-    resend: () =>
-      id ? run(() => resend({ data: { id } }), "Invite emailed again") : Promise.resolve(null),
-    link: () => (id ? run(() => getLink({ data: { id } })) : Promise.resolve(null)),
+    ) => run(() => update({ data: { id, ...p } }), done),
+    approve: () => run(() => approve({ data: { id } })),
+    decline: () => run(() => decline({ data: { id } }), "Declined. Only you can see that."),
+    reopen: () => run(() => reopen({ data: { id } }), "Back to waiting"),
+    resend: () => run(() => resend({ data: { id } }), "Invite email queued"),
   };
 }
 
@@ -327,51 +328,47 @@ function useApplicationActions(id: string | null) {
 function SendRow({
   text,
   app,
-  onSent,
-  primary,
   emailSubject,
 }: {
   text: string;
   app: MemberApplication;
-  onSent?: () => void;
-  primary?: "instagram" | "text" | "email";
   emailSubject: string;
 }) {
   const ig = igDmHref(app.instagram);
   const sms = smsHref(app.phone, text);
   const mail = `mailto:${encodeURIComponent(app.email)}?subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(text)}`;
-  const variant = (k: "instagram" | "text" | "email") => (primary === k ? "secondary" : "outline");
+  const variant = (k: "instagram" | "text" | "email") =>
+    app.contact_method === k ? "secondary" : "outline";
   return (
     <div className="space-y-2">
-      <div className="select-text whitespace-pre-wrap rounded-xl border border-border bg-muted/40 px-3.5 py-3 text-[15px] leading-[1.45]">
+      <div className="select-text whitespace-pre-wrap [overflow-wrap:anywhere] rounded-xl border border-border bg-muted/40 px-3.5 py-3 text-[15px] leading-[1.45]">
         {text}
       </div>
       <div className="flex flex-wrap gap-2">
         {ig && (
-          <Button
-            type="button"
-            variant={variant("instagram")}
-            className="h-10"
-            onClick={async () => {
-              // Instagram can't take the words in its link: copy them first
-              await copyText(text);
-              toast.success("Copied. Paste it in the DM.");
-              onSent?.();
-              window.open(ig, "_blank", "noopener");
-            }}
-          >
-            <Instagram className="mr-1.5 h-4 w-4" /> DM
+          <Button asChild variant={variant("instagram")} className="h-10">
+            <a
+              href={ig}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={async () => {
+                if (await copyText(text)) toast.success("Copied. Paste it in the DM.");
+                else toast.error("Couldn't copy. Press and hold the message to copy it.");
+              }}
+            >
+              <Instagram className="mr-1.5 h-4 w-4" /> DM
+            </a>
           </Button>
         )}
         {sms && (
-          <Button asChild type="button" variant={variant("text")} className="h-10">
-            <a href={sms} onClick={() => onSent?.()}>
+          <Button asChild variant={variant("text")} className="h-10">
+            <a href={sms}>
               <MessageSquare className="mr-1.5 h-4 w-4" /> Text
             </a>
           </Button>
         )}
-        <Button asChild type="button" variant={variant("email")} className="h-10">
-          <a href={mail} onClick={() => onSent?.()}>
+        <Button asChild variant={variant("email")} className="h-10">
+          <a href={mail}>
             <Mail className="mr-1.5 h-4 w-4" /> Email
           </a>
         </Button>
@@ -391,11 +388,83 @@ function SendRow({
   );
 }
 
+function InviteTools({
+  app,
+  busy,
+  setBusy,
+  emailProblem,
+  onEmail,
+}: {
+  app: MemberApplication;
+  busy: string | null;
+  setBusy: (action: string | null) => void;
+  emailProblem: string | null;
+  onEmail: () => Promise<void>;
+}) {
+  const getLink = useServerFn(getMemberActivationLink);
+  const [message, setMessage] = useState("");
+  const showLink = async () => {
+    setBusy("link");
+    try {
+      const invite = await getLink({ data: { id: app.id } });
+      setMessage(invite.message);
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Couldn't get the invite link. Try again.",
+      );
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className="min-w-0 space-y-2" data-invite-tools>
+      <p role="status" className="text-[14px] font-medium [overflow-wrap:anywhere]">
+        {app.invite_sent_at
+          ? `Invite email queued for ${app.email} ${ago(app.invite_sent_at)}.`
+          : `Approved. ${emailProblem ?? "Invite email hasn't been sent"}.`}
+      </p>
+      {message ? (
+        <>
+          <SendRow app={app} text={message} emailSubject="You're approved for JF Effect" />
+          <p className="text-[13px] text-muted-foreground">
+            This link asks them to confirm a code from their email.
+          </p>
+        </>
+      ) : (
+        <Button
+          type="button"
+          variant="outline"
+          className="h-10"
+          onClick={showLink}
+          disabled={!!busy}
+        >
+          {busy === "link" ? (
+            <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+          ) : (
+            <Send className="mr-1.5 h-4 w-4" />
+          )}
+          Get their invite link
+        </Button>
+      )}
+      <button
+        type="button"
+        className="block min-h-10 text-[14px] font-medium disabled:opacity-50"
+        disabled={!!busy}
+        onClick={onEmail}
+      >
+        {busy === "resend" ? "Sending…" : app.invite_sent_at ? "Email it again" : "Email invite"}
+      </button>
+    </div>
+  );
+}
+
 function Answer({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div className="flex items-start justify-between gap-4 px-4 py-3">
       <span className="text-[14px] text-muted-foreground">{label}</span>
-      <span className="min-w-0 text-right text-[15px] font-medium">{value}</span>
+      <span className="min-w-0 text-right text-[15px] font-medium [overflow-wrap:anywhere]">
+        {value}
+      </span>
     </div>
   );
 }
@@ -405,29 +474,15 @@ function ApplicationSheet({
   facts = NO_FACTS,
   onClose,
 }: {
-  app: MemberApplication | null;
+  app: MemberApplication;
   facts?: ApplicantFacts;
   onClose: () => void;
 }) {
-  const actions = useApplicationActions(app?.id ?? null);
-  const [notes, setNotes] = useState("");
-  const [savedNotes, setSavedNotes] = useState("");
+  const actions = useApplicationActions(app.id);
+  const [notes, setNotes] = useState(app.admin_notes ?? "");
+  const [savedNotes, setSavedNotes] = useState(app.admin_notes ?? "");
   const [busy, setBusy] = useState<string | null>(null);
-  const [invite, setInvite] = useState<{
-    link: string;
-    message: string;
-    emailed?: boolean;
-    emailProblem?: string | null;
-  } | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    setNotes(app?.admin_notes ?? "");
-    setSavedNotes(app?.admin_notes ?? "");
-    setInvite(null);
-    // a different applicant only: a refetch of the same one keeps what's typed
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [app?.id]);
+  const [emailProblem, setEmailProblem] = useState<string | null>(null);
 
   const saveNotes = async (value: string) => {
     if (value === savedNotes) return;
@@ -435,17 +490,11 @@ function ApplicationSheet({
     if (r) setSavedNotes(value);
   };
   useEffect(() => {
-    if (!app || notes === savedNotes) return;
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => void saveNotes(notes), 900);
-    return () => {
-      if (timer.current) clearTimeout(timer.current);
-    };
+    if (notes === savedNotes) return;
+    const timer = setTimeout(() => void saveNotes(notes), 900);
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notes]);
-
-  const hi = useMemo(() => (app ? hiMessage(app) : ""), [app]);
-  if (!app) return <Sheet open={false} onOpenChange={() => {}} />;
 
   const first = firstNameFrom(app.full_name) || "them";
   const profile = instagramProfileUrl(app.instagram);
@@ -456,28 +505,16 @@ function ApplicationSheet({
   const quick = applicantActions(app, facts);
   const clientId = facts.clientId ?? app.client_id;
   const pending = app.status === "pending";
-  const waitingToJoin = awaitingActivation(app);
-  const markMessaged = () => {
-    if (app.contact_status === "not_contacted") void actions.patch({ contact_status: "messaged" });
-  };
+  const inviteRoute = memberInviteRoute(app);
 
   const approve = async () => {
     setBusy("approve");
-    const r = (await actions.approve()) as ApproveResult | null;
+    setEmailProblem(null);
+    const r = await actions.approve();
     setBusy(null);
     if (!r) return;
     if (r.kind === "invited") {
-      setInvite({
-        link: r.link,
-        message: r.message,
-        emailed: r.emailed,
-        emailProblem: r.emailProblem,
-      });
-      toast.success(
-        r.emailed
-          ? `Approved. ${first}'s invite is in their email.`
-          : `Approved. ${r.emailProblem ?? "The email didn't go"}: send the link below.`,
-      );
+      if (!r.emailed) setEmailProblem(r.emailProblem ?? "The email didn't go");
     } else if (r.kind === "has_account") {
       toast.success(`Approved. ${first} already has an account: they just sign in.`);
     } else {
@@ -486,15 +523,9 @@ function ApplicationSheet({
       );
     }
   };
-  const showLink = async () => {
-    setBusy("link");
-    const r = (await actions.link()) as { link: string; message: string } | null;
-    setBusy(null);
-    if (r) setInvite(r);
-  };
 
   return (
-    <Sheet open={!!app} onOpenChange={(o) => !o && onClose()}>
+    <Sheet open onOpenChange={(o) => !o && onClose()}>
       <SheetContent
         side="bottom"
         swipeToClose
@@ -529,7 +560,7 @@ function ApplicationSheet({
           </div>
         </SheetHeader>
 
-        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4 pb-[max(env(safe-area-inset-bottom),1.25rem)]">
+        <div className="min-h-0 min-w-0 flex-1 space-y-5 overflow-x-hidden overflow-y-auto px-4 py-4 pb-[max(env(safe-area-inset-bottom),1.25rem)]">
           {/* Where they are on the path, read from what happened */}
           <ol className="flex gap-1 overflow-x-auto pb-1 [scrollbar-width:none]" aria-label="Where they are" data-application-lifecycle={lifecycle}>
             {LIFECYCLE.filter((st) => st.key !== "awaiting_payment" || lifecycle === "awaiting_payment").map((st) => {
@@ -629,12 +660,15 @@ function ApplicationSheet({
               <div className="flex items-center justify-between gap-3 px-4 py-3">
                 <span className="flex min-w-0 items-center gap-2 text-[15px]">
                   <Mail className="h-4 w-4 shrink-0 text-muted-foreground" />
-                  <span className="truncate">{app.email}</span>
+                  <span className="select-text truncate">{app.email}</span>
                 </span>
                 <Button
                   variant="ghost"
                   className="h-9 px-3 text-[13px]"
-                  onClick={async () => (await copyText(app.email)) && toast.success("Email copied")}
+                  onClick={async () => {
+                    if (await copyText(app.email)) toast.success("Email copied");
+                    else toast.error("Couldn't copy. Press and hold the email address to copy it.");
+                  }}
                 >
                   Copy
                 </Button>
@@ -654,54 +688,6 @@ function ApplicationSheet({
               )}
             </div>
           </div>
-
-          {/* Approved: get them in */}
-          {(invite || waitingToJoin) && (
-            <div className="space-y-2" data-invite-tools>
-              <h3 className="text-[13px] font-semibold text-muted-foreground">
-                {invite?.emailed === false
-                  ? `${invite.emailProblem ?? "The email didn't go"}: send ${first} the link`
-                  : `Send ${first} the link too`}
-              </h3>
-              {invite ? (
-                <SendRow
-                  text={invite.message}
-                  app={app}
-                  primary={app.contact_method as any}
-                  emailSubject="You're approved for JF Effect"
-                />
-              ) : (
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="h-10"
-                  onClick={showLink}
-                  disabled={busy === "link"}
-                >
-                  {busy === "link" ? (
-                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                  ) : (
-                    <Send className="mr-1.5 h-4 w-4" />
-                  )}
-                  Get their invite link
-                </Button>
-              )}
-              {waitingToJoin && (
-                <p className="text-[13px] text-muted-foreground">
-                  {app.invite_sent_at ? `Invite emailed ${ago(app.invite_sent_at)}. ` : ""}A DM'd or
-                  texted link asks them for a code from their email first, so it only works for
-                  them.{" "}
-                  <button
-                    type="button"
-                    className="font-medium text-foreground underline-offset-4 hover:underline"
-                    onClick={() => void actions.resend()}
-                  >
-                    Email it again
-                  </button>
-                </p>
-              )}
-            </div>
-          )}
 
           {app.activated_at && (
             <div className="rounded-2xl border border-border p-4 text-[15px]">
@@ -729,10 +715,8 @@ function ApplicationSheet({
             <div className="space-y-2">
               <h3 className="text-[13px] font-semibold text-muted-foreground">Say hi to {first}</h3>
               <SendRow
-                text={hi}
+                text={hiMessage(app)}
                 app={app}
-                onSent={markMessaged}
-                primary={app.contact_method as any}
                 emailSubject="Your JF Effect application"
               />
             </div>
@@ -792,6 +776,34 @@ function ApplicationSheet({
 
           {/* The decision */}
           <div className="space-y-2 border-t border-border pt-4">
+            {inviteRoute === "activation" && (
+              <InviteTools
+                key={app.decided_at ?? app.id}
+                app={app}
+                emailProblem={emailProblem}
+                busy={busy}
+                setBusy={setBusy}
+                onEmail={async () => {
+                  setBusy("resend");
+                  const sent = await actions.resend();
+                  if (sent) setEmailProblem(null);
+                  setBusy(null);
+                }}
+              />
+            )}
+            {inviteRoute === "client_setup" && app.client_id && (
+              <p className="text-[14px]">
+                Send {first} their setup link from{" "}
+                <Link
+                  to="/admin/clients/$id"
+                  params={{ id: app.client_id }}
+                  className="font-medium underline"
+                >
+                  their client profile
+                </Link>
+                .
+              </p>
+            )}
             {pending ? (
               <>
                 <Button
@@ -846,7 +858,12 @@ function ApplicationSheet({
                 type="button"
                 variant="ghost"
                 className="h-10 px-2 text-[14px]"
-                onClick={() => void actions.reopen()}
+                disabled={!!busy}
+                onClick={async () => {
+                  setBusy("reopen");
+                  await actions.reopen();
+                  setBusy(null);
+                }}
               >
                 {app.status === "declined" ? "Undo decline" : "Move back to waiting"}
               </Button>
