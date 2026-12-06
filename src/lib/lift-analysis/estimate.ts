@@ -9,16 +9,17 @@
  *   1. where the bar's end could be: the plate engine's own circles (any
  *      confidence) and dark, rigid blobs that move up and down through the
  *      set (`stackTracks`: a stack of black plates seen from the front);
- *   2. each followed through every frame by its own picture (`followBox`:
+ *   2. resolved plate faces followed by rim and hub; stacks by their picture (`followBox`:
  *      normalised cross-correlation against the first picture and a recent
- *      one, never further than a loaded bar can move);
+ *      one, never further than a loaded bar can move). Every saved target needs
+ *      repeated bar structure or an independently visible, co-moving second stack;
  *   3. the scale from the plate's height (`measureExtent`): a plate's
  *      vertical extent is its true 450 mm whichever way round the phone is
  *      turned (front-on, side-on, anything between), so vertical speed is
  *      read the same way at any yaw;
  *   4. read with the plate engine's own kinematics (analyzeTrack), and kept
  *      only when it is plainly the set: every rep complete and read, the rep
- *      count the athlete logged (one either way), each rep's range one the
+ *      count the athlete logged, each rep's range one the
  *      movement travels, the tolerant logging rules (quality.ts).
  *
  * Every read made here is an estimate (velocity tier 'estimated', note
@@ -27,14 +28,18 @@
 import { analyzeTrack, type LiftAnalysis } from "@/lib/lift-analysis/analyze";
 import { type PlateSize } from "@/lib/lift-analysis/calibrate";
 import { proposePlate } from "@/lib/lift-analysis/detect";
+import { followKeys, viewsFor, type FollowContext } from "@/lib/lift-analysis/engine";
+import type { TrackKey } from "@/lib/lift-analysis/keyed";
 import { MOVEMENT_ROM_MM, type Movement } from "@/lib/lift-analysis/exercise";
 import { median, percentile, type Frame } from "@/lib/lift-analysis/image";
+import { hasBarShaft } from "@/lib/lift-analysis/shaft";
+import { hasPlateHub } from "@/lib/lift-analysis/plate-hub";
 import { cameraTranslation } from "@/lib/lift-analysis/motion";
 import { SPEED_RULES, type SetSpeed } from "@/lib/lift-analysis/quality";
 import type { TrackPoint } from "@/lib/lift-analysis/track";
 import { velocityVerdict } from "@/lib/lift-analysis/verdict";
 
-export const ESTIMATE_ENGINE = "bar-path/8g";
+export const ESTIMATE_ENGINE = "bar-path/11g";
 
 /* ── where the bar's end could be ──────────────────────────────────────── */
 
@@ -190,7 +195,10 @@ export function stackTracks(samples: Frame[], minRun = 0, maxAspect = 5): BlobTr
 
 /* ── following it ──────────────────────────────────────────────────────── */
 
-export type BoxSeed = { t: number; x: number; y: number; hw: number; hh: number; from: string };
+export type BoxSeed = {
+  t: number; x: number; y: number; hw: number; hh: number; from: string;
+  plate?: { key: TrackKey; context: FollowContext };
+};
 
 type Tpl = { w: number; h: number; step: number; z: Float32Array; norm: number };
 
@@ -812,15 +820,25 @@ export function everyNth(frames: Frame[], perSecond: number): Frame[] {
 export function circleSeeds(samples: Frame[]): BoxSeed[] {
   const p = proposePlate(samples);
   const out: BoxSeed[] = [];
-  if (p.key)
-    out.push({ t: p.key.t, x: p.key.x, y: p.key.y, hw: p.key.a, hh: p.key.b, from: `proposal:${p.confidence}` });
+  if (p.key) {
+    const key = p.key;
+    const explicitPlate = p.confidence === "high" && p.backbone && repeatedPlateEvidence(
+      p.backbone.hits.map((hit) => ({ frame: samples[hit.fi], x: hit.x, y: hit.y })), key.a, key.b,
+    );
+    const plate = explicitPlate ? { key, context: { backbone: p.backbone, decoys: p.decoys, views: viewsFor(p.backbone, samples, key) } } : undefined;
+    out.push({ t: key.t, x: key.x, y: key.y, hw: key.a, hh: key.b, from: `proposal:${p.confidence}`, plate });
+  }
   for (const c of p.candidates.slice(0, 3))
     out.push({ t: c.t, x: c.x, y: c.y, hw: c.r, hh: c.r, from: "circle" });
   return out;
 }
 
 export function stackSeeds(samples: Frame[], max = 4, minRun = 0, maxAspect = 5): BoxSeed[] {
-  return stackTracks(samples, minRun, maxAspect)
+  return seedsFromStacks(stackTracks(samples, minRun, maxAspect), max, minRun);
+}
+
+function seedsFromStacks(tracks: BlobTrack[], max: number, minRun: number): BoxSeed[] {
+  return tracks
     .slice(0, max)
     .map((tr) => {
       // the hit most like the track's own size, in its middle third of time
@@ -986,15 +1004,77 @@ export function candidatesDisagree(tried: Pick<EstimateTry, "accepted" | "range"
   return false;
 }
 
+/** Two observations of one bar keep a consistent separation as they move through different heights. */
+function movesWithBar(
+  at: Map<number, TrackPoint>,
+  hits: { t: number; x: number; y: number }[],
+  radius: number,
+  allowSameEnd: boolean,
+): boolean {
+  const dx: number[] = [], dy: number[] = [], heights: number[] = [];
+  for (const hit of hits) {
+    const p = at.get(hit.t);
+    if (!p) continue;
+    dx.push(hit.x - p.x);
+    dy.push(hit.y - p.y);
+    heights.push(hit.y);
+  }
+  if (dx.length < (allowSameEnd ? 3 : 5)) return false;
+  const spread = (v: number[]) => percentile(v, 0.9) - percentile(v, 0.1);
+  if (spread(heights) < radius * 0.65 || spread(dx) > radius * 0.4 || spread(dy) > radius * 0.4) return false;
+  const x = Math.abs(median(dx)), y = Math.abs(median(dy));
+  // A second plate is well separated on the shaft and at nearly the same height.
+  return (allowSameEnd && Math.hypot(x, y) <= radius * 0.35) || (x >= 2.8 * radius && y <= 0.18 * x + 0.35 * radius);
+}
+
+/** Repeated shape or shaft evidence belongs to the moving object. A rack line in one frame doesn't. */
+function repeatedPlateEvidence(visible: { frame: Frame; x: number; y: number }[], a: number, b: number): boolean {
+  if (!visible.length) return false;
+  visible.sort((p, q) => p.y - q.y);
+  let low = Infinity, high = -Infinity;
+  for (const quantile of [0.1, 0.9, 0.25, 0.75, 0.4, 0.6, 0.05, 0.95]) {
+    const { frame, x, y } = visible[Math.round((visible.length - 1) * quantile)];
+    const shape = { x, y, a, b };
+    // Below this size the hub is just a couple of pixels across. A face detail can look the same.
+    if (!hasBarShaft(frame, shape) && !(Math.min(a, b) >= 15 && hasPlateHub(frame, shape))) continue;
+    low = Math.min(low, y);
+    high = Math.max(high, y);
+    if (high - low >= Math.max(4, b * 0.65)) return true;
+  }
+  return false;
+}
+
+function crediblePlatePath(
+  frames: Frame[], points: TrackPoint[], seed: BoxSeed, stacks: BlobTrack[], known?: BoxSeed["plate"],
+): boolean {
+  const visible = points.flatMap((p, i) => p.found ? [{ frame: frames[i], x: p.x, y: p.y }] : []);
+  const at = new Map<number, TrackPoint>();
+  for (const point of points) if (point.found) at.set(point.t, point);
+  if (known) {
+    // Once the primary finder resolved a physical plate, every alternative must be that plate or its partner.
+    const b = known.key.b;
+    if (seed.hh < 0.55 * b || seed.hh > 1.7 * b || !movesWithBar(at, known.context.backbone?.hits ?? [], b, true)) return false;
+  }
+  if (repeatedPlateEvidence(visible, seed.hw, seed.hh)) return true;
+  if (seed.hw / seed.hh > 0.8) return false;
+  return stacks.some((other) =>
+    other.w / other.h <= 0.8 && Math.abs(Math.log(other.h / (2 * seed.hh))) <= 0.4 &&
+    movesWithBar(at, other.hits, seed.hh, false),
+  );
+}
+
 export function estimateRead(frames: Frame[], opts: EstimateOptions): EstimateResult {
   const tried: EstimateTry[] = [];
   if (frames.length < 10) return { ok: false, why: "no_candidates", tried, best: null };
   const offsets = cameraTranslation(frames, !!opts.cameraMoved);
   if (offsets === "unresolved") return { ok: false, why: "camera_moved", tried, best: null };
   const samples = everyNth(frames, 6);
-  // dark blobs, then the same with thin uprights taken out (a stack that passes a rack), then circles
-  const wide = samples.length ? stackSeeds(samples, 2, Math.max(4, Math.round(0.055 * samples[0].w))) : [];
-  const seeds = [...stackSeeds(samples, 3), ...wide, ...(opts.extraSeeds ?? [])];
+  // Try resolved plate faces before generic stacks, including stacks joined to a narrow rack upright.
+  const stacks = stackTracks(samples);
+  const minRun = Math.max(4, Math.round(0.055 * frames[0].w));
+  const wideStacks = stackTracks(samples, minRun);
+  const stacksForPairing = [...stacks, ...wideStacks];
+  const seeds = [...(opts.extraSeeds ?? []), ...seedsFromStacks(stacks, 3, 0), ...seedsFromStacks(wideStacks, 2, minRun)];
   // the same place twice is one candidate
   const uniq: BoxSeed[] = [];
   const addSeed = (s: BoxSeed) => {
@@ -1005,14 +1085,21 @@ export function estimateRead(frames: Frame[], opts: EstimateOptions): EstimateRe
   seeds.forEach(addSeed);
   const cands = uniq.slice(0, opts.maxCandidates ?? 8);
   const plate = opts.plate;
+  const known = cands.find((seed) => seed.plate)?.plate;
   let best: { a: LiftAnalysis; score: number } | null = null;
   let bestAny: { a: LiftAnalysis; score: number } | null = null;
   const readCandidate = (seed: BoxSeed, ci: number, total: number) => {
     opts.onCandidate?.(ci, total);
-    const points = followBox(frames, seed);
+    const points = seed.plate
+      ? followKeys(frames, [seed.plate.key], seed.plate.context).points
+      : followBox(frames, seed);
     const found = points.filter((p) => p.found).length / Math.max(1, points.length);
     if (found < 0.4) {
       tried.push({ from: seed.from, reps: 0, complete: 0, tracked: found, accepted: false, value: null, why: ["plate_lost"] });
+      return;
+    }
+    if (!crediblePlatePath(frames, points, seed, stacksForPairing, known)) {
+      tried.push({ from: seed.from, reps: 0, complete: 0, tracked: found, accepted: false, value: null, why: ["no_plate"] });
       return;
     }
     // the plate's height from what moves with it (any background); its width, and the height when that

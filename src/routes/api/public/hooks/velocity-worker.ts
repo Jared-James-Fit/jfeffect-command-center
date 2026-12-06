@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { ENGINE_VERSION } from "@/lib/lift-analysis/analyze";
+import type { LiftAnalysis } from "@/lib/lift-analysis/analyze";
+import { diameterOutcome, workerResultOverride } from "@/lib/lift-analysis/worker-result";
 import { forVelocityWriteback } from "@/lib/lift-analysis/writeback";
 
 /**
@@ -47,9 +48,19 @@ export const Route = createFileRoute("/api/public/hooks/velocity-worker")({
             : null;
         const lease =
           typeof body.lease_id === "string" && UUID.test(body.lease_id) ? body.lease_id : null;
+        async function savedPath(id: string): Promise<LiftAnalysis | null> {
+          const { data, error } = await db.from("pl_set_video_analyses").select("result")
+            .eq("set_video_id", id).eq("status", "done").maybeSingle();
+          if (error) throw error;
+          return data?.result ?? null;
+        }
         try {
           switch (body.action) {
             case "claim": {
+              // Old readers only request another lease after finishing their current video.
+              // A 410 retires them and lets the queued main-branch reader take over.
+              if (body.plateIdentity !== true)
+                return Response.json({ error: "reader_replaced" }, { status: 410 });
               const max = Math.max(1, Math.min(5, Number(body.max) || 1));
               const worker = `gh:${auth.claims.run_id ?? ""}`;
               const { data, error } = await db.rpc("velocity_worker_claim", {
@@ -62,20 +73,14 @@ export const Route = createFileRoute("/api/public/hooks/velocity-worker")({
               for (const j of jobs) {
                 // A completed path awaiting a ruler needs no second decode. The
                 // existing lease/base check protects any concurrent calibration.
-                const { data: existing } = await db.from("pl_set_video_analyses")
-                  .select("result")
-                  .eq("set_video_id", j.set_video_id)
-                  .eq("status", "done")
-                  .eq("result->calibration->>why", "plate_size_unknown")
-                  .maybeSingle();
-                const previous = existing?.result;
-                if (previous?.engine === ENGINE_VERSION && previous.reps?.length === j.reps &&
-                    previous.reps.every((rep: { complete: boolean }) => rep.complete)) {
+                const prior = workerResultOverride(await savedPath(j.set_video_id), null, j.reps);
+                if (prior) {
                   const { error: reuseError } = await db.rpc("velocity_worker_commit", {
-                    _video: j.set_video_id, _lease: j.lease_id, _result: previous,
-                    _outcome: "needs_calibration", _message: "Add the plate diameter to measure bar speed.",
+                    _video: j.set_video_id, _lease: j.lease_id, _result: prior.result,
+                    _outcome: prior.outcome, _message: prior.message,
                   });
-                  if (!reuseError) continue;
+                  if (reuseError) throw reuseError;
+                  continue;
                 }
                 const { data: signed, error: signError } = await db.storage
                   .from("message-attachments")
@@ -115,22 +120,9 @@ export const Route = createFileRoute("/api/public/hooks/velocity-worker")({
                 return Response.json({ error: "bad_request" }, { status: 400 });
               if (!["done", "needs_tap", "failed"].includes(String(result.status ?? "done")))
                 return Response.json({ error: "bad_result" }, { status: 400 });
-              // The already-running GitHub worker may finish on the old engine
-              // before its normal rotation. Preserve its path without logging an
-              // absolute speed based on an assumed diameter.
-              if (result.units === "mm" && result.plate?.confirmed !== true) {
-                const { readWithout } = await import("@/lib/lift-analysis/reps-edit");
-                const recalculated = readWithout(result, result.exclude ?? []);
-                result = recalculated ?? {
-                  engine: result.engine,
-                  status: "needs_tap",
-                  why: "needs_confirm",
-                  suggestions: [],
-                };
-                body.outcome = "needs_calibration";
-                body.message = "Add the plate diameter to measure bar speed.";
-              }
-              if (result.velocity?.accepted) {
+              const previous = await savedPath(video);
+              let loggedReps: number | null = null;
+              if (previous || result.velocity?.accepted) {
                 const { data: clip, error: clipError } = await db.from("pl_set_videos")
                   .select("result_id").eq("id", video).is("deleted_at", null).maybeSingle();
                 if (clipError) throw clipError;
@@ -138,7 +130,26 @@ export const Route = createFileRoute("/api/public/hooks/velocity-worker")({
                   ? await db.from("pl_row_results").select("actual_reps").eq("id", clip.result_id).maybeSingle()
                   : { data: null, error: null };
                 if (setError) throw setError;
-                result = forVelocityWriteback(result, set?.actual_reps);
+                loggedReps = set?.actual_reps ?? null;
+              }
+              // A worker may have claimed this lease before the latest release.
+              // The atomic commit below still checks the lease and analysis_base.
+              const override = workerResultOverride(previous, result, loggedReps);
+              if (override) {
+                result = override.result;
+                body.outcome = override.outcome;
+                body.message = override.message;
+              } else if (result.units === "mm" && result.plate?.confirmed !== true) {
+                const { readWithout } = await import("@/lib/lift-analysis/reps-edit");
+                const recalculated = readWithout(result, result.exclude ?? []);
+                result = recalculated ?? {
+                  engine: result.engine, status: "needs_tap", why: "needs_confirm", suggestions: [],
+                };
+                body.outcome = recalculated ? diameterOutcome.outcome : "no_reading";
+                body.message = recalculated ? diameterOutcome.message : "Tap the centre of the plate.";
+              }
+              if (!override && result.velocity?.accepted) {
+                result = forVelocityWriteback(result, loggedReps);
                 if (!result.velocity.accepted) {
                   body.outcome = "no_reading";
                   body.message = "Full-set velocity could not be verified.";

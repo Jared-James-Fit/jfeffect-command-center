@@ -89,6 +89,8 @@ import { readInWorker as analyzeVideo } from "@/lib/lift-analysis/worker-client"
 import { useRunningAnalysis } from "@/lib/lift-analysis/store";
 import { oneRing } from "@/lib/lift-analysis/suggestions";
 import { rereadPlan } from "@/lib/lift-analysis/reread";
+import { automaticTarget, needsTargetReview } from "@/lib/lift-analysis/target-review";
+import { completePathAwaitingDiameter, isLegacyAutomaticEstimate } from "@/lib/lift-analysis/worker-result";
 import { queueLiftAnalysis, queueLiftReread } from "@/lib/lift-analysis/auto";
 import { useServerFn } from "@tanstack/react-start";
 import { useLinkedVideoAccess } from "@/lib/lift-analysis/linked-video";
@@ -131,7 +133,7 @@ const STAGE_WORDS: Record<RunProgress["stage"], string> = {
 /** The plates a bar can carry, by diameter. */
 const PLATE_SIZES = [450, 400, 325] as const;
 
-type Step = "idle" | "detecting" | "confirm" | "analyzing" | "results" | "fix" | "failed";
+type Step = "idle" | "detecting" | "confirm" | "analyzing" | "results" | "fix" | "retarget" | "failed";
 
 export default function LiftAnalysisView(props: Props) {
   const { open, onOpenChange } = props;
@@ -180,7 +182,9 @@ function Body({
   const saved = isRead(stored) ? stored : null;
   // tried by itself after it was sent: the bar needs confirming (with where it thinks it is), or it couldn't be read
   const notRead = stored && !saved ? stored : null;
-  const { data: loggedSet } = useSetForVideo(setVideoId);
+  const setQuery = useSetForVideo(setVideoId);
+  const loggedSet = setQuery.data;
+  const verifyOldTarget = needsTargetReview(saved, loggedSet);
   const linked = useLinkedVideoAccess();
   const linkedSave = useServerFn(saveLinkedVideoAnalysis);
   const linkedChange = useServerFn(changeLinkedVideo);
@@ -214,7 +218,9 @@ function Body({
   const [optionsOpen, setOptionsOpen] = useState(false);
   const ctrl = useRef<AbortController | null>(null);
   const panel = useRef<HTMLDivElement | null>(null);
-  const analysis = fresh ?? saved?.result ?? null;
+  const analysis = fresh ?? (verifyOldTarget ? null : saved?.result) ?? null;
+  const retargetTime = useRef(0);
+  const returnAfterCancel = useRef<Step>("idle");
   const dirHint = repDirection(exerciseName) ?? undefined;
   const lift = guideLift(exerciseName);
   // Velocity (the bar) or Technique (the body, overlays, film notes): the bar's read never waits on the body's
@@ -238,7 +244,10 @@ function Body({
     setSeekTo((s) => ({ t, n: (s?.n ?? 0) + 1 }));
   };
 
-  useEffect(() => () => ctrl.current?.abort(), []);
+  useEffect(() => () => {
+    ctrl.current?.abort();
+    ringMoves.current++;
+  }, []);
   // each step (and the guide) starts at its own top
   useEffect(() => {
     if (panel.current) panel.current.scrollTop = 0;
@@ -259,6 +268,7 @@ function Body({
   const detect = async (detectOnly = false) => {
     if (!src) return;
     const c = abortable();
+    returnAfterCancel.current = analysis ? "results" : "idle";
     setStep("detecting");
     setProgress({ stage: "opening", progress: 0 });
     const res = await analyzeVideo({
@@ -280,7 +290,7 @@ function Body({
         setFresh(res.analysis);
         setStep("results");
       } catch (e) {
-        setStep("idle");
+        setStep(analysis ? "results" : "idle");
         toast.error(e instanceof Error ? e.message : "Couldn't save the analysis.");
       }
       return;
@@ -349,6 +359,7 @@ function Body({
   ) => {
     if (!src) return;
     const c = abortable();
+    returnAfterCancel.current = step;
     setStep("analyzing");
     setSelected(null);
     setProgress({ stage: "opening", progress: 0 });
@@ -361,7 +372,7 @@ function Body({
       movement: movementOf(exerciseName),
       expectedReps: loggedSet?.actual_reps,
       // read again from the same keys: what the athlete took out of the reps stays out
-      exclude: seed.kind === "keys" ? analysis?.exclude : undefined,
+      exclude: seed.kind === "keys" || step === "retarget" ? analysis?.exclude : undefined,
       signal: c.signal,
       onProgress: setProgress,
     });
@@ -379,7 +390,7 @@ function Body({
       }
       return;
     }
-    if (res.why === "cancelled") return setStep(seed.kind === "keys" ? "fix" : "confirm");
+    if (res.why === "cancelled") return setStep(returnAfterCancel.current);
     if (res.why === "unreadable" || res.why === "too_short") {
       setFailure("This video couldn't be read on this device.");
       return setStep("failed");
@@ -390,6 +401,7 @@ function Body({
         ? "No plate under the marker. Put the ring on the end of the bar."
         : "The plate couldn't be followed from there. Put the ring on the plate where it's easy to see.",
     );
+    if (step === "retarget") return setStep("retarget");
     if (res.proposal) setCandidates(res.proposal.candidates);
     if (!marker && res.proposal) openOnRing(res.proposal.key, res.proposal.candidates, aspect);
     setStep("confirm");
@@ -400,6 +412,17 @@ function Body({
   useEffect(() => {
     if (started.current || isLoading || autoRun || jobQuery.isPending || jobActive) return;
     if (saved) {
+      if (verifyOldTarget) {
+        if (!src || setQuery.isPending) return;
+        started.current = true;
+        const attemptKey = ["bar-target-reviewed", setVideoId, saved.updated_at];
+        if (!openAt && !setQuery.isError && !jobQuery.isError && job?.enabled !== false &&
+            !qc.getQueryData(attemptKey)) {
+          qc.setQueryData(attemptKey, true);
+          void detect();
+        }
+        return;
+      }
       started.current = true;
       setStep("results");
       return;
@@ -436,6 +459,8 @@ function Body({
     startOnOpen,
     isLoading,
     !!saved,
+    verifyOldTarget,
+    setQuery.isPending,
     notRead?.status,
     autoRun,
     src,
@@ -447,7 +472,9 @@ function Body({
   // a read an older engine refused or left partial: read again by this one in the background, the
   // old results on screen meanwhile (reread.ts; the new read replaces it only when it stands up)
   useEffect(() => {
-    if (!src || !saved || linked) return;
+    // Legacy estimates are checked once in the foreground. Preserve reviewed
+    // reads and avoid two concurrent rereads when this dialog opens.
+    if (!src || !saved || linked || isLegacyAutomaticEstimate(saved.result)) return;
     const plan = rereadPlan(saved as Parameters<typeof rereadPlan>[0], ENGINE_VERSION);
     if (plan) queueLiftReread({ setVideoId, file: src, exerciseName, plan });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -455,13 +482,14 @@ function Body({
 
   // a read by itself landed while this was open
   useEffect(() => {
-    if (saved && step === "idle") setStep("results");
-  }, [saved, step]);
+    if (saved && !verifyOldTarget && step === "idle") setStep("results");
+  }, [saved, verifyOldTarget, step]);
 
   const placeAt = async (t: number, fx: number, fy: number) => {
     if (!src) return;
     // a ringed circle: take it as it is
-    const hit = candidates.find((c) => Math.hypot(c.fx - fx, (c.fy - fy) / aspect) <= c.fr * 1.1);
+    const hit = candidates.find((c) => Math.abs(c.t - t) < 0.05 &&
+      Math.hypot(c.fx - fx, (c.fy - fy) / aspect) <= c.fr * 1.1);
     const move = ++ringMoves.current;
     setLocating(true);
     const found = await locatePlate({ source: src, t, fx: hit?.fx ?? fx, fy: hit?.fy ?? fy }).catch(
@@ -470,13 +498,10 @@ function Body({
     if (move !== ringMoves.current) return; // moved again meanwhile
     setLocating(false);
     if (found) {
-      setMarker({
-        t: found.key.t,
-        fx: found.key.fx,
-        fy: found.key.fy,
-        fa: found.key.fa,
-        fb: found.key.fb,
-      });
+      const { t, fx, fy, fa, fb } = found.key;
+      const ring = { t, fx, fy, fa, fb };
+      setMarker(ring);
+      if (step === "retarget") void analyze({ kind: "marker", ...ring });
       return;
     }
     // nothing round there: the ring goes where the finger was, for the athlete to size
@@ -489,6 +514,24 @@ function Body({
     toast.message(
       "Couldn't find the plate's edge there. Drag the ring's dot out to the plate's rim.",
     );
+  };
+
+  const changeTarget = () => {
+    api.current?.pause();
+    retargetTime.current = api.current?.time() ?? 0;
+    ringMoves.current++;
+    setLocating(false);
+    setMarker(null);
+    setCandidates([]);
+    setProposal(null);
+    setSelected(null);
+    setCorrections([]);
+    setStep("retarget");
+  };
+  const cancelTarget = () => {
+    ringMoves.current++;
+    setLocating(false);
+    setStep(analysis ? "results" : "idle");
   };
 
   const startFix = () => {
@@ -560,10 +603,7 @@ function Body({
   const readAgain = () => {
     if (!analysis) return;
     setCorrections([]);
-    if (
-      analysis.engine !== ENGINE_VERSION && analysis.plate.source === "auto" &&
-      !analysis.track?.keys?.some((k) => k.source !== "auto") && !analysis.exclude?.length
-    ) {
+    if (automaticTarget(analysis)) {
       void detect();
       return;
     }
@@ -613,7 +653,7 @@ function Body({
   };
 
   const playerMarker =
-    step === "confirm"
+    step === "confirm" || step === "retarget"
       ? {
           value: marker,
           onChange: moveRing,
@@ -643,6 +683,7 @@ function Body({
           onClick={() => {
             if (guide) return setGuide(false);
             if (step === "fix") return setStep("results");
+            if (step === "retarget") return cancelTarget();
             onOpenChange(false);
           }}
           className="grid h-11 w-11 place-items-center rounded-full hover:bg-muted"
@@ -684,11 +725,11 @@ function Body({
                 <Ruler className="h-4 w-4" /> Set plate diameter
               </DropdownMenuItem>
               <DropdownMenuItem
-                disabled={jobActive}
+                disabled={!src || jobActive}
                 className="h-11 gap-2"
-                onSelect={() => void detect(true)}
+                onSelect={changeTarget}
               >
-                <RotateCcw className="h-4 w-4" /> Choose bar manually
+                <Crosshair className="h-4 w-4" /> Change tracked plate
               </DropdownMenuItem>
               <DropdownMenuItem disabled={jobActive || !src} className="h-11 gap-2" onSelect={() => analysis ? readAgain() : void detect()}>
                 <RotateCcw className="h-4 w-4" /> Analyze again
@@ -751,7 +792,9 @@ function Body({
         lost={step === "results" || step === "fix" ? lostStretches : undefined}
         onVideoSize={(w, h) => setAspect(w / Math.max(1, h))}
         initialTime={
-          step === "confirm"
+          step === "retarget"
+            ? retargetTime.current
+            : step === "confirm"
             ? (marker?.t ?? candidates[0]?.t ?? null)
             : step === "fix"
               ? (lostStretches[0]?.start ?? analysis?.window.start ?? null)
@@ -840,11 +883,23 @@ function Body({
                 ? () => {
                     ctrl.current?.abort();
                     setProgress(null);
-                    setStep(step === "analyzing" ? "confirm" : analysis ? "results" : "idle");
+                    setStep(returnAfterCancel.current);
                   }
                 : undefined
             }
           />
+        ) : step === "retarget" ? (
+          <div className="space-y-3" data-change-target>
+            <p className="text-[16px] font-semibold">Tap the plate on the video</p>
+            <p className="text-sm text-muted-foreground" role="status">
+              {locating ? "Finding the plate…" : marker
+                ? "Adjust the ring to fit the plate’s edge, then track it."
+                : "Choose a clear frame and tap the centre of the plate you want to follow."}
+            </p>
+            {marker && <Button disabled={locating} className="h-11 w-full"
+              onClick={() => void analyze({ kind: "marker", ...marker })}>Track this plate</Button>}
+            <Button variant="ghost" className="h-10 w-full" onClick={cancelTarget}>Cancel</Button>
+          </div>
         ) : step === "confirm" ? (
           <ConfirmPanel
             marker={marker}
@@ -903,6 +958,7 @@ function Body({
               loggedSet={loggedSet ?? null}
               fresh={!!fresh}
               onFix={startFix}
+              onChangeTarget={src && !jobActive ? changeTarget : undefined}
               onCalibrate={() => setCalibrating(true)}
               exerciseName={exerciseName}
               onEditRep={editRep}
@@ -915,16 +971,19 @@ function Body({
           </p>
         ) : !isLoading && !jobQuery.isPending ? (
           <div className="space-y-2">
+            {verifyOldTarget && (
+              <p className="text-sm text-muted-foreground">Choose the plate to verify this set’s bar path.</p>
+            )}
             {notRead?.status === "failed" && (
               <p className="text-sm text-muted-foreground">This video couldn’t be read.</p>
             )}
             <Button
               className="h-11 w-full"
-              onClick={() => void detect()}
+              onClick={verifyOldTarget ? changeTarget : () => void detect()}
               disabled={!src || jobActive}
               data-lift-analysis-start
             >
-              Analyze video
+              {verifyOldTarget ? "Choose tracked plate" : "Analyze video"}
             </Button>
           </div>
         ) : null}
@@ -1171,6 +1230,7 @@ function Results({
   loggedSet,
   fresh,
   onFix,
+  onChangeTarget,
   onCalibrate,
   exerciseName,
   onEditRep,
@@ -1189,6 +1249,7 @@ function Results({
   /** Read just now, on this device (the set is read again once the save lands). */
   fresh: boolean;
   onFix: () => void;
+  onChangeTarget?: () => void;
   onCalibrate: () => void;
   /** "Not a rep" / put it back (by the rep's concentric start). */
   onEditRep: (conStart: number, out: boolean) => void;
@@ -1220,6 +1281,7 @@ function Results({
 
   const lost = a.track?.lost?.length ?? 0;
   const olderTracker = a.engine !== ENGINE_VERSION;
+  const needsDiameter = completePathAwaitingDiameter(a, loggedSet?.actual_reps ?? null);
   const trackingAction = (
     <Button variant="outline" className="h-10 gap-2" onClick={olderTracker ? onReadAgain : onFix}>
       {olderTracker ? <RotateCcw className="h-4 w-4" /> : <Crosshair className="h-4 w-4" />}
@@ -1235,7 +1297,9 @@ function Results({
             ? "Run the updated tracker on this clip."
             : "Pause where the plate is visible and place the ring on its centre."}
         </p>
-        <div className="mt-3">{trackingAction}</div>
+        <div className="mt-3">{onChangeTarget ? (
+          <Button variant="outline" onClick={onChangeTarget}>Change tracked plate</Button>
+        ) : trackingAction}</div>
       </div>
     );
   }
@@ -1269,7 +1333,10 @@ function Results({
             <div className="text-2xl font-semibold" data-headline-speed>
               —
             </div>
-            {boundaryHidden ? (
+            {needsDiameter ? (
+              <button type="button" className="min-h-9 text-sm font-medium underline underline-offset-4"
+                onClick={onCalibrate}>Set plate diameter to calculate m/s</button>
+            ) : boundaryHidden ? (
               <p className="text-xs text-muted-foreground">Tracking stopped near a rep. The full-set speed is unavailable.</p>
             ) : partial ? (
               <p className="text-xs text-muted-foreground">Partial set · full-set speed unavailable</p>
@@ -1312,6 +1379,8 @@ function Results({
         </div>
       </section>
 
+      {onChangeTarget && <button type="button" className="inline-flex min-h-10 items-center gap-1.5 text-sm font-medium"
+        onClick={onChangeTarget}><Crosshair className="h-4 w-4" />Change tracked plate</button>}
       {(lost > 0 || boundaryHidden) && trackingAction}
       {loggedSet?.actual_reps != null &&
         loggedSet.actual_reps > 0 &&

@@ -20,6 +20,23 @@ export type Gradient = {
   mag: Float32Array;
 };
 
+/** Bilinear grey value at (x, y); null outside the frame. */
+export function sampleGray(img: Gray, x: number, y: number): number | null {
+  if (x < 0 || y < 0 || x > img.w - 1 || y > img.h - 1) return null;
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const x1 = Math.min(img.w - 1, x0 + 1);
+  const y1 = Math.min(img.h - 1, y0 + 1);
+  const fx = x - x0;
+  const fy = y - y0;
+  const p = img.px;
+  const a = p[y0 * img.w + x0];
+  const b = p[y0 * img.w + x1];
+  const c = p[y1 * img.w + x0];
+  const d = p[y1 * img.w + x1];
+  return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+}
+
 /** RGBA (canvas getImageData) to grey, BT.601 weights. */
 export function rgbaToGray(d: Uint8ClampedArray | Uint8Array, n: number): Uint8Array {
   const px = new Uint8Array(n);

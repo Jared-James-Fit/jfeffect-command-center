@@ -11,7 +11,7 @@
  * can't jump onto another round thing of the same size unless that thing
  * also looks like this plate.
  */
-import type { Gray } from "@/lib/lift-analysis/image";
+import { sampleGray, type Gray } from "@/lib/lift-analysis/image";
 
 export type Template = {
   /** Pixel offsets from the centre, inside the disc mask. */
@@ -26,23 +26,6 @@ export type Template = {
   a: number;
   b: number;
 };
-
-/** Bilinear grey value at (x, y); null outside the frame. */
-function sample(img: Gray, x: number, y: number): number | null {
-  if (x < 0 || y < 0 || x > img.w - 1 || y > img.h - 1) return null;
-  const x0 = Math.floor(x);
-  const y0 = Math.floor(y);
-  const x1 = Math.min(img.w - 1, x0 + 1);
-  const y1 = Math.min(img.h - 1, y0 + 1);
-  const fx = x - x0;
-  const fy = y - y0;
-  const p = img.px;
-  const a = p[y0 * img.w + x0];
-  const b = p[y0 * img.w + x1];
-  const c = p[y1 * img.w + x0];
-  const d = p[y1 * img.w + x1];
-  return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
-}
 
 /** How far past the rim the template reaches (share of the radius): the rim itself is the strongest feature. */
 export const RIM_REACH = 1.0;
@@ -71,7 +54,7 @@ export function makeTemplate(
     for (let i = -hx; i <= hx; i++) {
       if ((i / a) ** 2 + (j / b) ** 2 > 1) continue;
       total++;
-      const v = sample(img, cx + i, cy + j);
+      const v = sampleGray(img, cx + i, cy + j);
       if (v == null) continue;
       dx.push(i);
       dy.push(j);

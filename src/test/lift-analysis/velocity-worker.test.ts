@@ -75,6 +75,7 @@ describe("velocity worker: who may call the hook", () => {
 });
 
 const read = (over: Record<string, unknown> = {}): any => ({
+  engine: "bar-path/11g",
   units: "mm",
   calibration: { ok: true },
   plate: { confirmed: false, view: "front" },
@@ -105,6 +106,12 @@ describe("velocity worker: what goes on the set", () => {
     expect(wouldLog(unsure, { ...job, load_kg: 40 })).toBe(false);
     expect(wouldLog(unsure, job)).toBe(true); // 180 kg means full-size plates
     expect(wouldLog(unsure, { ...job, bodyweight: true })).toBe(false);
+  });
+  it("retains unscaled phone geometry and discards legacy unproven fallback overlays", () => {
+    const phone = read({ engine: "bar-path/10", units: "px", velocity: { accepted: false } });
+    const old = read({ engine: "bar-path/8g", units: "px", velocity: { accepted: false } });
+    expect(fallbackOf({ analysis: phone, why: null }, { analysis: old, why: [] }).result).toMatchObject({ engine: "bar-path/10" });
+    expect(fallbackOf({ analysis: null, why: "ambiguous" }, { analysis: old, why: [] }).result).toMatchObject({ status: "needs_tap" });
   });
   it("keeps the most useful read and says why in words when nothing logs", () => {
     const fb = fallbackOf({ analysis: null, why: "no_plate" }, { analysis: read({ velocity: { accepted: false } }), why: ["reps_differ"] });
