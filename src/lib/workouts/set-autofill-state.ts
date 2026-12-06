@@ -80,7 +80,7 @@ export function flushAutofill(id: string, save: Save): Promise<void> {
   // Tabs share one writer, including an old tab catching up after losing its connection.
   const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
   const draining = locks ? locks.request(prefix + id, drain) : drain();
-  const task = draining.finally(() => saving.delete(id));
+  const task = Promise.resolve(draining).finally(() => saving.delete(id));
   saving.set(id, task);
   return task;
 }
