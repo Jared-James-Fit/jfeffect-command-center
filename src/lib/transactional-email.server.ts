@@ -40,11 +40,20 @@ export async function sendTemplateEmail(
     sensitive?: boolean;
   },
 ): Promise<TemplateEmailResult> {
+  let claimedKey = false;
   try {
     const template = TEMPLATES[opts.template];
     if (!template) return { sent: false, reason: "no_template" };
     const recipient = opts.to.trim();
     const normalized = recipient.toLowerCase();
+
+    const { data: suppressed, error: suppressionError } = await supabaseAdmin
+      .from("suppressed_emails")
+      .select("id")
+      .eq("email", normalized)
+      .maybeSingle();
+    if (suppressionError) return { sent: false, reason: "failed", error: suppressionError.message };
+    if (suppressed) return { sent: false, reason: "suppressed" };
 
     if (opts.idempotencyKey) {
       const { data: claimed, error } = await supabaseAdmin
@@ -55,15 +64,11 @@ export async function sendTemplateEmail(
           metadata: { template: opts.template },
         })
         .select("key");
-      if (error || !claimed || claimed.length === 0) return { sent: false, reason: "already_sent" };
+      if (error && error.code !== "23505")
+        return { sent: false, reason: "failed", error: error.message };
+      if (error || !claimed?.length) return { sent: false, reason: "already_sent" };
+      claimedKey = true;
     }
-
-    const { data: suppressed } = await supabaseAdmin
-      .from("suppressed_emails")
-      .select("id")
-      .eq("email", normalized)
-      .maybeSingle();
-    if (suppressed) return { sent: false, reason: "suppressed" };
 
     let unsubscribeToken: string;
     const { data: existing } = await supabaseAdmin
@@ -147,7 +152,7 @@ export async function sendTemplateEmail(
       opts.template,
       opts.sensitive ? "(sensitive)" : (e?.message ?? e),
     );
-    if (opts.idempotencyKey) {
+    if (claimedKey && opts.idempotencyKey) {
       await supabaseAdmin
         .from("notification_dedupe")
         .delete()

@@ -54,6 +54,10 @@ describe("an applicant's lifecycle comes from what happened", () => {
   it("offers only the quick actions that do something where they are", () => {
     expect(applicantActions(app())).toEqual(["approve", "archive"]);
     expect(applicantActions(app({ status: "approved" }))).toEqual(["resend", "archive"]);
+    const client = app({ status: "approved", client_id: "c1", decided_at: "2026-11-22T10:00:00Z" });
+    expect(applicantActions(client)).toContain("open_client");
+    expect(applicantActions(client)).not.toContain("resend");
+    expect(applicantConcerns(client, NO_FACTS, NOW).join(" ")).not.toMatch(/resend|DM the link/);
     const joined = app({ status: "approved", activated_at: "2026-11-21T10:00:00Z", client_id: "c1" });
     expect(applicantActions(joined, facts({ setupComplete: false }))).toEqual(["message", "review_intake", "start_onboarding", "archive", "open_client"]);
     expect(applicantActions(app({ archived_at: "x" }))).toEqual(["unarchive"]);

@@ -3,7 +3,7 @@
  * who an email already belongs to, sending the approval / code emails, and
  * the one push the coach gets for a new application. Load inside handlers.
  */
-import { firstNameFrom, goalLabelOf } from "@/lib/membership-apply";
+import { firstNameFrom, goalLabelOf, memberInviteRoute } from "@/lib/membership-apply";
 import { maskEmail } from "@/lib/setup-invite";
 
 export const APPLICATION_COLUMNS =
@@ -49,27 +49,30 @@ export async function accountFor(sb: any, rawEmail: string): Promise<AccountStat
           .toLowerCase() === email,
     ) ?? null;
   if (login) {
-    const { data: roles } = await sb
+    const { data: roles, error: rolesError } = await sb
       .from("user_roles")
       .select("role")
       .eq("user_id", login.id)
       .in("role", ["admin", "coach", "finance"]);
+    if (rolesError) throw new Error(rolesError.message);
     if ((roles ?? []).length) return { kind: "staff", loginId: login.id };
-    const { data: client } = await sb
+    const { data: client, error: clientError } = await sb
       .from("clients")
       .select("id")
       .eq("user_id", login.id)
       .limit(1)
       .maybeSingle();
+    if (clientError) throw new Error(clientError.message);
     if (client?.id) return { kind: "athlete", loginId: login.id, clientId: client.id };
   }
   // A record a coach made (anything but a coaching application nobody took on) owns the email.
-  const { data: records } = await sb
+  const { data: records, error: recordsError } = await sb
     .from("clients")
     .select("id, status, assigned_coach_id, archived")
     .eq("normalized_email", email)
     .is("user_id", null)
     .limit(5);
+  if (recordsError) throw new Error(recordsError.message);
   const coachMade = ((records ?? []) as any[]).find(
     (c) => !c.archived && !(c.status === "Lead" && !c.assigned_coach_id),
   );
@@ -89,24 +92,65 @@ export async function emailedActivationLink(applicationId: string, email: string
   return `${await activationLink(applicationId)}&k=${emailProof(applicationId, email)}`;
 }
 
-/** Send (or re-send) the approval email. `round` makes each resend its own email. */
+/** Look up the same setup path the recipient would see if they opened this invite. */
+export async function appForMemberInvite(sb: any, id: string) {
+  const { data: app, error } = await sb
+    .from("membership_applications")
+    .select(
+      "id, full_name, email, status, invite_count, decided_at, activated_at, existing_account, client_id",
+    )
+    .eq("id", id)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!app || app.status !== "approved") throw new Error("Approve them first.");
+  const route = memberInviteRoute(app);
+  if (!route) throw new Error("They already have an account.");
+  const account = await accountFor(sb, app.email);
+  if (account.kind === "athlete" || account.kind === "staff")
+    throw new Error("They already have an account.");
+  if (account.kind === "coach_record" || route === "client_setup")
+    throw new Error("Send their account setup link from their client profile.");
+  return app;
+}
+
+/** Queue an invitation and record it only against the decision it belongs to. */
 export async function sendApprovalEmail(
   sb: any,
-  app: { id: string; email: string; full_name: string },
-  opts: { round: number; note?: string | null },
+  app: {
+    id: string;
+    email: string;
+    full_name: string;
+    decided_at: string | null;
+    invite_count: number;
+  },
+  note?: string | null,
 ) {
   const { sendTemplateEmail } = await import("@/lib/transactional-email.server");
-  return sendTemplateEmail(sb, {
+  const round = app.invite_count + 1;
+  const sent = await sendTemplateEmail(sb, {
     template: "membership-approved",
     to: app.email,
     data: {
       first_name: firstNameFrom(app.full_name),
       activate_url: await emailedActivationLink(app.id, app.email),
-      note: opts.note?.trim() || undefined,
+      note: note?.trim() || undefined,
     },
-    idempotencyKey: `membership_approved:${app.id}:${opts.round}`,
+    idempotencyKey: `membership_approved:${app.id}:${app.decided_at ?? "legacy"}:${round}`,
     sensitive: true,
   });
+  if (sent.sent) {
+    const update = sb
+      .from("membership_applications")
+      .update({ invite_sent_at: new Date().toISOString(), invite_count: round })
+      .eq("id", app.id)
+      .eq("status", "approved")
+      .eq("invite_count", app.invite_count);
+    const { error } = await (app.decided_at
+      ? update.eq("decided_at", app.decided_at)
+      : update.is("decided_at", null));
+    if (error) throw new Error("The invite was queued, but its send time could not be saved.");
+  }
+  return sent;
 }
 
 const CONTACT_LINE: Record<string, string> = {

@@ -256,6 +256,14 @@ export function awaitingActivation(
   return a.status === "approved" && !a.activated_at && !a.existing_account;
 }
 
+/** A coach-created client finishes setup from their client profile. */
+export function memberInviteRoute(
+  app: Pick<MemberApplication, "status" | "activated_at" | "existing_account" | "client_id">,
+): "activation" | "client_setup" | null {
+  if (!awaitingActivation(app)) return null;
+  return app.client_id ? "client_setup" : "activation";
+}
+
 export type StageTone = "new" | "warn" | "done" | "muted";
 
 /** Where they stand, in a word or two, for a row. */

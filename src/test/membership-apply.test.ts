@@ -6,6 +6,7 @@ import {
   MEMBER_GOALS,
   MEMBER_STEPS,
   applicationStage,
+  awaitingActivation,
   approvedMessage,
   cleanMemberAnswers,
   contactNeeds,
@@ -14,6 +15,7 @@ import {
   funnelRows,
   hiMessage,
   instagramProfileUrl,
+  memberInviteRoute,
   memberStepProblem,
   needsFirstReply,
   sortForReview,
@@ -221,6 +223,18 @@ describe("the coach's list", () => {
     ]);
     expect(needsFirstReply(app({}))).toBe(true);
     expect(needsFirstReply(app({ flagged: true }))).toBe(false);
+  });
+
+  it("keeps clients awaiting setup visible and offers the right invitation for each approval", () => {
+    const member = app({ status: "approved" });
+    const client = { ...member, client_id: "client" };
+    expect(awaitingActivation(client)).toBe(true);
+    expect(memberInviteRoute(client)).toBe("client_setup");
+    expect(memberInviteRoute(member)).toBe("activation");
+    expect(memberInviteRoute({ ...client, activated_at: "joined" })).toBeNull();
+    expect(memberInviteRoute({ ...client, existing_account: true })).toBeNull();
+    expect(memberInviteRoute({ ...member, status: "pending" })).toBeNull();
+    expect(memberInviteRoute({ ...member, status: "declined" })).toBeNull();
   });
 
   it("says where each one stands", () => {

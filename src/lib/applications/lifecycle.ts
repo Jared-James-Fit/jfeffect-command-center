@@ -9,7 +9,7 @@
  * stage is there for a paid plan's checkout (`awaitingPayment`), which the
  * payments work fills in when it lands.
  */
-import type { MemberApplication } from "@/lib/membership-apply";
+import { memberInviteRoute, type MemberApplication } from "@/lib/membership-apply";
 
 export type LifecycleStage =
   | "new" | "awaiting_review" | "awaiting_response" | "approved" | "awaiting_payment"
@@ -97,7 +97,15 @@ export function applicantConcerns(
   const quiet = daysSince(a.contacted_at, now);
   if (stage === "awaiting_response" && quiet !== null && quiet >= 3) out.push(`No reply ${quiet} days after your message: one follow-up, or approve them anyway.`);
   const invited = daysSince(a.invite_sent_at ?? a.decided_at, now);
-  if (stage === "approved" && invited !== null && invited >= 2) out.push(`Approved ${invited} days ago and not in yet${(a.invite_count ?? 0) > 1 ? ` (${a.invite_count} invites sent)` : ""}: resend or DM the link.`);
+  if (
+    stage === "approved" &&
+    invited !== null &&
+    invited >= 2 &&
+    memberInviteRoute(a) === "activation"
+  )
+    out.push(
+      `Approved ${invited} days ago and not in yet${(a.invite_count ?? 0) > 1 ? ` (${a.invite_count} invites sent)` : ""}: resend or DM the link.`,
+    );
   const joined = daysSince(a.activated_at, now);
   if (stage === "onboarding" && joined !== null && joined >= 1) out.push("Joined but hasn't picked their training days: setup is one step.");
   if (stage === "ready" && !f.programStarted && joined !== null && joined >= 2) out.push("In the app with no program yet: point them to a plan for their goal.");
@@ -115,7 +123,7 @@ export function applicantActions(a: App & { status: MemberApplication["status"] 
   if (stage === "archived") return a.archived_at ? ["unarchive", ...(clientId ? (["open_client"] as const) : [])] : clientId ? ["open_client"] : [];
   if (a.status === "pending") out.push("approve");
   if (clientId) out.push("message");
-  if (stage === "approved") out.push("resend");
+  if (stage === "approved" && memberInviteRoute(a) === "activation") out.push("resend");
   if (clientId) out.push("review_intake");
   if (stage === "onboarding") out.push("start_onboarding");
   out.push("archive");

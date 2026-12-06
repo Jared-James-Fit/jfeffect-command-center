@@ -596,8 +596,9 @@ function JoinResult({ result, answers }: { result: ApplyResult; answers: MemberA
     return (
       <ResultShell icon="check" title={`You're already approved${first ? `, ${first}` : ""}`}>
         <p className="text-[16px] leading-relaxed text-muted-foreground">
-          Your invite is in your email. Tap the link in it, set a password, and you're in. Can't
-          find it? Check spam, or message me on Instagram.
+          {result.emailed
+            ? "Check your email for your invite. Open the link to set your password. If you can't find it, check spam or message me on Instagram."
+            : "Message me on Instagram for your account setup link."}
         </p>
         <div className="mt-6">
           <TextLink href={SOCIAL.instagram.url}>Message me on Instagram</TextLink>

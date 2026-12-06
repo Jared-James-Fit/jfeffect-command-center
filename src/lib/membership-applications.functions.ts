@@ -26,6 +26,7 @@ import {
   consentText,
   firstMemberProblem,
   firstNameFrom,
+  memberInviteRoute,
   memberStepProblem,
   type FunnelCounts,
   type MemberAnswers,
@@ -164,7 +165,7 @@ export type ApplyResult =
       coachingInterest: string | null;
       bookingUrl: string | null;
     }
-  | { ok: true; status: "already_approved"; firstName: string }
+  | { ok: true; status: "already_approved"; firstName: string; emailed: boolean }
   | { ok: true; status: "has_account"; firstName: string };
 
 export const submitMembershipApplication = createServerFn({ method: "POST" })
@@ -218,10 +219,12 @@ export const submitMembershipApplication = createServerFn({ method: "POST" })
       return { ok: true, status: "has_account", firstName };
     }
 
-    // Already approved (the invite is in their inbox): send it again if the last one is an hour old.
+    // A repeat application can request a new invitation after an hour.
     const { data: approved } = await sb
       .from("membership_applications")
-      .select("id, email, full_name, invite_sent_at, invite_count, activated_at")
+      .select(
+        "id, email, full_name, status, invite_sent_at, invite_count, activated_at, existing_account, client_id, decided_at",
+      )
       .eq("email", clean.email)
       .eq("status", "approved")
       .is("activated_at", null)
@@ -229,18 +232,18 @@ export const submitMembershipApplication = createServerFn({ method: "POST" })
       .limit(1)
       .maybeSingle();
     if (approved) {
+      const route = memberInviteRoute(approved);
+      if (account.kind === "coach_record" || route === "client_setup")
+        return { ok: true, status: "already_approved", firstName, emailed: false };
+      if (!route) return { ok: true, status: "has_account", firstName };
+
       const last = approved.invite_sent_at ? Date.parse(approved.invite_sent_at) : 0;
-      if (Date.now() - last > 3_600_000 && account.kind !== "coach_record") {
-        const round = (approved.invite_count ?? 0) + 1;
-        const sent = await m.sendApprovalEmail(sb, approved, { round });
-        if (sent.sent) {
-          await sb
-            .from("membership_applications")
-            .update({ invite_sent_at: new Date().toISOString(), invite_count: round })
-            .eq("id", approved.id);
-        }
+      let emailed = !!approved.invite_sent_at;
+      if (Date.now() - last > 3_600_000) {
+        const sent = await m.sendApprovalEmail(sb, approved);
+        emailed ||= sent.sent;
       }
-      return { ok: true, status: "already_approved", firstName };
+      return { ok: true, status: "already_approved", firstName, emailed };
     }
 
     const now = new Date().toISOString();
@@ -738,44 +741,33 @@ export const approveMemberApplication = createServerFn({ method: "POST" })
     const account = await m.accountFor(sb, app.email);
     if (account.kind === "staff")
       throw new Error("That email is a team login. Ask them to apply with a different email.");
-    const decided = {
-      status: "approved",
-      flagged: false,
-      decided_at:
-        app.status === "approved"
-          ? (app.decided_at ?? new Date().toISOString())
-          : new Date().toISOString(),
-      decided_by: (context as any).userId,
-    };
-    if (account.kind === "athlete") {
-      await sb
-        .from("membership_applications")
-        .update({
-          ...decided,
-          existing_account: true,
-          client_id: account.clientId,
-          user_id: account.loginId,
-        })
-        .eq("id", app.id);
-      return { kind: "has_account" };
-    }
-    if (account.kind === "coach_record") {
-      await sb
-        .from("membership_applications")
-        .update({ ...decided, client_id: account.clientId })
-        .eq("id", app.id);
+    const decidedAt =
+      app.status === "approved" && app.decided_at ? app.decided_at : new Date().toISOString();
+    const { data: saved, error: saveError } = await sb
+      .from("membership_applications")
+      .update({
+        status: "approved",
+        flagged: false,
+        decided_at: decidedAt,
+        decided_by: (context as any).userId,
+        existing_account: account.kind === "athlete",
+        client_id:
+          account.kind === "athlete" || account.kind === "coach_record" ? account.clientId : null,
+        user_id: account.kind === "athlete" ? account.loginId : null,
+        ...(app.status !== "approved" ? { invite_sent_at: null } : {}),
+      })
+      .eq("id", app.id)
+      .eq("status", app.status)
+      .is("activated_at", null)
+      .select("id, email, full_name, decided_at, invite_count")
+      .maybeSingle();
+    if (saveError) throw new Error(saveError.message);
+    if (!saved) throw new Error("This application changed. Refresh to see its current status.");
+    if (account.kind === "athlete") return { kind: "has_account" };
+    if (account.kind === "coach_record")
       return { kind: "coach_record", clientId: account.clientId };
-    }
-    await sb.from("membership_applications").update(decided).eq("id", app.id);
 
-    const round = (app.invite_count ?? 0) + 1;
-    const sent = await m.sendApprovalEmail(sb, app, { round, note: data.note });
-    if (sent.sent) {
-      await sb
-        .from("membership_applications")
-        .update({ invite_sent_at: new Date().toISOString(), invite_count: round })
-        .eq("id", app.id);
-    }
+    const sent = await m.sendApprovalEmail(sb, saved, data.note);
     const link = await m.activationLink(app.id);
     return {
       kind: "invited",
@@ -785,7 +777,7 @@ export const approveMemberApplication = createServerFn({ method: "POST" })
       emailProblem: sent.sent
         ? null
         : sent.reason === "suppressed"
-          ? "Their email is on the do-not-email list"
+          ? "Email delivery is blocked for this address, including confirmation codes"
           : "The email didn't go",
     };
   });
@@ -797,7 +789,7 @@ export const declineMemberApplication = createServerFn({ method: "POST" })
     await assertAdmin(context);
     const { admin } = await import("@/lib/membership-applications.server");
     const sb = await admin();
-    const { error } = await sb
+    const { data: saved, error } = await sb
       .from("membership_applications")
       .update({
         status: "declined",
@@ -806,8 +798,12 @@ export const declineMemberApplication = createServerFn({ method: "POST" })
         code_hash: null,
       })
       .eq("id", data.id)
-      .is("activated_at", null);
+      .eq("status", "pending")
+      .is("activated_at", null)
+      .select("id")
+      .maybeSingle();
     if (error) throw new Error(error.message);
+    if (!saved) throw new Error("This application changed. Refresh to see its current status.");
     return { ok: true };
   });
 
@@ -821,7 +817,7 @@ export const reopenMemberApplication = createServerFn({ method: "POST" })
     const sb = await admin();
     const { data: app } = await sb
       .from("membership_applications")
-      .select("email, activated_at")
+      .select("email, status, activated_at")
       .eq("id", data.id)
       .maybeSingle();
     if (!app) throw new Error("That application is gone.");
@@ -835,17 +831,23 @@ export const reopenMemberApplication = createServerFn({ method: "POST" })
       .limit(1)
       .maybeSingle();
     if (other) throw new Error("They have a newer application waiting. Open that one.");
-    const { error } = await sb
+    const { data: saved, error } = await sb
       .from("membership_applications")
       .update({
         status: "pending",
+        invite_sent_at: null,
         decided_at: null,
         decided_by: null,
         existing_account: false,
         code_hash: null,
       })
-      .eq("id", data.id);
+      .eq("id", data.id)
+      .eq("status", app.status)
+      .is("activated_at", null)
+      .select("id")
+      .maybeSingle();
     if (error) throw new Error(error.message);
+    if (!saved) throw new Error("This application changed. Refresh to see its current status.");
     return { ok: true };
   });
 
@@ -857,12 +859,7 @@ export const getMemberActivationLink = createServerFn({ method: "POST" })
     await assertAdmin(context);
     const m = await import("@/lib/membership-applications.server");
     const sb = await m.admin();
-    const { data: app } = await sb
-      .from("membership_applications")
-      .select("id, full_name, status")
-      .eq("id", data.id)
-      .maybeSingle();
-    if (!app || app.status !== "approved") throw new Error("Approve them first.");
+    const app = await m.appForMemberInvite(sb, data.id);
     const link = await m.activationLink(app.id);
     return { link, message: approvedMessage(app, link) };
   });
@@ -874,25 +871,14 @@ export const resendMemberInvite = createServerFn({ method: "POST" })
     await assertAdmin(context);
     const m = await import("@/lib/membership-applications.server");
     const sb = await m.admin();
-    const { data: app } = await sb
-      .from("membership_applications")
-      .select("id, email, full_name, status, invite_count, activated_at, existing_account")
-      .eq("id", data.id)
-      .maybeSingle();
-    if (!app || app.status !== "approved") throw new Error("Approve them first.");
-    if (app.activated_at || app.existing_account) throw new Error("They're already in.");
-    const round = (app.invite_count ?? 0) + 1;
-    const sent = await m.sendApprovalEmail(sb, app, { round });
+    const app = await m.appForMemberInvite(sb, data.id);
+    const sent = await m.sendApprovalEmail(sb, app);
     if (!sent.sent)
       throw new Error(
         sent.reason === "suppressed"
-          ? "Their email is on the do-not-email list. Send the link by DM or text."
+          ? "Email is blocked for this address, including confirmation codes. Resolve email delivery before retrying."
           : "The email didn't go. Send the link by DM or text.",
       );
-    await sb
-      .from("membership_applications")
-      .update({ invite_sent_at: new Date().toISOString(), invite_count: round })
-      .eq("id", app.id);
     return { ok: true };
   });
 
