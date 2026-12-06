@@ -259,7 +259,7 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
     ]));
     table(WORD[lift], [
       { title: "Set", width: leftWidth * 0.17 },
-      ...WORKSHEET_OPTIONS.map(title => ({ title, width: leftWidth * 0.17, align: "center" as const })),
+      ...WORKSHEET_OPTIONS.map(() => ({ title: "", width: leftWidth * 0.17, align: "center" as const })),
       { title: "Reps", width: leftWidth * 0.06, align: "right" },
       { title: "Min / result", width: leftWidth * 0.14, align: "right" },
       { title: "Actual", width: leftWidth * 0.12 },
@@ -276,7 +276,7 @@ export async function buildGameplanPdf(input: GameplanPdfInput): Promise<File> {
   const targets = [input.qualificationKg != null ? `Qualifying total: ${input.qualificationKg} kg` : null,
     input.goal, ...(plan.priorities ?? []).map(priorityLabel), input.recordReference].filter(Boolean).join(" · ");
   if (targets) line(`Targets: ${targets}`, 9, true);
-  line(`After a make, increase by at least ${step} kg. After a miss, repeat. Outline = chosen weight. Blank = no supported option.`, 8);
+  line(`After a make, increase by at least ${step} kg. After a miss, repeat. Left to right: conservative to aggressive. Outline = chosen weight. Blank = no supported option.`, 8);
   if (plan.instructions.length) line(plan.instructions.join(" · "), 9);
   if (input.status !== "shared" && plan.coachNotes?.length) line(`Coach: ${plan.coachNotes.join(" · ")}`, 9);
 
