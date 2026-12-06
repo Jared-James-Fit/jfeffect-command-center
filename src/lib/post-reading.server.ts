@@ -17,6 +17,30 @@ function isAnime(visual?: { concept: unknown; review: unknown; picture: unknown 
     (review?.medium === "anime" || (!review?.medium && typeof look === "string" && /^anime_v\d+$/.test(look)));
 }
 
+type PublishedImage = { id: string; media_path: string | null; series_data: unknown };
+type ReadingImage = { day: string | null; picture: unknown };
+
+function insightTestId(post: PublishedImage) {
+  const id = (post.series_data as { insight_test_id?: unknown } | null)?.insight_test_id;
+  return typeof id === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) ? id : null;
+}
+
+/** An Insight published directly from a reviewed test has no scheduled-day row. */
+async function testedImages(posts: PublishedImage[]): Promise<Map<string, ReadingImage>> {
+  const images = new Map<string, ReadingImage>();
+  const ids = [...new Set(posts.map(insightTestId).filter((id): id is string => !!id))];
+  if (!ids.length) return images;
+  const tests = await admin.from("community_daily_visual_tests").select("id,data").in("id", ids);
+  if (tests.error) throw new Error("Post format unavailable");
+  const byId = new Map(tests.data.map((row) => [row.id, row.data as { picture?: string; passed?: boolean; medium?: string }]));
+  for (const post of posts) {
+    const test = byId.get(insightTestId(post) ?? "");
+    if (test?.passed === true && test.medium === "anime" && post.media_path && test.picture === post.media_path)
+      images.set(post.id, { day: null, picture: { path: post.media_path } });
+  }
+  return images;
+}
+
 /** Editing the lesson, caption or artwork starts a fresh comparison for that post. */
 function readingRevision(post: CommunityPost, picture?: unknown) {
   const content = post.series === "lesson" ? deckOf(post)?.slides : (picture as { path?: string } | null)?.path;
@@ -46,7 +70,16 @@ export async function savePostReading(userDb: SupabaseClient<Database>, userId: 
     ? await admin.from("community_daily_visuals").select("concept, review, picture").eq("post_id", postId).maybeSingle()
     : null;
   if (visual?.error) throw new Error("Post format unavailable");
-  const subject = readingSubject(post, isAnime(visual?.data));
+  let image: { picture: unknown } | null = isAnime(visual?.data) && visual?.data ? { picture: visual.data.picture } : null;
+  if (post.series === "daily_visual" && !visual?.data) {
+    // community_post intentionally returns only public-facing fields. Read the saved source
+    // marker only after confirming this account can open this exact post.
+    const stored = await admin.from("community_posts").select("id,media_path,series_data").eq("id", postId).maybeSingle();
+    if (stored.error) throw new Error("Post format unavailable");
+    const tested = stored.data ? (await testedImages([stored.data])).get(postId) : null;
+    if (tested) image = tested;
+  }
+  const subject = readingSubject(post, !!image);
   if (!subject) return;
   const marks = readingEvents(subject.format, subject.slides, events);
   if (!marks.length) return;
@@ -55,7 +88,7 @@ export async function savePostReading(userDb: SupabaseClient<Database>, userId: 
   // The unique key makes duplicate devices, replays and concurrent retries harmless.
   const secret = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!secret) throw new Error("Reading metrics unavailable");
-  const revision = readingRevision(post, visual?.data?.picture);
+  const revision = readingRevision(post, image?.picture);
   const rows = marks.map((kind) => {
     const h = createHmac("sha256", secret).update([SUBJECT, postId, revision, kind, canonical.data].join("|")).digest("hex");
     const id = [h.slice(0,8), h.slice(8,12), h.slice(12,16), h.slice(16,20), h.slice(20,32)].join("-");
@@ -69,13 +102,17 @@ export async function savePostReading(userDb: SupabaseClient<Database>, userId: 
 export async function loadPostReadingCohort(format?: ReadingFormat): Promise<ReadingPost[]> {
   const since = new Date(Date.now() - 56 * 86_400_000).toISOString();
   const [posts, visuals] = await Promise.all([
-    admin.from("community_posts").select("id,series,series_data,caption,created_at")
+    admin.from("community_posts").select("id,series,series_data,caption,created_at,media_path")
       .in("series", ["lesson", "daily_visual"]).is("archived_at", null).gte("created_at", since).order("created_at", { ascending: false }),
     admin.from("community_daily_visuals").select("post_id,day,concept,review,picture")
       .gte("day", since.slice(0, 10)).not("post_id", "is", null),
   ]);
   if (posts.error || visuals.error) throw new Error("Could not load reading results");
-  const images = new Map(visuals.data.filter(isAnime).map((v) => [v.post_id, v]));
+  const images = new Map<string, ReadingImage>();
+  const scheduled = new Set(visuals.data.map((v) => v.post_id));
+  for (const v of visuals.data) if (v.post_id && isAnime(v)) images.set(v.post_id, v);
+  const pilots = posts.data.filter((p) => p.series === "daily_visual" && !scheduled.has(p.id));
+  for (const [id, image] of await testedImages(pilots)) images.set(id, image);
   const cohort = new Map<string, ReadingPost>();
   const revisions = new Map<string, string>();
   for (const post of posts.data) {
