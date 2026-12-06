@@ -370,7 +370,7 @@ export function NewRequestView({
   senderLabel?: string;
   adminRecipient?: boolean;
   onBack: () => void;
-  onSent: (groupId: string) => void | Promise<void>;
+  onSent: (groupId: string, unsentDraft?: string) => void | Promise<void>;
 }) {
   const start = useStartDirect();
   const staff = !!staffClientId || adminRecipient;
@@ -378,15 +378,24 @@ export function NewRequestView({
   // The server decides whether a community message opens a chat or a request.
   const direct = !!follows?.followers.includes(to.user_id);
   const [text, setText] = useState("");
+  const sending = useRef(false);
   const send = async () => {
     const body = text.trim();
-    if (!body || start.isPending) return;
+    if (!body || sending.current) return;
+    sending.current = true;
     try {
       const r = await start.mutateAsync({ userId: to.user_id, body, staffClientId, adminRecipient });
-      setText("");
-      await onSent(r.group_id);
+      if ("existing" in r && r.existing) {
+        await onSent(r.group_id, text);
+        toast.info("Your draft is in the existing conversation.");
+      } else {
+        setText("");
+        await onSent(r.group_id);
+      }
     } catch (e: any) {
       toast.error(e?.message ?? "That didn't send. Try again.");
+    } finally {
+      sending.current = false;
     }
   };
   return (
@@ -420,6 +429,7 @@ export function NewRequestView({
       <div className="flex items-end gap-2 border-t border-border bg-card px-3 pt-2 pb-[max(env(safe-area-inset-bottom),0.5rem)]">
         <AutoGrowTextarea
           value={text}
+          readOnly={start.isPending}
           onChange={(e) => setText(e.target.value.slice(0, 2000))}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && window.matchMedia?.("(hover: hover)").matches) {

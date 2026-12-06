@@ -35,7 +35,7 @@ export const REQUEST_CAP = 3;
  *     whether they haven't opened it or quietly deleted it.
  *   - a chat: like any other, with Hide Alerts / Block / Report in the menu.
  */
-export function DirectChatView({ thread, onBack, staffClientId, senderLabel }: { thread: DirectThread; onBack: () => void; staffClientId?: string; senderLabel?: string }) {
+export function DirectChatView({ thread, onBack, staffClientId, senderLabel, initialDraft }: { thread: DirectThread; onBack: () => void; staffClientId?: string; senderLabel?: string; initialDraft?: string }) {
   const { user } = useAuth();
   const respond = useRespondToChat();
   const [confirm, setConfirm] = useState<RequestAction | null>(null);
@@ -132,6 +132,7 @@ export function DirectChatView({ thread, onBack, staffClientId, senderLabel }: {
           groupId={thread.group_id}
           videoContext="dm"
           groupName={name}
+          initialDraft={initialDraft}
           placeholder={`Message ${name}…`}
           canPost={!thread.incoming && left !== 0}
           canManage={false}

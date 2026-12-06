@@ -135,6 +135,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   const [confirmDelete, setConfirmDelete] = useState<ChatMenuTarget[] | null>(null);
   const [composeOpen, setComposeOpen] = useState(false);
   const [draftTo, setDraftTo] = useState<CommunityAuthor | null>(null);
+  const [directDraft, setDirectDraft] = useState<{ owner: string; groupId: string; text: string } | null>(null);
   const [blockedOpen, setBlockedOpen] = useState(false);
 
   // Deep-link support: /portal/messages#group=<uuid> auto-selects the group
@@ -284,6 +285,10 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   const linkedChats = canOpenLinkedWork && !linkedQ.isError ? (linkedQ.data ?? []) : [];
   const [linkedOpen, setLinkedOpen] = usePortalTabPosition<string | null>("messages.linked-thread", () => null);
   const linkedChat = linkedChats.find((chat) => chat.client_id === linkedOpen);
+  // The receiving composer takes its initial text on mount. Do not replay it on a later visit.
+  useEffect(() => {
+    if (directDraft && !linkedChat && !draftTo && selectedDirect?.group_id === directDraft.groupId) setDirectDraft(null);
+  }, [directDraft, linkedChat, draftTo, selectedDirect?.group_id]);
   const openedWorkLink = useRef(false);
   useEffect(() => {
     if (!canOpenLinkedWork || !linkedQ.isSuccess || openedWorkLink.current) return;
@@ -374,12 +379,14 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
 
   /* ------------------------------ chat actions ------------------------------ */
 
-  const openChat = (key: string) => {
+  const openChat = (key: string, unsentDraft?: string) => {
+    setDirectDraft(unsentDraft && user?.id ? { owner: user.id, groupId: key, text: unsentDraft } : null);
     setDraftTo(null);
     setLinkedOpen(null);
     setSelectedId(key);
   };
   const closeChat = () => {
+    setDirectDraft(null);
     setDraftTo(null);
     setSelectedId(null);
   };
@@ -722,9 +729,16 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
             key={draftTo.user_id}
             to={draftTo}
             onBack={closeChat}
-            onSent={async (groupId) => {
-              await qc.refetchQueries({ queryKey: directThreadsKey });
-              openChat(groupId);
+            onSent={async (groupId, unsentDraft) => {
+              if (unsentDraft) {
+                const threads = await directsQ.refetch({ throwOnError: true });
+                if (!threads.data?.some((thread) => thread.group_id === groupId)) {
+                  throw new Error("Could not open the conversation. Your draft is still here.");
+                }
+              } else {
+                await qc.refetchQueries({ queryKey: directThreadsKey });
+              }
+              openChat(groupId, unsentDraft);
             }}
           />
         ) : selectedPin ? (
@@ -732,7 +746,8 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
         ) : selectedCrew ? (
           <CrewChatView key={selectedCrew.group_id} thread={selectedCrew} onBack={closeChat} />
         ) : selectedDirect ? (
-          <DirectChatView key={selectedDirect.group_id} thread={selectedDirect} onBack={closeChat} />
+          <DirectChatView key={`${user?.id}:${selectedDirect.group_id}`} thread={selectedDirect} onBack={closeChat}
+            initialDraft={directDraft && directDraft.owner === user?.id && directDraft.groupId === selectedDirect.group_id ? directDraft.text : undefined} />
         ) : selected ? (
           <GroupThreadPane key={selected.id} group={selected} canManage={isAdminOfGroup} memberPreview={isImpersonating} onBack={closeChat} />
         ) : (

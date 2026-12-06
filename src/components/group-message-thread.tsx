@@ -94,7 +94,7 @@ async function uploadGroupFile(
 }
 
 export function GroupMessageThread({
-  groupId, canPost, canManage, groupName, memberPreview = false, staffDirectClientId, linkedStaffId,
+  groupId, canPost, canManage, groupName, initialDraft, memberPreview = false, staffDirectClientId, linkedStaffId,
   canReact = true, textOnly = false, hidePresence = false, footer, placeholder, oneToOne = false, videoContext = "coach",
 }: {
   groupId: string;
@@ -106,6 +106,7 @@ export function GroupMessageThread({
   /** Verified linked account viewing the original staff direct-message history. */
   linkedStaffId?: string;
   groupName: string;
+  initialDraft?: string;
   /** Direct chats before they're accepted: a heart would say "seen". */
   canReact?: boolean;
   /** A message request: words only, no photos, files or voice notes. */
@@ -129,7 +130,7 @@ export function GroupMessageThread({
   const qc = useQueryClient();
 
   // Composer state
-  const [body, setBody] = useState("");
+  const [body, setBody] = useState(initialDraft ?? "");
   const [replySource, setReplySource] = useState<GroupMessage | null>(null);
   const replyComposer = useRef<HTMLTextAreaElement>(null);
   const [attachments, setAttachments] = useState<GroupAttachment[]>([]);
