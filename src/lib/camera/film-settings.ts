@@ -151,15 +151,21 @@ const SHAPE_SLACK = 0.03;
  * 9:16 upright), so a phone never settles on a 4:3 picture that would play
  * boxed in instead of filling the screen.
  */
-export function videoConstraints(s: Pick<FilmSettings, "quality" | "fps" | "facing">, deviceId?: string | null, shape: AskShape = "landscape"): MediaTrackConstraints {
+export function videoFormatConstraints(s: Pick<FilmSettings, "quality" | "fps">, shape: AskShape): MediaTrackConstraints {
   const q = FILM_QUALITIES[s.quality];
   const portrait = shape === "portrait";
   return {
-    ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: s.facing } }),
     width: { ideal: portrait ? q.short : q.long },
     height: { ideal: portrait ? q.long : q.short },
     aspectRatio: { ideal: portrait ? q.short / q.long : q.long / q.short },
     frameRate: { ideal: s.fps },
+  };
+}
+
+export function videoConstraints(s: Pick<FilmSettings, "quality" | "fps" | "facing">, deviceId?: string | null, shape: AskShape = "landscape"): MediaTrackConstraints {
+  return {
+    ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: s.facing } }),
+    ...videoFormatConstraints(s, shape),
   };
 }
 
@@ -303,11 +309,25 @@ export function fitSettings(s: FilmSettings, caps: CameraCaps | null | undefined
   return { ...s, quality, fps };
 }
 
+/** Match only the menu's presets. Other delivered sizes and frame rates keep their own labels. */
+export function trackPresets(t: MediaTrackSettings | null | undefined): Partial<Pick<FilmSettings, "quality" | "fps">> {
+  const short = Math.min(t?.width ?? 0, t?.height ?? 0);
+  const long = Math.max(t?.width ?? 0, t?.height ?? 0);
+  const quality = QUALITY_KEYS.find((key) => {
+    const preset = FILM_QUALITIES[key];
+    return Math.abs(preset.short - short) <= 10 && long >= preset.long - 16;
+  });
+  const rate = Math.round(t?.frameRate ?? 0);
+  return { quality, fps: rate === 30 || rate === 60 ? rate : undefined };
+}
+
 /** "1080p · 30", read from what the camera is actually giving (never what was asked for). */
-export function describeTrack(t: { width?: number; height?: number; frameRate?: number } | null | undefined): string {
+export function describeTrack(t: MediaTrackSettings | null | undefined): string {
   if (!t?.width || !t?.height) return "";
-  const short = Math.min(t.width, t.height);
-  const res = short >= 2100 ? "4K" : short >= 1070 ? "1080p" : short >= 710 ? "720p" : `${short}p`;
+  const { quality } = trackPresets(t);
+  let res = `${Math.min(t.width, t.height)}p`;
+  if (quality) res = FILM_QUALITIES[quality].label;
+  else if (t.width === t.height) res = `${t.width} × ${t.height}`;
   const fps = t.frameRate ? Math.round(t.frameRate) : null;
   return fps ? `${res} · ${fps}` : res;
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
-import { ChevronDown, Grid3x3, Images, Mic, MicOff, RefreshCcw, Ruler, Settings, Timer, TriangleAlert, X, Zap, ZapOff } from "lucide-react";
+import { ChevronDown, Grid3x3, Images, LoaderCircle, Mic, MicOff, RefreshCcw, Ruler, Settings, Timer, TriangleAlert, X, Zap, ZapOff } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/lib/auth";
 import { WorkoutCameraLevel } from "./workout-camera-level";
@@ -10,6 +10,7 @@ import { readWorkoutCameraPreferences, saveWorkoutCameraPreferences, saveCameraT
 import { cn } from "@/lib/utils";
 import { baseMediaType } from "@/lib/community";
 import { askForMicAgain, micRefused, noteClipMic, openVideoMic } from "@/lib/video-mic";
+import { createLiveVideoQuality } from "@/lib/camera/live-video-quality";
 import { holdCameraOpen } from "@/lib/camera/camera-presence";
 import { phoneUpright, takePrimedCamera } from "@/lib/camera/camera-prime";
 import {
@@ -35,10 +36,9 @@ import {
   recorderTypes,
   saveFilmAsk,
   saveFilmSettings,
+  trackPresets,
   type AskShape,
   type CameraCaps,
-  type FilmFps,
-  type FilmQuality,
   type FilmSettings,
   type Lens,
 } from "@/lib/camera/film-settings";
@@ -87,6 +87,8 @@ export { canFilmInApp } from "@/lib/camera/film-settings";
 /** Recordings shorter than this are a slip of the thumb, not a clip. */
 const MIN_RECORDING_MS = 700;
 
+type VideoFormat = Pick<FilmSettings, "quality" | "fps">;
+type FormatChoice = VideoFormat & { automatic: boolean };
 type Status = "starting" | "live" | "denied" | "unavailable";
 type Rec = { recorder: MediaRecorder; mic: MediaStream | null; restore: (() => void) | null; startedAt: number; keep: boolean };
 
@@ -184,7 +186,11 @@ export function FilmCamera({
   const [lensId, setLensId] = useState<string | null>(() => purpose ? null : initialWorkout.lensId);
   const [status, setStatus] = useState<Status>("starting");
   const [caps, setCaps] = useState<CameraCaps | null>(null);
-  const [actual, setActual] = useState<{ width?: number; height?: number; frameRate?: number } | null>(null);
+  const [actual, setActual] = useState<MediaTrackSettings | null>(null);
+  const qualityControl = useRef<ReturnType<typeof createLiveVideoQuality> | null>(null);
+  const choiceRef = useRef<FormatChoice | null>(null);
+  const [pendingFormat, setPendingFormat] = useState<FormatChoice | null>(null);
+  const [formatNotice, setFormatNotice] = useState("");
   const [lenses, setLenses] = useState<Lens[]>([]);
   const [torch, setTorch] = useState(false);
   const [zoom, setZoom] = useState<number | null>(null);
@@ -270,6 +276,9 @@ export function FilmCamera({
   useEffect(() => holdCameraOpen(), []);
 
   const stopStream = useCallback(() => {
+    qualityControl.current?.dispose();
+    qualityControl.current = null;
+    choiceRef.current = null;
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     const v = videoRef.current;
@@ -288,7 +297,7 @@ export function FilmCamera({
       saveCaptureSettings(next);
       return next;
     });
-  const update = (next: Partial<FilmSettings>) => {
+  const update = (next: Partial<FilmSettings>, automaticQuality = false) => {
     if ("sound" in next) {
       if (startingRef.current || recRef.current) return;
       setAudioIssue(null);
@@ -306,18 +315,39 @@ export function FilmCamera({
     if (purpose && ("quality" in next || "fps" in next || (!socialCamera && "grid" in next) || "facing" in next))
       saveCs((c) => ({
         ...c,
-        ...(next.quality ? { quality: next.quality } : {}),
+        ...(next.quality ? { quality: automaticQuality ? null : next.quality } : {}),
         ...(next.fps ? { fps: next.fps } : {}),
         ...(!socialCamera && typeof next.grid === "boolean" ? { grid: next.grid } : {}),
         ...(next.facing ? { facing: { ...c.facing, [purpose]: next.facing } } : {}),
       }));
+  };
+  const fitted = fitSettings(settings, caps);
+  const delivered = trackPresets(actual);
+  const changeFormat = (next: Partial<VideoFormat>, automatic = false) => {
+    const control = qualityControl.current;
+    if (!control || startingRef.current || recRef.current || track()?.readyState !== "live") return;
+    const previous = choiceRef.current;
+    const choice = {
+      quality: next.quality ?? previous?.quality ?? delivered.quality ?? fitted.quality,
+      fps: next.fps ?? previous?.fps ?? delivered.fps ?? fitted.fps,
+      automatic: next.quality ? automatic : (previous?.automatic ?? (cs.quality == null)),
+    };
+    if (!previous && choice.quality === delivered.quality && choice.fps === delivered.fps) {
+      update({ quality: choice.quality, fps: choice.fps }, choice.automatic);
+      setFormatNotice("");
+      return;
+    }
+    choiceRef.current = choice;
+    setPendingFormat(choice);
+    setFormatNotice("");
+    control.request(choice);
   };
   /** Auto / Maximum quality / Fast capture: the quality it asks for follows (only what this camera can do). */
   const setMode = (mode: CaptureMode) => {
     feedback("toggle");
     const prof = captureProfile({ mode, quality: null, fps: settings.fps }, caps, hasPhotoPath());
     saveCs((c) => ({ ...c, mode, quality: null }));
-    setSettings((prev) => ({ ...prev, quality: prof.quality }));
+    changeFormat({ quality: prof.quality }, true);
   };
   const pickRatio = (r: CaptureRatio) => {
     feedback("toggle");
@@ -325,7 +355,7 @@ export function FilmCamera({
     if (purpose) saveCs((c) => ({ ...c, ratios: { ...c.ratios, [purpose]: r } }));
   };
 
-  // The live camera: asked again whenever the quality, frame rate, side or lens changes.
+  // Only opening, switching cameras and recovery acquire a new stream.
   const facing = lensId ? "environment" : settings.facing;
   useEffect(() => {
     let cancelled = false;
@@ -336,11 +366,15 @@ export function FilmCamera({
     // one camera at a time: a phone won't open a second while the first is held
     stopStream();
     setPreviewSize(null);
+    setActual(null);
+    setCaps(null);
+    setPendingFormat(null);
+    setFormatNotice("");
     statusRef.current = "starting";
     setStatus("starting");
     setTorch(false);
     setZoom(null);
-    const want = { quality: settings.quality, fps: settings.fps, facing };
+    const want = { quality: settingsRef.current.quality, fps: settingsRef.current.fps, facing };
     let last: unknown = null;
     const refused = () => {
       const name = (last as { name?: string } | null)?.name;
@@ -379,6 +413,7 @@ export function FilmCamera({
       const upright = phoneUpright();
       const order = upright == null ? (["landscape"] as AskShape[]) : askOrder(upright, readFilmAsk());
       let stream: MediaStream | null = null;
+      let activeShape = order[0];
       let best: { shape: AskShape; miss: number } | null = null;
       for (let i = 0; i < order.length; i++) {
         const shape = order[i];
@@ -400,12 +435,14 @@ export function FilmCamera({
         }
         if (!pic || upright == null || pictureFits(pic.w, pic.h, upright)) {
           if (pic && upright) saveFilmAsk(shape);
+          activeShape = shape;
           stream = got;
           break;
         }
         const miss = pictureMiss(pic.w, pic.h, upright);
         const lastTry = i === order.length - 1;
         if (lastTry && (!best || miss <= best.miss)) {
+          activeShape = shape;
           stream = got;
           break;
         }
@@ -415,6 +452,7 @@ export function FilmCamera({
       }
       // neither way gave 9:16: the closest one again (never no camera because the shape was off)
       if (!stream && best && !refused()) {
+        activeShape = best.shape;
         stream = await open(best.shape);
         if (cancelled) {
           stream?.getTracks().forEach((t) => t.stop());
@@ -444,6 +482,30 @@ export function FilmCamera({
       if (c?.zoom) {
         const z = (t?.getSettings?.() as { zoom?: number } | undefined)?.zoom;
         setZoom(typeof z === "number" ? z : (c.zoom.min ?? 1));
+      }
+      if (t) {
+        qualityControl.current = createLiveVideoQuality(t, activeShape, (result, requested) => {
+          const choice = choiceRef.current;
+          if (!choice || cancelled || streamRef.current !== stream) return;
+          choiceRef.current = null;
+          setPendingFormat(null);
+          setActual(result.settings);
+          syncPreview();
+          const physical = result.settings as MediaTrackSettings & { zoom?: number; torch?: boolean };
+          if (typeof physical.zoom === "number") setZoom(physical.zoom);
+          if (typeof physical.torch === "boolean") setTorch(physical.torch);
+
+          const label = describeTrack(result.settings);
+          if (result.failed) {
+            setFormatNotice(label ? `Couldn't switch. Camera is set to ${label}.` : "Couldn't switch. Your previous settings are active.");
+            return;
+          }
+          const confirmed = trackPresets(result.settings);
+          update({ quality: confirmed.quality ?? requested.quality, fps: confirmed.fps ?? requested.fps }, choice.automatic);
+          const limited = (result.settings.width && result.settings.height && confirmed.quality !== requested.quality) ||
+            (result.settings.frameRate && confirmed.fps !== requested.fps);
+          setFormatNotice(limited && label ? `This camera is using ${label}.` : "");
+        });
       }
       if (videoRef.current?.srcObject !== stream) show(stream);
       setStatus("live");
@@ -485,7 +547,7 @@ export function FilmCamera({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings.quality, settings.fps, facing, lensId, attempt]);
+  }, [facing, lensId, attempt]);
 
   // Back from another app: recover the preview without replacing a live recorder's stream.
   useEffect(() => {
@@ -598,7 +660,7 @@ export function FilmCamera({
   }
 
   const startRecording = async () => {
-    if (recRef.current || startingRef.current) return;
+    if (recRef.current || startingRef.current || qualityControl.current?.busy || statusRef.current !== "live") return;
     const stream = streamRef.current;
     const t = stream?.getVideoTracks()[0];
     if (!stream || !t) return;
@@ -748,7 +810,7 @@ export function FilmCamera({
 
   const toggleTorch = async () => {
     const t = track();
-    if (!t || !caps?.torch) return;
+    if (!t || !caps?.torch || qualityControl.current?.busy) return;
     const next = !torch;
     try {
       await t.applyConstraints({ advanced: [{ torch: next } as MediaTrackConstraintSet] });
@@ -782,7 +844,7 @@ export function FilmCamera({
       zoomFrame.current = 0;
       const value = pendingZoom.current;
       const t = track();
-      if (value == null || !t) return;
+      if (value == null || !t || qualityControl.current?.busy) return;
       void t.applyConstraints({ advanced: [{ zoom: value } as MediaTrackConstraintSet] }).then(() => {
         if (track() !== t) return;
         const applied = (t.getSettings?.() as { zoom?: number } | undefined)?.zoom;
@@ -791,7 +853,7 @@ export function FilmCamera({
     });
   };
   const onTouchStart = (e: React.TouchEvent) => {
-    if (e.touches.length !== 2 || !caps?.zoom) return;
+    if (panel || e.touches.length !== 2 || !caps?.zoom || qualityControl.current?.busy) return;
     const [a, b] = [e.touches[0], e.touches[1]];
     pinch.current = { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), z: zoom ?? caps.zoom.min ?? 1 };
   };
@@ -941,7 +1003,7 @@ export function FilmCamera({
   };
 
   const snap = async () => {
-    if (!capture || shooting.current || status !== "live") return;
+    if (!capture || shooting.current || status !== "live" || qualityControl.current?.busy) return;
     shooting.current = true;
     const t = track();
     const light = flash && facing === "environment" && !!caps?.torch;
@@ -1049,11 +1111,33 @@ export function FilmCamera({
   }, [recording]);
 
   const qualities = availableQualities(caps);
+  if (delivered.quality && !qualities.includes(delivered.quality)) qualities.push(delivered.quality);
   const fpsChoices = availableFps(caps);
-  const shown = fitSettings(settings, caps);
+  if (delivered.fps && !fpsChoices.includes(delivered.fps)) fpsChoices.push(delivered.fps);
+  const selectedQuality = pendingFormat?.quality ?? (actual?.width && actual.height ? delivered.quality : fitted.quality);
+  const selectedFps = pendingFormat?.fps ?? (actual?.frameRate ? delivered.fps : fitted.fps);
   const activeLens = lensId ?? (facing === "environment" ? (lenses.find((l) => l.zoom === 1)?.deviceId ?? null) : null);
   const label = describeTrack(actual);
+  let qualityHint = label;
+  if (selectedQuality === "720p") qualityHint = "720p keeps the file smaller.";
+  if (selectedQuality === "1080p") qualityHint = "1080p is sharp for your coach and the Crew.";
+  if (selectedFps === 60) qualityHint = "60 fps is smoother for fast lifts and slow motion.";
+  if (selectedQuality === "4k") qualityHint = `4K clips use more storage. Maximum clip length is ${recordClock(limitSeconds * 1000)}.`;
+  if (formatNotice) qualityHint = formatNotice;
+  if (pendingFormat) qualityHint = "Applying video settings…";
   const remaining = recording ? Math.max(0, limitSeconds * 1000 - elapsed) : 0;
+
+  useEffect(() => {
+    if (!panel) return;
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setPanel(false);
+      }
+    };
+    document.addEventListener("keydown", dismiss);
+    return () => document.removeEventListener("keydown", dismiss);
+  }, [panel]);
 
   const library = () => {
     if (recording) return;
@@ -1171,7 +1255,7 @@ export function FilmCamera({
       )}
 
       {/* top: close, what it's filming at (the clock while recording), the light and settings */}
-      <div className="absolute inset-x-0 top-0 bg-gradient-to-b from-black/55 to-transparent px-3 pb-6 pt-[max(calc(env(safe-area-inset-top)_+_var(--ios-edge-room,0px)),12px)]" data-film-top>
+      <div className="absolute inset-x-0 top-0 z-20 bg-gradient-to-b from-black/55 to-transparent px-3 pb-6 pt-[max(calc(env(safe-area-inset-top)_+_var(--ios-edge-room,0px)),12px)]" data-film-top>
         <div className="flex h-11 items-center justify-between gap-2">
           {recording ? (
             <span className="w-10" />
@@ -1189,16 +1273,20 @@ export function FilmCamera({
           ) : (
             <button
               type="button"
-              onClick={() => { if (!panel) hideAudioHint(); setGuidePanel(false); setPanel((o) => !o); }}
+              disabled={status !== "live"}
+              onClick={() => { if (startingRef.current) return; if (!panel) hideAudioHint(); setGuidePanel(false); setPanel((o) => !o); }}
               className={cn("inline-flex h-9 items-center rounded-full bg-black/40 px-3 text-[13px] font-semibold tabular-nums active:scale-95", socialCamera && "min-w-0 px-2")}
-              aria-label={`Camera settings: ${purpose ? `${CAPTURE_RATIO_LABEL[ratio]}, ` : ""}${label || FILM_QUALITIES[shown.quality].label}`}
+              aria-label={`Camera settings: ${purpose ? `${CAPTURE_RATIO_LABEL[ratio]}, ` : ""}${label || FILM_QUALITIES[fitted.quality].label}`}
               aria-expanded={panel}
+              aria-busy={!!pendingFormat}
               data-film-quality
             >
               {purpose && <span className={cn("mr-1.5", socialCamera && "hidden min-[420px]:inline truncate")}>{CAPTURE_RATIO_LABEL[ratio]} ·</span>}
               {cs.timer > 0 && purpose && <Timer className="mr-1 h-3.5 w-3.5" aria-hidden />}
-              {label || `${FILM_QUALITIES[shown.quality].label} · ${shown.fps}`}
-              <ChevronDown className={cn("ml-1 h-3.5 w-3.5 transition-transform", panel && "rotate-180")} aria-hidden />
+              {label || `${FILM_QUALITIES[fitted.quality].label} · ${fitted.fps}`}
+              {pendingFormat
+                ? <LoaderCircle className="ml-1 h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden />
+                : <ChevronDown className={cn("ml-1 h-3.5 w-3.5 transition-transform", panel && "rotate-180")} aria-hidden />}
             </button>
           )}
           <div className="flex shrink-0 items-center justify-end gap-1">
@@ -1259,7 +1347,7 @@ export function FilmCamera({
               )
             ) : (
               caps?.torch && (
-                <button type="button" onClick={() => void toggleTorch()} aria-label={torch ? "Light off" : "Light on"} aria-pressed={torch} className={cn("grid h-10 w-10 place-items-center rounded-full active:scale-95", torch ? "bg-white text-black" : "bg-black/40")} data-film-torch>
+                <button type="button" disabled={!!pendingFormat} onClick={() => void toggleTorch()} aria-label={torch ? "Light off" : "Light on"} aria-pressed={torch} className={cn("grid h-10 w-10 place-items-center rounded-full active:scale-95", torch ? "bg-white text-black" : "bg-black/40")} data-film-torch>
                   {torch ? <Zap className="h-5 w-5" /> : <ZapOff className="h-5 w-5" />}
                 </button>
               )
@@ -1313,7 +1401,10 @@ export function FilmCamera({
 
       {/* settings: what to film at, all remembered on this phone */}
       {panel && !recording && (
-        <div className="absolute inset-x-3 top-[calc(max(calc(env(safe-area-inset-top)_+_var(--ios-edge-room,0px)),12px)+3.75rem)] max-h-[calc(100dvh-14rem)] overflow-y-auto overscroll-contain rounded-2xl bg-black/80 p-4 backdrop-blur-sm" data-film-panel>
+        <>
+        <button type="button" aria-label="Dismiss camera settings" tabIndex={-1} className="absolute inset-0 z-10" onClick={() => setPanel(false)} />
+        <div className="pointer-events-none absolute inset-x-3 bottom-[max(env(safe-area-inset-bottom),12px)] top-[calc(max(calc(env(safe-area-inset-top)_+_var(--ios-edge-room,0px)),12px)+3.75rem)] z-30 flex flex-col">
+        <div className="pointer-events-auto min-h-0 overflow-y-auto overscroll-contain rounded-2xl bg-black/90 p-4 backdrop-blur-sm" data-film-panel>
           {purpose && (
             <>
               <p className="text-[13px] font-semibold text-white/70">Capture</p>
@@ -1365,7 +1456,7 @@ export function FilmCamera({
           <p className={cn("text-[13px] font-semibold text-white/70", purpose && "mt-2 text-[12px] text-white/55")}>Quality</p>
           <div className="mt-2 flex gap-1.5">
             {qualities.map((q) => (
-              <Choice key={q} on={shown.quality === q} onClick={() => update({ quality: q as FilmQuality })} data-film-choice={q}>
+              <Choice key={q} on={selectedQuality === q} onClick={() => changeFormat({ quality: q })} data-film-choice={q}>
                 {FILM_QUALITIES[q].label}
               </Choice>
             ))}
@@ -1375,19 +1466,15 @@ export function FilmCamera({
               <p className="mt-3 text-[13px] font-semibold text-white/70">Frames a second</p>
               <div className="mt-2 flex gap-1.5">
                 {fpsChoices.map((f) => (
-                  <Choice key={f} on={shown.fps === f} onClick={() => update({ fps: f as FilmFps })} data-film-choice={`fps-${f}`}>
+                  <Choice key={f} on={selectedFps === f} onClick={() => changeFormat({ fps: f })} data-film-choice={`fps-${f}`}>
                     {f}
                   </Choice>
                 ))}
               </div>
             </>
           )}
-          <p className="mt-2 text-[12px] leading-snug text-white/60">
-            {shown.quality === "4k"
-              ? `4K is for saving to your Photos. It's big: up to ${recordClock(limitSeconds * 1000)} a clip here.`
-              : shown.fps === 60
-                ? "60 is smoother for fast lifts and slow motion."
-                : "1080p is sharp for your coach and the Crew."}
+          <p role="status" className="mt-2 text-[12px] leading-snug text-white/75">
+            {qualityHint}
           </p>
           </>}
           {canVideo && <>
@@ -1427,10 +1514,12 @@ export function FilmCamera({
             Done
           </button>
         </div>
+        </div>
+        </>
       )}
 
       {/* bottom: the lenses, then library · shutter · flip */}
-      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/60 to-transparent px-6 pb-[max(env(safe-area-inset-bottom),16px)] pt-10">
+      <div inert={panel} className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/60 to-transparent px-6 pb-[max(env(safe-area-inset-bottom),16px)] pt-10">
         {facing === "environment" && lenses.length > 1 && (
           <div className="mb-4 flex justify-center gap-2" data-film-lenses>
             {lenses.map((l) => (
@@ -1476,7 +1565,7 @@ export function FilmCamera({
             {purpose ? (
               <button
                 type="button"
-                disabled={status !== "live"}
+                disabled={status !== "live" || !!pendingFormat}
                 onPointerDown={shutterDown}
                 onPointerMove={shutterMove}
                 onPointerUp={shutterUp}
@@ -1499,7 +1588,7 @@ export function FilmCamera({
             ) : (
             <button
               type="button"
-              disabled={status !== "live"}
+              disabled={status !== "live" || !!pendingFormat}
               onClick={() => (recording ? stopRecording(true) : void startRecording())}
               aria-label={recording ? "Stop recording" : "Start recording"}
               className="grid h-[76px] w-[76px] place-items-center rounded-full border-4 border-white transition active:scale-95 disabled:opacity-40"
