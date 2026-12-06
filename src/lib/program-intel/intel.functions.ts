@@ -72,7 +72,8 @@ export const queueIntelJobFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => queueSchema.parse(d))
   .handler(async ({ data, context }) => {
-    await assertCoach(context, data.clientId);
+    const role = await assertCoach(context, data.clientId);
+    if (data.kind !== "interpret" && role !== "admin") throw new Error("Automatic program generation is admin-only. Build your program manually or refine an existing program with Cleo.");
     // Fresh history-based drafts can fall back inside the worker. Other modes require model processing.
     if (data.kind !== "generate" || data.scope.kind !== "history" || data.options.strategy || data.options.strategyJobId) {
       await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(data.clientId);
@@ -118,7 +119,8 @@ export const retryIntelJobFn = createServerFn({ method: "POST" })
     const sb = context.supabase as any;
     const { data: job } = await sb.from("program_intel_jobs").select("id, client_id, status, kind, scope, options").eq("id", data.jobId).maybeSingle();
     if (!job) throw new Error("That run wasn't found.");
-    await assertCoach(context, job.client_id);
+    const role = await assertCoach(context, job.client_id);
+    if (job.kind !== "interpret" && role !== "admin") throw new Error("Automatic program generation is admin-only.");
     if (job.status !== "error") throw new Error("Only a failed run can be retried.");
     if (job.kind !== "generate" || job.scope?.kind !== "history" || job.options?.strategy || job.options?.strategyJobId) {
       await (await import("@/lib/ai-consent/consent.server")).requireClientAiConsent(job.client_id);
