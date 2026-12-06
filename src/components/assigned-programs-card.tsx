@@ -1,4 +1,6 @@
 import { Link } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
+import { getPrepCompetitionResultsFn } from "@/lib/competition/competition.functions";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Card } from "@/components/ui/card";
@@ -44,6 +46,8 @@ function statusTone(status?: string | null): string {
  */
 export function AssignedProgramsCard({ clientId, mode }: { clientId: string; mode: Mode }) {
   const qc = useQueryClient();
+  const readResults = useServerFn(getPrepCompetitionResultsFn);
+  const outcomes = useQuery({ queryKey: ["prep-competition-results", clientId], queryFn: () => readResults({ data: { clientId } }) });
   const [pending, setPending] = useState<{ kind: "prep" | "block"; id: string; label: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [selectedPreps, setSelectedPreps] = useState<Set<string>>(new Set());
@@ -194,6 +198,7 @@ export function AssignedProgramsCard({ clientId, mode }: { clientId: string; mod
             {visiblePreps.map((p: any) => {
               const cd = countdownLabel(p.event_date);
               const prepBlocks = visibleBlocks.filter((b: any) => b.prep_id === p.id);
+              const outcome = outcomes.data?.find(r => r.prepId === p.id);
               return (
                 <div key={p.id} className="rounded-md border border-border bg-secondary/30 p-3">
                   <div className="flex items-start justify-between gap-2">
@@ -258,6 +263,11 @@ export function AssignedProgramsCard({ clientId, mode }: { clientId: string; mod
                       )}
                     </div>
                   </div>
+                  {outcome && <div className="mt-3 border-t border-border pt-2 space-y-1" data-prep-meet-outcome>
+                    <div className="flex items-center justify-between gap-2"><p className="text-xs font-medium">Competition outcome</p><span className="text-xs text-muted-foreground">{outcome.date}</span></div>
+                    <p className="text-sm font-semibold tabular-nums">{outcome.total == null ? "No total" : outcome.total + " kg total"}{outcome.place ? " · Place " + outcome.place : ""}</p>
+                    <p className="text-xs text-muted-foreground tabular-nums">S {outcome.squat ?? "—"} · B {outcome.bench ?? "—"} · D {outcome.deadlift ?? "—"} kg</p>
+                  </div>}
                   {prepBlocks.length > 0 && (
                     <div className="mt-2 space-y-2">
                       {prepBlocks.map((b: any) => (
