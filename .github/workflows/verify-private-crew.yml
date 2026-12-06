@@ -1,0 +1,51 @@
+name: Validate private group invitations
+on:
+  push:
+    branches: [validation/private-crew-1589]
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 24d2ec367c2cd5529f23189ce34999eff442313b
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+      - name: Install locked dependencies
+        run: |
+          sed -i -E 's#https://europe-west[0-9]-npm\.pkg\.dev/lovable-core-prod/[a-z0-9-]+/#https://registry.npmjs.org/#g' bun.lock
+          bun install --frozen-lockfile --ignore-scripts
+          git restore bun.lock
+      - name: Messaging and role regression tests
+        run: npm test -- src/test/{crew-block,crew-start,create-staff-group,chats-never-deleted,direct-message-requests,member-group-chats,messenger-speed,messenger-delivery,member-support-in-messages,media-capture,film-camera,live-camera-start,native-camera-permissions,crew-camera-framing,crew-camera-tools,staff-direct-client-actions,messenger-inbox-controls,linked-personal-start,linked-personal-start-client,messages-redesign}.test.ts
+      - name: Production build
+        run: npm run build
+  types:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 24d2ec367c2cd5529f23189ce34999eff442313b
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+      - name: Install locked dependencies
+        run: |
+          sed -i -E 's#https://europe-west[0-9]-npm\.pkg\.dev/lovable-core-prod/[a-z0-9-]+/#https://registry.npmjs.org/#g' bun.lock
+          bun install --frozen-lockfile --ignore-scripts
+          git restore bun.lock
+      - name: Check full repository types
+        run: node --max-old-space-size=12288 ./node_modules/typescript/bin/tsc --noEmit
