@@ -50,6 +50,8 @@ import { TallSheet } from "@/components/crew-chat";
 import { SquarePen } from "lucide-react";
 import { useAccountDirectory } from "@/components/members/members-directory";
 import { canMessageAccount } from "@/lib/accounts/account-directory";
+import { searchAdminRecipients, type AdminMessageRecipient } from "@/lib/admin-message-recipients";
+import { fetchAllPages } from "@/lib/supabase-paginate";
 import { changeLinkedDirect, listLinkedDirect } from "@/lib/linked-direct.functions";
 import { useLinkedMessageInboxes } from "@/lib/message-inboxes";
 import { directThreadsKey, isUnread as directUnread, previewLine, useDirectThreads, type DirectThread } from "@/lib/direct-chats";
@@ -319,15 +321,12 @@ export function MessagesInbox({
   }, [initialRecipient]);
 
   const clientsQ = useQuery({
-    queryKey: ["clients-min"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("clients")
-        .select("id, user_id, full_name, first_name, last_name, email, phone, call_access_enabled, sms_opt_out, profile_picture_url, archived, status, last_active_at, service_tier")
-        .order("full_name");
-      if (error) throw error;
-      return data;
-    },
+    queryKey: ["clients-min", "messaging", user?.id],
+    enabled: !!user,
+    queryFn: () => fetchAllPages((from, to) => supabase
+      .from("clients")
+      .select("id, user_id, full_name, first_name, last_name, email, phone, call_access_enabled, sms_opt_out, profile_picture_url, archived, status, last_active_at, service_tier")
+      .order("full_name").order("id").range(from, to)),
     refetchInterval: 60_000,
   });
   const clients = useMemo(() => clientsQ.data ?? [], [clientsQ.data]);
@@ -903,23 +902,38 @@ export function MessagesInbox({
   const standaloneDirects = useMemo(() => personalThreads.filter((t) => !coachByLogin.has(t.other.user_id) && visibleDirect(t)),
     [personalThreads, coachByLogin, visibleDirect]);
 
-  const unlinkedMatches = composeOpen ? unlinked.filter((r) => {
-    if (!r.user_id || !`${r.name} ${r.email ?? ""}`.toLowerCase().includes(composeSearch.trim().toLowerCase())) return false;
-    const thread = directsByLogin.get(r.user_id);
-    return inVisibleInbox(thread ? directInbox(thread) : "Personal");
-  }) : [];
-  const composePeople = useMemo(() => {
+  const composeDirectory = useMemo(() => {
     if (!composeOpen) return [];
-    const term = composeSearch.trim().toLowerCase();
-    return clients.flatMap((c): Array<typeof c & { direct?: string; coaching: boolean }> => {
-      if (!c.user_id || c.user_id === user?.id || c.archived || ["archived", "inactive", "deactivated"].includes((c.status ?? "").toLowerCase())) return [];
-      if (term && !`${c.full_name ?? ""} ${c.email ?? ""}`.toLowerCase().includes(term)) return [];
+    const accounts = accountsQ.data?.rows ?? [];
+    const accountByLogin = new Map(accounts.map((r) => [r.user_id, r]));
+    const people: AdminMessageRecipient[] = [];
+    for (const c of clients) {
+      if (!c.user_id || c.user_id === user?.id || c.archived || ["archived", "inactive", "deactivated", "deleted"].includes((c.status ?? "").toLowerCase())) continue;
+      const account = accountByLogin.get(c.user_id);
+      if (account && !canMessageAccount(account)) continue;
       const coach = coachByLogin.get(c.user_id);
-      if (coach) return coach === c.id && inVisibleInbox(clientInbox(c)) ? [{ ...c, coaching: true }] : [];
+      if (coach && coach !== c.id) continue;
       const direct = directsByLogin.get(c.user_id);
-      return inVisibleInbox(direct ? directInbox(direct) : "Personal") ? [{ ...c, direct: direct?.group_id, coaching: false }] : [];
-    });
-  }, [composeOpen, composeSearch, clients, user?.id, coachByLogin, directsByLogin, inVisibleInbox, clientInbox, directInbox]);
+      people.push({
+        userId: c.user_id, name: c.full_name || account?.name || c.email || "Member",
+        email: c.email ?? account?.email, username: account?.username ?? direct?.other.username,
+        avatar: c.profile_picture_url ?? account?.avatar_url,
+        inbox: coach ? clientInbox(c) : direct ? directInbox(direct) : "Personal", coaching: !!coach,
+        target: !coach && direct ? { kind: "direct", id: direct.group_id } : { kind: "client", id: c.id },
+      });
+    }
+    for (const account of accounts) {
+      if (!account.user_id || account.user_id === user?.id || account.client_id || !canMessageAccount(account)) continue;
+      const direct = directsByLogin.get(account.user_id);
+      people.push({
+        userId: account.user_id, name: account.name, email: account.email, username: account.username,
+        avatar: account.avatar_url, inbox: direct ? directInbox(direct) : "Personal", coaching: false,
+        target: direct ? { kind: "direct", id: direct.group_id } : { kind: "recipient", id: account.user_id },
+      });
+    }
+    return people;
+  }, [composeOpen, accountsQ.data, clients, user?.id, coachByLogin, directsByLogin, clientInbox, directInbox]);
+  const composePeople = useMemo(() => searchAdminRecipients(composeDirectory, composeSearch, inbox), [composeDirectory, composeSearch, inbox]);
 
   const unreadIn = (tab: Inbox) =>
     allRows.filter((it) => it.unread > 0 && it.state?.status !== "archived" && clientInbox(it.client) === tab).length
@@ -1816,29 +1830,30 @@ export function MessagesInbox({
         )}
       </section>
         </div>
-        {canCompose && composeOpen && <TallSheet open={composeOpen} onOpenChange={setComposeOpen} title="New message" sub={inbox === "Work" ? "Choose a coaching conversation." : "Choose a personal conversation."}>
+        {canCompose && composeOpen && <TallSheet open={composeOpen} onOpenChange={setComposeOpen} title="New message" sub="Search people in both inboxes.">
           <div className="shrink-0 px-4 pb-3">
-            <Input type="search" aria-label="Who to message" placeholder="Search by name or email" value={composeSearch} onChange={(e) => setComposeSearch(e.target.value)} className="h-10 rounded-xl text-base" />
+            <Input type="search" aria-label="Who to message" placeholder="Name, @username or email" value={composeSearch} onChange={(e) => setComposeSearch(e.target.value)} className="h-10 rounded-xl text-base" />
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto px-2" aria-label="Message recipients">
-            {clientsQ.isError ? <div className="p-4 text-center"><p className="mb-2 text-sm text-muted-foreground">Could not load recipients.</p><Button onClick={() => clientsQ.refetch()}>Retry</Button></div>
-              : clientsQ.isPending ? <ListSkeleton rows={5} className="p-2" label="Loading recipients" />
-              : composePeople.map((c) => <button key={c.id} type="button" className="flex min-h-14 w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-secondary/60 focus-visible:outline focus-visible:outline-primary" onClick={() => { setComposeOpen(false); setComposeSearch(""); setSearch(""); setFilter("Inbox"); setPrimary("all"); if (c.direct) selectDirect(c.direct); else selectClient(c.id); }}>
-                <UserAvatar src={c.profile_picture_url} name={c.full_name ?? "Member"} size={40} expandable={false} />
-                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{c.full_name ?? c.email ?? "Member"}</span><span className="block truncate text-xs text-muted-foreground">{c.coaching ? "Coaching chat" : "Direct message"}</span></span>
-                <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
-              </button>)}
-            {(showPersonal || unlinkedMatches.length > 0) && (accountsQ.isError ? <div className="p-4 text-center"><p className="mb-2 text-sm text-muted-foreground">Could not load additional accounts.</p><Button onClick={() => accountsQ.refetch()}>Retry</Button></div>
-              : accountsQ.isPending ? <ListSkeleton rows={3} className="p-2" label="Loading accounts" />
-              : unlinkedMatches.map((r) => (
-                <button key={r.user_id} type="button" className="flex min-h-14 w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-secondary/60 focus-visible:outline focus-visible:outline-primary" onClick={() => { setComposeOpen(false); setComposeSearch(""); setSearch(""); setFilter("Inbox"); setPrimary("all"); selectRecipient(r.user_id!); }}>
-                  <UserAvatar src={r.avatar_url} name={r.name} size={40} expandable={false} />
-                  <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{r.name}</span><span className="block truncate text-xs text-muted-foreground">Registered account</span></span>
-                  <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
-                </button>
-              )))}
-            {clientsQ.isSuccess && !composePeople.length && (!showPersonal || (accountsQ.isSuccess && !unlinkedMatches.length)) &&
-              <p className="p-4 text-center text-sm text-muted-foreground">No matching accounts.</p>}
+            {composePeople.map((person) => <button key={person.userId} type="button" className="flex min-h-14 w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-secondary/60 focus-visible:outline focus-visible:outline-primary" onClick={() => {
+              setComposeOpen(false);
+              setComposeSearch("");
+              setSearch("");
+              setFilter("Inbox");
+              setPrimary("all");
+              if (person.target.kind === "direct") selectDirect(person.target.id);
+              else if (person.target.kind === "client") selectClient(person.target.id);
+              else selectRecipient(person.target.id);
+            }}>
+              <UserAvatar src={person.avatar} name={person.name} size={40} expandable={false} />
+              <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{person.name}</span><span className="block truncate text-xs text-muted-foreground">{person.inbox} · {person.coaching ? "Coaching chat" : "Direct message"}</span></span>
+              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+            </button>)}
+            {clientsQ.isError && <div className="p-4 text-center"><p className="mb-2 text-sm text-muted-foreground">Could not load clients.</p><Button onClick={() => clientsQ.refetch()}>Retry</Button></div>}
+            {accountsQ.isError && <div className="p-4 text-center"><p className="mb-2 text-sm text-muted-foreground">Could not load additional accounts.</p><Button onClick={() => accountsQ.refetch()}>Retry</Button></div>}
+            {(clientsQ.isPending || accountsQ.isPending) && <ListSkeleton rows={3} className="p-2" label="Loading recipients" />}
+            {clientsQ.isSuccess && accountsQ.isSuccess && !composePeople.length &&
+              <p className="p-4 text-center text-sm text-muted-foreground">{composeSearch.trim() ? "No matching accounts." : "Search for someone to message."}</p>}
           </div>
         </TallSheet>}
         <ChatActionsSheet target={canEditInbox ? chatMenu : null} onClose={() => setChatMenu(null)}

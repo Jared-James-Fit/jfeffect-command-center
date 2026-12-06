@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { AutoGrowTextarea } from "@/components/ui/auto-grow-textarea";
 import { Button } from "@/components/ui/button";
 import { HeaderAction } from "@/components/ui/header-action";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -417,7 +418,7 @@ export function NewRequestView({
         )}
       </div>
       <div className="flex items-end gap-2 border-t border-border bg-card px-3 pt-2 pb-[max(env(safe-area-inset-bottom),0.5rem)]">
-        <textarea
+        <AutoGrowTextarea
           value={text}
           onChange={(e) => setText(e.target.value.slice(0, 2000))}
           onKeyDown={(e) => {
@@ -430,9 +431,9 @@ export function NewRequestView({
           autoFocus
           placeholder={`Message ${to.name}…`}
           aria-label={`Message ${to.name}`}
-          className="max-h-32 min-h-[40px] flex-1 resize-none rounded-2xl border border-border bg-background px-3.5 py-2 text-base outline-none focus:border-primary/50 sm:text-sm"
+          className="max-h-32 min-h-[40px] min-w-0 flex-1 resize-none rounded-2xl border border-border bg-background px-3.5 py-2 text-base outline-none focus:border-primary/50 sm:text-sm"
         />
-        <Button type="button" size="icon" className="h-10 w-10 shrink-0 rounded-full" disabled={!text.trim() || start.isPending} onClick={send} aria-label={direct ? "Send" : "Send request"}>
+        <Button type="button" size="icon" className="h-10 w-10 shrink-0 rounded-full" disabled={!text.trim() || start.isPending} onClick={send} aria-label={staff || direct ? "Send" : "Send request"}>
           {start.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
         </Button>
       </div>
