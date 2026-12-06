@@ -28,25 +28,23 @@ export function AttemptMatrix({ line, lift, step = 2.5, openerFloor = 0, suggest
   available?: (key: AttemptKey, kg: number) => boolean;
 }) {
   return <div data-attempt-matrix className="grid grid-cols-[3rem_repeat(3,minmax(0,1fr))] gap-1.5">
-    <span className="self-end text-xs text-muted-foreground">kg</span>
-    {WORKSHEET_OPTIONS.map(word => <span key={word} className="pb-1 text-center text-xs text-muted-foreground">{word}</span>)}
+    {suggestions && WORKSHEET_ATTEMPTS.some(key => worksheetCells(line, key, step, openerFloor).some(cell => cell.suggested)) ? <p className="col-span-4 text-xs text-muted-foreground">Dashed outline = suggested weight; accept to save.</p> : null}
     {WORKSHEET_ATTEMPTS.map((key, row) => <div key={key} className="contents">
       <span className="self-center text-xs text-muted-foreground">{row === 0 ? "Opener" : row === 1 ? "2nd" : "3rd"}</span>
       {worksheetCells(line, key, step, openerFloor).map((cell, column) => {
         const kg = cell.suggested && !suggestions ? null : cell.kg;
         const selected = kg != null && !cell.suggested && column === selectedWorksheetColumn(line, key);
         const canSelect = kg != null && !cell.suggested && (!available || available(key, kg));
-        const label = `${lift} ${key} ${WORKSHEET_OPTIONS[column]} ${kg ?? "blank"} kg`;
+        const label = `${lift} ${key} ${WORKSHEET_OPTIONS[column]} ${kg ?? "blank"} kg${cell.suggested && suggestions ? ", suggested" : ""}`;
         return <div key={column} data-attempt-cell data-selected={selected || undefined} data-provisional={cell.suggested && suggestions || undefined}
-          className={cn("relative min-w-0 rounded-lg border pb-1 pt-3", ATTEMPT_TONES[column], selected ? "border-foreground ring-1 ring-foreground" : cell.suggested && suggestions ? "border-dashed border-muted-foreground/50" : "border-transparent")}>
+          className={cn("relative min-w-0 rounded-lg border py-1", ATTEMPT_TONES[column], selected ? "border-foreground ring-1 ring-foreground" : cell.suggested && suggestions ? "border-dashed border-muted-foreground/50" : "border-transparent")}>
           {onEdit && (!cell.suggested || suggestions) ? <EditableWeight value={kg} label={label} onEdit={value => onEdit(key, column, value)} onPaste={onPaste ? event => onPaste(row, column, event) : undefined} />
             : onSelect && canSelect ? <Button type="button" variant="ghost" aria-label={`Choose ${label}`} aria-pressed={selected} className="h-11 w-full px-0 text-2xl font-semibold tabular-nums" onClick={() => { if (kg != null) onSelect(key, kg); }}>{kg}</Button>
-            : <div className="flex h-11 items-center justify-center text-2xl font-semibold tabular-nums">{kg ?? "—"}{kg != null && cell.suggested ? <sup className="text-xs">*</sup> : null}</div>}
+            : <div className="flex h-11 items-center justify-center text-2xl font-semibold tabular-nums">{kg ?? "—"}</div>}
           {selected ? <Check aria-label="Chosen weight" className="pointer-events-none absolute right-1 top-1 size-3.5" /> : null}
-          {cell.suggested && suggestions ? <span className="pointer-events-none absolute left-2 top-1 text-xs text-muted-foreground">*</span> : null}
           {onEdit && onSelect && canSelect && !selected ? <Button type="button" size="icon" variant="ghost" title={`Choose ${kg} kg`} aria-label={`Choose ${label}`} className="absolute right-0 top-0 size-7" onClick={() => { if (kg != null) onSelect(key, kg); }}><Check className="size-3.5" /></Button> : null}
           {cell.suggested && suggestions && kg != null ? <div className="flex justify-center gap-0.5">
-            <Button type="button" variant="ghost" size="sm" className="h-7 px-1 text-[10px]" aria-label={`Accept ${label} suggestion`} onClick={() => onAccept?.(key, column, kg)}>Accept *</Button>
+            <Button type="button" variant="ghost" size="sm" className="h-7 px-1 text-[10px]" aria-label={`Accept ${label} suggestion`} onClick={() => onAccept?.(key, column, kg)}>Accept</Button>
             <Button type="button" variant="ghost" size="icon" className="size-7" aria-label={`Dismiss ${label} suggestion`} onClick={() => onDismiss?.(key, column)}><X className="size-3" /></Button>
           </div> : null}
         </div>;
