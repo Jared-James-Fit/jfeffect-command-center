@@ -28,7 +28,7 @@ import {
   nearestJoint,
   repAt,
   repSpan,
-  valueAt,
+  trackedSpeed,
   sampleAt,
   trackedPosition,
   type PoseScene,
@@ -535,7 +535,7 @@ export function BarPathPlayer({
     dragRef.current = null;
     const live = liveRef.current;
     liveRef.current = null;
-    if (d.kind === "tap") {
+    if (d.kind === "tap" || (marker?.corrections && !d.moved && d.kind === "move")) {
       if (!d.moved && marker?.onTap) {
         const p = toFrame(e.clientX, e.clientY);
         if (p && p.fx >= 0 && p.fx <= 1 && p.fy >= 0 && p.fy <= 1)
@@ -554,7 +554,7 @@ export function BarPathPlayer({
     !marker &&
     !drawMode &&
     (technique ? technique.layers.bar : true)
-      ? valueAt(analysis.series.t, analysis.series.v, time)
+      ? trackedSpeed(analysis, time)
       : null;
 
   return (

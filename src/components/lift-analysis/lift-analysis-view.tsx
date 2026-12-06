@@ -344,7 +344,7 @@ function Body({
   /** 3. Follow it through the set and read it. */
   const analyze = async (
     seed: ShownSeed,
-    extra: { fx: number; fy: number; t: number }[] = [],
+    extra: Marker[] = [],
     diameter = knownPlate,
   ) => {
     if (!src) return;
@@ -498,7 +498,7 @@ function Body({
     setStep("fix");
   };
 
-  const reanalyzeWithFixes = (diameter = knownPlate) => {
+  const reanalyzeWithFixes = (diameter = knownPlate, edits = corrections) => {
     if (!analysis) return;
     const w = analysis.frame.w;
     const h = analysis.frame.h;
@@ -516,7 +516,7 @@ function Body({
         ];
     void analyze(
       { kind: "keys", keys },
-      corrections.map((c) => ({ t: c.t, fx: c.fx, fy: c.fy })),
+      edits,
       diameter,
     );
   };
@@ -556,11 +556,18 @@ function Body({
     }
   };
 
-  /** An older read (no track kept): followed again from its own keys, so its reps can be edited. */
+  /** Re-detect an automatic read with the current tracker. Preserve any hand-placed ring or rep edits. */
   const readAgain = () => {
     if (!analysis) return;
     setCorrections([]);
-    reanalyzeWithFixes();
+    if (
+      analysis.engine !== ENGINE_VERSION && analysis.plate.source === "auto" &&
+      !analysis.track?.keys?.some((k) => k.source !== "auto") && !analysis.exclude?.length
+    ) {
+      void detect();
+      return;
+    }
+    reanalyzeWithFixes(knownPlate, []);
   };
 
   const remove = async () => {
@@ -598,6 +605,13 @@ function Body({
   const techniqueOn = mode === "technique" && watching;
   const shownNotes = useMemo(() => notes.filter((n) => !n.hidden_at), [notes]);
 
+  const correctFrame = (m: Marker) => {
+    setCorrections((previous) => [
+      ...previous.filter((c) => Math.abs(c.t - m.t) > 0.6 / Math.max(1, analysis?.fps ?? 30)),
+      m,
+    ]);
+  };
+
   const playerMarker =
     step === "confirm"
       ? {
@@ -611,11 +625,10 @@ function Body({
             value: null,
             corrections,
             size: fixSize,
-            onChange: (m: Marker) =>
-              setCorrections((cs) => [
-                ...cs.filter((c) => Math.abs(c.t - m.t) > 0.6 / Math.max(1, analysis?.fps ?? 30)),
-                m,
-              ]),
+            onChange: correctFrame,
+            onTap: (t: number, fx: number, fy: number) => {
+              if (fixSize) correctFrame({ t, fx, fy, ...fixSize });
+            },
           }
         : null;
 
@@ -1088,9 +1101,9 @@ function FixPanel({
         <p className="text-[16px] font-semibold">Fix tracking</p>
         <p className="mt-1 text-sm text-muted-foreground">
           {lost
-            ? "Amber on the timeline is where the plate was lost. Go there, and drag the ring onto the plate."
-            : "Move the video to where the ring is off the plate, and drag it back onto the plate."}{" "}
-          Everything else stays as it was.
+            ? "Amber marks a tracking gap. Pause where the plate is visible again and tap its centre."
+            : "Pause where the path is off and tap the centre of the plate."}{" "}
+          Drag the ring to fine-tune it.
         </p>
       </div>
       <div className="flex items-center justify-between text-sm">
@@ -1184,7 +1197,8 @@ function Results({
 }) {
   const calibrated = a.units === "mm";
   const mismatched = !!loggedSet?.actual_reps && a.set.completeReps !== loggedSet.actual_reps;
-  const partial = mismatched || a.quality.notes.some((note) =>
+  const boundaryHidden = a.quality.notes.includes("rep_boundary_hidden");
+  const partial = boundaryHidden || mismatched || a.quality.notes.some((note) =>
     note === "rep_left_out" || note === "clip_truncated" || note === "rep_count_mismatch");
   const headline = partial ? { ...a.set.meanMcv, tier: "unavailable" as const } : a.set.meanMcv;
   const repIdx =
@@ -1205,17 +1219,23 @@ function Results({
   const notLogged = logged && !logged.logged ? logged.text : null;
 
   const lost = a.track?.lost?.length ?? 0;
+  const olderTracker = a.engine !== ENGINE_VERSION;
+  const trackingAction = (
+    <Button variant="outline" className="h-10 gap-2" onClick={olderTracker ? onReadAgain : onFix}>
+      {olderTracker ? <RotateCcw className="h-4 w-4" /> : <Crosshair className="h-4 w-4" />}
+      {olderTracker ? "Analyze again" : "Fix tracking"}
+    </Button>
+  );
   if (!a.reps.length) {
     return (
       <div className="rounded-2xl border border-border p-4">
         <p className="text-sm font-semibold">No reps found</p>
         <p className="mt-1 text-sm text-muted-foreground">
-          The bar didn't move up and down enough to count a rep, or the plate was lost. Fix tracking
-          puts the ring back on the plate where it went wrong.
+          {olderTracker
+            ? "Run the updated tracker on this clip."
+            : "Pause where the plate is visible and place the ring on its centre."}
         </p>
-        <Button variant="outline" className="mt-3 h-10" onClick={onFix}>
-          Fix tracking
-        </Button>
+        <div className="mt-3">{trackingAction}</div>
       </div>
     );
   }
@@ -1249,7 +1269,9 @@ function Results({
             <div className="text-2xl font-semibold" data-headline-speed>
               —
             </div>
-            {partial ? (
+            {boundaryHidden ? (
+              <p className="text-xs text-muted-foreground">Tracking stopped near a rep. The full-set speed is unavailable.</p>
+            ) : partial ? (
               <p className="text-xs text-muted-foreground">Partial set · full-set speed unavailable</p>
             ) : a.quality.notes.includes("timing_uncertain") ? (
               <p className="text-xs text-muted-foreground">{whyWords("timing_uncertain")}</p>
@@ -1290,11 +1312,7 @@ function Results({
         </div>
       </section>
 
-      {notes.includes("rep_boundary_hidden") && (
-        <p className="text-xs text-muted-foreground">
-          Part of the set was hidden. The rep count may be incomplete.
-        </p>
-      )}
+      {(lost > 0 || boundaryHidden) && trackingAction}
       {loggedSet?.actual_reps != null &&
         loggedSet.actual_reps > 0 &&
         a.set.completeReps !== loggedSet.actual_reps && (
@@ -1399,7 +1417,7 @@ function Results({
                 <div className="mt-0.5 text-xs leading-snug text-muted-foreground">
                   {noteWords(n).tip}
                 </div>
-                {(n === "tracking_gaps" || n === "plate_hidden") && (
+                {!lost && !boundaryHidden && n === "plate_hidden" && (
                   <button
                     type="button"
                     className="mt-1.5 h-9 text-sm font-medium underline-offset-2 hover:underline"
@@ -1411,19 +1429,6 @@ function Results({
               </div>
             ))}
           </section>
-        )}
-
-        {lost > 0 && !notes.includes("tracking_gaps") && (
-          <button
-            type="button"
-            className="flex h-11 w-full items-center gap-2 rounded-xl border border-border px-3 text-left text-sm"
-            onClick={onFix}
-          >
-            <Crosshair className="h-4 w-4 text-muted-foreground" />
-            <span className="flex-1">
-              The plate was lost {lost === 1 ? "once" : `${lost} times`}. Fix tracking
-            </span>
-          </button>
         )}
 
         <Consistency analysis={a} />

@@ -17,6 +17,7 @@ export function autoReadCheck(
   a: LiftAnalysis,
   lift: GuideLift,
   confidence: "high" | "medium" | "low" = "high",
+  edgeShare: number | null = null,
 ): AutoCheck {
   const why: string[] = [];
   const hasScale = a.units === "mm" && a.calibration.ok;
@@ -25,6 +26,9 @@ export function autoReadCheck(
     const fullReps = a.reps.filter((r) => r.complete && r.coverage >= 0.9);
     if (
       hasScale ||
+      // Repeated body motion can produce a clean pixel track too. The finder must have seen
+      // a rim around this candidate before timing alone can support an automatic read.
+      (edgeShare ?? 0) < 0.3 ||
       fullReps.length < 2 ||
       fullReps.length !== a.reps.length ||
       a.quality.tracked < 0.92

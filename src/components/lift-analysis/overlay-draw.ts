@@ -95,7 +95,7 @@ export function sampleAt(t: number[], at: number): number {
   return lo - 1;
 }
 
-export function trackedPosition(a: LiftAnalysis, at: number): [number, number] | null {
+function trackedSample(a: LiftAnalysis, at: number): number {
   const { t, x, y, ok } = a.series;
   // A frame's media time can be rounded in historical reads.
   const i = sampleAt(t, at + 0.0005);
@@ -106,8 +106,18 @@ export function trackedPosition(a: LiftAnalysis, at: number): [number, number] |
     !Number.isFinite(x[i]) ||
     !Number.isFinite(y[i])
   )
-    return null;
-  return [x[i], y[i]];
+    return -1;
+  return i;
+}
+
+export function trackedPosition(a: LiftAnalysis, at: number): [number, number] | null {
+  const i = trackedSample(a, at);
+  return i < 0 ? null : [a.series.x[i], a.series.y[i]];
+}
+
+export function trackedSpeed(a: LiftAnalysis, at: number): number | null {
+  const v = a.series.v[trackedSample(a, at)];
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
 export function valueAt(t: number[], arr: (number | null)[], at: number): number | null {

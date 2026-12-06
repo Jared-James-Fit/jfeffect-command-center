@@ -238,6 +238,8 @@ export function fitRim(g: Gradient, guess: Circle, opts: FitOptions = {}): RimFi
   let pts: Pt[] = [];
   let kept: (Pt & { k: number; strength: number })[] = [];
   const rOf = (sh: Shape) => Math.sqrt(sh.a * sh.b);
+  const knownEllipse =
+    !!opts.ellipse && !!opts.axes && Math.abs(e.a - e.b) > 0.02 * Math.max(e.a, e.b);
   for (let it = 0; it < iterations; it++) {
     const r0 = rOf(e);
     const band = it === 0 ? (opts.band ?? Math.max(3, 0.15 * r0)) : Math.max(2, 0.07 * r0);
@@ -291,10 +293,16 @@ export function fitRim(g: Gradient, guess: Circle, opts: FitOptions = {}): RimFi
     if (kept.length < N * 0.25) return null;
     pts = kept.map((p) => ({ x: p.x, y: p.y, w: 1 }));
     // robust fit: Tukey weights on the distance from the shape, a few rounds
-    const circ = kasa(pts, e.x, e.y);
-    if (!circ) return null;
-    let fit: Shape = { x: circ.x, y: circ.y, a: circ.r, b: circ.r };
-    const useEllipse = !!opts.ellipse && it > 0;
+    // A known oblique face already provides the geometry for rejecting bad
+    // edge points. Restarting it as a circle pulled the fit onto nearby rack
+    // edges and made the visible plate fail the size check after a gap.
+    const useEllipse = !!opts.ellipse && (it > 0 || knownEllipse);
+    let fit = e;
+    if (!knownEllipse) {
+      const circ = kasa(pts, e.x, e.y);
+      if (!circ) return null;
+      fit = { x: circ.x, y: circ.y, a: circ.r, b: circ.r };
+    }
     for (let round = 0; round < 3; round++) {
       const res = pts.map((p) => ellipseResidual(p, fit));
       const abs = res.map(Math.abs).sort((a, b) => a - b);

@@ -17,6 +17,7 @@ import {
   type Sighting,
 } from "@/lib/lift-analysis/find";
 import { PlateFollower } from "@/lib/lift-analysis/follow";
+import { makeTemplate, nccAt, rotatedFace } from "@/lib/lift-analysis/template";
 import { footageIssues } from "@/lib/lift-analysis/footage";
 import { preselectOf, proposalSuggestions } from "@/lib/lift-analysis/suggestions";
 import { analyzeTrack } from "@/lib/lift-analysis/analyze";
@@ -352,5 +353,80 @@ describe("plate identity across frame loss", () => {
     expect(recovered.found).toBe(true);
     expect(recovered.x).toBeCloseTo(74.5, 0);
     expect(recovered.y).toBeCloseTo(52.5, 0);
+  });
+});
+
+describe("an oblique bar plate against a busy rack", () => {
+  const a = 10;
+  const b = 23;
+  const x = 52;
+  const r = Math.sqrt(a * b);
+
+  // A narrow, rotating plate crosses a fixed rack with much more contrast than
+  // its face. The exact hub location in each visible frame is known.
+  function rackFrame(t: number, cy: number | null, print?: "original" | "decoy"): Frame {
+    const w = 108;
+    const h = 126;
+    const px = new Uint8Array(w * h);
+    for (let j = 0; j < h; j++) {
+      for (let i = 0; i < w; i++) {
+        const rack = (Math.floor(i / 3) + Math.floor(j / 5)) % 2 ? 215 : 28;
+        const u = (i - x) / a;
+        const v = cy == null ? Infinity : (j - cy) / b;
+        const radius = Math.hypot(u, v);
+        let shade = print ? 175 : rack;
+        if (radius <= 1) {
+          const ring = radius < 0.17 || (radius > 0.82 && radius < 0.92);
+          shade = ring ? 150 : 97;
+          if (radius > 0.32 && radius < 0.79) {
+            const angle = Math.atan2(v, u) - t;
+            const lobes = print === "decoy" ? 7 : 3;
+            shade += (print ? 70 : 10) * Math.cos(lobes * angle + 4 * radius);
+          }
+          if (print && Math.abs(v) < 0.12 && u < 0.1) shade = 190;
+        }
+        px[j * w + i] = shade;
+      }
+    }
+    return { w, h, px, t };
+  }
+
+  it("matches a rotating face and rejects a different plate with the same hub and rim", () => {
+    const y = 80;
+    const initial = rackFrame(0, y, "original");
+    const reference = makeTemplate(initial, x, y, a, b)!;
+    const turn = (80 * Math.PI) / 180;
+    const same = rackFrame(turn, y, "original");
+    const decoy = rackFrame(turn, y, "decoy");
+    const faces = Array.from({ length: 36 }, (_, i) => rotatedFace(reference, (i * Math.PI) / 18)!);
+    const best = (f: Frame) => Math.max(...faces.map((face) => nccAt(f, face, x, y)));
+    expect(nccAt(same, reference, x, y)).toBeLessThan(0.5);
+    expect(best(same)).toBeGreaterThan(0.9);
+    expect(best(decoy)).toBeLessThan(0.6);
+
+    const follower = new PlateFollower({ frame: initial, x, y, a, b, r }, null, [], {
+      strict: true,
+    });
+    follower.seedAt(initial, x, y);
+    expect(follower.push(rackFrame(1 / 30, null)).found).toBe(false);
+    expect(follower.push({ ...decoy, t: 2 / 30 }).found).toBe(false);
+    const recovered = follower.push({ ...same, t: 3 / 30 });
+    expect(recovered.found).toBe(true);
+    expect(Math.hypot(recovered.x - x, recovered.y - y)).toBeLessThan(1.6);
+  });
+
+  it("follows the visible hub, leaves a genuine occlusion empty and picks up the same plate", () => {
+    const first = rackFrame(0, 91);
+    const follower = new PlateFollower({ frame: first, x, y: 91, r, a, b }, null, [], {
+      strict: true,
+    });
+    follower.seedAt(first, x, 91);
+    for (let i = 1; i <= 22; i++) {
+      const y = 91 - 2 * i;
+      const hidden = i >= 9 && i <= 11;
+      const p = follower.push(rackFrame(i / 30, hidden ? null : y));
+      expect(p.found, `frame ${i}`).toBe(!hidden);
+      if (!hidden) expect(Math.hypot(p.x - x, p.y - y), `frame ${i}`).toBeLessThan(1.6);
+    }
   });
 });

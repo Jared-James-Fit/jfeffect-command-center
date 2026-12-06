@@ -31,6 +31,8 @@ import {
 import { gradients, type Frame, type Gray } from "@/lib/lift-analysis/image";
 import {
   makeTemplate,
+  nccAt,
+  rotatedFace,
   search,
   spunTemplate,
   type Match,
@@ -141,6 +143,8 @@ export type FollowOptions = {
   strict?: boolean;
   /** mm per px at the analysed size (from the plate's size), for the speed limits. */
   mmPerPx?: number;
+  /** Horizontal scale when the plate is viewed at an angle. */
+  mmPerPxX?: number;
 };
 
 /** The plate's rim must measure within this share of its known size to take it back after a loss. */
@@ -158,6 +162,7 @@ export class PlateFollower {
   private readonly refHalf: Template;
   private readonly spun: Template;
   private readonly spunHalf: Template;
+  private rotations?: Template[];
   private adapt: Template | null = null;
   private adaptHalf: Template | null = null;
   private readonly r: number;
@@ -181,22 +186,20 @@ export class PlateFollower {
     opts: FollowOptions = {},
   ) {
     this.opts = opts;
-    const ref = makeTemplate(seed.frame, seed.x, seed.y, seed.r);
-    const small = halfSize(seed.frame);
-    const refHalf = makeTemplate(small, (seed.x - 0.5) / 2, (seed.y - 0.5) / 2, seed.r / 2);
-    if (!ref || !refHalf) throw new Error("plate_off_frame");
+    this.ab = { a: seed.a, b: seed.b };
+    const refPair = this.cutPictures(seed.frame, seed.x, seed.y);
+    if (!refPair) throw new Error("plate_off_frame");
+    const [refHalf, ref] = refPair;
     this.ref = ref;
     this.refHalf = refHalf;
     this.spun = spunTemplate(ref);
     this.spunHalf = spunTemplate(refHalf);
     this.r = seed.r;
-    this.ab = { a: seed.a, b: seed.b };
     this.backbone = backbone;
     for (const m of seed.more ?? []) {
       // cut at the main picture's size, so every picture points at the same physical centre
-      const t = makeTemplate(m.frame, m.x, m.y, seed.r);
-      const th = makeTemplate(halfSize(m.frame), (m.x - 0.5) / 2, (m.y - 0.5) / 2, seed.r / 2);
-      if (t && th) this.views.push([th, t]);
+      const pair = this.cutPictures(m.frame, m.x, m.y);
+      if (pair) this.views.push(pair);
     }
     // the plate itself is never its own decoy (a bar left in the hooks the whole clip)
     this.decoys = decoys.filter(
@@ -204,6 +207,16 @@ export class PlateFollower {
         Math.abs(d.r - seed.r) <= 0.25 * seed.r &&
         Math.hypot(d.x - seed.x, d.y - seed.y) > 0.5 * seed.r,
     );
+  }
+
+  private cutPictures(frame: Gray, x: number, y: number): [Template, Template] | null {
+    // A boundary pixel blends the plate with the stationary background.
+    // Keep sample centers half a working pixel inside the measured outline.
+    const a = this.ab.a - 0.5;
+    const b = this.ab.b - 0.5;
+    const full = makeTemplate(frame, x, y, a, b);
+    const half = makeTemplate(halfSize(frame), (x - 0.5) / 2, (y - 0.5) / 2, a / 2, b / 2);
+    return half && full ? [half, full] : null;
   }
 
   /**
@@ -280,10 +293,35 @@ export class PlateFollower {
     if (this.adaptHalf && this.adapt) pictures.push([this.adaptHalf, this.adapt]);
     const eligible = (x: number, y: number) => this.eligible(x, y, p, elapsed);
     let bestScore = -3;
-    const check = (fine: Match, own: boolean, requireIdentity: boolean): Candidate | null => {
+    const check = (
+      fine: Match,
+      own: boolean,
+      requireIdentity: boolean,
+      originalMissed = false,
+    ): Candidate | null => {
       bestScore = Math.max(bestScore, fine.score);
       if (fine.score < ACCEPT || !eligible(fine.x, fine.y)) return null;
       const rim = this.rimAt(f, fine.x, fine.y);
+      // A turned face keeps its hub and rim, but averaged rings can score
+      // below the cutoff against raw lettering. Confirm the actual face at
+      // this center under rotation, only when its measured outline agrees.
+      const required = requireIdentity ? SURE : REACQUIRE;
+      if (
+        !tracking &&
+        (originalMissed || fine.score < required) &&
+        rim &&
+        this.sizedRim(rim) &&
+        rim.coverage >= 0.5 &&
+        Math.abs(rim.a / this.ab.a - 1) <= 0.18 &&
+        Math.abs(rim.b / this.ab.b - 1) <= 0.18
+      ) {
+        const rotated = this.rotationScore(f, fine.x, fine.y);
+        if (rotated >= Math.max(STRONG, required)) {
+          fine = { ...fine, score: rotated };
+          originalMissed = false;
+        }
+      }
+      if (originalMissed) return null;
       if (
         requireIdentity &&
         !(fine.score >= SURE && rim && this.sizedRim(rim) && rim.coverage >= 0.4)
@@ -317,10 +355,11 @@ export class PlateFollower {
             eligible,
           );
           const original = search(f, this.ref, x, y, s, 1, eligible);
-          if (original.score < REACQUIRE) return [];
           for (const match of matches) {
-            if (Math.hypot(match.x - original.x, match.y - original.y) > 0.25 * R) continue;
-            const candidate = check(match, true, true);
+            const sameFace =
+              original.score >= REACQUIRE &&
+              Math.hypot(match.x - original.x, match.y - original.y) <= 0.25 * R;
+            const candidate = check(match, true, true, !sameFace);
             if (candidate) return [candidate];
           }
           return [];
@@ -336,6 +375,16 @@ export class PlateFollower {
         return this.record(f, best.fine, best.fine.score, best.rim);
     }
     return this.record(f, null, bestScore, null);
+  }
+
+  private rotationScore(f: Frame, x: number, y: number): number {
+    this.rotations ??= Array.from({ length: 36 }, (_, i) =>
+      rotatedFace(this.ref, (i * Math.PI) / 18),
+    ).filter((picture): picture is Template => picture !== null);
+    let best = -2;
+    for (const picture of this.rotations)
+      best = Math.max(best, nccAt(f, picture, Math.round(x), Math.round(y)));
+    return best;
   }
 
   private matches(
@@ -363,9 +412,13 @@ export class PlateFollower {
     if (!p || !this.opts.strict) return true;
     // Unknown plate size still allows a conservative image-space motion bound.
     const mm = this.opts.mmPerPx;
-    const vx = mm ? MAX_BAR_SPEED_MM_S.x / mm : 8 * R;
-    const vy = mm ? MAX_BAR_SPEED_MM_S.y / mm : 20 * R;
-    return Math.abs(x - p.x) <= vx * dt + 0.25 * R && Math.abs(y - p.y) <= vy * dt + 0.25 * R;
+    const mmX = this.opts.mmPerPxX ?? mm;
+    const vx = mmX ? MAX_BAR_SPEED_MM_S.x / mmX : 8 * this.ab.a;
+    const vy = mm ? MAX_BAR_SPEED_MM_S.y / mm : 20 * this.ab.b;
+    return (
+      Math.abs(x - p.x) <= vx * dt + 0.25 * this.ab.a &&
+      Math.abs(y - p.y) <= vy * dt + 0.25 * this.ab.b
+    );
   }
 
   /**
@@ -440,8 +493,9 @@ export class PlateFollower {
   /** The rim around a centre: the plate's measured size there, and how much of it shows (null: no rim of its size). */
   private rimAt(f: Frame, x: number, y: number): RimAt | null {
     const R = this.r;
-    const pad = Math.ceil(R * 1.35) + 3;
-    const g = gradients(f, x - pad, y - pad, x + pad, y + pad);
+    const padX = Math.ceil(this.ab.a + 0.35 * R) + 3;
+    const padY = Math.ceil(this.ab.b + 0.35 * R) + 3;
+    const g = gradients(f, x - padX, y - padY, x + padX, y + padY);
     const rim = fitRim(
       g,
       { x, y, r: R },
@@ -497,11 +551,9 @@ export class PlateFollower {
     // a fresh copy of the plate now and then (lighting, a turned plate): never instead of the reference
     this.since++;
     if (score >= 0.8 && this.since >= 8) {
-      const t = makeTemplate(f, m.x, m.y, R);
-      const th = makeTemplate(halfSize(f), (m.x - 0.5) / 2, (m.y - 0.5) / 2, R / 2);
-      if (t && th) {
-        this.adapt = t;
-        this.adaptHalf = th;
+      const pair = this.cutPictures(f, m.x, m.y);
+      if (pair) {
+        [this.adaptHalf, this.adapt] = pair;
         this.since = 0;
       }
     }
@@ -545,7 +597,10 @@ export function bestSeed(track: CircleTrack, samples: (Gray & { t: number })[]):
     .filter((c) => {
       const R = c.fit.r;
       const agree = fits.filter((o) => o !== c && Math.abs(o.fit.r - R) <= 0.08 * R).length;
-      return (agree >= 1 || fits.length <= 1) && !!makeTemplate(c.frame, c.fit.x, c.fit.y, R);
+      return (
+        (agree >= 1 || fits.length <= 1) &&
+        !!makeTemplate(c.frame, c.fit.x, c.fit.y, c.fit.a, c.fit.b)
+      );
     })
     .slice(0, SEED_CANDIDATES);
   // of those, the picture most like the plate everywhere else it was seen: a moment of motion
@@ -553,7 +608,7 @@ export function bestSeed(track: CircleTrack, samples: (Gray & { t: number })[]):
   if (cands.length > 1) {
     const likeness = new Map<Fit, number>();
     for (const c of cands) {
-      const tpl = makeTemplate(c.frame, c.fit.x, c.fit.y, c.fit.r)!;
+      const tpl = makeTemplate(c.frame, c.fit.x, c.fit.y, c.fit.a, c.fit.b)!;
       const scores = fits
         .filter((o) => o !== c)
         .map((o) => search(o.frame, tpl, o.fit.x, o.fit.y, 2).score)

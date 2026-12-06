@@ -31,7 +31,7 @@ import type { TrackPoint } from "@/lib/lift-analysis/track";
 import { velocityVerdict, type VelocityVerdict } from "@/lib/lift-analysis/verdict";
 import { MOVEMENT_ROM_MM, type Movement } from "@/lib/lift-analysis/exercise";
 
-export const ENGINE_VERSION = "bar-path/9";
+export const ENGINE_VERSION = "bar-path/10";
 
 /**
  * The packed track is ~40 characters a frame once stored; past this many

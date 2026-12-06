@@ -19,6 +19,7 @@
 import { fitRim } from "@/lib/lift-analysis/circle";
 import {
   circleCandidates,
+  coreHits,
   findPlate,
   halfSize,
   linkTracks,
@@ -30,7 +31,7 @@ import {
   type PlateFind,
   type Sighting,
 } from "@/lib/lift-analysis/find";
-import { bestSeed, type Decoy } from "@/lib/lift-analysis/follow";
+import { bestSeed, type Decoy, type FollowSeed } from "@/lib/lift-analysis/follow";
 import { gradients, type Frame } from "@/lib/lift-analysis/image";
 import type { KeySource, TrackKey } from "@/lib/lift-analysis/keyed";
 import { measureRim } from "@/lib/lift-analysis/rim";
@@ -94,6 +95,35 @@ const candidatesOf = (tracks: CircleTrack[], skip: CircleTrack | null): Candidat
       return { t: h.t, x: h.x, y: h.y, r: c.r };
     });
 
+/** A partial arc behind the bar can look like a much larger plate. Check whether it travels with the bar. */
+export function proposalRim(
+  seed: FollowSeed,
+  track: CircleTrack,
+  samples: Frame[],
+): OuterRim | null {
+  const outer = outerRim(seed.frame, seed.x, seed.y, seed.r, OUTER_SEARCH);
+  if (!outer || outer.share >= 0.5 || outer.r <= 1.25 * seed.r) return outer;
+
+  // The moving disc was independently sized across the finder's samples. Only challenge the
+  // larger rim if a much more complete rim exists around that repeated size.
+  const near = outerRim(seed.frame, seed.x, seed.y, seed.r, { lo: 0.75, hi: 1.25 });
+  if (!near || near.share < 0.6 || near.share < outer.share + 0.2) return outer;
+  const other = coreHits(track)
+    .filter((h) => Math.abs(h.y - seed.y) >= seed.r)
+    .sort((a, b) => b.coverage - a.coverage)[0];
+  if (other && samples[other.fi]) {
+    const repeat = outerRim(samples[other.fi], other.x, other.y, seed.r, OUTER_SEARCH);
+    if (
+      repeat &&
+      repeat.share >= 0.4 &&
+      Math.abs(repeat.a / outer.a - 1) <= 0.12 &&
+      Math.abs(repeat.b / outer.b - 1) <= 0.12
+    )
+      return outer;
+  }
+  return near;
+}
+
 /** What to show the athlete, from the sampled frames. */
 export function proposePlate(samples: Frame[], seen?: Sighting[][]): Proposal {
   const find = findPlate(samples, seen);
@@ -125,7 +155,7 @@ export function proposePlate(samples: Frame[], seen?: Sighting[][]): Proposal {
     };
   }
   // the plate's size is its outer edge, never an inner plate's or the lip's
-  const outer = outerRim(seed.frame, seed.x, seed.y, seed.r, OUTER_SEARCH);
+  const outer = proposalRim(seed, find.track, samples);
   const usable = !!outer && Math.hypot(outer.x - seed.x, outer.y - seed.y) <= 0.35 * outer.r;
   const key = keyOf(
     seed.frame.t,

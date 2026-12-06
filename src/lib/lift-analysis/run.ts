@@ -111,7 +111,7 @@ export type RunInput = {
   /** Where tracking starts (default: detection alone, read only when it's sure). */
   seed?: ShownSeed;
   /** Frames where the athlete put the marker right on the plate. */
-  corrections?: { t: number; fx: number; fy: number }[];
+  corrections?: { t: number; fx: number; fy: number; fa?: number; fb?: number }[];
   /** Stop after detection (the confirm step): no tracking. */
   detectOnly?: boolean;
   plate?: PlateSize & { confirmed?: boolean };
@@ -378,9 +378,12 @@ export async function analyzeVideo(input: RunInput): Promise<RunResult> {
     for (const c of input.corrections ?? []) {
       const f = await frameNear(c.t);
       if (f)
-        keys.push(
-          keyFromMarker(f, { x: c.fx * w, y: c.fy * h, a: main.a, b: main.b }, "correction").key,
-        );
+        keys.push(keyFromMarker(f, {
+          x: c.fx * w,
+          y: c.fy * h,
+          a: c.fa != null ? c.fa * w : main.a,
+          b: c.fb != null ? c.fb * h : main.b,
+        }, "correction").key);
     }
     const byT = new Map<number, TrackKey>();
     for (const key of keys) byT.set(Math.round(key.t * 1_000_000), key);
@@ -410,7 +413,11 @@ export async function analyzeVideo(input: RunInput): Promise<RunResult> {
     const setup = {
       backbone: support.backbone,
       decoys: support.decoys,
-      follow: { strict: true, mmPerPx: plateMm ? plateMm / (2 * R) : undefined },
+      follow: {
+        strict: true,
+        mmPerPx: plateMm ? plateMm / (2 * main.b) : undefined,
+        mmPerPxX: plateMm ? plateMm / (2 * main.a) : undefined,
+      },
       views: views.length > 1 ? views : undefined,
     };
 
@@ -552,12 +559,17 @@ export async function analyzeVideo(input: RunInput): Promise<RunResult> {
       exclude: input.exclude,
     });
     report("reading", 1);
-    if (rimNeverMeasured(analysis, main.source === "auto" ? "auto" : "tap"))
+    if (rimNeverMeasured(analysis, analysis.plate.source))
       return fail("no_plate");
     // on its own: kept only when what it measured is a lift (a ring it can't vouch for waits for a look)
     if (
       seed.kind === "auto" &&
-      !autoReadCheck(analysis, input.lift ?? "other", proposal?.confidence ?? "high").ok
+      !autoReadCheck(
+        analysis,
+        input.lift ?? "other",
+        proposal?.confidence ?? "high",
+        proposal?.edgeShare,
+      ).ok
     )
       return fail("needs_confirm");
     return { ok: true, analysis, proposal: proposalOut, clip };
