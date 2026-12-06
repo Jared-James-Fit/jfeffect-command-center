@@ -20,7 +20,7 @@ export const SHARE_IMAGE = {
 } as const;
 
 /** The line under the title when a page has nothing more specific to say. */
-export const DEFAULT_SHARE_DESCRIPTION = "Strength, muscle, fat loss and powerlifting coaching.";
+export const DEFAULT_SHARE_DESCRIPTION = "Follow a free training program, log workouts and nutrition, or apply for 1:1 online coaching with Jared McIntyre.";
 
 /** Share titles stay short enough to show whole on a phone's link card. */
 export const SHARE_TITLE_MAX = 40;
@@ -47,6 +47,31 @@ export function shareMeta({
   ];
   if (path) tags.push({ property: "og:url", content: `${SITE_URL}${path.startsWith("/") ? path : `/${path}`}` });
   return tags;
+}
+
+/** Only standalone destinations get a public address. Token links must keep their original URL. */
+export function publicPageHead({
+  label,
+  shareTitle,
+  description,
+  path,
+  extraMeta = [],
+}: {
+  label: string;
+  shareTitle: string;
+  description: string;
+  path?: `/${string}`;
+  extraMeta?: MetaTag[];
+}) {
+  return {
+    meta: [
+      { title: `${label} | ${SITE_NAME}` },
+      { name: "description", content: description },
+      ...shareMeta({ title: shareTitle, description, path }),
+      ...extraMeta,
+    ],
+    links: path ? [{ rel: "canonical", href: `${SITE_URL}${path}` }] : [],
+  };
 }
 
 /** The logo and card type, once on the root so every page inherits them. */

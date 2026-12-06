@@ -8,10 +8,15 @@ import { Label } from "@/components/ui/label";
 import { Card } from "@/components/ui/card";
 import { requestAccountRecovery } from "@/lib/account-recovery.functions";
 import { NEUTRAL_RESPONSE_MESSAGE } from "@/lib/account-recovery.constants";
-import { shareMeta } from "@/lib/share-meta";
+import { publicPageHead } from "@/lib/share-meta";
 
 export const Route = createFileRoute("/recover")({
-  head: () => ({ meta: [{ title: "Recover your account — JF Effect" }, ...shareMeta({ title: "Recover your JF Effect account", description: "Get back into your account." })] }),
+  head: () => publicPageHead({
+    path: "/recover",
+    label: "Recover Account",
+    shareTitle: "Recover your JF Effect account",
+    description: "Request sign-in help using the email address or mobile number on your JF Effect account.",
+  }),
   component: RecoverPage,
 });
 

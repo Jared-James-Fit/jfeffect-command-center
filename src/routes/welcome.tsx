@@ -4,19 +4,14 @@ import { Loader2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { AuthShell, AuthLogo } from "@/components/auth/auth-shell";
 import { freeJoinMessage } from "@/lib/free-signup";
-import { shareMeta } from "@/lib/share-meta";
+import { publicPageHead } from "@/lib/share-meta";
 
 export const Route = createFileRoute("/welcome")({
-  head: () => ({
-    meta: [
-      { title: "Welcome to JF Effect" },
-      { name: "robots", content: "noindex" },
-      ...shareMeta({
-        title: "JF Effect",
-        description: "Finish making your free account.",
-        path: "/welcome",
-      }),
-    ],
+  head: () => publicPageHead({
+    label: "Confirm Your Account",
+    shareTitle: "Confirm your JF Effect account",
+    description: "Confirm your email to finish setting up your free JF Effect account.",
+    extraMeta: [{ name: "robots", content: "noindex" }],
   }),
   component: WelcomePage,
 });

@@ -6,19 +6,15 @@ import { Button } from "@/components/ui/button";
 import { Smartphone, LogIn, Download, Loader2 } from "lucide-react";
 import { isStandalone, isNative } from "@/platform";
 import { cachedLaunchTarget } from "@/lib/launch-home";
-import { shareMeta } from "@/lib/share-meta";
+import { publicPageHead } from "@/lib/share-meta";
 
 export const Route = createFileRoute("/app")({
-  head: () => ({
-    meta: [
-      { title: "Open JF Effect" },
-      {
-        name: "description",
-        content: "Open the JF Effect app — sign in to continue your training, nutrition, and coaching.",
-      },
-      { name: "robots", content: "noindex" },
-      ...shareMeta({ title: "Open JF Effect", description: "Open the JF Effect app.", path: "/app" }),
-    ],
+  head: () => publicPageHead({
+    path: "/app",
+    label: "Open App",
+    shareTitle: "Open JF Effect",
+    description: "Open JF Effect on this device to sign in or continue training.",
+    extraMeta: [{ name: "robots", content: "noindex" }],
   }),
   component: AppEntry,
 });

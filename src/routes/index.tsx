@@ -7,13 +7,10 @@ import { CLIENT_VIEW_HOME, cachedLaunchTarget, launchTarget } from "@/lib/launch
 import { getViewMode } from "@/lib/view-mode";
 import { supabase } from "@/integrations/supabase/client";
 import { hasPersistedAuthSession } from "@/lib/session-hint";
-import { shareMeta } from "@/lib/share-meta";
+import { publicPageHead } from "@/lib/share-meta";
 import { LandingPage } from "@/components/landing/landing-page";
 import { currentLaunchMode, installedApp } from "@/lib/landing-launch";
 import { getPublicPackages, getPublicProgramCount } from "@/lib/coaching-packages/packages.functions";
-
-const DESCRIPTION =
-  "The training app built by Team Canada powerlifter Jared McIntyre: his programs, a log that keeps every set and PR, nutrition and a crew to train with, free to use. 1:1 online coaching with Jared is a paid service, by application.";
 
 export const Route = createFileRoute("/")({
   // The installed app, signed out: straight to sign-in (it never shows the
@@ -29,13 +26,11 @@ export const Route = createFileRoute("/")({
   // the page don't wait on them (they stream in, and the page reads as it should if they fail).
   loader: () => ({ packages: getPublicPackages(), programs: getPublicProgramCount() }),
   staleTime: 5 * 60_000,
-  head: () => ({
-    meta: [
-      { title: "JF Effect | Free Training App + Online Coaching with Jared McIntyre" },
-      { name: "description", content: DESCRIPTION },
-      ...shareMeta({ title: "JF Effect", description: "A free training app, and online coaching with Jared McIntyre.", path: "/" }),
-    ],
-    links: [{ rel: "canonical", href: "https://jfeffect.com/" }],
+  head: () => publicPageHead({
+    path: "/",
+    label: "Free Training App",
+    shareTitle: "JF Effect Training App",
+    description: "Log workouts and nutrition with the free JF Effect app. Apply for paid 1:1 online coaching with Team Canada powerlifter Jared McIntyre.",
   }),
   component: IndexPage,
 });

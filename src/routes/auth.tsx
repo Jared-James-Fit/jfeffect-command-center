@@ -6,10 +6,15 @@ import { launchTarget } from "@/lib/launch-home";
 import { FullPageLoader } from "@/components/full-page-loader";
 import { AuthShell, AuthLogo } from "@/components/auth/auth-shell";
 import { SignInForm } from "@/components/auth/sign-in-form";
-import { shareMeta } from "@/lib/share-meta";
+import { publicPageHead } from "@/lib/share-meta";
 
 export const Route = createFileRoute("/auth")({
-  head: () => ({ meta: [{ title: "JF Effect — Private Coaching OS" }, ...shareMeta({ title: "Sign in to JF Effect", description: "Your training, nutrition and coaching in one place.", path: "/auth" })] }),
+  head: () => publicPageHead({
+    path: "/auth",
+    label: "Sign In",
+    shareTitle: "Sign in to JF Effect",
+    description: "Open your JF Effect account with your email and password.",
+  }),
   validateSearch: z.object({ next: z.string().optional() }),
   pendingComponent: () => <FullPageLoader />,
   component: AuthPage,

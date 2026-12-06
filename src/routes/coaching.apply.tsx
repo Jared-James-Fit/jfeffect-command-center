@@ -26,16 +26,15 @@ import { returnCopy } from "@/lib/coaching-sales/onboarding";
 import { trackSite } from "@/lib/site-funnel";
 import { TAX_NOTE, intervalLabel, priceLabel, type PublicPackage } from "@/lib/coaching-packages/packages";
 import { toast } from "sonner";
-import { shareMeta } from "@/lib/share-meta";
+import { publicPageHead } from "@/lib/share-meta";
 
 export const Route = createFileRoute("/coaching/apply")({
   component: QuestionFlow,
-  head: () => ({
-    meta: [
-      { title: "Apply for JF Effect Coaching: 7 quick questions" },
-      { name: "description", content: "Tell us who you are, what you want, and when you want to start." },
-      ...shareMeta({ title: "Apply for JF Effect Coaching", description: "Tell us who you are, what you want, and when you want to start.", path: "/coaching/apply" }),
-    ],
+  head: () => publicPageHead({
+    path: "/coaching/apply",
+    label: "Coaching Application",
+    shareTitle: "Apply for JF Effect Coaching",
+    description: "Tell Jared about your training, goals and schedule to apply for 1:1 online coaching.",
   }),
 });
 

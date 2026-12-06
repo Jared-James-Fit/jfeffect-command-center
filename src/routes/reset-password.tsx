@@ -14,10 +14,14 @@ import {
   consumeRecoveryToken,
   validateRecoveryToken,
 } from "@/lib/account-recovery.functions";
-import { shareMeta } from "@/lib/share-meta";
+import { publicPageHead } from "@/lib/share-meta";
 
 export const Route = createFileRoute("/reset-password")({
-  head: () => ({ meta: [{ title: "Reset password — JF Effect" }, ...shareMeta({ title: "Reset your JF Effect password", description: "Choose a new password." })] }),
+  head: () => publicPageHead({
+    label: "Reset Password",
+    shareTitle: "Reset your JF Effect password",
+    description: "Choose a new password for your JF Effect account.",
+  }),
   component: ResetPage,
 });
 
