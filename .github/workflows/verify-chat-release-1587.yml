@@ -1,0 +1,35 @@
+name: Verify chat release candidate
+on:
+  push:
+    branches:
+      - validation/chat-photos-1587
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f9e31f98c8387b0f7c5d4e74f5313c356262aa47
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+      - name: Install locked dependencies
+        run: |
+          sed -i -E 's#https://europe-west[0-9]-npm\.pkg\.dev/lovable-core-prod/[a-z0-9-]+/#https://registry.npmjs.org/#g' bun.lock
+          bun install --frozen-lockfile --ignore-scripts
+          git restore bun.lock
+      - name: Run chat and capture regression tests
+        run: npm test -- src/test/{create-staff-group,chats-never-deleted,direct-message-requests,member-group-chats,messenger-speed,messenger-delivery,member-support-in-messages,media-capture,film-camera,live-camera-start,native-camera-permissions,crew-camera-framing,crew-camera-tools,staff-direct-client-actions,messenger-inbox-controls}.test.ts
+      - name: TypeScript validation
+        if: ${{ !cancelled() }}
+        run: node --max-old-space-size=12288 ./node_modules/typescript/bin/tsc --noEmit
+      - name: Production build
+        if: ${{ !cancelled() }}
+        run: npm run build
