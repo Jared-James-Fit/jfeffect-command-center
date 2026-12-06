@@ -262,13 +262,16 @@ export const getCurrentMember = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     const { supabase, userId } = context;
-    const { data: member } = await supabase.from("app_members").select("*").eq("user_id", userId).maybeSingle();
+    const { data: member, error: memberError } = await supabase.from("app_members").select("*").eq("user_id", userId).maybeSingle();
+    if (memberError) throw new Error(memberError.message);
     if (!member) return { member: null, access: [] };
-    const { data: access } = await supabase
+    const { data: access, error: accessError } = await supabase
       .from("member_access")
       .select("*")
       .eq("member_id", member.id)
       .eq("active", true);
+    // A failed read must retry. Returning empty grants redirects an active member to billing.
+    if (accessError) throw new Error(accessError.message);
     // the iPhone app: a self-serve member's access is the free account's (option B, native-purchases.ts)
     const { accessForShell } = await import("@/lib/native-purchases");
     const { digitalPaidAllowedFor } = await import("@/lib/native-purchases.server");

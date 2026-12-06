@@ -32,6 +32,7 @@ import {
   sendLinkedWorkMessage, setLinkedWorkReaction, signLinkedWorkMedia, signLinkedWorkUpload,
 } from "@/lib/linked-inbox.functions";
 import { uploadLiftFileToStorage } from "@/lib/lift-video-storage-upload";
+import { replyToRetainedCoachChat } from "@/lib/retained-coach-chat.functions";
 import { OWNER_STAFF } from "@/lib/message-inboxes";
 import { notifyNewMessage } from "@/lib/push/events.functions";
 import type { SharedAttachment } from "@/components/chat-shared";
@@ -738,6 +739,7 @@ export function MessageThread({
   peerAvatarPath,
   focusMessageId = null,
   linkedWork = false,
+  retainedMemberChat = false,
 }: {
   clientId: string;
   role: SenderRole;
@@ -750,6 +752,7 @@ export function MessageThread({
   conversationState?: ConversationState | null;
   hideControls?: boolean;
   linkedWork?: boolean;
+  retainedMemberChat?: boolean;
   /** When true, render as full-height chat (no card border) and let the
    *  parent control overall height. Composer sits flush at the bottom. */
   fullBleed?: boolean;
@@ -766,6 +769,7 @@ export function MessageThread({
   const reactLinked = useServerFn(setLinkedWorkReaction);
   const listLinkedReactions = useServerFn(listLinkedWorkReactions);
   const sendLinked = useServerFn(sendLinkedWorkMessage);
+  const sendMemberReply = useServerFn(replyToRetainedCoachChat);
   const changeLinked = useServerFn(changeLinkedWorkMessage);
   const signLinked = useServerFn(signLinkedWorkMedia);
   const notify = useServerFn(notifyNewMessage);
@@ -782,16 +786,17 @@ export function MessageThread({
     }) as Promise<MessageAttachment>;
   };
   const send = async (input: Parameters<typeof sendMessage>[0]) => {
-    if (!linkedWork) return sendMessage(input);
-    const saved = await sendLinked({ data: {
+    if (!linkedWork && !retainedMemberChat) return sendMessage(input);
+    const content = {
       id: input.id, clientId, body: input.body,
       attachments: input.attachments ?? [],
       replyTo: input.replyToMessageId,
       attachmentIndex: input.replyPreview?.attachment_index,
-      internal: input.isInternalNote,
       messageType: input.messageType,
-      priority: input.priority,
-    } });
+    };
+    const saved = linkedWork
+      ? await sendLinked({ data: { ...content, internal: input.isInternalNote, priority: input.priority } })
+      : await sendMemberReply({ data: content });
     void notify({ data: { messageId: saved.id } }).catch(() => {});
     return saved;
   };

@@ -17,6 +17,7 @@ vi.mock("@/lib/push/app-events.server", () => ({ staffUserIdsForClient: vi.fn(as
 vi.mock("@/lib/transactional-email.server", () => ({ sendTemplateEmail: vi.fn(async (_db: any, o: any) => (emails.push(o), { sent: true })) }));
 vi.mock("@/lib/billing-notify.server", () => ({ sendBillingAdminEmail: vi.fn(async (_db: any, o: any) => void adminEmails.push(o)) }));
 
+const memberDefaults = await import("@/lib/free-member-defaults.server");
 const S = await import("@/lib/plans/plans.server");
 const P = await import("@/lib/plans/scheduled-plan.server");
 
@@ -98,6 +99,7 @@ beforeEach(() => {
   adminEmails.length = 0;
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -348,6 +350,7 @@ describe("Coaching → a smaller package (when the paid month ends)", () => {
 
 describe("Coaching → Free (at the end of the paid month, keeping everything)", () => {
   it("schedules, keeps coaching until the end, then moves them to the free app", async () => {
+    const provision = vi.spyOn(memberDefaults, "applyConvertedMemberDefaults");
     const sub = stripe.subscribe("cus_dev", "price_comp", 25);
     const db = seed({ clients: [coached()], sales: [sale(sub.id)], enrollments: [enrolled()], members: [{ id: "m-dev", user_id: "u-dev", email: "devin@example.com", account_type: "program_only", status: "Active", subscription_status: null }] });
     db.rows("pt_sessions").push({ id: "pt-1", client_id: "c-dev", status: "Scheduled", starts_at: new Date(NOW + 9 * DAY).toISOString() });
@@ -370,6 +373,7 @@ describe("Coaching → Free (at the end of the paid month, keeping everything)",
     expect(row.status).toBe("applied");
     expect(client(db)).toMatchObject({ service_tier: "self_serve", status: "Member", assigned_coach_id: null, coaching_package: null });
     expect(db.rows("app_members")[0]).toMatchObject({ account_type: "jf_member", status: "Active", subscription_status: "Free" });
+    expect(provision).toHaveBeenCalledWith(db, "m-dev");
     expect(active(db)).toBeUndefined();
     // nothing deleted: the enrollment ended, the sale and the booked session are still there
     expect(db.rows("coaching_package_enrollments")).toHaveLength(1);
@@ -676,6 +680,45 @@ describe("Grandfathered prices change only with consent (Nov 24 2026)", () => {
   });
 });
 
+describe("the coach ends coaching directly", () => {
+  it("records the change before conversion and finishes it once if Free access initially fails", async () => {
+    const db = seed({ clients: [coached()] });
+    const provision = vi.spyOn(memberDefaults, "applyConvertedMemberDefaults").mockRejectedValueOnce(new Error("try again"));
+    await expect(S.endCoaching(db, await S.loadPlanState(db, "c-dev"), "owner-user")).rejects.toThrow("try again");
+    const row = db.rows("plan_changes")[0];
+    expect(row).toMatchObject({ status: "processing", kind: "end", previous_coach_id: "coach-jared" });
+    expect(client(db).service_tier).toBe("self_serve");
+    expect(pushes).toHaveLength(0);
+    await S.runPlanChangesTick(db);
+    await S.runPlanChangesTick(db);
+    expect(provision).toHaveBeenCalledTimes(2);
+    expect(provision).toHaveBeenLastCalledWith(db, db.rows("app_members")[0].id);
+    expect(change(db, row.id).status).toBe("applied");
+    expect(db.rows("client_access_events").map((event) => event.kind)).toEqual(["moved_to_free"]);
+    expect(pushes.filter((push) => push.uid === "u-dev")).toHaveLength(1);
+  });
+
+  it("keeps the enrollment if the account was put on hold while the admin screen was open", async () => {
+    const db = seed({ clients: [coached()], enrollments: [enrolled()] });
+    const state = await S.loadPlanState(db, "c-dev");
+    client(db).archived = true;
+    await expect(S.endCoaching(db, state, "owner-user")).rejects.toThrow(/paused or deactivated/);
+    expect(active(db)?.id).toBe("e-dev");
+    expect(db.rows("plan_changes")[0].status).toBe("cancelled");
+    expect(pushes).toHaveLength(0);
+  });
+
+  it("moves a client without a login without trying to grant access to a placeholder", async () => {
+    const db = seed({ clients: [coached({ user_id: null })] });
+    const provision = vi.spyOn(memberDefaults, "applyConvertedMemberDefaults");
+    await S.endCoaching(db, await S.loadPlanState(db, "c-dev"), "owner-user");
+    expect(client(db).service_tier).toBe("self_serve");
+    expect(db.rows("app_members")).toHaveLength(0);
+    expect(provision).not.toHaveBeenCalled();
+    expect(db.rows("plan_changes")[0].status).toBe("applied");
+  });
+});
+
 describe("paid access ends → the automatic move to Free (entitlements.server.ts)", () => {
   const cancelledSale = (subId: string) => sale(subId, { payment_status: "Cancelled", service_status: "Cancelled", stripe_subscription_status: "canceled", last_payment_update_at: new Date(NOW).toISOString() });
   const settings = { id: "set-1", key: "access_auto_free", value: JSON.stringify({ enabled: true, grace_days: 3, since: "2026-11-01" }) };
@@ -699,6 +742,44 @@ describe("paid access ends → the automatic move to Free (entitlements.server.t
     expect(db.rows("app_members")[0]).toMatchObject({ subscription_status: "Free" });
     expect(db.rows("client_access_events").map((e) => e.kind)).toEqual(["auto_free_scheduled", "auto_free_applied"]);
     expect(pushes.some((p) => p.uid === "u-dev" && /free app/.test(p.title))).toBe(true);
+  });
+
+  it("retries the grants after the tier changed, without canceling the automatic move or repeating its notice", async () => {
+    const sub = stripe.subscribe("cus_dev", "price_comp", 3);
+    const db = seed({ clients: [coached()], sales: [cancelledSale(sub.id)], enrollments: [enrolled()] });
+    db.rows("app_settings").push(settings);
+    await S.onPlanSubscriptionDeleted(db, { ...sub, status: "canceled" });
+    const auto = db.rows("plan_changes").find((row) => row.source === "system")!;
+    vi.setSystemTime(NOW + 4 * DAY);
+    const provision = vi.spyOn(memberDefaults, "applyConvertedMemberDefaults").mockRejectedValueOnce(new Error("transient failure"));
+    expect((await S.runPlanChangesTick(db)).errors).toBe(1);
+    expect(client(db).service_tier).toBe("self_serve");
+    expect(change(db, auto.id).status).toBe("processing");
+    expect(pushes.filter((push) => push.uid === "u-dev")).toHaveLength(0);
+    await S.runPlanChangesTick(db);
+    await S.runPlanChangesTick(db);
+    expect(change(db, auto.id).status).toBe("applied");
+    expect(provision).toHaveBeenCalledTimes(2);
+    expect(db.rows("client_access_events").map((event) => event.kind)).toEqual(["auto_free_scheduled", "auto_free_applied"]);
+    expect(pushes.filter((push) => push.uid === "u-dev")).toHaveLength(1);
+  });
+
+  it("rechecks coaching coverage when a tier write failed before the automatic move", async () => {
+    const sub = stripe.subscribe("cus_dev", "price_comp", 3);
+    const db = seed({ clients: [coached()], sales: [cancelledSale(sub.id)], enrollments: [enrolled()] });
+    db.rows("app_settings").push(settings);
+    await S.onPlanSubscriptionDeleted(db, { ...sub, status: "canceled" });
+    const auto = db.rows("plan_changes").find((row) => row.source === "system")!;
+    vi.setSystemTime(NOW + 4 * DAY);
+    vi.spyOn(db, "rpc").mockRejectedValueOnce(new Error("tier write unavailable"));
+    expect((await S.runPlanChangesTick(db)).errors).toBe(1);
+    expect(change(db, auto.id).status).toBe("processing");
+    expect(client(db).service_tier).toBe("coaching");
+    db.rows("purchase_records").push(sale("sub_new", { id: "sale-renew" }));
+    await S.runPlanChangesTick(db);
+    expect(change(db, auto.id).status).toBe("cancelled");
+    expect(client(db).service_tier).toBe("coaching");
+    expect(db.rows("client_access_events").map((event) => event.kind)).toEqual(["auto_free_scheduled", "auto_free_kept"]);
   });
 
   it("a renewal before its day keeps coaching: it's read again then", async () => {

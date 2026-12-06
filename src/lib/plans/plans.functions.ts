@@ -483,46 +483,8 @@ export const adminEndCoaching = createServerFn({ method: "POST" })
     const { supabase, userId } = context as any;
     if (!(await isAdmin(supabase, userId))) throw new Error("Only the admin changes a client's plan.");
     const db = await admin();
-    const { loadPlanState, notifyPlanChange } = await import("@/lib/plans/plans.server");
-    const state = await loadPlanState(db, data.clientId);
-    if (state.current.managed === "stripe") throw new Error("They still have a live subscription. Change their plan instead.");
-    if (state.client.service_tier !== "coaching") throw new Error("They aren't a coaching client.");
-    // an automatic move to Free waiting on its day steps aside: this is the same move, now
-    if (state.open?.source === "system" && state.open?.kind === "end" && state.open?.status === "scheduled") {
-      await db.from("plan_changes").update({ status: "cancelled", note: "Replaced: the admin moved them to Free now" }).eq("id", state.open.id).eq("status", "scheduled");
-      state.open = null;
-    }
-    if (state.open) throw new Error("A plan change is still going through.");
-    const { data: res, error } = await db.rpc("plan_apply_tier", { _client_id: data.clientId, _family: "free", _coach_id: null });
-    if (error) throw new Error(error.message);
-    if (res?.skipped) throw new Error("This account is paused or deactivated.");
-    if (state.enrollment) {
-      await db.from("coaching_package_enrollments").update({ status: "ended", note: "Coaching ended by the coach" }).eq("id", state.enrollment.id).eq("status", "active");
-    }
-    const free = state.catalog.find((o) => o.family === "free");
-    const { data: row } = await db
-      .from("plan_changes")
-      .insert({
-        client_id: data.clientId,
-        kind: "end",
-        status: "applied",
-        source: "admin",
-        from_package_id: state.current.option?.id ?? null,
-        to_package_id: free?.id ?? null,
-        from_family: state.current.family,
-        to_family: "free",
-        from_label: state.current.name,
-        to_label: free?.name ?? "Free app",
-        previous_coach_id: state.client.assigned_coach_id,
-        requested_by: userId,
-        effective_at: new Date().toISOString(),
-        note: "Coaching ended by the coach",
-      })
-      .select("*")
-      .single();
-    if (row) await notifyPlanChange(db, row, "applied");
-    const { logAccessEvent } = await import("@/lib/entitlements/entitlements.server");
-    await logAccessEvent(db, data.clientId, "moved_to_free", { change_id: row?.id ?? null }, userId);
+    const { loadPlanState, endCoaching } = await import("@/lib/plans/plans.server");
+    await endCoaching(db, await loadPlanState(db, data.clientId), userId);
     return { ok: true };
   });
 

@@ -91,11 +91,14 @@ async function readReview(db: any, clientId: string): Promise<PlanChangeReview> 
       .gt("amount_outstanding_cents", 0),
     db.from("pt_sessions").select("id", { count: "exact", head: true }).eq("client_id", clientId).eq("status", "Scheduled").gt("starts_at", nowIso),
     c.user_id
-      ? db.from("app_members").select("id, subscription_status, manual_access_disabled").eq("user_id", c.user_id).eq("account_type", "jf_member").maybeSingle()
+      ? db.from("app_members").select("id, status, subscription_status, stripe_subscription_id, manual_access_disabled").eq("user_id", c.user_id).maybeSingle()
       : Promise.resolve({ data: null }),
     db.from("coaches").select("id, full_name, archived, status").eq("archived", false),
     db.from("account_deletions").select("id").eq("client_id", clientId).eq("status", "pending").limit(1),
   ]);
+  for (const result of [subs, owed, sessions, member, coaches, deletion]) {
+    if (result.error) throw new Error(result.error.message);
+  }
   const live = ((subs.data ?? []) as any[]).filter(
     (s) => ["active", "trialing", "past_due", "unpaid"].includes(String(s.stripe_subscription_status ?? "")) && !s.cancel_at_period_end,
   );
@@ -115,14 +118,77 @@ async function readReview(db: any, clientId: string): Promise<PlanChangeReview> 
     upcomingSessions: sessions.count ?? 0,
     memberRecord: !!member.data,
     memberAccessOff: !!member.data?.manual_access_disabled,
+    memberInactive: ["Archived", "Deactivated"].includes(member.data?.status),
     assignedCoachId: c.assigned_coach_id ?? null,
     coaches: ((coaches.data ?? []) as any[])
       .filter((x) => String(x.status ?? "Active") === "Active")
       .map((x) => ({ id: x.id as string, name: (x.full_name as string) || "Coach" })),
     problems: [],
   };
+  if (memberHasBilling(member.data)) {
+    review.liveCharges.push({ name: "JF Membership", nextCharge: null });
+  }
   review.problems = planChangeProblems(review);
   return review;
+}
+
+function endedSubscription(status?: string | null): boolean {
+  return ["cancelled", "canceled", "expired"].includes(String(status ?? "").trim().toLowerCase());
+}
+
+function memberHasBilling(member: any) {
+  return !!member?.stripe_subscription_id && !endedSubscription(member.subscription_status);
+}
+
+async function prepareFreeMembership(db: any, client: any) {
+  // An existing nutrition or program-only profile belongs to the same login and carries its history.
+  const fields = "id, account_type, status, subscription_status, stripe_subscription_id, updated_at";
+  const readMember = async () => {
+    const { data, error } = await db.from("app_members").select(fields).eq("user_id", client.user_id).maybeSingle();
+    if (error) throw new Error(error.message);
+    return data;
+  };
+  let existing = await readMember();
+  if (!existing) {
+    const { data: created, error } = await db.from("app_members").insert({
+      user_id: client.user_id,
+      email: client.email,
+      full_name: client.full_name,
+      phone: client.phone ?? null,
+      account_type: "jf_member",
+      status: "Active",
+      subscription_status: "Free",
+      sms_opt_out: !!client.sms_opt_out,
+    }).select(fields).single();
+    if (error && error.code !== "23505") throw new Error(error.message);
+    // Another request may have just created their row. An email collision with a different
+    // login must still fail; only this client's own linked member can be reused.
+    existing = created ?? await readMember();
+    if (!existing) throw new Error(error?.message ?? "Could not prepare the member account.");
+  }
+  if (memberHasBilling(existing)) throw new Error("Manage their existing JF Membership subscription in Billing first.");
+  if (["Archived", "Deactivated"].includes(existing.status)) throw new Error("Reactivate their member profile first.");
+  const sub = existing.subscription_status?.trim().toLowerCase();
+  const setFree = !sub || endedSubscription(sub) || (sub === "free" && endedSubscription(existing.status));
+  if (existing.account_type !== "jf_member" || setFree) {
+    // Keep complimentary access, individual grants, administrative holds, and profile details.
+    const patch = {
+      account_type: "jf_member",
+      ...(setFree && { subscription_status: "Free", stripe_subscription_id: null }),
+      ...(setFree && endedSubscription(existing.status) && { status: "Active" }),
+    };
+    const { data: updated, error } = await db.from("app_members").update(patch).eq("id", existing.id)
+      .eq("updated_at", existing.updated_at).select("id").maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!updated) {
+      const current = await readMember();
+      if (current?.id !== existing.id || current.account_type !== "jf_member" || current.subscription_status !== (patch.subscription_status ?? existing.subscription_status) || memberHasBilling(current) || ["Archived", "Deactivated"].includes(current.status)) {
+        throw new Error("The membership changed. Review the plan again.");
+      }
+    }
+  }
+  const { applyConvertedMemberDefaults } = await import("@/lib/free-member-defaults.server");
+  await applyConvertedMemberDefaults(db, existing.id);
 }
 
 /**
@@ -145,10 +211,11 @@ export const changePlanFn = createServerFn({ method: "POST" })
     await assertAdmin(context);
     const db = await admin();
     const review = await readReview(db, data.clientId);
-    if (review.tier === data.to) return { ok: true as const, already: true };
+    if (review.tier === data.to && data.to === "coaching") return { ok: true as const, already: true };
     const problems = planChangeProblems(review, data.to);
     if (problems.length) throw new Error(problems[0]);
-    const { data: c } = await db.from("clients").select("id, user_id, full_name, email, phone, sms_opt_out, assigned_coach_id").eq("id", data.clientId).maybeSingle();
+    const { data: c, error: clientError } = await db.from("clients").select("id, user_id, full_name, email, phone, sms_opt_out, assigned_coach_id").eq("id", data.clientId).single();
+    if (clientError) throw new Error(clientError.message);
 
     if (data.to === "coaching") {
       const coachId = data.coachId ?? review.assignedCoachId;
@@ -161,26 +228,14 @@ export const changePlanFn = createServerFn({ method: "POST" })
         .eq("id", data.clientId);
       if (error) throw new Error(error.message);
     } else {
-      // a free member's own record: kept if they had one (their access as it was), made if not
-      const { data: existing } = await db.from("app_members").select("id").eq("user_id", c.user_id).eq("account_type", "jf_member").maybeSingle();
-      if (!existing) {
-        const { error: insErr } = await db.from("app_members").insert({
-          user_id: c.user_id,
-          email: c.email,
-          full_name: c.full_name,
-          phone: c.phone ?? null,
-          account_type: "jf_member",
-          status: "Active",
-          subscription_status: "Free",
-          sms_opt_out: !!c.sms_opt_out,
-        });
-        if (insErr) throw new Error(insErr.message);
-      }
-      const { error } = await db
+      await prepareFreeMembership(db, c);
+      if (review.tier === data.to) return { ok: true as const, already: true };
+      const { data: moved, error } = await db
         .from("clients")
         .update({ service_tier: "self_serve", status: "Member", assigned_coach_id: null })
-        .eq("id", data.clientId);
+        .eq("id", data.clientId).eq("user_id", c.user_id).eq("service_tier", "coaching").select("id").maybeSingle();
       if (error) throw new Error(error.message);
+      if (!moved) return { ok: true as const, already: true };
     }
     await db.from("account_lifecycle_events").insert({
       client_id: data.clientId,
