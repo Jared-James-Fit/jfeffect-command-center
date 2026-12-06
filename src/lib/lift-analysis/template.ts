@@ -22,8 +22,9 @@ export type Template = {
   n: number;
   /** Half the template's span (px): offsets lie within ±half. */
   half: number;
-  /** The radius it was cut at (px). */
-  r: number;
+  /** Horizontal and vertical semi-axes of the plate face in the picture (px). */
+  a: number;
+  b: number;
 };
 
 /** Bilinear grey value at (x, y); null outside the frame. */
@@ -47,20 +48,28 @@ function sample(img: Gray, x: number, y: number): number | null {
 export const RIM_REACH = 1.0;
 
 /**
- * Cut the plate's template: every pixel within RIM_REACH radii of the
- * centre (sampled at the sub-pixel centre). Null when too little of the
- * disc is inside the frame.
+ * Cut the visible plate face at its measured semi-axes. A circular mask on an
+ * oblique plate includes stationary background on both sides and crops its rim.
+ * Null when too little of the disc is inside the frame.
  */
-export function makeTemplate(img: Gray, cx: number, cy: number, r: number): Template | null {
-  const R = Math.max(2, r * RIM_REACH);
-  const half = Math.ceil(R);
+export function makeTemplate(
+  img: Gray,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry = rx,
+): Template | null {
+  const a = Math.max(2, rx * RIM_REACH);
+  const b = Math.max(2, ry * RIM_REACH);
+  const hx = Math.ceil(a);
+  const hy = Math.ceil(b);
   const dx: number[] = [];
   const dy: number[] = [];
   const val: number[] = [];
   let total = 0;
-  for (let j = -half; j <= half; j++) {
-    for (let i = -half; i <= half; i++) {
-      if (i * i + j * j > R * R) continue;
+  for (let j = -hy; j <= hy; j++) {
+    for (let i = -hx; i <= hx; i++) {
+      if ((i / a) ** 2 + (j / b) ** 2 > 1) continue;
       total++;
       const v = sample(img, cx + i, cy + j);
       if (v == null) continue;
@@ -75,8 +84,9 @@ export function makeTemplate(img: Gray, cx: number, cy: number, r: number): Temp
     dy: Int16Array.from(dy),
     val: Float32Array.from(val),
     n: dx.length,
-    half,
-    r,
+    half: Math.max(hx, hy),
+    a,
+    b,
   };
 }
 
@@ -139,7 +149,9 @@ export function nccAt(img: Gray, t: Template, px: number, py: number): number {
  */
 export function spunTemplate(t: Template): Template {
   const bins = new Map<number, { s: number; n: number }>();
-  const key = (k: number) => Math.round(2 * Math.hypot(t.dx[k], t.dy[k]));
+  // Points on a physical ring project to an ellipse when filmed from an angle.
+  const r = Math.sqrt(t.a * t.b);
+  const key = (k: number) => Math.round(2 * r * Math.hypot(t.dx[k] / t.a, t.dy[k] / t.b));
   for (let k = 0; k < t.n; k++) {
     const b = bins.get(key(k)) ?? { s: 0, n: 0 };
     b.s += t.val[k];
@@ -152,6 +164,38 @@ export function spunTemplate(t: Template): Template {
     val[k] = b.s / b.n;
   }
   return { ...t, val };
+}
+
+/**
+ * A sparse picture of the lettering as the plate turns on its sleeve. The rim
+ * and the hub are already checked separately. A shaft across the middle stays
+ * horizontal as the plate turns, so omit it in both orientations.
+ */
+export function rotatedFace(t: Template, radians: number): Template | null {
+  const c = Math.cos(radians);
+  const s = Math.sin(radians);
+  const dx: number[] = [],
+    dy: number[] = [],
+    val: number[] = [];
+  const step = Math.max(1, Math.floor(t.n / 700));
+  for (let i = 0; i < t.n; i += step) {
+    const u = t.dx[i] / t.a;
+    const v = t.dy[i] / t.b;
+    const radius = Math.hypot(u, v);
+    const nextV = s * u + c * v;
+    if (radius < 0.25 || radius > 0.91 || Math.abs(v) < 0.14 || Math.abs(nextV) < 0.14) continue;
+    dx.push(Math.round(t.a * (c * u - s * v)));
+    dy.push(Math.round(t.b * nextV));
+    val.push(t.val[i]);
+  }
+  if (val.length < 24) return null;
+  return {
+    ...t,
+    dx: Int16Array.from(dx),
+    dy: Int16Array.from(dy),
+    val: Float32Array.from(val),
+    n: val.length,
+  };
 }
 
 export type Match = { x: number; y: number; score: number };

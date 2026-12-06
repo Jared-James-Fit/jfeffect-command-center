@@ -28,7 +28,7 @@ import {
   nearestJoint,
   repAt,
   repSpan,
-  valueAt,
+  trackedSpeed,
   sampleAt,
   trackedPosition,
   type PoseScene,
@@ -175,6 +175,7 @@ export function BarPathPlayer({
   const [duration, setDuration] = useState(0);
   const [ready, setReady] = useState(false);
   const timeRef = useRef(0);
+  const speedLabel = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<Drag | null>(null);
   /** The marker while a finger moves it (drawn without waiting for the parent). */
   const liveRef = useRef<Marker | null>(null);
@@ -253,6 +254,13 @@ export function BarPathPlayer({
     const r = rect();
     if (!r) return;
     const now = timeRef.current;
+    if (speedLabel.current && analysis) {
+      const speed = trackedSpeed(analysis, now);
+      const label = speed != null && Math.abs(speed) >= 0.03
+        ? `${speed > 0 ? "↑" : "↓"} ${Math.abs(speed).toFixed(2)} m/s`
+        : "";
+      if (speedLabel.current.textContent !== label) speedLabel.current.textContent = label;
+    }
     const P = (fx: number, fy: number): [number, number] => [r.ox + fx * r.dw, r.oy + fy * r.dh];
 
     if (marker) {
@@ -290,7 +298,7 @@ export function BarPathPlayer({
     };
     tick();
     const sync = () => {
-      timeRef.current = v.currentTime;
+      if (typeof rvfc !== "function" || v.paused) timeRef.current = v.currentTime;
       setTime(v.currentTime);
       if (Number.isFinite(v.duration)) setDuration(v.duration);
       draw();
@@ -535,7 +543,7 @@ export function BarPathPlayer({
     dragRef.current = null;
     const live = liveRef.current;
     liveRef.current = null;
-    if (d.kind === "tap") {
+    if (d.kind === "tap" || (marker?.corrections && !d.moved && d.kind === "move")) {
       if (!d.moved && marker?.onTap) {
         const p = toFrame(e.clientX, e.clientY);
         if (p && p.fx >= 0 && p.fx <= 1 && p.fy >= 0 && p.fy <= 1)
@@ -547,15 +555,6 @@ export function BarPathPlayer({
     if (live && d.moved) marker?.onChange({ ...live, t: videoRef.current?.currentTime ?? live.t });
     draw();
   };
-
-  const liveV =
-    analysis &&
-    analysis.units === "mm" &&
-    !marker &&
-    !drawMode &&
-    (technique ? technique.layers.bar : true)
-      ? valueAt(analysis.series.t, analysis.series.v, time)
-      : null;
 
   return (
     <div className={cn("flex flex-col", className)}>
@@ -608,13 +607,12 @@ export function BarPathPlayer({
           }}
         />
         <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 h-full w-full" />
-        {showPhases && liveV != null && Math.abs(liveV) >= 0.03 && (
+        {showPhases && analysis?.units === "mm" && !marker && !drawMode && (!technique || technique.layers.bar) && (
           <div
-            className="pointer-events-none absolute left-2 top-2 rounded-full bg-black/60 px-2.5 py-1 text-[13px] font-semibold tabular-nums text-white"
+            ref={speedLabel}
+            className="pointer-events-none absolute left-2 top-2 rounded-full bg-black/60 px-2.5 py-1 text-[13px] font-semibold tabular-nums text-white empty:hidden"
             data-live-speed
-          >
-            {liveV > 0 ? "↑" : "↓"} {Math.abs(liveV).toFixed(2)} m/s
-          </div>
+          />
         )}
         <div className="pointer-events-none absolute bottom-2 right-2 rounded bg-black/55 px-1.5 py-0.5 text-[11px] tabular-nums text-white/90">
           {clock(time)}

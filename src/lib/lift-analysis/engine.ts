@@ -56,6 +56,8 @@ export type Seed =
   /** Keys kept from an earlier read (with any corrections added). */
   | { kind: "keys"; keys: TrackKey[] };
 
+type Correction = { t: number; x: number; y: number; a?: number; b?: number };
+
 export type EngineFailure = "no_plate" | "ambiguous" | "no_plate_at_tap" | "needs_confirm";
 
 export type EngineResult =
@@ -88,7 +90,7 @@ export function resolveKeys(
   frames: Frame[],
   samples: Frame[],
   seed: Seed,
-  corrections: { t: number; x: number; y: number }[] = [],
+  corrections: Correction[] = [],
 ): { keys: TrackKey[]; proposal: Proposal | null; why?: EngineFailure } {
   let proposal: Proposal | null = null;
   let keys: TrackKey[] = [];
@@ -118,7 +120,7 @@ export function resolveKeys(
   const main = keys[0];
   for (const c of corrections) {
     const f = frameAt(frames, c.t);
-    keys.push(keyFromMarker(f, { x: c.x, y: c.y, a: main.a, b: main.b }, "correction").key);
+    keys.push(keyFromMarker(f, { x: c.x, y: c.y, a: c.a ?? main.a, b: c.b ?? main.b }, "correction").key);
   }
   // one key per frame (a later correction replaces an earlier key on the same frame)
   const byT = new Map<number, TrackKey>();
@@ -133,6 +135,7 @@ export type FollowContext = {
   views?: FollowSeed["more"];
   /** mm per px from the plate's known size, for the speed limits. */
   mmPerPx?: number;
+  mmPerPxX?: number;
   /** Read lost stretches again from both ends (default on; off only to measure what it adds). */
   recover?: boolean;
 };
@@ -152,7 +155,7 @@ export function followKeys(frames: Frame[], keys: TrackKey[], ctx: FollowContext
   const setup = {
     backbone: ctx.backbone,
     decoys: ctx.decoys,
-    follow: { strict: true, mmPerPx: ctx.mmPerPx },
+    follow: { strict: true, mmPerPx: ctx.mmPerPx, mmPerPxX: ctx.mmPerPxX },
     views: views.length > 1 ? views : undefined,
   };
   const fwd = new KeyedPass(1, keys, setup);
@@ -182,7 +185,7 @@ export function runEngine(
   frames: Frame[],
   opts: {
     seed?: Seed;
-    corrections?: { t: number; x: number; y: number }[];
+    corrections?: Correction[];
     plate?: PlateSize & { confirmed?: boolean };
     dirHint?: "lower_first" | "lift_first";
     lift?: GuideLift;
@@ -201,13 +204,12 @@ export function runEngine(
       ? { backbone: proposal.backbone, decoys: proposal.decoys }
       : supportFor(main, samples);
   const views = viewsFor(support.backbone, samples, main);
-  const mmPerPx = opts.plate?.confirmed
-    ? opts.plate.mm / (2 * Math.sqrt(main.a * main.b))
-    : undefined;
+  const plateMm = opts.plate?.confirmed ? opts.plate.mm : undefined;
   const { points, conflicts, R, recovered } = followKeys(frames, keys, {
     ...support,
     views,
-    mmPerPx,
+    mmPerPx: plateMm ? plateMm / (2 * main.b) : undefined,
+    mmPerPxX: plateMm ? plateMm / (2 * main.a) : undefined,
     recover: opts.recover,
   });
   const shake: number[] = [];
@@ -230,11 +232,16 @@ export function runEngine(
     conflicts,
     recovered,
   });
-  if (rimNeverMeasured(analysis, keys[0].source === "auto" ? "auto" : "tap"))
+  if (rimNeverMeasured(analysis, analysis.plate.source))
     return { ok: false, why: "no_plate", proposal };
   if (
     seed.kind === "auto" &&
-    !autoReadCheck(analysis, opts.lift ?? "other", proposal?.confidence ?? "high").ok
+    !autoReadCheck(
+      analysis,
+      opts.lift ?? "other",
+      proposal?.confidence ?? "high",
+      proposal?.edgeShare,
+    ).ok
   )
     return { ok: false, why: "needs_confirm", proposal };
   return { ok: true, analysis, proposal };

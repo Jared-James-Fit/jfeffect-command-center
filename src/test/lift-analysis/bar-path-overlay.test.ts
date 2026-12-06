@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { trackedPosition } from "@/components/lift-analysis/overlay-draw";
+import { trackedPosition, trackedSpeed } from "@/components/lift-analysis/overlay-draw";
 import type { LiftAnalysis } from "@/lib/lift-analysis/analyze";
 import { barPathSegments } from "@/components/lift-analysis/bar-path-overlay";
 
@@ -36,6 +36,15 @@ describe("the bar path on a chat video", () => {
     expect(trackedPosition(a, 0.0999)).toEqual([0.5, 0.32]);
     expect(trackedPosition(a, 0.25)).toBeNull();
     expect(trackedPosition(a, 0.7)).toBeNull();
+  });
+  it("shows only the speed measured for the visible frame, including at a tracking gap", () => {
+    const a = { ...read([1, 1, 0, 1]), fps: 10 } as LiftAnalysis;
+    a.series.v = [0.1, null, null, 0.8];
+    expect(trackedSpeed(a, 0.07)).toBe(0.1);
+    expect(trackedSpeed(a, 0.16)).toBeNull();
+    expect(trackedSpeed(a, 0.28)).toBeNull();
+    expect(trackedSpeed(a, 0.3)).toBe(0.8);
+    expect(trackedSpeed(a, 1)).toBeNull();
   });
   it("draws nothing when nothing was followed", () => {
     expect(barPathSegments(read([0, 0, 0, 0, 0]))).toHaveLength(0);

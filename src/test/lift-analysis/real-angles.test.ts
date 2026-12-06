@@ -99,6 +99,17 @@ describe("reading on its own", () => {
     const refused = { ...a, velocity: { ...a.velocity, accepted: false } } as LiftAnalysis;
     expect(autoReadCheck(refused, "squat", "medium").ok).toBe(false);
   });
+  it("two full unscaled reps need a visible rim for an uncertain automatic find", () => {
+    const a = read(track());
+    const pixels: LiftAnalysis = {
+      ...a,
+      units: "px",
+      calibration: { ...a.calibration, ok: false },
+      velocity: { ...a.velocity, accepted: false },
+    };
+    expect(autoReadCheck(pixels, "squat", "medium", 0.6).ok).toBe(true);
+    expect(autoReadCheck(pixels, "squat", "medium", null).ok).toBe(false);
+  });
   it("a 'plate' whose reps no lift has (a head scaled as if it were 450 mm) waits for a look", () => {
     const a = read(track());
     const huge = {

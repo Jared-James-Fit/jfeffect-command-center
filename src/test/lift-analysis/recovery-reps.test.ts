@@ -7,7 +7,7 @@
  * (synthetic.ts) and pure checks.
  */
 import { describe, expect, it } from "vitest";
-import { runEngine } from "@/lib/lift-analysis/engine";
+import { resolveKeys, runEngine } from "@/lib/lift-analysis/engine";
 import { keyFromMarker, shapeAtMarker } from "@/lib/lift-analysis/detect";
 import type { FollowPoint } from "@/lib/lift-analysis/follow";
 import { applyRecovered, gapsToRecover, RECOVER_MAX_GAP_S } from "@/lib/lift-analysis/recover";
@@ -74,7 +74,8 @@ describe("the read after the set", () => {
       const a = res.analysis;
       expect(canEditReps(a)).toBe(true);
       // the same read again, untouched: the same reps and speeds
-      const same = readWithout(a, [])!;
+      const same = readWithout({ ...a, engine: "bar-path/9" }, [])!;
+      expect(same.engine).toBe("bar-path/9");
       expect(same.reps.length).toBe(a.reps.length);
       same.reps.forEach((r, i) => expect(r.mcv.v).toBeCloseTo(a.reps[i].mcv.v!, 4));
       // the first rise taken out (as if it were a setup pull)
@@ -143,6 +144,16 @@ describe("a turned plate (an ellipse) from the athlete's round ring", () => {
     expect(res.analysis.quality.tracked).toBeGreaterThan(0.95);
     expect(res.analysis.reps.length).toBe(4);
   });
+});
+
+it("uses the ring size corrected on a frame and keeps the original size for position-only corrections", () => {
+  const frames = [0, 1, 2].map((t) => ({ t, w: 100, h: 120, px: new Uint8Array(12000) }));
+  const original = { t: 0, x: 50, y: 60, a: 15, b: 20, source: "confirmed" as const };
+  const result = resolveKeys(frames, [], { kind: "keys", keys: [original] }, [
+    { t: 1, x: 52, y: 54, a: 13, b: 23 }, { t: 2, x: 52, y: 50 },
+  ]);
+  expect(result.keys[1]).toMatchObject({ t: 1, a: 13, b: 23, source: "correction" });
+  expect(result.keys[2]).toMatchObject({ t: 2, a: 15, b: 20, source: "correction" });
 });
 
 describe("reading lost stretches again", () => {

@@ -19,7 +19,7 @@ export function readWithout(a: LiftAnalysis, exclude: number[], verifiedMm?: num
   if (!points.length) return null;
   const re = a.track.reread;
   const mm = verifiedMm ?? (a.plate.confirmed ? a.plate.mm : null);
-  return analyzeTrack(points, {
+  const result = analyzeTrack(points, {
     plate: mm ? { mm, rel: 0.005, confirmed: true } : undefined,
     source: a.plate.source,
     seed: { x: a.plate.x, y: a.plate.y, r: a.plate.r, t: a.plate.t },
@@ -36,6 +36,8 @@ export function readWithout(a: LiftAnalysis, exclude: number[], verifiedMm?: num
     exclude,
     movement: a.movement,
   });
+  // Editing a rep or its scale reuses the stored path from the original tracker.
+  return { ...result, engine: a.engine };
 }
 
 /** Take a rep out (by its concentric's start), or put back one taken out. */
