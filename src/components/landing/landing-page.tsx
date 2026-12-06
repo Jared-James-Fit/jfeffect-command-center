@@ -461,7 +461,10 @@ function FreeBand() {
  * proof strip because who you're trusting is the first thing to settle.
  */
 function MeetJared() {
-  const photo = hostedImageProps(jaredAsset.url, { sizes: "(min-width: 1024px) 380px, (min-width: 640px) 340px, calc(100vw - 40px)", fallback: 640 });
+  const photo = hostedImageProps(jaredAsset.url, {
+    sizes: "(min-width: 1024px) 372px, (min-width: 380px) 340px, calc(100vw - 40px)",
+    fallback: 640,
+  });
   return (
     <Reveal>
       <section className="scroll-mt-20" data-landing-meet>
@@ -475,7 +478,7 @@ function MeetJared() {
               width={800}
               height={1000}
               draggable={false}
-              className="aspect-[5/4] w-full select-none rounded-[28px] bg-muted object-cover object-top ring-1 ring-border/70 sm:aspect-[4/5]"
+              className="aspect-square w-full select-none rounded-[28px] bg-muted object-cover object-[50%_38%] ring-1 ring-border/70 sm:aspect-[4/5]"
             />
           </div>
           <div>
