@@ -122,7 +122,7 @@ export function DashboardScheduleCard() {
   const [editing, setEditing] = useState<any>(null);
   const navigate = useNavigate();
   const { prefs, setPrefs } = useCalendarPrefs();
-  const savedView: HomeView = prefs.homeView ?? "day";
+  const savedView: HomeView = prefs.homeView ?? "list";
   // A day tapped in Week or Month opens on its own for this visit; the tabs are what's remembered.
   const [dayFocus, setDayFocus] = useState(false);
   const view: HomeView = dayFocus ? "day" : savedView;
