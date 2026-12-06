@@ -42,7 +42,7 @@ import { useServerFn } from "@tanstack/react-start";
  *   3. One-time phone calendar setup (Google, Apple, Outlook, any app).
  */
 /** A client's calendar is sparse (a few sessions a week at most), so it opens on List, what's coming, until they pick. */
-const CLIENT_VIEWS: ViewMode[] = ["day", "week", "month", "upcoming"];
+const CLIENT_VIEWS: ViewMode[] = ["upcoming", "day", "week", "month"];
 const CLIENT_DEFAULT_VIEW: ViewMode = "upcoming";
 
 export const Route = createFileRoute("/_authenticated/portal/calendar")({
