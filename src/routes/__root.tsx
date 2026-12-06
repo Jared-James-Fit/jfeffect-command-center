@@ -49,7 +49,7 @@ import { OnlineOfflineBanner } from "@/components/pwa/online-offline-banner";
 // offline writes (bodyweight, water, …) so pending items can drain at boot.
 import "@/lib/offline/data-handlers";
 import "@/lib/offline/workout-completion-sync";
-import { SITE_NAME, shareImageMeta, shareMeta } from "@/lib/share-meta";
+import { DEFAULT_SHARE_DESCRIPTION, SITE_NAME, shareImageMeta, shareMeta } from "@/lib/share-meta";
 // The HTML5 drag-and-drop polyfill for touch screens is loaded only by the one
 // screen that drags natively (the program template editor, useDragDropTouch),
 // never here: its document-wide touch listeners made every touch in the app
@@ -258,7 +258,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "jf-release-revision", content: typeof __APP_RELEASE_REVISION__ === "undefined" ? "unknown" : __APP_RELEASE_REVISION__ },
       { name: "jf-release-source", content: typeof __JF_RELEASE_SOURCE__ === "undefined" ? undefined : __JF_RELEASE_SOURCE__ ?? undefined },
       { title: "JF Effect" },
-      { name: "description", content: "JF Effect is the training app built by Team Canada powerlifter Jared McIntyre: free to use, with 1:1 online coaching for strength, muscle, fat loss and powerlifting." },
+      { name: "description", content: DEFAULT_SHARE_DESCRIPTION },
       { name: "author", content: "Jared James Fit | JF Effect" },
       // the page's own colour (THEME_COLOR); THEME_COLOR_SCRIPT sets the dark one before the first frame
       { name: "theme-color", content: THEME_COLOR.dark },
@@ -278,10 +278,11 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     ],
     links: [
       { rel: "manifest", href: "/manifest.json" },
-      { rel: "apple-touch-icon", sizes: "180x180", href: "/apple-touch-icon.png" },
-      { rel: "icon", type: "image/png", sizes: "192x192", href: "/icon-192.png" },
-      { rel: "icon", type: "image/png", sizes: "32x32", href: "/favicon-32.png" },
-      { rel: "shortcut icon", href: "/favicon.ico" },
+      // Safari keeps tab and Home Screen icons separately. Both use the same red mark.
+      { rel: "apple-touch-icon", sizes: "180x180", href: "/favicon-jf-red.png" },
+      { rel: "icon", type: "image/x-icon", sizes: "16x16 32x32 48x48", href: "/favicon-jf-red.ico" },
+      { rel: "icon", type: "image/png", sizes: "180x180", href: "/favicon-jf-red.png" },
+      { rel: "mask-icon", color: "#a31a19", href: "/safari-pinned-tab.svg" },
       {
         rel: "stylesheet",
         href: appCss,

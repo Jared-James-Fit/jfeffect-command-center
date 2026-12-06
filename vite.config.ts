@@ -141,6 +141,8 @@ export default defineConfig({
             "manifest.json",
             "favicon.ico",
             "favicon-32.png",
+            "favicon-jf-red.*",
+            "safari-pinned-tab.svg",
             "apple-touch-icon.png",
             "icon-192.png",
             "icon-512.png",

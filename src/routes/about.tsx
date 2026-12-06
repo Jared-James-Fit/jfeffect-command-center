@@ -12,7 +12,7 @@ import phillipAsset from "@/assets/athletes/phillip.png.asset.json";
 import dwayneAsset from "@/assets/athletes/dwayne.png.asset.json";
 import frederickAsset from "@/assets/athletes/frederick.png.asset.json";
 import elisaAsset from "@/assets/athletes/elisa.png.asset.json";
-import { shareMeta } from "@/lib/share-meta";
+import { publicPageHead } from "@/lib/share-meta";
 import { hostedImageProps } from "@/lib/hosted-image";
 
 const jaredHeroImage = jaredAsset.url;
@@ -21,7 +21,6 @@ const dwayneAthleteImage = dwayneAsset.url;
 const frederickAthleteImage = frederickAsset.url;
 const elisaAthleteImage = elisaAsset.url;
 
-const TITLE = "About Jared McIntyre | Team Canada Powerlifter & JF Effect Founder";
 const DESCRIPTION =
   "Jared McIntyre, founder of JF Effect: Team Canada powerlifter, 2× international champion, Top 50 all-time 66 kg lifter and online coach to 100+ people.";
 const URL = "https://jfeffect.com/about";
@@ -403,13 +402,13 @@ function CredentialAccordion({
 export const Route = createFileRoute("/about")({
   component: AboutJaredPage,
   head: () => ({
-    meta: [
-      { title: TITLE },
-      { name: "description", content: DESCRIPTION },
-      ...shareMeta({ title: "About Jared McIntyre", description: DESCRIPTION, path: "/about" }),
-      { property: "og:type", content: "profile" },
-    ],
-    links: [{ rel: "canonical", href: URL }],
+    ...publicPageHead({
+      path: "/about",
+      label: "About Jared McIntyre",
+      shareTitle: "About Jared McIntyre",
+      description: DESCRIPTION,
+      extraMeta: [{ property: "og:type", content: "profile" }],
+    }),
     scripts: [
       {
         type: "application/ld+json",

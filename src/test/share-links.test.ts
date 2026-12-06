@@ -2,7 +2,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  DEFAULT_SHARE_DESCRIPTION, SHARE_IMAGE, SHARE_TITLE_MAX, SITE_NAME, legalShareTitle, shareImageMeta, shareMeta,
+  DEFAULT_SHARE_DESCRIPTION, SHARE_IMAGE, SHARE_TITLE_MAX, SITE_NAME, legalShareTitle, publicPageHead, shareImageMeta, shareMeta,
 } from "@/lib/share-meta";
 
 const walk = (dir: string): string[] =>
@@ -26,6 +26,22 @@ describe("sent links show a short, clean card", () => {
     expect(content(shareMeta({ title: SITE_NAME }), "og:url")).toBeUndefined();
   });
 
+  it("a public tab leads with its purpose and shares the same description and clean address", () => {
+    const path = "/auth";
+    const description = "Open your account.";
+    const shareTitle = "Sign in to JF Effect";
+    const head = publicPageHead({ label: "Sign In", shareTitle, description, path });
+    expect(head.meta).toContainEqual({ title: "Sign In | JF Effect" });
+    expect(head.meta).toContainEqual({ name: "description", content: description });
+    expect(head.meta).toEqual(expect.arrayContaining(shareMeta({ title: shareTitle, description, path })));
+    expect(head.links).toEqual([{ rel: "canonical", href: "https://jfeffect.com/auth" }]);
+
+    for (const { p, s } of routes.filter(({ s }) => s.includes("publicPageHead({"))) {
+      const pathname = s.match(/publicPageHead\(\{\s*path: "([^"]+)"/)?.[1];
+      expect(pathname, p).toMatch(/^\/[a-z/-]*$/);
+    }
+  });
+
   it("the logo, as it is, at 1024px with its size so every app shows it on the first share", () => {
     const img = shareImageMeta();
     expect(content(img, "og:image")).toBe("https://jfeffect.com/icon-1024.png");
@@ -40,6 +56,8 @@ describe("sent links show a short, clean card", () => {
     expect(root).toContain("...shareMeta({ title: SITE_NAME }),");
     expect(root).toContain("...shareImageMeta(),");
     expect(root).toContain('{ title: "JF Effect" },');
+    const manifest = JSON.parse(readFileSync("public/manifest.json", "utf8"));
+    expect(manifest.description).toBe(DEFAULT_SHARE_DESCRIPTION);
     expect(root).not.toContain('property: "og:url"');
     expect(root).not.toContain("Personal Trainer Selkirk MB & Online Fitness Coaching");
   });
@@ -53,7 +71,7 @@ describe("sent links show a short, clean card", () => {
   });
 
   it("every card's title is short and plain: no place names, keywords or separators", () => {
-    const titles = routes.flatMap(({ p, s }) => [...s.matchAll(/shareMeta\(\{\s*title:\s*"([^"]+)"/g)].map((m) => ({ p, t: m[1] })));
+    const titles = routes.flatMap(({ p, s }) => [...s.matchAll(/(?:shareMeta\(\{\s*title|shareTitle):\s*"([^"]+)"/g)].map((m) => ({ p, t: m[1] })));
     // 19 since the native agreements' guest sign page (/sign/$token) became a redirect
     expect(titles.length).toBeGreaterThanOrEqual(19);
     for (const { p, t } of titles) {

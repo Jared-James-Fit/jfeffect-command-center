@@ -297,7 +297,7 @@ describe("the rest of the way in says it the same way", () => {
 
   it("the page's title and description name both", () => {
     const route = read("src/routes/index.tsx");
-    expect(route).toContain("Free Training App + Online Coaching with Jared McIntyre");
-    expect(route).toContain("1:1 online coaching with Jared is a paid service, by application.");
+    expect(route).toContain('label: "Free Training App"');
+    expect(route).toContain("Apply for paid 1:1 online coaching with Team Canada powerlifter Jared McIntyre.");
   });
 });

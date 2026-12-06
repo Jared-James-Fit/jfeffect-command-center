@@ -3,6 +3,7 @@ import { SlowLoadHint } from "@/components/slow-load-hint";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
+import { publicPageHead } from "@/lib/share-meta";
 import { completeJfSignup } from "@/lib/jf-billing.functions";
 import { supabase } from "@/integrations/supabase/client";
 import { Card } from "@/components/ui/card";
@@ -12,12 +13,12 @@ import { CheckCircle2, Loader2, AlertCircle } from "lucide-react";
 export const Route = createFileRoute("/m/welcome")({
   component: Welcome,
   validateSearch: (s) => z.object({ session_id: z.string().optional() }).parse(s),
-  head: () => ({
-    meta: [
-      { title: "Welcome — JF Membership" },
-      { name: "description", content: "Finalizing your JF Membership account." },
-      { name: "robots", content: "noindex" },
-    ],
+  head: () => publicPageHead({
+    path: "/m/welcome",
+    label: "Membership Setup",
+    shareTitle: "Finish your JF Effect membership setup",
+    description: "Complete your JF Effect membership setup after checkout.",
+    extraMeta: [{ name: "robots", content: "noindex" }],
   }),
 });
 

@@ -34,7 +34,7 @@ import shotChat from "@/assets/coaching/app-coach-chat.webp";
 import shotNutrition from "@/assets/coaching/app-nutrition.webp";
 import shotMeet from "@/assets/coaching/app-competition-athlete.webp";
 import { trackSite } from "@/lib/site-funnel";
-import { shareMeta } from "@/lib/share-meta";
+import { publicPageHead } from "@/lib/share-meta";
 import { hostedImageProps } from "@/lib/hosted-image";
 import { CoachingPackagesGrid, PackageCard } from "@/components/sales/coaching-packages";
 import { comparisonPackages, packageComparisonLink, publicComparisonRows, priceText } from "@/lib/coaching-packages/packages";
@@ -80,7 +80,7 @@ function offersLd(packages: readonly PublicPackage[]) {
 }
 
 const DESCRIPTION =
-  "1:1 online coaching for strength, fat loss, muscle and powerlifting with Jared McIntyre, Team Canada powerlifter. Your program, nutrition and a weekly check-in, run through the JF Effect app wherever you train. By application.";
+  "Get a training program, nutrition targets and weekly check-ins with Team Canada powerlifter Jared McIntyre. Apply for 1:1 online coaching.";
 
 export const Route = createFileRoute("/coaching/")({
   component: CoachingPage,
@@ -91,20 +91,12 @@ export const Route = createFileRoute("/coaching/")({
   loader: async () => ({ packages: await packagesForPage() }),
   staleTime: 5 * 60_000,
   head: ({ loaderData }) => ({
-    meta: [
-      {
-        title:
-          "Online Coaching with Jared McIntyre | Strength, Muscle, Fat Loss, Powerlifting | JF Effect",
-      },
-      { name: "description", content: DESCRIPTION },
-      ...shareMeta({
-        title: "JF Effect Coaching",
-        description:
-          "1:1 online coaching with Jared McIntyre: your program, nutrition and a weekly check-in, all in the JF Effect app.",
-        path: "/coaching",
-      }),
-    ],
-    links: [{ rel: "canonical", href: "https://jfeffect.com/coaching" }],
+    ...publicPageHead({
+      path: "/coaching",
+      label: "Online Coaching",
+      shareTitle: "JF Effect Coaching",
+      description: DESCRIPTION,
+    }),
     scripts: [
       {
         type: "application/ld+json",

@@ -14,7 +14,7 @@ import { acceptCoachInvite } from "@/lib/coaches.functions";
 import { requestNewSetupLink } from "@/lib/clients.functions";
 import { FileSignature } from "lucide-react";
 import { getAgreementSigningContext } from "@/lib/coaching-agreement.functions";
-import { shareMeta } from "@/lib/share-meta";
+import { publicPageHead } from "@/lib/share-meta";
 import { ActivateAccountInvitation } from "@/components/account/activate-account-invitation";
 import { SetupInviteStep } from "@/components/setup-invite-step";
 import { cleanInviteParam } from "@/lib/setup-invite";
@@ -28,7 +28,13 @@ const AgreementSignFlow = lazyWithRetry(() =>
 );
 
 export const Route = createFileRoute("/setup")({
-  head: () => ({ meta: [{ title: "Set up your account — JF Effect" }, { name: "robots", content: "noindex" }, { name: "referrer", content: "no-referrer" }, ...shareMeta({ title: "Set up your JF Effect account", description: "Finish setting up your account to get started." })] }),
+  head: () => publicPageHead({
+    path: "/setup",
+    label: "Set Up Account",
+    shareTitle: "Set up your JF Effect account",
+    description: "Use your invitation to finish setting up your JF Effect account.",
+    extraMeta: [{ name: "robots", content: "noindex" }, { name: "referrer", content: "no-referrer" }],
+  }),
   component: SetupPage,
 });
 

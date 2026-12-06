@@ -11,11 +11,16 @@ import { PasswordInput } from "@/components/ui/password-input";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { getStaffInvitePreview, redeemStaffInvite } from "@/lib/staff-invites.functions";
-import { shareMeta } from "@/lib/share-meta";
+import { publicPageHead } from "@/lib/share-meta";
 
 export const Route = createFileRoute("/staff-setup")({
   validateSearch: (s: Record<string, unknown>) => ({ token: String(s.token ?? "") }),
-  head: () => ({ meta: [{ title: "Set up your team account — JF Effect" }, ...shareMeta({ title: "Join the JF Effect team", description: "Set up your team account." })] }),
+  head: () => publicPageHead({
+    path: "/staff-setup",
+    label: "Set Up Team Account",
+    shareTitle: "Join the JF Effect team",
+    description: "Accept your invitation and set up your JF Effect team account.",
+  }),
   component: StaffSetupPage,
 });
 
