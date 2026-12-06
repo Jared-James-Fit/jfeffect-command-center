@@ -2,14 +2,11 @@
  * "Fastest way to log": a short demo of the logger's quickest moves, played on
  * a small copy of an exercise card (never the real one, so nothing is saved):
  *   1. reps and RPE are already filled in from the program;
- *   2. typing set 1's weight logs the whole exercise (the sets below fill in
- *      with it and log too; change any set that went differently);
- *   3. or Suggest picks the weight, and one tap on set 1's number logs the
- *      exercise at it (the same fill-down as a typed weight);
- *   4. a swipe left takes a set out: Delete one they added (or a warm-up),
- *      Skip one of the program's (it stays in their plan), with Undo;
- *   5. (a coaching client's) the camera sends a set or warm-up to the coach;
- *      working-set clips are prepared for the workout's Crew film unless Coach only.
+ *   2. typing a weight logs that set, filling down when autofill is on;
+ *   3. the exercise's ⋯ opens Tools and the Autofill upcoming sets switch;
+ *   4. a suggested weight can also be logged by tapping a set's number;
+ *   5. swipe left to delete an added set or skip a prescribed set, with Undo;
+ *   6. coaching clients can film a set or warm-up for their coach.
  * It opens by itself once per account, the first time someone logs their own
  * workout after it shipped (`workout_view_prefs.logging_tips_at`, see
  * use-workout-view.ts), and any time from the logger's "Log faster" button or
@@ -17,10 +14,10 @@
  * motion holds each step on its last beat.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Camera, Check, Play, X, Zap } from "lucide-react";
+import { Camera, Check, MoreHorizontal, Play, X, Zap } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-type StepKey = "prefilled" | "type" | "suggest" | "remove" | "video";
+type StepKey = "prefilled" | "type" | "settings" | "suggest" | "remove" | "video";
 type Step = { key: StepKey; title: string; body: string };
 
 const STEPS: Step[] = [
@@ -32,7 +29,12 @@ const STEPS: Step[] = [
   {
     key: "type",
     title: "Type set 1's weight. Done.",
-    body: "Every set below fills in at that weight and logs too. A set went differently? Tap its box and change it.",
+    body: "Autofill logs the untouched sets below at the same weight. If a set goes differently, tap its box to edit it.",
+  },
+  {
+    key: "settings",
+    title: "Find your tools and settings",
+    body: "Tap ⋯ beside the exercise name. Under Tools, turn off Autofill upcoming sets to log one set at a time.",
   },
   {
     key: "suggest",
@@ -52,14 +54,21 @@ const STEPS: Step[] = [
 ];
 
 /** The steps someone sees: the video step only where set videos are on (a coaching client's). */
-export function quickLogSteps(videoOn: boolean): Step[] {
-  return videoOn ? STEPS : STEPS.filter((s) => s.key !== "video");
+export function quickLogSteps(videoOn: boolean, autoFillUpcomingSets = true): Step[] {
+  const steps = videoOn ? STEPS : STEPS.filter((s) => s.key !== "video");
+  if (autoFillUpcomingSets) return steps;
+  return steps.map((step) => {
+    if (step.key === "type") return { ...step, title: "Enter the weight for each set", body: "Tap Done or leave the weight box to log that set. The next set stays open." };
+    if (step.key === "suggest") return { ...step, body: "Turn on Suggest to get a weight from your history. Tap a set’s number to log that set at the suggested weight." };
+    return step;
+  });
 }
 
 /** Each step's loop, beat by beat (ms). The last beat is the "after" a reduced-motion phone holds. */
 export const QUICK_LOG_BEATS: Record<StepKey, readonly number[]> = {
   prefilled: [2400],
   type: [1000, 750, 1900],
+  settings: [800, 1000, 2600],
   suggest: [900, 600, 900, 600, 1700],
   remove: [1000, 700, 1900],
   video: [1000, 600, 1700],
@@ -81,14 +90,16 @@ function useReducedMotion(): boolean {
 export function QuickLogTips({
   onClose,
   videoOn = false,
+  autoFillUpcomingSets = true,
   unit = "lb",
 }: {
   onClose: () => void;
   /** Set videos are on for this athlete (a coaching client): show the camera step. */
   videoOn?: boolean;
+  autoFillUpcomingSets?: boolean;
   unit?: "kg" | "lb";
 }) {
-  const steps = useMemo(() => quickLogSteps(videoOn), [videoOn]);
+  const steps = useMemo(() => quickLogSteps(videoOn, autoFillUpcomingSets), [videoOn, autoFillUpcomingSets]);
   const [i, setI] = useState(0);
   const step = steps[i];
   const last = i === steps.length - 1;
@@ -161,7 +172,7 @@ export function QuickLogTips({
           </button>
         </div>
 
-        <MockCard step={step.key} beat={beat} unit={unit} videoOn={videoOn} />
+        <MockCard step={step.key} beat={beat} unit={unit} videoOn={videoOn} autoFillUpcomingSets={autoFillUpcomingSets} />
 
         <div className="mt-3 min-h-[76px]" aria-live="polite">
           <div className="text-base font-semibold leading-snug" data-testid="quick-log-tips-title">{step.title}</div>
@@ -222,7 +233,9 @@ const FOCUSED = "border-primary bg-background ring-2 ring-primary/30";
  * A small exercise card in the logger's own look: the Last time · Suggested
  * strip, the set table's header and two sets (the second swipes left to Skip).
  */
-function MockCard({ step, beat, unit, videoOn }: { step: StepKey; beat: number; unit: "kg" | "lb"; videoOn: boolean }) {
+function MockCard({ step, beat, unit, videoOn, autoFillUpcomingSets }: {
+  step: StepKey; beat: number; unit: "kg" | "lb"; videoOn: boolean; autoFillUpcomingSets: boolean;
+}) {
   const kg = unit === "kg";
   const n = (lb: number, kgv: number) => String(kg ? kgv : lb);
   const suggested = n(185, 85);
@@ -234,14 +247,13 @@ function MockCard({ step, beat, unit, videoOn }: { step: StepKey; beat: number; 
   const suggestOn = step !== "suggest" || beat >= 2;
   // the swipe: set 2 follows the finger, then sits open on Skip
   const swipe = step === "remove" ? (beat === 0 ? 0 : beat === 1 ? -36 : -64) : 0;
-  // set 1 (and, for a typed weight, set 2 with it)
+  // The settings demo always illustrates turning autofill off, without changing the preference.
   const typing = step === "type" && beat === 1;
-  const typedAll = step === "type" && after;
-  const tapped = step === "suggest" && after;
   const setState = (k: number): { weight: string; done: boolean; focused: boolean } => {
-    if (typedAll) return { weight: typed, done: true, focused: false };
+    if (step === "settings" && after && k === 1) return { weight: typed, done: true, focused: false };
+    if (step === "type" && after && (autoFillUpcomingSets || k === 1)) return { weight: typed, done: true, focused: false };
     if (k === 1 && typing) return { weight: typed.slice(0, -1), done: false, focused: true };
-    if (tapped) return { weight: suggested, done: true, focused: false };
+    if (step === "suggest" && after && (autoFillUpcomingSets || k === 1)) return { weight: suggested, done: true, focused: false };
     return { weight: "", done: false, focused: false };
   };
   const filmed = step === "video" && after;
@@ -251,10 +263,24 @@ function MockCard({ step, beat, unit, videoOn }: { step: StepKey; beat: number; 
   return (
     <div className="mt-3 overflow-hidden rounded-xl border border-border bg-background" aria-hidden data-testid="quick-log-mock">
       <div className="px-3 pt-2.5">
-        <div className="text-[15px] font-semibold">Competition Squat</div>
+        <div className="flex items-center justify-between text-[15px] font-semibold">
+          Competition Squat
+          {step === "settings" && <span className="relative rounded-full bg-muted px-1.5"><MoreHorizontal className="h-5 w-5" /><Finger on={beat === 0} /></span>}
+        </div>
         <div className="text-lg font-semibold tabular-nums">3 × 5 @ RPE 8</div>
       </div>
-      <div className="mx-3 mt-1.5 flex items-stretch rounded-lg bg-muted/50 text-[12px]">
+      {step === "settings" ? (
+        <div className={cn("mx-3 mt-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs", beat === 0 && "invisible")} data-testid="mock-options">
+          <div className="font-semibold">Tools</div>
+          <div className="mt-1 flex justify-between gap-1 text-[11px] text-muted-foreground">
+            {["Calc", "e1RM", "Timer", "Stopwatch", "Tally"].map((tool) => <span key={tool}>{tool}</span>)}
+          </div>
+          <div className="mt-1.5 flex items-center justify-between border-t border-border pt-1.5 font-medium">
+            Autofill upcoming sets
+            <span className="relative text-muted-foreground">{after ? "Off" : "On"}<Finger on={beat === 1} /></span>
+          </div>
+        </div>
+      ) : <div className="mx-3 mt-1.5 flex items-stretch rounded-lg bg-muted/50 text-[12px]">
         <div className="flex-1 px-2.5 py-1.5">
           <div className="text-muted-foreground">Last time</div>
           <div className="font-medium tabular-nums">{n(180, 82.5)} {unit} × 5 @ 8</div>
@@ -276,7 +302,7 @@ function MockCard({ step, beat, unit, videoOn }: { step: StepKey; beat: number; 
             </span>
           )}
         </div>
-      </div>
+      </div>}
 
       <div className="mt-2 grid gap-1.5 px-2 text-[11px] text-muted-foreground" style={{ gridTemplateColumns: grid }}>
         <span className="text-center">Set</span>

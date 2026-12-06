@@ -16,6 +16,7 @@ import { searchKb } from "@/lib/support-cleo/rules";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { readSetAutofill } from "@/lib/workouts/set-autofill-preference";
 import { QuickLogTips } from "@/components/workout-day/quick-log-tips";
 import { MemberSetupWizard } from "@/components/member/member-setup-wizard";
 import { cn } from "@/lib/utils";
@@ -81,7 +82,7 @@ function TutorialSheet({ tutorial, tier, onClose }: { tutorial: Tutorial; tier: 
 export function TutorialGate() {
   const { pathname } = useLocation();
   const { user } = useAuth();
-  const { isImpersonating } = useClientImpersonation();
+  const { isImpersonating, client } = useClientImpersonation();
   const { tier, loading } = useServiceTier();
   const { seen } = useTutorialSeen();
   const qc = useQueryClient();
@@ -119,7 +120,7 @@ export function TutorialGate() {
   };
 
   if (!open || !tier) return null;
-  if (open.t.id === "logger") return <QuickLogTips onClose={() => void close(true)} videoOn={tier === "coaching"} />;
+  if (open.t.id === "logger") return <QuickLogTips onClose={() => void close(true)} videoOn={tier === "coaching"} autoFillUpcomingSets={readSetAutofill(client ? client.user_id ?? `client:${client.id}` : user?.id)} />;
   return <TutorialSheet tutorial={open.t} tier={tier} onClose={(f) => void close(f)} />;
 }
 

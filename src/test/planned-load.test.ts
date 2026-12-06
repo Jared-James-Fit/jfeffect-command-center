@@ -88,7 +88,7 @@ describe("the workout card (source)", () => {
   });
   it("its weight boxes stay empty until a tap on the planned weight fills them", () => {
     expect(wdv).not.toContain("autoFillSuggestedWeight");
-    expect(wdv).toContain("<PlannedLoadCell view={plannedView} onApply={clientId && openSetCount > 0 ? logOpenSetsAt : null} />");
+    expect(wdv).toContain("<PlannedLoadCell view={plannedView} onApply={clientId && openSetCount > 0 ? logOpenSetsAt : null} autoFillUpcomingSets={autoFillUpcomingSets} />");
   });
   it("the prescription keeps the coach's %, the strip says the weight, the % line steps aside", () => {
     expect(wdv).toContain("suggestedWeight: percentageBackoffWeight != null || plannedFromMax ? null : suggestedWeight,");
