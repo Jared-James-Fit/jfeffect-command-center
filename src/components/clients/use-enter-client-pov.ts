@@ -27,6 +27,12 @@ export function clientWorkoutHref(date: string = todayLocalISO()): string {
  * POV on mount, and a client-side navigation can render the portal before the
  * impersonation state has propagated.
  */
+export function scheduledWorkoutHref(dayId: string, instanceId: string | null, mode: "view" | "edit"): string {
+  const search = new URLSearchParams(mode === "view" ? { readonly: "1" } : { edit: "1" });
+  if (instanceId) search.set("instance", instanceId);
+  return `/portal/workouts/${encodeURIComponent(dayId)}?${search.toString()}`;
+}
+
 export function useEnterClientPov() {
   const { role, viewOnly } = useAuth();
   const impersonation = useClientImpersonation();
