@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Bell, BellOff, Check, Flag, Loader2, LogOut, MoreHorizontal, Pencil, Search, UserPlus, Users, X } from "lucide-react";
 import { toast } from "sonner";
@@ -163,30 +163,49 @@ export function CreateCrewSheet({ open, onOpenChange, onCreated }: { open: boole
   const [name, setName] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
   const none = useMemo(() => new Set<string>(), []);
+  const submitting = useRef(false);
+  const requestIds = useRef(new Map<string, string>());
   const reset = (o: boolean) => {
-    if (!o) { setName(""); setPicked([]); }
+    if (!o) {
+      setName("");
+      setPicked([]);
+      requestIds.current.clear();
+    }
     onOpenChange(o);
   };
   const submit = async () => {
+    if (submitting.current || !picked.length) return;
+    submitting.current = true;
     try {
-      const r = await create.mutateAsync({ name, userIds: picked });
+      const normalizedName = name.trim();
+      const signature = JSON.stringify([normalizedName, [...picked].sort()]);
+      const requestId = requestIds.current.get(signature) ?? crypto.randomUUID();
+      requestIds.current.set(signature, requestId);
+      const r = await create.mutateAsync({ name: normalizedName, userIds: picked, requestId });
       reset(false);
       onCreated(r.group_id);
-    } catch (e: any) {
-      toast.error(e?.message ?? "Couldn't start the chat. Try again.");
+      if (!r.repeated && r.invited.length < picked.length) {
+        toast.message(`Chat started. ${r.invited.length} of ${picked.length} people invited.`);
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Couldn’t start the chat. Try again.");
+    } finally {
+      submitting.current = false;
     }
   };
   return (
-    <TallSheet open={open} onOpenChange={reset} title="New group chat" sub="Everyone you pick gets an invite. They can see who's in it before they join.">
-      <div className="shrink-0 px-4 pb-3">
-        <Input value={name} onChange={(e) => setName(e.target.value.slice(0, 60))} placeholder="Name it (optional)" className="h-11 rounded-xl text-base sm:text-sm" />
-      </div>
-      <PeoplePicker exclude={none} room={CREW_CAP - 1} picked={picked} onChange={setPicked} />
-      <div className="shrink-0 border-t border-border px-4 pt-3">
-        <Button className="h-12 w-full rounded-xl text-[15px] font-bold" disabled={picked.length === 0 || create.isPending} onClick={submit}>
-          {create.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : picked.length === 0 ? "Pick people" : `Start chat · invite ${picked.length}`}
-        </Button>
-      </div>
+    <TallSheet open={open} onOpenChange={(next) => { if (!submitting.current) reset(next); }} title="New group chat" sub="Everyone you pick gets an invite. They can see who's in it before they join.">
+      <fieldset disabled={create.isPending} className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="shrink-0 px-4 pb-3">
+          <Input value={name} onChange={(e) => setName(e.target.value.slice(0, 60))} placeholder="Name it (optional)" className="h-11 rounded-xl text-base sm:text-sm" />
+        </div>
+        <PeoplePicker exclude={none} room={CREW_CAP - 1} picked={picked} onChange={setPicked} />
+        <div className="shrink-0 border-t border-border px-4 pt-3">
+          <Button className="h-12 w-full rounded-xl text-[15px] font-bold" disabled={picked.length === 0 || create.isPending} onClick={submit}>
+            {create.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : picked.length === 0 ? "Pick people" : `Start chat · invite ${picked.length}`}
+          </Button>
+        </div>
+      </fieldset>
     </TallSheet>
   );
 }

@@ -22,7 +22,7 @@ type Person = { user_id: string; full_name: string | null; email: string | null;
 export function CreateGroupDialog({ open, onOpenChange, onCreated }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onCreated: (groupId: string) => void;
+  onCreated: (groupId: string, group: ChatGroup) => void;
 }) {
   const qc = useQueryClient();
   const create = useServerFn(createGroupChat);
@@ -95,7 +95,7 @@ export function CreateGroupDialog({ open, onOpenChange, onCreated }: {
       ]);
       void qc.invalidateQueries({ queryKey: ["group-memberships"] });
       void qc.invalidateQueries({ queryKey: ["chat-groups"] });
-      onCreated(group_id);
+      onCreated(group_id, group);
       toast.success("Group created");
       onOpenChange(false);
     } catch (error) {

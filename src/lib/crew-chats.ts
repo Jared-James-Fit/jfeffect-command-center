@@ -10,12 +10,15 @@
  *     people, and that's silent too (the chat just disappears for them).
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { usePovCrewRead } from "@/lib/pov/pov-crew-read";
 import type { CommunityAuthor } from "@/lib/community";
 import { directThreadsKey, friendlyError } from "@/lib/direct-chats";
 import { groupPreview } from "@/lib/group-row";
+import { startCrewChat } from "@/lib/crew-start.functions";
+import { blockCrewInvitation } from "@/lib/crew-block.functions";
 
 const db = supabase as any;
 
@@ -48,19 +51,20 @@ export type CrewPerson = {
 };
 
 export const crewThreadsKey = ["crew-threads"] as const;
+const myCrewsKey = (userId?: string) => [...crewThreadsKey, userId ?? null] as const;
 const peopleKey = (id: string) => ["crew-people", id] as const;
 
 export async function listCrewThreads(): Promise<CrewThread[]> {
   const { data, error } = await db.rpc("chat_crew_threads");
   if (error) throw error;
-  return Array.isArray(data) ? (data as CrewThread[]) : [];
+  return Array.isArray(data) ? (data as CrewThread[]).filter((thread) => thread.name !== "") : [];
 }
 
 export function useCrewThreads(enabled = true) {
   const { user } = useAuth();
   const pov = usePovCrewRead();
   const q = useQuery({
-    queryKey: pov.key(crewThreadsKey),
+    queryKey: pov.key(myCrewsKey(user?.id)),
     enabled: enabled && !!user && !pov.isPov,
     queryFn: listCrewThreads,
     staleTime: 15_000,
@@ -131,15 +135,27 @@ function useInvalidateCrews() {
 }
 
 export function useCreateCrew() {
+  const { user } = useAuth();
+  const qc = useQueryClient();
+  const start = useServerFn(startCrewChat);
   const done = useInvalidateCrews();
   return useMutation({
-    mutationFn: async ({ name, userIds }: { name: string; userIds: string[] }) => {
-      const { data, error } = await db.rpc("crew_create", { _name: name.trim() || null, _invite: userIds });
-      if (error) throw new Error(friendlyError(error.message));
-      return data as { group_id: string; invited: string[] };
+    mutationFn: ({ name, userIds, requestId }: { name: string; userIds: string[]; requestId: string }) => {
+      return start({ data: { name: name.trim() || null, userIds, requestId } });
     },
-    onSuccess: (r) => {
-      pushInvites(r.group_id);
+    onSuccess: (r, { name }) => {
+      qc.setQueryData<CrewThread[]>(myCrewsKey(user?.id), (threads = []) => {
+        const existing = threads.find((t) => t.group_id === r.group_id);
+        // Older RPCs only return the committed group ID and invitations. The
+        // signed-in creator can open their new thread while the inbox refreshes.
+        const thread: CrewThread = r.thread ?? existing ?? {
+          group_id: r.group_id, name: name.trim() || "Group chat", status: "joined", is_owner: true,
+          invited_by: null, faces: [], joined: 1, invited: r.invited.length,
+          last: null, last_at: new Date().toISOString(), read_at: null,
+        };
+        return [thread, ...threads.filter((t) => t.group_id !== r.group_id)];
+      });
+      if (!r.repeated && r.invited.length > 0) pushInvites(r.group_id);
       done(r.group_id);
     },
   });
@@ -166,8 +182,10 @@ export type CrewAction = "join" | "decline" | "leave" | "report" | "block";
 export function useCrewRespond(groupId: string) {
   const done = useInvalidateCrews();
   const qc = useQueryClient();
+  const block = useServerFn(blockCrewInvitation);
   return useMutation({
     mutationFn: async ({ action, reason }: { action: CrewAction; reason?: string }) => {
+      if (action === "block") return block({ data: { groupId } });
       const { data, error } = await db.rpc("crew_respond", { _group_id: groupId, _action: action, _reason: reason ?? null });
       if (error) throw new Error(friendlyError(error.message));
       if (action === "report" && data?.report_id) {

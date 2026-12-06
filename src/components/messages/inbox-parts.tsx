@@ -229,7 +229,7 @@ const STATE_HINT: Record<PersonState, string> = {
  * found by name, never listed: you have to know who you're looking for.
  */
 export function NewMessageSheet({
-  open, onOpenChange, me, directs, crews, onOpenThread, onDraft, onNewGroup,
+  open, onOpenChange, me, directs, crews, onOpenThread, onDraft, onNewGroup, groupKind,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
@@ -239,6 +239,7 @@ export function NewMessageSheet({
   onOpenThread: (t: DirectThread) => void;
   onDraft: (to: CommunityAuthor) => void;
   onNewGroup: () => void;
+  groupKind: "crew" | "coaching" | null;
 }) {
   const { data: members = [], isLoading } = useCommunityMembers(open);
   const { data: blockedList = [] } = useBlockedPeople(open);
@@ -310,12 +311,12 @@ export function NewMessageSheet({
           />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {!term && (
+          {!term && groupKind && (
             <button type="button" onClick={() => { close(false); onNewGroup(); }} className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-muted/60">
               <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-primary/10 text-primary"><Users className="h-5 w-5" /></span>
               <span className="min-w-0 flex-1">
-                <span className="block text-[15px] font-semibold">New group</span>
-                <span className="block text-[12px] text-muted-foreground">Everyone you pick gets an invite</span>
+                <span className="block text-[15px] font-semibold">{groupKind === "coaching" ? "New coaching group" : "New group"}</span>
+                <span className="block text-[12px] text-muted-foreground">{groupKind === "coaching" ? "Add clients and members" : "Invite people to join"}</span>
               </span>
             </button>
           )}
