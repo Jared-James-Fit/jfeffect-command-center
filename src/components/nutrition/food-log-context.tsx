@@ -13,9 +13,12 @@ import { createContext, useCallback, useContext, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
+import { useClientImpersonation } from "@/lib/client-impersonation";
+import { useAuth } from "@/lib/auth";
+import { POV_VIEW_ONLY_MESSAGE } from "@/lib/pov/pov-rules";
 import { usePovArgs, usePovFn } from "@/lib/client-pov-args";
 import { deleteMeal, getNutritionDashboard, logMeal } from "@/lib/nutrition-dashboard.functions";
-import { localDayBounds, weekStartFor, type DayTarget, type PlanMeal } from "@/lib/food-log";
+import { localDayBounds, targetFromPlanDay, weekStartFor, type DayTarget, type PlanMeal } from "@/lib/food-log";
 
 export type FoodLogPlan = {
   /** The coach's targets for a date (its plan day), or null when the plan has none for it. */
@@ -38,13 +41,18 @@ export function useFoodLogPlan(): FoodLogPlan | null {
 
 export const FOOD_LOG_KEY = "nutrition-dashboard";
 
+export const foodLogDayKey = (date: string, userId?: string | null, viewAsClientId?: string | null, viewAsUserId?: string | null) =>
+  [FOOD_LOG_KEY, userId ?? null, viewAsClientId ?? null, viewAsUserId ?? null, date] as const;
+
 /** One day of the food log (and the week behind it), the person's own calendar day. */
 export function useFoodLogDay(date: string, enabled = true) {
   const getDashboard = usePovFn(useServerFn(getNutritionDashboard));
-  const povUserId = usePovArgs().viewAsUserId;
+  const { user } = useAuth();
+  const { client } = useClientImpersonation();
+  const pov = usePovArgs();
   return useQuery({
-    queryKey: [FOOD_LOG_KEY, date, povUserId ?? null],
-    enabled,
+    queryKey: foodLogDayKey(date, user?.id, pov.viewAsClientId, pov.viewAsUserId),
+    enabled: enabled && !!user && (!client || (!!client.pov?.id && !!pov.viewAsUserId)),
     queryFn: () => {
       const { start, end } = localDayBounds(date);
       return getDashboard({ data: { date, dayStart: start, dayEnd: end, weekStart: weekStartFor(date) } });
@@ -56,19 +64,13 @@ export function useFoodLogDay(date: string, enabled = true) {
 
 /** The day's target: the coach's plan day when there's a plan, else the member's own targets. */
 export function targetFromDashboard(row: any): DayTarget | null {
-  if (!row) return null;
-  const num = (v: unknown) => {
-    const x = typeof v === "number" ? v : parseFloat(String(v ?? ""));
-    return Number.isFinite(x) && x > 0 ? x : null;
-  };
-  const t: DayTarget = {
-    calories: num(row.calories),
-    protein: num(row.protein_g),
-    carbs: num(row.carbs_g),
-    fat: num(row.fat_g),
-    label: "Your targets",
-  };
-  return t.calories || t.protein ? t : null;
+  return targetFromPlanDay(row && {
+    calories: row.calories,
+    protein: row.protein_g,
+    carbs: row.carbs_g,
+    fats: row.fat_g,
+    day_label: "Your targets",
+  });
 }
 
 export type MealToLog = {
@@ -90,11 +92,17 @@ export type MealToLog = {
  * Cookbook's "Log this meal"). Resolves true when it saved.
  */
 export function useLogFood() {
+  const { client } = useClientImpersonation();
+  const viewOnly = !!client && (!client.user_id || client.pov?.mode !== "edit");
   const log = usePovFn(useServerFn(logMeal));
   const del = usePovFn(useServerFn(deleteMeal));
   const qc = useQueryClient();
   return useCallback(
     async (meal: MealToLog): Promise<boolean> => {
+      if (viewOnly) {
+        toast.info(POV_VIEW_ONLY_MESSAGE);
+        return false;
+      }
       const refresh = () => qc.invalidateQueries({ queryKey: [FOOD_LOG_KEY] });
       try {
         const row: any = await log({ data: meal });
@@ -116,6 +124,6 @@ export function useLogFood() {
         return false;
       }
     },
-    [log, del, qc],
+    [viewOnly, log, del, qc],
   );
 }

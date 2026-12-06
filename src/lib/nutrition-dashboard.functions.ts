@@ -1,44 +1,26 @@
+import { nutritionAccount } from "@/lib/nutrition-account.server";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { PovInput, resolvePovUserId, type PovArgs } from "@/lib/client-pov.server";
+import { PovInput, isPovRequest } from "@/lib/client-pov.server";
 import { plausibleDay, plausibleWeekStart } from "@/lib/food-log";
 
 const povShape = PovInput.shape;
 
-/**
- * Session identity, or — in coach "View as client" — the viewed client's
- * user id. POV reads/writes go through the service client because member
- * food-log tables are owner-only under RLS; resolvePovUserId has already
- * confirmed the caller is an admin or that client's coach.
- */
-async function nutritionCtx(context: any, pov: PovArgs) {
-  const { supabase, userId } = context;
-  if (!pov?.viewAsUserId || pov.viewAsUserId === userId) return { supabase, userId };
-  const uid = await resolvePovUserId(supabase, userId, pov);
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  return { supabase: supabaseAdmin as any, userId: uid };
+async function findMember(supabase: any, userId: string) {
+  const { data, error } = await supabase.from("app_members").select("id, user_id").eq("user_id", userId).maybeSingle();
+  if (error) throw error;
+  return data;
 }
 
-async function loadMember(supabase: any, userId: string) {
-  const { data } = await supabase
-    .from("app_members")
-    .select("id, user_id")
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (data?.id) return data;
+async function loadMember(supabase: any, userId: string, provision = true) {
+  const member = await findMember(supabase, userId);
+  if (member || !provision) return member;
 
-  // No app_members row yet (e.g. coaching-only client). Lazily provision one
-  // via the admin client so the same nutrition tracker works for everyone.
+  // Coaching-only logins may start without a tracker. A preview read never creates one.
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-
-  // Re-check with admin in case RLS hid an existing row.
-  const existing = await supabaseAdmin
-    .from("app_members")
-    .select("id, user_id")
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (existing.data?.id) return existing.data;
+  const existing = await findMember(supabaseAdmin, userId);
+  if (existing) return existing;
 
   const { data: authUser } = await supabaseAdmin.auth.admin.getUserById(userId);
   const email =
@@ -51,19 +33,21 @@ async function loadMember(supabase: any, userId: string) {
 
   // Reuse any pre-existing row that matches this email (case-insensitive),
   // since app_members has a unique lower(email) index.
-  const { data: byEmail } = await supabaseAdmin
+  const { data: byEmail, error: emailError } = await supabaseAdmin
     .from("app_members")
     .select("id, user_id")
-    .ilike("email", email)
+    .ilike("email", email.replace(/[\\%_]/g, (char) => `\\${char}`))
     .maybeSingle();
+  if (emailError) throw emailError;
   if (byEmail?.id) {
-    if (!byEmail.user_id) {
-      await supabaseAdmin
-        .from("app_members")
-        .update({ user_id: userId })
-        .eq("id", byEmail.id);
-    }
-    return { id: byEmail.id, user_id: userId };
+    if (byEmail.user_id) return byEmail.user_id === userId ? byEmail : null;
+    const { data: linked, error } = await supabaseAdmin.from("app_members")
+      .update({ user_id: userId }).eq("id", byEmail.id).is("user_id", null)
+      .select("id, user_id").maybeSingle();
+    if (error) throw error;
+    if (linked) return linked;
+    // A simultaneous request may have linked it to this login first.
+    return findMember(supabaseAdmin, userId);
   }
 
   const { data: created, error } = await supabaseAdmin
@@ -77,7 +61,8 @@ async function loadMember(supabase: any, userId: string) {
     })
     .select("id, user_id")
     .single();
-  if (error) return null;
+  if (error?.code === "23505") return findMember(supabaseAdmin, userId);
+  if (error) throw error;
   return created;
 }
 
@@ -116,8 +101,8 @@ export const getNutritionDashboard = createServerFn({ method: "POST" })
       .parse(d),
   )
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = await nutritionCtx(context, data);
-    const member = await loadMember(supabase, userId);
+    const { supabase, userId } = await nutritionAccount(context, data);
+    const member = await loadMember(supabase, userId, !isPovRequest(context.userId, data));
     if (!member?.id) {
       return {
         member: null,
@@ -216,7 +201,7 @@ export const logMeal = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) => MealInput.extend(povShape).parse(d))
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = await nutritionCtx(context, data);
+    const { supabase, userId } = await nutritionAccount(context, data);
     const member = await loadMember(supabase, userId);
     if (!member?.id) throw new Error("Member profile not found");
     const { data: inserted, error } = await supabase
@@ -264,7 +249,7 @@ export const updateMeal = createServerFn({ method: "POST" })
     }).extend(povShape).parse(d),
   )
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = await nutritionCtx(context, data);
+    const { supabase, userId } = await nutritionAccount(context, data);
     const { error } = await supabase
       .from("member_meal_logs")
       .update({
@@ -284,7 +269,7 @@ export const deleteMeal = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) => z.object({ id: z.string().uuid() }).extend(povShape).parse(d))
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = await nutritionCtx(context, data);
+    const { supabase, userId } = await nutritionAccount(context, data);
     const { error } = await supabase
       .from("member_meal_logs")
       .delete()
@@ -298,7 +283,7 @@ export const deletePreset = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) => z.object({ id: z.string().uuid() }).extend(povShape).parse(d))
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = await nutritionCtx(context, data);
+    const { supabase, userId } = await nutritionAccount(context, data);
     const { error } = await supabase
       .from("member_meal_presets")
       .delete()
@@ -320,7 +305,7 @@ export const upsertSupplement = createServerFn({ method: "POST" })
     }).extend(povShape).parse(d),
   )
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = await nutritionCtx(context, data);
+    const { supabase, userId } = await nutritionAccount(context, data);
     const member = await loadMember(supabase, userId);
     if (!member?.id) throw new Error("Member profile not found");
     if (data.id) {
@@ -351,7 +336,7 @@ export const deleteSupplement = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) => z.object({ id: z.string().uuid() }).extend(povShape).parse(d))
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = await nutritionCtx(context, data);
+    const { supabase, userId } = await nutritionAccount(context, data);
     const { error } = await supabase
       .from("member_supplements")
       .delete()
@@ -371,7 +356,7 @@ export const logSupplement = createServerFn({ method: "POST" })
     }).extend(povShape).parse(d),
   )
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = await nutritionCtx(context, data);
+    const { supabase, userId } = await nutritionAccount(context, data);
     const member = await loadMember(supabase, userId);
     if (!member?.id) throw new Error("Member profile not found");
     const { error } = await supabase.from("member_supplement_logs").insert({
@@ -395,7 +380,7 @@ export const undoSupplementLog = createServerFn({ method: "POST" })
       .parse(d),
   )
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = await nutritionCtx(context, data);
+    const { supabase, userId } = await nutritionAccount(context, data);
     // Delete the most recent log today (the person's day) matching the supplement
     const { start, end } = dayBounds(new Date().toISOString().slice(0, 10), data.dayStart, data.dayEnd);
     let q = supabase

@@ -82,6 +82,18 @@ export function useMyStudioPlan() {
   });
 }
 
+export function useMyStudioTargets() {
+  const { user } = useAuth();
+  const uid = user?.id ?? null;
+  const targetsFn = useServerFn(getActiveMemberTargets);
+  return useQuery({
+    queryKey: ["m-nutrition-targets", uid],
+    enabled: !!uid,
+    queryFn: () => targetsFn({}),
+    retry: false,
+  });
+}
+
 export function MemberPlanStudio({
   seed,
   onSaved,
@@ -91,8 +103,7 @@ export function MemberPlanStudio({
   onSaved?: (planId: string) => void | Promise<void>;
 }) {
   const planQ = useMyStudioPlan();
-  const targetsFn = useServerFn(getActiveMemberTargets);
-  const targetsQ = useQuery({ queryKey: ["m-nutrition-targets-studio"], queryFn: () => targetsFn({}), retry: false });
+  const targetsQ = useMyStudioTargets();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [days, setDays] = useState<StudioPlanDay[] | null>(null);

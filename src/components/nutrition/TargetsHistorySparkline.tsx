@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Card } from "@/components/ui/card";
 import { TrendingUp, TrendingDown, Minus, ChevronDown } from "lucide-react";
-import { useAuth } from "@/lib/auth";
+import { usePovFn } from "@/lib/client-pov-args";
+import { usePovTarget } from "@/lib/pov/pov-target";
 import { getMemberTargetsHistory } from "@/lib/nutrition-targets/member-targets.functions";
 
 type Row = {
@@ -16,11 +17,11 @@ type Row = {
 
 /** Compact trend chart of the member's calorie target over time. */
 export function TargetsHistorySparkline({ compact = false }: { compact?: boolean }) {
-  const { user } = useAuth();
-  const fn = useServerFn(getMemberTargetsHistory);
+  const target = usePovTarget();
+  const fn = usePovFn(useServerFn(getMemberTargetsHistory));
   const { data, isLoading } = useQuery({
-    queryKey: ["m-targets-history", user?.id],
-    enabled: !!user?.id,
+    queryKey: target.key(["m-targets-history"]),
+    enabled: target.ready,
     queryFn: () => fn({}) as Promise<Row[]>,
     staleTime: 60_000,
     retry: false,

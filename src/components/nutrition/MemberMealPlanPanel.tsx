@@ -1,40 +1,25 @@
 import { makeAndDeliverPdf } from "@/lib/pdf/deliver";
-import { useAuth } from "@/lib/auth";
-import { usePovArgs, usePovFn } from "@/lib/client-pov-args";
+import { usePovArgs } from "@/lib/client-pov-args";
 import { useState, useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { useServerFn } from "@tanstack/react-start";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { ChevronDown, Download, FileText, Loader2, Utensils } from "lucide-react";
-import { MacroTargetsChart } from "@/components/nutrition/MacroTargetsChart";
 import { MealPlanReader } from "@/components/nutrition/MealPlanReader";
-import { getCoachAssignedMealPlan } from "@/lib/nutrition-targets/member-targets.functions";
-import { cn } from "@/lib/utils";
+import type { MemberPlanDay } from "@/components/nutrition-studio/member-food-log-plan";
+import type { getCoachAssignedMealPlan } from "@/lib/nutrition-targets/member-targets.functions";
 import { Link } from "@tanstack/react-router";
 import { StudioStartOptions } from "@/components/nutrition-studio/member-plan-studio";
 import { GroceryListEntryCard } from "@/components/nutrition/GroceryListSheet";
 
-export function MemberMealPlanPanel() {
-  const fn = usePovFn(useServerFn(getCoachAssignedMealPlan));
-  const { user } = useAuth();
+type MemberMealPlan = NonNullable<Awaited<ReturnType<typeof getCoachAssignedMealPlan>>>;
+
+export function MemberMealPlanPanel({ plan, selectedDayId }: { plan: MemberMealPlan | null; selectedDayId: string | null }) {
   const pov = usePovArgs();
   const povKey = pov.viewAsClientId ?? null;
   const povUserId = pov.viewAsUserId ?? null;
-  const uid = (povKey ? povUserId : user?.id) ?? null;
-  const q = useQuery({
-    queryKey: ["m-coach-meal-plan", povKey, uid],
-    enabled: !!uid,
-    queryFn: () => fn({}),
-    staleTime: 60_000,
-  });
-
-  const plan = q.data;
-  const days = plan?.days ?? [];
-  const [activeIdx, setActiveIdx] = useState(0);
-  const idx = Math.min(activeIdx, Math.max(0, days.length - 1));
-  const active = days[idx];
-  const anyNotes = useMemo(() => days.some((d: any) => d.notes && String(d.notes).trim()), [days]);
+  const days: MemberPlanDay[] = plan?.days ?? [];
+  const active = days.find((d) => d.id === selectedDayId);
+  const anyNotes = useMemo(() => days.some((d) => d.notes && String(d.notes).trim()), [days]);
   const [downloading, setDownloading] = useState(false);
 
   const handleDownload = async () => {
@@ -65,7 +50,6 @@ export function MemberMealPlanPanel() {
     }
   };
 
-  if (q.isLoading) return null;
   // no plan yet: a JF member makes their own (Nutrition Studio); a coach previewing sees nothing to do
   if (!plan || (!days.length && !plan.pdf_signed_url && !plan.client_notes)) {
     if (povKey) return null;
@@ -81,7 +65,7 @@ export function MemberMealPlanPanel() {
   }
 
   return (
-    <div>
+    <div id="meal-plan" className="scroll-mt-24">
       <Card className="p-4 md:p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -89,7 +73,7 @@ export function MemberMealPlanPanel() {
               <Utensils className="h-4 w-4" />
             </div>
             <div>
-              <div className="text-sm font-semibold">Your Meal Plan</div>
+              <div className="text-base font-semibold">Meal plan</div>
               <div className="text-[11px] text-muted-foreground">
                 {[plan.phase, plan.goal, plan.structure].filter(Boolean).join(" · ") || ((plan as any).own ? "Your plan" : "Assigned by your coach")}
               </div>
@@ -125,39 +109,8 @@ export function MemberMealPlanPanel() {
           </div>
         </div>
 
-        {days.length > 1 && (
-          <div className="flex flex-wrap gap-1.5">
-            {days.map((d: any, i: number) => (
-              <button
-                key={d.id ?? i}
-                onClick={() => setActiveIdx(i)}
-                className={cn(
-                  "rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-wider transition",
-                  i === idx
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-border bg-secondary/40 text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {d.day_label}
-              </button>
-            ))}
-          </div>
-        )}
-
         {active && (
           <div className="space-y-4">
-            {(active.calories != null ||
-              active.protein != null ||
-              active.carbs != null ||
-              active.fats != null) && (
-              <MacroTargetsChart
-                calories={active.calories}
-                protein={active.protein}
-                carbs={active.carbs}
-                fats={active.fats}
-                fibre={active.fibre}
-              />
-            )}
             {active.notes && active.notes.trim() ? (
               <MealPlanReader text={String(active.notes)} water={plan.water ?? null} />
             ) : !anyNotes && !plan.pdf_signed_url ? (

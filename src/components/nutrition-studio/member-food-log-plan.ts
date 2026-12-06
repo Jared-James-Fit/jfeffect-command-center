@@ -5,16 +5,15 @@
  * meals to log in one tap. With no plan, the food log keeps their own
  * calculated targets, as before.
  */
-import { useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
-import { usePovArgs } from "@/lib/client-pov-args";
-import { useAuth } from "@/lib/auth";
-import { pickPlanDayForDate, weekdayForISO } from "@/lib/client-nutrition-day";
+import type { Database } from "@/integrations/supabase/types";
+import { resolveClientNutritionDay, resolvePlanDaySelection, weekdayForISO } from "@/lib/client-nutrition-day";
 import { planMealsFromNotes } from "@/lib/food-log-plan";
 import { readPlanSupplements } from "@/lib/nutrition-targets/supplements";
-import type { DayTarget, PlanMeal } from "@/lib/food-log";
+import { targetFromPlanDay, type PlanMeal } from "@/lib/food-log";
 import type { FoodLogPlan } from "@/components/nutrition/food-log-context";
+
+type StoredPlanDay = Database["public"]["Tables"]["nutrition_target_days"]["Row"];
+export type MemberPlanDay = Pick<StoredPlanDay, "id" | "day_label"> & Partial<StoredPlanDay>;
 
 const FULL = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
@@ -29,29 +28,32 @@ export function trainingWeekdays(days: string[] | null | undefined): string[] {
   return FULL.filter((f) => out.has(f));
 }
 
-const num = (v: unknown) => {
-  const x = typeof v === "number" ? v : parseFloat(String(v ?? ""));
-  return Number.isFinite(x) && x > 0 ? x : null;
-};
+/** Match the day by its saved ID so the targets, reader and food log use the same choice. */
+export function memberPlanSelection(days: MemberPlanDay[], training: string[], dateISO: string, manualDayId: string | null = null, highDays?: string[] | null) {
+  const weekday = weekdayForISO(dateISO);
+  const resolution = resolveClientNutritionDay({
+    dateISO, preferredHighDays: highDays, workoutDates: training.includes(weekday) ? [dateISO] : [],
+    scheduleKnown: training.length > 0,
+  });
+  const selection = resolvePlanDaySelection(days, { ...resolution, weekday }, manualDayId);
+  // Older single-day member plans were applied every day, even when named "Training Day".
+  if (days.length === 1 && !selection.automaticPlanDayId) {
+    return { ...selection, resolution, automaticPlanDayId: days[0].id, selectedPlanDayId: days[0].id, isManual: false };
+  }
+  return { ...selection, resolution };
+}
 
-/** Pure: the food-log view of a plan, given which weekdays they train. */
-export function memberFoodLogPlan(plan: { days?: any[] | null; supplements?: unknown } | null | undefined, training: string[]): FoodLogPlan | null {
+/** A manual day on the Nutrition page changes today's log only. Backdated logs use their own schedule. */
+export function memberFoodLogPlan(plan: { days?: MemberPlanDay[] | null; supplements?: unknown } | null | undefined, training: string[], selected?: { date: string; dayId: string | null }, highDays?: string[] | null): FoodLogPlan | null {
   const days = Array.isArray(plan?.days) ? plan!.days! : [];
   if (!days.length) return null;
   const dayFor = (dateISO: string) => {
-    const weekday = weekdayForISO(dateISO);
-    const dayType = training.includes(weekday) ? "training" : "non_training";
-    const { index } = pickPlanDayForDate(days, { dayType, weekday, baseType: dayType });
-    return index >= 0 ? days[index] : days.length === 1 ? days[0] : null;
+    const { selectedPlanDayId } = memberPlanSelection(days, training, dateISO, selected?.date === dateISO ? selected.dayId : null, highDays);
+    return days.find((d) => d.id === selectedPlanDayId) ?? null;
   };
   const meals = new Map<string, PlanMeal[]>();
   return {
-    targetFor: (dateISO: string): DayTarget | null => {
-      const pd = dayFor(dateISO);
-      if (!pd) return null;
-      const t: DayTarget = { calories: num(pd.calories), protein: num(pd.protein), carbs: num(pd.carbs), fat: num(pd.fats), label: pd.day_label ?? null };
-      return t.calories || t.protein ? t : null;
-    },
+    targetFor: (dateISO: string) => targetFromPlanDay(dayFor(dateISO)),
     mealsFor: (dateISO: string): PlanMeal[] => {
       const pd = dayFor(dateISO);
       if (!pd) return [];
@@ -61,20 +63,4 @@ export function memberFoodLogPlan(plan: { days?: any[] | null; supplements?: unk
     },
     supplements: readPlanSupplements((plan?.supplements as any) ?? null).items.map((x) => x.name),
   };
-}
-
-export function useMemberFoodLogPlan(plan: { days?: any[] | null; supplements?: unknown } | null | undefined): FoodLogPlan | null {
-  const { user } = useAuth();
-  const pov = usePovArgs();
-  const uid = (pov.viewAsClientId ? pov.viewAsUserId : user?.id) ?? null;
-  const daysQ = useQuery({
-    queryKey: ["member-training-weekdays", uid],
-    enabled: !!uid && !!plan,
-    staleTime: 10 * 60_000,
-    queryFn: async () => {
-      const { data } = await (supabase as any).from("clients").select("committed_training_days").eq("user_id", uid!).maybeSingle();
-      return trainingWeekdays(data?.committed_training_days ?? []);
-    },
-  });
-  return useMemo(() => memberFoodLogPlan(plan, daysQ.data ?? []), [plan, daysQ.data]);
 }

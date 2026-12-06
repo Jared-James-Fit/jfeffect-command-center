@@ -6,10 +6,9 @@ import { todayLocalISO } from "@/lib/today";
 import { sumMacros } from "@/lib/food-log";
 import { targetFromDashboard, useFoodLogDay, useFoodLogPlan } from "./food-log-context";
 
-
 const Panel = lazyWithRetry(() => import("./DailyNutritionPanelLazy"));
 
-export function FoodLogSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
+export function FoodLogSheet({ open, onOpenChange, freeMember }: { open: boolean; onOpenChange: (v: boolean) => void; freeMember?: boolean }) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
@@ -35,14 +34,14 @@ export function FoodLogSheet({ open, onOpenChange }: { open: boolean; onOpenChan
             </div>
           }
         >
-          {open && <Panel />}
+          {open && <Panel freeMember={freeMember} />}
         </Suspense>
       </SheetContent>
     </Sheet>
   );
 }
 
-export function FoodLogEntry() {
+export function FoodLogEntry({ freeMember }: { freeMember?: boolean } = {}) {
   const date = todayLocalISO();
   const [open, setOpen] = useState(false);
   const plan = useFoodLogPlan();
@@ -73,7 +72,7 @@ export function FoodLogEntry() {
         </span>
         <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
       </button>
-      <FoodLogSheet open={open} onOpenChange={setOpen} />
+      <FoodLogSheet open={open} onOpenChange={setOpen} freeMember={freeMember} />
     </>
   );
 }

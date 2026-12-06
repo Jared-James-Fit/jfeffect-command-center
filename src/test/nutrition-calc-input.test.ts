@@ -55,7 +55,7 @@ describe("saved targets show on the Nutrition screen straight away", () => {
   const fn = readFileSync("src/lib/nutrition-targets/member-targets.functions.ts", "utf8");
 
   it("the save paints the new row and refreshes every reader of it", () => {
-    expect(calc).toContain('queryClient.setQueriesData({ queryKey: ["m-nutrition-targets"] }, row);');
+    expect(calc).toContain('queryClient.setQueryData(["m-nutrition-targets", ownerId], row);');
     for (const key of ['"nutrition-dashboard"', '"m-targets-history"', '"water-target"']) expect(calc).toContain(key);
   });
 

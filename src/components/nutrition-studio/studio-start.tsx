@@ -17,7 +17,6 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -26,12 +25,11 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CleoAvatar } from "@/components/summer/cleo-avatar";
 import { AiCreditsSheet, useAiCredits, useSetCreditState } from "@/components/ai-credits/ai-credits";
-import { MemberPlanStudio, useMyStudioPlan, type StudioPlanDay } from "@/components/nutrition-studio/member-plan-studio";
+import { MemberPlanStudio, useMyStudioPlan, useMyStudioTargets, type StudioPlanDay } from "@/components/nutrition-studio/member-plan-studio";
 import { PlanSourcePicker } from "@/components/nutrition-studio/plan-source-picker";
 import { PlanPreview } from "@/components/nutrition-studio/plan-preview";
 import { CleoQuestions } from "@/components/nutrition-studio/cleo-questions";
 import { useMealImport, useOpenMealImport, type MealImportRow } from "@/components/nutrition-studio/use-meal-import";
-import { getActiveMemberTargets } from "@/lib/nutrition-targets/member-targets.functions";
 import { FEATURE_COSTS } from "@/lib/ai-credits/packs";
 import {
   discardMealPlanImport,
@@ -147,8 +145,7 @@ function StudioStart({ mode }: { mode: Mode }) {
 
 /** Create with Cleo's first step: the questions, then the draft is queued. */
 function CleoStart({ onStarted }: { onStarted: (id: string) => void }) {
-  const targetsFn = useServerFn(getActiveMemberTargets);
-  const targetsQ = useQuery({ queryKey: ["m-nutrition-targets-studio"], queryFn: () => targetsFn({}), retry: false });
+  const targetsQ = useMyStudioTargets();
   const [start, consentAsk] = useAiConsentInline(useServerFn(startMealPlanCreate), "writes your meal plan draft");
   const credits = useAiCredits();
   const setCredits = useSetCreditState();

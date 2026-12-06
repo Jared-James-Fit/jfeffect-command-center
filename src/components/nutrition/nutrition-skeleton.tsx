@@ -40,8 +40,7 @@ export function MealPlanCardSkeleton() {
 
 export function TargetsCardSkeleton() {
   return (
-    <div className="space-y-3 p-4 md:p-5" role="status" aria-label="Loading your targets">
-      <Skeleton className="h-5 w-28" />
+    <div className="space-y-3" role="status" aria-label="Loading your targets">
       <Skeleton className="h-8 w-32" />
       <div className="grid grid-cols-3 gap-3">
         {Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-8 w-full" />)}

@@ -1,3 +1,5 @@
+import { usePovFn } from "@/lib/client-pov-args";
+import { usePovTarget } from "@/lib/pov/pov-target";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Utensils, X, ArrowRight } from "lucide-react";
@@ -43,12 +45,14 @@ function Delta({ label, prev, next, unit = "" }: { label: string; prev: number |
 }
 
 export function CoachTargetChangeBanner() {
-  const fetchChange = useServerFn(getCoachTargetChangeForMe);
+  const target = usePovTarget();
+  const fetchChange = usePovFn(useServerFn(getCoachTargetChangeForMe));
   const ackFn = useServerFn(acknowledgeCoachTargetChange);
   const qc = useQueryClient();
 
   const { data } = useQuery({
-    queryKey: ["coach-target-change"],
+    queryKey: target.key(["coach-target-change"]),
+    enabled: target.ready,
     queryFn: () => fetchChange(),
     staleTime: 60_000,
     retry: false,
@@ -57,7 +61,7 @@ export function CoachTargetChangeBanner() {
   const ack = useMutation({
     mutationFn: () => ackFn(),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["coach-target-change"] });
+      qc.invalidateQueries({ queryKey: target.key(["coach-target-change"]) });
     },
   });
 
@@ -102,7 +106,7 @@ export function CoachTargetChangeBanner() {
             </p>
           )}
         </div>
-        <Button
+        {!target.isPov && <Button
           variant="ghost"
           size="icon"
           className="h-7 w-7 shrink-0"
@@ -111,7 +115,7 @@ export function CoachTargetChangeBanner() {
           aria-label="Dismiss"
         >
           <X className="h-4 w-4" />
-        </Button>
+        </Button>}
       </div>
     </Card>
   );

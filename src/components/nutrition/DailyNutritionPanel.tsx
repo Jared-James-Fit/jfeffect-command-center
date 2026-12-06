@@ -20,6 +20,8 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { useAuth } from "@/lib/auth";
+import { useClientImpersonation } from "@/lib/client-impersonation";
 import { usePovFn } from "@/lib/client-pov-args";
 import { toast } from "sonner";
 import { format } from "date-fns";
@@ -97,6 +99,14 @@ function useRefreshLog() {
 }
 
 export function DailyNutritionPanel({ freeMember = false }: { freeMember?: boolean } = {}) {
+  const { user } = useAuth();
+  const { client } = useClientImpersonation();
+  const viewOnly = !!client && (!client.user_id || client.pov?.mode !== "edit");
+  const identity = JSON.stringify([user?.id, client?.id, client?.pov?.mode]);
+  return <FoodLogForAccount key={identity} freeMember={freeMember} viewOnly={viewOnly} preview={!!client} />;
+}
+
+function FoodLogForAccount({ freeMember, viewOnly, preview }: { freeMember: boolean; viewOnly: boolean; preview: boolean }) {
   const today = todayLocalISO();
   const [date, setDate] = useState(today);
   const plan = useFoodLogPlan();
@@ -143,15 +153,16 @@ export function DailyNutritionPanel({ freeMember = false }: { freeMember?: boole
         <IntakeCard totals={totals} target={target} loading={dashQ.isLoading} fromPlan={!!plan?.targetFor(date)} />
       )}
 
-      <Button className="h-11 w-full text-base" onClick={() => setLogOpen(true)} disabled={dashQ.isLoading || dashQ.isError}>
+      <Button className="h-11 w-full text-base" onClick={() => setLogOpen(true)} disabled={viewOnly || dashQ.isLoading || dashQ.isError}>
         <Plus className="h-4 w-4" /> Log food
       </Button>
 
       {(showMeals || showSupplements) && (
         <div className={cn("grid gap-3", showMeals && showSupplements && "md:grid-cols-2")}>
-          {showMeals && <MealsCard meals={meals} isToday={date === today} loading={dashQ.isLoading} onChanged={refresh} />}
+          {showMeals && <MealsCard viewOnly={viewOnly} meals={meals} isToday={date === today} loading={dashQ.isLoading} onChanged={refresh} />}
           {showSupplements && (
             <SupplementsCard
+              viewOnly={viewOnly}
               date={date}
               isToday={date === today}
               supplements={supplements}
@@ -167,7 +178,8 @@ export function DailyNutritionPanel({ freeMember = false }: { freeMember?: boole
         <WeekCard date={date} today={today} weekMeals={weekMeals} targetFor={targetFor} onPick={setDate} />
       )}
 
-      <LogFoodSheet
+      {!viewOnly && <LogFoodSheet
+        showEstimate={!preview}
         open={logOpen}
         onOpenChange={setLogOpen}
         date={date}
@@ -176,7 +188,7 @@ export function DailyNutritionPanel({ freeMember = false }: { freeMember?: boole
         planMeals={planMeals}
         loggedThatDay={meals}
         onLogged={refresh}
-      />
+      />}
     </div>
   );
 }
@@ -322,11 +334,13 @@ function macroLine(m: { calories: unknown; protein_g: unknown; carbs_g: unknown;
 }
 
 function MealsCard({
+  viewOnly,
   meals,
   isToday,
   loading,
   onChanged,
 }: {
+  viewOnly: boolean;
   meals: LoggedMeal[];
   isToday: boolean;
   loading: boolean;
@@ -344,7 +358,7 @@ function MealsCard({
         <div className="h-12 jf-skeleton rounded-lg bg-muted" />
       ) : meals.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          {isToday ? "Nothing logged yet. Tap Log food after you eat." : "Nothing logged on this day."}
+          {isToday && !viewOnly ? "Nothing logged yet. Tap Log food after you eat." : "Nothing logged on this day."}
         </p>
       ) : (
         <ul className="-mx-1 divide-y divide-border">
@@ -352,6 +366,7 @@ function MealsCard({
             <li key={m.id}>
               <button
                 type="button"
+                disabled={viewOnly}
                 onClick={() => setEditing(m)}
                 className="flex min-h-12 w-full items-center gap-3 rounded-lg px-1 py-2 text-left transition hover:bg-muted/50 active:bg-muted"
               >
@@ -361,7 +376,7 @@ function MealsCard({
                     {m.logged_at ? format(new Date(m.logged_at), "h:mm a") : "—"} · {macroLine(m)}
                   </span>
                 </span>
-                <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+                {!viewOnly && <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />}
               </button>
             </li>
           ))}
@@ -513,6 +528,7 @@ function EditMealSheet({ meal, onClose, onChanged }: { meal: LoggedMeal | null; 
 /* ------------------------------------------------------------------ */
 
 function LogFoodSheet({
+  showEstimate,
   open,
   onOpenChange,
   date,
@@ -522,6 +538,7 @@ function LogFoodSheet({
   loggedThatDay,
   onLogged,
 }: {
+  showEstimate: boolean;
   open: boolean;
   onOpenChange: (v: boolean) => void;
   date: string;
@@ -541,11 +558,11 @@ function LogFoodSheet({
   const [aiResult, setAiResult] = useState<MacroDraft | null>(null);
   const [saveAi, setSaveAi] = useState(false);
   const [busy, setBusy] = useState(false);
-  const credits = useAiCredits(open);
+  const credits = useAiCredits(open && showEstimate);
   const setCreditState = useSetCreditState();
   const [creditsSheet, setCreditsSheet] = useState<null | "info" | "out">(null);
 
-  const tabs = [...(planMeals.length ? ["plan"] : []), "saved", "quick", "ai"] as const;
+  const tabs = [...(planMeals.length ? ["plan"] : []), "saved", "quick", ...(showEstimate ? ["ai"] : [])];
   const defaultTab = planMeals.length ? "plan" : presets.length ? "saved" : "quick";
   const [tab, setTab] = useState<string>(defaultTab);
   // a fresh open starts on the most useful tab
@@ -839,6 +856,7 @@ function SaveForNext({ id, checked, onChange }: { id: string; checked: boolean; 
 /* ------------------------------------------------------------------ */
 
 function SupplementsCard({
+  viewOnly,
   date,
   isToday,
   supplements,
@@ -846,6 +864,7 @@ function SupplementsCard({
   suggestions,
   onChanged,
 }: {
+  viewOnly: boolean;
   date: string;
   isToday: boolean;
   supplements: any[];
@@ -894,7 +913,7 @@ function SupplementsCard({
       <SectionTitle
         icon={<Pill className="h-4 w-4" />}
         title="Supplements"
-        right={
+        right={!viewOnly &&
           <Button variant="ghost" size="sm" className="h-9 px-2" onClick={() => setAdding(true)}>
             <Plus className="h-4 w-4" /> Add
           </Button>
@@ -917,7 +936,7 @@ function SupplementsCard({
                     {goal === 1 ? (done ? "Taken" : isToday ? "Not yet today" : "Not taken") : `${count} of ${goal}`}
                   </span>
                 </div>
-                <Button
+                {!viewOnly && <Button
                   variant="ghost"
                   size="icon"
                   className="h-10 w-10 shrink-0 text-muted-foreground"
@@ -925,11 +944,11 @@ function SupplementsCard({
                   onClick={() => setRemoving(s)}
                 >
                   <Trash2 className="h-4 w-4" />
-                </Button>
+                </Button>}
                 {goal === 1 ? (
                   <button
                     type="button"
-                    disabled={!isToday || busy}
+                    disabled={viewOnly || !isToday || busy}
                     aria-pressed={done}
                     aria-label={done ? `Untick ${s.name}` : `Took ${s.name}`}
                     onClick={() => void step(s, done ? -1 : 1)}
@@ -946,7 +965,7 @@ function SupplementsCard({
                       variant="outline"
                       size="icon"
                       className="h-10 w-10"
-                      disabled={!isToday || busy || count === 0}
+                      disabled={viewOnly || !isToday || busy || count === 0}
                       aria-label={`One less ${s.name}`}
                       onClick={() => void step(s, -1)}
                     >
@@ -956,7 +975,7 @@ function SupplementsCard({
                       variant="outline"
                       size="icon"
                       className={cn("h-10 w-10", done && "border-success text-success")}
-                      disabled={!isToday || busy}
+                      disabled={viewOnly || !isToday || busy}
                       aria-label={`Took a ${s.name}`}
                       onClick={() => void step(s, 1)}
                     >
@@ -970,7 +989,7 @@ function SupplementsCard({
         </ul>
       )}
       {!isToday && supplements.length > 0 && <p className="mt-2 text-xs text-muted-foreground">Ticked off for today only.</p>}
-      {toAdd.length > 0 && (
+      {!viewOnly && toAdd.length > 0 && (
         <div className="mt-3">
           <div className="mb-1.5 text-xs text-muted-foreground">From your coach's plan</div>
           <div className="flex flex-wrap gap-1.5">

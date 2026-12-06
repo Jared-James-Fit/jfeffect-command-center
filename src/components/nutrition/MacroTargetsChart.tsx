@@ -56,7 +56,9 @@ export function MacroTargetsChart({
   const waterText = water && String(water).trim() ? String(water).trim() : null;
 
   const hasMacros = p != null && c != null && f != null;
-  const split = hasMacros ? kcalShares(p, c, f) : null;
+  const split = hasMacros && (p > 0 || c > 0 || f > 0)
+    ? kcalShares(p, c, f)
+    : null;
   const centerKcal = target ?? (split && split.kcal > 0 ? split.kcal : null);
   // only worth saying when the macros don't add up: more than 5% off the target
   const mismatch =
@@ -83,20 +85,32 @@ export function MacroTargetsChart({
           <span className="text-3xl font-bold leading-none tracking-tight tabular-nums">{centerKcal != null ? formatKcal(centerKcal) : "—"}</span>
           <span className="text-sm font-medium text-muted-foreground">{target == null && centerKcal != null ? "kcal from macros" : "kcal"}</span>
         </div>
-        <dl className="grid grid-cols-3 gap-3">
+        <dl className="grid grid-cols-3 gap-2 sm:gap-3" aria-label="Macronutrient targets and percentage of macro calories">
           {rows.map((r) => (
             <div key={r.key} className="border-l-2 pl-2" style={{ borderColor: r.color }}>
               <dt className="text-xs text-muted-foreground">{r.label}</dt>
               <dd className="text-base font-semibold tabular-nums">{r.grams != null ? `${r.grams} g` : "—"}</dd>
+              {r.pct != null && <dd className="text-xs leading-5 text-muted-foreground tabular-nums">{r.pct}%<span className="sr-only"> of macro calories</span></dd>}
             </div>
           ))}
         </dl>
         {extras.length > 0 && (
           <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
             {extras.map((extra) => (
-              <div key={extra.label} className="flex flex-wrap items-baseline gap-1">
+              <div key={extra.label} className="flex items-center gap-1">
                 <dt className="text-muted-foreground">{extra.label}</dt>
-                <dd className="font-medium tabular-nums">{extra.value}</dd>
+                <dd className="font-medium tabular-nums">
+                  {extra.onClick ? (
+                    <button
+                      type="button"
+                      aria-label={`${extra.label} target, ${extra.value}${extra.note ? ", " + extra.note : ""}`}
+                      onClick={extra.onClick}
+                      className="inline-flex min-h-11 items-center gap-1 rounded px-1 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      {extra.value}<ChevronRight className="size-3" aria-hidden />
+                    </button>
+                  ) : extra.value}
+                </dd>
               </div>
             ))}
           </dl>
