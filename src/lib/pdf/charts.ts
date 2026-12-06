@@ -22,6 +22,8 @@ export type Series = {
   dots?: boolean;
   /** Dots only, no line. */
   dotsOnly?: boolean;
+  /** Leave longer gaps between samples open. */
+  maxGapDays?: number;
   dash?: number[];
   /** The legend's value: the last point unless said. */
   legendValue?: string | null;
@@ -95,7 +97,7 @@ export function drawLineChart(
   },
 ): boolean {
   const series = o.series.filter((s) => s.points.length);
-  if (!series.length) return false;
+  if (!series.length && !o.band?.points.length) return false;
   const decimals = o.decimals ?? 1;
   const ts = series
     .flatMap((s) => s.points.map((p) => p.t))
@@ -205,8 +207,10 @@ export function drawLineChart(
       if (s.dash) doc.setLineDashPattern(s.dash, 0);
       doc.setLineJoin("round");
       doc.setLineCap("round");
-      for (let i = 1; i < pts.length; i++)
+      for (let i = 1; i < pts.length; i++) {
+        if (s.maxGapDays != null && Math.round((pts[i].t - pts[i - 1].t) / DAY) > s.maxGapDays) continue;
         doc.line(X(pts[i - 1].t), Y(pts[i - 1].v), X(pts[i].t), Y(pts[i].v));
+      }
       if (s.dash) doc.setLineDashPattern([], 0);
     }
     if (s.dots || s.dotsOnly || pts.length === 1) {

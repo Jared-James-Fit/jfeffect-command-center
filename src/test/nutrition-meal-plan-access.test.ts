@@ -30,7 +30,7 @@ describe("client nutrition meal-plan access", () => {
     expect(portalNutrition).toContain("weekday: weekdayForISO(todayISO)");
     expect(portalNutrition).toContain("planChoices");
     expect(portalNutrition).toContain("onSelectPlan");
-    expect(portalNutrition).toContain("day?.day_label || DAY_TYPE_LABEL[automaticDayType]");
+    expect(portalNutrition).toContain("days.find((candidate) => candidate.id === selection.selectedPlanDayId)");
     expect(portalNutrition).not.toContain("setManualDay");
   });
 

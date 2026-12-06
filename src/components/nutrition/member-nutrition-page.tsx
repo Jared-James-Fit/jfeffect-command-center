@@ -79,9 +79,6 @@ export function MemberNutritionPage() {
             targets={targets}
             hasCoachApprovedTargets={(saved as any)?.source === "coach"}
           >
-            <SectionErrorBoundary label="Meal plan">
-              <MemberMealPlanPanel />
-            </SectionErrorBoundary>
             {planningAccess === true && (
               <SectionErrorBoundary label="Nutrition roadmap">
                 <Suspense fallback={null}>
@@ -89,6 +86,9 @@ export function MemberNutritionPage() {
                 </Suspense>
               </SectionErrorBoundary>
             )}
+            <SectionErrorBoundary label="Meal plan">
+              <MemberMealPlanPanel />
+            </SectionErrorBoundary>
           </NutritionDashboard>
         </FoodLogPlanProvider>
       </SectionErrorBoundary>

@@ -1,20 +1,11 @@
-/**
- * Compact "Today's intake" card. Only renders when the client actually logged
- * food today; otherwise the section is hidden. Log Food itself is the
- * Nutrition Tools tile (one way in); this card is today's totals against the
- * coach's targets for today, and tapping it opens the same food log. Both
- * read the same day query (useFoodLogDay), the person's own calendar day.
- */
-
 import { Suspense, useState } from "react";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
-import { Card } from "@/components/ui/card";
 import { Sheet, SheetClose, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { ChevronLeft, ChevronRight, Loader2, UtensilsCrossed } from "lucide-react";
 import { todayLocalISO } from "@/lib/today";
 import { sumMacros } from "@/lib/food-log";
 import { targetFromDashboard, useFoodLogDay, useFoodLogPlan } from "./food-log-context";
-import { ToolTile } from "./tool-tile";
+
 
 const Panel = lazyWithRetry(() => import("./DailyNutritionPanelLazy"));
 
@@ -51,52 +42,37 @@ export function FoodLogSheet({ open, onOpenChange }: { open: boolean; onOpenChan
   );
 }
 
-export function TodaysIntakeCard() {
+export function FoodLogEntry() {
   const date = todayLocalISO();
   const [open, setOpen] = useState(false);
   const plan = useFoodLogPlan();
   const q = useFoodLogDay(date);
 
   const meals: any[] = Array.isArray((q.data as any)?.meals) ? (q.data as any).meals : [];
-  if (q.isLoading || q.isError || meals.length === 0) return null;
 
   const totals = sumMacros(meals);
   const target = plan?.targetFor(date) ?? targetFromDashboard((q.data as any)?.target);
   const kcal = Math.round(totals.calories).toLocaleString("en-CA");
 
   return (
-    <Card className="p-0">
+    <>
       <button
         type="button"
         onClick={() => setOpen(true)}
-        aria-label="Open today's food log"
-        className="flex w-full items-center gap-3 rounded-2xl p-4 text-left transition hover:bg-muted/40 active:bg-muted/60 md:p-5"
+        className="flex min-h-12 w-full items-center gap-3 border-t border-border bg-muted/20 px-4 py-3 text-left transition hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring md:px-5"
       >
-        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-muted text-foreground" aria-hidden>
-          <UtensilsCrossed className="h-4 w-4" />
-        </span>
+        <UtensilsCrossed aria-hidden className="h-4 w-4 shrink-0 text-primary" />
         <span className="min-w-0 flex-1">
-          <span className="block text-sm font-semibold">Today's intake</span>
-          <span className="block text-xs text-muted-foreground tabular-nums">
-            {target?.calories ? `${kcal} of ${Math.round(target.calories).toLocaleString("en-CA")} kcal` : `${kcal} kcal`}
-            {" · "}
-            {Math.round(totals.protein)}
-            {target?.protein ? ` of ${Math.round(target.protein)}` : ""} g protein · {meals.length} meal{meals.length === 1 ? "" : "s"}
-          </span>
+          <span className="block text-sm font-semibold">Log food</span>
+          {meals.length > 0 && (
+            <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">
+              {target?.calories ? `${kcal} of ${Math.round(target.calories).toLocaleString("en-CA")} kcal` : `${kcal} kcal`}
+              {" · "}{Math.round(totals.protein)}{target?.protein ? ` of ${Math.round(target.protein)}` : ""} g protein logged today
+            </span>
+          )}
         </span>
         <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
       </button>
-      <FoodLogSheet open={open} onOpenChange={setOpen} />
-    </Card>
-  );
-}
-
-/** "Log Food" tile inside Nutrition Tools. */
-export function LogFoodToolButton() {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <ToolTile icon={UtensilsCrossed} title="Log Food" onClick={() => setOpen(true)} />
       <FoodLogSheet open={open} onOpenChange={setOpen} />
     </>
   );

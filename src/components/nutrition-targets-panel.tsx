@@ -198,38 +198,42 @@ export function NutritionTargetsPanel({
         info="The client’s live prescription. The review date is a check-in deadline, not an expiry. The plan stays active until you replace it."
         chip={chip}
         actions={
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <MoreButton label="Plan options" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-60">
-              {plan && (
-                <>
-                  <DropdownMenuItem onClick={() => { setEditing(plan); setOpen(true); }}>
-                    <Pencil className="mr-2 h-4 w-4" /> Edit this plan
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => startAgainFrom(plan)} disabled={reusing === plan.id}>
-                    <Copy className="mr-2 h-4 w-4" /> Start a new plan from this one
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => downloadPdf(plan)}>
-                    <Download className="mr-2 h-4 w-4" /> Download PDF
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                </>
-              )}
-              <DropdownMenuItem onClick={startNewPlan}>
-                <Plus className="mr-2 h-4 w-4" /> Build a new plan
-              </DropdownMenuItem>
-              {plan && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => del(plan)}>
-                    <Trash2 className="mr-2 h-4 w-4" /> Delete this plan
-                  </DropdownMenuItem>
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <>
+            {plan && (
+              <Button type="button" variant="outline" size="sm" className="h-10 gap-1.5" onClick={() => { setEditing(plan); setOpen(true); }}>
+                <Pencil className="h-4 w-4" /> Edit plan
+              </Button>
+            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <MoreButton label="Plan options" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-60">
+                {plan && (
+                  <>
+                    <DropdownMenuItem onClick={() => startAgainFrom(plan)} disabled={reusing === plan.id}>
+                      <Copy className="mr-2 h-4 w-4" /> Start a new plan from this one
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => downloadPdf(plan)}>
+                      <Download className="mr-2 h-4 w-4" /> Download PDF
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                  </>
+                )}
+                <DropdownMenuItem onClick={startNewPlan}>
+                  <Plus className="mr-2 h-4 w-4" /> Build a new plan
+                </DropdownMenuItem>
+                {plan && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => del(plan)}>
+                      <Trash2 className="mr-2 h-4 w-4" /> Delete this plan
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
         }
       />
 
@@ -258,27 +262,41 @@ export function NutritionTargetsPanel({
               </Button>
             </div>
           )}
-          <NutritionWeekSummary
-            key={clientId}
-            clientId={clientId}
-            days={plan.nutrition_target_days ?? []}
-            references={comparisonReferences}
-            historyUnavailable={revisions.isError || scheduledQ.isError}
-            historyLoading={revisions.isLoading || scheduledQ.isLoading}
-            currentId={plan.id}
-            showCleo={!cleoEntry}
-            anchor={plan.start_date && plan.start_date > todayLocalISO() ? plan.start_date : undefined}
-            onReuse={(source) => { setEditing(null); setCopySource(source); setOpen(true); }}
-          />
-          {/* A day at a time: its targets (the client's ring), then its meals. */}
-          <PlanDaysView
-            days={planViewDays(plan)}
-            water={clientUserId && waterTarget ? formatWater(waterTarget.active_ml, "L") : null}
-            waterNote={waterTarget?.target_source === "auto" ? "Automatic" : null}
-            onWater={clientUserId ? () => setWaterOpen(true) : undefined}
-            // meals that don't cover a day's targets: the fix lands in Change it with AI for the coach to send and review
-            onFixMeals={() => prefillPlanAiChange(clientId, BRING_MEALS_TO_TARGETS)}
-          />
+          {plan.nutrition_target_days?.length ? (
+            <section className="space-y-2" aria-label="Prescribed daily targets">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                <h4 className="text-sm font-semibold">Daily targets</h4>
+                <span className="text-xs text-muted-foreground">Protein · Carbs · Fat (g)</span>
+              </div>
+              <DayRows rows={dayRowsOf(plan, false)} />
+            </section>
+          ) : <p className="text-sm text-muted-foreground">No daily targets on this plan.</p>}
+          <Accordion type="multiple" className="rounded-xl border border-border">
+            <Section value="details" title="Meals and daily details">
+              <PlanDaysView
+                days={planViewDays(plan)}
+                water={clientUserId && waterTarget ? formatWater(waterTarget.active_ml, "L") : null}
+                waterNote={waterTarget?.target_source === "auto" ? "Automatic" : null}
+                onWater={clientUserId ? () => setWaterOpen(true) : undefined}
+                // meals that don't cover a day's targets: the fix lands in Change it with AI for the coach to send and review
+                onFixMeals={() => prefillPlanAiChange(clientId, BRING_MEALS_TO_TARGETS)}
+              />
+            </Section>
+            <Section value="weekly" title="Weekly targets and plan comparisons">
+              <NutritionWeekSummary
+                key={clientId}
+                clientId={clientId}
+                days={plan.nutrition_target_days ?? []}
+                references={comparisonReferences}
+                historyUnavailable={revisions.isError || scheduledQ.isError}
+                historyLoading={revisions.isLoading || scheduledQ.isLoading}
+                currentId={plan.id}
+                showCleo={!cleoEntry}
+                anchor={plan.start_date && plan.start_date > todayLocalISO() ? plan.start_date : undefined}
+                onReuse={(source) => { setEditing(null); setCopySource(source); setOpen(true); }}
+              />
+            </Section>
+          </Accordion>
           {/* Adjusting the plan with Cleo happens in the docked panel (nutrition-cleo-dock.tsx), opened from the
               tab's plan-quality strip; this entry is only for a quick sheet, where no dock is mounted */}
           {cleoEntry && <NutritionCleoEntry clientId={clientId} />}
@@ -296,7 +314,7 @@ export function NutritionTargetsPanel({
       ) : (
         <div className="space-y-3">
           <p className="text-sm text-muted-foreground">
-            {targets.length ? "No plan running. Use one from Previous plans, or build a new one." : "No plan yet. Send the Nutrition Update above, or build one by hand."}
+            {targets.length ? "No plan running. Use one from Previous plans, or build a new one." : "No plan yet. Build a plan or request a nutrition check-in."}
           </p>
           <Button variant="outline" className="h-10 w-full gap-2 sm:w-auto" onClick={startNewPlan}>
             <Plus className="h-4 w-4" /> Build a plan
@@ -422,10 +440,10 @@ function planViewDays(t: any): PlanViewDay[] {
     }));
 }
 
-function dayRowsOf(t: any): DayRow[] {
+function dayRowsOf(t: any, includeMeals = true): DayRow[] {
   return (t.nutrition_target_days ?? [])
     .slice()
     .sort((a: any, b: any) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
-    // tapping a day opens its meals
-    .map((day: any) => ({ label: day.day_label, kcal: day.calories, protein: day.protein, carbs: day.carbs, fat: day.fats, meals: day.notes ?? null }));
+    // Historical plans can expand each day to read its archived meals.
+    .map((day: any) => ({ label: day.day_label, kcal: day.calories, protein: day.protein, carbs: day.carbs, fat: day.fats, meals: includeMeals ? day.notes ?? null : null }));
 }

@@ -30,6 +30,7 @@ export function MacroTargetsChart({
   steps,
   extras: extrasOverride,
   voice = "client",
+  compact = false,
   className,
 }: {
   calories?: Num;
@@ -44,6 +45,7 @@ export function MacroTargetsChart({
   extras?: TargetExtra[];
   /** Who's reading: the coach's copy says "The macros", the client's "Your macros". */
   voice?: "client" | "coach";
+  compact?: boolean;
   className?: string;
 }) {
   const p = toMacroNumber(protein);
@@ -73,6 +75,36 @@ export function MacroTargetsChart({
       waterText ? { label: "Water", value: waterText } : null,
       toMacroNumber(steps) ? { label: "Steps", value: Number(toMacroNumber(steps)).toLocaleString() } : null,
     ].filter(Boolean) as TargetExtra[]);
+
+  if (compact) {
+    return (
+      <div className={cn("space-y-3", className)}>
+        <div className="flex items-baseline gap-1.5">
+          <span className="text-3xl font-bold leading-none tracking-tight tabular-nums">{centerKcal != null ? formatKcal(centerKcal) : "—"}</span>
+          <span className="text-sm font-medium text-muted-foreground">{target == null && centerKcal != null ? "kcal from macros" : "kcal"}</span>
+        </div>
+        <dl className="grid grid-cols-3 gap-3">
+          {rows.map((r) => (
+            <div key={r.key} className="border-l-2 pl-2" style={{ borderColor: r.color }}>
+              <dt className="text-xs text-muted-foreground">{r.label}</dt>
+              <dd className="text-base font-semibold tabular-nums">{r.grams != null ? `${r.grams} g` : "—"}</dd>
+            </div>
+          ))}
+        </dl>
+        {extras.length > 0 && (
+          <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+            {extras.map((extra) => (
+              <div key={extra.label} className="flex flex-wrap items-baseline gap-1">
+                <dt className="text-muted-foreground">{extra.label}</dt>
+                <dd className="font-medium tabular-nums">{extra.value}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        {mismatch && split && <p className="text-xs text-muted-foreground">Your macros add up to {formatKcal(split.kcal)} kcal.</p>}
+      </div>
+    );
+  }
 
   return (
     <div className={cn("space-y-4", className)}>

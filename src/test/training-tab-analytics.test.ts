@@ -70,10 +70,10 @@ describe("the Training tab's way into analytics", () => {
     expect(tab).not.toContain("Analytics &amp; PRs");
   });
   it("sits right under the program on a phone and heads the side column on a computer", () => {
-    expect(tab).toMatch(/order-2[^"]*">\s*<ProgramCard/);
-    expect(tab).toMatch(/order-3[^"]*" id=\{TRAINING_ANALYTICS_ANCHOR\}>\s*<ClientPerformance/);
-    expect(tab).toMatch(/id=\{TRAINING_SCHEDULE_ANCHOR\} aria-label="Schedule" className="order-4/);
-    expect((tab.match(/className="contents lg:block/g) ?? []).length).toBe(2);
+    const order = ["<ProgramCard clientId", "<ClientPerformance clientId", "<ProgramQualityStrip", "id={TRAINING_SCHEDULE_ANCHOR}"].map((section) => tab.indexOf(section));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(tab).toContain('id={TRAINING_ANALYTICS_ANCHOR}');
   });
   it("the card takes the coach's page and words, and still links when it has nothing to show yet", () => {
     const card = read("src/components/performance-card.tsx");

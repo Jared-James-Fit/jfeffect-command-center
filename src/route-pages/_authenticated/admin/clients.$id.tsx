@@ -873,23 +873,22 @@ export function ClientProfileWorkspace({
           </Suspense>
         </TabsContent>
 
-        {/*
-          Nutrition: plan quality first (the design score, how it's followed, Optimize with
-          Cleo; the same strip as Training and Cardio), the AI update (one line unless it
-          needs the coach), then what to keep in mind (Food & diet: allergies, diet, notes)
-          beside the plan (targets, then meals), how it's going (bodyweight, check-ins,
-          water). Cleo docks beside it (the page gives up its width). Cardio has its own tab.
-        */}
         <TabsContent value="nutrition" className={WORKSPACE_GRID_CLASS} data-builder-page>
           <Suspense fallback={<TabFallback />}>
-            <NutritionQualityCard clientId={id} className="md:col-span-3" />
-            <NutritionRequestPanel clientId={id} />
-            <div className="min-w-0 space-y-4 md:col-span-1 md:self-start">
-              <FoodNotesCard clientId={id} />
+            <nav aria-label="Nutrition sections" className="flex flex-wrap gap-2 md:col-span-3">
+              <Button asChild variant="outline" size="sm" className="min-h-11"><a href="#weight">Weight goal</a></Button>
+              <Button asChild variant="outline" size="sm" className="min-h-11"><a href="#nutrition-check-in">Check-in</a></Button>
+            </nav>
+            <div className="grid min-w-0 gap-4 md:col-span-3 xl:grid-cols-2 xl:items-start">
+              <NutritionTargetsPanel clientId={id} className="min-w-0" cleoEntry={false} />
+              <div id="nutrition-check-in" tabIndex={-1} className="min-w-0 scroll-mt-24 space-y-4">
+                <NutritionRequestPanel clientId={id} />
+                <FoodNotesCard clientId={id} />
+              </div>
             </div>
-            <NutritionTargetsPanel clientId={id} className="md:col-span-2" cleoEntry={false} />
+            <NutritionQualityCard clientId={id} className="md:col-span-3" />
+            <WeightManagementCard clientId={id} className="scroll-mt-24 md:col-span-3" />
             <RoadmapCoachCard clientId={id} className="md:col-span-3" />
-            <WeightManagementCard clientId={id} className="md:col-span-3" />
             <NutritionProgressCard clientId={id} className="md:col-span-3" />
             <NutritionCleoDock clientId={id} />
           </Suspense>

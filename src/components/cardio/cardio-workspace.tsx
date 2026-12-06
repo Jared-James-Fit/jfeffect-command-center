@@ -13,7 +13,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { Activity } from "lucide-react";
+import { Activity, Pencil } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCleoAccess } from "@/hooks/use-cleo-access";
 import { CleoDockFrame, DockBrief, useCleoDock } from "@/components/program-ai/cleo-dock";
@@ -57,8 +58,8 @@ export function CardioWorkspace({ clientId }: { clientId: string }) {
   if (q.isLoading) {
     return (
       <div className="space-y-4" data-cardio-loading>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-          {Array.from({ length: 6 }, (_, i) => (
+        <div className="grid grid-cols-3 gap-2">
+          {Array.from({ length: 3 }, (_, i) => (
             <Skeleton key={i} className="h-[74px] rounded-xl" />
           ))}
         </div>
@@ -296,26 +297,28 @@ function Workspace({ view, refetch }: { view: CardioWorkspaceView; refetch: () =
         <div className="flex flex-wrap items-center gap-2">
           <Activity className="h-5 w-5 text-muted-foreground" aria-hidden />
           <h2 className="text-lg font-semibold">Cardio</h2>
-          <span className="text-[13px] text-muted-foreground">{view.wmHeadline}</span>
+          <Button type="button" variant="outline" className="ml-auto h-11 gap-1.5" onClick={() => setMode("builder")} data-cardio-edit>
+            <Pencil className="h-4 w-4" />
+            {view.draft ? "Continue draft" : view.pending ? "Edit scheduled plan" : view.live.sessions.length ? "Edit plan" : "Build plan"}
+          </Button>
         </div>
-      )}
-      {mode === "overview" && (
-        <PlanIntelligence
-          domain="cardio"
-          clientKey={clientId}
-          quality={liveQuality}
-          cleo={cleo}
-          draft={view.draft ? { score: draftScore, label: "Draft" } : null}
-          onOptimize={(q) => dock.optimize({ domain: "cardio", what: "cardio plan", quality: q })}
-          onAskCleo={() => dock.ask()}
-          messageClientId={clientId}
-          pending={pending}
-        />
       )}
       {mode === "overview" ? (
         <CardioOverview
           view={view}
-          onEdit={() => setMode("builder")}
+          intelligence={
+            <PlanIntelligence
+              domain="cardio"
+              clientKey={clientId}
+              quality={liveQuality}
+              cleo={cleo}
+              draft={view.draft ? { score: draftScore, label: "Draft" } : null}
+              onOptimize={(q) => dock.optimize({ domain: "cardio", what: "cardio plan", quality: q })}
+              onAskCleo={() => dock.ask()}
+              messageClientId={clientId}
+              pending={pending}
+            />
+          }
           onAsk={(a) => {
             ask(a);
           }}

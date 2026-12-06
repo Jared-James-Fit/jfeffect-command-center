@@ -114,10 +114,25 @@ describe("the athlete's roadmap card", () => {
     const html = wrap(qc, createElement(NutritionRoadmapCard));
     expect(html).toContain('data-roadmap-card="ready"');
     expect(html).toContain("Controlled fat loss");
-    expect(html).toContain("81 kg by");
+    expect(html).toContain("Goal weight");
+    expect(html).toContain("81 kg");
+    expect(html).toContain("Last weigh-in");
     expect(html).toMatch(/On track|Behind plan|Insufficient data|Ahead of plan/);
     expect(html).toContain("Next review");
     expect(html).toContain("Week 1 of");
+  });
+  it("labels a phase target when the approved goal has no weight, and dates the actual last weigh-in", () => {
+    const qc = new QueryClient();
+    const data = view({ unit: "lb", series: [{ date: TODAY, kg: 75 }, { date: addDays(TODAY, -1), kg: 74 }, { date: addDays(TODAY, 1), kg: 83 }] });
+    data.read!.plan.goal!.kg = null;
+    data.read!.currentBlock!.weight!.targetKg = 73;
+    qc.setQueryData(myRoadmapKey("athlete", null), data);
+    const html = wrap(qc, createElement(NutritionRoadmapCard));
+    expect(html).toContain("Phase target");
+    expect(html).toContain("160.9 lb");
+    expect(html).toContain("165.3 lb");
+    expect(html).not.toContain("183 lb");
+    expect(html).not.toContain("Goal weight");
   });
   it("a coached athlete whose coach hasn't approved one sees nothing", () => {
     const qc = new QueryClient();

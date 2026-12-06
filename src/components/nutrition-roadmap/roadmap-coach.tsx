@@ -117,7 +117,7 @@ export function RoadmapCoachCard({ clientId, className }: { clientId: string; cl
     return (
       <Card id="roadmap" className={cn("p-4 md:p-5", className)} data-roadmap-coach="no-goal">
         {header(undefined, actions)}
-        <p className="mt-2 text-[14px] text-muted-foreground">Nothing to plan yet. Set a bodyweight goal (Weight management, below), a meet prep, or a nutrition plan with a phase, and the roadmap drafts itself for your OK.</p>
+        <p className="mt-2 text-[14px] text-muted-foreground">Nothing to plan yet. Set a bodyweight goal in Weight management, a meet prep, or a nutrition plan with a phase, and the roadmap drafts itself for your OK.</p>
         {v.missing.length > 0 && (
           <ul className="mt-2 list-disc space-y-0.5 pl-5 text-[13px] text-muted-foreground">
             {v.missing.map((m) => (
@@ -195,7 +195,7 @@ export function RoadmapCoachCard({ clientId, className }: { clientId: string; cl
 
       <Accordion type="multiple" defaultValue={["journey"]} className="rounded-xl border border-border">
         <Section value="journey" title="The journey" sub={`${read.plan.blocks.length} blocks`}>
-          <BlockTimeline plan={read.plan} unit={v.unit} />
+          <BlockTimeline plan={read.plan} unit={v.unit} currentTargets={v.current} />
         </Section>
         <Section value="feasibility" title="Is the goal realistic?" sub={<VerdictChip verdict={read.plan.feasibility.verdict} />}>
           <FeasibilityDetail f={read.plan.feasibility} unit={v.unit} />

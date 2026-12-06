@@ -14,7 +14,7 @@
  * Reads the same canonical schedule as the client's own calendar
  * (useClientTrainingSchedule), so a finished block never shows as running.
  *
- * Plan quality sits first (the same strip as Nutrition and Cardio: the program's
+ * Plan quality follows the current program and performance (the same strip as Nutrition and Cardio: the program's
  * design score, how it's followed, Optimize with Cleo), and Cleo docks beside the
  * tab (Adjust program's engine: proposals with a tick per change, nothing applied
  * until the coach applies it), so the coach never leaves the tab to change it.
@@ -131,44 +131,29 @@ export function ClientTrainingTab({ clientId, client }: { clientId: string; clie
     ]);
   };
   return (
-    // On a phone the two columns are one list (`contents`), ordered so their analytics sits right
-    // under the program, a tap from it; on a computer it heads the side column.
-    <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)] gap-4 md:col-span-3 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start lg:gap-5" data-builder-page>
-      <ProgramQualityStrip clientId={clientId} dock={dock} hasProgram={!!focusId} className="order-1 lg:order-none lg:col-span-2" />
-      <div className="order-1 lg:order-none lg:col-span-2">
+    <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(300px,0.65fr)] lg:items-start lg:gap-5" data-builder-page>
+      <ProgramCard clientId={clientId} clientName={name} trainingDays={client?.committed_training_days ?? null} onFocus={setFocusId} />
+      <div className="min-w-0 scroll-mt-24" id={TRAINING_ANALYTICS_ANCHOR}>
+        <ClientPerformance clientId={clientId} client={client} />
+      </div>
+      <ProgramQualityStrip clientId={clientId} dock={dock} hasProgram={!!focusId} className="lg:col-span-2" />
+      <section id={TRAINING_SCHEDULE_ANCHOR} aria-label="Schedule" className="min-w-0 scroll-mt-24">
+        <Suspense fallback={<Card className="p-6 text-sm text-muted-foreground">Loading schedule…</Card>}>
+          <ScheduleManagerShell clientId={clientId} mode="coach" />
+        </Suspense>
+      </section>
+      <div className="min-w-0 space-y-4">
+        <GoalSummary clientId={clientId} compact hideWhenEmpty />
+        <AthleteSetupCard clientId={clientId} client={client} />
+        <FilmingAccountabilityCard clientId={clientId} />
+        <ClientNotesCard clientId={clientId} name={name} />
+      </div>
+      <div className="min-w-0 space-y-4 lg:col-span-2">
         <PlanEventTimeline clientId={clientId} renderMilestone={(m) => {
           const matches = plansOnDate((schedule.data?.blocks ?? []).filter((b) => b.status_derived !== "Draft"), m.date, (b) => ({ start: b.effective_start, end: b.effective_end }));
           return schedule.isLoading ? <p>Reading program…</p> : schedule.isError ? <p>Program unavailable.</p> : matches.length ? <div className="space-y-2">{matches.map((b) => <div key={b.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border p-2"><span>{b.name ?? "Training block"} · {b.status_derived}</span><Link to="/admin/blocks/$blockId" params={{ blockId: b.id }} className="font-medium underline">Open block</Link></div>)}<Button variant="outline" size="sm" className="w-full" onClick={() => dock.ask("Review the training for " + m.event.name + " (" + m.label + ", " + m.date + ") using the recorded blocks: " + matches.map((b) => (b.name ?? "Block") + " (block ID " + b.id + ")").join(", ") + ". Identify what is known and propose changes for review, without applying them.")}>Ask Cleo</Button></div> : <p className="text-muted-foreground">No dated block covers this milestone.</p>;
         }} />
-      </div>
-      {schedule.data && <div className="order-1 lg:order-none lg:col-span-2">
-        <TrainingBlockComparison key={clientId} schedule={schedule.data} onAsk={(text) => dock.ask(text)} />
-      </div>}
-      {/* the approved targets the program works toward, and Cleo's read on them (hidden when there are none) */}
-      <GoalSummary clientId={clientId} compact hideWhenEmpty className="order-1 lg:order-none lg:col-span-2" />
-      <div className="contents lg:block lg:min-w-0 lg:space-y-5">
-        <div className="order-2 min-w-0 lg:order-none">
-          <ProgramCard clientId={clientId} clientName={name} trainingDays={client?.committed_training_days ?? null} onFocus={setFocusId} />
-        </div>
-        <section id={TRAINING_SCHEDULE_ANCHOR} aria-label="Schedule" className="order-4 min-w-0 scroll-mt-24 lg:order-none">
-          <Suspense fallback={<Card className="p-6 text-sm text-muted-foreground">Loading schedule…</Card>}>
-            <ScheduleManagerShell clientId={clientId} mode="coach" />
-          </Suspense>
-        </section>
-      </div>
-      <div className="contents lg:block lg:min-w-0 lg:space-y-5">
-        <div className="order-3 min-w-0 lg:order-none" id={TRAINING_ANALYTICS_ANCHOR}>
-          <ClientPerformance clientId={clientId} client={client} />
-        </div>
-        <div className="order-5 min-w-0 lg:order-none">
-          <AthleteSetupCard clientId={clientId} client={client} />
-        </div>
-        <div className="order-5 min-w-0 lg:order-none">
-          <FilmingAccountabilityCard clientId={clientId} />
-        </div>
-        <div className="order-6 min-w-0 lg:order-none">
-          <ClientNotesCard clientId={clientId} name={name} />
-        </div>
+        {schedule.data && <TrainingBlockComparison key={clientId} schedule={schedule.data} onAsk={(text) => dock.ask(text)} />}
       </div>
       {/* Cleo, docked beside the tab: Adjust program's engine on their whole program. Its one way in is
           the strip's Optimize / Ask Cleo; once that's scrolled away the closed dock shows its handle. */}
@@ -253,7 +238,7 @@ function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId
   const placeWorkouts = useServerFn(rescheduleFromCommittedDays);
   const [placing, setPlacing] = useState(false);
   const first = clientName?.split(" ")[0] ?? null;
-  const { data, isLoading } = useClientTrainingSchedule(clientId);
+  const { data, isLoading, isError, refetch } = useClientTrainingSchedule(clientId);
   const [addOpen, setAddOpen] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
@@ -351,6 +336,15 @@ function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId
     onFocus?.(focus?.id ?? null);
   }, [focus?.id, onFocus]);
 
+  if (isError && !data) {
+    return (
+      <Card className="space-y-2 p-4" aria-label="Training program">
+        <h3 className="font-semibold">Training program</h3>
+        <p className="text-sm text-muted-foreground">Couldn’t load the program.</p>
+        <Button type="button" variant="outline" size="sm" onClick={() => void refetch()}>Try again</Button>
+      </Card>
+    );
+  }
   return (
     <Card className="min-w-0 overflow-hidden border-border bg-card" aria-label="Training program" data-training-program>
       <div className="p-4 sm:p-5">
@@ -444,34 +438,6 @@ function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId
           </>
         )}
 
-        {(alerts.length > 0 || gapLine) && (
-          <ul className="mt-3 space-y-2" data-training-alerts>
-            {gapLine && (
-              <li className="flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200" data-training-gaps>
-                <AlertTriangle className="h-4 w-4 shrink-0" />
-                <span className="min-w-0 flex-1">{gapLine}</span>
-                <Button asChild size="sm" variant="outline" className="h-9 shrink-0 border-amber-500/50 bg-background/60 px-3 text-xs">
-                  <Link to="/admin/program-gaps" search={{ client: clientId } as any}>Review</Link>
-                </Button>
-              </li>
-            )}
-            {alerts.map((a, i) => {
-              const action = alertAction(a);
-              return (
-                <li key={i} className="flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
-                  <AlertTriangle className="h-4 w-4 shrink-0" />
-                  <span className="min-w-0 flex-1">{alertText(a, first)}</span>
-                  {action && (
-                    <Button size="sm" variant="outline" className="h-9 shrink-0 border-amber-500/50 bg-background/60 px-3 text-xs" disabled={placing && a.kind === "unscheduled"} onClick={action.run}>
-                      {action.label}
-                    </Button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-
         {empty ? (
           <div className="@container mt-3 space-y-3">
             <p className="text-sm text-muted-foreground">
@@ -503,11 +469,41 @@ function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId
             </Button>
           </div>
         ) : null}
+
+        {(alerts.length > 0 || gapLine) && (
+          <ul className="mt-3 space-y-2" data-training-alerts>
+            {gapLine && (
+              <li className="flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200" data-training-gaps>
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span className="min-w-0 flex-1">{gapLine}</span>
+                <Button asChild size="sm" variant="outline" className="h-9 shrink-0 border-amber-500/50 bg-background/60 px-3 text-xs">
+                  <Link to="/admin/program-gaps" search={{ client: clientId } as any}>Review</Link>
+                </Button>
+              </li>
+            )}
+            {alerts.map((a, i) => {
+              const action = alertAction(a);
+              return (
+                <li key={i} className="flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span className="min-w-0 flex-1">{alertText(a, first)}</span>
+                  {action && (
+                    <Button size="sm" variant="outline" className="h-9 shrink-0 border-amber-500/50 bg-background/60 px-3 text-xs" disabled={placing && a.kind === "unscheduled"} onClick={action.run}>
+                      {action.label}
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </div>
 
       {(roadmap.live.length + roadmap.drafts.length + roadmap.past.length) > 0 && (
-        <div className="border-t border-border px-4 pb-2 pt-3 sm:px-5" data-training-roadmap>
-          <div className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">Roadmap</div>
+        <details className="group border-t border-border px-4 sm:px-5" data-training-roadmap>
+          <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-sm font-medium [&::-webkit-details-marker]:hidden">
+            Program blocks <ChevronDown className="h-4 w-4 text-muted-foreground group-open:rotate-180" aria-hidden />
+          </summary>
           <ul className="divide-y divide-border/60">
             {roadmap.live.map((b, i) => (
               <RoadmapRow
@@ -544,7 +540,7 @@ function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId
               )}
             </>
           )}
-        </div>
+        </details>
       )}
 
       <AddTrainingSheet

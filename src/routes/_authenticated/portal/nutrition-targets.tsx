@@ -45,7 +45,7 @@ import { TodaysPlanHero } from "@/components/nutrition/TodaysPlanHero";
 import { MacroTargetsChart } from "@/components/nutrition/MacroTargetsChart";
 import { MealPlanReader } from "@/components/nutrition/MealPlanReader";
 import { NutritionInfoSheet, RulesList } from "@/components/nutrition/NutritionInfoSheet";
-import { TodaysIntakeCard, LogFoodToolButton } from "@/components/nutrition/TodaysIntakeCard";
+import { FoodLogEntry } from "@/components/nutrition/TodaysIntakeCard";
 import { CookbookToolTile } from "@/components/nutrition/CookbookSheet";
 import { NutritionToolsCard, ToolRow, ToolTile } from "@/components/nutrition/NutritionToolsCard";
 import { GroceryListEntryCard } from "@/components/nutrition/GroceryListSheet";
@@ -276,14 +276,6 @@ function PortalNutrition() {
       <PageHeader title="Nutrition" />
 
       <div className="space-y-4 px-4 pb-[max(6rem,env(safe-area-inset-bottom))] pt-4 md:px-6">
-        {/* 0. The roadmap (only once their coach approved one): the block, the goal, where they stand. */}
-        <SectionErrorBoundary label="Nutrition roadmap">
-          <Suspense fallback={null}>
-            <NutritionRoadmapCard />
-          </Suspense>
-        </SectionErrorBoundary>
-
-        {/* 1. Which day's plan: a slim switch (date + chips), not a hero; the targets card names the day. */}
         <SectionErrorBoundary label="Today's plan">
           <TodaysPlanHero
             planChoices={planChoices}
@@ -297,8 +289,58 @@ function PortalNutrition() {
           />
         </SectionErrorBoundary>
 
-        {/* 2. Meal Plan first: it's what the client opens Nutrition for. Its PDF
-            is the Tools tile (one PDF button on the page, reachable on any day). */}
+        <Card className={cn("overflow-hidden", planArrived)}>
+          <SectionErrorBoundary label="Nutrition targets">
+            {planQ.isLoading ? (
+              <TargetsCardSkeleton />
+            ) : planQ.fetchStatus === "paused" && !plan ? (
+              <OfflineState what="your plan" />
+            ) : planQ.isError && !plan ? (
+              <ErrorState error={planQ.error} what="your plan" onRetry={() => planQ.refetch()} retrying={planQ.isFetching} />
+            ) : (
+              <div className="space-y-3 p-4 md:p-5">
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="flex min-w-0 items-center gap-2 text-base font-semibold">
+                    <Target className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+                    {selection.isManual ? "Selected day targets" : "Daily targets"}
+                  </h2>
+                  {day?.notes && String(day.notes).trim() && (
+                    <a href="#meal-plan" className="inline-flex min-h-10 shrink-0 items-center rounded-md px-2 text-sm font-semibold text-primary focus-visible:ring-2 focus-visible:ring-ring">
+                      View meals
+                    </a>
+                  )}
+                </div>
+                {day ? (
+                  <>
+                    {phase && <div className="text-xs text-muted-foreground">{phase}</div>}
+                    <MacroTargetsChart
+                      compact
+                      calories={day.calories}
+                      protein={day.protein}
+                      carbs={day.carbs}
+                      fats={day.fats}
+                      fibre={day.fibre}
+                      water={plan.water ?? null}
+                      steps={day.steps ?? null}
+                    />
+                  </>
+                ) : (
+                  <p className="text-sm text-muted-foreground">{missingDayNote ?? "No nutrition targets assigned yet."}</p>
+                )}
+              </div>
+            )}
+          </SectionErrorBoundary>
+          <SectionErrorBoundary label="Food log">
+            <FoodLogEntry />
+          </SectionErrorBoundary>
+        </Card>
+
+        <SectionErrorBoundary label="Nutrition roadmap">
+          <Suspense fallback={null}>
+            <NutritionRoadmapCard />
+          </Suspense>
+        </SectionErrorBoundary>
+
         {planQ.isLoading && (
           <>
             <MealPlanCardSkeleton />
@@ -307,7 +349,7 @@ function PortalNutrition() {
         )}
         {plan && day && (
           <SectionErrorBoundary label="Meal plan">
-            <Card className={cn("space-y-4 p-4 md:p-5", planArrived)}>
+            <Card id="meal-plan" className={cn("scroll-mt-24 space-y-4 p-4 md:p-5", planArrived)}>
               <div className="flex items-center gap-2">
                 <Utensils className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
                 <div className="min-w-0 flex-1">
@@ -325,7 +367,6 @@ function PortalNutrition() {
                   Your coach hasn't added meal details for this day yet.
                 </div>
               )}
-              {/* 3. The meal plan's own tools, right under it: weighing, then the grocery list. */}
               {(weighingRules || clientId || supplements.items.length > 0) && (
                 <div className="space-y-2">
                   {weighingRules && (
@@ -351,58 +392,6 @@ function PortalNutrition() {
           </SectionErrorBoundary>
         )}
 
-        {/* 4. Nutrition Targets for the same day as the meal plan. */}
-        <SectionErrorBoundary label="Nutrition targets">
-          {planQ.isLoading ? (
-            <TargetsCardSkeleton />
-          ) : planQ.fetchStatus === "paused" && !plan ? (
-            <OfflineState what="your plan" />
-          ) : planQ.isError && !plan ? (
-            <ErrorState error={planQ.error} what="your plan" onRetry={() => planQ.refetch()} retrying={planQ.isFetching} />
-          ) : !plan ? (
-            <Card className="p-5">
-              <div className="flex items-center gap-2">
-                <Target className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
-                <div>
-                  <div className="text-base font-semibold">Nutrition targets</div>
-                  <div className="text-xs text-muted-foreground">
-                    No nutrition targets assigned yet.
-                  </div>
-                </div>
-              </div>
-            </Card>
-          ) : (
-            <Card className={cn("space-y-4 p-4 md:p-5", planArrived)}>
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <Target className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
-                  <div>
-                    <div className="text-base font-semibold">Nutrition targets</div>
-                    <div className="text-xs text-muted-foreground">
-                      {day?.day_label || DAY_TYPE_LABEL[automaticDayType]}
-                      {phase ? ` · ${phase}` : ""}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {day ? (
-                <MacroTargetsChart
-                  calories={day.calories}
-                  protein={day.protein}
-                  carbs={day.carbs}
-                  fats={day.fats}
-                  fibre={day.fibre}
-                  water={plan.water ?? null}
-                  steps={(day as any).steps ?? null}
-                />
-              ) : (
-                <div className="text-xs text-muted-foreground">{missingDayNote ?? "No uploaded meal plan is available yet."}</div>
-              )}
-            </Card>
-          )}
-        </SectionErrorBoundary>
-
         {plan?.client_notes && (
           <Card className="p-4 md:p-5">
             <div className="mb-2 flex items-center gap-2">
@@ -413,8 +402,6 @@ function PortalNutrition() {
           </Card>
         )}
 
-        {/* Nutrition Tools — always open, right under the plan. Every tool appears
-            once on the page: Log Food, the PDF and the Cookbook live only here. */}
         <SectionErrorBoundary label="Nutrition tools">
           <NutritionToolsCard
             viewer="client"
@@ -423,7 +410,6 @@ function PortalNutrition() {
             showCalculator={!plan}
             tiles={
               <>
-                <LogFoodToolButton />
                 <ToolTile
                   icon={Download}
                   title="Meal Plan PDF"
@@ -446,12 +432,6 @@ function PortalNutrition() {
           <RecentAdherenceWidget />
         </SectionErrorBoundary>
 
-        {/* 5. Today's Intake — only when food logging is actually in use. */}
-        <SectionErrorBoundary label="Today's intake">
-          <TodaysIntakeCard />
-        </SectionErrorBoundary>
-
-        {/* 6. Today's cardio as one line (it's logged in the workout or on Workouts, never here too). */}
         {clientId && (
           <SectionErrorBoundary label="Cardio">
             <ClientCardioSection clientId={clientId} hideWhenEmpty variant="line" />

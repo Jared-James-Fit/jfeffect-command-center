@@ -350,23 +350,26 @@ describe("nutrition plan quality (rework)", () => {
 /* ── wiring ── */
 
 describe("one signature strip on every management tab", () => {
-  it("Training, Nutrition and Cardio lead with the same component, Optimize opens their own Cleo with the brief", () => {
+  it("Training, Nutrition and Cardio share their quality review after the current plan, and Optimize opens their own Cleo", () => {
     const training = read("src/components/clients/client-training-tab.tsx");
     expect(training).toMatch(/<ProgramQualityStrip clientId=\{clientId\} dock=\{dock\}/);
-    expect(training.indexOf("<ProgramQualityStrip")).toBeLessThan(training.indexOf("<ProgramCard clientId"));
+    expect(training.indexOf("<ProgramCard clientId")).toBeLessThan(training.indexOf("<ProgramQualityStrip"));
     expect(training).toMatch(/dock\.optimize\(\{ domain: "training"/);
     expect(training).toContain('target={{ kind: "client", clientId, focusBlockId: focusId }}');
     expect(training).toMatch(/data-builder-page/);
 
     const page = read("src/route-pages/_authenticated/admin/clients.$id.tsx");
     const nutrition = page.slice(page.indexOf('<TabsContent value="nutrition"'), page.indexOf('<TabsContent value="cardio"'));
-    expect(nutrition.indexOf("<NutritionQualityCard")).toBeLessThan(nutrition.indexOf("<NutritionRequestPanel"));
+    expect(nutrition.indexOf("<NutritionTargetsPanel")).toBeLessThan(nutrition.indexOf("<NutritionQualityCard"));
     expect(read("src/components/nutrition/NutritionQualityCard.tsx")).toMatch(/<PlanIntelligence[\s\S]*domain="nutrition"/);
     expect(read("src/components/nutrition/nutrition-cleo-dock.tsx")).toMatch(/<DockBrief dock=\{dock\} \/>/);
 
     const cardio = read("src/components/cardio/cardio-workspace.tsx");
     expect(cardio).toMatch(/<PlanIntelligence[\s\S]*domain="cardio"/);
-    expect(cardio.indexOf("<PlanIntelligence")).toBeLessThan(cardio.indexOf("<CardioOverview"));
+    const overview = read("src/components/cardio/cardio-overview.tsx");
+    expect(overview.indexOf("data-cardio-kpis")).toBeLessThan(overview.indexOf("data-cardio-current"));
+    expect(overview.indexOf("data-cardio-current")).toBeLessThan(overview.indexOf("{intelligence}"));
+    expect(overview.indexOf("{intelligence}")).toBeLessThan(overview.indexOf("<PlanEventTimeline"));
     expect(cardio).toMatch(/<DockBrief dock=\{dock\} \/>/);
     expect(read("src/components/cardio/cardio-overview.tsx")).not.toMatch(/QualityScoreCard/);
   });
@@ -625,7 +628,7 @@ describe("one way into Cleo per page, and it stays reachable", () => {
     const training = read("src/components/clients/client-training-tab.tsx");
     expect(training).not.toMatch(/Adjust with Cleo/);
     expect(training).not.toMatch(/data-training-cleo/);
-    expect(read("src/route-pages/_authenticated/admin/clients.$id.tsx")).toContain('<NutritionTargetsPanel clientId={id} className="md:col-span-2" cleoEntry={false} />');
+    expect(read("src/route-pages/_authenticated/admin/clients.$id.tsx")).toContain('<NutritionTargetsPanel clientId={id} className="min-w-0" cleoEntry={false} />');
     expect(read("src/components/nutrition-targets-panel.tsx")).toMatch(/\{cleoEntry && <NutritionCleoEntry clientId=\{clientId\} \/>\}/);
     expect(read("src/components/cardio/cardio-builder.tsx")).not.toMatch(/<CleoLauncher/);
   });
