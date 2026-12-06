@@ -1,6 +1,6 @@
 import { ShieldCheck } from "lucide-react";
 import type { ReactNode } from "react";
-import { DashboardSplash } from "@/components/dashboard-splash";
+import { FullPageLoader } from "@/components/full-page-loader";
 import { Button } from "@/components/ui/button";
 import { useNavigate } from "@tanstack/react-router";
 import { useClientImpersonation } from "@/lib/client-impersonation";
@@ -10,7 +10,7 @@ import { supabase } from "@/integrations/supabase/client";
 export function AgreementExitButton() {
   const { client, isImpersonating, stop, returnTo } = useClientImpersonation();
   const navigate = useNavigate();
-  return <Button variant="ghost" size="sm" onClick={async () => {
+  return <Button variant="ghost" size="sm" className="min-h-11" onClick={async () => {
     if (isImpersonating) {
       if (client?.pov) void endPovFn({ data: { sessionId: client.pov.id, why: "exit" } }).catch(() => {});
       stop();
@@ -25,7 +25,7 @@ export function AgreementExitButton() {
 export function AgreementAccessScreen({ title, description, checking, retry, children }: {
   title?: string; description?: string; checking?: boolean; retry?: () => void; children?: ReactNode;
 }) {
-  if (checking) return <DashboardSplash onRetry={retry} />;
+  if (checking) return <FullPageLoader onRetry={retry} recoveryAction={<AgreementExitButton />} />;
   return (
     <main className="min-h-[100dvh] bg-background px-4 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] pt-[calc(env(safe-area-inset-top)+2rem)]">
       <div className="mx-auto max-w-lg space-y-5">

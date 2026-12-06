@@ -6,10 +6,10 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useClientImpersonation } from "@/lib/client-impersonation";
-import { beginPov, changePovMode, toPovSession } from "@/lib/pov/pov-client";
+import { changePovMode, toPovSession } from "@/lib/pov/pov-client";
 import { endPovFn, touchPovFn } from "@/lib/pov/pov-session.functions";
 import { endedWords, POV_TOUCH_MS, timeLeft } from "@/lib/pov/pov-rules";
-import { installPovFetchGuard, povEditing, putBackPovEvents, recordPovPage, setPovPending, takePovEvents } from "@/lib/pov/pov-store";
+import { installPovFetchGuard, povEditing, putBackPovEvents, recordPovPage, takePovEvents } from "@/lib/pov/pov-store";
 import { purgeClientData } from "@/lib/pov/purge-client-cache";
 
 /**
@@ -64,7 +64,6 @@ export function ClientPovBanner() {
   const pathname = useRouterState({ select: (st) => st.location.pathname });
   const [now, setNow] = useState(() => Date.now());
   const [switching, setSwitching] = useState(false);
-  const starting = useRef(false);
   const qc = useQueryClient();
   // Private viewer-relative results cannot outlive the authorized session.
   useEffect(() => {
@@ -87,30 +86,6 @@ export function ClientPovBanner() {
   useEffect(() => {
     if (shown) installPovFetchGuard((import.meta as any).env?.VITE_SUPABASE_URL);
   }, [shown]);
-
-  // A view opened without the server's record (an entry point that only switches into the
-  // account, or a reload of one made before this shipped) opens one now, view-only and with
-  // nothing asked; until it answers, writes are stopped like view-only. No access: back out.
-  useEffect(() => {
-    if (!shown || !client || pov || starting.current) return;
-    starting.current = true;
-    setPovPending(true);
-    beginPov(client.id)
-      .then((s) => {
-        if (s) updatePov(s);
-        else exit("cancelled");
-      })
-      .catch((e) => {
-        toast.error(e?.message ?? "Couldn't open the account");
-        purgeClientData(qc, [client.id, client.user_id]);
-        exit("refused");
-      })
-      .finally(() => {
-        setPovPending(false);
-        starting.current = false;
-      });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shown, client?.id, pov?.id]);
 
   // Every page opened is on the record.
   useEffect(() => {

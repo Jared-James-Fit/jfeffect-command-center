@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react";
 import { Loader2 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
-import { DashboardSplash } from "@/components/dashboard-splash";
+import { FullPageLoader } from "@/components/full-page-loader";
 import { SlowNote } from "@/components/loading/load-states";
 
 /** A page that's still on its way after 20 s: start it over (its code or data request hung). */
@@ -28,7 +28,7 @@ export function RoutePending() {
   const inShell = useContext(ShellPageContext);
   const signedIn = useContext(SignedInAppContext);
   if (inShell) return <RoutePendingSkeleton />;
-  if (signedIn) return <DashboardSplash />;
+  if (signedIn) return <FullPageLoader />;
   return (
     <div className="grid min-h-[60dvh] place-items-center" role="status" aria-label="Loading">
       <div className="flex flex-col items-center gap-2">

@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { z } from "zod";
 import { useAuth } from "@/lib/auth";
 import { launchTarget } from "@/lib/launch-home";
-import { AuthSplash } from "@/components/auth-splash";
+import { FullPageLoader } from "@/components/full-page-loader";
 import { AuthShell, AuthLogo } from "@/components/auth/auth-shell";
 import { SignInForm } from "@/components/auth/sign-in-form";
 import { shareMeta } from "@/lib/share-meta";
@@ -11,6 +11,7 @@ import { shareMeta } from "@/lib/share-meta";
 export const Route = createFileRoute("/auth")({
   head: () => ({ meta: [{ title: "JF Effect — Private Coaching OS" }, ...shareMeta({ title: "Sign in to JF Effect", description: "Your training, nutrition and coaching in one place.", path: "/auth" })] }),
   validateSearch: z.object({ next: z.string().optional() }),
+  pendingComponent: () => <FullPageLoader />,
   component: AuthPage,
 });
 
@@ -39,7 +40,7 @@ function AuthPage() {
   // Avoid flashing the login form while the session is still restoring,
   // or while an authenticated user with a resolved role is being routed.
   if (loading || (user && role)) {
-    return <AuthSplash />;
+    return <FullPageLoader label="Opening your account" />;
   }
 
   // A successful password login can establish the Supabase session before a
