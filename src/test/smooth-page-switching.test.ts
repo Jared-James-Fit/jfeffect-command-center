@@ -74,12 +74,12 @@ describe("the portal knows coaching vs member on its first frame", () => {
     const gate = src.slice(src.indexOf("function PortalNutritionByTier"), src.indexOf("function PortalNutrition()"));
     expect(gate).toContain("<PageBodySkeleton />");
     expect(gate).not.toContain("return null");
-    expect(gate).toContain('tier === "self_serve" ? <MemberNutritionPage /> : <PortalNutrition />');
+    expect(gate).toContain('tier === "self_serve" ? <MemberNutritionPage key={accountKey} /> : <PortalNutrition key={accountKey} />');
   });
 
   it("member screens saved on the device are keyed per person", () => {
     const nutrition = read("src/components/nutrition/member-nutrition-page.tsx");
-    expect(read("src/components/nutrition/TargetsHistorySparkline.tsx")).toContain('queryKey: ["m-targets-history", user?.id]');
+    expect(read("src/components/nutrition/TargetsHistorySparkline.tsx")).toContain('target.key(["m-targets-history"])');
     expect(nutrition).toContain('queryKey: ["m-nutrition-targets", uid]');
     expect(read("src/lib/member-access.ts")).toContain('queryKey: ["current-member-access", uid, native]');
     expect(read("src/lib/pov/use-pov-access.ts")).toContain('key(["pov-access", native])');

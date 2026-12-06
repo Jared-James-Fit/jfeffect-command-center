@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Info } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -13,6 +13,28 @@ type PlanChoice = {
   id: string;
   title: string;
 };
+
+export function NutritionTodayHeading({ dateLabel, dayTitle, suggested, info }: {
+  dateLabel: string;
+  dayTitle?: string;
+  suggested?: boolean;
+  info?: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-8 items-center gap-2 px-0.5">
+      <h2 className="min-w-0 text-[13px] font-bold text-muted-foreground">
+        <span className="text-foreground">Today</span> · {dateLabel}
+        {dayTitle && <> · <span className="text-foreground">{dayTitle}</span></>}
+      </h2>
+      {suggested && (
+        <span className="shrink-0 rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-500">
+          Suggested
+        </span>
+      )}
+      {info && <div className="ml-auto flex shrink-0 items-center gap-1">{info}</div>}
+    </div>
+  );
+}
 
 /**
  * Which day's plan the page shows: one line (today's date, the ⓘ), then the
@@ -29,6 +51,7 @@ export function TodaysPlanHero({
   todayPlanId,
   automaticDayType,
   onSelectPlan,
+  onReturnToToday,
   resolution,
   isManual,
   dateLabel,
@@ -39,6 +62,7 @@ export function TodaysPlanHero({
   todayPlanId: string | null;
   automaticDayType: ClientNutritionDayType;
   onSelectPlan: (planDayId: string) => void;
+  onReturnToToday: () => void;
   resolution: DayResolution | null;
   /** True when the client selected a different uploaded meal-plan record. */
   isManual: boolean;
@@ -49,7 +73,7 @@ export function TodaysPlanHero({
   const automaticLabel =
     automaticDayType === "high" ? `High Day · ${highWeekday}` : DAY_TYPE_LABEL[automaticDayType];
   // one saved day (or none): nothing to pick, so the line just says what today is
-  const picking = planChoices.length > 1;
+  const picking = planChoices.length > 1 || (planChoices.length === 1 && !todayPlanId);
   const todayTitle = planChoices.find((c) => c.id === todayPlanId)?.title ?? automaticLabel;
 
   // the chip that's on is always in view (the row scrolls sideways on a phone)
@@ -67,21 +91,15 @@ export function TodaysPlanHero({
 
   return (
     <section aria-label="Today's plan" className="space-y-2" data-todays-plan>
-      <div className="flex min-h-8 items-center gap-2 px-0.5">
-        <h2 className="min-w-0 truncate text-[13px] font-bold text-muted-foreground">
-          <span className="text-foreground">Today</span> · {dateLabel}
-          {!picking && <> · <span className="text-foreground">{todayTitle}</span></>}
-        </h2>
-        {suggested && (
-          <span className="shrink-0 rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-500">
-            Suggested
-          </span>
-        )}
-        <div className="ml-auto flex shrink-0 items-center gap-1">
-          {isManual && todayPlanId && (
+      <NutritionTodayHeading
+        dateLabel={dateLabel}
+        dayTitle={!picking && planChoices.length > 0 ? todayTitle : undefined}
+        suggested={planChoices.length > 0 && suggested}
+        info={planChoices.length > 0 && <>
+          {isManual && (
             <button
               type="button"
-              onClick={() => onSelectPlan(todayPlanId)}
+              onClick={onReturnToToday}
               className="h-8 rounded-full px-2.5 text-[12px] font-bold text-primary active:bg-primary/10"
               data-plan-back-to-today
             >
@@ -109,8 +127,8 @@ export function TodaysPlanHero({
               )}
             </PopoverContent>
           </Popover>
-        </div>
-      </div>
+        </>}
+      />
 
       {picking && (
         <div

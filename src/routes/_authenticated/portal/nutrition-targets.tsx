@@ -20,7 +20,7 @@ import { PageHeader } from "@/components/app-shell";
 import { PageBodySkeleton } from "@/components/route-pending";
 import { supabase } from "@/integrations/supabase/client";
 import { Card } from "@/components/ui/card";
-import { ClipboardList, Download, FileText, Pill, Scale, ShieldAlert, Target, Utensils } from "lucide-react";
+import { ClipboardList, Download, FileText, Pill, Scale, ShieldAlert, Utensils } from "lucide-react";
 import { NUTRITION_DISCLAIMER, NUTRITION_DISCLAIMER_TITLE } from "@/lib/nutrition-disclaimer";
 import { getCoachAssignedMealPlan } from "@/lib/nutrition-targets/member-targets.functions";
 import { clientWorkoutsQuery, PAGE_CACHE_MS, PAGE_FRESH_MS, primaryWorkouts } from "@/lib/client-workouts-query";
@@ -42,10 +42,9 @@ import {
   type DayResolution,
 } from "@/lib/client-nutrition-day";
 import { TodaysPlanHero } from "@/components/nutrition/TodaysPlanHero";
-import { MacroTargetsChart } from "@/components/nutrition/MacroTargetsChart";
+import { DailyTargetsCard } from "@/components/nutrition/DailyTargetsCard";
 import { MealPlanReader } from "@/components/nutrition/MealPlanReader";
 import { NutritionInfoSheet, RulesList } from "@/components/nutrition/NutritionInfoSheet";
-import { FoodLogEntry } from "@/components/nutrition/TodaysIntakeCard";
 import { CookbookToolTile } from "@/components/nutrition/CookbookSheet";
 import { NutritionToolsCard, ToolRow, ToolTile } from "@/components/nutrition/NutritionToolsCard";
 import { GroceryListEntryCard } from "@/components/nutrition/GroceryListSheet";
@@ -55,7 +54,7 @@ import { RecentAdherenceWidget } from "@/components/nutrition/RecentAdherenceWid
 import { ClientCardioSection } from "@/components/cardio/ClientCardioSection";
 import { FoodLogPlanProvider, type FoodLogPlan } from "@/components/nutrition/food-log-context";
 import { planMealsFromNotes } from "@/lib/food-log-plan";
-import type { DayTarget, PlanMeal } from "@/lib/food-log";
+import { targetFromPlanDay, type PlanMeal } from "@/lib/food-log";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
 
 // the roadmap card (and its chart) loads after the page: nothing on Nutrition waits for it
@@ -72,6 +71,9 @@ export const Route = createFileRoute("/_authenticated/portal/nutrition-targets")
  */
 function PortalNutritionByTier() {
   const { tier, loading } = useServiceTier();
+  const portalUserId = usePortalUserId();
+  const { client } = useClientImpersonation();
+  const accountKey = client ? `preview:${client.id}:${client.pov?.id ?? ""}` : `self:${portalUserId ?? ""}`;
   if (loading) {
     return (
       <>
@@ -80,7 +82,7 @@ function PortalNutritionByTier() {
       </>
     );
   }
-  return tier === "self_serve" ? <MemberNutritionPage /> : <PortalNutrition />;
+  return tier === "self_serve" ? <MemberNutritionPage key={accountKey} /> : <PortalNutrition key={accountKey} />;
 }
 
 function PortalNutrition() {
@@ -144,7 +146,7 @@ function PortalNutrition() {
   // Today's plan day is the one the coach set for today's kind of day and
   // weekday (pickPlanDayForDate: "Training Day (Friday Only)" on a training
   // Friday). The client can still pick any saved day by its stable ID.
-  const [manualPlanId, setManualPlanId] = usePortalTabPosition<string | null>("nutrition.plan", () => null);
+  const [manualPlanId, setManualPlanId] = usePortalTabPosition<string | null>(`nutrition.plan:${impersonatedClient?.id ?? "self"}:${portalUserId}`, () => null);
   const selection = resolvePlanDaySelection(
     days,
     { dayType: resolution.dayType, baseType: resolution.baseType, weekday: weekdayForISO(todayISO) },
@@ -184,18 +186,9 @@ function PortalNutrition() {
       dayCache.set(dateISO, found);
       return found;
     };
-    const num = (v: unknown) => {
-      const x = typeof v === "number" ? v : parseFloat(String(v ?? ""));
-      return Number.isFinite(x) && x > 0 ? x : null;
-    };
     const mealCache = new Map<string, PlanMeal[]>();
     return {
-      targetFor: (dateISO: string): DayTarget | null => {
-        const pd = dayFor(dateISO);
-        if (!pd) return null;
-        const t: DayTarget = { calories: num(pd.calories), protein: num(pd.protein), carbs: num(pd.carbs), fat: num(pd.fats), label: pd.day_label ?? null };
-        return t.calories || t.protein ? t : null;
-      },
+      targetFor: (dateISO: string) => targetFromPlanDay(dayFor(dateISO)),
       mealsFor: (dateISO: string): PlanMeal[] => {
         const pd = dayFor(dateISO);
         const key = String(pd?.id ?? "");
@@ -264,12 +257,12 @@ function PortalNutrition() {
     }
   };
 
-  // The targets card names the day and the phase; goal and structure are the coach's detail.
+  // The targets card shows the day and the phase; goal and structure are the coach's detail.
   const phase = plan?.phase ? String(plan.phase).trim() : "";
 
-  const missingDayNote = plan && !day
-    ? `No ${DAY_TYPE_LABEL[automaticDayType]} plan is assigned for today. You can still review any uploaded plan above.`
-    : null;
+  const missingDayNote = planChoices.length > 0
+    ? `No ${DAY_TYPE_LABEL[automaticDayType]} plan is assigned for today. Select a plan day above to view its targets.`
+    : "No nutrition targets assigned yet.";
 
   return (
     <FoodLogPlanProvider value={foodLogPlan}>
@@ -283,57 +276,37 @@ function PortalNutrition() {
             todayPlanId={selection.automaticPlanDayId}
             automaticDayType={automaticDayType}
             onSelectPlan={(planDayId) => setManualPlanId(planDayId === selection.automaticPlanDayId ? null : planDayId)}
+            onReturnToToday={() => setManualPlanId(null)}
             resolution={shownResolution}
             isManual={selection.isManual}
             dateLabel={format(new Date(), "EEE, MMM d")}
           />
         </SectionErrorBoundary>
 
-        <Card className={cn("overflow-hidden", planArrived)}>
-          <SectionErrorBoundary label="Nutrition targets">
-            {planQ.isLoading ? (
-              <TargetsCardSkeleton />
-            ) : planQ.fetchStatus === "paused" && !plan ? (
-              <OfflineState what="your plan" />
-            ) : planQ.isError && !plan ? (
-              <ErrorState error={planQ.error} what="your plan" onRetry={() => planQ.refetch()} retrying={planQ.isFetching} />
-            ) : (
-              <div className="space-y-3 p-4 md:p-5">
-                <div className="flex items-center justify-between gap-3">
-                  <h2 className="flex min-w-0 items-center gap-2 text-base font-semibold">
-                    <Target className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-                    {selection.isManual ? "Selected day targets" : "Daily targets"}
-                  </h2>
-                  {day?.notes && String(day.notes).trim() && (
-                    <a href="#meal-plan" className="inline-flex min-h-10 shrink-0 items-center rounded-md px-2 text-sm font-semibold text-primary focus-visible:ring-2 focus-visible:ring-ring">
-                      View meals
-                    </a>
-                  )}
-                </div>
-                {day ? (
-                  <>
-                    {phase && <div className="text-xs text-muted-foreground">{phase}</div>}
-                    <MacroTargetsChart
-                      compact
-                      calories={day.calories}
-                      protein={day.protein}
-                      carbs={day.carbs}
-                      fats={day.fats}
-                      fibre={day.fibre}
-                      water={plan.water ?? null}
-                      steps={day.steps ?? null}
-                    />
-                  </>
-                ) : (
-                  <p className="text-sm text-muted-foreground">{missingDayNote ?? "No nutrition targets assigned yet."}</p>
-                )}
-              </div>
-            )}
-          </SectionErrorBoundary>
-          <SectionErrorBoundary label="Food log">
-            <FoodLogEntry />
-          </SectionErrorBoundary>
-        </Card>
+        <DailyTargetsCard
+          className={planArrived}
+          title={selection.isManual ? "Selected day targets" : "Daily targets"}
+          source={day && phase}
+          action={day?.notes && String(day.notes).trim() ? (
+            <a href="#meal-plan" className="inline-flex min-h-11 items-center rounded-md px-2 text-sm font-semibold text-primary focus-visible:ring-2 focus-visible:ring-ring">
+              View meals
+            </a>
+          ) : null}
+          targets={day ? {
+            calories: day.calories, protein: day.protein, carbs: day.carbs, fats: day.fats,
+            fibre: day.fibre, water: plan.water ?? null, steps: day.steps ?? null,
+          } : undefined}
+        >
+          {!day && (planQ.isLoading ? (
+            <TargetsCardSkeleton />
+          ) : planQ.fetchStatus === "paused" && !plan ? (
+            <OfflineState what="your plan" />
+          ) : planQ.isError && !plan ? (
+            <ErrorState error={planQ.error} what="your plan" onRetry={() => planQ.refetch()} retrying={planQ.isFetching} />
+          ) : (
+            <p className="text-sm text-muted-foreground">{missingDayNote}</p>
+          ))}
+        </DailyTargetsCard>
 
         <SectionErrorBoundary label="Nutrition roadmap">
           <Suspense fallback={null}>

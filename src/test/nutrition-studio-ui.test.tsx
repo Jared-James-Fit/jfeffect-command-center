@@ -22,6 +22,8 @@ vi.mock("@/lib/service-tier", async (original) => ({ ...(await original<any>()),
 vi.mock("@/lib/client-pov-args", () => ({ usePovArgs: () => fixture.preview ? { viewAsUserId: "athlete", viewAsClientId: "c1" } : {}, usePovFn: (fn: any) => fn }));
 vi.mock("@/components/app-shell", () => ({ PageHeader: ({ title }: { title: string }) => createElement("h1", null, title) }));
 
+const { foodLogDayKey } = await import("@/components/nutrition/food-log-context");
+const { DailyNutritionPanel } = await import("@/components/nutrition/DailyNutritionPanel");
 const { MemberNutritionPage } = await import("@/components/nutrition/member-nutrition-page");
 const { todayLocalISO } = await import("@/lib/today");
 const { MealBuilder } = await import("@/components/nutrition-studio/meal-builder");
@@ -80,6 +82,13 @@ describe("a member's food log reads their plan", () => {
     expect(fl.targetFor("2026-11-24")?.calories).toBe(2100); // Tuesday
     expect(fl.mealsFor("2026-11-23").length).toBeGreaterThan(0);
   });
+  it("a selected day supplies both targets and meals without changing the schedule for other log dates", () => {
+    const fl = memberFoodLogPlan(plan, ["Monday"], { date: "2026-11-23", dayId: "r" })!;
+    expect(fl.targetFor("2026-11-23")?.calories).toBe(2100);
+    expect(fl.mealsFor("2026-11-23")).toEqual(fl.mealsFor("2026-11-24"));
+    expect(fl.targetFor("2026-11-16")?.calories).toBe(2500);
+    expect(fl.mealsFor("2026-11-16")).not.toEqual(fl.mealsFor("2026-11-23"));
+  });
   it("no plan, nothing changes", () => {
     expect(memberFoodLogPlan({ days: [] }, [])).toBeNull();
     expect(memberFoodLogPlan(null, [])).toBeNull();
@@ -87,7 +96,7 @@ describe("a member's food log reads their plan", () => {
 });
 
 describe("the member Nutrition landing", () => {
-  function landingPage(premium: boolean, targets: Record<string, number> | null, day: Record<string, unknown> = {}, paid = false) {
+  function landingPage(premium: boolean, targets: Record<string, number> | null, day: Record<string, unknown> = {}, paid = false, showLog = false) {
     const qc = new QueryClient();
     const uid = fixture.preview ? "athlete" : "u1";
     const clientId = fixture.preview ? "c1" : null;
@@ -98,17 +107,30 @@ describe("the member Nutrition landing", () => {
     });
     qc.setQueryData(["m-nutrition-targets", uid], targets);
     qc.setQueryData(["m-coach-meal-plan", clientId, uid], null);
-    qc.setQueryData(["nutrition-dashboard", todayLocalISO(), fixture.preview ? uid : null], { meals: [], target: targets, ...day });
+    qc.setQueryData(foodLogDayKey(todayLocalISO(), "u1", clientId, fixture.preview ? uid : null), { meals: [], target: targets, ...day });
     qc.setQueryData(["m-targets-history", "u1"], [
       { id: "current", calories: 1800, created_at: "2026-12-06T12:00:00Z" },
       { id: "older", calories: 2500, created_at: "2026-11-01T12:00:00Z" },
     ]);
+    if (fixture.preview) {
+      const scope = ["pov-crew", "preview1", uid, clientId];
+      qc.setQueryData([...scope, "m-targets-history"], [
+        { id: "athlete-current", calories: 2345, created_at: "2026-12-06T12:00:00Z" },
+        { id: "athlete-older", calories: 2010, created_at: "2026-11-01T12:00:00Z" },
+      ]);
+      qc.setQueryData([...scope, "coach-target-change"], { current: { calories: 2345, input_snapshot: { note: "Athlete update" } } });
+      qc.setQueryData(["coach-target-change", "u1"], { current: { calories: 9081, input_snapshot: { note: "Staff update" } } });
+    }
     const planningKey = ["my-premium", "u1", "nutrition"];
     qc.setQueryData(fixture.preview ? ["pov-crew", "preview1", uid, clientId, ...planningKey, clientId] : planningKey, { premium });
     qc.setQueryData(["nutrition-roadmap", "me", "u1", null], {
       state: "no_goal", selfCoached: true, canEdit: true, unit: "kg", goal: {},
     });
-    return createElement(QueryClientProvider, { client: qc }, createElement(MemberNutritionPage));
+    return (
+      <QueryClientProvider client={qc}>
+        {showLog ? <DailyNutritionPanel freeMember={!paid} /> : <MemberNutritionPage />}
+      </QueryClientProvider>
+    );
   }
 
   function landing(premium: boolean, targets: Record<string, number> | null, day: Record<string, unknown> = {}) {
@@ -128,7 +150,7 @@ describe("the member Nutrition landing", () => {
     const html = landing(false, null);
     expect(html).toContain("Get my targets");
     expect(html).toContain("Log food");
-    const logButton = html.match(/<button[^>]*>(?:(?!<\/button>)[\s\S])*?Log food<\/button>/)?.[0];
+    const logButton = html.match(/<button[^>]*>(?:(?!<\/button>)[\s\S])*?Log food(?:(?!<\/button>)[\s\S])*?<\/button>/)?.[0];
     expect(logButton).toBeDefined();
     expect(logButton).not.toMatch(/\bdisabled=/);
     expect(html).toMatch(/<details(?![^>]*\bopen\b)[^>]*data-studio-empty/);
@@ -151,11 +173,15 @@ describe("the member Nutrition landing", () => {
     expect(fresh).toContain("2,500 kcal");
 
     const meal = { id: "meal1", name: "Lunch", calories: 400, protein_g: 30, logged_at: new Date().toISOString() };
-    const tracked = landing(false, null, {
+    const daily = {
       meals: [meal], weekMeals: [meal], supplements: [{ id: "s1", name: "Creatine", daily_target_count: 1 }],
-    });
+    };
+    const tracked = landing(false, null, daily);
+    expect(tracked).toContain("400 kcal");
+    expect(tracked).not.toContain("data-food-log-meals");
+    const openedLog = renderToStaticMarkup(landingPage(false, null, daily, false, true));
     for (const marker of ["data-food-log-meals", "data-food-log-week", "data-food-log-supplements", "Lunch", "Creatine"]) {
-      expect(tracked).toContain(marker);
+      expect(openedLog).toContain(marker);
     }
     expect(tracked).not.toContain("Track a supplement");
     expect(landing(true, null)).toContain("Calorie target history");
@@ -164,7 +190,8 @@ describe("the member Nutrition landing", () => {
   it("keeps a paying member's daily view when their account has no AI planning grant", () => {
     const paid = renderToStaticMarkup(landingPage(false, null, {}, true));
     expect(paid).toContain("Calorie target history");
-    expect(paid).toContain("data-food-log-week");
+    expect(paid).not.toContain("data-food-log-week");
+    expect(renderToStaticMarkup(landingPage(false, null, {}, true, true))).toContain("data-food-log-week");
     expect(paid).not.toContain("Create with Cleo");
   });
 
@@ -173,7 +200,9 @@ describe("the member Nutrition landing", () => {
     try {
       const html = landing(false, { calories: 2345, protein_g: 160, carbs_g: 240, fat_g: 75 });
       expect(html).toContain("2,345");
-      for (const text of ["Recalculate", "Target history", "Track a supplement", "data-studio-empty", "data-food-log-week"]) {
+      expect(html).toContain("2,010 kcal");
+      expect(html).toContain("Athlete update");
+      for (const text of ["Recalculate", "2,500 kcal", "Staff update", 'aria-label="Dismiss"', "Track a supplement", "data-studio-empty", "data-food-log-week"]) {
         expect(html).not.toContain(text);
       }
     } finally {
@@ -184,7 +213,8 @@ describe("the member Nutrition landing", () => {
   it("keeps saved free targets available to recalculate and shows the draft option for Premium", () => {
     const targets = { calories: 2200, protein_g: 160, carbs_g: 230, fat_g: 70 };
     const free = landing(false, targets);
-    expect(free).toContain("Daily Targets");
+    expect(free).toContain("data-daily-targets");
+    expect(free).toContain("Daily targets");
     expect(free).toContain("Recalculate");
     expect(free).not.toContain("Create with Cleo");
     expect(landing(true, targets)).toContain('data-studio-option="cleo"');

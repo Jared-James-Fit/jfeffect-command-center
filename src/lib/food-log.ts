@@ -34,6 +34,26 @@ export type DayTarget = {
   label?: string | null;
 };
 
+type TargetAmount = number | string | null | undefined;
+
+export function toMacroNumber(value: TargetAmount): number | null {
+  const n = typeof value === "number" ? value : parseFloat((value ?? "").replace(/,/g, ""));
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+/** Missing grams and a prescribed zero have different meanings in the calorie split. */
+export function targetFromPlanDay(day: {
+  calories?: TargetAmount; protein?: TargetAmount; carbs?: TargetAmount; fats?: TargetAmount; day_label?: string | null;
+} | null | undefined): DayTarget | null {
+  if (!day) return null;
+  const calories = toMacroNumber(day.calories);
+  const protein = toMacroNumber(day.protein);
+  const carbs = toMacroNumber(day.carbs);
+  const fat = toMacroNumber(day.fats);
+  if (![calories, protein, carbs, fat].some((n) => n != null && n > 0)) return null;
+  return { calories, protein, carbs, fat, label: day.day_label ?? null };
+}
+
 /** One meal of a coach's plan, ready to log in one tap. */
 export type PlanMeal = { name: string; calories: number; protein_g: number; carbs_g: number; fat_g: number };
 

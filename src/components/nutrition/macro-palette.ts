@@ -13,11 +13,7 @@ export const MACRO_COLOR = {
 /** Atwater factors (kcal per gram). */
 export const KCAL_PER_GRAM = { protein: 4, carbs: 4, fats: 9 } as const;
 
-export function toMacroNumber(v: number | string | null | undefined): number | null {
-  if (v == null || v === "") return null;
-  const n = typeof v === "number" ? v : parseFloat(String(v).replace(/,/g, ""));
-  return Number.isFinite(n) ? n : null;
-}
+export { toMacroNumber } from "@/lib/food-log";
 
 /**
  * Whole-number percentages of calories that always add up to 100

@@ -1,3 +1,5 @@
+import { useAuth } from "@/lib/auth";
+import { useClientImpersonation } from "@/lib/client-impersonation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -54,28 +56,31 @@ const PACE: { value: GoalIntensity; label: string; hint: string }[] = [
  * it. Saving updates the Nutrition screen right away (targets, water, the
  * day's progress bars, history).
  */
-export function MacroCalculatorDialog({
-  open,
-  onOpenChange,
-  viewer,
-  hasCoachApprovedTargets = false,
-  onSaved,
-}: {
+type CalculatorProps = {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   viewer: "member" | "client";
   hasCoachApprovedTargets?: boolean;
-  /** after a member's targets save (the page shows them straight away) */
   onSaved?: () => void;
-}) {
+};
+
+export function MacroCalculatorDialog(props: CalculatorProps) {
+  const { user } = useAuth();
+  const { client } = useClientImpersonation();
+  // The calculator reads and saves the signed-in member's own profile.
+  // A coaching preview can still use the calculator without importing staff measurements.
+  return <CalculatorForm key={client?.id ?? user?.id} {...props} ownerId={client ? null : user?.id ?? null} />;
+}
+
+function CalculatorForm({ open, onOpenChange, viewer, hasCoachApprovedTargets = false, onSaved, ownerId }: CalculatorProps & { ownerId: string | null }) {
   const queryClient = useQueryClient();
   const prefillFn = useServerFn(getTargetsSetupPrefill);
   const saveFn = useServerFn(saveCalculatedTargets);
 
   const prefillQ = useQuery({
-    queryKey: ["macro-calc-prefill"],
+    queryKey: ["macro-calc-prefill", ownerId],
     queryFn: () => prefillFn({}),
-    enabled: open,
+    enabled: open && !!ownerId,
     retry: false,
     staleTime: 60_000,
   });
@@ -185,12 +190,12 @@ export function MacroCalculatorDialog({
   const handleClose = () => onOpenChange(false);
 
   const handleSave = async () => {
-    if (!computed) return;
+    if (!ownerId || !computed) return;
     setSaving(true);
     try {
       const row = await saveFn({ data: { ...computed.input, unitsPreference: units } });
       // the page shows the new numbers now, not after a refetch
-      queryClient.setQueriesData({ queryKey: ["m-nutrition-targets"] }, row);
+      queryClient.setQueryData(["m-nutrition-targets", ownerId], row);
       for (const key of [
         "m-nutrition-targets",
         "nutrition-dashboard",

@@ -47,11 +47,14 @@ describe("water split across the meals", () => {
     const page = readFileSync("src/routes/_authenticated/portal/nutrition-targets.tsx", "utf8");
     const meal = page.indexOf("<MealPlanReader");
     const grocery = page.indexOf("<GroceryListEntryCard");
-    const targets = page.indexOf("<MacroTargetsChart");
+    const targets = page.indexOf("<DailyTargetsCard");
+    const card = readFileSync("src/components/nutrition/DailyTargetsCard.tsx", "utf8");
     expect(meal).toBeGreaterThan(0);
     expect(meal).toBeLessThan(grocery);
-    expect(targets).toBeLessThan(page.indexOf("<FoodLogEntry"));
-    expect(page.indexOf("<FoodLogEntry")).toBeLessThan(page.indexOf("<NutritionRoadmapCard"));
+    expect(targets).toBeGreaterThan(0);
+    expect(card.indexOf("<MacroTargetsChart")).toBeGreaterThan(0);
+    expect(card.indexOf("<MacroTargetsChart")).toBeLessThan(card.indexOf("<FoodLogEntry"));
+    expect(targets).toBeLessThan(page.indexOf("<NutritionRoadmapCard"));
     expect(page.indexOf("<NutritionRoadmapCard")).toBeLessThan(meal);
     expect(page).toContain("water={plan.water ?? null}");
     expect(page).toContain("How to weigh your food");

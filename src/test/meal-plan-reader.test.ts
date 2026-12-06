@@ -96,7 +96,8 @@ describe("meal plan reader", () => {
 
   it("client nutrition page uses the chart and the reader", () => {
     const page = readFileSync("src/routes/_authenticated/portal/nutrition-targets.tsx", "utf8");
-    expect(page).toContain("<MacroTargetsChart");
+    expect(page).toContain("<DailyTargetsCard");
+    expect(readFileSync("src/components/nutrition/DailyTargetsCard.tsx", "utf8")).toContain("<MacroTargetsChart");
     expect(page).toContain("<MealPlanReader");
     expect(page).not.toContain("collapsibleMeals");
   });
@@ -104,10 +105,10 @@ describe("meal plan reader", () => {
   it("member nutrition surfaces use the same chart and reader", () => {
     const dashboard = readFileSync("src/components/nutrition/NutritionDashboard.tsx", "utf8");
     const panel = readFileSync("src/components/nutrition/MemberMealPlanPanel.tsx", "utf8");
-    expect(dashboard).toContain("<MacroTargetsChart");
+    expect(dashboard).toContain("<DailyTargetsCard");
     expect(dashboard).toContain("setWaterOpen(true)");
     expect(dashboard).not.toContain("MacroBreakdown");
-    expect(panel).toContain("<MacroTargetsChart");
+    expect(panel).not.toContain("<MacroTargetsChart");
     expect(panel).toContain("<MealPlanReader");
   });
 
