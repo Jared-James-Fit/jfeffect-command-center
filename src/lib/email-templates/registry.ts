@@ -1,3 +1,4 @@
+import { template as friendReferral } from './friend-referral'
 import { InviteEmail } from './invite'
 import type { ComponentType } from 'react'
 import type { EmailIdentityKey } from '@/lib/email-identity'
@@ -31,6 +32,7 @@ export interface TemplateEntry {
  *   // then add to TEMPLATES: 'welcome': welcomeTemplate
  */
 export const TEMPLATES: Record<string, TemplateEntry> = {
+  'friend-referral': friendReferral,
   'account-invitation': { component: InviteEmail, subject: 'Set up your JF Effect account' },
   'account-setup-code': { component: InviteEmail, subject: 'Your JF Effect verification code' },
   'membership-onboarding': membershipOnboarding,

@@ -5,6 +5,7 @@
  * includes two-step sign-in); only then are records read with the service
  * role, scoped to the people already allowed (requirements.functions.ts).
  */
+import { MEMBERSHIP_REMINDER_RECEIPT_PREFIX } from "@/lib/membership-reminder-policy";
 import { isDone, needsAction, resolveRequirements, type ResolvedRequirement } from "./engine";
 import { loadCatalog, loadPeopleIds, loadSubjects, readAll, ruleFromRow, RULE_COLUMNS, type Catalog } from "./load.server";
 import {
@@ -175,33 +176,41 @@ async function allowedUserIds(c: Caller, db: any, who: { clientId?: string; user
 // ---------------------------------------------------------------------------
 
 
-export async function accountRecords(c: Caller | null, target: { userId: string; clientId: string | null }): Promise<AccountRecord[]> {
+export async function accountRecords(c: Caller | null, target: { userId: string; clientId: string | null }, agreementsOnly = false): Promise<AccountRecord[]> {
   const db = await service();
   const teamDocIds = new Set(
     (await readAll((a, b) => db.from("legal_documents").select("id,audience").eq("audience", "staff").order("id").range(a, b))).map((d: any) => String(d.id)),
   );
   const canSeeTeam = !c || c.admin;
-  const [acceptances, consents, signatures, submissions, documents] = await Promise.all([
+  // Only the account holder and an authenticated admin can inspect permission and reminder history.
+  const canReadPrivateHistory = !c || c.admin;
+  const [acceptances, consents, signatures, submissions, documents, aiConsents, reminders] = await Promise.all([
     readAll((a, b) =>
       db.from("legal_acceptances")
         .select("id,document_id,accepted_at,revoked_at,signature_method,document:legal_documents(title),version:legal_document_versions(version_number)")
-        .eq("user_id", target.userId).order("accepted_at", { ascending: false }).range(a, b)),
-    readAll((a, b) => db.from("consent_preference_events").select("id,consent_key,granted,changed_at").eq("user_id", target.userId).order("changed_at", { ascending: false }).range(a, b)),
+        .eq("user_id", target.userId).order("accepted_at", { ascending: false }).order("id").range(a, b)),
+    readAll((a, b) => db.from("consent_preference_events").select("id,consent_key,granted,changed_at").eq("user_id", target.userId).order("changed_at", { ascending: false }).order("id").range(a, b)),
     target.clientId
       ? readAll((a, b) =>
           db.from("coaching_agreement_signatures").select("id,signed_at,signature_method,coaching_agreement_versions(version)")
-            .eq("client_id", target.clientId).order("signed_at", { ascending: false }).range(a, b))
+            .eq("client_id", target.clientId).order("signed_at", { ascending: false }).order("id").range(a, b))
       : Promise.resolve([] as any[]),
-    target.clientId
+    !agreementsOnly && target.clientId
       ? readAll((a, b) =>
           db.from("nf_submissions").select("id,submitted_at,reviewed_at,form:nf_forms(title,settings)")
             .eq("client_id", target.clientId).not("submitted_at", "is", null).order("submitted_at", { ascending: false }).range(a, b))
       : Promise.resolve([] as any[]),
-    readAll((a, b) => {
+    agreementsOnly ? Promise.resolve([] as any[]) : readAll((a, b) => {
       let q = db.from("documents").select("id,title,category,created_at,visibility,owner_user_id,client_id").is("deleted_at", null);
       q = target.clientId ? q.or(`owner_user_id.eq.${target.userId},client_id.eq.${target.clientId}`) : q.eq("owner_user_id", target.userId);
       return q.order("created_at", { ascending: false }).range(a, b);
     }),
+    canReadPrivateHistory ? readAll((a, b) =>
+      db.from("ai_data_consent_events").select("id,granted,text_version,at").eq("user_id", target.userId)
+        .order("at", { ascending: false }).order("id").range(a, b)) : [],
+    canReadPrivateHistory ? readAll((a, b) =>
+      db.from("feature_announcement_views").select("feature_key,seen_at").eq("user_id", target.userId)
+        .like("feature_key", MEMBERSHIP_REMINDER_RECEIPT_PREFIX + "%").order("seen_at", { ascending: false }).order("feature_key").range(a, b)) : [],
   ]);
   const one = (v: any) => (Array.isArray(v) ? v[0] : v);
   const out: AccountRecord[] = [];
@@ -229,6 +238,12 @@ export async function accountRecords(c: Caller | null, target: { userId: string;
   }
   for (const e of consents as any[]) {
     out.push({ id: String(e.id), kind: "consent", title: consentTitle(String(e.consent_key)), detail: e.granted ? "Allowed" : "Not allowed", at: String(e.changed_at), team: false, revoked: false });
+  }
+  for (const row of aiConsents) {
+    out.push({ id: String(row.id), kind: "ai_consent", title: "AI data processing", detail: `${row.granted ? "Allowed" : "Declined or withdrawn"} · Version ${row.text_version}`, at: row.at, team: false, revoked: false });
+  }
+  for (const row of reminders) {
+    out.push({ id: row.feature_key, kind: "monthly_reminder", title: "Personal-use reminder", detail: "Tapped Got it", at: row.seen_at, team: false, revoked: false });
   }
   for (const d of documents as any[]) {
     // The documents library's own rule: the person sees their own uploads and what staff saved for them

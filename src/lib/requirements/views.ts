@@ -31,7 +31,7 @@ export type RuleRow = RequirementRule & { kind: "team" | "client"; audienceText:
 
 export type AccountRecord = {
   id: string;
-  kind: "legal_acceptance" | "coaching_signature" | "form_submission" | "consent" | "document";
+  kind: "legal_acceptance" | "coaching_signature" | "form_submission" | "consent" | "document" | "ai_consent" | "monthly_reminder";
   title: string;
   detail: string;
   at: string;

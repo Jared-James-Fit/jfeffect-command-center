@@ -18,6 +18,7 @@ vi.mock("@/lib/membership-applications.functions", () => ({
   resendMemberInvite: vi.fn(),
   updateMemberApplication: vi.fn(),
 }));
+vi.mock("@/lib/membership-referrals.functions", () => ({ listFriendReferrals: vi.fn() }));
 vi.mock("@/lib/member-support.functions", () => ({ replyMemberSupport: vi.fn() }));
 vi.mock("@/components/messages/chat-list-row", () => ({ chatAge: () => "now" }));
 vi.mock("@tanstack/react-router", () => ({
