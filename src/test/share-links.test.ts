@@ -36,10 +36,23 @@ describe("sent links show a short, clean card", () => {
     expect(head.meta).toEqual(expect.arrayContaining(shareMeta({ title: shareTitle, description, path })));
     expect(head.links).toEqual([{ rel: "canonical", href: "https://jfeffect.com/auth" }]);
 
+    const privateRoutes = ["setup", "member-setup", "staff-setup", "welcome", "activate", "reset-password", "m.welcome"];
     for (const { p, s } of routes.filter(({ s }) => s.includes("publicPageHead({"))) {
-      const pathname = s.match(/publicPageHead\(\{\s*path: "([^"]+)"/)?.[1];
-      expect(pathname, p).toMatch(/^\/[a-z/-]*$/);
+      const options = s.match(/publicPageHead\(\{([\s\S]*?)\n\s*\}\)/)?.[1] ?? "";
+      if (privateRoutes.includes(p.replace("src/routes/", "").replace(".tsx", ""))) {
+        expect(options, p).not.toMatch(/\bpath:/);
+      } else {
+        expect(options, p).toMatch(/\bpath: "\/[a-z/-]*"/);
+      }
     }
+  });
+
+  it("an invitation or recovery card keeps its title and never replaces a working private link with a tokenless URL", () => {
+    const head = publicPageHead({ label: "Reset Password", shareTitle: "Reset your JF Effect password", description: "Choose a new password." });
+    expect(head.meta).toContainEqual({ title: "Reset Password | JF Effect" });
+    expect(head.meta).toContainEqual({ property: "og:title", content: "Reset your JF Effect password" });
+    expect(head.meta).not.toContainEqual(expect.objectContaining({ property: "og:url" }));
+    expect(head.links).toEqual([]);
   });
 
   it("the logo, as it is, at 1024px with its size so every app shows it on the first share", () => {

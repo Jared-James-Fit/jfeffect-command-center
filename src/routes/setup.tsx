@@ -29,7 +29,6 @@ const AgreementSignFlow = lazyWithRetry(() =>
 
 export const Route = createFileRoute("/setup")({
   head: () => publicPageHead({
-    path: "/setup",
     label: "Set Up Account",
     shareTitle: "Set up your JF Effect account",
     description: "Use your invitation to finish setting up your JF Effect account.",

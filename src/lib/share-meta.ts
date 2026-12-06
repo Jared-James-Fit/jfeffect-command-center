@@ -49,7 +49,7 @@ export function shareMeta({
   return tags;
 }
 
-/** Pass the route's static pathname, so a sign-in destination or invitation token never appears in a preview. */
+/** Only standalone destinations get a public address. Token links must keep their original URL. */
 export function publicPageHead({
   label,
   shareTitle,
@@ -60,7 +60,7 @@ export function publicPageHead({
   label: string;
   shareTitle: string;
   description: string;
-  path: `/${string}`;
+  path?: `/${string}`;
   extraMeta?: MetaTag[];
 }) {
   return {
@@ -70,7 +70,7 @@ export function publicPageHead({
       ...shareMeta({ title: shareTitle, description, path }),
       ...extraMeta,
     ],
-    links: [{ rel: "canonical", href: `${SITE_URL}${path}` }],
+    links: path ? [{ rel: "canonical", href: `${SITE_URL}${path}` }] : [],
   };
 }
 

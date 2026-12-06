@@ -16,7 +16,6 @@ import { publicPageHead } from "@/lib/share-meta";
 export const Route = createFileRoute("/staff-setup")({
   validateSearch: (s: Record<string, unknown>) => ({ token: String(s.token ?? "") }),
   head: () => publicPageHead({
-    path: "/staff-setup",
     label: "Set Up Team Account",
     shareTitle: "Join the JF Effect team",
     description: "Accept your invitation and set up your JF Effect team account.",

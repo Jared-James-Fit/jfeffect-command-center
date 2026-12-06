@@ -8,7 +8,6 @@ import { publicPageHead } from "@/lib/share-meta";
 
 export const Route = createFileRoute("/welcome")({
   head: () => publicPageHead({
-    path: "/welcome",
     label: "Confirm Your Account",
     shareTitle: "Confirm your JF Effect account",
     description: "Confirm your email to finish setting up your free JF Effect account.",

@@ -14,7 +14,6 @@ export const Route = createFileRoute("/m/welcome")({
   component: Welcome,
   validateSearch: (s) => z.object({ session_id: z.string().optional() }).parse(s),
   head: () => publicPageHead({
-    path: "/m/welcome",
     label: "Membership Setup",
     shareTitle: "Finish your JF Effect membership setup",
     description: "Complete your JF Effect membership setup after checkout.",

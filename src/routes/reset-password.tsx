@@ -18,7 +18,6 @@ import { publicPageHead } from "@/lib/share-meta";
 
 export const Route = createFileRoute("/reset-password")({
   head: () => publicPageHead({
-    path: "/reset-password",
     label: "Reset Password",
     shareTitle: "Reset your JF Effect password",
     description: "Choose a new password for your JF Effect account.",

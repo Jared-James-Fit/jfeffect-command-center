@@ -13,7 +13,6 @@ import { publicPageHead } from "@/lib/share-meta";
 export const Route = createFileRoute("/member-setup")({
   validateSearch: z.object({ token: z.string().optional() }),
   head: () => publicPageHead({
-    path: "/member-setup",
     label: "Set Up Membership",
     shareTitle: "Set up your JF Effect membership",
     description: "Set a password to finish setting up your JF Effect membership.",

@@ -12,7 +12,6 @@ export const Route = createFileRoute("/activate")({
       .catch({})
       .parse(s),
   head: () => publicPageHead({
-    path: "/activate",
     label: "Activate Membership",
     shareTitle: "Activate your JF Effect membership",
     description: "Set a password to activate your approved JF Effect membership.",
