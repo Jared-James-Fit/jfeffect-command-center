@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
+import { sameProgramScope } from "@/lib/program-ai/planning-threads.server";
 import {
   AI_CONSENT_MARKER,
   AI_CONSENT_ONCE_KEY,
@@ -121,7 +122,12 @@ describe("AI consent is enforced on the server before data reaches a model", () 
     expect(draft).not.toContain("loadIntelRecords");
     const edits = src("src/lib/program-ai/program-ai.functions.ts");
     expect(edits).toContain('q.is("personalize_client_id", null)');
-    expect(edits).toContain("(last.personalize_client_id ?? null) === (data.target.personalizeClientId ?? null)");
+    expect(edits).toContain("sameProgramScope(prior.scope, target)");
+    const template = { target_kind: "template", template_id: "template-a" };
+    const personalized = { ...template, personalize_client_id: "client-a" };
+    expect(sameProgramScope(template, { ...template, personalize_client_id: null })).toBe(true);
+    expect(sameProgramScope(template, personalized)).toBe(false);
+    expect(sameProgramScope(personalized, { ...personalized, personalize_client_id: "client-b" })).toBe(false);
     const worker = src("src/lib/program-ai/worker.server.ts");
     expect(worker).toContain("(row.personalize_client_id ?? null) === (edit.personalize_client_id ?? null)");
   });
