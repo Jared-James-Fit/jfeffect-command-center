@@ -203,6 +203,8 @@ export function refreshScheduleViews(qc: QueryClient, clientId: string) {
   qc.invalidateQueries({ queryKey: ["my-client-schedule"] });
   qc.invalidateQueries({ queryKey: ["my-client-schedule-gate"] });
   qc.invalidateQueries({ queryKey: ["client-training-schedule"] });
+  qc.invalidateQueries({ queryKey: ["client-schedule", clientId] });
+  qc.invalidateQueries({ queryKey: ["program-quality", clientId] });
   qc.invalidateQueries({ queryKey: ["cal-client-data"] });
   qc.invalidateQueries({ queryKey: ["client-goals-setup", clientId] });
   qc.invalidateQueries({ queryKey: ["client-committed-days", clientId] });

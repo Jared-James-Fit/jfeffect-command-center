@@ -63,14 +63,16 @@ export function MoreDetail({
   label = "More detail",
   children,
   open: controlledOpen,
+  defaultOpen = false,
   onOpenChange,
 }: {
   label?: string;
   children: ReactNode;
   open?: boolean;
+  defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
-  const [localOpen, setLocalOpen] = useState(false);
+  const [localOpen, setLocalOpen] = useState(defaultOpen);
   const open = controlledOpen ?? localOpen;
   const toggle = () => { if (controlledOpen === undefined) setLocalOpen(!open); onOpenChange?.(!open); };
   return (

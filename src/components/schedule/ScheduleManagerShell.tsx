@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { useEnterClientPov, scheduledWorkoutHref } from "@/components/clients/use-enter-client-pov";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Loader2, History as HistoryIcon, ListChecks, CalendarRange, CalendarDays, ListTodo, MoreHorizontal, Plus } from "lucide-react";
@@ -56,6 +58,8 @@ export function ScheduleManagerShell({ clientId, mode }: ScheduleManagerShellPro
     queryFn: () => fetchFn({ data: { clientId } }),
   });
 
+  const pov = useEnterClientPov();
+  const [selectedWorkout, setSelectedWorkout] = useState<{ dayId: string; instanceId: string | null } | null>(null);
   const [moveDayId, setMoveDayId] = useState<string | null>(null);
   const [moveInstanceId, setMoveInstanceId] = useState<string | null>(null);
   const [moveInitialDate, setMoveInitialDate] = useState<Date | null>(null);
@@ -126,6 +130,10 @@ export function ScheduleManagerShell({ clientId, mode }: ScheduleManagerShellPro
     setMoveInitialDate(targetDate);
   };
   const handleSelectDay = (target: { dayId: string; instanceId: string | null }) => {
+    if (mode === "coach") {
+      setSelectedWorkout(target);
+      return;
+    }
     setMoveDayId(target.dayId);
     setMoveInstanceId(target.instanceId);
     setMoveInitialDate(null);
@@ -141,6 +149,32 @@ export function ScheduleManagerShell({ clientId, mode }: ScheduleManagerShellPro
 
   return (
     <div className="space-y-6">
+      {coach && (
+        <Dialog open={selectedWorkout !== null} onOpenChange={(open) => { if (!open) setSelectedWorkout(null); }}>
+          <DialogContent className="max-w-[calc(100vw-2rem)] sm:max-w-sm">
+            <DialogHeader>
+              <DialogTitle>Workout</DialogTitle>
+              <DialogDescription>Open the exact workout or change its scheduled date.</DialogDescription>
+            </DialogHeader>
+            {selectedWorkout && (
+              <div className="grid gap-2">
+                {pov.canPov && client?.user_id && (
+                  <>
+                    <Button variant="outline" className="min-h-11" disabled={pov.busy} onClick={() => void pov.enter(clientId, { mode: "view", to: scheduledWorkoutHref(selectedWorkout.dayId, selectedWorkout.instanceId, "view") })}>View workout</Button>
+                    <Button className="min-h-11" disabled={pov.busy} onClick={() => void pov.enter(clientId, { mode: "edit", to: scheduledWorkoutHref(selectedWorkout.dayId, selectedWorkout.instanceId, "edit") })}>Log / edit workout</Button>
+                  </>
+                )}
+                <Button variant="outline" className="min-h-11" onClick={() => {
+                  setMoveDayId(selectedWorkout.dayId);
+                  setMoveInstanceId(selectedWorkout.instanceId);
+                  setMoveInitialDate(null);
+                  setSelectedWorkout(null);
+                }}>Reschedule</Button>
+              </div>
+            )}
+          </DialogContent>
+        </Dialog>
+      )}
 
       <Card>
         <CardContent className="p-3 sm:p-4">

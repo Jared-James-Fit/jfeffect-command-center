@@ -879,15 +879,17 @@ export function ClientProfileWorkspace({
               <Button asChild variant="outline" size="sm" className="min-h-11"><a href="#weight">Weight goal</a></Button>
               <Button asChild variant="outline" size="sm" className="min-h-11"><a href="#nutrition-check-in">Check-in</a></Button>
             </nav>
+            <NutritionQualityCard clientId={id} className="md:col-span-3" />
             <div className="grid min-w-0 gap-4 md:col-span-3 xl:grid-cols-2 xl:items-start">
-              <NutritionTargetsPanel clientId={id} className="min-w-0" cleoEntry={false} />
-              <div id="nutrition-check-in" tabIndex={-1} className="min-w-0 scroll-mt-24 space-y-4">
-                <NutritionRequestPanel clientId={id} />
+              <div className="min-w-0 space-y-4">
+                <NutritionTargetsPanel clientId={id} className="min-w-0" cleoEntry={false} />
+                <div id="nutrition-check-in" tabIndex={-1} className="min-w-0 scroll-mt-24">
+                  <NutritionRequestPanel clientId={id} />
+                </div>
                 <FoodNotesCard clientId={id} />
               </div>
+              <WeightManagementCard clientId={id} className="min-w-0 scroll-mt-24" />
             </div>
-            <NutritionQualityCard clientId={id} className="md:col-span-3" />
-            <WeightManagementCard clientId={id} className="scroll-mt-24 md:col-span-3" />
             <RoadmapCoachCard clientId={id} className="md:col-span-3" />
             <NutritionProgressCard clientId={id} className="md:col-span-3" />
             <NutritionCleoDock clientId={id} />
@@ -924,12 +926,13 @@ export function ClientProfileWorkspace({
 
         <TabsContent value="metrics" className={WORKSPACE_GRID_CLASS}>
           <Suspense fallback={<TabFallback />}>
-            <ProgressMetricsPanel
-              clientId={id}
-              defaultUnit={(form?.preferred_weight_unit as "lb" | "kg") ?? "lb"}
-              canEdit
-              showExport
-            />
+            <WeightManagementCard clientId={id} className="md:col-span-3" />
+            <details className="min-w-0 rounded-xl border border-border bg-card md:col-span-3">
+              <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">Weigh-in history, logging &amp; export</summary>
+              <div className="p-3">
+                <ProgressMetricsPanel clientId={id} defaultUnit={(form?.preferred_weight_unit as "lb" | "kg") ?? "lb"} canEdit showExport />
+              </div>
+            </details>
             <div className="md:col-span-3">
               <ClientAnalyticsDashboard
                 clientId={id}
