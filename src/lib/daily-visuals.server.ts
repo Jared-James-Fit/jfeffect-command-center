@@ -475,12 +475,13 @@ async function planConcept(admin: Admin, r: DailyRow, maker: Maker, learned: Dai
   // a kept caption from before today's categories is read for its angle (and so its category), never given one by rotation
   const classify = keepCaption && !pillar;
   const picked = pickChoices(learned, { day: r.day, recent: ctx.recent, style: keptStyle ?? r.regen_style, pillar });
+  if (bodybuilding) picked.casts = picked.casts?.filter((cast) => ["physique", "newer_lifter", "everyday", "coach_athlete", "masters"].includes(cast));
   const choices = {
     ...picked,
     topics: force.topic ? [force.topic] : bodybuilding ? (["stable_exercises"] as DailyTopic[]) : classify ? DAILY_TOPIC_KEYS : picked.topics,
     settings: bodybuilding ? (["bodybuilding_gym"] as DailySetting[]) : picked.settings,
     formats: force.format ? [force.format] : classify ? DAILY_FORMAT_KEYS : picked.formats,
-    casts: force.cast ? [force.cast] : bodybuilding ? picked.casts?.filter((c) => ["physique", "newer_lifter", "everyday", "coach_athlete", "masters"].includes(c)) : picked.casts,
+    casts: force.cast ? [force.cast] : picked.casts,
   };
   const crowd: DailyCrowd = force.crowd ?? crowdForDay(r.day);
 
