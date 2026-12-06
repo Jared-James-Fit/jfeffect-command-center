@@ -170,6 +170,7 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
     void qc.invalidateQueries({ queryKey: ["client-goals", clientId] });
     void qc.invalidateQueries({ queryKey: ["competition-roster"] });
     void qc.invalidateQueries({ queryKey: ["documents", "client", clientId] });
+    void qc.invalidateQueries({ queryKey: ["prep-competition-results", clientId] });
     return refresh;
   };
   const saveSchedule = useServerFn(saveScheduleFn);
@@ -376,7 +377,7 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
       ) : null}
 
       <nav className="flex gap-1 overflow-x-auto border-b border-border" aria-label="Competition sections">
-        {SECTIONS.filter(([key]) => key === "gameplan" || key === "preparation").map(([key, label]) => (
+        {SECTIONS.filter(([key]) => key === "gameplan" || key === "preparation" || (key === "gameday" && (resultsPending || historical))).map(([key, label]) => (
           <Button variant="ghost"
             key={key}
             type="button"
@@ -388,7 +389,7 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
             aria-current={section === key ? "page" : undefined}
             data-section-tab={key}
           >
-            {label}
+            {key === "gameday" ? "Results" : label}
           </Button>
         ))}
       </nav>
@@ -566,7 +567,7 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
             <MeetFact label="Lifting" value={comp.lifting_start && `${meetClock(comp.lifting_start)}${schedule.verified?.lifting_start ? "" : " · Unconfirmed"}`} />
             <MeetFact label="Session" value={[comp.session_label, comp.flight && `Flight ${comp.flight}${schedule.verified?.flight ? "" : " · Unconfirmed"}`].filter(Boolean).join(" · ")} />
           </dl>
-          {historical && comp.results ? <p className="text-sm font-medium">Official total <Kg kg={comp.results.total} lb={false} /></p> : null}
+          {historical && comp.results ? <div className="rounded-xl border border-border p-4 space-y-3"><p className="font-medium">Competition results</p><div className="grid grid-cols-2 sm:grid-cols-4 gap-3">{(["squat","bench","deadlift","total"] as const).map(lift => <div key={lift}><p className="text-xs capitalize text-muted-foreground">{lift}</p><p className="text-lg font-semibold tabular-nums"><Kg kg={comp.results[lift]} lb={false} /></p></div>)}</div><p className="text-sm text-muted-foreground">{comp.results.bodyweight ? "Weigh-in " + comp.results.bodyweight + " kg" : ""}{comp.results.place ? " · Place " + comp.results.place : ""}</p>{comp.results.source === "opl" && <p className="text-xs text-muted-foreground">Source: OpenPowerlifting</p>}</div> : null}
           {resultsPending ? <ResultsImport key={comp.id} competitionId={comp.id} onSaved={invalidate} /> : null}
           {!historical && !resultsPending && prep ? <div className="space-y-1 text-sm">
             <p className="text-muted-foreground">{executionStrategy ? `${executionStrategy.approved_at ? "Final" : "Working"} v${executionStrategy.version} preferred openers` : "Select a strategy in Meet Day"}</p>
