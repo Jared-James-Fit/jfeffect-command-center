@@ -20,6 +20,7 @@ import {
   retryRewriteFn,
   runMilestoneNowFn,
   saveResultsFn,
+  importCompetitionResultsFn,
   setCompetitionStatusFn,
   updateCompetitionFn,
 } from "@/lib/competition/competition.functions";
@@ -290,6 +291,7 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
   const schedule = readSchedule(comp.schedule);
   const essentials = prep?.readiness.outstanding.filter(item => item.priority === "critical") ?? [];
   const entryAction = meetDayEntry(comp, today, !!sel.meetLog.length);
+  const resultsPending = !historical && !comp.results && today > (comp.meet_end_date ?? comp.meet_date);
   const executionStrategy = comp.execution_plan_id
     ? prep?.plans.versions.find(version => version.id === comp.execution_plan_id)
     : entryAction.state === "live" ? null : prep?.plans.approved;
@@ -338,15 +340,15 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
         onEdit={editMeet}
         summary={<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-border pt-2 text-sm" data-competition-command-summary>
           <div className="min-w-0 space-y-0.5">
-            {!historical && prep ? <p><ReadinessWord verdict={prep.readiness.verdict} />
+            {resultsPending ? <p className="font-medium">Results pending</p> : !historical && prep ? <p><ReadinessWord verdict={prep.readiness.verdict} />
               {essentials.length ? <span className="text-muted-foreground"> · {essentials.length} open {essentials.length === 1 ? "essential" : "essentials"}</span> : null}
             </p> : null}
-            <p className="text-xs text-muted-foreground">{[prep ? command.plan : "Readiness unavailable",
+            <p className="text-xs text-muted-foreground">{resultsPending ? "Import the official results to close this competition." : [prep ? command.plan : "Readiness unavailable",
               formsQuery.isError ? "Forms unavailable" : formsQuery.isPending ? "Checking forms…"
                 : [command.review ? `${command.review} to review` : null, command.awaiting ? `${command.awaiting} awaiting athlete` : null].filter(Boolean).join(" · ") || "No forms pending",
             ].filter(Boolean).join(" · ")}</p>
           </div>
-          {command.next !== section ? command.next === "gameday" ? <Button variant="outline" size="sm" asChild>
+          {resultsPending ? <Button size="sm" onClick={() => setSection("gameday")}>Import results</Button> : command.next !== section ? command.next === "gameday" ? <Button variant="outline" size="sm" asChild>
             <Link to="/admin/competition/$competitionId" params={{ competitionId: comp.id }}>{entryAction.label}</Link>
           </Button> : <Button variant="outline" size="sm" onClick={() => setSection(command.next)}>{command.label}</Button> : null}
         </div>}
@@ -565,7 +567,8 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
             <MeetFact label="Session" value={[comp.session_label, comp.flight && `Flight ${comp.flight}${schedule.verified?.flight ? "" : " · Unconfirmed"}`].filter(Boolean).join(" · ")} />
           </dl>
           {historical && comp.results ? <p className="text-sm font-medium">Official total <Kg kg={comp.results.total} lb={false} /></p> : null}
-          {!historical && prep ? <div className="space-y-1 text-sm">
+          {resultsPending ? <ResultsImport key={comp.id} competitionId={comp.id} onSaved={invalidate} /> : null}
+          {!historical && !resultsPending && prep ? <div className="space-y-1 text-sm">
             <p className="text-muted-foreground">{executionStrategy ? `${executionStrategy.approved_at ? "Final" : "Working"} v${executionStrategy.version} preferred openers` : "Select a strategy in Meet Day"}</p>
             {executionPlan ? <p className="tabular-nums">{LIFTS.map(lift => {
               const opener = executionPlan.attempts[lift]?.opener;
@@ -582,7 +585,7 @@ export function CompetitionWorkspace({ clientId }: { clientId: string }) {
           <div>
             <Button asChild data-open-meet-day>
               <Link to="/admin/competition/$competitionId" params={{ competitionId: comp.id }}>
-                {entryAction.label} <ChevronRight className="h-4 w-4" />
+                {resultsPending ? "Review meet-day log" : entryAction.label} <ChevronRight className="h-4 w-4" />
               </Link>
             </Button>
             {(entryAction.state === "preview" || entryAction.state === "ready") ? <p className="mt-1 text-xs text-muted-foreground">Open the workspace to check the strategy. Start live logging when you’re ready.</p> : null}
@@ -1109,6 +1112,39 @@ function Resources({
       {missing ? <Details title="Other information for Cleo"><MissingInfo missing={missing} /></Details> : null}
     </div>
   );
+}
+
+function ResultsImport({ competitionId, onSaved }: { competitionId: string; onSaved: () => unknown }) {
+  const importResults = useServerFn(importCompetitionResultsFn);
+  const [url, setUrl] = useState("");
+  const [preview, setPreview] = useState<Awaited<ReturnType<typeof importResults>> | null>(null);
+  const find = useMutation({
+    mutationFn: (confirm?: string) => importResults({ data: { competitionId, url: url.trim(), confirm } }),
+    onSuccess: (value) => {
+      if (value.saved) {
+        setPreview(null);
+        void onSaved();
+        toast.success("Official results saved");
+      } else setPreview(value);
+    },
+    onError: (e: Error) => toast.error(e.message || "Couldn't import results"),
+  });
+  return <section className="rounded-xl border border-border p-4 space-y-3" data-results-import>
+    <div><h3 className="font-semibold">Import competition results</h3><p className="text-sm text-muted-foreground">Paste the athlete's OpenPowerlifting or OpenIPF profile link. Review the matched meet before saving.</p></div>
+    <div className="flex flex-wrap gap-2">
+      <input type="url" aria-label="Results source URL" className="min-w-0 flex-1 h-10 rounded-md border border-input bg-background px-3 text-sm" placeholder="https://www.openpowerlifting.org/u/..." value={url} disabled={find.isPending} onChange={e => { setUrl(e.target.value); setPreview(null); }} />
+      <Button disabled={!url.trim() || find.isPending} onClick={() => find.mutate(undefined)}>{find.isPending ? "Checking…" : "Find results"}</Button>
+    </div>
+    {preview && <div className="space-y-3 border-t border-border pt-3">
+      <div><p className="font-medium">{preview.athlete} · {preview.meet}</p><p className="text-xs text-muted-foreground">{preview.results.weightClass ? preview.results.weightClass + " kg · " : ""}{preview.results.division ?? ""}</p></div>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">{(["squat","bench","deadlift","total"] as const).map(lift => <div key={lift} className="rounded-md bg-muted p-2"><p className="text-xs capitalize text-muted-foreground">{lift}</p><p className="font-semibold tabular-nums">{preview.results[lift] == null ? "—" : preview.results[lift] + " kg"}</p></div>)}</div>
+      {preview.results.attempts && <div className="text-xs space-y-1">{(["s","b","d"] as const).map((key, i) => <p key={key}>{["Squat","Bench","Deadlift"][i]}: {preview.results.attempts?.[key].map(n => n == null || n === 0 ? "—" : Math.abs(n) + " kg " + (n > 0 ? "✓" : "×")).join(" · ")}</p>)}</div>}
+      <p className="text-sm text-muted-foreground">{preview.results.bodyweight == null ? "" : "Weigh-in " + preview.results.bodyweight + " kg · "}{preview.results.place ? "Place " + preview.results.place : ""}</p>
+      <p className="text-sm">{preview.prep ? "Linked prep: " + preview.prep.title : "No uniquely matched prep. Results will remain in competition history."}</p>
+      <Button disabled={find.isPending} onClick={() => find.mutate(preview.fingerprint)}>Confirm & complete competition</Button>
+    </div>}
+    <p className="text-xs text-muted-foreground">If results aren't published yet, use the meet-day log or manual results in Gameplan → Assessment and competition history.</p>
+  </section>;
 }
 
 function History({
