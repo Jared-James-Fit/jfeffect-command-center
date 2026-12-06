@@ -210,10 +210,13 @@ export class PlateFollower {
   }
 
   private cutPictures(frame: Gray, x: number, y: number): [Template, Template] | null {
-    // A boundary pixel blends the plate with the stationary background.
-    // Keep sample centers half a working pixel inside the measured outline.
-    const a = this.ab.a - 0.5;
-    const b = this.ab.b - 0.5;
+    // Keep the circular footprint when no full pixel separates it from the
+    // measured outline. For a resolved ellipse keep sample centers half a
+    // pixel inside its rim, where they do not mix in stationary background.
+    const radius = Math.sqrt(this.ab.a * this.ab.b);
+    const round = Math.max(Math.abs(this.ab.a - radius), Math.abs(this.ab.b - radius)) < 1;
+    const a = round ? radius : this.ab.a - 0.5;
+    const b = round ? radius : this.ab.b - 0.5;
     const full = makeTemplate(frame, x, y, a, b);
     const half = makeTemplate(halfSize(frame), (x - 0.5) / 2, (y - 0.5) / 2, a / 2, b / 2);
     return half && full ? [half, full] : null;
