@@ -296,10 +296,12 @@ describe("the coach's calendars are timelines", () => {
     expect(client).toContain("{dayTimed.length > 0 && (");
   });
 
-  it("the Calendar page opens on the week's timeline (the day's on a phone) until a view is picked", async () => {
+  it("the Calendar page opens on List until a view is picked, with timeline fallback helper retained", async () => {
     const { defaultTimelineView } = await import("@/lib/calendar-timeline");
     expect(defaultTimelineView(1280)).toBe("week");
     expect(defaultTimelineView(390)).toBe("day");
-    expect(panel).toContain('const view: ViewMode = dayOverride ? "day" : prefs.boardView ?? fallbackView;');
+    expect(panel).toContain('const view: ViewMode = dayOverride ? "day" : prefs.boardView ?? "upcoming";');
+    expect(panel).toContain('["upcoming", "day", "week", "month"]');
+    expect(readFileSync("src/routes/_authenticated/portal/calendar.tsx", "utf8")).toContain('["upcoming", "day", "week", "month"]');
   });
 });

@@ -17,10 +17,10 @@ import { AGENDA_ROW, AgendaEmpty, AgendaLoading, AgendaNextRow, AgendaToday, FAM
  * whatever it opens (the coach's session sheet, a client's session view).
  */
 export const HOME_VIEW_OPTIONS: Array<{ id: HomeView; label: string }> = [
+  { id: "list", label: "List" },
   { id: "day", label: "Day" },
   { id: "week", label: "Week" },
   { id: "month", label: "Month" },
-  { id: "list", label: "List" },
 ];
 
 /** One thing on a Home calendar card, whoever's card it is. */
