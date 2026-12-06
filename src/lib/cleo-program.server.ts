@@ -599,6 +599,7 @@ async function insertRows(sb: Db, dayId: string, exercises: Array<Rx & { exercis
 
 export async function executeProgramAction(actor: { supabase: Db; userId: string; role?: "admin" | "coach" }, kind: ProgramKind, p: any, today: string): Promise<string> {
   const sb = actor.supabase;
+  if (kind === "build_program" && actor.role === "coach") throw new Error("Automatic program generation is admin-only.");
   p = await withUnits(sb, kind, p);
   switch (kind) {
     case "assign_program_template": {
