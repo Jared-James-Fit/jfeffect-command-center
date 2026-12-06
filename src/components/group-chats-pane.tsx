@@ -28,6 +28,7 @@ import { directThreadsKey, isUnread, previewLine, useDirectThreads, type DirectT
 import { DirectChatView, DirectRow, RequestsEntry, RequestsList } from "@/components/direct-chat";
 import { crewPreview, crewThreadsKey, isCrewUnread, useCrewThreads, type CrewThread } from "@/lib/crew-chats";
 import { CreateCrewSheet, CrewChatView, CrewFaces, CrewRow, crewOthers } from "@/components/crew-chat";
+import { CreateGroupDialog } from "@/components/create-group-dialog";
 import { listenChannel } from "@/lib/realtime-channel";
 import { CHAT_ROW_AVATAR, ChatListRow } from "@/components/messages/chat-list-row";
 import { LinkedWorkRow, LinkedWorkThread, useLinkedWorkChats } from "@/components/messages/linked-work-inbox";
@@ -114,7 +115,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   );
   // The first fixed chat (the coach, for a coaching client): it opens by itself when it's the only chat.
   const pinned: PinnedChat | undefined = pins[0];
-  const { user, role } = useAuth();
+  const { user, role, accountRole, viewOnly } = useAuth();
   // Coach "View as client": show the client's groups and read state.
   const { isImpersonating } = useClientImpersonation();
   const viewerId = usePortalUserId() ?? null;
@@ -125,6 +126,9 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   // Pins, Hide Alerts, Delete, Mark as Unread and New message are the
   // signed-in person's own. Not while a coach is viewing as a client.
   const canEdit = !isImpersonating;
+  const groupKind = !canEdit || viewOnly ? null
+    : accountRole === "admin" || accountRole === "coach" ? "coaching"
+    : accountRole === "member" || accountRole === "client" ? "crew" : null;
   const { prefs } = useChatPrefs(!!viewerId, { live: true });
   const setPrefs = useSetChatPrefs();
   const hasLinkedInboxes = useLinkedMessageInboxes(user?.id, canEdit);
@@ -384,6 +388,11 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
     setDraftTo(null);
     setLinkedOpen(null);
     setSelectedId(key);
+  };
+  const openCreatedGroup = (id: string) => {
+    setInbox("Personal");
+    setShowRequests(false);
+    openChat(id);
   };
   const closeChat = () => {
     setDirectDraft(null);
@@ -755,7 +764,11 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
         )}
       </section>
 
-      <CreateCrewSheet open={crewOpen} onOpenChange={setCrewOpen} onCreated={(id) => { setShowRequests(false); openChat(id); }} />
+      {crewOpen && user && groupKind === "crew" && <CreateCrewSheet key={user.id} open onOpenChange={setCrewOpen} onCreated={openCreatedGroup} />}
+      {crewOpen && user && groupKind === "coaching" && <CreateGroupDialog key={user.id} open onOpenChange={setCrewOpen} onCreated={(id, group) => {
+        qc.setQueryData<ChatGroup[]>(["chat-groups", false], (items = []) => [group, ...items.filter((item) => item.id !== id)]);
+        openCreatedGroup(id);
+      }} />}
       {canEdit && (
         <NewMessageSheet
           open={composeOpen}
@@ -766,6 +779,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
           onOpenThread={(t) => { if (t.incoming) setShowRequests(true); openChat(t.group_id); }}
           onDraft={(to) => { setSelectedId(null); setDraftTo(to); }}
           onNewGroup={() => setCrewOpen(true)}
+          groupKind={groupKind}
         />
       )}
       {canEdit && <BlockedPeopleSheet open={blockedOpen} onOpenChange={setBlockedOpen} />}
