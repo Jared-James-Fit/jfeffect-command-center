@@ -1,3 +1,4 @@
+import { usePortalUserId } from "@/lib/client-impersonation";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, UserRound } from "lucide-react";
@@ -60,16 +61,19 @@ export function SexChoice({
  */
 export function SexPromptCard({
   enabled = true,
+  preview,
   className,
 }: {
   enabled?: boolean;
+  preview?: { sex: AthleteSex | null };
   className?: string;
 }) {
   const qc = useQueryClient();
   const [pending, setPending] = useState<AthleteSex | null>(null);
-  const { data } = useQuery({
-    queryKey: ["athlete-sex", "me"],
-    enabled,
+  const userId = usePortalUserId();
+  const { data: self } = useQuery({
+    queryKey: ["athlete-sex", "me", userId],
+    enabled: enabled && !preview && !!userId,
     staleTime: 5 * 60_000,
     queryFn: () => getMySexFn(),
   });
@@ -86,6 +90,7 @@ export function SexPromptCard({
     onSettled: () => setPending(null),
   });
 
+  const data = preview ? { account: "client", sex: preview.sex } : self;
   if (!enabled || !data || data.account === "none" || data.sex) return null;
 
   return (
@@ -102,7 +107,7 @@ export function SexPromptCard({
       <SexChoice
         value={null}
         onChange={(v) => save.mutate(v)}
-        disabled={save.isPending}
+        disabled={!!preview || save.isPending}
         pending={pending}
       />
     </Card>

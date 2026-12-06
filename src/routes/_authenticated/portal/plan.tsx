@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { PlanManager, type PlanApi } from "@/components/plans/plan-manager";
 import { UpdateCardButton } from "@/components/billing/my-purchases-view";
+import { usePovTarget } from "@/lib/pov/pov-target";
 import { usePovArgs } from "@/lib/client-pov-args";
 import { isNative } from "@/platform";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
@@ -52,7 +53,9 @@ function PlanPage() {
   const qc = useQueryClient();
   const pov = usePovArgs();
   const native = isNative();
+  const view = usePovTarget();
   const who = pov.viewAsClientId ?? "me";
+  const planKey = view.key([...myPlanKey(who), native]);
 
   const getFn = useServerFn(getMyPlan);
   const previewFn = useServerFn(previewMyPlanChange);
@@ -66,14 +69,16 @@ function PlanPage() {
   const declineFn = useServerFn(declineMyOffer);
 
   const q = useQuery({
-    queryKey: myPlanKey(who),
-    queryFn: () => getFn({ data: { ...pov, native } }),
+    queryKey: planKey,
+    enabled: view.ready,
+    queryFn: () => getFn({ data: { ...pov, native, target: view.pov } }),
     staleTime: 30_000,
   });
 
   // Back from Stripe: the webhook applies the plan in a few seconds. Look until it has (or 40s).
   const [finishing, setFinishing] = useState<string | null>(null);
   useEffect(() => {
+    if (view.isPov || !view.ready) return;
     if (search.checkout === "cancelled") {
       toast.info("Checkout closed. Nothing was charged.");
       void navigate({ to: "/portal/plan", search: {}, replace: true });
@@ -91,14 +96,14 @@ function PlanPage() {
         if (row?.status === "applied") {
           toast.success(`You're on ${row.toLabel ?? "your new plan"}`, { description: "Everything you logged comes with you." });
           setFinishing(null);
-          void qc.invalidateQueries({ queryKey: myPlanKey(who) });
+          void qc.invalidateQueries({ queryKey: ["my-plan"] });
           void qc.invalidateQueries({ queryKey: ["service-tier"] });
           void navigate({ to: "/portal/plan", search: {}, replace: true });
           return;
         }
         if (row?.status === "failed" || Date.now() - started > 40_000) {
           setFinishing(null);
-          void qc.invalidateQueries({ queryKey: myPlanKey(who) });
+          void qc.invalidateQueries({ queryKey: ["my-plan"] });
           if (row?.status === "failed") toast.error(row.error ?? "Your plan didn't change.");
           else toast.info("Payment received. Your plan updates here in a minute.");
           void navigate({ to: "/portal/plan", search: {}, replace: true });
@@ -113,11 +118,11 @@ function PlanPage() {
     return () => {
       stop = true;
     };
-  }, [search.checkout, search.change, changeFn, navigate, qc, who]);
+  }, [search.checkout, search.change, changeFn, navigate, qc, who, view.isPov, view.ready]);
 
   const api: PlanApi = useMemo(
     () => ({
-      preview: (toSlug) => previewFn({ data: { ...pov, toSlug, native } }),
+      preview: (toSlug) => previewFn({ data: { ...pov, toSlug, native, target: view.pov } }),
       confirm: (toSlug, extra) =>
         confirmFn({
           data: {
@@ -145,18 +150,18 @@ function PlanPage() {
               open={open}
               onOpenChange={onOpenChange}
               onSigned={() => {
-                void qc.invalidateQueries({ queryKey: myPlanKey(who) });
+                void qc.invalidateQueries({ queryKey: ["my-plan"] });
                 onSigned();
               }}
             />
           </Suspense>
         ) : null,
     }),
-    [previewFn, confirmFn, authorizeFn, undoFn, keepFn, applyFn, acceptFn, declineFn, pov, native, qc, who],
+    [previewFn, confirmFn, authorizeFn, undoFn, keepFn, applyFn, acceptFn, declineFn, pov, native, qc, who, view.pov?.sessionId],
   );
 
   const refresh = () => {
-    void qc.invalidateQueries({ queryKey: myPlanKey(who) });
+    void qc.invalidateQueries({ queryKey: ["my-plan"] });
     void qc.invalidateQueries({ queryKey: ["service-tier"] });
   };
 
@@ -170,7 +175,7 @@ function PlanPage() {
             <span className="text-[14px]">Payment received. Setting up your plan…</span>
           </Card>
         )}
-        {q.isLoading ? (
+        {!view.ready || q.isLoading ? (
           <div className="space-y-3" aria-busy="true">
             <div className="h-40 animate-pulse rounded-2xl bg-muted" />
             <div className="h-32 animate-pulse rounded-2xl bg-muted" />

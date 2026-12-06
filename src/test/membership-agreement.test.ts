@@ -39,7 +39,8 @@ describe("JF members sign their own Membership Agreement, never the Coaching Agr
   it("the mandatory gate wraps portal content before setup, uses the target account in View as client, and keeps the Account copy", () => {
     const route = read("src/routes/_authenticated/portal/route.tsx");
     expect(route).toContain("<MemberAgreementGate><PortalContent /></MemberAgreementGate>");
-    expect(route).toContain("if (isImpersonating) return <><PovFrame /><ClientPovBanner /><LegalAcceptanceGate><MemberAgreementGate>");
+    expect(route).toContain("{isImpersonating && <><PovFrame /><ClientPovBanner /></>}");
+    expect(route).toContain("{isSelfServe ? <MemberAgreementGate><PortalContent /></MemberAgreementGate> : <PortalContent />}");
     const gate = read("src/components/member/member-agreement.tsx");
     expect(gate).toContain("q.data.applicable && q.data.needsSigning");
     expect(gate).not.toContain("sessionStorage");

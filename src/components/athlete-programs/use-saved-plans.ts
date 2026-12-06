@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { usePovTarget } from "@/lib/pov/pov-target";
 import { supabase } from "@/integrations/supabase/client";
 import { listSavedPlans, savePlanForLater, unsavePlan } from "@/lib/membership-library.functions";
 
@@ -20,7 +21,6 @@ export type SavedPlan = {
   allow_full_program: boolean | null;
 };
 
-const SAVED_KEY = ["m-saved-plans"] as const;
 
 /**
  * JF Effect plans a member saved (member_plan_saved): their ids for the
@@ -29,21 +29,23 @@ const SAVED_KEY = ["m-saved-plans"] as const;
  */
 export function useSavedPlans(enabled = true) {
   const qc = useQueryClient();
+  const view = usePovTarget();
+  const savedKey = view.key(["m-saved-plans"]);
   const fetchSaved = useServerFn(listSavedPlans);
   const saveFn = useServerFn(savePlanForLater);
   const unsaveFn = useServerFn(unsavePlan);
 
   const ids = useQuery({
-    queryKey: SAVED_KEY,
-    enabled,
+    queryKey: savedKey,
+    enabled: enabled && view.ready,
     staleTime: 60_000,
-    queryFn: async () => (await fetchSaved()).ids as string[],
+    queryFn: async () => (await fetchSaved({ data: view.pov ?? undefined })).ids as string[],
   });
   const idList = ids.data ?? [];
 
   const plans = useQuery({
-    queryKey: ["m-saved-plan-cards", [...idList].sort().join(",")],
-    enabled: enabled && idList.length > 0,
+    queryKey: view.key(["m-saved-plan-cards", [...idList].sort().join(",")]),
+    enabled: enabled && view.ready && idList.length > 0,
     staleTime: 60_000,
     queryFn: async (): Promise<SavedPlan[]> => {
       const { data, error } = await supabase
@@ -52,7 +54,8 @@ export function useSavedPlans(enabled = true) {
           "id, name, public_title, description, source_template_id, cover_image_url, tags, weeks, days_per_week, difficulty, goal, training_style, est_minutes_per_workout, allow_full_program",
         )
         .in("id", idList)
-        .eq("status", "Published");
+        .eq("status", "Published")
+        .eq("membership_status", "live");
       if (error) throw error;
       // in the saved list's order; a plan that's no longer published drops out
       const byId = new Map(((data ?? []) as SavedPlan[]).map((p) => [p.id, p]));
@@ -62,23 +65,25 @@ export function useSavedPlans(enabled = true) {
 
   const toggle = useMutation({
     mutationFn: async ({ planId, save }: { planId: string; save: boolean }) => {
+      if (view.isPov || !view.ready) throw new Error("Only the member can change saved programs.");
       if (save) await saveFn({ data: { planId } });
       else await unsaveFn({ data: { planId } });
       return save;
     },
     onMutate: async ({ planId, save }) => {
-      await qc.cancelQueries({ queryKey: SAVED_KEY });
-      const before = qc.getQueryData<string[]>(SAVED_KEY);
-      qc.setQueryData<string[]>(SAVED_KEY, (cur = []) =>
+      if (view.isPov || !view.ready) return;
+      await qc.cancelQueries({ queryKey: savedKey });
+      const before = qc.getQueryData<string[]>(savedKey);
+      qc.setQueryData<string[]>(savedKey, (cur = []) =>
         save ? (cur.includes(planId) ? cur : [planId, ...cur]) : cur.filter((x) => x !== planId),
       );
       return { before };
     },
     onError: (_e, _v, ctx) => {
-      if (ctx?.before) qc.setQueryData(SAVED_KEY, ctx.before);
+      if (ctx?.before) qc.setQueryData(savedKey, ctx.before);
     },
     onSettled: () => {
-      void qc.invalidateQueries({ queryKey: SAVED_KEY });
+      void qc.invalidateQueries({ queryKey: savedKey });
     },
   });
 

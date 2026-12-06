@@ -145,7 +145,8 @@ describe("Messages wiring", () => {
 
   it("a coach previewing a member reads their chat and can't send as them", () => {
     const support = read("src/components/support/support-conversation.tsx");
-    expect(support).toContain("fetchAsCoach({ data: { clientId: povClient.id } })");
+    expect(support).toContain("fetchMine({ data: { pov: target.pov } })");
+    expect(support).not.toContain("getMemberSupport");
     expect(support).toContain("toast(PREVIEW_ONLY_MESSAGE)");
     expect(support).toContain("if (previewing || !thread?.id");
   });

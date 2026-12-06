@@ -1,3 +1,6 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@/integrations/supabase/types";
+import { povTargetInput } from "@/lib/pov/pov-target";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -88,22 +91,23 @@ export const updateMyMemberProfile = createServerFn({ method: "POST" })
     return { ok: true, setupComplete: !!ok };
   });
 
+async function readSetupStatus(supabase: SupabaseClient<Database>, userId: string) {
+  const { data: m, error } = await supabase
+    .from("app_members")
+    .select("id, account_type, avatar_url, phone, sms_opt_out, sms_consent_at, date_of_birth, address_line1, address_city, address_state, address_zip, address_country, emergency_contact_name, emergency_contact_phone, goals, goals_tags, experience_level, training_background, full_name, setup_completed_at, is_admin_sandbox, committed_training_days, committed_training_frequency, subscription_status, stripe_subscription_id")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error) throw new Error("Could not load your membership setup.");
+  if (!m) return { member: null, complete: true, missing: [] as string[] };
+  if (m.is_admin_sandbox) return { member: m, complete: true, missing: [] };
+  // a free account is asked only for its goal, experience and training days (member-setup-steps.ts)
+  const missing = setupMissing(m as SetupMember);
+  return { member: m, complete: missing.length === 0, missing };
+}
+
 export const getMySetupStatus = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
-    const { supabase, userId } = context;
-    const { data: m, error } = await supabase
-      .from("app_members")
-      .select("id, account_type, avatar_url, phone, sms_opt_out, sms_consent_at, date_of_birth, address_line1, address_city, address_state, address_zip, address_country, emergency_contact_name, emergency_contact_phone, goals, goals_tags, experience_level, training_background, full_name, setup_completed_at, is_admin_sandbox, committed_training_days, committed_training_frequency, subscription_status, stripe_subscription_id")
-      .eq("user_id", userId)
-      .maybeSingle();
-    if (error) throw new Error("Could not load your membership setup.");
-    if (!m) return { member: null, complete: true, missing: [] as string[] };
-    if (m.is_admin_sandbox) return { member: m, complete: true, missing: [] };
-    // a free account is asked only for its goal, experience and training days (member-setup-steps.ts)
-    const missing = setupMissing(m as SetupMember);
-    return { member: m, complete: missing.length === 0, missing };
-  });
+  .handler(async ({ context }) => readSetupStatus(context.supabase, context.userId));
 
 // Admin: update any member's setup fields.
 const AdminSetupPatch = SetupPatch.extend({ memberId: z.string().uuid() });
@@ -130,15 +134,10 @@ export const adminUpdateMemberSetup = createServerFn({ method: "POST" })
 /** Staff POV: return the same existing intake, never the staff member's own answers. */
 export const previewMemberSetup = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((data: unknown) => z.object({ clientId: z.string().uuid() }).parse(data))
+  .inputValidator((input: unknown) => povTargetInput.parse(input))
   .handler(async ({ data, context }) => {
-    const { assertStaffReachesClient } = await import("@/lib/staff-client-access.server");
-    await assertStaffReachesClient(context.supabase, context.userId, data.clientId);
+    const { requirePovTarget } = await import("@/lib/pov/require-pov-target.server");
+    await requirePovTarget(context, data);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const c = await supabaseAdmin.from("clients").select("user_id").eq("id", data.clientId).maybeSingle();
-    if (c.error || !c.data?.user_id) throw new Error("Client account not linked");
-    const { data: m, error } = await supabaseAdmin.from("app_members").select("id, account_type, avatar_url, phone, sms_opt_out, sms_consent_at, date_of_birth, address_line1, address_city, address_state, address_zip, address_country, emergency_contact_name, emergency_contact_phone, goals, goals_tags, experience_level, training_background, full_name, setup_completed_at, is_admin_sandbox, committed_training_days, committed_training_frequency, subscription_status, stripe_subscription_id").eq("user_id", c.data.user_id).maybeSingle();
-    if (error) throw new Error("Could not load membership setup");
-    const { memberSetupSummary } = await import("@/lib/member-setup-steps");
-    return { member: m, ...memberSetupSummary(m) };
+    return readSetupStatus(supabaseAdmin, data.userId);
   });

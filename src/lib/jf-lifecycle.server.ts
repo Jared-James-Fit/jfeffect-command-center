@@ -467,12 +467,14 @@ export async function recordDuplicateBlocked(args: {
  * state (e.g. getMyJfBilling) so an expired grace window flips entitlements
  * even if no webhook arrives. Uses server time, never the browser clock.
  */
-export async function enforceGraceIfExpired(supabaseAdmin: any, member: any): Promise<any> {
+export async function enforceGraceIfExpired(supabaseAdmin: any, member: any, options?: { preview: boolean }): Promise<any> {
   if (!member?.grace_period_ends_at) return member;
   if (member.access_restricted_at) return member; // already enforced
   if (new Date(member.grace_period_ends_at) > new Date()) return member;
 
   const now = new Date().toISOString();
+  const restricted = { ...member, subscription_status: "Past Due (Access Restricted)", access_restricted_at: now };
+  if (options?.preview) return restricted;
   await supabaseAdmin.from("app_members").update({
     subscription_status: "Past Due (Access Restricted)",
     access_restricted_at: now,
@@ -483,5 +485,5 @@ export async function enforceGraceIfExpired(supabaseAdmin: any, member: any): Pr
     from_status: member.subscription_status, to_status: "Past Due (Access Restricted)",
     reason: "lazy_enforcement",
   });
-  return { ...member, subscription_status: "Past Due (Access Restricted)", access_restricted_at: now };
+  return restricted;
 }

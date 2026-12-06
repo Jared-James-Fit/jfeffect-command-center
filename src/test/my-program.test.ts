@@ -472,7 +472,9 @@ describe("Workouts reads today first, and every page under it has a way back", (
   it("keeps activity and symptom logging available before a program has workouts", () => {
     expect(workouts).toContain('const showBodyAnalytics = mode === "self" && !compactMember && !noProgram && !isLoading && dayItems.length > 0;');
     expect(workouts).toMatch(/showBodyAnalytics && \(\s*<DeferRender/);
-    expect(workouts).toContain("{ownLogs && !showBodyAnalytics && <RecoveryLogActions {...logActions} />}");
+    expect(workouts).toContain("{showLogActions && !showBodyAnalytics && <RecoveryLogActions {...logActions} />}");
+    expect(workouts).toContain('ownLogs || (mode === "self" && pov.viewAsClientId === clientId)');
+    expect(workouts).toMatch(/const openLog = [\s\S]*?if \(!ownLogs\).*?return;[\s\S]*?setLogOpen\(kind\)/);
     expect(workouts).toMatch(/<RecoveryPerformanceSection[\s\S]*?\{\.\.\.logActions\}/);
   });
 

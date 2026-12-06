@@ -1,3 +1,4 @@
+import { povTargetInput } from "@/lib/pov/pov-target";
 import { insertChatMessage } from "@/lib/chat-delivery";
 import { linkedChatAttachment } from "@/lib/linked-chat-attachment";
 import { isLinkedWorkUpload } from "@/lib/linked-inbox.server";
@@ -136,9 +137,12 @@ async function ensureMyThread(p: Person): Promise<any> {
 /** Member or client: their JF Effect Support chat (null until they first write). */
 export const getMySupportThread = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
+  .inputValidator((v: unknown) => z.object({ pov: povTargetInput.nullish() }).parse(v ?? {}))
+  .handler(async ({ context, data }) => {
     setResponseHeader("Cache-Control", "private, no-store");
-    const p = await myPerson(context.userId);
+    const { requirePovTarget } = await import("@/lib/pov/require-pov-target.server");
+    const userId = data.pov ? (await requirePovTarget(context, data.pov)).userId : context.userId;
+    const p = await myPerson(userId);
     const thread = await findMyThread(p);
     if (!thread) return { thread: null, messages: [] as any[], tier: p.tier };
     const { data: messages, error } = await p.admin

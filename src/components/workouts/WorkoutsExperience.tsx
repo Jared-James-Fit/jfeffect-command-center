@@ -372,17 +372,19 @@ export function WorkoutsExperience({
   const pov = usePovArgs();
   const { user } = useAuth();
   const ownLogs = mode === "self" && !pov.viewAsClientId && !!user && user.id === client?.user_id;
+  const showLogActions = ownLogs || (mode === "self" && pov.viewAsClientId === clientId);
   const logToday = ownLogs ? localDay(new Date().toISOString(), client?.timezone) : "";
   const [logOpen, setLogOpen] = useState<"activity" | "symptom" | null>(null);
   const [mountedLogs, setMountedLogs] = useState({ activity: false, symptom: false });
   const openLog = (kind: "activity" | "symptom") => {
+    if (!ownLogs) { toast.info("Only the account holder can log activity or symptoms."); return; }
     setMountedLogs((current) => ({ ...current, [kind]: true }));
     setLogOpen(kind);
   };
   const showBodyAnalytics = mode === "self" && !compactMember && !noProgram && !isLoading && dayItems.length > 0;
   const logActions = {
-    onLogActivity: ownLogs ? () => openLog("activity") : undefined,
-    onReportSymptom: ownLogs ? () => openLog("symptom") : undefined,
+    onLogActivity: showLogActions ? () => openLog("activity") : undefined,
+    onReportSymptom: showLogActions ? () => openLog("symptom") : undefined,
   };
   // Logging stays usable while the deferred analytics module loads.
   const recoveryFallback = (
@@ -669,7 +671,7 @@ export function WorkoutsExperience({
             )}
         </div>
 
-        {ownLogs && !showBodyAnalytics && <RecoveryLogActions {...logActions} />}
+        {showLogActions && !showBodyAnalytics && <RecoveryLogActions {...logActions} />}
 
         {/* How recovered for today's workout, and am I progressing: one section (it replaced the
             readiness row and the Performance card), loaded once it's near the screen. */}
@@ -775,7 +777,7 @@ export function WorkoutsExperience({
       {mode === "self" && (
         <FullScreenPage open={layer === "recovery"} id="workouts-recovery" title="Recovery" subtitle={todayTitle ? `For today: ${todayTitle}` : undefined} onBack={closeLayer}>
           <Suspense fallback={<div className="h-[520px] rounded-2xl bg-muted/30 jf-skeleton" aria-hidden />}>
-            <RecoveryDetail clientId={clientId} dayIds={todayDayIds} workoutTitle={todayTitle} timezone={client?.timezone ?? "America/Winnipeg"} onReportSymptom={ownLogs ? () => openLog("symptom") : undefined} />
+            <RecoveryDetail clientId={clientId} dayIds={todayDayIds} workoutTitle={todayTitle} timezone={client?.timezone ?? "America/Winnipeg"} onReportSymptom={showLogActions ? () => openLog("symptom") : undefined} />
           </Suspense>
         </FullScreenPage>
       )}
@@ -1288,12 +1290,9 @@ function SelectedDayCard({
     item?.scheduledWorkoutId ?? null,
   );
   const [editOpen, setEditOpen] = useState(false);
-  // Admin-only "Edit Workout": visible on the coach schedule surface
-  // (mode="coach") and inside client POV (admin impersonating a client in
-  // the portal, where mode stays "self"). Writes run under the admin's own
-  // session, so admin RLS applies.
-  const { isImpersonating } = useClientImpersonation();
-  const canEditWorkout = mode === "coach" || isImpersonating;
+  // The preview follows the athlete's menu. Staff editing tools appear once edits are enabled.
+  const { isImpersonating, client: viewedClient } = useClientImpersonation();
+  const canEditWorkout = mode === "coach" || (isImpersonating && viewedClient?.pov?.mode === "edit");
   // Real clients can safely change only the lifecycle state through the
   // existing protected status sheet. Program editing and input reset remain
   // limited to coaches and Client POV.

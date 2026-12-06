@@ -15,6 +15,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { CleoAvatar } from "@/components/summer/cleo-avatar";
 import type { PinnedChat } from "@/components/group-chats-pane";
 import { cn } from "@/lib/utils";
+import { usePovTarget } from "@/lib/pov/pov-target";
 import { useAuth } from "@/lib/auth";
 import { usePremiumAccess } from "@/lib/premium/use-premium";
 import { GOALS, LEVELS, type ProgramGoal, type ProgramLevel } from "@/lib/athlete-programs";
@@ -151,13 +152,16 @@ export function BuildWithCleoSheet({ open, onOpenChange }: { open: boolean; onOp
  * exactly as it was. `?cleo=1` (the recap's push) opens it.
  */
 export function useCleoPin(): PinnedChat | null {
+  const target = usePovTarget();
+  const { user } = useAuth();
   const premium = usePremiumAccess() === true;
   const fn = useServerFn(listMyCleoInbox);
   const readFn = useServerFn(markCleoInboxRead);
   const qc = useQueryClient();
-  const inbox = useQuery({ queryKey: ["cleo-inbox"], queryFn: () => fn(), enabled: premium, staleTime: 60_000 });
+  const key = target.key(["cleo-inbox", user?.id]);
+  const inbox = useQuery({ queryKey: key, queryFn: () => fn({ data: { pov: target.pov } }), enabled: premium && target.ready, staleTime: 60_000 });
   const [arrival] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("cleo") === "1");
-  if (!premium || !inbox.data?.premium) return null;
+  if (!target.ready || !premium || !inbox.data?.premium) return null;
   const items = inbox.data.items;
   const latest = items[0];
   return {
@@ -170,10 +174,11 @@ export function useCleoPin(): PinnedChat | null {
     searchText: `Cleo recap week ${latest?.title ?? ""}`,
     openOnArrival: arrival,
     markRead: async () => {
+      if (target.isPov) return;
       const ids = items.filter((i) => !i.read_at).map((i) => i.id);
       if (!ids.length) return;
       await readFn({ data: { ids } });
-      void qc.invalidateQueries({ queryKey: ["cleo-inbox"] });
+      void qc.invalidateQueries({ queryKey: key });
     },
     renderThread: ({ onBack }) => <CleoThread items={items} onBack={onBack} />,
   };

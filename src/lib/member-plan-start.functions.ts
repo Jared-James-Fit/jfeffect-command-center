@@ -1,4 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
+import { povTargetInput } from "@/lib/pov/pov-target";
+import { requirePovTarget } from "@/lib/pov/require-pov-target.server";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { assertMemberCanReadProtected } from "@/lib/jf-access.server";
@@ -182,16 +184,20 @@ export const startLibraryPlan = createServerFn({ method: "POST" })
 /** The plan a member is running, if they started one (for the library's "Current plan" badge). */
 export const getMyStartedPlan = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
-    const { supabase, userId } = context;
-    const { data: client } = await supabase.from("clients").select("id").eq("user_id", userId).maybeSingle();
+  .inputValidator((input: unknown) => povTargetInput.nullish().parse(input))
+  .handler(async ({ data: pov, context }) => {
+    const userId = pov ? (await requirePovTarget(context, pov)).userId : context.userId;
+    const db = pov ? (await import("@/integrations/supabase/client.server")).supabaseAdmin : context.supabase;
+    const { data: client, error: clientError } = await db.from("clients").select("id").eq("user_id", userId).maybeSingle();
+    if (clientError) throw new Error(clientError.message);
     if (!client) return { templateIds: [] as string[], name: null as string | null };
-    const { data: blocks } = await supabase
+    const { data: blocks, error } = await db
       .from("pl_blocks")
       .select("name, source_template_id")
       .eq("client_id", (client as any).id)
       .eq("created_by", userId)
       .eq("archived", false);
+    if (error) throw new Error(error.message);
     const rows = (blocks ?? []) as Array<{ name: string; source_template_id: string | null }>;
     return {
       templateIds: Array.from(new Set(rows.map((b) => b.source_template_id).filter((x): x is string => !!x))),

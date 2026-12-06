@@ -1,8 +1,6 @@
 import { useState, useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { useServerFn } from "@tanstack/react-start";
 import { useLocation } from "@tanstack/react-router";
-import { getMySetupStatus } from "@/lib/member-setup.functions";
+import { useMemberSetupStatus } from "@/lib/use-member-setup-status";
 import { MemberSetupWizard } from "./member-setup-wizard";
 import { isFreeAccount } from "@/lib/member-setup-steps";
 import { Card } from "@/components/ui/card";
@@ -12,14 +10,9 @@ import { AlertCircle } from "lucide-react";
 const ALLOW = ["/portal/membership", "/portal/account", "/portal/support", "/portal/upgrade", "/portal/plan", "/m/billing", "/m/account", "/m/welcome", "/m/support"];
 
 export function MemberSetupGate({ autoPrompt = true }: { autoPrompt?: boolean } = {}) {
-  const fetchStatus = useServerFn(getMySetupStatus);
   const location = useLocation();
   const [open, setOpen] = useState(false);
-  const { data } = useQuery({
-    queryKey: ["m-setup-status"],
-    queryFn: () => fetchStatus(),
-    staleTime: 60_000,
-  });
+  const { data } = useMemberSetupStatus();
 
   const member = data?.member as any;
   const isJfMember = member?.account_type === "jf_member";

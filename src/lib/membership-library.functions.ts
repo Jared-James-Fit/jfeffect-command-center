@@ -1,5 +1,7 @@
 import { countPayloadWorkouts, listingDaysPerWeek } from "@/lib/programs/core-days";
 import { createServerFn } from "@tanstack/react-start";
+import { povTargetInput } from "@/lib/pov/pov-target";
+import { requirePovTarget } from "@/lib/pov/require-pov-target.server";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { assertMemberCanReadProtected } from "@/lib/jf-access.server";
@@ -365,24 +367,28 @@ export const getListingAnalytics = createServerFn({ method: "POST" })
  */
 export const listMembershipLibrary = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
-    const { supabase, userId } = context;
-    await assertMemberCanReadProtected(supabase, userId);
+  .inputValidator((input: unknown) => povTargetInput.nullish().parse(input))
+  .handler(async ({ data: pov, context }) => {
+    const userId = pov ? (await requirePovTarget(context, pov)).userId : context.userId;
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    await assertMemberCanReadProtected(pov ? supabaseAdmin : context.supabase, userId);
     // Bridge: surface templates shared via pl_template_shares as member_plans
     // listings if no listing exists yet.
-    try { await syncSharedTemplatesToLibrary(supabaseAdmin); } catch { /* best-effort */ }
-    const { data: member } = await supabaseAdmin
+    if (!pov) {
+      try { await syncSharedTemplatesToLibrary(supabaseAdmin); } catch { /* best-effort */ }
+    }
+    const { data: member, error: memberError } = await supabaseAdmin
       .from("app_members")
       .select("id, status, subscription_status, account_type, manual_access_override, manual_access_disabled, access_end_date, in_grace, cancel_at, current_period_end")
       .eq("user_id", userId)
       .maybeSingle();
+    if (memberError) throw new Error(memberError.message);
     if (!member) return { plans: [] };
     // member_plans IS the source of truth for the Membership Library listing.
     // status='Published' + membership_status='live' means the admin has
     // published it. (Older listings predate the pl_template_shares mirror,
     // so we no longer require a matching share row to surface a plan.)
-    const [{ data: plans }, { data: access }] = await Promise.all([
+    const [{ data: plans, error: plansError }, { data: access, error: accessError }] = await Promise.all([
       supabaseAdmin
         .from("member_plans")
         .select(
@@ -394,10 +400,11 @@ export const listMembershipLibrary = createServerFn({ method: "GET" })
         .not("source_template_id", "is", null),
       supabaseAdmin
         .from("member_access")
-        .select("access_level_key")
+        .select("access_level_key,expires_at")
         .eq("member_id", (member as any).id)
         .eq("active", true),
     ]);
+    if (plansError || accessError) throw new Error((plansError ?? accessError)!.message);
     const keys = await keysHere(userId, access);
     const visible = (plans ?? []).filter((p: any) =>
       canAccessPlan(member, keys, p.required_access_level, p.audience_mode),
@@ -417,30 +424,51 @@ export const listMembershipLibrary = createServerFn({ method: "GET" })
 async function keysHere(userId: string, access: any[] | null | undefined): Promise<Set<string>> {
   const { accessForShell } = await import("@/lib/native-purchases");
   const { digitalPaidAllowedFor } = await import("@/lib/native-purchases.server");
-  const rows = accessForShell((access ?? []) as Array<{ access_level_key: string }>, await digitalPaidAllowedFor(userId));
+  const now = Date.now();
+  const active = (access ?? []).filter((row) => !row.expires_at || Date.parse(row.expires_at) > now);
+  const rows = accessForShell(active as Array<{ access_level_key: string }>, await digitalPaidAllowedFor(userId));
   return new Set<string>(rows.map((a) => a.access_level_key));
 }
 
-async function memberAccessGate(supabase: any, userId: string, planId: string) {
-  const [{ data: member }, { data: plan }] = await Promise.all([
-    supabase
-      .from("app_members")
+async function readLibraryPlan(supabase: any, userId: string, planId: string) {
+  const [memberResult, planResult] = await Promise.all([
+    supabase.from("app_members")
       .select("id, status, subscription_status, account_type, manual_access_override, manual_access_disabled, access_end_date, in_grace, cancel_at, current_period_end")
-      .eq("user_id", userId)
-      .maybeSingle(),
-    supabase.from("member_plans").select("*").eq("id", planId).maybeSingle(),
+      .eq("user_id", userId).maybeSingle(),
+    supabase.from("member_plans")
+      .select("id, name, public_title, description, cover_image_url, source_template_id, training_style, difficulty, goal, weeks, days_per_week, workouts_total, est_minutes_per_workout, equipment_needed, tags, required_access_level, audience_mode, allow_full_program, allow_pdf_download, featured, status, membership_status, published_payload")
+      .eq("id", planId).eq("status", "Published").eq("membership_status", "live").maybeSingle(),
   ]);
-  if (!member) throw new Error("Not a member");
-  if (!plan) throw new Error("Plan not found");
-  if (plan.status !== "Published") throw new Error("Plan not available");
-  const { data: access } = await supabase
-    .from("member_access").select("access_level_key").eq("member_id", member.id).eq("active", true);
+  if (memberResult.error || planResult.error) throw new Error((memberResult.error ?? planResult.error).message);
+  const member = memberResult.data;
+  const plan = planResult.data;
+  if (!member || !plan) return null;
+  const { data: access, error } = await supabase.from("member_access")
+    .select("access_level_key,expires_at").eq("member_id", member.id).eq("active", true);
+  if (error) throw new Error(error.message);
   const keys = await keysHere(userId, access);
-  if (!canAccessPlan(member, keys, plan.required_access_level, plan.audience_mode)) {
-    throw new Error("You don't have access to this plan");
-  }
-  return { member, plan };
+  const unlocked = canAccessPlan(member, keys, plan.required_access_level, plan.audience_mode);
+  return { member, unlocked, plan: unlocked ? plan : { ...plan, allow_pdf_download: false, published_payload: null } };
 }
+
+async function memberAccessGate(supabase: any, userId: string, planId: string) {
+  const result = await readLibraryPlan(supabase, userId, planId);
+  if (!result) throw new Error("Plan not available");
+  if (!result.unlocked) throw new Error("You don't have access to this plan");
+  return result;
+}
+
+export const getLibraryPlanDetail = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ planId: z.string().uuid(), pov: povTargetInput.nullish() }).parse(input))
+  .handler(async ({ data, context }) => {
+    const userId = data.pov ? (await requirePovTarget(context, data.pov)).userId : context.userId;
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const db = data.pov ? supabaseAdmin : context.supabase;
+    await assertMemberCanReadProtected(db, userId);
+    const result = await readLibraryPlan(db, userId, data.planId);
+    return result ? { plan: result.plan, unlocked: result.unlocked } : null;
+  });
 
 export const recordPreviewEvent = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -485,11 +513,16 @@ export const unsavePlan = createServerFn({ method: "POST" })
 
 export const listSavedPlans = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
-    const { supabase, userId } = context;
-    const { data: member } = await supabase.from("app_members").select("id").eq("user_id", userId).maybeSingle();
+  .inputValidator((input: unknown) => povTargetInput.nullish().parse(input))
+  .handler(async ({ data: pov, context }) => {
+    const userId = pov ? (await requirePovTarget(context, pov)).userId : context.userId;
+    const db = pov ? (await import("@/integrations/supabase/client.server")).supabaseAdmin : context.supabase;
+    await assertMemberCanReadProtected(db, userId);
+    const { data: member, error: memberError } = await db.from("app_members").select("id").eq("user_id", userId).maybeSingle();
+    if (memberError) throw new Error(memberError.message);
     if (!member) return { ids: [] };
-    const { data } = await supabase.from("member_plan_saved").select("plan_id").eq("member_id", member.id);
+    const { data, error } = await db.from("member_plan_saved").select("plan_id").eq("member_id", member.id);
+    if (error) throw new Error(error.message);
     return { ids: (data ?? []).map((r: any) => r.plan_id as string) };
   });
 

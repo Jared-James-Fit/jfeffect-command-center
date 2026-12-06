@@ -7,3 +7,12 @@ export function hasCoachChat(
 ): boolean {
   return c.service_tier !== "self_serve" || last.has(c.id) || states.has(c.id);
 }
+
+/** Staff subscriptions can receive a broader stream than the member-facing timeline. */
+export function visibleCoachMessage(
+  message: { is_internal_note: boolean; delivery_status?: string },
+  role: "admin" | "client",
+): boolean {
+  return (role === "admin" || message.is_internal_note === false)
+    && (message.delivery_status === "sent" || message.delivery_status === "sending");
+}

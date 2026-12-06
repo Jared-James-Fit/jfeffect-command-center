@@ -35,8 +35,8 @@ describe("Authorized client POV read parity", () => {
   it("shares the same target inbox and nav badge read paths without altering read state", () => {
     expect(read("src/lib/crew-activity.queries.ts")).toContain("if (isPov || !items.length) return");
     expect(read("src/hooks/use-client-nav-badges.ts")).toContain('pov.read("nav_data", "")');
-    expect(read("src/lib/direct-chats.ts")).toContain('pov.read("direct_threads"');
-    expect(read("src/lib/crew-chats.ts")).toContain('pov.read("crew_threads"');
+    expect(read("src/lib/direct-chats.ts")).toContain("return pov.isPov ? { ...q, data: undefined } : q;");
+    expect(read("src/lib/crew-chats.ts")).toContain("return pov.isPov ? { ...q, data: undefined } : q;");
     expect(read("src/lib/chat-prefs.ts")).toContain("Chat preferences are read-only in POV");
     expect(read("src/components/app-shell.tsx")).toContain("if (!isImpersonating) markNavSeen");
   });

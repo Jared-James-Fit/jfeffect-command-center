@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useClientImpersonation, usePortalUserId } from "@/lib/client-impersonation";
+import { usePovAccess } from "@/lib/pov/use-pov-access";
 import { useAuth } from "@/lib/auth";
 import { readServiceTierHint, writeServiceTierHint } from "@/lib/service-tier-hint";
 import { SHELL_STAFF_ROLES, digitalPaidAllowed, useNativeShell } from "@/lib/native-purchases";
@@ -90,11 +91,12 @@ export function useServiceTier() {
   const { isImpersonating } = useClientImpersonation();
   const { loading: authLoading } = useAuth();
   const qc = useQueryClient();
+  const preview = usePovAccess();
   const q = useQuery({
     queryKey: serviceTierKey(userId),
-    enabled: !!userId,
+    enabled: !!userId && !isImpersonating,
     staleTime: 5 * 60_000,
-    placeholderData: () => (userId ? readServiceTierHint(userId) ?? undefined : undefined),
+    placeholderData: () => (!isImpersonating && userId ? readServiceTierHint(userId) ?? undefined : undefined),
     queryFn: async (): Promise<MyServiceTier | null> => {
       // A failed read throws (the last known tier stays), never reads as "no row".
       const read = async () => {
@@ -126,8 +128,8 @@ export function useServiceTier() {
   // a freshly made row: everything keyed on "my client" refetches (once)
   const madeId = q.data?.made ? q.data.clientId : null;
   useEffect(() => {
-    if (madeId) void qc.invalidateQueries({ queryKey: ["my-client"] });
-  }, [madeId, qc]);
+    if (!isImpersonating && madeId) void qc.invalidateQueries({ queryKey: ["my-client"] });
+  }, [isImpersonating, madeId, qc]);
   const known = resolveTierState({
     userId,
     isImpersonating,
@@ -136,15 +138,19 @@ export function useServiceTier() {
     isError: q.isError,
     hint: () => (userId ? readServiceTierHint(userId) : null),
   });
-  const tier: ServiceTier | null = known.data?.tier ?? null;
+  const target = isImpersonating ? (!preview.isError ? preview.data?.tier : undefined) : known.data;
+  const tier: ServiceTier | null = target?.tier ?? null;
   return {
-    loading: known.loading,
-    clientId: known.data?.clientId ?? null,
+    loading: isImpersonating ? !!userId && (!preview.ready || preview.isPending) : known.loading,
+    error: isImpersonating ? preview.isError : q.isError && !target,
+    retry: isImpersonating ? preview.refetch : q.refetch,
+    previewPaidAllowed: isImpersonating ? !preview.isError && preview.data?.paidAllowed === true : null,
+    clientId: target?.clientId ?? null,
     tier,
     isSelfServe: tier === "self_serve",
     isCoaching: tier === "coaching",
     /** The read answered and this login has no athlete record (not approved yet: membership-pending-gate.tsx). */
-    noAccount: !known.loading && known.data === null && !isImpersonating,
+    noAccount: isImpersonating ? !userId : !known.loading && known.data === null,
   };
 }
 
@@ -171,8 +177,8 @@ export function resolveTierState(i: {
 
 /** Gate a screen or a card: `useEntitlement("coach_chat")`. True while unknown for coaching keys (no flash for clients). */
 export function useEntitlement(key: EntitlementKey): boolean {
-  const { tier } = useServiceTier();
-  if (!tier) return !(MEMBER_ONLY as readonly string[]).includes(key);
+  const { tier, previewPaidAllowed } = useServiceTier();
+  if (!tier) return previewPaidAllowed === null && !(MEMBER_ONLY as readonly string[]).includes(key);
   return tierAllows(tier, key);
 }
 
@@ -186,6 +192,7 @@ export function useEntitlement(key: EntitlementKey): boolean {
 export function useDigitalPaidAllowed(): boolean {
   const native = useNativeShell();
   const { accountRole } = useAuth();
-  const { tier } = useServiceTier();
+  const { tier, previewPaidAllowed } = useServiceTier();
+  if (previewPaidAllowed !== null) return previewPaidAllowed;
   return digitalPaidAllowed({ native, staff: !!accountRole && SHELL_STAFF_ROLES.includes(accountRole), tier });
 }

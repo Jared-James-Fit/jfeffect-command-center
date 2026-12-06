@@ -92,7 +92,7 @@ describe("the member Nutrition landing", () => {
     const uid = fixture.preview ? "athlete" : "u1";
     const clientId = fixture.preview ? "c1" : null;
     const accessKey = ["current-member-access", uid, false];
-    qc.setQueryData(fixture.preview ? ["pov-crew", "preview1", uid, clientId, ...accessKey] : accessKey, {
+    qc.setQueryData(fixture.preview ? ["pov-crew", "preview1", uid, clientId, "pov-access", false] : accessKey, {
       member: { subscription_status: paid ? "Active" : "Free", stripe_subscription_id: paid ? "sub" : null },
       access: premium ? [{ active: true, access_level_key: "jf_premium" }] : [],
     });
@@ -103,7 +103,8 @@ describe("the member Nutrition landing", () => {
       { id: "current", calories: 1800, created_at: "2026-12-06T12:00:00Z" },
       { id: "older", calories: 2500, created_at: "2026-11-01T12:00:00Z" },
     ]);
-    qc.setQueryData(fixture.preview ? ["my-premium", "u1", "nutrition", clientId] : ["my-premium", "u1", "nutrition"], { premium });
+    const planningKey = ["my-premium", "u1", "nutrition"];
+    qc.setQueryData(fixture.preview ? ["pov-crew", "preview1", uid, clientId, ...planningKey, clientId] : planningKey, { premium });
     qc.setQueryData(["nutrition-roadmap", "me", "u1", null], {
       state: "no_goal", selfCoached: true, canEdit: true, unit: "kg", goal: {},
     });

@@ -1,3 +1,4 @@
+import { povTargetInput } from "@/lib/pov/pov-target";
 /**
  * Premium (premium.ts): whether the signed-in person has it, the admin's
  * complimentary grant, and the Cleo inbox. No purchase path in the app. In the
@@ -35,10 +36,15 @@ export const getMyPremium = createServerFn({ method: "GET" })
 /** Whether this member may start self-serve nutrition automation on this device. */
 export const getMyNutritionPlanningAccess = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: unknown) => z.object({ viewAsClientId: z.string().uuid().nullish() }).parse(d ?? {}))
+  .inputValidator((d: unknown) => z.object({ viewAsClientId: z.string().uuid().nullish(), pov: povTargetInput.nullish() }).parse(d ?? {}))
   .handler(async ({ data, context }): Promise<{ premium: boolean }> => {
     const { eligiblePlanningMember, readRoadmapClient } = await import("./member-planning.server");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    if (data?.pov) {
+      const { requirePovTarget } = await import("@/lib/pov/require-pov-target.server");
+      const target = await requirePovTarget(context, data.pov);
+      return { premium: !!(await eligiblePlanningMember(supabaseAdmin, target.userId)) };
+    }
     if (data?.viewAsClientId) {
       const { canViewClient } = await import("@/lib/client-pov.server");
       if (!(await canViewClient(context.supabase, context.userId, data.viewAsClientId))) throw new Error("Forbidden");
@@ -84,12 +90,18 @@ export const setComplimentaryPremium = createServerFn({ method: "POST" })
 /** The Premium member's own Cleo inbox, newest first (RLS: their own rows). */
 export const listMyCleoInbox = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }): Promise<{ premium: boolean; items: CleoInboxItem[] }> => {
-    const { supabase, userId } = context as any;
+  .inputValidator((v: unknown) => z.object({ pov: povTargetInput.nullish() }).parse(v ?? {}))
+  .handler(async ({ data: input, context }): Promise<{ premium: boolean; items: CleoInboxItem[] }> => {
+    const { requirePovTarget } = await import("@/lib/pov/require-pov-target.server");
+    const target = input.pov ? await requirePovTarget(context, input.pov) : null;
+    const userId = target?.userId ?? context.userId;
     if (!(await premiumAllowedHere(userId))) return { premium: false, items: [] };
-    const { data: premium } = await supabase.rpc("my_premium");
+    const db = target ? (await import("@/integrations/supabase/client.server")).supabaseAdmin as any : context.supabase;
+    const { data: premium } = target
+      ? await db.rpc("premium_active", { _user_id: userId })
+      : await db.rpc("my_premium");
     if (premium !== true) return { premium: false, items: [] };
-    const { data, error } = await supabase
+    const { data, error } = await db
       .from("cleo_inbox_messages")
       .select("id, kind, title, body, cards, created_at, read_at")
       .eq("user_id", userId)

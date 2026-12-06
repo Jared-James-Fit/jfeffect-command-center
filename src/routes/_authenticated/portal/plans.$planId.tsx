@@ -4,11 +4,10 @@ import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Bookmark, BookmarkCheck, CalendarCheck, Download, Lock, Play } from "lucide-react";
-import { recordPreviewEvent, downloadLibraryPdf } from "@/lib/membership-library.functions";
+import { getLibraryPlanDetail, recordPreviewEvent, downloadLibraryPdf } from "@/lib/membership-library.functions";
 import { makeAndDeliverPdf } from "@/lib/pdf/deliver";
 import { getMyStartedPlan } from "@/lib/member-plan-start.functions";
-import { getCurrentMember } from "@/lib/members.functions";
-import { supabase } from "@/integrations/supabase/client";
+import { usePovTarget } from "@/lib/pov/pov-target";
 import { ProgramCover } from "@/components/programs/program-cover";
 import { PageHeader } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
@@ -16,15 +15,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { flatBlocks } from "@/components/programs/program-finder";
 import { StartPlanDialog } from "@/components/programs/start-plan-dialog";
 import { useSavedPlans } from "@/components/athlete-programs/use-saved-plans";
-import { isMemberAccessActive } from "@/lib/memberAccess";
-import { useClientImpersonation } from "@/lib/client-impersonation";
 import { displayExerciseName } from "@/lib/exercise-display-name";
 import { replacesLine } from "@/lib/my-program";
 import { optionalDaysPerWeek } from "@/lib/programs/core-days";
 
 export const Route = createFileRoute("/_authenticated/portal/plans/$planId")({ component: PlanDetail });
 
-const PROGRAM_LIBRARY_KEYS = new Set(["app_membership", "program_library", "jf_membership"]);
 const PREVIEW = "Preview only: this is how it looks to them.";
 
 /**
@@ -35,30 +31,38 @@ const PREVIEW = "Preview only: this is how it looks to them.";
 function PlanDetail() {
   const { planId } = Route.useParams();
   const navigate = useNavigate();
-  const fetchMe = useServerFn(getCurrentMember);
+  const fetchPlan = useServerFn(getLibraryPlanDetail);
   const recordView = useServerFn(recordPreviewEvent);
   const downloadFn = useServerFn(downloadLibraryPdf);
   const fetchStarted = useServerFn(getMyStartedPlan);
-  const { isImpersonating } = useClientImpersonation();
-  const saved = useSavedPlans(!isImpersonating);
+  const view = usePovTarget();
+  const isImpersonating = view.isPov;
+  const saved = useSavedPlans();
   const [startOpen, setStartOpen] = useState(false);
 
-  const { data: me } = useQuery({ queryKey: ["m-me"], queryFn: () => fetchMe() });
-  const { data: plan, isLoading } = useQuery({
-    queryKey: ["portal-plan", planId],
-    queryFn: async () => (await supabase.from("member_plans").select("*").eq("id", planId).maybeSingle()).data as any,
+  const detail = useQuery({
+    queryKey: view.key(["portal-plan", planId]),
+    enabled: view.ready,
+    queryFn: () => fetchPlan({ data: { planId, pov: view.pov } }),
   });
-  const { data: started } = useQuery({ queryKey: ["my-started-plan"], queryFn: () => fetchStarted() });
+  const plan = detail.data?.plan;
+  const unlocked = !!detail.data?.unlocked;
+  const { data: started } = useQuery({
+    queryKey: view.key(["my-started-plan"]),
+    enabled: view.ready,
+    queryFn: () => fetchStarted({ data: view.pov ?? undefined }),
+  });
 
   useEffect(() => {
-    if (plan?.status === "Published") recordView({ data: { planId } }).catch(() => {});
+    if (!isImpersonating && unlocked && plan?.status === "Published") recordView({ data: { planId } }).catch(() => {});
     // once per plan
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plan?.id, plan?.status]);
+  }, [plan?.id, plan?.status, isImpersonating, unlocked]);
 
   const blocks = useMemo(() => flatBlocks(plan?.published_payload), [plan?.published_payload]);
 
-  if (isLoading) {
+  if (detail.isError) return <div role="alert" className="p-6">This plan couldn’t load. <Button variant="outline" onClick={() => void detail.refetch()}>Try again</Button></div>;
+  if (!view.ready || detail.isLoading) {
     return (
       <div className="mx-auto w-full max-w-2xl pb-28">
         <PageHeader title="Plan" backTo="/portal/plans" />
@@ -89,11 +93,6 @@ function PlanDetail() {
   }
 
   const title = plan.public_title || plan.name;
-  const accessKeys = new Set((me?.access ?? []).map((a: any) => a.access_level_key));
-  const memberActive = isMemberAccessActive(me?.member);
-  const unlocked = plan.audience_mode === "all_active"
-    ? memberActive
-    : accessKeys.has(plan.required_access_level) || (PROGRAM_LIBRARY_KEYS.has(plan.required_access_level) && memberActive);
   const canStart = unlocked && plan.allow_full_program !== false && plan.status === "Published" && plan.membership_status === "live";
   const running = !!plan.source_template_id && (started?.templateIds ?? []).includes(plan.source_template_id);
   // another program they started is on their calendar: starting this one switches
@@ -118,6 +117,7 @@ function PlanDetail() {
 
   // made on the phone from the plan on screen and handed to the share sheet; the server only records it
   const handleDownload = () => {
+    if (isImpersonating) return toast.message(PREVIEW);
     void downloadFn({ data: { planId } }).catch(() => {});
     void makeAndDeliverPdf("Program", async () => (await import("@/lib/library-plan-pdf")).libraryPlanPdfFile(plan));
   };
@@ -183,7 +183,7 @@ function PlanDetail() {
             </>
           ) : canStart ? (
             <>
-              <Button className="h-12 w-full text-[16px]" onClick={() => setStartOpen(true)}>
+              <Button className="h-12 w-full text-[16px]" onClick={() => isImpersonating ? toast.message(PREVIEW) : setStartOpen(true)}>
                 <Play className="mr-2 h-4 w-4" aria-hidden /> {replaces ? "Switch to this plan" : "Start this plan"}
               </Button>
               {replaces && (
@@ -216,7 +216,7 @@ function PlanDetail() {
         {blocks.length > 0 && <PlanPreview blocks={blocks} />}
       </div>
 
-      <StartPlanDialog plan={plan} open={startOpen} onOpenChange={setStartOpen} />
+      {!isImpersonating && <StartPlanDialog plan={plan} open={startOpen} onOpenChange={setStartOpen} />}
     </div>
   );
 }

@@ -1,3 +1,7 @@
+import { useServerFn } from "@tanstack/react-start";
+import { usePovTarget } from "@/lib/pov/pov-target";
+import { getPovProgramHistory } from "@/lib/pov/pov-access.functions";
+import { usePortalUserId } from "@/lib/client-impersonation";
 import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -126,11 +130,18 @@ export function refreshAfterProgramChange(qc: ReturnType<typeof useQueryClient>)
 
 /** Their past programs (member_program_history), newest first. Members only. */
 export function useProgramHistory(enabled = true) {
+  const target = usePovTarget();
+  const uid = usePortalUserId();
+  const read = useServerFn(getPovProgramHistory);
   return useQuery({
-    queryKey: PROGRAM_HISTORY_KEY,
-    enabled,
+    queryKey: target.key([...PROGRAM_HISTORY_KEY, uid]),
+    enabled: enabled && !!uid && target.ready,
     staleTime: 30_000,
     queryFn: async (): Promise<HistoryEntry[]> => {
+      if (target.isPov) {
+        if (!target.pov) throw new Error("Select a linked account.");
+        return read({ data: target.pov });
+      }
       const { data, error } = await rpc("member_program_history");
       if (error) throw error;
       return (Array.isArray(data) ? data : []) as HistoryEntry[];

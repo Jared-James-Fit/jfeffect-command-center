@@ -64,7 +64,7 @@ describe("the portal knows coaching vs member on its first frame", () => {
 
   it("seeds the first frame from the hint, and a failed read never reads as no row", () => {
     const src = read("src/lib/service-tier.ts");
-    expect(src).toContain("placeholderData: () => (userId ? readServiceTierHint(userId) ?? undefined : undefined)");
+    expect(src).toContain("placeholderData: () => (!isImpersonating && userId ? readServiceTierHint(userId) ?? undefined : undefined)");
     expect(src).not.toContain("loading: q.isLoading");
     expect(src).toContain("if (error) throw error;");
   });
@@ -81,7 +81,8 @@ describe("the portal knows coaching vs member on its first frame", () => {
     const nutrition = read("src/components/nutrition/member-nutrition-page.tsx");
     expect(read("src/components/nutrition/TargetsHistorySparkline.tsx")).toContain('queryKey: ["m-targets-history", user?.id]');
     expect(nutrition).toContain('queryKey: ["m-nutrition-targets", uid]');
-    expect(read("src/lib/member-access.ts")).toContain('pov.key(["current-member-access", uid, native])');
+    expect(read("src/lib/member-access.ts")).toContain('queryKey: ["current-member-access", uid, native]');
+    expect(read("src/lib/pov/use-pov-access.ts")).toContain('key(["pov-access", native])');
   });
 });
 

@@ -3,6 +3,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { getMyJfBilling, openBillingPortal, reactivateFullMembership, syncMyStripeStatus, keepMembership, restartMembership } from "@/lib/jf-billing.functions";
+import { usePovTarget } from "@/lib/pov/pov-target";
 import { PageHeader } from "@/components/app-shell";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -40,7 +41,12 @@ function BillingPage() {
   const syncFn = useServerFn(syncMyStripeStatus);
   const native = isNative();
 
-  const { data, isLoading } = useQuery({ queryKey: ["my-jf-billing"], queryFn: () => fn() });
+  const view = usePovTarget();
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: view.key(["my-jf-billing"]),
+    enabled: view.ready,
+    queryFn: () => fn({ data: view.pov ?? undefined }),
+  });
   const [cancelOpen, setCancelOpen] = useState(false);
 
   const portal = useMutation({
@@ -69,7 +75,8 @@ function BillingPage() {
     onError: (e: any) => toast.error(e.message),
   });
 
-  if (isLoading) return <div className="mx-auto w-full max-w-3xl p-6 text-muted-foreground">Loading…</div>;
+  if (isError) return <div role="alert" className="p-6">Membership couldn’t load. <Button variant="outline" onClick={() => void refetch()}>Try again</Button></div>;
+  if (!view.ready || isLoading) return <div className="mx-auto w-full max-w-3xl p-6 text-muted-foreground">Loading…</div>;
   const m = data?.member;
   const s = data?.settings;
   const lc = (data as any)?.lifecycle;
@@ -136,7 +143,7 @@ function BillingPage() {
                 After that date your membership features will be paused until payment is recovered.
               </div>
               {!native && (
-                <Button size="sm" className="mt-2" onClick={() => portal.mutate()} disabled={portal.isPending}>
+                <Button size="sm" className="mt-2" onClick={() => portal.mutate()} disabled={view.isPov || portal.isPending}>
                   <CreditCard className="mr-1 h-3.5 w-3.5" /> Update Payment Method
                 </Button>
               )}
@@ -148,7 +155,7 @@ function BillingPage() {
             <div className="font-medium">Access restricted</div>
             <div className="text-xs opacity-90">Your grace period ended. Your account, history, and progress are preserved — update your payment method to restore full access.</div>
             {!native && (
-              <Button size="sm" className="mt-2" onClick={() => portal.mutate()} disabled={portal.isPending}>
+              <Button size="sm" className="mt-2" onClick={() => portal.mutate()} disabled={view.isPov || portal.isPending}>
                 <CreditCard className="mr-1 h-3.5 w-3.5" /> Update Payment Method
               </Button>
             )}
@@ -161,11 +168,11 @@ function BillingPage() {
             <Badge variant="outline" className={STATUS_TONE[status] ?? ""}>{status}</Badge>
           </div>
           <div className="flex gap-2">
-            <Button variant="outline" size="sm" onClick={() => sync.mutate()} disabled={sync.isPending}>
+            <Button variant="outline" size="sm" onClick={() => sync.mutate()} disabled={view.isPov || sync.isPending}>
               <RefreshCw className={`mr-1 h-3.5 w-3.5 ${sync.isPending ? "animate-spin" : ""}`} /> Sync
             </Button>
             {!native && (
-              <Button variant="outline" size="sm" onClick={() => portal.mutate()} disabled={portal.isPending}>
+              <Button variant="outline" size="sm" onClick={() => portal.mutate()} disabled={view.isPov || portal.isPending}>
                 <ExternalLink className="mr-1 h-3.5 w-3.5" /> Stripe Portal
               </Button>
             )}
@@ -189,20 +196,20 @@ function BillingPage() {
         {!native && (
           <div className="flex flex-wrap gap-2 pt-3 border-t border-border">
             {!isCancelled && !isPaused && !isHold && !showKeep && (
-              <Button variant="destructive" size="sm" onClick={() => setCancelOpen(true)}>Cancel Membership</Button>
+              <Button variant="destructive" size="sm" disabled={view.isPov} onClick={() => setCancelOpen(true)}>Cancel Membership</Button>
             )}
             {showKeep && (
-              <Button size="sm" onClick={() => keep.mutate()} disabled={keep.isPending}>
+              <Button size="sm" onClick={() => keep.mutate()} disabled={view.isPov || keep.isPending}>
                 <CreditCard className="mr-1 h-3.5 w-3.5" /> Keep Membership
               </Button>
             )}
             {showRestart && !showCrossAccountLock && (
-              <Button size="sm" onClick={() => restart.mutate()} disabled={restart.isPending}>
+              <Button size="sm" onClick={() => restart.mutate()} disabled={view.isPov || restart.isPending}>
                 <CreditCard className="mr-1 h-3.5 w-3.5" /> Restart Membership
               </Button>
             )}
             {(isHold || isPaused) && (
-              <Button size="sm" onClick={() => reactivate.mutate()} disabled={reactivate.isPending}>
+              <Button size="sm" onClick={() => reactivate.mutate()} disabled={view.isPov || reactivate.isPending}>
                 <CreditCard className="mr-1 h-3.5 w-3.5" /> Reactivate Full Membership
               </Button>
             )}
@@ -217,7 +224,7 @@ function BillingPage() {
         </Card>
       )}
 
-      {!native && (
+      {!native && !view.isPov && (
         <CancelFlow open={cancelOpen} onOpenChange={setCancelOpen} holdPriceDisplay={s?.hold_price_display ?? "$9/month USD"} onDone={() => qc.invalidateQueries({ queryKey: ["my-jf-billing"] })} />
       )}
       </div>

@@ -13,6 +13,9 @@
  * mode on their next launch.
  */
 import { useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
+import { usePovTarget } from "@/lib/pov/pov-target";
+import { getPovCalendarPreferences } from "@/lib/pov/pov-calendar-prefs.functions";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
@@ -123,10 +126,28 @@ async function saveToAccount(userId: string, prefs: CalendarPrefs): Promise<void
  * his account (or the client's).
  */
 export function useCalendarPrefs(opts: { local?: boolean } = {}): { prefs: CalendarPrefs; setPrefs: (patch: Omit<CalendarPrefs, "updatedAt">) => void } {
-  const [visit, setVisit] = useState<CalendarPrefs>({});
-  const saved = useSavedCalendarPrefs(!opts.local);
-  if (opts.local) return { prefs: visit, setPrefs: (patch) => setVisit((v) => ({ ...v, ...patch })) };
-  return saved;
+  const target = usePovTarget();
+  const getPreview = useServerFn(getPovCalendarPreferences);
+  const preview = useQuery({
+    queryKey: target.key(["calendar-prefs", target.pov?.userId]),
+    enabled: target.isPov && target.ready,
+    staleTime: 60_000,
+    queryFn: async () => {
+      if (!target.pov) throw new Error("Select a linked client account.");
+      return sanitizePrefs(await getPreview({ data: target.pov }));
+    },
+  });
+  const visitId = target.pov?.sessionId ?? "local";
+  const [visit, setVisit] = useState<{ id: string; prefs: CalendarPrefs } | null>(null);
+  const local = opts.local || target.isPov;
+  const saved = useSavedCalendarPrefs(!local);
+  if (!local) return saved;
+  return {
+    prefs: { ...(target.isPov ? preview.data : {}), ...(visit?.id === visitId ? visit.prefs : {}) },
+    setPrefs: (patch) => setVisit((previous) => ({
+      id: visitId, prefs: { ...(previous?.id === visitId ? previous.prefs : {}), ...patch },
+    })),
+  };
 }
 
 function useSavedCalendarPrefs(enabled: boolean): { prefs: CalendarPrefs; setPrefs: (patch: Omit<CalendarPrefs, "updatedAt">) => void } {

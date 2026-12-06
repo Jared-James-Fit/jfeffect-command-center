@@ -14,6 +14,8 @@ import { AlertTriangle, CheckCircle2, CircleDollarSign, History, Info, Loader2, 
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
+import { usePovAccess } from "@/lib/pov/use-pov-access";
+import { AgreementAccessScreen, AgreementExitButton } from "@/components/legal/agreement-access-screen";
 import { useClientImpersonation } from "@/lib/client-impersonation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -272,7 +274,7 @@ export function DeactivateAccountPanel() {
         <Button
           variant="outline"
           className="h-10"
-          disabled={busy}
+          disabled={busy || isImpersonating}
           onClick={async () => {
             if (isImpersonating) return toast.message(PREVIEW);
             setBusy(true);
@@ -298,7 +300,7 @@ export function DeactivateAccountPanel() {
       <p className="text-sm text-muted-foreground">
         Taking a break? Deactivating keeps everything (your training, progress and messages) and stops any coaching subscription from charging again. Reactivate any time.
       </p>
-      <Button variant="outline" className="h-10" onClick={() => (isImpersonating ? toast.message(PREVIEW) : setOpen(true))} data-open-deactivate>
+      <Button variant="outline" className="h-10" disabled={isImpersonating} onClick={() => (isImpersonating ? toast.message(PREVIEW) : setOpen(true))} data-open-deactivate>
         <PauseCircle className="mr-2 h-4 w-4" aria-hidden /> Deactivate my account
       </Button>
       {open && <DeactivateMySheet open={open} onOpenChange={setOpen} />}
@@ -409,6 +411,7 @@ export function DeleteAccountPanel() {
         variant="outline"
         className="h-10 border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
         onClick={() => (isImpersonating ? toast.message(PREVIEW) : setOpen(true))}
+        disabled={isImpersonating}
         data-open-delete
       >
         Delete my account
@@ -435,17 +438,20 @@ type LifecycleStatus = {
 
 export function useLifecycleStatus() {
   const { user } = useAuth();
-  const { isImpersonating } = useClientImpersonation();
-  return useQuery({
+  const pov = usePovAccess();
+  const self = useQuery({
     queryKey: ["account-lifecycle-status", user?.id ?? ""],
-    enabled: !!user?.id && !isImpersonating,
-    staleTime: 5 * 60_000,
-    queryFn: async (): Promise<LifecycleStatus | null> => {
+    enabled: !!user?.id && !pov.isPov,
+    staleTime: 60_000,
+    queryFn: async (): Promise<LifecycleStatus> => {
       const { data, error } = await rpc("account_lifecycle_status");
-      if (error) return null; // never lock anyone out on a failed read
-      return (data ?? null) as LifecycleStatus | null;
+      if (error || !data) throw new Error(error?.message ?? "Could not read account status.");
+      return data as LifecycleStatus;
     },
   });
+  return pov.isPov
+    ? { data: pov.data?.lifecycle as LifecycleStatus | undefined, isError: pov.isError, refetch: pov.refetch }
+    : self;
 }
 
 /** Screens a deactivated account can still open: what they owe and their receipts. */
@@ -453,28 +459,34 @@ const OPEN_WHILE_DEACTIVATED = /^\/portal\/purchases(\/|$)/;
 
 /**
  * Signed in to an account that's in Recently deleted or deactivated: one
- * screen over the whole app (never in View as client, and nothing until it
- * knows). Recently deleted: Restore (their own deletion) or Contact support.
+ * screen in place of the app in both an account and its read-only preview. Recently deleted: Restore (their own deletion) or Contact support.
  * Deactivated by themselves: Reactivate; by their coach: ask the coach. Both
  * can still open Purchases & payments to see and pay what they owe.
  */
-export function AccountLifecycleGate() {
+export function AccountLifecycleGate({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
-  const qc = useQueryClient();
   const { signOut } = useAuth();
-  const { isImpersonating } = useClientImpersonation();
+  const qc = useQueryClient();
+  const { client, isImpersonating } = useClientImpersonation();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const [busy, setBusy] = useState(false);
-  const { data } = useLifecycleStatus();
+  const query = useLifecycleStatus();
+  const data = query.data;
   const reactivate = useServerFn(reactivateAccount);
   const withdraw = useServerFn(withdrawAccountDeletion);
-  if (!data || isImpersonating) return null;
+  // An unlinked profile has no login lifecycle. The portal shows its unlinked state.
+  if (isImpersonating && !client?.user_id) return <>{children}</>;
+  if (query.isError) return <AgreementAccessScreen title="Couldn't verify account status" retry={() => void query.refetch()} />;
+  if (!data) return isImpersonating
+    ? <AgreementAccessScreen title="Checking account status" description="Reading this profile's access." />
+    : <AgreementAccessScreen checking retry={() => void query.refetch()} />;
   const deletion = data.deletion;
   const deact = data.deactivation?.state === "deactivated" ? data.deactivation : null;
-  if (!deletion && !deact) return null;
-  if (!deletion && deact && OPEN_WHILE_DEACTIVATED.test(pathname)) return null;
+  if (!deletion && !deact) return <>{children}</>;
+  if (!deletion && deact && OPEN_WHILE_DEACTIVATED.test(pathname)) return <>{children}</>;
 
   const run = async (fn: () => Promise<unknown>, done: string) => {
+    if (isImpersonating) return;
     setBusy(true);
     try {
       await fn();
@@ -486,11 +498,6 @@ export function AccountLifecycleGate() {
       setBusy(false);
     }
   };
-  const out = async () => {
-    await signOut();
-    navigate({ to: "/auth", replace: true });
-  };
-
   let title: string;
   let body: string;
   let primary: ReactNode = null;
@@ -502,7 +509,7 @@ export function AccountLifecycleGate() {
       deletion.source === "self" ? (
         <Button
           className="h-12 w-full text-[16px]"
-          disabled={busy}
+          disabled={busy || isImpersonating}
           onClick={() =>
             void run(async () => {
               const r: any = await withdraw();
@@ -524,7 +531,7 @@ export function AccountLifecycleGate() {
     primary = (
       <Button
         className="h-12 w-full text-[16px]"
-        disabled={busy}
+        disabled={busy || isImpersonating}
         onClick={() => void run(() => reactivate({ data: {} }), "Welcome back. Your account is active again.")}
         data-gate-reactivate
       >
@@ -570,9 +577,12 @@ export function AccountLifecycleGate() {
               <Link to="/portal/purchases">Purchases & payments</Link>
             </Button>
           ) : null}
-          <Button variant="ghost" className="h-11 w-full" disabled={busy} onClick={() => void out()}>
-            Sign out
-          </Button>
+          {isImpersonating ? <AgreementExitButton /> : (
+            <Button variant="ghost" className="h-11 w-full" disabled={busy} onClick={async () => {
+              await signOut();
+              void navigate({ to: "/auth", replace: true });
+            }}>Sign out</Button>
+          )}
         </div>
       </div>
     </div>
