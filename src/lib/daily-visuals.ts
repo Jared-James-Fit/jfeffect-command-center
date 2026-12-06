@@ -1226,6 +1226,7 @@ export function womenLine(casts: readonly DailyCast[], day: string): string {
 }
 
 export function conceptPrompt(o: {
+  bodybuildingBrief?: string;
   day: string;
   theme: DailyTheme;
   audience: DailyAudience;
@@ -1260,10 +1261,10 @@ export function conceptPrompt(o: {
   const before = ordered.filter((r) => r.day < o.day).slice(-2);
   const asked = before.length === 2 && before.every((r) => r.caption && endsWithQuestion(r.caption));
   return [
-    `TODAY: ${t.idea}.`,
-    o.classify
+    o.bodybuildingBrief ? "TODAY: a bodybuilding exercise lesson." : `TODAY: ${t.idea}.`,
+    o.bodybuildingBrief ?? (o.classify
       ? "CATEGORY: the one the caption below is actually about. It follows from the angle you pick as \"topic\": pick the angle closest to what the caption says, never one it doesn't touch."
-      : `CATEGORY: ${p.name}. The goal: ${p.goal}. ${p.guide}`,
+      : `CATEGORY: ${p.name}. The goal: ${p.goal}. ${p.guide}`),
     `ANGLES, as "topic" (${o.classify ? "pick the one this caption is about" : "pick one, best first"}; each with the picture that teaches it): ${o.choices.topics.map((k) => `${k} = ${DAILY_TOPICS[k].idea} (picture: ${DAILY_TOPICS[k].picture})`).join("; ")}`,
     `MOOD, as "mood" (pick one): ${moods.join(", ")}`,
     `WHO IT'S FOR: ${DAILY_AUDIENCE_GUIDE.everyone} Today especially ${DAILY_CROWDS[o.crowd].guide}. Never aimed at men or women: it's about their training.`,
@@ -1446,7 +1447,7 @@ Answer with JSON only:
 {"drafts": [{"scores": {"natural": 1-5, "substance": 1-5, "accuracy": 1-5, "clarity": 1-5, "match": 1-5, "fresh": 1-5, "worth_it": 1-5}, "flags": {"scripted": false, "hype": false, "ai_phrasing": false, "preachy": false, "invented": false, "shaming": false, "generic": false, "polished": false}, "note": "one line"}], "best": 0, "polished": "...", "why": "one line"}`;
 
 export function editorPrompt(o: {
-  concept: Pick<DailyConcept, "pillar" | "topic" | "crowd" | "mood" | "situation" | "message" | "visual" | "typography" | "format">;
+  concept: Pick<DailyConcept, "pillar" | "topic" | "crowd" | "mood" | "situation" | "message" | "visual" | "typography" | "format"> & { read?: DailyRead };
   audience: DailyAudience;
   drafts: string[];
   /** Each draft's form, when they differ. */
@@ -1456,7 +1457,9 @@ export function editorPrompt(o: {
   const p = DAILY_PILLARS[o.concept.pillar];
   const label = (i: number) => (o.forms?.[i] && DAILY_FORMATS[o.forms[i]] ? ` (${DAILY_FORMATS[o.forms[i]].name}: ${DAILY_FORMATS[o.forms[i]].guide})` : "");
   return [
-    `CATEGORY: ${p.name}. The goal: ${p.goal}`,
+    o.concept.pillar === "hypertrophy" && o.concept.read?.discipline.toLowerCase() === "bodybuilding"
+      ? "CATEGORY: Bodybuilding. Score substance at most 2 if the payoff is a stronger competition lift. Keep the exercise and its target muscle central when editing."
+      : `CATEGORY: ${p.name}. The goal: ${p.goal}`,
     `ANGLE: ${DAILY_TOPICS[o.concept.topic]?.idea ?? o.concept.topic}`,
     `FOR: ${DAILY_AUDIENCE_GUIDE[o.audience]} Especially ${DAILY_CROWDS[o.concept.crowd]?.guide ?? "anyone who trains"}.`,
     `MOOD: ${o.concept.mood}`,

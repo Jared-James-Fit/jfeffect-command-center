@@ -95,7 +95,7 @@ import {
   type Review,
   type VisualStat,
 } from "@/lib/daily-visuals";
-import { bodybuildingBrief, saturdayExercise } from "@/lib/bodybuilding-insight";
+import { bodybuildingBrief, bodybuildingCaptionIssue, saturdayExercise } from "@/lib/bodybuilding-insight";
 import { generatePictureWithRefs, storePicture, type Made, type RefImage } from "@/lib/post-pictures.server";
 
 type Admin = any;
@@ -314,7 +314,7 @@ async function removeFile(admin: Admin, path: string | undefined | null) {
 /** The remake stops: a new day takes its best try if it has one, else what was there stays (or it's marked failed). */
 async function giveUp(admin: Admin, r: DailyRow, reason: string): Promise<string> {
   const best = r.candidate?.best;
-  if (best && !hasLive(r) &&
+  if (best && !hasLive(r) && !bodybuildingCaptionIssue(saturdayExercise(r), best.caption) &&
       !reviewVerdict(best.review, best.concept.typography, best.concept.visual).image.length &&
       ["natural", "none"].includes(best.review.women)) {
     const applied = await applyMade(admin, r, best.concept, best.caption, best.entry, best.provider, best.review, r.candidate!, { passed: false, why: reason });
@@ -505,6 +505,7 @@ async function planConcept(admin: Admin, r: DailyRow, maker: Maker, learned: Dai
     const t = await maker.json(
       bodybuilding ? CONCEPT_PROMPT + "\n\n" + bodybuildingBrief(bodybuilding) : CONCEPT_PROMPT,
       conceptPrompt({
+        bodybuildingBrief: bodybuilding ? bodybuildingBrief(bodybuilding) : undefined,
         day: r.day,
         theme: r.theme,
         audience: r.audience,
@@ -558,9 +559,9 @@ async function planConcept(admin: Admin, r: DailyRow, maker: Maker, learned: Dai
     const drafts = parsed.drafts.map(tidyCaption);
     const forms = drafts.map((_, i) => parsed.draftForms[i] ?? parsed.format);
     const cleanDrafts = drafts.map((d, i) => ({ text: d, form: forms[i] })).filter((d) => !captionProblems(d.text, checksFor(d.form)).length);
-    const passing = bodybuilding ? cleanDrafts.filter((d) => bodybuilding.exercise.test(d.text) && bodybuilding.target.test(d.text)) : cleanDrafts;
-    if (bodybuilding && !passing.length) {
-      notes = [bodybuildingBrief(bodybuilding)];
+    const passing = cleanDrafts.filter((d) => !bodybuildingCaptionIssue(bodybuilding, d.text));
+    if (bodybuilding && cleanDrafts.length && !passing.length) {
+      notes = [...new Set(cleanDrafts.map((d) => bodybuildingCaptionIssue(bodybuilding, d.text)!))];
       continue;
     }
     const ok = passing.map((d) => d.text);
@@ -580,7 +581,7 @@ async function planConcept(admin: Admin, r: DailyRow, maker: Maker, learned: Dai
     const checks = checksFor(format);
     const polished = ed.polished ? tidyCaption(ed.polished) : "";
     // the polish only stands when it still passes and is still the same caption (an editor never rewrites the idea)
-    const stillOnTopic = !bodybuilding || (bodybuilding.exercise.test(polished) && bodybuilding.target.test(polished));
+    const stillOnTopic = !bodybuildingCaptionIssue(bodybuilding, polished);
     const caption = stillOnTopic && polished && polished.length >= chosen.length * 0.5 && !captionProblems(polished, checks).length ? polished : chosen;
     const verdict = editorVerdict(ed, parsed.pillar);
     const pick = ed.drafts[ed.best];
@@ -747,10 +748,11 @@ async function drawAndReview(admin: Admin, r: DailyRow, maker: Maker, c: Candida
   let verdict = reviewVerdict(rev, concept.typography, concept.visual);
   // a caption the reviewer marked down gets one rewrite against this same picture
   if (!verdict.image.length && verdict.caption.length && !c.keepCaption) {
-    const t = await maker.json(CAPTION_FIX_PROMPT, captionFixPrompt({ concept, caption, fix: verdict.caption, observedImage: rev.description }));
+    const fixPrompt = bodybuilding ? CAPTION_FIX_PROMPT + "\n\n" + bodybuildingBrief(bodybuilding) : CAPTION_FIX_PROMPT;
+    const t = await maker.json(fixPrompt, captionFixPrompt({ concept, caption, fix: verdict.caption, observedImage: rev.description }));
     const rewritten = parseCaption(t.text);
     const fixed = rewritten ? tidyCaption(rewritten) : null;
-    if (fixed && (!bodybuilding || (bodybuilding.exercise.test(fixed) && bodybuilding.target.test(fixed))) && !captionProblems(fixed, { format: concept.format, pillar: concept.pillar, picture: concept.typography, names: crewNames ?? [] }).length) {
+    if (fixed && !bodybuildingCaptionIssue(bodybuilding, fixed) && !captionProblems(fixed, { format: concept.format, pillar: concept.pillar, picture: concept.typography, names: crewNames ?? [] }).length) {
       caption = fixed;
       rev = await review(maker, r, concept, caption, image);
       verdict = reviewVerdict(rev, concept.typography, concept.visual);
@@ -833,7 +835,7 @@ async function step(admin: Admin, r: DailyRow, maker: Maker, learned: DailyLearn
     if (error) throw new Error(error.message);
     return "the coach changed the bodybuilding slot";
   }
-  const c: Candidate = r.candidate?.concept && bodybuilding && r.candidate.bodybuildingExercise !== bodybuilding.name
+  const c: Candidate = r.candidate?.concept && bodybuilding && (r.candidate.bodybuildingExercise !== bodybuilding.name || bodybuildingCaptionIssue(bodybuilding, r.candidate.caption ?? ""))
     ? { round: 1, pictures: 0 } : r.candidate ?? { round: 1, pictures: 0 };
   if (!c.caption || !c.concept) return conceptStep(admin, r, maker, learned, c);
   return pictureStep(admin, r, maker, c);

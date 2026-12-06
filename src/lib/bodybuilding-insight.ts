@@ -19,5 +19,27 @@ export function saturdayExercise(row: { day: string; regen: string | null; regen
 }
 
 export function bodybuildingBrief(plan: BodybuildingExercise) {
-  return `SATURDAY BODYBUILDING. Today's subject is the ${plan.name} for ${plan.muscle}. Write an original hypertrophy lesson for someone training this muscle. Draw the athlete mid-rep on the exact equipment so the joint, implement and relevant contact points are visible. Name the exercise and target muscle in the caption, teach one observable adjustment and why it matters for growth. ${plan.cue} Choose a bodybuilding gym, mark the discipline as bodybuilding and tell this story in the house sports-anime style. Skip competition-lift setup, meet preparation, generic gym scenery and powerlifting carryover.`;
+  return `SATURDAY BODYBUILDING. Today's subject is the ${plan.name} for ${plan.muscle}. Write an original hypertrophy lesson for someone training this muscle. Draw the athlete mid-rep on the exact equipment so the joint, implement and relevant contact points are visible. Name the exercise and target muscle in the caption, teach one observable adjustment and why it matters for growth. ${plan.cue} Write as Jared coaching a bodybuilder. Muscle growth is the goal in its own right, including in the opener and the last sentence. Describe the visible change and how to repeat the rep. The home feed's powerlifting examples supply voice only. Choose a bodybuilding gym and mark the discipline as bodybuilding. Leave out strength-sport comparisons, meet preparation, competition lifts and stronger-total payoffs.`;
+}
+
+// A bench can support a chest or arm. The competitive lift needs its own wording.
+const strengthFraming = [
+  /\b(?:squat(?:s|ted|ting)?|dead[- ]?lift(?:s|ed|ing)?|bench[- ]press(?:es|ed|ing)?|power[- ]?lift(?:s|er|ers|ing)?)\b/i,
+  /\b(?:main|big|competition) lifts?\b|\b(?:improve|boost|increase) (?:your|their|my) (?:bench|total)\b/i,
+  /\bmeet[- ]?(?:day|prep\w*|week|performance)\b|\b(?:next|first|the|your|their|a) (?:powerlifting )?meet\b/i,
+  /\b(?:one[- ]rep max\w*|1[- ]rep max\w*|1rm|bar speed|heavy singles?|stronger singles?|peaking|strength sports?)\b/i,
+  /\b(?:competition|athletic|platform|meet) performance\b|\bcarry[- ]?over\b/i,
+  /\b(?:size (?:for|into|builds?|before|then) strength|(?:muscle|size) (?:into|for) (?:more |greater |maximum )?strength)\b/i,
+  /\b(?:(?:size|muscle) so (?:you|they) can lift (?:more|heavier)|(?:build|gain) (?:size|muscle) (?:for|to build) strength)\b/i,
+];
+
+export function bodybuildingCaptionIssue(plan: BodybuildingExercise | null, caption: string): string | null {
+  if (!plan) return null;
+  if (!plan.exercise.test(caption) || !plan.target.test(caption))
+    return `Name the ${plan.name} and ${plan.muscle} in the caption. Tie the visible cue to the working muscle.`;
+  if (/\b(?:new meat|slab(?:s)? of meat)\b/i.test(caption))
+    return `Use the name of the muscle and an observable coaching cue instead of a meat metaphor.`;
+  if (strengthFraming.some((pattern) => pattern.test(caption)))
+    return `Rewrite the hook and payoff around growing the ${plan.muscle} on the ${plan.name}. Replace the strength-sport reference with a cue the lifter can check on the next rep.`;
+  return null;
 }
