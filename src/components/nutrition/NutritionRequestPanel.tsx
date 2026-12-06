@@ -4,6 +4,7 @@
  * nutrition targets.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useAuth } from "@/lib/auth";
 import { ErrorState, OfflineState } from "@/components/loading";
 import { queryView } from "@/lib/loading/load-state";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -126,6 +127,8 @@ function structureFor(labels: string[]) {
 }
 
 export function NutritionRequestPanel({ clientId }: { clientId: string }) {
+  const { role } = useAuth();
+  const canGenerate = role === "admin";
   const qc = useQueryClient();
   const listFn = useServerFn(listNutritionRequestsFn);
   const sendFn = useServerFn(sendNutritionRequestFn);
@@ -167,7 +170,7 @@ export function NutritionRequestPanel({ clientId }: { clientId: string }) {
     refetchInterval: (q) => {
       const reqs = (q.state.data as any)?.requests as Req[] | undefined;
       const r = currentRequest(reqs ?? [], (q.state.data as any)?.requestedAt ?? null);
-      const waiting = r && r.status !== "in_progress" && (!r.plan || r.plan.status === "generating" || r.plan.status === "pending");
+      const waiting = r && r.status !== "in_progress" && ((canGenerate && !r.plan) || r.plan?.status === "generating" || r.plan?.status === "pending");
       return waiting ? 4000 : false;
     },
   });
@@ -187,13 +190,13 @@ export function NutritionRequestPanel({ clientId }: { clientId: string }) {
   // Sent, but no plan being written (or one that stalled): write it now, once.
   const kicked = useRef<string | null>(null);
   useEffect(() => {
-    if (!latest || !submitted || !planMissing(plan) || kicked.current === latest.id) return;
+    if (!canGenerate || !latest || !submitted || !planMissing(plan) || kicked.current === latest.id) return;
     kicked.current = latest.id;
     void genFn({ data: { submissionId: latest.id } })
       .catch(() => {})
       .finally(() => qc.invalidateQueries({ queryKey: key }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [latest?.id, submitted, plan?.status, plan?.updated_at]);
+  }, [canGenerate, latest?.id, submitted, plan?.status, plan?.updated_at]);
 
   const prefill = useMemo(() => {
     if (!plan?.meal_plan_text) return null;
@@ -312,7 +315,7 @@ export function NutritionRequestPanel({ clientId }: { clientId: string }) {
   };
 
   const regenerate = async () => {
-    if (!latest) return;
+    if (!canGenerate || !latest) return;
     setRegenerating(true);
     try {
       qc.setQueryData(key, (old: any) => old && ({
@@ -429,7 +432,7 @@ export function NutritionRequestPanel({ clientId }: { clientId: string }) {
   const changedSincePublish = !!(plan?.applied_at && lastChangeAt && lastChangeAt > plan.applied_at);
   const published = !!plan?.applied_at && !changedSincePublish;
   const reviewOpen = ready && (!published || showDetails);
-  const writing = !!submitted && !revising && (!plan || plan.status === "generating" || plan.status === "pending");
+  const writing = !!submitted && !revising && ((canGenerate && !plan) || plan?.status === "generating" || plan?.status === "pending");
   const answered = latest?.answers.filter((a) => a.value).length ?? 0;
 
   const status: { tone: ChipTone; label: string } | null = isLoading
@@ -442,7 +445,7 @@ export function NutritionRequestPanel({ clientId }: { clientId: string }) {
       : changedSincePublish ? { tone: "attention", label: "Changed · publish again" }
       : published ? { tone: "done", label: `Published ${shortDate(plan!.applied_at)}` }
       : plan?.status === "ready" ? { tone: "attention", label: "Ready to review" }
-      : { tone: "neutral", label: "Writing…" };
+      : { tone: "neutral", label: canGenerate || writing ? "Writing…" : "Ready for coach" };
 
   // The written plan a day at a time (targets, then meals), each day against the plan they're on now.
   const reviewDays: PlanViewDay[] = useMemo(() => {
@@ -505,7 +508,7 @@ export function NutritionRequestPanel({ clientId }: { clientId: string }) {
       ) : !latest && !data?.requestedAt ? (
         <div className="space-y-3">
           <p className="text-sm text-muted-foreground">
-            Send {firstName} the Nutrition Update form. Their targets and meal plan are written from the answers, ready for you to check. It also goes out by itself in the last week of each plan.
+            Send {firstName} the Nutrition Update form. {canGenerate ? "Their targets and meal plan are written from the answers, ready for you to check." : "Use their answers to build or refine their nutrition plan."} It also goes out by itself in the last week of each plan.
           </p>
           <Button variant={currentPlan ? "outline" : "default"} className="w-full gap-2 sm:w-auto" onClick={() => setSendOpen(true)}>
             <Send className="h-4 w-4" /> Send request
@@ -513,10 +516,15 @@ export function NutritionRequestPanel({ clientId }: { clientId: string }) {
         </div>
       ) : !latest ? (
         <p className="text-sm text-muted-foreground">
-          Sent {shortDate(data?.requestedAt)}. When {firstName} fills it in, the plan is written here.
+          Sent {shortDate(data?.requestedAt)}. When {firstName} fills it in, {canGenerate ? "the plan is written here" : "their answers will be available to review"}.
         </p>
       ) : !submitted ? (
-        <p className="text-sm text-muted-foreground">{firstName} has started the form. The plan is written when they send it.</p>
+        <p className="text-sm text-muted-foreground">{firstName} has started the form. {canGenerate ? "The plan is written when they send it." : "Review their answers when they submit."}</p>
+      ) : !canGenerate && submitted && !plan ? (
+        <div className="space-y-3">
+          <p className="text-sm text-muted-foreground">Review their submitted answers and build their nutrition plan, or use Adjust plan on their existing nutrition.</p>
+          <Button variant="outline" onClick={() => setManualOpen(true)}>Build a plan by hand</Button>
+        </div>
       ) : writing ? (
         <div className="space-y-1.5" data-nutrition-writing>
           {plan?.run ? (
@@ -533,9 +541,9 @@ export function NutritionRequestPanel({ clientId }: { clientId: string }) {
           <p className="text-sm">
             The plan couldn't finish: <span className="text-muted-foreground">{plan.error ?? "unknown error"}</span>
           </p>
-          <Button variant="outline" className="w-full gap-2 sm:w-auto" onClick={regenerate} disabled={regenerating}>
+          {canGenerate && <Button variant="outline" className="w-full gap-2 sm:w-auto" onClick={regenerate} disabled={regenerating}>
             <RefreshCw className={cn("h-4 w-4", regenerating && "animate-spin")} /> Try again
-          </Button>
+          </Button>}
         </div>
       ) : ready ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -739,7 +747,7 @@ export function NutritionRequestPanel({ clientId }: { clientId: string }) {
               </div>
             </Section>
           )}
-          {reviewOpen && plan && (
+          {canGenerate && reviewOpen && plan && (
             <Section value="regenerate" title="Regenerate" meta={plan.phase ?? null}>
               <div className="space-y-3">
                 <div className="space-y-1.5">

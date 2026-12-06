@@ -55,7 +55,7 @@ vi.mock("@/lib/pl-programs", () => ({ inferTimeProfileFromExercise: () => "stren
 vi.mock("@/lib/exercise-metadata", () => ({ defaultRestSeconds: () => 120 }));
 
 /** A small in-memory stand-in for the service-role client (enough for the worker). */
-function memoryDb(seed: Record<string, any[]>, opts: { canCoach?: boolean; failRowsInsert?: boolean } = {}) {
+function memoryDb(seed: Record<string, any[]>, opts: { canCoach?: boolean; isAdmin?: boolean; failRowsInsert?: boolean } = {}) {
   const t: Record<string, any[]> = JSON.parse(JSON.stringify(seed));
   let n = 0;
   const table = (name: string) => (t[name] ??= []);
@@ -121,6 +121,7 @@ function memoryDb(seed: Record<string, any[]>, opts: { canCoach?: boolean; failR
     tables: t,
     from: (name: string) => new Q(name),
     rpc: async (name: string, args: any) => {
+      if (name === "has_role") return { data: args._role === "admin" && (opts.isAdmin ?? true), error: null };
       if (name === "program_intel_can_coach") return { data: opts.canCoach ?? true, error: null };
       if (name === "resolve_exercise_id") return { data: args._name === "Hamstring Curl" ? "e-hcurl" : null, error: null };
       return { data: null, error: null };
@@ -490,6 +491,14 @@ describe("Generate Next Program pipeline (background, service role, one stage pe
     const j = db.tables.program_intel_jobs[0];
     expect(j.result.repairs[0].issues.join(" ")).toMatch(/Bench: 1×\/week in block 1; the strategy targets 2×/);
     expect(j.result.audit.scorecard.find((x: any) => x.criterion === "frequency").status).toBe("passed");
+  });
+
+  it("refuses generation for a non-admin requester before the pipeline writes a draft", async () => {
+    const db = memoryDb(seed(rec, job()), { isAdmin: false });
+    const r = await runToEnd(db);
+    expect(r.status).toBe("error");
+    expect(db.tables.program_intel_jobs[0].error).toContain("admin-only");
+    expect(db.tables.pl_blocks).toHaveLength(3);
   });
 
   it("refuses when the coach who asked no longer coaches the client", async () => {

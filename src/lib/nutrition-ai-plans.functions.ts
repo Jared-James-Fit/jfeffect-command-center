@@ -135,6 +135,11 @@ export const generateNutritionPlanFn = createServerFn({ method: "POST" })
     if (existing?.status === "ready" && !(staff && data.force)) return { status: "ready" as const };
     if (!staff && existing && existing.status !== "error") return { status: existing.status };
 
+    // Existing plans can be read or revised by assigned coaches, but generating a new one is an admin action.
+    if (staff) {
+      const { data: isAdmin, error: roleError } = await context.supabase.rpc("has_role", { _user_id: context.userId, _role: "admin" });
+      if (roleError || isAdmin !== true) throw new Error("Automatic nutrition generation is admin-only. Use Adjust plan to refine an existing plan.");
+    }
     // Written in the background (nutrition-plans-tick), never inside this
     // request: leaving the screen would cut the AI off mid-plan.
     return queueNutritionPlan(sb, data.submissionId, {

@@ -58,6 +58,10 @@ import { TrainingReportSheet } from "@/components/workouts/training-report-sheet
 import { CleoDock, useCleoDock, type CleoDockHandle } from "@/components/program-ai/cleo-dock";
 import { PlanIntelligence, pendingReminder } from "@/components/plan-quality/plan-intelligence";
 import { useCleoAccess } from "@/hooks/use-cleo-access";
+import { useProgramAuthoring } from "@/hooks/use-program-authoring";
+import { FIRST_BLOCK_BRIEF } from "@/lib/program-ai/authoring-readiness";
+import { PROGRAM_ROADMAP_REQUEST } from "@/lib/program-ai/extension-roadmap";
+import { useAuth } from "@/lib/auth";
 import { getProgramQualityFn } from "@/lib/program-quality.functions";
 import { AssignProgramDialog } from "@/components/clients/assign-program-dialog";
 import { WorkoutArchiveDialog } from "@/components/clients/workout-archive-dialog";
@@ -134,7 +138,7 @@ export function ClientTrainingTab({ clientId, client }: { clientId: string; clie
     // On a phone the two columns are one list (`contents`), ordered so their analytics sits right
     // under the program, a tap from it; on a computer it heads the side column.
     <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)] gap-4 md:col-span-3 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start lg:gap-5" data-builder-page>
-      <ProgramQualityStrip clientId={clientId} dock={dock} hasProgram={!!focusId} className="order-1 lg:order-none lg:col-span-2" />
+      <ProgramQualityStrip clientId={clientId} dock={dock} focusId={focusId} className="order-1 lg:order-none lg:col-span-2" />
       <div className="order-1 lg:order-none lg:col-span-2">
         <PlanEventTimeline clientId={clientId} renderMilestone={(m) => {
           const matches = plansOnDate((schedule.data?.blocks ?? []).filter((b) => b.status_derived !== "Draft"), m.date, (b) => ({ start: b.effective_start, end: b.effective_end }));
@@ -222,33 +226,73 @@ export const programQualityKey = (clientId: string) => ["program-quality", clien
 const TRAINING_CLEO_ANCHOR = "[data-plan-intelligence='training'] [data-quality-actions], [data-plan-intelligence='training'][aria-busy]";
 
 /** The program's design score and verdict, with Optimize and Ask opening Cleo docked beside the tab (the tab's one way in). */
-function ProgramQualityStrip({ clientId, dock, hasProgram, className }: { clientId: string; dock: CleoDockHandle; hasProgram: boolean; className?: string }) {
+export function ProgramQualityStrip({ clientId, dock, focusId, className }: { clientId: string; dock: CleoDockHandle; focusId: string | null; className?: string }) {
   const read = useServerFn(getProgramQualityFn);
   const cleo = useCleoAccess();
   const q = useQuery({ queryKey: programQualityKey(clientId), queryFn: () => read({ data: { clientId } }), staleTime: 60_000 });
   const quality = q.data?.quality ?? null;
+  const authoring = useProgramAuthoring(clientId, focusId);
+  const progress = authoring.data;
+  const atStandard = !!progress && progress.completeBlocks >= 3 && progress.writtenWeeks >= 12;
   return (
-    <PlanIntelligence
-      domain="training"
-      clientKey={clientId}
-      title="Program quality"
-      quality={quality}
-      loading={q.isLoading}
-      error={q.error ? String((q.error as any)?.message ?? q.error) : null}
-      onRetry={() => void q.refetch()}
-      cleo={cleo}
-      className={className}
-      onOptimize={hasProgram ? (x) => dock.optimize({ domain: "training", what: "training program", quality: x }) : undefined}
-      onAskCleo={hasProgram ? () => dock.ask() : undefined}
-      messageClientId={clientId}
-      pending={q.data?.pending ? pendingReminder("program", q.data.pending.at, { count: q.data.pending.count, cleo, onOpen: () => dock.ask() }) : null}
-    />
+    <div className={cn("min-w-0 space-y-2", className)}>
+      <PlanIntelligence
+        domain="training"
+        clientKey={clientId}
+        title="Program quality"
+        quality={quality}
+        loading={q.isLoading}
+        error={q.error ? String((q.error as any)?.message ?? q.error) : null}
+        onRetry={() => void q.refetch()}
+        cleo={cleo}
+        onOptimize={progress?.ready ? (x) => dock.optimize({ domain: "training", what: "training program", quality: x }) : undefined}
+        onAskCleo={focusId ? () => dock.ask() : undefined}
+        messageClientId={clientId}
+        pending={q.data?.pending ? pendingReminder("program", q.data.pending.at, { count: q.data.pending.count, cleo, onOpen: () => dock.ask() }) : null}
+      />
+      {focusId && progress && (
+        <section aria-label="Program roadmap" className="rounded-xl border border-border bg-card px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1 basis-52">
+              <h3 className="text-sm font-semibold">{progress.ready ? "Program roadmap" : "Finish your first block"}</h3>
+              <p className="mt-0.5 text-sm text-muted-foreground">
+                {progress.ready
+                  ? `${progress.writtenWeeks} written week${progress.writtenWeeks === 1 ? "" : "s"} · ${progress.completeBlocks} complete block${progress.completeBlocks === 1 ? "" : "s"} · Target 12 weeks across 3 blocks`
+                  : FIRST_BLOCK_BRIEF}
+              </p>
+            </div>
+            {progress.ready && !atStandard && (
+              <Button variant="outline" size="sm" onClick={() => dock.ask(PROGRAM_ROADMAP_REQUEST)}>Map next weeks</Button>
+            )}
+            {!progress.ready && (
+              <Button asChild variant="outline" size="sm">
+                <Link to="/admin/blocks/$blockId" params={{ blockId: focusId }}>Continue block</Link>
+              </Button>
+            )}
+          </div>
+          {progress.roadmap && (
+            <details className="mt-2 border-t border-border pt-2 text-sm" key={progress.roadmap.id}>
+              <summary className="cursor-pointer font-medium">View proposed roadmap · {pretty(progress.roadmap.createdAt, "MMM d, yyyy")}</summary>
+              <p className="mt-3 whitespace-pre-wrap break-words">{progress.roadmap.answer}</p>
+            </details>
+          )}
+        </section>
+      )}
+      {focusId && authoring.isError && !progress && (
+        <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+          Couldn't read this block's programming.
+          <Button variant="ghost" size="sm" onClick={() => void authoring.refetch()}>Retry</Button>
+        </div>
+      )}
+    </div>
   );
 }
 
 /* ───────────────────────────── Program ───────────────────────────── */
 
 function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId: string; clientName: string | null; trainingDays: string[] | null; onFocus?: (blockId: string | null) => void }) {
+  const { role } = useAuth();
+  const canGenerate = role === "admin";
   const qc = useQueryClient();
   const placeWorkouts = useServerFn(rescheduleFromCommittedDays);
   const [placing, setPlacing] = useState(false);
@@ -475,7 +519,7 @@ function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId
         {empty ? (
           <div className="@container mt-3 space-y-3">
             <p className="text-sm text-muted-foreground">
-              Give {clientName?.split(" ")[0] ?? "them"} a program from your library, have one written from their Goals & Setup and your notes, or build one from scratch.
+              Start with a block from your library or build one below. {FIRST_BLOCK_BRIEF}
             </p>
             <div className="grid grid-cols-1 gap-2 @md:grid-cols-2">
               <Button className="min-h-[48px]" onClick={() => setAssignOpen(true)}>
@@ -484,11 +528,11 @@ function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId
               <Button variant="outline" className="min-h-[48px]" onClick={() => setNewOpen(true)}>
                 <PenLine className="mr-2 h-4 w-4" /> Build a new block
               </Button>
-              <Button asChild variant="outline" className="min-h-[48px] sm:col-span-2" data-testid="training-write-with-ai">
+              {canGenerate && <Button asChild variant="outline" className="min-h-[48px] sm:col-span-2" data-testid="training-write-with-ai">
                 <Link to="/admin/client-programs/$clientId/next-program" params={{ clientId }}>
                   <FilePlus2 className="mr-2 h-4 w-4" /> Generate a program
                 </Link>
-              </Button>
+              </Button>}
             </div>
           </div>
         ) : !isLoading && focus ? (
@@ -734,6 +778,7 @@ function AddTrainingSheet({
   clientId: string;
 }) {
   const navigate = useNavigate();
+  const { role } = useAuth();
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="bottom" className="max-h-[90dvh] overflow-y-auto rounded-t-[24px] pb-[calc(env(safe-area-inset-bottom)+1rem)] sm:mx-auto sm:max-w-lg">
@@ -743,7 +788,7 @@ function AddTrainingSheet({
         </SheetHeader>
         <div className="space-y-2">
           <ChoiceRow icon={<BookOpen className="h-5 w-5" />} title="From your library" text="A ready-made program, placed on their training days." onClick={onLibrary} />
-          <ChoiceRow icon={<FilePlus2 className="h-5 w-5" />} title="Generate a program" text="From their training so far, or their Goals & Setup when it's their first, plus your notes. You review it before they see it." onClick={() => { onOpenChange(false); void navigate({ to: "/admin/client-programs/$clientId/next-program", params: { clientId } }); }} />
+          {role === "admin" && <ChoiceRow icon={<FilePlus2 className="h-5 w-5" />} title="Generate a program" text="From their training so far, or their Goals & Setup when it's their first, plus your notes. You review it before they see it." onClick={() => { onOpenChange(false); void navigate({ to: "/admin/client-programs/$clientId/next-program", params: { clientId } }); }} />}
           <ChoiceRow icon={<PenLine className="h-5 w-5" />} title="Build a new block" text="Start blank and write it in the program builder." onClick={onNew} />
           {hasDrafts && (
             <ChoiceRow icon={<CalendarPlus className="h-5 w-5" />} title="Schedule a built block" text="Put a block you've already built onto the calendar." onClick={onSchedule} />

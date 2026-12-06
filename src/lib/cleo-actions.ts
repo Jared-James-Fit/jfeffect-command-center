@@ -345,7 +345,8 @@ export const CLEO_ACTION_RULES: Record<CleoActionKind, ActionRule> = {
   schedule_message: { need: "client", approvable: true },
   add_client_note: { need: "client", approvable: true },
   mark_check_ins_reviewed: { need: "client", approvable: true },
-  build_program: { need: "client", approvable: true },
+  // Full autonomous construction belongs to the admin. Source-backed coach import is a separate path.
+  build_program: { need: "owner", approvable: false },
   edit_program_day: { need: "client", approvable: true },
   publish_program: { need: "client", approvable: true },
   correct_logged_exercise: { need: "client", approvable: true },
@@ -409,6 +410,7 @@ export function availableKinds(caller: Caller): CleoActionKind[] {
 
 /** Why a card isn't theirs, in words Cleo can pass on. */
 export function notAllowedReason(kind: CleoActionKind, ownerName: string): string {
+  if (kind === "build_program") return "Automatic program creation is admin-only. Build or import your own program, then ask Cleo to help refine it.";
   switch (CLEO_ACTION_RULES[kind].need) {
     case "payments.record":
     case "payments.request":

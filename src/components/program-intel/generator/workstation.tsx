@@ -69,6 +69,22 @@ const REPORT_DEFAULT: IntelSearch = { scope: "program", from: "", to: "", tab: "
  */
 export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { clientId: string; prefill?: { notes?: string; weeks?: number; days?: number; duration?: "goal" }; reportSearch?: IntelSearch }) {
   const { viewOnly, role } = useAuth();
+  if (!viewOnly && role === "coach") {
+    return (
+      <>
+        <PageHeader title="Program Intelligence" backTo={`/admin/clients/${clientId}?tab=training`} backLabel="Training" />
+        <div className="space-y-4 p-4">
+          <p className="text-sm text-muted-foreground">Review your athlete’s programming here. Build your own program in Training, or use Cleo to refine an existing plan.</p>
+          <FullReport clientId={clientId} search={reportSearch ?? REPORT_DEFAULT} />
+        </div>
+      </>
+    );
+  }
+  return <AdminProgramWorkstation clientId={clientId} prefill={prefill} reportSearch={reportSearch} />;
+}
+
+function AdminProgramWorkstation({ clientId, prefill, reportSearch }: { clientId: string; prefill?: { notes?: string; weeks?: number; days?: number; duration?: "goal" }; reportSearch?: IntelSearch }) {
+  const { viewOnly, role } = useAuth();
   const cleo = useCleoAccess();
   // The run's inspector (models, prompts, calls) is AI infrastructure: the admin's, never a coach's.
   const canInspect = role === "admin";
@@ -340,11 +356,11 @@ export function NextProgramWorkstation({ clientId, prefill, reportSearch }: { cl
   const start = (kind: "strategy" | "generate", extra: RunExtra = {}, ok?: string) =>
     run(() => queueRun(kind, extra), ok ?? (kind === "strategy" ? "Writing the strategy. You can leave; it keeps going." : "Building the program. You can leave; it keeps going."));
 
-  if (viewOnly)
+  if (viewOnly || role !== "admin")
     return (
       <>
         <PageHeader title="Program Intelligence" backTo={`/admin/clients/${clientId}?tab=training`} backLabel="Training" />
-        <div className="p-4 text-sm text-muted-foreground">Generating programs is for coaches. It isn't available in a view-only login.</div>
+        <div className="p-4 text-sm text-muted-foreground">Automatic program generation is available to admins only.</div>
       </>
     );
 

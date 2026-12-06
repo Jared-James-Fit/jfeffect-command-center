@@ -13,10 +13,10 @@ const admin = { isAdmin: true, permissions: [] as string[] };
 
 describe("who may ask for what", () => {
   it("a coach's client work waits for the owner; the owner's own kinds and money never reach a coach", () => {
-    for (const k of ["update_client_identity", "send_message", "schedule_message", "add_client_note", "mark_check_ins_reviewed", "build_program", "edit_program_day", "publish_program", "correct_logged_exercise", "set_nutrition_targets"] as const) {
+    for (const k of ["update_client_identity", "send_message", "schedule_message", "add_client_note", "mark_check_ins_reviewed", "edit_program_day", "publish_program", "correct_logged_exercise", "set_nutrition_targets"] as const) {
       expect(routeFor(k, coach), k).toBe("ask_owner");
     }
-    for (const k of ["record_payment", "send_payment_link", "assign_program_template", "add_workout", "remove_workout", "move_workout", "book_appointment", "restore_program_version"] as const) {
+    for (const k of ["build_program", "record_payment", "send_payment_link", "assign_program_template", "add_workout", "remove_workout", "move_workout", "book_appointment", "restore_program_version"] as const) {
       expect(routeFor(k, coach), k).toBe("not_allowed");
     }
     expect(routeFor("create_task", coach)).toBe("run");
@@ -45,6 +45,9 @@ describe("who may ask for what", () => {
 
   it("Cleo only offers a person the kinds their role can ask for", () => {
     const offered = availableKinds(coach);
+    expect(offered).not.toContain("build_program");
+    expect(offered).toContain("edit_program_day");
+    expect(offered).toContain("set_nutrition_targets");
     expect(offered).not.toContain("record_payment");
     expect(offered).not.toContain("send_payment_link");
     expect(offered).not.toContain("restore_program_version");

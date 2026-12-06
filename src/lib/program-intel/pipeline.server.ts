@@ -437,6 +437,9 @@ async function runHistoryContinuation(admin: Db, job: any): Promise<"next" | "do
 }
 
 export async function runPipelineStage(admin: Db, job: any): Promise<"next" | "done"> {
+  // Re-check the original requester on every stage, including internal generation.
+  const { data: owner, error: roleError } = await admin.rpc("has_role", { _user_id: job.created_by, _role: "admin" });
+  if (roleError || owner !== true) throw new Error("Automatic program generation is admin-only.");
   if (job.options?.engine === "history") return runHistoryContinuation(admin, job);
   const kind = job.kind as "strategy" | "generate";
   const approved = !!job.options?.strategy;

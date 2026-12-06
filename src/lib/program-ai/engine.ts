@@ -21,6 +21,7 @@
  * the same exercise, an accessory that sends them back to a station the
  * workout already left.
  */
+import { plannedLoadLabel } from "@/lib/workouts/load-reference";
 import { estimateDay, type TimedExercise } from "@/lib/program-intel/session-time";
 import { stationReturns } from "@/lib/program-intel/accessory-flow";
 import type { EditChange, EditOp, RxPatch } from "./ops";
@@ -57,7 +58,7 @@ function clock(s: number): string {
 }
 
 /** How a prescription reads: "4 × 5 @RPE 8 · 80% 1RM · rest 3:00". */
-export function rxLine(r: Pick<RowSnap, "sets" | "reps" | "rpe" | "rir" | "percentage" | "percentageBasis" | "loadKg" | "loadLb" | "loadUnit" | "restSeconds" | "restOverride" | "tempo" | "notes" | "measurementType" | "durationSeconds">): string {
+export function rxLine(r: Pick<RowSnap, "sets" | "reps" | "rpe" | "rir" | "percentage" | "percentageBasis" | "loadKg" | "loadLb" | "loadUnit" | "restSeconds" | "restOverride" | "tempo" | "notes" | "measurementType" | "durationSeconds">, fullNote = false): string {
   const parts: string[] = [];
   const timed = r.measurementType === "duration" || r.measurementType === "time";
   const head = timed && r.durationSeconds ? `${r.sets ?? 1} × ${clock(r.durationSeconds)}` : r.sets && r.reps ? `${r.sets} × ${r.reps}` : r.sets ? `${r.sets} sets` : r.reps ? `${r.reps} reps` : "";
@@ -67,17 +68,23 @@ export function rxLine(r: Pick<RowSnap, "sets" | "reps" | "rpe" | "rir" | "perce
   const unit = r.loadUnit ?? (r.loadKg != null && r.loadLb == null ? "kg" : "lb");
   const fixed = unit === "kg" ? r.loadKg : r.loadLb;
   if (fixed != null) parts.push(`${fixed} ${unit}`);
-  else if (r.percentage != null) parts.push(`${r.percentage}% ${r.percentageBasis === "training_max" ? "TM" : r.percentageBasis === "est_1rm" ? "e1RM" : r.percentageBasis === "comp_pr" ? "comp PR" : r.percentageBasis === "var_e1rm" ? "own e1RM" : "1RM"}`);
+  else if (r.percentage != null) {
+    // The logger resolves linked back-offs from the session, not from the lifter's max.
+    const detail: Record<string, string> = { prev_week: "of last week's load", var_e1rm: "own e1RM", comp_pr: "comp PR" };
+    const basis = r.percentageBasis ?? "";
+    const source = detail[basis] ? `${r.percentage}% ${detail[basis]}` : plannedLoadLabel({ percentage: r.percentage, basis });
+    parts.push(source ?? `${r.percentage}% (reference unspecified)`);
+  }
   const rest = r.restOverride ?? r.restSeconds;
   if (rest != null) parts.push(`rest ${clock(rest)}`);
   if (r.tempo) parts.push(`tempo ${r.tempo}`);
   let s = parts.join(" · ") || "no prescription";
-  if (r.notes) s += ` · "${r.notes.length > 90 ? `${r.notes.slice(0, 88)}…` : r.notes}"`;
+  if (r.notes) s += ` · "${!fullNote && r.notes.length > 500 ? `${r.notes.slice(0, 500)}…` : r.notes}"`;
   return s;
 }
 
 export function rowLine(r: RowSnap): string {
-  return `${r.name} · ${rxLine(r)}`;
+  return `${r.name} · ${rxLine(r, true)}`;
 }
 
 export function dayName(d: Pick<DaySnap, "title" | "subtitle" | "dayIndex">): string {

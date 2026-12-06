@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { mergeProposal, snapshotFingerprint, conversationText } from "@/lib/program-ai/conversation";
 import { buildPlan, dayNames, resolveChanges, templatePayloadFrom, effortValues, type EngineCtx } from "@/lib/program-ai/engine";
 import { changeSchema, parseReply, type EditChange } from "@/lib/program-ai/ops";
+import { internalProgramReply } from "@/lib/program-ai/internal-edit";
+import { EXPERT_REVIEW_ASK, expertReviewFor, isGeneralOptimizationRequest } from "@/lib/program-ai/expert-review-asks";
 import { programText } from "@/lib/program-ai/prompts";
 import type { CatalogExercise, DaySnap, ProgramSnapshot, RowSnap } from "@/lib/program-ai/types";
 
@@ -485,5 +487,102 @@ describe("block phase metadata", () => {
     const built=buildPlan(snap,[c],ctx);
     expect(built.plan.block_updates?.[0].after).toEqual({name:"Strength Development",focus:"Keep this focus",type:"strength"});
     expect(built.plan.row_updates).toEqual([{id:"row-B1W2D1-1",patch:{sets:3}}]);
+  });
+});
+
+
+describe("specialist review on a saved client program", () => {
+  function ask(snap: ProgramSnapshot, instruction: string, restricted = false, signals?: EngineCtx["signals"]) {
+    return internalProgramReply({ snap, instruction, catalog: [...ctx.catalog.values()], equipment: null, hasRestrictions: restricted, signals });
+  }
+
+  it("recognizes specialist requests while preserving narrower and compound instructions", () => {
+    expect(expertReviewFor("Suggest powerlifting improvements")).toBe("powerlifting");
+    expect(expertReviewFor("Could you review this block for bodybuilding?")).toBe("bodybuilding");
+    expect(expertReviewFor("Suggest powerlifting improvements to bench only")).toBeNull();
+    expect(expertReviewFor("Don't suggest powerlifting improvements")).toBeNull();
+    expect(isGeneralOptimizationRequest("[Looking at: the whole program]\nOptimize this program")).toBe(true);
+    expect(isGeneralOptimizationRequest("Optimize this program for Thursday only")).toBe(false);
+    const snap = client();
+    snap.blocks.push({ ...snap.blocks[0], id: "other", ref: "B2", current: false, weeks: [] });
+    snap.blocks[0].weeks[1].days[0].rows[1].rpe = null;
+    const review = ask(snap, "Could you review this block for bodybuilding?");
+    expect(review.changes[0].ops[0]).toMatchObject({ rows: ["B1W2D1E2"] });
+    snap.blocks[0].current = false;
+    expect(ask(snap, "Review this block for bodybuilding").changes).toEqual([]);
+  });
+
+  it("keeps an existing RPE cap when adding a percentage of an available same-lift estimate", () => {
+    const snap = client();
+    snap.pctRefs = { est_1rm: ["bench"], comp_pr: [] };
+    const result = ask(snap, "[Looking at: Week 2 of “Strength Block”]\n" + EXPERT_REVIEW_ASK.powerlifting);
+    expect(result.changes).toHaveLength(1);
+    const built = buildPlan(snap, result.changes, ctx);
+    expect(built.plan.row_updates).toEqual([{ id: "row-B1W2D2-1", patch: { percentage: 79, percentage_basis: "est_1rm" } }]);
+    expect(resolveChanges(snap, result.changes, ctx)[0].days[0].rows[0].after).toContain("@RPE 7.5");
+    snap.pctRefs.est_1rm = [];
+    expect(ask(snap, EXPERT_REVIEW_ASK.powerlifting).changes).toEqual([]);
+    const row = snap.blocks[0].weeks[1].days[1].rows[0];
+    row.rpe = null;
+    expect(ask(snap, EXPERT_REVIEW_ASK.powerlifting).changes[0].ops[0]).toEqual({ op: "update", rows: [row.ref], set: { rpe: "7" } });
+    expect(ask(snap, EXPERT_REVIEW_ASK.powerlifting, true).changes).toEqual([]);
+    expect(ask(snap, EXPERT_REVIEW_ASK.powerlifting, false, new Map([[row.exerciseId!, { decision: "regress", why: "Back off" }]])).changes).toEqual([]);
+    row.structuredPrescription = true;
+    expect(ask(snap, EXPERT_REVIEW_ASK.powerlifting).changes).toEqual([]);
+    expect(programText(snap, ctx)).toContain("set-by-set prescription present");
+  });
+
+  it("offers effort and progression separately, respects existing notes, and skips deload and trained rows", () => {
+    const snap = client();
+    const weeks = snap.blocks[0].weeks;
+    for (const w of weeks) {
+      const a = w.days[0].rows[1], b = w.days[1].rows[1];
+      a.reps = b.reps = "8-12";
+      a.rpe = b.rpe = null;
+      b.rir = "3";
+    }
+    weeks[2].phase = "Deload";
+    weeks[3].days[1].rows[1].notes = "Keep the coach's cue.";
+    const result = ask(snap, EXPERT_REVIEW_ASK.bodybuilding);
+    expect(result.changes.map(c => c.id)).toEqual(["accessory-rir", "rep-progression"]);
+    const plan = buildPlan(snap, [result.changes[1]], ctx).plan;
+    expect(plan.row_updates).toEqual([{ id: "row-B1W2D2-2", patch: { notes: expect.stringContaining("top of the rep range") } }]);
+    expect(buildPlan(snap, [result.changes[0]], ctx).plan.row_updates).toEqual([
+      { id: "row-B1W2D1-2", patch: { rir: "2" } }, { id: "row-B1W4D1-2", patch: { rir: "2" } },
+    ]);
+  });
+
+  it("limits readability edits to missing labels or cues in the chosen scope", () => {
+    const snap = client();
+    const b = snap.blocks[0];
+    b.name = "Block 1";
+    b.blockType = "strength";
+    b.typeLine = "Block type: Strength; purpose: Build bench strength.";
+    const day = b.weeks[1].days[1];
+    day.title = "Day 2";
+    day.rows[0].percentage = 75;
+    day.rows[0].percentageBasis = "1rm";
+    const result = ask(snap, EXPERT_REVIEW_ASK.readability);
+    expect(result.changes.map(c => c.id)).toEqual(["block-overviews", "session-names", "cap-cues"]);
+    const plan = buildPlan(snap, result.changes, ctx).plan;
+    expect(plan.block_updates?.[0].after.focus).toBe("Build bench strength.");
+    expect(plan.day_updates).toEqual([{ id: day.id, patch: { title: "Day 2 · Competition Bench Press" } }]);
+    expect(plan.row_updates.map(r => Object.keys(r.patch))).toEqual([["notes"]]);
+    const scoped = ask(snap, "[Looking at: Week 2 of “Block 1”]\n" + EXPERT_REVIEW_ASK.readability);
+    expect(scoped.changes.map(c => c.id)).toEqual(["session-names", "cap-cues"]);
+    expect(ask(snap, "Don't " + EXPERT_REVIEW_ASK.readability).changes).toEqual([]);
+  });
+
+  it("shows session-linked percentages and the entire changed cue in the before/after", () => {
+    const snap = client();
+    const row = snap.blocks[0].weeks[1].days[0].rows[0];
+    row.percentage = 90;
+    row.percentageBasis = "top_set";
+    row.notes = "A".repeat(95) + "before";
+    const cue = "A".repeat(95) + "after";
+    const preview = resolveChanges(snap, [change("cue", [{ op: "update", rows: [row.ref], set: { notes: cue } }])], ctx)[0];
+    expect(preview.days[0].rows[0].before).toContain(row.notes);
+    expect(preview.days[0].rows[0].after).toContain(cue);
+    expect(programText(snap, ctx)).toContain("90% of top set");
   });
 });
