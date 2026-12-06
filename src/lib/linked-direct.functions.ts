@@ -36,6 +36,11 @@ async function directSummary(
   ]);
   if (latest.error || profile.error) throw new Error("Could not load the conversation");
   const row = latest.data;
+  if (!row) {
+    const history = await db.from("group_messages").select("id").eq("group_id", groupId).limit(1);
+    if (history.error) throw new Error("Could not load the conversation");
+    if (!history.data?.length) return null;
+  }
   const authorProfile = profile.data as CommunityAuthor | null;
   const thread: DirectThread = {
     group_id: groupId, status: "active", incoming: false, outgoing: false, left: null,

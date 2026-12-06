@@ -62,12 +62,14 @@ export const notifyNewGroupMessage = createServerFn({ method: "POST" })
     ]);
     const muted = new Set(((mutedRows ?? []) as any[]).map((r) => r.user_id));
     const members = ((allMembers ?? []) as any[]).filter((m) => !muted.has(m.user_id));
-    if (members.length === 0) return { skipped: "no_members" };
+    if (!group || !allMembers || !mutedRows) return { ok: true };
     if (msg.sender_id !== userId && ((group as any)?.kind !== "direct" || (group as any)?.direct_status !== "active"))
       return { skipped: "not_sender" };
     if ((group as any)?.kind === "direct") {
-      return notifyDirect(supabaseAdmin, sendWebPushToUser, msg as any, group as any, members as any[], msg.sender_id ?? userId);
+      await notifyDirect(supabaseAdmin, sendWebPushToUser, msg as any, group as any, members as any[], msg.sender_id ?? userId);
+      return { ok: true };
     }
+    if (members.length === 0) return { skipped: "no_members" };
     if ((group as any)?.kind === "crew") {
       return notifyCrew(supabaseAdmin, sendWebPushToUser, msg as any, group as any, members as any[], userId);
     }
@@ -137,11 +139,11 @@ async function notifyDirect(
   members: { user_id: string }[],
   senderId: string,
 ) {
-  const { data: closed } = await admin.from("chat_direct_closed").select("user_id").eq("group_id", group.id);
+  const { data: closed, error } = await admin.from("chat_direct_closed").select("user_id").eq("group_id", group.id);
+  if (error || !closed) return;
   const shut = new Set(((closed ?? []) as any[]).map((c) => c.user_id));
   const { data: author } = await admin.rpc("community_author", { _user_id: senderId });
   const request = group.direct_status === "request";
-  const results: any[] = [];
   for (const m of members) {
     const uid = m.user_id;
     if (!uid || uid === senderId || shut.has(uid)) continue;
@@ -156,13 +158,11 @@ async function notifyDirect(
       ids: { groupId: group.id },
       request,
     });
-    const r = await sendWebPushToUser(admin, uid,
+    await sendWebPushToUser(admin, uid,
       { title: n.title, body: n.body, url: n.url, tag: n.tag, data: n.data },
       // One push per request, however many lines it gets before they answer.
       { category: n.category, eventKey: request ? `direct_request:${group.id}:${uid}` : n.eventKey });
-    results.push({ recipient: uid, ...r });
   }
-  return { results };
 }
 
 /**

@@ -6,10 +6,14 @@
  * sender's side keeps looking like a request that hasn't been answered.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { startLinkedPersonalDirect } from "@/lib/linked-personal-start.functions";
+import { OWNER_PERSONAL } from "@/lib/linked-owner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { usePovCrewRead } from "@/lib/pov/pov-crew-read";
 import type { CommunityAuthor } from "@/lib/community";
+import { chunk } from "@/lib/supabase-paginate";
 
 const db = supabase as any;
 
@@ -35,7 +39,19 @@ export const directThreadsKey = ["direct-threads"] as const;
 export async function listDirectThreads(): Promise<DirectThread[]> {
   const { data, error } = await db.rpc("chat_direct_threads");
   if (error) throw error;
-  return Array.isArray(data) ? (data as DirectThread[]) : [];
+  const threads: DirectThread[] = Array.isArray(data) ? data : [];
+  const withoutPreview = threads.filter((thread) => !thread.last).map((thread) => thread.group_id);
+  if (!withoutPreview.length) return threads;
+  // A first send may still be saving. Keep chats with deleted history, which
+  // also have no preview, but show a new request only once a message exists.
+  const started = new Set<string>();
+  for (const ids of chunk(withoutPreview)) {
+    const result = await db.from("chat_groups").select("id,group_messages!inner(id)")
+      .in("id", ids).limit(1, { referencedTable: "group_messages" });
+    if (result.error) throw result.error;
+    for (const row of result.data ?? []) started.add(row.id);
+  }
+  return threads.filter((thread) => thread.last || started.has(thread.group_id));
 }
 
 /** New since I last looked (my own messages never count). */
@@ -136,18 +152,28 @@ export function useRespondToChat() {
  */
 export function useStartDirect() {
   const qc = useQueryClient();
+  const { user } = useAuth();
+  const startPersonal = useServerFn(startLinkedPersonalDirect);
   return useMutation({
     mutationFn: async ({ userId, body, staffClientId, adminRecipient }: { userId: string; body: string; staffClientId?: string; adminRecipient?: boolean }) => {
+      if (user?.id === OWNER_PERSONAL && !staffClientId && !adminRecipient) {
+        try {
+          return await startPersonal({ data: { userId, body } });
+        } catch (error) {
+          if (error instanceof Error) throw new Error(friendlyError(error.message));
+          throw error;
+        }
+      }
       const { data, error } = adminRecipient
         ? await db.rpc("chat_staff_direct_start", { _client_id: null, _body: body, _user_id: userId })
         : staffClientId
           ? await db.rpc("chat_staff_direct_start", { _client_id: staffClientId, _body: body })
           : await db.rpc("chat_direct_start", { _user_id: userId, _body: body });
       if (error) throw new Error(friendlyError(error.message));
-      return data as { group_id: string; message_id: string; status: "request" | "active" };
+      return data as { group_id: string; message_id: string; status: "request" | "active"; repeated?: boolean };
     },
     onSuccess: (r) => {
-      void (async () => {
+      if ("message_id" in r && !r.repeated) void (async () => {
         try {
           const ev = await import("@/lib/push/events.functions");
           await ev.notifyNewGroupMessage({ data: { messageId: r.message_id } });
@@ -157,6 +183,10 @@ export function useStartDirect() {
       })();
       qc.invalidateQueries({ queryKey: ["group-messages", r.group_id] });
       qc.invalidateQueries({ queryKey: directThreadsKey });
+      qc.invalidateQueries({ queryKey: ["messages-linked-direct"] });
+      qc.invalidateQueries({ queryKey: ["group-memberships"] });
+      qc.invalidateQueries({ queryKey: ["group-unread"] });
+      qc.invalidateQueries({ queryKey: ["client-nav-badges"] });
       qc.invalidateQueries({ queryKey: ["admin-nav-badges"] });
     },
   });
