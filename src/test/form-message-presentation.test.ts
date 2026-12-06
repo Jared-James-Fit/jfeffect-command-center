@@ -75,6 +75,7 @@ describe("groupFormHistory", () => {
     const g = leaders.get(r1.id)!;
     expect(g).toMatchObject({ taskType: "weekly_checkin", filled: 1, missed: 1 });
     expect(g.units.map((u) => u.submissionId)).toEqual(["w2", "w1"]); // newest first
+    expect(g.units.map((u) => u.messageId)).toEqual([s2.id, r1.id]); // the message visible in this chat
     expect(hidden.has(s2.id)).toBe(true);
     expect(hidden.has(r3.id)).toBe(false); // current request is never grouped
   });

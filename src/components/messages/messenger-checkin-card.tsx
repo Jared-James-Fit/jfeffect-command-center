@@ -36,7 +36,6 @@ import {
   analyzeMessengerCheckin,
   isStandInRecap,
   getCheckinPlan,
-  getMessengerCheckin,
   getMessengerYourWeek,
   submitMessengerCheckin,
   type MessengerCheckinTaskType,
@@ -61,6 +60,7 @@ import { lazyWithRetry } from "@/lib/lazy-chunk";
 import { recordWeeklyCheckin } from "@/lib/app-pulse/telemetry";
 import type { CheckinEntry } from "@/lib/bi/events";
 import { useAuth } from "@/lib/auth";
+import { checkinQueryKey, useMessengerCheckin, type LinkedCheckinLocation } from "./use-messenger-checkin";
 import { supabase } from "@/integrations/supabase/client";
 import { DEFAULT_WEEK_HOOK } from "@/lib/checkin-coordination/your-week";
 import { weekRange } from "@/lib/league-week";
@@ -300,30 +300,46 @@ function displayAnswer(v: unknown) {
   return String(v ?? "—");
 }
 
+function CheckinReadStatus({ read }: { read: ReturnType<typeof useMessengerCheckin> }) {
+  return (
+    <div className="flex items-center gap-2 text-sm" role="status">
+      {read.fetching ? (
+        <><Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden /> Loading check-in…</>
+      ) : read.offline ? (
+        <span>Reconnect to load this check-in.</span>
+      ) : (
+        <>
+          <span className="min-w-0 flex-1">Couldn’t load this check-in.</span>
+          <Button type="button" size="sm" variant="outline" onClick={read.retry} className="min-h-11 shrink-0">Try again</Button>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function MessengerCheckinRequestCard({
   submissionId,
   taskType,
   role,
   clientId,
   onSubmitted,
-}: {
+  linkedWorkClientId,
+  linkedWorkMessageId,
+}: LinkedCheckinLocation & {
   submissionId: string;
   taskType: MessengerCheckinTaskType;
   role: Role;
   clientId: string;
   onSubmitted?: () => void;
 }) {
-  const get = useServerFn(getMessengerCheckin);
-  const { data, isLoading } = useQuery({
-    queryKey: ["messenger-checkin", submissionId],
-    queryFn: () => get({ data: { submissionId } }),
-    staleTime: 15_000,
-  });
+  const read = useMessengerCheckin({ submissionId, role, linkedWorkClientId, linkedWorkMessageId });
+  const { data } = read;
   const [open, setOpen] = useState(false);
   const [skipRecap, setSkipRecap] = useState(false);
   const recap = useYourWeek(submissionId, role === "client" && data?.status === "pending");
 
-  const done = data?.status === "completed";
+  if (!data) return <div className={FORM_CARD}><CheckinReadStatus read={read} /></div>;
+  const done = data.status === "completed";
   const superseded = data?.status === "superseded";
 
   return (
@@ -339,12 +355,12 @@ export function MessengerCheckinRequestCard({
           <div className="min-w-0 flex-1">
             <div className="text-sm font-bold">{role === "client" ? "Your Week" : titleFor(taskType)}</div>
             <div className={cn("mt-0.5 text-xs", FORM_MUTED)}>
-              {isLoading ? "Loading…" : done ? "Submitted" : superseded ? "Replaced by a newer check-in" : role === "client" ? recap?.hook ?? DEFAULT_WEEK_HOOK : durationFor(taskType)}
+              {done ? "Submitted" : superseded ? "Replaced by a newer check-in" : role === "client" ? recap?.hook ?? DEFAULT_WEEK_HOOK : durationFor(taskType)}
             </div>
           </div>
         </div>
 
-        {!isLoading && data && role === "client" && (
+        {role === "client" && (
           <div className="mt-3 grid gap-1">
             <Button className="h-11 w-full bg-blue-600 font-semibold text-white hover:bg-blue-700"
               onClick={() => { setSkipRecap(false); setOpen(true); }}>
@@ -355,7 +371,7 @@ export function MessengerCheckinRequestCard({
             </Button>}
           </div>
         )}
-        {!isLoading && !done && !superseded && role === "admin" && (
+        {!done && !superseded && role === "admin" && (
           <div className="mt-3 rounded-xl bg-blue-600/10 px-3 py-2 text-xs font-medium text-blue-700 dark:bg-blue-400/15 dark:text-blue-200">
             Waiting for client
           </div>
@@ -607,7 +623,7 @@ export function CheckinWizard({
       feedback("success");
       setStage("reward");
       recordWeeklyCheckin("submitted", entry, recap?.kind, startedAt.current ? Date.now() - startedAt.current : undefined);
-      qc.setQueryData(["messenger-checkin", submissionId], sent);
+      qc.setQueryData(checkinQueryKey({ submissionId, role: "client" }, user?.id), sent);
       void qc.invalidateQueries({ queryKey: ["messenger-checkin", submissionId] });
       void qc.invalidateQueries({ queryKey: ["messages", clientId, "client"] });
       void qc.invalidateQueries({ queryKey: ["action-centre", clientId] });
@@ -824,37 +840,30 @@ export function MessengerCheckinSubmissionCard({
   taskType,
   role,
   onUseReply,
-}: {
+  linkedWorkClientId,
+  linkedWorkMessageId,
+}: LinkedCheckinLocation & {
   submissionId: string;
   taskType: MessengerCheckinTaskType;
   role: Role;
   onUseReply?: (text: string) => void;
 }) {
-  const get = useServerFn(getMessengerCheckin);
+  const read = useMessengerCheckin({ submissionId, role, linkedWorkClientId, linkedWorkMessageId }, { watchRecap: true });
+  const { data } = read;
+  const manageRecap = role === "admin" && !linkedWorkClientId;
   const analyze = useServerFn(analyzeMessengerCheckin);
   const qc = useQueryClient();
-  const { data, isLoading } = useQuery({
-    queryKey: ["messenger-checkin", submissionId],
-    queryFn: () => get({ data: { submissionId } }),
-    staleTime: 30_000,
-    // Coach view: the AI recap fills in a few seconds after submit.
-    // only while it's being written: a recap that failed says so and waits for Try again
-    refetchInterval: (q) =>
-      role === "admin" && (q.state.data as any)?.status === "completed" && (q.state.data as any)?.ai_status === "pending"
-        ? 4000
-        : false,
-  });
   // If the recap never ran (client closed the app right after sending),
   // the coach's view finishes it.
   const kicked = useRef(false);
   useEffect(() => {
-    if (role !== "admin" || kicked.current || !data) return;
+    if (!manageRecap || kicked.current || !data) return;
     if ((data as any).status !== "completed" || (data as any).ai_status !== "pending") return;
     kicked.current = true;
     void analyze({ data: { submissionId } })
       .then(() => qc.invalidateQueries({ queryKey: ["messenger-checkin", submissionId] }))
       .catch(() => {});
-  }, [role, data, analyze, submissionId, qc]);
+  }, [manageRecap, data, analyze, submissionId, qc]);
 
   // Coach re-roll of the recap + suggested reply (e.g. after the voice changed).
   const [redoing, setRedoing] = useState(false);
@@ -876,7 +885,7 @@ export function MessengerCheckinSubmissionCard({
   const reviewedAt = ((data as any)?.reviewed_at ?? null) as string | null;
   const reviewedVia = (data as any)?.reviewed_via as string | null | undefined;
   const setReviewedLocally = (iso: string | null, via: string | null) =>
-    qc.setQueryData(["messenger-checkin", submissionId], (prev: any) =>
+    qc.setQueryData(read.queryKey, (prev: any) =>
       prev ? { ...prev, reviewed_at: iso, reviewed_via: via } : prev);
   const markReviewed = async (via: "manual" | "use_reply" = "manual") => {
     if (reviewedAt) return;
@@ -904,13 +913,7 @@ export function MessengerCheckinSubmissionCard({
     }
   };
 
-  if (isLoading || !data) {
-    return (
-      <div className={cn(FORM_CARD, "flex items-center gap-2 text-xs")}>
-        <Loader2 className="h-4 w-4 animate-spin" /> Loading check-in…
-      </div>
-    );
-  }
+  if (!data) return <div className={FORM_CARD}><CheckinReadStatus read={read} /></div>;
 
   const answers = (data.answers ?? {}) as Record<string, any>;
   const analysis = data.ai_analysis as any;
@@ -974,7 +977,7 @@ export function MessengerCheckinSubmissionCard({
         );
       })()}
 
-      {role === "admin" && (data as any)?.client_id ? <CheckinFootageLine clientId={(data as any).client_id} /> : null}
+      {manageRecap && (data as any)?.client_id ? <CheckinFootageLine clientId={(data as any).client_id} /> : null}
 
       {analysis ? (
         <div className="mt-3 space-y-2">
@@ -991,8 +994,8 @@ export function MessengerCheckinSubmissionCard({
 
           <CheckinPlanNote plan={(data as any).plan ?? null} />
           {/* one coordinated read across nutrition, cardio and training: private to the coach */}
-          {taskType === "weekly_checkin" && (data as any).status === "completed" && <CleoRecommendationCard checkinId={submissionId} />}
-          {(data as any).nutrition_submission_id && role === "admin" && (
+          {manageRecap && taskType === "weekly_checkin" && (data as any).status === "completed" && <CleoRecommendationCard checkinId={submissionId} />}
+          {manageRecap && (data as any).nutrition_submission_id && (
             <a
               href={`/admin/clients/${(data as any).client_id}?tab=nutrition`}
               className="block rounded-xl border border-border px-3 py-2 text-xs font-medium hover:bg-muted/40"
@@ -1028,7 +1031,7 @@ export function MessengerCheckinSubmissionCard({
                   ? "It usually takes a few seconds. The wins and focus above are their own answers."
                   : `${(data as any).ai_error ? `Why: ${(data as any).ai_error}. ` : ""}The wins and focus above are their own answers, not a summary. Nothing was written for you to send.`}
               </p>
-              {role === "admin" && (data as any).ai_status !== "pending" && (
+              {manageRecap && (data as any).ai_status !== "pending" && (
                 <Button type="button" size="sm" variant="outline" className="mt-2 w-full" onClick={() => void redoSuggestion()} disabled={redoing}>
                   <RotateCcw className={cn("mr-1.5 h-3.5 w-3.5", redoing && "animate-spin")} /> {redoing ? "Writing…" : "Try again"}
                 </Button>
@@ -1039,7 +1042,7 @@ export function MessengerCheckinSubmissionCard({
             <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-primary">
               <MessageSquareText className="h-3.5 w-3.5" /> {privateReply ? "Reply starter" : "Suggested response"}
               {/* Re-create: new wording from the stored assessment (never a new recap), with a style menu and every version kept */}
-              {role === "admin" && <ReplyRecreate key={submissionId} checkinId={submissionId} current={String(analysis.suggested_response ?? "")} inAppStarter={privateReply} />}
+              {manageRecap && <ReplyRecreate key={submissionId} checkinId={submissionId} current={String(analysis.suggested_response ?? "")} inAppStarter={privateReply} />}
             </div>
             <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">
               {analysis.suggested_response}
@@ -1084,11 +1087,11 @@ export function MessengerCheckinSubmissionCard({
           <span className="text-emerald-600">
             Reviewed {fmtDateTime(reviewedAt)} · {reviewedViaLabel(reviewedVia as any)}
           </span>
-          <button type="button" onClick={() => void reopen()} className="font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
-            Undo
-          </button>
+          {manageRecap && (
+            <button type="button" onClick={() => void reopen()} className="font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">Undo</button>
+          )}
         </div>
-      ) : (
+      ) : manageRecap && (
         <Button type="button" variant="outline" size="sm" className="mt-3 w-full" onClick={() => void markReviewed("manual")}>
           <CheckCircle2 className="mr-1.5 h-4 w-4" aria-hidden /> Mark reviewed
         </Button>
@@ -1146,7 +1149,7 @@ function fmtDateTime(iso: string) {
  * current action (older, superseded, or completed). Roughly the height of a
  * normal chat line; tap to reveal timestamps and open the submitted answers.
  */
-export function FormHistoryRow({ p, role }: { p: FormPresentation; role: Role }) {
+export function FormHistoryRow({ p, role, linkedWorkClientId }: { p: FormPresentation; role: Role; linkedWorkClientId?: string }) {
   const [expanded, setExpanded] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const completed = p.state === "completed";
@@ -1211,6 +1214,8 @@ export function FormHistoryRow({ p, role }: { p: FormPresentation; role: Role })
           open={sheetOpen}
           onOpenChange={setSheetOpen}
           submissionId={p.submissionId}
+          linkedWorkClientId={linkedWorkClientId}
+          linkedWorkMessageId={linkedWorkClientId ? p.messageId : undefined}
           taskType={p.taskType}
           role={role}
           submittedAt={p.submittedAt}
@@ -1225,7 +1230,7 @@ export function FormHistoryRow({ p, role }: { p: FormPresentation; role: Role })
  * 6 filled · 2 missed". Tap to open the individual rows. The point is tracking
  * (anything missed?), not a log of every old request.
  */
-export function FormHistoryGroup({ group, role }: { group: FormHistoryGroupData; role: Role }) {
+export function FormHistoryGroup({ group, role, linkedWorkClientId }: { group: FormHistoryGroupData; role: Role; linkedWorkClientId?: string }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="mx-auto w-full max-w-sm" data-form-history-group>
@@ -1261,7 +1266,7 @@ export function FormHistoryGroup({ group, role }: { group: FormHistoryGroupData;
       {open && (
         <div className="mt-0.5 space-y-0.5">
           {group.units.map((p) => (
-            <FormHistoryRow key={p.submissionId} p={p} role={role} />
+            <FormHistoryRow key={p.submissionId} p={p} role={role} linkedWorkClientId={linkedWorkClientId} />
           ))}
         </div>
       )}
@@ -1277,7 +1282,9 @@ export function CheckinAnswersSheet({
   role,
   submittedAt,
   footer,
-}: {
+  linkedWorkClientId,
+  linkedWorkMessageId,
+}: LinkedCheckinLocation & {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   submissionId: string;
@@ -1287,13 +1294,8 @@ export function CheckinAnswersSheet({
   /** Actions pinned under the answers when it's opened outside the chat (Open in chat, Mark reviewed). */
   footer?: ReactNode;
 }) {
-  const get = useServerFn(getMessengerCheckin);
-  const { data, isLoading } = useQuery({
-    queryKey: ["messenger-checkin", submissionId],
-    queryFn: () => get({ data: { submissionId } }),
-    staleTime: 30_000,
-    enabled: open,
-  });
+  const read = useMessengerCheckin({ submissionId, role, linkedWorkClientId, linkedWorkMessageId }, { enabled: open });
+  const { data } = read;
   const answers = (data?.answers ?? {}) as Record<string, any>;
   const analysis = role === "admin" ? (data?.ai_analysis as any) : null;
   const when = (data?.submitted_at as string | null) ?? submittedAt;
@@ -1309,10 +1311,8 @@ export function CheckinAnswersSheet({
             </p>
           </SheetHeader>
           <div className="space-y-3 px-5 py-5">
-            {isLoading ? (
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" /> Loading…
-              </div>
+            {!data ? (
+              <CheckinReadStatus read={read} />
             ) : (
               <>
                 {analysis && (
@@ -1342,7 +1342,7 @@ export function CheckinAnswersSheet({
               </>
             )}
           </div>
-          {footer && (
+          {footer && data && (
             <div className="sticky bottom-0 border-t border-border bg-background px-5 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] pt-3" data-checkin-sheet-actions>
               {footer}
             </div>
