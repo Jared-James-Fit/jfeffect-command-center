@@ -228,7 +228,13 @@ const TRAINING_CLEO_ANCHOR = "[data-plan-intelligence='training'] [data-quality-
 export function ProgramQualityStrip({ clientId, dock, focusId, className }: { clientId: string; dock: CleoDockHandle; focusId: string | null; className?: string }) {
   const read = useServerFn(getProgramQualityFn);
   const cleo = useCleoAccess();
-  const q = useQuery({ queryKey: programQualityKey(clientId), queryFn: () => read({ data: { clientId } }), staleTime: 60_000 });
+  const q = useQuery({
+    queryKey: programQualityKey(clientId),
+    queryFn: () => read({ data: { clientId } }),
+    staleTime: 60_000,
+    // A coach can save a review suggestion in the program editor in another tab.
+    refetchOnWindowFocus: "always",
+  });
   const quality = q.data?.quality ?? null;
   const authoring = useProgramAuthoring(clientId, focusId);
   const progress = authoring.data;
