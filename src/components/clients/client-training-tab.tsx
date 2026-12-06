@@ -58,6 +58,7 @@ import { TrainingReportSheet } from "@/components/workouts/training-report-sheet
 import { CleoDock, useCleoDock, type CleoDockHandle } from "@/components/program-ai/cleo-dock";
 import { PlanIntelligence, pendingReminder } from "@/components/plan-quality/plan-intelligence";
 import { useCleoAccess } from "@/hooks/use-cleo-access";
+import { useAuth } from "@/lib/auth";
 import { getProgramQualityFn } from "@/lib/program-quality.functions";
 import { AssignProgramDialog } from "@/components/clients/assign-program-dialog";
 import { WorkoutArchiveDialog } from "@/components/clients/workout-archive-dialog";
@@ -249,6 +250,8 @@ function ProgramQualityStrip({ clientId, dock, hasProgram, className }: { client
 /* ───────────────────────────── Program ───────────────────────────── */
 
 function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId: string; clientName: string | null; trainingDays: string[] | null; onFocus?: (blockId: string | null) => void }) {
+  const { role } = useAuth();
+  const canGenerate = role === "admin";
   const qc = useQueryClient();
   const placeWorkouts = useServerFn(rescheduleFromCommittedDays);
   const [placing, setPlacing] = useState(false);
@@ -475,7 +478,7 @@ function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId
         {empty ? (
           <div className="@container mt-3 space-y-3">
             <p className="text-sm text-muted-foreground">
-              Give {clientName?.split(" ")[0] ?? "them"} a program from your library, have one written from their Goals & Setup and your notes, or build one from scratch.
+              Give {clientName?.split(" ")[0] ?? "them"} a program from your library or build one from scratch{canGenerate ? ", or generate one from their Goals & Setup and your notes" : ""}.
             </p>
             <div className="grid grid-cols-1 gap-2 @md:grid-cols-2">
               <Button className="min-h-[48px]" onClick={() => setAssignOpen(true)}>
@@ -484,11 +487,11 @@ function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId
               <Button variant="outline" className="min-h-[48px]" onClick={() => setNewOpen(true)}>
                 <PenLine className="mr-2 h-4 w-4" /> Build a new block
               </Button>
-              <Button asChild variant="outline" className="min-h-[48px] sm:col-span-2" data-testid="training-write-with-ai">
+              {canGenerate && <Button asChild variant="outline" className="min-h-[48px] sm:col-span-2" data-testid="training-write-with-ai">
                 <Link to="/admin/client-programs/$clientId/next-program" params={{ clientId }}>
                   <FilePlus2 className="mr-2 h-4 w-4" /> Generate a program
                 </Link>
-              </Button>
+              </Button>}
             </div>
           </div>
         ) : !isLoading && focus ? (
@@ -734,6 +737,7 @@ function AddTrainingSheet({
   clientId: string;
 }) {
   const navigate = useNavigate();
+  const { role } = useAuth();
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="bottom" className="max-h-[90dvh] overflow-y-auto rounded-t-[24px] pb-[calc(env(safe-area-inset-bottom)+1rem)] sm:mx-auto sm:max-w-lg">
@@ -743,7 +747,7 @@ function AddTrainingSheet({
         </SheetHeader>
         <div className="space-y-2">
           <ChoiceRow icon={<BookOpen className="h-5 w-5" />} title="From your library" text="A ready-made program, placed on their training days." onClick={onLibrary} />
-          <ChoiceRow icon={<FilePlus2 className="h-5 w-5" />} title="Generate a program" text="From their training so far, or their Goals & Setup when it's their first, plus your notes. You review it before they see it." onClick={() => { onOpenChange(false); void navigate({ to: "/admin/client-programs/$clientId/next-program", params: { clientId } }); }} />
+          {role === "admin" && <ChoiceRow icon={<FilePlus2 className="h-5 w-5" />} title="Generate a program" text="From their training so far, or their Goals & Setup when it's their first, plus your notes. You review it before they see it." onClick={() => { onOpenChange(false); void navigate({ to: "/admin/client-programs/$clientId/next-program", params: { clientId } }); }} />}
           <ChoiceRow icon={<PenLine className="h-5 w-5" />} title="Build a new block" text="Start blank and write it in the program builder." onClick={onNew} />
           {hasDrafts && (
             <ChoiceRow icon={<CalendarPlus className="h-5 w-5" />} title="Schedule a built block" text="Put a block you've already built onto the calendar." onClick={onSchedule} />
