@@ -227,7 +227,7 @@ describe("option B is enforced where paid digital features are served", () => {
 
   it("Premium, member access keys, library plans and credit reads ask the one rule", () => {
     expect(read("src/lib/premium/premium.functions.ts").match(/premiumAllowedHere\(userId\)/g)).toHaveLength(2);
-    expect(read("src/components/premium/premium-ui.tsx")).toContain("useDigitalPaidAllowed()");
+    expect(read("src/lib/premium/use-premium.ts")).toContain("useDigitalPaidAllowed()");
     expect(read("src/lib/members.functions.ts")).toContain("accessForShell(");
     expect(read("src/lib/membership-library.functions.ts").match(/keysHere\(userId, access\)/g)).toHaveLength(2);
     expect(read("src/lib/member-plan-start.functions.ts")).toContain("planOpenToFree(p)");

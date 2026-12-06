@@ -3,6 +3,7 @@
  * the writes behind every button. Callers (roadmap.functions.ts) check who's
  * asking before anything here runs with the service role.
  */
+import { eligiblePlanningMember } from "@/lib/premium/member-planning.server";
 import { buildRoadmap } from "@/lib/nutrition-roadmap/build";
 import { loadRoadmap, REVISION_SELECT, type LoadedRoadmap, type RevisionRow } from "@/lib/nutrition-roadmap/load.server";
 import { activateRevision, evaluateRoadmap, writeMemberTargets } from "@/lib/nutrition-roadmap/evaluate.server";
@@ -46,6 +47,8 @@ export function assemble(loaded: LoadedRoadmap, hist: RevisionSummary[], opts: {
   const today = loaded.ctx.today;
   const due = loaded.selfCoached && state === "ready" && (!!loaded.checkinDue || read.checkin.on <= today);
   const ag = loaded.row?.athlete_goal ?? null;
+  const pending = pendingOf(loaded.pending);
+  const showPending = opts.coach || (pending?.decider === "athlete" && (!pending.proposal?.next || loaded.ctx.canAdaptTargets));
   return {
     state,
     clientId: loaded.clientId,
@@ -56,7 +59,7 @@ export function assemble(loaded: LoadedRoadmap, hist: RevisionSummary[], opts: {
     read: state === "ready" ? read : null,
     explanation: loaded.active?.explanation?.summary ? { summary: String(loaded.active.explanation.summary), focus: String(loaded.active.explanation.focus ?? "") } : null,
     activeRevisionId: loaded.active?.id ?? null,
-    pending: opts.coach || loaded.pending?.decider === "athlete" ? pendingOf(loaded.pending) : null,
+    pending: showPending ? pending : null,
     history: hist,
     checkin: {
       due,
@@ -65,6 +68,7 @@ export function assemble(loaded: LoadedRoadmap, hist: RevisionSummary[], opts: {
       reason: loaded.checkinDue?.reason ?? read.checkin.reason ?? null,
     },
     series: wm.input.weighIns.filter((p) => p.date >= addDays(today, -183)),
+    canAdaptTargets: loaded.ctx.canAdaptTargets,
     consent: !!loaded.row?.auto_adjust,
     goal: {
       type: wm.client.goal.type,
@@ -129,8 +133,9 @@ export async function decideRevision(admin: any, revision: RevisionRow, decision
   let instruction: string | null = null;
   if (proposal?.next) {
     if (revision.decider === "athlete") {
-      const { data: c } = await admin.from("clients").select("user_id").eq("id", revision.client_id).maybeSingle();
-      const { data: m } = c?.user_id ? await admin.from("app_members").select("id").eq("user_id", c.user_id).maybeSingle() : { data: null };
+      const athlete = await eligiblePlanningMember(admin, by);
+      if (!athlete || athlete.id !== revision.client_id) throw new Error("Adaptive target changes are unavailable here. You can set your targets in Nutrition.");
+      const { data: m } = await admin.from("app_members").select("id").eq("user_id", by).maybeSingle();
       if (m?.id) {
         const current = revision.plan.blocks.find((b) => b.status === "current") ?? null;
         const res = await writeMemberTargets(admin, m.id, proposal.next, { revisionId: revision.id, block: current?.kind ?? null });

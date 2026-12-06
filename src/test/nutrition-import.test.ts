@@ -481,6 +481,6 @@ describe("the hook points", () => {
 
   it("AGENTS.md records the one member-facing Cleo", () => {
     const agents = readFileSync("AGENTS.md", "utf8");
-    expect(agents).toContain("Create with Cleo is the one place a member meets Cleo");
+    expect(agents).toContain("Create with Cleo drafts meals for an eligible Premium self-serve member");
   });
 });

@@ -532,7 +532,7 @@ export function PausedProgramCard({
       {chooseAnother && (
         <Link
           to="/portal/programs"
-          search={{ tab: "mine" } as any}
+          search={{ tab: "jf" }}
           className="flex min-h-12 items-center justify-between gap-2 border-t border-border/60 px-4 py-3 text-[14px] font-medium text-muted-foreground transition hover:bg-secondary/40"
         >
           <span>Choose another program</span>

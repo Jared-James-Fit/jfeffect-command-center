@@ -12,7 +12,7 @@ export const PROGRAMS_ACTIONS: Record<
   ProgramsAction,
   { label: string; hint: string; icon: typeof Compass }
 > = {
-  explore: { label: "Explore", hint: "JF Effect plans", icon: Compass },
+  explore: { label: "Browse", hint: "JF Effect and Crew programs", icon: Compass },
   build: { label: "Build", hint: "Your own program", icon: Hammer },
   import: { label: "Import", hint: "One you already have", icon: Upload },
   crew: { label: "Crew", hint: "Shared by members", icon: Users },
@@ -20,7 +20,7 @@ export const PROGRAMS_ACTIONS: Record<
 
 /** Which actions someone gets: a coaching client's coach writes their training, so no plans to follow. */
 export function programsActionsFor(isSelfServe: boolean): ProgramsAction[] {
-  return isSelfServe ? ["explore", "build", "import", "crew"] : ["build", "import", "crew"];
+  return isSelfServe ? ["explore", "build", "import"] : ["build", "import", "crew"];
 }
 
 const HREF: Record<ProgramsAction, { to: string; search?: Record<string, string> }> = {
@@ -43,14 +43,7 @@ export function waitingLine(
   return parts.length ? parts.join(" · ") : null;
 }
 
-/**
- * Programs, always on Workouts (Nov 24 2026): the four ways into a program
- * as one row of equal tiles (Explore, Build, Import, Crew), and My programs
- * one tap away, saying when a draft or an import is waiting. It sits under
- * the day's workout and the program card, so training stays first. A
- * coaching client gets Build, Import and Crew (their coach writes what's on
- * their calendar) and a line saying what they build is their own.
- */
+/** Members browse both libraries together. Coaching clients can copy from Crew separately. */
 export function ProgramsCard({
   isSelfServe,
   className,
@@ -82,11 +75,15 @@ export function ProgramsCard({
         </h2>
         <Link
           to="/portal/programs"
-          search={{ tab: "mine" } as any}
-          className="-mr-2 ml-auto inline-flex min-h-10 items-center gap-0.5 rounded-lg px-2 text-[14px] font-medium text-muted-foreground hover:text-foreground"
+          search={{ tab: "mine" }}
+          className="-mr-2 ml-auto inline-flex min-h-11 min-w-0 items-center gap-1 rounded-lg px-2 text-right text-[14px] font-medium text-muted-foreground hover:text-foreground"
           data-programs-mine
         >
-          My programs <ChevronRight className="h-4 w-4" aria-hidden />
+          <span className="min-w-0">
+            My programs
+            {waiting && <span className="block truncate text-xs font-normal" data-programs-waiting>{waiting}</span>}
+          </span>
+          <ChevronRight className="h-4 w-4 shrink-0" aria-hidden />
         </Link>
       </div>
       {!isSelfServe && (
@@ -98,10 +95,7 @@ export function ProgramsCard({
         </p>
       )}
       <div
-        className={cn(
-          "grid gap-1 px-2 pb-2 pt-0.5",
-          actions.length === 4 ? "grid-cols-4" : "grid-cols-3",
-        )}
+        className="grid grid-cols-3 gap-1 px-2 pb-2 pt-0.5"
         data-programs-actions
       >
         {actions.map((a) => {
@@ -124,20 +118,6 @@ export function ProgramsCard({
           );
         })}
       </div>
-      {waiting && (
-        <Link
-          to="/portal/programs"
-          search={{ tab: "mine" } as any}
-          className="flex min-h-11 items-center justify-between gap-2 border-t border-border/60 px-4 py-2.5 text-[13.5px] transition hover:bg-muted/40"
-          data-programs-waiting
-        >
-          <span className="min-w-0 truncate">
-            <span className="font-medium">Waiting for you</span>
-            <span className="text-muted-foreground"> · {waiting}</span>
-          </span>
-          <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-        </Link>
-      )}
     </section>
   );
 }

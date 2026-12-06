@@ -1875,6 +1875,17 @@ html.feed-paging:not([data-pov-banner-on]) .ios-status-band { @variant max-md { 
 .feed-page:empty { display: none; }
 /* its snap point clamps to the very top, so a pull down there still refreshes */
 .feed-first { scroll-snap-align: start; scroll-snap-stop: always; scroll-margin-top: 100vh; }
+/* The feed's brief ease-out on a newly decoded program illustration. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-program-cover] img[data-decoded] {
+    animation: program-cover-arrive 480ms cubic-bezier(.2,.8,.2,1);
+  }
+  @keyframes program-cover-arrive {
+    from { opacity: .88; transform: scale(1.025); }
+    to { opacity: 1; transform: none; }
+  }
+}
+
 .feed-item { opacity: 0; transform: translateY(14px); transition: opacity 420ms ease-out, transform 480ms cubic-bezier(.2,.8,.2,1); }
 .feed-item[data-shown] { opacity: 1; transform: none; }
 @keyframes caught-up-pop {

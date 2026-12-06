@@ -312,12 +312,12 @@ export function RoadmapSheet({ open, onOpenChange, view, onEditGoal }: { open: b
         </Part>
       )}
 
-      {view.selfCoached && view.canEdit && (
+      {view.selfCoached && view.canEdit && (view.canAdaptTargets || view.consent) && (
         <Part title="Small changes">
           <label className="flex items-start justify-between gap-3 text-[14px]">
             <span>
               Let small, routine changes apply by themselves
-              <span className="block text-[13px] text-muted-foreground">Up to 150 kcal a day, never with a health flag or in a competition phase. You'll see each one here, and you can turn this off any time.</span>
+              <span className="block text-[13px] text-muted-foreground">{view.canAdaptTargets ? "Up to 150 kcal a day, never with a health flag or in a competition phase. You'll see each one here, and you can turn this off any time." : "Automatic changes are paused. You can turn this preference off."}</span>
             </span>
             <Switch checked={view.consent} onCheckedChange={(on) => void setConsent(on)} disabled={busy === "consent"} aria-label="Let small changes apply by themselves" />
           </label>

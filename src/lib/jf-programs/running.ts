@@ -510,9 +510,4 @@ export const RUN_PROGRAMS: RunProgramDef[] = [
   },
 ];
 
-/** Fixed ids, hashed from each slug like the strength library's (stableUuid in sql.ts; the test re-derives them). */
-export const RUN_TEMPLATE_IDS: Record<string, string> = {
-  "jf-run-foundation": "95bbbe24-052d-5f0e-ac70-2d5936332b83",
-  "jf-distance-builder": "7c8f6059-fa93-5bbb-af11-f8312ac3b18d",
-  "jf-marathon-performance": "0801019d-2cb4-5a6a-8595-d7e73b1c7af4",
-};
+export { RUN_TEMPLATE_IDS } from "./template-ids";

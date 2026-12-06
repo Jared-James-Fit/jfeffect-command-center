@@ -42,6 +42,7 @@ export type RoadmapInput = {
   recentEvent: { name: string | null; date: string; physique: boolean } | null;
   nextEvent: { name: string | null; date: string } | null;
   prefs: { everyDays: number | null; lockCompetition: boolean };
+  canAdaptTargets: boolean;
   consent: boolean;
   /** The approved (or accepted) roadmap, read against today. */
   active: RoadmapPlan | null;
@@ -218,6 +219,7 @@ export function buildRoadmap(x: RoadmapInput): { fresh: RoadmapPlan; read: Roadm
     current: x.current,
     changedOn: x.targetsChangedOn,
     selfCoached: x.selfCoached,
+    canAdaptTargets: x.canAdaptTargets,
     consent: x.consent,
     initial: !x.active,
     strengthSport,

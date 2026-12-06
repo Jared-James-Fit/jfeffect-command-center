@@ -23,6 +23,8 @@ type LibraryPlan = {
   id: string;
   name: string;
   public_title: string | null;
+  source_template_id: string | null;
+  cover_image_url: string | null;
   description: string | null;
   training_style: string | null;
   difficulty: string | null;
@@ -150,6 +152,7 @@ export function PlanLibraryBody({
       key={p.id}
       id={p.id}
       title={p.public_title || p.name}
+      coverProgram={p}
       description={p.description}
       facets={facets}
       featured={p.featured ?? undefined}

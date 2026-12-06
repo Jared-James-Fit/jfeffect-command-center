@@ -32,6 +32,15 @@ export const getMyPremium = createServerFn({ method: "GET" })
     return { premium: data === true };
   });
 
+/** Whether this member may start self-serve nutrition automation on this device. */
+export const getMyNutritionPlanningAccess = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }): Promise<{ premium: boolean }> => {
+    const { eligiblePlanningMember } = await import("./member-planning.server");
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    return { premium: !!(await eligiblePlanningMember(supabaseAdmin, context.userId)) };
+  });
+
 /** Admin only: Premium on or off for a member, as complimentary (there's nothing to buy yet). */
 export const setComplimentaryPremium = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])

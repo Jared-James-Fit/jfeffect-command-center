@@ -73,6 +73,7 @@ function roadmap(inp: AssessmentInput, o: Partial<RoadmapInput> = {}) {
     recentEvent: null,
     nextEvent: null,
     prefs: { everyDays: null, lockCompetition: false },
+    canAdaptTargets: true,
     consent: false,
     active: null,
     lastCheckin: null,
@@ -171,6 +172,13 @@ describe("1. a realistic 12-week fat-loss goal", () => {
     expect(r.read.decision.action).toBe("adjust");
     expect(r.read.decision.next?.kcal).toBe(r.read.currentBlock!.energy.engine.kcal);
     expect(r.read.decision.approval).toBe("athlete");
+  });
+
+  it("keeps the free roadmap, weigh-in forecast, and check-in without proposing or auto-applying targets", () => {
+    const r = roadmap(inp, { selfCoached: true, canAdaptTargets: false, consent: true });
+    expect(r.read.decision).toMatchObject({ next: null, kcalChange: null, autoEligible: false, approval: "none" });
+    expect(r.read.plan.goal).toBeTruthy();
+    expect(r.read.checkin.on).toBeTruthy();
   });
 
   it("a coached athlete on a maintenance plan is offered the block's deficit, for the coach to approve", () => {

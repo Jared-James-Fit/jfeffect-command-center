@@ -6,6 +6,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { id: "u1" } }) }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: () => ({ select: () => ({ eq: () => ({ order: async () => ({ data: [], error: null }) }) }) }) } }));
 
+vi.mock("@tanstack/react-start", async (original) => ({ ...(await original<any>()), useServerFn: (fn: any) => fn }));
+vi.mock("@tanstack/react-router", async (original) => ({ ...(await original<any>()), useNavigate: () => () => undefined }));
+vi.mock("@/lib/service-tier", async (original) => ({ ...(await original<any>()), useDigitalPaidAllowed: () => true }));
+vi.mock("@/lib/client-pov-args", () => ({ usePovArgs: () => ({}), usePovFn: (fn: any) => fn }));
+vi.mock("@/components/app-shell", () => ({ PageHeader: ({ title }: { title: string }) => createElement("h1", null, title) }));
+
+const { MemberNutritionPage } = await import("@/components/nutrition/member-nutrition-page");
+const { todayLocalISO } = await import("@/lib/today");
 const { MealBuilder } = await import("@/components/nutrition-studio/meal-builder");
 const { memberFoodLogPlan, trainingWeekdays } = await import("@/components/nutrition-studio/member-food-log-plan");
 
@@ -65,5 +73,41 @@ describe("a member's food log reads their plan", () => {
   it("no plan, nothing changes", () => {
     expect(memberFoodLogPlan({ days: [] }, [])).toBeNull();
     expect(memberFoodLogPlan(null, [])).toBeNull();
+  });
+});
+
+describe("the member Nutrition landing", () => {
+  function landing(premium: boolean, targets: Record<string, number> | null) {
+    const qc = new QueryClient();
+    qc.setQueryData(["m-nutrition-context", "u1"], { userId: "u1", goals: [] });
+    qc.setQueryData(["m-nutrition-targets", "u1"], targets);
+    qc.setQueryData(["m-coach-meal-plan", null], null);
+    qc.setQueryData(["nutrition-dashboard", todayLocalISO(), null], { meals: [], target: targets });
+    qc.setQueryData(["my-premium", "u1", "nutrition"], { premium });
+    return renderToStaticMarkup(createElement(QueryClientProvider, { client: qc }, createElement(MemberNutritionPage)));
+  }
+
+  it("gives a new free member their calculator and food log before optional manual planning", () => {
+    const html = landing(false, null);
+    expect(html).toContain("Get my targets");
+    expect(html).toContain("Log food");
+    const logButton = html.match(/<button[^>]*>(?:(?!<\/button>)[\s\S])*?Log food<\/button>/)?.[0];
+    expect(logButton).toBeDefined();
+    expect(logButton).not.toMatch(/\bdisabled=/);
+    expect(html).toMatch(/<details(?![^>]*\bopen\b)[^>]*data-studio-empty/);
+    expect(html.indexOf("Get my targets")).toBeLessThan(html.indexOf("Log food"));
+    expect(html.indexOf("Log food")).toBeLessThan(html.indexOf("Meal planning tools"));
+    expect(html).toContain('data-studio-option="build"');
+    expect(html).toContain('data-studio-option="import"');
+    expect(html).not.toContain('data-studio-option="cleo"');
+  });
+
+  it("keeps saved free targets available to recalculate and shows the draft option for Premium", () => {
+    const targets = { calories: 2200, protein_g: 160, carbs_g: 230, fat_g: 70 };
+    const free = landing(false, targets);
+    expect(free).toContain("Daily Targets");
+    expect(free).toContain("Recalculate");
+    expect(free).not.toContain("Create with Cleo");
+    expect(landing(true, targets)).toContain('data-studio-option="cleo"');
   });
 });

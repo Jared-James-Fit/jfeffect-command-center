@@ -70,6 +70,14 @@ export function NutritionDashboard({
           )}
         </SectionErrorBoundary>
       </div>
+      <SectionErrorBoundary label="Daily nutrition">
+        <section aria-labelledby="food-log-title">
+          <h2 id="food-log-title" className="mb-2 text-base font-semibold">
+            Food log
+          </h2>
+          <DailyNutritionPanel />
+        </section>
+      </SectionErrorBoundary>
       {viewer === "member" && (
         <SectionErrorBoundary label="Target history">
           <TargetsHistorySparkline />
@@ -82,14 +90,6 @@ export function NutritionDashboard({
       )}
       <QuickActions viewer={viewer} hasCoachApprovedTargets={hasCoachApprovedTargets} />
       {children}
-      <SectionErrorBoundary label="Daily nutrition">
-        <section aria-labelledby="food-log-title">
-          <h2 id="food-log-title" className="mb-2 text-base font-semibold">
-            Food log
-          </h2>
-          <DailyNutritionPanel />
-        </section>
-      </SectionErrorBoundary>
       <div id={recipesAnchorId} className="scroll-mt-20">
         <SectionErrorBoundary label="Cookbook">
           {/* Recipes now load lazily behind the Cookbook entry card. */}

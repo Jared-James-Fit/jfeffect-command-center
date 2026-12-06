@@ -46,7 +46,7 @@ PROGRAMS
 - Your workouts stay on the days you train, and you can move them any time.
 
 NUTRITION
-- Log food, track calories and macros against your targets, and build a meal plan.
+- Set calorie and macro targets, log food, and build or import your own meal plan.
 
 THE CREW
 - Post your training, share stories, like and comment, follow lifters, and climb the monthly

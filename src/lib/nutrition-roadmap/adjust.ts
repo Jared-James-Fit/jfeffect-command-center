@@ -55,6 +55,7 @@ export type AdjustInput = {
   /** When those targets last changed. */
   changedOn: string | null;
   selfCoached: boolean;
+  canAdaptTargets: boolean;
   /** A self-coached athlete let small changes apply by themselves. */
   consent: boolean;
   /** First roadmap (or a goal just changed): the block's targets are offered as a start. */
@@ -96,6 +97,20 @@ export function decideRoadmap(x: AdjustInput): Decision {
   const out = (d: Partial<Decision> & Pick<Decision, "action" | "headline">): Decision => {
     const base: Decision = { reasons: [], kcalChange: null, next: null, observeDays: rec.reviewInDays || OBSERVE_DAYS, approval: "none", autoEligible: false, other: [], ...d };
     if (base.kcalChange != null && base.next) {
+      if (x.selfCoached && !x.canAdaptTargets) {
+        // Keep health referrals visible. Free members can calculate or edit their own targets.
+        const referral = base.action === "escalate";
+        return {
+          ...base,
+          action: referral ? "escalate" : "hold",
+          headline: referral ? "Get a professional’s review before changing your targets" : "Manage your calorie and macro targets in Nutrition",
+          reasons: referral ? base.reasons : [],
+          next: null,
+          kcalChange: null,
+          approval: "none",
+          autoEligible: false,
+        };
+      }
       base.approval = approval;
       const routine = Math.abs(base.kcalChange) <= AUTO_MAX_KCAL && base.next.kcal >= floor && !x.safety.flags.length && !x.initial && !(block && FUELED.includes(block.kind)) && !x.locked;
       base.autoEligible = x.selfCoached && x.consent && routine && base.action === "adjust";

@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Bookmark, CalendarCheck, Globe2, Lock, Play } from "lucide-react";
+import { ProgramCover } from "@/components/programs/program-cover";
 import { UserAvatar } from "@/components/user-avatar";
 import {
   authorHandle,
@@ -31,8 +32,9 @@ export function ProgramListCard({
     <Link
       to="/portal/programs/$programId"
       params={{ programId: p.id }}
-      className="block rounded-2xl border border-border bg-card p-4 transition active:scale-[0.99]"
+      className="block overflow-hidden rounded-2xl border border-border bg-card px-4 pb-4 transition active:scale-[0.99]"
     >
+      <ProgramCover program={p} className="-mx-4 mb-3" />
       {/* a crew member's program says whose it is first, the way a JF Effect plan says it's official */}
       {showAuthor && (
         <div className="mb-1.5 flex min-w-0 items-center gap-2" data-program-source="crew">

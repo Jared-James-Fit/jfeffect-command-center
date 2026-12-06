@@ -77,24 +77,24 @@ export function MemberNutritionPage() {
   return (
     <div className="mx-auto w-full max-w-5xl pb-safe-bottom">
       <PageHeader title="Nutrition" />
-      {/* the roadmap: the goal, the block they're in, the next check-in (or "Set a goal") */}
-      <SectionErrorBoundary label="Nutrition roadmap" className="mx-4 mt-4 md:mx-6">
-        <Suspense fallback={null}>
-          <NutritionRoadmapCard className="mx-4 mt-4 md:mx-6" />
-        </Suspense>
-      </SectionErrorBoundary>
-      <SectionErrorBoundary label="Meal plan">
-        <MemberMealPlanPanel />
-      </SectionErrorBoundary>
       <SectionErrorBoundary label="Nutrition dashboard" className="mx-4 md:mx-6">
         <FoodLogPlanProvider value={foodLogPlan}>
-        <NutritionDashboard
-          viewer="member"
-          userId={data?.userId}
-          goals={data?.goals}
-          targets={targets}
-          hasCoachApprovedTargets={(saved as any)?.source === "coach"}
-        />
+          <NutritionDashboard
+            viewer="member"
+            userId={data?.userId}
+            goals={data?.goals}
+            targets={targets}
+            hasCoachApprovedTargets={(saved as any)?.source === "coach"}
+          >
+            <SectionErrorBoundary label="Meal plan">
+              <MemberMealPlanPanel />
+            </SectionErrorBoundary>
+            <SectionErrorBoundary label="Nutrition roadmap">
+              <Suspense fallback={null}>
+                <NutritionRoadmapCard />
+              </Suspense>
+            </SectionErrorBoundary>
+          </NutritionDashboard>
         </FoodLogPlanProvider>
       </SectionErrorBoundary>
     </div>
