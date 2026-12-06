@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bodybuildingBrief, saturdayExercise } from "@/lib/bodybuilding-insight";
+import { bodybuildingBrief, bodybuildingCaptionIssue, saturdayExercise } from "@/lib/bodybuilding-insight";
 
 const saturday = { day: "2026-12-12", regen: "full", regen_reason: "new", status: "planned", post_id: null, coach_line: null };
 
@@ -27,5 +27,27 @@ describe("Saturday's bodybuilding Athlete Insight", () => {
     expect(saturdayExercise(replacement)?.name).toBe("seated leg curl");
     expect(saturdayExercise({ ...replacement, approved_at: "now" })).toBeNull();
     expect(saturdayExercise({ ...replacement, coach_line: "edited" })).toBeNull();
+  });
+});
+
+describe("bodybuilding copy", () => {
+  const plan = saturdayExercise(saturday)!;
+  const good = "On seated leg curls, do your hips lift before your hamstrings finish the rep? Set the thigh pad snug and keep your hips on the bench. Stop the set when you need to slide forward to curl another rep.";
+  it("keeps a specific growth cue and normal equipment wording", () => {
+    expect(bodybuildingCaptionIssue(plan, good)).toBeNull();
+    expect(bodybuildingCaptionIssue(plan, good + " Log the rep PR on your curls.")).toBeNull();
+    expect(bodybuildingCaptionIssue(plan, good.replace("on the bench", "against your bench pad"))).toBeNull();
+    expect(bodybuildingCaptionIssue(plan, "Brace before every set")).toMatch(/Name the seated leg curl/);
+  });
+  it("catches strength framing even when the exercise and target muscle are correct", () => {
+    for (const leak of [
+      "Grow the hamstrings that help your squat and pull.",
+      "These are a secret for bigger deadlifts.",
+      "All that muscle will improve your bench press.",
+      "Do this before your next meet.", "Build muscle for strength.", "It's all about athletic performance.",
+    ]) expect(bodybuildingCaptionIssue(plan, good + " " + leak)).toMatch(/Replace the strength-sport reference/);
+    expect(bodybuildingCaptionIssue(plan, good + " Then they wonder why their squat never gets new meat on the back of the leg.")).toBeTruthy();
+    expect(bodybuildingCaptionIssue(plan, good + " Add new meat.")).toMatch(/observable coaching cue/);
+    expect(bodybuildingCaptionIssue(null, "Prep for your next meet")).toBeNull();
   });
 });
