@@ -27,11 +27,12 @@ const loadCamera = (): Promise<CameraComponent> =>
  * to `onClip` as a file, exactly as if it had been picked; Library hands over
  * to the caller's picker inside its tap (iOS needs that).
  */
-export function useFilmCamera({ maxSeconds, title, onClip, onLibrary, purpose, onShot }: {
+export function useFilmCamera({ maxSeconds, title, onClip, onLibrary, onSystemCamera, purpose, onShot }: {
   maxSeconds?: number;
   title?: string;
   onClip: (file: File) => void;
   onLibrary?: () => void;
+  onSystemCamera?: () => void;
   /**
    * The shared capture camera for a place (media/capture.ts): a tap takes a photo, a hold films (where
    * the place takes video), with that place's ratio, side and grid. Photos go to `onShot` (the whole
@@ -86,6 +87,10 @@ export function useFilmCamera({ maxSeconds, title, onClip, onLibrary, purpose, o
             : undefined
         }
         onClose={() => setOpen(false)}
+        onSystemCamera={onSystemCamera && (() => {
+          onSystemCamera();
+          setOpen(false);
+        })}
         onLibrary={
           onLibrary
             ? () => {

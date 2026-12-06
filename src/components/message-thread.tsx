@@ -101,6 +101,7 @@ import { usePortalUserId, useViewingAsClient } from "@/lib/client-impersonation"
 import { usePovSendGuard } from "@/components/pov/pov-send-guard";
 import { belongsInInbox, resolveOptimistic, upsertRow } from "@/lib/inbox-cache";
 import { useResyncOnResume, onRealtimeRejoin } from "@/hooks/use-resync-on-resume";
+import { ChatPhotoShortcut } from "@/components/messages/chat-photo-shortcut";
 import { DraftUploadChips, DraftUploadStatus } from "@/components/messages/draft-upload-chips";
 import { ChatVideoTile } from "@/components/chat-video-tile";
 import { FilmNoteOpen, LiftAnalysisEntry } from "@/components/lift-analysis/lift-analysis-entry";
@@ -3115,7 +3116,17 @@ export function MessageThread({
             />
 
 
-            {/* Priority selector removed for simplicity. */}
+            {!body.trim() && !attachments.length && !uploads.drafts.length && !replyingTo && !internalNote && !povClient && user && (
+              <ChatPhotoShortcut
+                key={JSON.stringify([user.id, clientId, role, linkedWork, retainedMemberChat])}
+                recipient={peerName ?? (role === "client" ? "Coach Jared" : undefined)}
+                onSend={async (file) => {
+                  if (!(await povGuard.confirm("Photo"))) return false;
+                  const draft = uploads.create(file, upload);
+                  void doSend({ body: "", pickedDrafts: [draft], mediaOnly: true, povConfirmed: true });
+                }}
+              />
+            )}
 
             {/* Textarea */}
             <AutoGrowTextarea

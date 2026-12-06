@@ -34,6 +34,8 @@ describe("one capture layer, each place's defaults", () => {
     expect(PURPOSES.checkin).toMatchObject({ ratio: "3:4", grid: true });
     expect(PURPOSES.profile).toMatchObject({ ratio: "1:1", facing: "user", video: false });
     expect(PURPOSES.chat.ratio).toBe("original");
+    expect(PURPOSES.chatPhoto).toMatchObject({ ratio: "original", photo: true, video: false, max: 1 });
+    expect(purposeAccept("chatPhoto")).toBe("image/*");
     expect(PURPOSES.post.max).toBe(10);
   });
   it("the ratios on offer, in order", () => {

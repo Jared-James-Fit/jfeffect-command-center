@@ -75,7 +75,9 @@ describe("replying to a post in Messenger: a message request first", () => {
       THEN public.is_group_member(g.id, _uid)`);
     expect(sql).toContain("SELECT NOT public.chat_is_direct(_group_id) AND (");
     expect(sql).toContain("WITH CHECK (kind = 'group' AND public.is_coach_or_admin(auth.uid()) AND created_by = auth.uid());");
-    expect(read("src/lib/group-chats.ts")).toContain('.from("chat_groups").select("*").eq("kind", "group").order("updated_at"');
+    const adminGroupList = read("src/lib/group-chats.ts").split("function listAllGroupsForAdmin")[1].split("export async function")[0];
+    expect(adminGroupList).toContain('.eq("kind", "group")');
+    expect(adminGroupList).toContain('.neq("name", "")');
     // members can't make themselves group admins any more
     expect(sql).toContain("NEW.role := OLD.role;");
   });

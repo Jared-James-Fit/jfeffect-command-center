@@ -5,12 +5,13 @@ import { Mic } from "lucide-react";
 import { toast } from "sonner";
 import { ComposerPlusMenu } from "@/components/composer-plus-menu";
 import { AttachmentView, prepareChatFiles, uploadChatAttachment, useVoiceRecorder, type SharedAttachment, type RecordedVoiceTake } from "@/components/chat-shared";
+import { ChatPhotoShortcut } from "@/components/messages/chat-photo-shortcut";
 import { DraftUploadChips, DraftUploadStatus } from "@/components/messages/draft-upload-chips";
 import { FailedMessageActions } from "@/components/messages/failed-message-actions";
 import { useVideoTrimmer } from "@/components/video-trimmer";
 import { VoiceRecordingBar } from "@/components/voice/voice-recorder";
 import { useChatOutbox, type OutboxEntry } from "@/hooks/use-chat-outbox";
-import { releaseDraft, useDraftUploads } from "@/hooks/use-draft-uploads";
+import { releaseDraft, useDraftUploads, type DraftUpload } from "@/hooks/use-draft-uploads";
 import { chatDeliveryError } from "@/lib/chat-delivery";
 import { getChatSettings } from "@/lib/chat-settings";
 import { feedback } from "@/lib/feedback";
@@ -47,13 +48,17 @@ export function useSupportDelivery(
       },
     });
   };
-  const queue = (body: string, ready: SharedAttachment[] = [], usePickedFiles = true) => {
-    if (!enabled || !userId || (usePickedFiles && composerSending.current)) return Promise.resolve(false);
-    if (usePickedFiles) {
+  const queue = (
+    body: string,
+    ready: SharedAttachment[] = [],
+    standaloneFiles?: DraftUpload<SharedAttachment>[],
+  ) => {
+    if (!enabled || !userId || (!standaloneFiles && composerSending.current)) return Promise.resolve(false);
+    if (!standaloneFiles) {
       composerSending.current = true;
       window.requestAnimationFrame(() => { composerSending.current = false; });
     }
-    const files = usePickedFiles ? drafts.take() : [];
+    const files = standaloneFiles ?? drafts.take();
     if (!body && !files.length && !ready.length) return Promise.resolve(false);
     const id = crypto.randomUUID();
     return outbox.enqueue({
@@ -93,12 +98,22 @@ export function useSupportDelivery(
     }), (_draft, error) => toast.error(chatDeliveryError("upload", error)));
   };
   const recorder = useVoiceRecorder({ onAutoStop: attachVoice });
+  const quickPhoto = enabled && userId && !recorder.recording && !drafts.drafts.length && (
+    <ChatPhotoShortcut
+      key={JSON.stringify([userId, target?.threadId, target?.clientId])}
+      recipient={target ? undefined : "Support"}
+      onSend={(file) => {
+        if (file.size > 50 * 1024 * 1024) throw new Error("This attachment is too large. Use a smaller photo.");
+        void queue("", [], [drafts.create(file, upload)]);
+      }}
+    />
+  );
   const controls = enabled && (
     <>
       <ComposerPlusMenu role="member" surface="dm" clientIds={[]} canSendGifs={!!target || !!settings?.clientsCanSendGifs}
         onPickCamera={() => cameraRef.current?.click()} onPickPhotos={() => photosRef.current?.click()}
         onPickFiles={() => fileRef.current?.click()}
-        onPickGif={async (media) => { await queue("", [mediaAttachment(media)], false); }} />
+        onPickGif={async (media) => { await queue("", [mediaAttachment(media)], []); }} />
       {!recorder.recording && <button type="button" aria-label="Record voice message" className="grid h-10 w-8 shrink-0 place-items-center rounded-full"
         onClick={() => { void recorder.start().catch(() => toast.error("Allow microphone access to record a voice message.")); }}>
         <Mic className="h-5 w-5" />
@@ -120,7 +135,7 @@ export function useSupportDelivery(
       <DraftUploadChips drafts={drafts.drafts} store={drafts.store} onRemove={drafts.cancel} />
     </>
   );
-  return { ...outbox, queue, controls, tray, hasFiles: drafts.drafts.length > 0 };
+  return { ...outbox, queue, controls, quickPhoto, tray, hasFiles: drafts.drafts.length > 0 };
 }
 
 export function SupportAttachments({ message, mine, entry }: { message: SupportMsg; mine: boolean; entry?: OutboxEntry<SupportMsg> }) {

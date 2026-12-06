@@ -327,15 +327,17 @@ export function MemberSupportPane({
             aria-label={`Message ${first}`}
             className="max-h-[140px] min-h-[44px] flex-1 resize-none rounded-[22px] border border-border bg-background px-4 py-[11px] text-[16px] leading-5 outline-none focus:border-foreground/30"
           />
-          <button
-            type="button"
-            onClick={() => void send()}
-            disabled={!text.trim() && !delivery.hasFiles}
-            aria-label="Send"
-            className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground transition active:scale-95 disabled:opacity-40"
-          >
-            <ArrowUp className="h-5 w-5" />
-          </button>
+          {!text.trim() && delivery.quickPhoto ? delivery.quickPhoto : (
+            <button
+              type="button"
+              onClick={() => void send()}
+              disabled={!text.trim() && !delivery.hasFiles}
+              aria-label="Send"
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground transition active:scale-95 disabled:opacity-40"
+            >
+              <ArrowUp className="h-5 w-5" />
+            </button>
+          )}
         </div>
       </div>
     </div>

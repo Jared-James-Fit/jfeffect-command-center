@@ -109,6 +109,7 @@ export function FilmCamera({
   onClose,
   onClip,
   onLibrary,
+  onSystemCamera,
   maxSeconds,
   title,
   detail,
@@ -121,6 +122,7 @@ export function FilmCamera({
   onClip: (file: File) => void;
   /** Pick from the phone's library instead (called inside the tap). */
   onLibrary?: () => void;
+  onSystemCamera?: () => void;
   /** The place's limit (the recording also stops before the phone runs out of memory). */
   maxSeconds: number;
   /** What's being filmed ("Competition Squat · Top set"). */
@@ -1243,8 +1245,8 @@ export function FilmCamera({
                     Try again
                   </button>
                 )}
-                {onLibrary && (
-                  <button type="button" onClick={library} className="h-10 rounded-full bg-white px-4 text-sm font-semibold text-black active:scale-95" data-film-fallback>
+                {(onSystemCamera || onLibrary) && (
+                  <button type="button" onClick={onSystemCamera ?? library} className="h-10 rounded-full bg-white px-4 text-sm font-semibold text-black active:scale-95" data-film-fallback>
                     Use the phone's camera
                   </button>
                 )}

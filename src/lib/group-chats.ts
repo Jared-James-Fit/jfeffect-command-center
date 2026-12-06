@@ -116,7 +116,7 @@ export async function listMyGroups(): Promise<ChatGroup[]> {
 }
 
 export async function listAllGroupsForAdmin(): Promise<ChatGroup[]> {
-  const { data, error } = await db.from("chat_groups").select("*").eq("kind", "group").order("updated_at", { ascending: false });
+  const { data, error } = await db.from("chat_groups").select("*").eq("kind", "group").neq("name", "").order("updated_at", { ascending: false });
   if (error) throw error;
   return data ?? [];
 }

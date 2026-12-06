@@ -4,6 +4,7 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
 /* ---------------- Create group ---------------- */
 const CreateGroupSchema = z.object({
+  request_id: z.string().uuid().optional(),
   name: z.string().trim().min(1).max(120),
   description: z.string().trim().max(500).nullable().optional(),
   permission_mode: z.enum(["everyone", "admins_only", "read_only"]).default("everyone"),
@@ -14,31 +15,8 @@ export const createGroupChat = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => CreateGroupSchema.parse(d))
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = context as any;
-
-    const { data: group, error } = await supabase
-      .from("chat_groups")
-      .insert({
-        name: data.name,
-        description: data.description ?? null,
-        permission_mode: data.permission_mode,
-        created_by: userId,
-      })
-      .select()
-      .single();
-    if (error) throw new Error(error.message);
-
-    // Add creator as admin + the selected members
-    const memberRows = [
-      { group_id: group.id, user_id: userId, role: "admin", added_by: userId },
-      ...data.member_user_ids
-        .filter((u) => u !== userId)
-        .map((u) => ({ group_id: group.id, user_id: u, role: "member" as const, added_by: userId })),
-    ];
-    const { error: mErr } = await supabase.from("chat_group_members").insert(memberRows);
-    if (mErr) throw new Error(mErr.message);
-
-    return { group_id: group.id };
+    const { createStaffGroup } = await import("./create-staff-group.server");
+    return createStaffGroup(context.supabase, context.userId, data);
   });
 
 /* ---------------- Manage group ---------------- */

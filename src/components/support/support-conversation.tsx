@@ -251,15 +251,17 @@ export function SupportConversation({ onBack }: { onBack?: () => void }) {
             aria-label="Message support"
             className="max-h-36 min-h-11 flex-1 resize-none rounded-[22px] border border-border bg-background px-4 py-[11px] text-base leading-5"
           />
-          <button
-            type="button"
-            onClick={() => void submit()}
-            disabled={!body.trim() && !delivery.hasFiles}
-            aria-label="Send"
-            className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground transition active:scale-95 disabled:opacity-40"
-          >
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-5 w-5" />}
-          </button>
+          {!body.trim() && delivery.quickPhoto ? delivery.quickPhoto : (
+            <button
+              type="button"
+              onClick={() => void submit()}
+              disabled={!body.trim() && !delivery.hasFiles}
+              aria-label="Send"
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground transition active:scale-95 disabled:opacity-40"
+            >
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-5 w-5" />}
+            </button>
+          )}
         </div>
       </footer>
     </div>
