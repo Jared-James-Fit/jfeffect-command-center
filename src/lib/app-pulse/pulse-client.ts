@@ -1,3 +1,5 @@
+import { analyticsOffHere } from "./pulse-rules";
+export { ANALYTICS_OFF_KEY, analyticsOffHere, setAnalyticsOffHere } from "./pulse-rules";
 /**
  * Visits, from the browser (pulse-rules.ts says what's recorded and why). Started once from the
  * root (`AppPulse`), loaded after the app has painted. Fire-and-forget: it never waits on anything
@@ -27,26 +29,6 @@ import {
 } from "./pulse-rules";
 
 const VISIT_KEY = "jf_visit_v1";
-/** "Don't use my visits for analytics" on this device (Account → Privacy & data), like GPC. */
-export const ANALYTICS_OFF_KEY = "jf_analytics_off";
-
-export function analyticsOffHere(): boolean {
-  try {
-    return typeof window !== "undefined" && window.localStorage.getItem(ANALYTICS_OFF_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-export function setAnalyticsOffHere(off: boolean): void {
-  try {
-    if (off) window.localStorage.setItem(ANALYTICS_OFF_KEY, "1");
-    else window.localStorage.removeItem(ANALYTICS_OFF_KEY);
-  } catch {
-    /* private mode: nothing to remember */
-  }
-}
-
 /** The device's time zone (Intl), which the server reads only to place a visit within its country. */
 function deviceTimeZone(): string | null {
   try {

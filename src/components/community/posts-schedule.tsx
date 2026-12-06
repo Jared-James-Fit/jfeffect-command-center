@@ -251,7 +251,7 @@ function PostsOverview({ onManage }: { onManage: (m: ManageKey, item?: string) =
         <ul>
           <ManageRow
             icon={<BookOpen className="h-4 w-4" />}
-            title="Lessons"
+            title="Lessons & bodybuilding carousels"
             sub={
               lessons.data
                 ? `Mon & Thu at ${clockLabel(lessons.data.time.fixed ?? lessons.data.time.learned.time)} · ${lessons.data.mode === "auto" ? "post on their own" : "you approve each one"}`
@@ -263,7 +263,7 @@ function PostsOverview({ onManage }: { onManage: (m: ManageKey, item?: string) =
           <ManageRow
             icon={<ImageIcon className="h-4 w-4" />}
             title="Athlete Insights"
-            sub={insights.data ? (insights.data.on ? `${(insights.data.insight_days ?? [5, 6, 7]).map((n) => WEEKDAY[n - 1]).join(", ")} at 7 am` : "Off") : "Fri, Sat, Sun at 7 am"}
+            sub={insights.data ? (insights.data.on ? `${(insights.data.insight_days ?? [5, 6, 7]).map((n) => WEEKDAY[n - 1]).join(", ")} at 7 am · anime and captions` : "Off") : "Fri, Sat, Sun at 7 am"}
             onClick={() => onManage("insights")}
             data-manage="insights"
           />

@@ -197,7 +197,7 @@ export function AutoPostCaption({ post, clamp, onOpenPerson, className, named = 
   const improve = isRecapStats(post.series_data) ? post.series_data.improve : null;
   return (
     <div className={cn("px-3.5 pt-3", className)} data-auto-caption>
-      {post.caption?.trim() && <NoteCaption text={post.caption} mentions={post.mentions} onOpenPerson={onOpenPerson} clamp={clamp} lead={named ? post.author.name : null} limits={PICTURE_CAPTION_LIMITS} />}
+      {post.caption?.trim() && <NoteCaption text={post.caption} mentions={post.mentions} onOpenPerson={onOpenPerson} clamp={clamp} lead={named ? post.author.name : null} limits={PICTURE_CAPTION_LIMITS} readingPost={post.series === "daily_visual" && !post.is_mine ? post.id : undefined} />}
       {improve && (
         <div className="mt-2.5 flex items-start gap-2.5 rounded-2xl bg-muted/60 px-3 py-2.5" data-recap-improve>
           <Target className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
@@ -858,7 +858,7 @@ function PostCardInner({ post, thumbUrl, unit, viewerIsStaff, onOpen, onOpenComm
               (auto || !isNote || visual) &&
               !(visual && s && isOwnFilmCaption(post.caption, [s.workout_name, s.workout_title])) &&
               !(visual && isFilmSummary(post.caption, post.film)) && (
-                <PageCaption text={post.caption} mentions={post.mentions} onOpen={() => onOpenCaption(post)} />
+                <PageCaption text={post.caption} mentions={post.mentions} readingPost={post.series === "daily_visual" && !post.is_mine ? post.id : undefined} onOpen={() => onOpenCaption(post)} />
               )
             ) : auto ? (
               <AutoPostCaption post={post} clamp onOpenPerson={onOpenAuthor} className="px-0 pt-0" />
@@ -1933,10 +1933,19 @@ function PostCarousel({
   return (
     <div
       ref={setRoot}
-      className={cn("group/carousel overflow-hidden", page ? cn("absolute inset-0", !bare && "bg-black") : "relative w-full bg-muted")}
+      className={cn("group/carousel overflow-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary", page ? cn("absolute inset-0", !bare && "bg-black") : "relative w-full bg-muted")}
       style={page ? undefined : frame}
+      role="group"
       aria-roledescription="carousel"
-      aria-label={pageTrail ? `${count} slides, the last the workout recap` : `${count} photos and videos`}
+      aria-label={pageTrail ? `${count} slides, the last the workout recap` : `${count} slides`}
+      tabIndex={leads.length > 1 ? 0 : undefined}
+      aria-keyshortcuts={leads.length > 1 ? "ArrowLeft ArrowRight" : undefined}
+      onKeyDown={(event) => {
+        if (leads.length < 2 || event.target !== event.currentTarget) return;
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        event.preventDefault();
+        go(event.key === "ArrowRight" ? 1 : -1);
+      }}
       data-screen-canvas={page && !bare ? "" : undefined}
     >
       <div

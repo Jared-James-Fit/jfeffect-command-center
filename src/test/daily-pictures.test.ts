@@ -348,6 +348,8 @@ describe("captions read like a powerlifting coach between sets, never a motivati
   it("never a poem of one-line sentences, and the hook stays short enough for the feed's preview", () => {
     expect(captionProblems(`You lift.\nYou rest.\nYou grow.\n\n${good}`, { format: "coach_note" })).toContain("line breaks inside a paragraph (write sentences, not a poem of one-line lines)");
     expect(hookOf("First one. Then the rest.")).toBe("First one.");
+    expect(captionProblems(`Keep reading to find out why. ${good}`, { format: "coach_note" }).join()).toContain("empty teaser");
+    expect(captionProblems(`Why did your last rep turn into a shrug? ${good}`, { format: "coach_note" }).join()).not.toContain("empty teaser");
     const long = "When you finally get under a heavy bar after a long week of work and realize the warm-ups felt slow, it changes how you run the session.";
     expect(captionProblems(`${long} ${good}`, { format: "coach_note" })[0]).toContain("the first sentence runs long");
   });
@@ -493,6 +495,7 @@ describe("the editor reads every caption before a picture is made", () => {
     expect(editorVerdict({ drafts: [draft({ substance: 3 })], best: 0, polished: "", why: "" }).issues).toContain("substance 3/5");
     expect(editorVerdict({ drafts: [draft({ accuracy: 3 })], best: 0, polished: "", why: "" }).pass).toBe(false);
     for (const f of ["scripted", "hype", "generic", "invented", "preachy", "polished"]) expect(editorVerdict({ drafts: [draft({}, { [f]: true })], best: 0, polished: "", why: "" }).issues, f).toContain(f);
+    expect(editorVerdict({ drafts: [draft({ match: 3 })], best: 0, polished: "", why: "" }).pass).toBe(false);
     expect(EDITOR_BARS.fresh).toBe(3);
     expect(EDITOR_BARS.accuracy).toBe(4);
   });
