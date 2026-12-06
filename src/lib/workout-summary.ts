@@ -1,5 +1,6 @@
 // Auto-derive a workout summary from logged set results and the prescription.
 
+import { formatDuration } from "@/lib/duration";
 import { displayExerciseName } from "@/lib/exercise-display-name";
 import { planCheck, type PlanCheck } from "@/lib/workouts/plan-vs-actual";
 import { isPlanCardioRow } from "@/lib/workouts/workout-cardio";
@@ -69,6 +70,9 @@ export type WorkoutSummary = {
   exercisesTotal: number;
   exercisesCompleted: number;
   missedExercises: string[];
+  /** One actual working set from the first named exercise, available offline too. */
+  featuredSet?: { name: string; performance: string };
+  timedSeconds?: number;
   avgRpe: number | null;
   score: number;                // 0-100
   /** The workout against its prescription (sets, reps, effort): plan-vs-actual.ts. */
@@ -100,6 +104,8 @@ export function computeWorkoutSummary(
   let exercisesTotal = 0;
   let totalReps = 0;
   let totalLifted = 0;
+  let timedSeconds = 0;
+  let featuredSet: WorkoutSummary["featuredSet"];
   let rpeSum = 0;
   let rpeCount = 0;
   let exercisesCompleted = 0;
@@ -131,8 +137,18 @@ export function computeWorkoutSummary(
         completedSets += 1;
         const reps = Number(r.actual_reps ?? 0);
         totalReps += reps;
+        const seconds = Number(r.completed_duration_seconds ?? 0);
+        if (seconds > 0) timedSeconds += seconds;
+        const loaded = countsTowardTonnage(r);
+        if (!featuredSet && !isPlanCardioRow(row)) {
+          const name = displayExerciseName(row, "");
+          const performance = loaded
+            ? `${r.actual_load} ${r.actual_load_unit ?? displayUnit} × ${reps}`
+            : reps > 0 ? `${reps} ${reps === 1 ? "rep" : "reps"}` : formatDuration(seconds);
+          if (name && performance) featuredSet = { name, performance };
+        }
         const load = Number(r.actual_load ?? 0);
-        if (countsTowardTonnage(r)) {
+        if (loaded) {
           totalLifted += toUnit(load, r.actual_load_unit, displayUnit) * reps;
         }
         if (r.actual_rpe != null) {
@@ -159,6 +175,8 @@ export function computeWorkoutSummary(
     creditedSets,
     completionPct,
     totalReps,
+    timedSeconds,
+    featuredSet,
     totalLifted: totalLiftedRounded,
     totalLiftedFmt: `${totalLiftedRounded.toLocaleString()} ${displayUnit}`,
     exercisesTotal,

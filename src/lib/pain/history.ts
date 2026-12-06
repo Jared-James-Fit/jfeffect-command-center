@@ -1,3 +1,4 @@
+import { latestPainPlaces } from "@/lib/pain/review-progress";
 import { latestPainProgress, type PainProgress } from "@/lib/pain/progress";
 /**
  * Pain over time: every report an athlete made, read as one history (pure,
@@ -606,7 +607,10 @@ export function followUpFor(
   opts: { today: string; feedbackId?: string | null; site?: string | null; symptom?: string | null },
 ): FollowUp | null {
   if (region === "other") return null;
-  entries = entries.filter((entry) => entry.progress?.status !== "resolved");
+  entries = latestPainPlaces(
+    entries.filter((entry) => !opts.feedbackId || entry.feedbackId !== opts.feedbackId),
+    opts.today,
+  ).filter((entry) => entry.progress?.status !== "resolved");
   // a general symptom asks about the last time that symptom came up, wherever it was
   if (region === "general" || opts.symptom) {
     const from = addDays(opts.today, -RECENT_DAYS);

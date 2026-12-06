@@ -1812,6 +1812,7 @@ function SelectedDayCard({
           onOpenChange={setReviewOpen}
           ctx={{ kind: "client", dayId: item.day.id, scheduledWorkoutId: item.scheduledWorkoutId ?? null }}
           hasCoach
+          actAsClientId={mode === "coach" || isImpersonating ? clientId : null}
           initial={reviewInitial}
           onSaved={() => {
             qc.invalidateQueries({ queryKey: ["pl-workout-feedback", item.day.id, clientId] });

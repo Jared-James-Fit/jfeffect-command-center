@@ -12,6 +12,7 @@ import {
   readFinishStoryPreferences,
   saveFinishStoryPreferences,
 } from "@/lib/workouts/finish-story";
+import { workoutCardioDate } from "@/lib/workouts/workout-cardio";
 import { resumeSlideClock } from "@/lib/workouts/finish-story-clock";
 import { requiredRowsFromExerciseRows, summarizeCompleteness } from "@/lib/workout-completeness";
 
@@ -44,24 +45,21 @@ afterEach(() => {
 });
 
 describe("workout story selection", () => {
-  it("keeps a routine/offline session short and uses only available facts", () => {
+  it("reveals the local work and a benchmark offline without showing stale server awards", () => {
     const summary = computeWorkoutSummary(rows, [
       done("squat", 1),
       done("squat", 2),
       done("row", 1),
     ]);
-    const input = { summary, title: "Light lower day", athlete: "Ari Smith", offline: true };
+    const input = { summary, title: "Light lower day", athlete: "Ari Smith", offline: true, volumeRecord: "9,000 kg" };
     const slides = finishSlides(input);
-    expect(slides.map((slide) => slide.id)).toEqual(["opening", "finish"]);
+    expect(slides.map((slide) => slide.id)).toEqual(["opening", "volume", "finish"]);
     expect(slides).toEqual(finishSlides(input));
-    expect(slides[0]).toMatchObject({
-      label: "Ari’s workout recap",
-      detail: "3 sets logged",
-      duration: 2600,
-    });
-    expect(slides[1]).toMatchObject({
-      value: "3 / 3",
-      detail: "Your workout will sync when you’re back online.",
+    expect(slides[0]).toMatchObject({ label: "Ari’s workout recap", title: "What did 3 sets add up to?", payoff: "volume" });
+    expect(slides[1]).toMatchObject({ value: summary.totalLiftedFmt, detail: "3 working sets · 15 reps · 2 exercises" });
+    expect(slides[2]).toMatchObject({
+      title: "Squat", value: "80 kg × 5",
+      detail: "3 / 3 prescribed sets logged. Your workout will sync when you’re back online.",
     });
   });
 
@@ -116,11 +114,55 @@ describe("workout story selection", () => {
       title: "Secondary Squat + Primary Competition Bench",
       record: {
         title: "Competition Bench", value: "315", unit: "lb", detail: "142.9 kg × 3 · Previous best 305 lb",
-        scope: "block_pr", kind: "reps", exceptional: false,
+        scope: "block_pr", kind: "reps", reps: 3, gain: "10 lb", exceptional: false,
       },
     });
-    expect(slides[0]).toMatchObject({ title: "Block PR on Competition Bench", payoff: "record" });
+    expect(slides[0]).toMatchObject({ title: "10 lb heavier. Same 3 reps.", detail: "Competition Bench · 3-rep block PR", payoff: "record" });
     expect(slides[1]).toMatchObject({ id: "record", label: "Block PR", value: "315", unit: "lb" });
+  });
+
+  it("distinguishes a load from a gain, assisted progress, and scoped singles", () => {
+    const summary = computeWorkoutSummary([], []);
+    const base = { title: "Bench", value: "100", unit: "kg", detail: "", kind: "reps", scope: "program_pr", exceptional: false } as const;
+    const opening = (changes: Partial<NonNullable<Parameters<typeof finishSlides>[0]["record"]>>) =>
+      finishSlides({ summary, record: { ...base, ...changes } })[0];
+    expect(opening({ reps: 1, gain: "2.5 kg" })).toMatchObject({
+      title: "Your single went up 2.5 kg.", detail: "Bench · 1-rep program PR",
+    });
+    expect(opening({ reps: 3, scope: "atpr" })).toMatchObject({ title: "You hit 100 kg for 3.", detail: "Bench · 3-rep all-time PR" });
+    expect(opening({ value: "+5", gain: "5 kg", reps: 3 }).title).toBe("5 kg heavier. Same 3 reps.");
+    expect(opening({ kind: "assisted", gain: "5 kg", reps: 6 }).title).toBe("5 kg less assistance.");
+    expect(opening({ kind: "weight", gain: "5 kg", reps: 3 }).title).toBe("5 kg past your previous best.");
+  });
+
+  it("shows one volume milestone and names its scope", () => {
+    const summary = computeWorkoutSummary(rows, [done("squat", 1)]);
+    const slides = finishSlides({ summary, volumeRecord: "1,200 kg", record: {
+      title: "Workout volume", value: "1,200", unit: "kg", detail: "", scope: "atpr", kind: "volume", exceptional: true,
+    } });
+    expect(slides[0]).toMatchObject({ title: "You moved 1,200 kg in one session.", detail: "Workout volume · All-time PR" });
+    expect(slides.map((s) => s.id)).toEqual(["opening", "record", "finish"]);
+  });
+
+  it("reveals time or reps for unweighted workouts and uses only measured cardio stats", () => {
+    const rows = [{ id: "hold", sets: 2, exercise_name_override: "Plank" }];
+    const hold = { ...done("hold", 1), actual_load: null, actual_reps: null, completed_duration_seconds: 45 };
+    const timed = computeWorkoutSummary(rows, [hold, { ...hold, set_index: 2 }]);
+    expect(finishSlides({ summary: timed })[1]).toMatchObject({ value: "1 min 30 sec" });
+    expect(finishSlides({ summary: timed }).at(-1)).toMatchObject({ title: "Plank", value: "45 sec" });
+    const bodyweight = computeWorkoutSummary(rows, [{ ...done("hold", 1), is_bodyweight: true }]);
+    expect(finishSlides({ summary: bodyweight })[1]).toMatchObject({ title: "Your rep count", value: "5 reps" });
+    const cardio = finishSlides({ summary: computeWorkoutSummary([], []),
+      cardio: { status: "logged", minutes: 25, distance: 3.2, distanceUnit: "km", avgHeartRate: 124 } });
+    expect(cardio[0]).toMatchObject({ title: "You covered 3.2 km.", payoff: "cardio" });
+    expect(cardio[1]).toMatchObject({ value: "25 min", detail: "124 bpm average" });
+  });
+
+  it("reads cardio from the replayed workout’s own local date", () => {
+    const completion = new Date(2025, 10, 17, 23, 45).toISOString();
+    expect(workoutCardioDate(null, completion)).toBe("2025-11-17");
+    expect(workoutCardioDate(new Date(2025, 10, 16), completion)).toBe("2025-11-16");
+    expect(workoutCardioDate(null, "unknown")).toBeNull();
   });
 
   it("keeps the opening payoff when a standings read arrives during the intro", () => {
@@ -128,7 +170,7 @@ describe("workout story selection", () => {
     const first = finishSlides({ summary, discovery: { title: "Same work, less effort", value: "−2 RPE", detail: "Matched squat sets" } });
     const newer = finishSlides({ summary, opportunity: { key: "water", title: "Log water", action: "Log", points: 5 } });
     expect(keepOpening(newer, first[0], first[1]).map((chapter) => chapter.id))
-      .toEqual(["opening", "trend", "opportunity", "finish"]);
+      .toEqual(["opening", "trend", "volume", "opportunity", "finish"]);
   });
 
   it("credits each required exercise once per set and keeps optional work visible", () => {
@@ -264,7 +306,7 @@ describe("competitive recap evidence", () => {
         },
       },
     });
-    expect(slides[0].title).toBe("Your work outside the gym counted");
+    expect(slides[0].title).toBe("5 more points outside the gym.");
     expect(slides[1]).toMatchObject({ id: "habits", label: "Other points today", value: "+5" });
     expect(slides.find((slide) => slide.id === "league")?.value).toBe("+10");
   });
