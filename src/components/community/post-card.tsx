@@ -1,3 +1,4 @@
+import { ActiveDiagramSlide } from "@/components/community/lesson-diagram-motion";
 import { crewWorkoutSoundtrack, useCarouselMusic, type CrewSoundtrack, type ReportSlideAudio } from "@/components/community/use-workout-video-music";
 import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
 import { LiveDot } from "@/components/live-indicator";
@@ -132,10 +133,10 @@ export function isPhotoPost(post: Pick<CommunityPost, "kind" | "media_type" | "s
  * send); a photo on it (Saturday's made scene, or one the coach added) is the
  * picture instead, with a numbers card after it and a lesson's card before it.
  */
-export function AutoPostHero({ post, thumbUrl, unit, full = false, page = false }: { post: CommunityPost; thumbUrl: string | null; unit: "kg" | "lb"; full?: boolean; page?: boolean }) {
+export function AutoPostHero({ post, thumbUrl, unit, full = false, page = false, still = false }: { post: CommunityPost; thumbUrl: string | null; unit: "kg" | "lb"; full?: boolean; page?: boolean; still?: boolean }) {
   const plan = instagramPlan(post);
   const card = isAutoPost(post) ? plan.card : null;
-  if (card === "deck" || ((card === "wins" || card === "recap") && (plan.cards ?? 1) > 1)) return <DeckHero post={post} card={card} thumbUrl={thumbUrl} unit={unit} full={full} page={page} count={plan.cards ?? 1} />;
+  if (card === "deck" || ((card === "wins" || card === "recap") && (plan.cards ?? 1) > 1)) return <DeckHero post={post} card={card} thumbUrl={thumbUrl} unit={unit} full={full} page={page} count={plan.cards ?? 1} still={still} />;
   // `page`: a post's own screen in the feed, where the card it opens on holds the post's words until it's ready (all at once)
   if (post.media_type && card && !plan.cardLast) return <PostMedia post={post} thumbUrl={thumbUrl} full={full} ratio={0.8} lead={<PostArtImage post={post} card={card} unit={unit} fill eager={full} page={page} hold={page} />} />;
   if (post.media_type) return <PostMedia post={post} thumbUrl={thumbUrl} full={full} ratio={0.8} trail={card ? <PostArtImage post={post} card={card} unit={unit} fill page={page} /> : undefined} />;
@@ -152,7 +153,7 @@ export function AutoPostHero({ post, thumbUrl, unit, full = false, page = false 
  * (a slide off to the side is clipped by the carousel, which an observer on
  * the slide itself would never call near).
  */
-function DeckHero({ post, card = "deck", thumbUrl, unit, full, page, count }: { post: CommunityPost; card?: IgCard; thumbUrl: string | null; unit: "kg" | "lb"; full: boolean; page: boolean; count: number }) {
+function DeckHero({ post, card = "deck", thumbUrl, unit, full, page, count, still }: { post: CommunityPost; card?: IgCard; thumbUrl: string | null; unit: "kg" | "lb"; full: boolean; page: boolean; count: number; still: boolean }) {
   const box = useRef<HTMLDivElement | null>(null);
   const [near, setNear] = useState(full);
   useEffect(() => {
@@ -170,7 +171,7 @@ function DeckHero({ post, card = "deck", thumbUrl, unit, full, page, count }: { 
   }, [near, count]);
   if (count < 2 && !post.media_type) return <PostArtImage post={post} card={card} unit={unit} eager={full} page={page} hold={page} />;
   const slides = Array.from({ length: count }, (_, i) => (
-    <PostArtImage key={i} post={post} card={card} slide={i} unit={unit} fill eager={i === 0 ? full : near} page={page} hold={page && i === 0} />
+    <PostArtImage key={i} post={post} card={card} slide={i} unit={unit} motion={!still} fill eager={i === 0 ? full : near} page={page} hold={page && i === 0} />
   ));
   return (
     <div ref={box} data-deck={count}>
@@ -752,7 +753,7 @@ function PostCardInner({ post, thumbUrl, unit, viewerIsStaff, onOpen, onOpenComm
               // an automated post's 4:5 card: the full width, black above and below, centred between the bars
               // (its sheet open: a rounded card above it, Instagram's)
               <FitBox ratio={0.8} page shrunk={sheetOpen}>
-                <AutoPostHero post={post} thumbUrl={thumbUrl} unit={unit} page />
+                <AutoPostHero post={post} thumbUrl={thumbUrl} unit={unit} page still={sheetOpen || holding || under} />
               </FitBox>
             ) : (
               // its own photos and clips: the screen is the canvas (TikTok's), PostMedia page;
@@ -1957,7 +1958,7 @@ function PostCarousel({
       >
         {leads.map((node, i) => (
           <div key={`lead-${i}`} className="relative h-full w-full shrink-0 snap-center snap-always" aria-roledescription="slide" aria-label={`${i + 1} of ${count}`} data-carousel-lead={i}>
-            {node}
+            <ActiveDiagramSlide.Provider value={!feedHeld && index === i}>{node}</ActiveDiagramSlide.Provider>
           </div>
         ))}
         {slides.map((sl, j) => {

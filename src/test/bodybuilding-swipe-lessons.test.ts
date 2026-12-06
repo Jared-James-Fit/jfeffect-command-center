@@ -40,6 +40,23 @@ describe("curated bodybuilding lessons", () => {
     expect(result.attempts[0].problems.join(" ")).toContain("needs a swipe carousel");
   });
 
+  it("matches the first teaching swipe to the exercise and rejects an unrelated drawing", () => {
+    const options = { recentCovers: [], notes: [] };
+    const data = { track: "hypertrophy", title: "What happens halfway through your curl?" };
+    const source = deckSource("lesson", "A standing dumbbell curl has a longer horizontal gap against gravity when the forearm is level.", data);
+    expect(source.mechanism).toBe("curl_moment_arm");
+    expect(writerPrompt(source, options)).toContain('"mechanism":"curl_moment_arm"');
+    expect(deckSource("lesson", "In a cable curl the pulley sets the direction of pull.", data).mechanism).toBeUndefined();
+    const drop = deckSource("lesson", "Use a machine and reduce the load before continuing.", { track: "methods", title: "Making a drop set count" });
+    expect(drop.mechanism).toBe("drop_set");
+    const { item, body } = items[0];
+    const deck = parseDeck({ ...item.deck, slides: [item.deck.slides[0], { type: "diagram", title: "Check the gap", mechanism: "curl_moment_arm" }, ...item.deck.slides.slice(2)] })!;
+    const checks = (mechanism?: typeof source.mechanism) => deckProblems(deck, { source: body, diagram: true, mechanism }).join(" ");
+    expect(checks("curl_moment_arm")).not.toContain("does not match");
+    expect(checks("drop_set")).toContain("first swipe");
+    expect(checks()).toContain("does not match");
+  });
+
   it("has a distinct library key and checked source for each of the six lessons", () => {
     expect(items).toHaveLength(6);
     expect(new Set(items.map(({ item }) => item.key)).size).toBe(items.length);

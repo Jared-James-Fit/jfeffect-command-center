@@ -37,8 +37,14 @@ export type DeckStat = { type: "stat"; value: string; label: string; bars?: { la
 export type DeckCompare = { type: "compare"; myth?: boolean; left: { label: string; text: string }; right: { label: string; text: string } };
 export type DeckList = { type: "list"; title: string; items: string[]; style?: "check" | "number" | "cross" | null };
 export type DeckQuote = { type: "quote"; text: string; by: string };
-/** The lesson's own diagram (its visual), with a line over it. */
-export type DeckDiagram = { type: "diagram"; title: string; note?: string | null };
+/** A diagram may draw the lesson's attached art or one of the interactive mechanisms. */
+export const BODYBUILDING_MECHANISMS = ["curl_moment_arm", "drop_set"] as const;
+export type BodybuildingMechanism = (typeof BODYBUILDING_MECHANISMS)[number];
+export const mechanismDescription: Record<BodybuildingMechanism, string> = {
+  curl_moment_arm: "Side view of a curl. Gravity pulls straight down through the dumbbell. The horizontal distance from that line to the elbow is longer with the forearm level and shorter near the top.",
+  drop_set: "Two cable weight stacks. The selector moves higher so fewer plates lift for the next reps of the same exercise.",
+};
+export type DeckDiagram = { type: "diagram"; title: string; note?: string | null; mechanism?: BodybuildingMechanism };
 export type DeckTakeaway = { type: "takeaway"; title: string; body?: string | null };
 
 export type DeckSlide = DeckCover | DeckPoint | DeckStat | DeckCompare | DeckList | DeckQuote | DeckDiagram | DeckTakeaway;
@@ -122,8 +128,10 @@ function readSlide(raw: unknown): DeckSlide | null {
     }
     case "quote":
       return str(r.text) && str(r.by) ? { type, text: str(r.text), by: str(r.by) } : null;
-    case "diagram":
-      return str(r.title) ? { type, title: str(r.title), note: opt(r.note) } : null;
+    case "diagram": {
+      const mechanism = BODYBUILDING_MECHANISMS.find((kind) => kind === r.mechanism);
+      return str(r.title) ? { type, title: str(r.title), note: opt(r.note), ...(mechanism && { mechanism }) } : null;
+    }
     case "takeaway":
       return str(r.title) ? { type, title: str(r.title), body: opt(r.body) } : null;
     default:
@@ -292,7 +300,7 @@ export function deckSlideAlt(deck: Pick<PostDeck, "slides">, index: number): str
     case "quote":
       return `“${s.text}” ${s.by}`;
     case "diagram":
-      return [s.title, s.note].filter(Boolean).join(". ");
+      return [s.title, s.mechanism && mechanismDescription[s.mechanism], s.note].filter(Boolean).join(". ");
     case "takeaway":
       return [stripEmphasis(s.title), s.body].filter(Boolean).join(". ");
   }

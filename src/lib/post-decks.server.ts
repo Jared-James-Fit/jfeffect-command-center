@@ -25,7 +25,7 @@ import { readRouteOverride } from "@/lib/ai/route-call.server";
 import { resolveRoute } from "@/lib/ai/routing";
 import { LESSON_TRACK, extraLesson, isLessonVisual, type LessonExtra } from "@/lib/lessons";
 import { TIP_KIND_LABEL } from "@/lib/community";
-import { DECK_LIMITS, DECK_VERSION, deckHeadline, isDeckTheme, parseDeck, pickDeckTheme, themesFor, type DeckTheme, type PostDeck } from "@/lib/post-decks";
+import { DECK_LIMITS, DECK_VERSION, deckHeadline, isDeckTheme, parseDeck, pickDeckTheme, themesFor, mechanismDescription, type BodybuildingMechanism, type DeckTheme, type PostDeck } from "@/lib/post-decks";
 import { deckProblems } from "@/lib/post-deck-checks";
 
 type Admin = any;
@@ -134,6 +134,7 @@ export type DeckSource = {
   refs: string[];
   /** The lesson has a drawing a diagram slide can show: what it shows. */
   diagram: string | null;
+  mechanism?: BodybuildingMechanism;
   /** The truth / reset card's own words (a belief and the truth, the week's few things). */
   card: string | null;
 };
@@ -158,6 +159,18 @@ const VISUAL_WORDS: Record<string, string> = {
   set_structure: "how a set is built (rest-pause, clusters)",
 };
 
+/** Use a movement drawing only for the setup it actually depicts. Keep unrelated charts available. */
+function teachingMechanism(lesson: LessonExtra | null, body: string): BodybuildingMechanism | undefined {
+  if (!lesson || (lesson.track !== "methods" && lesson.track !== "hypertrophy")) return;
+  const topic = [lesson.title, ...(lesson.tags ?? [])].join(" ");
+  if (/\bcurl/i.test(topic) && /standing dumbbell curl/i.test(body) &&
+      /gravity/i.test(body) && /moment arm|horizontal (gap|distance)|lever/i.test(body))
+    return "curl_moment_arm";
+  if (/drop[ -]sets?/i.test(topic) && /machine|weight stack|selector pin/i.test(body) &&
+      /(?:strip|reduce|drop|lower)[^.!?]{0,45}(?:load|weight|%)/i.test(body))
+    return "drop_set";
+}
+
 /** A library item (or the item a post came from) as what the writer works from. */
 export function deckSource(series: string, body: string, data: unknown): DeckSource {
   const d = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
@@ -169,8 +182,9 @@ export function deckSource(series: string, body: string, data: unknown): DeckSou
       : "Lesson";
     const card =
       v?.kind === "truth" && v.belief && v.truth ? `The belief: ${v.belief}\nThe truth: ${v.truth}` : v?.kind === "reset" && v.items?.length ? `This week: ${v.items.join("; ")}` : null;
-    const diagram = v && isLessonVisual(v) && v.kind !== "truth" && v.kind !== "reset" ? `${VISUAL_WORDS[v.kind] ?? v.kind}${v.fault ? ` (shows: ${v.fault.replace(/_/g, " ")})` : ""}${v.lift ? `, ${v.lift}` : ""}` : null;
-    return { series, about, body, refs: (lesson?.refs ?? []).map((r) => r.label), diagram, card,
+    const mechanism = teachingMechanism(lesson, body);
+    const diagram = mechanism ? mechanismDescription[mechanism] : v && isLessonVisual(v) && v.kind !== "truth" && v.kind !== "reset" ? `${VISUAL_WORDS[v.kind] ?? v.kind}${v.fault ? ` (shows: ${v.fault.replace(/_/g, " ")})` : ""}${v.lift ? `, ${v.lift}` : ""}` : null;
+    return { series, about, body, refs: (lesson?.refs ?? []).map((r) => r.label), diagram, mechanism, card,
       bodybuilding: lesson?.track === "hypertrophy" || lesson?.track === "methods" };
   }
   const kind = typeof d.kind === "string" ? TIP_KIND_LABEL[d.kind] ?? d.kind : null;
@@ -190,10 +204,11 @@ export function sourceText(s: DeckSource): string {
 export function writerPrompt(s: DeckSource, o: { recentCovers: string[]; recentCaptions?: string[]; readingBrief?: string | null; notes: string[]; previous?: string | null }): string {
   return [
     `WHAT IT IS: ${s.about}`,
-    s.bodybuilding ? "BODYBUILDING SWIPE LESSON: Make a carousel. Open with one specific gym decision or surprising result. Pay off the cover on the next slide. Use the middle to show the detail that changes the decision, with a worked comparison or example grounded in the source. End with one thing the lifter can try and what to watch or log next session. Each swipe must add information. Keep the source's qualifications and give the caption its own coaching angle." : null,
+    s.bodybuilding ? "BODYBUILDING SWIPE LESSON: Make a carousel. Open with one specific gym decision or surprising result. Pay off the cover on the next slide. Use the middle to show the detail that changes the decision, with a worked comparison or example grounded in the source. End with one thing the lifter can try and what to watch or log next session. Show the target muscle, exercise, or physique decision early. For a numerical comparison in the source, use two labelled bars with the same units when they make the comparison easier. Each swipe must add information. Keep the source's qualifications and give the caption its own coaching angle." : null,
     `THE SOURCE (Jared's own post: every fact comes from here):\n"""\n${s.body}\n"""`,
     s.card ? `ITS CARD SAID:\n${s.card}` : null,
     s.refs.length ? `ITS SOURCES (for checking only; never name authors):\n${s.refs.map((r) => `- ${r}`).join("\n")}` : null,
+    s.mechanism ? `TEACHING DIAGRAM: On the first teaching swipe, use {"type":"diagram","mechanism":"${s.mechanism}","title":"...","note":"..."}. The illustration shows: ${s.diagram} Write one short cue telling the viewer what to look at. The following slide must add a new insight.` :
     s.diagram ? `IT HAS A DIAGRAM: ${s.diagram}. Give it one "diagram" slide where it helps the point most.` : "IT HAS NO DIAGRAM: no diagram slide.",
     o.readingBrief ? `RECENT CREW READING BEHAVIOUR (editorial context only):\n${o.readingBrief}` : null,
     o.recentCovers.length ? `RECENT COVERS IN THE FEED (don't open the same way or make the same point):\n${o.recentCovers.map((c) => `- ${c}`).join("\n")}` : null,
@@ -319,7 +334,7 @@ export async function writeDeck(src: DeckSource, o: { ask: Ask; theme: DeckTheme
       continue;
     }
     deck.theme = o.theme;
-    const problems = deckProblems(deck, { source, diagram: !!src.diagram, recentCovers: o.recentCovers, recentCaptions: o.recentCaptions });
+    const problems = deckProblems(deck, { source, diagram: !!src.diagram, mechanism: src.mechanism, recentCovers: o.recentCovers, recentCaptions: o.recentCaptions });
     if (src.bodybuilding && deck.slides.length < DECK_LIMITS.minSlides) {
       problems.push("a bodybuilding lesson needs a swipe carousel: open with a decision, teach it, then give a next-session takeaway");
     }
