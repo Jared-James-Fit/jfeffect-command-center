@@ -131,6 +131,31 @@ export const getCompetitionWorkspaceFn = createServerFn({ method: "POST" })
     return loadWorkspace(db, data.clientId, data.competitionId ?? null);
   });
 
+/** Completed meet outcomes attached to their existing prep, with the same account access rules. */
+export const getPrepCompetitionResultsFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) => z.object({ clientId: uuid }).parse(d))
+  .handler(async ({ data, context }): Promise<Array<{ id: string; prepId: string; name: string; date: string; squat: number | null; bench: number | null; deadlift: number | null; total: number | null; place: string | null }>> => {
+    const { clientId, self } = await athleteClient(context, data.clientId);
+    const sb = await admin();
+    const { data: rows, error } = await sb.from("competitions")
+      .select("id,prep_id,name,meet_date,results")
+      .eq("client_id", clientId).eq("status", "completed").not("prep_id", "is", null)
+      .eq("internal_test", false).order("meet_date", { ascending: false });
+    if (error) throw new Error(error.message);
+    let visible: Set<string> | null = null;
+    if (self) {
+      const { data: preps, error: prepError } = await sb.from("pl_preps").select("id").eq("client_id", clientId).eq("client_visible", true);
+      if (prepError) throw new Error(prepError.message);
+      visible = new Set((preps ?? []).map((p: any) => p.id as string));
+    }
+    return (rows ?? []).filter((r: any) => r.results && (!visible || visible.has(r.prep_id))).map((r: any) => ({
+      id: r.id, prepId: r.prep_id, name: r.name, date: r.meet_date,
+      squat: r.results.squat ?? null, bench: r.results.bench ?? null, deadlift: r.results.deadlift ?? null,
+      total: r.results.total ?? null, place: r.results.place ?? null,
+    }));
+  });
+
 /** Lightweight shared event calendar for plan builders. No assessments or AI calls. */
 export const getPlanEventsFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
