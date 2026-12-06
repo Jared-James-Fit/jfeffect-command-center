@@ -103,6 +103,7 @@ export const TRAINING_SCHEDULE_ANCHOR = "schedule";
 export const TRAINING_ANALYTICS_ANCHOR = "analytics";
 /** Element id of Athlete setup (training days, maxes): "Place them" goes there when no days are set. */
 export const ATHLETE_SETUP_ANCHOR = "athlete-setup";
+const TRAINING_AVAILABILITY_ANCHOR = "training-availability";
 
 export function ClientTrainingTab({ clientId, client }: { clientId: string; client: ClientRow | null }) {
   const name = (client?.full_name as string | null) ?? null;
@@ -111,7 +112,7 @@ export function ClientTrainingTab({ clientId, client }: { clientId: string; clie
   // Missing program data's "Add maxes" / "Set days" open it on Athlete setup.
   useEffect(() => {
     const id = hash.replace(/^#/, "");
-    if (id !== TRAINING_SCHEDULE_ANCHOR && id !== ATHLETE_SETUP_ANCHOR && id !== TRAINING_ANALYTICS_ANCHOR) return;
+    if (id !== TRAINING_SCHEDULE_ANCHOR && id !== ATHLETE_SETUP_ANCHOR && id !== TRAINING_AVAILABILITY_ANCHOR && id !== TRAINING_ANALYTICS_ANCHOR) return;
     const t = window.setTimeout(() => {
       document.getElementById(id)?.scrollIntoView({ block: "start" });
     }, 400);
@@ -135,7 +136,7 @@ export function ClientTrainingTab({ clientId, client }: { clientId: string; clie
   return (
     <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(300px,0.65fr)] lg:items-start lg:gap-5" data-builder-page>
       <ProgramQualityStrip clientId={clientId} dock={dock} hasProgram={!!focusId} className="lg:col-span-2" />
-      <ProgramCard clientId={clientId} clientName={name} trainingDays={client?.committed_training_days ?? null} onFocus={setFocusId} />
+      <ProgramCard clientId={clientId} clientName={name} hasLogin={!!client?.user_id} trainingDays={client?.committed_training_days ?? null} onFocus={setFocusId} />
       <div className="min-w-0 space-y-4">
         <TrainingAvailability client={client} />
         <div className="scroll-mt-24" id={TRAINING_ANALYTICS_ANCHOR}>
@@ -250,7 +251,7 @@ function ProgramQualityStrip({ clientId, dock, hasProgram, className }: { client
 
 /* ───────────────────────────── Program ───────────────────────────── */
 
-function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId: string; clientName: string | null; trainingDays: string[] | null; onFocus?: (blockId: string | null) => void }) {
+function ProgramCard({ clientId, clientName, hasLogin, trainingDays, onFocus }: { clientId: string; clientName: string | null; hasLogin: boolean; trainingDays: string[] | null; onFocus?: (blockId: string | null) => void }) {
   const qc = useQueryClient();
   const placeWorkouts = useServerFn(rescheduleFromCommittedDays);
   const [placing, setPlacing] = useState(false);
@@ -317,7 +318,7 @@ function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId
   const placeOnTrainingDays = async () => {
     if (!(trainingDays ?? []).length) {
       toast.error(`Set ${first ?? "their"}${first ? "'s" : ""} training days first`, { description: "Their workouts go on the days you pick." });
-      goTo(ATHLETE_SETUP_ANCHOR);
+      goTo(TRAINING_AVAILABILITY_ANCHOR);
       return;
     }
     setPlacing(true);
@@ -452,7 +453,7 @@ function ProgramCard({ clientId, clientName, trainingDays, onFocus }: { clientId
               ) : (
                 <span className="text-amber-600 dark:text-amber-400">Nothing on the calendar ahead</span>
               )}
-              {next && pov.canPov && (
+              {next && hasLogin && pov.canPov && (
                 <Button size="sm" variant="ghost" className="ml-auto shrink-0 text-primary" disabled={pov.busy} onClick={() => void pov.enter(clientId, { mode: "view", fallbackName: clientName, to: scheduledWorkoutHref(next.dayId, next.instanceId, "view") })}>View</Button>
               )}
             </div>
@@ -881,7 +882,7 @@ function TrainingAvailability({ client }: { client: ClientRow | null }) {
     : null;
 
   return (
-    <Card id={ATHLETE_SETUP_ANCHOR} className="min-w-0 scroll-mt-24 space-y-3 border-border bg-card p-4" aria-label="Training availability">
+    <Card id={TRAINING_AVAILABILITY_ANCHOR} className="min-w-0 scroll-mt-24 space-y-3 border-border bg-card p-4" aria-label="Training availability">
       <div className="flex items-center justify-between gap-2">
         <div><h3 className="font-semibold">Training availability</h3><p className="text-xs text-muted-foreground">{daysValue ?? "Training days not set"}</p></div>
         <Button variant="outline" size="sm" disabled={!client} onClick={() => setOpen(true)}><Pencil className="mr-1 h-3.5 w-3.5" /> Edit</Button>
@@ -932,7 +933,7 @@ function AthleteSetupCard({ clientId, client }: { clientId: string; client: Clie
     : null;
 
   return (
-    <Card className="min-w-0 border-border bg-card p-2" aria-label="Athlete setup" data-athlete-setup>
+    <Card id={ATHLETE_SETUP_ANCHOR} className="min-w-0 scroll-mt-24 border-border bg-card p-2" aria-label="Athlete setup" data-athlete-setup>
       <div className="px-2 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">Athlete setup</div>
       <SetupRow icon={<Dumbbell className="h-4 w-4" />} title="Maxes" value={maxesValue} empty="None yet: % loads can't be worked out" onClick={() => setSheet("maxes")} />
       <SetupRow icon={<Flame className="h-4 w-4" />} title="Warm-up" value={warmup?.warmup_protocol_id ? "Their own protocol" : "Program default"} onClick={() => setSheet("warmup")} />
