@@ -116,14 +116,15 @@ describe("the athlete's roadmap card", () => {
     expect(html).toContain("Controlled fat loss");
     expect(html).toContain("Goal weight");
     expect(html).toContain("81 kg");
-    expect(html).toContain("Last weigh-in");
+    expect(html).toContain("Latest weigh-in");
     expect(html).toMatch(/On track|Behind plan|Insufficient data|Ahead of plan/);
     expect(html).toContain("Next review");
-    expect(html).toContain("Week 1 of");
+    expect(html).toContain("Plan week 1 of");
   });
   it("labels a phase target when the approved goal has no weight, and dates the actual last weigh-in", () => {
     const qc = new QueryClient();
     const data = view({ unit: "lb", series: [{ date: TODAY, kg: 75 }, { date: addDays(TODAY, -1), kg: 74 }, { date: addDays(TODAY, 1), kg: 83 }] });
+    data.goal = { ...data.goal, type: null, value: null, date: null };
     data.read!.plan.goal!.kg = null;
     data.read!.currentBlock!.weight!.targetKg = 73;
     qc.setQueryData(myRoadmapKey("athlete", null), data);
@@ -132,16 +133,37 @@ describe("the athlete's roadmap card", () => {
     expect(html).toContain("160.9 lb");
     expect(html).toContain("165.3 lb");
     expect(html).not.toContain("183 lb");
-    expect(html).not.toContain("Goal weight");
+    expect(html).toContain("Not set");
   });
-  it("a coached athlete whose coach hasn't approved one sees nothing", () => {
+  it("a coached athlete without a saved goal or approved roadmap sees no draft", () => {
     const qc = new QueryClient();
-    qc.setQueryData(myRoadmapKey("athlete", null), view({ state: "waiting_coach", read: null }));
+    qc.setQueryData(myRoadmapKey("athlete", null), view({ state: "waiting_coach", read: null, goal: { type: null, value: null, unit: "lb", date: null, meet: null } }));
     expect(wrap(qc, createElement(NutritionRoadmapCard))).toBe("");
   });
+  it("keeps a saved goal visible before roadmap approval without revealing a draft", () => {
+    const qc = new QueryClient();
+    qc.setQueryData(myRoadmapKey("athlete", null), view({ state: "waiting_coach", read: null }));
+    const html = wrap(qc, createElement(NutritionRoadmapCard));
+    expect(html).toContain("81 kg");
+    expect(html).not.toMatch(/Controlled fat loss|data-roadmap-pending|data-roadmap-approve/);
+  });
+
+  it("leads with the saved goal when the approved roadmap only defines a phase weight", () => {
+    const qc = new QueryClient();
+    const data = view({ unit: "lb", goal: { type: "lose", value: 145.5, unit: "lb", date: "2027-02-07", meet: null } });
+    data.read!.plan.goal!.kg = null;
+    data.read!.plan.goal!.date = null;
+    data.read!.currentBlock!.weight!.targetKg = 72.9;
+    qc.setQueryData(myRoadmapKey("athlete", null), data);
+    const html = wrap(qc, createElement(NutritionRoadmapCard));
+    expect(html).toContain("145.5 lb");
+    expect(html).toMatch(/Feb 7/);
+    expect(html).not.toMatch(/No target yet|Fat loss: no target/);
+  });
+
   it("a self-coached athlete with no goal is asked for one; a due check-in is one tap", () => {
     const qc = new QueryClient();
-    qc.setQueryData(myRoadmapKey("athlete", null), view({ state: "no_goal", read: null, selfCoached: true }));
+    qc.setQueryData(myRoadmapKey("athlete", null), view({ state: "no_goal", read: null, selfCoached: true, goal: { type: null, value: null, unit: "kg", date: null, meet: null } }));
     expect(wrap(qc, createElement(NutritionRoadmapCard))).toContain("Set a goal");
     const qc2 = new QueryClient();
     qc2.setQueryData(myRoadmapKey("athlete", null), view({ selfCoached: true, checkin: { due: true, dueOn: TODAY, asks: ["tracking"], reason: "Behind plan" } }));
@@ -235,5 +257,32 @@ describe("wiring", () => {
     expect(athleteSees({ decider: "coach", status: "superseded", decided_at: "2026-11-22T00:00:00Z" })).toBe(true);
     expect(athleteSees({ decider: "coach", status: "active", decided_at: "2026-11-22T00:00:00Z" })).toBe(true);
     expect(athleteSees({ decider: "athlete", status: "proposed", decided_at: null })).toBe(true);
+  });
+});
+
+describe("the roadmap chart", () => {
+  it("identifies the end of a phase range and exposes selectable dates outside the plot", async () => {
+    const { RoadmapChart } = await import("@/components/nutrition-roadmap/roadmap-chart");
+    const r = read().read;
+    r.plan = { ...r.plan, goal: r.plan.goal && { ...r.plan.goal, kg: null } };
+    const end = r.currentBlock!.end;
+    const html = renderToStaticMarkup(createElement(RoadmapChart, { read: r, series: input().weighIns, unit: "lb" }));
+    const readableEnd = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(end + "T12:00:00Z"));
+    expect(html).toContain("Phase range through " + readableEnd);
+    expect(html).toContain('aria-label="View chart values by date"');
+    expect(html).toContain(`value="${end}"`);
+    expect(html).toContain('aria-live="polite"');
+  });
+
+  it("shows one dated weigh-in as values and omits invented chart dates", async () => {
+    const { RoadmapChart } = await import("@/components/nutrition-roadmap/roadmap-chart");
+    const r = read().read;
+    r.plan = { ...r.plan, path: [] };
+    const html = renderToStaticMarkup(createElement(RoadmapChart, { read: r, series: [{ date: TODAY, kg: 72.5 }], unit: "kg" }));
+    expect(html).toContain("72.5 kg");
+    expect(html).toContain("Weigh-in");
+    expect(html).not.toContain("<select");
+    const empty = renderToStaticMarkup(createElement(RoadmapChart, { read: r, series: [], unit: "kg" }));
+    expect(empty).toContain("after the first weigh-in");
   });
 });

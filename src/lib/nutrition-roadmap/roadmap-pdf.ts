@@ -26,7 +26,7 @@ import {
   type Block,
   type ProgressStatus,
 } from "@/lib/nutrition-roadmap/types";
-import { latestRoadmapWeighIn, roadmapWeightTarget, toYou, type RoadmapView } from "@/lib/nutrition-roadmap/view";
+import { formatRoadmapGoalWeight, latestRoadmapWeighIn, roadmapGoalWeights, toYou, type RoadmapView } from "@/lib/nutrition-roadmap/view";
 
 const STATUS_PDF_TONE: Record<ProgressStatus, Tone> = {
   on_track: "good",
@@ -72,16 +72,15 @@ export function buildRoadmapPdf(
   const g = plan?.goal ?? null;
   const today = toLocalISO(opts.generatedAt ?? new Date());
   const latest = latestRoadmapWeighIn(view.series, today);
-  const target = read ? roadmapWeightTarget(read) : null;
+  const { final, phase, assessed } = roadmapGoalWeights(read ?? { plan: { goal: null }, currentBlock: null }, view.goal, unit);
+  const finalText = final ? formatRoadmapGoalWeight(final, unit) : null;
   const person = opts.personName ?? view.firstName ?? null;
 
   const pdf = new PdfDoc({
     kind: "Nutrition roadmap",
-    title: g
-      ? `${GOAL_KIND_LABEL[g.kind]}${g.kg != null ? ` · ${W(g.kg)}` : ""}`
-      : "Nutrition roadmap",
-    subtitle: g?.date
-      ? `${g.eventName ? `${pdfText(g.eventName)} · ` : ""}${pdfDate(g.date)}`
+    title: final ? `${final.label} · ${finalText}` : g ? GOAL_KIND_LABEL[g.kind] : "Nutrition roadmap",
+    subtitle: final?.date
+      ? `Goal date · ${pdfDate(final.date)}`
       : plan
         ? `Made ${pdfDate(plan.madeOn)}`
         : null,
@@ -90,9 +89,9 @@ export function buildRoadmapPdf(
     generatedAt: opts.generatedAt,
     facts: read
       ? [
-          ["Status", STATUS_LABEL[read.progress.status]],
+          ["Current phase status", STATUS_LABEL[read.progress.status]],
           ["Latest weigh-in", latest ? `${W(latest.kg)} · ${pdfDate(latest.date)}` : null],
-          [target?.label ?? "Goal weight", target ? `${W(target.kg)}${target.date ? ` by ${pdfDate(target.date)}` : ""}` : null],
+          ["Phase target", phase ? `${W(phase.kg)}${phase.date ? ` by ${pdfDate(phase.date)}` : ""}` : null],
           [view.selfCoached ? "Next check-in" : "Next review", pdfDate(view.checkin.dueOn ?? read.checkin.on)],
         ]
       : [],
@@ -100,7 +99,8 @@ export function buildRoadmapPdf(
 
   if (!read || !plan) {
     pdf.paragraph(
-      view.state === "waiting_coach"
+      final ? "The saved goal is on file. Phase progress will appear when the roadmap is ready."
+        : view.state === "waiting_coach"
         ? athlete
           ? "Your coach is putting your roadmap together. It shows here once they've approved it."
           : "The roadmap is waiting for your approval."
@@ -111,7 +111,9 @@ export function buildRoadmapPdf(
   }
 
   // ── where they are ──
-  pdf.heading("Where things stand", {
+  if (final && !assessed) pdf.paragraph("The saved goal differs from the current roadmap. Progress below follows the current phase.");
+  if (g?.eventName) pdf.paragraph(pdfText(g.eventName), { size: 9.5, color: PDF_COLOR.muted });
+  pdf.heading("Current phase progress", {
     keepWith: 80,
     right: STATUS_LABEL[read.progress.status],
     rightTone: STATUS_PDF_TONE[read.progress.status],
@@ -126,7 +128,7 @@ export function buildRoadmapPdf(
     ),
     { size: 10 },
   );
-  if (view.explanation?.summary)
+  if (view.explanation?.summary && assessed)
     pdf.paragraph(
       `${view.explanation.summary}${view.explanation.focus ? ` ${view.explanation.focus}` : ""}`,
       { size: 9.5, color: PDF_COLOR.muted },
@@ -140,7 +142,7 @@ export function buildRoadmapPdf(
           : "–",
     },
     {
-      label: "Rate needed",
+      label: "Rate for this phase",
       value:
         read.progress.requiredKgPerWeek != null
           ? fmtRate(read.progress.requiredKgPerWeek, unit)
@@ -148,7 +150,7 @@ export function buildRoadmapPdf(
     },
     {
       label: "Weeks to goal",
-      value: read.progress.weeksToGoal != null ? String(read.progress.weeksToGoal) : "–",
+      value: assessed && read.progress.weeksToGoal != null ? String(read.progress.weeksToGoal) : "–",
     },
     {
       label: "Weigh-ins, last 14 days",
@@ -251,7 +253,7 @@ export function buildRoadmapPdf(
     { size: 9.5 },
   );
 
-  if (g) {
+  if (g && assessed && plan.feasibility.verdict !== "no_goal") {
     const f = plan.feasibility;
     const v = VERDICT[f.verdict] ?? { label: f.verdict, tone: "muted" as Tone };
     pdf.heading("Is the goal realistic?", {

@@ -60,6 +60,7 @@ export function BodyweightGoalCard({ clientId, goal, series, displayUnit, canEdi
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["client-bodyweight-goal", clientId] });
+      qc.invalidateQueries({ queryKey: ["nutrition-roadmap"] });
       qc.invalidateQueries({ queryKey: ["client", clientId] });
       qc.invalidateQueries({ queryKey: ["weight-management", clientId] });
     },

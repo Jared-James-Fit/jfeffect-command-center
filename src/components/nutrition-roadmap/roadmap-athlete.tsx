@@ -8,6 +8,7 @@
  */
 import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { CalendarCheck, ChevronRight, Download, Flag, Loader2, Route, ShieldAlert } from "lucide-react";
@@ -25,10 +26,10 @@ import { fmtDay, fmtWeight, fromKg, round, toKg } from "@/lib/weight-management/
 import { decideRoadmapRevisionFn, explainRoadmapFn, saveMyRoadmapGoalFn, setRoadmapConsentFn, submitRoadmapCheckinFn } from "@/lib/nutrition-roadmap/roadmap.functions";
 import { missingAnswers, roadmapCheckinQuestions, type RoadmapQuestion } from "@/lib/nutrition-roadmap/questions";
 import { GOAL_KIND_LABEL, type RoadmapRead } from "@/lib/nutrition-roadmap/types";
-import { kcalWords, latestRoadmapWeighIn, roadmapWeightTarget, toYou, type RoadmapView } from "@/lib/nutrition-roadmap/view";
+import { formatRoadmapGoalWeight, kcalWords, latestRoadmapWeighIn, roadmapGoalWeights, toYou, type RoadmapGoalWeight, type RoadmapView } from "@/lib/nutrition-roadmap/view";
 import { classLimitKg } from "@/lib/weight-management/target";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
-import { BlockTimeline, FeasibilityDetail, HistoryList, StatusBadge, StatusLine, journeyProgress } from "@/components/nutrition-roadmap/roadmap-parts";
+import { BlockTimeline, FeasibilityDetail, HistoryList, StatusBadge, journeyProgress } from "@/components/nutrition-roadmap/roadmap-parts";
 import { ROADMAP_ROOT, useMyRoadmap } from "@/components/nutrition-roadmap/roadmap-queries";
 
 const day = (iso: string) => fmtDay(iso, todayLocalISO());
@@ -37,11 +38,59 @@ const day = (iso: string) => fmtDay(iso, todayLocalISO());
 // roadmap's sheet: loaded when the sheet opens, never with the Nutrition page.
 const RoadmapChart = lazyWithRetry(() => import("@/components/nutrition-roadmap/roadmap-chart").then((m) => ({ default: m.RoadmapChart })));
 
-/** "Next checkpoint: about 67.7 kg by Dec 5", "Next: Strength peak starts Jan 25", "Next: CPU Nationals, Feb 14". */
-export function milestoneWords(m: NonNullable<RoadmapRead["nextMilestone"]>, unit: "kg" | "lb"): string {
-  if (m.kind === "checkpoint") return `Next checkpoint: ${m.kg != null ? `about ${fmtWeight(m.kg, unit)}` : "on plan"} by ${day(m.date)}`;
-  if (m.kind === "block") return `Next: ${m.label} starts ${day(m.date)}`;
-  return `Next: ${m.label}, ${day(m.date)}`;
+function GoalNumbers({ final, latest, unit }: { final: RoadmapGoalWeight | null; latest: RoadmapView["series"][number] | null; unit: RoadmapView["unit"] }) {
+  return (
+    <dl className="grid grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] gap-3">
+      <div>
+        <dt className="text-xs font-medium text-muted-foreground">{final?.label ?? "Goal weight"}</dt>
+        <dd className="mt-1 text-2xl font-bold leading-tight tracking-tight tabular-nums">{final ? formatRoadmapGoalWeight(final, unit) : "Not set"}</dd>
+        {final?.date && <dd className="mt-0.5 text-xs text-muted-foreground">By {day(final.date)}</dd>}
+      </div>
+      <div className="border-l border-border pl-3">
+        <dt className="text-xs text-muted-foreground">Latest weigh-in</dt>
+        <dd className="mt-1 text-lg font-semibold leading-tight tabular-nums">{latest ? fmtWeight(latest.kg, unit) : "No recent log"}</dd>
+        {latest && <dd className="mt-0.5 text-xs text-muted-foreground">{day(latest.date)}</dd>}
+      </div>
+    </dl>
+  );
+}
+
+function PhaseSummary({ read, final, phase, unit }: { read: RoadmapRead; final: RoadmapGoalWeight | null; phase: RoadmapGoalWeight | null; unit: RoadmapView["unit"] }) {
+  if (!read.currentBlock) return null;
+  const distinct = phase && (!final || final.date !== phase.date || final.maxKg != null || fmtWeight(final.kg, unit) !== fmtWeight(phase.kg, unit));
+  return (
+    <div className="space-y-1.5 border-t border-border pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+        <div className="min-w-0 text-sm"><span className="text-muted-foreground">Current phase · </span><span className="font-semibold">{read.currentBlock.title}</span></div>
+        <StatusBadge status={read.progress.status} />
+      </div>
+      {distinct && <p className="text-sm text-muted-foreground">Phase target · <span className="font-medium text-foreground">{fmtWeight(phase.kg, unit)}</span>{phase.date && ` by ${day(phase.date)}`}</p>}
+    </div>
+  );
+}
+
+function ReviewMilestone({ read, unit }: { read: RoadmapRead; unit: RoadmapView["unit"] }) {
+  const next = read.nextMilestone;
+  if (!next) return null;
+  if (next.kind !== "checkpoint") return <p>{next.label} · {day(next.date)}</p>;
+  const recorded = read.currentBlock?.checkpoints.find((checkpoint) => checkpoint.date === next.date);
+  const expected = recorded
+    ? formatRoadmapGoalWeight({ kg: recorded.lowKg, maxKg: recorded.highKg, date: next.date, label: "Expected trend" }, unit)
+    : next.kg != null ? `about ${fmtWeight(next.kg, unit)}` : null;
+  return (
+    <div>
+      <h4 className="font-medium text-foreground">{day(next.date)} checkpoint</h4>
+      {expected && <p>Expected trend · {expected}</p>}
+      <p>Used to review your weight trend over time.</p>
+    </div>
+  );
+}
+
+function GoalAction({ view, onEdit }: { view: RoadmapView; onEdit: () => void }) {
+  if (!view.canEdit) return null;
+  return view.selfCoached
+    ? <Button variant="outline" className="h-11" onClick={onEdit}>Set a goal</Button>
+    : <Button asChild variant="outline" className="h-11"><Link to="/portal/messages">Ask your coach to set a goal</Link></Button>;
 }
 
 /** The card on the Nutrition page. Nothing at all when there's no roadmap to show (and no goal to set). */
@@ -52,6 +101,9 @@ export function NutritionRoadmapCard({ className }: { className?: string }) {
   const [checkin, setCheckin] = useState(false);
   const [goal, setGoal] = useState(false);
 
+  const today = todayLocalISO();
+  const weights = v ? roadmapGoalWeights(v.read ?? { plan: { goal: null }, currentBlock: null }, v.goal, v.unit) : null;
+  const latest = v ? latestRoadmapWeighIn(v.series ?? [], today) : null;
   const openedLink = useRef<string | null>(null);
   useEffect(() => {
     if (!v || typeof window === "undefined") return;
@@ -61,48 +113,44 @@ export function NutritionRoadmapCard({ className }: { className?: string }) {
         openedLink.current = null;
         return;
       }
-      if (v.state === "waiting_coach" || openedLink.current === hash) return;
-      if (v.state === "no_goal" && !(v.selfCoached && v.canEdit)) return;
+      if (openedLink.current === hash) return;
+      if (v.state !== "ready" && !weights?.final && !(v.selfCoached && v.canEdit)) return;
       openedLink.current = hash;
       document.getElementById("roadmap")?.scrollIntoView({ block: "start" });
-      if (v.state === "no_goal") setGoal(true);
+      if (v.state !== "ready") {
+        if (!weights?.final && v.selfCoached && v.canEdit) setGoal(true);
+        return;
+      }
       else if (hash === "#roadmap" && v.checkin.due && v.canEdit) setCheckin(true);
       else setSheet(true);
     };
     openLinkedGoal();
     window.addEventListener("hashchange", openLinkedGoal);
     return () => window.removeEventListener("hashchange", openLinkedGoal);
-  }, [v]);
+  }, [v, weights?.final?.kg]);
 
-  if (!v) return null;
-  if (v.state === "waiting_coach") return null;
-  if (v.state === "no_goal") {
-    if (!v.selfCoached || !v.canEdit) return null;
+  if (!v || !weights) return null;
+  const { final, phase } = weights;
+  if (v.state !== "ready" || !v.read) {
+    if (!final && !(v.state === "no_goal" && v.selfCoached && v.canEdit)) return null;
     return (
       <>
-        <Card id="roadmap" className={cn("p-4", className)} data-roadmap-card="no-goal">
-          <div className="flex items-start gap-3">
-            <Route className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
-            <div className="min-w-0 flex-1">
-              <div className="text-base font-semibold">Plan your nutrition roadmap</div>
-              <p className="text-[14px] text-muted-foreground">Choose a goal to see your phases and weight checkpoints.</p>
-              <Button className="mt-3 h-11" onClick={() => setGoal(true)}>
-                Set a goal
-              </Button>
-            </div>
-          </div>
+        <Card id="roadmap" className={cn("scroll-mt-24 space-y-3 p-4", className)} data-roadmap-card={final ? "profile-goal" : "no-goal"}>
+          <h2 className="text-base font-semibold">Nutrition goal</h2>
+          {final ? (
+            <>
+              <GoalNumbers final={final} latest={latest} unit={v.unit} />
+              {!latest && v.canEdit && <Button asChild variant="outline" className="h-11"><Link to="/portal/progress" search={{ action: "bodyweight" } as never}>Log a weigh-in</Link></Button>}
+              {v.selfCoached && v.canEdit && <Button variant="ghost" className="h-11" onClick={() => setGoal(true)}>Edit goal</Button>}
+            </>
+          ) : <GoalAction view={v} onEdit={() => setGoal(true)} />}
         </Card>
-        <RoadmapGoalSheet open={goal} onOpenChange={setGoal} view={v} />
+        {v.selfCoached && v.canEdit && goal && <RoadmapGoalSheet open={goal} onOpenChange={setGoal} view={v} />}
       </>
     );
   }
   const read = v.read;
-  if (!read) return null;
-  const block = read.currentBlock;
-  const today = todayLocalISO();
   const prog = journeyProgress(read.plan, today);
-  const target = roadmapWeightTarget(read);
-  const latest = latestRoadmapWeighIn(v.series, today);
   const pendingForMe = v.pending && v.pending.decider === "athlete";
 
   return (
@@ -111,27 +159,17 @@ export function NutritionRoadmapCard({ className }: { className?: string }) {
         <button type="button" onPointerDown={() => void RoadmapChart.preload()} onClick={() => setSheet(true)} className="block w-full text-left" aria-label="Open your nutrition roadmap">
           <div className="flex items-center gap-2">
             <Route className="h-4 w-4 shrink-0 text-primary" aria-hidden />
-            <div className="min-w-0 flex-1 text-sm font-semibold">{block?.title ?? (read.plan.goal ? GOAL_KIND_LABEL[read.plan.goal.kind] : "Nutrition goal")}</div>
-            <StatusBadge status={read.progress.status} />
+            <h2 className="min-w-0 flex-1 text-base font-semibold">Nutrition goal</h2>
             <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
           </div>
-          <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2">
-            <div>
-              <div className="text-xs text-muted-foreground">Last weigh-in</div>
-              <div className="text-lg font-semibold tabular-nums">{latest ? fmtWeight(latest.kg, v.unit) : "No recent log"}</div>
-              {latest && <div className="text-xs text-muted-foreground">{day(latest.date)}</div>}
-            </div>
-            <div>
-              <div className="text-xs text-muted-foreground">{target?.label ?? "Goal weight"}</div>
-              <div className="text-lg font-semibold tabular-nums">{target ? fmtWeight(target.kg, v.unit) : "Not set"}</div>
-              {target?.date && <div className="text-xs text-muted-foreground">By {day(target.date)}</div>}
-            </div>
-          </div>
-          <div className="mt-3 flex flex-wrap justify-between gap-x-3 gap-y-1 border-t border-border pt-2 text-xs text-muted-foreground">
-            {prog && <span>Week {prog.week} of {prog.weeks}</span>}
+          <div className="my-3"><GoalNumbers final={final} latest={latest} unit={v.unit} /></div>
+          <PhaseSummary read={read} final={final} phase={phase} unit={v.unit} />
+          <div className="mt-2 flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            {prog && <span>Plan week {prog.week} of {prog.weeks}</span>}
             <span>{v.selfCoached ? "Next check-in" : "Next review"} · {day(v.checkin.dueOn ?? read.checkin.on)}</span>
           </div>
         </button>
+        {!final && <div className="mt-2"><GoalAction view={v} onEdit={() => setGoal(true)} /></div>}
         {v.canEdit && v.checkin.due && (
           <Button className="mt-3 h-11 w-full" onClick={() => setCheckin(true)} data-roadmap-checkin-open>
             <CalendarCheck className="mr-2 h-4 w-4" aria-hidden />
@@ -145,9 +183,9 @@ export function NutritionRoadmapCard({ className }: { className?: string }) {
           </button>
         )}
       </Card>
-      <RoadmapSheet open={sheet} onOpenChange={setSheet} view={v} onEditGoal={() => setGoal(true)} />
+      <RoadmapSheet open={sheet} onOpenChange={setSheet} view={v} onEditGoal={() => { setSheet(false); setGoal(true); }} onCheckin={() => { setSheet(false); setCheckin(true); }} />
       {v.selfCoached && v.canEdit && <RoadmapCheckinSheet open={checkin} onOpenChange={setCheckin} view={v} />}
-      {v.selfCoached && v.canEdit && <RoadmapGoalSheet open={goal} onOpenChange={setGoal} view={v} />}
+      {v.selfCoached && v.canEdit && goal && <RoadmapGoalSheet open={goal} onOpenChange={setGoal} view={v} />}
     </>
   );
 }
@@ -176,7 +214,7 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-export function RoadmapSheet({ open, onOpenChange, view, onEditGoal }: { open: boolean; onOpenChange: (o: boolean) => void; view: RoadmapView; onEditGoal: () => void }) {
+export function RoadmapSheet({ open, onOpenChange, view, onEditGoal, onCheckin }: { open: boolean; onOpenChange: (o: boolean) => void; view: RoadmapView; onEditGoal: () => void; onCheckin?: () => void }) {
   const read = view.read!;
   const qc = useQueryClient();
   const explain = useServerFn(explainRoadmapFn);
@@ -185,13 +223,21 @@ export function RoadmapSheet({ open, onOpenChange, view, onEditGoal }: { open: b
   const [busy, setBusy] = useState<string | null>(null);
   const pov = usePovArgs();
   const g = read.plan.goal;
-  const latest = latestRoadmapWeighIn(view.series, todayLocalISO());
-  const target = roadmapWeightTarget(read);
-  const targetDate = target?.date ?? g?.date;
+  const latest = latestRoadmapWeighIn(view.series ?? [], todayLocalISO());
+  const { final, phase, assessed } = roadmapGoalWeights(read, view.goal, view.unit);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const reviewDate = view.checkin.dueOn ?? read.checkin.on;
+  const phaseActive = !!read.currentBlock;
+  const status = read.progress.status;
+  const missingLogs = status === "insufficient_data";
+  const holding = phaseActive && read.decision.action === "hold" && !!view.current && (status === "on_track" || status === "ahead");
+  const showReview = read.decision.approval === "coach" && read.decision.action !== "hold";
+  const relevantMissing = (read.plan.missing ?? []).filter((item) => !final || !/^(A target weight|A goal:)/.test(item));
+  const showAssessment = !!final && assessed && read.plan.feasibility.verdict !== "no_goal";
   const { data: explanation } = useQuery({
     queryKey: [...ROADMAP_ROOT, "explanation", view.clientId, view.activeRevisionId, pov],
     queryFn: () => explain({ data: pov }),
-    enabled: open && !view.explanation && !!view.activeRevisionId,
+    enabled: open && notesOpen && assessed && !view.explanation && !!view.activeRevisionId,
     staleTime: Infinity,
     retry: false,
   });
@@ -225,32 +271,19 @@ export function RoadmapSheet({ open, onOpenChange, view, onEditGoal }: { open: b
 
   const p = view.pending;
   return (
-    <SheetFrame open={open} onOpenChange={onOpenChange} title={g ? GOAL_KIND_LABEL[g.kind] : "Nutrition goal"}>
-      <section className="space-y-3">
-        {g?.eventName && <p className="text-sm text-muted-foreground">{g.eventName}</p>}
-        <dl className="grid grid-cols-2 gap-3 rounded-xl bg-muted/45 p-3">
-          <div>
-            <dt className="text-xs text-muted-foreground">Latest weigh-in</dt>
-            <dd className="mt-1 text-lg font-semibold tabular-nums">{latest ? fmtWeight(latest.kg, view.unit) : "No weigh-in"}</dd>
-            {latest && <dd className="text-xs text-muted-foreground">{day(latest.date)}</dd>}
-          </div>
-          <div className="border-l border-border pl-3">
-            <dt className="text-xs text-muted-foreground">{target?.label ?? "Goal weight"}</dt>
-            <dd className="mt-1 text-lg font-semibold tabular-nums">{target ? fmtWeight(target.kg, view.unit) : "Not set"}</dd>
-            {targetDate && <dd className="text-xs text-muted-foreground">By {day(targetDate)}</dd>}
-          </div>
-        </dl>
-        <div className="space-y-1.5">
-          <StatusBadge status={read.progress.status} />
-          <StatusLine read={read} explanation={view.explanation ?? explanation} voice="athlete" />
-        </div>
-        <div className="space-y-1 border-t border-border pt-2 text-[13px] text-muted-foreground">
-          {read.nextMilestone && <p>{milestoneWords(read.nextMilestone, view.unit)}</p>}
-          <details>
-            <summary className="w-fit cursor-pointer py-1">{view.selfCoached ? "Next check-in" : "Next review"} · {day(view.checkin.dueOn ?? read.checkin.on)}</summary>
-            <p>{toYou(view.checkin.reason ?? read.checkin.reason)}</p>
-          </details>
-        </div>
+    <SheetFrame open={open} onOpenChange={onOpenChange} title={assessed && g ? GOAL_KIND_LABEL[g.kind] : "Weight goal"}>
+      <section className="space-y-3" aria-label="Your goal and current phase">
+        <GoalNumbers final={final} latest={latest} unit={view.unit} />
+        {!final && <GoalAction view={view} onEdit={onEditGoal} />}
+        <PhaseSummary read={read} final={final} phase={phase} unit={view.unit} />
+        {final && !assessed && <p className="text-sm text-muted-foreground">{view.selfCoached ? "Your saved goal still needs a plan review." : `Your coach still needs to review this plan for your ${final.date ? `${day(final.date)} ` : ""}goal.`}</p>}
+        {holding && <p className="text-sm">Keep your current nutrition targets.</p>}
+        {missingLogs && <div className="space-y-2">
+          <p className="text-sm text-muted-foreground">More recent weigh-ins are needed to judge your trend.</p>
+          {view.canEdit && <Button asChild variant="outline" className="h-11"><Link to="/portal/progress" search={{ action: "bodyweight" } as never}>Log a weigh-in</Link></Button>}
+        </div>}
+        {showReview && <p className="text-sm text-muted-foreground">Your coach reviews any proposed change to your targets.</p>}
+        {view.selfCoached && view.checkin.due && view.canEdit && onCheckin && <Button className="h-11" onClick={onCheckin}>Complete check-in</Button>}
       </section>
 
       {read.plan.safety.referral && (
@@ -285,15 +318,13 @@ export function RoadmapSheet({ open, onOpenChange, view, onEditGoal }: { open: b
         </div>
       )}
 
-      {read.decision.action !== "hold" && read.decision.approval === "coach" && <p className="text-[14px] text-muted-foreground">Your coach is looking at what to change. Nothing changes until they do.</p>}
-
-      {view.selfCoached && !(p && p.decider === "athlete") && ["investigate", "reconsider", "escalate"].includes(read.decision.action) && (
+      {view.selfCoached && !(p && p.decider === "athlete") && (assessed || read.decision.action !== "reconsider") && ["investigate", "reconsider", "escalate"].includes(read.decision.action) && (
         <div className="space-y-1.5 rounded-lg border border-border p-3 text-[14px]" data-roadmap-suggestion={read.decision.action}>
           <div className="text-[15px] font-semibold">{read.decision.headline}</div>
           {[...new Set([...read.decision.reasons.slice(-2), ...read.decision.other.slice(0, 2)])].map((r) => (
             <p key={r} className="text-muted-foreground">{toYou(r)}</p>
           ))}
-          {read.decision.action === "reconsider" && view.canEdit && (
+          {read.decision.action === "reconsider" && view.canEdit && assessed && (
             <Button variant="outline" className="mt-1 h-11 w-full" onClick={onEditGoal}>
               Change the goal
             </Button>
@@ -303,28 +334,42 @@ export function RoadmapSheet({ open, onOpenChange, view, onEditGoal }: { open: b
 
       <Part title="Bodyweight progress">
         <Suspense fallback={<div className="h-[210px] w-full rounded-xl bg-muted/40" aria-hidden />}>
-          <RoadmapChart read={read} series={view.series} unit={view.unit} />
+          <RoadmapChart showProjection={assessed} read={read} series={view.series ?? []} unit={view.unit} />
         </Suspense>
       </Part>
 
-      <Part title="Plan phases">
+      <details className="border-t border-border pt-2">
+        <summary className="cursor-pointer py-3 text-[15px] font-semibold">Plan phases{read.plan.blocks.length ? ` (${read.plan.blocks.length})` : ""}</summary>
+        {g?.eventName && <p className="mb-2 text-sm text-muted-foreground">Plan event · {g.eventName}{g.source === "meet" && g.date ? ` · ${day(g.date)}` : ""}</p>}
         <BlockTimeline plan={read.plan} unit={view.unit} voice="athlete" currentTargets={view.current} />
-      </Part>
+      </details>
 
-      {g && (
-        <Part title="Is the goal realistic?">
+      <details className="border-t border-border pt-2" onToggle={(e) => setNotesOpen(e.currentTarget.open)}>
+        <summary className="cursor-pointer py-3 text-[15px] font-semibold">Progress and review details</summary>
+        <div className="space-y-3 pb-2 text-sm text-muted-foreground">
+          <div><h4 className="font-medium text-foreground">Weight trend</h4><p>{toYou(read.progress.detail)}</p></div>
+          <div><h4 className="font-medium text-foreground">{view.selfCoached ? "Next check-in" : "Next review"} · {day(reviewDate)}</h4><p>{toYou(view.checkin.reason ?? read.checkin.reason)}</p></div>
+          <ReviewMilestone read={read} unit={view.unit} />
+          {assessed && (view.explanation ?? explanation)?.summary && <p>{(view.explanation ?? explanation)?.summary} {(view.explanation ?? explanation)?.focus}</p>}
+        </div>
+      </details>
+
+      {showAssessment && (
+        <details className="border-t border-border pt-2">
+          <summary className="cursor-pointer py-3 text-[15px] font-semibold">Goal assessment</summary>
           <FeasibilityDetail f={read.plan.feasibility} unit={view.unit} voice="athlete" />
-        </Part>
+        </details>
       )}
 
-      {read.plan.missing.length > 0 && view.selfCoached && (
-        <Part title="What would make it more accurate">
+      {relevantMissing.length > 0 && view.selfCoached && (
+        <details className="border-t border-border pt-2">
+          <summary className="cursor-pointer py-3 text-[15px] font-semibold">Missing plan details</summary>
           <ul className="list-disc space-y-0.5 pl-5 text-[14px] text-muted-foreground">
-            {read.plan.missing.map((m) => (
+            {relevantMissing.map((m) => (
               <li key={m}>{toYou(m)}</li>
             ))}
           </ul>
-        </Part>
+        </details>
       )}
 
       {view.selfCoached && view.canEdit && (view.canAdaptTargets || view.consent) && (
@@ -339,11 +384,12 @@ export function RoadmapSheet({ open, onOpenChange, view, onEditGoal }: { open: b
         </Part>
       )}
 
-      <Part title="What changed">
+      {view.history.length > 0 && <details className="border-t border-border pt-2">
+        <summary className="cursor-pointer py-3 text-[15px] font-semibold">Plan history</summary>
         <HistoryList history={view.history} />
-      </Part>
+      </details>}
 
-      {view.selfCoached && view.canEdit && (
+      {final && view.selfCoached && view.canEdit && (
         <Button variant="outline" className="h-11 w-full" onClick={onEditGoal}>
           <Flag className="mr-2 h-4 w-4" aria-hidden />
           Change the goal
@@ -474,7 +520,8 @@ export function RoadmapGoalSheet({ open, onOpenChange, view }: { open: boolean; 
   const unit = view.goal.unit ?? view.unit;
   const initialKind: GoalKind = view.goal.meet ? "compete" : view.goal.type === "gain" ? "gain" : view.goal.type === "maintain" ? "maintain" : view.goal.type ? "lose" : "lose";
   const [kind, setKind] = useState<GoalKind>(initialKind);
-  const [weight, setWeight] = useState(view.goal.value != null && !view.goal.meet ? String(view.goal.value) : "");
+  const [weight, setWeight] = useState(view.goal.value != null ? String(view.goal.value) : "");
+  const [upper, setUpper] = useState(view.goal.type === "maintain" && view.goal.valueMax != null ? String(view.goal.valueMax) : "");
   const [date, setDate] = useState(view.goal.meet?.date ?? view.goal.date ?? "");
   const [sport, setSport] = useState<"powerlifting" | "bodybuilding">(view.goal.meet?.sport === "bodybuilding" ? "bodybuilding" : "powerlifting");
   const [meetName, setMeetName] = useState(view.goal.meet?.name ?? "");
@@ -487,8 +534,10 @@ export function RoadmapGoalSheet({ open, onOpenChange, view }: { open: boolean; 
   const needsWeight = kind === "lose" || kind === "gain" || (kind === "compete" && sport === "bodybuilding");
   const needsDate = kind === "compete";
   const classKg = classLimitKg(weightClass);
+  const max = upper.trim() ? Number(upper) : null;
   const problems = [
-    needsWeight && !(num > 25 && num < 400) ? "Your target weight" : null,
+    (needsWeight || (kind === "maintain" && weight.trim() !== "")) && !(num >= 25 && num <= 400) ? "Your target weight" : null,
+    kind === "maintain" && max != null && !(num >= 25 && max >= num && max <= 400) ? "A valid weight range" : null,
     needsDate && !(date && date > today) ? "The competition date" : null,
     !needsDate && date && date <= today ? "A date after today" : null,
     kind === "compete" && sport === "powerlifting" && !classKg ? "Your weight class (e.g. 66 or 63 kg)" : null,
@@ -501,11 +550,14 @@ export function RoadmapGoalSheet({ open, onOpenChange, view }: { open: boolean; 
       const meet = kind === "compete" ? { name: meetName.trim() || null, date, weightClass: sport === "powerlifting" ? weightClass.trim() || null : null, federation: federation.trim() || null, sport } : null;
       // a class is made, not chased: "weight to make"; a show's stage weight is a loss to a date
       const type = kind === "compete" ? (sport === "powerlifting" ? "performance_cut" : "lose") : kind;
-      const value = kind === "compete" ? (sport === "powerlifting" ? (classKg != null ? round(unit === "lb" ? fromKg(classKg, "lb") : classKg, 1) : null) : num) : kind === "maintain" ? (num > 25 ? num : now != null ? round(fromKg(now, unit), 1) : null) : num;
-      const r = await save({ data: { type, value, unit, date: date || null, meet } });
-      toast.success("Your roadmap is ready", { description: r.headline || undefined, duration: 8000 });
+      const value = kind === "compete" ? (sport === "powerlifting" ? (classKg != null ? round(unit === "lb" ? fromKg(classKg, "lb") : classKg, 1) : null) : num) : kind === "maintain" ? (num >= 25 ? num : now != null ? round(fromKg(now, unit), 1) : null) : num;
+      const r = await save({ data: { type, value, valueMax: kind === "maintain" ? max : null, unit, date: date || null, meet } });
+      toast.success("Goal saved", { description: r.verdict === "no_goal" ? undefined : r.headline || undefined, duration: 8000 });
       onOpenChange(false);
-      await qc.invalidateQueries({ queryKey: ROADMAP_ROOT });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ROADMAP_ROOT }),
+        qc.invalidateQueries({ queryKey: ["client-bodyweight-goal", view.clientId] }),
+      ]);
     } catch (e: any) {
       toast.error(e?.message ?? "Couldn't save your goal");
     } finally {
@@ -556,6 +608,16 @@ export function RoadmapGoalSheet({ open, onOpenChange, view }: { open: boolean; 
         <Field label={kind === "compete" ? `Stage weight goal (${unit})` : `Target weight (${unit})`}>
           <Input value={weight} onChange={(e) => setWeight(e.target.value)} inputMode="decimal" className="h-12 text-base" placeholder={now != null ? String(round(fromKg(now, unit), 1)) : undefined} />
         </Field>
+      )}
+      {kind === "maintain" && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label={`Target weight (${unit})`}>
+            <Input value={weight} onChange={(e) => setWeight(e.target.value)} inputMode="decimal" className="h-12 text-base" />
+          </Field>
+          <Field label={`Upper end of range (${unit}, optional)`}>
+            <Input value={upper} onChange={(e) => setUpper(e.target.value)} inputMode="decimal" className="h-12 text-base" />
+          </Field>
+        </div>
       )}
       <Field label={kind === "compete" ? "Competition date" : "By when (optional)"}>
         <Input type="date" value={date} min={today} onChange={(e) => setDate(e.target.value)} className="h-12 text-base" />

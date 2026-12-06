@@ -52,7 +52,7 @@ export function BodyweightSummaryCard({ clientId, userId, serviceTier, defaultUn
   // kg / lb is remembered on the account every time it's toggled
   const lastLoggedUnit = useMemo(() => latestLoggedUnit(rows), [rows]);
   const { unit, setUnit } = useBodyweightUnit(userId, { lastLogged: lastLoggedUnit, fallback: defaultUnit });
-  const { data: goal = null } = useBodyweightGoal(clientId);
+  const { data: goal = null, isPending: goalLoading } = useBodyweightGoal(clientId);
 
   const today = todayLocalISO();
   const series = useMemo(
@@ -71,7 +71,7 @@ export function BodyweightSummaryCard({ clientId, userId, serviceTier, defaultUn
   const recent = latest && daysBetween(latest.date, today) < 7;
   const avg7 = recent && trend.average7 ? convertWeight(trend.average7.kg, "kg", unit) : null;
   const change = recent && trend.weeklyChangeKg != null ? convertWeight(trend.weeklyChangeKg, "kg", unit) : null;
-  const goalProps = { clientId, unit, goal };
+  const goalProps = { clientId, unit, goal, goalLoading };
 
   const todayEntry = rows.find((row) => row.date === date && row.source === "progress_bodyweight");
 

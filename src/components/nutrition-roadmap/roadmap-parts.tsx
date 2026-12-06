@@ -5,7 +5,7 @@
  * realistic, and what changed over time. Neutral ink: colour only where it
  * means something (green on plan, amber needs a look, red a real risk).
  */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { format, parseISO } from "date-fns";
 import { Check, ChevronDown, Lock } from "lucide-react";
 import { StatusChip } from "@/components/nutrition/nutrition-ui";
@@ -60,6 +60,16 @@ function Dot({ status }: { status: Block["status"] }) {
 
 export type Voice = "coach" | "athlete";
 
+function PhaseNotes({ voice, children }: { voice: Voice; children: ReactNode }) {
+  if (voice === "coach") return <>{children}</>;
+  return (
+    <details className="border-t border-border pt-1">
+      <summary className="cursor-pointer py-2 text-sm font-medium">Phase notes and checkpoints</summary>
+      <div className="space-y-3 pb-2">{children}</div>
+    </details>
+  );
+}
+
 export function BlockDetail({ b, unit, voice = "coach", currentTargets }: { b: Block; unit: "kg" | "lb"; voice?: Voice; currentTargets?: Macros | null }) {
   const W = (kg: number) => fmtWeight(kg, unit);
   const say = (t: string) => (voice === "athlete" ? toYou(t) : t);
@@ -84,63 +94,65 @@ export function BlockDetail({ b, unit, voice = "coach", currentTargets }: { b: B
         </div>
       )}
       {isCurrent && !targets && <p className="text-xs text-muted-foreground">Assigned daily targets unavailable.</p>}
-      {energyNotes.length > 0 && (
-        <ul className="space-y-1 text-[13px] text-muted-foreground">
-          {energyNotes.map((n) => (
-            <li key={n}>{say(n)}</li>
-          ))}
-        </ul>
-      )}
-      <div>
-        <div className="text-[13px] font-semibold">Why this block</div>
-        <p className="text-muted-foreground">{say(b.why)}</p>
-      </div>
-      <div>
-        <div className="text-[13px] font-semibold">Priorities</div>
-        <ul className="mt-1 list-disc space-y-0.5 pl-5 text-muted-foreground">
-          {b.priorities.filter((p) => !(isCurrent && voice === "athlete" && /^Protein \d/.test(p))).map((p) => (
-            <li key={p}>{say(p)}</li>
-          ))}
-        </ul>
-      </div>
-      {b.checkpoints.length > 0 && (
+      <PhaseNotes voice={voice}>
+        {energyNotes.length > 0 && (
+          <ul className="space-y-1 text-[13px] text-muted-foreground">
+            {energyNotes.map((n) => (
+              <li key={n}>{say(n)}</li>
+            ))}
+          </ul>
+        )}
         <div>
-          <div className="text-[13px] font-semibold">Checkpoints</div>
-          <ul className="mt-1 space-y-0.5 text-muted-foreground">
-            {b.checkpoints.map((c) => (
-              <li key={c.date} className="flex justify-between gap-3 tabular-nums">
-                <span>{day(c.date)}</span>
-                <span>
-                  {W(c.lowKg)}–{W(c.highKg)}
-                </span>
-              </li>
+          <div className="text-[13px] font-semibold">Why this block</div>
+          <p className="text-muted-foreground">{say(b.why)}</p>
+        </div>
+        <div>
+          <div className="text-[13px] font-semibold">Priorities</div>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5 text-muted-foreground">
+            {b.priorities.filter((p) => !(isCurrent && voice === "athlete" && /^Protein \d/.test(p))).map((p) => (
+              <li key={p}>{say(p)}</li>
             ))}
           </ul>
         </div>
-      )}
-      <div>
-        <div className="text-[13px] font-semibold">Move on when</div>
-        <ul className="mt-1 list-disc space-y-0.5 pl-5 text-muted-foreground">
-          {b.moveOnWhen.map((p) => (
-            <li key={p}>{say(p)}</li>
-          ))}
-        </ul>
-      </div>
-      <dl className="grid gap-1.5 text-[13px]">
-        {(
-          [
-            ["Keep it", b.rules.keep],
-            ["Change it", b.rules.change],
-            ["Extend it", b.rules.extend],
-            ["End it", b.rules.end],
-          ] as const
-        ).map(([k, v]) => (
-          <div key={k}>
-            <dt className="inline font-semibold">{k}: </dt>
-            <dd className="inline text-muted-foreground">{say(v)}</dd>
+        {b.checkpoints.length > 0 && (
+          <div>
+            <div className="text-[13px] font-semibold">{voice === "athlete" ? "Expected trend at checkpoints" : "Checkpoints"}</div>
+            <ul className="mt-1 space-y-0.5 text-muted-foreground">
+              {b.checkpoints.map((c) => (
+                <li key={c.date} className="flex justify-between gap-3 tabular-nums">
+                  <span>{day(c.date)}</span>
+                  <span>
+                    {W(c.lowKg)}–{W(c.highKg)}
+                  </span>
+                </li>
+              ))}
+            </ul>
           </div>
-        ))}
-      </dl>
+        )}
+        <div>
+          <div className="text-[13px] font-semibold">Move on when</div>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5 text-muted-foreground">
+            {b.moveOnWhen.map((p) => (
+              <li key={p}>{say(p)}</li>
+            ))}
+          </ul>
+        </div>
+        <dl className="grid gap-1.5 text-[13px]">
+          {(
+            [
+              ["Keep it", b.rules.keep],
+              ["Change it", b.rules.change],
+              ["Extend it", b.rules.extend],
+              ["End it", b.rules.end],
+            ] as const
+          ).map(([k, v]) => (
+            <div key={k}>
+              <dt className="inline font-semibold">{k}: </dt>
+              <dd className="inline text-muted-foreground">{say(v)}</dd>
+            </div>
+          ))}
+        </dl>
+      </PhaseNotes>
     </div>
   );
 }
@@ -173,7 +185,7 @@ export function BlockTimeline({ plan, unit, voice = "coach", currentTargets }: {
                   {b.status === "current" && <span className="text-[12px] font-medium text-muted-foreground">Now</span>}
                 </span>
                 <span className="block text-[13px] text-muted-foreground">
-                  {day(b.start)} – {day(b.end)} · {b.weeks} wk{b.status === "upcoming" ? " · Forecast" : ""}
+                  {day(b.start)} – {day(b.end)}{voice === "coach" ? ` · ${b.weeks} wk` : ""}{b.status === "upcoming" ? " · Forecast" : ""}
                 </span>
               </span>
               <ChevronDown className={cn("mt-1 h-4 w-4 shrink-0 text-muted-foreground transition-transform", isOpen && "rotate-180")} aria-hidden />

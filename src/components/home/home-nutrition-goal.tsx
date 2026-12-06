@@ -6,8 +6,8 @@ import { usePovTarget } from "@/lib/pov/pov-target";
 import { usePremiumAccess } from "@/lib/premium/use-premium";
 import { convertWeight, formatWeight, type BodyweightGoal, type WeightUnit } from "@/lib/progress-metrics";
 import type { RoadmapPlan } from "@/lib/nutrition-roadmap/types";
-import { roadmapWeightTarget } from "@/lib/nutrition-roadmap/view";
-import { fmtDay, fmtWeight } from "@/lib/weight-management/units";
+import { formatRoadmapGoalWeight, roadmapGoalWeights } from "@/lib/nutrition-roadmap/view";
+import { fmtDay } from "@/lib/weight-management/units";
 import { todayLocalISO } from "@/lib/today";
 import { ROADMAP_ROOT } from "@/components/nutrition-roadmap/roadmap-queries";
 
@@ -15,6 +15,7 @@ interface GoalProps {
   clientId: string;
   unit: WeightUnit;
   goal: BodyweightGoal | null;
+  goalLoading?: boolean;
 }
 
 export function MemberHomeGoal(props: GoalProps) {
@@ -22,7 +23,7 @@ export function MemberHomeGoal(props: GoalProps) {
   return <HomeNutritionGoal {...props} showRoadmap={access === true} />;
 }
 
-export function HomeNutritionGoal({ clientId, unit, goal, showRoadmap }: GoalProps & { showRoadmap: boolean }) {
+export function HomeNutritionGoal({ clientId, unit, goal, goalLoading, showRoadmap }: GoalProps & { showRoadmap: boolean }) {
   const target = usePovTarget();
   const today = todayLocalISO();
   // Home needs only the active revision. Opening the dashboard must never start a roadmap.
@@ -39,13 +40,15 @@ export function HomeNutritionGoal({ clientId, unit, goal, showRoadmap }: GoalPro
       return data as Pick<RoadmapPlan, "goal" | "blocks"> | null;
     },
   });
-  const plan = showRoadmap && target.ready ? data : null;
+  if (goalLoading || !target.ready) return null;
+  const plan = showRoadmap ? data : null;
   if (plan && Array.isArray(plan.blocks)) {
     const block = plan.blocks.find((phase) => phase.start <= today && today <= phase.end) ?? null;
-    const weight = roadmapWeightTarget({ plan, currentBlock: block });
+    const { final, phase } = roadmapGoalWeights({ plan, currentBlock: block }, goal && { ...goal, valueMax: goal.value_max }, unit);
+    const weight = final ?? phase;
     const title = weight?.label ?? block?.title ?? plan.goal?.label ?? "Nutrition goal";
     const date = weight ? weight.date : plan.goal?.date;
-    const detail = [weight && fmtWeight(weight.kg, unit), date && `by ${fmtDay(date, today)}`].filter(Boolean).join(" ");
+    const detail = [weight && formatRoadmapGoalWeight(weight, unit), date && `by ${fmtDay(date, today)}`].filter(Boolean).join(" ");
     return (
       <Link to="/portal/nutrition-targets" hash="nutrition-goal" className="mt-3 flex min-h-11 items-center gap-3 rounded-lg border border-border px-3 py-2 hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring">
         <Target className="size-4 shrink-0 text-muted-foreground" aria-hidden />
