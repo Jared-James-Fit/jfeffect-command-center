@@ -100,17 +100,24 @@ function AccountReminder({ userId, team, children }: { userId: string; team: boo
   return <>
     {entered ? children : open ? <div className="min-h-dvh bg-background" /> : <FullPageLoader />}
     <AlertDialog open={open}>
-      <AlertDialogContent className="w-[calc(100%-2rem)] max-w-sm gap-3 rounded-2xl p-5 sm:rounded-2xl"
+      <AlertDialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-sm gap-3 overflow-y-auto rounded-2xl p-5 sm:rounded-2xl"
         overlayClassName="bg-black/60" onEscapeKeyDown={(event) => event.preventDefault()}
         onOpenAutoFocus={(event) => { event.preventDefault(); primary.current?.focus(); }}>
         <div className="flex items-center gap-3">
           <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary"><LockKeyhole className="size-5" aria-hidden /></span>
-          <AlertDialogTitle className="text-xl tracking-tight">Your account is for you</AlertDialogTitle>
+          <AlertDialogTitle className="text-xl tracking-tight">Sharing and privacy</AlertDialogTitle>
         </div>
         <AlertDialogDescription className="text-[15px] leading-relaxed">
-          {team
-            ? "Keep your login private. Use JF Effect for your authorized work here. Please don’t copy the app or distribute its workout plans, nutrition plans or coaching materials outside JF Effect."
-            : "Keep your login private. Your workout plans, nutrition plans and coaching materials are for your personal use. Please don’t copy the app or distribute its content outside JF Effect."}
+          <strong className="block font-semibold text-foreground">
+            {team
+              ? "Share client information only with people authorized to see it."
+              : "Please don’t share JF Effect workout plans, nutrition plans or coaching materials outside the app without our permission."}
+          </strong>
+          <span className="mt-2 block">
+            {team
+              ? "Keep your login private. Don’t copy the app or share its workout plans, nutrition plans or coaching materials outside JF Effect without our permission."
+              : "Keep your login private. Don’t copy the app or pass along anyone else’s private information. You can share your own progress and recaps."}
+          </span>
         </AlertDialogDescription>
         <button type="button" className="min-h-11 w-fit text-sm font-medium text-muted-foreground underline underline-offset-4" onClick={() => setAgreements(true)}>View my agreements</button>
         <div className="grid gap-1">
