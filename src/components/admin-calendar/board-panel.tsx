@@ -7,7 +7,6 @@ import { Filter, Calendar as CalIcon, SlidersHorizontal } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { CalendarBoard, visibleRange, type ViewMode, type VisibleRange } from "@/components/calendar/calendar-board";
 import { useCalendarPrefs } from "@/lib/calendar-prefs";
-import { defaultTimelineView } from "@/lib/calendar-timeline";
 import { useAdminCalendarSources, useGoogleCalendarStatus, KIND_META, type CalendarKind, type CalendarItem } from "@/lib/calendar-sources";
 import { PtSessionDialog } from "@/components/pt-session-dialog";
 import { SessionActionsSheet, type ActionSession } from "@/components/schedule/session-actions-sheet";
@@ -15,8 +14,8 @@ import { ChangeRequestsCard } from "@/components/schedule/change-requests-card";
 import { cn } from "@/lib/utils";
 
 const ALL_KINDS: CalendarKind[] = ["event", "important_date", "appointment", "pt_session"];
-/** Google's order: the timelines first. */
-const BOARD_VIEWS: ViewMode[] = ["day", "week", "month", "upcoming"];
+/** List first, followed by progressively wider calendar views. */
+const BOARD_VIEWS: ViewMode[] = ["upcoming", "day", "week", "month"];
 
 export function AdminCalendarBoardPanel({ initialDate }: { initialDate?: string | null } = {}) {
   const [clientId, setClientId] = useState<string>("all");
@@ -28,8 +27,7 @@ export function AdminCalendarBoardPanel({ initialDate }: { initialDate?: string 
   // A day tapped on the dashboard opens Day view on it for this visit only;
   // picking a view from the tabs is what gets remembered.
   const [dayOverride, setDayOverride] = useState<boolean>(!!initialDate);
-  const [fallbackView] = useState<ViewMode>(() => defaultTimelineView());
-  const view: ViewMode = dayOverride ? "day" : prefs.boardView ?? fallbackView;
+  const view: ViewMode = dayOverride ? "day" : prefs.boardView ?? "upcoming";
   const [booking, setBooking] = useState<{ date: string; time?: string } | null>(null);
   const [editing, setEditing] = useState<any>(null);
   const [acting, setActing] = useState<{ session: ActionSession; clientName: string | null } | null>(null);
