@@ -42,15 +42,27 @@ describe("focus mode is one attribute, never a second editor", () => {
   });
 });
 
-describe("one navigator row", () => {
-  it("puts the client's block picker, the views, the weeks and the status in the toolbar", () => {
-    expect(blockPage).toContain('variant="menu"');
+describe("persistent, labelled program navigation", () => {
+  it("keeps the client block switcher in the dock and labels the week and view controls", () => {
+    expect(blockPage).toContain('variant="pills"');
     expect(blockPage).toContain("navLeading={");
+    expect(editor).toContain("data-builder-blockbar");
+    expect(editor).toContain("ref={canvasFrameRef}");
+    expect(editor).toContain("frame.getBoundingClientRect().top");
+    expect(editor).toContain("bottom - top - 8");
+    expect(editor).toContain("View: {EDITOR_VIEWS.find");
+    expect(editor).toContain(">Weeks</span>");
+    expect(editor).toContain(">Add week</span>");
+    expect(editor).toContain('label: "Spreadsheet"');
+    expect(editor).toContain('label: "Full program"');
     expect(editor).toContain("<ProgramBuilderShortcutsButton trigger={false} />");
     expect(editor).not.toContain("BestOnComputerTip");
-    expect(editor).toContain("@max-[56rem]/tb:inline-flex");
-    // Day is where a coach who has never picked starts
     expect(editor).toContain('if (!raw) return { view: "day", activeIdx: 0, dayIdx: 0 };');
+    const switcher = read("src/components/block-switcher.tsx");
+    expect(switcher).toContain("Blocks</span>");
+    expect(switcher).toContain("Add block</button>");
+    expect(switcher).toContain("Save and switch");
+    expect(switcher).toContain("Discard and switch");
   });
 
   it("keeps exercise rows neutral: accessories are grey, never the brand red", () => {

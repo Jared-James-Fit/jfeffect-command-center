@@ -288,6 +288,14 @@ describe("the screens: one Programs page, every program says where it's from, an
     expect(hub).toContain("const saved = useSavedPlans(isSelfServe);");
   });
 
+  it("opens coach-written plans first for members, keeps explicit tabs and preserves coached access", () => {
+    expect(hub).toContain('isSelfServe ? ["jf", "crew", "mine"] : ["mine", "crew"]');
+    expect(hub).toContain('const defaultTab: ProgramsTab = isSelfServe ? "jf" : "mine";');
+    expect(hub).toContain("const wanted = initialTab ?? defaultTab;");
+    expect(hub).toContain("tabs.includes(wanted) ? wanted : defaultTab");
+    expect(workouts).toContain('navigate({ to: "/portal/programs" as any, search: { tab: "mine" } as any })} data-menu-programs>');
+  });
+
   it("the tab rides in the address, so Back lands on the tab a program was opened from", () => {
     expect(hub).toContain(
       'navigate({ to: "/portal/programs", search: { tab: t }, replace: true } as any);',

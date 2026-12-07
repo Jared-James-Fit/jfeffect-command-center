@@ -512,7 +512,7 @@ export function WorkoutsExperience({
               )}
               {/* Programs (explore, build, import, crew, my programs): a secondary place, also at the Training plan's end. */}
               {mode === "self" && (
-                <CardMenuItem onSelect={() => navigate({ to: "/portal/programs" as any })} data-menu-programs>
+                <CardMenuItem onSelect={() => navigate({ to: "/portal/programs" as any, search: { tab: "mine" } as any })} data-menu-programs>
                   <LayoutGrid className="mr-2 h-4 w-4" /> My programs
                 </CardMenuItem>
               )}
