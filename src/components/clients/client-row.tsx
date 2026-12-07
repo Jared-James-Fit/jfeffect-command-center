@@ -1,3 +1,6 @@
+import { CoachingRosterDialog } from "@/components/account/coaching-roster";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { ArrowRightLeft } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { useState, type ReactElement, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -196,6 +199,8 @@ export function ClientRow({
   const readOnly = !!memberAccount?.readOnly;
   const canOpenServices = !readOnly && (isAdmin || role === "coach");
   const [servicesOpen, setServicesOpen] = useState(false);
+  const [handoffOpen, setHandoffOpen] = useState(false);
+  const canHandoff = !viewOnly && !memberAccount && (isAdmin || role === "coach") && !["Archived", "Deactivated", "Deleted", "Inactive", "Suspended", "Cancelled", "Lead", "Member"].includes(r.client_status ?? "");
   const enterPov = () => pov.enter(r.id, { fallbackName: r.full_name });
   // The workout quick view (a drawer over the list), or without one client view straight onto
   // today's workout as the client sees it. Only with a program to open.
@@ -313,7 +318,7 @@ export function ClientRow({
           onManageServices={canOpenServices ? () => setServicesOpen(true) : undefined}
           showMessage={!viewOnly && (memberAccount?.canMessage ?? !["Archived", "Deactivated", "Deleted"].includes(r.client_status ?? ""))}
           showBilling={isAdmin && !viewOnly}
-          extraItems={memberAccount?.menuItems}
+          extraItems={<>{memberAccount?.menuItems}{canHandoff && <DropdownMenuItem onSelect={() => setHandoffOpen(true)}><ArrowRightLeft className="h-4 w-4" /> Assign coach</DropdownMenuItem>}</>}
           trigger={
             <Button variant="ghost" size="icon" className="h-10 w-10 shrink-0" aria-label="More account actions">
               <MoreHorizontal className="h-4 w-4" />
@@ -322,6 +327,7 @@ export function ClientRow({
         />}
       </div>
 
+      {handoffOpen && <CoachingRosterDialog clientId={r.id} onClose={() => setHandoffOpen(false)} />}
       {servicesOpen && <ManageServicesDialog clientId={r.id} name={r.full_name} onClose={() => setServicesOpen(false)} />}
       {!readOnly && <><ClientQuickSheet kind={sheet} clientId={r.id} clientName={r.full_name} onClose={() => setSheet(null)} />
       <AssignProgramDialog open={assignOpen} onOpenChange={setAssignOpen} clientId={r.id} clientName={r.full_name} />
