@@ -39,6 +39,7 @@ export function useCompetitionOverview(linkedWork = false, enabled = true) {
         today: q.data.today,
         competitions: q.data.competitions as any,
         assessments: q.data.assessments as any,
+        roster: q.data.roster,
       })
     : null;
   return { q, view };
@@ -62,6 +63,7 @@ const href = (i: {
           tab: "competition",
           competition: i.competitionId,
           ...(i.assessmentId ? { assessment: i.assessmentId } : {}),
+          ...(i.kind === "prep" ? { section: "preparation" } : i.kind === "gameplan" ? { section: "gameplan" } : {}),
         },
       };
 
@@ -133,7 +135,7 @@ export function CompetitionsCard() {
       })}
       {view.items.length ? (
         <details className="mt-2 border-t border-border pt-2 text-sm">
-          <summary className="cursor-pointer text-muted-foreground">Assessment activity</summary>
+          <summary className="cursor-pointer text-muted-foreground">Meet priorities</summary>
           <ul className="divide-y divide-border">
           {view.items.slice(0, 6).map((i, n) => (
             <li key={`${i.kind}:${i.assessmentId ?? i.competitionId}:${n}`}>
@@ -189,6 +191,7 @@ export function CompetitionsInboxRow({ linkedWork = false, onChat }: {
   const items = view?.actions ?? [];
   const top = items[0];
   const concern = selected?.kind === "intervene" ? selected : null;
+  const workflow = selected?.kind === "prep" || selected?.kind === "gameplan" ? selected : null;
   const matchingConcern = concern && items.find((item) => item.id === concern.id);
   const changeOpen = (next: boolean) => {
     setOpen(next);
@@ -221,8 +224,18 @@ export function CompetitionsInboxRow({ linkedWork = false, onChat }: {
       />
       <CoachingActionSheet open={open} onOpenChange={changeOpen} title="Competitions" count={items.length}
         filter={filter} onFilter={<ActionFilters options={COMPETITION_FILTERS} value={filter} onChange={setFilter} />}
-        onBack={concern ? () => setSelected(null) : undefined}
-        detail={concern && (
+        onBack={concern || workflow ? () => setSelected(null) : undefined}
+        detail={workflow ? (
+          <section className="space-y-3">
+            <h3 className="font-semibold">{workflow.athlete} · {workflow.meet}</h3>
+            <p className="text-sm text-muted-foreground">{workflow.title}</p>
+            {items.some((item) => item.id === workflow.id) ? linkedWork ? (
+              <p className="text-sm">Open the athlete’s competition in your staff account to make this decision.</p>
+            ) : (
+              <Button size="sm" onClick={() => { changeOpen(false); void navigate(href(workflow) as any); }}>{workflow.action}</Button>
+            ) : <p className="text-sm text-muted-foreground">This decision has already been resolved.</p>}
+          </section>
+        ) : concern && (
           <section className="space-y-3" data-competition-concern>
             <h3 className="font-semibold">{concern.athlete} · {concern.meet}</h3>
             <p className="text-sm text-muted-foreground">{countdownWords(concern.daysOut)}</p>
