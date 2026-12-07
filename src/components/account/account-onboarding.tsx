@@ -162,10 +162,11 @@ export function AccountOnboarding({
                   {[data.email, data.phone].filter(Boolean).join(" · ")}
                 </p>
               )}
+              {data.action === "Set up access" && data.canEditContact === false && <p className="text-xs text-muted-foreground">Ask your team admin to add or correct the invitation contact details.</p>}
               <div className="flex flex-wrap items-center gap-2">
                 <Button
                   size="sm"
-                  disabled={busy || (data.restricted && data.action !== "Set up access")}
+                  disabled={busy || (data.restricted && data.action !== "Set up access") || (data.action === "Set up access" && data.canEditContact === false)}
                   onClick={() => {
                     if (data.action === "Set up access") setEditing(true);
                     else void run(data.action === "Resend invitation" ? "resend" : "send");
@@ -173,7 +174,7 @@ export function AccountOnboarding({
                 >
                   {data.action}
                 </Button>
-                {data.action !== "Set up access" && (
+                {data.action !== "Set up access" && data.canEditContact !== false && (
                   <Button
                     size="sm"
                     variant="ghost"

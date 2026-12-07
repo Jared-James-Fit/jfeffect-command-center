@@ -1,3 +1,4 @@
+import { allowedGroup, canManageOwnedGroup } from "@/lib/group-workspace-scope";
 import { hasCoachChat } from "@/lib/coach-chat-access";
 import { Link, redirect, useNavigate, useSearch } from "@tanstack/react-router";
 import { ErrorState, ListSkeleton, OfflineState } from "@/components/loading";
@@ -59,7 +60,7 @@ import { CreateGroupDialog } from "@/components/create-group-dialog";
 import { MessageInboxTabs } from "@/components/messages/inbox-tabs";
 import { InboxControls } from "@/components/messages/inbox-chips";
 import { inPrimary, type PrimaryFilter } from "@/lib/inbox-filters";
-import { listAllGroupsForAdmin, listMyGroupMemberships, markGroupRead } from "@/lib/group-chats";
+import { listAllGroupsForAdmin, listViewerCoachingGroups, listMyGroupMemberships, markGroupRead } from "@/lib/group-chats";
 import { useAdminNavBadgeCounts } from "@/hooks/use-admin-nav-badges";
 import { MassMessageDialog } from "@/components/mass-message-dialog";
 import { HelpCircle, Megaphone, SlidersHorizontal, Users as UsersIcon, X, Zap } from "lucide-react";
@@ -424,16 +425,18 @@ export function MessagesInbox({
 
   // Coach-run group chats: rows in the same list (All, Unread, Groups), read like 1:1 rows.
   const { data: rawGroups = [] } = useQuery({
-    queryKey: ["chat-groups", true],
-    enabled: role === "admin" || role === "coach",
-    queryFn: listAllGroupsForAdmin,
+    queryKey: ["chat-groups", true, user?.id, role],
+    enabled: !!user && (role === "admin" || role === "coach"),
+    queryFn: () => role === "admin" ? listAllGroupsForAdmin() : listViewerCoachingGroups(user!.id, true),
+    staleTime: 0,
+    refetchOnMount: "always",
   });
-  const staffGroups = Array.isArray(rawGroups) ? rawGroups : [];
   const { data: myMemberships = [] } = useQuery({
     queryKey: ["group-memberships", user?.id ?? null],
     enabled: !!user?.id,
     queryFn: () => listMyGroupMemberships(user!.id),
   });
+  const staffGroups = useMemo(() => (Array.isArray(rawGroups) ? rawGroups : []).filter(g => allowedGroup(g, user?.id, myMemberships, role === "admin")), [rawGroups, user?.id, myMemberships, role]);
   const { data: groupLast = {} as Record<string, any> } = useGroupLastMessages(staffGroups.map((g) => g.id));
   useGroupListRealtime("admin-groups");
   const groupItems = useMemo(() => {
@@ -1630,7 +1633,7 @@ export function MessagesInbox({
         )}
       >
         {openGroup ? (
-          <GroupThreadPane key={openGroup.id} group={openGroup} canManage onBack={clearSelection} />
+          <GroupThreadPane key={openGroup.id} group={openGroup} canManage={!viewOnly && canManageOwnedGroup(openGroup, user?.id, myMemberships, role === "admin")} onBack={clearSelection} />
         ) : supportOpen ? (
           <MemberSupportPane
             key={openSupport?.threadId ?? supportId ?? `client:${selected?.id}`}

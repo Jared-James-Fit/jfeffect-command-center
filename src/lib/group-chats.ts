@@ -121,6 +121,28 @@ export async function listAllGroupsForAdmin(): Promise<ChatGroup[]> {
   return data ?? [];
 }
 
+/** Read only groups that the current viewer created or explicitly joined.
+ * Query restricted IDs, rather than fetching the entire business inbox and hiding rows.
+ */
+export async function listViewerCoachingGroups(userId: string, includeArchived = false): Promise<ChatGroup[]> {
+  const membership = await db.from("chat_group_members").select("group_id").eq("user_id", userId);
+  if (membership.error) throw membership.error;
+  const ids = [...new Set<string>((membership.data ?? []).map((m: {group_id: string}) => m.group_id))];
+  const base = () => {
+    const q = db.from("chat_groups").select("*").eq("kind", "group").neq("name", "");
+    return includeArchived ? q : q.eq("archived", false);
+  };
+  const owned = await base().eq("created_by", userId);
+  if (owned.error) throw owned.error;
+  const groups = new Map<string, ChatGroup>((owned.data ?? []).map((g: ChatGroup) => [g.id, g]));
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data, error } = await base().in("id", ids.slice(i, i + 100));
+    if (error) throw error;
+    for (const g of data ?? []) groups.set(g.id, g);
+  }
+  return [...groups.values()].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+}
+
 export async function listGroupMessages(groupId: string): Promise<GroupMessage[]> {
   const { data, error } = await db.from("group_messages").select("*").eq("group_id", groupId).order("created_at", { ascending: true });
   if (error) throw error;

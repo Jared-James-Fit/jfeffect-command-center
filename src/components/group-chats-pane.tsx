@@ -20,7 +20,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import {
-  listMyGroups, listMyGroupMemberships, markGroupRead, type ChatGroup,
+  listMyGroups, listViewerCoachingGroups, listMyGroupMemberships, markGroupRead, type ChatGroup,
 } from "@/lib/group-chats";
 import { useResyncOnResume, onRealtimeRejoin } from "@/hooks/use-resync-on-resume";
 import { LiveAvatar } from "@/components/live-indicator";
@@ -156,8 +156,9 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
   }, []);
 
   const { data: groups = [], isFetched: groupsFetched } = useQuery({
-    queryKey: ["chat-groups", false],
-    queryFn: () => listMyGroups(),
+    queryKey: ["chat-groups", false, viewerId, accountRole, isImpersonating],
+    enabled: !!viewerId,
+    queryFn: () => accountRole === "admin" && !isImpersonating ? listMyGroups() : listViewerCoachingGroups(viewerId!),
   });
 
   // Member-to-member chats (and requests). Private to the two people, so
@@ -766,7 +767,7 @@ export function GroupChatsPane({ pinned: pinnedProp }: { pinned?: PinnedChat | P
 
       {crewOpen && user && groupKind === "crew" && <CreateCrewSheet key={user.id} open onOpenChange={setCrewOpen} onCreated={openCreatedGroup} />}
       {crewOpen && user && groupKind === "coaching" && <CreateGroupDialog key={user.id} open onOpenChange={setCrewOpen} onCreated={(id, group) => {
-        qc.setQueryData<ChatGroup[]>(["chat-groups", false], (items = []) => [group, ...items.filter((item) => item.id !== id)]);
+        qc.setQueryData<ChatGroup[]>(["chat-groups", false, viewerId, accountRole, isImpersonating], (items = []) => [group, ...items.filter((item) => item.id !== id)]);
         openCreatedGroup(id);
       }} />}
       {canEdit && (
@@ -911,13 +912,13 @@ function SelectDot({ on }: { on: boolean }) {
 
 /** Client Messenger's "Chats" toggle: any groups or 1:1 chats? + how many are new. */
 export function useMyGroupSummary() {
-  const { user } = useAuth();
+  const { user, accountRole } = useAuth();
   const { isImpersonating } = useClientImpersonation();
   const viewerId = usePortalUserId() ?? null;
   const { data: rawGroups = [] } = useQuery({
-    queryKey: ["chat-groups", false],
-    queryFn: listMyGroups,
-    enabled: !!user,
+    queryKey: ["chat-groups", false, viewerId, accountRole, isImpersonating],
+    queryFn: () => accountRole === "admin" && !isImpersonating ? listMyGroups() : listViewerCoachingGroups(viewerId!),
+    enabled: !!user && !!viewerId,
   });
   const { data: rawMemberships = [] } = useQuery({
     queryKey: ["group-memberships", viewerId],

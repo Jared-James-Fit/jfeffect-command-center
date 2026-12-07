@@ -15,7 +15,8 @@ import { readStoredSession } from "@/lib/session-hint";
 // v8 evicts saved copies holding expired signed photo links (the "?" boxes).
 // v9 evicts saved Maps that came back as `{}` (the Hall of Strength's "T?.get is not a function").
 // v10 refreshes persisted short names on Crew and Rankings.
-export const QUERY_PERSIST_BUSTER = "v10";
+// v11 drops stale coaching group caches after tightening viewer scope.
+export const QUERY_PERSIST_BUSTER = "v11";
 export const QUERY_PERSIST_KEY = "jfeffect-rq-cache";
 // Whose cache that is (a user id). Kept through sign-out on purpose: queries
 // still running while signing out can save a little of the old account back,
@@ -56,6 +57,11 @@ const DO_NOT_PERSIST_PREFIXES = [
   // Unread state behind the nav badges. Keys aren't per-user and a disk
   // snapshot is up to 24h old, so a restored copy could light a badge for
   // another account on the same phone or for chats already read.
+  "chat-groups",
+  "group-",
+  "mass-groups",
+  "group-create-people",
+  "group-manage-people",
   "direct-threads",
   "crew-threads",
   "community-activity",

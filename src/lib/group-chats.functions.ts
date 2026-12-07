@@ -15,6 +15,8 @@ export const createGroupChat = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => CreateGroupSchema.parse(d))
   .handler(async ({ data, context }) => {
+    const { requireOwnGroupRecipients } = await import("./staff-group-scope.server");
+    await requireOwnGroupRecipients(context, data.member_user_ids);
     const { createStaffGroup } = await import("./create-staff-group.server");
     return createStaffGroup(context.supabase, context.userId, data);
   });
@@ -33,6 +35,8 @@ export const updateGroupChat = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => UpdateGroupSchema.parse(d))
   .handler(async ({ data, context }) => {
     const { supabase } = context as any;
+    const { requireStaffGroup } = await import("./staff-group-scope.server");
+    await requireStaffGroup(context, data.group_id, "manage");
     const patch: Record<string, unknown> = {};
     if (data.name !== undefined) patch.name = data.name;
     if (data.description !== undefined) patch.description = data.description;
@@ -53,6 +57,9 @@ export const addGroupMembers = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => AddMembersSchema.parse(d))
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context as any;
+    const { requireStaffGroup, requireOwnGroupRecipients } = await import("./staff-group-scope.server");
+    await requireStaffGroup(context, data.group_id, "manage");
+    await requireOwnGroupRecipients(context, data.user_ids);
     const rows = data.user_ids.map((u) => ({
       group_id: data.group_id, user_id: u, role: "member" as const, added_by: userId,
     }));
@@ -71,6 +78,8 @@ export const removeGroupMember = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) => RemoveMemberSchema.parse(d))
   .handler(async ({ data, context }) => {
     const { supabase } = context as any;
+    const { requireStaffGroup } = await import("./staff-group-scope.server");
+    await requireStaffGroup(context, data.group_id, "manage");
     const { error } = await supabase.from("chat_group_members")
       .delete().eq("group_id", data.group_id).eq("user_id", data.user_id);
     if (error) throw new Error(error.message);
@@ -141,6 +150,8 @@ export const sendMassMessage = createServerFn({ method: "POST" })
 
     if (data.mode === "group") {
       if (!data.group_id) throw new Error("group_id required");
+      const { requireStaffGroup } = await import("./staff-group-scope.server");
+      await requireStaffGroup(context, data.group_id, "post");
       const { error } = await supabase.from("group_messages").insert({
         group_id: data.group_id,
         sender_id: userId,
@@ -182,7 +193,7 @@ export const sendMassMessage = createServerFn({ method: "POST" })
     const rows = clientIds.map((cid) => ({
       client_id: cid,
       sender_id: userId,
-      sender_role: "admin",
+      sender_role: isAdmin ? "admin" : "coach",
       body: data.body,
       attachments: [],
       message_type: "General",

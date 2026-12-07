@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { createFileRoute } from "@tanstack/react-router";
 import { FocusUsageCard } from "@/components/admin/focus-usage-card";
 import { PhotoReminderSettingsCard } from "@/components/headshots/headshot-admin";
@@ -30,11 +31,16 @@ import { DeveloperToolsCard } from "@/components/admin/developer-tools-card";
 export const Route = createFileRoute("/_authenticated/admin/settings")({ component: SettingsPage });
 
 function SettingsPage() {
-  const { user, role } = useAuth();
+  const { role } = useAuth();
+  if (role === "coach") return <><SettingsTabs /><PageHeader title="Workspace settings" subtitle="Your own coaching account." /><div className="grid gap-4 p-4 md:p-8"><AccountProfileSettings roleLabel="Coach" /><Card className="space-y-3 p-5"><h3 className="font-semibold">Coaching tools</h3><p className="text-sm text-muted-foreground">Manage your account, clients and availability. Business-wide integrations and finance remain with the team owner.</p><div className="flex flex-wrap gap-2"><ActionButton asChild variant="outline"><Link to="/admin/account">My account</Link></ActionButton><ActionButton asChild variant="outline"><Link to="/admin/calendar">Calendar</Link></ActionButton></div></Card></div></>;
+  return <BusinessSettingsPage />;
+}
+
+function BusinessSettingsPage() {
+  const { role, viewOnly } = useAuth();
   // Already an admin: no "Make me admin", and no second copy of the Account tab's profile.
   const isAdmin = role === "admin";
   const [email, setEmail] = useState("");
-  const [busy, setBusy] = useState(false);
   const qc = useQueryClient();
   const testFn = useServerFn(sendTestEmail);
   const [testTo, setTestTo] = useState("");
@@ -89,16 +95,8 @@ function SettingsPage() {
     }
   };
 
-  const promoteSelfToAdmin = async () => {
-    if (!user) return;
-    setBusy(true);
-    const { error } = await supabase.from("user_roles").insert({ user_id: user.id, role: "admin" });
-    setBusy(false);
-    if (error) return toast.error(error.message);
-    toast.success("You are now an admin. Refresh the page.");
-  };
-
   const inviteAsAdmin = async () => {
+    if (!isAdmin || viewOnly) return;
     toast.info("Invite a user by sharing the signup link; then promote them from this screen once they sign up.");
     if (email) {
       const { data: prof } = await supabase.from("profiles").select("id").eq("email", email).maybeSingle();
@@ -125,12 +123,6 @@ function SettingsPage() {
           <h3 className="flex items-center gap-2 text-base font-semibold">
             <ShieldCheck className="h-4 w-4 text-muted-foreground" /> Admin access
           </h3>
-          {!isAdmin && (
-            <>
-              <p className="text-xs text-muted-foreground">First-time setup: promote yourself to admin to unlock the full command center.</p>
-              <ActionButton onClick={promoteSelfToAdmin} jobLabel="Promoting self to admin" className="w-full font-semibold">Make me admin</ActionButton>
-            </>
-          )}
           <div className={isAdmin ? "space-y-2" : "space-y-2 border-t border-border/50 pt-4"}>
             <Label htmlFor="promote-admin-email">Promote another user (by email)</Label>
             <div className={isAdmin ? "flex flex-col gap-2 sm:flex-row" : "space-y-2"}>

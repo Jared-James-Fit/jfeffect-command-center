@@ -30,7 +30,7 @@ export function ManageGroupDialog({
   const addMembers = useServerFn(addGroupMembers);
   const removeMember = useServerFn(removeGroupMember);
   const deleteGroups = useServerFn(deleteGroupChats);
-  const { role } = useAuth();
+  const { role, user } = useAuth();
   const isAdmin = role === "admin";
 
   const [name, setName] = useState(group.name);
@@ -54,12 +54,12 @@ export function ManageGroupDialog({
   const memberIds = useMemo(() => new Set(members.map((m) => m.user_id)), [members]);
 
   const { data: people = [] } = useQuery({
-    queryKey: ["group-manage-people"],
+    queryKey: ["group-manage-people", user?.id, role],
     enabled: open,
     queryFn: async () => {
       const [{ data: clients }, { data: app }] = await Promise.all([
         supabase.from("clients").select("user_id, full_name, email").eq("archived", false).not("user_id", "is", null),
-        supabase.from("app_members").select("user_id, full_name, email").eq("status", "Active").not("user_id", "is", null),
+        isAdmin ? supabase.from("app_members").select("user_id, full_name, email").eq("status", "Active").not("user_id", "is", null) : Promise.resolve({ data: [] }),
       ]);
       const seen = new Set<string>();
       const out: { user_id: string; full_name: string | null; email: string | null }[] = [];

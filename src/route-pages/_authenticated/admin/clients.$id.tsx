@@ -752,7 +752,7 @@ export function ClientProfileWorkspace({
         />
 
         <TabsContent value="summary" className={WORKSPACE_GRID_CLASS}>
-          {isAdminLogin && !viewOnly && !form.user_id && (!form.invite_sent_at || form.onboarding) && <Card className="p-4 md:col-span-3">
+          {(isAdminLogin || (loginRole === "coach" && !form.prepared_member_id)) && !viewOnly && !form.user_id && (!form.invite_sent_at || form.onboarding) && <Card className="p-4 md:col-span-3">
             <AccountOnboarding kind={form.prepared_member_id ? "member" : "client"} id={form.prepared_member_id || id} onChanged={() => {
               void qc.invalidateQueries({ queryKey: ["client", id] });
             }} />
@@ -1228,7 +1228,7 @@ export function ClientProfileWorkspace({
                 <Field label="Last sign-in" value={fmtDate(form.last_signed_in_at)} />
                 <Field label="Service access" value={form.status === "Deactivated" ? "Deactivated" : "Active"} />
               </div>
-              {isAdminLogin && !viewOnly && <AccountOnboarding kind={form.prepared_member_id ? "member" : "client"} id={form.prepared_member_id || id} onChanged={() => {
+              {(isAdminLogin || (loginRole === "coach" && !form.prepared_member_id)) && !viewOnly && <AccountOnboarding kind={form.prepared_member_id ? "member" : "client"} id={form.prepared_member_id || id} onChanged={() => {
                 void qc.invalidateQueries({ queryKey: ["client", id] });
               }} />}
               {(!form.onboarding && (form.invite_sent_at || form.user_id) || form.user_id) && (() => {

@@ -323,11 +323,11 @@ function ClientsDirectoryPage() {
         // Phones: Add sits on the title's row, not a row of its own above it.
         actionsInline
         actions={
-          isAdmin && !viewOnly && kind === "clients" ? (
+          (isAdmin || role === "coach") && !viewOnly && kind === "clients" ? (
             // Not an every-visit action, so a quiet + rather than the screen's red button.
-            <Button variant="outline" size="sm" className="h-10 w-10 px-0 sm:w-auto sm:px-3" onClick={() => setAddOpen(true)} aria-label="Add client">
+            <Button variant="outline" size="sm" className="h-10 gap-1.5 px-3" onClick={() => setAddOpen(true)} aria-label="Add client">
               <Plus className="h-4 w-4" />
-              <span className="hidden sm:inline">Add client</span>
+              <span>Add client</span>
             </Button>
           ) : isAdmin && !viewOnly && kind === "members" ? (
             <NewMemberButton />
@@ -432,6 +432,7 @@ function ClientsDirectoryPage() {
             lifecycle={lifecycle}
             // Back to the default view, but stay on the same tab (Active / Archived / Deactivated).
             onClear={clearFilters}
+            onAdd={(isAdmin || role === "coach") && !viewOnly && lifecycle === "active" ? () => setAddOpen(true) : undefined}
           />
         ) : (
           <ul className="space-y-2">
@@ -474,7 +475,9 @@ function EmptyState({
   match,
   lifecycle,
   onClear,
+  onAdd,
 }: {
+  onAdd?: () => void;
   starred?: boolean;
   hasFilters: boolean;
   flags: DirectoryFilterKey[];
@@ -530,7 +533,7 @@ function EmptyState({
       </div>
       {hasFilters ? (
         <Button variant="outline" size="sm" onClick={onClear}>Clear filters</Button>
-      ) : null}
+      ) : onAdd ? <Button size="sm" onClick={onAdd}><Plus className="mr-1.5 h-4 w-4" />Add client</Button> : null}
     </Card>
   );
 }
