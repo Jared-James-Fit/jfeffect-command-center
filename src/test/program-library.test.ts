@@ -226,3 +226,22 @@ describe("the JF Effect programs live only in the membership app", () => {
     expect(page).toContain('scope === "membership" && !q.trim() ? libraryCategorySections(shown)');
   });
 });
+
+describe("private by default program templates", () => {
+  it("requires an explicit visibility choice when creating a team template", () => {
+    const source = read("src/lib/pl-programs.ts");
+    const create = source.slice(source.indexOf("export async function createTemplate("), source.indexOf("export async function getTemplate("));
+    expect(create).toContain('visibility: input.visibility ?? "private"');
+    expect(create).not.toContain('visibility: input.visibility ?? "team"');
+  });
+
+  it("never inherits team visibility or the previous owner's role when copying a program", () => {
+    const source = read("src/lib/pl-programs.ts");
+    const duplicate = source.slice(source.indexOf("export async function duplicateTemplate("));
+    const copyInsert = duplicate.slice(0, duplicate.indexOf(".single();"));
+    expect(copyInsert).toContain("owner_role: _role");
+    expect(copyInsert).toContain("visibility: _visibility");
+    expect(copyInsert).toContain('visibility: "private"');
+    expect(copyInsert).toContain("owner_user_id: au.user?.id");
+  });
+});
