@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Archive, MoreHorizontal, RotateCcw, Trash2, UserMinus } from "lucide-react";
@@ -22,6 +22,9 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { changeTeamLifecycle } from "@/lib/team-lifecycle.functions";
+import { useClientImpersonation } from "@/lib/client-impersonation";
+import { endPovFn } from "@/lib/pov/pov-session.functions";
+import { getPovSession, subscribePov } from "@/lib/pov/pov-store";
 
 export type TeamTarget = { kind: "member" | "staff" | "coach"; id: string };
 type Action = "archive" | "remove" | "restore" | "delete";
@@ -53,6 +56,9 @@ export function TeamLifecycleMenu({
 }) {
   const mutate = useServerFn(changeTeamLifecycle);
   const qc = useQueryClient();
+  const { client, stop } = useClientImpersonation();
+  const session = useSyncExternalStore(subscribePov, getPovSession, () => null);
+  const inAccountView = !!client || !!session;
   const [action, setAction] = useState<Action | null>(null);
   const [busy, setBusy] = useState(false);
   const labels = {
@@ -72,8 +78,18 @@ export function TeamLifecycleMenu({
       "This permanently deletes the team record, ends its access and clears current coaching assignments. Personal accounts and client history are kept.",
   };
 
+  function returnToAdmin() {
+    // Browser back/deep links can leave client POV active without its portal banner.
+    // End the view using the existing audited exit path; never enable edits or
+    // bypass POV middleware. A separate confirmation is required for team changes.
+    const session = getPovSession() ?? client?.pov;
+    if (session) void endPovFn({ data: { sessionId: session.id, why: "exit" } }).catch(() => {});
+    stop();
+    toast.message("Back in your admin account. Confirm the team change to continue.");
+  }
+
   async function confirm(requested: Action | null) {
-    if (!requested || busy) return;
+    if (!requested || busy || protectedAccount || client || getPovSession()) return;
     setBusy(true);
     try {
       await mutate({ data: { kind: target.kind, id: target.id, action: requested } });
@@ -114,9 +130,9 @@ export function TeamLifecycleMenu({
         variant="outline"
         className="h-10 shrink-0"
         disabled={busy}
-        onClick={() => void confirm(pendingAction)}
+        onClick={() => inAccountView ? returnToAdmin() : void confirm(pendingAction)}
       >
-        {busy ? "Saving…" : resumeLabels[pendingAction]}
+        {busy ? "Saving…" : inAccountView ? "Return to admin" : resumeLabels[pendingAction]}
       </Button>
     );
   if (protectedAccount && !children) return null;
@@ -189,7 +205,10 @@ export function TeamLifecycleMenu({
                   ? `Delete the team record for ${name}?`
                   : `${action && labels[action]} ${name}?`}
             </AlertDialogTitle>
-            <AlertDialogDescription>{action && descriptions[action]}</AlertDialogDescription>
+            <AlertDialogDescription>
+              {action && descriptions[action]}
+              {inAccountView && " You are still viewing another account. Return to your admin account before confirming this change."}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
@@ -200,10 +219,11 @@ export function TeamLifecycleMenu({
               }
               onClick={(event) => {
                 event.preventDefault();
-                void confirm(action);
+                if (inAccountView) returnToAdmin();
+                else void confirm(action);
               }}
             >
-              {busy ? "Saving…" : action && labels[action]}
+              {busy ? "Saving…" : inAccountView ? "Return to admin" : action && labels[action]}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
