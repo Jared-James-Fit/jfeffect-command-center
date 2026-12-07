@@ -69,7 +69,7 @@ export const CHECKIN_TEXT_STYLE = [
 
 export function formatCheckinText(text: string): string {
   const t = String(text ?? "").replace(/\r\n/g, "\n").replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
-  if (!t || t.includes("\n\n") || wordCount(t) < 35) return t;
+  if (!t || t.includes("\n\n") || wordCount(t) < 25) return t;
   const sentences = t.split(/(?<=[.!?])\s+(?=[A-Za-z])/).filter(Boolean);
   if (sentences.length < 2) return t;
   const groups: string[] = [];
