@@ -177,8 +177,9 @@ export function BlockSwitcher({
 
   return (
     <>
-    {variant === "menu" ? menu : <div className="flex min-w-0 items-center gap-1 px-2 py-1"><div ref={tabsRef} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overscroll-x-contain" role="tablist" aria-label="This client's blocks">
-      <Layers className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+    {variant === "menu" ? menu : <div className="flex min-w-0 items-center gap-1 px-2 py-1">
+      <span className="flex shrink-0 items-center gap-1 px-1 text-xs font-medium text-muted-foreground"><Layers className="h-4 w-4" aria-hidden /> Blocks</span>
+      <div ref={tabsRef} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overscroll-x-contain" role="tablist" aria-label="This client's blocks">
       {(blocks as any[]).map((b, i) => {
         const active = b.id === currentBlockId;
         const isSwitching = switching === b.id;
@@ -234,7 +235,7 @@ export function BlockSwitcher({
         );
       })}
     </div>
-      {allowAdd && <button type="button" className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:bg-muted max-md:h-10" aria-label="Add block" onClick={() => setAddOpen(true)}><Plus className="h-4 w-4" /> Block</button>}
+      {allowAdd && <button type="button" className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:bg-muted max-md:h-10" aria-label="Add block" onClick={() => setAddOpen(true)}><Plus className="h-4 w-4" aria-hidden /> Add block</button>}
     </div>}
     {allowAdd && addOpen && <NewBlockDialog open={addOpen} onOpenChange={setAddOpen} clientId={clientId} preps={preps} onCreated={(id: string) => { void qc.invalidateQueries({ queryKey: ["pl-blocks", clientId] }); void qc.invalidateQueries({ queryKey: ["pl-template-assignments"] }); void qc.invalidateQueries({ queryKey: ["admin-finder-assignments"] }); void handleClick(null, id); }} />}
     <AlertDialog
