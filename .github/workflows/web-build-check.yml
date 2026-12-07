@@ -36,6 +36,9 @@ jobs:
           sed -i -E 's#https://europe-west[0-9]-npm\.pkg\.dev/lovable-core-prod/[a-z0-9-]+/#https://registry.npmjs.org/#g' bun.lock
           bun install --frozen-lockfile --ignore-scripts
 
+      - name: Run staff profile save and sync regression tests
+        run: npm test -- src/test/staff-identity.test.ts src/test/logged-set-saves.test.ts
+
       - name: Run coach Add client regression tests
         run: npm test -- src/test/coach-add-client.test.ts
 
