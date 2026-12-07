@@ -58,7 +58,7 @@ jobs:
         run: npm test -- src/test/coaching-sessions-after.test.ts src/test/meeting-intelligence.test.ts src/test/meeting-memory.test.ts
 
       - name: Run POV identity and parity regression tests
-        run: npm test -- src/test/pov-passive-activity.test.ts src/test/pov-scoped-reads.test.ts src/test/coach-pov-target.test.ts src/test/coach-pov-session-contract.test.ts
+        run: npm test -- src/test/pov-passive-activity.test.ts src/test/pov-scoped-reads.test.ts src/test/coach-pov-target.test.ts src/test/coach-pov-session-contract.test.ts src/test/coach-pov-transport.test.ts
 
       - name: Run prep request regression tests
         run: npm test -- src/test/lift-request-template.test.ts src/test/lift-recorded-date.test.ts src/test/lift-request-send.test.ts src/test/form-quick-answers.test.ts

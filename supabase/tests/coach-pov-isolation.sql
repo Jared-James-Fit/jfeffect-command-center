@@ -64,3 +64,39 @@ DO $$ BEGIN
  IF public.coach_pov_start('40000000-0000-0000-0000-000000000001')->>'mode'<>'view' THEN RAISE EXCEPTION 'server-confirmed MFA failed'; END IF;
 END $$;
 ROLLBACK;
+
+-- Real transaction-local effective identity and proof, with RLS under the
+-- authenticated role. The grant is created in one transaction, read in another.
+\ir ../../drizzle/migrations/0035_coach_pov_scoped_reads.sql
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claims','{"sub":"10000000-0000-0000-0000-000000000001","session_id":"30000000-0000-0000-0000-000000000001","aal":"aal2","role":"authenticated"}',false);
+SELECT set_config('fixture.scope_grant',(public.coach_pov_start('40000000-0000-0000-0000-000000000001')->>'id'),false);
+RESET ROLE;
+BEGIN READ ONLY;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.headers',jsonb_build_object('x-jf-coach-pov',current_setting('fixture.scope_grant'))::text,true);
+SELECT public.coach_pov_scope_request();
+DO $$ BEGIN
+ IF auth.uid()<>'20000000-0000-0000-0000-000000000001'::uuid THEN RAISE EXCEPTION 'effective identity failed'; END IF;
+ IF public.coach_pov_read_identity()->>'sessionId'<>current_setting('fixture.scope_grant') THEN RAISE EXCEPTION 'identity probe failed'; END IF;
+ IF (SELECT count(*) FROM public.clients)<>1 OR NOT EXISTS(SELECT 1 FROM public.clients WHERE full_name='A athlete') THEN RAISE EXCEPTION 'RLS parity failed'; END IF;
+ IF current_setting('response.headers',true) NOT LIKE '%'||current_setting('fixture.scope_grant')||'%' THEN RAISE EXCEPTION 'scope proof missing'; END IF;
+ IF auth.jwt() ? 'session_id' THEN RAISE EXCEPTION 'actor session leaked'; END IF;
+END $$;
+COMMIT;
+-- The transaction-local identity must not affect the next regular request.
+BEGIN;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.headers','{}',true);
+SELECT public.coach_pov_scope_request();
+DO $$ BEGIN
+ IF auth.uid()<>'10000000-0000-0000-0000-000000000001'::uuid OR (SELECT count(*) FROM public.clients)<>4 THEN RAISE EXCEPTION 'ordinary request changed'; END IF;
+END $$;
+ROLLBACK;
+BEGIN;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.headers',jsonb_build_object('x-jf-coach-pov',current_setting('fixture.scope_grant'))::text,true);
+DO $$ BEGIN
+ BEGIN PERFORM public.coach_pov_scope_request(); RAISE EXCEPTION 'write transaction accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+ROLLBACK;

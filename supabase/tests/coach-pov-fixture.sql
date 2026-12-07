@@ -1,4 +1,5 @@
 \set ON_ERROR_STOP on
+CREATE ROLE authenticator NOLOGIN;
 CREATE ROLE anon NOLOGIN;
 CREATE ROLE authenticated NOLOGIN;
 CREATE ROLE service_role NOLOGIN;
@@ -53,3 +54,11 @@ INSERT INTO public.clients VALUES
 INSERT INTO public.competition_handling VALUES
  ('50000000-0000-0000-0000-000000000003','20000000-0000-0000-0000-000000000001','active',null,null),
  ('50000000-0000-0000-0000-000000000004','20000000-0000-0000-0000-000000000001','cancelled',null,null);
+
+ALTER TABLE public.clients ENABLE ROW LEVEL SECURITY;
+GRANT SELECT ON public.clients TO authenticated;
+CREATE POLICY fixture_coach_clients ON public.clients FOR SELECT TO authenticated USING (
+ assigned_coach_id=(SELECT c.id FROM public.coaches c WHERE c.user_id=auth.uid() AND c.status='Active')
+ OR EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id=auth.uid() AND r.role='admin')
+);
+GRANT SELECT ON public.coaches, public.user_roles TO authenticated;
