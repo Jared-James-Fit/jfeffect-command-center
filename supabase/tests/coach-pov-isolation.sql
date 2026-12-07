@@ -1,0 +1,66 @@
+\set ON_ERROR_STOP on
+-- These are synthetic users and sessions in a disposable CI database only.
+-- Run the production migration, then exercise the actual grants as authenticated.
+\ir coach-pov-fixture.sql
+\ir ../../drizzle/migrations/0034_coach_pov_session_grants.sql
+BEGIN;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims','{"sub":"10000000-0000-0000-0000-000000000001","session_id":"30000000-0000-0000-0000-000000000001","aal":"aal2"}',true);
+DO $$
+DECLARE a jsonb; b jsonb; roster jsonb; old_id uuid; new_id uuid;
+BEGIN
+  a := public.coach_pov_start('40000000-0000-0000-0000-000000000001');
+  old_id := (a->>'id')::uuid;
+  IF a->>'coachUserId' <> '20000000-0000-0000-0000-000000000001' OR a->>'mode' <> 'view'
+    THEN RAISE EXCEPTION 'wrong effective identity'; END IF;
+  roster := public.coach_pov_roster(old_id);
+  IF jsonb_array_length(roster) <> 2 OR NOT roster @> '[{"full_name":"A athlete"},{"full_name":"Handled athlete"}]'
+    THEN RAISE EXCEPTION 'coach A roster isolation failed'; END IF;
+  IF public.coach_pov_check(old_id)->>'id' <> old_id::text THEN RAISE EXCEPTION 'check failed'; END IF;
+  BEGIN PERFORM 1 FROM public.coach_pov_sessions; RAISE EXCEPTION 'ledger exposed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN PERFORM public.coach_pov_start('40000000-0000-0000-0000-000000000003'); RAISE EXCEPTION 'draft allowed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  PERFORM set_config('request.jwt.claims','{"sub":"10000000-0000-0000-0000-000000000001","session_id":"30000000-0000-0000-0000-000000000002","aal":"aal2"}',true);
+  BEGIN PERFORM public.coach_pov_check(old_id); RAISE EXCEPTION 'different device accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  PERFORM set_config('request.jwt.claims','{"sub":"10000000-0000-0000-0000-000000000002","session_id":"30000000-0000-0000-0000-000000000003","aal":"aal2"}',true);
+  BEGIN PERFORM public.coach_pov_roster(old_id); RAISE EXCEPTION 'different actor accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  IF public.coach_pov_end(old_id) THEN RAISE EXCEPTION 'different actor closed grant'; END IF;
+  PERFORM set_config('request.jwt.claims','{"sub":"20000000-0000-0000-0000-000000000001","session_id":"30000000-0000-0000-0000-000000000004","aal":"aal2"}',true);
+  BEGIN PERFORM public.coach_pov_start('40000000-0000-0000-0000-000000000002'); RAISE EXCEPTION 'coach can impersonate'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  PERFORM set_config('request.jwt.claims','{"sub":"10000000-0000-0000-0000-000000000001","session_id":"30000000-0000-0000-0000-000000000001","aal":"aal1"}',true);
+  BEGIN PERFORM public.coach_pov_check(old_id); RAISE EXCEPTION 'unverified MFA accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  PERFORM set_config('request.jwt.claims','{"sub":"10000000-0000-0000-0000-000000000001","session_id":"30000000-0000-0000-0000-000000000001","aal":"aal2"}',true);
+  b := public.coach_pov_start('40000000-0000-0000-0000-000000000002');
+  new_id := (b->>'id')::uuid;
+  roster := public.coach_pov_roster(new_id);
+  IF jsonb_array_length(roster)<>1 OR NOT roster @> '[{"full_name":"B athlete"}]'
+    THEN RAISE EXCEPTION 'coach B roster isolation failed'; END IF;
+  BEGIN PERFORM public.coach_pov_check(old_id); RAISE EXCEPTION 'replaced grant accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  IF NOT public.coach_pov_end(new_id) THEN RAISE EXCEPTION 'exit did not revoke'; END IF;
+  BEGIN PERFORM public.coach_pov_check(new_id); RAISE EXCEPTION 'ended grant accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  PERFORM public.coach_pov_start('40000000-0000-0000-0000-000000000001');
+END;
+$$;
+RESET ROLE;
+-- Revoke a live target, then ensure the session is invalid even without an exit.
+UPDATE public.coaches SET archived=true WHERE id='40000000-0000-0000-0000-000000000001';
+SELECT set_config('fixture.grant_id',(SELECT id::text FROM public.coach_pov_sessions WHERE ended_at IS NULL),true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN
+ BEGIN PERFORM public.coach_pov_check(current_setting('fixture.grant_id')::uuid); RAISE EXCEPTION 'archived target accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+RESET ROLE;
+UPDATE public.coaches SET archived=false WHERE id='40000000-0000-0000-0000-000000000001';
+UPDATE public.coach_pov_sessions SET started_at=now()-interval '25 minutes',expires_at=now()-interval '5 minutes' WHERE ended_at IS NULL;
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN
+ BEGIN PERFORM public.coach_pov_roster(current_setting('fixture.grant_id')::uuid); RAISE EXCEPTION 'expired grant accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+RESET ROLE;
+-- A server-confirmed second factor, not a target session, also works.
+INSERT INTO public.fixture_mfa VALUES('10000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001');
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims','{"sub":"10000000-0000-0000-0000-000000000001","session_id":"30000000-0000-0000-0000-000000000001","aal":"aal1"}',true);
+DO $$ BEGIN
+ IF public.coach_pov_start('40000000-0000-0000-0000-000000000001')->>'mode'<>'view' THEN RAISE EXCEPTION 'server-confirmed MFA failed'; END IF;
+END $$;
+ROLLBACK;
