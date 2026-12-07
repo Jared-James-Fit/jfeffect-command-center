@@ -239,38 +239,50 @@ export function CostAnchorsSection({ anchors }: { anchors: CostAnchors }) {
  * Shown only while the example belongs on the page (cost-anchors.ts).
  */
 export function CostAnchorLine({ anchors }: { anchors: CostAnchors }) {
-  const { trainer } = anchors;
+  const { trainer, online } = anchors;
   const ref = useRef<HTMLDivElement | null>(null);
   useSeen(ref, "cost_anchor_view", "home", 0.5);
-  if (!trainer) return null;
+  if (!trainer && !online) return null;
   return (
-    <div ref={ref} className="mx-auto -mt-2 mb-8 max-w-xl text-center" data-anchor-line>
-      <p className="text-balance text-[15px] leading-relaxed text-muted-foreground">
-        For comparison, a personal trainer twice a week runs about{" "}
-        <span className="font-semibold text-foreground">{trainer.year} a year</span> at a city rec centre's published rate.
-      </p>
-      <Sources summary={ANCHOR_WORDS.trainerSources}>
-        <p className="font-medium text-foreground">{trainer.maths}</p>
-        <p>{trainer.otherFrequencies}</p>
-        <ul className="space-y-2.5">
-          {[trainer.source, ...trainer.others].map((s) => (
-            <li key={s.provider}>
-              <span className="font-medium text-foreground">{s.provider}.</span> {s.detail}{" "}
-              <a
-                href={s.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="whitespace-nowrap font-medium text-foreground underline underline-offset-4"
-              >
-                See their rates
-              </a>
-            </li>
-          ))}
-        </ul>
-        <p>
-          Checked {trainer.checkedOn}. {ANCHOR_WORDS.trainerGyms}
-        </p>
+    <div ref={ref} className="mx-auto mb-4 max-w-5xl px-5 py-5 text-center md:py-7" data-anchor-line>
+      <h2 className="text-balance text-[25px] font-semibold tracking-tight md:text-[32px]">
+        What does fitness support cost?
+      </h2>
+      <div className={cn("mx-auto mt-5 grid max-w-3xl gap-5", trainer && online && "sm:grid-cols-2")}>
+        {trainer && (
+          <div>
+            <p className="text-[13px] font-medium text-muted-foreground">Personal training</p>
+            <p className="mt-1 text-[36px] font-semibold leading-tight tracking-tight tabular-nums md:text-[48px]">{trainer.year}<span className="ml-1 text-[14px] font-medium text-muted-foreground">/year</span></p>
+            <p className="mx-auto max-w-xs text-[13px] leading-snug text-muted-foreground">Two private sessions weekly at a published rec centre rate. GST included.</p>
+          </div>
+        )}
+        {online && (
+          <div>
+            <p className="text-[13px] font-medium text-muted-foreground">Higher-priced online coaching</p>
+            <p className="mt-1 text-[36px] font-semibold leading-tight tracking-tight tabular-nums md:text-[48px]">{online.yearLow}<span className="px-1 text-[18px] text-muted-foreground">to</span>{online.yearHigh}</p>
+            <p className="text-[13px] leading-snug text-muted-foreground">Per year, examples before tax. Not an average.</p>
+          </div>
+        )}
+      </div>
+      <Sources summary="See the examples and rates">
+        {trainer && (
+          <div className="space-y-2">
+            <p className="font-medium text-foreground">{trainer.maths} GST included.</p>
+            <p>{trainer.otherFrequencies}</p>
+            <p>{trainer.source.detail} <a href="https://www.edmonton.ca/activities_parks_recreation/personal-training-services" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">See the published rates</a>.</p>
+          </div>
+        )}
+        {online && (
+          <div className="space-y-2">
+            <p className="font-medium text-foreground">{online.maths} Before tax.</p>
+            {online.examples.map((e) => <p key={e.who}>{e.who}, {e.price}. {e.what}</p>)}
+            <p>Published examples: <a href="https://www.calgarybarbell.com/coaching" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">training coaching</a>, <a href="https://www.calgarybarbell.com/nutrition" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">training and nutrition</a>, <a href="https://www.parisdemers.com/pages/online-fitness-coaching" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">online fitness coaching</a>.</p>
+            <p>{online.lowerTiers}</p>
+          </div>
+        )}
+        <p>Rates vary by provider. Examples are different services, not equivalent products. Main example rates rechecked Dec 7, 2026.</p>
       </Sources>
+      <p className="mt-5 text-balance text-[20px] font-semibold tracking-tight md:text-[25px]">Those prices include a person's time. What about the tools?</p>
     </div>
   );
 }
