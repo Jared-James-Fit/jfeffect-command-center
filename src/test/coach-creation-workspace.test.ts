@@ -45,3 +45,24 @@ describe("coaching account creation with an existing identity", () => {
     expect(dialog).not.toContain("auth.admin.createUser");
   });
 });
+
+
+describe("admin coach roster view", () => {
+  const directory = read("src/components/account/team-directory.tsx");
+  const clients = read("src/routes/_authenticated/admin/clients.index.tsx");
+  const server = read("src/lib/clients-directory.functions.ts");
+  const extra = read("src/lib/clients-directory-members.server.ts");
+  it("shows a scoped action for active coaches, not owners or pending changes", () => {
+    expect(directory).toContain('const canViewRoster = canManage && !!coach && coach.status === "Active" && !pending && !m?.owner');
+    expect(directory).toContain("viewCoachRoster(coach.id)");
+    expect(directory).toContain('coachId: id, service: "all", page: 1, lifecycle: "active"');
+  });
+  it("reuses the server-side coach filter and labels the admin context honestly", () => {
+    expect(clients).toContain("coachId: search.coachId ?? null");
+    expect(server).toContain("p_coach_id: data.coachId ?? null");
+    expect(extra).toContain('q.eq("assigned_coach_id", filter.coachId)');
+    expect(clients).toContain("Viewing assigned clients as admin. Your account and permissions are unchanged.");
+    expect(clients).toContain("Exit roster view");
+    expect(clients.match(/placeholderData: \(prev\) => search\.coachId \? undefined : prev/g)).toHaveLength(2);
+  });
+});

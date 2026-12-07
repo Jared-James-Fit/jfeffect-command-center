@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Search, UserPlus, UserMinus } from "lucide-react";
+import { Search, UserPlus, UserMinus, Eye } from "lucide-react";
 import { toast } from "sonner";
 import { useServerFn } from "@tanstack/react-start";
 import { assignClientToCoach, setCoachStatus } from "@/lib/coaches.functions";
@@ -120,7 +120,16 @@ function CoachDetailPage() {
         }
         subtitle={coach.email}
         actions={
-          <TeamLifecycleMenu target={{ kind: "coach", id }} name={coach.full_name || "Coach"} protectedAccount={protectedAccount} />
+          <div className="flex items-center gap-2">
+            {coach.status === "Active" && !protectedAccount && (
+              <Button asChild variant="outline" size="sm">
+                <Link to="/admin/clients" search={{ kind: "clients", coachId: id, service: "all", page: 1, lifecycle: "active" }}>
+                  <Eye className="mr-1.5 h-4 w-4" aria-hidden />View roster
+                </Link>
+              </Button>
+            )}
+            <TeamLifecycleMenu target={{ kind: "coach", id }} name={coach.full_name || "Coach"} protectedAccount={protectedAccount} />
+          </div>
         }
       />
       <div className="grid gap-4 p-6 md:grid-cols-3 md:p-8">
