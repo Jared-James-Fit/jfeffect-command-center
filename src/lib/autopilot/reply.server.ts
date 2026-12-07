@@ -12,7 +12,7 @@
  * Server only.
  */
 import { assessmentForReply } from "@/lib/autopilot/assess";
-import { fitReply, replyKindFor, replyLengthRule, styleInstruction, type ReplyStyle } from "@/lib/autopilot/reply";
+import { CHECKIN_TEXT_STYLE, prepareCheckinReply, replyKindFor, replyLengthRule, styleInstruction, type ReplyStyle } from "@/lib/autopilot/reply";
 import { wordCount } from "@/lib/autopilot/publish";
 import { internalCheckinReply } from "@/lib/autopilot/internal-reply";
 import type { AutopilotAssessment } from "@/lib/autopilot/types";
@@ -112,12 +112,13 @@ export async function recreateReply(sb: Db, x: { checkinId: string; style: Reply
     const { casualize } = await import("@/lib/coach-voice");
     const voice = await voicePromptForClient(sb, row.client_id);
     const system = [
-      "You rewrite a strength and nutrition coach's reply to a client's check-in. Wording only: keep every fact, number and decision exactly as given, add nothing new.",
+      "You rewrite a strength and nutrition coach's reply to a client's check-in. Wording only: preserve the decision, meaningful facts, safety advice and necessary numbers exactly; omit report-only metrics. Add nothing new.",
       replyLengthRule(kind),
       styleInstruction(x.style, x.custom),
       "Use the client’s actual wins, concerns and goals when available; avoid generic praise or questions they already answered. Write a genuinely different draft from the current wording without inventing facts.",
       "Never diagnose. Never promise a plan change the assessment doesn't say was published.",
       voice,
+      CHECKIN_TEXT_STYLE,
       "Return only the reply text, no quotes, no preamble.",
     ].join("\n\n");
     const recap = [
@@ -143,11 +144,11 @@ export async function recreateReply(sb: Db, x: { checkinId: string; style: Reply
       .filter(Boolean)
       .join("\n\n");
     const result = await askRoute("coach_write", { system, prompt, timeoutMs: 45_000, tag: "checkin_recreate" }, { sb, scope: { clientId: row.client_id }, openaiOnly: true });
-    const body = fitReply(casualize(String(result.text ?? "").replace(/^["']|["']$/g, "").trim()), kind);
+    const body = prepareCheckinReply(casualize(String(result.text ?? "").replace(/^["']|["']$/g, "").trim()), kind);
     if (!body || body === current) throw new AiRouteUnavailable("No new wording came back.");
     return { body, model: result.model, usage: { input: result.usage?.input ?? null, output: result.usage?.output ?? null } };
   }, async () => ({
-    body: internalCheckinReply({
+    body: protectedDecision || (Array.isArray(a.red_flags) && a.red_flags.length > 0) ? "" : internalCheckinReply({
       answers: row.answers ?? {},
       current,
       style: x.style,
@@ -157,7 +158,7 @@ export async function recreateReply(sb: Db, x: { checkinId: string; style: Reply
     model: null,
     usage: null,
   }));
-  if (!body || body === current) return { version: null, body: current };
+  if (!body || body.trim() === current) throw new Error("No new wording is available from this check-in. Your current draft is kept; you can edit it directly.");
   const style = x.style === "initial" ? "redo" : x.style;
   // the first version (if the recap was written before versions were kept) goes on record first
   const prior = await listReplyVersions(sb, x.checkinId);
