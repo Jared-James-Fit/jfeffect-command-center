@@ -19,6 +19,6 @@ The existing team preview is finance-only and read-only. Setting a React role to
 
 ## Release gates
 
-This branch adds the server-only target resolver and authorization regression tests as the first piece; it does not activate the eye button or implement scoped data transport. Do not merge or publish it as a complete feature. The managed production database migration and end-to-end data isolation tests must be verified before activation.
+This branch adds the server-only target resolver, a dedicated expiring and audited coach POV session ledger, start/check/end endpoints, and a fixed scoped roster read. The SQL is staged in the managed migration journal; it has not been applied. No global role changes or target login credentials are used. The eye button is not activated: full workspace transport, cache isolation, and explicit audited edit mode still need implementation and end-to-end tests. Do not merge or publish it as a complete feature. The managed production database migration and end-to-end data isolation tests must be verified before activation.
 
 Test using two distinct coach logins with disjoint rosters, inboxes, settings and team membership. Compare each real login against POV across all tabs; prove unauthorized rows/paths are refused, cache data cannot cross sessions, revoked sessions fail, and read-only mode makes no writes. Confirm audited edit mode and exit behavior. Build, run regression tests and verify the actual deployed commit before reporting live.

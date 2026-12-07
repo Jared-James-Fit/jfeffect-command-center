@@ -4,7 +4,7 @@ import type { Database } from "@/integrations/supabase/types";
 type Context = {
   supabase: SupabaseClient<Database>;
   userId: string;
-  claims: { sub?: unknown; session_id?: unknown };
+  claims: { sub?: unknown; session_id?: unknown; aal?: unknown };
 };
 
 /** Actor and target are deliberately separate. This is not an auth session or a token. */
@@ -17,7 +17,7 @@ export type CoachPovTarget = {
 };
 
 const denied = () => new Error("Coach POV is unavailable for this account.");
-const elevated = new Set(["admin", "finance", "media_manager", "specialist"]);
+const coachLoginRoles = new Set(["coach", "client"]);
 
 /**
  * Resolve the exact live coach login from the team record. Call only with
@@ -38,7 +38,9 @@ export async function requireCoachPovTarget(
   const [actorRole, verifiedRole, verifiedSession] = await Promise.all([
     supabase.from("user_roles").select("role").eq("user_id", userId).eq("role", "admin").maybeSingle(),
     supabase.rpc("has_role", { _user_id: userId, _role: "admin" }),
-    (supabase as any).rpc("session_mfa_verified"),
+    claims.aal === "aal2"
+      ? Promise.resolve({ data: true, error: null })
+      : (supabase as any).rpc("two_step_session_live", { _uid: userId, _session: claims.session_id }),
   ]);
   if (actorRole.error || !actorRole.data || verifiedRole.error || verifiedRole.data !== true ||
       verifiedSession.error || verifiedSession.data !== true) throw denied();
@@ -58,7 +60,7 @@ export async function requireCoachPovTarget(
   if (roles.error || owner.error || owner.data !== false || activeMapping.error ||
       activeMapping.data?.length !== 1 || activeMapping.data[0].id !== target.id) throw denied();
   const words = (roles.data ?? []).map((row) => String(row.role));
-  if (!words.includes("coach") || words.some((word) => elevated.has(word))) throw denied();
+  if (!words.includes("coach") || words.some((word) => !coachLoginRoles.has(word))) throw denied();
 
   return {
     actorUserId: userId,

@@ -39,7 +39,7 @@ describe("coach POV target authorization", () => {
   it("refuses a session without verified MFA even if a role row exists", async () => {
     const { ctx, rpc } = fixture();
     (rpc as any).mockImplementation(async (name: string) => ({
-      data: name !== "session_mfa_verified", error: null,
+      data: name !== "two_step_session_live", error: null,
     }));
     await expect(requireCoachPovTarget(ctx, coachId)).rejects.toThrow();
   });
