@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { AlertCircle, Eye, EyeOff, Loader2 } from "lucide-react";
+import { AlertCircle, BriefcaseBusiness, Dumbbell, Eye, EyeOff, Loader2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
+import { forgetSavedSignIns, hasSeparateSignIns, readSavedSignIns, SIGN_IN_OPTIONS, type SignInKind } from "@/lib/remembered-sign-ins";
 
 const LAST_EMAIL_KEY = "jf:last-email";
 
@@ -31,7 +32,10 @@ export function friendlySignInError(message: string | undefined | null): string 
  * last email, Enter moves email → password → submits.
  */
 export function SignInForm({ onSignedIn }: { onSignedIn?: () => void }) {
+  const [saved, setSaved] = useState(() => readSavedSignIns());
   const [email, setEmail] = useState(() => readLastEmail());
+  const [kind, setKind] = useState<SignInKind | null>(null);
+  const [choosing, setChoosing] = useState(() => hasSeparateSignIns(readSavedSignIns()));
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -76,6 +80,17 @@ export function SignInForm({ onSignedIn }: { onSignedIn?: () => void }) {
     }
   };
 
+  const selectAccount = (next: SignInKind) => {
+    setKind(next);
+    setEmail(saved[next] ?? "");
+    setPassword("");
+    setShow(false);
+    setError(null);
+  };
+  const clearSaved = () => {
+    forgetSavedSignIns();
+    setSaved({}); setKind(null); setEmail(""); setPassword(""); setShow(false); setError(null); setChoosing(false);
+  };
   const rowClass = "flex min-h-[54px] items-center gap-3 px-4";
   const labelClass = "w-[78px] shrink-0 text-[15px] font-medium";
   const inputClass =
@@ -83,6 +98,25 @@ export function SignInForm({ onSignedIn }: { onSignedIn?: () => void }) {
 
   return (
     <form onSubmit={handleSubmit} noValidate className="w-full">
+      {choosing && (
+        <div className="mb-4 space-y-2">
+          <p className="text-center text-[13px] font-medium text-muted-foreground">Choose an account to sign in to</p>
+          <div className="grid grid-cols-2 gap-2" role="group" aria-label="Account type">
+            {SIGN_IN_OPTIONS.map((option) => {
+              const Icon = option.kind === "personal" ? Dumbbell : BriefcaseBusiness;
+              const selected = kind === option.kind || (kind === null && !!saved[option.kind] && saved[option.kind] === email.trim().toLowerCase());
+              return <button key={option.kind} type="button" disabled={busy} aria-pressed={selected}
+                onClick={() => selectAccount(option.kind)}
+                className={cn("rounded-xl border p-3 text-left transition hover:border-primary/60 disabled:opacity-60", selected ? "border-primary bg-primary/5" : "border-border bg-card")}>
+                <Icon className="mb-2 h-5 w-5 text-primary" aria-hidden />
+                <span className="block text-sm font-semibold">{option.label}</span>
+                <span className="mt-1 block text-xs text-muted-foreground">{option.description}</span>
+              </button>;
+            })}
+          </div>
+          <p className="text-center text-xs text-muted-foreground">Use the email and password for that account.</p>
+        </div>
+      )}
       <div
         key={shake}
         className={cn(
@@ -165,6 +199,8 @@ export function SignInForm({ onSignedIn }: { onSignedIn?: () => void }) {
       </button>
 
       <div className="mt-4 text-center">
+        {!choosing && <button type="button" disabled={busy} onClick={() => setChoosing(true)} className="mb-1 block w-full py-2 text-[14px] font-medium text-muted-foreground">Use another account</button>}
+        {choosing && <button type="button" disabled={busy} onClick={clearSaved} className="mb-1 block w-full py-2 text-[13px] text-muted-foreground">Clear saved sign-ins</button>}
         <Link
           to="/recover"
           className="inline-block py-2 text-[15px] font-medium text-primary active:opacity-60"
