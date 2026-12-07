@@ -1445,13 +1445,11 @@ export async function createTemplate(input: { name: string; template_type: Templ
   // Stamp ownership so the new template lands in the creator's My Library.
   const { data: au } = await sb.auth.getUser();
   const owner_user_id = au.user?.id ?? null;
-  // Default visibility: 'team' for admin-created (matches legacy org-wide visibility),
-  // 'private' for coach-created (they must explicitly share/submit).
-  // We don't know the caller role here without a round-trip, so default to 'team';
-  // coach-created flows should override via a follow-up update if needed.
+  // Every new program is private unless the caller explicitly requests team sharing.
+  // Staff membership alone must not disclose the author's programming.
   const { data, error } = await sb
     .from("pl_templates")
-    .insert({ ...input, owner_user_id, visibility: input.visibility ?? "team" })
+    .insert({ ...input, owner_user_id, visibility: input.visibility ?? "private" })
     .select("*")
     .single();
   if (error) throw error;
@@ -1472,7 +1470,7 @@ export async function updateTemplate(id: string, patch: Record<string, any>) {
 export async function duplicateTemplate(id: string) {
   const tpl = await getTemplate(id);
   if (!tpl) throw new Error("Template not found");
-  const { id: _i, created_at: _c, updated_at: _u, created_by: _b, owner_user_id: _o, payload_revision: _pr, ...rest } = tpl as any;
+  const { id: _i, created_at: _c, updated_at: _u, created_by: _b, owner_user_id: _o, owner_role: _role, visibility: _visibility, payload_revision: _pr, ...rest } = tpl as any;
   const { data: au } = await sb.auth.getUser();
   const { data, error } = await sb
     .from("pl_templates")
@@ -1480,6 +1478,7 @@ export async function duplicateTemplate(id: string) {
       ...rest,
       name: `${tpl.name} (copy)`,
       archived: false,
+      visibility: "private",
       owner_user_id: au.user?.id ?? null,
     })
     .select("*")
