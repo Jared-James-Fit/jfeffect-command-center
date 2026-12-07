@@ -1,3 +1,4 @@
+import { useAuth } from "@/lib/auth";
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -16,7 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Search, Send, AlertTriangle, Megaphone } from "lucide-react";
 import { toast } from "sonner";
 import { sendMassMessage } from "@/lib/group-chats.functions";
-import { listAllGroupsForAdmin } from "@/lib/group-chats";
+import { listAllGroupsForAdmin, listViewerCoachingGroups } from "@/lib/group-chats";
 import { runJob, runBulkJob } from "@/lib/progress-jobs";
 import { MeetQuickAction } from "@/components/meet-quick-action";
 
@@ -24,6 +25,7 @@ type Audience = "selected" | "all_active_clients";
 
 export function MassMessageDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
   const qc = useQueryClient();
+  const { role, user } = useAuth();
   const send = useServerFn(sendMassMessage);
   const [mode, setMode] = useState<"individual" | "group">("individual");
   const [audience, setAudience] = useState<Audience>("all_active_clients");
@@ -35,7 +37,7 @@ export function MassMessageDialog({ open, onOpenChange }: { open: boolean; onOpe
   const [busy, setBusy] = useState(false);
 
   const { data: clients = [] } = useQuery({
-    queryKey: ["mass-clients"],
+    queryKey: ["mass-clients", user?.id, role],
     enabled: open && mode === "individual",
     queryFn: async () => {
       const { data } = await supabase.from("clients")
@@ -46,9 +48,9 @@ export function MassMessageDialog({ open, onOpenChange }: { open: boolean; onOpe
   });
 
   const { data: groups = [] } = useQuery({
-    queryKey: ["mass-groups"],
-    enabled: open && mode === "group",
-    queryFn: listAllGroupsForAdmin,
+    queryKey: ["mass-groups", user?.id, role],
+    enabled: !!user && open && mode === "group",
+    queryFn: () => role === "admin" ? listAllGroupsForAdmin() : listViewerCoachingGroups(user!.id, true),
   });
 
   const activeClients = useMemo(() => clients.filter((c: any) => c.status === "Active"), [clients]);
