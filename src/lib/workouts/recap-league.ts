@@ -84,7 +84,7 @@ export function recapRival(rows: LeagueRow[], before: WeekBaseline[] | undefined
     const crossed = previous?.rank != null && oldMe?.rank != null && oldMe.rank > previous.rank && myRank < rival.rank;
     const defensible = Math.abs(rival.rank - myRank) <= 2 && gap <= 0;
     const recent = week ? rival.total_points > week.total_points : (rival.workouts_completed > 0 || rival.total_points >= 10);
-    if (Math.abs(rival.rank - myRank) > 4 || Math.abs(gap) > 30 || (!recent && !crossed)) return [];
+    const isFallback = Math.abs(rival.rank - myRank) > 4 || Math.abs(gap) > 30 || (!recent && !crossed);
     const previousGap = previous && oldMe ? previous.total_points - oldMe.total_points : null;
     const closed = gap >= 0 && previousGap != null ? previousGap - gap : 0;
     const rankWord = gap === 0 ? "Tied on points" : gap > 0 ? `${pointWord(gap)} behind` : `${pointWord(-gap)} ahead`;
@@ -93,9 +93,9 @@ export function recapRival(rows: LeagueRow[], before: WeekBaseline[] | undefined
       : defensible && gap < 0 && previousGap != null && previousGap < 0 ? "You held your lead"
       : previousGap != null && Math.abs(gap) !== Math.abs(previousGap)
         ? `The gap was ${pointWord(Math.abs(previousGap))} at the last comparison` : rankWord;
-    return [{ me, rival, gap, closed, crossed, rankWord, detail, order: Math.abs(gap) - (crossed ? 18 : 0) - (previousGap != null && Math.abs(previousGap) <= 15 ? 3 : 0) }];
+    return [{ me, rival, gap, closed, crossed, rankWord, detail, isFallback, order: Math.abs(gap) - (crossed ? 18 : 0) - (previousGap != null && Math.abs(previousGap) <= 15 ? 3 : 0) }];
   });
-  return candidates.sort((a, b) => a.order - b.order || (a.rival.rank ?? 0) - (b.rival.rank ?? 0))[0] ?? null;
+  return candidates.sort((a, b) => Number(a.isFallback) - Number(b.isFallback) || a.order - b.order || (a.rival.rank ?? 0) - (b.rival.rank ?? 0))[0] ?? null;
 }
 
 export function recapOpportunities(activity: RecapLeagueActivity | null | undefined, me: LeagueRow | undefined): RecapOpportunity[] {
