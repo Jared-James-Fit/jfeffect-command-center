@@ -10573,6 +10573,92 @@ export type Database = {
           },
         ]
       }
+      coach_pov_events: {
+        Row: {
+          actor_user_id: string
+          at: string
+          coach_user_id: string
+          detail: NonNullable<Json>
+          id: string
+          kind: string
+          session_id: string
+          target_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          actor_user_id: string
+          at?: string
+          coach_user_id: string
+          detail: NonNullable<Json>
+          id?: string
+          kind: string
+          session_id: string
+          target_id?: string | null
+        }
+        Update: {
+          actor_user_id?: string
+          at?: string
+          coach_user_id?: string
+          detail?: NonNullable<Json>
+          id?: string
+          kind?: string
+          session_id?: string
+          target_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "coach_pov_events_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "coach_pov_sessions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      coach_pov_sessions: {
+        Row: {
+          actor_session_id: string
+          actor_user_id: string
+          coach_id: string
+          coach_name: string
+          coach_user_id: string
+          edit_until: string | null
+          end_reason: string | null
+          ended_at: string | null
+          expires_at: string
+          id: string
+          started_at: string
+          _coach_pov_state: Json | null
+        }
+        ComputedFields: "_coach_pov_state"
+        Insert: {
+          actor_session_id: string
+          actor_user_id: string
+          coach_id: string
+          coach_name: string
+          coach_user_id: string
+          edit_until?: string | null
+          end_reason?: string | null
+          ended_at?: string | null
+          expires_at: string
+          id?: string
+          started_at?: string
+        }
+        Update: {
+          actor_session_id?: string
+          actor_user_id?: string
+          coach_id?: string
+          coach_name?: string
+          coach_user_id?: string
+          edit_until?: string | null
+          end_reason?: string | null
+          ended_at?: string | null
+          expires_at?: string
+          id?: string
+          started_at?: string
+        }
+        Relationships: []
+      }
       coach_task_definitions: {
         Row: {
           created_at: string
@@ -38862,6 +38948,89 @@ export type Database = {
         Args: { _message_id: string; _path: string; _set_video: Json }
         Returns: undefined
       }
+      _coach_pov_actor_ok: {
+        Args: Record<PropertyKey, never>
+        Returns: boolean
+      }
+      _coach_pov_lock: {
+        Args: { _session: string }
+        Returns: {
+          actor_session_id: string
+          actor_user_id: string
+          coach_id: string
+          coach_name: string
+          coach_user_id: string
+          edit_until: string | null
+          end_reason: string | null
+          ended_at: string | null
+          expires_at: string
+          id: string
+          started_at: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "coach_pov_sessions"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      _coach_pov_require: {
+        Args: { _session: string }
+        Returns: {
+          actor_session_id: string
+          actor_user_id: string
+          coach_id: string
+          coach_name: string
+          coach_user_id: string
+          edit_until: string | null
+          end_reason: string | null
+          ended_at: string | null
+          expires_at: string
+          id: string
+          started_at: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "coach_pov_sessions"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      _coach_pov_require_edit: {
+        Args: { _session: string }
+        Returns: {
+          actor_session_id: string
+          actor_user_id: string
+          coach_id: string
+          coach_name: string
+          coach_user_id: string
+          edit_until: string | null
+          end_reason: string | null
+          ended_at: string | null
+          expires_at: string
+          id: string
+          started_at: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "coach_pov_sessions"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      _coach_pov_state: {
+        Args: {
+          _row: Omit<
+            Database["public"]["Tables"]["coach_pov_sessions"]["Row"],
+            Database["public"]["Tables"]["coach_pov_sessions"]["ComputedFields"]
+          >
+        }
+        Returns: Json
+      }
+      _coach_pov_target_ok: {
+        Args: { _coach: string; _target: string }
+        Returns: boolean
+      }
       _equipment_assert: { Args: { _client_id: string }; Returns: undefined }
       _equipment_in_history: {
         Args: { _equipment_id: string }
@@ -40845,6 +41014,30 @@ export type Database = {
       coach_manageable_pl_week_ids: {
         Args: Record<PropertyKey, never>
         Returns: string[]
+      }
+      coach_pov_check: { Args: { _session: string }; Returns: Json }
+      coach_pov_edit_profile: {
+        Args: { _field: string; _session: string; _value: string }
+        Returns: Json
+      }
+      coach_pov_end: { Args: { _session: string }; Returns: boolean }
+      coach_pov_read_identity: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      coach_pov_roster: { Args: { _session: string }; Returns: Json }
+      coach_pov_scope_request: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
+      coach_pov_set_mode: {
+        Args: { _mode: string; _session: string }
+        Returns: Json
+      }
+      coach_pov_start: { Args: { _coach: string }; Returns: Json }
+      coach_pov_task_status: {
+        Args: { _done: boolean; _ids: string[]; _session: string }
+        Returns: number
       }
       coach_voice_words: { Args: { _key: string }; Returns: string[] }
       coached_client_ids: {

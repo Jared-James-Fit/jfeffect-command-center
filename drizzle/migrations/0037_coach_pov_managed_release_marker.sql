@@ -1,0 +1,1 @@
+SELECT 1; -- Managed release marker for the approved pending migrations 0033-0036 (personal message sender identity, coach POV grants, scoped reads, reviewed edits).
