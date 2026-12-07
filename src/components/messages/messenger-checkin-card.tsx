@@ -1042,7 +1042,7 @@ export function MessengerCheckinSubmissionCard({
             <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-primary">
               <MessageSquareText className="h-3.5 w-3.5" /> {privateReply ? "Reply starter" : "Suggested response"}
               {/* Re-create: new wording from the stored assessment (never a new recap), with a style menu and every version kept */}
-              {manageRecap && <ReplyRecreate key={submissionId} checkinId={submissionId} current={String(analysis.suggested_response ?? "")} inAppStarter={privateReply} />}
+              {manageRecap && <ReplyRecreate key={submissionId} checkinId={submissionId} current={String(analysis.suggested_response ?? "")} inAppStarter={privateReply} onSaved={(body) => qc.setQueryData(read.queryKey, (prev: any) => prev?.ai_analysis ? { ...prev, ai_analysis: { ...prev.ai_analysis, suggested_response: body } } : prev)} />}
             </div>
             <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">
               {analysis.suggested_response}
