@@ -143,10 +143,21 @@ export async function recreateReply(sb: Db, x: { checkinId: string; style: Reply
     ]
       .filter(Boolean)
       .join("\n\n");
-    const result = await askRoute("coach_write", { system, prompt, timeoutMs: 45_000, tag: "checkin_recreate" }, { sb, scope: { clientId: row.client_id }, openaiOnly: true });
-    const body = prepareCheckinReply(casualize(String(result.text ?? "").replace(/^["']|["']$/g, "").trim()), kind);
-    if (!body || body === current) throw new AiRouteUnavailable("No new wording came back.");
-    return { body, model: result.model, usage: { input: result.usage?.input ?? null, output: result.usage?.output ?? null } };
+    let input = 0, output = 0;
+    let hasInput = false, hasOutput = false;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await askRoute("coach_write", {
+        system,
+        prompt: attempt ? prompt + "\n\nWrite a genuinely different, shorter first-person text; retain important safety concerns and decisions. No report labels, lists or data dump." : prompt,
+        timeoutMs: 45_000, tag: "checkin_recreate",
+      }, { sb, scope: { clientId: row.client_id }, openaiOnly: true });
+      if (result.usage?.input != null) { input += result.usage.input; hasInput = true; }
+      if (result.usage?.output != null) { output += result.usage.output; hasOutput = true; }
+      const body = prepareCheckinReply(casualize(String(result.text ?? "").replace(/^["']|["']$/g, "").trim()), kind);
+      if (!body || body === current) continue;
+      return { body, model: result.model, usage: { input: hasInput ? input : null, output: hasOutput ? output : null } };
+    }
+    throw new AiRouteUnavailable("No usable new wording came back.");
   }, async () => ({
     body: protectedDecision || (Array.isArray(a.red_flags) && a.red_flags.length > 0) ? "" : internalCheckinReply({
       answers: row.answers ?? {},
