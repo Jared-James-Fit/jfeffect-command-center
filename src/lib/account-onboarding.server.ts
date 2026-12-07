@@ -336,6 +336,23 @@ async function write(
   expectedCoachId?: string,
 ) {
   const state = { onboarding: patch.onboarding ? { ...patch.onboarding } : undefined };
+  // Use the concrete clients table for coach-authorized invitation writes.
+  // The same statement checks assignment, current lifecycle, and the prior
+  // contact/invitation version; a reassigned client cannot be changed.
+  if (expectedCoachId) {
+    if (ref.kind !== "client") throw new Error("Coach access changed.");
+    let own = supabaseAdmin.from("clients").update(state)
+      .eq("id", ref.id).eq("assigned_coach_id", expectedCoachId)
+      .eq("archived", false).eq("service_tier", "coaching").eq("status", row.status)
+      .is("user_id", null);
+    own = row.onboarding ? own.eq("onboarding", JSON.stringify(row.onboarding)) : own.is("onboarding", null);
+    own = row.email === null ? own.is("email", null) : own.eq("email", row.email);
+    own = row.phone === null ? own.is("phone", null) : own.eq("phone", row.phone);
+    const { data, error } = await own.select("id").maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!data) throw new Error("Account setup changed. Refresh and try again.");
+    return;
+  }
   let query = (
     ref.kind === "member" || ref.kind === "staff"
       ? supabaseAdmin
@@ -354,7 +371,6 @@ async function write(
   query = row.phone === null ? query.is("phone", null) : query.eq("phone", row.phone);
   const loginColumn = ref.kind === "staff" ? "redeemed_user_id" : "user_id";
   query = query.is(loginColumn, null);
-  if (expectedCoachId) query = query.eq("assigned_coach_id", expectedCoachId).eq("archived", false).eq("service_tier", "coaching");
   const { data, error } = await query.select("id").maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) throw new Error("Account setup changed. Refresh and try again.");
