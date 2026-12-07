@@ -76,7 +76,7 @@ export function addsOnlyCalls(pkg: Pick<PublicPackage, "features">, base: Pick<P
 /** The reveal, when the listed packages make it true; else null (the page shows the packages as they are). */
 export function priceReveal(rows: readonly PublicPackage[], from = "reveal"): PriceReveal | null {
   const listed = listedPackages(rows).filter(
-    (p) => p.kind === "subscription" && (p.priceCents ?? 0) > 0 && p.interval === "month",
+    (p) => p.kind === "subscription" && (p.priceCents ?? 0) > 0 && p.interval === "month" && p.currency.toUpperCase() === "CAD",
   );
   const flagship = listed.find((p) => p.recommended);
   if (!flagship || flagship.includedCalls > 0) return null;
@@ -108,5 +108,28 @@ export function priceReveal(rows: readonly PublicPackage[], from = "reveal"): Pr
     callsWord: COUNT_WORDS[anchor.includedCalls] ?? String(anchor.includedCalls),
     anchorHref: ctaHref(anchor, from),
     flagshipHref: ctaHref(flagship, from),
+  };
+}
+
+/** A nutrition-only path and its training upgrade, only when both public
+ * monthly CAD packages explicitly support the comparison. No draft prices,
+ * guessed benefits or comparisons with an unrelated cheaper package. */
+export function nutritionUpgrade(rows: readonly PublicPackage[]) {
+  const monthly = listedPackages(rows).filter(
+    (p) => p.kind === "subscription" && p.interval === "month" &&
+      p.currency.toUpperCase() === "CAD" && (p.priceCents ?? 0) > 0,
+  );
+  const nutrition = monthly.find((p) => p.slug === "nutrition");
+  const flagship = monthly.find((p) => p.recommended && p.slug === "complete");
+  if (!nutrition || !flagship || !buildsOn(flagship, nutrition) ||
+      flagship.priceCents! <= nutrition.priceCents! ||
+      !flagship.features.some((f) => /\bprogram\b.*\b(written|built|custom|progress)\b/i.test(f))) return null;
+  return {
+    nutrition,
+    flagship,
+    nutritionPrice: priceLabel(nutrition.priceCents),
+    flagshipPrice: priceLabel(flagship.priceCents),
+    difference: priceLabel(flagship.priceCents! - nutrition.priceCents!),
+    per: intervalLabel(flagship),
   };
 }
