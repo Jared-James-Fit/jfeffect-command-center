@@ -66,9 +66,10 @@ const TAB_LINE: Record<ProgramsTab, string> = {
 export function ProgramsHub({ initialTab }: { initialTab?: ProgramsTab }) {
   const navigate = useNavigate();
   const { isSelfServe, loading } = useServiceTier();
-  const tabs: ProgramsTab[] = isSelfServe ? ["mine", "jf", "crew"] : ["mine", "crew"];
-  const wanted = initialTab ?? "mine";
-  const shown: ProgramsTab = tabs.includes(wanted) ? wanted : "mine";
+  const tabs: ProgramsTab[] = isSelfServe ? ["jf", "crew", "mine"] : ["mine", "crew"];
+  const defaultTab: ProgramsTab = isSelfServe ? "jf" : "mine";
+  const wanted = initialTab ?? defaultTab;
+  const shown: ProgramsTab = tabs.includes(wanted) ? wanted : defaultTab;
   const [startOpen, setStartOpen] = useState(false);
   const setTab = (t: ProgramsTab) => {
     navigate({ to: "/portal/programs", search: { tab: t }, replace: true } as any);
