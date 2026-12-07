@@ -688,7 +688,9 @@ export function AppShell({
               <div className="truncate text-[9px] uppercase tracking-widest text-muted-foreground">{title}</div>
             </div>
           )}
+          {!iconOnly && (pageBar || pathname === "/portal" || pathname === "/admin") && <PageHelpButton />}
         </div>
+        {iconOnly && (pageBar || pathname === "/portal" || pathname === "/admin") && <div className="flex justify-center border-b border-sidebar-border py-1"><PageHelpButton /></div>}
 
         {/* Account (its menu holds photo, settings and Sign out) and the sidebar width */}
         <div className={cn("border-b border-sidebar-border", iconOnly ? "p-1.5" : "p-2")}>
