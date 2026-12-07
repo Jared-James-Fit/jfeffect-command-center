@@ -1,3 +1,4 @@
+import { STAFF_IDENTITY_REFRESH_MS } from "@/lib/staff-identity";
 import { useHasPendingChatMessages } from "@/hooks/use-chat-outbox";
 import { useUnsavedWarning } from "@/hooks/use-unsaved-warning";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -488,18 +489,21 @@ export function AppShell({
   const { data: me } = useQuery({
     queryKey: ["app-shell-me", targetUserId, isImpersonating ? povClient?.id : null],
     enabled: !!targetUserId,
+    refetchInterval: isStaffRole ? STAFF_IDENTITY_REFRESH_MS : false,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
     queryFn: async () => {
       const [{ data: profile }, { data: coach }, { data: client }] = await Promise.all([
         supabase.from("profiles").select("full_name, avatar_url").eq("id", targetUserId!).maybeSingle(),
         isImpersonating ? Promise.resolve({ data: null }) : supabase.from("coaches").select("full_name, profile_picture_url").eq("user_id", targetUserId!).maybeSingle(),
         supabase.from("clients").select("full_name, profile_picture_url").eq("user_id", targetUserId!).maybeSingle(),
       ]);
-      const name = coach?.full_name || client?.full_name || profile?.full_name || viewerNameFallback;
-      const pic =
-        coach?.profile_picture_url ||
-        client?.profile_picture_url ||
-        profile?.avatar_url ||
-        null;
+      const name = isStaffRole
+        ? profile?.full_name || coach?.full_name || viewerNameFallback
+        : client?.full_name || profile?.full_name || viewerNameFallback;
+      const pic = isStaffRole
+        ? profile?.avatar_url ?? coach?.profile_picture_url ?? null
+        : client?.profile_picture_url || profile?.avatar_url || null;
       return { name, pic };
     },
   });
