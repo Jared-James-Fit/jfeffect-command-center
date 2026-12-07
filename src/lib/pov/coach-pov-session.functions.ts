@@ -26,6 +26,7 @@ const roster = z.array(z.object({
 }));
 const sessionInput = z.object({ sessionId: z.string().uuid() });
 const unavailable = () => new Error("Coach POV unavailable. Exit and reopen the coach's account.");
+const openFailure = (stage: string) => new Error(`Couldn't verify the coach view. Please retry. (POV-${stage})`);
 
 export const startCoachPovFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -39,15 +40,31 @@ export const startCoachPovFn = createServerFn({ method: "POST" })
     // Do not enter a workspace until the deployed read transport proves its identity.
     const { getRequest } = await import("@tanstack/react-start/server");
     const { scopedCoachRead } = await import("./coach-pov-transport.server");
+    let failure = "TRANSPORT";
     try {
       const probe = await scopedCoachRead(getRequest()?.headers.get("authorization") ?? null, parsed.data.id, {
         path:"/rest/v1/rpc/coach_pov_read_identity",method:"GET",headers:{},
       });
+      if (probe.failure) {
+        failure = probe.failure.toUpperCase() + (probe.upstreamStatus !== undefined ? `-${probe.upstreamStatus}` : "");
+        throw openFailure(failure);
+      }
+      if (probe.status !== 200) {
+        failure = `HTTP-${probe.status}`;
+        throw openFailure(failure);
+      }
+      failure = "IDENTITY";
       const identity = JSON.parse(probe.body ?? "null");
-      if (probe.status !== 200 || identity?.coachUserId !== target.coachUserId || identity?.sessionId !== parsed.data.id) throw unavailable();
+      if (identity?.coachUserId !== target.coachUserId || identity?.sessionId !== parsed.data.id) throw openFailure(failure);
     } catch {
-      await (context.supabase as any).rpc("coach_pov_end", { _session: parsed.data.id });
-      throw unavailable();
+      // Keep the failure actionable without leaking token, IDs or upstream data.
+      console.warn("[coach-pov] opening identity verification failed", {stage: failure});
+      try {
+        await (context.supabase as any).rpc("coach_pov_end", { _session: parsed.data.id });
+      } catch {
+        console.warn("[coach-pov] failed grant cleanup; expiry will revoke it");
+      }
+      throw openFailure(failure);
     }
     return parsed.data;
   });
