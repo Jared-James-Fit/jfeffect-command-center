@@ -130,12 +130,12 @@ export function StaffPage({ embedded = false, staffDraft, openAddCoach, onAddCoa
     <div className="space-y-3 p-3 sm:p-4 md:p-6">
       {!embedded && <h1 className="text-2xl font-bold">Team</h1>}
       <TeamDirectory members={team.data?.members ?? []} invites={canManage ? team.data?.invites ?? [] : []}
-        onAdd={() => setAdding("staff")} openDraft={setDraftId} loading={team.isPending} failed={team.isError} retry={() => void team.refetch()} />
+        onAdd={setAdding} openDraft={setDraftId} loading={team.isPending} failed={team.isError} retry={() => void team.refetch()} />
       <details className="rounded-xl border border-border px-4">
         <summary className="cursor-pointer py-3 text-sm font-medium">What each role can do</summary>
         <RoleGuide />
       </details>
-      {adding && <AddTeamAccountDialog kind={adding} open onOpenChange={open => { if (!open) setAdding(null); }} onCreated={refresh} openStaff={setDraftId} />}
+      {canManage && adding && <AddTeamAccountDialog kind={adding} open onOpenChange={open => { if (!open) setAdding(null); }} onCreated={refresh} openStaff={setDraftId} />}
       {draft && !viewOnly && <Dialog open onOpenChange={(open) => { if (!open) closeDraft(); }}>
         <DialogContent className="max-h-[85dvh] overflow-y-auto">
           <DialogHeader>
@@ -248,7 +248,7 @@ export function TeamAccountWorkspace({ userId, onClose }: { userId: string; onCl
   const { role, viewOnly } = useAuth();
   const coaches = useTeamCoaches(role === "admin" && !viewOnly);
   const member = team.data?.members.find(item => item.user_id === userId);
-  const coach = coaches.data?.find(item => item.user_id === userId && !item.archived);
+  const coach = role === "admin" && !viewOnly ? coaches.data?.find(item => item.user_id === userId && !item.archived) : undefined;
   const m = member && { ...member, name: member.name || coach?.full_name || null, avatar_url: member.avatar_url || coach?.profile_picture_url || null };
   const refresh = () => { void qc.invalidateQueries({ queryKey: TEAM_KEY }); void qc.invalidateQueries({ queryKey: ["team-account-details", userId] }); };
   if (team.isError || details.isError) return <div className="p-6 space-y-3"><p>Couldn't load this team account.</p><Button onClick={refresh}>Retry</Button></div>;

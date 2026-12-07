@@ -96,9 +96,9 @@ describe("the owner links a team member to their client account", () => {
     expect(body).toContain('{ onConflict: "user_id" }');
   });
 
-  it("the Team card shows the link, and only the owner can change it", () => {
+  it("the team profile shows the link, and only an admin can change it", () => {
     expect(fns).toContain("client: clientFor(id)");
-    expect(page).toContain("<ClientAccountLine m={m} onChanged={onChanged} />");
+    expect(page).toMatch(/<ClientAccountLine\s+m=\{m\}\s+onChanged=\{refresh\}/);
     expect(page).toContain('const canLink = role === "admin" && !viewOnly;');
     expect(page).toContain('suggestedLabel="Same name"');
   });

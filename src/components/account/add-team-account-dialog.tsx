@@ -108,7 +108,7 @@ export function AddTeamAccountDialog({
         if (!next && !busy) close();
       }}
     >
-      <DialogContent>
+      <DialogContent className="max-h-[85dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Add person</DialogTitle>
         </DialogHeader>

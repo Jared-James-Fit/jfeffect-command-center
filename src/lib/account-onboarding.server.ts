@@ -189,6 +189,8 @@ export async function teamTestFor(ref: AccountRef, row: Row) {
 async function assertTeamTestAdmin(context: DbContext) {
   const { data, error } = await context.supabase.rpc("has_role", { _user_id: context.userId, _role: "admin" });
   if (error || !data) throw new Error("Confirm your administrator sign-in before managing test access.");
+  // A read-only finance preview can simulate admin reads, but never this grant.
+  await assertAdmin(context);
 }
 
 export async function startTeamTest(context: DbContext, ref: TeamRef, password: string) {
@@ -227,11 +229,14 @@ export async function startTeamTest(context: DbContext, ref: TeamRef, password: 
   // presentation update fails. Match its unique login, never another draft.
   const linked = await rowFor(ref);
   if (login(linked) !== id) throw new Error("Testing was ended from another session.");
-  const loginColumn = ref.kind === "staff" ? "redeemed_user_id" : "user_id";
-  await supabaseAdmin.from(tables[ref.kind]).update({
-    email: ref.kind === "staff" ? row.email || email : row.email,
-    onboarding: { ...linked.onboarding, testLogin },
-  }).eq("id", ref.id).eq(loginColumn, id).eq("email", email);
+  const displayState = { ...linked.onboarding, testLogin };
+  if (ref.kind === "staff") {
+    await supabaseAdmin.from("staff_invites").update({ email: row.email || email, onboarding: displayState })
+      .eq("id", ref.id).eq("redeemed_user_id", id).eq("email", email);
+  } else {
+    await supabaseAdmin.from("coaches").update({ email: row.email, onboarding: displayState })
+      .eq("id", ref.id).eq("user_id", id).eq("email", email);
+  }
   const { applyPreparedTeamPhoto } = await import("@/lib/team-profile-photo.server");
   await applyPreparedTeamPhoto(ref.kind, ref.id, id).catch(() => {});
   // A test should never suggest the recipient’s saved phone for MFA.

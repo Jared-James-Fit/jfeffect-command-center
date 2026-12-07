@@ -413,14 +413,34 @@ export async function changeLifecycle(ctx: Context, requested: Ref, action: Acti
     throw new Error("Finish the pending team change first.");
   if (last?.action && last.leaseUntil > Date.now())
     throw new Error("This team change is already running. Refresh in a moment.");
-  if (last && !last.action && last.state === completedState[action]) return;
+  const matched = !!last && !last.action && last.state === completedState[action];
+  // Another supported screen may have granted a role since this marker was saved.
+  // Repeat the revocation when live roles disagree with a completed inactive operation.
+  const revokeAgain = !!(
+    matched &&
+    (action === "archive" || action === "remove") &&
+    last?.teamLifecycle.uid &&
+    (await heldRoles(last.teamLifecycle.uid)).length
+  );
+  if (matched && !revokeAgain) {
+    const s = last!.teamLifecycle;
+    if (
+      action === "restore" &&
+      s.uid &&
+      s.roles.length &&
+      !(await heldRoles(s.uid)).length &&
+      !(s.kind === "coach" && s.status === "Pending Invite")
+    )
+      throw new Error(anotherChange);
+    return;
+  }
   if (last?.state === "deleted") throw new Error("This team record was deleted.");
   const s =
     last && (last.action || last.state !== "active") ? last.teamLifecycle : await snapshot(ref);
   const inactive =
     last?.state === "archived" || last?.state === "removed" || s.status === "Archived";
   if (action === "restore" && !inactive) throw new Error("This person is already on the team.");
-  if (action === "archive" && inactive && !last?.action)
+  if (action === "archive" && inactive && !last?.action && !revokeAgain)
     throw new Error("This person is already inactive.");
   await guardTeamTarget(ctx, s.uid || s.testUid || null, s.roles);
   const work: Saved = {

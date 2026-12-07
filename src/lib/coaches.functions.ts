@@ -43,6 +43,14 @@ export const inviteCoach = createServerFn({ method: "POST" })
 
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
+    const { assertTeamAdmin, guardTeamTarget } = await import("./team-lifecycle.server");
+    await assertTeamAdmin(context);
+    await guardTeamTarget(context, coach.user_id);
+    if (!coach.user_id) {
+      const { assertEmailFreeForStaffInvite } = await import("./setup-link-guard.server");
+      await assertEmailFreeForStaffInvite(supabaseAdmin, coach.email);
+    }
+
     const { data: invited, error: inviteErr } =
       await supabaseAdmin.auth.admin.inviteUserByEmail(coach.email, {
         redirectTo: data.redirectTo,
@@ -51,7 +59,10 @@ export const inviteCoach = createServerFn({ method: "POST" })
 
     let userIdAssigned: string | null = coach.user_id ?? null;
     if (inviteErr) {
-      // Fall back to password recovery if user already exists.
+      // Only the already-linked coach can receive recovery. A conflicting email needs an admin decision.
+      if (!coach.user_id) throw new Error(inviteErr.message);
+      const { data: target } = await supabaseAdmin.auth.admin.getUserById(coach.user_id);
+      if (target?.user?.email?.toLowerCase() !== coach.email.toLowerCase()) throw new Error("This login no longer matches the coach email.");
       const { error: resetErr } = await supabaseAdmin.auth.resetPasswordForEmail(
         coach.email, { redirectTo: data.redirectTo },
       );
@@ -84,6 +95,17 @@ export const getCoachSetupLink = createServerFn({ method: "POST" })
     if (coach?.onboarding) throw new Error("Use access setup to manage this invitation.");
     if (!coach?.email) throw new Error("Coach has no email");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { assertTeamAdmin, guardTeamTarget } = await import("./team-lifecycle.server");
+    await assertTeamAdmin(context);
+    await guardTeamTarget(context, coach.user_id);
+    if (!coach.user_id) {
+      const { assertEmailFreeForStaffInvite } = await import("./setup-link-guard.server");
+      await assertEmailFreeForStaffInvite(supabaseAdmin, coach.email);
+    }
+    if (coach.user_id) {
+      const { data: target } = await supabaseAdmin.auth.admin.getUserById(coach.user_id);
+      if (target?.user?.email?.toLowerCase() !== coach.email.toLowerCase()) throw new Error("This login no longer matches the coach email.");
+    }
     const linkType = coach.user_id ? "magiclink" : "invite";
     const { data: link, error: lErr } = await supabaseAdmin.auth.admin.generateLink({
       type: linkType as any,

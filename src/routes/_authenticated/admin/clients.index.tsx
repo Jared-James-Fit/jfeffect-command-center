@@ -311,7 +311,7 @@ function ClientsDirectoryPage() {
   );
 
   const teamCoaches = useTeamCoaches(isAdmin && !viewOnly);
-  const teamCount = teamData ? teamDirectory(teamData.members, viewOnly ? [] : teamData.invites, teamCoaches.data ?? []).length : undefined;
+  const teamCount = teamData ? teamDirectory(teamData.members, viewOnly ? [] : teamData.invites, viewOnly ? [] : teamCoaches.data ?? []).length : undefined;
 
   return (
     <>
