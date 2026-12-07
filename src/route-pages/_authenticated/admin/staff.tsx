@@ -1,3 +1,4 @@
+import { CoachingRosterButton } from "@/components/account/coaching-roster";
 import { AddTeamAccountDialog } from "@/components/account/add-team-account-dialog";
 import { AccountOnboarding } from "@/components/account/account-onboarding";
 import { useNavigate } from "@tanstack/react-router";
@@ -129,6 +130,7 @@ export function StaffPage({ embedded = false, staffDraft, openAddCoach, onAddCoa
   return (
     <div className="space-y-3 p-3 sm:p-4 md:p-6">
       {!embedded && <h1 className="text-2xl font-bold">Team</h1>}
+      {canManage && <div className="flex items-center justify-between gap-2"><span className="text-sm font-semibold">JF Effect</span><CoachingRosterButton admin /></div>}
       <TeamDirectory members={team.data?.members ?? []} invites={canManage ? team.data?.invites ?? [] : []}
         onAdd={setAdding} openDraft={setDraftId} loading={team.isPending} failed={team.isError} retry={() => void team.refetch()} />
       <details className="rounded-xl border border-border px-4">
