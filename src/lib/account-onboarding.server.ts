@@ -1,3 +1,4 @@
+import { clientSetupScope, requireOwnClientSetup } from "./client-setup-scope.server";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
@@ -37,6 +38,8 @@ type Row = {
   full_name?: string | null;
   status: string;
   source?: string | null;
+  assigned_coach_id?: string | null;
+  service_tier?: string | null;
   archived?: boolean;
   portal_access_disabled?: boolean;
   manual_access_disabled?: boolean;
@@ -73,15 +76,28 @@ export async function prepare(
   input: AccountRef &
     Contact & { name: string; firstName?: string; lastName?: string } & Record<string, unknown>,
 ) {
-  await assertAdmin(context);
+  const scope = await clientSetupScope(context);
   const { kind, ...fields } = input;
+  if (!scope.admin && kind !== "client") throw new Error("Only an administrator can create team or membership accounts.");
+  const prepared = scope.admin ? fields : {
+    id: input.id, name: input.name, firstName: input.firstName, lastName: input.lastName,
+    coachingType: typeof fields.coachingType === "string" ? fields.coachingType : "Online Coaching",
+    coachId: scope.coachId, callAccess: false,
+  };
   const { data, error } = await supabaseAdmin.rpc("prepare_account", {
     _kind: kind,
-    _fields: { ...fields, ...contactValues(input) } as never,
+    _fields: { ...prepared, ...contactValues(input) } as never,
     _actor: context.userId,
   });
-  if (error) throw new Error(error.message);
-  return data as Match & { existing: boolean };
+  if (error) throw new Error(scope.admin ? error.message : "Could not create this client. Review the details or ask your team admin.");
+  const result = data as Match & { existing: boolean };
+  if (!scope.admin) {
+    // Never disclose a duplicate login or record outside the coach's roster.
+    if (result.kind !== "client") throw new Error("These details may belong to an existing account. Ask your team admin.");
+    try { await requireOwnClientSetup(context, result.id, scope.coachId); }
+    catch { throw new Error("These details may belong to an existing account. Ask your team admin."); }
+  }
+  return result;
 }
 
 async function rowFor(ref: AccountRef): Promise<Row> {
@@ -117,9 +133,20 @@ function restricted(row: Row) {
   );
 }
 
-export async function readOnboarding(context: DbContext, ref: AccountRef) {
-  await assertAdmin(context);
+async function authorizedSetupRow(context: DbContext, ref: AccountRef) {
+  const scope = await clientSetupScope(context);
+  if (!scope.admin) {
+    if (ref.kind !== "client") throw new Error("Admin required.");
+    await requireOwnClientSetup(context, ref.id, scope.coachId);
+  }
   const row = await rowFor(ref);
+  if (!scope.admin && (row.assigned_coach_id !== scope.coachId || row.prepared_member_id || row.service_tier !== "coaching" || restricted(row))) {
+    throw new Error("This account is not available in your roster.");
+  }
+  return { row, scope };
+}
+export async function readOnboarding(context: DbContext, ref: AccountRef) {
+  const { row, scope } = await authorizedSetupRow(context, ref);
   const linkedLogin = login(row);
   const test = await teamTestFor(ref, row);
   const contactEmail = test ? test.recipientEmail : row.email;
@@ -142,6 +169,7 @@ export async function readOnboarding(context: DbContext, ref: AccountRef) {
     ...onboardingSummary({ kind: ref.kind, email: contactEmail, phone: row.phone, active, pending }),
     email: contactEmail,
     phone: row.phone,
+    canEditContact: scope.admin,
     firstName: row.first_name,
     lastName: row.last_name,
     restricted: restricted(row),
@@ -305,8 +333,26 @@ async function write(
   ref: AccountRef,
   row: Row,
   patch: { onboarding?: PreparedAccount; setup_token?: null; setup_token_expires_at?: null },
+  expectedCoachId?: string,
 ) {
   const state = { onboarding: patch.onboarding ? { ...patch.onboarding } : undefined };
+  // Use the concrete clients table for coach-authorized invitation writes.
+  // The same statement checks assignment, current lifecycle, and the prior
+  // contact/invitation version; a reassigned client cannot be changed.
+  if (expectedCoachId) {
+    if (ref.kind !== "client") throw new Error("Coach access changed.");
+    let own = supabaseAdmin.from("clients").update(state)
+      .eq("id", ref.id).eq("assigned_coach_id", expectedCoachId)
+      .eq("archived", false).eq("service_tier", "coaching").eq("status", row.status)
+      .is("user_id", null);
+    own = row.onboarding ? own.eq("onboarding", JSON.stringify(row.onboarding)) : own.is("onboarding", null);
+    own = row.email === null ? own.is("email", null) : own.eq("email", row.email);
+    own = row.phone === null ? own.is("phone", null) : own.eq("phone", row.phone);
+    const { data, error } = await own.select("id").maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!data) throw new Error("Account setup changed. Refresh and try again.");
+    return;
+  }
   let query = (
     ref.kind === "member" || ref.kind === "staff"
       ? supabaseAdmin
@@ -396,13 +442,14 @@ export async function manageInvitation(
   ref: AccountRef,
   action: InvitationAction,
 ) {
-  await assertAdmin(context);
-  return changeAccountInvitation(ref, action);
+  const { row, scope } = await authorizedSetupRow(context, ref);
+  return changeAccountInvitation(ref, action, row, scope.admin ? undefined : scope.coachId);
 }
 
 // A server-only operation. Non-admin entry points must authorize the specific account first.
-export async function changeAccountInvitation(ref: AccountRef, action: InvitationAction) {
-  const row = await rowFor(ref);
+export async function changeAccountInvitation(ref: AccountRef, action: InvitationAction, verifiedRow?: Row, expectedCoachId?: string) {
+  const row = verifiedRow ?? await rowFor(ref);
+  if (expectedCoachId && (ref.kind !== "client" || row.assigned_coach_id !== expectedCoachId || restricted(row))) throw new Error("Coach access changed.");
   if (row.onboarding?.testLogin) throw new Error("Finish testing before managing invitations.");
   if (login(row)) throw new Error("This account already has a login.");
   if (row.prepared_member_id)
@@ -415,7 +462,7 @@ export async function changeAccountInvitation(ref: AccountRef, action: Invitatio
       ...(ref.kind === "member" || ref.kind === "staff"
         ? { setup_token: null, setup_token_expires_at: null }
         : {}),
-    });
+    }, expectedCoachId);
     return { revoked: true as const };
   }
   if (restricted(row))
@@ -458,7 +505,7 @@ export async function changeAccountInvitation(ref: AccountRef, action: Invitatio
     ...(ref.kind === "member" || ref.kind === "staff"
       ? { setup_token: null, setup_token_expires_at: null }
       : {}),
-  });
+  }, expectedCoachId);
   if (isCopy) return { link };
 
   const delivery = await (async () => {
@@ -493,6 +540,7 @@ export async function changeAccountInvitation(ref: AccountRef, action: Invitatio
     {
       onboarding: delivery.sent ? { ...rest, sentAt: new Date().toISOString() } : rest,
     },
+    expectedCoachId,
   ).catch(() => {});
   return { sent: delivery.sent, method };
 }
