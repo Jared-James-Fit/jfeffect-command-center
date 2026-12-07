@@ -1,7 +1,6 @@
 /**
  * Tutorials: short, skippable first-use guidance, only for what the person has
- * (Nov 25 2026). Each one opens by itself once, the first time its screen is
- * opened, and never again on any device once it's finished or skipped (stored
+ * (Nov 25 2026). Guides are opened on demand. Completion and skip history are recorded (stored
  * server-side in feature_announcement_views as `tutorial:<id>`, and
  * `tutorial:<id>:done` when finished). Account → Help & Tutorials replays any
  * of them. Main screens also expose contextual Help. Pure and tested
@@ -16,12 +15,12 @@ export type TutorialStep = { title: string; body: string };
 export type Tutorial = {
   id: string;
   title: string;
-  /** The screen whose first visit opens it (exact path or its sub-pages); none = replay only. */
+  /** The screen the help guide describes (exact path or its sub-pages); none = replay only. */
   route?: string;
   /** Who has the feature; absent = everyone. */
   tiers?: TutorialTier[];
   steps: (tier: TutorialTier) => TutorialStep[];
-  /** Opened by its own screen (the logger's), so the gate never opens it. */
+  /** Opened by its own screen (the logger's); the hub can replay it. */
   ownTrigger?: boolean;
 };
 
@@ -38,7 +37,7 @@ export const TUTORIALS: Tutorial[] = [
     route: "/portal/workouts",
     steps: () => [
       { title: "Find today's workout", body: "Open the scheduled session from the week. Log the sets you actually perform and complete the workout review." },
-      { title: "Read the 3D body", body: "Open Recovery & Performance or Training analytics. Drag to turn, pinch to zoom and tap a muscle for estimated fatigue, recent sets and today's training. Striped marks are symptoms you reported, not estimated fatigue." },
+      { title: "Read the 3D body", body: "Open Recovery & Performance or Training analytics. Drag to rotate, pinch to zoom and tap a muscle for fatigue and recent sets. Stripes are symptoms you reported, not estimated fatigue." },
       { title: "Report pain or symptoms", body: "Tap Report symptom. Choose the affected spot or describe it, add the severity and save. You can update an existing report as it changes." },
       { title: "Log other activity", body: "Use Log activity to record activity outside your plan, even on rest days. Review the details and date before saving." },
     ],
@@ -198,13 +197,8 @@ export function tutorialsFor(tier: TutorialTier): Tutorial[] {
   return TUTORIALS.filter((t) => !t.tiers || t.tiers.includes(tier));
 }
 
-/** The tutorial a screen opens on its first visit, if it has one this person hasn't finished or skipped. */
-export function tutorialToShow(pathname: string, tier: TutorialTier, seen: ReadonlySet<string>): Tutorial | null {
-  for (const t of tutorialsFor(tier)) {
-    if (!t.route || t.ownTrigger) continue;
-    const on = pathname === t.route || pathname.startsWith(`${t.route}/`);
-    if (on && !seen.has(tutorialKey(t.id)) && t.steps(tier).length > 0) return t;
-  }
+/** Page help is explicitly requested; navigation never auto-opens a tutorial. */
+export function tutorialToShow(_pathname: string, _tier: TutorialTier, _seen: ReadonlySet<string>): Tutorial | null {
   return null;
 }
 
