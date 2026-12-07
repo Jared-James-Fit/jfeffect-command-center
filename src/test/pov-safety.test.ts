@@ -7,8 +7,10 @@ describe("Client POV safety", () => {
   it("draws a red frame around the portal while viewing as a client", () => {
     const banner = read("src/components/client-pov-banner.tsx");
     expect(banner).toContain("export function PovFrame");
-    expect(banner).toContain("pointer-events-none");
-    expect(banner).toContain("var(--destructive)");
+    expect(banner).toContain("<AccountPovFrame />");
+    const chrome = read("src/components/pov/account-pov-chrome.tsx");
+    expect(chrome).toContain("pointer-events-none");
+    expect(chrome).toContain("var(--destructive)");
     expect(read("src/routes/_authenticated/portal/route.tsx")).toContain("<PovFrame />");
   });
 

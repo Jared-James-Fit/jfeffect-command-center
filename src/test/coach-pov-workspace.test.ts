@@ -30,7 +30,27 @@ describe("real coach workspace wiring",()=>{
   const s=read("src/routes/_authenticated/admin/route.tsx");
   expect(s).toContain("const financeView = viewOnly && !coachPov");
   expect(s).toContain('const title = coachPov ? "Coach"');
-  expect(read("src/components/team-preview-banner.tsx")).toContain("Coach POV · Read only");
+  expect(s).toContain("{coachPov && <CoachPovChrome />}");
+  expect(s.indexOf("<CoachPovChrome />")).toBeLessThan(s.indexOf("<AppShell"));
+  expect(read("src/components/pov/coach-pov-chrome.tsx")).toContain("Coach POV · View only");
   expect(read("src/lib/pov/coach-pov-browser.ts")).toContain('window.location.replace("/admin/clients?kind=team")');
+ });
+ it("shares the client POV red frame, safe-area measurement and exit chrome",()=>{
+  const client=read("src/components/client-pov-banner.tsx");
+  const coach=read("src/components/pov/coach-pov-chrome.tsx");
+  const shared=read("src/components/pov/account-pov-chrome.tsx");
+  for(const screen of [client,coach]){
+   expect(screen).toContain("<AccountPovFrame />");
+   expect(screen).toContain("<AccountPovBanner");
+  }
+  expect(shared).toContain("data-pov-frame");
+  expect(shared).toContain("var(--destructive)");
+  expect(shared).toContain("pointer-events-none fixed inset-0");
+  expect(shared).toContain('root.setAttribute("data-pov-banner-on", "")');
+  expect(shared).toContain('root.style.setProperty("--pov-banner-h"');
+  expect(shared).toContain('root.removeAttribute("data-pov-banner-on")');
+  expect(shared).toContain("data-pov-exit");
+  expect(coach).not.toContain("amber");
+  expect(coach).not.toContain("data-pov-edit-toggle");
  });
 });

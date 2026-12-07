@@ -14,6 +14,7 @@ import { useBarLayout, resolveLayout, withBarActionItems, mergeNavSources } from
 import { FullPageLoader } from "@/components/full-page-loader";
 import { ViewOnlyStrip } from "@/components/view-only-strip";
 import { TeamPreviewBanner } from "@/components/team-preview-banner";
+import { CoachPovChrome } from "@/components/pov/coach-pov-chrome";
 import { TeamRequirementGate } from "@/components/requirements/team-requirements";
 
 /**
@@ -102,9 +103,10 @@ function AdminLayout() {
     // A team agreement marked "Required to continue" (src/lib/requirements): signed before the
     // admin app opens. It fails open (loading, an error, View as, a team preview, the owner).
     <TeamRequirementGate>
+      {coachPov && <CoachPovChrome />}
       <AppShell items={nav} bottomItems={bottomItems} title={title} moreInHeader ownTopBarOn={financeView ? undefined : CREW_OWN_BAR} cleo={!coachPov && cleoOn}>
         <AdminTopBar />
-        <TeamPreviewBanner />
+        {!coachPov && <TeamPreviewBanner />}
         {financeView && !preview && <ViewOnlyStrip />}
         <Outlet />
         {!viewOnly && !sharedWindow && <TaskPopupGate />}

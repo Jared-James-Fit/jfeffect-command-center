@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { ArrowRightLeft, Eye, LogOut, PenLine } from "lucide-react";
+import { ArrowRightLeft, PenLine } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,7 @@ import { endPovFn, touchPovFn } from "@/lib/pov/pov-session.functions";
 import { endedWords, POV_TOUCH_MS, timeLeft } from "@/lib/pov/pov-rules";
 import { installPovFetchGuard, povEditing, putBackPovEvents, recordPovPage, takePovEvents } from "@/lib/pov/pov-store";
 import { purgeClientData } from "@/lib/pov/purge-client-cache";
+import { AccountPovBanner, AccountPovFrame } from "@/components/pov/account-pov-chrome";
 
 /**
  * A thin red frame around the whole screen while a coach/admin is viewing as a client, so
@@ -20,44 +21,13 @@ import { purgeClientData } from "@/lib/pov/purge-client-cache";
 export function PovFrame() {
   const { isImpersonating, client } = useClientImpersonation();
   if (!isImpersonating || !client) return null;
-  return (
-    <div
-      aria-hidden
-      data-pov-frame
-      className="pointer-events-none fixed inset-0 z-[70] rounded-[inherit]"
-      style={{
-        boxShadow:
-          "inset 0 0 0 3px var(--destructive), inset 0 0 28px 2px color-mix(in oklab, var(--destructive) 22%, transparent)",
-      }}
-    />
-  );
+  return <AccountPovFrame />;
 }
-
-const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 export function ClientPovBanner() {
   const { client, isImpersonating, stop, returnTo, updatePov } = useClientImpersonation();
   const navigate = useNavigate();
-  // The banner sits where the app's top bars normally start (notch included),
-  // so they start under it instead (--app-chrome-top / --app-safe-top in
-  // styles.css): one bar under the banner, never a notch's worth of gap.
-  const ref = useRef<HTMLDivElement | null>(null);
   const shown = isImpersonating && !!client;
-  useIsomorphicLayoutEffect(() => {
-    const el = ref.current;
-    const root = document.documentElement;
-    if (!shown || !el) return;
-    const set = () => root.style.setProperty("--pov-banner-h", `${el.getBoundingClientRect().height}px`);
-    set();
-    root.setAttribute("data-pov-banner-on", "");
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(set) : null;
-    ro?.observe(el);
-    return () => {
-      ro?.disconnect();
-      root.removeAttribute("data-pov-banner-on");
-      root.style.removeProperty("--pov-banner-h");
-    };
-  }, [shown]);
 
   const back = returnTo ?? (client ? `/admin/clients/${client.id}` : "/admin/clients");
   const pov = client?.pov ?? null;
@@ -154,49 +124,31 @@ export function ClientPovBanner() {
 
   const first = (client.full_name ?? "").trim().split(/\s+/)[0] || "client";
   return (
-    // data-pov-banner: it steps aside while the workout's Focus fills the screen (styles.css)
-    <div
-      ref={ref}
-      data-pov-banner
-      data-pov-mode={editing ? "edit" : "view"}
-      className="sticky top-0 z-50 w-full border-b border-destructive/40 bg-destructive/10 text-foreground backdrop-blur"
-      style={{ paddingTop: "env(safe-area-inset-top)" }}
+    <AccountPovBanner
+      name={client.full_name ?? first}
+      status={!pov ? "Opening…" : editing ? `Editing · ${timeLeft(pov.editUntil, now)} left` : "View only"}
+      mode={editing ? "edit" : "view"}
+      onExit={() => exit()}
     >
-      <div className="flex min-h-11 items-center gap-2 px-3 py-1.5 text-sm sm:px-4">
-        <Eye className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
-        <div className="min-w-0 flex-1 leading-tight">
-          <div className="truncate font-semibold" title={client.full_name ?? undefined}>
-            Viewing {client.full_name ?? first}
-          </div>
-          <div className="truncate text-[11px] font-medium text-destructive" data-pov-status>
-            {!pov ? "Opening…" : editing ? `Editing · ${timeLeft(pov.editUntil, now)} left` : "View only"}
-          </div>
-        </div>
-        {pov && (
-          <label
-            className="flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-1.5 text-xs font-semibold hover:bg-destructive/10"
-            data-pov-edit-toggle
-          >
-            <PenLine className="h-3.5 w-3.5" aria-hidden />
-            <span>Edit</span>
-            <Switch
-              checked={editing}
-              disabled={switching}
-              onCheckedChange={() => void toggleEdits()}
-              aria-label={editing ? `Stop editing ${first}'s account` : `Edit ${first}'s account`}
-            />
-          </label>
-        )}
-        <Button size="sm" variant="ghost" className="hidden h-9 shrink-0 gap-1 px-2 text-xs sm:inline-flex" onClick={switchClient}>
-          <ArrowRightLeft className="h-3.5 w-3.5" aria-hidden />
-          <span>Switch</span>
-        </Button>
-        <Button size="sm" className="h-9 shrink-0 gap-1 px-3 text-xs" onClick={() => exit()} aria-label="Exit and go back to admin" data-pov-exit>
-          <LogOut className="h-3.5 w-3.5" aria-hidden />
-          <span className="sm:hidden">Exit</span>
-          <span className="hidden sm:inline">Back to admin</span>
-        </Button>
-      </div>
-    </div>
+    {pov && (
+      <label
+        className="flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-1.5 text-xs font-semibold hover:bg-destructive/10"
+        data-pov-edit-toggle
+      >
+        <PenLine className="h-3.5 w-3.5" aria-hidden />
+        <span>Edit</span>
+        <Switch
+          checked={editing}
+          disabled={switching}
+          onCheckedChange={() => void toggleEdits()}
+          aria-label={editing ? `Stop editing ${first}'s account` : `Edit ${first}'s account`}
+        />
+      </label>
+    )}
+    <Button size="sm" variant="ghost" className="hidden h-9 shrink-0 gap-1 px-2 text-xs sm:inline-flex" onClick={switchClient}>
+      <ArrowRightLeft className="h-3.5 w-3.5" aria-hidden />
+      <span>Switch</span>
+    </Button>
+    </AccountPovBanner>
   );
 }
