@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronDown, Search, Plus, Loader2 } from "lucide-react";
+import { ChevronDown, Search, Plus, Loader2, Eye } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
@@ -106,6 +106,7 @@ export function TeamDirectory({
     }
   }
   const openCoach = (id: string) => void navigate({ to: "/admin/coaches/$id", params: { id } });
+  const viewCoachRoster = (id: string) => void navigate({ to: "/admin/clients", search: { kind: "clients", coachId: id, service: "all", page: 1, lifecycle: "active" } });
   const needle = search.trim().toLocaleLowerCase();
   const inactivePeople = canManage ? (inactive.data?.people ?? []) : [];
   const pendingChanges = inactivePeople.filter((person) => !!person.pendingAction);
@@ -248,6 +249,9 @@ export function TeamDirectory({
         !setup &&
         (coach.status === "Pending Invite" || (coach.status === "Inactive" && !!coach.user_id));
       const more = !!(m && coach) || !!legacy;
+      // This opens the existing admin directory with the coach filter. It is
+      // not an authenticated coach session or a whole-workspace impersonation.
+      const canViewRoster = canManage && !!coach && coach.status === "Active" && !pending && !m?.owner && coach.user_id !== user?.id;
       const protectedAccount =
         !canManage ||
         !!m?.owner ||
@@ -292,6 +296,13 @@ export function TeamDirectory({
               >
                 Open profile
               </Button>
+              {canViewRoster && coach && (
+                <Button type="button" variant="outline" size="sm" className="h-10 shrink-0 gap-1.5 px-2.5 sm:px-3"
+                  aria-label={`View ${name}’s assigned client roster`} title="View as coach · Client roster only" onClick={() => viewCoachRoster(coach.id)}>
+                  <Eye className="h-4 w-4" aria-hidden />
+                  <span className="hidden sm:inline">View as</span><span className="sr-only sm:hidden">View as</span>
+                </Button>
+              )}
               {(!protectedAccount || more) && (
                 <TeamLifecycleMenu
                   target={pending || target}
