@@ -161,7 +161,8 @@ function ClientsDirectoryPage() {
     queryKey: ["clients-directory", clientSearch],
     enabled: !starredMode,
     queryFn: () => listFn({ data: { ...listInput, page: search.page, size: search.size } }),
-    placeholderData: (prev) => prev,
+    // Never show another coach’s previous results while entering a scoped roster.
+    placeholderData: (prev) => search.coachId ? undefined : prev,
     staleTime: 10_000,
   });
   // Starred: the whole list for these filters (one call for a coaching business), then only or first, paged here.
@@ -178,7 +179,7 @@ function ClientsDirectoryPage() {
       });
       return { ...whole, handlingRows };
     },
-    placeholderData: (prev) => prev,
+    placeholderData: (prev) => search.coachId ? undefined : prev,
     staleTime: 10_000,
   });
   const data = useMemo(() => {
@@ -277,6 +278,7 @@ function ClientsDirectoryPage() {
   const visibleTotal = data?.matchingTotal ?? total + nutritionRows.length + handlingCount;
   // A row names the client's coach only when there's more than one coach to tell apart.
   const showCoach = isAdmin && (coaches as unknown[]).length > 1;
+  const rosterCoach = isAdmin && !viewOnly && search.coachId ? coaches.find(c => c.id === search.coachId) : undefined;
 
   // Only surface a count next to the controls when the result set is
   // narrowed — the page heading already shows the active-client total.
@@ -357,6 +359,15 @@ function ClientsDirectoryPage() {
         <StaffPage embedded />
       ) : (
       <div className="space-y-3 p-3 sm:p-4 md:p-6">
+        {rosterCoach && (
+          <div data-coach-roster-view className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/30 px-3 py-2.5">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold">{rosterCoach.full_name || "Coach"}’s client roster</p>
+              <p className="text-xs text-muted-foreground">Viewing assigned clients as admin. Your account and permissions are unchanged.</p>
+            </div>
+            <Button variant="outline" size="sm" onClick={() => void navigate({ search: { kind: "team" } })}>Exit roster view</Button>
+          </div>
+        )}
         {/* Toolbar (search + filters + sort) — pinned near the top for
             fast lookups. Rendered BEFORE the analytics overview so the
             client list stays the primary focus on every viewport. */}
