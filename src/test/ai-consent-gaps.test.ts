@@ -157,6 +157,44 @@ describe("Autopilot Re-create asks before the model reads the client's answers",
 });
 
 describe("in-app reply refresh", () => {
+  it("rotates a note-only weekly check-in from a work audit and upcoming meet without external permission", async () => {
+    h.allowClient = false;
+    const original = "you mentioned “Busy work week with an audit, but looking forward to planning my next meet in April”. what would help most with that going into next week?";
+    const row = {
+      id: "c1", client_id: "cl1", task_type: "weekly_checkin", status: "completed",
+      ai_status: "ready", ai_error: null, reviewed_at: null,
+      answers: { weekly_note: "Busy work week with an audit, but looking forward to planning my next meet in April.", training_rating: 3, recovery_flags: ["Training"], recovery_rating: "Normal", week_rating: 1 },
+      ai_analysis: { source: "in_app", suggested_response: original, wins: [], goals: [], red_flags: [] },
+    };
+    const d = fakeDb({ messenger_checkins: [row] });
+    const first = await recreateReply(d, { checkinId: "c1", style: "redo", userId: "coach" });
+    const second = await recreateReply(d, { checkinId: "c1", style: "redo", userId: "coach" });
+    const third = await recreateReply(d, { checkinId: "c1", style: "redo", userId: "coach" });
+    expect(new Set([original, first.body, second.body, third.body]).size).toBe(4);
+    for (const body of [first.body, second.body, third.body]) {
+      expect(body).toMatch(/work/);
+      expect(body).toMatch(/meet/);
+      expect(body).not.toContain(original);
+    }
+    expect(row.ai_analysis.suggested_response).toBe(third.body);
+    expect(row.reviewed_at).toBeNull();
+    expect(h.asked).toBe(0);
+    expect(d.log.every((l) => ["messenger_checkins", "autopilot_reply_versions"].includes(l.table))).toBe(true);
+  });
+
+  it("rotates recovery-only check-ins instead of silently returning the same draft", async () => {
+    h.allowClient = false;
+    const row = {
+      id: "c1", client_id: "cl1", task_type: "weekly_checkin", status: "completed",
+      ai_analysis: { source: "in_app", suggested_response: "Where are you feeling the recovery issues most, in your sessions or outside the gym?" },
+      answers: { recovery_rating: "Struggling" },
+    };
+    const d = fakeDb({ messenger_checkins: [row] });
+    const first = await recreateReply(d, { checkinId: "c1", style: "redo", userId: "coach" });
+    const second = await recreateReply(d, { checkinId: "c1", style: "redo", userId: "coach" });
+    expect(first.body).not.toBe(second.body);
+    expect(h.asked).toBe(0);
+  });
   it("persists a ready recap and different draft for a historical consent failure", async () => {
     h.allowClient = false;
     const row = {
