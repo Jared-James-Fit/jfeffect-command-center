@@ -157,7 +157,7 @@ export async function recreateReply(sb: Db, x: { checkinId: string; style: Reply
     model: null,
     usage: null,
   }));
-  if (!body || body === current) return { version: null, body: current };
+  if (!body || body.trim() === current) throw new Error("No new wording is available from this check-in. Your current draft is kept; you can edit it directly.");
   const style = x.style === "initial" ? "redo" : x.style;
   // the first version (if the recap was written before versions were kept) goes on record first
   const prior = await listReplyVersions(sb, x.checkinId);
