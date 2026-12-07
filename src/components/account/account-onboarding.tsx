@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { TeamLoginTest } from "./team-login-test";
 import { Switch } from "@/components/ui/switch";
 import { accessContact, type AccountKind, type AccountRef } from "@/lib/account-onboarding";
 import {
@@ -147,9 +148,9 @@ export function AccountOnboarding({
     <section className="space-y-3" aria-label="Access setup">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold">Access setup</h3>
-        <Badge variant="outline">{data.status}</Badge>
+        <Badge variant="outline">{data.testLogin ? "Testing" : data.status}</Badge>
       </div>
-      {!active && !data.legacy && (
+      {!active && !data.legacy && !data.testLogin && (
             <>
               {data.restricted && (
                 <p className="text-xs text-muted-foreground">
@@ -205,6 +206,16 @@ export function AccountOnboarding({
               </div>
             </>
           )}
+      {(kind === "coach" || kind === "staff") && (data.canTest || data.testLogin) && (
+        <TeamLoginTest kind={kind} id={id} testLogin={data.testLogin}
+          recipientEmail={accessContact(kind, data.email) === "email" ? data.email : null}
+          onChanged={() => {
+            void qc.invalidateQueries({ queryKey });
+            void qc.invalidateQueries({ queryKey: ["team-access"] });
+            void qc.invalidateQueries({ queryKey: ["coaches"] });
+            onChanged?.();
+          }} />
+      )}
       {copiedLink && (
         <Input
           value={copiedLink}

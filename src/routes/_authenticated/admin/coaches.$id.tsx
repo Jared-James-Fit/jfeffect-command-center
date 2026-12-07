@@ -1,9 +1,11 @@
+import { TeamLifecycleMenu } from "@/components/account/team-lifecycle-menu";
+import { listTeam } from "@/lib/staff-invites.functions";
 import { AccountOnboarding } from "@/components/account/account-onboarding";
 import { createFileRoute, Link, useParams } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ClientNameLink } from "@/components/clients/client-name-link";
-import { useMemo, useState, Suspense } from "react";
-import { lazyWithRetry } from "@/lib/lazy-chunk";
+import { useMemo, useState } from "react";
+import { TeamProfilePhoto } from "@/components/account/team-profile-photo";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/app-shell";
 import { Card } from "@/components/ui/card";
@@ -11,38 +13,30 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { ArrowLeft, Search, UserPlus, UserMinus } from "lucide-react";
+import { Search, UserPlus, UserMinus } from "lucide-react";
 import { toast } from "sonner";
 import { useServerFn } from "@tanstack/react-start";
 import { assignClientToCoach, setCoachStatus } from "@/lib/coaches.functions";
 import { useAuth } from "@/lib/auth";
 import { UserAvatar } from "@/components/user-avatar";
 import { CoachAccessRecord } from "@/components/admin/coach-access-record";
-const ProfilePictureCapture = lazyWithRetry(() =>
-  import("@/components/profile-picture-capture").then((m) => ({
-    default: m.ProfilePictureCapture,
-  })),
-);
-import { Camera, X, Trash2 } from "lucide-react";
-
 export const Route = createFileRoute("/_authenticated/admin/coaches/$id")({
   component: CoachDetailPage,
 });
 
 function CoachDetailPage() {
   const { id } = useParams({ from: "/_authenticated/admin/coaches/$id" });
-  const { role } = useAuth();
+  const { role, viewOnly, user } = useAuth();
+  const canManage = role === "admin" && !viewOnly;
   const qc = useQueryClient();
   const [search, setSearch] = useState("");
-  const [editingPic, setEditingPic] = useState(false);
   const assignFn = useServerFn(assignClientToCoach);
   const statusFn = useServerFn(setCoachStatus);
 
-  if (role !== "admin") {
-    return <div className="p-8 text-sm text-muted-foreground">Admin only.</div>;
-  }
-
-  const { data: coach } = useQuery({
+  const getTeam = useServerFn(listTeam);
+  const team = useQuery({ queryKey: ["team-access"], queryFn: () => getTeam(), enabled: canManage });
+  const { data: coach, isError, refetch } = useQuery({
+    enabled: canManage,
     queryKey: ["coach", id],
     queryFn: async () => {
       const { data, error } = await supabase.from("coaches").select("*").eq("id", id).single();
@@ -53,6 +47,7 @@ function CoachDetailPage() {
 
   const { data: allClients = [] } = useQuery({
     queryKey: ["clients-assignable"],
+    enabled: canManage,
     queryFn: async () => {
       const { data } = await supabase.from("clients")
         .select("id, full_name, email, status, assigned_coach_id, profile_picture_url")
@@ -102,46 +97,21 @@ function CoachDetailPage() {
     } catch (e: any) { toast.error(e?.message ?? "Failed"); }
   };
 
+  if (!canManage) return <div className="p-8 text-sm text-muted-foreground">Admin access required.</div>;
+  if (isError) return <div className="space-y-2 p-6 text-sm"><p>This coaching profile could not be loaded.</p><Button variant="outline" size="sm" onClick={() => void refetch()}>Try again</Button> <Button asChild variant="ghost"><Link to="/admin/coaches">Back to team</Link></Button></div>;
   if (!coach) return <div className="p-8 text-sm text-muted-foreground">Loading coach…</div>;
-
-  const onPicUploaded = async (storagePath: string) => {
-    const { error } = await supabase
-      .from("coaches")
-      .update({ profile_picture_url: storagePath })
-      .eq("id", id);
-    if (error) return toast.error(error.message);
-    // Also mirror to profiles.avatar_url so the coach sees it in their own sidebar.
-    if (coach.user_id) {
-      await supabase.from("profiles").update({ avatar_url: storagePath }).eq("id", coach.user_id);
-    }
-    setEditingPic(false);
-    toast.success("Profile picture updated");
-    qc.invalidateQueries({ queryKey: ["coach", id] });
-  };
-
-  const removePic = async () => {
-    if (!coach.profile_picture_url) return;
-    if (!confirm("Remove this coach's profile picture?")) return;
-    const path = coach.profile_picture_url;
-    const { error } = await supabase
-      .from("coaches")
-      .update({ profile_picture_url: null })
-      .eq("id", id);
-    if (error) return toast.error(error.message);
-    if (coach.user_id) {
-      await supabase.from("profiles").update({ avatar_url: null }).eq("id", coach.user_id);
-    }
-    await supabase.storage.from("avatars").remove([path]).catch(() => {});
-    toast.success("Removed");
-    qc.invalidateQueries({ queryKey: ["coach", id] });
-  };
+  if (coach.archived || coach.status === "Archived" || coach.status === "Deleted") return (
+    <div className="space-y-2 p-6"><p className="text-sm">This coaching profile is no longer active.</p>
+      <Button asChild variant="outline" size="sm"><Link to="/admin/coaches">Back to team</Link></Button></div>
+  );
+  const protectedAccount = !!coach.user_id && (!team.isSuccess || user?.id === coach.user_id || !!team.data.members.find(m => m.user_id === coach.user_id)?.owner);
 
   return (
     <>
       <PageHeader
         backTo="/admin/coaches"
-        backLabel="Back to Coaches"
-        breadcrumbs={[{ label: "Coaches", to: "/admin/coaches" }, { label: coach.full_name }]}
+        backLabel="Back to Team"
+        breadcrumbs={[{ label: "Team", to: "/admin/coaches" }, { label: coach.full_name }]}
         title={
           <span className="flex items-center gap-3">
             <UserAvatar src={coach.profile_picture_url} name={coach.full_name} size={44} />
@@ -150,7 +120,7 @@ function CoachDetailPage() {
         }
         subtitle={coach.email}
         actions={
-          <Link to="/admin/coaches"><Button variant="outline" size="sm"><ArrowLeft className="mr-2 h-3 w-3" />All coaches</Button></Link>
+          <TeamLifecycleMenu target={{ kind: "coach", id }} name={coach.full_name || "Coach"} protectedAccount={protectedAccount} />
         }
       />
       <div className="grid gap-4 p-6 md:grid-cols-3 md:p-8">
@@ -162,45 +132,10 @@ function CoachDetailPage() {
         </Card>
         <Card className="p-5">
           <h3 className="text-xs uppercase tracking-widest text-muted-foreground">Profile</h3>
-          <div className="mt-3 flex items-center gap-3">
-            <UserAvatar src={coach.profile_picture_url} name={coach.full_name} size={56} />
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" onClick={() => setEditingPic((v) => !v)}>
-                <Camera className="mr-1.5 h-3 w-3" />
-                {coach.profile_picture_url ? "Replace" : "Upload"}
-              </Button>
-              {coach.profile_picture_url && (
-                <Button size="sm" variant="ghost" onClick={removePic} className="text-destructive hover:text-destructive">
-                  <Trash2 className="mr-1.5 h-3 w-3" /> Remove
-                </Button>
-              )}
-            </div>
+          <div className="mt-3">
+            <TeamProfilePhoto kind="coach" id={id} name={coach.full_name} src={coach.profile_picture_url}
+              onChanged={() => qc.invalidateQueries({ queryKey: ["coach", id] })} />
           </div>
-          {editingPic && coach.user_id && (
-            <div className="mt-3 space-y-2 rounded-lg border border-border bg-secondary/30 p-3">
-              <div className="flex items-center justify-between">
-                <div className="text-xs font-semibold">Upload new picture</div>
-                <Button size="sm" variant="ghost" onClick={() => setEditingPic(false)}>
-                  <X className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-              <Suspense fallback={<div className="text-xs text-muted-foreground">Loading uploader…</div>}>
-                <ProfilePictureCapture
-                  userId={coach.user_id}
-                  currentUrl={coach.profile_picture_url}
-                  onUploaded={onPicUploaded}
-                  allowFileUpload
-                  mode="admin"
-                  hidePreviewThumbnail
-                />
-              </Suspense>
-            </div>
-          )}
-          {editingPic && !coach.user_id && (
-            <p className="mt-3 text-xs text-muted-foreground">
-              Coach hasn't accepted the invite yet — they can upload their own picture once signed in.
-            </p>
-          )}
           <div className="mt-4 space-y-2 text-sm">
             <div><span className="text-muted-foreground">Name: </span>{coach.full_name}</div>
             <div><span className="text-muted-foreground">Email: </span>{coach.email}</div>
@@ -215,10 +150,10 @@ function CoachDetailPage() {
             <Badge variant="outline">{coach.status}</Badge>
           </div>
           <div className="mt-3">
-            <Select value={coach.status} onValueChange={changeStatus}>
+            <Select value={coach.status} onValueChange={changeStatus} disabled={protectedAccount}>
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
-                {["Active", "Inactive", "Pending Invite", "Suspended", "Archived"].map((s) => (
+                {["Active", "Inactive", "Pending Invite", "Suspended"].map((s) => (
                   <SelectItem key={s} value={s}>{s}</SelectItem>
                 ))}
               </SelectContent>

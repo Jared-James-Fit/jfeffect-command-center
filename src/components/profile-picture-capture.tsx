@@ -13,7 +13,7 @@ import { useFilmCamera } from "@/components/camera/use-film-camera";
 interface Props {
   userId: string;
   currentUrl?: string | null;
-  onUploaded: (url: string) => void;
+  onUploaded: (url: string) => void | Promise<void>;
   allowFileUpload?: boolean;
   /** "client" enforces camera-only capture, no delete, friendlier instructions. */
   mode?: "client" | "admin";
@@ -210,7 +210,7 @@ export function ProfilePictureCapture({
         }
       );
       setProgress(100);
-      onUploaded(path);
+      await onUploaded(path);
       onMeta?.({ source: source ?? (isClient ? "camera" : "upload"), takenAt: new Date().toISOString() });
       toast.success("Profile picture updated");
       setPreview(null);

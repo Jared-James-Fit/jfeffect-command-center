@@ -29,6 +29,7 @@ const TEAM_ROLES = ["admin", "coach", "finance", "media_manager", "specialist"];
 export type TeamMember = {
   user_id: string;
   name: string | null;
+  avatar_url: string | null;
   email: string | null;
   roles: string[];
   owner: boolean;
@@ -42,6 +43,7 @@ export type TeamInvite = {
   first_name: string | null;
   last_name: string | null;
   email: string | null;
+  avatar_url: string | null;
   managed: boolean;
   role: string;
   status: string;
@@ -57,11 +59,12 @@ export const listTeam = createServerFn({ method: "GET" })
   .handler(async ({ context }) => {
     await assertAdminView(context as any);
     const sb = await admin();
-    const [{ data: roleRows }, { data: owners }, { data: invites }] = await Promise.all([
+    const [{ data: roleRows, error: roleError }, { data: owners, error: ownerError }, { data: invites, error: inviteError }] = await Promise.all([
       sb.from("user_roles").select("user_id, role, created_at").in("role", TEAM_ROLES),
       sb.from("business_owners").select("user_id"),
-      sb.from("staff_invites").select("*").or("status.eq.pending,and(status.eq.draft,onboarding.not.is.null)").order("created_at", { ascending: false }),
+      sb.from("staff_invites").select("*").or("status.eq.pending,and(status.eq.draft,onboarding.not.is.null),and(status.eq.redeemed,onboarding->testLogin->>userId.not.is.null),and(status.eq.redeemed,email.like.test-*@staff.jfeffect.invalid)").order("created_at", { ascending: false }),
     ]);
+    if (roleError || ownerError || inviteError) throw new Error("Could not load the team directory.");
     const byUser = new Map<string, { roles: string[]; since: string | null }>();
     for (const r of (roleRows ?? []) as any[]) {
       const cur = byUser.get(r.user_id) ?? { roles: [] as string[], since: (r.created_at as string | null) ?? null };
@@ -70,9 +73,10 @@ export const listTeam = createServerFn({ method: "GET" })
       byUser.set(r.user_id, cur);
     }
     const ids = [...byUser.keys()];
-    const { data: profiles } = ids.length
-      ? await sb.from("profiles").select("id, email, full_name").in("id", ids)
-      : { data: [] as any[] };
+    const { data: profiles, error: profileError } = ids.length
+      ? await sb.from("profiles").select("id, email, full_name, avatar_url").in("id", ids)
+      : { data: [] as any[], error: null };
+    if (profileError) throw new Error("Could not load team profiles.");
     const ownerIds = new Set(((owners ?? []) as any[]).map((o) => o.user_id));
     // Logins linked to the person's client account (community_profiles.same_person_as).
     const { data: links } = ids.length
@@ -90,7 +94,7 @@ export const listTeam = createServerFn({ method: "GET" })
     const members: TeamMember[] = ids.map((id) => {
       const p = ((profiles ?? []) as any[]).find((x) => x.id === id);
       const v = byUser.get(id)!;
-      return { user_id: id, name: p?.full_name ?? null, email: p?.email ?? null, roles: v.roles, owner: ownerIds.has(id), since: v.since, client: clientFor(id) };
+      return { user_id: id, name: p?.full_name ?? null, avatar_url: p?.avatar_url ?? null, email: p?.email ?? null, roles: v.roles, owner: ownerIds.has(id), since: v.since, client: clientFor(id) };
     });
 
     const clientIds = [...new Set(((invites ?? []) as any[]).map((i) => i.delivery_client_id).filter(Boolean))];
@@ -98,11 +102,18 @@ export const listTeam = createServerFn({ method: "GET" })
       ? await sb.from("clients").select("id, full_name").in("id", clientIds)
       : { data: [] as any[] };
     const clientName = new Map(((clients ?? []) as any[]).map((c) => [c.id, c.full_name]));
-    const pending: TeamInvite[] = ((invites ?? []) as any[]).map((i) => ({
+    const { readDraftTeamPhotos } = await import("@/lib/team-profile-photo.server");
+    const photos = await readDraftTeamPhotos((invites ?? []).map((invite: { id: string }) => invite.id));
+    // An interrupted test may already have lost its role. Keep its original
+    // draft reachable so the owner can finish restoring it.
+    const pending: TeamInvite[] = ((invites ?? []) as any[])
+      .filter(i => i.status !== "redeemed" || !byUser.has(i.redeemed_user_id))
+      .map((i) => ({
       id: i.id,
       first_name: i.first_name,
       last_name: i.last_name,
       email: i.email,
+      avatar_url: photos.get(i.id) ?? null,
       managed: i.onboarding != null,
       role: i.role,
       status: i.status,
@@ -113,6 +124,54 @@ export const listTeam = createServerFn({ method: "GET" })
       delivered_at: i.delivered_at ?? null,
     }));
     return { members, invites: pending };
+  });
+
+/** Edit the team identity addressed by the directory. A linked athlete has their own photo. */
+export const setTeamProfilePhoto = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({
+    kind: z.enum(["member", "coach", "invite"]),
+    id: z.string().uuid(),
+    path: z.string().max(160).nullable(),
+  }).parse(input))
+  .handler(async ({ data, context }) => {
+    await assertAdmin(context);
+    if (data.path && !new RegExp(`^${data.id}/avatar-[0-9]+\\.jpg$`).test(data.path)) {
+      throw new Error("Choose a photo from this account’s photo editor.");
+    }
+    const db = await admin();
+    let userId: string | null = null;
+    if (data.kind === "invite") {
+      const { saveDraftTeamPhoto, applyPreparedTeamPhoto } = await import("@/lib/team-profile-photo.server");
+      const { data: draft, error } = await db.from("staff_invites").select("id").eq("id", data.id)
+        .in("status", ["pending", "draft"]).is("redeemed_user_id", null).maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!draft) throw new Error("This team account changed. Reopen its profile and try again.");
+      await saveDraftTeamPhoto(data.id, data.path);
+      const latest = await db.from("staff_invites").select("redeemed_user_id").eq("id", data.id).maybeSingle();
+      if (latest.error) throw new Error(latest.error.message);
+      if (!latest.data) await saveDraftTeamPhoto(data.id, null);
+      if (latest.data?.redeemed_user_id) await applyPreparedTeamPhoto("staff", data.id, latest.data.redeemed_user_id);
+    } else if (data.kind === "coach") {
+      const { data: saved, error } = await db.from("coaches").update({ profile_picture_url: data.path })
+        .eq("id", data.id).eq("archived", false).select("user_id").single();
+      if (error) throw new Error(error.message);
+      userId = saved.user_id;
+    } else {
+      const { data: role, error } = await db.from("user_roles").select("role")
+        .eq("user_id", data.id).in("role", TEAM_ROLES).limit(1).maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!role) throw new Error("This team account is no longer active.");
+      const linked = await db.from("coaches").update({ profile_picture_url: data.path })
+        .eq("user_id", data.id).eq("archived", false);
+      if (linked.error) throw new Error(linked.error.message);
+      userId = data.id;
+    }
+    if (userId) {
+      const { error } = await db.from("profiles").update({ avatar_url: data.path }).eq("id", userId).select("id").single();
+      if (error) throw new Error(error.message);
+    }
+    return { ok: true };
   });
 
 /** Client accounts the admin can send the setup card to in Messenger. */
@@ -228,7 +287,7 @@ export const resendStaffInvite = createServerFn({ method: "POST" })
     const setup_token = genSetupToken();
     const setup_token_expires_at = new Date(Date.now() + INVITE_TTL_DAYS * 24 * 3600 * 1000).toISOString();
     const { data: row, error } = await sb.from("staff_invites")
-      .update({ setup_token, setup_token_expires_at }).eq("id", inv.id).select("*").single();
+      .update({ setup_token, setup_token_expires_at }).eq("id", inv.id).eq("status", "pending").select("*").single();
     if (error) throw new Error(error.message);
     const delivery =
       row.delivery_method === "messenger" && row.delivery_client_id ? { method: "messenger" as const, clientId: row.delivery_client_id as string }
@@ -321,7 +380,7 @@ export const getStaffInvitePreview = createServerFn({ method: "POST" })
       .from("staff_invites").select("first_name, email, role, status, setup_token_expires_at")
       .eq("setup_token", data.token).maybeSingle();
     if (!inv) return { valid: false as const, reason: "This setup link isn't valid anymore. Ask for a new one." };
-    if (inv.status !== "pending") return { valid: false as const, reason: "This invite was already used or revoked." };
+    if (!["pending", "redeemed"].includes(inv.status)) return { valid: false as const, reason: "This invite was already used or revoked." };
     if (inv.setup_token_expires_at && Date.parse(inv.setup_token_expires_at) < Date.now()) {
       return { valid: false as const, reason: "This setup link expired. Ask for a new one." };
     }
@@ -351,26 +410,59 @@ export const redeemStaffInvite = createServerFn({ method: "POST" })
       .from("staff_invites").select("*").eq("setup_token", data.token).maybeSingle();
     if (error || !invite) throw new Error("This setup link isn't valid anymore. Ask for a new one.");
     assertInviteRoleRedeemable(invite.role);
-    if (invite.status !== "pending") throw new Error("This invite was already used or revoked.");
+    if (!["pending", "redeemed"].includes(invite.status)) throw new Error("This invite was already used or revoked.");
     if (invite.setup_token_expires_at && new Date(invite.setup_token_expires_at) < new Date()) {
       throw new Error("This setup link expired. Ask for a new one.");
     }
 
-    // Staff accounts are separate from personal ones: an invite always
-    // creates a brand-new staff-only login, never reuses an existing one.
-    await assertEmailFreeForStaffInvite(sb, invite.email);
-    const { data: created, error: cErr } = await sb.auth.admin.createUser({
-      email: invite.email, password: data.password, email_confirm: true,
-      app_metadata: { account_kind: "staff" },
-      user_metadata: { full_name: `${invite.first_name ?? ""} ${invite.last_name ?? ""}`.trim() },
+    // A legacy invite can be revoked while Auth creates the user. Keep the new
+    // login disabled until the token has been claimed with a conditional write.
+    let uid: string = invite.redeemed_user_id;
+    if (!uid) {
+      await assertEmailFreeForStaffInvite(sb, invite.email);
+      const created = await sb.auth.admin.createUser({
+        email: invite.email, password: data.password, email_confirm: true, ban_duration: "876000h",
+        app_metadata: { account_kind: "staff", legacy_staff_invite: invite.id },
+        user_metadata: { full_name: `${invite.first_name ?? ""} ${invite.last_name ?? ""}`.trim() },
+      });
+      if (created.error) throw new Error(created.error.message);
+      uid = created.data.user.id;
+      try {
+        await finalizeStaffOnlyUser(sb, uid, invite.role);
+        const claim = await sb.from("staff_invites").update({
+          redeemed_user_id: uid, redeemed_at: new Date().toISOString(), status: "redeemed",
+        }).eq("id",invite.id).eq("status","pending").eq("setup_token",data.token)
+          .is("redeemed_user_id",null).select("id").single();
+        if (claim.error) throw new Error("This invitation changed. Ask for a new link.");
+      } catch (error) {
+        // Only discard this request's disabled account if the claim definitely did not commit.
+        const check = await sb.from("staff_invites").select("redeemed_user_id").eq("id",invite.id).maybeSingle();
+        if (check.error) throw error;
+        if (check.data?.redeemed_user_id !== uid) {
+          await sb.auth.admin.deleteUser(uid);
+          throw error;
+        }
+      }
+    }
+    const login = await sb.auth.admin.getUserById(uid);
+    const auth = login.data?.user;
+    const role = await sb.from("user_roles").select("role").eq("user_id",uid).eq("role",invite.role).maybeSingle();
+    if (login.error || role.error || !role.data || auth?.app_metadata?.legacy_staff_invite !== invite.id) {
+      throw new Error("Team access changed. Contact the administrator.");
+    }
+    if (!auth.app_metadata.legacy_claim_finished) {
+      const enabled = await sb.auth.admin.updateUserById(uid, {
+        ban_duration:"none", app_metadata:{...auth.app_metadata, legacy_claim_finished:true},
+      });
+      if (enabled.error) throw new Error("Could not finish setup. Retry the same link.");
+    }
+    const finish = await sb.from("staff_invites").update({setup_token:null,setup_token_expires_at:null})
+      .eq("id",invite.id).eq("redeemed_user_id",uid).eq("setup_token",data.token);
+    if (finish.error) throw new Error("Could not finish setup. Retry the same link.");
+    const { applyPreparedTeamPhoto } = await import("./team-profile-photo.server");
+    await applyPreparedTeamPhoto("staff", invite.id, uid).catch(() => {
+      console.warn("Could not copy prepared team photo during activation");
     });
-    if (cErr) throw new Error(cErr.message);
-    await finalizeStaffOnlyUser(sb, created.user.id, invite.role);
-
-    await sb.from("staff_invites").update({
-      status: "redeemed", redeemed_user_id: created.user.id, redeemed_at: new Date().toISOString(),
-      setup_token: null,
-    }).eq("id", invite.id);
 
     return { ok: true, email: invite.email as string, role: invite.role as string };
   });
@@ -398,6 +490,10 @@ export const getTeamAccountDetails = createServerFn({ method: "GET" })
       createdAt: (u.created_at ?? null) as string | null,
       lastSignInAt: (u.last_sign_in_at ?? null) as string | null,
       emailConfirmed: !!u.email_confirmed_at,
+      testAccount: (u.app_metadata?.test_kind === "coach" || u.app_metadata?.test_kind === "staff") &&
+        typeof u.app_metadata.test_account === "string"
+        ? { kind: u.app_metadata.test_kind as "coach" | "staff", id: u.app_metadata.test_account as string }
+        : null,
       twoStepRequired: roles.data.some((r: { role: string }) => roleRequiresMfa(r.role)),
       twoStepEnrolled: methods === null ? null : methods.length > 0,
     };

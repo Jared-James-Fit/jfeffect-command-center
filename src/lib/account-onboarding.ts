@@ -12,6 +12,7 @@ export type PreparedAccount = {
   verificationAt?: string;
   verificationEmail?: string;
   activatedAt?: string;
+  testLogin?: { userId: string; email: string; recipientEmail: string | null };
 };
 
 export function accessContact(kind: AccountKind, email?: string | null, phone?: string | null) {
