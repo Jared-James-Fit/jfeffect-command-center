@@ -20,6 +20,7 @@
  */
 import { ChevronDown } from "lucide-react";
 import { useRef, type ReactNode } from "react";
+import { cn } from "@/lib/utils";
 import type { CostAnchors } from "@/lib/coaching-packages/cost-anchors";
 import type { TrainerAnchor } from "@/lib/coaching-packages/trainer-cost";
 import type { OnlineAnchor } from "@/lib/coaching-packages/online-coaching-cost";
