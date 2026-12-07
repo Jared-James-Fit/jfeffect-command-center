@@ -1,3 +1,5 @@
+import { saveStaffIdentity } from "@/lib/staff-identity.functions";
+import { refreshStaffIdentity } from "@/lib/staff-identity-cache";
 import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -97,28 +99,13 @@ export function SettingsMenu({
     },
   });
 
+  const saveProfile = useServerFn(saveStaffIdentity);
   const handleUploaded = async (path: string) => {
-    if (isImpersonating || !user?.id) return;
-    try {
-      // Only a team login gets here (an athlete's photo is their account headshot, taken in
-      // Account with the live camera): the login's profile and its coach record. A client row's
-      // headshot columns are the server's alone (guard_clients_headshot).
-      const { data: co } = await supabase.from("coaches").select("id").eq("user_id", user.id).maybeSingle();
-      await Promise.all([
-        Promise.resolve(supabase.from("profiles").update({ avatar_url: path } as any).eq("id", user.id)),
-        co?.id
-          ? Promise.resolve(supabase.from("coaches").update({
-              profile_picture_url: path,
-            } as any).eq("id", co.id))
-          : Promise.resolve(),
-      ]);
-      await qc.invalidateQueries({ queryKey: ["app-shell-me"] });
-      await qc.invalidateQueries({ queryKey: ["my-client-account"] });
-      setPicOpen(false);
-      toast.success("Profile picture updated");
-    } catch (e: any) {
-      toast.error(e?.message ?? "Could not save picture");
-    }
+    if (isImpersonating || preview || athlete || !user?.id) throw new Error("Exit account view before changing your profile.");
+    const saved = await saveProfile({ data: { avatar: path } });
+    refreshStaffIdentity(qc, saved);
+    setPicOpen(false);
+    toast.success("Profile picture updated");
   };
 
   return (
