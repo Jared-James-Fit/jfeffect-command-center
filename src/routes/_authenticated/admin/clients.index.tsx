@@ -29,6 +29,8 @@ import { Pager } from "@/components/clients/pager";
 import { AddClientDialog } from "@/components/clients/add-client-dialog";
 import { listTeam } from "@/lib/staff-invites.functions";
 import { MembersDirectory, NewMemberButton, realMemberCount, useAccountDirectory } from "@/components/members/members-directory";
+import { teamDirectory } from "@/lib/team-directory";
+import { useTeamCoaches } from "@/components/account/team-directory";
 import { StaffPage } from "@/route-pages/_authenticated/admin/staff";
 import { AccountsSwitcher, KINDS, useSwipeBetween, type AccountKind } from "@/components/accounts/accounts-switcher";
 import { lazyWithRetry } from "@/lib/lazy-chunk";
@@ -308,7 +310,8 @@ function ClientsDirectoryPage() {
               />
   );
 
-  const teamCount = teamData?.members.length;
+  const teamCoaches = useTeamCoaches(isAdmin && !viewOnly);
+  const teamCount = teamData ? teamDirectory(teamData.members, viewOnly ? [] : teamData.invites, teamCoaches.data ?? []).length : undefined;
 
   return (
     <>
@@ -351,14 +354,7 @@ function ClientsDirectoryPage() {
           <RecentlyDeletedRow />
         </div>
       ) : kind === "team" ? (
-        <div>
-          <StaffPage embedded />
-          <div className="mx-auto max-w-3xl px-4 pb-6 md:px-6">
-            <Link to="/admin/team" search={{ tab: "people" } as any} className="flex items-center justify-between rounded-xl border bg-card px-4 py-3 text-sm font-semibold hover:bg-muted/40">
-              Coaches and their clients <ChevronRight className="h-4 w-4 text-muted-foreground" />
-            </Link>
-          </div>
-        </div>
+        <StaffPage embedded />
       ) : (
       <div className="space-y-3 p-3 sm:p-4 md:p-6">
         {/* Toolbar (search + filters + sort) — pinned near the top for

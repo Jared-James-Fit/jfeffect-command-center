@@ -14,7 +14,7 @@ describe("team account workspace", () => {
     const overlay = readFileSync("src/components/clients/profile/client-profile-overlay.tsx","utf8");
     const staff = readFileSync("src/route-pages/_authenticated/admin/staff.tsx","utf8");
     expect(overlay).toContain("<TeamAccountWorkspace key={teamUserId} userId={teamUserId}");
-    expect(staff).toContain("open(m.user_id)");
+    expect(readFileSync("src/components/account/team-directory.tsx", "utf8")).toContain("open(m.user_id)");
     expect(staff).toContain("<ClientNameLink clientId={m.client.id}>Open client");
     expect(staff).toContain("WorkspaceIdentityHeader");
   });

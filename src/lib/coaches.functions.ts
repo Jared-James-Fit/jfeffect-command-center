@@ -36,7 +36,7 @@ export const inviteCoach = createServerFn({ method: "POST" })
     await assertAdmin(supabase, userId);
 
     const { data: coach, error } = await supabase
-      .from("coaches").select("id, email, full_name, user_id, onboarding").eq("id", data.coachId).single();
+      .from("coaches").select("id, email, full_name, user_id, onboarding").eq("id", data.coachId).eq("archived", false).not("status", "in", "(Archived,Deleted)").single();
     if (error) throw new Error(error.message);
     if (coach?.onboarding) throw new Error("Use access setup to manage this invitation.");
     if (!coach?.email) throw new Error("Coach has no email");
@@ -62,7 +62,9 @@ export const inviteCoach = createServerFn({ method: "POST" })
 
     const patch: any = { status: "Pending Invite" };
     if (userIdAssigned) patch.user_id = userIdAssigned;
-    await supabaseAdmin.from("coaches").update(patch).eq("id", coach.id);
+    const { error: updateError } = await supabaseAdmin.from("coaches").update(patch)
+      .eq("id", coach.id).eq("archived", false).not("status", "in", "(Archived,Deleted)").select("id").single();
+    if (updateError) throw new Error("Coach access changed. Refresh the team roster.");
 
     return { ok: true };
   });
@@ -77,7 +79,7 @@ export const getCoachSetupLink = createServerFn({ method: "POST" })
     const { supabase, userId } = context;
     await assertAdmin(supabase, userId);
     const { data: coach, error } = await supabase
-      .from("coaches").select("id, email, user_id, onboarding").eq("id", data.coachId).single();
+      .from("coaches").select("id, email, user_id, onboarding").eq("id", data.coachId).eq("archived", false).not("status", "in", "(Archived,Deleted)").single();
     if (error) throw new Error(error.message);
     if (coach?.onboarding) throw new Error("Use access setup to manage this invitation.");
     if (!coach?.email) throw new Error("Coach has no email");
@@ -123,19 +125,19 @@ export const acceptCoachInvite = createServerFn({ method: "POST" })
     // sets the coach Active or sends a new invite (coaches_access_follows_status).
     if (!coachInviteAcceptable(coach, userId)) return { ok: false, reason: "not_pending" as const };
 
-    // Link + activate
-    await supabaseAdmin.from("coaches").update({
+    // Compare and activate in one write. The database trigger owns the coach role.
+    const activation = await supabaseAdmin.from("coaches").update({
       user_id: userId,
       status: "Active",
       last_login_at: new Date().toISOString(),
-    }).eq("id", coachId);
-
-    // Swap default 'client' role for 'coach' role.
-    await supabaseAdmin.from("user_roles").delete().eq("user_id", userId).eq("role", "client");
-    await supabaseAdmin.from("user_roles").upsert(
-      { user_id: userId, role: "coach" as any },
-      { onConflict: "user_id,role" } as any,
-    );
+    }).eq("id", coachId).eq("archived", false).eq("status", "Pending Invite")
+      .is("onboarding", null).or(`user_id.is.null,user_id.eq.${userId}`).select("id").maybeSingle();
+    if (activation.error) throw new Error(activation.error.message);
+    if (!activation.data) return { ok: false, reason: "not_pending" as const };
+    if (authUser?.user?.app_metadata?.account_kind === "staff") {
+      const personal = await supabaseAdmin.from("user_roles").delete().eq("user_id", userId).eq("role", "client");
+      if (personal.error) throw new Error(personal.error.message);
+    }
 
     return { ok: true };
   });
@@ -179,11 +181,19 @@ export const setCoachStatus = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
     await assertAdmin(supabase, userId);
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const patch: any = { status: data.status };
-    if (data.archived !== undefined) patch.archived = data.archived;
-    if (data.status === "Archived") patch.archived = true;
-    const { error } = await supabaseAdmin.from("coaches").update(patch).eq("id", data.coachId);
-    if (error) throw new Error(error.message);
+    if (data.status === "Archived" || data.archived === true) {
+      const { changeLifecycle } = await import("./team-lifecycle.server");
+      await changeLifecycle(context, {kind:"coach",id:data.coachId}, "archive");
+      return { ok: true };
+    }
+    const { guardTeamTarget, assertTeamAdmin } = await import("./team-lifecycle.server");
+    await assertTeamAdmin(context);
+    const {data: coach,error:loadError} = await supabase.from("coaches").select("user_id,updated_at")
+      .eq("id",data.coachId).eq("archived",false).not("status","in","(Archived,Deleted)").single();
+    if (loadError) throw new Error("Open the team directory to manage this coach.");
+    await guardTeamTarget(context,coach.user_id);
+    const {error} = await supabase.from("coaches").update({status:data.status})
+      .eq("id",data.coachId).eq("updated_at",coach.updated_at).eq("archived",false).select("id").single();
+    if (error) throw new Error("Coach access changed. Refresh the team directory.");
     return { ok: true };
   });

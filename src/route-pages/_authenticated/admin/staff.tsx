@@ -4,30 +4,28 @@ import { useNavigate } from "@tanstack/react-router";
 import { WorkspaceIdentityHeader } from "@/components/workspace";
 import { WORKSPACE_CONTAINER_CLASS } from "@/components/workspace/workspace-container";
 import { ClientNameLink } from "@/components/clients/client-name-link";
-import { useOpenTeamProfile } from "@/lib/open-client-profile";
+import { TeamDirectory, useTeamCoaches } from "@/components/account/team-directory";
+import { TeamLifecycleMenu } from "@/components/account/team-lifecycle-menu";
+import { TeamProfilePhoto } from "@/components/account/team-profile-photo";
 import { teamSetupSteps } from "@/lib/team-account-setup";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
-import { roleRequiresMfa } from "@/lib/mfa-rules";
 import { resetTeammateTwoStep } from "@/lib/mfa-recovery.functions";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  BookOpenCheck, Check, CheckCircle2, ChevronRight, Copy, Crown, Eye, Link2, Loader2, Lock,
-  RefreshCw, Smartphone, UserPlus, Users, X, type LucideIcon,
+  BookOpenCheck, Check, Copy, Crown, Eye, Link2, Loader2, Lock,
+  RefreshCw, Users, X, type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { SectionLabel } from "@/components/ui/section-label";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { startTeamPreview } from "@/lib/team-preview";
@@ -98,86 +96,58 @@ function deliveryLine(inv: TeamInvite): string {
   return `${where} · ${inviteExpiryLabel(inv.expires_at)}`;
 }
 
-export function StaffPage({ embedded = false, staffDraft }: { embedded?: boolean; staffDraft?: string } = {}) {
+export function StaffPage({ embedded = false, staffDraft, openAddCoach, onAddCoachHandled }: {
+  embedded?: boolean;
+  staffDraft?: string;
+  openAddCoach?: boolean;
+  onAddCoachHandled?: () => void;
+} = {}) {
   const navigate = useNavigate();
-  const openDraft = (id?: string) => void navigate({
-    to: "/admin/team", search: { tab: "staff-media", staffDraft: id },
-  });
-  const { viewOnly } = useAuth();
+  const { role, viewOnly } = useAuth();
+  const canManage = role === "admin" && !viewOnly;
   const list = useServerFn(listTeam);
   const qc = useQueryClient();
-  const { data, isLoading } = useQuery({ queryKey: TEAM_KEY, queryFn: () => list() });
-  const [adding, setAdding] = useState(false);
-  const refresh = () => qc.invalidateQueries({ queryKey: TEAM_KEY });
-  const draft = data?.invites.find((invite) => invite.id === staffDraft);
-
-  const members = useMemo(() => {
-    const rank = (m: TeamMember) => (m.owner ? 0 : m.roles.includes("admin") ? 1 : m.roles.includes("finance") ? 2 : m.roles.includes("coach") ? 3 : 4);
-    return [...(data?.members ?? [])].sort((a, b) => rank(a) - rank(b) || (a.name ?? "").localeCompare(b.name ?? ""));
-  }, [data]);
-
+  const team = useQuery({ queryKey: TEAM_KEY, queryFn: () => list() });
+  const [adding, setAdding] = useState<"coach" | "staff" | null>(null);
+  const [draftId, setDraftId] = useState(staffDraft);
+  useEffect(() => { setDraftId(staffDraft); }, [staffDraft]);
+  useEffect(() => {
+    if (canManage && openAddCoach) {
+      setAdding("coach");
+      onAddCoachHandled?.();
+    }
+  }, [canManage, openAddCoach, onAddCoachHandled]);
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ["coaches"] });
+    return qc.invalidateQueries({ queryKey: TEAM_KEY });
+  };
+  const draft = team.data?.invites.find(invite => invite.id === draftId);
+  const closeDraft = () => {
+    setDraftId(undefined);
+    if (staffDraft) void navigate({ to: "/admin/team", search: { tab: "staff-media" }, replace: true });
+  };
   return (
-    <div className="mx-auto max-w-3xl space-y-6 p-4 md:p-6">
-      {!embedded && (
-        <header>
-          <h1 className="text-2xl font-bold tracking-tight md:text-3xl">Staff access</h1>
-        </header>
-      )}
-
-      {!viewOnly && <Card className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <div className="text-base font-bold">Add a team account</div>
-          <p className="text-sm text-muted-foreground">
-            Set up someone’s team access and invite them when they’re ready.
-          </p>
-        </div>
-        <Button className="shrink-0" onClick={() => setAdding(true)}>
-          <UserPlus className="mr-1.5 h-4 w-4" /> Add person
-        </Button>
-      </Card>}
-
-      {(data?.invites ?? []).length > 0 && (
-        <section>
-          <SectionLabel>Waiting to set up · {data!.invites.length}</SectionLabel>
-          <div className="space-y-2">
-            {data!.invites.map((inv) => inv.managed ? (
-              <Card key={inv.id} className="flex items-center justify-between gap-3 p-3">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold">{[inv.first_name, inv.last_name].filter(Boolean).join(" ") || inv.email}</p>
-                  <RoleBadge role={inv.role} />
-                </div>
-                <Button size="sm" variant="outline" onClick={() => openDraft(inv.id)}>Open account</Button>
-              </Card>
-            ) : <PendingInviteCard key={inv.id} inv={inv} onChanged={refresh} />)}
-          </div>
-        </section>
-      )}
-
-      <section>
-        <SectionLabel>Team</SectionLabel>
-        {isLoading && <div className="flex items-center gap-2 py-4 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</div>}
-        <div className="space-y-2">
-          {members.map((m) => <MemberCard key={m.user_id} m={m} onChanged={refresh} />)}
-        </div>
-      </section>
-
-      <section>
-        <SectionLabel>What each role can do</SectionLabel>
+    <div className="space-y-3 p-3 sm:p-4 md:p-6">
+      {!embedded && <h1 className="text-2xl font-bold">Team</h1>}
+      <TeamDirectory members={team.data?.members ?? []} invites={canManage ? team.data?.invites ?? [] : []}
+        onAdd={() => setAdding("staff")} openDraft={setDraftId} loading={team.isPending} failed={team.isError} retry={() => void team.refetch()} />
+      <details className="rounded-xl border border-border px-4">
+        <summary className="cursor-pointer py-3 text-sm font-medium">What each role can do</summary>
         <RoleGuide />
-      </section>
-
-      <AddTeamAccountDialog kind="staff" open={adding} onOpenChange={setAdding} onCreated={refresh} openStaff={openDraft} onAddCoach={() => {
-        setAdding(false);
-        void navigate({ to: "/admin/team", search: { tab: "people", addCoach: true } });
-      }} />
-      {draft && !viewOnly && <Dialog open onOpenChange={(open) => { if (!open) openDraft(); }}>
-        <DialogContent>
+      </details>
+      {adding && <AddTeamAccountDialog kind={adding} open onOpenChange={open => { if (!open) setAdding(null); }} onCreated={refresh} openStaff={setDraftId} />}
+      {draft && !viewOnly && <Dialog open onOpenChange={(open) => { if (!open) closeDraft(); }}>
+        <DialogContent className="max-h-[85dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{[draft.first_name, draft.last_name].filter(Boolean).join(" ") || "Team account"}</DialogTitle>
             <DialogDescription>Team account management</DialogDescription>
           </DialogHeader>
+          <div className="flex items-center justify-between gap-2">
+            <RoleBadge role={draft.role} />
+            <TeamLifecycleMenu target={{ kind: "staff", id: draft.id }} name={[draft.first_name, draft.last_name].filter(Boolean).join(" ") || draft.email || "team member"} onChanged={closeDraft} />
+          </div>
+          <TeamProfilePhoto kind="invite" id={draft.id} name={[draft.first_name, draft.last_name].filter(Boolean).join(" ") || "Team member"} src={draft.avatar_url} onChanged={refresh} />
           {draft.managed ? <>
-          <div><RoleBadge role={draft.role} /></div>
           <AccountOnboarding kind="staff" id={draft.id} onChanged={refresh} />
           <RoleDetail role={draft.role as StaffRoleKey} />
           {draft.role === "finance" && <Button variant="outline" size="sm" onClick={() => {
@@ -267,22 +237,6 @@ function PendingInviteCard({ inv, onChanged }: { inv: TeamInvite; onChanged: () 
   );
 }
 
-function MemberCard({ m }: { m: TeamMember; onChanged: () => void }) {
-  const open = useOpenTeamProfile();
-  return <Card className="flex flex-wrap items-center gap-3 p-3" data-team-account-row>
-    <Avatar text={initials(m.name, m.email)} />
-    <div className="min-w-0 flex-1">
-      <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className="truncate text-left font-semibold hover:underline" onClick={() => open(m.user_id)}>{m.name || m.email || "Team member"}</button>
-        {m.roles.filter(r => r !== "coach" || !m.roles.includes("admin")).map(r => <RoleBadge key={r} role={r} owner={m.owner} />)}
-      </div>
-      <div className="truncate text-xs text-muted-foreground">{m.email}</div>
-      {m.client && <div className="truncate text-xs text-muted-foreground">Client account: {m.client.name}</div>}
-    </div>
-    <Button variant="secondary" size="sm" className="min-h-10 shrink-0" onClick={() => open(m.user_id)}>Open account</Button>
-  </Card>;
-}
-
 /** Same overlay and identity header as a client; staff security and athlete data remain separate. */
 export function TeamAccountWorkspace({ userId, onClose }: { userId: string; onClose: () => void }) {
   const qc = useQueryClient();
@@ -290,14 +244,18 @@ export function TeamAccountWorkspace({ userId, onClose }: { userId: string; onCl
   const read = useServerFn(getTeamAccountDetails);
   const team = useQuery({ queryKey: TEAM_KEY, queryFn: () => list() });
   const details = useQuery({ queryKey: ["team-account-details", userId], queryFn: () => read({ data: { userId } }), retry: false });
-  const [tab, setTab] = useState("summary");
+  const [chosenTab, setTab] = useState<string | null>(null);
   const { role, viewOnly } = useAuth();
-  const m = team.data?.members.find(item => item.user_id === userId);
+  const coaches = useTeamCoaches(role === "admin" && !viewOnly);
+  const member = team.data?.members.find(item => item.user_id === userId);
+  const coach = coaches.data?.find(item => item.user_id === userId && !item.archived);
+  const m = member && { ...member, name: member.name || coach?.full_name || null, avatar_url: member.avatar_url || coach?.profile_picture_url || null };
   const refresh = () => { void qc.invalidateQueries({ queryKey: TEAM_KEY }); void qc.invalidateQueries({ queryKey: ["team-account-details", userId] }); };
   if (team.isError || details.isError) return <div className="p-6 space-y-3"><p>Couldn't load this team account.</p><Button onClick={refresh}>Retry</Button></div>;
   if (team.isPending || details.isPending) return <div className="p-6 text-sm text-muted-foreground">Loading account…</div>;
   if (!m || !details.data) return <div className="p-6 text-sm text-muted-foreground">This team account is no longer available.</div>;
   const d = details.data;
+  const tab = chosenTab ?? (d.testAccount && role === "admin" && !viewOnly ? "account" : "summary");
   const steps = teamSetupSteps(d);
   const completed = steps.filter(s => s.state === "Completed").length;
   const fmt = (value: string | null) => value ? new Date(value).toLocaleString() : "Not recorded";
@@ -306,7 +264,7 @@ export function TeamAccountWorkspace({ userId, onClose }: { userId: string; onCl
   const tabs: [string, string][] = [["summary", "Summary"], ["account", "Account details"], ["access", "Roles & access"], ...(showAgreements ? [["agreements", "Agreements"] as [string, string]] : [])];
   const fields = [["Team login", m.email || "Not recorded"], ["Name", m.name || "Not recorded"], ["Phone", d.phone || "Not recorded"], ["Created", fmt(d.createdAt)], ["Last sign-in", fmt(d.lastSignInAt)], ["Email verification", d.emailConfirmed ? "Confirmed" : "Not confirmed"], ["Two-step sign-in", d.twoStepEnrolled == null ? "Check status" : d.twoStepEnrolled ? "Configured" : "Not configured"]];
   return <>
-    <WorkspaceIdentityHeader identity={{ name: m.name || m.email || "Team member", badges: m.roles.map(r => ({ label: m.owner && r === "admin" ? "Owner" : staffRoleLabel(r) })), meta: [m.email] }} onClose={onClose} />
+    <WorkspaceIdentityHeader identity={{ avatarUrl: m.avatar_url, name: m.name || m.email || "Team member", badges: [...m.roles.map(r => ({ label: m.owner && r === "admin" ? "Owner" : staffRoleLabel(r) })), ...(d.testAccount ? [{ label: "Test login" }] : [])], meta: d.testAccount ? [] : [m.email] }} onClose={onClose} />
     <div className={cn(WORKSPACE_CONTAINER_CLASS, "px-3 py-3 md:px-6 md:py-4")}>
       <Tabs value={tab} onValueChange={setTab}>
         <div className="mb-4 bg-background" data-team-workspace-tabs>
@@ -327,6 +285,8 @@ export function TeamAccountWorkspace({ userId, onClose }: { userId: string; onCl
           </Card>
         </TabsContent>
         <TabsContent value="account" className="space-y-4">
+          {role === "admin" && !viewOnly && d.testAccount && <AccountOnboarding {...d.testAccount} onChanged={refresh} />}
+          {role === "admin" && !viewOnly && <TeamProfilePhoto kind="member" id={m.user_id} name={m.name || m.email || "Team member"} src={m.avatar_url} onChanged={refresh} />}
           <Card className="p-4"><h3 className="mb-3 text-sm font-semibold">Staff account information</h3><dl className="grid gap-4 text-sm sm:grid-cols-2">{fields.map(([label,value]) => <div key={label} className="min-w-0"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="break-words">{value}</dd></div>)}</dl></Card>
           <Card className="space-y-3 p-4"><h3 className="text-sm font-semibold">Linked client account</h3><ClientAccountLine m={m} onChanged={refresh} />{m.client && <Button asChild variant="outline" size="sm"><ClientNameLink clientId={m.client.id}>Open client</ClientNameLink></Button>}</Card>
         </TabsContent>
@@ -345,10 +305,8 @@ export function TeamAccountWorkspace({ userId, onClose }: { userId: string; onCl
 }
 
 function TeamAccountControls({ m, onChanged }: { m: TeamMember; onChanged: () => void }) {
-  const remove = useServerFn(removeStaffRole);
   const navigate = useNavigate();
   const { role, viewOnly } = useAuth();
-  const removable = viewOnly ? undefined : (["finance", "media_manager"] as const).find((r) => m.roles.includes(r));
   // The owner can look at a finance login's workspace exactly as it's laid
   // out for them, with every change switched off (src/lib/team-preview.ts).
   const canViewAs = role === "admin" && !viewOnly && m.roles.includes("finance");
@@ -358,12 +316,14 @@ function TeamAccountControls({ m, onChanged }: { m: TeamMember; onChanged: () =>
     toast.success(`Viewing as ${name}. Changes are off.`);
     navigate({ to: "/admin/finance" as any });
   };
-  const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
-  const isCoachOnly = m.roles.includes("coach") && !m.roles.includes("admin");
   // A teammate who lost their phone and has no other way left: the owner turns
   // their two-step off and they set it up again at their next sign-in.
   const { user } = useAuth();
+  const removeOneRole = useServerFn(removeStaffRole);
+  const [roleToRemove, setRoleToRemove] = useState<"finance" | "media_manager" | null>(null);
+  const removableRoles = role === "admin" && !viewOnly && !m.owner && user?.id !== m.user_id && m.roles.length > 1
+    ? (["finance", "media_manager"] as const).filter(r => m.roles.includes(r)) : [];
   const resetTwoStep = useServerFn(resetTeammateTwoStep);
   const canResetTwoStep = role === "admin" && !viewOnly && m.user_id !== user?.id && !m.roles.includes("admin");
   const [confirmReset, setConfirmReset] = useState(false);
@@ -381,14 +341,32 @@ function TeamAccountControls({ m, onChanged }: { m: TeamMember; onChanged: () =>
           Reset two-step
         </Button>
       )}
-      {removable && (
-        <Button size="sm" variant="outline" className="shrink-0" disabled={busy} onClick={() => setConfirm(true)}>Remove</Button>
+      {role === "admin" && !viewOnly && !m.owner && user?.id !== m.user_id && (
+        <TeamLifecycleMenu target={{ kind: "member", id: m.user_id }} name={m.name || m.email || "Team member"} onChanged={onChanged} />
       )}
-      {!removable && isCoachOnly && (
-        <Button size="sm" variant="ghost" className="shrink-0" onClick={() => navigate({ to: "/admin/team", search: { tab: "people" } as any })}>
-          People <ChevronRight className="ml-0.5 h-4 w-4" />
-        </Button>
-      )}
+      {removableRoles.map(r => <Button key={r} size="sm" variant="ghost" disabled={busy} onClick={() => setRoleToRemove(r)}>Remove {staffRoleLabel(r)} role</Button>)}
+      <AlertDialog open={!!roleToRemove} onOpenChange={open => { if (!open && !busy) setRoleToRemove(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove the {staffRoleLabel(roleToRemove)} role?</AlertDialogTitle>
+            <AlertDialogDescription>{m.name || "This person"} keeps their other team roles.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction disabled={busy} onClick={async event => {
+              event.preventDefault();
+              if (!roleToRemove || busy) return;
+              setBusy(true);
+              try {
+                await removeOneRole({ data: { userId: m.user_id, role: roleToRemove } });
+                toast.success("Role removed"); setRoleToRemove(null); onChanged();
+              } catch (error) {
+                toast.error(error instanceof Error ? error.message : "Couldn’t remove this role.");
+              } finally { setBusy(false); }
+            }}>Remove role</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog open={confirmReset} onOpenChange={setConfirmReset}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -412,24 +390,7 @@ function TeamAccountControls({ m, onChanged }: { m: TeamMember; onChanged: () =>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <AlertDialog open={confirm} onOpenChange={setConfirm}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Remove {m.name || "this person"}'s {staffRoleLabel(removable)} access?</AlertDialogTitle>
-            <AlertDialogDescription>They can still sign in, but they'll have no access to anything. You can invite them again later.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={async () => {
-              if (!removable) return;
-              setBusy(true);
-              try { await remove({ data: { userId: m.user_id, role: removable } }); toast.success("Access removed"); onChanged(); }
-              catch (e: any) { toast.error(e?.message ?? "Couldn't remove access"); }
-              finally { setBusy(false); }
-            }}>Remove access</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+
     </Card>
   );
 }

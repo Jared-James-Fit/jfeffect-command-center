@@ -41,6 +41,8 @@ type Row = {
   portal_access_disabled?: boolean;
   manual_access_disabled?: boolean;
   last_signed_in_at?: string | null;
+  last_login_at?: string | null;
+  role?: string;
   prepared_member_id?: string | null;
   invite_sent_at?: string | null;
   setup_token?: string | null;
@@ -119,6 +121,8 @@ export async function readOnboarding(context: DbContext, ref: AccountRef) {
   await assertAdmin(context);
   const row = await rowFor(ref);
   const linkedLogin = login(row);
+  const test = await teamTestFor(ref, row);
+  const contactEmail = test ? test.recipientEmail : row.email;
   const active = !!(
     row.onboarding?.activatedAt ||
     row.last_signed_in_at ||
@@ -135,17 +139,161 @@ export async function readOnboarding(context: DbContext, ref: AccountRef) {
         (row.invite_sent_at || row.setup_token || row.status === "Pending Invite"))
     );
   return {
-    ...onboardingSummary({ kind: ref.kind, email: row.email, phone: row.phone, active, pending }),
-    email: row.email,
+    ...onboardingSummary({ kind: ref.kind, email: contactEmail, phone: row.phone, active, pending }),
+    email: contactEmail,
     phone: row.phone,
     firstName: row.first_name,
     lastName: row.last_name,
     restricted: restricted(row),
+    canTest: canStartTeamTest(ref, row),
+    testLogin: test ? { userId: test.userId, email: test.email } : null,
     legacy: !row.onboarding && !!linkedLogin && !active,
     canRevoke:
       pending && !linkedLogin && !!(row.onboarding?.key || row.invite_sent_at || row.setup_token),
     linkAvailable: !!row.onboarding?.key && Date.parse(row.onboarding.expiresAt ?? "") > Date.now(),
   };
+}
+
+type TeamRef = { kind: "coach" | "staff"; id: string };
+
+function canStartTeamTest(ref: AccountRef, row: Row) {
+  const uninvited = !login(row) && !restricted(row) && !row.invite_sent_at &&
+    !row.setup_token && !row.last_login_at && !row.onboarding?.key && !row.onboarding?.activatedAt;
+  return uninvited && (
+    (ref.kind === "coach" && row.status === "Active") ||
+    (ref.kind === "staff" && row.status === "draft" && row.role === "finance")
+  );
+}
+
+type TestLogin = NonNullable<PreparedAccount["testLogin"]>;
+
+function verifiedTest(ref: AccountRef, id: string, meta?: Record<string, unknown>): TestLogin | null {
+  if (!meta || meta.account_kind !== "staff" || meta.prepared_account !== ref.id ||
+      meta.test_kind !== ref.kind || meta.test_account !== ref.id) return null;
+  return { userId: id, email: `test-${id}@staff.jfeffect.invalid`,
+    recipientEmail: typeof meta.test_recipient_email === "string" ? meta.test_recipient_email : null };
+}
+
+export async function teamTestFor(ref: AccountRef, row: Row) {
+  if (ref.kind !== "coach" && ref.kind !== "staff") return null;
+  if (row.onboarding?.testLogin) return row.onboarding.testLogin;
+  const id = login(row);
+  // The activation transaction replaces onboarding with its activatedAt timestamp.
+  // The marked synthetic identity also lets a retry recover after an interrupted response.
+  if (!id || row.email !== `test-${id}@staff.jfeffect.invalid`) return null;
+  const { data, error } = await supabaseAdmin.auth.admin.getUserById(id);
+  if (error) throw new Error("Could not read the test login. Refresh this profile.");
+  return verifiedTest(ref, id, data.user?.app_metadata);
+}
+
+async function assertTeamTestAdmin(context: DbContext) {
+  const { data, error } = await context.supabase.rpc("has_role", { _user_id: context.userId, _role: "admin" });
+  if (error || !data) throw new Error("Confirm your administrator sign-in before managing test access.");
+}
+
+export async function startTeamTest(context: DbContext, ref: TeamRef, password: string) {
+  await assertTeamTestAdmin(context);
+  const row = await rowFor(ref);
+  if (!canStartTeamTest(ref, row)) throw new Error("This profile is no longer available for testing.");
+  const id = crypto.randomUUID();
+  const email = `test-${id}@staff.jfeffect.invalid`;
+  const testLogin: TestLogin = { userId: id, email, recipientEmail: row.email };
+  const key = crypto.randomUUID();
+  // The new identity initially has no team role. Auth hashes the password, and
+  // the same locked activation RPC used for invitations grants the exact role.
+  const created = await supabaseAdmin.auth.admin.createUser({
+    id, email, password, email_confirm: true,
+    app_metadata: { account_kind: "staff", prepared_account: ref.id, test_kind: ref.kind,
+      test_account: ref.id, test_creator: context.userId, test_recipient_email: row.email },
+    user_metadata: { full_name: row.full_name || [row.first_name, row.last_name].filter(Boolean).join(" ") },
+  });
+  if (created.error || created.data.user?.id !== id) throw new Error("Could not create a temporary team login.");
+  try {
+    await write(ref, row, { onboarding: { ...row.onboarding, testLogin, key, verificationEmail: email,
+      expiresAt: new Date(Date.now() + 5 * 60_000).toISOString() } });
+    const { error } = await supabaseAdmin.rpc("activate_prepared_account", {
+      _kind: ref.kind, _id: ref.id, _invite: key, _user: id,
+    });
+    if (error) throw new Error(error.message);
+  } catch (error) {
+    const current = await rowFor(ref).catch(() => null);
+    if (!current || login(current) !== id) {
+      if (current?.onboarding?.testLogin?.userId === id) await retireTeamTestIdentity(ref, id);
+      else await disableTeamTestIdentity(ref, id);
+      throw error;
+    }
+  }
+  // A committed activation is recoverable through app_metadata even if this
+  // presentation update fails. Match its unique login, never another draft.
+  const linked = await rowFor(ref);
+  if (login(linked) !== id) throw new Error("Testing was ended from another session.");
+  const loginColumn = ref.kind === "staff" ? "redeemed_user_id" : "user_id";
+  await supabaseAdmin.from(tables[ref.kind]).update({
+    email: ref.kind === "staff" ? row.email || email : row.email,
+    onboarding: { ...linked.onboarding, testLogin },
+  }).eq("id", ref.id).eq(loginColumn, id).eq("email", email);
+  const { applyPreparedTeamPhoto } = await import("@/lib/team-profile-photo.server");
+  await applyPreparedTeamPhoto(ref.kind, ref.id, id).catch(() => {});
+  // A test should never suggest the recipient’s saved phone for MFA.
+  if (ref.kind === "staff" && row.phone) {
+    await supabaseAdmin.from("profiles").update({ phone: null }).eq("id", id).eq("phone", row.phone);
+  }
+  return { email, userId: id };
+}
+
+// Server-only. The caller must already have authorized the admin action. Every
+// destructive Auth operation checks an immutable server-created marker first.
+async function disableTeamTestIdentity(ref: TeamRef, id: string) {
+  const { data, error: readError } = await supabaseAdmin.auth.admin.getUserById(id);
+  const test = verifiedTest(ref, id, data.user?.app_metadata);
+  if (readError || !test) throw new Error("This login does not belong to this test.");
+  const { data: owner, error: ownerError } = await supabaseAdmin.from("business_owners")
+    .select("user_id").eq("user_id", id).maybeSingle();
+  if (ownerError || owner) throw new Error("Could not retire a protected login.");
+  const { error: banError } = await supabaseAdmin.auth.admin.updateUserById(id, {
+    ban_duration: "876000h", password: crypto.randomUUID() + crypto.randomUUID(),
+    app_metadata: { test_ended_at: new Date().toISOString() },
+  });
+  if (banError) throw new Error("Could not disable the test login. Try again.");
+  // Activation locks the same auth row and refuses banned logins, so either
+  // its grant completed before the ban, or it can never take place.
+  const { error: rolesError } = await supabaseAdmin.from("user_roles").delete().eq("user_id", id);
+  if (rolesError) throw new Error("Could not remove test permissions. Try again.");
+  return test;
+}
+
+export async function retireTeamTestIdentity(ref: TeamRef, id: string) {
+  const test = await disableTeamTestIdentity(ref, id);
+  const row = await rowFor(ref);
+  if (login(row) === id) {
+    const draft = { onboarding: {}, email: test.recipientEmail };
+    const result = ref.kind === "staff"
+      ? await supabaseAdmin.from("staff_invites").update({ ...draft, status: "draft", redeemed_user_id: null, redeemed_at: null })
+          .eq("id", ref.id).eq("redeemed_user_id", id).eq("status", "redeemed")
+      : await supabaseAdmin.from("coaches").update({ ...draft, user_id: null, last_login_at: null })
+          .eq("id", ref.id).eq("user_id", id);
+    if (result.error) throw new Error("Test access is off. Retry to restore the team draft.");
+  } else if (row.onboarding?.testLogin?.userId === id && !login(row)) {
+    await write(ref, row, { onboarding: {} });
+  }
+  // Enrolled methods remain isolated on the permanently retired identity.
+  // A teammate's own verified invitation always creates a separate identity.
+}
+
+export async function endTeamTest(context: DbContext, ref: TeamRef, invite: boolean, testUserId: string) {
+  await assertTeamTestAdmin(context);
+  const row = await rowFor(ref);
+  const test = await teamTestFor(ref, row);
+  if (!test || test.userId !== testUserId) throw new Error("This test changed. Refresh the profile.");
+  if (invite && !cleanInviteEmail(test.recipientEmail)) throw new Error("Save a team email before sending an invitation.");
+  await retireTeamTestIdentity(ref, testUserId);
+  if (!invite) return { invited: false, warning: null };
+  try {
+    const result = await changeAccountInvitation(ref, "send");
+    return { invited: !!result.sent, warning: result.sent ? null : "Test ended. Invitation delivery failed. Retry from access setup." };
+  } catch (error) {
+    return { invited: false, warning: "Test ended. " + (error instanceof Error ? error.message : "Retry the invitation from access setup.") };
+  }
 }
 
 async function write(
@@ -183,6 +331,7 @@ export async function saveContact(
 ) {
   await assertAdmin(context);
   const row = await rowFor(ref);
+  if (row.onboarding?.testLogin) throw new Error("Finish testing before editing access details.");
   if (login(row)) throw new Error("This account already has a login. Update its account details.");
   if (row.prepared_member_id) throw new Error("Update the linked membership’s access details.");
   const patch = contactValues(ref);
@@ -249,6 +398,7 @@ export async function manageInvitation(
 // A server-only operation. Non-admin entry points must authorize the specific account first.
 export async function changeAccountInvitation(ref: AccountRef, action: InvitationAction) {
   const row = await rowFor(ref);
+  if (row.onboarding?.testLogin) throw new Error("Finish testing before managing invitations.");
   if (login(row)) throw new Error("This account already has a login.");
   if (row.prepared_member_id)
     throw new Error("Manage the invitation from the linked membership’s access setup.");
@@ -345,7 +495,7 @@ export async function changeAccountInvitation(ref: AccountRef, action: Invitatio
 async function invitation(token: string) {
   const ref = decode(token);
   const row = await rowFor(ref);
-  if (!live(row) || row.onboarding?.key !== ref.key || login(row) || restricted(row)) {
+  if (row.onboarding?.testLogin || !live(row) || row.onboarding?.key !== ref.key || login(row) || restricted(row)) {
     throw new Error(unavailable);
   }
   return { ref, row };
@@ -457,6 +607,12 @@ export async function activateInvitation(token: string, code: string) {
     _user: data.user.id,
   });
   if (activationError) throw new Error(activationError.message);
+  if (ref.kind === "staff" || ref.kind === "coach") {
+    const { applyPreparedTeamPhoto } = await import("@/lib/team-profile-photo.server");
+    await applyPreparedTeamPhoto(ref.kind, ref.id, data.user.id).catch(() => {
+      console.warn("Could not copy prepared team photo during activation");
+    });
+  }
   let competitionId: string | null = null;
   if (ref.kind === "client" && row.source === "competition_handling") {
     const { data: handling } = await supabaseAdmin

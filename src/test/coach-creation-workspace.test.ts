@@ -1,26 +1,27 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
+import { teamDirectory, type TeamCoach } from "@/lib/team-directory";
+import type { TeamMember } from "@/lib/staff-invites.functions";
 
-const coaches = readFileSync("src/route-pages/_authenticated/admin/coaches.index.tsx", "utf8");
-const form = readFileSync("src/components/account/add-team-account-dialog.tsx", "utf8");
-const staff = readFileSync("src/route-pages/_authenticated/admin/staff.tsx", "utf8");
-const team = readFileSync("src/routes/_authenticated/admin/team.tsx", "utf8");
+const read = (path: string) => readFileSync(path, "utf8");
+const team = read("src/routes/_authenticated/admin/team.tsx");
+const staff = read("src/route-pages/_authenticated/admin/staff.tsx");
+const form = read("src/components/account/add-team-account-dialog.tsx");
 
-describe("coach creation in the Team workspace", () => {
-  it("renders the same existing creation dialog in the embedded People tab", () => {
-    expect(coaches).toContain('{embedded && <div className="flex justify-end">{addCoachAction}</div>}');
-    expect(coaches).toContain('<AddTeamAccountDialog kind="coach"');
-    expect(form).toContain('useState(false)');
-    expect(form).toContain('const create = useServerFn(prepareAccount)');
-    expect(form).toContain('await sendInvitation({ kind, id: result.id }, sendNow)');
-    expect(form).toContain('void openAccount(result)');
+describe("team directory", () => {
+  it("opens the same add dialog from either directory and honors a direct Add coach link", () => {
+    expect(team).toContain("<StaffPage embedded");
+    expect(team).toContain("raw.addCoach === true");
+    expect(staff).toContain('setAdding("coach")');
+    expect(staff).toContain("<AddTeamAccountDialog kind={adding}");
+    expect(form).toContain('<option value="coach">');
+    expect(form).toContain("await sendInvitation({ kind, id: result.id }, sendNow)");
   });
-  it("opens the coach dialog directly from the staff dialog and consumes the intent", () => {
-    expect(staff).toContain('search: { tab: "people", addCoach: true }');
-    expect(team).toContain('raw.addCoach === true');
-    expect(team).toContain('openAddCoach={addCoach} onAddCoachHandled={clearAddCoach}');
-    expect(coaches).toContain('if (role === "admin" && openAddCoach)');
-    expect(coaches).toContain('onAddCoachHandled?.()');
-    expect(team).toContain('search: { tab: "people" }, replace: true');
+  it("joins a coach to their team login by user id and preserves separate unclaimed records sharing an email", () => {
+    const member = { user_id: "u", email: "coach@example.com" } as TeamMember;
+    const coach = { id: "c", user_id: "u", email: member.email, status: "Active" } as TeamCoach;
+    const draft = { ...coach, id: "draft", user_id: null };
+    const rows = teamDirectory([member], [], [coach, draft, { ...coach, id: "archived", archived: true }]);
+    expect(rows.map(row => [row.member?.user_id, row.coach?.id])).toEqual([["u", "c"], [undefined, "draft"]]);
   });
 });

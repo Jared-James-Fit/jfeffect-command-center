@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { passwordIsValid } from "@/lib/account-recovery.constants";
 import { ACCOUNT_KINDS } from "@/lib/account-onboarding";
 
 const ref = z.object({ kind: z.enum(ACCOUNT_KINDS), id: z.string().uuid() });
@@ -68,3 +69,19 @@ export const activateAccountInvitation = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data }) => (await server()).activateInvitation(data.token, data.code));
+
+
+const teamRef = z.object({ kind: z.enum(["coach", "staff"]), id: z.string().uuid() });
+
+export const startTeamLoginTest = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(teamRef.extend({ password: z.string().max(72).refine(
+    (value) => passwordIsValid(value) && new TextEncoder().encode(value).length <= 72,
+    "Use 10–72 characters with uppercase, lowercase, a number and a symbol (up to 72 bytes).",
+  ) }))
+  .handler(async ({ data, context }) => (await server()).startTeamTest(context, data, data.password));
+
+export const endTeamLoginTest = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(teamRef.extend({ invite: z.boolean(), testUserId: z.string().uuid() }))
+  .handler(async ({ data, context }) => (await server()).endTeamTest(context, data, data.invite, data.testUserId));
