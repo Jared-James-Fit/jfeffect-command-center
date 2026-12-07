@@ -51,7 +51,20 @@ export function ReplyRecreate({ checkinId, current, inAppStarter = false }: { ch
     if (busy) return;
     setBusy(style);
     try {
-      await recreate({ data: { checkinId, style, custom: note ?? null } });
+      const result = await recreate({ data: { checkinId, style, custom: note ?? null } });
+      if (!result?.body || result.body.trim() === current.trim()) {
+        throw new Error("No new wording came back. Your current draft is kept.");
+      }
+      // The saved server response is authoritative. Update staff-only cached cards
+      // immediately, then refresh so the displayed draft and Use reply stay in sync.
+      qc.setQueriesData({ queryKey: ["messenger-checkin", checkinId] }, (prev: any) =>
+        prev?.ai_analysis ? {
+          ...prev,
+          ai_status: "ready",
+          ai_error: null,
+          ai_analysis: { ...prev.ai_analysis, suggested_response: result.body },
+        } : prev,
+      );
       setCustom(null);
       await refresh();
     } catch (e: any) {
