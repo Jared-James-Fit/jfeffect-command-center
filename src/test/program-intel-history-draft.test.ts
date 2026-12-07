@@ -58,7 +58,7 @@ describe("internal history continuation",()=>{
   });
   it("adapts a valid changed split from the same setup without exporting data or claiming a first program",()=>{
     const {intel,setup}=fixture();
-    const changed={...setup,daysPerWeek:3,trainingDays:["Monday","Wednesday","Friday"],equipment:{...setup.equipment,items:["dumbbells" as const],confidence:"confirmed" as const},frequency:[{target:"Chest",perWeek:2},{target:"Back",perWeek:2}],volume:[{target:"Chest",setsPerWeek:4},{target:"Back",setsPerWeek:4}],sessionMinutes:60,maxSessionMinutes:60,cardio:null};
+    const changed={...setup,daysPerWeek:3,trainingDays:["Monday","Wednesday","Friday"],equipment:{...setup.equipment,items:["dumbbells" as const,"bench" as const],confidence:"confirmed" as const},frequency:[{target:"Chest",perWeek:2},{target:"Back",perWeek:2}],volume:[{target:"Chest",setsPerWeek:4},{target:"Back",setsPerWeek:4}],sessionMinutes:60,maxSessionMinutes:60,cardio:null};
     const catalog:CatalogExercise[]=[
       {id:"press",name:"Dumbbell Bench Press",family:null,muscle:"Chest",equipment:"Dumbbell"},
       {id:"row",name:"Dumbbell Row",family:null,muscle:"Back",equipment:"Dumbbell"},
