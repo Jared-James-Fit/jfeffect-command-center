@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useLocation } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Check, ChevronRight, LifeBuoy, ListChecks, Mail, PlayCircle, Search, ShieldCheck } from "lucide-react";
@@ -10,7 +10,7 @@ import { markFeatureSeen } from "@/lib/feature-seen";
 import { useServiceTier } from "@/lib/service-tier";
 import { getMySetupStatus } from "@/lib/member-setup.functions";
 import {
-  TUTORIALS, tutorialDoneKey, tutorialKey, tutorialStatus, tutorialToShow, tutorialsFor, type Tutorial, type TutorialTier,
+  tutorialDoneKey, tutorialKey, tutorialStatus, tutorialsFor, type Tutorial, type TutorialTier,
 } from "@/lib/tutorials/registry";
 import { searchKb } from "@/lib/support-cleo/rules";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -74,45 +74,30 @@ function TutorialSheet({ tutorial, tier, onClose }: { tutorial: Tutorial; tier: 
 }
 
 /**
- * Mounted once in the portal: opens a screen's tutorial on its first visit
- * (after the screen settles, never over another sheet or popup, never in
- * View as client), and any tutorial the hub asks to replay.
+ * Mounted once in the portal: replays tutorials requested from the help hub.
+ * Contextual page guides are on demand; never interrupt page navigation.
  */
 export function TutorialGate() {
-  const { pathname } = useLocation();
   const { user } = useAuth();
   const { isImpersonating } = useClientImpersonation();
-  const { tier, loading } = useServiceTier();
-  const { seen } = useTutorialSeen();
+  const { tier } = useServiceTier();
   const qc = useQueryClient();
   const [open, setOpen] = useState<{ t: Tutorial; replay: boolean } | null>(null);
 
   useEffect(() => {
     const on = (e: Event) => {
-      const t = TUTORIALS.find((x) => x.id === (e as CustomEvent).detail);
+      const t = tier ? tutorialsFor(tier).find((x) => x.id === (e as CustomEvent).detail) : undefined;
       if (t) setOpen({ t, replay: true });
     };
     window.addEventListener(OPEN_EVENT, on);
     return () => window.removeEventListener(OPEN_EVENT, on);
-  }, []);
-
-  useEffect(() => {
-    if (isImpersonating || loading || !tier || !seen || open) return;
-    const t = tutorialToShow(pathname, tier, seen);
-    if (!t) return;
-    // let the screen settle, and never stack on a popup or sheet already open
-    const timer = window.setTimeout(() => {
-      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
-      setOpen({ t, replay: false });
-    }, 1500);
-    return () => window.clearTimeout(timer);
-  }, [pathname, tier, loading, seen, isImpersonating, open]);
+  }, [tier]);
 
   const close = async (finished: boolean) => {
     const was = open;
     setOpen(null);
     if (!was || !user || isImpersonating) return;
-    // skipped or finished, it never opens by itself again (any device)
+    // keep existing completion and skip history across devices
     await markFeatureSeen(user.id, tutorialKey(was.t.id));
     if (finished) await markFeatureSeen(user.id, tutorialDoneKey(was.t.id));
     qc.invalidateQueries({ queryKey: ["tutorial-seen"] });
