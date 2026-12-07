@@ -1,3 +1,4 @@
+import { useAuth } from "@/lib/auth";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { SectionErrorBoundary } from "@/components/section-error-boundary";
 import { useQuery } from "@tanstack/react-query";
@@ -213,6 +214,8 @@ function TrainingRow({ s, status }: { s: Pick<OverviewSession, "client_id" | "na
 }
 
 function AdminDashboard() {
+  const { role, user } = useAuth();
+  const isCoach = role === "coach";
   const offlineNoCache = useIsOfflineWithoutCache();
   const { layer, open: openLayer, close: closeLayer } = useFullScreenLayer(DASHBOARD_LAYERS);
   const listDirectory = useServerFn(listClientsDirectoryFn);
@@ -228,7 +231,7 @@ function AdminDashboard() {
   // worked out over every client whatever the page size), so it asks for the
   // smallest page instead of 100 rows every minute.
   const directoryQ = useQuery({
-    queryKey: ["clients-directory", "dashboard"],
+    queryKey: ["clients-directory", "dashboard", user?.id, role],
     queryFn: () => listDirectory({ data: { size: 5, sort: "attention", flags: [], page: 1 } as any }),
     ...liveQueueQuery,
   });
@@ -236,7 +239,7 @@ function AdminDashboard() {
 
   // The Messages badge source: who is genuinely waiting on staff.
   const inboxQ = useQuery({
-    queryKey: ["staff-inbox-state", "dashboard"],
+    queryKey: ["staff-inbox-state", "dashboard", user?.id, role],
     queryFn: async () => {
       const { data, error } = await (supabase as any).rpc("staff_inbox_state");
       if (error) throw error;
@@ -254,7 +257,7 @@ function AdminDashboard() {
 
   // Today's training: the one thing here no other page summarises.
   const overviewQ = useQuery({
-    queryKey: ["admin-dashboard-overview"],
+    queryKey: ["admin-dashboard-overview", user?.id, role],
     queryFn: async () => {
       const { data, error } = await (supabase as any).rpc("admin_dashboard_overview");
       if (error) throw error;
@@ -275,13 +278,14 @@ function AdminDashboard() {
   return (
     <>
       {/* The date is on the calendar card right under it, so the header is just the title. */}
-      <PageHeader title="Today" />
+      <PageHeader title="Today" actions={isCoach ? <Button asChild size="sm"><Link to="/admin/clients">Manage clients</Link></Button> : undefined} />
 
       <div
         onClickCapture={onDashboardClickCapture}
         className="w-full max-w-full space-y-4 overflow-x-hidden p-4 md:p-6"
         style={{ paddingBottom: "max(env(safe-area-inset-bottom), 6rem)" }}
       >
+        {isCoach && directoryQ.isSuccess && directory?.counts?.all === 0 && <Card className="space-y-3 p-5" data-coach-starter><h2 className="text-lg font-semibold">Your coaching workspace</h2><p className="text-sm text-muted-foreground">Your roster starts empty. Add your first client or prepare a program before inviting anyone.</p><div className="flex flex-wrap gap-2"><Button asChild size="sm"><Link to="/admin/clients">Add client</Link></Button><Button asChild size="sm" variant="outline"><Link to="/admin/programming">Programs</Link></Button><Button asChild size="sm" variant="outline"><Link to="/admin/calendar">Calendar</Link></Button></div></Card>}
         {/* ---------------- SCHEDULE first on every Home: change requests (hidden when none), then the next 7 days ---------------- */}
         <SectionErrorBoundary label="Schedule">
           <ChangeRequestsCard />
@@ -299,9 +303,9 @@ function AdminDashboard() {
         </SectionErrorBoundary>
 
         {/* ---------------- ACCOUNT HEADSHOTS: new ones waiting on approval, approve inline (hidden when none) ---------------- */}
-        <SectionErrorBoundary label="Account headshots">
+        {!isCoach && <SectionErrorBoundary label="Account headshots">
           <HeadshotReviewCard />
-        </SectionErrorBoundary>
+        </SectionErrorBoundary>}
 
         {/* ---------------- COACHING UPDATES: the week's autopilot assessments, exceptions first (hidden when none) ---------------- */}
         <SectionErrorBoundary label="Coaching updates">
@@ -320,10 +324,10 @@ function AdminDashboard() {
         </SectionErrorBoundary>
 
         {/* ---------------- LEADS: new applications waiting on a text (admin; hidden when none) ---------------- */}
-        <SectionErrorBoundary label="Leads">
+        {!isCoach && <SectionErrorBoundary label="Leads">
           <NewApplicationsCard />
           <NewLeadsCard />
-        </SectionErrorBoundary>
+        </SectionErrorBoundary>}
 
         {/* ---------------- COMPETITIONS: what Cleo prepared and what needs you (hidden when nobody's preparing) ---------------- */}
         <SectionErrorBoundary label="Competitions">
@@ -335,7 +339,7 @@ function AdminDashboard() {
           <MeetReadinessCard />
         </SectionErrorBoundary>
 
-        <DriveSetupBanner />
+        {!isCoach && <DriveSetupBanner />}
         <NotificationSetupPrompt problemsOnly />
 
         {/* ---------------- SNAPSHOT: tap any number to open that list in Clients / Messages ---------------- */}
