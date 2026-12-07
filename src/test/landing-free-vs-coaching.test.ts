@@ -302,3 +302,31 @@ describe("the rest of the way in says it the same way", () => {
     expect(route).toContain("Apply for paid 1:1 online coaching with Team Canada powerlifter Jared McIntyre.");
   });
 });
+
+describe("landing hero product entrance", () => {
+  const css = read("src/components/landing/landing-hero-motion.css");
+  it("uses separate entrance stages for copy, actions and the actual two phone screens", () => {
+    expect(page).toContain('import "./landing-hero-motion.css"');
+    for (const part of ["eyebrow", "headline", "body", "actions", "details", "back-phone", "front-phone"]) {
+      expect(page).toContain(`data-hero-motion="${part}"`);
+      expect(css).toContain(`[data-landing-hero] [data-hero-motion="${part}"]`);
+    }
+    const hero = visible.slice(visible.indexOf("data-landing-hero"), visible.indexOf("<ProofStrip"));
+    expect(hero).not.toContain("jf-auth-rise");
+    expect(hero).toContain("<HeroDevices />");
+    expect(hero).toContain('href="#pricing"');
+    expect(hero).toContain("data-inline-cta");
+  });
+  it("keeps the opening accessible, visible and lightweight with no loop or JS gate", () => {
+    expect(css).toContain("@media (prefers-reduced-motion: no-preference)");
+    expect(css).toContain(":focus-within");
+    expect(css).not.toMatch(/opacity:\s*0\s*[;}]/);
+    expect(css).not.toMatch(/\binfinite\b|animation-iteration-count|will-change|backdrop-filter|visibility:\s*hidden/);
+    expect(css).toContain("backwards");
+    expect(page).toContain("min-[380px]:ml-auto");
+    expect(page).toContain("min-[380px]:block");
+    expect(page).toContain("aria-hidden className=\"pointer-events-none absolute inset-0 -z-10\" data-hero-glow");
+    expect(page).toContain("src={shotFocus}");
+    expect(page).toContain("priority");
+  });
+});
