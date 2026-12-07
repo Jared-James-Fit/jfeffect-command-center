@@ -288,6 +288,13 @@
       "when": 1796668195418,
       "tag": "0040_finance_pov_group_privacy",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1796669214554,
+      "tag": "0041_finance_pov_group_privacy_managed_release_marker",
+      "breakpoints": true
     }
   ]
 }

@@ -10628,6 +10628,7 @@ export type Database = {
           expires_at: string
           id: string
           started_at: string
+          target_role: string
           _coach_pov_state: Json | null
         }
         ComputedFields: "_coach_pov_state"
@@ -10643,6 +10644,7 @@ export type Database = {
           expires_at: string
           id?: string
           started_at?: string
+          target_role?: string
         }
         Update: {
           actor_session_id?: string
@@ -10656,6 +10658,7 @@ export type Database = {
           expires_at?: string
           id?: string
           started_at?: string
+          target_role?: string
         }
         Relationships: []
       }
@@ -38966,6 +38969,7 @@ export type Database = {
           expires_at: string
           id: string
           started_at: string
+          target_role: string
         }
         SetofOptions: {
           from: "*"
@@ -38988,6 +38992,7 @@ export type Database = {
           expires_at: string
           id: string
           started_at: string
+          target_role: string
         }
         SetofOptions: {
           from: "*"
@@ -39010,6 +39015,7 @@ export type Database = {
           expires_at: string
           id: string
           started_at: string
+          target_role: string
         }
         SetofOptions: {
           from: "*"
@@ -39245,6 +39251,8 @@ export type Database = {
       }
       _filming_stats: { Args: { _client: string }; Returns: Json }
       _filming_thresholds: { Args: { _sensitivity: string }; Returns: number[] }
+      _finance_pov_target_ok: { Args: { _target: string }; Returns: boolean }
+      _group_staff_admin: { Args: { _uid: string }; Returns: boolean }
       _jf_member_sync: { Args: { _uid: string }; Returns: undefined }
       _lift_video_note_shapes_ok: { Args: { _shapes: Json }; Returns: boolean }
       _log_access_denial: {
@@ -42862,6 +42870,7 @@ export type Database = {
         Args: { _error?: string; _schedule_id: string; _status: string }
         Returns: undefined
       }
+      finance_pov_start: { Args: { _target: string }; Returns: Json }
       fit_package_sessions: { Args: { _purchase_id: string }; Returns: number }
       fn_apply_nutrition_cadence: {
         Args: { _target_id: string }
