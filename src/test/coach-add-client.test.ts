@@ -39,8 +39,8 @@ describe("coach adds and invites their own clients",()=>{
     await expect(prepare(ctx,{kind:"client",id:own,name:"Client"})).rejects.toThrow("existing account");
   });
   it("denies noncoaches, suspended coaches, unverified sessions, and team-account creation",async()=>{
-    for(const args of [["client","Active",true],["coach","Suspended",true],["coach","Active",false]] as const){
-      await expect(clientSetupScope(fixture(...args).ctx)).rejects.toThrow();
+    for(const [role,status,verified] of [["client","Active",true],["coach","Suspended",true],["coach","Active",false]] as const){
+      await expect(clientSetupScope(fixture(role,status,verified).ctx)).rejects.toThrow();
     }
     const {ctx}=fixture();
     await expect(prepare(ctx,{kind:"staff",id:"new",name:"Staff"})).rejects.toThrow("administrator");
