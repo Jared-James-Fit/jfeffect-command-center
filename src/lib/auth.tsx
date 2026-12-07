@@ -8,6 +8,7 @@ import { logPerf } from "@/lib/perf-timing";
 import { clearLastRoute } from "@/lib/route-persistence";
 import { claimPersistedCacheFor, clearPersistedQueryCache } from "@/lib/query-persister";
 import { setAdminView } from "@/lib/admin-view";
+import { rememberSignIn } from "@/lib/remembered-sign-ins";
 import { stopTeamPreview, useTeamPreview, type TeamPreview } from "@/lib/team-preview";
 
 const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
@@ -374,6 +375,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setRole(resolvedRole);
       roleLoadedForRef.current = uid;
       writeCachedRole(uid, resolvedRole);
+      rememberSignIn(user?.email, resolvedRole);
       setLoading(false);
 
       // Warm the client record cache so the dashboard doesn't waterfall.

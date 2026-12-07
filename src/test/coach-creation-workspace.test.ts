@@ -25,3 +25,23 @@ describe("team directory", () => {
     expect(rows.map(row => [row.member?.user_id, row.coach?.id])).toEqual([["u", "c"], [undefined, "draft"]]);
   });
 });
+
+
+describe("coaching account creation with an existing identity", () => {
+  const dialog = read("src/components/clients/add-client-dialog.tsx");
+  it("keeps cross-account matches in the coaching form instead of navigating away", () => {
+    expect(dialog).toContain('["coach", "staff", "team"].includes(match.kind)');
+    expect(dialog).toContain("setMatch({ kind: result.kind, id: result.id });");
+    expect(dialog).toContain("Use separate coaching login");
+    expect(dialog).toContain("Open membership");
+    expect(dialog).toContain("Open client profile");
+    expect(dialog).toMatch(/setMatch\(\{ kind: result.kind, id: result.id \}\);\s*return;/);
+  });
+  it("requires a different valid personal email without bypassing the canonical account check", () => {
+    expect(dialog).toContain("separateLogin && !cleanInviteEmail(email)");
+    expect(dialog).toContain('setEmail(""); setPhone(""); setMatch(null); setSeparateLogin(true);');
+    expect(dialog).toContain("const result = await createAccount");
+    expect(dialog).toContain('kind: "client", id: requestId');
+    expect(dialog).not.toContain("auth.admin.createUser");
+  });
+});

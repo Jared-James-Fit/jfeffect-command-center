@@ -36,6 +36,9 @@ jobs:
           sed -i -E 's#https://europe-west[0-9]-npm\.pkg\.dev/lovable-core-prod/[a-z0-9-]+/#https://registry.npmjs.org/#g' bun.lock
           bun install --frozen-lockfile --ignore-scripts
 
+      - name: Run separate account sign-in and creation tests
+        run: npm test -- src/test/remembered-sign-ins.test.ts src/test/sign-in-form.test.ts src/test/auth-login-resilience.test.ts src/test/coach-creation-workspace.test.ts src/test/private-account-onboarding.test.ts src/test/team-login-test.test.ts
+
       - name: Run agreements and requirements tests
         run: npm test -- src/test/requirements-engine.test.ts src/test/requirements-loader.test.ts src/test/requirements-migration.test.ts src/test/forms-oversight.test.ts src/test/legal-applies.test.ts src/test/membership-agreement.test.ts
 

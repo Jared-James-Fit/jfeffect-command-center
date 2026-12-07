@@ -10,7 +10,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useServerFn } from "@tanstack/react-start";
 import { prepareAccount } from '@/lib/account-onboarding.functions';
-import { CREATE_ACCOUNT_LABEL, CREATE_AND_INVITE_LABEL } from '@/lib/account-onboarding';
+import { CREATE_ACCOUNT_LABEL, CREATE_AND_INVITE_LABEL, type AccountKind } from '@/lib/account-onboarding';
+import { cleanInviteEmail } from '@/lib/setup-invite';
 import { SendInvitationToggle, invitationContactError, useOpenPreparedAccount, useSendAfterCreation } from '@/components/account/account-onboarding';
 import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
@@ -48,15 +49,25 @@ export function AddClientDialog({
   const activePackages = (packages.data?.packages ?? []).filter((p) => p.status === "active" && p.kind === "subscription");
   const selectedPackage = activePackages.find((p) => p.id === packageId);
   const [busy, setBusy] = useState(false);
+  const [match, setMatch] = useState<{ kind: AccountKind | "team"; id: string } | null>(null);
+  const [separateLogin, setSeparateLogin] = useState(false);
+  const teamMatch = match && ["coach", "staff", "team"].includes(match.kind);
+  function resetConflict() { setMatch(null); setSeparateLogin(false); }
+  function useSeparateLogin() {
+    // Preserve the name and coaching choices, but never reuse a staff login or
+    // shared recovery contact. The server still checks all contact conflicts.
+    setEmail(""); setPhone(""); setMatch(null); setSeparateLogin(true);
+  }
   function finish() {
     onOpenChange(false);
-    setName(""); setEmail(""); setPhone(""); setPackageId(""); setSendNow(false);
+    setName(""); setEmail(""); setPhone(""); setPackageId(""); setSendNow(false); resetConflict();
     setCoachId("none"); setCallAccess(true); setRequestId(crypto.randomUUID());
     onCreated?.();
   }
 
   const submit = async () => {
     if (!name.trim()) return toast.error("Name is required.");
+    if (separateLogin && !cleanInviteEmail(email)) return toast.error("Enter a different, valid personal email for the coaching login.");
     if (packageId && !selectedPackage) return toast.error("That package is no longer available. Select it again.");
     const contactError = sendNow && invitationContactError("client", email, phone);
     if (contactError) return toast.error(contactError);
@@ -68,7 +79,14 @@ export function AddClientDialog({
         callAccess: coaches ? callAccess : undefined,
       } });
       if (result.existing) {
-        toast.message("This person already has an account. Opening it for you.");
+        if (contactOnly) {
+          toast.message("This person already has an account. Opening it for you.");
+        } else {
+          // A staff profile is not a coaching client. Keep the form open so the
+          // admin chooses the intended account rather than navigating silently.
+          setMatch({ kind: result.kind, id: result.id });
+          return;
+        }
       } else {
         let configured = true;
         if (selectedPackage) {
@@ -91,10 +109,10 @@ export function AddClientDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!busy) { if (!next) setSendNow(false); onOpenChange(next); } }}>
+    <Dialog open={open} onOpenChange={(next) => { if (!busy) { if (!next) { setSendNow(false); resetConflict(); } onOpenChange(next); } }}>
       <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{contactOnly ? "Add SMS contact" : coaches ? "Add client contact" : "Add Client"}</DialogTitle>
+          <DialogTitle>{contactOnly ? "Add SMS contact" : "Add coaching client"}</DialogTitle>
         </DialogHeader>
         <div className="space-y-3">
           <div>
@@ -103,11 +121,12 @@ export function AddClientDialog({
           </div>
           <div>
             <Label>Mobile <span className="font-normal text-muted-foreground">(optional)</span></Label>
-            <Input type="tel" inputMode="tel" autoComplete="off" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="204 555 0123" />
+            <Input type="tel" inputMode="tel" autoComplete="off" value={phone} onChange={(e) => { setPhone(e.target.value); setMatch(null); }} placeholder="204 555 0123" />
           </div>
           <div>
-            <Label>Email <span className="font-normal text-muted-foreground">(optional)</span></Label>
-            <Input type="text" inputMode="email" autoCapitalize="none" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="jane@example.com" />
+            <Label>{separateLogin ? "Personal email" : "Email"} {!separateLogin && <span className="font-normal text-muted-foreground">(optional)</span>}</Label>
+            <Input type="text" inputMode="email" autoCapitalize="none" value={email} onChange={(e) => { setEmail(e.target.value); setMatch(null); }} placeholder="jane@example.com" />
+            {separateLogin && <p className="mt-1 text-xs text-muted-foreground">Use a different email from their work login. Leave mobile blank if it is already used on another account. Their staff access stays unchanged.</p>}
           </div>
           {!contactOnly && <>
           <div>
@@ -150,10 +169,20 @@ export function AddClientDialog({
             <Label className="flex items-center gap-2"><Switch checked={callAccess} onCheckedChange={setCallAccess} />Enable call access</Label>
           </>}
           <SendInvitationToggle checked={sendNow} onChange={setSendNow} />
+          {match && !contactOnly && <div role="status" className="space-y-2 rounded-lg border p-3 text-sm">
+            <p className="font-medium">{teamMatch ? "A team account uses these contact details" : match.kind === "member" ? "A membership already exists" : "A client profile already exists"}</p>
+            <p className="text-xs text-muted-foreground">{teamMatch
+              ? "Create a separate personal coaching login without changing their team account."
+              : match.kind === "member"
+                ? "Use the existing membership’s Move to coaching action to keep their history. No new login is needed."
+                : "Open the existing client and manage coaching services there. No duplicate is needed. Selected package and invitation have not been applied."}</p>
+            {teamMatch ? <Button type="button" size="sm" variant="outline" disabled={busy} onClick={useSeparateLogin}>Use separate coaching login</Button>
+              : <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => { const existing = match; finish(); void openAccount(existing); }}>{match.kind === "member" ? "Open membership" : "Open client profile"}</Button>}
+          </div>}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => { setSendNow(false); onOpenChange(false); }} disabled={busy}>Cancel</Button>
-          <Button onClick={submit} disabled={busy}>{busy ? "Creating…" : sendNow ? CREATE_AND_INVITE_LABEL : CREATE_ACCOUNT_LABEL}</Button>
+          <Button variant="outline" onClick={() => { setSendNow(false); resetConflict(); onOpenChange(false); }} disabled={busy}>Cancel</Button>
+          <Button onClick={submit} disabled={busy || !!match}>{busy ? "Creating…" : contactOnly ? (sendNow ? CREATE_AND_INVITE_LABEL : CREATE_ACCOUNT_LABEL) : sendNow ? "Create coaching & invite" : "Create coaching account"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
