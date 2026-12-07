@@ -43,7 +43,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ProgramStatusBadge } from "@/components/programs/program-status-badge";
 import { MembershipListingSheet, type MembershipTemplate } from "@/components/programs/membership-listing-sheet";
-import { unpublishLibraryListing } from "@/lib/membership-library.functions";
+import { unpublishLibraryListing, listCoachMembershipLibrary } from "@/lib/membership-library.functions";
+import { coachMembershipCopyInput, type CoachMembershipTemplate } from "@/lib/programs/coach-membership-library";
 import { listClientMaxes, upsertClientMax, type ClientMaxRow } from "@/lib/pl-maxes";
 import { notifyMissingMaxesFn } from "@/lib/missing-maxes.functions";
 import { todayLocalISO } from "@/lib/today";
@@ -132,15 +133,20 @@ export function ProgramLibrary({
   const qc = useQueryClient();
   const { role, user, viewOnly, coachPov } = useAuth();
   const isAdmin = role === "admin";
+  const isCoach = role === "coach";
+  const listCoachMembership = useServerFn(listCoachMembershipLibrary);
+  const [coachMembershipPreview, setCoachMembershipPreview] = useState<CoachMembershipTemplate | null>(null);
+  const [copyingMembership, setCopyingMembership] = useState(false);
+  const copyMembershipLock = useRef(false);
   const [q, setQ] = useState("");
-  const [scope, setScope] = useState<ProgramAudience>(initialAudience === "membership" && isAdmin ? "membership" : "personal");
+  const [scope, setScope] = useState<ProgramAudience>(initialAudience === "membership" && (isAdmin || isCoach) ? "membership" : "personal");
   const [newOpen, setNewOpen] = useState(openNew);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [assignTpl, setAssignTpl] = useState<any | null>(null);
   const [membershipTpl, setMembershipTpl] = useState<MembershipTemplate | null>(null);
 
   useEffect(() => { if (openNew && !viewOnly) setNewOpen(true); }, [openNew, viewOnly]);
-  useEffect(() => { setScope(initialAudience === "membership" && isAdmin ? "membership" : "personal"); }, [initialAudience, isAdmin, user?.id]);
+  useEffect(() => { setScope(initialAudience === "membership" && (isAdmin || isCoach) ? "membership" : "personal"); setCoachMembershipPreview(null); setPreviewId(null); setAssignTpl(null); }, [initialAudience, isAdmin, isCoach, user?.id, coachPov?.id]);
 
   const { data: templates = [], isLoading, isError, refetch } = useQuery({
     queryKey: ["pl-templates", "library", user?.id, coachPov?.id],
@@ -158,6 +164,18 @@ export function ProgramLibrary({
     enabled: isAdmin,
     staleTime: 30_000,
   });
+
+  const coachMembership = useQuery({
+    queryKey: ["coach-membership-catalog", user?.id, coachPov?.id ?? null],
+    queryFn: () => listCoachMembership(),
+    enabled: isCoach && !!user?.id,
+    staleTime: 30_000,
+  });
+  const coachMembershipById = useMemo(() => new Map((coachMembership.data ?? []).map(t => [t.id, t])), [coachMembership.data]);
+  const coachMembershipPrograms = useMemo(() => toLibraryPrograms(
+    coachMembership.data ?? [], new Map(), new Map(), id => summarizeTemplatePayload(coachMembershipById.get(id)),
+  ), [coachMembership.data, coachMembershipById]);
+  const browsingCoachMembership = isCoach && scope === "membership";
 
   const byId = useMemo(() => new Map((templates as any[]).map((t) => [t.id as string, t])), [templates]);
   const programs = useMemo(() => {
@@ -178,13 +196,38 @@ export function ProgramLibrary({
     ? isAdmin && !p.archived && (p.membersOnly || p.membership.kind !== "off")
     : audienceOf(p) === key;
   const counts = Object.fromEntries(AUDIENCES.map(({ key }) => [key, programs.filter(p => belongs(p, key)).length])) as Record<ProgramAudience, number>;
-  const chips = AUDIENCES.filter(({key}) => key === "membership" ? isAdmin : key === "archived" ? counts.archived > 0 || scope === key : true);
-  const shown = programs.filter((p) => belongs(p, scope) && matchesSearch(p, q));
-  const empty = q.trim() ? { title: "No programs match", body: "Try another word, or clear the search." } : audienceCopy(scope);
+  if (isCoach) counts.membership = coachMembershipPrograms.length;
+  const chips = AUDIENCES.filter(({key}) => key === "membership" ? isAdmin || isCoach : key === "archived" ? counts.archived > 0 || scope === key : true);
+  const shown = browsingCoachMembership
+    ? coachMembershipPrograms.filter(p => matchesSearch(p, q))
+    : programs.filter((p) => belongs(p, scope) && matchesSearch(p, q));
+  const empty = q.trim() ? { title: "No programs match", body: "Try another word, or clear the search." }
+    : browsingCoachMembership ? { title: "No membership programs yet", body: "Published programs will appear here for you to use with clients." }
+    : audienceCopy(scope);
 
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["pl-templates"] });
     qc.invalidateQueries({ queryKey: ["admin-library-membership"] });
+  };
+
+  const copyMembership = async (tpl: CoachMembershipTemplate, assign: boolean) => {
+    if (viewOnly || !isCoach || copyMembershipLock.current) return;
+    copyMembershipLock.current = true;
+    setCopyingMembership(true);
+    try {
+      const copy = await createTemplate(coachMembershipCopyInput(tpl));
+      invalidate();
+      setCoachMembershipPreview(null);
+      setQ("");
+      setScope("personal");
+      toast.success("Added to Personal");
+      if (assign) setAssignTpl(copy);
+    } catch (e: any) {
+      toast.error(e?.message ?? "Couldn't copy this program");
+    } finally {
+      copyMembershipLock.current = false;
+      setCopyingMembership(false);
+    }
   };
 
   return (
@@ -240,12 +283,12 @@ export function ProgramLibrary({
           })}
         </div>
 
-        {isError ? (
+        {(browsingCoachMembership ? coachMembership.isError : isError) ? (
           <div className="rounded-2xl border border-border p-8 text-center">
             <p className="text-sm font-semibold">Couldn't load programs</p>
-            <Button variant="outline" size="sm" className="mt-3" onClick={() => void refetch()}>Try again</Button>
+            <Button variant="outline" size="sm" className="mt-3" onClick={() => void (browsingCoachMembership ? coachMembership.refetch() : refetch())}>Try again</Button>
           </div>
-        ) : isLoading ? (
+        ) : (browsingCoachMembership ? coachMembership.isLoading : isLoading) ? (
           <ul className="space-y-2" aria-hidden>
             {Array.from({ length: 4 }).map((_, i) => (
               <li key={i} className="h-[76px] jf-skeleton rounded-2xl bg-muted" />
@@ -277,7 +320,29 @@ export function ProgramLibrary({
                   </h2>
                 )}
                 <ul className="grid gap-2 lg:grid-cols-2">
-                  {section.items.map((p) => (
+                  {section.items.map((p) => browsingCoachMembership ? (
+                    <li key={p.id} className="rounded-2xl border border-border bg-card" data-coach-membership-program={p.id}>
+                      <div className="flex items-start gap-1 py-3 pl-3.5 pr-1.5 sm:pl-4">
+                        <button type="button" className="min-w-0 flex-1 py-0.5 text-left" onClick={() => setCoachMembershipPreview(coachMembershipById.get(p.id) ?? null)}>
+                          <div className="line-clamp-2 text-[15px] font-semibold leading-snug">{p.name}</div>
+                          {p.line && <div className="mt-0.5 text-[13px] text-muted-foreground">{p.line}</div>}
+                        </button>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild><Button size="icon" variant="ghost" className="h-10 w-10 shrink-0" aria-label={`Options for ${p.name}`}><MoreHorizontal className="h-5 w-5" /></Button></DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="w-60">
+                            <DropdownMenuItem onSelect={() => setCoachMembershipPreview(coachMembershipById.get(p.id) ?? null)}><Eye className="mr-2 h-4 w-4" /> Preview</DropdownMenuItem>
+                            {!viewOnly && <>
+                              <DropdownMenuItem disabled={copyingMembership} onSelect={() => { const t = coachMembershipById.get(p.id); if (t) void copyMembership(t, false); }}><Copy className="mr-2 h-4 w-4" /> Add to Personal</DropdownMenuItem>
+                              <DropdownMenuItem disabled={copyingMembership} onSelect={() => { const t = coachMembershipById.get(p.id); if (t) void copyMembership(t, true); }}><UserPlus className="mr-2 h-4 w-4" /> Assign to a client</DropdownMenuItem>
+                            </>}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
+                      <div className="flex items-center gap-1.5 px-3.5 pb-3 sm:px-4">
+                        <span className={cn(CHIP, "bg-secondary text-foreground")}><Smartphone className="h-3.5 w-3.5 text-muted-foreground" /> Membership app</span>
+                      </div>
+                    </li>
+                  ) : (
                     <LibraryRow
                       key={p.id}
                       program={p}
@@ -298,6 +363,22 @@ export function ProgramLibrary({
 
       <NewProgramDialog open={newOpen && !viewOnly} onOpenChange={setNewOpen} onCreated={() => { setScope("personal"); invalidate(); }} />
       <PreviewDialog templateId={previewId} onClose={() => setPreviewId(null)} onAssign={(tpl) => { setPreviewId(null); setAssignTpl(tpl); }} />
+      <Dialog open={!!coachMembershipPreview && isCoach} onOpenChange={open => { if (!open) setCoachMembershipPreview(null); }}>
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader><DialogTitle>{coachMembershipPreview?.name ?? "Membership program"}</DialogTitle></DialogHeader>
+          {coachMembershipPreview && <>
+            {coachMembershipPreview.description && <p className="text-sm text-muted-foreground whitespace-pre-wrap">{coachMembershipPreview.description}</p>}
+            <TemplateTreeView tpl={coachMembershipPreview} />
+          </>}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCoachMembershipPreview(null)}>Close</Button>
+            {!viewOnly && coachMembershipPreview && <>
+              <Button variant="outline" disabled={copyingMembership} onClick={() => void copyMembership(coachMembershipPreview, false)}><Copy className="mr-1 h-4 w-4" /> Add to Personal</Button>
+              <Button disabled={copyingMembership} onClick={() => void copyMembership(coachMembershipPreview, true)}><UserPlus className="mr-1 h-4 w-4" /> Assign to a client</Button>
+            </>}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <AssignDialog template={viewOnly ? null : assignTpl} onClose={() => setAssignTpl(null)} />
       {isAdmin && (
         <MembershipListingSheet
@@ -918,6 +999,7 @@ function TemplateTreeView({ tpl }: { tpl: any }) {
 // ------- Assign dialog with placement -------
 export function AssignDialog({ template, onClose }: { template: any; onClose: () => void }) {
   const qc = useQueryClient();
+  const { user, coachPov, viewOnly } = useAuth();
   const saveSchedule = useServerFn(saveCommittedSchedule);
   const navigate = useNavigate();
   const [clientId, setClientId] = useState<string>("");
@@ -950,7 +1032,7 @@ export function AssignDialog({ template, onClose }: { template: any; onClose: ()
   }, [startDate, templateWeeks]);
 
   const { data: clients = [] } = useQuery({
-    queryKey: ["clients-min"], enabled: !!template,
+    queryKey: ["clients-min", user?.id, coachPov?.id ?? null], enabled: !!template && !!user?.id && !viewOnly,
     queryFn: async () => (await supabase.from("clients").select("id, full_name").eq("archived", false).order("full_name")).data ?? [],
   });
   const { data: preps = [] } = useQuery({
