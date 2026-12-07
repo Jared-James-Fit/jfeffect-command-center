@@ -1,8 +1,8 @@
-import { casualize, type VoiceProfile } from "@/lib/coach-voice";
+import { casualize, coachPerspectiveLeak, DEFAULT_VOICE, type VoiceProfile } from "@/lib/coach-voice";
 import { FALSE_AUTHORSHIP, type ReplyStyle } from "./reply";
 
 function answer(value: unknown): string {
-  if (typeof value !== "string" || FALSE_AUTHORSHIP.test(value)) return "";
+  if (typeof value !== "string" || FALSE_AUTHORSHIP.test(value) || coachPerspectiveLeak(value)) return "";
   const text = value.trim().replace(/\s+/g, " ");
   if (text.length <= 130) return text;
   return text.slice(0, 130).replace(/\s+\S*$/, "").trimEnd() + "…";
@@ -79,7 +79,7 @@ export function internalCheckinReply({ answers, current, style, custom, voice, m
   const preferred = style === "direct" || /\b(pain|help|direct)\b/.test(note) ? 0
     : /\b(goal|focus)\b/.test(note) ? 1 : style === "shorter" || /\b(short|shorter|brief)\b/.test(note) ? 2 : 0;
   const ordered = [...options.slice(preferred), ...options.slice(0, preferred)];
-  const banned = (voice?.banned ?? []).map((phrase) => phrase.toLowerCase().trim()).filter(Boolean);
+  const banned = (voice?.banned ?? DEFAULT_VOICE.banned).map((phrase) => phrase.toLowerCase().trim()).filter(Boolean);
   const drafts = ordered.map((lines) => {
     const usable = lines.filter((line) => line && !banned.some((phrase) => line.toLowerCase().includes(phrase)));
     return casualize((style === "shorter" ? [usable.find((line) => line.endsWith("?")) || usable[0]] : usable).filter(Boolean).join(" "));

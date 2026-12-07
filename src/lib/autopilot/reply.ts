@@ -9,6 +9,7 @@
  * himself. Pure and tested (autopilot.test.ts).
  */
 import { wordCount } from "@/lib/autopilot/publish";
+import { COACH_CLIENT_PERSPECTIVE, coachPerspectiveLeak, firstPersonCoachReply } from "@/lib/coach-voice";
 
 export type ReplyKind = "system" | "quick" | "weekly" | "complex";
 export const REPLY_WORDS: Record<ReplyKind, { min: number; max: number }> = {
@@ -54,6 +55,7 @@ export function replyLengthRule(kind: ReplyKind): string {
     `The suggested reply is ${w.min}–${w.max} words${kind === "weekly" ? " (a normal week; up to 120 only when there's pain, a request for help or a decision the coach makes first)" : ""}. Count them.`,
     "Start with something specific from their week, never a generic opener (no \"Thanks for checking in\", \"Based on the data\", \"Great check-in\", \"Hope you're well\").",
     "Never say or imply the coach typed it himself, and never claim a plan already changed unless the assessment says it was published.",
+    ...(kind === "system" ? [] : [COACH_CLIENT_PERSPECTIVE]),
   ].join(" ");
 }
 
@@ -75,7 +77,7 @@ export function styleInstruction(style: ReplyStyle, custom?: string | null): str
   }
 }
 
-export type ReplyProblem = "too_long" | "too_short" | "generic_opener" | "false_authorship" | "empty";
+export type ReplyProblem = "too_long" | "too_short" | "generic_opener" | "false_authorship" | "third_person_coach" | "empty";
 
 /** What's wrong with a reply, by these rules. */
 export function replyProblems(text: string, kind: ReplyKind): ReplyProblem[] {
@@ -88,6 +90,7 @@ export function replyProblems(text: string, kind: ReplyKind): ReplyProblem[] {
   if (n < Math.min(w.min, 10)) out.push("too_short");
   if (GENERIC_OPENERS.some((r) => r.test(t))) out.push("generic_opener");
   if (FALSE_AUTHORSHIP.test(t)) out.push("false_authorship");
+  if (kind !== "system" && coachPerspectiveLeak(t)) out.push("third_person_coach");
   return out;
 }
 
@@ -99,6 +102,11 @@ export function replyProblems(text: string, kind: ReplyKind): ReplyProblem[] {
  */
 export function fitReply(text: string, kind: ReplyKind): string {
   let t = String(text ?? "").trim();
+  if (kind !== "system") {
+    t = firstPersonCoachReply(t);
+    // Never silently change who makes an ambiguous decision, or omit a safety concern.
+    if (coachPerspectiveLeak(t)) return "";
+  }
   const sentences = () => t.match(/[^.!?\n]+[.!?]*\s*/g) ?? [t];
   // drop a generic first sentence when there's something after it
   const first = sentences()[0] ?? "";

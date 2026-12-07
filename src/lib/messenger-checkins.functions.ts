@@ -840,12 +840,12 @@ async function generateAnalysis(
       "Pain/injury, unusually poor recovery, very low sleep/energy, major adherence problems, or a direct request for help should be surfaced clearly.",
       "The suggested response names one real win, the main focus and 1-2 concrete goals for the new week, and addresses any red flag or request for help.",
       replyLengthRule(taskType === "weekly_checkin" ? "weekly" : "quick"),
-      autopilotText ? "AUTOPILOT ASSESSMENT is the coach's decision for this week, made from the same records: the reply agrees with it, never promises a change it doesn't make, and says a proposed change is with the coach." : "",
+      autopilotText ? "AUTOPILOT ASSESSMENT is the coach's decision for this week, made from the same records: the reply agrees with it, never promises a change it doesn't make, and describes pending review in the sending coach\u0027s first person (e.g. I\u0027ll review it before making any changes)." : "",
       globalCfg?.brand_voice ? `BRAND VOICE: ${globalCfg.brand_voice}` : "",
       globalCfg?.tone ? `TONE: ${globalCfg.tone}` : "",
       programText ? PROGRAM_CONTEXT_RULES : "",
       weightText
-        ? "WEIGHT MANAGEMENT is computed from their records: use its numbers for bodyweight, cardio, water and digestion, never your own. Don't promise a calorie, cardio or water change: say the coach is looking at it (every change needs the coach's OK). Never suggest dehydration, water loading, sodium tricks or a crash cut. Digestion it flags for a doctor goes in red_flags."
+        ? "WEIGHT MANAGEMENT is computed from their records: use its numbers for bodyweight, cardio, water and digestion, never your own. Don't promise a calorie, cardio or water change: say I'll take a look before making any changes (every change needs approval). Never suggest dehydration, water loading, sodium tricks or a crash cut. Digestion it flags for a doctor goes in red_flags."
         : "",
       painText ? PAIN_RULES : "",
       painText
@@ -887,7 +887,9 @@ async function generateAnalysis(
       protectedDecision: /PROTECTED|INTERVENE/.test(autopilotText),
       helpAsked: !!String((answers as any).help ?? "").trim(),
     });
-    const analysis = { ...read.analysis, suggested_response: fitReply(read.analysis.suggested_response, kind) };
+    const suggested_response = fitReply(read.analysis.suggested_response, kind);
+    if (!suggested_response) return { analysis: fallback, failure: { kind: "answer", words: aiFailureWords("answer") }, model: result.model, usage };
+    const analysis = { ...read.analysis, suggested_response };
     return { analysis, failure: null, model: result.model, usage };
   } catch (e) {
     const { aiFallbackReason } = await import("@/lib/ai-consent/execution.server");
