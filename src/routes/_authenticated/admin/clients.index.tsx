@@ -1,3 +1,4 @@
+import { STAFF_IDENTITY_REFRESH_MS } from "@/lib/staff-identity";
 import { createFileRoute, Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { zodValidator, fallback } from "@tanstack/zod-adapter";
 import { z } from "zod";
@@ -122,7 +123,7 @@ function ClientsDirectoryPage() {
   const stars = useClientStars();
   const teamFn = useServerFn(listTeam);
   const { data: accounts } = useAccountDirectory(isAdmin);
-  const { data: teamData } = useQuery({ queryKey: ["team-access"], enabled: isAdmin, queryFn: () => teamFn(), staleTime: 30_000 });
+  const { data: teamData } = useQuery({ queryKey: ["team-access"], enabled: isAdmin, queryFn: () => teamFn(), staleTime: 5000, refetchInterval: kind === "team" ? STAFF_IDENTITY_REFRESH_MS : false, refetchIntervalInBackground: false, refetchOnWindowFocus: true });
   const goKind = (k: AccountKind) =>
     navigate({ search: (prev: Record<string, unknown>) => ({ ...prev, kind: k === "clients" ? undefined : k }), resetScroll: false });
   // Members is always there for admins: every account that isn't a coaching client lives there,
@@ -266,6 +267,8 @@ function ClientsDirectoryPage() {
   const { data: coaches = [] } = useQuery({
     queryKey: ["admin-coaches-mini"],
     enabled: isAdmin,
+    refetchInterval: STAFF_IDENTITY_REFRESH_MS,
+    refetchIntervalInBackground: false,
     queryFn: async () => (await supabase.from("coaches").select("id, full_name").eq("archived", false).order("full_name", { ascending: true })).data ?? [],
   });
 

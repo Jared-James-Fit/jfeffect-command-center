@@ -1,3 +1,5 @@
+import { AccountProfileSettings } from "@/components/account-profile-settings";
+import { STAFF_IDENTITY_REFRESH_MS } from "@/lib/staff-identity";
 import { TeamLifecycleMenu } from "@/components/account/team-lifecycle-menu";
 import { listTeam } from "@/lib/staff-invites.functions";
 import { AccountOnboarding } from "@/components/account/account-onboarding";
@@ -34,10 +36,12 @@ function CoachDetailPage() {
   const statusFn = useServerFn(setCoachStatus);
 
   const getTeam = useServerFn(listTeam);
-  const team = useQuery({ queryKey: ["team-access"], queryFn: () => getTeam(), enabled: canManage });
+  const team = useQuery({ queryKey: ["team-access"], queryFn: () => getTeam(), enabled: canManage, refetchInterval: STAFF_IDENTITY_REFRESH_MS, refetchIntervalInBackground: false });
   const { data: coach, isError, refetch } = useQuery({
     enabled: canManage,
     queryKey: ["coach", id],
+    refetchInterval: STAFF_IDENTITY_REFRESH_MS,
+    refetchIntervalInBackground: false,
     queryFn: async () => {
       const { data, error } = await supabase.from("coaches").select("*").eq("id", id).single();
       if (error) throw error;
@@ -142,8 +146,8 @@ function CoachDetailPage() {
         <Card className="p-5">
           <h3 className="text-xs uppercase tracking-widest text-muted-foreground">Profile</h3>
           <div className="mt-3">
-            <TeamProfilePhoto kind="coach" id={id} name={coach.full_name} src={coach.profile_picture_url}
-              onChanged={() => qc.invalidateQueries({ queryKey: ["coach", id] })} />
+            {coach.user_id && coach.status === "Active" ? <AccountProfileSettings title="Profile details" targetUserId={coach.user_id} onChanged={() => { void qc.invalidateQueries({ queryKey: ["coach", id] }); }} /> : <TeamProfilePhoto kind="coach" id={id} name={coach.full_name} src={coach.profile_picture_url}
+              onChanged={() => qc.invalidateQueries({ queryKey: ["coach", id] })} />}
           </div>
           <div className="mt-4 space-y-2 text-sm">
             <div><span className="text-muted-foreground">Name: </span>{coach.full_name}</div>

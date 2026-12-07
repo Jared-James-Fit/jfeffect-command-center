@@ -1,3 +1,4 @@
+import { STAFF_IDENTITY_REFRESH_MS } from "@/lib/staff-identity";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -33,7 +34,10 @@ export function useTeamCoaches(enabled: boolean) {
       if (error) throw error;
       return data;
     },
-    staleTime: 30_000,
+    staleTime: 5000,
+    refetchInterval: STAFF_IDENTITY_REFRESH_MS,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   });
 }
 

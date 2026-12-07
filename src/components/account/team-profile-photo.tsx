@@ -1,3 +1,4 @@
+import { refreshStaffIdentity } from "@/lib/staff-identity-cache";
 import { Suspense, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -35,12 +36,8 @@ export function TeamProfilePhoto({
   async function save(path: string | null) {
     await change({ data: { kind, id, path } });
     setOpen(false);
-    await Promise.all([
-      onChanged(),
-      ...[["coaches"], ["coach"], ["team-access"]].map((queryKey) =>
-        queryClient.invalidateQueries({ queryKey }),
-      ),
-    ]);
+    refreshStaffIdentity(queryClient);
+    await onChanged();
   }
   async function remove() {
     setRemoving(true);
