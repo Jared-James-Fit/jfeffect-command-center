@@ -37,6 +37,7 @@
  * was tapped and which package.
  */
 import { Suspense, useEffect, useRef, type ReactNode } from "react";
+import "./landing-hero-motion.css";
 import { Await, Link } from "@tanstack/react-router";
 import { ChevronDown, Dumbbell, Gauge, History, Quote, Users } from "lucide-react";
 import { SalesPageShell } from "@/components/sales/sales-page-shell";
@@ -375,11 +376,14 @@ function ProofStrip({ programs }: { programs?: ProgramsIn }) {
  */
 function HeroDevices() {
   return (
-    <div className="relative mx-auto w-full max-w-[340px] pb-6 sm:max-w-[420px] lg:max-w-[460px]">
+    <div className="relative isolate mx-auto w-full max-w-[340px] pb-6 sm:max-w-[420px] lg:max-w-[460px]" data-hero-devices>
+      <div aria-hidden className="pointer-events-none absolute inset-0 -z-10" data-hero-glow />
       <div className="absolute left-0 top-[9%] hidden w-[52%] -rotate-[5deg] min-[380px]:block">
-        <PhoneShot src={shotHome} eager sizes="(min-width: 1024px) 240px, (min-width: 640px) 220px, 180px" alt="Home in the JF Effect app: today's workout on the calendar and a bodyweight trend" />
+        <div data-hero-motion="back-phone">
+          <PhoneShot src={shotHome} eager sizes="(min-width: 1024px) 240px, (min-width: 640px) 220px, 180px" alt="Home in the JF Effect app: today's workout on the calendar and a bodyweight trend" />
+        </div>
       </div>
-      <div className="relative ml-auto w-[64%] min-[380px]:w-[60%]">
+      <div className="relative mx-auto w-[64%] min-[380px]:ml-auto min-[380px]:mr-0 min-[380px]:w-[60%]" data-hero-motion="front-phone">
         <PhoneShot
           src={shotFocus}
           priority
@@ -566,19 +570,20 @@ export function LandingPage({ packages, programs }: { packages?: PackagesIn; pro
         className="mx-auto grid max-w-5xl gap-10 px-5 pb-10 pt-6 md:pt-12 lg:grid-cols-[1.05fr_.95fr] lg:items-center lg:gap-10 lg:pb-14"
         data-landing-hero
       >
-        <div className="jf-auth-rise text-center lg:text-left">
-          <p className="text-[13px] font-semibold text-muted-foreground">
+        <div className="text-center lg:text-left">
+          <p className="text-[13px] font-semibold text-muted-foreground" data-hero-motion="eyebrow">
             {COACH_NAME} · Team Canada powerlifter
           </p>
-          <h1 className="mx-auto mt-3 max-w-[14ch] text-balance text-[42px] font-semibold leading-[1.03] tracking-[-0.035em] md:text-[62px] lg:mx-0">
+          <h1 className="mx-auto mt-3 max-w-[14ch] text-balance text-[42px] font-semibold leading-[1.03] tracking-[-0.035em] md:text-[62px] lg:mx-0" data-hero-motion="headline">
             {HERO.title}
           </h1>
-          <p className="mx-auto mt-5 max-w-xl text-[18px] leading-relaxed text-muted-foreground md:text-[19px] lg:mx-0">
+          <p className="mx-auto mt-5 max-w-xl text-[18px] leading-relaxed text-muted-foreground md:text-[19px] lg:mx-0" data-hero-motion="body">
             {HERO.body}
           </p>
           <div
             className="mt-7 flex flex-col gap-3 sm:flex-row sm:justify-center lg:justify-start"
             data-inline-cta
+            data-hero-motion="actions"
           >
             <PrimaryCta to={JOIN_TO} className="sm:min-w-[210px]" onClick={() => trackSite("cta_free", "hero")}>
               {JOIN_CTA}
@@ -587,7 +592,7 @@ export function LandingPage({ packages, programs }: { packages?: PackagesIn; pro
               {EXPLORE_CTA}
             </SecondaryCta>
           </div>
-          <p className="mt-3 text-[13px] text-muted-foreground">
+          <p className="mt-3 text-[13px] text-muted-foreground" data-hero-motion="details">
             Free, by application. About a minute to apply. No card.
           </p>
           <a
@@ -595,6 +600,7 @@ export function LandingPage({ packages, programs }: { packages?: PackagesIn; pro
             onClick={() => trackSite("cta_coaching", "hero-plans")}
             className="mt-4 inline-flex items-center gap-1 text-[15px] font-medium text-foreground underline-offset-4 hover:underline"
             data-landing-jump
+            data-hero-motion="details"
           >
             {PLANS_JUMP}
             <ChevronDown className="h-4 w-4" aria-hidden />
@@ -605,7 +611,9 @@ export function LandingPage({ packages, programs }: { packages?: PackagesIn; pro
 
       {/* Why listen: the numbers, then who's behind them */}
       <div className="mx-auto max-w-5xl px-5">
-        <ProofStrip programs={programs} />
+        <Reveal y={8}>
+          <ProofStrip programs={programs} />
+        </Reveal>
       </div>
       <MeetJared />
 
