@@ -1,3 +1,4 @@
+import { useAuth } from "@/lib/auth";
 import { useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -25,6 +26,7 @@ export function CreateGroupDialog({ open, onOpenChange, onCreated }: {
   onCreated: (groupId: string, group: ChatGroup) => void;
 }) {
   const qc = useQueryClient();
+  const { user, role } = useAuth();
   const create = useServerFn(createGroupChat);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -36,12 +38,12 @@ export function CreateGroupDialog({ open, onOpenChange, onCreated }: {
   const requestIds = useRef(new Map<string, string>());
 
   const { data: people = [] } = useQuery<Person[]>({
-    queryKey: ["group-create-people"],
+    queryKey: ["group-create-people", user?.id, role],
     enabled: open,
     queryFn: async () => {
       const [{ data: clients }, { data: members }] = await Promise.all([
         supabase.from("clients").select("user_id, full_name, email").eq("archived", false).not("user_id", "is", null),
-        supabase.from("app_members").select("user_id, full_name, email").eq("status", "Active").not("user_id", "is", null),
+        role === "admin" ? supabase.from("app_members").select("user_id, full_name, email").eq("status", "Active").not("user_id", "is", null) : Promise.resolve({ data: [] }),
       ]);
       const seen = new Set<string>();
       const out: Person[] = [];
@@ -90,7 +92,7 @@ export function CreateGroupDialog({ open, onOpenChange, onCreated }: {
       const id = requestIds.current.get(signature) ?? crypto.randomUUID();
       requestIds.current.set(signature, id);
       const { group_id, group } = await create({ data: { ...draft, request_id: id } });
-      qc.setQueryData<ChatGroup[]>(["chat-groups", true], (groups = []) => [
+      qc.setQueryData<ChatGroup[]>(["chat-groups", true, user?.id, role], (groups = []) => [
         group, ...groups.filter((item) => item.id !== group_id),
       ]);
       void qc.invalidateQueries({ queryKey: ["group-memberships"] });
