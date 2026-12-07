@@ -184,6 +184,24 @@ export function buildVoicePrompt(
   return lines.join("\n");
 }
 
+
+/** Mandatory sender perspective for client-facing drafts, not Cleo's own replies or internal notes. */
+export const COACH_CLIENT_PERSPECTIVE =
+  "CLIENT-FACING SENDER: write directly to the client in the sending coach's first person (I, me, my, we, lets). Never refer to yourself as coach, the coach, your coach, Jared or a third-person staff member. Use the saved voice naturally, with short conversational paragraphs rather than numbered report-style goals. Internal notes and recap fields can describe the coach in third person. A pending review is 'I'll take a look' or 'I'll review it before making any changes'; never imply a review or change already happened or promise approval. Automatic-message safety rules still apply.";
+
+/** Flag self-reference that needs a new draft rather than guessing at an ambiguous action. */
+export function coachPerspectiveLeak(text: string): boolean {
+  return /\b(?:(?:the|your) coach|coach['’]s|coach (?:will|would|should|could|can|may|might|must|needs?|is|has|wants?|recommends?|suggests?|said|says|reviewed|approved|review|approval)|Jared (?:will|would|should|could|can|may|might|must|needs?|is|has|wants?|recommends?|suggests?|said|says|reviewed|approved))\b/i.test(text);
+}
+
+/** Repair unambiguous pending-review wording only. Other self-reference is rejected by callers. */
+export function firstPersonCoachReply(text: string): string {
+  return text
+    .replace(/\b(?:your coach|the coach|coach|Jared)\s+(?:will|is going to)\s+(review|look(?: at| into| over)?|check(?: in| on)?|go through|follow up)\b/gi, "I'll $1")
+    .replace(/\b(?:your coach|the coach|coach|Jared)\s+(?:should|needs? to)\s+(review|look(?: at| into| over)?|check(?: in| on)?|go through|follow up)\b/gi, "I need to $1")
+    .replace(/\b(?:your coach|the coach|coach|Jared) is looking (at|into) it\b/gi, "I'll look $1 it");
+}
+
 /** The default voice block (no client known). */
 export const COACH_VOICE_RULES = buildVoicePrompt(DEFAULT_VOICE);
 
