@@ -144,12 +144,28 @@ export const listClientsDirectoryFn = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => InputSchema.parse(input))
   .handler(async ({ data, context:actorContext }): Promise<DirectoryResult> => {
     const {coachPovReadContext}=await import("@/lib/pov/coach-pov-read-context.server");
-    const {context}=await coachPovReadContext(actorContext);
+    const {context,grant}=await coachPovReadContext(actorContext);
+    // The grant-bound roster includes assigned clients and active handling clients.
+    // Confirm a genuinely empty roster before the optional service-classification reads.
+    if (grant) {
+      const { data: roster, error } = await (actorContext.supabase as any).rpc("coach_pov_roster", { _session: grant.id });
+      if (error || !Array.isArray(roster)) throw new Error("Couldn't verify the coach roster.");
+      if (roster.length === 0) return { rows: [], total: 0, matchingTotal: 0, counts: emptyCounts(), nutritionRows: [], handlingRows: [] };
+    }
     const { db, viewOnly } = await readClientFor(context);
+    if (!grant && !viewOnly) {
+      const { data: roles, error: roleError } = await context.supabase.from("user_roles").select("role").eq("user_id", context.userId);
+      if (roleError) throw roleError;
+      if (roles?.some(r => r.role === "coach") && !roles.some(r => r.role === "admin")) {
+        const { data: ids, error } = await context.supabase.rpc("coached_client_ids");
+        if (error) throw error;
+        if (Array.isArray(ids) && ids.length === 0) return { rows: [], total: 0, matchingTotal: 0, counts: emptyCounts(), nutritionRows: [], handlingRows: [] };
+      }
+    }
     const { handlingOverrideClientIds, loadServiceOrganizations } = await import("@/lib/client-service-organization.server");
     const { readAdditionalMemberRows } = await import("@/lib/clients-directory-members.server");
     const call = (args: Record<string, unknown>) =>
-      viewOnly ? rpcRead(db, "admin_clients_directory", args) : context.supabase.rpc("admin_clients_directory", args as any);
+      (viewOnly || grant) ? rpcRead(db, "admin_clients_directory", args) : context.supabase.rpc("admin_clients_directory", args as any);
     const read = async (coachingType: string, search: string) => {
       const result = await readWholeDirectory<DirectoryRow, DirectoryCounts>(async (page, size) => {
         const { data: rpc, error } = await call({

@@ -127,6 +127,7 @@ import { ArchiveRestore, Archive as ArchiveIcon, Pencil } from "lucide-react";
 import { ProgramStatusBadge } from "@/components/programs/program-status-badge";
 import { MembershipListingSheet } from "@/components/programs/membership-listing-sheet";
 import { useAuth } from "@/lib/auth";
+import { mayEditProgram } from "@/lib/programs/audience";
 import { AddExtraDayDialog } from "@/components/add-extra-day-dialog";
 import { takeBlockEditorWeek } from "@/lib/block-editor-focus";
 import { getRouteApi as __getRouteApi } from "@tanstack/react-router";
@@ -669,7 +670,7 @@ export function TemplateEditor() {
   const { templateId } = Route.useParams();
   const search = useSearch({ strict: false }) as { block?: string };
   const qc = useQueryClient();
-  const { role } = useAuth();
+  const { role, user, viewOnly, coachPov } = useAuth();
   const isAdminViewer = role === "admin";
   const [membershipOpen, setMembershipOpen] = useState(false);
   // Program Check's "Ask Cleo": opens Adjust program with the words in the box
@@ -677,10 +678,13 @@ export function TemplateEditor() {
   const cleoDock = useCleoDock();
 
   const tplQ = useQuery({
-    queryKey: ["pl-template", templateId],
+    queryKey: ["pl-template", templateId, user?.id, coachPov?.id],
     queryFn: () => getTemplate(templateId),
+    enabled: !!user?.id,
   });
   const { data: tpl, isLoading } = tplQ;
+  const canEdit = mayEditProgram(tpl, user?.id, isAdminViewer, viewOnly);
+  const savedVersion = useRef<string | null>(null);
   const { data: exercises = [] } = useBuilderExerciseLibrary();
 
   // local working state
@@ -718,6 +722,7 @@ export function TemplateEditor() {
         notes: tpl.notes ?? "", weeks: tpl.weeks ?? 0, days_per_week: tpl.days_per_week ?? 0,
         est_duration_min: tpl.est_duration_min ?? 0, tags: (tpl.tags ?? []).join(", "), status: tpl.status,
       });
+      savedVersion.current = tpl.updated_at ?? null;
       const freshPayload = JSON.parse(JSON.stringify(tpl.payload || {}));
       initialPayloadJsonRef.current = JSON.stringify(freshPayload);
       setPayload(freshPayload);
@@ -760,7 +765,8 @@ export function TemplateEditor() {
   };
 
   const persist = async (m: any, p: any) => {
-    await updateTemplate(templateId, {
+    if (!canEdit) throw new Error("This program is read-only.");
+    const updatedAt = await updateTemplate(templateId, {
       ...m,
       tags: m.tags.split(",").map((s: string) => s.trim()).filter(Boolean),
       weeks: m.weeks || null, days_per_week: m.days_per_week || null,
@@ -769,7 +775,8 @@ export function TemplateEditor() {
       description: (m.description ?? "").trim() || null,
       // the editor's row keys (`_k`) are never saved
       payload: withoutRowKeys(p),
-    });
+    }, savedVersion.current);
+    savedVersion.current = updatedAt ?? null;
     qc.invalidateQueries({ queryKey: ["pl-template", templateId] });
     qc.invalidateQueries({ queryKey: ["pl-templates"] });
   };
@@ -793,7 +800,7 @@ export function TemplateEditor() {
     key: `template:${templateId}:editor`,
     value: autosaveValue,
     delay: 8000,
-    enabled: !!meta && !!payload && hydratedRef.current && dirty && !isRecovery,
+    enabled: canEdit && !!meta && !!payload && hydratedRef.current && dirty && !isRecovery,
     onSave: async ({ meta: m, payload: p }) => {
       if (!m || !p) return;
       if (isRecovery) return; // belt-and-braces: never autosave recovery state
@@ -896,6 +903,13 @@ export function TemplateEditor() {
     );
   }
 
+  if (!canEdit) return (
+    <div className="mx-auto max-w-lg space-y-3 p-8 text-center">
+      <h2 className="text-lg font-semibold">{tpl.name}</h2>
+      <p className="text-sm text-muted-foreground">This program is read-only. Return to the library to preview it{viewOnly ? "." : " or make a private copy."}</p>
+      <Button variant="outline" asChild><Link to="/admin/program-library">Back to programs</Link></Button>
+    </div>
+  );
   const summary = summarizeTemplatePayload({ ...tpl, payload });
   const type = tpl.template_type;
 

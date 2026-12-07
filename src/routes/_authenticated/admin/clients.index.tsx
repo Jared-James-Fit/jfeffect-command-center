@@ -86,7 +86,7 @@ function AdminRouteSkeleton() {
 function ClientsDirectoryPage() {
   const search = Route.useSearch();
   const navigate = useNavigate({ from: "/admin/clients/" });
-  const { role, viewOnly, user } = useAuth();
+  const { role, viewOnly, user, coachPov } = useAuth();
   const isAdmin = role === "admin";
   // Admins switch between every kind of account here; coaches see their clients.
   const kind: AccountKind = isAdmin ? search.kind ?? "clients" : "clients";
@@ -158,17 +158,17 @@ function ClientsDirectoryPage() {
     separateNutrition: !starredMode,
   };
   const paged = useQuery({
-    queryKey: ["clients-directory", clientSearch],
+    queryKey: ["clients-directory", user?.id, coachPov?.id, clientSearch],
     enabled: !starredMode,
     queryFn: () => listFn({ data: { ...listInput, page: search.page, size: search.size } }),
     // Never show another coach’s previous results while entering a scoped roster.
-    placeholderData: (prev) => search.coachId ? undefined : prev,
+    placeholderData: (prev, previous) => !search.coachId && !coachPov && previous?.queryKey.includes(user?.id) ? prev : undefined,
     staleTime: 10_000,
   });
   // Starred: the whole list for these filters (one call for a coaching business), then only or first, paged here.
   const { page: _page, size: _size, ...wholeKey } = clientSearch;
   const whole = useQuery({
-    queryKey: ["clients-directory", "whole", wholeKey],
+    queryKey: ["clients-directory", "whole", user?.id, coachPov?.id, wholeKey],
     enabled: !!starredMode,
     queryFn: async () => {
       let handlingRows: DirectoryRow[] = [];
@@ -179,7 +179,7 @@ function ClientsDirectoryPage() {
       });
       return { ...whole, handlingRows };
     },
-    placeholderData: (prev) => search.coachId ? undefined : prev,
+    placeholderData: (prev, previous) => !search.coachId && !coachPov && previous?.queryKey.includes(user?.id) ? prev : undefined,
     staleTime: 10_000,
   });
   const data = useMemo(() => {
@@ -389,7 +389,7 @@ function ClientsDirectoryPage() {
           lifecycle={lifecycle}
           counts={counts}
           total={visibleTotal}
-          loading={isFetching && !data}
+          loading={isFetching && !isError && !data}
         />
 
         {/* A quiet shortcut to the existing public catalogue; no new navigation or dashboard. */}
@@ -444,6 +444,7 @@ function ClientsDirectoryPage() {
             // Back to the default view, but stay on the same tab (Active / Archived / Deactivated).
             onClear={clearFilters}
             onAdd={(isAdmin || role === "coach") && !viewOnly && lifecycle === "active" ? () => setAddOpen(true) : undefined}
+            coachPov={!!coachPov}
           />
         ) : (
           <ul className="space-y-2">
@@ -487,8 +488,10 @@ function EmptyState({
   lifecycle,
   onClear,
   onAdd,
+  coachPov,
 }: {
   onAdd?: () => void;
+  coachPov?: boolean;
   starred?: boolean;
   hasFilters: boolean;
   flags: DirectoryFilterKey[];
@@ -538,13 +541,14 @@ function EmptyState({
                   : `Nobody has any of: ${labels.join(", ")} right now.`
                 : "Try clearing filters or adjusting your search."
             : lifecycle === "active"
-              ? "Add your first client to get started."
+              ? coachPov ? "This coach hasn’t added any clients yet." : "Add your first client to get started."
               : "Nothing here right now."}
         </div>
       </div>
       {hasFilters ? (
         <Button variant="outline" size="sm" onClick={onClear}>Clear filters</Button>
-      ) : onAdd ? <Button size="sm" onClick={onAdd}><Plus className="mr-1.5 h-4 w-4" />Add client</Button> : null}
+      ) : onAdd ? <Button size="sm" onClick={onAdd}><Plus className="mr-1.5 h-4 w-4" />Add client</Button> : coachPov && lifecycle === "active" ? <Button size="sm" disabled><Plus className="mr-1.5 h-4 w-4" />Add client</Button> : null}
+      {coachPov && !hasFilters && lifecycle === "active" && <p className="text-xs text-muted-foreground">Add clients from the coach’s own account or the admin roster.</p>}
     </Card>
   );
 }
