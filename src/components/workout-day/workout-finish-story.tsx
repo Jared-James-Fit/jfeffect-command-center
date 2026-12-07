@@ -208,8 +208,8 @@ export function WorkoutFinishStory({
   const refresh = useRefreshRecapLeague();
   const month = leagueToday().slice(0, 7);
   const currentRows = useMemo(() => live && blocked.isSuccess && standings.isFetchedAfterMount && !standings.isError && !standings.isPaused
-    ? (standings.data ?? []).filter((row) => row.month_start.slice(0, 7) === month)
-    : [], [live, blocked.isSuccess, standings.isFetchedAfterMount, standings.isError, standings.isPaused, standings.data, month]);
+    ? withoutBlocked((standings.data ?? []).filter((row) => row.month_start.slice(0, 7) === month), blocked.data)
+    : [], [live, blocked.isSuccess, blocked.data, standings.isFetchedAfterMount, standings.isError, standings.isPaused, standings.data, month]);
   const before = leagueBefore?.audience === audience && leagueBefore.month === month &&
     standings.dataUpdatedAt > leagueBefore.fetchedAt ? leagueBefore.rows : undefined;
   const comparison = before?.length ? before : baseline.data;
@@ -223,8 +223,8 @@ export function WorkoutFinishStory({
     : null, [strongLift, blocked.isSuccess, blocked.data, hall.isFetchedAfterMount, hall.isError, hall.isPaused, hall.data, strengthBefore, audience, record?.title, completionDate, summary.displayUnit]);
   const activityData = useMemo(() => {
     if (activity.isError || activity.isPaused || !activity.data) return null;
-    return fresh ? activity.data : { ...activity.data, current: false, opportunities: null };
-  }, [activity.data, activity.isError, activity.isPaused, fresh]);
+    return fresh && activity.isFetchedAfterMount ? activity.data : fresh ? null : { ...activity.data, current: false, opportunities: null };
+  }, [activity.data, activity.isError, activity.isPaused, activity.isFetchedAfterMount, fresh]);
   const myRow = currentRows.find((r) => r.is_me);
   const opportunities = useMemo(() => live && activity.isFetchedAfterMount
     ? recapOpportunities(activityData, myRow).filter((item) => item.key !== "personal-checkin" || isSelfServe)
@@ -244,13 +244,22 @@ export function WorkoutFinishStory({
   } | null>(null);
   const latest = useRef(snapshot);
   useLayoutEffect(() => { latest.current = snapshot; }, [snapshot]);
+  const [openingDeadline, setOpeningDeadline] = useState(false);
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      const [slide, ...chapters] = latest.current.slides;
-      setOpening({ slide, payoff: chapters.find((chapter) => chapter.id === slide.payoff), rival: latest.current.rival });
-    }, 400);
+    const timer = window.setTimeout(() => setOpeningDeadline(true), 2200);
     return () => window.clearTimeout(timer);
   }, []);
+  // Give verified competitive reads a bounded head start rather than freezing a
+  // local PR hook at 400ms. Offline/replay and failed reads never block the story.
+  const rankingSettled = (standings.isFetchedAfterMount || standings.isError || standings.isPaused)
+    && (blocked.isSuccess || blocked.isError || blocked.isPaused);
+  const activitySettled = !completionId || activity.isFetchedAfterMount || activity.isError || activity.isPaused;
+  const loadingOpening = live && !opening && !openingDeadline && !(rankingSettled && activitySettled);
+  useEffect(() => {
+    if (loadingOpening || opening) return;
+    const [slide, ...chapters] = latest.current.slides;
+    setOpening({ slide, payoff: chapters.find((chapter) => chapter.id === slide.payoff), rival: latest.current.rival });
+  }, [loadingOpening, opening]);
   const selected = sequence ?? snapshot;
   const selectedRival = opening?.slide.payoff === "rival" ? opening.rival : selected.rival;
   const slides = useMemo(() => !sequence && opening
@@ -285,7 +294,7 @@ export function WorkoutFinishStory({
   const slide = slides[index];
   const last = slide.id === "finish";
   const still = prefs.still || systemStill;
-  const paused = held || userPaused || !!sheet || hidden || leaving || !!sharing;
+  const paused = loadingOpening || held || userPaused || !!sheet || hidden || leaving || !!sharing;
   const playbackKey = `${slide.id}:${replay}`;
   const soundsOn = useSyncExternalStore(subscribeAppSounds, appSoundsEnabled, () => true);
   const audioEligible = soundsOn && !prefs.muted && !paused;
@@ -296,18 +305,18 @@ export function WorkoutFinishStory({
       ?? (slide.cue === "fanfare" ? 1100 : Math.round(beatMs)),
     [playbackKey, slide.cue, beatMs, music],
   );
-  const duration = last ? null : Math.round(Math.max(1, Math.round(slide.duration / beatMs)) * beatMs);
+  const duration = last ? null : slide.duration;
   const dragProgress = Math.min(dragY, 320) / 320;
 
   // The first chapter can pick up freshly settled reads. Navigation then locks
   // the order, so late records can't move the chapter under the athlete.
   const go = useCallback(
     (offset: number) => {
-      if (closing.current) return;
+      if (closing.current || loadingOpening) return;
       setSequence((current) => current ?? { ...snapshot, slides });
       setIndex((current) => Math.max(0, Math.min(current + offset, slides.length - 1)));
     },
-    [snapshot, slides],
+    [snapshot, slides, loadingOpening],
   );
   const restart = () => {
     if (soundsOn && !prefs.muted) wakeAppAudio();
@@ -641,7 +650,7 @@ export function WorkoutFinishStory({
             className={`relative flex min-h-0 flex-1 select-none justify-center overflow-y-auto overscroll-contain px-6 py-4 sm:px-12 ${scrollable || still ? "touch-pan-y" : "touch-none"}`}
             onContextMenu={(event) => event.preventDefault()}
           >
-            <WorkoutFinishChapter
+            {loadingOpening ? <div role="status" className="m-auto text-center text-white/80"><p className="text-xs font-bold uppercase tracking-widest text-red-300">Performance League</p><p className="mt-3 text-lg font-bold">Calculating your standings…</p></div> : <WorkoutFinishChapter
               key={playbackKey}
               slide={opportunityEarned ? { ...slide, detail: "Confirmed in your League points" } : slide}
               revealAt={revealAt}
@@ -665,7 +674,7 @@ export function WorkoutFinishStory({
                   {opportunityImpact(selected.rows, selected.rows.find((row) => row.is_me), activeOpportunity)}
                 </p>
               )}
-            </WorkoutFinishChapter>
+            </WorkoutFinishChapter>}
           </div>
 
           <footer className="mx-auto w-full max-w-xl touch-none px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
@@ -723,6 +732,7 @@ export function WorkoutFinishStory({
               {!activityData && points && points.league.total > 0 && (
                 <p className="pb-3 text-sm">Earned this workout · +{formatLeaguePoints(points.league.total)} pts</p>
               )}
+              {activityData?.current && <p className="border-b border-white/10 py-3 text-sm font-semibold">Total today · +{formatLeaguePoints([...pointWindow(activityData, "workout"), ...pointWindow(activityData, "other_today")].reduce((sum, entry) => sum + entry.points, 0))} pts</p>}
               {myRow && <p className="py-3 text-sm font-semibold">This month · {formatLeaguePoints(myRow.total_points)} pts</p>}
               {league && !offline && <button type="button" className={secondaryButton} onClick={openRankings}>Current Rankings</button>}
             </QuickView>

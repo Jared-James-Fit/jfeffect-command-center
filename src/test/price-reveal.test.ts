@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { addsOnlyCalls, buildsOn, priceReveal } from "@/lib/coaching-packages/price-reveal";
+import { addsOnlyCalls, buildsOn, nutritionUpgrade, priceReveal } from "@/lib/coaching-packages/price-reveal";
 import type { PublicPackage } from "@/lib/coaching-packages/packages";
 import { SITE_EVENTS, readCoachingFunnel } from "@/lib/site-funnel-rules";
 import {
@@ -151,9 +151,11 @@ describe("the reveal reads as two products, never a discount", () => {
     expect(src).not.toMatch(/function useStage|useState</);
   });
 
-  it("is kept for reuse but no longer on the home page (Dec 2 2026), with no dashes and in Jared's words", () => {
+  it("uses the compact reveal rather than the old full-screen component, with no dashes and in Jared's words", () => {
     const page = read("src/components/landing/landing-page.tsx");
     expect(page).not.toContain("<PriceRevealSection");
+    expect(page).toContain("<CompactCoachingReveal packages={list} />");
+    expect(page).toContain('useSeen(ref, "price_reveal_view", "home", 0.35)');
     expect(words).not.toContain("—");
     expect(words).not.toMatch(/\breal(ly)?\b|\bactually\b/i);
   });
@@ -288,9 +290,9 @@ describe("what higher-priced online coaching costs: examples, never an average, 
     expect(sql).toContain("'free_reveal_views', (SELECT count(DISTINCT visitor_id) FROM ev WHERE event = 'free_reveal_view')");
   });
 
-  it("puts the trainer comparison as one line above the plans, counted when seen (Dec 2 2026)", () => {
+  it("puts compact cost examples before the free reveal and the paid reveal before plan cards", () => {
     const page = read("src/components/landing/landing-page.tsx");
-    const order = ["data-landing-proof", "data-landing-app", "<FreeBand />", "<CostAnchorLine", "<CoachingPackagesGrid"];
+    const order = ["data-landing-proof", "data-landing-app", "<CostAnchorLine", "<FreeBand />", "<CompactCoachingReveal packages={list} />", "<CoachingPackagesGrid"];
     const at = order.map((m) => page.indexOf(m));
     expect(at.every((i) => i > -1)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
@@ -345,5 +347,33 @@ describe("the free app's $0", () => {
     expect(free).toContain('useSeen(ref, "free_reveal_view", "home"');
     expect(free).toContain("data-landing-reveal");
     expect(page).toContain("price: priceLabel(0)");
+  });
+});
+
+describe("nutrition-to-complete comparison", () => {
+  it("derives the nutrition price, flagship price and monthly difference from the catalogue", () => {
+    const upgrade = nutritionUpgrade(LIVE)!;
+    expect(upgrade.nutritionPrice).toBe("$99");
+    expect(upgrade.flagshipPrice).toBe("$130");
+    expect(upgrade.difference).toBe("$31");
+    expect(nutritionUpgrade(LIVE.map((p) => p.slug === "nutrition" ? { ...p, priceCents: 10900 } : p))?.difference).toBe("$21");
+    expect(nutritionUpgrade(LIVE.filter((p) => p.slug !== "plus"))?.difference).toBe("$31");
+  });
+  it("fails closed for hidden, unrelated, reversed, non-CAD or nonmonthly packages", () => {
+    for (const patch of [{ listed: false }, { priceCents: 14000 }, { currency: "USD" }, { interval: "once" as const }]) {
+      expect(nutritionUpgrade(LIVE.map((p) => p.slug === "nutrition" ? { ...p, ...patch } : p))).toBeNull();
+    }
+    expect(nutritionUpgrade(LIVE.map((p) => p.slug === "complete" ? { ...p, features: ["A program written for you"] } : p))).toBeNull();
+    expect(nutritionUpgrade(LIVE.map((p) => p.slug === "complete" ? { ...p, features: ["Everything in Nutrition Coaching"] } : p))).toBeNull();
+    expect(nutritionUpgrade(LIVE.map((p) => p.slug === "complete" ? { ...p, recommended: false } : p))).toBeNull();
+  });
+  it("keeps the reveal concise, in descending order and with one primary coaching action", () => {
+    const page = read("src/components/landing/landing-page.tsx");
+    const marks = ["data-compact-plus", "data-compact-complete", "data-compact-nutrition"];
+    const at = marks.map((m) => page.indexOf(m));
+    expect(at.every((i) => i > -1)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(page).toContain("{nutrition.difference} more per month");
+    expect(page).toContain('package: flagship.slug, from: "reveal"');
   });
 });

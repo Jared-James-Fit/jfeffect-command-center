@@ -59,14 +59,15 @@ describe("the landing page sells the free app first and online coaching as its o
 
   it("shows who's behind it, then the app, then that it's free, then coaching, proof and prices (Dec 2 2026)", () => {
     // trust first, value next, the free price as a band, then coaching, proof, prices, one closing ask
-    const order = ["data-landing-hero", "<MeetJared />", "data-landing-app", "<FreeBand />", "data-landing-coaching", 'id="results"', 'id="pricing"', "data-landing-close"];
+    const order = ["data-landing-hero", "<MeetJared />", "data-landing-app", "<CostAnchorLine", "<FreeBand />", "data-landing-coaching", 'id="results"', 'id="pricing"', "data-landing-close"];
     const at = order.map((m) => visible.indexOf(m));
     expect(at.every((i) => i > -1)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
     expect(LANDING_COPY.CHAPTERS.map((c) => c.eyebrow)).toEqual(["Programs", "Logging", "Progress", "Nutrition"]);
-    // the three staged price screens and the page-sized $0 are gone: one honest line sits above the plans
+    // restore the compact price story, not the full-screen stages
     expect(visible).not.toContain("<CostAnchorsSection");
     expect(visible).not.toContain("<PriceRevealSection");
+    expect(visible).toContain("<CompactCoachingReveal packages={list} />");
     expect(visible).toContain("<CostAnchorLine");
     expect(LANDING_COPY.REVEAL.title).toBe("The JF Effect app is free.");
     // free never reads as free coaching

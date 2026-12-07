@@ -1,10 +1,11 @@
-import { opportunityImpact } from "@/lib/workouts/recap-league";
+import { opportunityImpact, recapRival, recapStanding } from "@/lib/workouts/recap-league";
 import type { LeagueRow } from "@/lib/league-boost";
 import { recapHighlightCues, recapIntroCues, recapOutroCues } from "@/lib/recap-story-cues";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { computeWorkoutSummary, type SummaryResult } from "@/lib/workout-summary";
 import {
   finishSlides,
+  WORKOUT_RECAP_SLIDE_MS,
   keepOpening,
   finishStoryGesture,
   workoutStoryCues,
@@ -289,8 +290,20 @@ describe("workout story gesture and soundtrack", () => {
   });
 });
 
+const leagueFixture = (overrides: Partial<LeagueRow>): LeagueRow => ({
+  client_id: "", display_name: "", avatar_url: null, rank: null, is_me: false,
+  qualified: true, bodyweight_value: null, bodyweight_unit: null, total_points: 0,
+  workout_points: 0, logging_points: 0, bodyweight_points: 0, improvement_points: 0,
+  match_points: 0, workouts_completed: 0, fully_logged: 0, boost_status: "none",
+  needed_workouts: 0, projected_total: null, eligible_workouts: null,
+  completed_eligible: null, adherence_pct: null, open_workouts: null,
+  match_target: null, projected_match: null, month_start: "2026-12-01",
+  final_week_start: "2026-12-25", is_final_week: false, month_closed: false,
+  finalized: false, ...overrides,
+});
+
 describe("competitive recap evidence", () => {
-  it("puts a confirmed outside-the-gym hook before its payoff and keeps time windows separate", () => {
+  it("reveals verified workout points and the daily total without double counting", () => {
     const summary = computeWorkoutSummary(rows, [done("squat", 1)]);
     const slides = finishSlides({
       summary,
@@ -306,9 +319,46 @@ describe("competitive recap evidence", () => {
         },
       },
     });
-    expect(slides[0].title).toBe("5 more points outside the gym.");
-    expect(slides[1]).toMatchObject({ id: "habits", label: "Other points today", value: "+5" });
-    expect(slides.find((slide) => slide.id === "league")?.value).toBe("+10");
+    expect(slides[0].title).toBe("+10 League points.");
+    expect(slides[1]).toMatchObject({ id: "league", value: "+10", detail: "+15 pts today · includes this workout" });
+    expect(slides.find((slide) => slide.id === "habits")).toMatchObject({ label: "Other points today", value: "+5" });
+  });
+
+  it("leads with actual rank and rival gap even on a PR day; all timed slides use the same clock", () => {
+    const board = [
+      leagueFixture({ client_id: "rival", display_name: "Alex", rank: 3, total_points: 92, workouts_completed: 4 }),
+      leagueFixture({ client_id: "me", display_name: "Ari", is_me: true, rank: 4, total_points: 84, workouts_completed: 4 }),
+    ];
+    const standing = recapStanding(board, undefined);
+    const rival = recapRival(board, undefined, undefined);
+    const summary = computeWorkoutSummary(rows, [done("squat", 1)]);
+    const slides = finishSlides({ summary, standing, rival, record: {
+      title: "Bench", value: "100", unit: "kg", detail: "5-rep record",
+      scope: "atpr", kind: "reps", reps: 5, exceptional: true,
+    } });
+    expect(slides[0]).toMatchObject({ title: "8 points to tie.", detail: "#4 · chasing Alex", payoff: "rival" });
+    expect(slides.slice(1, 4).map((slide) => slide.id)).toEqual(["rival", "standing", "record"]);
+    expect(slides.slice(0, -1).every((slide) => slide.duration === WORKOUT_RECAP_SLIDE_MS)).toBe(true);
+    expect(slides.at(-1)?.duration).toBe(0);
+  });
+
+  it("uses the closest qualified athlete when no tight rivalry exists", () => {
+    const board = [
+      leagueFixture({ client_id: "rival", display_name: "Alex", rank: 1, total_points: 150, workouts_completed: 4 }),
+      leagueFixture({ client_id: "me", display_name: "Ari", is_me: true, rank: 2, total_points: 50 }),
+    ];
+    const rival = recapRival(board, undefined, undefined);
+    expect(rival).toMatchObject({ gap: 100, isFallback: true });
+    const slides = finishSlides({ summary: computeWorkoutSummary(rows, [done("squat", 1)]), rival });
+    expect(slides.find((slide) => slide.id === "rival")?.label).toBe("Closest ranked athlete");
+  });
+
+  it("never includes a current daily total when replaying an older workout", () => {
+    const slides = finishSlides({ summary: computeWorkoutSummary(rows, [done("squat", 1)]),
+      leagueActivity: { month: "2026-12-01", current: false, previousKnown: false, opportunities: null,
+        sources: { workout_completed: { workout: 10, other_today: 25, since_previous: null, this_week: 35 } } } });
+    expect(slides.find((slide) => slide.id === "league")).toMatchObject({ value: "+10" });
+    expect(slides.find((slide) => slide.id === "league")?.detail).toBeUndefined();
   });
 
   it("treats a projected tie as matching the points, with the current leader still first", () => {

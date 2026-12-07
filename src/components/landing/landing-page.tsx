@@ -10,19 +10,18 @@
  *   2. Who's behind it (MeetJared): Jared's story, record and credentials, all
  *      from the About page's verified facts, in his words, with a way to the
  *      full record.
- *   3. The app, six screens in one swipe, then its price ($0) with its
- *      single CTA: the reveal is a compact band, not a screen of its own.
+ *   3. The app, six screens in one swipe, then sourced cost examples and its
+ *      price ($0) with its single CTA, in compact sections.
  *   4. What coaching adds (the dark section: five rows and the check-in).
  *   5. Proof straight after: client photos and words.
- *   6. Every plan in one selection, from coaching_packages, with the
- *      trainer-cost comparison as one honest line above the cards.
+ *   6. A compact price reveal (Plus, Complete and Nutrition), then every
+ *      plan in one selection from coaching_packages.
  *   7. Questions, then one closing ask.
  *
- * Gone from the page: the three staged "what does help cost" screens, the
- * staged coaching price reveal, the four stacked app chapters, the desktop
+ * The price story is restored in compact form, without the three full-screen
+ * cost stages or staged coaching cards. The four stacked app chapters, desktop
  * builder figure, the pull quote and the "Which one is you?" list (all said
- * again by the plans). Their libraries and components stay (price-reveal.tsx,
- * CostAnchorsSection) for anything that wants them back.
+ * again by the plans) remain out.
  *
  * Honesty rules are unchanged: examples are labelled examples, no crossed-out
  * or "worth" prices, prices read from coaching_packages (never typed here,
@@ -61,7 +60,8 @@ import { HOME_CTA_ZONES } from "@/lib/public-nav";
 import { CoachingPackagesGrid } from "@/components/sales/coaching-packages";
 import { CostAnchorLine } from "@/components/landing/cost-anchors";
 import { costAnchors } from "@/lib/coaching-packages/cost-anchors";
-import { FREE_SETTLE, motion, useSeen, useStage } from "@/components/landing/stage-motion";
+import { nutritionUpgrade, priceReveal } from "@/lib/coaching-packages/price-reveal";
+import { FREE_SETTLE, PRICE_SETTLE, motion, useSeen, useStage } from "@/components/landing/stage-motion";
 import {
   costAnswer,
   listedPackages,
@@ -411,6 +411,51 @@ function AppShot({ c }: { c: { eyebrow: string; title: string; body: string; src
  * counted the same (`free_reveal_view`). On the page from the first paint;
  * stage-motion.ts eases the number in only when it's still below the screen.
  */
+function CompactCoachingReveal({ packages }: { packages: readonly PublicPackage[] }) {
+  const premium = priceReveal(packages);
+  const upgrade = nutritionUpgrade(packages);
+  const flagship = premium?.flagship ?? upgrade?.flagship;
+  const nutrition = upgrade?.flagship.slug === flagship?.slug ? upgrade : null;
+  const [ref, phase] = useStage(0.25);
+  useSeen(ref, "price_reveal_view", "home", 0.35);
+  if (!flagship) return null;
+
+  return (
+    <div ref={ref} className="mx-auto mb-9 max-w-3xl overflow-hidden rounded-[28px] border border-border bg-card text-center" data-landing-compact-price-reveal>
+      {premium && (
+        <div className="px-5 py-5 md:py-6" data-compact-plus>
+          <p className="text-[13px] font-semibold text-muted-foreground">{premium.anchor.name}</p>
+          <p className="mt-1 font-semibold tracking-tight tabular-nums"><span className="text-[38px] md:text-[48px]">{premium.anchorPrice}</span><span className="ml-1 text-[16px] font-medium text-muted-foreground">{premium.per}</span></p>
+          <p className="mx-auto max-w-md text-[14px] text-muted-foreground">{premium.callsSentence}</p>
+          <p className="mt-3 text-[15px] font-medium">Don't need the private calls? Get the same coaching without them.</p>
+        </div>
+      )}
+      <div className="border-y border-border bg-muted/40 px-5 py-7 md:py-9" data-compact-complete>
+        <p className="text-[13px] font-semibold text-muted-foreground">{flagship.name} · Recommended</p>
+        <p className="mt-2 font-semibold leading-none tracking-[-0.05em] tabular-nums" style={motion(phase, { ...PRICE_SETTLE, delay: 100, duration: 650, blur: 0 })}>
+          <span className="text-primary text-[76px] md:text-[100px]">{priceLabel(flagship.priceCents)}</span><span className="ml-1 text-[19px] font-medium tracking-normal text-muted-foreground">/month</span>
+        </p>
+        {flagship.tagline && <p className="mx-auto mt-3 max-w-md text-balance text-[17px] font-medium">{flagship.tagline}</p>}
+        <div className="mt-5 flex justify-center" data-inline-cta>
+          <Link to={COACHING_APPLY_TO} search={{ package: flagship.slug, from: "reveal" } as never} onClick={() => trackSite("package_select", flagship.slug)} className="inline-flex min-h-[48px] w-full max-w-xs items-center justify-center rounded-2xl bg-primary px-5 py-3 text-[15px] font-semibold text-primary-foreground transition active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            {COACHING_CTA}
+          </Link>
+        </div>
+      </div>
+      {nutrition && (
+        <div className="px-5 py-5 md:py-6" data-compact-nutrition>
+          <p className="text-[15px] font-medium">Already have your training figured out?</p>
+          <p className="mt-2 text-[13px] font-semibold text-muted-foreground">{nutrition.nutrition.name}</p>
+          <p className="mt-1 font-semibold tracking-tight tabular-nums"><span className="text-[38px] md:text-[48px]">{nutrition.nutritionPrice}</span><span className="ml-1 text-[16px] font-medium text-muted-foreground">{nutrition.per}</span></p>
+          {nutrition.nutrition.tagline && <p className="mx-auto max-w-md text-[14px] text-muted-foreground">{nutrition.nutrition.tagline}</p>}
+          <p className="mx-auto mt-4 max-w-md text-balance text-[15px] leading-snug"><span className="font-semibold text-primary">{nutrition.difference} more per month</span> gets you {nutrition.flagship.name}, including a program written for you.</p>
+        </div>
+      )}
+      <p className="px-4 pb-4 pt-2 text-[12px] text-muted-foreground">CAD, plus applicable tax.</p>
+    </div>
+  );
+}
+
 function FreeBand() {
   const [ref, phase] = useStage(0.3);
   useSeen(ref, "free_reveal_view", "home", 0.5);
@@ -567,7 +612,7 @@ export function LandingPage({ packages, programs }: { packages?: PackagesIn; pro
       {/* The app: six screens in one swipe, then its price ($0) and the way in */}
       <section id="app" className="scroll-mt-20" data-landing-app>
         <div className="mx-auto max-w-6xl px-5 pb-8 pt-4 md:pt-8">
-          <Heading eyebrow="The JF Effect app" title="Everything your training needs, in one app." />
+          <Heading eyebrow="The JF Effect app" title="Your training, nutrition and progress. One app." />
           <div
             role="region"
             aria-label="The app, screen by screen"
@@ -581,6 +626,12 @@ export function LandingPage({ packages, programs }: { packages?: PackagesIn; pro
           </div>
         </div>
       </section>
+      <WithPackages packages={packages}>
+        {(list) => {
+          const anchors = costAnchors(list);
+          return anchors ? <CostAnchorLine anchors={anchors} /> : null;
+        }}
+      </WithPackages>
       <FreeBand />
 
       {/* What a coach adds, then what it's done for people, then the prices */}
@@ -743,10 +794,7 @@ export function LandingPage({ packages, programs }: { packages?: PackagesIn; pro
                 <Reveal>
                   <Block className="!pt-6 xl:max-w-6xl">
                     <Heading eyebrow={PRICING.eyebrow} title={PRICING.title} sub={PRICING.sub} />
-                    {(() => {
-                      const anchors = costAnchors(list);
-                      return anchors ? <CostAnchorLine anchors={anchors} /> : null;
-                    })()}
+                    <CompactCoachingReveal packages={list} />
                     <div data-inline-cta>
                       <CoachingPackagesGrid packages={list} from="home" calls={false} free chooser />
                     </div>
