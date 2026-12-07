@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Archive, MoreHorizontal, RotateCcw, Trash2, UserMinus } from "lucide-react";
@@ -24,7 +24,7 @@ import {
 import { changeTeamLifecycle } from "@/lib/team-lifecycle.functions";
 import { useClientImpersonation } from "@/lib/client-impersonation";
 import { endPovFn } from "@/lib/pov/pov-session.functions";
-import { getPovSession } from "@/lib/pov/pov-store";
+import { getPovSession, subscribePov } from "@/lib/pov/pov-store";
 
 export type TeamTarget = { kind: "member" | "staff" | "coach"; id: string };
 type Action = "archive" | "remove" | "restore" | "delete";
@@ -57,7 +57,8 @@ export function TeamLifecycleMenu({
   const mutate = useServerFn(changeTeamLifecycle);
   const qc = useQueryClient();
   const { client, stop } = useClientImpersonation();
-  const inAccountView = !!client || !!getPovSession();
+  const session = useSyncExternalStore(subscribePov, getPovSession, () => null);
+  const inAccountView = !!client || !!session;
   const [action, setAction] = useState<Action | null>(null);
   const [busy, setBusy] = useState(false);
   const labels = {
