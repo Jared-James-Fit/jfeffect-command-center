@@ -7,7 +7,7 @@ import { ensureNextOccurrence } from "@/lib/action-centre.functions";
 import { casualize } from "@/lib/coach-voice";
 import { isCoachConsentMessage } from "@/lib/ai-consent/consent";
 import { internalCheckinReply } from "@/lib/autopilot/internal-reply";
-import { fitReply, replyKindFor, replyLengthRule } from "@/lib/autopilot/reply";
+import { CHECKIN_TEXT_STYLE, prepareCheckinReply, replyKindFor, replyLengthRule } from "@/lib/autopilot/reply";
 import { voicePromptForClient } from "@/lib/coach-voice.functions";
 import { requestWindow } from "@/lib/checkin-coordination/your-week";
 import { localDateISO, localHour } from "@/lib/schedule-time";
@@ -838,20 +838,21 @@ async function generateAnalysis(
       "Be concise and practical. Do not diagnose medical conditions.",
       "A red flag means something the coach should notice or ask about, not a medical diagnosis.",
       "Pain/injury, unusually poor recovery, very low sleep/energy, major adherence problems, or a direct request for help should be surfaced clearly.",
-      "The suggested response names one real win, the main focus and 1-2 concrete goals for the new week, and addresses any red flag or request for help.",
+      "The suggested response acknowledges one meaningful win or concern, gives the most useful next step and addresses important safety concerns or requests for help. Keep other metrics in the coach-facing recap.",
       replyLengthRule(taskType === "weekly_checkin" ? "weekly" : "quick"),
-      autopilotText ? "AUTOPILOT ASSESSMENT is the coach's decision for this week, made from the same records: the reply agrees with it, never promises a change it doesn't make, and says a proposed change is with the coach." : "",
+      autopilotText ? "AUTOPILOT ASSESSMENT is the coach's decision for this week, made from the same records: the reply agrees with it, never promises a change it doesn't make, and describes pending review in the sending coach\u0027s first person (e.g. I\u0027ll review it before making any changes)." : "",
       globalCfg?.brand_voice ? `BRAND VOICE: ${globalCfg.brand_voice}` : "",
       globalCfg?.tone ? `TONE: ${globalCfg.tone}` : "",
       programText ? PROGRAM_CONTEXT_RULES : "",
       weightText
-        ? "WEIGHT MANAGEMENT is computed from their records: use its numbers for bodyweight, cardio, water and digestion, never your own. Don't promise a calorie, cardio or water change: say the coach is looking at it (every change needs the coach's OK). Never suggest dehydration, water loading, sodium tricks or a crash cut. Digestion it flags for a doctor goes in red_flags."
+        ? "WEIGHT MANAGEMENT is computed from their records: use its numbers for bodyweight, cardio, water and digestion, never your own. Don't promise a calorie, cardio or water change: say I'll take a look before making any changes (every change needs approval). Never suggest dehydration, water loading, sodium tricks or a crash cut. Digestion it flags for a doctor goes in red_flags."
         : "",
       painText ? PAIN_RULES : "",
       painText
         ? "Pain in the suggested response: only when PAIN HISTORY shows something worth saying (recurring, worse, limiting, severe or a warning sign), in a sentence or two, specific to the place and what it came up on, the way the coach talks; nothing for a one-off mild soreness. Anything flagged for the coach also goes in coach_notes."
         : "",
       voice,
+      CHECKIN_TEXT_STYLE,
       "Return ONLY JSON matching:",
       '{"summary":string,"wins":string[],"focus":string[],"goals":string[],"red_flags":string[],"coach_notes":string[],"suggested_response":string,"urgency":"low"|"normal"|"high"|"urgent"}',
     ].filter(Boolean).join("\n\n");
@@ -876,19 +877,31 @@ async function generateAnalysis(
     ].join("\n");
 
     // the coach_write route (routing.ts): GPT-5 mini, then GPT-5.5, on the OpenAI key
-    const result = await askRoute("coach_write", { system, prompt, timeoutMs: 45_000, tag: "checkin_recap" }, { sb, scope: { clientId }, openaiOnly: true });
-    const read = readRecapAnswer(result.text ?? "");
-    const usage = { input: result.usage?.input ?? null, output: result.usage?.output ?? null };
-    if ("failure" in read) return { analysis: fallback, failure: { kind: "answer", words: aiFailureWords("answer") }, model: result.model, usage };
-    // the reply's length and openers, by the same rules as Re-create (autopilot/reply.ts)
-    const kind = replyKindFor({
-      taskType,
-      redFlags: read.analysis.red_flags.length,
-      protectedDecision: /PROTECTED|INTERVENE/.test(autopilotText),
-      helpAsked: !!String((answers as any).help ?? "").trim(),
-    });
-    const analysis = { ...read.analysis, suggested_response: fitReply(read.analysis.suggested_response, kind) };
-    return { analysis, failure: null, model: result.model, usage };
+    let lastModel: string | null = null;
+    let inputTokens = 0, outputTokens = 0;
+    let hasInput = false, hasOutput = false;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await askRoute("coach_write", {
+        system,
+        prompt: attempt ? prompt + "\n\nThe previous output was not a usable short first-person text. Return the grounded recap with a concise client-facing reply, no report labels or lists. Preserve important safety concerns and blank lines." : prompt,
+        timeoutMs: 45_000, tag: "checkin_recap",
+      }, { sb, scope: { clientId }, openaiOnly: true });
+      lastModel = result.model;
+      if (result.usage?.input != null) { inputTokens += result.usage.input; hasInput = true; }
+      if (result.usage?.output != null) { outputTokens += result.usage.output; hasOutput = true; }
+      const read = readRecapAnswer(result.text ?? "");
+      if ("failure" in read) continue;
+      const kind = replyKindFor({
+        taskType,
+        redFlags: read.analysis.red_flags.length,
+        protectedDecision: /PROTECTED|INTERVENE/.test(autopilotText),
+        helpAsked: !!String((answers as any).help ?? "").trim(),
+      });
+      const suggested_response = prepareCheckinReply(read.analysis.suggested_response, kind);
+      if (!suggested_response) continue;
+      return { analysis: { ...read.analysis, suggested_response }, failure: null, model: result.model, usage: { input: hasInput ? inputTokens : null, output: hasOutput ? outputTokens : null } };
+    }
+    return { analysis: fallback, failure: { kind: "answer", words: aiFailureWords("answer") }, model: lastModel, usage: { input: hasInput ? inputTokens : null, output: hasOutput ? outputTokens : null } };
   } catch (e) {
     const { aiFallbackReason } = await import("@/lib/ai-consent/execution.server");
     if (aiFallbackReason(e)) throw e;

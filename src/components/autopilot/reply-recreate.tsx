@@ -27,7 +27,7 @@ import { cn } from "@/lib/utils";
 
 type Style = Exclude<ReplyStyle, "initial">;
 
-export function ReplyRecreate({ checkinId, current, inAppStarter = false }: { checkinId: string; current: string; inAppStarter?: boolean }) {
+export function ReplyRecreate({ checkinId, current, inAppStarter = false, onSaved }: { checkinId: string; current: string; inAppStarter?: boolean; onSaved?: (body: string) => void }) {
   const qc = useQueryClient();
   const recreate = useServerFn(recreateReplyFn);
   const listVersions = useServerFn(replyVersionsFn);
@@ -51,7 +51,12 @@ export function ReplyRecreate({ checkinId, current, inAppStarter = false }: { ch
     if (busy) return;
     setBusy(style);
     try {
-      await recreate({ data: { checkinId, style, custom: note ?? null } });
+      const result = await recreate({ data: { checkinId, style, custom: note ?? null } });
+      if (!result?.body || result.body.trim() === current.trim()) {
+        throw new Error("No new wording came back. Your current draft is kept.");
+      }
+      // Only update the currently authorized staff card, never other cached account views.
+      onSaved?.(result.body);
       setCustom(null);
       await refresh();
     } catch (e: any) {

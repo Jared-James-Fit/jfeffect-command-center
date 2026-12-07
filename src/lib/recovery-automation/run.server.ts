@@ -713,7 +713,10 @@ async function processCheckinReply(admin: any, item: Item, mode: string): Promis
   const voice = await userHasFeature(admin, item.coach_user_id, "owner.voice");
   // a stand-in recap (the recap model didn't answer) has a template reply: write a real one from their answers
   const standIn = isFallbackRecap(analysis);
-  const suggested = standIn ? "" : String(analysis?.suggested_response ?? "").trim();
+  const { coachPerspectiveLeak, firstPersonCoachReply } = await import("@/lib/coach-voice");
+  const candidate = standIn ? "" : firstPersonCoachReply(String(analysis?.suggested_response ?? "").trim());
+  const { prepareCheckinReply, replyKindFor } = await import("@/lib/autopilot/reply");
+  const suggested = coachPerspectiveLeak(candidate) ? "" : prepareCheckinReply(candidate, replyKindFor({ taskType: "weekly_checkin", redFlags: Array.isArray(analysis?.red_flags) ? analysis.red_flags.length : 0, protectedDecision: false, helpAsked: !!String(ci.answers?.help ?? "").trim() }));
   const { autoMessageProblems } = await import("@/lib/recovery-automation/rules");
   const facts = [
     analysis?.summary && !standIn ? `Recap: ${String(analysis.summary)}` : "",

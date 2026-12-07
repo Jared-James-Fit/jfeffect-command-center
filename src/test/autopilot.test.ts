@@ -3,7 +3,7 @@ import { assessClient, assessmentForReply, stepMinutesDelta, type AssessInput } 
 import { DEFAULT_SETTINGS, resolveSettings, routeAssessment, withinRange, type Settings, type SettingsRow } from "@/lib/autopilot/autonomy";
 import { applyCardioStep } from "@/lib/autopilot/cardio-step";
 import { publishWindow, systemCard, systemCardBody, workoutInProgress, wordCount } from "@/lib/autopilot/publish";
-import { fitReply, replyKindFor, replyProblems, REPLY_WORDS } from "@/lib/autopilot/reply";
+import { fitReply, prepareCheckinReply, formatCheckinText, replyKindFor, replyProblems, REPLY_WORDS } from "@/lib/autopilot/reply";
 import { judgeOutcome } from "@/lib/autopilot/outcome";
 import { costTable, estimateCost, addUsage } from "@/lib/autopilot/cost";
 import type { Recommendation } from "@/lib/weight-management/decision";
@@ -148,9 +148,9 @@ describe("assessClient", () => {
     expect(a.category).toBe("accelerate");
   });
 
-  it("the reply text says a change is with the coach, never already made", () => {
+  it("the reply text says I will review a change, never already made", () => {
     const t = assessmentForReply(assessClient(input({ wm: food(-150) })));
-    expect(t).toMatch(/coach is looking at it/);
+    expect(t).toMatch(/I'll review it before making any changes/);
   });
 
   it("stepMinutesDelta reads each kind of step", () => {
@@ -297,8 +297,8 @@ describe("reply rules", () => {
     expect(replyKindFor({ taskType: "weekly_checkin", redFlags: 0, protectedDecision: false, helpAsked: false })).toBe("weekly");
     expect(replyKindFor({ taskType: "weekly_checkin", redFlags: 1, protectedDecision: false, helpAsked: false })).toBe("complex");
     expect(replyKindFor({ taskType: "nutrition_update", redFlags: 0, protectedDecision: false, helpAsked: false })).toBe("quick");
-    expect(REPLY_WORDS.weekly).toEqual({ min: 40, max: 80 });
-    expect(REPLY_WORDS.complex.max).toBe(120);
+    expect(REPLY_WORDS.weekly).toEqual({ min: 25, max: 55 });
+    expect(REPLY_WORDS.complex.max).toBe(90);
   });
   it("drops a generic opener and anything claiming the coach typed it", () => {
     const t = fitReply("Thanks for checking in! Squats moved well at 140 for 3. I personally wrote this. Keep the walks going this week.", "weekly");
@@ -306,10 +306,30 @@ describe("reply rules", () => {
     expect(t).not.toMatch(/personally wrote/);
     expect(replyProblems("Based on the data, you did fine and that is it for now okay then.", "weekly")).toContain("generic_opener");
   });
+  it("repairs the screenshot's pending review in first person without changing the facts", () => {
+    const t = "bench was on plan at RPE 6. coach will review nutrition and weigh-in data.";
+    expect(replyProblems(t, "weekly")).toContain("third_person_coach");
+    expect(fitReply(t, "weekly")).toBe("bench was on plan at RPE 6. I'll review nutrition and weigh-in data.");
+    expect(fitReply("Your coach has approved a new plan.", "weekly")).toBe("");
+    expect(fitReply("Tell me what your previous coach recommended.", "weekly")).toBe("Tell me what your previous coach recommended.");
+  });
+  it("preserves blank lines and decimal numbers in a natural text", () => {
+    const message = "both sessions done!!\n\nweight averaged 125.4 lb this week\n\nlets keep the same plan & tell me how your hip feels";
+    expect(prepareCheckinReply(message, "weekly")).toBe(message);
+    expect(fitReply(message, "weekly")).toBe(message);
+    expect(formatCheckinText("training went well and the top sets were moving nicely across both days. this week lets keep the same loads and let me know how the hip feels after each session.")).toContain("\n\n");
+  });
+  it("rejects internal reports and overlength instead of cutting safety content", () => {
+    expect(prepareCheckinReply("INTERVENE: 3 times. Your coach will review.", "complex")).toBe("");
+    expect(prepareCheckinReply("squat 100 @RPE7, bench 80 @RPE7, deadlift 150 @RPE7", "weekly")).toBe("");
+    expect(prepareCheckinReply("lets:\n1) hit the sessions", "weekly")).toBe("");
+    const tooLong = "training went well. ".repeat(40) + "stop if pain worsens";
+    expect(prepareCheckinReply(tooLong, "complex")).toBe("");
+  });
   it("cuts a long reply back at a sentence end", () => {
     const long = Array.from({ length: 20 }, (_, i) => `Sentence number ${i} has six words.`).join(" ");
     const t = fitReply(long, "weekly");
-    expect(wordCount(t)).toBeLessThanOrEqual(80);
+    expect(wordCount(t)).toBeLessThanOrEqual(55);
     expect(t.endsWith(".")).toBe(true);
   });
 });

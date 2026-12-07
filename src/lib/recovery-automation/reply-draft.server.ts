@@ -13,6 +13,8 @@
  * never says how anything looked (`eyesProblems`): that part is his.
  */
 import { internalCheckinReply } from "@/lib/autopilot/internal-reply";
+import { COACH_CLIENT_PERSPECTIVE, coachPerspectiveLeak, firstPersonCoachReply } from "@/lib/coach-voice";
+import { CHECKIN_TEXT_STYLE, formatCheckinText, prepareCheckinReply } from "@/lib/autopilot/reply";
 import type { AiTask } from "@/lib/ai/routing";
 
 export type ReplyKind = "workout" | "checkin" | "missed" | "video" | "progress";
@@ -98,6 +100,8 @@ export async function writeCoachReply(sb: any, input: ReplyInput): Promise<Reply
     "Never diagnose, never mention medication, never invent a number, a lift, a date or anything not in FACTS.",
     input.startFrom ? "START FROM is the reply already written for this check-in: keep its substance and wording where you can, change only what the rules above require." : "",
     voice,
+    COACH_CLIENT_PERSPECTIVE,
+    input.kind === "checkin" ? CHECKIN_TEXT_STYLE : "",
     'Return ONLY JSON: {"message": string}',
   ]
     .filter(Boolean)
@@ -106,19 +110,19 @@ export async function writeCoachReply(sb: any, input: ReplyInput): Promise<Reply
 
   const route = input.route ?? "recovery_write";
   const eyes = input.kind === "video" || input.kind === "progress";
-  const check = (m: string) => [...(input.automatic ? autoMessageProblems(m) : draftProblems(m)), ...(eyes ? eyesProblems(m) : [])];
+  const check = (m: string) => [...(input.automatic ? autoMessageProblems(m) : draftProblems(m)), ...(eyes ? eyesProblems(m) : []), ...(coachPerspectiveLeak(m) ? ["third-person coach"] : []), ...(input.kind === "checkin" && !prepareCheckinReply(m, "complex") ? ["check-in text format"] : [])];
   const tag = `${route}:${input.kind}`;
   const { withInternalAiFallback } = await import("@/lib/ai-consent/execution.server");
   return withInternalAiFallback(async () => {
     let reply = await askRoute(route, { system, prompt, timeoutMs: 45_000, tag }, { sb, scope: { clientId: client.id } });
-    let message = casualize(String(parse(reply.text ?? "")?.message ?? "").trim());
+    let message = firstPersonCoachReply(casualize(String(parse(reply.text ?? "")?.message ?? "").trim()));
     const problems = message ? check(message) : ["empty"];
     if (problems.length) {
       reply = await askRoute(route, { system, prompt: `${prompt}\n\nYour last draft used words it must never use (${problems.join(", ")}). Write it again without them.`, timeoutMs: 45_000, tag }, { sb, scope: { clientId: client.id } });
-      message = casualize(String(parse(reply.text ?? "")?.message ?? "").trim()) || message;
+      message = firstPersonCoachReply(casualize(String(parse(reply.text ?? "")?.message ?? "").trim())) || message;
     }
-    if (!message) throw new Error("Couldn't write a draft. Try again.");
-    return { message: message.slice(0, 2000), model: reply.model, warnings: check(message), firstName: first };
+    if (!message || coachPerspectiveLeak(message) || (input.kind === "checkin" && !prepareCheckinReply(message, "complex"))) throw new Error("Couldn't write a first-person draft. Try again.");
+    return { message: (input.kind === "checkin" ? formatCheckinText(message) : message).slice(0, 2000), model: reply.model, warnings: check(message), firstName: first };
   }, async () => {
     const fact = (prefix: string) => input.facts.find((f) => f.startsWith(prefix))?.slice(prefix.length).trim() || "";
     const workout = fact("Workout: ");
