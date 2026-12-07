@@ -165,16 +165,20 @@ export const Route = createFileRoute("/_authenticated")({
 
 function AuthenticatedLayout() {
   const {coachPov}=useAuth();
-  if(coachPov)return <CoachingAgreementProvider>
-    <NavigationProgress />
-    <SignedInAppContext.Provider value><Outlet /></SignedInAppContext.Provider>
-    <ClientProfileOverlayMount />
-    <MemberProfileOverlayMount />
-  </CoachingAgreementProvider>;
   return (
     // Two-step sign-in first (the admin and finance logins, and anyone with an authenticator):
     // nothing behind it renders until the session has had its code.
     <StaffMfaGate>
+      {coachPov ? (
+        // The outer AuthProvider verifies the administrator's delegated grant.
+        // The target has no auth session; never run its account lifecycle or writes.
+        <CoachingAgreementProvider>
+          <NavigationProgress />
+          <SignedInAppContext.Provider value><Outlet /></SignedInAppContext.Provider>
+          <ClientProfileOverlayMount />
+          <MemberProfileOverlayMount />
+        </CoachingAgreementProvider>
+      ) : (
       <AccountLifecycleGate>
         <CoachingAgreementProvider>
           <MembershipReminderGate>
@@ -189,6 +193,7 @@ function AuthenticatedLayout() {
           <SetVideoResume />
         </CoachingAgreementProvider>
       </AccountLifecycleGate>
+      )}
     </StaffMfaGate>
   );
 }

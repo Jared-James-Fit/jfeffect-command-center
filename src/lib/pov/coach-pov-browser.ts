@@ -15,7 +15,8 @@ export function getCoachPovBoot(): CoachPovBoot | null {
   try {
     const raw = sessionStorage.getItem(KEY);
     if (raw === null) return captured = null;
-    const p = JSON.parse(raw);
+    let p: any;
+    try { p = JSON.parse(raw); } catch { return captured = {invalid:true}; }
     if (p && ["id","coachId","coachUserId","actorId"].every(k=>typeof p[k]==="string" && COACH_POV_UUID.test(p[k]))
         && p.mode==="view" && typeof p.name==="string" && Number.isFinite(Date.parse(p.expiresAt))) {
       return captured = p as StoredCoachPov;
