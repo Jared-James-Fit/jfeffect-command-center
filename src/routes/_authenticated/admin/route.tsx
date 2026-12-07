@@ -36,7 +36,8 @@ export const Route = createFileRoute("/_authenticated/admin")({
 });
 
 function AdminLayout() {
-  const { role, viewOnly, preview, loading } = useAuth();
+  const { role, viewOnly, preview, coachPov, loading } = useAuth();
+  const financeView = viewOnly && !coachPov;
   const sharedWindow = useRouterState({ select: (st) => SHARED_WINDOW_PATH.test(st.location.pathname) });
   // Cleo is the admin's, and the finance login's or coaches' only while switched on (Settings → AI & Cleo).
   const cleoOn = useCleoAccess();
@@ -58,18 +59,19 @@ function AdminLayout() {
   // Owner-only pages (Taxes & Books) stay out of other admins' menus. The
   // finance login keeps them, with its money pages first and the whole admin
   // menu after.
-  const nav = viewOnly
+  const nav = financeView
     ? [...buildFinanceNav(), ...fullNav]
     : isOwner === false ? withoutOwnerOnly(fullNav) : fullNav;
-  const title = preview ? `${preview.name.split(" ")[0]} · Finance` : viewOnly ? "Finance" : isCoach ? "Coach" : "Admin";
+  const title = coachPov ? "Coach" : preview ? `${preview.name.split(" ")[0]} · Finance` : financeView ? "Finance" : isCoach ? "Coach" : "Admin";
   const barScope = isCoach ? "coach" : "admin";
-  const customLayout = useBarLayout(barScope);
+  const savedLayout = useBarLayout(barScope);
+  const customLayout = coachPov ? null : savedLayout;
 
   // Every staff phone bar is five plain tabs with Crew first, where the app
   // opens; More opens from the header (AppShell `moreInHeader`), the same as
   // the client app.
   // The finance login's bar starts on its home (snap, record, collect, Cleo).
-  const defaultBottom = viewOnly ? FINANCE_BAR : STAFF_BAR;
+  const defaultBottom = financeView ? FINANCE_BAR : STAFF_BAR;
 
   const bottomItems = useMemo(() => {
     if (customLayout && customLayout.slots.length > 0) {
@@ -100,14 +102,14 @@ function AdminLayout() {
     // A team agreement marked "Required to continue" (src/lib/requirements): signed before the
     // admin app opens. It fails open (loading, an error, View as, a team preview, the owner).
     <TeamRequirementGate>
-      <AppShell items={nav} bottomItems={bottomItems} title={title} moreInHeader ownTopBarOn={viewOnly ? undefined : CREW_OWN_BAR} cleo={cleoOn}>
+      <AppShell items={nav} bottomItems={bottomItems} title={title} moreInHeader ownTopBarOn={financeView ? undefined : CREW_OWN_BAR} cleo={!coachPov && cleoOn}>
         <AdminTopBar />
         <TeamPreviewBanner />
-        {viewOnly && !preview && <ViewOnlyStrip />}
+        {financeView && !preview && <ViewOnlyStrip />}
         <Outlet />
         {!viewOnly && !sharedWindow && <TaskPopupGate />}
         {!sharedWindow && <ReturnToDashboardPill />}
-        {!sharedWindow && <>{cleoOn && <SummerAssistant />}</>}
+        {!sharedWindow && !coachPov && <>{cleoOn && <SummerAssistant />}</>}
       </AppShell>
     </TeamRequirementGate>
   );

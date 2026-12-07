@@ -17,6 +17,7 @@ import { SERVICE_FILTERS } from "@/lib/client-service-organization";
 import { HANDLING_STATUSES } from "@/lib/competition/handling";
 import type { HandlingDirectoryItem } from "@/lib/client-service-organization.server";
 import { readWholeDirectory } from "@/lib/clients-directory-starred";
+import { COACH_POV_HEADER } from "@/lib/pov/coach-pov-transport";
 
 export type { DirectoryCounts };
 
@@ -142,7 +143,19 @@ const InputSchema = z.object({
 export const listClientsDirectoryFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => InputSchema.parse(input))
-  .handler(async ({ data, context }): Promise<DirectoryResult> => {
+  .handler(async ({ data, context:actorContext }): Promise<DirectoryResult> => {
+    const { getRequest }=await import("@tanstack/react-start/server");
+    const req=getRequest();
+    const grantId=req?.headers.get(COACH_POV_HEADER);
+    let context=actorContext;
+    if(grantId){
+      const checked=await (actorContext.supabase as any).rpc("coach_pov_check",{_session:grantId});
+      const grant=checked.data;
+      const authorization=req?.headers.get("authorization");
+      if(checked.error || !authorization || grant?.id!==grantId || typeof grant?.coachUserId!=="string")throw Error("Coach POV unavailable");
+      const {coachReadClient}=await import("@/lib/pov/coach-pov-transport.server");
+      context={...actorContext,supabase:coachReadClient(authorization,grantId),userId:grant.coachUserId};
+    }
     const { db, viewOnly } = await readClientFor(context);
     const { handlingOverrideClientIds, loadServiceOrganizations } = await import("@/lib/client-service-organization.server");
     const { readAdditionalMemberRows } = await import("@/lib/clients-directory-members.server");

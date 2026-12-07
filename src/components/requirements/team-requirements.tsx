@@ -293,11 +293,11 @@ function TeamDocumentBody({
  * blocking, a View as session, a team preview, the owner) is the app itself.
  */
 export function TeamRequirementGate({ children }: { children: ReactNode }) {
-  const { user, preview } = useAuth();
+  const { user, preview, coachPov } = useAuth();
   const { client } = useClientImpersonation();
   const pov = useSyncExternalStore(subscribePov, getPovSession, () => null);
   const owner = useIsBusinessOwner();
-  const skip = !user?.id || !!preview || !!client || !!pov || owner === true;
+  const skip = !user?.id || !!preview || !!coachPov || !!client || !!pov || owner === true;
   const q = useMyRequirements(!skip);
   if (skip || !q.data) return <>{children}</>;
   const blocking = q.data.filter(locks);

@@ -16,6 +16,7 @@ import { PHONE_BOOT_SCRIPT } from "@/lib/portrait-only";
 import { LAUNCH_BOOT_SCRIPT } from "@/lib/landing-launch";
 import { NATIVE_SHELL_BOOT_SCRIPT, setShellStaff, shellRedirect } from "@/lib/native-purchases";
 import { AuthProvider, useAuth } from "@/lib/auth";
+import { getCoachPovBoot } from "@/lib/pov/coach-pov-browser";
 import { saveLastRoute } from "@/lib/route-persistence";
 import { ClientImpersonationProvider } from "@/lib/client-impersonation";
 import { ProgressDrawer } from "@/components/progress-drawer";
@@ -334,7 +335,7 @@ function RouteTracker() {
   const location = useLocation();
   useThemeSync(location.pathname);
   useEffect(() => {
-    if (loading || !user?.id) return;
+    if (loading || !user?.id || getCoachPovBoot()) return;
     saveLastRoute(user.id, location.pathname, location.searchStr ?? "");
   }, [user?.id, loading, location.pathname, location.searchStr]);
   return null;
@@ -425,7 +426,7 @@ function RootComponent() {
             <Outlet />
             <RouteTracker />
             <ShellPurchaseGuard />
-            <AppPulse />
+            {!getCoachPovBoot() && <AppPulse />}
             <Toaster theme={toastTheme} />
             <ProgressDrawer />
             <GlobalHighlight />

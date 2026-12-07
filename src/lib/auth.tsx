@@ -1,7 +1,9 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Session, User } from "@supabase/supabase-js";
-import { supabase } from "@/integrations/supabase/client";
-import { useRouter } from "@tanstack/react-router";
+import { actorSupabase as supabase } from "@/integrations/supabase/client";
+import { getCoachPovBoot, isCoachPovGrant, coachPovUser, exitCoachPov } from "@/lib/pov/coach-pov-browser";
+import type { CoachPovGrant } from "@/lib/pov/coach-pov-session.functions";
+import { useRouter, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { markClientSignedIn } from "@/lib/activity";
 import { logPerf } from "@/lib/perf-timing";
@@ -106,6 +108,7 @@ interface AuthState {
   viewOnly: boolean;
   /** The owner viewing as a team member (src/lib/team-preview.ts); changes are off. */
   preview: TeamPreview | null;
+  coachPov?: CoachPovGrant | null;
   loading: boolean;
   signOut: () => Promise<void>;
 }
@@ -295,7 +298,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       if (sess && (event === "SIGNED_IN" || event === "TOKEN_REFRESHED" || event === "INITIAL_SESSION")) {
-        void markClientSignedIn(sess.user?.id);
+        if (!getCoachPovBoot()) void markClientSignedIn(sess.user?.id);
       }
       // Only invalidate caches on a real identity change.
       if (identityChanged && (event === "SIGNED_IN" || event === "SIGNED_OUT" || event === "USER_UPDATED")) {
@@ -328,7 +331,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // revalidate in the background without blocking the dashboard.
         setLoading(false);
       }
-      void markClientSignedIn(restoredUid);
+      if (!getCoachPovBoot()) void markClientSignedIn(restoredUid);
     }).catch(() => {
       // A transient getSession exception on PWA resume should try the persisted
       // refresh session once before exposing the Login screen.
@@ -552,9 +555,54 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthCtx.Provider value={{ user, session, role: viewOnly ? "admin" : role, accountRole: role, viewOnly, preview, loading, signOut }}>
-      {children}
+      <CoachPovBoundary>{children}</CoachPovBoundary>
     </AuthCtx.Provider>
   );
 }
 
 export const useAuth = () => useContext(AuthCtx);
+/** Do not render any app pages or restore their caches until the server has
+ * independently confirmed the selected grant and the real admin login. */
+function CoachPovBoundary({children}:{children:ReactNode}) {
+  const actor=useContext(AuthCtx);
+  const boot=getCoachPovBoot();
+  const pathname=useRouterState({select:s=>s.location.pathname});
+  const [verified,setVerified]=useState<CoachPovGrant|null>(null);
+  const [refused,setRefused]=useState(false);
+  const id=isCoachPovGrant(boot)?boot.id:null;
+  const actorId=isCoachPovGrant(boot)?boot.actorId:null;
+  const target=isCoachPovGrant(boot)?boot.coachUserId:null;
+  const coachId=isCoachPovGrant(boot)?boot.coachId:null;
+  const expiresAt=isCoachPovGrant(boot)?boot.expiresAt:null;
+  useEffect(()=>{
+    if (!id || actor.loading || actor.user?.id!==actorId || actor.accountRole!=="admin") return;
+    let cancelled=false;
+    const check=async()=>{
+      try {
+        const {checkCoachPovFn}=await import("@/lib/pov/coach-pov-session.functions");
+        const grant=await checkCoachPovFn({data:{sessionId:id}});
+        if(grant.id!==id || grant.coachId!==coachId || grant.coachUserId!==target || grant.mode!=="view" || Date.parse(grant.expiresAt)<=Date.now())throw Error("Invalid coach view");
+        if(!cancelled)setVerified(grant);
+      }catch{
+        if(!cancelled){setVerified(null);setRefused(true);}
+      }
+    };
+    void check();
+    const interval=window.setInterval(check,15000);
+    const expires=window.setTimeout(()=>{setVerified(null);setRefused(true);},Math.max(0,Date.parse(expiresAt??"")-Date.now()));
+    return ()=>{cancelled=true;clearInterval(interval);clearTimeout(expires);};
+  },[id,actor.loading,actor.user?.id,actor.accountRole,actorId,target,coachId,expiresAt]);
+  if(!boot)return <>{children}</>;
+  const denied=refused || !id || (!actor.loading && (actor.user?.id!==actorId || actor.accountRole!=="admin")) || (expiresAt!==null && Date.parse(expiresAt)<=Date.now());
+  if(denied || !verified || actor.loading || !pathname.startsWith("/admin"))return (
+    <main className="min-h-[100dvh] grid place-items-center bg-background text-foreground p-6">
+      <section className="max-w-sm space-y-4 text-center">
+        <h1 className="text-lg font-semibold">{denied?"Coach view ended":!verified||actor.loading?"Opening coach view…":"Coach workspace"}</h1>
+        <p className="text-sm text-muted-foreground">{denied?"Reopen the coach from your team to continue.":!verified||actor.loading?"Verifying the selected account and permissions.":"This page is outside the coaching workspace."}</p>
+        {verified&&!denied&&!pathname.startsWith("/admin")&&<button className="block w-full rounded-xl border px-4 py-3 text-sm font-semibold" onClick={()=>window.location.replace("/admin/community")}>Open coach workspace</button>}
+        <button className="rounded-xl bg-primary text-primary-foreground px-5 py-3 text-sm font-semibold" onClick={()=>void exitCoachPov()}>Return to admin</button>
+      </section>
+    </main>
+  );
+  return <AuthCtx.Provider value={{user:coachPovUser(verified),session:null,role:"coach",accountRole:"coach",viewOnly:true,preview:null,coachPov:verified,loading:false,signOut:exitCoachPov}}>{children}</AuthCtx.Provider>;
+}

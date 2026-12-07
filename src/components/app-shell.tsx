@@ -333,11 +333,11 @@ export function AppShell({
   useExerciseLibraryRealtime();
   useExerciseAliasIndex();
   useSalesRealtime();
-  const { signOut, user, role } = useAuth();
+  const { signOut, user, role, coachPov } = useAuth();
   useUnsavedWarning(useHasPendingChatMessages(user?.id));
   const { isImpersonating, client: povClient } = useClientImpersonation();
   const targetUserId = usePortalUserId();
-  const viewerNameFallback = isImpersonating ? povClient?.full_name ?? "" : user?.email ?? "";
+  const viewerNameFallback = coachPov?.name ?? (isImpersonating ? povClient?.full_name ?? "" : user?.email ?? "");
   const isStaffRole = !isImpersonating && !!role && role !== "client" && role !== "member" && role !== "finance";
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (r) => r.location.pathname });
@@ -520,6 +520,7 @@ export function AppShell({
   }, [items, pathname]);
 
   const handleSignOut = async () => {
+    if (coachPov) { await signOut(); return; }
     if (isImpersonating) { toast.message("Exit POV to sign out."); return; }
     await signOut();
     navigate({ to: "/auth", replace: true });
@@ -1068,7 +1069,7 @@ export function AppShell({
             top="calc(var(--app-chrome-top) + var(--app-safe-top) + 3rem + 5px)"
           />
           {/* a page with its own bar puts the switch under it */}
-          {!pageBar && !isImpersonating && <DualAccountSwitcher />}
+          {!pageBar && !isImpersonating && !coachPov && <DualAccountSwitcher />}
           {/* story rings on photos outside Crew (Messages, chat lists): the crew's stories already on the phone */}
           <ShellPageContext.Provider value><GlobalStoryHost>{children}</GlobalStoryHost></ShellPageContext.Provider>
         </main>
@@ -1084,7 +1085,7 @@ export function AppShell({
           navBadges={navBadges}
           onNavigate={(to) => {
             tabTap(to);
-            if (!isImpersonating) markNavSeen(user?.id, to);
+            if (!isImpersonating && !coachPov) markNavSeen(user?.id, to);
           }}
           onRetap={retapTab}
           onSwitch={onBottomTabSwitch}
@@ -1143,7 +1144,7 @@ export function AppShell({
         onOpenChange={setPaletteOpen}
         role={isImpersonating ? null : (role as AdminRole | null) ?? null}
       />
-      <ClientPovQuickPicker />
+      {!coachPov && <ClientPovQuickPicker />}
       <AccessRevocationWatch />
     </div>
     </TooltipProvider>

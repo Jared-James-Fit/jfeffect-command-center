@@ -1,0 +1,68 @@
+import type { User } from "@supabase/supabase-js";
+import type { CoachPovGrant } from "./coach-pov-session.functions";
+import { COACH_POV_HEADER, COACH_POV_UUID } from "./coach-pov-transport";
+
+const KEY = "jfeffect.coachPov";
+export type StoredCoachPov = CoachPovGrant & { actorId: string };
+export type CoachPovBoot = StoredCoachPov | { invalid: true };
+let captured: CoachPovBoot | null | undefined;
+
+/** Fixed for this document lifetime: exit/enter reload the app so late queries
+ * can never switch to the administrator's connection or query cache. */
+export function getCoachPovBoot(): CoachPovBoot | null {
+  if (typeof window === "undefined") return null;
+  if (captured !== undefined) return captured;
+  try {
+    const raw = sessionStorage.getItem(KEY);
+    if (raw === null) return captured = null;
+    const p = JSON.parse(raw);
+    if (p && ["id","coachId","coachUserId","actorId"].every(k=>typeof p[k]==="string" && COACH_POV_UUID.test(p[k]))
+        && p.mode==="view" && typeof p.name==="string" && Number.isFinite(Date.parse(p.expiresAt))) {
+      return captured = p as StoredCoachPov;
+    }
+    return captured = {invalid:true};
+  } catch {
+    return captured = null;
+  }
+}
+
+export function isCoachPovGrant(boot: CoachPovBoot | null): boot is StoredCoachPov {
+  return !!boot && !("invalid" in boot);
+}
+
+export function coachPovHeaders(): Record<string,string> {
+  const boot=getCoachPovBoot();
+  return boot ? {[COACH_POV_HEADER]:isCoachPovGrant(boot)?boot.id:"invalid"} : {};
+}
+
+/** Display identity only. This object is not an Auth user/session/token. */
+export function coachPovUser(p: Pick<CoachPovGrant,"coachUserId"|"name">): User {
+  return {id:p.coachUserId,aud:"authenticated",app_metadata:{},user_metadata:{full_name:p.name},created_at:""};
+}
+
+export function enterCoachPov(grant: CoachPovGrant, actorId:string) {
+  if (!COACH_POV_UUID.test(actorId) || getCoachPovBoot()) throw new Error("Exit the current account view first.");
+  // Don't nest another POV. It must be explicitly closed first.
+  if (sessionStorage.getItem("jfeffect.teamPreview") || sessionStorage.getItem("jfeffect.clientPov") ||
+      localStorage.getItem("jfeffect.clientPov")) throw new Error("Exit the current account view first.");
+  sessionStorage.setItem(KEY,JSON.stringify({...grant,actorId}));
+  window.location.replace("/admin/community");
+}
+
+export async function exitCoachPov() {
+  const boot=getCoachPovBoot();
+  // Close on the server when possible. The grant also expires and is tied to
+  // the administrator's verified login. Even if offline, the local view ends.
+  try {
+    if(isCoachPovGrant(boot)) {
+      const {endCoachPovFn}=await import("./coach-pov-session.functions");
+      await Promise.race([
+        endCoachPovFn({data:{sessionId:boot.id}}),
+        new Promise(resolve=>setTimeout(resolve,1800)),
+      ]);
+    }
+  } catch { /* expiry is the fallback */ }
+  try { sessionStorage.removeItem(KEY); } finally {
+    window.location.replace("/admin/clients?kind=team");
+  }
+}
