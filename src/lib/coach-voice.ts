@@ -191,15 +191,15 @@ export const COACH_CLIENT_PERSPECTIVE =
 
 /** Flag self-reference that needs a new draft rather than guessing at an ambiguous action. */
 export function coachPerspectiveLeak(text: string): boolean {
-  return /\b(?:(?:the|your) coach|coach['’]s|coach (?:will|would|should|could|can|may|might|must|needs?|is|has|wants?|recommends?|suggests?|said|says|reviewed|approved|review|approval)|Jared (?:will|would|should|could|can|may|might|must|needs?|is|has|wants?|recommends?|suggests?|said|says|reviewed|approved))\b/i.test(text);
+  return /\b(?:(?:the|your) coach|coach['’]s|(?<!\b(?:previous|former|other|old|new|another) )coach (?:will|would|should|could|can|may|might|must|needs?|is|has|wants?|recommends?|suggests?|said|says|reviewed|approved|review|approval)|Jared (?:will|would|should|could|can|may|might|must|needs?|is|has|wants?|recommends?|suggests?|said|says|reviewed|approved))\b/i.test(text);
 }
 
 /** Repair unambiguous pending-review wording only. Other self-reference is rejected by callers. */
 export function firstPersonCoachReply(text: string): string {
   return text
-    .replace(/\b(?:your coach|the coach|coach|Jared)\s+(?:will|is going to)\s+(review|look(?: at| into| over)?|check(?: in| on)?|go through|follow up)\b/gi, "I'll $1")
-    .replace(/\b(?:your coach|the coach|coach|Jared)\s+(?:should|needs? to)\s+(review|look(?: at| into| over)?|check(?: in| on)?|go through|follow up)\b/gi, "I need to $1")
-    .replace(/\b(?:your coach|the coach|coach|Jared) is looking (at|into) it\b/gi, "I'll look $1 it");
+    .replace(/(^|[.!?\n]\s*|\b(?:and|but|so)\s+)(?:your coach|the coach|coach|Jared)\s+(?:will|is going to)\s+(review|look(?: at| into| over)?|check(?: in| on)?|go through|follow up)\b/gi, "$1I'll $2")
+    .replace(/(^|[.!?\n]\s*|\b(?:and|but|so)\s+)(?:your coach|the coach|coach|Jared)\s+(?:should|needs? to)\s+(review|look(?: at| into| over)?|check(?: in| on)?|go through|follow up)\b/gi, "$1I need to $2")
+    .replace(/(^|[.!?\n]\s*|\b(?:and|but|so)\s+)(?:your coach|the coach|coach|Jared) is looking (at|into) it\b/gi, "$1I'll look $2 it");
 }
 
 /** The default voice block (no client known). */
